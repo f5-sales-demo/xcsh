@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -55,7 +55,7 @@ This is a test file.
 }
 
 async function cleanupFixtures() {
-	await fs.rm(testDir, { recursive: true, force: true });
+	if (testDir) await fs.rm(testDir, { recursive: true, force: true });
 }
 
 function canCreateFifo() {
@@ -76,12 +76,8 @@ async function createFifo(fifoPath: string) {
 }
 
 describe("pi-natives", () => {
-	beforeAll(async () => {
-		await setupFixtures();
-		return async () => {
-			await cleanupFixtures();
-		};
-	});
+	beforeAll(setupFixtures);
+	afterAll(cleanupFixtures);
 
 	describe("grep", () => {
 		it("should find patterns in files", async () => {

@@ -166,6 +166,15 @@ export interface DocumentationIndexResult {
 	readonly sizeBytes: number;
 }
 
+export function createDocumentationIndexPin(index: DocumentationIndexResult): DocumentationReleasePin["index"] {
+	return {
+		qmd_version: QMD_VERSION,
+		fingerprint: index.fingerprint,
+		sha256: index.sha256,
+		size_bytes: index.sizeBytes,
+	};
+}
+
 export interface VerifiedPrebuiltDocumentationAssets {
 	readonly indexGzip: Buffer;
 }
