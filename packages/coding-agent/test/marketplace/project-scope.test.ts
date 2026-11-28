@@ -2,7 +2,7 @@
  * Tests for project-scope registry resolution contracts.
  *
  * resolveActiveProjectRegistryPath: walk-up, .git fallback, null return, canonical path.
- * listXcshPluginRoots: project entries shadow user entries for same plugin ID.
+ * listXcshPluginRoots: enabled project entries shadow user entries for the same plugin name.
  *
  * Note: helpers.ts imports @f5-sales-demo/pi-natives (Rust addon via glob).
  * This file imports from helpers.ts directly — the native addon IS present in the
@@ -96,27 +96,28 @@ describe("resolveActiveProjectRegistryPath", () => {
 	});
 
 	it("does not treat ~/.git as a project root (pass-2 home-dir guard)", async () => {
-		// Simulate a dotfiles repo managed with a bare-git technique: ~/.git exists.
-		// resolveActiveProjectRegistryPath must NOT return ~/.xcsh/.../installed_plugins.json.
-		const homeDir = os.homedir();
-		const fakeHomeGit = path.join(homeDir, ".git");
-		const hadGit = await fs.promises
-			.stat(fakeHomeGit)
-			.then(() => true)
-			.catch(() => false);
-		if (!hadGit) {
-			await fs.promises.mkdir(fakeHomeGit, { recursive: true });
-		}
-		try {
-			// Start from a tmpDir that has no .xcsh/ or .git/ of its own.
-			const result = await resolveActiveProjectRegistryPath(tmpDir);
-			// Must not resolve to the home-dir OMP registry.
-			const homeOmpPath = path.join(homeDir, ".xcsh", "plugins", "installed_plugins.json");
-			expect(result).not.toBe(homeOmpPath);
-		} finally {
-			if (!hadGit) await fs.promises.rm(fakeHomeGit, { recursive: true, force: true });
-		}
-	});
+		const isolatedHome = path.join(tmpDir, "isolated-home");
+		const fakeHomeGit = path.join(isolatedHome, ".git");
+		const nestedCwd = path.join(isolatedHome, "work");
+		fs.mkdirSync(fakeHomeGit, { recursive: true });
+		fs.mkdirSync(nestedCwd, { recursive: true });
+		const child = Bun.spawn(
+			[
+				process.execPath,
+				"-e",
+				`const {resolveActiveProjectRegistryPath}=await import(${JSON.stringify(new URL("../../src/discovery/helpers.ts", import.meta.url).pathname)});console.log(JSON.stringify(await resolveActiveProjectRegistryPath(process.cwd())));`,
+			],
+			{ cwd: nestedCwd, env: { ...process.env, HOME: isolatedHome }, stdout: "pipe", stderr: "pipe" },
+		);
+		const [code, stdout, stderr] = await Promise.all([
+			child.exited,
+			new Response(child.stdout).text(),
+			new Response(child.stderr).text(),
+		]);
+		expect(code, stderr).toBe(0);
+		expect(JSON.parse(stdout)).toBeNull();
+		expect(fs.existsSync(fakeHomeGit)).toBe(true);
+	}, 20_000);
 
 	it("canonical path — /repo and /repo/src resolve to the same registry file", async () => {
 		// Both sub-directories of the same project must produce identical paths.
@@ -217,5 +218,29 @@ describe("listXcshPluginRoots — project shadows user", () => {
 
 		expect(ids.has(userPluginId)).toBe(true);
 		expect(ids.has(projectPluginId)).toBe(true);
+	});
+
+	it.each([true, false])("project enabled=%s shadows the same plugin name across catalogs", async enabled => {
+		const userId = buildPluginId("shared-plugin", "canonical");
+		const projectId = buildPluginId("shared-plugin", "staging");
+		await writeInstalledPluginsRegistry(
+			userRegPath,
+			addInstalledPlugin(await readInstalledPluginsRegistry(userRegPath), userId, makeEntry("/user/shared-plugin")),
+		);
+		await writeInstalledPluginsRegistry(
+			projectRegPath,
+			addInstalledPlugin(await readInstalledPluginsRegistry(projectRegPath), projectId, {
+				...makeEntry("/project/shared-plugin", "project"),
+				enabled,
+			}),
+		);
+		const { roots } = await listXcshPluginRoots(tmpHome, tmpProject);
+		expect(roots.filter(root => root.plugin === "shared-plugin")).toEqual([
+			expect.objectContaining({
+				id: enabled ? projectId : userId,
+				path: enabled ? "/project/shared-plugin" : "/user/shared-plugin",
+				scope: enabled ? "project" : "user",
+			}),
+		]);
 	});
 });

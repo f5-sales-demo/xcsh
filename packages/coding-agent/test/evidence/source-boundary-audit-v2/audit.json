@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "0f61c62f239f805bfd99698d23dcfb3e763cdf1b",
+  "revision": "7614e3fa6f10e7409ba79373e0e7025095715dd2",
   "fingerprint": "7fbffaa7822aa6e46b2c9eadc278f73c2f600d82c4f881ca4c96da72c4d3ea01",
   "counts": {
     "total": 247,
@@ -4049,6 +4049,7 @@
         "packages/coding-agent/test/modes/controllers/command-controller-compact.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-dump.test.ts",
         "packages/coding-agent/test/plan-mode-thinking-level.test.ts",
+        "packages/coding-agent/test/plugin-integration-loading.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
         "packages/coding-agent/test/provider-context-isolation.test.ts",
         "packages/coding-agent/test/remote-control/active-owner.test.ts",
@@ -16077,6 +16078,7 @@
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
         "packages/coding-agent/test/marketplace/manager.test.ts",
         "packages/coding-agent/test/marketplace/plugin-dry-run.test.ts",
+        "packages/coding-agent/test/marketplace/project-scope.test.ts",
         "packages/coding-agent/test/marketplace/qualified-install-refresh.test.ts",
         "packages/coding-agent/test/marketplace/registry.test.ts",
         "packages/coding-agent/test/mcp-removal-contract.test.ts",

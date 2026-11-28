@@ -822,22 +822,20 @@ export class MarketplaceManager {
 
 		// Only enabled project installs shadow user installs — a disabled project copy leaves
 		// the user entry as the active one and must not be reported as shadowed.
-		const activeProjectIds = new Set(
+		const activeProjectNames = new Set(
 			projectReg
-				? Object.entries(projectReg.plugins)
-						.filter(([id, entries]) => {
-							const parsed = parsePluginId(id);
-							return (
-								entries.length > 0 &&
-								isInstalledPluginEffectivelyEnabled(
-									entries[0],
-									parsed ? marketplaces.get(parsed.marketplace) : undefined,
-								)
-							);
-						})
-						.map(([id]) => id)
+				? Object.entries(projectReg.plugins).flatMap(([id, entries]) => {
+						const parsed = parsePluginId(id);
+						return parsed &&
+							entries.some(entry =>
+								isInstalledPluginEffectivelyEnabled(entry, marketplaces.get(parsed.marketplace)),
+							)
+							? [parsed.name]
+							: [];
+					})
 				: [],
 		);
+
 		const results: InstalledPluginSummary[] = [];
 
 		// Project entries first
@@ -864,7 +862,7 @@ export class MarketplaceManager {
 				effectiveEnabled: entries.some(entry =>
 					isInstalledPluginEffectivelyEnabled(entry, parsed ? marketplaces.get(parsed.marketplace) : undefined),
 				),
-				...(activeProjectIds.has(id) ? { shadowedBy: "project" as const } : {}),
+				...(parsed && activeProjectNames.has(parsed.name) ? { shadowedBy: "project" as const } : {}),
 			});
 		}
 		return results;
