@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "7614e3fa6f10e7409ba79373e0e7025095715dd2",
+  "revision": "4219db5a6791c305fde9f3854d56f8886b93ee59",
   "fingerprint": "7fbffaa7822aa6e46b2c9eadc278f73c2f600d82c4f881ca4c96da72c4d3ea01",
   "counts": {
     "total": 247,
@@ -11943,6 +11943,7 @@
         "packages/coding-agent/test/person-profile.test.ts",
         "packages/coding-agent/test/placeholder-hygiene.test.ts",
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
+        "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/plugin-lifecycle-presentation.test.ts",
         "packages/coding-agent/test/plugin-link-cli.test.ts",
         "packages/coding-agent/test/plugin-presentation.test.ts",
