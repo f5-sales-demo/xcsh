@@ -654,12 +654,15 @@ export class PluginManager {
 
 		// Check for orphaned runtime config entries
 		for (const name of Object.keys(config.plugins)) {
-			if (!(name in deps)) {
-				const fixed = options.fix ? await this.#removeOrphanedConfig(name) : false;
+			if (!(name in deps) && !marketplace.installedConfigNames.has(name)) {
+				const marketplaceIncomplete = marketplace.checks.some(check => check.status === "error");
+				const fixed = options.fix && !marketplaceIncomplete ? await this.#removeOrphanedConfig(name) : false;
 				checks.push({
 					name: `orphan:${name}`,
 					status: "warning",
-					message: "Plugin in config but not installed",
+					message: marketplaceIncomplete
+						? "Plugin installation cannot be established while marketplace inspection has errors"
+						: "Plugin in config but not installed",
 					fixed,
 				});
 			}

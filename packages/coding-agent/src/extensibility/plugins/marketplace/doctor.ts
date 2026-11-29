@@ -1,5 +1,6 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
+import { validatePluginPackage } from "../package-metadata";
 import type { DoctorCheck } from "../types";
 import { parseMarketplaceCatalog } from "./fetcher";
 import { assertRuntimeRequirement } from "./runtime";
@@ -74,6 +75,7 @@ export async function inspectMarketplacePlugins(options: MarketplaceDoctorOption
 		}
 	}
 	const selected = installed.filter(row => !options.scope || row.scope === options.scope);
+	const installedConfigNames = new Set<string>();
 	const marketplaces = new Map<string, MarketplaceRegistryEntry>();
 	const registry = await read(options.marketplacesRegistryPath, "marketplace_catalog_registry");
 	if (registry) {
@@ -176,6 +178,8 @@ export async function inspectMarketplacePlugins(options: MarketplaceDoctorOption
 
 	for (const row of selected) {
 		const identity = parsePluginId(row.id)!;
+		installedConfigNames.add(row.id);
+		installedConfigNames.add(identity.name);
 		const name = `marketplace:${row.scope}:${row.id}`;
 		const marketplace = marketplaces.get(identity.marketplace);
 		if (!marketplace) add(`${name}:catalog`, "error", "Installed plugin marketplace is not registered");
@@ -201,6 +205,14 @@ export async function inspectMarketplacePlugins(options: MarketplaceDoctorOption
 		} catch {
 			add(`${name}:source`, "error", "Installed plugin source directory is missing or unreadable");
 			continue;
+		}
+		try {
+			const pkg = validatePluginPackage(JSON.parse(await readFile(resolve(root, "package.json"), "utf8")));
+			if (pkg.version !== row.entry.version.split("+")[0]) throw new Error("Package version differs");
+			installedConfigNames.add(pkg.name);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+				add(`${name}:package`, "error", "Installed package identity is malformed or differs from its registry");
 		}
 		let manifest: Json;
 		try {
@@ -304,5 +316,5 @@ export async function inspectMarketplacePlugins(options: MarketplaceDoctorOption
 				);
 		}
 	}
-	return { checks, hasInstallations: selected.length > 0 };
+	return { checks, hasInstallations: selected.length > 0, installedConfigNames };
 }
