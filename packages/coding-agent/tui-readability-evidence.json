@@ -72,14 +72,14 @@
       "fcd817c6"
     ],
     "packages/coding-agent/src/debug/log-viewer.ts": [
-      "30094850",
-      "3090c061",
-      "0801b59f",
-      "7c9b9100",
-      "f1d0a301",
-      "5f66f438",
-      "bbc67f71",
-      "a40b97b2"
+      "f0263cb8",
+      "1c0f8df9",
+      "d7678e66",
+      "02cb4c0e",
+      "e594ea0d",
+      "37ff55ae",
+      "b2f9446e",
+      "e9b12359"
     ],
     "packages/coding-agent/src/edit/renderer.ts": [
       "7404bdd5",
@@ -232,14 +232,14 @@
       "7fa4e874"
     ],
     "packages/coding-agent/src/modes/components/model-selector.ts": [
-      "01534b96",
-      "d965c9ec",
-      "1837944d",
-      "a4048688",
-      "70ac4e47",
-      "4268f469",
-      "9759e067",
-      "5f04dd72"
+      "950f32d8",
+      "ebebef43",
+      "e5fc41a4",
+      "1bb7c676",
+      "13ec96f6",
+      "d859526c",
+      "9a4439f6",
+      "e39403a0"
     ],
     "packages/coding-agent/src/modes/components/oauth-selector.ts": [
       "4ee12171",

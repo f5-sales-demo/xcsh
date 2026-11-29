@@ -927,6 +927,23 @@ describe("MarketplaceManager", () => {
 		expect(userSummary!.shadowedBy).toBe("project");
 	});
 
+	it.each([true, false])(
+		"listInstalledPlugins reports cross-catalog shadowing with project enabled=%s",
+		async enabled => {
+			const canonical = writeDependencyMarketplace(ctx.tmpDir, "canonical", [{ name: "same-plugin" }]);
+			const staging = writeDependencyMarketplace(ctx.tmpDir, "staging", [{ name: "same-plugin" }]);
+			await ctx.manager.addMarketplace(canonical);
+			await ctx.manager.addMarketplace(staging);
+			const userEntry = await ctx.manager.installPlugin("same-plugin", "canonical", { scope: "user" });
+			await ctx.manager.installPlugin("same-plugin", "staging", { scope: "project" });
+			if (!enabled) await ctx.manager.setPluginEnabled("same-plugin@staging", false, "project");
+			const summaries = await ctx.manager.listInstalledPlugins();
+			const user = summaries.find(item => item.id === "same-plugin@canonical" && item.scope === "user");
+			expect(user?.shadowedBy).toBe(enabled ? "project" : undefined);
+			expect(user?.entries[0].enabled).not.toBe(false);
+			expect(fs.existsSync(userEntry.installPath)).toBe(true);
+		},
+	);
 	// ── auto-update ──────────────────────────────────────────────────────────
 
 	describe("auto-update", () => {

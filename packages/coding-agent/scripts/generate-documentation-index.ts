@@ -6,6 +6,7 @@ import path from "node:path";
 import { gzipSync } from "node:zlib";
 import {
 	buildDocumentationIndex,
+	createDocumentationIndexPin,
 	DOCUMENTATION_RELEASE_ASSETS,
 	parseDocumentationReleasePin,
 	sha256Bytes,
@@ -190,12 +191,7 @@ async function generate(): Promise<void> {
 				bundledAssetCount: pin.packaging?.bundled_media_count,
 			});
 			if (updatePin) {
-				rawPin.index = {
-					qmd_version: "2.8.3",
-					fingerprint: first.fingerprint,
-					sha256: first.sha256,
-					size_bytes: first.sizeBytes,
-				};
+				rawPin.index = createDocumentationIndexPin(first);
 				await writeFile(pinPath, `${JSON.stringify(rawPin, null, "\t")}\n`, "utf8");
 			}
 			console.log(JSON.stringify(first));

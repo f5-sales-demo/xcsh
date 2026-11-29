@@ -45,7 +45,7 @@ test("recaps match original labels before cleanup and separate notes in question
 
 test("custom text remains exact, with no inferred tradeoff or stripped note-like literal", () => {
 	const text = "user_note: 東京 — 'quoted' `code` $(touch nope)\n  indented\nlast";
-	const recap = answerRecap(questions, { answers: { audience: { answers: ["user_note: " + text] } } }, "queued");
+	const recap = answerRecap(questions, { answers: { audience: { answers: [`user_note: ${text}`] } } }, "queued");
 	expect(recap.rows[0]).toMatchObject({ topic: "Who is this for?", answer: text });
 	expect(recap.rows[0].description).toBeUndefined();
 	expect(recap.rows[1].answer).toBe("No answer provided");
@@ -95,7 +95,7 @@ test("None of the above presents exact custom answer against the full question",
 	const recap = answerRecap(
 		[{ ...questions[0], isOther: true }],
 		{
-			answers: { audience: { answers: ["None of the above", "user_note: " + text] } },
+			answers: { audience: { answers: ["None of the above", `user_note: ${text}`] } },
 		},
 		"recorded",
 	);

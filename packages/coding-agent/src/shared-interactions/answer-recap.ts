@@ -93,9 +93,9 @@ export function recapText(recap: AnswerRecap): string {
 			recap.state === "pending" || recap.state === "asked" || recap.state === "rejected"
 				? value.question
 				: [
-						value.topic + " — " + value.answer,
+						`${value.topic} — ${value.answer}`,
 						value.description,
-						value.notes === undefined ? undefined : "Notes: " + value.notes,
+						value.notes === undefined ? undefined : `Notes: ${value.notes}`,
 					]
 						.filter(value => value !== undefined)
 						.join("\n"),

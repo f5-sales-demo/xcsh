@@ -10,7 +10,7 @@ const checksums = new Map([
 
 // Homebrew evaluates postflight_steps on a different receiver. Exercise real
 // Ruby closure semantics: only the outer cask DSL exposes architecture/version.
-const rubyDsl = String.raw`
+const rubyDsl = `
 require "json"
 class InstallSteps
   def initialize(steps)

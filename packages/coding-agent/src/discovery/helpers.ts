@@ -822,7 +822,7 @@ export async function listXcshPluginRoots(
 
 	// ── Project-scoped registry ──────────────────────────────────────────
 	// Loaded from the nearest .xcsh/plugins/installed_plugins.json relative to cwd.
-	// Project entries take precedence over user entries for the same plugin ID.
+	// Project entries take precedence over user entries for the same plugin name, across catalogs.
 	// Skip if the project registry is the same file as the user registry (home === cwd).
 	if (resolvedProjectPath && resolvedProjectPath !== registryPath) {
 		const projectContent = await readFile(resolvedProjectPath, signal);
@@ -860,10 +860,11 @@ export async function listXcshPluginRoots(
 		}
 	}
 
-	// Project entries shadow user entries for the same plugin ID.
+	// Integration and capability namespaces use plugin names, so a project install
+	// also shadows the user copy when it comes from a different marketplace.
 	if (projectRoots.length > 0) {
-		const projectIds = new Set(projectRoots.map(r => r.id));
-		const deduped = roots.filter(r => !projectIds.has(r.id));
+		const projectNames = new Set(projectRoots.map(r => r.plugin));
+		const deduped = roots.filter(r => !projectNames.has(r.plugin));
 		roots.length = 0;
 		roots.push(...projectRoots, ...deduped);
 	}

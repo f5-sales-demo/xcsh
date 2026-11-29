@@ -24,9 +24,9 @@ export class AnswerRecapComponent implements Component {
 				this.recap.state === "pending" || this.recap.state === "asked"
 					? row.question
 					: [
-							theme.bold(row.topic + " — " + row.answer),
+							theme.bold(`${row.topic} — ${row.answer}`),
 							row.description,
-							row.notes === undefined ? undefined : "Notes: " + row.notes,
+							row.notes === undefined ? undefined : `Notes: ${row.notes}`,
 						]
 							.filter(value => value !== undefined)
 							.join("\n"),

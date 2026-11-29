@@ -61,7 +61,7 @@ if (route === "gateway") {
 		const record = store
 			.listAuthCredentials("anthropic")
 			.find(row => row.credential.type === "oauth" && row.credential.expires > Date.now() + 300000);
-		if (!record || record.credential.type !== "oauth") throw new Error("A fresh Ubuntu Claude Pro login is required");
+		if (record?.credential.type !== "oauth") throw new Error("A fresh Ubuntu Claude Pro login is required");
 		key = record.credential.access;
 	} finally {
 		store.close();
@@ -147,7 +147,7 @@ const requireSuccess = (message: AssistantMessage) => {
 async function test(
 	name: string,
 	model: Model<"anthropic-messages">,
-	run: () => Promise<Record<string, unknown> | void>,
+	run: () => Promise<Record<string, unknown> | undefined>,
 ) {
 	if (arg("--case") && arg("--case") !== name) return;
 	let success = false;
@@ -380,12 +380,11 @@ for (const model of models) {
 				first.result,
 				{
 					role: "user",
-					content:
-						Array.from(
-							{ length: 1800 },
-							(_, i) =>
-								`Synthetic task record ${i}: index=${i}; product=323; retain ordered work history and validation findings. `,
-						).join("\n") + "\nSummarize this conversation and preserve its exact canary and product.",
+					content: `${Array.from(
+						{ length: 1800 },
+						(_, i) =>
+							`Synthetic task record ${i}: index=${i}; product=323; retain ordered work history and validation findings. `,
+					).join("\n")}\nSummarize this conversation and preserve its exact canary and product.`,
 					timestamp: 2,
 				},
 			],
@@ -447,8 +446,7 @@ for (const model of models) {
 		requireSuccess(first.result);
 		const tool = first.result.content.find(block => block.type === "toolCall");
 		if (
-			!tool ||
-			tool.name !== "calculate" ||
+			tool?.name !== "calculate" ||
 			tool.arguments.operands?.left !== 17 ||
 			tool.arguments.operands?.right !== 19 ||
 			tool.arguments.labels?.[0] !== canary

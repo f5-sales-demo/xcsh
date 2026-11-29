@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 
@@ -127,4 +127,58 @@ it("mixed installation retains legacy failures alongside marketplace diagnostics
 	const checks = JSON.parse(result.stdout) as Array<{ name: string; status: string }>;
 	expect(checks.some(c => c.name.includes("example@fixture"))).toBe(true);
 	expect(checks.some(c => c.name === "node_modules" && c.status === "error")).toBe(true);
+});
+
+it("mixed doctor preserves installed marketplace configuration and fixes only actual orphans", async () => {
+	const f = await fixture();
+	await mkdir(join(f.config, "plugins/node_modules"), { recursive: true });
+	await writeFile(join(f.config, "plugins/package.json"), JSON.stringify({ dependencies: {} }));
+	await writeFile(
+		join(f.plugin, "package.json"),
+		JSON.stringify({
+			name: "@example/marketplace",
+			version: "1.0.0",
+			xcsh: { extensions: ["runtime/index.js"] },
+		}),
+	);
+	const state = { version: "1.0.0", enabled: false, enabledFeatures: null };
+	const lock = join(f.config, "plugins/xcsh-plugins.lock.json");
+	await writeFile(
+		lock,
+		JSON.stringify({
+			plugins: { example: state, "@example/marketplace": state, "actually-missing": state },
+			settings: {
+				example: { preserved: true },
+				"@example/marketplace": { preserved: true },
+				"actually-missing": { expired: true },
+			},
+		}),
+	);
+	const report = await f.run("--json");
+	const checks = JSON.parse(report.stdout) as Array<{ name: string; status: string }>;
+	expect(checks.filter(c => c.name.startsWith("orphan:")).map(c => c.name)).toEqual(["orphan:actually-missing"]);
+	const repaired = await f.run("--fix", "--json");
+	expect(repaired.code).toBe(0);
+	const saved = JSON.parse(await readFile(lock, "utf8"));
+	expect(saved.plugins.example).toEqual(state);
+	expect(saved.plugins["@example/marketplace"]).toEqual(state);
+	expect(saved.settings.example).toEqual({ preserved: true });
+	expect(saved.settings["@example/marketplace"]).toEqual({ preserved: true });
+	expect(saved.plugins["actually-missing"]).toBeUndefined();
+});
+
+it("doctor does not erase uncertain config while installed package inspection fails", async () => {
+	const f = await fixture();
+	await mkdir(join(f.config, "plugins/node_modules"), { recursive: true });
+	await writeFile(join(f.config, "plugins/package.json"), JSON.stringify({ dependencies: {} }));
+	await writeFile(join(f.plugin, "package.json"), "{");
+	const lock = join(f.config, "plugins/xcsh-plugins.lock.json");
+	const original = JSON.stringify({
+		plugins: { "possibly-installed": { version: "1.0.0", enabled: false, enabledFeatures: null } },
+		settings: { "possibly-installed": { preserved: true } },
+	});
+	await writeFile(lock, original);
+	const result = await f.run("--fix", "--json");
+	expect(result.code).toBe(1);
+	expect(await readFile(lock, "utf8")).toBe(original);
 });

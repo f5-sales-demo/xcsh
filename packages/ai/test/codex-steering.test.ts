@@ -500,7 +500,7 @@ describe("codex live steering", () => {
 			const id = creates().length === 1 ? "resp_1" : "resp_2";
 			socket.emit(
 				{ type: "response.created", response: { id } },
-				...messageFrames("msg-" + id, "Independent output"),
+				...messageFrames(`msg-${id}`, "Independent output"),
 			);
 			if (id === "resp_2")
 				socket.emit({ type: "response.completed", response: { id, status: "completed", usage: USAGE } });

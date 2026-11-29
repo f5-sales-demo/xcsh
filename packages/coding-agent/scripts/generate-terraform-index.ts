@@ -149,6 +149,9 @@ export function generateTypeScript(
 }
 
 export async function formatTerraformIndex(outputFile: string): Promise<void> {
+	const content = await fs.readFile(outputFile, "utf8");
+	// Resolve formatting under the repository policy even when staging outside its file inventory.
+	const virtualPath = path.resolve(import.meta.dir, "../src/internal-urls", path.basename(outputFile));
 	const child = Bun.spawn(
 		[
 			process.execPath,
@@ -157,23 +160,21 @@ export async function formatTerraformIndex(outputFile: string): Promise<void> {
 			"--bun",
 			"biome",
 			"format",
-			"--write",
 			"--files-max-size=10000000",
-			outputFile,
+			"--stdin-file-path",
+			virtualPath,
 		],
-		{
-			cwd: path.resolve(import.meta.dir, ".."),
-			stdin: "ignore",
-			stdout: "pipe",
-			stderr: "pipe",
-		},
+		{ cwd: path.resolve(import.meta.dir, ".."), stdin: "pipe", stdout: "pipe", stderr: "pipe" },
 	);
+	child.stdin.write(content);
+	child.stdin.end();
 	const [code, stdout, stderr] = await Promise.all([
 		child.exited,
 		new Response(child.stdout).text(),
 		new Response(child.stderr).text(),
 	]);
 	if (code !== 0) throw new Error(`Terraform index formatting failed (${code}):\n${stderr}${stdout}`);
+	await fs.writeFile(outputFile, stdout, "utf8");
 }
 
 async function main(): Promise<void> {

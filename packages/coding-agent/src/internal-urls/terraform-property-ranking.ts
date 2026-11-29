@@ -373,7 +373,7 @@ function singleSchemaScopeMentions(text: string) {
 }
 export function propertyWithoutSingleSchemaScope(text: string): string {
 	for (const m of singleSchemaScopeMentions(text).reverse())
-		text = text.slice(0, m.index) + " " + text.slice(m.index! + m[0].length);
+		text = `${text.slice(0, m.index)} ${text.slice(m.index! + m[0].length)}`;
 	return text;
 }
 function schemaPathMentions(text: string) {
@@ -507,7 +507,7 @@ export function propertySchemaIdentifiers(text: string, providerName?: string): 
 	]);
 	const mentions = schemaPathMentions(request).filter(mention => !requiredPaths.includes(mention.path));
 	for (const mention of mentions.reverse())
-		request = request.slice(0, mention.start) + " " + request.slice(mention.end);
+		request = `${request.slice(0, mention.start)} ${request.slice(mention.end)}`;
 	return [
 		...new Set(
 			(request.toLowerCase().match(/\b[a-z][a-z0-9]*_[a-z0-9_]+\b/g) ?? []).filter(

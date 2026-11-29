@@ -5,12 +5,12 @@ export const PUBLIC_CITATION_SOURCES = {
 		digest: "623c64115529279811b606b2b64f840a2ece46dd59158a4f2f6805261f39b23b",
 	},
 	terraform: {
-		version: "documentation-v15.17.12",
+		version: "documentation-v15.17.13",
 		digest: "9b29e17ff1dada1cdbc826d78a54f0c86c6390f9df779862d0051145465f1cbd",
 	},
 	api: {
-		version: "v12.5.2",
-		digest: "12de78e5d1d6cb22dd21b633fa1163940612cb94a89e82120edfd5da1d145e91",
+		version: "v12.5.4",
+		digest: "df2da2a39909e46d574fa48b72a1c5002dbe1dd372a90f2621b3cf4373fe60ef",
 	},
 } as const;
 export const GENERAL_PUBLIC_DOCUMENTS: Readonly<Record<string, { title: string; url: string }>> = {
@@ -34460,6 +34460,8 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 	'["DELETE","/api/config/dns/namespaces/{namespace}/dns_zones/{name}","ves.io.schema.dns_zone.API.Delete"]': "dns",
 	'["DELETE","/api/config/dns/namespaces/{namespace}/geo_location_sets/{name}","ves.io.schema.geo_location_set.API.Delete"]':
 		"virtual",
+	'["DELETE","/api/config/namespaces/{namespace}/acme_issuers/{name}","ves.io.schema.acme_issuer.API.Delete"]':
+		"other",
 	'["DELETE","/api/config/namespaces/{namespace}/address_allocators/{name}","ves.io.schema.address_allocator.API.Delete"]':
 		"network",
 	'["DELETE","/api/config/namespaces/{namespace}/advertise_policys/{name}","ves.io.schema.advertise_policy.API.Delete"]':
@@ -34484,8 +34486,6 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 		"service_mesh",
 	'["DELETE","/api/config/namespaces/{namespace}/app_types/{name}","ves.io.schema.app_type.API.Delete"]':
 		"service_mesh",
-	'["DELETE","/api/config/namespaces/{namespace}/application_profiless/{name}","ves.io.schema.bigcne.application_profiles.API.Delete"]':
-		"bigip",
 	'["DELETE","/api/config/namespaces/{namespace}/authentications/{name}","ves.io.schema.authentication.API.Delete"]':
 		"tenant_and_identity",
 	'["DELETE","/api/config/namespaces/{namespace}/authorization_servers/{name}","ves.io.schema.authorization_server.API.Delete"]':
@@ -34662,8 +34662,6 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 		"container_services",
 	'["DELETE","/api/data-intelligence/namespaces/{namespace}/receivers/{name}","ves.io.schema.shape.data_delivery.receiver.API.Delete"]':
 		"data_intelligence",
-	'["DELETE","/api/data/namespaces/{namespace}/access/active-sessions/{id}","ves.io.schema.access.access_active_sessions.CustomAPI.TerminateSession"]':
-		"other",
 	'["DELETE","/api/gia/gia/deallocateip","ves.io.schema.gia.CustomAPI.DeallocateIP"]': "ai_services",
 	'["DELETE","/api/infraprotect/namespaces/{namespace}/infraprotect/event/{event_id}/detail/{event_detail_id}","ves.io.schema.infraprotect.CustomEventDetailsAPI.DeleteEventDetail"]':
 		"ddos",
@@ -34714,6 +34712,8 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 		"shape",
 	'["DELETE","/api/shape/bot/custom/namespaces/{namespace}/bot_detection_rules/draft","ves.io.schema.shape.bot_defense.threat_intelligence.bot_detection_rule.CustomAPI.DiscardDraft"]':
 		"shape",
+	'["DELETE","/api/shape/bot/namespaces/{namespace}/bot_fullsite_policys/{name}","ves.io.schema.shape.bot_defense.bot_fullsite_policy.API.Delete"]':
+		"shape",
 	'["DELETE","/api/shape/bot/namespaces/{namespace}/certificate/csr/{csr_id}","ves.io.schema.shape.bot_defense.custom_certificate.CustomAPI.DeleteCSRByID"]':
 		"shape",
 	'["DELETE","/api/shape/bot/namespaces/{namespace}/certificate/{cert_id}","ves.io.schema.shape.bot_defense.custom_certificate.CustomAPI.DeleteCertificateByID"]':
@@ -34750,6 +34750,7 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 		"tenant_and_identity",
 	'["DELETE","/api/web/namespaces/{namespace}/contacts/{name}","ves.io.schema.contact.API.Delete"]':
 		"tenant_and_identity",
+	'["DELETE","/api/web/namespaces/{namespace}/entitlements/{name}","ves.io.schema.entitlement.API.Delete"]': "other",
 	'["DELETE","/api/web/namespaces/{namespace}/managed_tenants/{name}","ves.io.schema.tenant_management.managed_tenant.API.Delete"]':
 		"tenant_and_identity",
 	'["DELETE","/api/web/namespaces/{namespace}/quotas/{name}","ves.io.schema.quota.API.Delete"]': "billing_and_usage",
@@ -34796,6 +34797,8 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 	'["GET","/api/config/namespaces/system/implicit_labels","ves.io.schema.implicit_label.CustomAPI.Get"]': "users",
 	'["GET","/api/config/namespaces/system/was/user_token","ves.io.schema.was.user_token.CustomAPI.GetUserToken"]':
 		"tenant_and_identity",
+	'["GET","/api/config/namespaces/{namespace}/acme_issuers","ves.io.schema.acme_issuer.API.List"]': "other",
+	'["GET","/api/config/namespaces/{namespace}/acme_issuers/{name}","ves.io.schema.acme_issuer.API.Get"]': "other",
 	'["GET","/api/config/namespaces/{namespace}/active_alert_policies","ves.io.schema.namespace.NamespaceCustomAPI.GetActiveAlertPolicies"]':
 		"tenant_and_identity",
 	'["GET","/api/config/namespaces/{namespace}/active_network_policies","ves.io.schema.namespace.NamespaceCustomAPI.GetActiveNetworkPolicies"]':
@@ -34842,10 +34845,6 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 		"service_mesh",
 	'["GET","/api/config/namespaces/{namespace}/app_types","ves.io.schema.app_type.API.List"]': "service_mesh",
 	'["GET","/api/config/namespaces/{namespace}/app_types/{name}","ves.io.schema.app_type.API.Get"]': "service_mesh",
-	'["GET","/api/config/namespaces/{namespace}/application_profiless","ves.io.schema.bigcne.application_profiles.API.List"]':
-		"bigip",
-	'["GET","/api/config/namespaces/{namespace}/application_profiless/{name}","ves.io.schema.bigcne.application_profiles.API.Get"]':
-		"bigip",
 	'["GET","/api/config/namespaces/{namespace}/authentications","ves.io.schema.authentication.API.List"]':
 		"tenant_and_identity",
 	'["GET","/api/config/namespaces/{namespace}/authentications/{name}","ves.io.schema.authentication.API.Get"]':
@@ -35171,6 +35170,9 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 		"service_mesh",
 	'["GET","/api/config/namespaces/{namespace}/site_mesh_groups/{name}","ves.io.schema.site_mesh_group.API.Get"]':
 		"service_mesh",
+	'["GET","/api/config/namespaces/{namespace}/site_signaturess","ves.io.schema.site_signatures.API.List"]': "other",
+	'["GET","/api/config/namespaces/{namespace}/site_signaturess/{name}","ves.io.schema.site_signatures.API.Get"]':
+		"other",
 	'["GET","/api/config/namespaces/{namespace}/sites","ves.io.schema.site.API.List"]': "sites",
 	'["GET","/api/config/namespaces/{namespace}/sites/{name}","ves.io.schema.site.API.Get"]': "sites",
 	'["GET","/api/config/namespaces/{namespace}/sites/{name}/local-kubeconfigs","ves.io.schema.site.ConfigKubeConfigAPI.ListLocalKubeConfig"]':
@@ -35232,8 +35234,6 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 	'["GET","/api/config/namespaces/{namespace}/virtual_hosts/{name}","ves.io.schema.virtual_host.API.Get"]': "virtual",
 	'["GET","/api/config/namespaces/{namespace}/virtual_hosts/{name}/get-dns-info","ves.io.schema.virtual_host.CustomAPI.GetDnsInfo"]':
 		"virtual",
-	'["GET","/api/config/namespaces/{namespace}/virtual_servers/{name}/associated-objects","ves.io.schema.views.virtual_server.CustomAPI.GetAssociatedObjects"]':
-		"other",
 	'["GET","/api/config/namespaces/{namespace}/virtual_sites","ves.io.schema.virtual_site.API.List"]': "sites",
 	'["GET","/api/config/namespaces/{namespace}/virtual_sites/{name}","ves.io.schema.virtual_site.API.Get"]': "sites",
 	'["GET","/api/config/namespaces/{namespace}/virtual_sites/{name}/selectees","ves.io.schema.virtual_site.CustomAPI.GetSelectees"]':
@@ -35322,10 +35322,6 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 		"sites",
 	'["GET","/api/data/namespaces/system/upgrade_status","ves.io.schema.maintenance_status.CustomAPI.GetUpgradeStatus"]':
 		"vpm_and_node_management",
-	'["GET","/api/data/namespaces/{namespace}/access/active-sessions","ves.io.schema.access.access_active_sessions.CustomAPI.ListActiveSessions"]':
-		"other",
-	'["GET","/api/data/namespaces/{namespace}/access/active-sessions/{id}","ves.io.schema.access.access_active_sessions.CustomAPI.GetActiveSession"]':
-		"other",
 	'["GET","/api/data/namespaces/{namespace}/access_logs/scroll","ves.io.schema.log.CustomAPI.AccessLogScrollQuery_get"]':
 		"observability",
 	'["GET","/api/data/namespaces/{namespace}/alerts","ves.io.schema.alert.CustomAPI.Alerts"]': "observability",
@@ -35357,6 +35353,14 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 		"telemetry_and_insights",
 	'["GET","/api/data/namespaces/{namespace}/{kind}/{name}/status_at_site","ves.io.schema.status_at_site.CustomAPI.GetStatus"]':
 		"telemetry_and_insights",
+	'["GET","/api/device-intelligence/custom/namespaces/{namespace}/di_rules/deployments/pending","ves.io.schema.shape.device_intelligence.di_rule.CustomAPI.GetDeviceIntelligenceRuleIdsWithPendingDeployment"]':
+		"shape",
+	'["GET","/api/device-intelligence/namespaces/{namespace}/di_rules","ves.io.schema.shape.device_intelligence.di_rule.API.List"]':
+		"shape",
+	'["GET","/api/device-intelligence/namespaces/{namespace}/di_rules/{id}/history","ves.io.schema.shape.device_intelligence.di_rule.CustomAPI.GetDeviceIntelligenceRuleChangeHistory"]':
+		"shape",
+	'["GET","/api/device-intelligence/namespaces/{namespace}/di_rules/{name}","ves.io.schema.shape.device_intelligence.di_rule.API.Get"]':
+		"shape",
 	'["GET","/api/infraprotect/namespaces/system/infraprotect/access","ves.io.schema.infraprotect.CustomGeneralAPI.CustomerAccess"]':
 		"ddos",
 	'["GET","/api/infraprotect/namespaces/{namespace}/infraprotect/alert/{alert_id}","ves.io.schema.infraprotect.CustomAlertAPI.GetAlert"]':
@@ -35630,6 +35634,12 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 		"shape",
 	'["GET","/api/shape/bot/custom/namespaces/{namespace}/bot_allowlist_policies","ves.io.schema.shape.bot_defense.bot_allowlist_policy.CustomAPI.GetAllowlistPoliciesAndVersionsList"]':
 		"shape",
+	'["GET","/api/shape/bot/custom/namespaces/{namespace}/bot_deployments","ves.io.schema.shape.bot_defense.bot_deployments.CustomAPI.ListBotDeployments"]':
+		"shape",
+	'["GET","/api/shape/bot/custom/namespaces/{namespace}/bot_deployments/stats","ves.io.schema.shape.bot_defense.bot_deployments.CustomAPI.GetBotDeploymentStats"]':
+		"shape",
+	'["GET","/api/shape/bot/custom/namespaces/{namespace}/bot_deployments/{deployment_id}/details","ves.io.schema.shape.bot_defense.bot_deployments.CustomAPI.GetBotDeploymentDetails"]':
+		"shape",
 	'["GET","/api/shape/bot/custom/namespaces/{namespace}/bot_detection_rules/deployments","ves.io.schema.shape.bot_defense.threat_intelligence.bot_detection_rule.CustomAPI.GetBotDetectionRulesDeployments"]':
 		"shape",
 	'["GET","/api/shape/bot/custom/namespaces/{namespace}/bot_detection_rules/deployments/{deployment_id}","ves.io.schema.shape.bot_defense.threat_intelligence.bot_detection_rule.CustomAPI.GetBotDetectionRulesDeploymentDetails"]':
@@ -35639,6 +35649,8 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 	'["GET","/api/shape/bot/custom/namespaces/{namespace}/bot_detection_rules/summary","ves.io.schema.shape.bot_defense.threat_intelligence.bot_detection_rule.CustomAPI.GetBotDetectionRulesSummary"]':
 		"shape",
 	'["GET","/api/shape/bot/custom/namespaces/{namespace}/bot_endpoint_policies","ves.io.schema.shape.bot_defense.bot_endpoint_policy.CustomAPI.GetEndpointPoliciesAndVersionsList"]':
+		"shape",
+	'["GET","/api/shape/bot/custom/namespaces/{namespace}/bot_infrastructures","ves.io.schema.shape.bot_defense.bot_infrastructure.CustomAPI.CustomListBotInfrastructures"]':
 		"shape",
 	'["GET","/api/shape/bot/custom/namespaces/{namespace}/bot_network_policies","ves.io.schema.shape.bot_defense.bot_network_policy.CustomAPI.GetNetworkPoliciesAndVersionsList"]':
 		"shape",
@@ -35676,6 +35688,16 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 		"shape",
 	'["GET","/api/shape/bot/namespaces/{namespace}/bot_endpoint_policys/{name}/versions/{number}","ves.io.schema.shape.bot_defense.bot_endpoint_policy.CustomAPI.GetContent"]':
 		"shape",
+	'["GET","/api/shape/bot/namespaces/{namespace}/bot_fullsite_policies/mitigation_handling_status","ves.io.schema.shape.bot_defense.bot_fullsite_policy.CustomAPI.GetMitigationHandlingStatus"]':
+		"shape",
+	'["GET","/api/shape/bot/namespaces/{namespace}/bot_fullsite_policies/top_known_bots_allowed","ves.io.schema.shape.bot_defense.bot_fullsite_policy.CustomAPI.GetTopKnownBotsAllowed"]':
+		"shape",
+	'["GET","/api/shape/bot/namespaces/{namespace}/bot_fullsite_policies/top_known_bots_denied","ves.io.schema.shape.bot_defense.bot_fullsite_policy.CustomAPI.GetTopKnownBotsDenied"]':
+		"shape",
+	'["GET","/api/shape/bot/namespaces/{namespace}/bot_fullsite_policys","ves.io.schema.shape.bot_defense.bot_fullsite_policy.API.List"]':
+		"shape",
+	'["GET","/api/shape/bot/namespaces/{namespace}/bot_fullsite_policys/{name}","ves.io.schema.shape.bot_defense.bot_fullsite_policy.API.Get"]':
+		"shape",
 	'["GET","/api/shape/bot/namespaces/{namespace}/bot_infrastructures","ves.io.schema.shape.bot_defense.bot_infrastructure.API.List"]':
 		"shape",
 	'["GET","/api/shape/bot/namespaces/{namespace}/bot_infrastructures/{name}","ves.io.schema.shape.bot_defense.bot_infrastructure.API.Get"]':
@@ -35699,6 +35721,8 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 	'["GET","/api/shape/bot/namespaces/{namespace}/certificate/list-csr","ves.io.schema.shape.bot_defense.custom_certificate.CustomAPI.ListCSR"]':
 		"shape",
 	'["GET","/api/shape/bot/namespaces/{namespace}/certificate/{cert_id}","ves.io.schema.shape.bot_defense.custom_certificate.CustomAPI.GetCertificateByID"]':
+		"shape",
+	'["GET","/api/shape/bot/namespaces/{namespace}/feature_flags","ves.io.schema.shape.bot_defense.CustomAPI.GetFeatureFlags"]':
 		"shape",
 	'["GET","/api/shape/bot/namespaces/{namespace}/protected_applications","ves.io.schema.shape.bot_defense.protected_application.API.List"]':
 		"shape",
@@ -35942,6 +35966,8 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 	'["GET","/api/web/namespaces/{namespace}/customer_supports","ves.io.schema.customer_support.API.List"]': "support",
 	'["GET","/api/web/namespaces/{namespace}/customer_supports/{name}","ves.io.schema.customer_support.API.Get"]':
 		"support",
+	'["GET","/api/web/namespaces/{namespace}/entitlements","ves.io.schema.entitlement.API.List"]': "other",
+	'["GET","/api/web/namespaces/{namespace}/entitlements/{name}","ves.io.schema.entitlement.API.Get"]': "other",
 	'["GET","/api/web/namespaces/{namespace}/managed_tenants","ves.io.schema.tenant_management.managed_tenant.API.List"]':
 		"tenant_and_identity",
 	'["GET","/api/web/namespaces/{namespace}/managed_tenants/{name}","ves.io.schema.tenant_management.managed_tenant.API.Get"]':
@@ -36073,6 +36099,8 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 		"dns",
 	'["POST","/api/config/dns/namespaces/system/dns_zone/initiate_zone_transfer","ves.io.schema.dns_zone.CustomAPI.InitiateZoneTransfer"]':
 		"dns",
+	'["POST","/api/config/dns/namespaces/system/dns_zone/namespace_rbac","ves.io.schema.dns_zone.CustomAPI.EditNamespaceRBAC"]':
+		"dns",
 	'["POST","/api/config/dns/namespaces/system/dns_zones/{dns_zone_name}/rrsets/{group_name}","ves.io.schema.dns_zone.rrset.CustomAPI.Create"]':
 		"dns",
 	'["POST","/api/config/dns/namespaces/system/suggest-values","ves.io.schema.dns_load_balancer.CustomAPI.SuggestValues"]':
@@ -36105,6 +36133,7 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 		"tenant_and_identity",
 	'["POST","/api/config/namespaces/system/validate_rules","ves.io.schema.namespace.NamespaceCustomAPI.ValidateRules"]':
 		"tenant_and_identity",
+	'["POST","/api/config/namespaces/{namespace}/acme_issuers","ves.io.schema.acme_issuer.API.Create"]': "other",
 	'["POST","/api/config/namespaces/{namespace}/active_alert_policies","ves.io.schema.namespace.NamespaceCustomAPI.SetActiveAlertPolicies"]':
 		"tenant_and_identity",
 	'["POST","/api/config/namespaces/{namespace}/active_network_policies","ves.io.schema.namespace.NamespaceCustomAPI.SetActiveNetworkPolicies"]':
@@ -36146,8 +36175,6 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 	'["POST","/api/config/namespaces/{namespace}/app_types","ves.io.schema.app_type.API.Create"]': "service_mesh",
 	'["POST","/api/config/namespaces/{namespace}/application_inventory","ves.io.schema.namespace.NamespaceCustomAPI.ApplicationInventory"]':
 		"tenant_and_identity",
-	'["POST","/api/config/namespaces/{namespace}/application_profiless","ves.io.schema.bigcne.application_profiles.API.Create"]':
-		"bigip",
 	'["POST","/api/config/namespaces/{namespace}/authentications","ves.io.schema.authentication.API.Create"]':
 		"tenant_and_identity",
 	'["POST","/api/config/namespaces/{namespace}/authorization_servers","ves.io.schema.authorization_server.API.Create"]':
@@ -36191,6 +36218,10 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 	'["POST","/api/config/namespaces/{namespace}/certificate_chains","ves.io.schema.certificate_chain.API.Create"]':
 		"certificates",
 	'["POST","/api/config/namespaces/{namespace}/certificates","ves.io.schema.certificate.API.Create"]': "certificates",
+	'["POST","/api/config/namespaces/{namespace}/certificates/{name}/retry","ves.io.schema.certificate.CustomAPI.RetryIssuance"]':
+		"certificates",
+	'["POST","/api/config/namespaces/{namespace}/certificates/{name}/revoke","ves.io.schema.certificate.CustomAPI.RevokeCertificate"]':
+		"certificates",
 	'["POST","/api/config/namespaces/{namespace}/cloud_credentialss","ves.io.schema.cloud_credentials.API.Create"]':
 		"cloud_infrastructure",
 	'["POST","/api/config/namespaces/{namespace}/cloud_elastic_ips","ves.io.schema.cloud_elastic_ip.API.Create"]':
@@ -36221,6 +36252,8 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 	'["POST","/api/config/namespaces/{namespace}/dns_domains","ves.io.schema.dns_domain.API.Create"]': "dns",
 	'["POST","/api/config/namespaces/{namespace}/dns_proxys","ves.io.schema.dns_proxy.API.Create"]': "dns",
 	'["POST","/api/config/namespaces/{namespace}/dynamic-data","ves.io.schema.namespace.NamespaceCustomAPI.DynamicData"]':
+		"tenant_and_identity",
+	'["POST","/api/config/namespaces/{namespace}/dynamic-default-values","ves.io.schema.namespace.NamespaceCustomAPI.GetDynamicDefaultValues"]':
 		"tenant_and_identity",
 	'["POST","/api/config/namespaces/{namespace}/endpoints","ves.io.schema.endpoint.API.Create"]': "service_mesh",
 	'["POST","/api/config/namespaces/{namespace}/enhanced_firewall_policys","ves.io.schema.enhanced_firewall_policy.API.Create"]':
@@ -36309,8 +36342,6 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 		"nginx_one",
 	'["POST","/api/config/namespaces/{namespace}/nginx_service_discoverys","ves.io.schema.nginx.one.nginx_service_discovery.API.Create"]':
 		"nginx_one",
-	'["POST","/api/config/namespaces/{namespace}/oidc_oauth_discovery","ves.io.schema.namespace.NamespaceCustomAPI.OIDCOAuthDiscovery"]':
-		"tenant_and_identity",
 	'["POST","/api/config/namespaces/{namespace}/origin_pools","ves.io.schema.views.origin_pool.API.Create"]': "virtual",
 	'["POST","/api/config/namespaces/{namespace}/policers","ves.io.schema.policer.API.Create"]': "rate_limiting",
 	'["POST","/api/config/namespaces/{namespace}/policy_based_routings","ves.io.schema.views.policy_based_routing.API.Create"]':
@@ -36417,8 +36448,6 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 		"sites",
 	'["POST","/api/data/namespaces/system/topology/site/{site}","ves.io.schema.topology.CustomDataAPI.SiteTopology"]':
 		"sites",
-	'["POST","/api/data/namespaces/{namespace}/access/active-sessions/terminate","ves.io.schema.access.access_active_sessions.CustomAPI.TerminateSessions"]':
-		"other",
 	'["POST","/api/data/namespaces/{namespace}/access_logs","ves.io.schema.log.CustomAPI.AccessLogQueryV2"]':
 		"observability",
 	'["POST","/api/data/namespaces/{namespace}/access_logs/aggregation","ves.io.schema.log.CustomAPI.AccessLogAggregationQuery"]':
@@ -36526,6 +36555,8 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 		"sites",
 	'["POST","/api/data/namespaces/{namespace}/tmm_session/metrics","ves.io.schema.tmm_session.CustomAPI.TMMSessionMetrics"]':
 		"other",
+	'["POST","/api/data/namespaces/{namespace}/tmm_session/top/virtual_servers","ves.io.schema.tmm_session.CustomAPI.TopVirtualServers"]':
+		"other",
 	'["POST","/api/data/namespaces/{namespace}/virtual_k8s/pvc/metrics","ves.io.schema.virtual_k8s.CustomDataAPI.PVCMetrics"]':
 		"sites",
 	'["POST","/api/data/namespaces/{namespace}/virtual_network/sid_counters","ves.io.schema.virtual_network.CustomDataAPI.SIDCounters"]':
@@ -36540,6 +36571,8 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 		"virtual",
 	'["POST","/api/data/namespaces/{namespace}/workloads/usage","ves.io.schema.views.workload.CustomDataAPI.Usage"]':
 		"container_services",
+	'["POST","/api/device-intelligence/custom/namespaces/{namespace}/di_rules","ves.io.schema.shape.device_intelligence.di_rule.CustomAPI.DeployDeviceIntelligenceRules"]':
+		"shape",
 	'["POST","/api/device-intelligence/namespaces/system/device-intelligence/addon/subscribe","ves.io.schema.shape.device_intelligence.subscription.CustomAPI.Subscribe"]':
 		"shape",
 	'["POST","/api/device-intelligence/namespaces/system/device-intelligence/addon/unsubscribe","ves.io.schema.shape.device_intelligence.subscription.CustomAPI.Unsubscribe"]':
@@ -36554,9 +36587,9 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 		"shape",
 	'["POST","/api/device-intelligence/namespaces/{namespace}/devices","ves.io.schema.shape.device_intelligence.CustomAPI.ListDevices"]':
 		"shape",
-	'["POST","/api/device-intelligence/namespaces/{namespace}/devices/{device_id}/history","ves.io.schema.shape.device_intelligence.CustomAPI.GetDeviceHistory"]':
+	'["POST","/api/device-intelligence/namespaces/{namespace}/devices/device-history","ves.io.schema.shape.device_intelligence.CustomAPI.GetDeviceHistory"]':
 		"shape",
-	'["POST","/api/device-intelligence/namespaces/{namespace}/devices/{device_id}/summary","ves.io.schema.shape.device_intelligence.CustomAPI.GetDeviceSummary"]':
+	'["POST","/api/device-intelligence/namespaces/{namespace}/devices/device-summary","ves.io.schema.shape.device_intelligence.CustomAPI.GetDeviceSummary"]':
 		"shape",
 	'["POST","/api/discovery/namespaces/{namespace}/suggest-values","ves.io.schema.discovery_cloud.CustomAPI.SuggestValues"]':
 		"other",
@@ -36811,9 +36844,15 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 		"shape",
 	'["POST","/api/shape/alerts/namespaces/{namespace}/alert_templates/{name}/clone","ves.io.schema.shape.brmalerts.alert_template.CustomAPI.Clone"]':
 		"shape",
+	'["POST","/api/shape/bot/custom/namespaces/{namespace}/bot_allowlist_policys/{name}/deploy","ves.io.schema.shape.bot_defense.bot_allowlist_policy.CustomAPI.Deploy"]':
+		"shape",
 	'["POST","/api/shape/bot/custom/namespaces/{namespace}/bot_detection_rules","ves.io.schema.shape.bot_defense.threat_intelligence.bot_detection_rule.CustomAPI.DeployBotDetectionRules"]':
 		"shape",
 	'["POST","/api/shape/bot/custom/namespaces/{namespace}/bot_detection_rules/draft","ves.io.schema.shape.bot_defense.threat_intelligence.bot_detection_rule.CustomAPI.SaveDraft"]':
+		"shape",
+	'["POST","/api/shape/bot/custom/namespaces/{namespace}/bot_endpoint_policys/{name}/deploy","ves.io.schema.shape.bot_defense.bot_endpoint_policy.CustomAPI.Deploy"]':
+		"shape",
+	'["POST","/api/shape/bot/custom/namespaces/{namespace}/bot_network_policys/{name}/deploy","ves.io.schema.shape.bot_defense.bot_network_policy.CustomAPI.Deploy"]':
 		"shape",
 	'["POST","/api/shape/bot/namespaces/system/bot-defense/addon/subscribe","ves.io.schema.shape.bot_defense.subscription.CustomAPI.Subscribe_post"]':
 		"shape",
@@ -36821,7 +36860,11 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 		"shape",
 	'["POST","/api/shape/bot/namespaces/system/reporting/peers/check","ves.io.schema.shape.bot_defense.reporting.CustomAPI.PeerStatusCheck"]':
 		"shape",
+	'["POST","/api/shape/bot/namespaces/{namespace}/bot_fullsite_policys","ves.io.schema.shape.bot_defense.bot_fullsite_policy.API.Create"]':
+		"shape",
 	'["POST","/api/shape/bot/namespaces/{namespace}/bot_infrastructures","ves.io.schema.shape.bot_defense.bot_infrastructure.API.Create"]':
+		"shape",
+	'["POST","/api/shape/bot/namespaces/{namespace}/bot_infrastructures/get_infra_deployment_status","ves.io.schema.shape.bot_defense.bot_infrastructure.CustomAPI.GetInfraDeploymentStatus"]':
 		"shape",
 	'["POST","/api/shape/bot/namespaces/{namespace}/bot_infrastructures/{name}/policies","ves.io.schema.shape.bot_defense.bot_infrastructure.CustomAPI.DeployPoliciesToBotInfra"]':
 		"shape",
@@ -37084,7 +37127,13 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 		"shape",
 	'["POST","/api/shape/csd/namespaces/{namespace}/scripts/{id}/approval-status","ves.io.schema.shape.client_side_defense.CustomAPI.UpdateScriptApprovalStatus"]':
 		"shape",
+	'["POST","/api/shape/csd/namespaces/{namespace}/scripts/{id}/cookie-operations","ves.io.schema.shape.client_side_defense.CustomAPI.ListCookieOperationsByScript"]':
+		"shape",
+	'["POST","/api/shape/csd/namespaces/{namespace}/scripts/{id}/dom-mutations","ves.io.schema.shape.client_side_defense.CustomAPI.ListDomMutationsByScript"]':
+		"shape",
 	'["POST","/api/shape/csd/namespaces/{namespace}/scripts/{id}/readStatus","ves.io.schema.shape.client_side_defense.CustomAPI.UpdateScriptReadStatus"]':
+		"shape",
+	'["POST","/api/shape/csd/namespaces/{namespace}/scripts/{id}/storage-operations","ves.io.schema.shape.client_side_defense.CustomAPI.ListStorageOperationsByScript"]':
 		"shape",
 	'["POST","/api/shape/csd/namespaces/{namespace}/scripts/{script_id}/affectedUsers","ves.io.schema.shape.client_side_defense.CustomAPI.ListAffectedUsers"]':
 		"shape",
@@ -37263,6 +37312,7 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 		"support",
 	'["POST","/api/web/namespaces/{namespace}/customer_supports","ves.io.schema.customer_support.API.Create"]':
 		"support",
+	'["POST","/api/web/namespaces/{namespace}/entitlements","ves.io.schema.entitlement.API.Create"]': "other",
 	'["POST","/api/web/namespaces/{namespace}/managed_tenants","ves.io.schema.tenant_management.managed_tenant.API.Create"]':
 		"tenant_and_identity",
 	'["POST","/api/web/namespaces/{namespace}/quotas","ves.io.schema.quota.API.Create"]': "billing_and_usage",
@@ -37314,6 +37364,7 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 	'["PUT","/api/config/dns/namespaces/{namespace}/dns_zones/{name}","ves.io.schema.dns_zone.API.Replace"]': "dns",
 	'["PUT","/api/config/dns/namespaces/{namespace}/geo_location_sets/{name}","ves.io.schema.geo_location_set.API.Replace"]':
 		"virtual",
+	'["PUT","/api/config/namespaces/{namespace}/acme_issuers/{name}","ves.io.schema.acme_issuer.API.Replace"]': "other",
 	'["PUT","/api/config/namespaces/{namespace}/advertise_policys/{name}","ves.io.schema.advertise_policy.API.Replace"]':
 		"network",
 	'["PUT","/api/config/namespaces/{namespace}/alert_policys/{name}","ves.io.schema.alert_policy.API.Replace"]':
@@ -37335,8 +37386,6 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 	'["PUT","/api/config/namespaces/{namespace}/app_settings/{name}","ves.io.schema.app_setting.API.Replace"]':
 		"service_mesh",
 	'["PUT","/api/config/namespaces/{namespace}/app_types/{name}","ves.io.schema.app_type.API.Replace"]': "service_mesh",
-	'["PUT","/api/config/namespaces/{namespace}/application_profiless/{name}","ves.io.schema.bigcne.application_profiles.API.Replace"]':
-		"bigip",
 	'["PUT","/api/config/namespaces/{namespace}/authentications/{name}","ves.io.schema.authentication.API.Replace"]':
 		"tenant_and_identity",
 	'["PUT","/api/config/namespaces/{namespace}/authorization_servers/{name}","ves.io.schema.authorization_server.API.Replace"]':
@@ -37575,6 +37624,8 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 		"shape",
 	'["PUT","/api/shape/bot/namespaces/{namespace}/bot_endpoint_policys/{name}","ves.io.schema.shape.bot_defense.bot_endpoint_policy.API.Replace"]':
 		"shape",
+	'["PUT","/api/shape/bot/namespaces/{namespace}/bot_fullsite_policys/{name}","ves.io.schema.shape.bot_defense.bot_fullsite_policy.API.Replace"]':
+		"shape",
 	'["PUT","/api/shape/bot/namespaces/{namespace}/bot_infrastructures/{name}","ves.io.schema.shape.bot_defense.bot_infrastructure.API.Replace"]':
 		"shape",
 	'["PUT","/api/shape/bot/namespaces/{namespace}/bot_infrastructures/{name}/apply-certificate","ves.io.schema.shape.bot_defense.bot_infrastructure.CustomAPI.ApplyCertificate"]':
@@ -37648,6 +37699,8 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 		"tenant_and_identity",
 	'["PUT","/api/web/namespaces/system/user/settings/request_initial_access","ves.io.schema.user.setting.CustomAPI.RequestInitialAccess"]':
 		"tenant_and_identity",
+	'["PUT","/api/web/namespaces/system/user/settings/time_zone","ves.io.schema.user.setting.CustomAPI.SetTimeZone"]':
+		"tenant_and_identity",
 	'["PUT","/api/web/namespaces/system/user/settings/view_preference","ves.io.schema.user.setting.CustomAPI.SetViewPreference"]':
 		"tenant_and_identity",
 	'["PUT","/api/web/namespaces/{namespace}/addon_subscriptions/{name}","ves.io.schema.pbac.addon_subscription.API.Replace"]':
@@ -37660,6 +37713,7 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 		"tenant_and_identity",
 	'["PUT","/api/web/namespaces/{namespace}/contacts/{name}","ves.io.schema.contact.API.Replace"]':
 		"tenant_and_identity",
+	'["PUT","/api/web/namespaces/{namespace}/entitlements/{name}","ves.io.schema.entitlement.API.Replace"]': "other",
 	'["PUT","/api/web/namespaces/{namespace}/managed_tenants/{name}","ves.io.schema.tenant_management.managed_tenant.API.Replace"]':
 		"tenant_and_identity",
 	'["PUT","/api/web/namespaces/{namespace}/quotas/{name}","ves.io.schema.quota.API.Replace"]': "billing_and_usage",
@@ -37674,11 +37728,10 @@ export const API_PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
 };
 export const API_PUBLIC_CATEGORIES: Readonly<Record<string, string>> = {
 	"access-logs": "observability",
+	"acme-issuers": "other",
 	"active-alert-policies": "tenant_and_identity",
 	"active-network-policies": "tenant_and_identity",
 	"active-service-policies": "tenant_and_identity",
-	"active-sessions": "other",
-	"active-sessions-terminate": "other",
 	"addon-services": "marketplace",
 	"addon-services-activation-status": "marketplace",
 	"addon-services-all-activation-status": "marketplace",
@@ -37733,8 +37786,6 @@ export const API_PUBLIC_CATEGORIES: Readonly<Record<string, string>> = {
 	"app-settings": "service_mesh",
 	"app-types": "service_mesh",
 	"application-inventory": "tenant_and_identity",
-	"application-profiless": "bigip",
-	"associated-objects": "other",
 	"audit-logs": "observability",
 	authentications: "tenant_and_identity",
 	"authorization-servers": "tenant_and_identity",
@@ -37753,6 +37804,7 @@ export const API_PUBLIC_CATEGORIES: Readonly<Record<string, string>> = {
 	"bot-bot-allowlist-policys": "shape",
 	"bot-bot-detection-rules": "shape",
 	"bot-bot-endpoint-policys": "shape",
+	"bot-bot-fullsite-policys": "shape",
 	"bot-bot-infrastructures": "shape",
 	"bot-bot-network-policys": "shape",
 	"bot-defense-app-infrastructures": "bot_and_threat_defense",
@@ -37844,13 +37896,18 @@ export const API_PUBLIC_CATEGORIES: Readonly<Record<string, string>> = {
 	"dc-cluster-groups": "network",
 	delete: "users",
 	"device-intelligence": "shape",
+	"device-intelligence-custom": "shape",
+	"device-intelligence-custom-deployments-pending": "shape",
+	"device-intelligence-device-history": "shape",
 	"device-intelligence-device-intelligence-addon-subscribe": "shape",
 	"device-intelligence-device-intelligence-addon-unsubscribe": "shape",
+	"device-intelligence-device-summary": "shape",
 	"device-intelligence-devices-multi-account": "shape",
 	"device-intelligence-devices-risk-score-distribution": "shape",
 	"device-intelligence-history": "shape",
 	"device-intelligence-summary": "shape",
 	"device-intelligence-transactions-high-risk": "shape",
+	"di-rules": "shape",
 	discovery: "other",
 	discoverys: "api",
 	"dns-compliance-checkss": "dns",
@@ -37869,6 +37926,7 @@ export const API_PUBLIC_CATEGORIES: Readonly<Record<string, string>> = {
 	"dns-dns-zone-import-bind-create": "dns",
 	"dns-dns-zone-import-bind-validate": "dns",
 	"dns-dns-zone-initiate-zone-transfer": "dns",
+	"dns-dns-zone-namespace-rbac": "dns",
 	"dns-dns-zones": "dns",
 	"dns-dns-zones-rrsets": "dns",
 	"dns-domains": "dns",
@@ -37883,8 +37941,10 @@ export const API_PUBLIC_CATEGORIES: Readonly<Record<string, string>> = {
 	"dns-zone-file-export": "dns",
 	"download-certificates": "api",
 	"dynamic-data": "tenant_and_identity",
+	"dynamic-default-values": "tenant_and_identity",
 	endpoints: "service_mesh",
 	"enhanced-firewall-policys": "virtual",
+	entitlements: "other",
 	escalate: "support",
 	evaluate: "api",
 	"evaluate-api-access": "tenant_and_identity",
@@ -37925,7 +37985,6 @@ export const API_PUBLIC_CATEGORIES: Readonly<Record<string, string>> = {
 	ike1s: "network",
 	ike2s: "network",
 	"implicit-labels": "users",
-	incidents: "virtual",
 	"incidents-aggregation": "virtual",
 	"incidents-scroll": "virtual",
 	infraprotect: "ddos",
@@ -38072,7 +38131,6 @@ export const API_PUBLIC_CATEGORIES: Readonly<Record<string, string>> = {
 	"observability-connector-observability-subscribe": "observability",
 	"observability-connector-observability-unsubscribe": "observability",
 	"observability-synthetic-monitor": "observability",
-	"oidc-oauth-discovery": "tenant_and_identity",
 	"operate-sites-vpm-debug-change-password": "support",
 	"operate-sites-vpm-debug-global-allow-f5-ssh": "support",
 	"operate-sites-vpm-debug-global-check-debug-info-collection": "support",
@@ -38165,6 +38223,8 @@ export const API_PUBLIC_CATEGORIES: Readonly<Record<string, string>> = {
 	"report-list-reports-history-waap": "statistics",
 	reports: "statistics",
 	"request-logs": "dns",
+	retry: "certificates",
+	revoke: "certificates",
 	"revoke-global-kubeconfigs": "sites",
 	roles: "tenant_and_identity",
 	routes: "network",
@@ -38232,8 +38292,11 @@ export const API_PUBLIC_CATEGORIES: Readonly<Record<string, string>> = {
 	"shape-bot-consumption-summary": "shape",
 	"shape-bot-csr": "shape",
 	"shape-bot-custom": "shape",
+	"shape-bot-custom-deploy": "shape",
 	"shape-bot-custom-deployments": "shape",
+	"shape-bot-custom-details": "shape",
 	"shape-bot-custom-draft": "shape",
+	"shape-bot-custom-stats": "shape",
 	"shape-bot-custom-summary": "shape",
 	"shape-bot-defense-instances": "bot_and_threat_defense",
 	"shape-bot-deployment-history": "shape",
@@ -38244,6 +38307,7 @@ export const API_PUBLIC_CATEGORIES: Readonly<Record<string, string>> = {
 	"shape-bot-endpoint-summary": "shape",
 	"shape-bot-endpoints": "shape",
 	"shape-bot-generate-csr": "shape",
+	"shape-bot-get-infra-deployment-status": "shape",
 	"shape-bot-history": "shape",
 	"shape-bot-insight-credential-stuffing-attack": "shape",
 	"shape-bot-insight-event-bad-bot-reduction": "shape",
@@ -38258,6 +38322,7 @@ export const API_PUBLIC_CATEGORIES: Readonly<Record<string, string>> = {
 	"shape-bot-malicious-transactions-ip": "shape",
 	"shape-bot-malicious-transactions-os": "shape",
 	"shape-bot-malicious-transactions-ua": "shape",
+	"shape-bot-mitigation-handling-status": "shape",
 	"shape-bot-policies": "shape",
 	"shape-bot-regions": "shape",
 	"shape-bot-reporting-endpoint-summary": "shape",
@@ -38305,6 +38370,8 @@ export const API_PUBLIC_CATEGORIES: Readonly<Record<string, string>> = {
 	"shape-bot-subscribe": "shape",
 	"shape-bot-template": "shape",
 	"shape-bot-top-endpoints": "shape",
+	"shape-bot-top-known-bots-allowed": "shape",
+	"shape-bot-top-known-bots-denied": "shape",
 	"shape-bot-top-latency-overview": "shape",
 	"shape-bot-top-latency-overview-apps": "shape",
 	"shape-bot-top-malicious-asorg": "shape",
@@ -38347,7 +38414,9 @@ export const API_PUBLIC_CATEGORIES: Readonly<Record<string, string>> = {
 	"shape-csd-analysis": "shape",
 	"shape-csd-approval-status": "shape",
 	"shape-csd-behaviors": "shape",
+	"shape-csd-cookie-operations": "shape",
 	"shape-csd-dashboard": "shape",
+	"shape-csd-dom-mutations": "shape",
 	"shape-csd-formFields": "shape",
 	"shape-csd-init": "shape",
 	"shape-csd-inline": "shape",
@@ -38356,6 +38425,7 @@ export const API_PUBLIC_CATEGORIES: Readonly<Record<string, string>> = {
 	"shape-csd-networkInteractions": "shape",
 	"shape-csd-overview": "shape",
 	"shape-csd-readStatus": "shape",
+	"shape-csd-storage-operations": "shape",
 	"shape-csd-subscribe": "shape",
 	"shape-csd-unsubscribe": "shape",
 	"shape-dip-app-provision": "shape",
@@ -38391,6 +38461,7 @@ export const API_PUBLIC_CATEGORIES: Readonly<Record<string, string>> = {
 	"site-metrics": "sites",
 	"site-node": "sites",
 	"site-pods-metrics": "sites",
+	"site-signaturess": "other",
 	"site-status": "sites",
 	"site-v1": "sites",
 	"site-v1-configmaps": "sites",
@@ -38453,6 +38524,7 @@ export const API_PUBLIC_CATEGORIES: Readonly<Record<string, string>> = {
 	"ticket-tracking-systems-jira-projects-issue-types": "support",
 	"ticket-tracking-systems-validate-ticket-tracking-system": "support",
 	tokens: "users",
+	"top-virtual-servers": "other",
 	"topology-site": "sites",
 	"topology-site-networks": "sites",
 	"tpm-api-keys": "bot_and_threat_defense",
@@ -38488,6 +38560,7 @@ export const API_PUBLIC_CATEGORIES: Readonly<Record<string, string>> = {
 	"user-settings-idm-enable": "tenant_and_identity",
 	"user-settings-image": "tenant_and_identity",
 	"user-settings-request-initial-access": "tenant_and_identity",
+	"user-settings-time-zone": "tenant_and_identity",
 	"user-settings-view-preference": "tenant_and_identity",
 	"validate-config": "sites",
 	"validate-rules": "tenant_and_identity",

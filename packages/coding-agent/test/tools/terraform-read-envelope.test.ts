@@ -70,7 +70,7 @@ test("first resolver call preserves malformed raw paths for canonical rejection"
 		"/documentation/resources/../fixture/index.md?view=context",
 		"/documentation/resources/%2e%2e/fixture/index.md?view=context",
 	]) {
-		const request = "xcsh://terraform-documentation" + path;
+		const request = `xcsh://terraform-documentation${path}`;
 		let seen = "";
 		await expect(
 			terraformReadEnvelope(request, async uri => {

@@ -24,7 +24,7 @@ function fixture() {
 		["case", "case", [rule(["gre"], false)], true],
 		["unknown", "unknown", [rule(["GRE"])], false],
 	] as const) {
-		insert.run("resources", "fixture", name, path, "schema-" + name, "Tunnel protocol.");
+		insert.run("resources", "fixture", name, path, `schema-${name}`, "Tunnel protocol.");
 		db.prepare("INSERT INTO terraform_documents VALUES(?,?,?,?)").run(
 			path,
 			null,
@@ -36,7 +36,7 @@ function fixture() {
 					{
 						schema_path: [name],
 						document_id: path,
-						anchor: "schema-" + name,
+						anchor: `schema-${name}`,
 						enum_validators: evidence,
 						enum_extraction_complete: complete,
 					},
@@ -108,7 +108,7 @@ test("identical projection evidence deduplicates and conflicting evidence fails"
 		db.exec(
 			"INSERT INTO terraform_destinations VALUES('resources','fixture','protocol','p','schema-protocol','Protocol')",
 		);
-		for (const value of [true, conflict ? false : true])
+		for (const value of [true, !conflict])
 			db.prepare("INSERT INTO terraform_documents VALUES(?)").run(
 				JSON.stringify({
 					provider_type: "resources",
@@ -164,7 +164,7 @@ test("complete scoped enum lookup seeks both value indexes", () => {
 	});
 	searchPropertyEnumValue(observed, "GRE", { providerType: "resources", providerName: "fixture" });
 	expect(sql).toContain("INDEXED BY property_enum_exact");
-	const plan = db.query("EXPLAIN QUERY PLAN " + sql).all(...(args as any[])) as { detail: string }[];
+	const plan = db.query(`EXPLAIN QUERY PLAN ${sql}`).all(...(args as any[])) as { detail: string }[];
 	expect(plan.some(row => row.detail.includes("property_enum_exact") && row.detail.includes("SEARCH"))).toBe(true);
 	expect(plan.some(row => row.detail.includes("property_enum_fold") && row.detail.includes("SEARCH"))).toBe(true);
 	db.close();

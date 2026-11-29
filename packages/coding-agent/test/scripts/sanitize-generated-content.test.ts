@@ -197,3 +197,28 @@ describe("generated-content sanitization", () => {
 		expect(sanitizePublicIpv4Examples(source)).toBe(source);
 	});
 });
+
+it("preserves canonical certificate issuer API identifiers without allowing placeholder identities", () => {
+	const references = [
+		'["DELETE","/api/config/namespaces/{namespace}/acme_issuers/{name}","ves.io.schema.acme_issuer.API.Delete"]',
+		'["GET","/api/config/namespaces/{namespace}/acme_issuers","ves.io.schema.acme_issuer.API.List"]',
+		'["GET","/api/config/namespaces/{namespace}/acme_issuers/{name}","ves.io.schema.acme_issuer.API.Get"]',
+		'["POST","/api/config/namespaces/{namespace}/acme_issuers","ves.io.schema.acme_issuer.API.Create"]',
+		'["PUT","/api/config/namespaces/{namespace}/acme_issuers/{name}","ves.io.schema.acme_issuer.API.Replace"]',
+		'"acme-issuers": "other"',
+	].join("\n");
+	expect(countAcmePlaceholderOccurrences(references)).toBe(0);
+	expect(sanitizeAcmePlaceholders(references)).toBe(references);
+	const identities = "tenant=ACME company=Acme hostname=acme-issuers.example.com";
+	expect(countAcmePlaceholderOccurrences(`${references}\n${identities}`)).toBe(3);
+	expect(sanitizeAcmePlaceholders(`${references}\n${identities}`)).toBe(
+		`${references}\ntenant=Example company=Example hostname=example-issuers.example.com`,
+	);
+	for (const value of [
+		'"acme-issuers-corp": "tenant"',
+		"ves.io.schema.acme_issuer_tenant.API.Get",
+		"/acme_issuers.example.com",
+	]) {
+		expect(countAcmePlaceholderOccurrences(value)).toBe(1);
+	}
+});

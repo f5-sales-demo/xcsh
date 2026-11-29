@@ -233,7 +233,10 @@ export async function loadIntegrationHandles(
 ): Promise<IntegrationHandle<unknown>[]> {
 	await preloadPluginRoots(home, cwd);
 	const loaded = await discoverAndLoadExtensions([], cwd, undefined, [], home);
-	if (loaded.errors.length) throw new Error(`Unable to load ${loaded.errors.length} plugin extension(s)`);
+	if (loaded.errors.length) {
+		const details = loaded.errors.map(({ path, error }) => `${path}: ${error}`).join("\n");
+		throw new Error(`Unable to load ${loaded.errors.length} plugin extension(s):\n${details}`);
+	}
 	return loaded.extensions.flatMap(extension => [...extension.integrations.values()]);
 }
 

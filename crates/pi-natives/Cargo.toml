@@ -16,7 +16,8 @@ workspace = true
 openssl = { version = "=0.10.81", features = ["vendored"] }
 zeroize = "=1.9.1"
 openssl-sys = "=0.9.117"
-mimalloc = "=0.1.52"
+# Compiled Bun loads this addon after startup, so allocator TLS must be dynamic.
+mimalloc = { version = "=0.1.52", features = ["local_dynamic_tls"] }
 tokio = { version = "=1.53.1", features = ["full"] }
 tokio-util = { version = "=0.7.19", features = ["full"] }
 napi = { version = "=3.13.0", features = ["napi10", "tokio_rt", "tokio_time"] }

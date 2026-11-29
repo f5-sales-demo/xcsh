@@ -256,7 +256,7 @@ test("registered descriptors and fallback share XC-API thin themed frames and st
 				);
 				expect(plain(c.render(40))).toContain("running");
 				c.updateResult({
-					content: [{ type: "text", text: "Complete corrective guidance\n".repeat(300) + "FINAL_ERROR_DETAIL" }],
+					content: [{ type: "text", text: `${"Complete corrective guidance\n".repeat(300)}FINAL_ERROR_DETAIL` }],
 					isError: true,
 				});
 				c.setExpanded(true);

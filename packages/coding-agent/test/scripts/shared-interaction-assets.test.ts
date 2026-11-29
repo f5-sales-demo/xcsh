@@ -14,7 +14,7 @@ async function fixture() {
 	const source = path.join(root, "source"),
 		target = path.join(root, "target");
 	await mkdir(source);
-	for (const name of SHARED_MODULES) await writeFile(path.join(source, name + ".ts"), "export const value = 1;\n");
+	for (const name of SHARED_MODULES) await writeFile(path.join(source, `${name}.ts`), "export const value = 1;\n");
 	return { source, target };
 }
 describe("packaged shared interaction assets", () => {

@@ -8,10 +8,13 @@ import { createGzip, gzipSync } from "node:zlib";
 import tar from "tar-stream";
 import {
 	buildDocumentationIndex,
+	createDocumentationIndexPin,
 	parseDocumentationReleasePin,
 	verifyDocumentationRelease,
 	verifyPrebuiltDocumentationAssets,
 } from "../../src/internal-urls/documentation-snapshot";
+
+import { QMD_VERSION } from "../../src/internal-urls/qmd-version";
 
 function sha256(value: Uint8Array | string): string {
 	return createHash("sha256").update(value).digest("hex");
@@ -303,7 +306,7 @@ async function fixture(
 				asset_count: assets.length,
 				source_roots: Object.keys(JSON.parse(manifest.toString()).source_roots),
 			},
-			index: { qmd_version: "2.8.3", fingerprint: "pending", sha256: "pending", size_bytes: 0 },
+			index: { qmd_version: QMD_VERSION, fingerprint: "pending", sha256: "pending", size_bytes: 0 },
 		},
 		archivePath: path.join(root, "html-to-markdown-content.tar.gz"),
 	};
@@ -313,6 +316,14 @@ describe("offline documentation release", () => {
 	let root: string;
 	afterEach(async () => {
 		if (root) await rm(root, { recursive: true, force: true });
+	});
+
+	it("rejects stale QMD producer identities", async () => {
+		root = await mkdtemp(path.join(os.tmpdir(), "xcsh-doc-release-"));
+		const { pin } = await fixture(root);
+		expect(() => parseDocumentationReleasePin({ ...pin, index: { ...pin.index, qmd_version: "0.0.0" } })).toThrow(
+			"documentation QMD version is invalid",
+		);
 	});
 
 	it("accepts partition-refresh aliases with validated provenance", async () => {
@@ -596,12 +607,7 @@ describe("offline documentation release", () => {
 		const index = await buildDocumentationIndex(verified, indexPath);
 		const completePin = parseDocumentationReleasePin({
 			...pin,
-			index: {
-				qmd_version: "2.8.3",
-				fingerprint: index.fingerprint,
-				sha256: index.sha256,
-				size_bytes: index.sizeBytes,
-			},
+			index: createDocumentationIndexPin(index),
 		});
 		const generated = path.join(root, "generated");
 		await mkdir(generated);

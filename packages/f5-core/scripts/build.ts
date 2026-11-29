@@ -73,4 +73,4 @@ try {
 const receiptText = readFileSync(path.join(directory, "src/api-spec-index.generated.ts"), "utf8");
 const receipt = /export const SPECIFICATION_RECEIPT = ([\s\S]+) as const;/.exec(receiptText)?.[1];
 if (!receipt) throw new Error("Specification receipt missing");
-writeFileSync(path.join(directory, "dist/specification.receipt.json"), receipt + "\n");
+writeFileSync(path.join(directory, "dist/specification.receipt.json"), `${receipt}\n`);
