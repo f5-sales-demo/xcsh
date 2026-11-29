@@ -90,7 +90,7 @@ describe("agentLoop with AgentMessage", () => {
 				executed.push(id);
 				if (id === "one") queue.push(reply);
 				expect(signal?.aborted).toBe(false);
-				return { content: [{ type: "text", text: "Complete " + id }], details: {} };
+				return { content: [{ type: "text", text: `Complete ${id}` }], details: {} };
 			},
 		};
 		let calls = 0;

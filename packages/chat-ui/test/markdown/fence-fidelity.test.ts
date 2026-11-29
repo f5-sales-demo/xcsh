@@ -24,7 +24,7 @@ test("open fences close using their own delimiter and length", () => {
 });
 test("partial table text inside code is never held", () => {
 	const source = "~~~text\n| a | b |\n|-";
-	expect(softCloseForStreaming(source)).toBe(source + "\n~~~");
+	expect(softCloseForStreaming(source)).toBe(`${source}\n~~~`);
 	expect(renderMarkdown(source)).toContain("| a | b |");
 });
 

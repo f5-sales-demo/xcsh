@@ -24,6 +24,6 @@ test("long ownership labels remain complete rather than silently clipped", () =>
 	const segment = "a".repeat(500);
 	const evidence = { ...reference, scope_path: [segment] };
 	const hint = referenceOwnershipHint(evidence, [segment, "namespace"]);
-	expect(hint).toContain(segment + ".namespace");
+	expect(hint).toContain(`${segment}.namespace`);
 	expect(hint).toContain("receipt-pinned-schema-identity");
 });

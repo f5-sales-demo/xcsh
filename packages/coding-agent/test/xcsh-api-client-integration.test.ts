@@ -126,7 +126,7 @@ describe("ContextService API client integration", () => {
 			const client = service.getApiClient();
 			expect(client).not.toBeNull();
 			await client!.listNamespaces();
-			expect(capturedAuthHeader).toBe("APIToken " + INTEGRATION_TEST_CONTEXT.apiToken);
+			expect(capturedAuthHeader).toBe(`APIToken ${INTEGRATION_TEST_CONTEXT.apiToken}`);
 		} finally {
 			globalThis.fetch = originalFetch;
 		}
@@ -155,7 +155,7 @@ describe("ContextService API client integration", () => {
 			const client = service.getApiClient();
 			expect(client).not.toBeNull();
 			await client!.listNamespaces();
-			expect(capturedAuthHeader).toBe("APIToken " + INTEGRATION_TEST_CONTEXT_STAGING.apiToken);
+			expect(capturedAuthHeader).toBe(`APIToken ${INTEGRATION_TEST_CONTEXT_STAGING.apiToken}`);
 		} finally {
 			globalThis.fetch = originalFetch;
 		}

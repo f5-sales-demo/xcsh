@@ -217,6 +217,7 @@ async function injectTimelineObserver(panel: Page): Promise<void> {
 					t_ms: g.performance.now() - base,
 					className: gutter?.className ?? "",
 					// `||` (not `??`): innerText can be "" for a not-yet-laid-out node → fall back to textContent.
+					// biome-ignore lint/performance/useDomNodeTextContent: The observation measures rendered output; textContent is only the pre-layout fallback.
 					body: body?.innerText || body?.textContent || "",
 				});
 			}

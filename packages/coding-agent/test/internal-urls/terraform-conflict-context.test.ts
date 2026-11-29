@@ -117,7 +117,7 @@ test("cross-document peers remain typed links and long recovery paths cannot abo
 		db.query("UPDATE terraform_destinations SET path=? WHERE anchor=?").run("other.md", "schema-replace");
 		db.query("UPDATE terraform_sections SET path=? WHERE anchor=?").run("other.md", "schema-replace");
 		expect(terraformConflictContext(db, "doc.md", "schema-preserve")).toBe("");
-		const long = "x".repeat(1900) + ".md";
+		const long = `${"x".repeat(1900)}.md`;
 		db.query("UPDATE terraform_relationships SET path=?,target_path=?").run(long, long);
 		db.query("UPDATE terraform_destinations SET path=?").run(long);
 		db.query("UPDATE terraform_sections SET path=?").run(long);

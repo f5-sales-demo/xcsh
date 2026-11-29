@@ -24,7 +24,7 @@ export async function requestOpenAIImage(
 	signal?: AbortSignal,
 ): Promise<GeneratedOpenAIImage | undefined> {
 	const root = baseUrl.replace(/\/+$/, "").replace(/\/(?:openai\/)?v1$/, "");
-	const headers = { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" };
+	const headers = { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
 	const post = (path: string, body: unknown) =>
 		fetch(root + path, {
 			method: "POST",
@@ -68,7 +68,7 @@ export async function requestOpenAIImage(
 			rejection.detail.startsWith("Direct API passthrough is disabled.")
 		) {
 			// This is a definite pre-execution rejection, so native fallback does not replay a generation.
-			const models = await read(await fetch(root + "/api/v1/images/models", { headers, signal }));
+			const models = await read(await fetch(`${root}/api/v1/images/models`, { headers, signal }));
 			const supported = Array.isArray(models) ? models.map(model => model.id) : [];
 			if (!supported.includes(request.model))
 				throw new Error("Gateway native images do not support the requested OpenAI model");
@@ -82,10 +82,10 @@ export async function requestOpenAIImage(
 			);
 			const url = Array.isArray(native) && typeof native[0]?.url === "string" ? native[0].url : undefined;
 			if (!url) throw new Error("Gateway native images returned no asset");
-			const asset = new URL(url, root + "/");
+			const asset = new URL(url, `${root}/`);
 			const id = /\/api\/v1\/files\/([A-Za-z0-9_-]+)\/content$/.exec(asset.pathname)?.[1];
 			if (asset.origin !== new URL(root).origin || !id) throw new Error("Gateway image asset identity is invalid");
-			const metadata: any = await read(await fetch(root + "/api/v1/files/" + id, { headers, signal }));
+			const metadata: any = await read(await fetch(`${root}/api/v1/files/${id}`, { headers, signal }));
 			const model = metadata?.meta?.data?.model;
 			if (typeof model !== "string" || !supported.includes(model))
 				throw new Error("Gateway image model receipt is missing");

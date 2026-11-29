@@ -67,7 +67,7 @@ describe("ordinary native document smoke candidate and failure evidence", () => 
 		}
 	});
 	test("caps retained output and rejects truncated native evidence", async () => {
-		const output = "Method: markit\nSynthetic document content.\n" + "x".repeat(70_000);
+		const output = `Method: markit\nSynthetic document content.\n${"x".repeat(70_000)}`;
 		const run = await runFixture(output);
 		let retained: string | undefined;
 		try {

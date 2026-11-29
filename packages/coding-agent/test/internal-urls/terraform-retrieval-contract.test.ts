@@ -1077,13 +1077,10 @@ test("provider ownership preserves stateful and stateless resource modifiers", (
 	const names = ["http_loadbalancer", "workload"];
 	for (const modifier of ["stateless-service", "stateless service", "stateful-service", "stateful service"]) {
 		expect(
-			terraformProviderMention(
-				"Find HTTP load balancer TLS on a Terraform workload " + modifier + " resource",
-				names,
-			),
+			terraformProviderMention(`Find HTTP load balancer TLS on a Terraform workload ${modifier} resource`, names),
 		).toBe("workload");
 		expect(
-			terraformProviderMention("For a workload " + modifier + " resource, locate HTTP load balancer TLS", names),
+			terraformProviderMention(`For a workload ${modifier} resource, locate HTTP load balancer TLS`, names),
 		).toBe("workload");
 	}
 	expect(
@@ -1106,7 +1103,7 @@ test("resource modifier examples and rejected owners cannot capture identity", (
 test("unparenthesized examples and rejected modifier owners preserve identity", () => {
 	for (const word of ["for example", "instead of", "rather than", "such as"])
 		expect(
-			terraformProviderMention("Locate HTTP load balancer TLS, " + word + " a workload stateless service resource", [
+			terraformProviderMention(`Locate HTTP load balancer TLS, ${word} a workload stateless service resource`, [
 				"http_loadbalancer",
 				"workload",
 			]),
@@ -1116,7 +1113,7 @@ test("unparenthesized examples and rejected modifier owners preserve identity", 
 test("abbreviated provider examples cannot capture identity", () => {
 	for (const modifier of ["stateless service", "stateful-service"])
 		expect(
-			terraformProviderMention("Locate HTTP load balancer TLS, e.g. a workload " + modifier + " resource", [
+			terraformProviderMention(`Locate HTTP load balancer TLS, e.g. a workload ${modifier} resource`, [
 				"http_loadbalancer",
 				"workload",
 			]),
@@ -1166,7 +1163,7 @@ test("lookup negation is verb-local and literal location field names remain vali
 	expect(propertyRequestedText("Without changing the resource, find data source output addresses")).toBe("addresses");
 	expect(propertyRequestedText("Do not use CDN, but find data source output addresses")).toBe("addresses");
 	for (const field of ["inside", "in", "within", "under"])
-		expect(propertyRequestedText("Find data source attribute " + field)).toBe(field);
+		expect(propertyRequestedText(`Find data source attribute ${field}`)).toBe(field);
 	expect(propertyRequestedText("Do not find data source output addresses. Find data source output domains")).toBe(
 		"domains",
 	);

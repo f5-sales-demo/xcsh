@@ -50,7 +50,7 @@ try {
 }
 `;
 	const child = Bun.spawn([process.execPath, "-e", code], {
-		cwd: import.meta.dir + "/..",
+		cwd: `${import.meta.dir}/..`,
 		stdout: "pipe",
 		stderr: "pipe",
 	});

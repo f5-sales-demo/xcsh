@@ -216,9 +216,9 @@ test("affirmative suffix comparison cannot select its documented negative", () =
 	const row = (field: string, description: string, score: number): RankedProperty => ({
 		provider_type: "resources",
 		provider_name: "fixture",
-		schema_path: "operator." + field,
+		schema_path: `operator.${field}`,
 		path: "documentation/resources/fixture/operator/index.md",
-		anchor: "schema-" + field,
+		anchor: `schema-${field}`,
 		description,
 		score,
 		coverage: 1,
@@ -257,9 +257,9 @@ test("field meanings preserve explicit multi-port scope and distinguish target v
 	const rows = ["port", "target_port"].map(field => ({
 		provider_type: "data-sources",
 		provider_name: "workload",
-		schema_path: "stateful_service.info." + field,
+		schema_path: `stateful_service.info.${field}`,
 		path: "fixture",
-		anchor: "schema-" + field,
+		anchor: `schema-${field}`,
 		description: field === "port" ? "Port the workload can be reached on." : "Port the workload is listening on.",
 	}));
 	const ranked = rankPropertyScope(

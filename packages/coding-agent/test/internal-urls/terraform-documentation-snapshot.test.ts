@@ -582,7 +582,7 @@ test("selected property blocks refine to direct fields without changing explicit
 		});
 		const field = ranked.find(row => row.anchor === "schema-origin_servers--public_ip--ip")!;
 		expect(field.score).toBe(0);
-		expect((await read(query)).content).toContain("Score: " + field.score);
+		expect((await read(query)).content).toContain(`Score: ${field.score}`);
 		expect((await read(query)).content).toContain("Narrowing choices");
 		expect((await read("configure public IP origin server block")).content).toContain("#section");
 		const selected = (await read("Select public IP origin server configuration")).content;
@@ -1958,7 +1958,7 @@ test("credential storage request heads select the documented clear representatio
 		doc.metadata.sections = fields.map(f => ({
 			...f,
 			document_id: doc.metadata.id,
-			anchor: "schema-" + f.schema_path.join("--"),
+			anchor: `schema-${f.schema_path.join("--")}`,
 			aliases: [],
 			relationships: [],
 			flags: ["optional"],
@@ -2108,18 +2108,18 @@ test("explicit reference scope uses verified ownership and preserves all caller 
 				}) as InternalUrl,
 			);
 		const scope = "provider_type=resources&provider_name=fixture&reference_scope=backend";
-		const exact = await read(scope + "&reference_member=name");
+		const exact = await read(`${scope}&reference_member=name`);
 		expect(exact.content).toContain("schema-value");
 		expect(exact.content).toContain("Verified reference member");
 		expect(exact.content).not.toContain("Selected leaf;");
 		expect(exact.size).toBeLessThanOrEqual(4096);
 		expect(exact.content).toContain("count or byte budget");
-		expect((await read(scope + "&task=troubleshooting")).content).toContain("No verified reference");
-		expect((await read(scope + "&reference_member=namespace")).content).toContain("No verified reference");
+		expect((await read(`${scope}&task=troubleshooting`)).content).toContain("No verified reference");
+		expect((await read(`${scope}&reference_member=namespace`)).content).toContain("No verified reference");
 		await expect(read("reference_scope=backend")).rejects.toThrow();
-		await expect(read(scope + "&reference_member=unsupported")).rejects.toThrow();
-		await expect(read(scope + "&view=hint")).rejects.toThrow();
-		await expect(read(scope + "&facet=task")).rejects.toThrow();
+		await expect(read(`${scope}&reference_member=unsupported`)).rejects.toThrow();
+		await expect(read(`${scope}&view=hint`)).rejects.toThrow();
+		await expect(read(`${scope}&facet=task`)).rejects.toThrow();
 		(await repo.database()).close();
 	} finally {
 		await rm(root, { recursive: true, force: true });
@@ -2188,16 +2188,16 @@ test("explicit enum value discovery never interprets literals as roles or paths"
 			expect(result.content).not.toContain("Selected leaf;");
 			expect(result.size).toBeLessThanOrEqual(4096);
 		}
-		expect((await read(scope + "&enum_value=unsupported")).content).toContain("No verified enum");
-		expect((await read(scope + "&enum_value=RESOURCE&task=troubleshooting")).content).toContain("No verified enum");
+		expect((await read(`${scope}&enum_value=unsupported`)).content).toContain("No verified enum");
+		expect((await read(`${scope}&enum_value=RESOURCE&task=troubleshooting`)).content).toContain("No verified enum");
 		await expect(read("enum_value=RESOURCE")).rejects.toThrow();
-		await expect(read(scope + "&enum_value=")).rejects.toThrow();
-		await expect(read(scope + "&enum_value=RESOURCE&enum_value=ROUND_ROBIN")).rejects.toThrow();
-		await expect(read(scope + "&enum_value=" + encodeURIComponent("x".repeat(513)))).rejects.toThrow();
-		await expect(read(scope + "&enum_value=RESOURCE&view=hint")).rejects.toThrow();
+		await expect(read(`${scope}&enum_value=`)).rejects.toThrow();
+		await expect(read(`${scope}&enum_value=RESOURCE&enum_value=ROUND_ROBIN`)).rejects.toThrow();
+		await expect(read(`${scope}&enum_value=${encodeURIComponent("x".repeat(513))}`)).rejects.toThrow();
+		await expect(read(`${scope}&enum_value=RESOURCE&view=hint`)).rejects.toThrow();
 
-		await expect(read(scope + "&enum_value=RESOURCE&search=question")).rejects.toThrow();
-		await expect(read(scope + "&enum_value=RESOURCE&reference_scope=backend")).rejects.toThrow();
+		await expect(read(`${scope}&enum_value=RESOURCE&search=question`)).rejects.toThrow();
+		await expect(read(`${scope}&enum_value=RESOURCE&reference_scope=backend`)).rejects.toThrow();
 		(await repo.database()).close();
 	} finally {
 		await rm(root, { recursive: true, force: true });

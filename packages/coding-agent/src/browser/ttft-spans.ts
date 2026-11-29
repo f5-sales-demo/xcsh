@@ -12,7 +12,7 @@ export interface SpanFrame {
 	cold?: boolean;
 }
 
-const clamp = (ms: number): number => (ms > 0 ? ms : 0);
+const clamp = (ms: number): number => Math.max(ms || 0, 0);
 
 /**
  * Decompose one chat turn's route->first-token into two disjoint spans that sum to
