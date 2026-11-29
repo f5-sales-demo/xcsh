@@ -29,91 +29,112 @@ const bunLauncher = "packages/coding-agent/bin/xcsh.ts";
 // Shared functions
 // =============================================================================
 
+interface ReleaseCICheck {
+	name: string;
+	databaseId: number;
+	status: string;
+	conclusion: string | null;
+}
+
+const ciStatuses = new Set(["queued", "requested", "pending", "waiting", "in_progress", "completed"]);
+const ciConclusions = new Set(["success", "skipped", "failure", "cancelled", "timed_out", "neutral", "action_required", "stale", "startup_failure"]);
+
+function isCIObject(value: unknown): value is Record<string, unknown> {
+	return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function isCICheck(value: unknown): value is ReleaseCICheck {
+	if (!isCIObject(value) ||
+			typeof value.name !== "string" || !value.name.trim() ||
+			typeof value.databaseId !== "number" || !Number.isSafeInteger(value.databaseId) || value.databaseId <= 0 ||
+			typeof value.status !== "string" || !ciStatuses.has(value.status)) return false;
+	return value.status === "completed"
+		? typeof value.conclusion === "string" && ciConclusions.has(value.conclusion)
+		: value.conclusion === null || value.conclusion === "";
+}
+
+function decodeCIResponse(raw: string, kind: "workflow" | "job"): unknown {
+	try {
+		return JSON.parse(raw);
+	} catch {
+		throw new Error(`Invalid release CI ${kind} response`);
+	}
+}
+
+function readCIWorkflows(raw: string): ReleaseCICheck[] {
+	const value = decodeCIResponse(raw, "workflow");
+	if (!Array.isArray(value) || !value.every(isCICheck))
+		throw new Error("Invalid release CI workflow rows");
+	return value;
+}
+
+function readCIJobs(raw: string): ReleaseCICheck[] {
+	const value = decodeCIResponse(raw, "job");
+	const jobs = isCIObject(value) ? value.jobs : undefined;
+	if (!Array.isArray(jobs) || !jobs.every(isCICheck))
+		throw new Error("Invalid release CI job rows");
+	return jobs;
+}
+
+function successfulCICheck(check: ReleaseCICheck): boolean {
+	return check.conclusion === "success" || check.conclusion === "skipped";
+}
+
 async function watchCI(): Promise<boolean> {
 	const commitSha = (await $`git rev-parse HEAD`.text()).trim();
 	console.log(`  Commit: ${commitSha.slice(0, 8)}`);
 
 	while (true) {
-		const runsOutput = await $`gh run list --commit ${commitSha} --event push --json databaseId,status,conclusion,name`.text();
-		const runs: Array<{ databaseId: number; status: string; conclusion: string | null; name: string }> =
-			JSON.parse(runsOutput);
-
+		const runs = readCIWorkflows(await $`gh run list --commit ${commitSha} --event push --json databaseId,status,conclusion,name`.text());
 		if (runs.length === 0) {
 			console.log("  Waiting for CI to start...");
 			await Bun.sleep(3000);
 			continue;
 		}
 
-		// Check job-level status for in-progress runs (fail fast on first job failure)
 		const failedJobs: Array<{ workflow: string; job: string; jobId: number; conclusion: string }> = [];
-		const inProgressRuns = runs.filter((r) => r.status === "in_progress" || r.status === "queued");
-
+		const inProgressRuns = runs.filter(run => run.status !== "completed");
 		for (const run of inProgressRuns) {
-			const jobsOutput =
-				await $`gh run view ${run.databaseId} --json jobs`.quiet().nothrow().text();
-			try {
-				const { jobs } = JSON.parse(jobsOutput) as {
-					jobs: Array<{ name: string; databaseId: number; status: string; conclusion: string | null }>;
-				};
-				for (const job of jobs) {
-					if (job.status === "completed" && job.conclusion !== "success" && job.conclusion !== "skipped") {
-						failedJobs.push({
-							workflow: run.name,
-							job: job.name,
-							jobId: job.databaseId,
-							conclusion: job.conclusion ?? "unknown",
-						});
-					}
+			const jobs = readCIJobs(await $`gh run view ${run.databaseId} --json jobs`.quiet().text());
+			for (const job of jobs) {
+				if (job.status === "completed" && !successfulCICheck(job)) {
+					failedJobs.push({ workflow: run.name, job: job.name, jobId: job.databaseId, conclusion: job.conclusion ?? "unknown" });
 				}
-			} catch {
-				// Ignore parse errors
 			}
 		}
 
 		if (failedJobs.length > 0) {
 			console.error("\nCI job failed:");
-			for (const f of failedJobs) {
-				console.error(`  - ${f.workflow} / ${f.job} (job ${f.jobId}): ${f.conclusion}`);
-				// Tail the failed job's log
-				const log = await $`gh run view --job ${f.jobId} --log-failed`.quiet().nothrow().text();
+			for (const failure of failedJobs) {
+				console.error(`  - ${failure.workflow} / ${failure.job} (job ${failure.jobId}): ${failure.conclusion}`);
+				const log = await $`gh run view --job ${failure.jobId} --log-failed`.quiet().nothrow().text();
 				if (log.trim()) {
-					const lines = log.trimEnd().split("\n");
-					const tail = lines.slice(-20).join("\n");
-					console.error(`\n--- Last 20 lines of ${f.job} ---\n${tail}\n`);
+					const tail = log.trimEnd().split("\n").slice(-20).join("\n");
+					console.error(`\n--- Last 20 lines of ${failure.job} ---\n${tail}\n`);
 				}
 			}
 			return false;
 		}
 
-		// Check workflow-level status
-		const pending = runs.filter((r) => r.status !== "completed");
-		const failed = runs.filter((r) => r.status === "completed" && r.conclusion !== "success");
-		const passed = runs.filter((r) => r.status === "completed" && r.conclusion === "success");
-
-		console.log(`  ${passed.length} passed, ${pending.length} pending, ${failed.length} failed`);
+		const pending = runs.filter(run => run.status !== "completed");
+		const failed = runs.filter(run => run.status === "completed" && !successfulCICheck(run));
+		const passed = runs.filter(run => run.status === "completed" && run.conclusion === "success");
+		const skipped = runs.filter(run => run.status === "completed" && run.conclusion === "skipped");
+		console.log(`  ${passed.length} passed, ${skipped.length} skipped, ${pending.length} pending, ${failed.length} failed`);
 
 		if (failed.length > 0) {
 			console.error("\nCI failed:");
-			for (const r of failed) {
-				console.error(`  - ${r.name}: ${r.conclusion}`);
-				// Fetch failed jobs and tail their logs
-				const jobsOutput = await $`gh run view ${r.databaseId} --json jobs`.quiet().nothrow().text();
-				try {
-					const { jobs } = JSON.parse(jobsOutput) as {
-						jobs: Array<{ name: string; databaseId: number; status: string; conclusion: string | null }>;
-					};
-					for (const job of jobs) {
-						if (job.conclusion !== "success" && job.conclusion !== "skipped") {
-							const log = await $`gh run view --job ${job.databaseId} --log-failed`.quiet().nothrow().text();
-							if (log.trim()) {
-								const lines = log.trimEnd().split("\n");
-								const tail = lines.slice(-20).join("\n");
-								console.error(`\n--- Last 20 lines of ${job.name} (job ${job.databaseId}) ---\n${tail}\n`);
-							}
+			for (const run of failed) {
+				console.error(`  - ${run.name}: ${run.conclusion}`);
+				const jobs = readCIJobs(await $`gh run view ${run.databaseId} --json jobs`.quiet().text());
+				for (const job of jobs) {
+					if (job.status === "completed" && !successfulCICheck(job)) {
+						const log = await $`gh run view --job ${job.databaseId} --log-failed`.quiet().nothrow().text();
+						if (log.trim()) {
+							const tail = log.trimEnd().split("\n").slice(-20).join("\n");
+							console.error(`\n--- Last 20 lines of ${job.name} (job ${job.databaseId}) ---\n${tail}\n`);
 						}
 					}
-				} catch {
-					// Ignore parse errors
 				}
 			}
 			return false;
@@ -123,7 +144,6 @@ async function watchCI(): Promise<boolean> {
 			console.log("  All CI checks passed!\n");
 			return true;
 		}
-
 		await Bun.sleep(5000);
 	}
 }
