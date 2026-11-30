@@ -13,7 +13,7 @@ from collections import defaultdict
 from functools import cache
 from pathlib import Path
 
-from check_docs_quality import workflow_authority_digest
+from check_docs_quality import reviewed_fidelity_authority, workflow_authority_digest
 
 ROOT = Path(__file__).resolve().parents[1]
 LEGACY_PATH = ROOT / ".github" / "docs-quality" / "legacy-concepts.json"
@@ -104,6 +104,13 @@ def source_lines(path: Path) -> tuple[str, ...]:
 
 
 def authority_locator(authority: str, concept: dict) -> dict:
+    reviewed = reviewed_fidelity_authority(ROOT, concept["id"], authority)
+    if reviewed is not None:
+        return reviewed
+    return unreviewed_authority_locator(authority, concept)
+
+
+def unreviewed_authority_locator(authority: str, concept: dict) -> dict:
     candidates = candidate_files(authority)
     if not candidates:
         raise ValueError(f"authority has no source files: {authority}")

@@ -500,7 +500,11 @@ class DocsQualityCheckerTests(unittest.TestCase):
     def fixture_generator(self, root: Path) -> Path:
         scripts = root / "scripts"
         scripts.mkdir()
-        for name in ("generate_docs_fidelity.py", "check_docs_quality.py"):
+        for name in (
+            "generate_docs_fidelity.py",
+            "check_docs_quality.py",
+            "docs_fidelity_authorities.py",
+        ):
             shutil.copyfile(ROOT / "scripts" / name, scripts / name)
         return scripts / "generate_docs_fidelity.py"
 
