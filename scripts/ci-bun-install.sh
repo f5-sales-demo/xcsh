@@ -38,4 +38,6 @@ fi
   echo "bun install modified package.json or bun.lock" >&2
   exit 1
 }
+# Resolve genuine ignored corpus assets before source imports, preserving the tracked tree.
+(cd "$workspace" && bun scripts/ensure-dev-documentation.ts)
 git -C "$workspace" diff --exit-code

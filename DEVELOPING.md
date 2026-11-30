@@ -147,6 +147,12 @@ bun scripts/ensure-dev-native.ts
 bun run test 2>&1 | tee .worktree-test-baseline.txt
 ```
 
+The bootstrap also prepares both genuine documentation SQLite assets before source imports.
+It checks their compressed and decompressed identities, reuses verified shared cache references,
+and runs the existing pinned corpus generators when assets are missing. A corrupt existing asset
+blocks startup and remains available for diagnosis. Source development and compiled releases use
+the same corpus identity checks.
+
 The bootstrap script enforces the repository's exact Bun version, installs from the frozen lockfile,
 creates the Bun workspace links, runs required package lifecycle setup, and rejects changes to the
 tracked tree. A successful exit is the prerequisite for trustworthy development or test evidence.
