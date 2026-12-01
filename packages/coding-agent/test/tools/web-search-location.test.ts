@@ -4,10 +4,26 @@ import type { CustomToolContext } from "../../src/extensibility/custom-tools/typ
 import type { ToolSession } from "../../src/tools";
 import { runSearchQuery, SearchTool, type SearchToolParams, webSearchCustomTool } from "../../src/web/search";
 import { normalizeUserLocation } from "../../src/web/search/params";
-import { getSearchProvider, SEARCH_PROVIDER_ORDER, setPreferredSearchProvider } from "../../src/web/search/provider";
+import { getSearchProvider, SEARCH_PROVIDER_ORDER } from "../../src/web/search/provider";
 
 const source = { title: "Example", url: "https://example.com", snippet: "Search result" };
-const tool = new SearchTool({} as ToolSession);
+const session = {
+	getModel: () => ({
+		id: "selected-anthropic",
+		provider: "anthropic",
+		api: "anthropic-messages",
+		baseUrl: "https://example.com/v1",
+	}),
+	modelRegistry: { getApiKey: async () => "test-key" },
+	settings: { get: (key: string) => (key === "providers.webSearch" ? "auto" : undefined) },
+} as unknown as ToolSession;
+const tool = new SearchTool(session);
+const customContext = {
+	model: session.getModel?.(),
+	modelRegistry: session.modelRegistry,
+	settings: session.settings,
+	sessionManager: { getSessionId: () => "location-session" },
+} as unknown as CustomToolContext;
 
 beforeEach(() => {
 	for (const id of SEARCH_PROVIDER_ORDER) {
@@ -15,12 +31,10 @@ beforeEach(() => {
 		vi.spyOn(provider, "isAvailable").mockReturnValue(id === "anthropic" || id === "brave");
 		vi.spyOn(provider, "search").mockResolvedValue({ provider: id, sources: [source], answer: "Search result" });
 	}
-	setPreferredSearchProvider("brave");
 });
 
 afterEach(() => {
 	vi.restoreAllMocks();
-	setPreferredSearchProvider("auto");
 });
 
 const fixtures = [
@@ -66,19 +80,19 @@ for (const entry of ["programmatic", "agent", "custom"] as const) {
 						}) as SearchToolParams);
 			const result =
 				entry === "programmatic"
-					? await runSearchQuery(validated)
+					? await runSearchQuery(validated, undefined, session)
 					: entry === "agent"
 						? await tool.execute("location-test", validated)
-						: await webSearchCustomTool.execute("location-test", validated, undefined, {} as CustomToolContext);
+						: await webSearchCustomTool.execute("location-test", validated, undefined, customContext);
 			expect(result.details?.error).toBeUndefined();
 			expect(result.details?.response.sources).toEqual([source]);
-			const provider = expected ? "anthropic" : "brave";
+			const provider = "anthropic";
 			expect(result.details?.response.provider).toBe(provider);
 			expect(getSearchProvider(provider).search).toHaveBeenCalledTimes(1);
 			expect(getSearchProvider(provider).search).toHaveBeenCalledWith(
 				expect.objectContaining({ userLocation: expected }),
 			);
-			expect(getSearchProvider(expected ? "brave" : "anthropic").search).not.toHaveBeenCalled();
+			expect(getSearchProvider("brave").search).not.toHaveBeenCalled();
 			expect(params).toEqual(snapshot);
 		});
 	});
@@ -116,21 +130,27 @@ describe("invalid nonempty location inputs", () => {
 		expect(getSearchProvider("brave").search).not.toHaveBeenCalled();
 	});
 
-	it("keeps other Anthropic-only routing when location is empty", async () => {
-		const result = await runSearchQuery({
-			query: "test",
-			user_location: { type: "approximate" },
-			allowed_domains: ["example.com"],
-		});
+	it("keeps the current Anthropic provider when location is empty", async () => {
+		const result = await runSearchQuery(
+			{
+				query: "test",
+				user_location: { type: "approximate" },
+				allowed_domains: ["example.com"],
+			},
+			undefined,
+			session,
+		);
 		expect(result.details.response.provider).toBe("anthropic");
 	});
 
-	it("respects an explicitly selected provider with usable location", async () => {
+	it("rejects unsupported location on an explicit adapter without changing provider", async () => {
 		const result = await runSearchQuery({
 			query: "test",
 			provider: "brave",
 			user_location: { type: "approximate", country: "gb" },
 		});
+		expect(result.isError).toBe(true);
 		expect(result.details.response.provider).toBe("brave");
+		expect(getSearchProvider("brave").search).not.toHaveBeenCalled();
 	});
 });

@@ -1,48 +1,25 @@
----
 name: Setup Rust
-description: Install the repository-pinned Rust toolchain and an optional cross-compilation target
-
+description: Install the stable Rust release selected for this build run
 inputs:
   target:
-    description: Optional Rust compilation target to add to the active repository toolchain
+    description: Optional compilation target
     required: false
     default: ""
-
 runs:
   using: composite
   steps:
-    - name: Install repository Rust toolchain
-      if: runner.environment != 'self-hosted' || runner.os != 'Linux'
+    - name: Install selected Rust toolchain
       shell: bash
       env:
-        RUST_TARGET: ${{ inputs.target }}
+        REQUESTED_RUST_TARGET: ${{ inputs.target }}
       run: |
         set -euo pipefail
-
-        RUST_TOOLCHAIN="$(sed -nE 's/^channel[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' rust-toolchain.toml)"
-        if [ -z "$RUST_TOOLCHAIN" ]; then
-          echo "rust-toolchain.toml does not declare a toolchain channel" >&2
-          exit 1
+        : "${RUSTUP_TOOLCHAIN:?Shared Rust selection is required}"
+        rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update \
+          --component rustfmt --component clippy --component rust-analyzer
+        TARGET_TO_ADD="${REQUESTED_RUST_TARGET:-${RUST_TARGET:-}}"
+        if [[ -n "$TARGET_TO_ADD" ]]; then
+          rustup target add "$TARGET_TO_ADD" --toolchain "$RUSTUP_TOOLCHAIN"
         fi
-
-        # Recent rustup requires an explicit toolchain. Read the repository pin once
-        # and use it for both installation and optional target addition.
-        rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
-        if [ -n "$RUST_TARGET" ]; then
-          rustup target add "$RUST_TARGET" --toolchain "$RUST_TOOLCHAIN"
-        fi
-
-        rustup show active-toolchain
         rustc --version --verbose
-    - name: Verify baked repository Rust toolchain
-      if: runner.environment == 'self-hosted' && runner.os == 'Linux'
-      shell: bash
-      env:
-        RUST_TARGET: ${{ inputs.target }}
-      run: |
-        set -euo pipefail
-        bash scripts/verify-self-hosted-tools.sh full
-        if [ -n "$RUST_TARGET" ]; then
-          rustup target list --installed --toolchain nightly-2026-09-03-x86_64-unknown-linux-gnu |
-            grep -Fxq "$RUST_TARGET"
-        fi
+        cargo --version

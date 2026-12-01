@@ -37,7 +37,6 @@ const MAX_EXPANDED_ANSWER_LINES = PREVIEW_LIMITS.EXPANDED_LINES;
 const MAX_SNIPPET_LINES = 2;
 const MAX_COLLAPSED_ITEMS = PREVIEW_LIMITS.COLLAPSED_ITEMS;
 const MAX_QUERY_PREVIEW = 2;
-const MAX_REQUEST_ID_LEN = 36;
 
 function renderFallbackText(contentText: string, expanded: boolean, theme: Theme): Component {
 	return {
@@ -93,7 +92,19 @@ export function renderSearchResult(
 
 	// Handle error case
 	if (details?.error) {
-		return new Text(theme.fg("error", `Error: ${details.error}`), 0, 0);
+		const errorText = new Text(theme.fg("error", `Error: ${details.error}`), 0, 0);
+		if (!options.expanded || !details.response.sources.length) return errorText;
+		const partial = renderSearchResult(
+			{
+				...result,
+				content: details.response.answer ? [{ type: "text", text: details.response.answer }] : [],
+				details: { response: details.response },
+			},
+			options,
+			theme,
+			args,
+		);
+		return { render: (width: number) => [...errorText.render(width), ...partial.render(width)], invalidate() {} };
 	}
 
 	const rawText = result.content?.find(block => block.type === "text")?.text?.trim() ?? "";
@@ -107,7 +118,7 @@ export function renderSearchResult(
 		: [];
 
 	const verbose = getVerboseSetting();
-	if (!verbose) {
+	if (!verbose && !options.expanded) {
 		const searches = response.usage?.searchRequests ?? 1;
 		const plural = searches !== 1 ? "es" : "";
 		const dur =
@@ -118,13 +129,15 @@ export function renderSearchResult(
 				: "";
 		return {
 			render(width: number): string[] {
+				if (options.expanded) return renderSearchResult(result, options, theme, args).render(width);
 				const queryPreview = args?.query
 					? truncateToWidth(args.query, Math.max(20, width - 15))
 					: searchQueries[0]
 						? truncateToWidth(searchQueries[0], Math.max(20, width - 15))
 						: undefined;
 				const header = queryPreview ? `Web Search("${queryPreview}")` : "Web Search";
-				const summary = `  \u23BF  Did ${searches} search${plural}${dur ? ` in ${dur}` : ""}`;
+				const provider = response.provider !== "none" ? getSearchProvider(response.provider).label : "None";
+				const summary = `  \u23BF  Did ${searches} search${plural}${dur ? ` in ${dur}` : ""} (${provider} · ${response.mode ?? "live"})`;
 				return [theme.fg("text", header), theme.fg("dim", summary)];
 			},
 			invalidate() {},
@@ -152,7 +165,7 @@ export function renderSearchResult(
 	const header = renderStatusLine(
 		{
 			title: "Web Search",
-			description: providerLabel,
+			description: `${providerLabel} · ${response.mode ?? "live"}`,
 			meta: [formatCount("source", sourceCount)],
 		},
 		theme,
@@ -160,9 +173,10 @@ export function renderSearchResult(
 
 	const metaLines: string[] = [];
 	metaLines.push(`${theme.fg("muted", "Provider:")} ${theme.fg("text", providerLabel)}`);
+	metaLines.push(`${theme.fg("muted", "Mode:")} ${theme.fg("text", response.mode ?? "live")}`);
 	if (response.authMode)
 		metaLines.push(
-			`${theme.fg("muted", "Auth:")} ${theme.fg("text", response.authMode === "oauth" ? "OAuth" : response.authMode === "api_key" ? "API key" : response.authMode)}`,
+			`${theme.fg("muted", "Auth:")} ${theme.fg("text", response.authMode === "oauth" ? "OAuth" : response.authMode === "api_key" || response.authMode === "api-key" ? "API key" : response.authMode)}`,
 		);
 	if (response.model) metaLines.push(`${theme.fg("muted", "Model:")} ${theme.fg("text", response.model)}`);
 	metaLines.push(`${theme.fg("muted", "Sources:")} ${theme.fg("text", String(sourceCount))}`);
@@ -178,9 +192,7 @@ export function renderSearchResult(
 			metaLines.push(`${theme.fg("muted", "Usage:")} ${theme.fg("text", usageParts.join(theme.sep.dot))}`);
 	}
 	if (response.requestId) {
-		metaLines.push(
-			`${theme.fg("muted", "Request:")} ${theme.fg("text", truncateToWidth(response.requestId, MAX_REQUEST_ID_LEN))}`,
-		);
+		metaLines.push(`${theme.fg("muted", "Request:")} ${theme.fg("text", response.requestId)}`);
 	}
 	const outputBlock = new CachedOutputBlock();
 

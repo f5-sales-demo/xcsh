@@ -1,29 +1,27 @@
 name: Set up Bun
-description: Verify the baked self-hosted Bun or install it on a hosted runner
+description: Install the verified Bun release selected for this build run
 inputs:
   bun-version:
-    description: Required Bun version
+    description: Optional explicit version, which must match the shared selection
     required: false
-    default: "1.4.5"
+    default: ""
   no-cache:
-    description: Forwarded to oven-sh/setup-bun on hosted runners
+    description: Retained for caller compatibility
     required: false
     default: "true"
 runs:
   using: composite
   steps:
-    - name: Verify baked self-hosted Bun
-      if: runner.environment == 'self-hosted' && runner.os == 'Linux'
+    - name: Install selected Bun archive
       shell: bash
       env:
-        BUN_VERSION: ${{ inputs.bun-version }}
+        REQUESTED_BUN_VERSION: ${{ inputs.bun-version }}
       run: |
         set -euo pipefail
-        test "$(command -v bun)" = /usr/local/bin/bun
-        test "$(bun --version)" = "$BUN_VERSION"
-    - name: Install Bun on hosted runner
-      if: runner.environment != 'self-hosted' || runner.os != 'Linux'
-      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      with:
-        bun-version: ${{ inputs.bun-version }}
-        no-cache: ${{ inputs.no-cache }}
+        if [[ -n "$REQUESTED_BUN_VERSION" && "$REQUESTED_BUN_VERSION" != "$BUN_VERSION" ]]; then
+          echo "Explicit Bun version conflicts with the shared toolchain selection" >&2
+          exit 1
+        fi
+        python3 scripts/install_selected_toolchain.py bun \
+          --selection "$XCSH_TOOLCHAIN_SELECTION" \
+          --root "$RUNNER_TEMP/xcsh-tool-installations" --github-path "$GITHUB_PATH"

@@ -14,7 +14,7 @@ import {
 	isDefinitiveOAuthFailure,
 	refreshOAuthToken,
 } from "@f5-sales-demo/pi-ai";
-import { getAgentDbPath } from "@f5-sales-demo/pi-utils";
+import { abortableSleep, getAgentDbPath } from "@f5-sales-demo/pi-utils";
 import type { SearchCitation, SearchResponse, SearchSource } from "../../../web/search/types";
 import { SearchProviderError } from "../../../web/search/types";
 import type { SearchParams } from "./base";
@@ -36,6 +36,7 @@ interface GeminiToolParams {
 }
 
 export interface GeminiSearchParams extends GeminiToolParams {
+	signal?: AbortSignal;
 	query: string;
 	system_prompt?: string;
 	num_results?: number;
@@ -176,6 +177,7 @@ async function callGeminiSearch(
 	maxOutputTokens?: number,
 	temperature?: number,
 	toolParams: GeminiToolParams = {},
+	signal?: AbortSignal,
 ): Promise<{
 	answer: string;
 	sources: SearchSource[];
@@ -249,8 +251,10 @@ async function callGeminiSearch(
 
 		for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
 			try {
+				signal?.throwIfAborted();
 				response = await fetch(url, {
 					method: "POST",
+					signal,
 					headers: {
 						Authorization: `Bearer ${auth.accessToken}`,
 						"Content-Type": "application/json",
@@ -260,8 +264,9 @@ async function callGeminiSearch(
 					body: JSON.stringify(requestBody),
 				});
 			} catch (error) {
+				if (signal?.aborted) throw error;
 				if (attempt < MAX_RETRIES) {
-					await Bun.sleep(BASE_DELAY_MS * 2 ** attempt);
+					await abortableSleep(BASE_DELAY_MS * 2 ** attempt, signal);
 					continue;
 				}
 
@@ -289,15 +294,15 @@ async function callGeminiSearch(
 				if (response.status === 429) {
 					if (serverDelay && rateLimitTimeSpent + serverDelay <= RATE_LIMIT_BUDGET_MS) {
 						rateLimitTimeSpent += serverDelay;
-						await Bun.sleep(serverDelay);
+						await abortableSleep(serverDelay, signal);
 						continue;
 					}
 					if (!serverDelay) {
-						await Bun.sleep(BASE_DELAY_MS * 2 ** attempt);
+						await abortableSleep(BASE_DELAY_MS * 2 ** attempt, signal);
 						continue;
 					}
 				} else {
-					await Bun.sleep(serverDelay ?? BASE_DELAY_MS * 2 ** attempt);
+					await abortableSleep(serverDelay ?? BASE_DELAY_MS * 2 ** attempt, signal);
 					continue;
 				}
 			}
@@ -489,6 +494,7 @@ export async function searchGemini(params: GeminiSearchParams): Promise<SearchRe
 			code_execution: params.code_execution,
 			url_context: params.url_context,
 		},
+		params.signal,
 	);
 
 	let sources = result.sources;
@@ -521,6 +527,7 @@ export class GeminiProvider extends SearchProvider {
 	search(params: SearchParams): Promise<SearchResponse> {
 		return searchGemini({
 			query: params.query,
+			signal: params.signal,
 			system_prompt: params.systemPrompt,
 			num_results: params.numSearchResults ?? params.limit,
 			max_output_tokens: params.maxOutputTokens,

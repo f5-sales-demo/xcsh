@@ -186,7 +186,7 @@ export async function build(): Promise<void> {
 				setup(builder) {
 					builder.onLoad({ filter: /\/chat-ui\/src\/theme\/panel\.css\.ts$/ }, () => ({
 						loader: "ts",
-						contents: `export const PANEL_CSS = ${JSON.stringify(panelStylesheet)};`,
+						contents: `export const PANEL_CSS = "";`,
 					}));
 				},
 			},
@@ -208,6 +208,11 @@ export async function build(): Promise<void> {
 		throw new Error("Bun.build failed for src/taskpane.tsx");
 	}
 
+	await fs.mkdir(path.join(DIST, "assets"), { recursive: true });
+	await fs.writeFile(
+		path.join(DIST, "assets/panel.css"),
+		panelStylesheet.replace("./fonts/Temml.woff2", "../fonts/Temml.woff2"),
+	);
 	const bundlePath = path.join(DIST, "taskpane.js");
 	const bundleJs = await Bun.file(bundlePath).text();
 	assertNoNodeBuiltins(bundleJs, "taskpane.js");
@@ -215,10 +220,9 @@ export async function build(): Promise<void> {
 
 	// Copy the page shell, pinning the module script to the built bundle name.
 	const packageVersion = ((await Bun.file(PACKAGE_JSON).json()) as { version: string }).version;
-	const html = (await Bun.file(path.join(SRC, "taskpane.html")).text()).replace(
-		/(<script\b[^>]*\bsrc=")[^"]*taskpane[^"]*("[^>]*><\/script>)/,
-		`$1./taskpane.js?v=${packageVersion}$2`,
-	);
+	const html = (await Bun.file(path.join(SRC, "taskpane.html")).text())
+		.replace(/(<script\b[^>]*\bsrc=")[^"]*taskpane[^"]*("[^>]*><\/script>)/, `$1./taskpane.js?v=${packageVersion}$2`)
+		.replace("</head>", '<link rel="stylesheet" href="./assets/panel.css">\n</head>');
 	await Bun.write(path.join(DIST, "taskpane.html"), html);
 
 	// Ship the manifest + ribbon/app icons so the served set is self-contained.

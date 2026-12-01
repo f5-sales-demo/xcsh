@@ -22,6 +22,7 @@ import webSearchSystemPrompt from "../../prompts/system/web-search.md" with { ty
 import webSearchDescription from "../../prompts/tools/web-search.md" with { type: "text" };
 import type { ToolSession } from "../../tools";
 import { formatAge } from "../../tools/render-utils";
+import { resolveSearchExecution, type SearchSessionContext } from "./context";
 import { parseWebSearchError } from "./errors";
 import {
 	normalizeUserLocation,
@@ -29,9 +30,9 @@ import {
 	type WebSearchInputParams,
 	type WebSearchUserLocation,
 } from "./params";
-import { getSearchProvider, resolveProviderChain, type SearchProvider } from "./provider";
+import { getSearchProvider } from "./provider";
 import { renderSearchCall, renderSearchResult, type SearchRenderDetails } from "./render";
-import type { SearchProviderId, SearchResponse } from "./types";
+import type { SearchMode, SearchProviderId, SearchResponse } from "./types";
 import { SearchProviderError } from "./types";
 
 function optionalLocationString(description: string) {
@@ -101,24 +102,8 @@ export type SearchToolParams = WebSearchInputParams;
 
 export interface SearchQueryParams extends SearchToolParams {
 	provider?: SearchProviderId | "auto";
-}
-
-function formatProviderList(providers: SearchProvider[]): string {
-	return providers.map(provider => provider.label).join(", ");
-}
-
-function formatProviderError(error: unknown, provider: SearchProvider): string {
-	if (error instanceof SearchProviderError) {
-		if (error.provider === "anthropic" && error.status === 404) {
-			return "Anthropic web search returned 404 (model or endpoint not found).";
-		}
-		if (error.status === 401 || error.status === 403) {
-			return `${getSearchProvider(error.provider).label} authorization failed (${error.status}). Check API key or base URL.`;
-		}
-		return parseWebSearchError(error).userMessage;
-	}
-	if (error instanceof Error) return parseWebSearchError(error).userMessage;
-	return `Unknown error from ${provider.label}`;
+	mode?: SearchMode;
+	searchModel?: string;
 }
 
 /** Truncate text for tool output */
@@ -182,93 +167,127 @@ function formatForLLM(response: SearchResponse): string {
 	return parts.join("\n");
 }
 
-/** Execute web search */
+/** Execute web search using one session-selected adapter. */
 async function executeSearch(
 	_toolCallId: string,
 	params: SearchQueryParams,
 	signal?: AbortSignal,
+	session?: SearchSessionContext,
 ): Promise<{ content: Array<{ type: "text"; text: string }>; details: SearchRenderDetails; isError?: boolean }> {
 	signal?.throwIfAborted();
 	params = { ...params, user_location: normalizeUserLocation(params.user_location) };
 	const validation = validateWebSearchParams(params);
-	if (!validation.valid) {
-		const message = `web_search invalid parameter: ${validation.error}`;
-		return {
-			content: [{ type: "text" as const, text: `Error: ${message}` }],
-			isError: true,
-			details: { response: { provider: "none", sources: [] }, error: message },
-		};
-	}
-	const hasAnthropicOnlyParams =
-		params.allowed_domains?.length || params.blocked_domains?.length || params.max_uses || params.user_location;
-	const effectiveProvider =
-		hasAnthropicOnlyParams && (!params.provider || params.provider === "auto") ? "anthropic" : params.provider;
-	const providers =
-		effectiveProvider && effectiveProvider !== "auto"
-			? (await getSearchProvider(effectiveProvider).isAvailable())
-				? [getSearchProvider(effectiveProvider)]
-				: await resolveProviderChain("auto")
-			: await resolveProviderChain();
-	if (providers.length === 0) {
-		const message = "No web search provider configured.";
-		return {
-			content: [{ type: "text" as const, text: `Error: ${message}` }],
-			isError: true,
-			details: { response: { provider: "none", sources: [] }, error: message },
-		};
-	}
-
-	let lastError: unknown;
-	let lastProvider = providers[0];
-
-	for (const provider of providers) {
-		lastProvider = provider;
-		try {
-			const searchStart = performance.now();
-			const response = await provider.search({
-				signal,
-				query: params.query.replace(/202\d/g, String(new Date().getFullYear())), // LUL
-				limit: params.limit,
-				recency: params.recency,
-				systemPrompt: webSearchSystemPrompt,
-				maxOutputTokens: params.max_tokens,
-				numSearchResults: params.num_search_results,
-				temperature: params.temperature,
-				allowedDomains: params.allowed_domains,
-				blockedDomains: params.blocked_domains,
-				maxUses: params.max_uses,
-				// Validation above guarantees canonical provider fields.
-				userLocation: params.user_location as WebSearchUserLocation | undefined,
-			});
-			response.durationMs = performance.now() - searchStart;
-
-			const text = formatForLLM(response);
-
-			return {
-				content: [{ type: "text" as const, text }],
-				details: { response },
-			};
-		} catch (error) {
+	let execution: Awaited<ReturnType<typeof resolveSearchExecution>> | undefined;
+	let searchStart: number | undefined;
+	try {
+		if (!validation.valid) throw new Error(`web_search invalid parameter: ${validation.error}`);
+		execution = await resolveSearchExecution(session, params.provider, params.searchModel, params.mode);
+		const provider = getSearchProvider(execution.provider);
+		if (!execution.hosted && !(await provider.isAvailable(session)))
+			throw new SearchProviderError(
+				provider.id,
+				`${provider.label} is not configured. Configure this adapter or choose another explicitly.`,
+			);
+		if (execution.hosted) {
+			if (provider.id !== "anthropic" && params.blocked_domains?.length)
+				throw new SearchProviderError(
+					provider.id,
+					`${provider.label} does not support blocked_domains. Use allowed_domains or include constraints in the query.`,
+				);
+			if (params.recency !== undefined)
+				throw new SearchProviderError(
+					provider.id,
+					`${provider.label} does not support the recency parameter. Include the desired dates in the literal query.`,
+				);
+			if (params.num_search_results !== undefined)
+				throw new SearchProviderError(
+					provider.id,
+					`${provider.label} does not support num_search_results. Use limit to control displayed sources.`,
+				);
+			if (provider.id === "anthropic" && params.allowed_domains?.length && params.blocked_domains?.length)
+				throw new SearchProviderError(
+					provider.id,
+					"Anthropic supports either allowed_domains or blocked_domains in one request.",
+				);
 			if (
-				signal?.aborted ||
-				(error instanceof Error && (error.name === "AbortError" || error.name === "ToolAbortError"))
+				provider.id === "codex" &&
+				(params.max_uses !== undefined || params.max_tokens !== undefined || params.temperature !== undefined)
 			)
-				throw error;
-			lastError = error;
+				throw new SearchProviderError(
+					provider.id,
+					"Codex search does not support these domain/location/budget/output constraints. Remove unsupported fields; the selected provider will remain Codex.",
+				);
+			if (provider.id === "openai" && execution.hosted.model.reasoning && params.temperature !== undefined)
+				throw new SearchProviderError(
+					provider.id,
+					"The selected reasoning model does not support web search temperature.",
+				);
+		} else if (
+			params.allowed_domains?.length ||
+			params.blocked_domains?.length ||
+			params.user_location ||
+			params.max_uses !== undefined
+		) {
+			throw new SearchProviderError(
+				provider.id,
+				`${provider.label} does not support these domain/location/budget constraints.`,
+			);
 		}
+		const timeout = AbortSignal.timeout(120000);
+		const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+		searchStart = performance.now();
+		const response = await provider.search({
+			signal: requestSignal,
+			query: params.query,
+			limit: params.limit,
+			recency: params.recency,
+			systemPrompt: webSearchSystemPrompt,
+			maxOutputTokens: params.max_tokens,
+			numSearchResults: params.num_search_results,
+			temperature: params.temperature,
+			allowedDomains: params.allowed_domains,
+			blockedDomains: params.blocked_domains,
+			maxUses: params.max_uses,
+			userLocation: params.user_location as WebSearchUserLocation | undefined,
+			context: execution.hosted,
+			session,
+			mode: execution.mode,
+		});
+		requestSignal.throwIfAborted();
+		response.durationMs = performance.now() - searchStart;
+		response.mode = execution.mode;
+		if (params.limit !== undefined) response.sources = response.sources.slice(0, params.limit);
+		return { content: [{ type: "text", text: formatForLLM(response) }], details: { response } };
+	} catch (error) {
+		if (signal?.aborted || (error instanceof Error && ["AbortError", "ToolAbortError"].includes(error.name)))
+			throw error;
+		const message =
+			error instanceof SearchProviderError
+				? parseWebSearchError(error).userMessage
+				: error instanceof Error
+					? error.message
+					: "Web search failed.";
+		const response =
+			error instanceof SearchProviderError && error.partialResponse
+				? error.partialResponse
+				: { provider: execution?.provider ?? ("none" as const), sources: [] };
+		if (execution) {
+			response.mode = execution.mode;
+			response.model ??= execution.hosted?.model.id;
+			response.authMode ??= execution.hosted?.authMode;
+		}
+		if (searchStart !== undefined) response.durationMs = performance.now() - searchStart;
+		return {
+			content: [
+				{
+					type: "text",
+					text: `Error: ${message}${response.sources.length ? `\n\nPartial results:\n${formatForLLM(response)}` : ""}`,
+				},
+			],
+			isError: true,
+			details: { response, error: message },
+		};
 	}
-
-	const baseMessage = formatProviderError(lastError, lastProvider);
-	const message =
-		providers.length > 1
-			? `All web search providers failed (${formatProviderList(providers)}). Last error: ${baseMessage}`
-			: baseMessage;
-
-	return {
-		content: [{ type: "text" as const, text: `Error: ${message}` }],
-		isError: true,
-		details: { response: { provider: lastProvider.id, sources: [] }, error: message },
-	};
 }
 
 /**
@@ -277,15 +296,15 @@ async function executeSearch(
 export async function runSearchQuery(
 	params: SearchQueryParams,
 	signal?: AbortSignal,
+	session?: SearchSessionContext,
 ): Promise<{ content: Array<{ type: "text"; text: string }>; details: SearchRenderDetails; isError?: boolean }> {
-	return executeSearch("cli-web-search", params, signal);
+	return executeSearch("cli-web-search", params, signal, session);
 }
 
 /**
  * Web search tool implementation.
  *
- * Supports Anthropic, Perplexity, Exa, Brave, Jina, Kimi, Gemini, Codex, and Synthetic providers with automatic fallback.
- * Session is accepted for interface consistency but not used.
+ * Supports Anthropic, Perplexity, Exa, Brave, Jina, Kimi, Gemini, Codex, and Synthetic providers with selection from the current session model.
  */
 export class SearchTool implements AgentTool<typeof webSearchSchema, SearchRenderDetails> {
 	readonly name = "web_search";
@@ -294,7 +313,7 @@ export class SearchTool implements AgentTool<typeof webSearchSchema, SearchRende
 	readonly parameters = webSearchSchema;
 	readonly strict = true;
 
-	constructor(_session: ToolSession) {
+	constructor(private readonly session: ToolSession) {
 		this.description = prompt.render(webSearchDescription);
 	}
 
@@ -305,7 +324,7 @@ export class SearchTool implements AgentTool<typeof webSearchSchema, SearchRende
 		_onUpdate?: AgentToolUpdateCallback<SearchRenderDetails>,
 		_context?: AgentToolContext,
 	): Promise<AgentToolResult<SearchRenderDetails>> {
-		const result = await executeSearch(_toolCallId, params, _signal);
+		const result = await executeSearch(_toolCallId, params, _signal, this.session);
 		if (result.isError) throw new AgentToolError(result.details.error ?? "Web search failed", result);
 		return result;
 	}
@@ -325,7 +344,13 @@ export const webSearchCustomTool: CustomTool<typeof webSearchSchema, SearchRende
 		_ctx: CustomToolContext,
 		_signal?: AbortSignal,
 	) {
-		const result = await executeSearch(toolCallId, params, _signal);
+		const result = await executeSearch(toolCallId, params, _signal, {
+			getModel: () => _ctx.model,
+			getThinkingLevel: () => _ctx.thinkingLevel,
+			modelRegistry: _ctx.modelRegistry,
+			settings: _ctx.settings,
+			getSessionId: () => _ctx.sessionManager.getSessionId(),
+		});
 		if (result.isError) throw new AgentToolError(result.details.error ?? "Web search failed", result);
 		return result;
 	},
@@ -345,6 +370,6 @@ export function getSearchTools(): CustomTool<any, any>[] {
 	return [webSearchCustomTool];
 }
 
-export { getSearchProvider, setPreferredSearchProvider } from "./provider";
+export { getSearchProvider } from "./provider";
 export type { SearchProviderId as SearchProvider, SearchResponse } from "./types";
 export { isSearchProviderPreference } from "./types";

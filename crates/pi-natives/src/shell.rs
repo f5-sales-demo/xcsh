@@ -1098,7 +1098,8 @@ async fn read_output(
 #[cfg(unix)]
 fn register_nonblocking_pipe(reader: fs::File) -> io::Result<tokio::io::unix::AsyncFd<fs::File>> {
 	set_nonblocking(&reader)?;
-	tokio::io::unix::AsyncFd::new(reader)
+	// SAFETY: reader is an owned File, stays open until deregistration, and is set nonblocking above.
+	Ok(unsafe { tokio::io::unix::AsyncFd::register(reader)? })
 }
 
 #[cfg(unix)]

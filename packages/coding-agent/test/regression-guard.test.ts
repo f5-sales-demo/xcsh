@@ -348,11 +348,11 @@ describe("Anthropic auth litellm passthrough (upstream PR #721)", () => {
 		expect(src).toContain("storeError");
 	});
 
-	it("provider chain isAvailable() calls are wrapped in try/catch", async () => {
+	it("provider resolution uses session context without credential-order fallback", async () => {
 		const src = await fs.readFile(path.join(import.meta.dir, "../src/web/search/provider.ts"), "utf8");
-		// Should have multiple try/catch blocks around isAvailable() calls
-		const catchCount = (src.match(/} catch \{/g) ?? []).length;
-		expect(catchCount).toBeGreaterThanOrEqual(2);
+		expect(src).toContain("resolveSearchExecution(session, preference)");
+		expect(src).not.toContain("for (const provider of SEARCH_PROVIDER_ORDER)");
+		expect(src).toContain("return [provider]");
 	});
 });
 
@@ -416,7 +416,7 @@ describe("CI verify-npm-install uses an isolated version-pinned install", () => 
 		const shell = await fs.readFile(path.join(import.meta.dir, "../../../scripts/install.sh"), "utf8");
 		const powershell = await fs.readFile(path.join(import.meta.dir, "../../../scripts/install.ps1"), "utf8");
 		const shellMain = shell.slice(shell.lastIndexOf("# Main logic"), shell.indexOf("# #1874 Task 7"));
-		const shellDefault = shellMain.match(/\*\)\n([\s\S]*?)\n {2};;\n/)?.[1];
+		const shellDefault = shellMain.match(/\*\)\n([\s\S]*?)\n\s*;;\n/)?.[1];
 		const powershellMain = powershell.slice(powershell.lastIndexOf("# Main logic"));
 		expect(shellDefault).toContain("install_binary");
 		expect(shellDefault).not.toContain("install_via_bun");
@@ -436,85 +436,40 @@ describe("CI invalidates stale release PRs before the full test matrix", () => {
 		const match = workflow.match(/\n {2}invalidate-stale-release-prs:\n[\s\S]*?(?=\n {2}auto-release:\n)/);
 		expect(match).not.toBeNull();
 		const job = match?.[0] ?? "";
-		expect(job).not.toContain("needs:");
+		expect(job).toContain("needs: [toolchains]");
 		expect(job).toContain("github.ref == 'refs/heads/main'");
 		expect(job).toContain("!startsWith(github.event.head_commit.message, 'chore:')");
 		// The job authenticates checkout and gh with RELEASE_TOKEN. Its generated
 		// GITHUB_TOKEN must retain no repository permissions.
 		expect(job).toContain("permissions: {}");
 		expect(job).toContain("bun scripts/release.ts invalidate-stale");
-		expect(workflow).toContain("needs: [check, native, test, install_methods]");
+		expect(workflow).toContain("needs: [toolchains, check, native, test, install_methods]");
 	});
 });
 
-describe("CI installs Zig without a deprecated JavaScript action", () => {
-	it("executes and verifies the Zig installer inside every native matrix job", async () => {
+describe("CI installs selected Zig without a deprecated JavaScript action", () => {
+	it("qualifies every native platform with the shared selection", async () => {
 		const workflow = await fs.readFile(path.join(import.meta.dir, "../../../.github/workflows/ci.yml"), "utf8");
-		const installer = await fs.readFile(
-			path.join(import.meta.dir, "../../../.github/actions/setup-zig/action.yml"),
-			"utf8",
-		);
-		const smokeJob = workflow.match(/\n {2}setup-zig:\n[\s\S]*?(?=\n {2}native:\n)/)?.[0] ?? "";
 		const nativeJob = workflow.match(/\n {2}native:\n[\s\S]*?(?=\n {2}[a-z][a-z-]+:\n)/)?.[0] ?? "";
-
-		expect(smokeJob).toBe("");
-		expect(nativeJob).toContain("ubuntu-24.04");
-		expect(nativeJob).toContain('{"os":"macos-26-intel","platform":"darwin","arch":"x64"');
-		expect(nativeJob).toContain('{"os":"macos-15","platform":"darwin","arch":"arm64"');
-		expect(nativeJob).toContain("windows-latest");
-		expect(nativeJob).toContain("uses: $/.github/actions/setup-zig");
-		expect(nativeJob).toContain("run: bash scripts/verify-self-hosted-tools.sh full");
-		expect(installer).toContain("Verify baked Zig 0.16.0");
-		expect(installer).toContain('test "$(zig version)" = 0.16.0');
-		expect(nativeJob).not.toContain("needs: setup-zig");
-	});
-
-	it("uses the checksum-pinned composite installer only in jobs that need Zig", async () => {
-		const root = path.join(import.meta.dir, "../../..");
-		const workflow = await fs.readFile(path.join(root, ".github/workflows/ci.yml"), "utf8");
-		const installer = await fs.readFile(path.join(root, ".github/actions/setup-zig/action.yml"), "utf8");
-
+		for (const os of ["ubuntu-24.04", "macos-26-intel", "macos-15", "windows-latest"])
+			expect(nativeJob).toContain(os);
+		expect(nativeJob).toContain("uses: ./.github/actions/setup-zig");
+		expect(nativeJob).toContain("uses: ./.github/actions/setup-toolchains");
 		expect(workflow).not.toContain("mlugg/setup-zig");
-		expect(workflow.match(/uses: \$\/\.github\/actions\/setup-zig/g)).toHaveLength(2);
-		expect(installer).toContain("using: composite");
-		expect(installer).toContain('ZIG_VERSION: "0.16.0"');
-		const releases = [
-			["Linux/X64", "x86_64-linux", "tar.xz", "70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00"],
-			["macOS/X64", "x86_64-macos", "tar.xz", "0387557ed1877bc6a2e1802c8391953baddba76081876301c522f52977b52ba7"],
-			["macOS/ARM64", "aarch64-macos", "tar.xz", "b23d70deaa879b5c2d486ed3316f7eaa53e84acf6fc9cc747de152450d401489"],
-			["Windows/X64", "x86_64-windows", "zip", "68659eb5f1e4eb1437a722f1dd889c5a322c9954607f5edcf337bc3684a75a7e"],
-		] as const;
-		for (const [runner, platform, extension, checksum] of releases) {
-			expect(installer).toContain(`${runner})`);
-			expect(installer).toContain(`PLATFORM="${platform}"`);
-			expect(installer).toContain(`EXTENSION="${extension}"`);
-			expect(installer).toContain(checksum);
-		}
-		expect(installer).toContain('case "$RUNNER_OS/$RUNNER_ARCH" in');
-		expect(installer).toContain('if [[ "$RUNNER_OS" == "macOS" ]]');
-		expect(installer).toContain("sha256sum -c");
-		expect(installer).toContain("shasum -a 256 -c");
-		expect(installer).toContain('if [[ "$EXTENSION" == "zip" ]]');
-		expect(installer).toContain('unzip -q -o "$ARCHIVE"');
-		expect(installer.match(/uses: actions\/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6\.1\.0/g)).toHaveLength(
-			1,
-		);
-		expect(installer).toContain("uses: actions/cache/restore@");
-		expect(installer).toContain("uses: actions/cache/save@");
-		// biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
-		expect(installer).toContain("setup-zig-archive-${{ runner.os }}-${{ runner.arch }}-0.16.0");
-		// biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
-		expect(installer).toContain("setup-zig-cache-v3-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}");
-		const environmentWriter = await fs.readFile(path.join(root, "scripts/export-zig-environment.cjs"), "utf8");
-		expect(installer).toContain('export ZIG_PATH_TO_EXPORT="$ZIG_PATH" ZIG_CACHE_TO_EXPORT="$ZIG_CACHE_DIR"');
-		expect(installer).toContain('node "$WORKSPACE_PATH/scripts/export-zig-environment.cjs"');
-		expect(environmentWriter).toContain("fs.appendFileSync(environment.GITHUB_PATH,");
-		expect(environmentWriter).toContain("environment.ZIG_PATH_TO_EXPORT");
-		expect(environmentWriter).toContain("environment.GITHUB_ENV,");
-		expect(environmentWriter).toMatch(/ZIG_GLOBAL_CACHE_DIR=\$\{environment\.ZIG_CACHE_TO_EXPORT\}/);
-		expect(environmentWriter).toMatch(/ZIG_LOCAL_CACHE_DIR=\$\{environment\.ZIG_CACHE_TO_EXPORT\}/);
-		expect(installer).toContain('cygpath -w "$ZIG_DIR"');
-		expect(installer).toContain('"$ZIG_BINARY" version');
+	});
+	it("installs checksum-verified archives and saves them before cleanup", async () => {
+		const root = path.join(import.meta.dir, "../../..");
+		const action = await fs.readFile(path.join(root, ".github/actions/setup-zig/action.yml"), "utf8");
+		const installer = await fs.readFile(path.join(root, "scripts/install_selected_toolchain.py"), "utf8");
+		expect(action).toContain("using: composite");
+		expect(action).toContain("scripts/install_selected_toolchain.py zig");
+		expect(action).toContain('--selection "$XCSH_TOOLCHAIN_SELECTION"');
+		expect(action).toContain("actions/cache/restore@");
+		expect(action).toContain("actions/cache/save@");
+		expect(installer).toContain("hashlib.sha256");
+		expect(installer).toContain("archiveSha256");
+		expect(installer).toContain("executableSha256");
+		for (const platform of ["Linux", "Darwin", "Windows", "x86_64", "aarch64"]) expect(installer).toContain(platform);
 	});
 });
 

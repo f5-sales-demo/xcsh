@@ -10,7 +10,9 @@ import {
 	buildAnthropicSearchHeaders,
 	buildAnthropicSystemBlocks,
 	buildAnthropicUrl,
+	type Effort,
 	findAnthropicAuth,
+	mapEffortToAnthropicAdaptiveEffort,
 	stripClaudeToolPrefix,
 } from "@f5-sales-demo/pi-ai";
 import { $env } from "@f5-sales-demo/pi-utils";
@@ -22,6 +24,7 @@ import type {
 	SearchSource,
 } from "../../../web/search/types";
 import { SearchProviderError } from "../../../web/search/types";
+import type { HostedSearchContext } from "../context";
 import type { SearchParams } from "./base";
 import { SearchProvider } from "./base";
 
@@ -41,6 +44,8 @@ export interface AnthropicUserLocation {
 
 export interface AnthropicSearchParams {
 	query: string;
+	context?: HostedSearchContext;
+	signal?: AbortSignal;
 	system_prompt?: string;
 	num_results?: number;
 	/** Maximum output tokens. Defaults to 4096. */
@@ -121,9 +126,11 @@ async function callSearch(
 	maxTokens?: number,
 	temperature?: number,
 	toolConfig?: WebSearchToolConfig,
-): Promise<AnthropicApiResponse> {
+	context?: HostedSearchContext,
+	signal?: AbortSignal,
+): Promise<{ payload: AnthropicApiResponse; httpRequestId?: string }> {
 	const url = buildAnthropicUrl(auth);
-	const headers = buildAnthropicSearchHeaders(auth);
+	const headers = { ...buildAnthropicSearchHeaders(auth), ...context?.model.headers };
 
 	const systemBlocks = buildSystemBlocks(auth, model, systemPrompt);
 
@@ -138,10 +145,29 @@ async function callSearch(
 
 	const body: Record<string, unknown> = {
 		model,
-		max_tokens: maxTokens ?? DEFAULT_MAX_TOKENS,
+		max_tokens: maxTokens ?? context?.model.maxTokens ?? DEFAULT_MAX_TOKENS,
 		messages: [{ role: "user", content: query }],
 		tools: [tool],
 	};
+
+	if (context?.reasoning?.effort) {
+		const effort = context.reasoning.effort;
+		if (effort === "none") body.thinking = { type: "disabled" };
+		else if (context.model.thinking?.mode === "anthropic-adaptive") {
+			body.thinking = { type: "adaptive" };
+			body.output_config = { effort: mapEffortToAnthropicAdaptiveEffort(context.model, effort as Effort) };
+		} else {
+			const budget = context.thinkingBudgetTokens;
+			if (!budget || budget >= Number(body.max_tokens))
+				throw new SearchProviderError(
+					"anthropic",
+					"The selected thinking budget requires max_tokens greater than the configured thinking budget. The requested budget will not be increased automatically.",
+				);
+			body.thinking = { type: "enabled", budget_tokens: budget };
+			if (context.model.thinking?.mode === "anthropic-budget-effort")
+				body.output_config = { effort: mapEffortToAnthropicAdaptiveEffort(context.model, effort as Effort) };
+		}
+	}
 
 	if (temperature !== undefined) {
 		body.temperature = temperature;
@@ -153,6 +179,7 @@ async function callSearch(
 
 	const response = await fetch(url, {
 		method: "POST",
+		signal,
 		headers,
 		body: JSON.stringify(body),
 	});
@@ -166,7 +193,10 @@ async function callSearch(
 		);
 	}
 
-	return response.json() as Promise<AnthropicApiResponse>;
+	return {
+		payload: (await response.json()) as AnthropicApiResponse,
+		httpRequestId: response.headers.get("request-id") ?? response.headers.get("x-request-id") ?? undefined,
+	};
 }
 
 /**
@@ -211,10 +241,24 @@ function parsePageAge(pageAge: string | null | undefined): number | undefined {
  * @returns Normalized response with answer, sources, citations, and usage
  */
 function parseResponse(response: AnthropicApiResponse): SearchResponse {
+	if (
+		!response ||
+		!Array.isArray(response.content) ||
+		!response.usage ||
+		typeof response.id !== "string" ||
+		!response.id
+	)
+		throw new SearchProviderError(
+			"anthropic",
+			"Anthropic search returned malformed output or no response identity.",
+			502,
+		);
 	const answerParts: string[] = [];
 	const searchQueries: string[] = [];
 	const sources: SearchSource[] = [];
 	const citations: SearchCitation[] = [];
+	let failure: string | undefined;
+	let searches = 0;
 
 	for (const block of response.content) {
 		if (
@@ -222,13 +266,15 @@ function parseResponse(response: AnthropicApiResponse): SearchResponse {
 			block.name &&
 			stripClaudeToolPrefix(block.name) === WEB_SEARCH_TOOL_NAME
 		) {
+			searches++;
 			// Intermediate search query
 			if (block.input?.query) {
 				searchQueries.push(block.input.query);
 			}
 		} else if (block.type === "web_search_tool_result" && block.content) {
 			if (!Array.isArray(block.content)) {
-				throw new SearchProviderError("anthropic", `Anthropic web search failed: ${block.content.error_code}`);
+				failure = block.content.error_code;
+				continue;
 			}
 			// Search results
 			for (const result of block.content) {
@@ -257,7 +303,7 @@ function parseResponse(response: AnthropicApiResponse): SearchResponse {
 		}
 	}
 
-	return {
+	const result: SearchResponse = {
 		provider: "anthropic",
 		answer: answerParts.join("\n\n") || undefined,
 		sources,
@@ -271,6 +317,23 @@ function parseResponse(response: AnthropicApiResponse): SearchResponse {
 		model: response.model,
 		requestId: response.id,
 	};
+	if (failure)
+		throw new SearchProviderError("anthropic", `Anthropic web search failed: ${failure}`, undefined, result);
+	if (response.stop_reason !== "end_turn")
+		throw new SearchProviderError(
+			"anthropic",
+			`Anthropic search did not complete (${response.stop_reason}).`,
+			502,
+			result,
+		);
+	if (searches === 0 && !response.usage.server_tool_use?.web_search_requests)
+		throw new SearchProviderError(
+			"anthropic",
+			"Anthropic returned a completion without hosted web search activity.",
+			502,
+			result,
+		);
+	return result;
 }
 
 /**
@@ -280,22 +343,28 @@ function parseResponse(response: AnthropicApiResponse): SearchResponse {
  * @throws {Error} If no Anthropic credentials are configured
  */
 export async function searchAnthropic(params: AnthropicSearchParams): Promise<SearchResponse> {
-	const auth = await findAnthropicAuth();
+	const auth = params.context
+		? {
+				apiKey: params.context.apiKey,
+				baseUrl: params.context.model.baseUrl,
+				isOAuth: params.context.authMode === "oauth",
+			}
+		: await findAnthropicAuth();
 	if (!auth) {
 		throw new Error(
 			"No Anthropic credentials found. Set ANTHROPIC_API_KEY or configure OAuth in ~/.xcsh/agent/agent.db",
 		);
 	}
 
-	const model = getModel();
+	const model = params.context?.model.id ?? getModel();
 
 	const { cleanQuery, domains: siteDomains } = extractSiteOperators(params.query);
 	const allAllowedDomains = Array.from(new Set([...(params.allowed_domains ?? []), ...siteDomains]));
 
-	const response = await callSearch(
+	const { payload: response, httpRequestId } = await callSearch(
 		auth,
 		model,
-		cleanQuery,
+		params.context ? params.query : cleanQuery,
 		params.system_prompt,
 		params.max_tokens,
 		params.temperature,
@@ -305,9 +374,22 @@ export async function searchAnthropic(params: AnthropicSearchParams): Promise<Se
 			max_uses: params.max_uses,
 			user_location: params.user_location,
 		},
+		params.context,
+		params.signal,
 	);
 
-	const result = parseResponse(response);
+	let result: SearchResponse;
+	try {
+		result = parseResponse(response);
+	} catch (error) {
+		if (error instanceof SearchProviderError && error.partialResponse) {
+			error.partialResponse.httpRequestId = httpRequestId;
+			error.partialResponse.authMode = auth.isOAuth ? "oauth" : "api-key";
+		}
+		throw error;
+	}
+	result.httpRequestId = httpRequestId;
+	result.authMode = auth.isOAuth ? "oauth" : "api-key";
 
 	// Apply num_results limit if specified
 	if (params.num_results && result.sources.length > params.num_results) {
@@ -329,6 +411,8 @@ export class AnthropicProvider extends SearchProvider {
 	search(params: SearchParams): Promise<SearchResponse> {
 		return searchAnthropic({
 			query: params.query,
+			context: params.context,
+			signal: params.signal,
 			system_prompt: params.systemPrompt,
 			num_results: params.numSearchResults ?? params.limit,
 			max_tokens: params.maxOutputTokens,

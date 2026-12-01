@@ -109,6 +109,7 @@ export type { DiscoverableTool } from "./discoverable-tool-metadata";
 /** Session context for tool factories */
 export interface ToolSession {
 	getModel?: () => import("@f5-sales-demo/pi-ai").Model | undefined;
+	getThinkingLevel?: () => string | undefined;
 	getUserInteractions?: () => import("../session/user-interactions").UserInteractions;
 	getInteractionIdentity?: (itemId: string) => import("../session/user-interactions").InteractionIdentity;
 	publishAsyncQuestions?: (
@@ -418,7 +419,8 @@ export async function createTools(session: ToolSession, toolNames?: string[]): P
 		if (name === "render_mermaid") return session.settings.get("renderMermaid.enabled");
 		if (name === "notebook") return session.settings.get("notebook.enabled");
 		if (name === "inspect_image") return session.settings.get("inspect_image.enabled");
-		if (name === "web_search") return session.settings.get("web_search.enabled");
+		if (name === "web_search")
+			return session.settings.get("web_search.enabled") && session.settings.get("web_search.mode") !== "disabled";
 		if (name === "search_tool_bm25") return session.settings.get("context.loadingMode") === "progressive";
 		if (name === "calc") return session.settings.get("calc.enabled");
 		if (name === "browser") return session.settings.get("browser.enabled");

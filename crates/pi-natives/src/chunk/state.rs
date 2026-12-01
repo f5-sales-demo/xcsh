@@ -197,16 +197,13 @@ impl ChunkStateInner {
 	}
 
 	pub(crate) fn child_chunks(&self, parent_path: &str) -> Vec<&ChunkNode> {
-		self
-			.chunk(parent_path)
-			.map(|parent| {
-				parent
-					.children
-					.iter()
-					.filter_map(|path| self.chunk(path.as_str()))
-					.collect()
-			})
-			.unwrap_or_default()
+		self.chunk(parent_path).map_or_default(|parent| {
+			parent
+				.children
+				.iter()
+				.filter_map(|path| self.chunk(path.as_str()))
+				.collect()
+		})
 	}
 
 	pub(crate) fn line_to_containing_chunk_path(&self, line: u32) -> Option<String> {

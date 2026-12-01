@@ -44,7 +44,7 @@ import type { InteractiveModeContext } from "../../modes/types";
 import { createContextEnv } from "../../services/context-env";
 import { type SessionInfo, SessionManager } from "../../session/session-manager";
 import { FileSessionStorage } from "../../session/session-storage";
-import { isSearchProviderPreference, setPreferredImageProvider, setPreferredSearchProvider } from "../../tools";
+import { setPreferredImageProvider } from "../../tools";
 import { applyHyperlinkSetting, safeRecoveryUrl } from "../../tui/hyperlink";
 import { setSessionTerminalTitle } from "../../utils/title-generator";
 import { AgentDashboard } from "../components/agent-dashboard";
@@ -884,11 +884,7 @@ export class SelectorController {
 			}
 
 			// Provider settings - update runtime preferences
-			case "providers.webSearch":
-				if (typeof value === "string" && isSearchProviderPreference(value)) {
-					setPreferredSearchProvider(value);
-				}
-				break;
+
 			case "providers.image":
 				if (value === "auto" || value === "gemini" || value === "openrouter") {
 					setPreferredImageProvider(value);

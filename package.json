@@ -76,22 +76,22 @@
 		"check-spoofed-versions": "bun scripts/check-spoofed-versions.ts"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.6.9",
-		"@bufbuild/protoc-gen-es": "2.17.0",
-		"@types/bun": "1.4.5",
-		"lint-staged": "17.6.0",
-		"prettier": "3.10.1",
-		"typescript": "7.0.2",
-		"yaml": "2.9.1"
+		"@biomejs/biome": "^2.6.9",
+		"@bufbuild/protoc-gen-es": "^2.17.0",
+		"@types/bun": "^1.4.5",
+		"lint-staged": "^17.6.3",
+		"prettier": "^3.10.1",
+		"typescript": "^7.0.2",
+		"yaml": "^2.9.1"
 	},
 	"lint-staged": {
 		"*.{js,ts,jsx,tsx,json,jsonc,css}": "biome check --write --no-errors-on-unmatched"
 	},
 	"overrides": {
-		"adm-zip": "0.6.0",
-		"ajv": "^8.20",
-		"date-fns": "~4.4.0",
-		"google-auth-library": "11.3.4"
+		"adm-zip": "latest",
+		"ajv": "latest",
+		"date-fns": "latest",
+		"google-auth-library": "latest"
 	},
 	"patchedDependencies": {
 		"beautiful-mermaid@1.1.3": "patches/beautiful-mermaid@1.1.3.patch",

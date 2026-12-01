@@ -18,16 +18,27 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  toolchains:
+    name: Select stable build tools
+    uses: ./.github/workflows/resolve-toolchains.yml
+    permissions:
+      contents: read
+
   native-two-volume:
     name: Native Windows two-volume containment
     runs-on: windows-latest
     timeout-minutes: 15
+    needs: [toolchains]
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      - name: Bind the shared build toolchains
+        uses: ./.github/actions/setup-toolchains
+        with:
+          tools: "bun"
       - name: Inventory native Windows volumes
         shell: pwsh
         run: |
@@ -36,11 +47,11 @@ jobs:
             Select-Object DriveLetter, DriveType, HealthStatus, OperationalStatus, Size |
             Format-Table -AutoSize
 
-      - name: Set up Bun 1.4.5
+      - name: Set up selected Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           no-cache: true
-          bun-version: "1.4.5"
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Install workspace dependencies
         shell: bash
@@ -49,3 +60,7 @@ jobs:
       - name: Run native multi-volume UAT
         shell: bash
         run: bun test packages/coding-agent/test/windows-drive-containment.uat.test.ts
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"

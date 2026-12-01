@@ -190,7 +190,7 @@ mod platform {
 	use log::debug;
 	use napi::{Error, Result};
 	use parking_lot::Mutex;
-	use zbus::{blocking::Connection, zvariant::OwnedFd};
+	use zbus::{Connection, OwnedFd, block_on};
 
 	const LOGIN1_DESTINATION: &str = "org.freedesktop.login1";
 	const LOGIN1_PATH: &str = "/org/freedesktop/login1";
@@ -251,17 +251,17 @@ mod platform {
 			// drop a fresh connection on every acquisition.
 			let connection = match &mut *system_bus {
 				Some(connection) => connection,
-				slot => slot.insert(Connection::system().map_err(|error| {
+				slot => slot.insert(block_on(Connection::system()).map_err(|error| {
 					Error::from_reason(format!("Unable to connect to the system bus: {error}"))
 				})?),
 			};
-			let reply = match connection.call_method(
+			let reply = match block_on(connection.call_method(
 				Some(LOGIN1_DESTINATION),
 				LOGIN1_PATH,
 				Some(LOGIN1_MANAGER),
 				"Inhibit",
 				&(what, INHIBIT_WHO, reason, INHIBIT_MODE),
-			) {
+			)) {
 				Ok(reply) => reply,
 				Err(error) => {
 					*system_bus = None;
@@ -277,17 +277,17 @@ mod platform {
 			let mut session_bus = SESSION_BUS.lock();
 			let connection = match &mut *session_bus {
 				Some(connection) => connection,
-				slot => slot.insert(Connection::session().map_err(|error| {
+				slot => slot.insert(block_on(Connection::session()).map_err(|error| {
 					Error::from_reason(format!("Unable to connect to the session bus: {error}"))
 				})?),
 			};
-			let reply = match connection.call_method(
+			let reply = match block_on(connection.call_method(
 				Some(SCREENSAVER_DESTINATION),
 				SCREENSAVER_PATH,
 				Some(SCREENSAVER_INTERFACE),
 				"Inhibit",
 				&(INHIBIT_WHO, reason),
-			) {
+			)) {
 				Ok(reply) => reply,
 				Err(error) => {
 					// A method error does not invalidate the shared transport,
@@ -315,13 +315,13 @@ mod platform {
 			};
 			// Best-effort release: ignore errors so a failed UnInhibit never
 			// drops the shared transport out from under other sessions' cookies.
-			let _ = connection.call_method(
+			let _ = block_on(connection.call_method(
 				Some(SCREENSAVER_DESTINATION),
 				SCREENSAVER_PATH,
 				Some(SCREENSAVER_INTERFACE),
 				"UnInhibit",
 				&(cookie,),
-			);
+			));
 		}
 	}
 

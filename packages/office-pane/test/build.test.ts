@@ -99,7 +99,9 @@ describe("build.ts", () => {
 			readFileSync(mathFont).equals(readFileSync(join(PKG, "../chat-ui/node_modules/temml/dist/Temml.woff2"))),
 		).toBe(true);
 		const mathBundle = readFileSync(join(DIST, "taskpane.js"), "utf8");
-		expect(mathBundle.includes("./fonts/Temml.woff2")).toBe(true);
+		const stylesheet = readFileSync(join(DIST, "assets/panel.css"), "utf8");
+		expect(html).toContain("./assets/panel.css");
+		expect(stylesheet.includes("../fonts/Temml.woff2")).toBe(true);
 		expect(mathBundle.includes("data:font/woff2;base64,")).toBe(false);
 
 		// The copied manifest must still parse and keep the local-ip.sh page URL.

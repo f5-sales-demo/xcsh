@@ -1,4 +1,4 @@
-Searches the web for up-to-date information beyond Claude's knowledge cutoff.
+Searches the web for up-to-date information using the current session model's provider.
 
 <instruction>
 - You **SHOULD** prefer primary sources (papers, official docs) and corroborate key claims with multiple sources
@@ -7,5 +7,6 @@ Searches the web for up-to-date information beyond Claude's knowledge cutoff.
 </instruction>
 
 <caution>
+Automatic search follows the current model. Unsupported modes or constraints fail explicitly; they do not select another provider. Respect disabled search and preserve literal query dates.
 Searches are performed automatically within a single API call—no pagination or follow-up requests needed.
 </caution>

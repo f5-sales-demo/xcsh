@@ -479,8 +479,7 @@ async function buildCodexRequestContext(
 
 	const accountId = getAccountId(apiKey);
 	const baseUrl = model.baseUrl || CODEX_BASE_URL;
-	const baseWithSlash = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
-	const url = rewriteUrlForCodex(new URL(URL_PATHS.RESPONSES.slice(1), baseWithSlash).toString());
+	const url = resolveCodexResponsesUrl(baseUrl);
 	let transformedBody = await buildTransformedCodexRequestBody(model, context, options);
 	const replacement = await options?.onPayload?.(transformedBody, model);
 	if (replacement !== undefined) transformedBody = replacement as typeof transformedBody;
@@ -2042,8 +2041,7 @@ export async function prewarmOpenAICodexResponses(
 	if (!apiKey) return;
 	const accountId = getAccountId(apiKey);
 	const baseUrl = model.baseUrl || CODEX_BASE_URL;
-	const baseWithSlash = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
-	const url = rewriteUrlForCodex(new URL(URL_PATHS.RESPONSES.slice(1), baseWithSlash).toString());
+	const url = resolveCodexResponsesUrl(baseUrl);
 	const providerSessionState = getCodexProviderSessionState(options?.providerSessionState);
 	const sessionKey = getCodexWebSocketSessionKey(options?.sessionId, model, accountId, baseUrl);
 	const publicSessionKey = getCodexPublicSessionKey(options?.sessionId, model, baseUrl);
@@ -3162,4 +3160,12 @@ function formatCodexErrorEvent(rawEvent: Record<string, unknown>, code: string, 
 function canonicalInputItem(item: InputItem): string {
 	const { id: _id, status: _status, ...rest } = item as InputItem & { status?: unknown };
 	return JSON.stringify(rest);
+}
+
+/** Shared Responses endpoint resolution for chat and hosted search transports. */
+export function resolveCodexResponsesUrl(baseUrl: string): string {
+	const normalized = baseUrl.replace(/\/+$/, "");
+	if (normalized.endsWith("/responses")) return normalized;
+	if (normalized.endsWith("/codex")) return `${normalized}/responses`;
+	return rewriteUrlForCodex(`${normalized}/responses`);
 }

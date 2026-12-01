@@ -273,7 +273,7 @@ describe("release npm backfill publish semantics", () => {
 });
 
 describe("release npm backfill workflow contract", () => {
-	it("uses token-authenticated provenance publishing with a supported pinned Node and npm", async () => {
+	it("uses token-authenticated provenance publishing with a selected Node and verified npm", async () => {
 		const workflow = await fs.readFile(ciWorkflowPath, "utf8");
 		const jobStart = workflow.indexOf("  publish-npm:");
 		const jobEnd = workflow.indexOf("\n  verify-npm-install:", jobStart);
@@ -283,8 +283,9 @@ describe("release npm backfill workflow contract", () => {
 		expect(publishJob).toContain("runs-on: ubuntu-22.04");
 		expect(publishJob).toContain("timeout-minutes: 90");
 		expect(publishJob).toContain("id-token: write");
-		expect(publishJob).toContain("actions/setup-node@820762786026740c76f36085b0efc47a31fe5020");
-		expect(publishJob).toContain('node-version: "22.14.0"');
+		expect(publishJob).toContain("actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1");
+		// biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
+		expect(publishJob).toContain("node-version: ${{ env.NODE_VERSION }}");
 		expect(publishJob).toContain("bash scripts/ci-install-release-npm.sh");
 		expect(publishJob).toContain("NPM_TOKEN");
 		expect(publishJob).toContain("NODE_AUTH_TOKEN");
@@ -294,8 +295,9 @@ describe("release npm backfill workflow contract", () => {
 		expect(backfillWorkflow).toContain("runs-on: ubuntu-22.04");
 		expect(backfillWorkflow).toContain("timeout-minutes: 90");
 		expect(backfillWorkflow).toContain("id-token: write");
-		expect(backfillWorkflow).toContain("actions/setup-node@820762786026740c76f36085b0efc47a31fe5020");
-		expect(backfillWorkflow).toContain('node-version: "22.14.0"');
+		expect(backfillWorkflow).toContain("actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1");
+		// biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
+		expect(backfillWorkflow).toContain("node-version: ${{ env.NODE_VERSION }}");
 		expect(backfillWorkflow).toContain("bash scripts/ci-install-release-npm.sh");
 		expect(backfillWorkflow).toContain("NPM_TOKEN");
 		expect(backfillWorkflow).toContain("NODE_AUTH_TOKEN");

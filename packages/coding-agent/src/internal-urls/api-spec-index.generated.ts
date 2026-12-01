@@ -716636,7 +716636,7 @@ null
 "/api/config/namespaces/{metadata.namespace}/example_issuers": {
       "post": {
 "summary": "Create Specification.",
-"operationId": "ves.io.schema.example_issuer.API.Create",
+"operationId": "ves.io.schema.acme_issuer.API.Create",
       "responses": {
 "200": {
 "description": "A successful response.",
@@ -716774,7 +716774,7 @@ null
 "description": "Examples of this operation.",
 "url": "https://f5-sales-demo.github.io/api-specs-enriched/api-reference/other/"
       },
-"x-ves-proto-rpc": "ves.io.schema.example_issuer.API.Create",
+"x-ves-proto-rpc": "ves.io.schema.acme_issuer.API.Create",
       "tags": [
 "config"
 ],
@@ -716867,7 +716867,7 @@ null
 "/api/config/namespaces/{metadata.namespace}/example_issuers/{metadata.name}": {
       "put": {
 "summary": "Replace Specification.",
-"operationId": "ves.io.schema.example_issuer.API.Replace",
+"operationId": "ves.io.schema.acme_issuer.API.Replace",
       "responses": {
 "200": {
 "description": "A successful response.",
@@ -717016,7 +717016,7 @@ null
 "description": "Examples of this operation.",
 "url": "https://f5-sales-demo.github.io/api-specs-enriched/api-reference/other/"
       },
-"x-ves-proto-rpc": "ves.io.schema.example_issuer.API.Replace",
+"x-ves-proto-rpc": "ves.io.schema.acme_issuer.API.Replace",
       "tags": [
 "config"
 ],
@@ -717103,11 +717103,11 @@ null
 "x-ves-proto-service": "ves.io.schema.example_issuer.API",
       "x-ves-proto-service-type": "AUTO_CRUD_PUBLIC"
 },
-"/api/config/namespaces/{namespace}/example_issuers": {
+"/api/config/namespaces/{namespace}/acme_issuers": {
       "get": {
 "summary": "List Example Issuer.",
 "description": "List the set of example_issuer in a namespace.",
-"operationId": "ves.io.schema.example_issuer.API.List",
+"operationId": "ves.io.schema.acme_issuer.API.List",
       "responses": {
 "200": {
 "description": "A successful response.",
@@ -717274,7 +717274,7 @@ null
 "description": "Examples of this operation.",
 "url": "https://f5-sales-demo.github.io/api-specs-enriched/api-reference/other/"
       },
-"x-ves-proto-rpc": "ves.io.schema.example_issuer.API.List",
+"x-ves-proto-rpc": "ves.io.schema.acme_issuer.API.List",
       "tags": [
 "config"
 ],
@@ -717347,10 +717347,10 @@ null
 "x-ves-proto-service": "ves.io.schema.example_issuer.API",
       "x-ves-proto-service-type": "AUTO_CRUD_PUBLIC"
 },
-"/api/config/namespaces/{namespace}/example_issuers/{name}": {
+"/api/config/namespaces/{namespace}/acme_issuers/{name}": {
       "get": {
 "summary": "GET Specification.",
-"operationId": "ves.io.schema.example_issuer.API.Get",
+"operationId": "ves.io.schema.acme_issuer.API.Get",
       "responses": {
 "200": {
 "description": "A successful response.",
@@ -717509,7 +717509,7 @@ null
 "description": "Examples of this operation.",
 "url": "https://f5-sales-demo.github.io/api-specs-enriched/api-reference/other/"
       },
-"x-ves-proto-rpc": "ves.io.schema.example_issuer.API.Get",
+"x-ves-proto-rpc": "ves.io.schema.acme_issuer.API.Get",
       "tags": [
 "config"
 ],
@@ -717584,7 +717584,7 @@ null
 "delete": {
 "summary": "DELETE Example Issuer.",
 "description": "DELETE the specified example_issuer.",
-"operationId": "ves.io.schema.example_issuer.API.Delete",
+"operationId": "ves.io.schema.acme_issuer.API.Delete",
       "responses": {
 "200": {
 "description": "A successful response.",
@@ -717731,7 +717731,7 @@ null
 "description": "Examples of this operation.",
 "url": "https://f5-sales-demo.github.io/api-specs-enriched/api-reference/other/"
       },
-"x-ves-proto-rpc": "ves.io.schema.example_issuer.API.Delete",
+"x-ves-proto-rpc": "ves.io.schema.acme_issuer.API.Delete",
       "tags": [
 "config"
 ],
@@ -1631768,7 +1631768,7 @@ export const API_SPEC_ENRICHMENTS: Readonly<Record<string, ApiSpecDomainEnrichme
 },
 	"other": {
 "operationMeta": {
-"ves.io.schema.example_issuer.API.Create": {
+"ves.io.schema.acme_issuer.API.Create": {
       "dangerLevel": "medium",
 "sideEffects": {
 "creates": [
@@ -1631834,7 +1631834,7 @@ export const API_SPEC_ENRICHMENTS: Readonly<Record<string, ApiSpecDomainEnrichme
 }
 }
 },
-"ves.io.schema.example_issuer.API.Replace": {
+"ves.io.schema.acme_issuer.API.Replace": {
       "dangerLevel": "medium",
 "sideEffects": {
 "modifies": [
@@ -1631898,7 +1631898,7 @@ export const API_SPEC_ENRICHMENTS: Readonly<Record<string, ApiSpecDomainEnrichme
 }
 }
 },
-"ves.io.schema.example_issuer.API.List": {
+"ves.io.schema.acme_issuer.API.List": {
       "dangerLevel": "low",
 "discoveredResponseTime": {
 "p50Ms": 200,
@@ -1631954,7 +1631954,7 @@ export const API_SPEC_ENRICHMENTS: Readonly<Record<string, ApiSpecDomainEnrichme
 }
 }
 },
-"ves.io.schema.example_issuer.API.Get": {
+"ves.io.schema.acme_issuer.API.Get": {
       "dangerLevel": "low",
 "discoveredResponseTime": {
 "p50Ms": 200,
@@ -1632011,7 +1632011,7 @@ export const API_SPEC_ENRICHMENTS: Readonly<Record<string, ApiSpecDomainEnrichme
 }
 }
 },
-"ves.io.schema.example_issuer.API.Delete": {
+"ves.io.schema.acme_issuer.API.Delete": {
       "dangerLevel": "high",
 "confirmationRequired": true,
 "sideEffects": {

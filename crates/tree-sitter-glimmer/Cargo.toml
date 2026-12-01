@@ -12,10 +12,10 @@ include = ["build.rs", "src/*"]
 path = "src/lib.rs"
 
 [dependencies]
-tree-sitter = ">=0.22.6"
+tree-sitter = "0.27.2"
 
 [build-dependencies]
-cc = "1"
+cc = "1.12.0"
 
 # Standalone crate; avoid adopting an enclosing checkout workspace.
 [workspace]

@@ -15,6 +15,7 @@ function makeAnthropicResponse() {
 	return {
 		id: "msg_test_123",
 		model: "claude-haiku-4-5",
+		stop_reason: "end_turn",
 		content: [{ type: "text", text: "Test answer" }],
 		usage: {
 			input_tokens: 12,

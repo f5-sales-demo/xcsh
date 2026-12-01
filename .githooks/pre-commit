@@ -43,9 +43,21 @@ if ! command -v bun >/dev/null 2>&1; then
   exit 1
 fi
 ACTUAL_BUN=$(bun --version) || exit 1
-if [ "$ACTUAL_BUN" != "$EXPECTED_BUN" ]; then
-  echo "ERROR: Bun $EXPECTED_BUN is required by packageManager; found $ACTUAL_BUN." >&2
-  exit 1
+if [ -n "${BUN_VERSION:-}" ]; then
+  if [ "$ACTUAL_BUN" != "$BUN_VERSION" ]; then
+    echo "ERROR: The selected Bun version is $BUN_VERSION; found $ACTUAL_BUN." >&2
+    exit 1
+  fi
+else
+  python3 - "$EXPECTED_BUN" "$ACTUAL_BUN" <<'PY' || exit 1
+import re
+import sys
+versions = sys.argv[1:]
+if not all(re.fullmatch(r"\d+\.\d+\.\d+", value) for value in versions):
+    raise SystemExit("A stable Bun version is required")
+if tuple(map(int, versions[1].split("."))) < tuple(map(int, versions[0].split("."))):
+    raise SystemExit("Installed Bun is older than the supported package manager")
+PY
 fi
 
 if ! bun run check:dependencies; then

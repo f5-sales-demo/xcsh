@@ -18,12 +18,19 @@ concurrency:
 permissions: {}
 
 jobs:
+  toolchains:
+    name: Select stable build tools
+    uses: ./.github/workflows/resolve-toolchains.yml
+    permissions:
+      contents: read
+
   update-api-specs:
     environment: release
     name: Deliver Published API Specifications
     runs-on: ubuntu-22.04
     timeout-minutes: 360
     permissions: {}
+    needs: [toolchains]
     steps:
       - name: Check out fresh main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,10 +40,14 @@ jobs:
           fetch-depth: 0
           ref: main
 
-      - name: Setup Bun 1.4.5
+      - name: Bind the shared build toolchains
+        uses: ./.github/actions/setup-toolchains
+        with:
+          tools: "bun,node"
+      - name: Set up selected Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.5"
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Validate delivery identity
         id: delivery
@@ -323,7 +334,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
-          key: bun-1.4.5-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
+          key: bun-${{ env.BUN_VERSION }}-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
 
       - name: Install dependencies
         if: steps.main_delivery.outputs.applied != 'true'
@@ -848,3 +859,7 @@ jobs:
           done
           echo "::error::Timed out waiting for delivery acknowledgment to reach main"
           exit 1
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"

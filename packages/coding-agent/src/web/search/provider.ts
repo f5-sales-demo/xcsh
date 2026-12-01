@@ -1,3 +1,4 @@
+import { resolveSearchExecution, type SearchSessionContext } from "./context";
 import { AnthropicProvider } from "./providers/anthropic";
 import type { SearchProvider } from "./providers/base";
 import { BraveProvider } from "./providers/brave";
@@ -8,16 +9,19 @@ import { GeminiProvider } from "./providers/gemini";
 import { JinaProvider } from "./providers/jina";
 import { KagiProvider } from "./providers/kagi";
 import { KimiProvider } from "./providers/kimi";
+import { OpenAIProvider } from "./providers/openai";
 import { ParallelProvider } from "./providers/parallel";
 import { PerplexityProvider } from "./providers/perplexity";
 import { SyntheticProvider } from "./providers/synthetic";
 import { TavilyProvider } from "./providers/tavily";
 import type { SearchProviderId } from "./types";
+import { SearchProviderError } from "./types";
 
 export type { SearchParams } from "./providers/base";
 export { SearchProvider } from "./providers/base";
 
 const SEARCH_PROVIDERS: Record<SearchProviderId, SearchProvider> = {
+	openai: new OpenAIProvider(),
 	exa: new ExaProvider(),
 	brave: new BraveProvider(),
 	jina: new JinaProvider(),
@@ -33,7 +37,9 @@ const SEARCH_PROVIDERS: Record<SearchProviderId, SearchProvider> = {
 	synthetic: new SyntheticProvider(),
 } as const;
 
+/** Adapter IDs for discovery and CLI help; automatic selection does not use this order. */
 export const SEARCH_PROVIDER_ORDER: SearchProviderId[] = [
+	"openai",
 	"firecrawl",
 	"tavily",
 	"perplexity",
@@ -53,42 +59,14 @@ export function getSearchProvider(provider: SearchProviderId): SearchProvider {
 	return SEARCH_PROVIDERS[provider];
 }
 
-/** Preferred provider set via settings (default: auto) */
-let preferredProvId: SearchProviderId | "auto" = "auto";
-
-/** Set the preferred web search provider from settings */
-export function setPreferredSearchProvider(provider: SearchProviderId | "auto"): void {
-	preferredProvId = provider;
-}
-
-/** Determine which providers are configured  */
+/** Compatibility API: returns a single session-selected adapter, without fallback. */
 export async function resolveProviderChain(
-	preferredProvider: SearchProviderId | "auto" = preferredProvId,
+	preference: SearchProviderId | "auto" = "auto",
+	session?: SearchSessionContext,
 ): Promise<SearchProvider[]> {
-	const providers: SearchProvider[] = [];
-
-	if (preferredProvider !== "auto") {
-		try {
-			if (await getSearchProvider(preferredProvider).isAvailable()) {
-				providers.push(getSearchProvider(preferredProvider));
-			}
-		} catch {
-			// Preferred provider check failed; continue with fallback chain
-		}
-	}
-
-	for (const id of SEARCH_PROVIDER_ORDER) {
-		if (id === preferredProvider) continue;
-
-		const provider = getSearchProvider(id);
-		try {
-			if (await provider.isAvailable()) {
-				providers.push(provider);
-			}
-		} catch {
-			// Provider availability check failed; skip and continue
-		}
-	}
-
-	return providers;
+	const execution = await resolveSearchExecution(session, preference);
+	const provider = getSearchProvider(execution.provider);
+	if (!execution.hosted && !(await provider.isAvailable(session)))
+		throw new SearchProviderError(provider.id, `${provider.label} is not configured.`);
+	return [provider];
 }

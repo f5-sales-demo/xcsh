@@ -39,8 +39,8 @@
 		"bench": "bun bench/grep.ts"
 	},
 	"devDependencies": {
-		"@napi-rs/cli": "3.10.12",
-		"@types/bun": "1.4.5"
+		"@napi-rs/cli": "latest",
+		"@types/bun": "latest"
 	},
 	"engines": {
 		"bun": ">=1.4.5"

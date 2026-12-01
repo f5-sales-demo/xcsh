@@ -5081,16 +5081,16 @@ export const API_CATALOG_DATA: Readonly<Record<string, ApiCatalogCategory>> = {
 }
 ]
 },
-	"example-issuers": {
+	"acme-issuers": {
 "name": "example-issuers",
 "displayName": "Example Issuers",
 "operations": [
 {
 "name": "create_example_issuer",
-"operationId": "ves.io.schema.example_issuer.API.Create",
+"operationId": "ves.io.schema.acme_issuer.API.Create",
       "description": "Create Specification.",
 "method": "POST",
-"path": "/api/config/namespaces/{namespace}/example_issuers",
+"path": "/api/config/namespaces/{namespace}/acme_issuers",
       "dangerLevel": "medium",
 "parameters": [
 {
@@ -7243,10 +7243,10 @@ export const API_CATALOG_DATA: Readonly<Record<string, ApiCatalogCategory>> = {
 },
 {
 "name": "replace_example_issuer",
-"operationId": "ves.io.schema.example_issuer.API.Replace",
+"operationId": "ves.io.schema.acme_issuer.API.Replace",
       "description": "Replace Specification.",
 "method": "PUT",
-"path": "/api/config/namespaces/{namespace}/example_issuers/{name}",
+"path": "/api/config/namespaces/{namespace}/acme_issuers/{name}",
       "dangerLevel": "medium",
 "parameters": [
 {
@@ -8085,10 +8085,10 @@ export const API_CATALOG_DATA: Readonly<Record<string, ApiCatalogCategory>> = {
 },
 {
 "name": "list_example_issuers",
-"operationId": "ves.io.schema.example_issuer.API.List",
+"operationId": "ves.io.schema.acme_issuer.API.List",
       "description": "List Example Issuer.",
 "method": "GET",
-"path": "/api/config/namespaces/{namespace}/example_issuers",
+"path": "/api/config/namespaces/{namespace}/acme_issuers",
       "dangerLevel": "low",
 "parameters": [
 {
@@ -8143,10 +8143,10 @@ export const API_CATALOG_DATA: Readonly<Record<string, ApiCatalogCategory>> = {
 },
 {
 "name": "delete_example_issuer",
-"operationId": "ves.io.schema.example_issuer.API.Delete",
+"operationId": "ves.io.schema.acme_issuer.API.Delete",
       "description": "DELETE Example Issuer.",
 "method": "DELETE",
-"path": "/api/config/namespaces/{namespace}/example_issuers/{name}",
+"path": "/api/config/namespaces/{namespace}/acme_issuers/{name}",
       "dangerLevel": "high",
 "parameters": [
 {
@@ -8279,10 +8279,10 @@ export const API_CATALOG_DATA: Readonly<Record<string, ApiCatalogCategory>> = {
 },
 {
 "name": "get_example_issuer",
-"operationId": "ves.io.schema.example_issuer.API.Get",
+"operationId": "ves.io.schema.acme_issuer.API.Get",
       "description": "GET Specification.",
 "method": "GET",
-"path": "/api/config/namespaces/{namespace}/example_issuers/{name}",
+"path": "/api/config/namespaces/{namespace}/acme_issuers/{name}",
       "dangerLevel": "low",
 "parameters": [
 {

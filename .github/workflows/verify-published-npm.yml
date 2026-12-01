@@ -17,14 +17,25 @@ permissions:
   contents: read # inspect the immutable release and check out its verifier
   actions: read # inspect the publication run and download its native artifacts
 jobs:
+  toolchains:
+    name: Select stable build tools
+    uses: ./.github/workflows/resolve-toolchains.yml
+    permissions:
+      contents: read
+
   verify:
     name: Verify immutable npm installation
     runs-on: xcsh-socketless
     timeout-minutes: 20
+    needs: [toolchains]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Bind the shared build toolchains
+        uses: ./.github/actions/setup-toolchains
+        with:
+          tools: "bun,node"
       - name: Validate published release and source run
         env:
           GH_TOKEN: ${{ github.token }}
@@ -39,7 +50,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID" > "$RUNNER_TEMP/source-run.json"
           jq -e --arg tag "$TAG" '.event == "push" and .head_branch == $tag' "$RUNNER_TEMP/source-run.json"
       - run: bash scripts/ci-bun-install.sh
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           run-id: ${{ inputs.source_run_id }}
           github-token: ${{ github.token }}
@@ -49,3 +60,7 @@ jobs:
         env:
           EXPECTED_VERSION: ${{ inputs.tag }}
         run: bash scripts/ci-verify-npm-install.sh
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"

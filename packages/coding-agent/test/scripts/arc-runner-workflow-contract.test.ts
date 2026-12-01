@@ -171,8 +171,12 @@ test("DAG qualification holds image and hardware constant while measuring the re
 	expect(workflow.jobs?.["dag-control"]?.["runs-on"]).toBe("${{ needs.prepare.outputs.runner_label }}");
 	// biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
 	expect(workflow.jobs?.["dag-candidate-native"]?.["runs-on"]).toBe("${{ needs.prepare.outputs.runner_label }}");
-	expect(workflow.jobs?.["dag-candidate-rust"]?.needs).toBe("prepare");
-	expect(workflow.jobs?.["dag-candidate-typescript"]?.needs).toEqual(["prepare", "dag-candidate-native"]);
+	expect(workflow.jobs?.["dag-candidate-rust"]?.needs).toEqual(["toolchains", "prepare"]);
+	expect(workflow.jobs?.["dag-candidate-typescript"]?.needs).toEqual([
+		"toolchains",
+		"prepare",
+		"dag-candidate-native",
+	]);
 	expect(workflow.jobs?.["dag-candidate-test"]?.needs).toEqual(["dag-candidate-typescript", "dag-candidate-rust"]);
 	expect(source).toContain("ci-native-manifest.ts verify");
 	expect(source).toContain("collect-dag-profile.ts");
@@ -182,15 +186,15 @@ test("CI reuses source-bound Linux natives and aggregates independent TypeScript
 	const source = await Bun.file(path.join(WORKFLOW_ROOT, "ci.yml")).text();
 	const workflow = parse(source) as WorkflowDocument;
 
-	expect(workflow.jobs?.["test-typescript-independent"]?.needs).toBeUndefined();
-	expect(workflow.jobs?.["test-typescript-native"]?.needs).toBe("assemble-native-linux-x64");
-	expect(workflow.jobs?.["test-rust"]?.needs).toBeUndefined();
+	expect(workflow.jobs?.["test-typescript-independent"]?.needs).toEqual(["toolchains"]);
+	expect(workflow.jobs?.["test-typescript-native"]?.needs).toEqual(["toolchains", "assemble-native-linux-x64"]);
+	expect(workflow.jobs?.["test-rust"]?.needs).toEqual(["toolchains"]);
 	expect(workflow.jobs?.test?.needs).toEqual(["test-typescript-independent", "test-typescript-native", "test-rust"]);
 	expect(source).toContain("native-manifest.json");
 	expect(source).toContain("ci-native-manifest.ts verify");
 	expect(source).not.toContain("sudo apt-get install --yes --no-install-recommends llvm");
 	expect(source).not.toContain("taiki-e/install-action@");
-	expect(source).toContain("uses: $/.github/actions/setup-bun");
+	expect(source).toContain("uses: ./.github/actions/setup-bun");
 	expect(source).not.toContain("--concurrent");
 });
 
@@ -294,7 +298,7 @@ test("release Docker jobs remain tag-only and preserve their release dependencie
 	expect(ciWorkflow.jobs?.["trust-gate"]?.if).toBe(releaseCondition);
 	expect(ciWorkflow.jobs?.["trust-gate"]?.needs).toBe("verify-npm-install");
 	expect(ciWorkflow.jobs?.["verify-npm-debian"]?.if).toBe(releaseCondition);
-	expect(ciWorkflow.jobs?.["verify-npm-debian"]?.needs).toEqual(["verify-npm-install", "trust-gate"]);
+	expect(ciWorkflow.jobs?.["verify-npm-debian"]?.needs).toEqual(["toolchains", "verify-npm-install", "trust-gate"]);
 });
 
 test("manual ARC compatibility covers both profiles without publication mutation", async () => {
@@ -303,10 +307,10 @@ test("manual ARC compatibility covers both profiles without publication mutation
 
 	expect(workflow.jobs?.compute?.["runs-on"]).toBe("xcsh-compute");
 	expect(workflow.jobs?.container?.["runs-on"]).toBe("xcsh-container-build");
-	expect(source).toContain("Verify baked Bun 1.4.5");
+	expect(source).toContain("Verify selected Bun");
 	expect(source).not.toContain("oven-sh/setup-bun@");
-	expect(source).toContain("uses: $/.github/actions/setup-rust");
-	expect(source).toContain("uses: $/.github/actions/setup-zig");
+	expect(source).toContain("uses: ./.github/actions/setup-toolchains");
+	expect(source).toContain('tools: "bun,rust,zig"');
 	expect(source).toContain("aarch64-unknown-linux-gnu");
 	expect(source).toContain("TARGET_ARCH=x64");
 	expect(source).toContain("TARGET_ARCH=arm64");

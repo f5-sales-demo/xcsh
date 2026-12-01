@@ -1,0 +1,99 @@
+# ruff: noqa: PT009, PT027 - these tests use the repository's standard-library unittest harness.
+import hashlib
+import importlib.util
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+SOURCE = Path(__file__).resolve().parents[1] / "scripts" / "resolve_toolchains.py"
+SPEC = importlib.util.spec_from_file_location("resolve_toolchains", SOURCE)
+MODULE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(MODULE)
+
+
+class ToolchainSelectionTests(unittest.TestCase):
+    def test_release_authentication_stays_on_the_github_api(self):
+        response = MagicMock()
+        response.__enter__.return_value.read.return_value = b"metadata"
+        with (
+            patch.dict("os.environ", {"GITHUB_TOKEN": "test-github-token"}),
+            patch.object(
+                MODULE.urllib.request, "urlopen", return_value=response
+            ) as opened,
+        ):
+            MODULE.fetch_bytes(
+                "https://api.github.com/repos/oven-sh/bun/releases/latest"
+            )
+            self.assertEqual(
+                opened.call_args.args[0].get_header("Authorization"),
+                "Bearer test-github-token",
+            )
+            MODULE.fetch_bytes("https://nodejs.org/dist/index.json")
+            self.assertIsNone(opened.call_args.args[0].get_header("Authorization"))
+
+    def test_latest_stable_excludes_prereleases(self):
+        self.assertEqual(
+            MODULE.latest_node(
+                [
+                    {"version": "v27.0.0-alpha.2"},
+                    {"version": "v26.14.0"},
+                    {"version": "v26.13.0"},
+                ]
+            ),
+            "26.14.0",
+        )
+        self.assertEqual(
+            MODULE.latest_zig({"master": {}, "0.17.1": {}, "0.16.0": {}}), "0.17.1"
+        )
+        with self.assertRaises(ValueError):
+            MODULE.stable_version("1.100.0-nightly")
+
+    def test_cached_selection_is_reused_without_network(self):
+        selection = {
+            "schemaVersion": 1,
+            "bun": "1.4.5",
+            "node": "26.14.0",
+            "rust": "1.100.1",
+            "zig": "0.17.1",
+            "assets": {
+                "bun": {
+                    "archive": {"url": "https://github.com/archive", "sha256": "a" * 64}
+                },
+                "zig": {
+                    "archive": {
+                        "url": "https://ziglang.org/archive",
+                        "sha256": "b" * 64,
+                    }
+                },
+            },
+        }
+        selection["identity"] = hashlib.sha256(
+            json.dumps(selection, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        with tempfile.TemporaryDirectory(prefix="xcsh-toolchain-test-") as temporary:
+            path = Path(temporary) / "selection.json"
+            path.write_text(json.dumps(selection))
+
+            def forbidden(_url):
+                self.fail("A selected run must not query releases again")
+
+            self.assertEqual(MODULE.load_or_resolve(path, forbidden), selection)
+
+    def test_modified_selection_is_rejected(self):
+        with self.assertRaises(ValueError):
+            MODULE.validate(
+                {
+                    "schemaVersion": 1,
+                    "bun": "1.4.5",
+                    "node": "26.14.0",
+                    "rust": "1.100.1",
+                    "zig": "0.17.1",
+                    "identity": "0" * 64,
+                }
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

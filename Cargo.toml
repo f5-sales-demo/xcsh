@@ -5,6 +5,8 @@ exclude = [
   "crates/brush-builtins-vendored",
   "crates/portable-pty-vendored",
   "crates/tree-sitter-glimmer",
+  "crates/tree-sitter-clojure-vendored",
+  "crates/tree-sitter-just-vendored",
 ]
 resolver = "3"
 
@@ -16,6 +18,8 @@ authors = ["Can Boluk"]
 repository = "https://github.com/f5-sales-demo/xcsh"
 
 [patch.crates-io]
+tree-sitter-clojure = { path = "crates/tree-sitter-clojure-vendored" }
+tree-sitter-just = { path = "crates/tree-sitter-just-vendored" }
 brush-core = { path = "crates/brush-core-vendored" }
 brush-builtins = { path = "crates/brush-builtins-vendored" }
 tree-sitter-glimmer = { path = "crates/tree-sitter-glimmer" }

@@ -33,7 +33,7 @@ if [[ -z "$test_platform" && -n "$expected_machine" ]]; then
   exit 1
 fi
 
-image="xcsh-runtime-tdd-test:${GITHUB_RUN_ID:-local}-${test_arch}"
+image="xcsh-runtime-tdd-test:${XCSH_CONTAINER_TEST_ID:-${GITHUB_RUN_ID:-local}}-${test_arch}"
 runtime_options=(
   --rm
   --read-only
@@ -144,6 +144,9 @@ fi
 if [[ -n "$test_platform" ]]; then
   build_options+=(--platform "$test_platform")
 fi
+if [[ -n "${XCSH_TOOLCHAIN_SELECTION:-}" ]]; then
+  build_options+=(--secret "id=toolchain_selection,src=$XCSH_TOOLCHAIN_SELECTION")
+fi
 docker buildx build "${build_options[@]}" .
 
 echo "[2/5] Verify xcsh, non-root identity, and bundled commands."
@@ -199,7 +202,7 @@ fi
 grep -Fq 'platforms: linux/amd64' .github/workflows/container.yml
 grep -Fq 'platforms: linux/arm64' .github/workflows/container.yml
 grep -Fq 'push-by-digest=true' .github/workflows/container.yml
-grep -Fq 'needs: [publish-ghcr-amd64, publish-ghcr-arm64]' .github/workflows/container.yml
+grep -Fq 'needs: [toolchains, publish-ghcr-amd64, publish-ghcr-arm64]' .github/workflows/container.yml
 grep -Fq 'digest-receipt.json' .github/workflows/container.yml
 grep -Fq 'docker buildx imagetools create' .github/workflows/container.yml
 grep -Fq 'index_digest="sha256:$(docker buildx imagetools inspect --raw' .github/workflows/container.yml

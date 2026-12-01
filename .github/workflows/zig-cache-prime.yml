@@ -20,6 +20,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  toolchains:
+    name: Select stable build tools
+    uses: ./.github/workflows/resolve-toolchains.yml
+    permissions:
+      contents: read
+
   prime:
     name: Prime Zig (${{ matrix.os }})
     if: github.ref == 'refs/heads/main'
@@ -29,16 +35,25 @@ jobs:
         os: [macos-26-intel, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    needs: [toolchains]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Prime verified Zig 0.16.0 archive
-        uses: $/.github/actions/setup-zig
+      - name: Bind the shared build toolchains
+        uses: ./.github/actions/setup-toolchains
+        with:
+          tools: "bun,zig"
+      - name: Prime verified selected Zig archive
+        uses: ./.github/actions/setup-zig
         with:
           cache-build: 'false'
 
-      - name: Verify Zig 0.16.0
+      - name: Verify selected Zig
         shell: bash
-        run: test "$(zig version)" = 0.16.0
+        run: test "$(zig version)" = "$ZIG_VERSION"
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"

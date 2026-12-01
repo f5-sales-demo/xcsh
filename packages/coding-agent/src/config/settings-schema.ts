@@ -1594,6 +1594,17 @@ export const SETTINGS_SCHEMA = {
 			description: "Enable the web_search tool for web searching.",
 		},
 	},
+	"web_search.mode": {
+		type: "enum",
+		values: ["disabled", "cached", "indexed", "live"] as const,
+		default: "live",
+		ui: { tab: "tools", label: "Search Mode", description: "Hosted web search access mode", submenu: true },
+	},
+	"web_search.model": {
+		type: "string",
+		default: "",
+		ui: { tab: "providers", label: "Search Model", description: "Optional registered provider/model override" },
+	},
 	"web_search.verbose": {
 		type: "boolean",
 		default: false,
@@ -2002,10 +2013,12 @@ export const SETTINGS_SCHEMA = {
 		type: "enum",
 		values: [
 			"auto",
+			"openai",
 			"exa",
 			"brave",
 			"jina",
 			"kimi",
+			"firecrawl",
 			"zai",
 			"perplexity",
 			"anthropic",
@@ -2020,7 +2033,7 @@ export const SETTINGS_SCHEMA = {
 		ui: {
 			tab: "providers",
 			label: "Web Search Provider",
-			description: "Provider for web search tool",
+			description: "Follow the active model or select an explicit search adapter",
 			submenu: true,
 		},
 	},

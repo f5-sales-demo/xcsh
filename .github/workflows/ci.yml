@@ -50,6 +50,12 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && !inputs.macos_recovery_tag }}
 
 jobs:
+  toolchains:
+    name: Select stable build tools
+    uses: ./.github/workflows/resolve-toolchains.yml
+    permissions:
+      contents: read
+
   image-runtime:
     name: Bun image runtime (${{ matrix.os }})
     strategy:
@@ -57,14 +63,19 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-15, macos-26-intel, windows-latest]
     runs-on: ${{ matrix.os }}
+    needs: [toolchains]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: $/.github/actions/setup-bun
+      - name: Bind the shared build toolchains
+        uses: ./.github/actions/setup-toolchains
+        with:
+          tools: "bun,rust"
+      - uses: ./.github/actions/setup-bun
         with:
           no-cache: true
-          bun-version: "1.4.5"
+          bun-version: ${{ env.BUN_VERSION }}
       # These tests use only Bun APIs and local modules, so they qualify the
       # replacement image pipeline on every runtime OS without native builds.
       - name: Verify image resizing, conversion and decode limits
@@ -78,23 +89,32 @@ jobs:
         run: |
           /bin/bash --version
           bash tests/test-release-github-backfill.sh
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
 
   check:
     name: check
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcsh-socketless
+    needs: [toolchains]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Bind the shared build toolchains
+        uses: ./.github/actions/setup-toolchains
+        with:
+          tools: "bun"
       - name: Verify baked Bun
         run: bash scripts/verify-self-hosted-tools.sh bun
       - name: Restore Bun dependency cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
-          key: bun-1.4.5-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
+          key: bun-${{ env.BUN_VERSION }}-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
       - run: bash scripts/ci-bun-install.sh
       - name: Type check workspace
         env:
@@ -108,16 +128,25 @@ jobs:
         run: python3 -m unittest tests.test_pre_commit_ts_gate
       - name: Verify installed-agent acceptance rejects false evidence
         run: python3 -m unittest tests.test_installed_agent_e2e
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
 
   native-linux-x64-baseline:
     name: Native build (linux, x64, baseline)
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcsh-compute
+    needs: [toolchains]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           lfs: true
+      - name: Bind the shared build toolchains
+        uses: ./.github/actions/setup-toolchains
+        with:
+          tools: "bun,node,rust,zig"
       - name: Verify baked build toolchain
         run: bash scripts/verify-self-hosted-tools.sh full
       - name: Restore exact Rust cache
@@ -143,22 +172,31 @@ jobs:
       - name: Sandbox self-test inside live bash profile
         run: bun test packages/coding-agent/test/sandbox-check.test.ts --max-concurrency=2
       - name: Upload verified Linux x64 natives
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pi-natives-linux-x64-baseline
           path: |
             packages/natives/native/pi_natives.linux-x64-baseline.node
           if-no-files-found: error
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
 
   native-linux-x64-modern:
     name: Native build (linux, x64, modern)
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcsh-compute
+    needs: [toolchains]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           lfs: true
+      - name: Bind the shared build toolchains
+        uses: ./.github/actions/setup-toolchains
+        with:
+          tools: "bun,node,rust,zig"
       - name: Verify baked build toolchain
         run: bash scripts/verify-self-hosted-tools.sh full
       - name: Restore exact Rust cache
@@ -178,28 +216,36 @@ jobs:
           TARGET_VARIANTS: modern
         run: bun run ci:build:native
       - name: Upload verified Linux x64 native
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pi-natives-linux-x64-modern
           path: packages/natives/native/pi_natives.linux-x64-modern.node
           if-no-files-found: error
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
 
   assemble-native-linux-x64:
     name: Assemble verified Linux x64 natives
-    needs: [native-linux-x64-baseline, native-linux-x64-modern]
+    needs: [toolchains, native-linux-x64-baseline, native-linux-x64-modern]
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcsh-compute
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Bind the shared build toolchains
+        uses: ./.github/actions/setup-toolchains
+        with:
+          tools: "bun,node"
       - name: Download baseline native
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: pi-natives-linux-x64-baseline
           path: packages/natives/native
       - name: Download modern native
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: pi-natives-linux-x64-modern
           path: packages/natives/native
@@ -208,7 +254,7 @@ jobs:
           bun scripts/ci-native-manifest.ts create --source-sha "$GITHUB_SHA"
           bun scripts/ci-native-manifest.ts verify --source-sha "$GITHUB_SHA"
       - name: Upload assembled Linux x64 natives
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pi-natives-linux-x64-baseline-modern
           path: |
@@ -216,6 +262,10 @@ jobs:
             packages/natives/native/pi_natives.linux-x64-modern.node
             packages/natives/native/native-manifest.json
           if-no-files-found: error
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
 
   native:
     name: Native build (${{ matrix.os }}, ${{ matrix.arch }})
@@ -237,28 +287,33 @@ jobs:
     runs-on: ${{ matrix.runner || matrix.os }}
     env:
       RUST_TARGET: ${{ matrix.target }}
+    needs: [toolchains]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           lfs: true
+      - name: Bind the shared build toolchains
+        uses: ./.github/actions/setup-toolchains
+        with:
+          tools: "bun,node,rust,zig"
       - name: Verify baked Linux build toolchain
         if: runner.environment == 'self-hosted' && runner.os == 'Linux'
         run: bash scripts/verify-self-hosted-tools.sh full
       - name: Set up hosted Rust
         if: runner.environment != 'self-hosted' || runner.os != 'Linux'
-        uses: $/.github/actions/setup-rust
+        uses: ./.github/actions/setup-rust
         with:
           target: ${{ matrix.target }}
-      - name: Set up hosted Bun 1.4.5
+      - name: Set up selected hosted Bun
         if: runner.environment != 'self-hosted' || runner.os != 'Linux'
-        uses: $/.github/actions/setup-bun
+        uses: ./.github/actions/setup-bun
         with:
           no-cache: true
-          bun-version: "1.4.5"
-      - name: Set up hosted Zig 0.16.0
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: Set up hosted selected Zig
         if: runner.environment != 'self-hosted' || runner.os != 'Linux'
-        uses: $/.github/actions/setup-zig
+        uses: ./.github/actions/setup-zig
       - name: Restore exact Rust cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -287,22 +342,31 @@ jobs:
         if: matrix.platform == 'darwin' && matrix.sandbox_check
         run: bun test packages/coding-agent/test/sandbox-isolation.test.ts --max-concurrency=2
       - name: Upload native addon(s)
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pi-natives-${{ matrix.platform }}-${{ matrix.arch }}${{ matrix.variants && format('-{0}', matrix.variants) || '' }}
           path: packages/natives/native/pi_natives.${{ matrix.platform }}-${{ matrix.arch }}*.node
           if-no-files-found: error
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
 
   test-rust:
     name: Rust tests
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcsh-compute
     timeout-minutes: 30
+    needs: [toolchains]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Bind the shared build toolchains
+        uses: ./.github/actions/setup-toolchains
+        with:
+          tools: "bun,rust,zig"
       - name: Verify baked Rust toolchain
         run: bash scripts/verify-self-hosted-tools.sh full
       - name: Restore exact Rust cache
@@ -325,6 +389,10 @@ jobs:
           bash crates/containment-check/landlock-e2e.sh target/debug/containment-check
       - name: Test Rust workspaces
         run: bun run test:rs
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
 
   test-typescript-independent:
     name: TypeScript tests (native-independent)
@@ -335,12 +403,17 @@ jobs:
       # Serial is the production-safe path. File-worker parallelism requires
       # separate frozen-source qualification before promotion.
       XCSH_TEST_FILE_WORKERS: "0"
+    needs: [toolchains]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
           lfs: true
+      - name: Bind the shared build toolchains
+        uses: ./.github/actions/setup-toolchains
+        with:
+          tools: "bun,rust,zig"
       - name: Verify baked TypeScript toolchain
         run: bash scripts/verify-self-hosted-tools.sh full
       - name: Verify complete TypeScript shard classification
@@ -349,14 +422,18 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
-          key: bun-1.4.5-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
+          key: bun-${{ env.BUN_VERSION }}-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
       - run: bash scripts/ci-bun-install.sh
       - name: Test native-independent TypeScript workspaces
         run: bun run test:ts -- --shard=native-independent
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
 
   test-typescript-native:
     name: TypeScript tests (native-dependent)
-    needs: assemble-native-linux-x64
+    needs: [toolchains, assemble-native-linux-x64]
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcsh-compute
     timeout-minutes: 30
@@ -372,10 +449,14 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           lfs: true
+      - name: Bind the shared build toolchains
+        uses: ./.github/actions/setup-toolchains
+        with:
+          tools: "bun,rust,zig"
       - name: Verify baked TypeScript toolchain
         run: bash scripts/verify-self-hosted-tools.sh full
       - name: Download source-bound Linux x64 natives
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: pi-natives-linux-x64-baseline-modern
           path: packages/natives/native
@@ -385,7 +466,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
-          key: bun-1.4.5-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
+          key: bun-${{ env.BUN_VERSION }}-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
       - run: bash scripts/ci-bun-install.sh
       - name: Prepare documentation loaders for source CLI shard
         env:
@@ -397,6 +478,10 @@ jobs:
         run: bun run test:ts -- --shard=native-dependent
       - name: CLI smoke test
         run: bun run ci:test:smoke
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
 
   test:
     name: test
@@ -409,58 +494,28 @@ jobs:
     name: Test installation methods
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcsh-socketless
+    needs: [toolchains]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           lfs: true
-      - name: Setup Bun 1.4.5
-        uses: $/.github/actions/setup-bun
+      - name: Bind the shared build toolchains
+        uses: ./.github/actions/setup-toolchains
+        with:
+          tools: "bun,rust,zig"
+      - name: Set up selected Bun
+        uses: ./.github/actions/setup-bun
         id: setup-bun
         with:
           no-cache: true
-          bun-version: "1.4.5"
+          bun-version: ${{ env.BUN_VERSION }}
       - name: Retry Bun setup on failure
         if: (runner.environment != 'self-hosted' || runner.os != 'Linux') && steps.setup-bun.outcome == 'failure'
         shell: bash
         run: |
-          BUN_VERSION=1.4.5
-          echo "Using pinned Bun version: $BUN_VERSION"
-          case "$RUNNER_OS" in
-            Linux)  PLATFORM="linux-x64" ;;
-            macOS)
-              case "$RUNNER_ARCH" in
-                ARM64) PLATFORM="darwin-aarch64" ;;
-                *)     PLATFORM="darwin-x64" ;;
-              esac ;;
-            Windows) PLATFORM="windows-x64" ;;
-          esac
-          URL="https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/bun-${PLATFORM}.zip"
-          OUTFILE="bun-download.zip"
-          echo "::warning::setup-bun action failed, retrying manual download from $URL"
-          MAX_RETRIES=3
-          DELAY=15
-          for attempt in $(seq 1 $MAX_RETRIES); do
-            if curl -sSfL --connect-timeout 15 --max-time 120 "$URL" -o "$OUTFILE"; then
-              break
-            fi
-            if [ "$attempt" -eq "$MAX_RETRIES" ]; then
-              echo "::error::Failed to download Bun after $MAX_RETRIES attempts"
-              exit 1
-            fi
-            echo "Download attempt $attempt/$MAX_RETRIES failed, retrying in ${DELAY}s..."
-            sleep $DELAY
-            DELAY=$((DELAY * 2))
-          done
-          unzip -q "$OUTFILE"
-          rm -f "$OUTFILE"
-          BUN_DIR="$PWD/bun-${PLATFORM}"
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            BUN_DIR=$(cygpath -w "$BUN_DIR")
-          fi
-          echo "$BUN_DIR" >> "$GITHUB_PATH"
-          bun --version
-      - uses: $/.github/actions/setup-rust
+          python3 scripts/install_selected_toolchain.py bun --selection "$XCSH_TOOLCHAIN_SELECTION" --root "$RUNNER_TEMP/xcsh-tool-installations" --github-path "$GITHUB_PATH"
+      - uses: ./.github/actions/setup-rust
       - name: Restore exact Rust cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -470,13 +525,13 @@ jobs:
             ~/.cargo/git/db/
             target/
           key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-      - name: Setup Zig 0.16.0
-        uses: $/.github/actions/setup-zig
+      - name: Setup selected Zig
+        uses: ./.github/actions/setup-zig
       - name: Cache bun dependencies
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
-          key: bun-1.4.5-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
+          key: bun-${{ env.BUN_VERSION }}-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
       - name: Verify immutable runner dependencies
         run: |
           command -v fd
@@ -491,6 +546,11 @@ jobs:
 
   # Invalidate already-green release PRs immediately when their recorded base
   # falls behind main. Release creation remains in auto-release after full CI.
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
+
   invalidate-stale-release-prs:
     environment: release
     name: Invalidate stale release pull requests
@@ -498,26 +558,35 @@ jobs:
     runs-on: xcsh-socketless
     timeout-minutes: 5
     permissions: {}
+    needs: [toolchains]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           token: ${{ secrets.RELEASE_TOKEN }}
-      - name: Setup Bun 1.4.5
-        uses: $/.github/actions/setup-bun
+      - name: Bind the shared build toolchains
+        uses: ./.github/actions/setup-toolchains
+        with:
+          tools: "bun"
+      - name: Set up selected Bun
+        uses: ./.github/actions/setup-bun
         with:
           no-cache: true
-          bun-version: "1.4.5"
+          bun-version: ${{ env.BUN_VERSION }}
       - name: Close release PRs based on stale main
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: bun scripts/release.ts invalidate-stale
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
 
   auto-release:
     environment: release
     name: Prepare automatic release
     if: github.ref == 'refs/heads/main' && !startsWith(github.event.head_commit.message, 'chore:') && !inputs.macos_recovery_tag
-    needs: [check, native, test, install_methods]
+    needs: [toolchains, check, native, test, install_methods]
     runs-on: xcsh-socketless
     permissions: {}
     steps:
@@ -526,57 +595,26 @@ jobs:
           persist-credentials: false
           token: ${{ secrets.RELEASE_TOKEN }}
           fetch-depth: 0
-      - name: Setup Bun 1.4.5
-        uses: $/.github/actions/setup-bun
+      - name: Bind the shared build toolchains
+        uses: ./.github/actions/setup-toolchains
+        with:
+          tools: "bun"
+      - name: Set up selected Bun
+        uses: ./.github/actions/setup-bun
         id: setup-bun
         with:
           no-cache: true
-          bun-version: "1.4.5"
+          bun-version: ${{ env.BUN_VERSION }}
       - name: Retry Bun setup on failure
         if: (runner.environment != 'self-hosted' || runner.os != 'Linux') && steps.setup-bun.outcome == 'failure'
         shell: bash
         run: |
-          BUN_VERSION=1.4.5
-          echo "Using pinned Bun version: $BUN_VERSION"
-          case "$RUNNER_OS" in
-            Linux)  PLATFORM="linux-x64" ;;
-            macOS)
-              case "$RUNNER_ARCH" in
-                ARM64) PLATFORM="darwin-aarch64" ;;
-                *)     PLATFORM="darwin-x64" ;;
-              esac ;;
-            Windows) PLATFORM="windows-x64" ;;
-          esac
-          URL="https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/bun-${PLATFORM}.zip"
-          OUTFILE="bun-download.zip"
-          echo "::warning::setup-bun action failed, retrying manual download from $URL"
-          MAX_RETRIES=3
-          DELAY=15
-          for attempt in $(seq 1 $MAX_RETRIES); do
-            if curl -sSfL --connect-timeout 15 --max-time 120 "$URL" -o "$OUTFILE"; then
-              break
-            fi
-            if [ "$attempt" -eq "$MAX_RETRIES" ]; then
-              echo "::error::Failed to download Bun after $MAX_RETRIES attempts"
-              exit 1
-            fi
-            echo "Download attempt $attempt/$MAX_RETRIES failed, retrying in ${DELAY}s..."
-            sleep $DELAY
-            DELAY=$((DELAY * 2))
-          done
-          unzip -q "$OUTFILE"
-          rm -f "$OUTFILE"
-          BUN_DIR="$PWD/bun-${PLATFORM}"
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            BUN_DIR=$(cygpath -w "$BUN_DIR")
-          fi
-          echo "$BUN_DIR" >> "$GITHUB_PATH"
-          bun --version
+          python3 scripts/install_selected_toolchain.py bun --selection "$XCSH_TOOLCHAIN_SELECTION" --root "$RUNNER_TEMP/xcsh-tool-installations" --github-path "$GITHUB_PATH"
       - name: Cache bun dependencies
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
-          key: bun-1.4.5-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
+          key: bun-${{ env.BUN_VERSION }}-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
       - run: bash scripts/ci-bun-install.sh
       - name: Verify spoofed client versions before release
         run: bun run check-spoofed-versions
@@ -592,11 +630,15 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: bun scripts/release.ts auto
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
 
   prepare-documentation-index:
     name: Prepare canonical documentation index
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.full_native_matrix)
-    needs: [check, test, install_methods]
+    needs: [toolchains, check, test, install_methods]
     runs-on: xcsh-compute
     timeout-minutes: 15
     steps:
@@ -604,13 +646,17 @@ jobs:
         with:
           persist-credentials: false
           lfs: true
+      - name: Bind the shared build toolchains
+        uses: ./.github/actions/setup-toolchains
+        with:
+          tools: "bun,rust,zig"
       - name: Verify baked TypeScript toolchain
         run: bash scripts/verify-self-hosted-tools.sh full
       - name: Restore Bun dependency cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
-          key: bun-1.4.5-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
+          key: bun-${{ env.BUN_VERSION }}-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
       - run: bash scripts/ci-bun-install.sh
       - name: Generate canonical documentation index
         env:
@@ -619,7 +665,7 @@ jobs:
           bun --cwd=packages/coding-agent run generate-documentation-index
           bun --cwd=packages/coding-agent run generate-terraform-documentation-index
       - name: Upload canonical documentation index
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: documentation-index-${{ github.sha }}
           path: packages/coding-agent/src/internal-urls/.documentation-generated/documentation-index.sqlite.gz
@@ -627,7 +673,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       - name: Upload canonical Terraform documentation index
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: terraform-documentation-index-${{ github.sha }}
           path: packages/coding-agent/src/internal-urls/.documentation-generated/terraform/terraform-documentation.sqlite.gz
@@ -636,11 +682,16 @@ jobs:
           retention-days: 1
 
   # Build Linux + Windows binaries on Ubuntu
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
+
   build-release:
     environment: release
     name: Build Linux and Windows release
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.full_native_matrix)
-    needs: [check, native, test, install_methods, prepare-documentation-index]
+    needs: [toolchains, check, native, test, install_methods, prepare-documentation-index]
     runs-on: xcsh-compute
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -648,57 +699,26 @@ jobs:
           persist-credentials: false
           token: ${{ secrets.RELEASE_TOKEN }}
           lfs: true
-      - name: Setup Bun 1.4.5
-        uses: $/.github/actions/setup-bun
+      - name: Bind the shared build toolchains
+        uses: ./.github/actions/setup-toolchains
+        with:
+          tools: "bun,node"
+      - name: Set up selected Bun
+        uses: ./.github/actions/setup-bun
         id: setup-bun
         with:
           no-cache: true
-          bun-version: "1.4.5"
+          bun-version: ${{ env.BUN_VERSION }}
       - name: Retry Bun setup on failure
         if: (runner.environment != 'self-hosted' || runner.os != 'Linux') && steps.setup-bun.outcome == 'failure'
         shell: bash
         run: |
-          BUN_VERSION=1.4.5
-          echo "Using pinned Bun version: $BUN_VERSION"
-          case "$RUNNER_OS" in
-            Linux)  PLATFORM="linux-x64" ;;
-            macOS)
-              case "$RUNNER_ARCH" in
-                ARM64) PLATFORM="darwin-aarch64" ;;
-                *)     PLATFORM="darwin-x64" ;;
-              esac ;;
-            Windows) PLATFORM="windows-x64" ;;
-          esac
-          URL="https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/bun-${PLATFORM}.zip"
-          OUTFILE="bun-download.zip"
-          echo "::warning::setup-bun action failed, retrying manual download from $URL"
-          MAX_RETRIES=3
-          DELAY=15
-          for attempt in $(seq 1 $MAX_RETRIES); do
-            if curl -sSfL --connect-timeout 15 --max-time 120 "$URL" -o "$OUTFILE"; then
-              break
-            fi
-            if [ "$attempt" -eq "$MAX_RETRIES" ]; then
-              echo "::error::Failed to download Bun after $MAX_RETRIES attempts"
-              exit 1
-            fi
-            echo "Download attempt $attempt/$MAX_RETRIES failed, retrying in ${DELAY}s..."
-            sleep $DELAY
-            DELAY=$((DELAY * 2))
-          done
-          unzip -q "$OUTFILE"
-          rm -f "$OUTFILE"
-          BUN_DIR="$PWD/bun-${PLATFORM}"
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            BUN_DIR=$(cygpath -w "$BUN_DIR")
-          fi
-          echo "$BUN_DIR" >> "$GITHUB_PATH"
-          bun --version
+          python3 scripts/install_selected_toolchain.py bun --selection "$XCSH_TOOLCHAIN_SELECTION" --root "$RUNNER_TEMP/xcsh-tool-installations" --github-path "$GITHUB_PATH"
       - name: Cache bun dependencies
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
-          key: bun-1.4.5-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
+          key: bun-${{ env.BUN_VERSION }}-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
       - run: bash scripts/ci-bun-install.sh
       - name: Install frozen optional dependencies for cross-compilation
         run: bun install --cpu '*' --os '*' --frozen-lockfile --ignore-scripts
@@ -707,17 +727,17 @@ jobs:
           XCSH_VERIFY_CROSS_TARGET: "1"
         run: bun test packages/coding-agent/test/scripts/release-markit-targets.test.ts
       - name: Download canonical documentation index
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: documentation-index-${{ github.sha }}
           path: packages/coding-agent/src/internal-urls/.documentation-generated
       - name: Download canonical Terraform documentation index
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: terraform-documentation-index-${{ github.sha }}
           path: packages/coding-agent/src/internal-urls/.documentation-generated/terraform
       - name: Download native addons
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: pi-natives-*
           path: packages/natives/native
@@ -746,23 +766,23 @@ jobs:
       - name: Capture Linux embedded-addon provenance and checksums
         run: bun scripts/linux-release-provenance.ts
       - name: Upload release binaries
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-binaries-linux-win
           path: packages/coding-agent/binaries/*
           if-no-files-found: error
 
   # Signing and exact-tag recovery share the approved macOS runner route.
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
+
   build-sign-macos:
     environment: release
     name: Build and sign macOS (${{ matrix.arch }})
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.full_native_matrix)
-    needs:
-      - check
-      - native
-      - test
-      - install_methods
-      - prepare-documentation-index
+    needs: [toolchains, check, native, test, install_methods, prepare-documentation-index]
     strategy:
       fail-fast: false
       matrix:
@@ -782,6 +802,10 @@ jobs:
           lfs: true
           ref: ${{ inputs.macos_recovery_tag || github.sha }}
         name: Checkout exact release source
+      - name: Bind the shared build toolchains
+        uses: ./.github/actions/setup-toolchains
+        with:
+          tools: "bun,node"
       - name: Checkout trusted signing controller
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -809,78 +833,43 @@ jobs:
             test "$SOURCE_RUN_ID" = "$GITHUB_RUN_ID"
           fi
           printf 'SOURCE_SHA=%s\n' "$source_sha" >> "$GITHUB_ENV"
-      - name: Setup Bun 1.4.5
-        uses: $/.github/actions/setup-bun
+      - name: Set up selected Bun
+        uses: ./.github/actions/setup-bun
         id: setup-bun
         continue-on-error: true
         with:
           no-cache: true
-          bun-version: 1.4.5
+          bun-version: ${{ env.BUN_VERSION }}
       - name: Retry Bun setup on failure
         if: (runner.environment != 'self-hosted' || runner.os != 'Linux') && steps.setup-bun.outcome == 'failure'
         shell: bash
         run: |
-          BUN_VERSION=1.4.5
-          echo "Using pinned Bun version: $BUN_VERSION"
-          case "$RUNNER_OS" in
-            Linux)  PLATFORM="linux-x64" ;;
-            macOS)
-              case "$RUNNER_ARCH" in
-                ARM64) PLATFORM="darwin-aarch64" ;;
-                *)     PLATFORM="darwin-x64" ;;
-              esac ;;
-            Windows) PLATFORM="windows-x64" ;;
-          esac
-          URL="https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/bun-${PLATFORM}.zip"
-          OUTFILE="bun-download.zip"
-          echo "::warning::setup-bun action failed, retrying manual download from $URL"
-          MAX_RETRIES=3
-          DELAY=15
-          for attempt in $(seq 1 $MAX_RETRIES); do
-            if curl -sSfL --connect-timeout 15 --max-time 120 "$URL" -o "$OUTFILE"; then
-              break
-            fi
-            if [ "$attempt" -eq "$MAX_RETRIES" ]; then
-              echo "::error::Failed to download Bun after $MAX_RETRIES attempts"
-              exit 1
-            fi
-            echo "Download attempt $attempt/$MAX_RETRIES failed, retrying in ${DELAY}s..."
-            sleep $DELAY
-            DELAY=$((DELAY * 2))
-          done
-          unzip -q "$OUTFILE"
-          rm -f "$OUTFILE"
-          BUN_DIR="$PWD/bun-${PLATFORM}"
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            BUN_DIR=$(cygpath -w "$BUN_DIR")
-          fi
-          echo "$BUN_DIR" >> "$GITHUB_PATH"
-          bun --version
+          python3 scripts/install_selected_toolchain.py bun --selection "$XCSH_TOOLCHAIN_SELECTION" --root "$RUNNER_TEMP/xcsh-tool-installations" --github-path "$GITHUB_PATH"
       - name: Cache bun dependencies
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
-          key: bun-1.4.5-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
+          key: bun-${{ env.BUN_VERSION }}-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
       - name: Install dependencies
         run: bash scripts/ci-bun-install.sh
         env:
           PUPPETEER_SKIP_DOWNLOAD: "true"
       - name: Download canonical documentation index
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: documentation-index-${{ env.SOURCE_SHA }}
           path: packages/coding-agent/src/internal-urls/.documentation-generated
           run-id: ${{ inputs.macos_recovery_run_id || github.run_id }}
           github-token: ${{ github.token }}
       - name: Download canonical Terraform documentation index
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: terraform-documentation-index-${{ env.SOURCE_SHA }}
           path: packages/coding-agent/src/internal-urls/.documentation-generated/terraform
           run-id: ${{ inputs.macos_recovery_run_id || github.run_id }}
           github-token: ${{ github.token }}
       - name: Download macOS native addons
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: pi-natives-darwin-${{ matrix.arch }}*
           path: packages/natives/native
@@ -1163,27 +1152,32 @@ jobs:
         run: bun .controller/scripts/release-recovery-binding.ts create packages/coding-agent/binaries "$RUNNER_TEMP/recovery-binding.json"
       - name: Upload recovery source receipt
         if: inputs.macos_recovery_tag != '' && matrix.arch == 'x64'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-recovery-source-${{ matrix.arch }}
           path: ${{ runner.temp }}/recovery-binding.json
           if-no-files-found: error
       - name: Upload signed macOS binary
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-binaries-macos-${{ matrix.arch }}-signed
           path: packages/coding-agent/binaries/*
           if-no-files-found: error
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
     permissions:
       actions: read # download native artifacts from the selected publication or recovery run
       contents: read
 
   # Collect all artifacts and create the GitHub Release
+
   create-release:
     environment: release
     name: Publish immutable GitHub release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-release, build-sign-macos]
+    needs: [toolchains, build-release, build-sign-macos]
     # This job performs strict codesign verification after archive assembly.
     # Keep it on macOS; Linux cannot validate Developer ID signatures.
     runs-on: macos-15
@@ -1193,18 +1187,22 @@ jobs:
         with:
           persist-credentials: false
           token: ${{ secrets.RELEASE_TOKEN }}
-      - name: Setup Bun 1.4.5
-        uses: $/.github/actions/setup-bun
+      - name: Bind the shared build toolchains
+        uses: ./.github/actions/setup-toolchains
+        with:
+          tools: "bun"
+      - name: Set up selected Bun
+        uses: ./.github/actions/setup-bun
         with:
           no-cache: true
-          bun-version: "1.4.5"
+          bun-version: ${{ env.BUN_VERSION }}
       - name: Download Linux/Windows binaries
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-binaries-linux-win
           path: packages/coding-agent/binaries
       - name: Download signed macOS binaries
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: release-binaries-macos-*-signed
           path: packages/coding-agent/binaries
@@ -1270,11 +1268,16 @@ jobs:
             ' >/dev/null
 
   # Publish the macOS binary cask from the signed archives
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
+
   update-homebrew:
     environment: release
     name: Publish Homebrew cask
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [create-release]
+    needs: [toolchains, create-release]
     # Downloaded cask archives are re-verified with strict codesign checks.
     runs-on: macos-15
     steps:
@@ -1282,57 +1285,26 @@ jobs:
         with:
           persist-credentials: false
           token: ${{ secrets.RELEASE_TOKEN }}
-      - name: Setup Bun 1.4.5
-        uses: $/.github/actions/setup-bun
+      - name: Bind the shared build toolchains
+        uses: ./.github/actions/setup-toolchains
+        with:
+          tools: "bun"
+      - name: Set up selected Bun
+        uses: ./.github/actions/setup-bun
         id: setup-bun
         with:
           no-cache: true
-          bun-version: "1.4.5"
+          bun-version: ${{ env.BUN_VERSION }}
       - name: Retry Bun setup on failure
         if: (runner.environment != 'self-hosted' || runner.os != 'Linux') && steps.setup-bun.outcome == 'failure'
         shell: bash
         run: |
-          BUN_VERSION=1.4.5
-          echo "Using pinned Bun version: $BUN_VERSION"
-          case "$RUNNER_OS" in
-            Linux)  PLATFORM="linux-x64" ;;
-            macOS)
-              case "$RUNNER_ARCH" in
-                ARM64) PLATFORM="darwin-aarch64" ;;
-                *)     PLATFORM="darwin-x64" ;;
-              esac ;;
-            Windows) PLATFORM="windows-x64" ;;
-          esac
-          URL="https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/bun-${PLATFORM}.zip"
-          OUTFILE="bun-download.zip"
-          echo "::warning::setup-bun action failed, retrying manual download from $URL"
-          MAX_RETRIES=3
-          DELAY=15
-          for attempt in $(seq 1 $MAX_RETRIES); do
-            if curl -sSfL --connect-timeout 15 --max-time 120 "$URL" -o "$OUTFILE"; then
-              break
-            fi
-            if [ "$attempt" -eq "$MAX_RETRIES" ]; then
-              echo "::error::Failed to download Bun after $MAX_RETRIES attempts"
-              exit 1
-            fi
-            echo "Download attempt $attempt/$MAX_RETRIES failed, retrying in ${DELAY}s..."
-            sleep $DELAY
-            DELAY=$((DELAY * 2))
-          done
-          unzip -q "$OUTFILE"
-          rm -f "$OUTFILE"
-          BUN_DIR="$PWD/bun-${PLATFORM}"
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            BUN_DIR=$(cygpath -w "$BUN_DIR")
-          fi
-          echo "$BUN_DIR" >> "$GITHUB_PATH"
-          bun --version
+          python3 scripts/install_selected_toolchain.py bun --selection "$XCSH_TOOLCHAIN_SELECTION" --root "$RUNNER_TEMP/xcsh-tool-installations" --github-path "$GITHUB_PATH"
       - name: Cache bun dependencies
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
-          key: bun-1.4.5-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
+          key: bun-${{ env.BUN_VERSION }}-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
       - run: bash scripts/ci-bun-install.sh
       - name: Download immutable macOS Homebrew archives from release
         env:
@@ -1368,6 +1340,11 @@ jobs:
 
   # Install from the published tap so a successful cask push cannot mask a stale
   # version, bad checksum, rewritten payload, signature failure, or native-load failure.
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
+
   verify-homebrew-install:
     name: Verify no-sudo Homebrew cask (${{ matrix.arch }})
     if: startsWith(github.ref, 'refs/tags/v')
@@ -1439,7 +1416,7 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" "$public_root"
       - name: Upload sanitized installed-agent receipts and encrypted captures
         if: always() && env.UAT_HOME != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installed-agent-homebrew-${{ matrix.arch }}
           path: |
@@ -1452,7 +1429,7 @@ jobs:
     name: Verify direct MDM package (${{ matrix.arch }})
     environment: release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [create-release]
+    needs: [toolchains, create-release]
     strategy:
       fail-fast: false
       matrix:
@@ -1467,10 +1444,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: $/.github/actions/setup-bun
+      - name: Bind the shared build toolchains
+        uses: ./.github/actions/setup-toolchains
+        with:
+          tools: "bun,node"
+      - uses: ./.github/actions/setup-bun
         with:
           no-cache: true
-          bun-version: "1.4.5"
+          bun-version: ${{ env.BUN_VERSION }}
       - name: Download immutable MDM package and provenance
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
@@ -1489,11 +1470,16 @@ jobs:
         run: bash scripts/ci-verify-macos-pkg.sh
 
   # Publish to npm
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
+
   publish-npm:
     environment: release
     name: Publish npm packages
     if: startsWith(github.ref, 'refs/tags/v') && !inputs.skip_npm
-    needs: [create-release]
+    needs: [toolchains, create-release]
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     env:
@@ -1506,56 +1492,25 @@ jobs:
           persist-credentials: false
           token: ${{ secrets.RELEASE_TOKEN }}
           lfs: true
-      - name: Setup Bun 1.4.5
-        uses: $/.github/actions/setup-bun
+      - name: Bind the shared build toolchains
+        uses: ./.github/actions/setup-toolchains
+        with:
+          tools: "bun,node"
+      - name: Set up selected Bun
+        uses: ./.github/actions/setup-bun
         id: setup-bun
         with:
           no-cache: true
-          bun-version: "1.4.5"
+          bun-version: ${{ env.BUN_VERSION }}
       - name: Retry Bun setup on failure
         if: (runner.environment != 'self-hosted' || runner.os != 'Linux') && steps.setup-bun.outcome == 'failure'
         shell: bash
         run: |
-          BUN_VERSION=1.4.5
-          echo "Using pinned Bun version: $BUN_VERSION"
-          case "$RUNNER_OS" in
-            Linux)  PLATFORM="linux-x64" ;;
-            macOS)
-              case "$RUNNER_ARCH" in
-                ARM64) PLATFORM="darwin-aarch64" ;;
-                *)     PLATFORM="darwin-x64" ;;
-              esac ;;
-            Windows) PLATFORM="windows-x64" ;;
-          esac
-          URL="https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/bun-${PLATFORM}.zip"
-          OUTFILE="bun-download.zip"
-          echo "::warning::setup-bun action failed, retrying manual download from $URL"
-          MAX_RETRIES=3
-          DELAY=15
-          for attempt in $(seq 1 $MAX_RETRIES); do
-            if curl -sSfL --connect-timeout 15 --max-time 120 "$URL" -o "$OUTFILE"; then
-              break
-            fi
-            if [ "$attempt" -eq "$MAX_RETRIES" ]; then
-              echo "::error::Failed to download Bun after $MAX_RETRIES attempts"
-              exit 1
-            fi
-            echo "Download attempt $attempt/$MAX_RETRIES failed, retrying in ${DELAY}s..."
-            sleep $DELAY
-            DELAY=$((DELAY * 2))
-          done
-          unzip -q "$OUTFILE"
-          rm -f "$OUTFILE"
-          BUN_DIR="$PWD/bun-${PLATFORM}"
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            BUN_DIR=$(cygpath -w "$BUN_DIR")
-          fi
-          echo "$BUN_DIR" >> "$GITHUB_PATH"
-          bun --version
-      - name: Setup Node.js 22.14.0 for npm release publishing
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+          python3 scripts/install_selected_toolchain.py bun --selection "$XCSH_TOOLCHAIN_SELECTION" --root "$RUNNER_TEMP/xcsh-tool-installations" --github-path "$GITHUB_PATH"
+      - name: Set up selected Node.js for npm release publishing
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "22.14.0"
+          node-version: ${{ env.NODE_VERSION }}
           package-manager-cache: false
       - name: Install pinned npm with provenance support
         run: bash scripts/ci-install-release-npm.sh
@@ -1565,10 +1520,10 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
-          key: bun-1.4.5-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
+          key: bun-${{ env.BUN_VERSION }}-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
       - run: bash scripts/ci-bun-install.sh
       - name: Download native addon artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: pi-natives-*
           path: packages/natives/native
@@ -1597,11 +1552,15 @@ jobs:
           test -n "$NODE_AUTH_TOKEN"
           printf '%s\n' "//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}" > "$HOME/.npmrc"
           bun run ci:release:publish
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
 
   verify-standalone-install:
     name: Verify standalone installer (${{ matrix.os }})
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [create-release, publish-npm]
+    needs: [toolchains, create-release, publish-npm]
     strategy:
       fail-fast: false
       matrix:
@@ -1611,6 +1570,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Bind the shared build toolchains
+        uses: ./.github/actions/setup-toolchains
+        with:
+          tools: "bun,node"
       - name: Install, self-update, and recheck the published Unix artifact
         if: runner.os != 'Windows'
         env:
@@ -1679,69 +1642,40 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Repeated Windows update check failed" }
 
   # Verify npm install works end-to-end after publishing
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
+
   verify-npm-install:
     name: Verify npm installation
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [publish-npm]
+    needs: [toolchains, publish-npm]
     runs-on: xcsh-socketless
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Bind the shared build toolchains
+        uses: ./.github/actions/setup-toolchains
+        with:
+          tools: "bun,node"
       - name: Verify runner Node.js
         run: node --version && npm --version
-      - name: Setup Bun 1.4.5
-        uses: $/.github/actions/setup-bun
+      - name: Set up selected Bun
+        uses: ./.github/actions/setup-bun
         id: setup-bun
         with:
           no-cache: true
-          bun-version: "1.4.5"
+          bun-version: ${{ env.BUN_VERSION }}
       - name: Retry Bun setup on failure
         if: (runner.environment != 'self-hosted' || runner.os != 'Linux') && steps.setup-bun.outcome == 'failure'
         shell: bash
         run: |
-          BUN_VERSION=1.4.5
-          echo "Using pinned Bun version: $BUN_VERSION"
-          case "$RUNNER_OS" in
-            Linux)  PLATFORM="linux-x64" ;;
-            macOS)
-              case "$RUNNER_ARCH" in
-                ARM64) PLATFORM="darwin-aarch64" ;;
-                *)     PLATFORM="darwin-x64" ;;
-              esac ;;
-            Windows) PLATFORM="windows-x64" ;;
-          esac
-          URL="https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/bun-${PLATFORM}.zip"
-          OUTFILE="bun-download.zip"
-          echo "::warning::setup-bun action failed, retrying manual download from $URL"
-          MAX_RETRIES=3
-          DELAY=15
-          for attempt in $(seq 1 $MAX_RETRIES); do
-            if curl -sSfL --connect-timeout 15 --max-time 120 "$URL" -o "$OUTFILE"; then
-              break
-            fi
-            if [ "$attempt" -eq "$MAX_RETRIES" ]; then
-              echo "::error::Failed to download Bun after $MAX_RETRIES attempts"
-              exit 1
-            fi
-            echo "Download attempt $attempt/$MAX_RETRIES failed, retrying in ${DELAY}s..."
-            sleep $DELAY
-            DELAY=$((DELAY * 2))
-          done
-          unzip -q "$OUTFILE"
-          rm -f "$OUTFILE"
-          BUN_DIR="$PWD/bun-${PLATFORM}"
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            BUN_DIR=$(cygpath -w "$BUN_DIR")
-          fi
-          echo "$BUN_DIR" >> "$GITHUB_PATH"
-          bun --version
-      # The CLI under test is installed from the published registry artifact.
-      # Workspace dependencies and the downloaded addon support only the
-      # live-profile verification harness below.
+          python3 scripts/install_selected_toolchain.py bun --selection "$XCSH_TOOLCHAIN_SELECTION" --root "$RUNNER_TEMP/xcsh-tool-installations" --github-path "$GITHUB_PATH"
       - run: bash scripts/ci-bun-install.sh
       - name: Download native addon for the live-profile harness
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-binaries-linux-win
           path: packages/natives/native
@@ -1749,6 +1683,10 @@ jobs:
         env:
           EXPECTED_VERSION: ${{ github.ref_name }}
         run: bash scripts/ci-verify-npm-install.sh
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
 
   trust-gate:
     name: Trust Docker-capable job
@@ -1763,7 +1701,7 @@ jobs:
   verify-npm-debian:
     name: Verify npm installation on Debian 12
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [verify-npm-install, trust-gate]
+    needs: [toolchains, verify-npm-install, trust-gate]
     runs-on: xcsh-container-build
     permissions:
       contents: read
@@ -1771,8 +1709,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Bind the shared build toolchains
+        uses: ./.github/actions/setup-toolchains
+        with:
+          tools: "bun,node"
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           driver: docker-container
           name: xcsh-container-build-cache
@@ -1782,3 +1724,7 @@ jobs:
         env:
           EXPECTED_VERSION: ${{ github.ref_name }}
         run: bash scripts/ci-verify-npm-debian.sh
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
