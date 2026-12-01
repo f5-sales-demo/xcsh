@@ -14,6 +14,7 @@ import {
 	verifyPrebuiltDocumentationAssets,
 } from "../src/internal-urls/documentation-snapshot";
 import { assertSourceRecord, requireFreshCorpusSources } from "./corpus-sources";
+import { fetchReleaseAsset } from "./release-asset-fetch";
 
 const repoRoot = path.join(import.meta.dir, "../../..");
 const pinPath = path.join(repoRoot, "tools", "documentation-release.json");
@@ -57,7 +58,7 @@ async function downloadRelease(root: string, repository: string, tag: string): P
 	await mkdir(root, { recursive: true });
 	for (const name of DOCUMENTATION_RELEASE_ASSETS) {
 		const url = `https://github.com/${repository}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`;
-		const response = await fetch(url, { redirect: "follow" });
+		const response = await fetchReleaseAsset(url);
 		if (!response.ok || !response.body) throw new Error(`failed to download ${name}: HTTP ${response.status}`);
 		await Bun.write(path.join(root, name), response.body);
 	}
