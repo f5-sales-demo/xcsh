@@ -46,7 +46,7 @@ concurrency:
 jobs:
   toolchains:
     name: Select stable build tools
-    uses: ./.github/workflows/resolve-toolchains.yml
+    uses: $/.github/workflows/resolve-toolchains.yml
     permissions:
       contents: read
 
@@ -134,7 +134,7 @@ jobs:
           fetch-depth: 0
           lfs: true
       - name: Bind the shared build toolchains
-        uses: ./.github/actions/setup-toolchains
+        uses: $/.github/actions/setup-toolchains
         with:
           tools: "bun"
       - name: Check out qualification harness
@@ -150,7 +150,7 @@ jobs:
             scripts/run-ts-tests.ts
             scripts/verify-self-hosted-tools.sh
           sparse-checkout-cone-mode: false
-      - uses: ./.github/actions/runner-optimization-profile
+      - uses: $/.github/actions/runner-optimization-profile
         with:
           source-sha: ${{ inputs.source_sha }}
           experiment: ${{ inputs.experiment }}
@@ -178,7 +178,7 @@ jobs:
           fetch-depth: 0
           lfs: true
       - name: Bind the shared build toolchains
-        uses: ./.github/actions/setup-toolchains
+        uses: $/.github/actions/setup-toolchains
         with:
           tools: "bun"
       - name: Check out qualification harness
@@ -194,7 +194,7 @@ jobs:
             scripts/run-ts-tests.ts
             scripts/verify-self-hosted-tools.sh
           sparse-checkout-cone-mode: false
-      - uses: ./.github/actions/runner-optimization-profile
+      - uses: $/.github/actions/runner-optimization-profile
         with:
           source-sha: ${{ inputs.source_sha }}
           experiment: dag-control
@@ -222,7 +222,7 @@ jobs:
           fetch-depth: 0
           lfs: true
       - name: Bind the shared build toolchains
-        uses: ./.github/actions/setup-toolchains
+        uses: $/.github/actions/setup-toolchains
         with:
           tools: "bun,node"
       - name: Check out qualification harness
@@ -239,7 +239,7 @@ jobs:
             scripts/run-ts-tests.ts
             scripts/verify-self-hosted-tools.sh
           sparse-checkout-cone-mode: false
-      - uses: ./.github/actions/runner-optimization-profile
+      - uses: $/.github/actions/runner-optimization-profile
         with:
           source-sha: ${{ inputs.source_sha }}
           experiment: dag-candidate
@@ -284,7 +284,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Bind the shared build toolchains
-        uses: ./.github/actions/setup-toolchains
+        uses: $/.github/actions/setup-toolchains
         with:
           tools: "bun"
       - name: Check out qualification harness
@@ -300,7 +300,7 @@ jobs:
             scripts/run-ts-tests.ts
             scripts/verify-self-hosted-tools.sh
           sparse-checkout-cone-mode: false
-      - uses: ./.github/actions/runner-optimization-profile
+      - uses: $/.github/actions/runner-optimization-profile
         with:
           source-sha: ${{ inputs.source_sha }}
           experiment: dag-candidate
@@ -333,7 +333,7 @@ jobs:
           fetch-depth: 0
           lfs: true
       - name: Bind the shared build toolchains
-        uses: ./.github/actions/setup-toolchains
+        uses: $/.github/actions/setup-toolchains
         with:
           tools: "bun"
       - name: Check out qualification harness
@@ -361,7 +361,7 @@ jobs:
         run: >-
           bun .qualification-harness/scripts/ci-native-manifest.ts verify
           --source-sha "$SOURCE_SHA" --root "$GITHUB_WORKSPACE"
-      - uses: ./.github/actions/runner-optimization-profile
+      - uses: $/.github/actions/runner-optimization-profile
         with:
           source-sha: ${{ inputs.source_sha }}
           experiment: dag-candidate
@@ -394,10 +394,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Bind the shared build toolchains
-        uses: ./.github/actions/setup-toolchains
+        uses: $/.github/actions/setup-toolchains
         with:
           tools: "bun"
-      - uses: ./.github/actions/setup-bun
+      - uses: $/.github/actions/setup-bun
         with:
           no-cache: true
           bun-version: ${{ env.BUN_VERSION }}
@@ -446,10 +446,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Bind the shared build toolchains
-        uses: ./.github/actions/setup-toolchains
+        uses: $/.github/actions/setup-toolchains
         with:
           tools: "bun"
-      - uses: ./.github/actions/setup-bun
+      - uses: $/.github/actions/setup-bun
         with:
           no-cache: true
           bun-version: ${{ env.BUN_VERSION }}

@@ -17,7 +17,6 @@ runs:
       shell: bash
       run: |
         scripts_root=$(cd "$GITHUB_ACTION_PATH/../../.." && pwd)
-        printf 'XCSH_TOOLCHAIN_SCRIPTS_ROOT=%s\n' "$scripts_root" >> "$GITHUB_ENV"
         python3 "$scripts_root/scripts/resolve_toolchains.py" --require-existing \
           --output "$RUNNER_TEMP/xcsh-toolchains/toolchain-selection.json" \
           --github-output "$GITHUB_OUTPUT" --github-env "$GITHUB_ENV"

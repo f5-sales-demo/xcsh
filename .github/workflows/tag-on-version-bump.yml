@@ -42,7 +42,7 @@ concurrency:
 jobs:
   toolchains:
     name: Select stable build tools
-    uses: ./.github/workflows/resolve-toolchains.yml
+    uses: $/.github/workflows/resolve-toolchains.yml
     permissions:
       contents: read
 
@@ -74,11 +74,11 @@ jobs:
       # The rest of the repo pins nothing (including `@nightly` and org workflows
       # at `@main`) — that wider gap is its own problem, not one to solve here.
       - name: Bind the shared build toolchains
-        uses: ./.github/actions/setup-toolchains
+        uses: $/.github/actions/setup-toolchains
         with:
           tools: "bun"
       - name: Set up selected Bun
-        uses: ./.github/actions/setup-bun
+        uses: $/.github/actions/setup-bun
         with:
           no-cache: true
           bun-version: ${{ env.BUN_VERSION }}

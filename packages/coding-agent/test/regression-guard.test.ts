@@ -453,8 +453,8 @@ describe("CI installs selected Zig without a deprecated JavaScript action", () =
 		const nativeJob = workflow.match(/\n {2}native:\n[\s\S]*?(?=\n {2}[a-z][a-z-]+:\n)/)?.[0] ?? "";
 		for (const os of ["ubuntu-24.04", "macos-26-intel", "macos-15", "windows-latest"])
 			expect(nativeJob).toContain(os);
-		expect(nativeJob).toContain("uses: ./.github/actions/setup-zig");
-		expect(nativeJob).toContain("uses: ./.github/actions/setup-toolchains");
+		expect(nativeJob).toContain("uses: $/.github/actions/setup-zig");
+		expect(nativeJob).toContain("uses: $/.github/actions/setup-toolchains");
 		expect(workflow).not.toContain("mlugg/setup-zig");
 	});
 	it("installs checksum-verified archives and saves them before cleanup", async () => {

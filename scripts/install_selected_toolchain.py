@@ -10,7 +10,11 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
+import urllib.error
+import urllib.parse
 import urllib.request
+import uuid
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -101,6 +105,46 @@ def extract_verified(archive: Path, destination: Path, expected: str) -> None:
             source.extractall(destination, filter="data")
 
 
+def download_archive(url: str, destination: Path) -> None:
+    """Download selected bytes with bounded retries for transient CDN failures."""
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme != "https":
+        msg = "Release archives require HTTPS"
+        raise ValueError(msg)
+    attempts = 3
+    for attempt in range(attempts):
+        requested_url = url
+        if attempt and parsed.hostname == "github.com":
+            query = urllib.parse.parse_qsl(parsed.query)
+            query.append(("xcsh_retry", uuid.uuid4().hex))
+            requested_url = urllib.parse.urlunsplit(
+                parsed._replace(query=urllib.parse.urlencode(query))
+            )
+        request = urllib.request.Request(  # noqa: S310 - validated HTTPS release URL.
+            requested_url,
+            headers={
+                "User-Agent": "xcsh-toolchain-install",
+                "Cache-Control": "no-cache",
+            },
+        )
+        try:
+            with (
+                urllib.request.urlopen(request, timeout=120) as response,  # noqa: S310 - validated HTTPS archive; selected checksum is verified before use.
+                destination.open("wb") as output,
+            ):
+                shutil.copyfileobj(response, output)
+        except urllib.error.HTTPError as error:
+            if (
+                error.code not in (429, 500, 502, 503, 504, 618)
+                or attempt == attempts - 1
+            ):
+                raise
+            error.close()
+            time.sleep(2**attempt)
+        else:
+            return
+
+
 def install(selection: dict[str, Any], tool: str, root: Path) -> Path:
     """Reuse a verified installation or atomically promote a checked archive."""
     host = target()
@@ -138,17 +182,7 @@ def install(selection: dict[str, Any], tool: str, root: Path) -> Path:
     ) as temporary:
         scratch = Path(temporary)
         archive = scratch / Path(metadata["url"]).name
-        if not metadata["url"].startswith("https://"):
-            msg = "Release archives require HTTPS"
-            raise ValueError(msg)
-        request = urllib.request.Request(  # noqa: S310 - validated HTTPS release URL.
-            metadata["url"], headers={"User-Agent": "xcsh-toolchain-install"}
-        )
-        with (
-            urllib.request.urlopen(request, timeout=120) as response,  # noqa: S310 - only verified HTTPS archives are requested.
-            archive.open("wb") as output,
-        ):
-            shutil.copyfileobj(response, output)
+        download_archive(metadata["url"], archive)
         extracted = scratch / "extracted"
         extract_verified(archive, extracted, metadata["sha256"])
         candidates = list(extracted.glob("*"))

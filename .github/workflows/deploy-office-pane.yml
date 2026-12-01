@@ -20,7 +20,7 @@ permissions:
 jobs:
   toolchains:
     name: Select stable build tools
-    uses: ./.github/workflows/resolve-toolchains.yml
+    uses: $/.github/workflows/resolve-toolchains.yml
     permissions:
       contents: read
 
@@ -36,7 +36,7 @@ jobs:
           persist-credentials: false
 
       - name: Bind the shared build toolchains
-        uses: ./.github/actions/setup-toolchains
+        uses: $/.github/actions/setup-toolchains
         with:
           tools: "bun"
       - name: Setup Bun

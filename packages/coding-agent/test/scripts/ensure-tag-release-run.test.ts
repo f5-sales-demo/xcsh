@@ -128,7 +128,7 @@ describe("the tagging workflow is wired to the check (#2487)", () => {
 			path.join(import.meta.dir, "../../../../.github/actions/setup-bun/action.yml"),
 			"utf8",
 		);
-		expect(source).toContain("uses: ./.github/actions/setup-toolchains");
+		expect(source).toContain("uses: $/.github/actions/setup-toolchains");
 		expect(source).toContain("needs: [toolchains]");
 		expect(source).toContain('tools: "bun"');
 		expect(setupAction).toContain("scripts/install_selected_toolchain.py bun");

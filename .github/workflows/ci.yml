@@ -52,7 +52,7 @@ concurrency:
 jobs:
   toolchains:
     name: Select stable build tools
-    uses: ./.github/workflows/resolve-toolchains.yml
+    uses: $/.github/workflows/resolve-toolchains.yml
     permissions:
       contents: read
 
@@ -69,10 +69,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Bind the shared build toolchains
-        uses: ./.github/actions/setup-toolchains
+        uses: $/.github/actions/setup-toolchains
         with:
           tools: "bun,rust"
-      - uses: ./.github/actions/setup-bun
+      - uses: $/.github/actions/setup-bun
         with:
           no-cache: true
           bun-version: ${{ env.BUN_VERSION }}
@@ -105,7 +105,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Bind the shared build toolchains
-        uses: ./.github/actions/setup-toolchains
+        uses: $/.github/actions/setup-toolchains
         with:
           tools: "bun"
       - name: Verify baked Bun
@@ -144,7 +144,7 @@ jobs:
           persist-credentials: false
           lfs: true
       - name: Bind the shared build toolchains
-        uses: ./.github/actions/setup-toolchains
+        uses: $/.github/actions/setup-toolchains
         with:
           tools: "bun,node,rust,zig"
       - name: Verify baked build toolchain
@@ -194,7 +194,7 @@ jobs:
           persist-credentials: false
           lfs: true
       - name: Bind the shared build toolchains
-        uses: ./.github/actions/setup-toolchains
+        uses: $/.github/actions/setup-toolchains
         with:
           tools: "bun,node,rust,zig"
       - name: Verify baked build toolchain
@@ -236,7 +236,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Bind the shared build toolchains
-        uses: ./.github/actions/setup-toolchains
+        uses: $/.github/actions/setup-toolchains
         with:
           tools: "bun,node"
       - name: Download baseline native
@@ -294,7 +294,7 @@ jobs:
           persist-credentials: false
           lfs: true
       - name: Bind the shared build toolchains
-        uses: ./.github/actions/setup-toolchains
+        uses: $/.github/actions/setup-toolchains
         with:
           tools: "bun,node,rust,zig"
       - name: Verify baked Linux build toolchain
@@ -302,18 +302,18 @@ jobs:
         run: bash scripts/verify-self-hosted-tools.sh full
       - name: Set up hosted Rust
         if: runner.environment != 'self-hosted' || runner.os != 'Linux'
-        uses: ./.github/actions/setup-rust
+        uses: $/.github/actions/setup-rust
         with:
           target: ${{ matrix.target }}
       - name: Set up selected hosted Bun
         if: runner.environment != 'self-hosted' || runner.os != 'Linux'
-        uses: ./.github/actions/setup-bun
+        uses: $/.github/actions/setup-bun
         with:
           no-cache: true
           bun-version: ${{ env.BUN_VERSION }}
       - name: Set up hosted selected Zig
         if: runner.environment != 'self-hosted' || runner.os != 'Linux'
-        uses: ./.github/actions/setup-zig
+        uses: $/.github/actions/setup-zig
       - name: Restore exact Rust cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -364,7 +364,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Bind the shared build toolchains
-        uses: ./.github/actions/setup-toolchains
+        uses: $/.github/actions/setup-toolchains
         with:
           tools: "bun,rust,zig"
       - name: Verify baked Rust toolchain
@@ -411,7 +411,7 @@ jobs:
           fetch-depth: 0
           lfs: true
       - name: Bind the shared build toolchains
-        uses: ./.github/actions/setup-toolchains
+        uses: $/.github/actions/setup-toolchains
         with:
           tools: "bun,rust,zig"
       - name: Verify baked TypeScript toolchain
@@ -450,7 +450,7 @@ jobs:
           fetch-depth: 0
           lfs: true
       - name: Bind the shared build toolchains
-        uses: ./.github/actions/setup-toolchains
+        uses: $/.github/actions/setup-toolchains
         with:
           tools: "bun,rust,zig"
       - name: Verify baked TypeScript toolchain
@@ -501,11 +501,11 @@ jobs:
           persist-credentials: false
           lfs: true
       - name: Bind the shared build toolchains
-        uses: ./.github/actions/setup-toolchains
+        uses: $/.github/actions/setup-toolchains
         with:
           tools: "bun,rust,zig"
       - name: Set up selected Bun
-        uses: ./.github/actions/setup-bun
+        uses: $/.github/actions/setup-bun
         id: setup-bun
         with:
           no-cache: true
@@ -515,7 +515,7 @@ jobs:
         shell: bash
         run: |
           python3 scripts/install_selected_toolchain.py bun --selection "$XCSH_TOOLCHAIN_SELECTION" --root "$RUNNER_TEMP/xcsh-tool-installations" --github-path "$GITHUB_PATH"
-      - uses: ./.github/actions/setup-rust
+      - uses: $/.github/actions/setup-rust
       - name: Restore exact Rust cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -526,7 +526,7 @@ jobs:
             target/
           key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - name: Setup selected Zig
-        uses: ./.github/actions/setup-zig
+        uses: $/.github/actions/setup-zig
       - name: Cache bun dependencies
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -565,11 +565,11 @@ jobs:
           persist-credentials: false
           token: ${{ secrets.RELEASE_TOKEN }}
       - name: Bind the shared build toolchains
-        uses: ./.github/actions/setup-toolchains
+        uses: $/.github/actions/setup-toolchains
         with:
           tools: "bun"
       - name: Set up selected Bun
-        uses: ./.github/actions/setup-bun
+        uses: $/.github/actions/setup-bun
         with:
           no-cache: true
           bun-version: ${{ env.BUN_VERSION }}
@@ -596,11 +596,11 @@ jobs:
           token: ${{ secrets.RELEASE_TOKEN }}
           fetch-depth: 0
       - name: Bind the shared build toolchains
-        uses: ./.github/actions/setup-toolchains
+        uses: $/.github/actions/setup-toolchains
         with:
           tools: "bun"
       - name: Set up selected Bun
-        uses: ./.github/actions/setup-bun
+        uses: $/.github/actions/setup-bun
         id: setup-bun
         with:
           no-cache: true
@@ -647,7 +647,7 @@ jobs:
           persist-credentials: false
           lfs: true
       - name: Bind the shared build toolchains
-        uses: ./.github/actions/setup-toolchains
+        uses: $/.github/actions/setup-toolchains
         with:
           tools: "bun,rust,zig"
       - name: Verify baked TypeScript toolchain
@@ -700,11 +700,11 @@ jobs:
           token: ${{ secrets.RELEASE_TOKEN }}
           lfs: true
       - name: Bind the shared build toolchains
-        uses: ./.github/actions/setup-toolchains
+        uses: $/.github/actions/setup-toolchains
         with:
           tools: "bun,node"
       - name: Set up selected Bun
-        uses: ./.github/actions/setup-bun
+        uses: $/.github/actions/setup-bun
         id: setup-bun
         with:
           no-cache: true
@@ -803,7 +803,7 @@ jobs:
           ref: ${{ inputs.macos_recovery_tag || github.sha }}
         name: Checkout exact release source
       - name: Bind the shared build toolchains
-        uses: ./.github/actions/setup-toolchains
+        uses: $/.github/actions/setup-toolchains
         with:
           tools: "bun,node"
       - name: Checkout trusted signing controller
@@ -834,7 +834,7 @@ jobs:
           fi
           printf 'SOURCE_SHA=%s\n' "$source_sha" >> "$GITHUB_ENV"
       - name: Set up selected Bun
-        uses: ./.github/actions/setup-bun
+        uses: $/.github/actions/setup-bun
         id: setup-bun
         continue-on-error: true
         with:
@@ -1188,11 +1188,11 @@ jobs:
           persist-credentials: false
           token: ${{ secrets.RELEASE_TOKEN }}
       - name: Bind the shared build toolchains
-        uses: ./.github/actions/setup-toolchains
+        uses: $/.github/actions/setup-toolchains
         with:
           tools: "bun"
       - name: Set up selected Bun
-        uses: ./.github/actions/setup-bun
+        uses: $/.github/actions/setup-bun
         with:
           no-cache: true
           bun-version: ${{ env.BUN_VERSION }}
@@ -1286,11 +1286,11 @@ jobs:
           persist-credentials: false
           token: ${{ secrets.RELEASE_TOKEN }}
       - name: Bind the shared build toolchains
-        uses: ./.github/actions/setup-toolchains
+        uses: $/.github/actions/setup-toolchains
         with:
           tools: "bun"
       - name: Set up selected Bun
-        uses: ./.github/actions/setup-bun
+        uses: $/.github/actions/setup-bun
         id: setup-bun
         with:
           no-cache: true
@@ -1445,10 +1445,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Bind the shared build toolchains
-        uses: ./.github/actions/setup-toolchains
+        uses: $/.github/actions/setup-toolchains
         with:
           tools: "bun,node"
-      - uses: ./.github/actions/setup-bun
+      - uses: $/.github/actions/setup-bun
         with:
           no-cache: true
           bun-version: ${{ env.BUN_VERSION }}
@@ -1493,11 +1493,11 @@ jobs:
           token: ${{ secrets.RELEASE_TOKEN }}
           lfs: true
       - name: Bind the shared build toolchains
-        uses: ./.github/actions/setup-toolchains
+        uses: $/.github/actions/setup-toolchains
         with:
           tools: "bun,node"
       - name: Set up selected Bun
-        uses: ./.github/actions/setup-bun
+        uses: $/.github/actions/setup-bun
         id: setup-bun
         with:
           no-cache: true
@@ -1571,7 +1571,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Bind the shared build toolchains
-        uses: ./.github/actions/setup-toolchains
+        uses: $/.github/actions/setup-toolchains
         with:
           tools: "bun,node"
       - name: Install, self-update, and recheck the published Unix artifact
@@ -1657,13 +1657,13 @@ jobs:
         with:
           persist-credentials: false
       - name: Bind the shared build toolchains
-        uses: ./.github/actions/setup-toolchains
+        uses: $/.github/actions/setup-toolchains
         with:
           tools: "bun,node"
       - name: Verify runner Node.js
         run: node --version && npm --version
       - name: Set up selected Bun
-        uses: ./.github/actions/setup-bun
+        uses: $/.github/actions/setup-bun
         id: setup-bun
         with:
           no-cache: true
@@ -1710,7 +1710,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Bind the shared build toolchains
-        uses: ./.github/actions/setup-toolchains
+        uses: $/.github/actions/setup-toolchains
         with:
           tools: "bun,node"
       - name: Set up Docker Buildx

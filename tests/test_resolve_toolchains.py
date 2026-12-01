@@ -97,3 +97,27 @@ class ToolchainSelectionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GithubEnvironmentTests(unittest.TestCase):
+    def test_environment_values_are_single_line_before_publication(self):
+        selection = {
+            "bun": "1.4.5",
+            "node": "26.14.0",
+            "rust": "1.100.1",
+            "zig": "0.17.1",
+            "nextest": "0.9.152",
+            "identity": "a" * 64,
+        }
+        with tempfile.TemporaryDirectory(prefix="xcsh-env-test-") as temporary:
+            environment = MODULE.github_environment(
+                selection, Path(temporary) / "selection.json"
+            )
+        self.assertEqual(environment["BUN_VERSION"], "1.4.5")
+        self.assertEqual(
+            environment["XCSH_TOOLCHAIN_SCRIPTS_ROOT"], str(SOURCE.parent.parent)
+        )
+        with self.assertRaisesRegex(ValueError, "single-line"):
+            MODULE.github_environment(
+                selection, Path("example-selection\nNODE_OPTIONS=unsafe.json")
+            )

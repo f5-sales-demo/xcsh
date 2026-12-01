@@ -205,6 +205,32 @@ def load_or_resolve(
     return selection
 
 
+def github_environment(
+    selection: dict[str, Any], selection_path: Path
+) -> dict[str, str]:
+    """Prepare only validated single-line values for the workflow environment."""
+    names = {
+        "bun": "BUN_VERSION",
+        "node": "NODE_VERSION",
+        "rust": "RUSTUP_TOOLCHAIN",
+        "zig": "ZIG_VERSION",
+        "nextest": "CARGO_NEXTEST_VERSION",
+    }
+    environment = {name: selection[key] for key, name in names.items()}
+    environment["XCSH_TOOLCHAIN_IDENTITY"] = selection["identity"]
+    environment["XCSH_TOOLCHAIN_SELECTION"] = str(selection_path.resolve())
+    environment["XCSH_TOOLCHAIN_SCRIPTS_ROOT"] = str(
+        Path(__file__).resolve().parent.parent
+    )
+    if any(
+        any(character in value for character in ("\r", "\n", "\0"))
+        for value in environment.values()
+    ):
+        msg = "Workflow environment values must be single-line"
+        raise ValueError(msg)
+    return environment
+
+
 def main() -> None:
     """Run the toolchain command using its explicit task boundaries."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -224,20 +250,10 @@ def main() -> None:
             for key in ("bun", "node", "rust", "zig", "identity", "nextest"):
                 output.write(key + "=" + selection[key] + "\n")
     if args.github_env:
-        names = {
-            "bun": "BUN_VERSION",
-            "node": "NODE_VERSION",
-            "rust": "RUSTUP_TOOLCHAIN",
-            "zig": "ZIG_VERSION",
-            "nextest": "CARGO_NEXTEST_VERSION",
-        }
+        environment = github_environment(selection, args.output)
         with args.github_env.open("a") as output:
-            for key, name in names.items():
-                output.write(name + "=" + selection[key] + "\n")
-            output.write("XCSH_TOOLCHAIN_IDENTITY=" + selection["identity"] + "\n")
-            output.write(
-                "XCSH_TOOLCHAIN_SELECTION=" + str(args.output.resolve()) + "\n"
-            )
+            for name, value in environment.items():
+                output.write(name + "=" + value + "\n")
     print(
         selection[args.field] if args.field else json.dumps(selection, sort_keys=True)
     )

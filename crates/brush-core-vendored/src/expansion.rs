@@ -1909,7 +1909,7 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
 	) -> Result<String, error::Error> {
 		match op {
 			brush_parser::word::ParameterTransformOp::PromptExpand => {
-				prompt::expand_prompt(self.shell, self.params, s).await
+				prompt::expand_prompt(self.shell, self.params, &s).await
 			},
 			brush_parser::word::ParameterTransformOp::CapitalizeInitial => {
 				Ok(to_initial_capitals(s.as_str()))
