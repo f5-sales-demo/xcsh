@@ -52,6 +52,82 @@ def fetch_bytes(url: str) -> bytes:
         return response.read()
 
 
+def resolve_rust(fetch: Callable[[str], bytes]) -> tuple[str, str, str, dict[str, Any]]:
+    """Verify the stable Rust manifest and select immutable Rustup archives."""
+    rust_manifest = fetch("https://static.rust-lang.org/dist/channel-rust-stable.toml")
+    expected_digest = (
+        fetch("https://static.rust-lang.org/dist/channel-rust-stable.toml.sha256")
+        .decode()
+        .split()[0]
+    )
+    if hashlib.sha256(rust_manifest).hexdigest() != expected_digest:
+        msg = "Rust release manifest checksum mismatch"
+        raise ValueError(msg)
+    match = re.search(
+        r'(?ms)^\[pkg\.rust\]\s*version\s*=\s*"(\d+\.\d+\.\d+)\s',
+        rust_manifest.decode(),
+    )
+    if not match:
+        msg = "Rust stable manifest has no package version"
+        raise ValueError(msg)
+    rust = match.group(1)
+    stable_version(rust)
+    rustup_release = fetch(
+        "https://static.rust-lang.org/rustup/release-stable.toml"
+    ).decode()
+    rustup_match = re.search(r"""(?m)^version\s*=\s*['"]([^'"]+)['"]""", rustup_release)
+    if not rustup_match:
+        msg = "Rustup stable manifest has no package version"
+        raise ValueError(msg)
+    rustup = rustup_match.group(1)
+    stable_version(rustup)
+    rustup_assets = {}
+    for host in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"):
+        url = (
+            "https://static.rust-lang.org/rustup/archive/"
+            + rustup
+            + "/"
+            + host
+            + "/rustup-init"
+        )
+        digest = fetch(url + ".sha256").decode().split()[0]
+        rustup_assets[host] = {"url": url, "sha256": digest}
+    return rust, expected_digest, rustup, rustup_assets
+
+
+def resolve_nextest(fetch: Callable[[str], bytes]) -> tuple[str, dict[str, Any]]:
+    """Select the stable nextest release and checksum-bearing archives."""
+    nextest_release = json.loads(
+        fetch("https://api.github.com/repos/nextest-rs/nextest/releases/latest")
+    )
+    nextest = nextest_release["tag_name"].removeprefix("cargo-nextest-")
+    stable_version(nextest)
+    nextest_assets = {
+        asset["name"]: {
+            "url": asset["browser_download_url"],
+            "sha256": asset["digest"][7:],
+        }
+        for asset in nextest_release["assets"]
+        if asset.get("digest", "").startswith("sha256:")
+        and asset["name"].endswith((".zip", ".tar.gz"))
+    }
+    return nextest, nextest_assets
+
+
+def resolve_node(fetch: Callable[[str], bytes]) -> tuple[str, dict[str, str]]:
+    """Select the stable Node release with its platform archive checksums."""
+    node = latest_node(json.loads(fetch("https://nodejs.org/dist/index.json")))
+    node_checksums = {}
+    for line in (
+        fetch("https://nodejs.org/dist/v" + node + "/SHASUMS256.txt")
+        .decode()
+        .splitlines()
+    ):
+        digest, name = line.split(None, 1)
+        node_checksums[name.strip()] = digest
+    return node, node_checksums
+
+
 def resolve(fetch: Callable[[str], bytes] = fetch_bytes) -> dict[str, Any]:
     """Resolve one immutable stable tool selection for the build run."""
     bun_release = json.loads(
@@ -71,15 +147,7 @@ def resolve(fetch: Callable[[str], bytes] = fetch_bytes) -> dict[str, Any]:
             "url": asset["browser_download_url"],
             "sha256": digest[7:],
         }
-    node = latest_node(json.loads(fetch("https://nodejs.org/dist/index.json")))
-    node_checksums = {}
-    for line in (
-        fetch("https://nodejs.org/dist/v" + node + "/SHASUMS256.txt")
-        .decode()
-        .splitlines()
-    ):
-        digest, name = line.split(None, 1)
-        node_checksums[name.strip()] = digest
+    node, node_checksums = resolve_node(fetch)
     zig_index = json.loads(fetch("https://ziglang.org/download/index.json"))
     zig = latest_zig(zig_index)
     zig_assets = {
@@ -87,56 +155,8 @@ def resolve(fetch: Callable[[str], bytes] = fetch_bytes) -> dict[str, Any]:
         for name, data in zig_index[zig].items()
         if isinstance(data, dict) and "tarball" in data
     }
-    rust_manifest = fetch("https://static.rust-lang.org/dist/channel-rust-stable.toml")
-    expected_digest = (
-        fetch("https://static.rust-lang.org/dist/channel-rust-stable.toml.sha256")
-        .decode()
-        .split()[0]
-    )
-    if hashlib.sha256(rust_manifest).hexdigest() != expected_digest:
-        msg = "Rust release manifest checksum mismatch"
-        raise ValueError(msg)
-    match = re.search(
-        r'(?ms)^\[pkg\.rust\]\s*version\s*=\s*"(\d+\.\d+\.\d+)\s',
-        rust_manifest.decode(),
-    )
-    if not match:
-        msg = "Rust stable manifest has no package version"
-        raise ValueError(msg)
-    rust = match.group(1)
-    stable_version(rust)
-    nextest_release = json.loads(
-        fetch("https://api.github.com/repos/nextest-rs/nextest/releases/latest")
-    )
-    nextest = nextest_release["tag_name"].removeprefix("cargo-nextest-")
-    stable_version(nextest)
-    nextest_assets = {
-        asset["name"]: {
-            "url": asset["browser_download_url"],
-            "sha256": asset["digest"][7:],
-        }
-        for asset in nextest_release["assets"]
-        if asset.get("digest", "").startswith("sha256:")
-        and asset["name"].endswith((".zip", ".tar.gz"))
-    }
-    rustup_release = fetch(
-        "https://static.rust-lang.org/rustup/release-stable.toml"
-    ).decode()
-    rustup = re.search(
-        r"""(?m)^version\s*=\s*['"]([^'"]+)['"]""", rustup_release
-    ).group(1)
-    stable_version(rustup)
-    rustup_assets = {}
-    for host in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"):
-        url = (
-            "https://static.rust-lang.org/rustup/archive/"
-            + rustup
-            + "/"
-            + host
-            + "/rustup-init"
-        )
-        digest = fetch(url + ".sha256").decode().split()[0]
-        rustup_assets[host] = {"url": url, "sha256": digest}
+    rust, expected_digest, rustup, rustup_assets = resolve_rust(fetch)
+    nextest, nextest_assets = resolve_nextest(fetch)
     result = {
         "schemaVersion": 1,
         "rustup": rustup,

@@ -202,7 +202,7 @@ fi
 grep -Fq 'platforms: linux/amd64' .github/workflows/container.yml
 grep -Fq 'platforms: linux/arm64' .github/workflows/container.yml
 grep -Fq 'push-by-digest=true' .github/workflows/container.yml
-grep -Fq 'needs: [toolchains, publish-ghcr-amd64, publish-ghcr-arm64]' .github/workflows/container.yml
+grep -Fq 'needs: [publish-ghcr-amd64, publish-ghcr-arm64]' .github/workflows/container.yml
 grep -Fq 'digest-receipt.json' .github/workflows/container.yml
 grep -Fq 'docker buildx imagetools create' .github/workflows/container.yml
 grep -Fq 'index_digest="sha256:$(docker buildx imagetools inspect --raw' .github/workflows/container.yml

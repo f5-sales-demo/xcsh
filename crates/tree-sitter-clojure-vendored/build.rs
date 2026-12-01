@@ -1,5 +1,5 @@
 fn main() {
-	let src_dir = std::path::Path::new("grammar-src/src");
+	let src_dir = std::path::Path::new("vendor/grammar-src/src");
 
 	let mut c_config = cc::Build::new();
 	c_config.include(src_dir);

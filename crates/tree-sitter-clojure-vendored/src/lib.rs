@@ -35,7 +35,7 @@ pub const LANGUAGE: LanguageFn = unsafe { LanguageFn::from_raw(tree_sitter_cloju
 /// The content of the [`node-types.json`][] file for this grammar.
 ///
 /// [`node-types.json`]: https://tree-sitter.github.io/tree-sitter/using-parsers#static-node-types
-pub const NODE_TYPES: &str = include_str!("../grammar-src/src/node-types.json");
+pub const NODE_TYPES: &str = include_str!("../vendor/grammar-src/src/node-types.json");
 
 #[cfg(test)]
 mod tests {

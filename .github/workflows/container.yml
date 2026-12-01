@@ -134,7 +134,7 @@ jobs:
   publish-ghcr-amd64:
     name: publish-ghcr (native-amd64)
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [container-test]
+    needs: [toolchains, container-test]
     runs-on: xcsh-container-build
     timeout-minutes: 120
     permissions:
@@ -145,6 +145,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Bind the shared container toolchain selection
+        uses: $/.github/actions/setup-toolchains
+        with:
+          tools: ""
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -223,10 +228,15 @@ jobs:
           path: ${{ runner.temp }}/ghcr-digest-amd64/digest-receipt.json
           if-no-files-found: error
 
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
+
   publish-ghcr-arm64:
     name: publish-ghcr (native-arm64)
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [container-test]
+    needs: [toolchains, container-test]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
     permissions:
@@ -237,6 +247,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Bind the shared container toolchain selection
+        uses: $/.github/actions/setup-toolchains
+        with:
+          tools: ""
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -309,6 +324,11 @@ jobs:
           name: ghcr-digest-arm64
           path: ${{ runner.temp }}/ghcr-digest-arm64/digest-receipt.json
           if-no-files-found: error
+
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
 
   publish-ghcr:
     name: publish-ghcr

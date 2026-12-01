@@ -7,6 +7,7 @@ import tempfile
 import unittest
 import urllib.error
 import zipfile
+from email.message import Message
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,6 +15,9 @@ SOURCE = (
     Path(__file__).resolve().parents[1] / "scripts" / "install_selected_toolchain.py"
 )
 SPEC = importlib.util.spec_from_file_location("install_selected", SOURCE)
+if SPEC is None or SPEC.loader is None:
+    IMPORT_ERROR = "Could not load the toolchain selection module"
+    raise ImportError(IMPORT_ERROR)
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 
@@ -23,7 +27,7 @@ class SelectedInstallationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="xcsh-fetch-test-") as temporary:
             destination = Path(temporary) / "tool.zip"
             url = "https://github.com/nextest-rs/nextest/releases/download/version/tool.zip"
-            expired = urllib.error.HTTPError(url, 618, "jwt:expired", {}, None)
+            expired = urllib.error.HTTPError(url, 618, "jwt:expired", Message(), None)
             with (
                 patch.object(
                     MODULE.urllib.request,
@@ -46,7 +50,9 @@ class SelectedInstallationTests(unittest.TestCase):
                 patch.object(
                     MODULE.urllib.request,
                     "urlopen",
-                    side_effect=urllib.error.HTTPError(url, 404, "not found", {}, None),
+                    side_effect=urllib.error.HTTPError(
+                        url, 404, "not found", Message(), None
+                    ),
                 ) as opened,
                 self.assertRaises(urllib.error.HTTPError),
             ):
@@ -63,7 +69,7 @@ class SelectedInstallationTests(unittest.TestCase):
                     MODULE.urllib.request,
                     "urlopen",
                     side_effect=urllib.error.HTTPError(
-                        url, 503, "unavailable", {}, None
+                        url, 503, "unavailable", Message(), None
                     ),
                 ) as opened,
                 patch("time.sleep"),

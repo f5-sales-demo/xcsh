@@ -18,7 +18,7 @@ include = [
     "bindings/rust/*",
     "grammar.js",
     "queries-flavored/helix/*",
-    "src/*",
+    "vendor/src/*",
 ]
 autolib = false
 autobins = false

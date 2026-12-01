@@ -9,6 +9,9 @@ from unittest.mock import MagicMock, patch
 
 SOURCE = Path(__file__).resolve().parents[1] / "scripts" / "resolve_toolchains.py"
 SPEC = importlib.util.spec_from_file_location("resolve_toolchains", SOURCE)
+if SPEC is None or SPEC.loader is None:
+    IMPORT_ERROR = "Could not load the toolchain selection module"
+    raise ImportError(IMPORT_ERROR)
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 
@@ -49,6 +52,20 @@ class ToolchainSelectionTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             MODULE.stable_version("1.100.0-nightly")
+
+    def test_malformed_rustup_manifest_is_rejected(self):
+        manifest = b'[pkg.rust]\nversion = "1.100.1 (stable)"\n'
+        digest = hashlib.sha256(manifest).hexdigest().encode()
+
+        def fetch(url):
+            if url.endswith("channel-rust-stable.toml.sha256"):
+                return digest
+            if url.endswith("channel-rust-stable.toml"):
+                return manifest
+            return b"missing-version = true"
+
+        with self.assertRaisesRegex(ValueError, "Rustup stable manifest"):
+            MODULE.resolve_rust(fetch)
 
     def test_cached_selection_is_reused_without_network(self):
         selection = {

@@ -22,6 +22,9 @@ from typing import Any
 SPEC = importlib.util.spec_from_file_location(
     "toolchain_selection", Path(__file__).with_name("resolve_toolchains.py")
 )
+if SPEC is None or SPEC.loader is None:
+    IMPORT_ERROR = "Could not load the toolchain selection module"
+    raise ImportError(IMPORT_ERROR)
 SELECTION = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(SELECTION)
 

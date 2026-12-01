@@ -78,21 +78,11 @@ fn classify_call<'t>(node: Node<'t>, source: &str, at_root: bool) -> RawChunkCan
 /// target.
 fn call_name(node: Node<'_>, source: &str) -> Option<String> {
 	let target = call_target(node, source)?;
-	if matches!(
-		target.as_str(),
-		"alias"
-			| "import"
-			| "require"
-			| "use"
-			| "if"
-			| "case"
-			| "cond"
-			| "for"
-			| "try"
-			| "with"
-			| "unless"
-			| "receive"
-	) {
+	if matches!(target.as_str(), "alias" | "import" | "require" | "use")
+		|| matches!(
+			target.as_str(),
+			"if" | "case" | "cond" | "for" | "try" | "with" | "unless" | "receive"
+		) {
 		return None;
 	}
 
