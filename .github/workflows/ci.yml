@@ -61,7 +61,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, macos-26-intel, windows-latest]
+        os: [ubuntu-24.04, macos-26, macos-26-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     needs: [toolchains]
     steps:
@@ -128,6 +128,9 @@ jobs:
         run: python3 -m unittest tests.test_pre_commit_ts_gate
       - name: Verify installed-agent acceptance rejects false evidence
         run: python3 -m unittest tests.test_installed_agent_e2e
+      - name: Test selected-tool reader ownership and cleanup
+        run: python3 -m unittest tests.test_cleanup_selected_toolchains
+
       - name: Release task-owned toolchain installations
         if: always()
         shell: bash
@@ -278,11 +281,11 @@ jobs:
           {"os":"ubuntu-24.04","runner":"xcsh-compute","platform":"linux","arch":"arm64","target":"aarch64-unknown-linux-gnu"},
           {"os":"macos-26-intel","platform":"darwin","arch":"x64","variants":"baseline"},
           {"os":"macos-26-intel","platform":"darwin","arch":"x64","variants":"modern"},
-          {"os":"macos-15","platform":"darwin","arch":"arm64","sandbox_check":true},
+          {"os":"macos-26","platform":"darwin","arch":"arm64","sandbox_check":true},
           {"os":"windows-latest","platform":"win32","arch":"x64","variants":"baseline"},
           {"os":"windows-latest","platform":"win32","arch":"x64","variants":"modern"}
           ]') || fromJSON('[
-          {"os":"macos-15","platform":"darwin","arch":"arm64","sandbox_check":true}
+          {"os":"macos-26","platform":"darwin","arch":"arm64","sandbox_check":true}
           ]') }}
     runs-on: ${{ matrix.runner || matrix.os }}
     env:
@@ -789,7 +792,7 @@ jobs:
         include:
           - os: macos-26-intel
             arch: x64
-          - os: macos-15
+          - os: macos-26
             arch: arm64
     runs-on: ${{ matrix.os }}
     env:
@@ -1180,7 +1183,7 @@ jobs:
     needs: [toolchains, build-release, build-sign-macos]
     # This job performs strict codesign verification after archive assembly.
     # Keep it on macOS; Linux cannot validate Developer ID signatures.
-    runs-on: macos-15
+    runs-on: macos-26
     permissions: {}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1279,7 +1282,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [toolchains, create-release]
     # Downloaded cask archives are re-verified with strict codesign checks.
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1355,7 +1358,7 @@ jobs:
         include:
           - os: macos-26-intel
             arch: x64
-          - os: macos-15
+          - os: macos-26
             arch: arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -1436,7 +1439,7 @@ jobs:
         include:
           - os: macos-26-intel
             arch: x64
-          - os: macos-15
+          - os: macos-26
             arch: arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -1564,7 +1567,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-15, windows-latest]
+        os: [ubuntu-22.04, macos-26, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
