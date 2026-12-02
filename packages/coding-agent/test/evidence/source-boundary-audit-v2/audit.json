@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "b132f635ef4a896a513943c90f5063435ca63c9d",
+  "revision": "36a5af83309baf410e271c36c989b9d772cd22a8",
   "fingerprint": "7e81073cb7baaf188f61c46c1c8e1af4f533567c5b0945ac88b3caf7c38a1178",
   "counts": {
     "total": 247,
@@ -1539,6 +1539,7 @@
         "packages/coding-agent/test/scoped-advisories.test.ts",
         "packages/coding-agent/test/scripts/arc-runner-workflow-contract.test.ts",
         "packages/coding-agent/test/scripts/bun-test-guarded.test.ts",
+        "packages/coding-agent/test/scripts/ci-workflow-contract.test.ts",
         "packages/coding-agent/test/scripts/collect-dag-profile.test.ts",
         "packages/coding-agent/test/scripts/performance-qualification.test.ts",
         "packages/coding-agent/test/scripts/reconcile-releases.test.ts",

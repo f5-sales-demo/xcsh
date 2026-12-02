@@ -451,7 +451,7 @@ describe("CI installs selected Zig without a deprecated JavaScript action", () =
 	it("qualifies every native platform with the shared selection", async () => {
 		const workflow = await fs.readFile(path.join(import.meta.dir, "../../../.github/workflows/ci.yml"), "utf8");
 		const nativeJob = workflow.match(/\n {2}native:\n[\s\S]*?(?=\n {2}[a-z][a-z-]+:\n)/)?.[0] ?? "";
-		for (const os of ["ubuntu-24.04", "macos-26-intel", "xcode-27", "windows-latest"])
+		for (const os of ["ubuntu-24.04", "macos-26-intel", "macos-latest", "windows-latest"])
 			expect(nativeJob).toContain(os);
 		expect(nativeJob).toContain("uses: $/.github/actions/setup-zig");
 		expect(nativeJob).toContain("uses: $/.github/actions/setup-toolchains");
@@ -486,7 +486,7 @@ describe("CI verifies the published no-sudo Homebrew cask end to end", () => {
 		expect(job).toContain("needs: [update-homebrew]");
 		// biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
 		expect(job).toContain("runs-on: ${{ matrix.os }}");
-		expect(job).toMatch(/\bos: xcode-27\s*\n\s*arch: arm64\b/);
+		expect(job).toMatch(/\bos: macos-latest\s*\n\s*arch: arm64\b/);
 		expect(job).toMatch(/\bos: macos-26-intel\s*\n\s*arch: x64\b/);
 	});
 
@@ -638,7 +638,7 @@ describe("macOS pkg release contract", () => {
 		const workflow = await fs.readFile(path.join(import.meta.dir, "../../../.github/workflows/ci.yml"), "utf8");
 		const job = workflow.match(/\n {2}verify-macos-pkg:\n[\s\S]*?(?=\n {2}[a-z][a-z-]+:\n)/)?.[0] ?? "";
 		const script = await fs.readFile(path.join(import.meta.dir, "../../../scripts/ci-verify-macos-pkg.sh"), "utf8");
-		expect(job).toMatch(/\bos: xcode-27\s*\n\s*arch: arm64\b/);
+		expect(job).toMatch(/\bos: macos-latest\s*\n\s*arch: arm64\b/);
 		expect(job).toMatch(/\bos: macos-26-intel\s*\n\s*arch: x64\b/);
 		expect(job).toContain("scripts/ci-verify-macos-pkg.sh");
 		expect(script).toContain("pkgutil --check-signature");
@@ -686,7 +686,7 @@ describe("protected CI enforces the macOS sibling-customer boundary", () => {
 		expect(matrices).toHaveLength(2);
 		for (const matrix of matrices) {
 			expect(matrix.filter(row => row.platform === "darwin" && row.arch === "arm64")).toEqual([
-				{ os: "xcode-27", platform: "darwin", arch: "arm64", sandbox_check: true },
+				{ os: "macos-latest", platform: "darwin", arch: "arm64", sandbox_check: true },
 			]);
 		}
 		expect(matrices[1]).toHaveLength(1);
