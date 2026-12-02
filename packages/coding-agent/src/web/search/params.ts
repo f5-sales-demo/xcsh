@@ -115,7 +115,12 @@ export function validateWebSearchParams(params: WebSearchInputParams): Validatio
 	}
 
 	if (params.temperature !== undefined) {
-		if (typeof params.temperature !== "number" || params.temperature < 0 || params.temperature > 2) {
+		if (
+			typeof params.temperature !== "number" ||
+			!Number.isFinite(params.temperature) ||
+			params.temperature < 0 ||
+			params.temperature > 2
+		) {
 			return fail(`temperature must be a number between 0 and 2 (received ${params.temperature})`);
 		}
 	}

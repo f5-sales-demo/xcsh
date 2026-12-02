@@ -1,0 +1,291 @@
+import { afterEach, describe, expect, it, vi } from "bun:test";
+import type { Model } from "@f5-sales-demo/pi-ai";
+import { hookFetch } from "@f5-sales-demo/pi-utils";
+import type { ToolSession } from "../../src/tools";
+import { runSearchQuery, SearchTool } from "../../src/web/search/index";
+import { getSearchProvider } from "../../src/web/search/provider";
+
+function model(provider = "litellm", api = "openai-responses"): Model {
+	return {
+		id: "active-model",
+		name: "Active",
+		provider,
+		api,
+		baseUrl: "https://gateway.example/openai/v1",
+		reasoning: true,
+		input: ["text"],
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		contextWindow: 128000,
+		maxTokens: 8192,
+	} as Model;
+}
+function session(initial = model(), config: Record<string, unknown> = {}): ToolSession {
+	let active = initial;
+	return {
+		getModel: () => active,
+		getThinkingLevel: () => "high",
+		getSessionId: () => "test-session",
+		modelRegistry: {
+			getApiKey: async () => "test-key",
+			find: (provider: string, id: string) =>
+				provider === "anthropic" && id === "override-model" ? model("anthropic", "anthropic-messages") : undefined,
+		},
+		settings: {
+			get: (key: string) =>
+				config[key] ??
+				{ "providers.webSearch": "auto", "web_search.enabled": true, "web_search.mode": "live" }[key],
+		},
+		setModel: (next: Model) => {
+			active = next;
+		},
+	} as unknown as ToolSession;
+}
+function response(overrides: Record<string, unknown> = {}) {
+	return {
+		id: "resp_test",
+		status: "completed",
+		model: "active-model",
+		usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
+		output: [
+			{
+				type: "web_search_call",
+				id: "ws_test",
+				status: "completed",
+				action: {
+					type: "search",
+					queries: ["Bun release"],
+					sources: [{ type: "url", url: "https://bun.sh/blog", title: "Bun" }],
+				},
+			},
+			{
+				type: "message",
+				status: "completed",
+				content: [
+					{
+						type: "output_text",
+						text: "Bun release",
+						annotations: [
+							{ type: "url_citation", url: "https://bun.sh/blog", title: "Bun", start_index: 0, end_index: 3 },
+						],
+					},
+				],
+			},
+		],
+		...overrides,
+	};
+}
+afterEach(() => vi.restoreAllMocks());
+
+describe("session-aware web search", () => {
+	it("follows OpenAI with Anthropic credentials and domain/location/budget parameters", async () => {
+		const ctx = session({ ...model(), headers: { "X-Gateway": "selected" } });
+		let request: any;
+		using _hook = hookFetch((url, init) => {
+			request = { url: String(url), headers: new Headers(init?.headers), body: JSON.parse(String(init?.body)) };
+			return Response.json(response());
+		});
+		const result = await runSearchQuery(
+			{
+				query: "Bun 2021 and 2024",
+				allowed_domains: ["bun.sh"],
+				user_location: { type: "approximate", country: "CA" },
+				max_uses: 2,
+			},
+			undefined,
+			ctx,
+		);
+		expect(result.isError).not.toBe(true);
+		expect(result.details.response.provider).toBe("openai");
+		expect(request.url).toBe("https://gateway.example/openai/v1/responses");
+		expect(request.headers.get("X-Gateway")).toBe("selected");
+		expect(request.headers.get("Authorization")).toBe("Bearer test-key");
+		expect(request.body.model).toBe("active-model");
+		expect(JSON.stringify(request.body.input)).toContain("Bun 2021 and 2024");
+		expect(request.body.reasoning.effort).toBe("high");
+		expect(request.body.max_tool_calls).toBe(2);
+		expect(request.body.tools[0]).toMatchObject({
+			type: "web_search",
+			external_web_access: true,
+			filters: { allowed_domains: ["bun.sh"] },
+			user_location: { type: "approximate", country: "CA" },
+		});
+		expect(result.details.response.citations?.[0].url).toBe("https://bun.sh/blog");
+		expect(result.details.response.requestId).toBe("resp_test");
+	});
+	for (const config of [{ "web_search.enabled": false }, { "web_search.mode": "disabled" }]) {
+		it(`makes no backend request when disabled ${JSON.stringify(config)}`, async () => {
+			let calls = 0;
+			using _hook = hookFetch(() => {
+				calls++;
+				throw new Error("must not dispatch");
+			});
+			const result = await runSearchQuery({ query: "test", mode: "live" }, undefined, session(model(), config));
+			expect(result.isError).toBe(true);
+			expect(calls).toBe(0);
+		});
+	}
+	it("requires an active model in automatic mode", async () => {
+		const result = await runSearchQuery({ query: "test" });
+		expect(result.isError).toBe(true);
+		expect(result.details.error).toContain("active model");
+	});
+	it("does not fall through an unavailable explicit adapter", async () => {
+		const adapter = getSearchProvider("exa");
+		vi.spyOn(adapter, "isAvailable").mockReturnValue(false);
+		const other = vi.spyOn(getSearchProvider("anthropic"), "search");
+		const result = await runSearchQuery({ query: "test", provider: "exa" }, undefined, session());
+		expect(result.isError).toBe(true);
+		expect(other).not.toHaveBeenCalled();
+	});
+	it("requires a qualified registered model for incompatible hosted overrides", async () => {
+		const result = await runSearchQuery({ query: "test", provider: "anthropic" }, undefined, session());
+		expect(result.isError).toBe(true);
+		expect(result.details.error).toContain("web_search.model");
+	});
+	it("rejects unknown or unregistered overrides", async () => {
+		const result = await runSearchQuery({ query: "test", searchModel: "anthropic/missing" }, undefined, session());
+		expect(result.isError).toBe(true);
+		expect(result.details.error).toContain("registered");
+	});
+	it("uses cache-only wire format", async () => {
+		let body: any;
+		using _hook = hookFetch((_url, init) => {
+			body = JSON.parse(String(init?.body));
+			return Response.json(response());
+		});
+		const result = await runSearchQuery({ query: "test", mode: "cached" }, undefined, session());
+		expect(result.isError).not.toBe(true);
+		expect(body.tools[0].external_web_access).toBe(false);
+		expect(result.details.response.mode).toBe("cached");
+	});
+	it("rejects indexed public Responses and unsupported recency before dispatch", async () => {
+		let calls = 0;
+		using _hook = hookFetch(() => {
+			calls++;
+			throw new Error("must not dispatch");
+		});
+		for (const params of [
+			{ query: "test", mode: "indexed" as const },
+			{ query: "test", recency: "week" as const },
+		]) {
+			expect((await runSearchQuery(params, undefined, session())).isError).toBe(true);
+		}
+		expect(calls).toBe(0);
+	});
+	it("rejects ordinary completions and incomplete search responses", async () => {
+		for (const payload of [
+			response({ output: [response().output[1]] }),
+			response({ status: "incomplete" }),
+			response({ status: "failed", error: { message: "capability rejected" } }),
+			{ nonsense: true },
+		]) {
+			using _hook = hookFetch(() => Response.json(payload));
+			const result = await runSearchQuery({ query: "test" }, undefined, session());
+			expect(result.isError).toBe(true);
+		}
+	});
+	it("resolves current model on every tool invocation", async () => {
+		const ctx = session();
+		const tool = new SearchTool(ctx);
+		const seen: string[] = [];
+		using _hook = hookFetch((_url, init) => {
+			seen.push(JSON.parse(String(init?.body)).model);
+			return Response.json(response());
+		});
+		await tool.execute("one", { query: "one" });
+		(ctx as any).setModel({ ...model(), id: "next-model" });
+		await tool.execute("two", { query: "two" });
+		expect(seen).toEqual(["active-model", "next-model"]);
+	});
+	it("isolates simultaneous sessions", async () => {
+		const seen: string[] = [];
+		using _hook = hookFetch((_url, init) => {
+			seen.push(JSON.parse(String(init?.body)).model);
+			return Response.json(response());
+		});
+		await Promise.all(
+			["first", "second"].map(id => runSearchQuery({ query: id }, undefined, session({ ...model(), id }))),
+		);
+		expect(seen.sort()).toEqual(["first", "second"]);
+	});
+	it("preserves cancellation", async () => {
+		const controller = new AbortController();
+		controller.abort();
+		await expect(runSearchQuery({ query: "test" }, controller.signal, session())).rejects.toThrow();
+	});
+});
+
+it("keeps mixed partial/budget errors as errors even when the response claims completion", async () => {
+	using _hook = hookFetch(() => Response.json(response({ error: { code: "max_uses_exceeded" } })));
+	const result = await runSearchQuery({ query: "test" }, undefined, session());
+	expect(result.isError).toBe(true);
+	expect(result.details.error).toContain("max_uses_exceeded");
+	expect(result.details.response.sources).toHaveLength(1);
+});
+it("captures headers before an asynchronous credential lookup", async () => {
+	const active = { ...model(), headers: { "X-Snapshot": "initial" } };
+	const ctx = session(active);
+	let release!: () => void;
+	let started!: () => void;
+	const barrier = new Promise<void>(resolve => {
+		release = resolve;
+	});
+	const admission = new Promise<void>(resolve => {
+		started = resolve;
+	});
+	ctx.modelRegistry!.getApiKey = async () => {
+		started();
+		await barrier;
+		return "test-key";
+	};
+	const headers: Array<string | null> = [];
+	using _hook = hookFetch((_url, init) => {
+		headers.push(new Headers(init?.headers).get("X-Snapshot"));
+		return Response.json(response());
+	});
+	const pending = runSearchQuery({ query: "test" }, undefined, ctx);
+	await admission;
+	active.headers["X-Snapshot"] = "changed";
+	release();
+	await pending;
+	expect(headers).toEqual(["initial"]);
+	await runSearchQuery({ query: "next" }, undefined, ctx);
+	expect(headers).toEqual(["initial", "changed"]);
+});
+
+it("preserves the OpenAI HTTP request identity on provider errors without retry", async () => {
+	let requests = 0;
+	using _hook = hookFetch(() => {
+		requests++;
+		return Response.json(
+			{ error: { message: "Search unavailable", code: "rate_limit_exceeded" } },
+			{ status: 429, headers: { "x-request-id": "req_http_error" } },
+		);
+	});
+	const result = await runSearchQuery({ query: "test" }, undefined, session());
+	expect(result.isError).toBe(true);
+	expect(result.details.response.httpRequestId).toBe("req_http_error");
+	expect(requests).toBe(1);
+});
+
+it("rejects blocked domains unsupported by the public OpenAI tool before dispatch", async () => {
+	let calls = 0;
+	using _hook = hookFetch(() => {
+		calls++;
+		throw new Error("must not dispatch");
+	});
+	const result = await runSearchQuery({ query: "test", blocked_domains: ["example.com"] }, undefined, session());
+	expect(result.isError).toBe(true);
+	expect(result.details.error).toContain("blocked_domains");
+	expect(calls).toBe(0);
+});
+
+it("keeps the HTTP identity on incomplete OpenAI search responses", async () => {
+	using _hook = hookFetch(() =>
+		Response.json(response({ status: "incomplete" }), { headers: { "x-request-id": "req_partial" } }),
+	);
+	const result = await runSearchQuery({ query: "test" }, undefined, session());
+	expect(result.isError).toBe(true);
+	expect(result.details.response.httpRequestId).toBe("req_partial");
+	expect(result.details.response.sources).toHaveLength(1);
+});

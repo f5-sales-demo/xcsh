@@ -19,6 +19,7 @@ import {
 	type OpenApiDocumentLike,
 } from "./api-catalog-integrity";
 import { requireFreshCorpusSources } from "./corpus-sources";
+import { fetchReleaseAsset } from "./release-asset-fetch";
 import {
 	sanitizeAcmePlaceholders,
 	sanitizeAzureSubscriptionIds,
@@ -197,7 +198,7 @@ async function downloadFromRelease(exactTag?: string, expectedSha256?: string): 
 	const downloadUrl = `https://github.com/${REPO}/releases/download/${tag}/${zipName}`;
 
 	console.log(`Downloading API specs from ${downloadUrl}...`);
-	const response = await fetchWithRetry(downloadUrl, { redirect: "follow" });
+	const response = await fetchReleaseAsset(downloadUrl);
 	if (!response.ok) {
 		throw new Error(`Failed to download release: ${response.status} ${response.statusText}`);
 	}

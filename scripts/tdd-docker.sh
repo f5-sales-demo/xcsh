@@ -33,7 +33,7 @@ if [[ -z "$test_platform" && -n "$expected_machine" ]]; then
   exit 1
 fi
 
-image="xcsh-runtime-tdd-test:${GITHUB_RUN_ID:-local}-${test_arch}"
+image="xcsh-runtime-tdd-test:${XCSH_CONTAINER_TEST_ID:-${GITHUB_RUN_ID:-local}}-${test_arch}"
 runtime_options=(
   --rm
   --read-only
@@ -143,6 +143,9 @@ if [[ -n "${GH_TOKEN:-}" ]]; then
 fi
 if [[ -n "$test_platform" ]]; then
   build_options+=(--platform "$test_platform")
+fi
+if [[ -n "${XCSH_TOOLCHAIN_SELECTION:-}" ]]; then
+  build_options+=(--secret "id=toolchain_selection,src=$XCSH_TOOLCHAIN_SELECTION")
 fi
 docker buildx build "${build_options[@]}" .
 

@@ -361,11 +361,9 @@ fn build_chunk(
 		let epi_start = epi_start.max(pro_end).min(chunk_end);
 		(pro_end, epi_start)
 	});
-	let child_candidates = recurse
-		.map(|recurse| {
-			collect_children_for_context(recurse.node, recurse.context, source, classifier)
-		})
-		.unwrap_or_default();
+	let child_candidates = recurse.map_or_default(|recurse| {
+		collect_children_for_context(recurse.node, recurse.context, source, classifier)
+	});
 	let recurse_parse_errors = recurse.map_or(0, |recurse| count_parse_errors(recurse.node).0);
 	let has_injected_children = injected.is_some();
 	let should_collapse = !has_injected_children

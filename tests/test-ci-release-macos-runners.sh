@@ -89,4 +89,16 @@ for name in "Native build (macos-26, arm64)" "Native build (macos-15, arm64)" "N
   fi
 done
 
+jq '(.jobs[].name) |=
+  if . == "Native build (macos-26, arm64)" then "Native build (xcode-27, arm64)"
+  else . end' "$test_root/macos26.json" >"$test_root/xcode27.json"
+jq -e -f "$validator" "$test_root/xcode27.json" >/dev/null || fail "Xcode 27 ARM64 source run was rejected"
+for conclusion in failure cancelled skipped; do
+  jq --arg conclusion "$conclusion" '(.jobs[] | select(.name == "Native build (xcode-27, arm64)") | .conclusion) = $conclusion' \
+    "$test_root/xcode27.json" >"$test_root/xcode27-failed.json"
+  if jq -e -f "$validator" "$test_root/xcode27-failed.json" >/dev/null; then
+    fail "unsuccessful Xcode 27 ARM64 lane was accepted"
+  fi
+done
+
 echo "release macOS runner contract passed"

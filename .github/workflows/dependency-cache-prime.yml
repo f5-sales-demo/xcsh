@@ -23,20 +23,31 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  toolchains:
+    name: Select stable build tools
+    uses: $/.github/workflows/resolve-toolchains.yml
+    permissions:
+      contents: read
+
   prime:
     name: Prime exact Bun and Rust caches
     runs-on: xcsh-socketless
     timeout-minutes: 30
+    needs: [toolchains]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Setup Bun 1.4.5
+      - name: Bind the shared build toolchains
+        uses: $/.github/actions/setup-toolchains
+        with:
+          tools: "bun,rust"
+      - name: Set up selected Bun
         uses: $/.github/actions/setup-bun
         with:
           no-cache: true
-          bun-version: "1.4.5"
+          bun-version: ${{ env.BUN_VERSION }}
 
       - uses: $/.github/actions/setup-rust
 
@@ -54,34 +65,47 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
-          key: bun-1.4.5-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
+          key: bun-${{ env.BUN_VERSION }}-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
 
       - name: Install dependencies without lockfile drift
         run: bash scripts/ci-bun-install.sh
 
       - name: Populate Rust dependency cache
         run: cargo fetch --locked
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
 
   prime-hosted-bun:
     name: Prime exact hosted Bun cache
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    needs: [toolchains]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Setup Bun 1.4.5
+      - name: Bind the shared build toolchains
+        uses: $/.github/actions/setup-toolchains
+        with:
+          tools: "bun"
+      - name: Set up selected Bun
         uses: $/.github/actions/setup-bun
         with:
           no-cache: true
-          bun-version: "1.4.5"
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Restore and save exact hosted Bun cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
-          key: bun-1.4.5-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
+          key: bun-${{ env.BUN_VERSION }}-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
 
       - name: Install dependencies without lockfile drift
         run: bash scripts/ci-bun-install.sh
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"

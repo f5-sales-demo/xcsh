@@ -30,14 +30,18 @@ fn expand_brace_expr_or_text(
 #[expect(clippy::cast_possible_truncation)]
 fn expand_brace_expr_member(bem: word::BraceExpressionMember) -> Box<dyn Iterator<Item = String>> {
 	match bem {
-		word::BraceExpressionMember::NumberSequence { start, end, increment } => {
+		word::BraceExpressionMember::NumberSequence { start, end, increment, zero_padded_width } => {
 			let mut increment = increment.unsigned_abs() as usize;
 			if increment == 0 {
 				increment = 1;
 			}
 
 			if start <= end {
-				Box::new((start..=end).step_by(increment).map(|n| n.to_string()))
+				Box::new(
+					(start..=end)
+						.step_by(increment)
+						.map(move |n| format!("{n:0width$}", width = zero_padded_width.unwrap_or(0))),
+				)
 			} else {
 				// Iterate from start down to end by decrementing.
 				#[allow(clippy::cast_possible_wrap)]
@@ -47,7 +51,7 @@ fn expand_brace_expr_member(bem: word::BraceExpressionMember) -> Box<dyn Iterato
 						let next = n - increment;
 						(next >= end).then_some(next)
 					})
-					.map(|n| n.to_string()),
+					.map(move |n| format!("{n:0width$}", width = zero_padded_width.unwrap_or(0))),
 				)
 			}
 		},

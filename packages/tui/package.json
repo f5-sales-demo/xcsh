@@ -39,11 +39,11 @@
 	"dependencies": {
 		"@f5-sales-demo/pi-natives": "workspace:*",
 		"@f5-sales-demo/pi-utils": "workspace:*",
-		"marked": "18.2.0"
+		"marked": "latest"
 	},
 	"devDependencies": {
-		"chalk": "6.0.1",
-		"@xterm/headless": "6.0.0"
+		"chalk": "latest",
+		"@xterm/headless": "latest"
 	},
 	"engines": {
 		"bun": ">=1.4.5"

@@ -382,7 +382,7 @@ export function generateConfigYml(): string {
 		"# The default model role ships in the binary — none is written here.",
 		"providers:",
 		"  image: openai",
-		"  webSearch: anthropic",
+		"  webSearch: auto",
 		"",
 	].join("\n");
 }

@@ -72,11 +72,13 @@ const marked = new Marked({ gfm: true, async: false }).use({
 		 * bug cannot recur. Language metadata selects syntax without visible labels.
 		 */
 		code(token: Tokens.Code) {
-			return renderCodePanel(
-				token.text,
-				token.lang,
-				isCodeBlockComplete(token.raw, token.codeBlockStyle === "indented"),
-			);
+			const complete = isCodeBlockComplete(token.raw, token.codeBlockStyle === "indented");
+			// Marked retains the fence separator when a closed block ends with blank lines.
+			const source =
+				complete && token.codeBlockStyle !== "indented" && token.text.endsWith("\n")
+					? token.text.slice(0, -1)
+					: token.text;
+			return renderCodePanel(source, token.lang, complete);
 		},
 
 		/**

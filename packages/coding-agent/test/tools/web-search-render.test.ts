@@ -272,3 +272,38 @@ describe("web search verbose renderResult header has no terminal status glyph (#
 		expect(headerLine).not.toMatch(GLYPH_REGEX);
 	});
 });
+
+describe("web search provider and mode evidence", () => {
+	it("shows provider and mode in compact output, with model/request evidence on expansion", async () => {
+		_resetSettingsForTest();
+		const theme = await getThemeByName("xcsh-dark");
+		const response = makeSearchResponse({
+			provider: "openai",
+			mode: "cached",
+			model: "active-model",
+			requestId: "request-evidence",
+		});
+		const compact = sanitizeText(
+			renderSearchResult(makeResult(response), { expanded: false, isPartial: false }, theme!).render(120).join("\n"),
+		);
+		expect(compact).toContain("OpenAI");
+		expect(compact).toContain("cached");
+		expect(compact).not.toContain("request-evidence");
+		const expanded = sanitizeText(
+			renderSearchResult(makeResult(response), { expanded: true, isPartial: false }, theme!).render(120).join("\n"),
+		);
+		expect(expanded).toContain("active-model");
+		expect(expanded).toContain("request-evidence");
+	});
+});
+
+it("keeps partial search evidence visible on error expansion", async () => {
+	const theme = await getThemeByName("xcsh-dark");
+	const result = makeResult(makeSearchResponse());
+	result.details.error = "max_uses_exceeded";
+	const text = sanitizeText(
+		renderSearchResult(result, { expanded: true, isPartial: false }, theme!).render(120).join("\n"),
+	);
+	expect(text).toContain("max_uses_exceeded");
+	expect(text).toContain("https://example.com/1");
+});

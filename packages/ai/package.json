@@ -43,22 +43,22 @@
 		"generate-models": "bun scripts/generate-models.ts"
 	},
 	"dependencies": {
-		"@anthropic-ai/sdk": "1.14.0",
-		"@aws-sdk/client-bedrock-runtime": "3.1168.0",
-		"@bufbuild/protobuf": "2.17.0",
+		"@anthropic-ai/sdk": "latest",
+		"@aws-sdk/client-bedrock-runtime": "latest",
+		"@bufbuild/protobuf": "latest",
 		"@f5-sales-demo/pi-utils": "workspace:*",
-		"@google/genai": "3.3.0",
-		"@sinclair/typebox": "0.34.52",
-		"@smithy/node-http-handler": "4.14.2",
-		"ajv": "8.20.0",
-		"ajv-formats": "3.0.1",
-		"google-auth-library": "11.3.4",
-		"openai": "7.56.0",
-		"partial-json": "0.1.7",
-		"zod": "4.6.7"
+		"@google/genai": "latest",
+		"@sinclair/typebox": "latest",
+		"@smithy/node-http-handler": "latest",
+		"ajv": "latest",
+		"ajv-formats": "latest",
+		"google-auth-library": "latest",
+		"openai": "latest",
+		"partial-json": "latest",
+		"zod": "latest"
 	},
 	"devDependencies": {
-		"@types/bun": "1.4.5"
+		"@types/bun": "latest"
 	},
 	"engines": {
 		"bun": ">=1.4.5"

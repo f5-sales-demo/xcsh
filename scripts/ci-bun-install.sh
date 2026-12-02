@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-workspace=${1:-.}
-expected_bun=${XCSH_EXPECTED_BUN_VERSION:-1.4.5}
+workspace=$(cd "${1:-.}" && pwd)
+selection_file="${XCSH_TOOLCHAIN_SELECTION:-$workspace/node_modules/.cache/xcsh-toolchain-selection.json}"
+expected_bun="${XCSH_EXPECTED_BUN_VERSION:-${BUN_VERSION:-}}"
+if [[ -z "$expected_bun" ]]; then
+  scripts_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+  expected_bun=$(python3 "$scripts_root/scripts/resolve_toolchains.py" --output "$selection_file" --field bun)
+fi
 [[ "$(bun --version)" == "$expected_bun" ]] || {
   echo "Bun $expected_bun is required; found $(bun --version)" >&2
   exit 1

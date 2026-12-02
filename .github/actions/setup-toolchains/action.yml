@@ -1,0 +1,71 @@
+name: Set up selected toolchains
+description: Reuse the run selection before installing build tools
+inputs:
+  tools:
+    description: Comma-separated tools needed by this job
+    default: bun
+runs:
+  using: composite
+  steps:
+    - name: Download the shared run selection
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: xcsh-toolchains
+        path: ${{ runner.temp }}/xcsh-toolchains
+    - name: Bind tool versions to the selection
+      id: selection
+      shell: bash
+      run: |
+        scripts_root=$(cd "$GITHUB_ACTION_PATH/../../.." && pwd)
+        python3 "$scripts_root/scripts/resolve_toolchains.py" --require-existing \
+          --output "$RUNNER_TEMP/xcsh-toolchains/toolchain-selection.json" \
+          --github-output "$GITHUB_OUTPUT" --github-env "$GITHUB_ENV"
+    - name: Restore selected bun installation
+      if: contains(inputs.tools, 'bun')
+      id: cache-bun
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/xcsh-tool-installations/bun-*
+        key: selected-bun-${{ runner.os }}-${{ runner.arch }}-${{ steps.selection.outputs.bun }}
+    - name: Install selected Bun
+      if: contains(inputs.tools, 'bun')
+      shell: bash
+      run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/install_selected_toolchain.py" bun --selection "$XCSH_TOOLCHAIN_SELECTION" --root "$RUNNER_TEMP/xcsh-tool-installations" --github-path "$GITHUB_PATH"
+    - name: Install selected Rust
+      if: contains(inputs.tools, 'rust')
+      shell: bash
+      run: |
+        set -euo pipefail
+        rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update --component rustfmt --component clippy --component rust-analyzer
+        if [[ -n "${RUST_TARGET:-}" ]]; then
+          rustup target add "$RUST_TARGET" --toolchain "$RUSTUP_TOOLCHAIN"
+        fi
+        python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/install_selected_toolchain.py" nextest --selection "$XCSH_TOOLCHAIN_SELECTION" --root "$RUNNER_TEMP/xcsh-tool-installations" --github-path "$GITHUB_PATH"
+    - name: Restore selected zig installation
+      if: contains(inputs.tools, 'zig')
+      id: cache-zig
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/xcsh-tool-installations/zig-*
+        key: selected-zig-${{ runner.os }}-${{ runner.arch }}-${{ steps.selection.outputs.zig }}
+    - name: Install selected Zig
+      if: contains(inputs.tools, 'zig')
+      shell: bash
+      run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/install_selected_toolchain.py" zig --selection "$XCSH_TOOLCHAIN_SELECTION" --root "$RUNNER_TEMP/xcsh-tool-installations" --github-path "$GITHUB_PATH"
+    - name: Cache verified bun installation
+      if: contains(inputs.tools, 'bun') && steps.cache-bun.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/xcsh-tool-installations/bun-*
+        key: selected-bun-${{ runner.os }}-${{ runner.arch }}-${{ steps.selection.outputs.bun }}
+    - name: Cache verified zig installation
+      if: contains(inputs.tools, 'zig') && steps.cache-zig.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/xcsh-tool-installations/zig-*
+        key: selected-zig-${{ runner.os }}-${{ runner.arch }}-${{ steps.selection.outputs.zig }}
+    - name: Set up Node
+      if: contains(inputs.tools, 'node')
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: ${{ steps.selection.outputs.node }}

@@ -1,0 +1,59 @@
+name: Select build toolchains
+on:
+  workflow_call:
+    outputs:
+      identity:
+        value: ${{ jobs.select.outputs.identity }}
+      bun:
+        value: ${{ jobs.select.outputs.bun }}
+      node:
+        value: ${{ jobs.select.outputs.node }}
+      rust:
+        value: ${{ jobs.select.outputs.rust }}
+      zig:
+        value: ${{ jobs.select.outputs.zig }}
+permissions:
+  contents: read
+jobs:
+  select:
+    name: Resolve selected releases
+    runs-on: xcsh-socketless
+    outputs:
+      identity: ${{ steps.selection.outputs.identity }}
+      bun: ${{ steps.selection.outputs.bun }}
+      node: ${{ steps.selection.outputs.node }}
+      rust: ${{ steps.selection.outputs.rust }}
+      zig: ${{ steps.selection.outputs.zig }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Reuse this run's selection on a retry
+        id: existing
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: xcsh-toolchains
+          path: ${{ runner.temp }}/xcsh-toolchains
+      - name: Resolve stable releases once
+        id: selection
+        shell: bash
+        env:
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$RUN_ATTEMPT" != 1 && ! -f "$RUNNER_TEMP/xcsh-toolchains/toolchain-selection.json" ]]; then
+            echo "The original run toolchain selection could not be recovered" >&2
+            exit 1
+          fi
+          python3 scripts/resolve_toolchains.py \
+            --output "$RUNNER_TEMP/xcsh-toolchains/toolchain-selection.json" \
+            --github-output "$GITHUB_OUTPUT"
+      - name: Publish the immutable run selection
+        if: steps.existing.outcome != 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xcsh-toolchains
+          path: ${{ runner.temp }}/xcsh-toolchains/toolchain-selection.json
+          retention-days: 14
+          if-no-files-found: error

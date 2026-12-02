@@ -222,7 +222,7 @@ describe("generateConfigYml()", () => {
 	test("generates a minimal YAML with only non-default provider prefs (rest ship in the binary)", () => {
 		const yml = generateConfigYml();
 		expect(yml).toContain("image: openai");
-		expect(yml).toContain("webSearch: anthropic");
+		expect(yml).toContain("webSearch: auto");
 		// The model default and settings that match schema defaults are NOT persisted.
 		expect(yml).not.toContain("modelRoles:");
 		expect(yml).not.toContain("enabled: true");

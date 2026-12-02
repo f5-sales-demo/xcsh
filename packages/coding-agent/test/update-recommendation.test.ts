@@ -621,8 +621,8 @@ describe("installer receipt contract", () => {
 	it("qualifies published standalone installers on Linux, macOS, and Windows", () => {
 		const workflow = fs.readFileSync(new URL("../../../.github/workflows/ci.yml", import.meta.url), "utf8");
 		expect(workflow).toContain("verify-standalone-install:");
-		expect(workflow).toContain("needs: [create-release, publish-npm]");
-		expect(workflow).toContain("os: [ubuntu-22.04, macos-15, windows-latest]");
+		expect(workflow).toContain("needs: [toolchains, create-release, publish-npm]");
+		expect(workflow).toContain("os: [ubuntu-22.04, macos-latest, windows-latest]");
 		expect(workflow).toContain('"$binary" self-update --force');
 		expect(workflow).toContain('"$binary" self-update --check --force');
 	});

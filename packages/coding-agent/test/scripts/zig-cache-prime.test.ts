@@ -42,8 +42,8 @@ describe("hosted Zig archive priming", () => {
 		expect(prime.strategy["fail-fast"]).toBe(false);
 		expect(prime.strategy.matrix.os).toEqual(["macos-26-intel", "macos-latest", "windows-latest"]);
 		expect(prime["timeout-minutes"]).toBe(45);
-		expect(prime.steps.find(step => step.uses === "$/.github/actions/setup-zig")?.with).toEqual({
-			"cache-build": "false",
+		expect(prime.steps.find(step => step.uses === "$/.github/actions/setup-toolchains")?.with).toEqual({
+			tools: "bun,zig",
 		});
 	});
 
@@ -57,15 +57,19 @@ describe("hosted Zig archive priming", () => {
 		const save = steps.find(step => step.uses?.startsWith("actions/cache/save@"));
 		if (!restore || !save) throw new Error("Archive restore/save steps are required");
 		expect(restore?.uses).toStartWith("actions/cache/restore@");
-		// biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
-		expect(restore?.with?.key).toBe("setup-zig-archive-${{ runner.os }}-${{ runner.arch }}-0.16.0");
+		expect(restore?.with?.key).toBe(
+			// biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
+			"selected-zig-${{ runner.os }}-${{ runner.arch }}-${{ env.ZIG_VERSION }}-${{ env.XCSH_TOOLCHAIN_IDENTITY }}",
+		);
 		expect(save?.with?.path).toBe(restore?.with?.path);
 		// biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
 		expect(save?.with?.key).toBe("${{ steps.archive.outputs.cache-primary-key }}");
 		expect(save?.if).toContain("steps.archive.outputs.cache-hit != 'true'");
-		const installIndex = steps.findIndex(step => step.name === "Install Zig 0.16.0");
+		const installIndex = steps.findIndex(step => step.name === "Install selected Zig archive");
 		expect(steps[installIndex + 1]).toBe(save);
-		expect(steps.find(step => step.name === "Restore Zig build cache")?.if).toContain("inputs.cache-build == 'true'");
+		expect(steps.find(step => step.name === "Restore Zig compilation cache")?.if).toContain(
+			"inputs.cache-build == 'true'",
+		);
 	});
 });
 

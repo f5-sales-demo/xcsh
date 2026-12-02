@@ -1,187 +1,140 @@
-import { afterEach, describe, expect, it, vi } from "bun:test";
+import { describe, expect, it } from "bun:test";
+import type { Model } from "@f5-sales-demo/pi-ai";
 import { hookFetch } from "@f5-sales-demo/pi-utils";
-import { AgentStorage } from "../../src/session/agent-storage";
+import type { HostedSearchContext } from "../../src/web/search/context";
 import { searchCodex } from "../../src/web/search/providers/codex";
 
-type CapturedRequest = {
-	url: string;
-	headers: RequestInit["headers"];
-	body: Record<string, unknown> | null;
+const context: HostedSearchContext = {
+	model: {
+		id: "gpt-6.2-sol",
+		provider: "openai-codex",
+		api: "openai-codex-responses",
+		baseUrl: "https://chatgpt.com/backend-api",
+		name: "Selected",
+		reasoning: true,
+		input: ["text"],
+		contextWindow: 128000,
+		maxTokens: 8192,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+	} as Model,
+	apiKey: "test-access",
+	authMode: "oauth",
+	accountId: "<account-id>",
+	reasoning: { effort: "high" },
 };
-
-const originalCodexSearchModel = process.env.PI_CODEX_WEB_SEARCH_MODEL;
-
-function makeSseResponse(model: string): string {
-	return [
-		`data: ${JSON.stringify({
-			type: "response.output_item.done",
-			item: {
-				type: "message",
-				content: [
-					{
-						type: "output_text",
-						text: "Codex answer",
-						annotations: [{ type: "url_citation", url: "https://example.com/article", title: "Example Article" }],
-					},
-				],
+const output = [
+	{
+		id: "ws_test",
+		type: "web_search_call",
+		status: "completed",
+		action: { type: "search", sources: [{ url: "https://bun.sh", title: "Bun" }] },
+	},
+	{
+		id: "msg_test",
+		type: "message",
+		status: "completed",
+		content: [
+			{
+				type: "output_text",
+				text: "Bun answer",
+				annotations: [{ type: "url_citation", url: "https://bun.sh", title: "Bun", start_index: 0, end_index: 3 }],
 			},
-		})}`,
-		"",
-		`data: ${JSON.stringify({
-			type: "response.completed",
-			response: {
-				id: "resp_codex_test",
-				model,
-				usage: {
-					input_tokens: 12,
-					output_tokens: 7,
-					total_tokens: 19,
-				},
-			},
-		})}`,
-		"",
-	].join("\n");
+		],
+	},
+];
+function sse(events: unknown[]): Response {
+	return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(""), {
+		headers: { "Content-Type": "text/event-stream" },
+	});
 }
-
-function makeImagePlaceholderSseResponse(model: string): string {
-	return [
-		`data: ${JSON.stringify({
-			type: "response.output_text.delta",
-			delta: "OpenAI Responses API defaults `store` to false unless you opt in.",
-		})}`,
-		"",
-		`data: ${JSON.stringify({
-			type: "response.output_item.done",
-			item: {
-				type: "message",
-				content: [
-					{
-						type: "output_text",
-						text: "(see attached image)",
-						annotations: [
-							{ type: "url_citation", url: "https://platform.openai.com/docs/api-reference/responses" },
-						],
-					},
-				],
-			},
-		})}`,
-		"",
-		`data: ${JSON.stringify({
-			type: "response.completed",
-			response: {
-				id: "resp_codex_placeholder_test",
-				model,
-			},
-		})}`,
-		"",
-	].join("\n");
-}
-
-describe("searchCodex model selection", () => {
-	let capturedRequest: CapturedRequest | null = null;
-
-	function mockCodexFetch(responseModel: string): Disposable {
-		capturedRequest = null;
-		vi.spyOn(AgentStorage, "open").mockResolvedValue({
-			listAuthCredentials: () => [
+describe("Codex selected transport", () => {
+	it("requires a registered session context instead of discovering a default", async () => {
+		await expect(searchCodex({ query: "test", systemPrompt: "Search" })).rejects.toThrow("registered session");
+	});
+	it("collects completed stream items and citations from the selected model", async () => {
+		let body: any;
+		using _hook = hookFetch((_url, init) => {
+			body = JSON.parse(String(init?.body));
+			return sse([
+				...output.map(item => ({ type: "response.output_item.done", item })),
 				{
-					id: 1,
-					credential: {
-						type: "oauth",
-						access: "test-access-token",
-						expires: Date.now() + 600_000,
-						accountId: "123456789012",
-					},
+					type: "response.completed",
+					response: { id: "resp_test", model: "gpt-6.2-sol", status: "completed", output: [] },
 				},
-			],
-		} as unknown as AgentStorage);
-		return hookFetch((url, init) => {
-			capturedRequest = {
-				url: typeof url === "string" ? url : url.toString(),
-				headers: init?.headers,
-				body: init?.body ? (JSON.parse(init.body as string) as Record<string, unknown>) : null,
-			};
-			return new Response(makeSseResponse(responseModel), {
-				status: 200,
-				headers: { "Content-Type": "text/event-stream" },
-			});
+			]);
 		});
-	}
-
-	afterEach(() => {
-		vi.restoreAllMocks();
-		capturedRequest = null;
-		if (originalCodexSearchModel === undefined) {
-			delete process.env.PI_CODEX_WEB_SEARCH_MODEL;
-		} else {
-			process.env.PI_CODEX_WEB_SEARCH_MODEL = originalCodexSearchModel;
+		const result = await searchCodex({ query: "Bun 2021", systemPrompt: "Search", context });
+		expect(body.model).toBe(context.model.id);
+		expect(body.input).toEqual([
+			{ type: "message", role: "user", content: [{ type: "input_text", text: "Bun 2021" }] },
+		]);
+		expect(result.requestId).toBe("resp_test");
+		expect(result.citations?.[0].citedText).toBe("Bun");
+		expect(result.sources).toEqual([{ title: "Bun", url: "https://bun.sh" }]);
+	});
+	it("uses the configured API-key transport and headers", async () => {
+		let request: any;
+		using _hook = hookFetch((url, init) => {
+			request = { url: String(url), headers: new Headers(init?.headers) };
+			return sse([
+				{
+					type: "response.completed",
+					response: { id: "resp_test", model: "custom-codex", status: "completed", output },
+				},
+			]);
+		});
+		await searchCodex({
+			query: "test",
+			systemPrompt: "Search",
+			context: {
+				...context,
+				authMode: "api-key",
+				accountId: undefined,
+				model: {
+					...context.model,
+					id: "custom-codex",
+					baseUrl: "https://gateway.example/backend-api/codex",
+					headers: { "X-Selected": "custom" },
+				},
+			},
+		});
+		expect(request.url).toBe("https://gateway.example/backend-api/codex/responses");
+		expect(request.headers.get("X-Selected")).toBe("custom");
+		expect(request.headers.get("Authorization")).toBe("Bearer test-access");
+		expect(request.headers.get("chatgpt-account-id")).toBeNull();
+	});
+	it("retains sources when the backend fails after partial search output", async () => {
+		using _hook = hookFetch(() =>
+			sse([
+				{ type: "response.output_item.done", item: output[0] },
+				{
+					type: "response.failed",
+					response: { id: "failed", status: "failed", output: [], error: { code: "max_uses_exceeded" } },
+				},
+			]),
+		);
+		try {
+			await searchCodex({ query: "test", systemPrompt: "Search", context });
+			throw new Error("expected a search error");
+		} catch (error) {
+			expect((error as any).message).toContain("max_uses_exceeded");
+			expect((error as any).partialResponse.sources[0].url).toBe("https://bun.sh");
 		}
 	});
+});
 
-	it("uses the built-in default model when PI_CODEX_WEB_SEARCH_MODEL is unset", async () => {
-		delete process.env.PI_CODEX_WEB_SEARCH_MODEL;
-		using _hook = mockCodexFetch("gpt-5.6-terra");
-
-		const result = await searchCodex({ query: "default codex model" });
-
-		expect(capturedRequest).not.toBeNull();
-		expect(capturedRequest?.url).toBe("https://chatgpt.com/backend-api/codex/responses");
-		expect(capturedRequest?.body?.model).toBe("gpt-5.6-terra");
-		expect(result.model).toBe("gpt-5.6-terra");
-		expect(result.sources).toEqual([{ title: "Example Article", url: "https://example.com/article" }]);
-	});
-
-	it("falls back to the default model when PI_CODEX_WEB_SEARCH_MODEL is blank", async () => {
-		process.env.PI_CODEX_WEB_SEARCH_MODEL = "   ";
-		using _hook = mockCodexFetch("gpt-5.6-terra");
-
-		const result = await searchCodex({ query: "blank codex model" });
-
-		expect(capturedRequest).not.toBeNull();
-		expect(capturedRequest?.body?.model).toBe("gpt-5.6-terra");
-		expect(result.model).toBe("gpt-5.6-terra");
-	});
-
-	it("uses PI_CODEX_WEB_SEARCH_MODEL when provided", async () => {
-		process.env.PI_CODEX_WEB_SEARCH_MODEL = "gpt-5.4-mini";
-		using _hook = mockCodexFetch("gpt-5.4-mini");
-
-		const result = await searchCodex({ query: "overridden codex model" });
-
-		expect(capturedRequest).not.toBeNull();
-		expect(capturedRequest?.body?.model).toBe("gpt-5.4-mini");
-		expect(result.model).toBe("gpt-5.4-mini");
-	});
-
-	it("prefers streamed text when the final item only contains an image placeholder", async () => {
-		vi.spyOn(AgentStorage, "open").mockResolvedValue({
-			listAuthCredentials: () => [
-				{
-					id: 1,
-					credential: {
-						type: "oauth",
-						access: "test-access-token",
-						expires: Date.now() + 600_000,
-						accountId: "123456789012",
-					},
-				},
-			],
-		} as unknown as AgentStorage);
-		using _hook = hookFetch(() => {
-			return new Response(makeImagePlaceholderSseResponse("gpt-5.4-mini"), {
-				status: 200,
-				headers: { "Content-Type": "text/event-stream" },
-			});
-		});
-
-		const result = await searchCodex({ query: "responses api store semantics" });
-
-		expect(result.answer).toBe("OpenAI Responses API defaults `store` to false unless you opt in.");
-		expect(result.sources).toEqual([
-			{
-				title: "https://platform.openai.com/docs/api-reference/responses",
-				url: "https://platform.openai.com/docs/api-reference/responses",
-			},
-		]);
-	});
+it("preserves diagnostics and collected sources for raw Codex error envelopes", async () => {
+	for (const event of [
+		{ type: "error", code: "max_uses_exceeded" },
+		{ type: "error", error: { code: "max_uses_exceeded" } },
+	]) {
+		using _hook = hookFetch(() => sse([{ type: "response.output_item.done", item: output[0] }, event]));
+		try {
+			await searchCodex({ query: "test", systemPrompt: "Search", context });
+			throw new Error("expected a search error");
+		} catch (error) {
+			expect((error as any).message).toContain("max_uses_exceeded");
+			expect((error as any).partialResponse.sources).toHaveLength(1);
+		}
+	}
 });

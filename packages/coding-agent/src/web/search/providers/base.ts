@@ -1,9 +1,13 @@
+import type { HostedSearchContext, SearchSessionContext } from "../context";
 import type { WebSearchUserLocation } from "../params";
-import type { SearchProviderId, SearchResponse } from "../types";
+import type { SearchMode, SearchProviderId, SearchResponse } from "../types";
 
 /** Shared web search parameters passed to providers. */
 export interface SearchParams {
 	query: string;
+	context?: HostedSearchContext;
+	session?: SearchSessionContext;
+	mode?: Exclude<SearchMode, "disabled">;
 	limit?: number;
 	recency?: "day" | "week" | "month" | "year";
 	systemPrompt: string;
@@ -25,6 +29,6 @@ export abstract class SearchProvider {
 	abstract readonly id: SearchProviderId;
 	abstract readonly label: string;
 
-	abstract isAvailable(): Promise<boolean> | boolean;
+	abstract isAvailable(session?: SearchSessionContext): Promise<boolean> | boolean;
 	abstract search(params: SearchParams): Promise<SearchResponse>;
 }

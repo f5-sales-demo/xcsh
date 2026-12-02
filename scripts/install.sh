@@ -16,7 +16,7 @@ PACKAGE="@f5-sales-demo/xcsh"
 SOURCE_REPO_URL="${XCSH_SOURCE_REPO_URL:-https://github.com/${REPO}.git}"
 INSTALL_DIR="${PI_INSTALL_DIR:-$HOME/.local/bin}"
 MIN_BUN_VERSION="1.4.5"
-BUN_INSTALL_VERSION="1.4.5"
+BUN_INSTALL_VERSION="${BUN_VERSION:-}"
 
 # Parse arguments
 MODE=""
@@ -131,7 +131,7 @@ has_git() {
 
 # Install bun
 install_bun() {
-  echo "Installing bun ${BUN_INSTALL_VERSION}..."
+  echo "Installing the selected stable Bun release..."
 
   for command_name in curl unzip; do
     if ! command -v "$command_name" >/dev/null 2>&1; then
@@ -159,19 +159,38 @@ install_bun() {
   esac
 
   bun_asset="bun-${bun_platform}-${bun_arch}.zip"
-  case "$bun_asset" in
-  bun-darwin-aarch64.zip) bun_sha256="90987a3a16d7db556d886ac3d551e7b6d3edf0a1cf43acaed622e8676be1d12f" ;;
-  bun-darwin-x64.zip) bun_sha256="80520d7e17526308c9185d261679ac6d27798d3803a0e9f7ff9121ab8affb012" ;;
-  bun-linux-aarch64.zip) bun_sha256="54328bbc2d9c8e0c9f892c544d66c57a83b84139e34909e5ee81758f1ac8fda7" ;;
-  bun-linux-x64.zip) bun_sha256="36368faef7527875d5ffa52e53cd48021741f2a83eb6208a8dd64068d422a913" ;;
-  *)
-    echo "No checksum configured for ${bun_asset}"
-    exit 1
-    ;;
-  esac
-
   bun_tmp_dir="$(mktemp -d)"
-  trap 'rm -rf "$bun_tmp_dir"' EXIT
+  trap 'rm -rf "$bun_tmp_dir"' EXIT INT TERM
+  bun_metadata="$bun_tmp_dir/release.json"
+  if [ -n "$BUN_INSTALL_VERSION" ]; then
+    bun_release_api="https://api.github.com/repos/oven-sh/bun/releases/tags/bun-v$BUN_INSTALL_VERSION"
+  else
+    bun_release_api="https://api.github.com/repos/oven-sh/bun/releases/latest"
+  fi
+  curl --proto '=https' --tlsv1.2 -fsSLo "$bun_metadata" "$bun_release_api"
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "python3 is required to validate stable Bun release metadata"
+    exit 1
+  fi
+  bun_selection=$(
+    python3 - "$bun_metadata" "$bun_asset" <<'PY'
+import json
+import re
+import sys
+with open(sys.argv[1]) as source:
+    release = json.load(source)
+tag = release.get("tag_name", "")
+if release.get("prerelease") or release.get("draft") or not re.fullmatch(r"bun-v\d+\.\d+\.\d+", tag):
+    raise SystemExit("Bun release metadata is not stable")
+asset = next((item for item in release["assets"] if item["name"] == sys.argv[2]), None)
+digest = asset.get("digest", "") if asset else ""
+if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+    raise SystemExit("Bun release has no verified archive digest")
+print(tag[5:] + " " + digest[7:])
+PY
+  )
+  BUN_INSTALL_VERSION=${bun_selection%% *}
+  bun_sha256=${bun_selection#* }
   bun_archive="$bun_tmp_dir/$bun_asset"
   bun_url="https://github.com/oven-sh/bun/releases/download/bun-v${BUN_INSTALL_VERSION}/${bun_asset}"
   curl --proto '=https' --tlsv1.2 -fsSLo "$bun_archive" "$bun_url"

@@ -134,7 +134,6 @@ import {
 	GrepTool,
 	getSearchTools,
 	HIDDEN_TOOLS,
-	isSearchProviderPreference,
 	type LspStartupServerInfo,
 	loadSshTool,
 	PythonTool,
@@ -142,7 +141,6 @@ import {
 	ResolveTool,
 	renderSearchToolBm25Description,
 	setPreferredImageProvider,
-	setPreferredSearchProvider,
 	type Tool,
 	type ToolSession,
 	WriteTool,
@@ -659,10 +657,6 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	const skillsSettings = settings.getGroup("skills");
 	const disabledExtensionIds = settings.get("disabledExtensions") ?? [];
 	// Initialize provider preferences from settings
-	const webSearchProvider = settings.get("providers.webSearch");
-	if (typeof webSearchProvider === "string" && isSearchProviderPreference(webSearchProvider)) {
-		setPreferredSearchProvider(webSearchProvider);
-	}
 
 	const imageProvider = settings.get("providers.image");
 	if (imageProvider === "auto" || imageProvider === "gemini" || imageProvider === "openrouter") {
@@ -1073,6 +1067,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		const deviceService = options.machineProfileService ?? machineProfileService;
 		const toolSession: ToolSession = {
 			getModel: () => agent?.state.model ?? model,
+			getThinkingLevel: () => session?.thinkingLevel ?? thinkingLevel,
 			getUserInteractions: () => session.userInteractions,
 			getInteractionIdentity: itemId => session.getInteractionIdentity(itemId),
 			publishAsyncQuestions: (itemId, questions, questionIds) =>
@@ -1252,7 +1247,11 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		}
 
 		// Add web search tools
-		if (options.toolNames?.includes("web_search")) {
+		if (
+			options.toolNames?.includes("web_search") &&
+			settings.get("web_search.enabled") &&
+			settings.get("web_search.mode") !== "disabled"
+		) {
 			customTools.push(...getSearchTools());
 		}
 
@@ -1445,6 +1444,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			sessionManager,
 			modelRegistry,
 			model: agent.state.model,
+			thinkingLevel: session?.thinkingLevel ?? thinkingLevel,
 			isIdle: () => !session.isStreaming,
 			hasQueuedMessages: () => session.queuedMessageCount > 0,
 			abort: () => {
@@ -1474,6 +1474,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				sessionManager,
 				modelRegistry,
 				model: agent?.state.model,
+				thinkingLevel: session?.thinkingLevel ?? thinkingLevel,
 				isIdle: () => !session?.isStreaming,
 				hasQueuedMessages: () => (session?.queuedMessageCount ?? 0) > 0,
 				abort: () => session?.abort(),

@@ -5,12 +5,12 @@ export const PUBLIC_CITATION_SOURCES = {
 		digest: "623c64115529279811b606b2b64f840a2ece46dd59158a4f2f6805261f39b23b",
 	},
 	terraform: {
-		version: "documentation-v15.17.13",
+		version: "documentation-v15.17.14",
 		digest: "9b29e17ff1dada1cdbc826d78a54f0c86c6390f9df779862d0051145465f1cbd",
 	},
 	api: {
-		version: "v12.5.4",
-		digest: "df2da2a39909e46d574fa48b72a1c5002dbe1dd372a90f2621b3cf4373fe60ef",
+		version: "v12.5.5",
+		digest: "170d3560579890f3bee3265250a96042ae097817d0b052c9d7b528dfb0cb5088",
 	},
 } as const;
 export const GENERAL_PUBLIC_DOCUMENTS: Readonly<Record<string, { title: string; url: string }>> = {

@@ -1,125 +1,35 @@
----
 name: Setup Zig
-description: Install the repository-pinned Zig toolchain from the official release archive
-
+description: Install the verified Zig release selected for this build run
 inputs:
   cache-build:
-    description: Restore and save the per-job Zig compilation cache
+    description: Restore the job compilation cache
     default: "true"
-
 runs:
   using: composite
   steps:
-    - name: Verify baked Zig 0.16.0
-      if: runner.environment == 'self-hosted' && runner.os == 'Linux'
+    - name: Restore selected Zig installation
+      id: archive
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/xcsh-tool-installations/zig-*
+        key: selected-zig-${{ runner.os }}-${{ runner.arch }}-${{ env.ZIG_VERSION }}-${{ env.XCSH_TOOLCHAIN_IDENTITY }}
+    - name: Install selected Zig archive
       shell: bash
       run: |
         set -euo pipefail
-        test "$(command -v zig)" = /usr/local/bin/zig
-        test "$(zig version)" = 0.16.0
-    - name: Restore Zig release archive
-      id: archive
-      if: runner.environment != 'self-hosted' || runner.os != 'Linux'
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        python3 scripts/install_selected_toolchain.py zig \
+          --selection "$XCSH_TOOLCHAIN_SELECTION" \
+          --root "$RUNNER_TEMP/xcsh-tool-installations" --github-path "$GITHUB_PATH"
+    - name: Save verified Zig installation
+      if: steps.archive.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ runner.temp }}/zig-downloads
-        key: setup-zig-archive-${{ runner.os }}-${{ runner.arch }}-0.16.0
-
-    - name: Restore Zig build cache
-      if: inputs.cache-build == 'true' && (runner.environment != 'self-hosted' || runner.os != 'Linux')
+        path: ${{ runner.temp }}/xcsh-tool-installations/zig-*
+        key: ${{ steps.archive.outputs.cache-primary-key }}
+    - name: Restore Zig compilation cache
+      if: inputs.cache-build == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ github.workspace }}/.zig-cache
-        key: setup-zig-cache-v3-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-0.16.0-${{ github.sha }}
-        restore-keys: setup-zig-cache-v3-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-0.16.0-
-
-    - name: Install Zig 0.16.0
-      if: runner.environment != 'self-hosted' || runner.os != 'Linux'
-      shell: bash
-      env:
-        ZIG_VERSION: "0.16.0"
-      # Environment-file values below come only from fixed runner mappings and
-      # checksum-verified Zig release metadata, never from event-controlled data.
-      run: |
-        set -euo pipefail
-
-        case "$RUNNER_OS/$RUNNER_ARCH" in
-          Linux/X64)
-            PLATFORM="x86_64-linux"
-            EXTENSION="tar.xz"
-            ZIG_SHA256="70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00"
-            ;;
-          macOS/X64)
-            PLATFORM="x86_64-macos"
-            EXTENSION="tar.xz"
-            ZIG_SHA256="0387557ed1877bc6a2e1802c8391953baddba76081876301c522f52977b52ba7"
-            ;;
-          macOS/ARM64)
-            PLATFORM="aarch64-macos"
-            EXTENSION="tar.xz"
-            ZIG_SHA256="b23d70deaa879b5c2d486ed3316f7eaa53e84acf6fc9cc747de152450d401489"
-            ;;
-          Windows/X64)
-            PLATFORM="x86_64-windows"
-            EXTENSION="zip"
-            ZIG_SHA256="68659eb5f1e4eb1437a722f1dd889c5a322c9954607f5edcf337bc3684a75a7e"
-            ;;
-          *)
-            echo "::error::Unsupported Zig runner: $RUNNER_OS/$RUNNER_ARCH"
-            exit 1
-            ;;
-        esac
-
-        RUNNER_TEMP_PATH="$RUNNER_TEMP"
-        WORKSPACE_PATH="$GITHUB_WORKSPACE"
-        if [[ "$RUNNER_OS" == "Windows" ]]; then
-          RUNNER_TEMP_PATH=$(cygpath -u "$RUNNER_TEMP")
-          WORKSPACE_PATH=$(cygpath -u "$GITHUB_WORKSPACE")
-        fi
-
-        ARCHIVE_DIR="$RUNNER_TEMP_PATH/zig-downloads"
-        ARCHIVE="$ARCHIVE_DIR/zig-${PLATFORM}-${ZIG_VERSION}.${EXTENSION}"
-        ZIG_DIR="$RUNNER_TEMP_PATH/zig-${PLATFORM}-${ZIG_VERSION}"
-        ZIG_URL="https://ziglang.org/download/${ZIG_VERSION}/zig-${PLATFORM}-${ZIG_VERSION}.${EXTENSION}"
-        mkdir -p "$ARCHIVE_DIR"
-
-        verify_archive() {
-          if [[ "$RUNNER_OS" == "macOS" ]]; then
-            printf '%s  %s\n' "$ZIG_SHA256" "$ARCHIVE" | shasum -a 256 -c
-          else
-            printf '%s  %s\n' "$ZIG_SHA256" "$ARCHIVE" | sha256sum -c
-          fi
-        }
-
-        bash "$WORKSPACE_PATH/scripts/ci-download-zig-archive.sh" \
-          "$ZIG_URL" "$ZIG_SHA256" "$ARCHIVE" \
-          "$RUNNER_TEMP_PATH/zig-download-staging/zig-${PLATFORM}-${ZIG_VERSION}.part"
-        verify_archive
-
-        if [[ "$EXTENSION" == "zip" ]]; then
-          unzip -q -o "$ARCHIVE" -d "$RUNNER_TEMP_PATH"
-        else
-          mkdir -p "$ZIG_DIR"
-          tar --extract --file "$ARCHIVE" --directory "$ZIG_DIR" --strip-components=1
-        fi
-
-        ZIG_PATH="$ZIG_DIR"
-        ZIG_BINARY="$ZIG_DIR/zig"
-        ZIG_CACHE_DIR="$WORKSPACE_PATH/.zig-cache"
-        if [[ "$RUNNER_OS" == "Windows" ]]; then
-          ZIG_PATH=$(cygpath -w "$ZIG_DIR")
-          ZIG_BINARY="$ZIG_DIR/zig.exe"
-          ZIG_CACHE_DIR=$(cygpath -w "$ZIG_CACHE_DIR")
-        fi
-
-        export ZIG_PATH_TO_EXPORT="$ZIG_PATH" ZIG_CACHE_TO_EXPORT="$ZIG_CACHE_DIR"
-        node "$WORKSPACE_PATH/scripts/export-zig-environment.cjs"
-        test "$("$ZIG_BINARY" version)" = "$ZIG_VERSION"
-        "$ZIG_BINARY" version
-
-    - name: Save verified Zig release archive
-      if: steps.archive.outputs.cache-hit != 'true' && (runner.environment != 'self-hosted' || runner.os != 'Linux')
-      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ${{ runner.temp }}/zig-downloads
-        key: ${{ steps.archive.outputs.cache-primary-key }}
+        key: selected-zig-build-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ env.ZIG_VERSION }}-${{ github.sha }}
+        restore-keys: selected-zig-build-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ env.ZIG_VERSION }}-

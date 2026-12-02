@@ -31,17 +31,18 @@ test("CI installs cross targets into the repository-selected Rust toolchain", as
 	expect(ciWorkflow.match(/uses: \$\/\.github\/actions\/setup-rust/g)).toHaveLength(2);
 	expect(ciWorkflow).toContain("run: bash scripts/verify-self-hosted-tools.sh full");
 	expect(ciWorkflow).toContain(`target: \${{ matrix.target }}`);
-	expect(setupAction).toContain('RUST_TOOLCHAIN="$(sed -nE');
-	expect(setupAction).toContain('rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update');
-	expect(setupAction).toContain('rustup target add "$RUST_TARGET" --toolchain "$RUST_TOOLCHAIN"');
+	expect(setupAction).toContain("Shared Rust selection is required");
+	expect(setupAction).toContain('rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update');
+	expect(setupAction).toContain('rustup target add "$TARGET_TO_ADD" --toolchain "$RUSTUP_TOOLCHAIN"');
 	expect(setupAction).not.toContain("rustup toolchain install --profile minimal --no-self-update");
 });
 
 test("current macOS ARM qualification and signing use the explicit supported route", async () => {
 	const source = await Bun.file(CI_WORKFLOW).text();
 	const workflow = parse(source) as WorkflowDocument;
-	expect(workflow.jobs?.["image-runtime"]?.strategy?.matrix?.os).toContain("macos-15");
+	expect(workflow.jobs?.["image-runtime"]?.strategy?.matrix?.os).toContain("macos-latest");
 	const signer = workflow.jobs?.["build-sign-macos"]?.strategy?.matrix?.include?.find(row => row.arch === "arm64");
-	expect(signer?.os).toBe("macos-15");
-	expect(source).not.toContain("macos-latest");
+	expect(signer?.os).toBe("macos-latest");
+	expect(source).toContain("Verify native Apple runner architecture");
+	expect(source).toContain("arm64:arm64|x64:x86_64");
 });

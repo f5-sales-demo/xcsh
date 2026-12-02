@@ -22,6 +22,12 @@ concurrency:
 permissions: {}
 
 jobs:
+  toolchains:
+    name: Select stable build tools
+    uses: $/.github/workflows/resolve-toolchains.yml
+    permissions:
+      contents: read
+
   update-console-catalog:
     name: Update console catalog
     environment: release
@@ -30,6 +36,7 @@ jobs:
       contents: write # required to push the generated catalog branch
       pull-requests: write # required to open the catalog refresh PR
       issues: write # required to create the PR's tracking issue
+    needs: [toolchains]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,6 +44,10 @@ jobs:
           token: ${{ secrets.RELEASE_TOKEN }}
           fetch-depth: 0
 
+      - name: Bind the shared build toolchains
+        uses: $/.github/actions/setup-toolchains
+        with:
+          tools: "bun"
       - name: Check out the console repo (source of truth) at latest main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,16 +57,16 @@ jobs:
           path: console
           token: ${{ secrets.RELEASE_TOKEN }}
 
-      - name: Setup Bun 1.4.5
+      - name: Set up selected Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.5"
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Cache bun dependencies
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
-          key: bun-1.4.5-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
+          key: bun-${{ env.BUN_VERSION }}-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
 
       - run: bash scripts/ci-bun-install.sh
 
@@ -135,3 +146,7 @@ jobs:
 
           Closes #${ISSUE_NUM}"
           gh pr merge "$BRANCH" --squash --auto --delete-branch
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"

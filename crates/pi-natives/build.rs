@@ -467,8 +467,7 @@ fn collect_child_container_kinds(
 	let child_types = raw
 		.children
 		.as_ref()
-		.map(|children| children.types.as_slice())
-		.unwrap_or_default();
+		.map_or_default(|children| children.types.as_slice());
 
 	for child in child_types {
 		if !child.named {

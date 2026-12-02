@@ -15,7 +15,7 @@ describe("Tavily web search provider", () => {
 		delete process.env.TAVILY_API_KEY;
 	});
 
-	it("registers tavily in the provider registry and fallback order", async () => {
+	it("registers tavily in the provider registry and adapter list", async () => {
 		expect(SEARCH_PROVIDER_ORDER).toContain("tavily");
 		expect(getSearchProvider("tavily").label).toBe("Tavily");
 		const providers = await resolveProviderChain("tavily");

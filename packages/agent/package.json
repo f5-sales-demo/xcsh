@@ -39,8 +39,8 @@
 		"@f5-sales-demo/pi-utils": "workspace:*"
 	},
 	"devDependencies": {
-		"@sinclair/typebox": "0.34.52",
-		"@types/bun": "1.4.5"
+		"@sinclair/typebox": "latest",
+		"@types/bun": "latest"
 	},
 	"engines": {
 		"bun": ">=1.4.5"

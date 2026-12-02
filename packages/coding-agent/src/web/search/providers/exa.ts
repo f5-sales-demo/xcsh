@@ -10,6 +10,7 @@ import { getEnvApiKey } from "@f5-sales-demo/pi-ai";
 import { settings } from "../../../config/settings";
 import type { SearchResponse, SearchSource } from "../../../web/search/types";
 import { SearchProviderError } from "../../../web/search/types";
+import type { SearchSessionContext } from "../context";
 import { dateToAgeSeconds } from "../utils";
 import type { SearchParams } from "./base";
 import { SearchProvider } from "./base";
@@ -21,6 +22,7 @@ type ExaSearchType = "neural" | "fast" | "auto" | "deep";
 type ExaSearchParamType = ExaSearchType | "keyword";
 
 export interface ExaSearchParams {
+	signal?: AbortSignal;
 	query: string;
 	num_results?: number;
 	type?: ExaSearchParamType;
@@ -107,6 +109,7 @@ async function callExaSearch(apiKey: string, params: ExaSearchParams): Promise<E
 
 	const response = await fetch(EXA_API_URL, {
 		method: "POST",
+		signal: params.signal,
 		headers: {
 			"Content-Type": "application/json",
 			"x-api-key": apiKey,
@@ -164,9 +167,10 @@ export class ExaProvider extends SearchProvider {
 	readonly id = "exa";
 	readonly label = "Exa";
 
-	isAvailable(): boolean {
+	isAvailable(session?: SearchSessionContext): boolean {
 		try {
-			if (settings.get("exa.enabled") === false || settings.get("exa.enableSearch") === false) {
+			const currentSettings = session?.settings ?? settings;
+			if (currentSettings.get("exa.enabled") === false || currentSettings.get("exa.enableSearch") === false) {
 				return false;
 			}
 		} catch {
@@ -178,6 +182,7 @@ export class ExaProvider extends SearchProvider {
 	search(params: SearchParams): Promise<SearchResponse> {
 		return searchExa({
 			query: params.query,
+			signal: params.signal,
 			num_results: params.numSearchResults ?? params.limit,
 		});
 	}
