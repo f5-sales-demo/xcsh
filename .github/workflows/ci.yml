@@ -347,6 +347,9 @@ jobs:
       - name: Seatbelt sibling-customer enforcement
         if: matrix.platform == 'darwin' && matrix.sandbox_check
         run: bun test packages/coding-agent/test/sandbox-isolation.test.ts --max-concurrency=2
+      - name: Test selected-tool reader ownership and cleanup on macOS
+        if: matrix.platform == 'darwin'
+        run: python3 -m unittest tests.test_cleanup_selected_toolchains
       - name: Upload native addon(s)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

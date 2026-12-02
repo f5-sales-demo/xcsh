@@ -2,8 +2,10 @@
 import importlib.util
 import os
 import platform
+import select
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -20,7 +22,9 @@ MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 
 
-@unittest.skipUnless(platform.system() == "Linux", "Linux process ownership contract")
+@unittest.skipUnless(
+    platform.system() in ("Linux", "Darwin"), "Native process ownership contract"
+)
 class SelectedToolCleanupTests(unittest.TestCase):
     @contextmanager
     def reader(self, tracking):
@@ -28,19 +32,36 @@ class SelectedToolCleanupTests(unittest.TestCase):
             root = Path(temporary) / "xcsh-tool-installations"
             root.mkdir()
             binary = root / "bun"
-            shutil.copy2("/bin/sleep", binary)
-            child = subprocess.Popen(  # noqa: S603 - executes a task-owned copy of /bin/sleep.
-                [str(binary), "60"],
+            if platform.system() == "Darwin":
+                binary.write_text("selected tool fixture")
+                command = [
+                    sys.executable,
+                    "-c",
+                    "import sys,time; f=open(sys.argv[1]); print('ready',flush=True); time.sleep(60)",
+                    str(binary),
+                    "RUNNER_TRACKING_ID=owned-reader",
+                ]
+            else:
+                shutil.copy2("/bin/sleep", binary)
+                command = [str(binary), "60"]
+            child = subprocess.Popen(  # noqa: S603 - executes a fixed task-owned fixture.
+                command,
                 env={"RUNNER_TRACKING_ID": tracking},
-                stdout=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
             )
             try:
-                deadline = time.monotonic() + 2
-                while Path(f"/proc/{child.pid}/exe").resolve() != binary:
-                    if child.poll() is not None or time.monotonic() >= deadline:
-                        self.fail("Selected-tool reader did not start")
-                    time.sleep(0.01)
+                if platform.system() == "Darwin":
+                    self.assertIsNotNone(child.stdout)
+                    assert child.stdout is not None
+                    self.assertTrue(select.select([child.stdout], [], [], 3)[0])
+                    self.assertEqual(child.stdout.readline(), b"ready\n")
+                else:
+                    deadline = time.monotonic() + 2
+                    while Path(f"/proc/{child.pid}/exe").resolve() != binary:
+                        if child.poll() is not None or time.monotonic() >= deadline:
+                            self.fail("Selected-tool reader did not start")
+                        time.sleep(0.01)
                 yield temporary, root, child
             finally:
                 if child.poll() is None:
@@ -50,6 +71,8 @@ class SelectedToolCleanupTests(unittest.TestCase):
                     except subprocess.TimeoutExpired:
                         child.kill()
                         child.wait(timeout=3)
+                if child.stdout is not None:
+                    child.stdout.close()
 
     def test_owned_job_readers_stop_before_tools_are_removed(self):
         with self.reader("owned-reader") as (temporary, root, child):
@@ -119,11 +142,27 @@ class SelectedToolCleanupTests(unittest.TestCase):
                     },
                     clear=True,
                 ),
-                patch.object(MODULE, "linux_readers", return_value={os.getpid()}),
+                patch.object(
+                    MODULE,
+                    "darwin_readers"
+                    if platform.system() == "Darwin"
+                    else "linux_readers",
+                    return_value={os.getpid()},
+                ),
                 self.assertRaisesRegex(RuntimeError, "cleanup caller"),
             ):
                 MODULE.main()
             self.assertTrue(root.exists())
+
+    @unittest.skipUnless(platform.system() == "Darwin", "macOS audit-token identity")
+    def test_stale_audit_token_cannot_signal_live_reader(self):
+        with self.reader("owned-reader") as (_, _, child):
+            api = MODULE.DarwinProcesses()
+            token = api.token(child.pid)
+            token[7] += 1
+            with self.assertRaises(ProcessLookupError):
+                api.send(token, MODULE.signal.SIGTERM)
+            self.assertIsNone(child.poll())
 
     def test_symlink_boundary_keeps_the_referenced_directory(self):
         with tempfile.TemporaryDirectory(prefix="xcsh-reader-test-") as temporary:
