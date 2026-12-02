@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -117,22 +117,25 @@ class SelectedToolCleanupTests(unittest.TestCase):
 
     @unittest.skipUnless(platform.system() == "Darwin", "macOS host file readers")
     def test_unrelated_timeout_does_not_stop_other_owned_readers(self):
-        with (
-            self.reader("owned-reader") as (temporary, root, owned),
-            self.reader("other-reader") as (_, _, unrelated),
-            patch.object(
-                MODULE, "darwin_readers", return_value={owned.pid, unrelated.pid}
-            ),
-            patch.dict(
-                os.environ,
-                {
-                    "RUNNER_TEMP": temporary,
-                    "CI": "true",
-                    "RUNNER_TRACKING_ID": "owned-reader",
-                },
-                clear=True,
-            ),
-        ):
+        with ExitStack() as stack:
+            temporary, root, owned = stack.enter_context(self.reader("owned-reader"))
+            _, _, unrelated = stack.enter_context(self.reader("other-reader"))
+            stack.enter_context(
+                patch.object(
+                    MODULE, "darwin_readers", return_value={owned.pid, unrelated.pid}
+                )
+            )
+            stack.enter_context(
+                patch.dict(
+                    os.environ,
+                    {
+                        "RUNNER_TEMP": temporary,
+                        "CI": "true",
+                        "RUNNER_TRACKING_ID": "owned-reader",
+                    },
+                    clear=True,
+                )
+            )
             with self.assertRaisesRegex(RuntimeError, "marker_present=false"):
                 MODULE.main()
             self.assertTrue(root.exists())
