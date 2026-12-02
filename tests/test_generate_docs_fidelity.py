@@ -56,7 +56,8 @@ class TrackedAuthorityTests(unittest.TestCase):
     def test_locator_uses_tracked_source_instead_of_generated_embedding(self):
         with patch.object(GENERATOR, "ROOT", self.root):
             locator = GENERATOR.authority_locator(
-                "source", {"knowledgeSummary": "Uses `helper.ts`."}
+                "source",
+                {"id": "lc-synthetic-helper", "knowledgeSummary": "Uses `helper.ts`."},
             )
         self.assertEqual(locator["path"], "source/helper.ts")
 
@@ -70,6 +71,10 @@ class TrackedAuthorityTests(unittest.TestCase):
         )
         with patch.object(GENERATOR, "ROOT", self.root):
             locator = GENERATOR.authority_locator(
-                "source", {"knowledgeSummary": "Uses `source/helper.ts`."}
+                "source",
+                {
+                    "id": "lc-synthetic-helper",
+                    "knowledgeSummary": "Uses `source/helper.ts`.",
+                },
             )
         self.assertEqual(locator["path"], "source/helper.ts")
