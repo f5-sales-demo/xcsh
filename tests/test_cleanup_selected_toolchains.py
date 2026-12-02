@@ -27,20 +27,32 @@ SPEC.loader.exec_module(MODULE)
 )
 class SelectedToolCleanupTests(unittest.TestCase):
     @contextmanager
-    def reader(self, tracking):
+    def reader(self, tracking, *, bun=False):
         with tempfile.TemporaryDirectory(prefix="xcsh-reader-test-") as temporary:
             root = Path(temporary) / "xcsh-tool-installations"
             root.mkdir()
             binary = root / "bun"
             if platform.system() == "Darwin":
                 binary.write_text("selected tool fixture")
-                command = [
-                    sys.executable,
-                    "-c",
-                    "import sys,time; f=open(sys.argv[1]); print('ready',flush=True); time.sleep(60)",
-                    str(binary),
-                    "RUNNER_TRACKING_ID=owned-reader",
-                ]
+                if bun:
+                    command = [
+                        shutil.which("bun") or "bun",
+                        "-e",
+                        (
+                            "process.title='xcsh'; "
+                            "require('node:fs').openSync(process.argv[1], 'r'); "
+                            "console.log('ready'); setInterval(() => {}, 1000)"
+                        ),
+                        str(binary),
+                    ]
+                else:
+                    command = [
+                        sys.executable,
+                        "-c",
+                        "import sys,time; f=open(sys.argv[1]); print('ready',flush=True); time.sleep(60)",
+                        str(binary),
+                        "RUNNER_TRACKING_ID=owned-reader",
+                    ]
             else:
                 shutil.copy2("/bin/sleep", binary)
                 command = [str(binary), "60"]
@@ -104,6 +116,88 @@ class SelectedToolCleanupTests(unittest.TestCase):
                 self.assertRaisesRegex(RuntimeError, "active reader"),
             ):
                 MODULE.main()
+            self.assertTrue(root.exists())
+            self.assertIsNone(child.poll())
+
+    @unittest.skipUnless(
+        platform.system() == "Darwin" and shutil.which("bun"),
+        "real Bun reader on macOS",
+    )
+    def test_real_bun_reader_uses_kernel_ownership_after_title_change(self):
+        for tracking in ("owned-reader", "other-reader"):
+            with (
+                self.subTest(tracking=tracking),
+                self.reader(tracking, bun=True) as (temporary, root, child),
+                patch.dict(
+                    os.environ,
+                    {
+                        "RUNNER_TEMP": temporary,
+                        "CI": "true",
+                        "RUNNER_TRACKING_ID": "owned-reader",
+                    },
+                    clear=True,
+                ),
+            ):
+                if tracking == "owned-reader":
+                    MODULE.main()
+                    self.assertFalse(root.exists())
+                    self.assertIsNotNone(child.poll())
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "marker_present=false"):
+                        MODULE.main()
+                    self.assertTrue(root.exists())
+                    self.assertIsNone(child.poll())
+
+    @unittest.skipUnless(platform.system() == "Darwin", "macOS reader diagnostics")
+    def test_rejected_reader_reports_safe_ownership_facts(self):
+        with self.reader("other-reader") as (temporary, root, child):
+            with (
+                patch.dict(
+                    os.environ,
+                    {
+                        "RUNNER_TEMP": temporary,
+                        "CI": "true",
+                        "RUNNER_TRACKING_ID": "owned-reader",
+                    },
+                    clear=True,
+                ),
+                self.assertRaises(RuntimeError) as failure,
+            ):
+                MODULE.main()
+            message = str(failure.exception)
+            self.assertIn(f"PID {child.pid}", message)
+            self.assertIn("marker_present=false", message)
+            self.assertIn("identity_changed=false", message)
+            self.assertIn("executable=", message)
+            self.assertNotIn("owned-reader", message)
+            self.assertNotIn("other-reader", message)
+            self.assertTrue(root.exists())
+            self.assertIsNone(child.poll())
+
+    @unittest.skipUnless(platform.system() == "Darwin", "macOS audit-token identity")
+    def test_identity_change_refuses_to_signal_any_reader(self):
+        with self.reader("owned-reader") as (temporary, root, child):
+            api = MODULE.DarwinProcesses()
+            original = api.token(child.pid)
+            changed = api.token(child.pid)
+            changed[7] += 1
+            with (
+                patch.dict(
+                    os.environ,
+                    {
+                        "RUNNER_TEMP": temporary,
+                        "CI": "true",
+                        "RUNNER_TRACKING_ID": "owned-reader",
+                    },
+                    clear=True,
+                ),
+                patch.object(MODULE, "DarwinProcesses", return_value=api),
+                patch.object(api, "token", side_effect=[original, changed]),
+                patch.object(api, "send") as send,
+                self.assertRaisesRegex(RuntimeError, "identity_changed=true"),
+            ):
+                MODULE.main()
+            send.assert_not_called()
             self.assertTrue(root.exists())
             self.assertIsNone(child.poll())
 

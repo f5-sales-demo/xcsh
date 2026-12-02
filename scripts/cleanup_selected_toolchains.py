@@ -175,12 +175,19 @@ def release_darwin_readers(root: Path) -> None:
                 raise RuntimeError(msg)
             try:
                 token = api.token(pid)
-                api.path(token)
+                executable = api.path(token)
                 environment = api.environment(pid)
-                if bytes(api.token(pid)) != bytes(token) or marker not in environment:
-                    raise RuntimeError(
-                        "Selected tool still has an active reader: PID " + str(pid)
+                identity_changed = bytes(api.token(pid)) != bytes(token)
+                marker_present = marker in environment
+                if identity_changed or not marker_present:
+                    # Never include environment values or argv in public CI logs.
+                    msg = (
+                        f"Selected tool still has an active reader: PID {pid}; "
+                        f"executable={executable.name}; "
+                        f"marker_present={str(marker_present).lower()}; "
+                        f"identity_changed={str(identity_changed).lower()}"
                     )
+                    raise RuntimeError(msg)
                 api.path(token)
                 tokens.append(token)
             except ProcessLookupError:
