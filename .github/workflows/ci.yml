@@ -61,7 +61,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, xcode-27, macos-26-intel, windows-latest]
+        os: [ubuntu-24.04, macos-26, macos-26-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     needs: [toolchains]
     steps:
@@ -281,11 +281,11 @@ jobs:
           {"os":"ubuntu-24.04","runner":"xcsh-compute","platform":"linux","arch":"arm64","target":"aarch64-unknown-linux-gnu"},
           {"os":"macos-26-intel","platform":"darwin","arch":"x64","variants":"baseline"},
           {"os":"macos-26-intel","platform":"darwin","arch":"x64","variants":"modern"},
-          {"os":"xcode-27","platform":"darwin","arch":"arm64","sandbox_check":true},
+          {"os":"macos-26","platform":"darwin","arch":"arm64","sandbox_check":true},
           {"os":"windows-latest","platform":"win32","arch":"x64","variants":"baseline"},
           {"os":"windows-latest","platform":"win32","arch":"x64","variants":"modern"}
           ]') || fromJSON('[
-          {"os":"xcode-27","platform":"darwin","arch":"arm64","sandbox_check":true}
+          {"os":"macos-26","platform":"darwin","arch":"arm64","sandbox_check":true}
           ]') }}
     runs-on: ${{ matrix.runner || matrix.os }}
     env:
@@ -330,6 +330,16 @@ jobs:
             target/
           key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - run: bash scripts/ci-bun-install.sh
+      - name: Verify native Apple runner architecture
+        if: matrix.platform == 'darwin'
+        env:
+          EXPECTED_NATIVE_ARCH: ${{ matrix.arch }}
+        run: |
+          actual_arch="$(uname -m)"
+          case "$EXPECTED_NATIVE_ARCH:$actual_arch" in
+            arm64:arm64|x64:x86_64) ;;
+            *) echo "Native runner architecture mismatch: expected $EXPECTED_NATIVE_ARCH, got $actual_arch" >&2; exit 1 ;;
+          esac
       - name: "Build native addon(s): ${{ matrix.variants || 'default' }}"
         env:
           CROSS_TARGET: ${{ matrix.target }}
@@ -798,7 +808,7 @@ jobs:
         include:
           - os: macos-26-intel
             arch: x64
-          - os: xcode-27
+          - os: macos-26
             arch: arm64
     runs-on: ${{ matrix.os }}
     env:
@@ -1364,7 +1374,7 @@ jobs:
         include:
           - os: macos-26-intel
             arch: x64
-          - os: xcode-27
+          - os: macos-26
             arch: arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -1445,7 +1455,7 @@ jobs:
         include:
           - os: macos-26-intel
             arch: x64
-          - os: xcode-27
+          - os: macos-26
             arch: arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -1573,7 +1583,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, xcode-27, windows-latest]
+        os: [ubuntu-22.04, macos-26, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
