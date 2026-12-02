@@ -15,6 +15,7 @@ from contextlib import suppress
 from pathlib import Path
 
 AUDIT_TOKEN_WORDS = 8
+DARWIN_READER_QUIESCENCE_SECONDS = 10.0
 
 
 class DarwinProcesses:
@@ -155,43 +156,65 @@ def wait_darwin_readers(api: DarwinProcesses, tokens: list, seconds: float) -> l
     return pending
 
 
-def release_darwin_readers(root: Path) -> None:
-    """Validate every reader before stopping only this CI job's children."""
-    for _ in range(2):
-        readers = darwin_readers(root)
-        if not readers:
-            return
-        tracking = os.environ.get("RUNNER_TRACKING_ID")
-        if os.environ.get("CI", "").lower() not in ("true", "1") or not tracking:
-            msg = "Selected tools still have active readers"
+def darwin_job_tokens(
+    api: DarwinProcesses, readers: set[int], marker: bytes, ancestors: set[int]
+) -> tuple[list, str | None]:
+    """Verify all readers; an unmarked host reader must release files naturally."""
+    tokens = []
+    rejection = None
+    for pid in sorted(readers):
+        if pid in ancestors:
+            msg = "Selected tool active reader is a cleanup caller"
             raise RuntimeError(msg)
-        ancestors = darwin_ancestors()
-        api = DarwinProcesses()
-        tokens = []
-        marker = ("RUNNER_TRACKING_ID=" + tracking).encode()
-        for pid in sorted(readers):
-            if pid in ancestors:
-                msg = "Selected tool active reader is a cleanup caller"
-                raise RuntimeError(msg)
-            try:
-                token = api.token(pid)
-                executable = api.path(token)
-                environment = api.environment(pid)
-                identity_changed = bytes(api.token(pid)) != bytes(token)
-                marker_present = marker in environment
-                if identity_changed or not marker_present:
-                    # Never include environment values or argv in public CI logs.
-                    msg = (
-                        f"Selected tool still has an active reader: PID {pid}; "
-                        f"executable={executable.name}; "
-                        f"marker_present={str(marker_present).lower()}; "
-                        f"identity_changed={str(identity_changed).lower()}"
-                    )
+        try:
+            token = api.token(pid)
+            executable = api.path(token)
+            environment = api.environment(pid)
+            identity_changed = bytes(api.token(pid)) != bytes(token)
+            marker_present = marker in environment
+            if identity_changed or not marker_present:
+                # Never include environment values or argv in public CI logs.
+                msg = (
+                    f"Selected tool still has an active reader: PID {pid}; "
+                    f"executable={executable.name}; "
+                    f"marker_present={str(marker_present).lower()}; "
+                    f"identity_changed={str(identity_changed).lower()}"
+                )
+                if identity_changed:
                     raise RuntimeError(msg)
-                api.path(token)
-                tokens.append(token)
-            except ProcessLookupError:
+                rejection = msg
                 continue
+            api.path(token)
+            tokens.append(token)
+        except ProcessLookupError:
+            continue
+    return tokens, rejection
+
+
+def release_darwin_readers(root: Path) -> None:
+    """Wait for host file readers, then stop only verified CI-job children."""
+    deadline = time.monotonic() + DARWIN_READER_QUIESCENCE_SECONDS
+    for _ in range(2):
+        while True:
+            readers = darwin_readers(root)
+            if not readers:
+                return
+            tracking = os.environ.get("RUNNER_TRACKING_ID")
+            if os.environ.get("CI", "").lower() not in ("true", "1") or not tracking:
+                msg = "Selected tools still have active readers"
+                raise RuntimeError(msg)
+            api = DarwinProcesses()
+            marker = ("RUNNER_TRACKING_ID=" + tracking).encode()
+            tokens, rejection = darwin_job_tokens(
+                api, readers, marker, darwin_ancestors()
+            )
+            if rejection is None:
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError(rejection)
+            # Spotlight can close a tool file while its worker stays alive.
+            # Recheck open files, never signal an unmarked host process.
+            time.sleep(0.05)
         for token in tokens:
             with suppress(ProcessLookupError):
                 api.send(token, signal.SIGTERM)

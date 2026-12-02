@@ -26,8 +26,13 @@ SPEC.loader.exec_module(MODULE)
     platform.system() in ("Linux", "Darwin"), "Native process ownership contract"
 )
 class SelectedToolCleanupTests(unittest.TestCase):
+    def setUp(self):
+        quiescence = patch.object(MODULE, "DARWIN_READER_QUIESCENCE_SECONDS", 0.5)
+        quiescence.start()
+        self.addCleanup(quiescence.stop)
+
     @contextmanager
-    def reader(self, tracking, *, bun=False):
+    def reader(self, tracking, *, bun=False, release_after=None):
         with tempfile.TemporaryDirectory(prefix="xcsh-reader-test-") as temporary:
             root = Path(temporary) / "xcsh-tool-installations"
             root.mkdir()
@@ -49,7 +54,15 @@ class SelectedToolCleanupTests(unittest.TestCase):
                     command = [
                         sys.executable,
                         "-c",
-                        "import sys,time; f=open(sys.argv[1]); print('ready',flush=True); time.sleep(60)",
+                        (
+                            "import sys,time; f=open(sys.argv[1]); print('ready',flush=True); "
+                            + (
+                                f"time.sleep({release_after!r}); f.close(); "
+                                if release_after is not None
+                                else ""
+                            )
+                            + "time.sleep(60)"
+                        ),
                         str(binary),
                         "RUNNER_TRACKING_ID=owned-reader",
                     ]
@@ -85,6 +98,46 @@ class SelectedToolCleanupTests(unittest.TestCase):
                         child.wait(timeout=3)
                 if child.stdout is not None:
                     child.stdout.close()
+
+    @unittest.skipUnless(platform.system() == "Darwin", "macOS host file readers")
+    def test_unrelated_reader_can_release_files_without_being_stopped(self):
+        with self.reader("other-reader", release_after=0.2) as (temporary, root, child):
+            with patch.dict(
+                os.environ,
+                {
+                    "RUNNER_TEMP": temporary,
+                    "CI": "true",
+                    "RUNNER_TRACKING_ID": "owned-reader",
+                },
+                clear=True,
+            ):
+                MODULE.main()
+            self.assertFalse(root.exists())
+            self.assertIsNone(child.poll())
+
+    @unittest.skipUnless(platform.system() == "Darwin", "macOS host file readers")
+    def test_unrelated_timeout_does_not_stop_other_owned_readers(self):
+        with (
+            self.reader("owned-reader") as (temporary, root, owned),
+            self.reader("other-reader") as (_, _, unrelated),
+            patch.object(
+                MODULE, "darwin_readers", return_value={owned.pid, unrelated.pid}
+            ),
+            patch.dict(
+                os.environ,
+                {
+                    "RUNNER_TEMP": temporary,
+                    "CI": "true",
+                    "RUNNER_TRACKING_ID": "owned-reader",
+                },
+                clear=True,
+            ),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "marker_present=false"):
+                MODULE.main()
+            self.assertTrue(root.exists())
+            self.assertIsNone(owned.poll())
+            self.assertIsNone(unrelated.poll())
 
     def test_owned_job_readers_stop_before_tools_are_removed(self):
         with self.reader("owned-reader") as (temporary, root, child):
