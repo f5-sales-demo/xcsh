@@ -512,9 +512,9 @@ install_binary() {
         and (. as $native | [$release[0].assets[] | select(.name == $native.name)]
           | length == 1 and .[0].digest == ("sha256:" + $native.sha256) and .[0].size == $native.size))
     ' "$INSTALL_STAGE_DIR/$PROVENANCE" >/dev/null || {
-      echo "Linux provenance does not match release artifacts" >&2
-      exit 1
-    }
+        echo "Linux provenance does not match release artifacts" >&2
+        exit 1
+      }
   fi
 
   mv "$INSTALL_STAGE_DIR/$BINARY" "$INSTALL_STAGE_DIR/xcsh"
