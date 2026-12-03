@@ -40,7 +40,7 @@ describe("hosted Zig archive priming", () => {
 		const prime = workflow.jobs.prime;
 		expect(prime.if).toBe("github.ref == 'refs/heads/main'");
 		expect(prime.strategy["fail-fast"]).toBe(false);
-		expect(prime.strategy.matrix.os).toEqual(["macos-26-intel", "macos-latest", "windows-latest"]);
+		expect(prime.strategy.matrix.os).toEqual(["macos-26-intel", "xcode-27", "windows-latest"]);
 		expect(prime["timeout-minutes"]).toBe(45);
 		expect(prime.steps.find(step => step.uses === "$/.github/actions/setup-toolchains")?.with).toEqual({
 			tools: "bun,zig",
@@ -59,7 +59,7 @@ describe("hosted Zig archive priming", () => {
 		expect(restore?.uses).toStartWith("actions/cache/restore@");
 		expect(restore?.with?.key).toBe(
 			// biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
-			"selected-zig-${{ runner.os }}-${{ runner.arch }}-${{ env.ZIG_VERSION }}-${{ env.XCSH_TOOLCHAIN_IDENTITY }}",
+			"selected-zig-noindex-${{ runner.os }}-${{ runner.arch }}-${{ env.ZIG_VERSION }}-${{ env.XCSH_TOOLCHAIN_IDENTITY }}",
 		);
 		expect(save?.with?.path).toBe(restore?.with?.path);
 		// biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression

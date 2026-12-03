@@ -34,7 +34,7 @@ class SelectedToolCleanupTests(unittest.TestCase):
     @contextmanager
     def reader(self, tracking, *, bun=False, release_after=None):
         with tempfile.TemporaryDirectory(prefix="xcsh-reader-test-") as temporary:
-            root = Path(temporary) / "xcsh-tool-installations"
+            root = Path(temporary) / "xcsh-tool-installations.noindex"
             root.mkdir()
             binary = root / "bun"
             if platform.system() == "Darwin":
@@ -280,7 +280,7 @@ class SelectedToolCleanupTests(unittest.TestCase):
 
     def test_cleanup_never_stops_its_caller(self):
         with tempfile.TemporaryDirectory(prefix="xcsh-reader-test-") as temporary:
-            root = Path(temporary) / "xcsh-tool-installations"
+            root = Path(temporary) / "xcsh-tool-installations.noindex"
             root.mkdir()
             with (
                 patch.dict(
@@ -314,6 +314,21 @@ class SelectedToolCleanupTests(unittest.TestCase):
                 api.send(token, MODULE.signal.SIGTERM)
             self.assertIsNone(child.poll())
 
+    def test_cleanup_removes_noindex_tools_and_preserves_sibling_data(self):
+        with tempfile.TemporaryDirectory(prefix="xcsh-reader-test-") as temporary:
+            parent = Path(temporary)
+            root = parent / "xcsh-tool-installations.noindex"
+            root.mkdir()
+            (root / "tool.txt").write_text("disposable selected tool")
+            sibling = parent / "xcsh-tool-installations"
+            sibling.mkdir()
+            evidence = sibling / "retained.txt"
+            evidence.write_text("outside current ownership boundary")
+            with patch.dict(os.environ, {"RUNNER_TEMP": temporary}, clear=True):
+                MODULE.main()
+            self.assertFalse(root.exists())
+            self.assertEqual(evidence.read_text(), "outside current ownership boundary")
+
     def test_symlink_boundary_keeps_the_referenced_directory(self):
         with tempfile.TemporaryDirectory(prefix="xcsh-reader-test-") as temporary:
             parent = Path(temporary)
@@ -321,7 +336,7 @@ class SelectedToolCleanupTests(unittest.TestCase):
             outside.mkdir()
             evidence = outside / "retained.txt"
             evidence.write_text("preserved")
-            (parent / "xcsh-tool-installations").symlink_to(
+            (parent / "xcsh-tool-installations.noindex").symlink_to(
                 outside, target_is_directory=True
             )
             with (
