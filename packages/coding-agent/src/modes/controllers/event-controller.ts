@@ -28,6 +28,11 @@ import { setSessionTerminalTitle, subscribeSessionTitle } from "../../utils/titl
 import { HookSelectorComponent } from "../components/hook-selector";
 
 export class EventController {
+	#terminalRecoveryErrors = new Set<string>();
+	#recoveryId?: string;
+	#recoveryHeader?: string;
+	#fallbackId?: string;
+	#activeExecutions = new Set<string>();
 	#interactionFailures = new Set<string>();
 	#lastReadGroup: ReadToolGroupComponent | undefined = undefined;
 	#lastReadGroupGutter: GutterBlock<ReadToolGroupComponent> | undefined = undefined;
@@ -261,6 +266,7 @@ export class EventController {
 				break;
 
 			case "agent_start":
+				this.#terminalRecoveryErrors.clear();
 				this.#completedToolCallIds.clear();
 				this.#lastIntent = undefined;
 				this.#readToolCallArgs.clear();
@@ -427,8 +433,71 @@ export class EventController {
 				}
 				break;
 
+			case "message_recovery": {
+				const confirmedTools = new Set(event.message.content.filter(c => c.type === "toolCall").map(c => c.id));
+				for (const [id] of this.ctx.pendingTools) {
+					if (confirmedTools.has(id) || this.#activeExecutions.has(id)) continue;
+					const gutter = this.#pendingGutters.get(id);
+					const component = this.ctx.pendingTools.get(id);
+					if (component instanceof ReadToolGroupComponent) component.removeCall(id);
+					const keepReadGroup = component instanceof ReadToolGroupComponent && !component.isEmpty;
+					if (!keepReadGroup) {
+						gutter?.setDone();
+						if (gutter) this.ctx.chatContainer.removeChild(gutter);
+					} else if (!component.hasPending && gutter && gutter.state !== "done")
+						this.#readGroupAggregator.finalize(gutter);
+					this.#clearReadToolCall(id);
+					this.#pendingGutters.delete(id);
+					this.ctx.pendingTools.delete(id);
+				}
+				if (this.ctx.streamingComponent) {
+					this.ctx.streamingComponent.updateContent(event.message);
+					this.ctx.streamingAssistantGutter?.setDone();
+					if (event.message.content.length === 0 && this.ctx.streamingAssistantGutter)
+						this.ctx.chatContainer.removeChild(this.ctx.streamingAssistantGutter);
+					this.ctx.streamingComponent = undefined;
+					this.ctx.streamingMessage = undefined;
+					this.ctx.streamingAssistantGutter = undefined;
+				}
+				this.ctx.ui.requestRender();
+				break;
+			}
+			case "recovery_status": {
+				const status = event.status;
+				if (status.phase === "fallback") {
+					if (this.#fallbackId !== status.id)
+						this.ctx.showWarning(status.reason ?? "Falling back from WebSockets to HTTPS transport.");
+					this.#fallbackId = status.id;
+				} else if (status.phase === "waiting") {
+					this.ctx.ensureLoadingAnimation();
+					if (this.#recoveryId !== status.id) this.#recoveryHeader = this.ctx.loadingAnimation?.getMessage();
+					this.#recoveryId = status.id;
+					const header =
+						status.layer === "connection"
+							? "Reconnecting... waiting for network"
+							: `Reconnecting... ${status.attempt}/${status.limit}`;
+					const detail = status.layer === "connection" || !status.reason ? "" : ` — ${status.reason}`;
+					this.ctx.setWorkingMessage(`${header}${detail}`);
+				} else if (this.#recoveryId === status.id) {
+					this.ctx.setWorkingMessage(this.#recoveryHeader);
+					this.#recoveryId = undefined;
+					this.#recoveryHeader = undefined;
+				}
+				this.ctx.ui.requestRender();
+				break;
+			}
 			case "message_end":
 				if (event.message.role === "user") break;
+				if (event.message.role === "assistant" && event.message.stopReason === "error") {
+					const identity = event.message.recoveryId ?? String(event.message.timestamp);
+					if (this.#terminalRecoveryErrors.has(identity)) break;
+					this.#terminalRecoveryErrors.add(identity);
+					if (!this.ctx.streamingComponent) {
+						this.ctx.addMessageToChat(event.message);
+						this.ctx.ui.requestRender();
+						break;
+					}
+				}
 				if (this.ctx.streamingComponent && event.message.role === "assistant") {
 					this.ctx.streamingMessage = event.message;
 					let errorMessage: string | undefined;
@@ -468,6 +537,7 @@ export class EventController {
 				break;
 
 			case "tool_execution_start": {
+				this.#activeExecutions.add(event.toolCallId);
 				this.#updateWorkingMessageFromIntent(event.intent);
 				if (!this.ctx.pendingTools.has(event.toolCallId)) {
 					if (event.toolName === "read") {
@@ -542,6 +612,7 @@ export class EventController {
 			}
 
 			case "tool_execution_end": {
+				this.#activeExecutions.delete(event.toolCallId);
 				const asyncState = (event.result.details as { async?: { state?: string } } | undefined)?.async?.state;
 				if (asyncState !== "running") this.#completedToolCallIds.add(event.toolCallId);
 				if (event.toolName === "read") {
@@ -748,6 +819,7 @@ export class EventController {
 			}
 
 			case "auto_retry_start": {
+				if (event.recoveryId) break;
 				this.ctx.retryEscapeHandler = this.ctx.editor.onEscape;
 				this.ctx.editor.onEscape = () => {
 					this.ctx.session.abortRetry();
@@ -767,6 +839,7 @@ export class EventController {
 			}
 
 			case "auto_retry_end": {
+				if (event.recoveryId) break;
 				if (this.ctx.retryEscapeHandler) {
 					this.ctx.editor.onEscape = this.ctx.retryEscapeHandler;
 					this.ctx.retryEscapeHandler = undefined;

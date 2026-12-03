@@ -5,8 +5,10 @@ import {
 } from "@f5-sales-demo/pi-ai/providers/openai-codex-responses";
 import type { Context, Model, ProviderSessionState } from "@f5-sales-demo/pi-ai/types";
 import { getAgentDir, setAgentDir, TempDir } from "@f5-sales-demo/pi-utils";
-
+import { agentLoopContinue } from "../../agent/src/agent-loop";
 import { applyCodexInteractionMetadata } from "../src/codex-model-interaction";
+import { Effort } from "../src/model-thinking";
+import { RecoveryState } from "../src/utils/recovery";
 
 type Frame = Record<string, any>;
 const originalSocket = global.WebSocket;
@@ -82,8 +84,10 @@ function complete(socket: Socket, id = "resp_test"): void {
 }
 let state: Map<string, ProviderSessionState>;
 let context: Context;
+let directory: TempDir;
 beforeEach(() => {
-	setAgentDir(TempDir.createSync("@pi-continuation-").path());
+	directory = TempDir.createSync("@pi-continuation-");
+	setAgentDir(directory.path());
 	Socket.instances = [];
 	Socket.sent = [];
 	Socket.onSend = (_frame, socket) => complete(socket);
@@ -102,6 +106,7 @@ afterEach(() => {
 	global.WebSocket = originalSocket;
 	global.fetch = originalFetch;
 	setAgentDir(originalDir);
+	directory.removeSync();
 	vi.restoreAllMocks();
 });
 function turn(extra: Record<string, any> = {}, selectedModel = model) {
@@ -128,6 +133,97 @@ const rejected = {
 };
 
 describe("Codex continuation recovery", () => {
+	it("recovers a WebSocket close through the sampling budget and hides the first notice", async () => {
+		await seed();
+		Socket.onSend = (_frame, socket) => (Socket.sent.length === 2 ? socket.lose() : complete(socket));
+		const loop = agentLoopContinue(
+			{ systemPrompt: context.systemPrompt ?? "", messages: context.messages },
+			{
+				model,
+				apiKey: token(),
+				sessionId: "continuation-test",
+				providerSessionState: state,
+				recoveryOptions: { baseDelayMs: 0 },
+				convertToLlm: messages => messages as import("../src/types").Message[],
+			},
+			undefined,
+			(selected, ctx, options) => streamOpenAICodexResponses(selected as typeof model, ctx, options ?? {}),
+		);
+		const events = [];
+		for await (const event of loop) events.push(event);
+		expect((await loop.result()).at(-1)).toMatchObject({ stopReason: "stop" });
+		expect(Socket.sent).toHaveLength(3);
+		expect(events.filter(event => event.type === "recovery_status" && event.status.phase === "waiting")).toHaveLength(
+			0,
+		);
+	});
+	for (const enabled of [true, false])
+		it(`WebSocket connection fallback respects enabled=${enabled}`, async () => {
+			class FailedSocket {
+				static readonly OPEN = 1;
+				static readonly CLOSED = 3;
+				static readonly CLOSING = 2;
+				readyState = 0;
+				listeners = new Map<string, (event: any) => void>();
+				constructor() {
+					queueMicrotask(() => this.listeners.get("error")?.({ type: "error", message: "network unavailable" }));
+				}
+				addEventListener(name: string, callback: (event: any) => void) {
+					this.listeners.set(name, callback);
+				}
+				close() {
+					this.readyState = 3;
+				}
+			}
+			global.WebSocket = FailedSocket as unknown as typeof WebSocket;
+			let requests = 0;
+			global.fetch = (async () => {
+				requests++;
+				return new Response(
+					`data: ${JSON.stringify({ type: "response.completed", response: { id: "sse", status: "completed", output: [] } })}\n\n`,
+				);
+			}) as unknown as typeof fetch;
+			const phases: string[] = [];
+			const result = await turn({
+				recovery: new RecoveryState({ enabled, onStatus: status => phases.push(status.phase) }),
+			}).result();
+			expect(result.stopReason, result.errorMessage).toBe(enabled ? "stop" : "error");
+			expect(requests).toBe(enabled ? 1 : 0);
+			expect(phases.filter(phase => phase === "fallback")).toHaveLength(enabled ? 1 : 0);
+		});
+	it("regenerates a rejected native pointer through the sampling budget", async () => {
+		await seed();
+		Socket.onSend = (_frame, socket) =>
+			Socket.sent.length === 2 ? socket.emit(rejected) : complete(socket, "resp_recovered");
+		const loop = agentLoopContinue(
+			{ systemPrompt: context.systemPrompt ?? "", messages: context.messages },
+			{
+				model,
+				apiKey: token(),
+				sessionId: "continuation-test",
+				providerSessionState: state,
+				reasoning: Effort.Low,
+				recoveryOptions: { baseDelayMs: 0 },
+				convertToLlm: messages => messages as import("../src/types").Message[],
+			},
+			undefined,
+			(selected, ctx, options) => streamOpenAICodexResponses(selected as typeof model, ctx, options ?? {}),
+		);
+		const events = [];
+		for await (const event of loop) events.push(event);
+		expect((await loop.result()).at(-1)).toMatchObject({ stopReason: "stop" });
+		expect(Socket.sent).toHaveLength(3);
+		expect(Socket.sent[1].previous_response_id).toBe("resp_test");
+		expect(Socket.sent[2].previous_response_id).toBeUndefined();
+		expect(
+			events.filter(
+				event =>
+					event.type === "message_end" &&
+					event.message.role === "assistant" &&
+					event.message.stopReason === "error",
+			),
+		).toHaveLength(0);
+	});
 	it("sends full context after idle socket closure and discards stale metadata and late frames", async () => {
 		await seed();
 		const old = Socket.instances[0];

@@ -179,7 +179,7 @@ test.each(["new", "fork", "resume", "timeout", "late", "dispose"])(
 						.getBranch()
 						.filter(entry => entry.type === "custom" && entry.customType === "async-execution"),
 				).toHaveLength(0);
-			expect(calls).toBe(2);
+			expect(calls).toBe(action === "late" ? 1 : 2);
 		} finally {
 			release.resolve();
 			allowRegistration.resolve();

@@ -49,6 +49,7 @@ import {
 } from "../utils/idle-iterator";
 import { parseGitHubCopilotApiKey } from "../utils/oauth/github-copilot";
 import { retryProviderRequest } from "../utils/provider-retry";
+import { attachRecoveryFailure } from "../utils/recovery";
 import { adaptSchemaForStrict, NO_STRICT } from "../utils/schema";
 import { mapToOpenAIResponsesToolChoice } from "../utils/tool-choice";
 import { cloudflareGatewayHeaders, resolveCloudflareEndpoint } from "./cloudflare-route";
@@ -233,7 +234,12 @@ export const streamOpenAIResponses: StreamFunction<"openai-responses"> = (
 							maxRetries: 0,
 						})
 						.withResponse(),
-				{ signal: requestSignal, maxRetries: options?.maxRetries ?? 2, maxRetryDelayMs: options?.maxRetryDelayMs },
+				{
+					signal: requestSignal,
+					recovery: options?.recovery,
+					maxRetries: options?.maxRetries ?? 4,
+					maxRetryDelayMs: options?.maxRetryDelayMs,
+				},
 			);
 			await options?.onResponse?.(
 				{ status: response.response.status, headers: Object.fromEntries(response.response.headers.entries()) },
@@ -323,6 +329,7 @@ export const streamOpenAIResponses: StreamFunction<"openai-responses"> = (
 		} catch (error) {
 			for (const block of output.content) delete (block as { index?: number }).index;
 			const firstEventTimeoutError = abortTracker.getLocalAbortReason();
+			attachRecoveryFailure(output, firstEventTimeoutError ?? error);
 			output.stopReason = abortTracker.wasCallerAbort() ? "aborted" : "error";
 			output.errorMessage = firstEventTimeoutError?.message ?? (await finalizeErrorMessage(error, rawRequestDump));
 			output.errorMessage = rewriteCopilotAuthError(output.errorMessage, error, model.provider);

@@ -48,7 +48,13 @@ export function getRetryAfterMsFromHeaders(headers: HeadersLike): number | undef
 	const resetMs = parseResetHeader(getHeaderValue(headers, "x-ratelimit-reset-ms"), "ms");
 	const resetSeconds = parseResetHeader(getHeaderValue(headers, "x-ratelimit-reset"), "s");
 
-	const candidates = [retryAfter, resetMs, resetSeconds].filter((value): value is number => value !== undefined);
+	const retryAfterMilliseconds = Number(getHeaderValue(headers, "retry-after-ms"));
+	const candidates = [
+		Number.isFinite(retryAfterMilliseconds) && retryAfterMilliseconds > 0 ? retryAfterMilliseconds : undefined,
+		retryAfter,
+		resetMs,
+		resetSeconds,
+	].filter((value): value is number => value !== undefined);
 	if (candidates.length === 0) return undefined;
 	return Math.max(...candidates);
 }

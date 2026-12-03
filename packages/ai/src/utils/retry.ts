@@ -9,7 +9,7 @@ type ErrorLike = {
 };
 
 const TRANSIENT_MESSAGE_PATTERN =
-	/overloaded|rate.?limit|too many requests|service.?unavailable|server error|internal error|connection.?error|unable to connect|fetch failed|stream stall/i;
+	/anthropic stream envelope error:|litellm\.MidStreamFallbackError|network.?error|overloaded|rate.?limit|too many requests|service.?unavailable|server error|internal error|connection.?error|unable to connect|fetch failed|stream stall/i;
 
 const VALIDATION_MESSAGE_PATTERN =
 	/invalid|validation|bad request|unsupported|schema|missing required|not found|unauthorized|forbidden/i;
@@ -100,6 +100,7 @@ function extractHttpStatusFromErrorInternal(error: unknown, depth: number): numb
 
 function extractStatusFromMessage(message: string): number | undefined {
 	const patterns = [
+		/unexpected server response\s*:?\s*(\d{3})/i,
 		/error\s*\((\d{3})\)/i,
 		/status\s*[:=]?\s*(\d{3})/i,
 		/\bhttp\s*(\d{3})\b/i,

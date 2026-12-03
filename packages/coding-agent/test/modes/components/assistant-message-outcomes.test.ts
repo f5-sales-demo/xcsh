@@ -12,6 +12,18 @@ beforeAll(async () => {
 afterAll(() => _resetSettingsForTest());
 
 describe("AssistantMessageComponent outcomes", () => {
+	it("renders one recovery error while retaining complete diagnostics in the message", () => {
+		const message = {
+			role: "assistant",
+			content: [],
+			stopReason: "error",
+			recoveryId: "sampling",
+			errorMessage: "503 Provider unavailable\nProvider unavailable (type=server_error)",
+		} as unknown as AssistantMessage;
+		const rendered = Bun.stripANSI(new AssistantMessageComponent(message).render(80).join("\n"));
+		expect(rendered.match(/Provider unavailable/g)).toHaveLength(1);
+		expect(message.errorMessage).toContain("type=server_error");
+	});
 	it("renders intentional interruption as a warning rather than a failure", () => {
 		const message = {
 			role: "assistant",

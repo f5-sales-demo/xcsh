@@ -19,6 +19,8 @@ import type {
 } from "../types";
 import { AssistantMessageEventStream } from "../utils/event-stream";
 import { finalizeErrorMessage, type RawHttpRequestDump } from "../utils/http-inspector";
+import { retryProviderRequest } from "../utils/provider-retry";
+import { attachRecoveryFailure } from "../utils/recovery";
 import type { GoogleThinkingLevel } from "./google-gemini-cli";
 import {
 	convertMessages,
@@ -93,7 +95,10 @@ export const streamGoogle: StreamFunction<"google-generative-ai"> = (
 				url: model.baseUrl ? `${model.baseUrl}/models/${model.id}:streamGenerateContent` : undefined,
 				body: params,
 			};
-			const googleStream = await client.models.generateContentStream(params);
+			const googleStream = await retryProviderRequest(() => client.models.generateContentStream(params), {
+				recovery: options?.recovery,
+				signal: options?.signal,
+			});
 
 			stream.push({ type: "start", partial: output });
 			let currentBlock: TextContent | ThinkingContent | null = null;
@@ -287,6 +292,7 @@ export const streamGoogle: StreamFunction<"google-generative-ai"> = (
 					delete (block as { index?: number }).index;
 				}
 			}
+			attachRecoveryFailure(output, error);
 			output.stopReason = options?.signal?.aborted ? "aborted" : "error";
 			output.errorMessage = await finalizeErrorMessage(error, rawRequestDump);
 			output.duration = Date.now() - startTime;
@@ -315,7 +321,7 @@ function createClient(
 
 	return new GoogleGenAI({
 		apiKey,
-		httpOptions: Object.keys(httpOptions).length > 0 ? httpOptions : undefined,
+		httpOptions: { ...httpOptions, retryOptions: { attempts: 1 } },
 	});
 }
 

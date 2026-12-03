@@ -62,6 +62,16 @@ export class ReadToolGroupComponent extends Container implements ToolExecutionHa
 		this.#entries.set(toolCallId, entry);
 		this.#updateDisplay();
 	}
+	removeCall(toolCallId: string): void {
+		this.#entries.delete(toolCallId);
+		this.#updateDisplay();
+	}
+	get isEmpty(): boolean {
+		return this.#entries.size === 0;
+	}
+	get hasPending(): boolean {
+		return [...this.#entries.values()].some(entry => entry.status === "pending");
+	}
 
 	updateResult(
 		result: { content: Array<{ type: string; text?: string }>; details?: unknown; isError?: boolean },
