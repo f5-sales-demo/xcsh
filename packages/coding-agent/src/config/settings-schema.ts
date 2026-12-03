@@ -803,7 +803,7 @@ export const SETTINGS_SCHEMA = {
 
 	"retry.maxRetries": {
 		type: "number",
-		default: 3,
+		default: 5,
 		ui: {
 			tab: "model",
 			label: "Retry Attempts",
@@ -812,7 +812,9 @@ export const SETTINGS_SCHEMA = {
 		},
 	},
 
-	"retry.baseDelayMs": { type: "number", default: 2000 },
+	"retry.baseDelayMs": { type: "number", default: 200 },
+	"retry.requestMaxRetries": { type: "number", default: 4 },
+	"retry.unboundedConnectionRetries": { type: "boolean", default: true },
 	"retry.fallbackChains": { type: "record", default: {} as Record<string, string[]> },
 	"retry.fallbackRevertPolicy": {
 		type: "enum",
@@ -2291,6 +2293,8 @@ export interface ContextPromotionSettings {
 	enabled: boolean;
 }
 export interface RetrySettings {
+	requestMaxRetries: number;
+	unboundedConnectionRetries: boolean;
 	enabled: boolean;
 	maxRetries: number;
 	baseDelayMs: number;

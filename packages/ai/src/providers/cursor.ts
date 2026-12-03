@@ -27,6 +27,7 @@ import type {
 } from "../types";
 import { AssistantMessageEventStream } from "../utils/event-stream";
 import { parseStreamingJson } from "../utils/json-parse";
+import { attachRecoveryFailure } from "../utils/recovery";
 import { formatErrorMessageWithRetryAfter } from "../utils/retry-after";
 import type { McpToolDefinition } from "./cursor/gen/agent_pb";
 import {
@@ -304,6 +305,8 @@ export const streamCursor: StreamFunction<"cursor-agent"> = (
 		const startTime = Date.now();
 		let firstTokenTime: number | undefined;
 
+		let sawServerExecution = false;
+		let sawResponseHeaders = false;
 		const output: AssistantMessage = {
 			role: "assistant",
 			content: [],
@@ -421,6 +424,23 @@ export const streamCursor: StreamFunction<"cursor-agent"> = (
 				conversationStateCache.set(conversationId, checkpoint);
 			};
 
+			h2Request.on("response", headers => {
+				sawResponseHeaders = true;
+				const status = Number(headers[":status"]);
+				if (status >= 400) {
+					settleH2(
+						Object.assign(new Error(`Cursor provider request failed (HTTP ${status})`), {
+							status,
+							headers: new Headers(
+								Object.entries(headers)
+									.filter(([key]) => !key.startsWith(":"))
+									.map(([key, value]) => [key, String(value)]),
+							),
+						}),
+					);
+					h2Request?.close();
+				}
+			});
 			h2Request.on("data", (chunk: Buffer) => {
 				pendingBuffer = Buffer.concat([pendingBuffer, chunk]);
 
@@ -444,6 +464,7 @@ export const streamCursor: StreamFunction<"cursor-agent"> = (
 
 					try {
 						const serverMessage = fromBinary(AgentServerMessageSchema, messageBytes);
+						if (serverMessage.message.case === "execServerMessage") sawServerExecution = true;
 						const isTurnEnded =
 							serverMessage.message.case === "interactionUpdate" &&
 							serverMessage.message.value.message?.case === "turnEnded";
@@ -550,6 +571,13 @@ export const streamCursor: StreamFunction<"cursor-agent"> = (
 			});
 			stream.end();
 		} catch (error) {
+			attachRecoveryFailure(output, error, sawResponseHeaders ? "stream" : "connection");
+			if (sawServerExecution && output.recoveryFailure?.kind !== "terminal")
+				output.recoveryFailure = {
+					...output.recoveryFailure!,
+					kind: "blocked",
+					reason: "Recovery blocked: provider execution outcome cannot be safely replayed",
+				};
 			output.stopReason = options?.signal?.aborted ? "aborted" : "error";
 			output.errorMessage = formatErrorMessageWithRetryAfter(error);
 			output.duration = Date.now() - startTime;

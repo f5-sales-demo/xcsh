@@ -52,6 +52,7 @@ import { parseStreamingJson } from "../utils/json-parse";
 import { parseGitHubCopilotApiKey } from "../utils/oauth/github-copilot";
 import { getKimiCommonHeaders } from "../utils/oauth/kimi";
 import { retryProviderRequest } from "../utils/provider-retry";
+import { attachRecoveryFailure } from "../utils/recovery";
 import { extractHttpStatusFromError } from "../utils/retry";
 import { adaptSchemaForStrict, NO_STRICT } from "../utils/schema";
 import { mapToOpenAICompletionsToolChoice } from "../utils/tool-choice";
@@ -269,7 +270,8 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions"> = (
 							})
 							.withResponse(),
 					{
-						maxRetries: options?.maxRetries ?? 5,
+						recovery: options?.recovery,
+						maxRetries: options?.maxRetries ?? 4,
 						maxRetryDelayMs: options?.maxRetryDelayMs,
 						signal: requestSignal,
 					},
@@ -431,6 +433,7 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions"> = (
 				}
 			};
 
+			let sawFinishReason = false;
 			for await (const chunk of iterateWithIdleTimeout(markFirstStreamEvent(openaiStream, firstEventWatchdog), {
 				idleTimeoutMs,
 				errorMessage: "OpenAI completions stream stalled while waiting for the next event",
@@ -458,6 +461,7 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions"> = (
 				}
 
 				if (choice.finish_reason) {
+					sawFinishReason = true;
 					const finishReasonResult = mapStopReason(choice.finish_reason);
 					output.stopReason = finishReasonResult.stopReason;
 					if (finishReasonResult.errorMessage) {
@@ -583,6 +587,15 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions"> = (
 				}
 			}
 
+			if (
+				!sawFinishReason &&
+				!abortTracker.wasCallerAbort() &&
+				!abortTracker.getLocalAbortReason() &&
+				getCompat(model, baseUrl).supportsFinishReason !== false
+			)
+				throw Object.assign(new Error("OpenAI completion stream ended before a finish reason"), {
+					code: "ERR_STREAM_PREMATURE_CLOSE",
+				});
 			if (parseMiniMaxThinkTags && taggedTextBuffer.length > 0) {
 				if (insideTaggedThinking) {
 					appendThinkingDelta(taggedTextBuffer);
@@ -644,6 +657,7 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions"> = (
 		} catch (error) {
 			for (const block of output.content) delete (block as any).index;
 			const firstEventTimeoutError = abortTracker.getLocalAbortReason();
+			attachRecoveryFailure(output, firstEventTimeoutError ?? error);
 			output.stopReason = abortTracker.wasCallerAbort() ? "aborted" : "error";
 			output.errorMessage =
 				firstEventTimeoutError?.message ??
@@ -762,7 +776,7 @@ async function createClient(
 			apiKey,
 			baseURL: baseUrl,
 			dangerouslyAllowBrowser: true,
-			maxRetries: options?.maxRetries ?? 5,
+			maxRetries: 0,
 			defaultHeaders: headers,
 			fetch: wrappedFetch,
 		}),

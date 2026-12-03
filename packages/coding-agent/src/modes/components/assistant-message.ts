@@ -193,7 +193,7 @@ export class AssistantMessageComponent extends Container {
 		// Check if aborted - show after partial content
 		// But only if there are no tool calls (tool execution components will show the error)
 		const hasToolCalls = message.content.some(c => c.type === "toolCall");
-		if (!hasToolCalls) {
+		if (!hasToolCalls || (message.recoveryId && message.stopReason === "error")) {
 			if (message.stopReason === "aborted") {
 				const abortMessage =
 					message.errorMessage && message.errorMessage !== "Request was aborted"
@@ -206,7 +206,12 @@ export class AssistantMessageComponent extends Container {
 				}
 				this.#contentContainer.addChild(new Text(theme.fg("warning", abortMessage), 0, 0));
 			} else if (message.stopReason === "error") {
-				const errorMsg = message.errorMessage || "Unknown error";
+				const fullError = message.errorMessage || "Unknown error";
+				const errorMsg = message.recoveryId
+					? message.recoveryFailure?.kind === "blocked"
+						? message.recoveryFailure.reason
+						: fullError.split(/\r?\n/, 1)[0]
+					: fullError;
 				this.#contentContainer.addChild(new Spacer(1));
 				this.#contentContainer.addChild(new Text(theme.fg("error", `Error: ${errorMsg}`), 0, 0));
 			}

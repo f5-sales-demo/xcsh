@@ -44,6 +44,8 @@ import { normalizeToolCallId, resolveCacheRetention } from "../utils";
 import { AssistantMessageEventStream } from "../utils/event-stream";
 import { appendRawHttpRequestDumpFor400, type RawHttpRequestDump, withHttpStatus } from "../utils/http-inspector";
 import { parseStreamingJson } from "../utils/json-parse";
+import { retryProviderRequest } from "../utils/provider-retry";
+import { attachRecoveryFailure } from "../utils/recovery";
 import { transformMessages } from "./transform-messages";
 
 export interface BedrockOptions extends StreamOptions {
@@ -96,6 +98,7 @@ export const streamBedrock: StreamFunction<"bedrock-converse-stream"> = (
 		let rawRequestDump: RawHttpRequestDump | undefined;
 
 		const config: BedrockRuntimeClientConfig = {
+			maxAttempts: 1,
 			region: options.region,
 			profile: options.profile,
 		};
@@ -156,7 +159,10 @@ export const streamBedrock: StreamFunction<"bedrock-converse-stream"> = (
 			};
 			const command = new ConverseStreamCommand(commandInput);
 
-			const response = await client.send(command, { abortSignal: options.signal });
+			const response = await retryProviderRequest(() => client.send(command, { abortSignal: options.signal }), {
+				recovery: options.recovery,
+				signal: options.signal,
+			});
 			await options.onResponse?.(
 				{
 					status: response.$metadata.httpStatusCode ?? 200,
@@ -214,6 +220,7 @@ export const streamBedrock: StreamFunction<"bedrock-converse-stream"> = (
 				delete (block as Block).index;
 				delete (block as Block).partialJson;
 			}
+			attachRecoveryFailure(output, error);
 			output.stopReason = options.signal?.aborted ? "aborted" : "error";
 			const baseMessage = error instanceof Error ? error.message : JSON.stringify(error);
 			// Enrich error with thinking block diagnostics for signature-related failures

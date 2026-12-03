@@ -26,6 +26,8 @@ import type {
 } from "../types";
 import { AssistantMessageEventStream } from "../utils/event-stream";
 import { finalizeErrorMessage, type RawHttpRequestDump } from "../utils/http-inspector";
+import { retryProviderRequest } from "../utils/provider-retry";
+import { attachRecoveryFailure } from "../utils/recovery";
 import type { GoogleThinkingLevel } from "./google-gemini-cli";
 import {
 	convertMessages,
@@ -124,7 +126,10 @@ export const streamGoogleVertex: StreamFunction<"google-vertex"> = (
 				url: googleVertexRequestUrl(model.id, project, location),
 				body: params,
 			};
-			const googleStream = await client.models.generateContentStream(params);
+			const googleStream = await retryProviderRequest(() => client.models.generateContentStream(params), {
+				recovery: options?.recovery,
+				signal: options?.signal,
+			});
 
 			stream.push({ type: "start", partial: output });
 			let currentBlock: TextContent | ThinkingContent | null = null;
@@ -321,6 +326,7 @@ export const streamGoogleVertex: StreamFunction<"google-vertex"> = (
 					delete (block as { index?: number }).index;
 				}
 			}
+			attachRecoveryFailure(output, error);
 			output.stopReason = options?.signal?.aborted ? "aborted" : "error";
 			output.errorMessage = await finalizeErrorMessage(error, rawRequestDump);
 			output.duration = Date.now() - startTime;
@@ -361,7 +367,7 @@ export function buildGoogleVertexClientOptions(
 		location,
 		apiVersion: API_VERSION,
 		googleAuthOptions: accessToken ? { authClient: createGoogleVertexAuthClient(accessToken) } : undefined,
-		httpOptions: buildHttpOptions(model),
+		httpOptions: { ...buildHttpOptions(model), retryOptions: { attempts: 1 } },
 	};
 }
 

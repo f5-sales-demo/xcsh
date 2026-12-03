@@ -10,6 +10,7 @@ import {
 	type ToolResultMessage,
 	validateToolArguments,
 } from "@f5-sales-demo/pi-ai";
+import { classifyRecoveryFailure, RecoveryState, raceRecoveryAbort } from "@f5-sales-demo/pi-ai/utils/recovery";
 import { logger } from "@f5-sales-demo/pi-utils";
 import { LiveSteeringChannel } from "./live-steering";
 import emptyToolSuccess from "./prompts/empty-tool-success.md" with { type: "text" };
@@ -376,7 +377,7 @@ async function runLoop(
 ): Promise<void> {
 	const completedTools = new Map<string, ToolResultMessage>();
 	const toolKey = (call: Extract<AssistantMessage["content"][number], { type: "toolCall" }>) =>
-		JSON.stringify([config.model.provider, config.model.api, config.model.id, call.id, call.name, call.arguments]);
+		JSON.stringify([call.id, call.name, call.arguments]);
 	const priorCalls = new Map<string, string>();
 	for (const message of currentContext.messages) {
 		if (
@@ -391,7 +392,7 @@ async function runLoop(
 			if (key) completedTools.set(key, message);
 		}
 	}
-	let recoveryAttempts = 0;
+	let recovery: RecoveryState | undefined;
 	let recoveryToolChoiceServed = false;
 	let recoveryToolChoice: { value: AgentLoopConfig["toolChoice"] } | undefined;
 	let firstTurn = true;
@@ -432,6 +433,15 @@ async function runLoop(
 				const selectedToolChoice = recoveryToolChoice
 					? recoveryToolChoice.value
 					: (config.getToolChoice?.() ?? config.toolChoice);
+				const recoveryOptions = config.getRecoveryOptions?.() ?? config.recoveryOptions;
+				recovery ??= new RecoveryState({
+					...recoveryOptions,
+					isEnabled: config.getRecoveryOptions ? () => config.getRecoveryOptions!().enabled ?? true : undefined,
+					maxRetries: recoveryOptions?.maxRetries ?? config.maxRetries,
+					provider: config.model.provider,
+					api: config.model.api,
+					onStatus: status => stream.push({ type: "recovery_status", status }),
+				});
 
 				// Offer opt-in, plain user steering to the active provider without consuming other message kinds.
 				const live =
@@ -486,7 +496,9 @@ async function runLoop(
 							},
 							getToolChoice: undefined,
 							toolChoice: selectedToolChoice,
-							...(streamingDispatch ? { maxRetries: Math.max(0, 2 - recoveryAttempts) } : {}),
+							recovery,
+							maxRetries: Math.max(0, recovery.options.maxRetries - recovery.counters.stream),
+							onRecoveryStatus: status => stream.push({ type: "recovery_status", status }),
 						},
 						responseSignal,
 						stream,
@@ -508,17 +520,33 @@ async function runLoop(
 									...sanitizedForcedToolMessage(config.model, signal?.aborted ? "aborted" : "error"),
 									errorMessage: String(error),
 								};
+					message.content = lastCheckpoint?.content ?? [];
+					message.providerPayload = lastCheckpoint?.providerPayload;
+					message.recoveryFailure = classifyRecoveryFailure(error, "connection");
+					message.recoveryId = recovery.id;
 					const ownedIndex = currentContext.messages.findIndex(
 						(m, index) =>
 							index >= responseStartIndex && m.role === "assistant" && m.timestamp === message.timestamp,
 					);
 					if (ownedIndex >= 0) currentContext.messages[ownedIndex] = message;
 					else currentContext.messages.push(message);
-					stream.push({ type: "message_end", message });
+					if (
+						recovery.canRetry(message.recoveryFailure, recovery.layerForFailure(message.recoveryFailure), signal)
+					)
+						recovery.deferOutput(message);
+					stream.push(
+						recovery.canRetry(message.recoveryFailure, recovery.layerForFailure(message.recoveryFailure), signal)
+							? {
+									type: "message_recovery",
+									message: { ...message, content: [], stopReason: "stop", errorMessage: undefined },
+								}
+							: { type: "message_end", message },
+					);
 				}
 				newMessages.push(retainedAssistant(message));
 				if (message.stopReason !== "error" && message.stopReason !== "aborted") {
-					recoveryAttempts = 0;
+					recovery.settle();
+					recovery = undefined;
 					recoveryToolChoice = undefined;
 					recoveryToolChoiceServed = false;
 					const required = exactToolName(selectedToolChoice);
@@ -527,6 +555,20 @@ async function runLoop(
 						message.content.filter(
 							(c): c is Extract<AssistantMessage["content"][number], { type: "toolCall" }> =>
 								c.type === "toolCall" && (!required || c.name === required),
+						),
+					);
+				}
+				if (
+					!streamingDispatch &&
+					message.stopReason === "error" &&
+					message.recoveryFailure &&
+					recovery?.canRetry(message.recoveryFailure, recovery.layerForFailure(message.recoveryFailure), signal)
+				) {
+					scheduler.admit(
+						message,
+						retainedAssistant(message).content.filter(
+							(c): c is Extract<AssistantMessage["content"][number], { type: "toolCall" }> =>
+								c.type === "toolCall",
 						),
 					);
 				}
@@ -551,16 +593,38 @@ async function runLoop(
 				}
 				const steeringMessagesFromExecution = executionResult.steeringMessages;
 
-				if (streamingDispatch && message.interruption && message.stopReason === "error" && !signal?.aborted) {
+				if (recovery && message.stopReason === "error" && !signal?.aborted) {
 					recoveryToolChoiceServed ||= !!exactToolName(selectedToolChoice) && dispatchedResults.length > 0;
-					if (recoveryToolChoiceServed) message.interruption.toolChoiceServed = true;
-					recoveryAttempts += message.interruption.providerRetriesConsumed;
-					if (recoveryAttempts < 2) {
-						recoveryAttempts += 1;
+					if (recoveryToolChoiceServed && message.interruption) message.interruption.toolChoiceServed = true;
+					const failure =
+						message.recoveryFailure ??
+						classifyRecoveryFailure({
+							message: message.errorMessage,
+							providerFailureCode: message.providerFailureCode,
+						});
+					if (recovery.canRetry(failure, recovery.layerForFailure(failure), signal)) {
+						let recovered = false;
 						try {
-							await recoveryBackoff(500 * recoveryAttempts, signal);
-						} catch {
-							message.stopReason = "aborted";
+							recovered = await recovery.retry(failure, recovery.layerForFailure(failure), signal);
+							if (recovered && config.beforeRecoveryRetry)
+								await raceRecoveryAbort(config.beforeRecoveryRetry(message), signal);
+							const next = config.getRecoveryModel?.();
+							if (next) {
+								config.model = next.model;
+								config.reasoning = next.reasoning;
+								recovery.options.provider = next.model.provider;
+								recovery.options.api = next.model.api;
+							}
+						} catch (error) {
+							message.stopReason = signal?.aborted ? "aborted" : "error";
+							if (!signal?.aborted) {
+								message.errorMessage = error instanceof Error ? error.message : String(error);
+								message.recoveryFailure = {
+									kind: "blocked",
+									stage: "stream",
+									reason: "Recovery blocked: continuation could not be prepared",
+								};
+							}
 							const retained = retainedAssistant(message);
 							const index = newMessages.findIndex(
 								m => m.role === "assistant" && m.timestamp === message.timestamp,
@@ -570,9 +634,22 @@ async function runLoop(
 								m => m.role === "assistant" && m.timestamp === message.timestamp,
 							);
 							if (contextIndex >= 0) currentContext.messages[contextIndex] = retained;
-							stream.push({ type: "message_end", message: retained });
 						}
-						if (!signal?.aborted) {
+						if (recovered && !signal?.aborted) {
+							recovery.takeDeferredOutput(message);
+							const confirmed = {
+								...retainedAssistant(message),
+								stopReason: "toolUse" as const,
+								errorMessage: undefined,
+							};
+							const retain = confirmed.content.length > 0;
+							for (const list of [currentContext.messages, newMessages]) {
+								const index = list.findIndex(m => m.role === "assistant" && m.timestamp === message.timestamp);
+								if (index >= 0) {
+									if (retain) list[index] = confirmed;
+									else list.splice(index, 1);
+								}
+							}
 							pendingMessages = steeringMessagesFromExecution ?? ((await config.getSteeringMessages?.()) || []);
 							hasMoreToolCalls = true;
 							recoveryToolChoice = {
@@ -586,6 +663,14 @@ async function runLoop(
 					}
 				}
 				if (message.stopReason === "error" || message.stopReason === "aborted") {
+					if (steeringMessagesFromExecution?.length)
+						config.restoreSteeringMessages?.(steeringMessagesFromExecution);
+					message.recoveryId ??= recovery?.id;
+					recovery?.settle(
+						message.stopReason === "aborted"
+							? { kind: "interrupted", stage: "stream", reason: "Request interrupted" }
+							: (message.recoveryFailure ?? recoveryFailureForMessage(message)),
+					);
 					// Create placeholder tool results for any tool calls in the aborted message
 					// This maintains the tool_use/tool_result pairing that the API requires
 					type ToolCallContent = Extract<AssistantMessage["content"][number], { type: "toolCall" }>;
@@ -692,8 +777,11 @@ async function streamAssistantResponse(
 	const streamFunction = streamFn || streamSimple;
 
 	// Resolve API key (important for expiring tokens)
+	signal?.throwIfAborted();
 	const resolvedApiKey =
-		(config.getApiKey ? await config.getApiKey(config.model.provider) : undefined) || config.apiKey;
+		(config.getApiKey
+			? await raceRecoveryAbort(Promise.resolve(config.getApiKey(config.model.provider)), signal)
+			: undefined) || config.apiKey;
 
 	const dynamicToolChoice = config.getToolChoice?.();
 	const selectedToolChoice = dynamicToolChoice ?? config.toolChoice;
@@ -743,10 +831,7 @@ async function streamAssistantResponse(
 						completedContentIndices: failure.content.map((_c, i) => i),
 					};
 				context.messages.push(retainedAssistant(failure));
-				stream.push({
-					type: "message_end",
-					message: quietAssistant(failure, !!onCompletedCall, config.maxRetries ?? 2, signal),
-				});
+				stream.push(assistantEndEvent(failure, config, signal));
 				return failure;
 			}
 			if (buffered.message.stopReason === "aborted") {
@@ -757,13 +842,13 @@ async function streamAssistantResponse(
 			if (buffered.message.stopReason === "error") {
 				if (onCompletedCall && buffered.message.interruption) {
 					context.messages.push(retainedAssistant(buffered.message));
-					stream.push({
-						type: "message_end",
-						message: quietAssistant(buffered.message, !!onCompletedCall, config.maxRetries ?? 2, signal),
-					});
+					stream.push(assistantEndEvent(buffered.message, config, signal));
 					return buffered.message;
 				}
-				break;
+				const failure = { ...buffered.message, content: [] };
+				context.messages.push(failure);
+				stream.push(assistantEndEvent(failure, config, signal));
+				return failure;
 			}
 
 			const toolCalls = buffered.message.content.filter(content => content.type === "toolCall");
@@ -792,10 +877,7 @@ async function streamAssistantResponse(
 					errorMessage: "Required tool invocation failed after a completed call.",
 				};
 				context.messages.push(failure);
-				stream.push({
-					type: "message_end",
-					message: quietAssistant(failure, !!onCompletedCall, config.maxRetries ?? 2, signal),
-				});
+				stream.push(assistantEndEvent(failure, config, signal));
 				return failure;
 			}
 			if (attempt === 0 && buffered.message.stopReason === "length" && toolCalls.length === 0) continue;
@@ -824,6 +906,7 @@ async function streamAssistantResponse(
 	const completedIndices = new Set<number>();
 	let firstDeltaMarked = false;
 	let namedCallAdmitted = false;
+	let unsafeServerToolActivity = false;
 
 	for await (const event of response) {
 		if (!firstDeltaMarked && event.type === "text_delta") {
@@ -862,6 +945,12 @@ async function streamAssistantResponse(
 			stream.push({ type: "message_end", message: abortedMessage });
 			return abortedMessage;
 		}
+
+		if (["text_delta", "thinking_delta", "toolcall_end", "server_tool_end"].includes(event.type))
+			config.recovery?.activity();
+		if (event.type === "server_tool_start") unsafeServerToolActivity = true;
+		if (event.type === "toolcall_end" || event.type === "thinking_end" || event.type === "text_end")
+			completedIndices.add(event.contentIndex);
 
 		switch (event.type) {
 			case "start":
@@ -924,6 +1013,25 @@ async function streamAssistantResponse(
 			case "done":
 			case "error": {
 				const finalMessage = await response.result();
+				if (finalMessage.stopReason === "error") {
+					finalMessage.recoveryFailure ??= recoveryFailureForMessage(finalMessage);
+					if (unsafeServerToolActivity && finalMessage.recoveryFailure.kind !== "terminal")
+						finalMessage.recoveryFailure = {
+							...finalMessage.recoveryFailure,
+							kind: "blocked",
+							reason: "Recovery blocked: provider tool outcome cannot be safely replayed",
+						};
+					if (
+						!finalMessage.interruption &&
+						["transient", "connection"].includes(finalMessage.recoveryFailure.kind)
+					)
+						finalMessage.interruption = {
+							transport: "sse",
+							classification: "socket_closed",
+							providerRetriesConsumed: 0,
+							completedContentIndices: [...completedIndices],
+						};
+				}
 				if (addedPartial) {
 					context.messages[assistantIndex] = retainedAssistant(finalMessage);
 				} else {
@@ -932,10 +1040,7 @@ async function streamAssistantResponse(
 				if (!addedPartial) {
 					stream.push({ type: "message_start", message: { ...finalMessage } });
 				}
-				stream.push({
-					type: "message_end",
-					message: quietAssistant(finalMessage, !!onCompletedCall, config.maxRetries ?? 2, signal),
-				});
+				stream.push(assistantEndEvent(finalMessage, config, signal));
 				return finalMessage;
 			}
 		}
@@ -1292,32 +1397,48 @@ function retainedAssistant(message: AssistantMessage): AssistantMessage {
 	};
 }
 
-async function recoveryBackoff(delay: number, signal?: AbortSignal): Promise<void> {
-	signal?.throwIfAborted();
-	const { promise, resolve, reject } = Promise.withResolvers<void>();
-	const timer = setTimeout(resolve, delay);
-	const abort = () => reject(signal?.reason);
-	signal?.addEventListener("abort", abort, { once: true });
-	try {
-		await promise;
-		signal?.throwIfAborted();
-	} finally {
-		clearTimeout(timer);
-		signal?.removeEventListener("abort", abort);
+function assistantEndEvent(message: AssistantMessage, config: AgentLoopConfig, signal?: AbortSignal): AgentEvent {
+	if (message.stopReason === "error") {
+		message.recoveryFailure ??= recoveryFailureForMessage(message);
+		message.recoveryId = config.recovery?.id;
+		if (config.recovery && message.interruption?.providerRetriesConsumed)
+			config.recovery.counters.stream += message.interruption.providerRetriesConsumed;
+		if (
+			config.recovery?.canRetry(
+				message.recoveryFailure,
+				config.recovery.layerForFailure(message.recoveryFailure),
+				signal,
+			)
+		) {
+			config.recovery.deferOutput(message);
+			return {
+				type: "message_recovery",
+				message: { ...retainedAssistant(message), stopReason: "toolUse", errorMessage: undefined },
+			};
+		}
 	}
+	if (message.stopReason === "aborted") message.recoveryId = config.recovery?.id;
+	return { type: "message_end", message };
 }
 
-function quietAssistant(
+function recoveryFailureForMessage(
 	message: AssistantMessage,
-	streaming: boolean,
-	allowance: number,
-	signal?: AbortSignal,
-): AssistantMessage {
-	const recoverable =
-		streaming &&
-		message.stopReason === "error" &&
-		message.interruption &&
-		!signal?.aborted &&
-		message.interruption.providerRetriesConsumed < allowance;
-	return recoverable ? { ...retainedAssistant(message), stopReason: "toolUse", errorMessage: undefined } : message;
+): import("@f5-sales-demo/pi-ai/utils/recovery").RecoveryFailure {
+	const failure = classifyRecoveryFailure({
+		message: message.errorMessage,
+		providerFailureCode: message.providerFailureCode,
+	});
+	if (
+		!message.providerFailureCode &&
+		/Anthropic stream envelope error:|litellm\.MidStreamFallbackError/i.test(message.errorMessage ?? "")
+	)
+		return { ...failure, kind: "transient", stage: "stream", reason: "Response stream interrupted" };
+	if (message.interruption && !message.providerFailureCode)
+		return {
+			...failure,
+			kind: "transient",
+			transport: message.interruption.transport,
+			reason: "Response stream interrupted",
+		};
+	return failure;
 }

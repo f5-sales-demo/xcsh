@@ -267,8 +267,15 @@ export type AgentSessionEvent =
 			/** True when compaction was skipped for a benign reason (no model, no candidates, nothing to compact). */
 			skipped?: boolean;
 	  }
-	| { type: "auto_retry_start"; attempt: number; maxAttempts: number; delayMs: number; errorMessage: string }
-	| { type: "auto_retry_end"; success: boolean; attempt: number; finalError?: string }
+	| {
+			type: "auto_retry_start";
+			recoveryId?: string;
+			attempt: number;
+			maxAttempts: number;
+			delayMs: number;
+			errorMessage: string;
+	  }
+	| { type: "auto_retry_end"; recoveryId?: string; success: boolean; attempt: number; finalError?: string }
 	| { type: "retry_fallback_applied"; from: string; to: string; role: string }
 	| { type: "retry_fallback_succeeded"; model: string; role: string }
 	| { type: "ttsr_triggered"; rules: Rule[] }
@@ -650,6 +657,8 @@ export class AgentSession {
 	// Retry state
 	#retryAbortController: AbortController | undefined = undefined;
 	#retryAttempt = 0;
+	#recoveryStatus?: import("@f5-sales-demo/pi-ai/utils/recovery").RecoveryStatus;
+	#boundedRecovery?: import("@f5-sales-demo/pi-ai/utils/recovery").RecoveryStatus;
 	#retryPromise: Promise<void> | undefined = undefined;
 	#retryResolve: (() => void) | undefined = undefined;
 	#activeRetryFallback: ActiveRetryFallbackState | undefined = undefined;
@@ -833,6 +842,18 @@ export class AgentSession {
 		this.#resolveToolPolicyForModel = config.resolveToolPolicyForModel;
 		this.#contextProfileCollector =
 			config.contextProfileCollector ?? new ContextProfileCollector(this.settings.get("context.loadingMode"));
+		this.agent.setRecoveryOptionsProvider?.(() => ({
+			...this.settings.getGroup("retry"),
+			scope: this.#taskDepth > 0 ? "internal" : "sampling",
+		}));
+		this.agent.setRecoveryRetryHandler?.(async message => {
+			if (!this.model || Object.keys(this.#getRetryFallbackChains()).length === 0) return;
+			const selector = formatRetryFallbackSelector(this.model, this.thinkingLevel);
+			if (message.recoveryFailure?.retryAt !== undefined)
+				this.#modelRegistry.suppressSelector(selector, message.recoveryFailure.retryAt);
+			else this.#noteRetryFallbackCooldown(selector, undefined, message.errorMessage ?? "");
+			await this.#tryRetryModelFallback(selector);
+		});
 		this.#validateRetryFallbackChains();
 		this.#toolRegistry = config.toolRegistry ?? new Map();
 		this.#transformContext = config.transformContext ?? (messages => messages);
@@ -1564,6 +1585,40 @@ export class AgentSession {
 		const pendingCitationDelta = this.#pendingCitationDelta;
 		this.#pendingCitationDelta = undefined;
 		if (pendingCitationDelta) await this.#emitSessionEvent(pendingCitationDelta);
+		if (event.type === "recovery_status") {
+			const status = event.status;
+			this.#recoveryStatus = status.phase === "waiting" ? status : undefined;
+			if (status.phase === "completed" && this.#activeRetryFallback && this.model)
+				await this.#emitSessionEvent({
+					type: "retry_fallback_succeeded",
+					model: formatRetryFallbackSelector(this.model, this.thinkingLevel),
+					role: this.#activeRetryFallback.role,
+				});
+			if (status.phase === "waiting" && status.limit !== undefined) {
+				this.#boundedRecovery = status;
+				await this.#emitSessionEvent({
+					type: "auto_retry_start",
+					recoveryId: status.id,
+					attempt: status.attempt,
+					maxAttempts: status.limit,
+					delayMs: Math.max(0, (status.retryAt ?? Date.now()) - Date.now()),
+					errorMessage: status.reason ?? "Response stream interrupted",
+				});
+			} else if (
+				["completed", "exhausted", "interrupted", "blocked"].includes(status.phase) &&
+				this.#boundedRecovery?.id === status.id
+			) {
+				const prior = this.#boundedRecovery;
+				this.#boundedRecovery = undefined;
+				await this.#emitSessionEvent({
+					type: "auto_retry_end",
+					recoveryId: status.id,
+					success: status.phase === "completed",
+					attempt: prior.attempt,
+					finalError: status.reason,
+				});
+			}
+		}
 		const turnSettlementListeners = await this.#emitSessionEvent(displayEvent);
 
 		// `agent_end` is the provider-neutral completion boundary. Settle only
@@ -1900,7 +1955,7 @@ export class AgentSession {
 			}
 
 			// Check for retryable errors first (overloaded, rate limit, server errors)
-			if (this.#isRetryableError(msg)) {
+			if (!msg.recoveryId && this.#isRetryableError(msg)) {
 				const didRetry = await this.#handleRetryableError(msg);
 				if (didRetry) return; // Retry was initiated, don't proceed to compaction
 			}
@@ -3192,7 +3247,7 @@ export class AgentSession {
 
 	/** Current retry attempt (0 if not retrying) */
 	get retryAttempt(): number {
-		return this.#retryAttempt;
+		return this.#recoveryStatus?.attempt ?? this.#retryAttempt;
 	}
 
 	#toolAllowed(name: string): boolean {
@@ -7411,6 +7466,10 @@ export class AgentSession {
 	 * Cancel in-progress retry.
 	 */
 	abortRetry(): void {
+		if (this.#recoveryStatus) {
+			this.#promptGeneration++;
+			this.agent.abort();
+		}
 		this.#retryAbortController?.abort();
 		// Note: _retryAttempt is reset in the catch block of _autoRetry
 		this.#resolveRetry();
@@ -7445,7 +7504,7 @@ export class AgentSession {
 
 	/** Whether auto-retry is currently in progress */
 	get isRetrying(): boolean {
-		return this.#retryPromise !== undefined;
+		return this.#recoveryStatus !== undefined || this.#retryPromise !== undefined;
 	}
 
 	/** Whether auto-retry is enabled */
@@ -7458,6 +7517,7 @@ export class AgentSession {
 	 */
 	setAutoRetryEnabled(enabled: boolean): void {
 		this.settings.set("retry.enabled", enabled);
+		if (!enabled) this.abortRetry();
 	}
 
 	// =========================================================================
