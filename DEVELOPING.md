@@ -49,7 +49,7 @@ When developing features or refactoring codebase components using AI coding assi
 
 - **Governance alignment**: Follow rules defined in `AGENTS.md` and repository `.claude/governance.json`.
 - **Managed prompt isolation**: Do not build system prompts in code. Prompts live in static `.md` files under `packages/coding-agent/src/prompts/` and render using Handlebars (`prompt.render`).
-- **Codex rigor compliance**: All non-trivial PRs require systematic planning (`rigor-planner`), strict TDD verification, and completion auditing (`rigor-completion-auditor`).
+- **Engineering verification**: All non-trivial PRs require systematic planning, strict TDD verification, and completion auditing.
 
 ---
 
