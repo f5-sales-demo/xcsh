@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { $ } from "bun";
 import { markitNativeBundlePlugin } from "./markit-native-bundle";
 import { parseQmdSmokeOutput } from "./qmd-smoke-output";
+import { prototypeBuildDefines } from "./prototype-build-identity";
 import { vertexBuildDefines } from "./vertex-build-credentials";
 
 interface BinaryTarget {
@@ -99,7 +100,7 @@ async function buildBinary(target: BinaryTarget): Promise<void> {
 		root: repoRoot,
 		plugins: [markitNativeBundlePlugin(target.platform, target.arch)],
 		external: ["mupdf", "node-llama-cpp", "@node-llama-cpp/*"],
-		define: { PI_COMPILED: "true", ...vertexBuildDefines(Bun.env, true) },
+		define: { PI_COMPILED: "true", ...vertexBuildDefines(Bun.env, true), ...(await prototypeBuildDefines()) },
 		throw: false,
 	});
 	if (!result.success) {
