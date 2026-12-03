@@ -808,7 +808,7 @@ jobs:
         include:
           - os: macos-26-intel
             arch: x64
-          - os: macos-latest
+          - os: xcode-27
             arch: arm64
     runs-on: ${{ matrix.os }}
     env:
@@ -1374,7 +1374,7 @@ jobs:
         include:
           - os: macos-26-intel
             arch: x64
-          - os: macos-latest
+          - os: xcode-27
             arch: arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -1455,7 +1455,7 @@ jobs:
         include:
           - os: macos-26-intel
             arch: x64
-          - os: macos-latest
+          - os: xcode-27
             arch: arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -1583,7 +1583,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-latest, windows-latest]
+        os: [ubuntu-22.04, xcode-27, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

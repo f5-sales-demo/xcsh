@@ -32,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26-intel, macos-latest, windows-latest]
+        os: [macos-26-intel, xcode-27, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     needs: [toolchains]
