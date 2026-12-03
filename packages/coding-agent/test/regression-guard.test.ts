@@ -451,7 +451,7 @@ describe("CI installs selected Zig without a deprecated JavaScript action", () =
 	it("qualifies every native platform with the shared selection", async () => {
 		const workflow = await fs.readFile(path.join(import.meta.dir, "../../../.github/workflows/ci.yml"), "utf8");
 		const nativeJob = workflow.match(/\n {2}native:\n[\s\S]*?(?=\n {2}[a-z][a-z-]+:\n)/)?.[0] ?? "";
-		for (const os of ["ubuntu-24.04", "macos-26-intel", "macos-latest", "windows-latest"])
+		for (const os of ["ubuntu-24.04", "macos-26-intel", "xcode-27", "windows-latest"])
 			expect(nativeJob).toContain(os);
 		expect(nativeJob).toContain("uses: $/.github/actions/setup-zig");
 		expect(nativeJob).toContain("uses: $/.github/actions/setup-toolchains");
@@ -686,7 +686,7 @@ describe("protected CI enforces the macOS sibling-customer boundary", () => {
 		expect(matrices).toHaveLength(2);
 		for (const matrix of matrices) {
 			expect(matrix.filter(row => row.platform === "darwin" && row.arch === "arm64")).toEqual([
-				{ os: "macos-latest", platform: "darwin", arch: "arm64", sandbox_check: true },
+				{ os: "xcode-27", platform: "darwin", arch: "arm64", sandbox_check: true },
 			]);
 		}
 		expect(matrices[1]).toHaveLength(1);
