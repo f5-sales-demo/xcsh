@@ -44,6 +44,7 @@ import { loadPromptTemplates as loadPromptTemplatesInternal, type PromptTemplate
 import { Settings, type SkillsSettings } from "./config/settings";
 import { ContextProfileCollector } from "./context/profile";
 import { CursorExecHandlers } from "./cursor";
+import { createCustomToolContext } from "./extensibility/custom-tools/context";
 import { ProfileBuilder } from "./person-profile/builder";
 import { type MachineProfileService, machineProfileService } from "./person-profile/machine-profile";
 import { type PersonProfileService, personProfileService } from "./person-profile/service";
@@ -428,17 +429,6 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 }
 
 // Internal Helpers
-
-function createCustomToolContext(ctx: ExtensionContext): CustomToolContext {
-	return {
-		sessionManager: ctx.sessionManager,
-		modelRegistry: ctx.modelRegistry,
-		model: ctx.model,
-		isIdle: ctx.isIdle,
-		hasQueuedMessages: ctx.hasPendingMessages,
-		abort: ctx.abort,
-	};
-}
 
 function isCustomTool(tool: CustomTool | ToolDefinition): tool is CustomTool {
 	// To distinguish, we mark converted tools with a hidden symbol property.

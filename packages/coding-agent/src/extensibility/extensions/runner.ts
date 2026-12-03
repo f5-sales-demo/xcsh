@@ -526,6 +526,7 @@ export class ExtensionRunner {
 
 	createContext(): ExtensionContext {
 		const getModel = this.#getModel;
+		const getThinkingLevel = () => this.runtime.getThinkingLevel();
 		return {
 			ui: this.#uiContext,
 			getContextUsage: () => this.#getContextUsageFn(),
@@ -537,6 +538,9 @@ export class ExtensionRunner {
 			modelRegistry: this.modelRegistry,
 			get model() {
 				return getModel();
+			},
+			get thinkingLevel() {
+				return getThinkingLevel();
 			},
 			isIdle: () => this.#isIdleFn(),
 			abort: () => this.#abortFn(),
