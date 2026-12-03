@@ -20,17 +20,18 @@ runs:
         python3 "$scripts_root/scripts/resolve_toolchains.py" --require-existing \
           --output "$RUNNER_TEMP/xcsh-toolchains/toolchain-selection.json" \
           --github-output "$GITHUB_OUTPUT" --github-env "$GITHUB_ENV"
+    # Exclude transient tool binaries from Spotlight before cache restoration.
     - name: Restore selected bun installation
       if: contains(inputs.tools, 'bun')
       id: cache-bun
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ runner.temp }}/xcsh-tool-installations/bun-*
-        key: selected-bun-${{ runner.os }}-${{ runner.arch }}-${{ steps.selection.outputs.bun }}
+        path: ${{ runner.temp }}/xcsh-tool-installations.noindex/bun-*
+        key: selected-bun-noindex-${{ runner.os }}-${{ runner.arch }}-${{ steps.selection.outputs.bun }}
     - name: Install selected Bun
       if: contains(inputs.tools, 'bun')
       shell: bash
-      run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/install_selected_toolchain.py" bun --selection "$XCSH_TOOLCHAIN_SELECTION" --root "$RUNNER_TEMP/xcsh-tool-installations" --github-path "$GITHUB_PATH"
+      run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/install_selected_toolchain.py" bun --selection "$XCSH_TOOLCHAIN_SELECTION" --root "$RUNNER_TEMP/xcsh-tool-installations.noindex" --github-path "$GITHUB_PATH"
     - name: Install selected Rust
       if: contains(inputs.tools, 'rust')
       shell: bash
@@ -40,30 +41,30 @@ runs:
         if [[ -n "${RUST_TARGET:-}" ]]; then
           rustup target add "$RUST_TARGET" --toolchain "$RUSTUP_TOOLCHAIN"
         fi
-        python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/install_selected_toolchain.py" nextest --selection "$XCSH_TOOLCHAIN_SELECTION" --root "$RUNNER_TEMP/xcsh-tool-installations" --github-path "$GITHUB_PATH"
+        python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/install_selected_toolchain.py" nextest --selection "$XCSH_TOOLCHAIN_SELECTION" --root "$RUNNER_TEMP/xcsh-tool-installations.noindex" --github-path "$GITHUB_PATH"
     - name: Restore selected zig installation
       if: contains(inputs.tools, 'zig')
       id: cache-zig
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ runner.temp }}/xcsh-tool-installations/zig-*
-        key: selected-zig-${{ runner.os }}-${{ runner.arch }}-${{ steps.selection.outputs.zig }}
+        path: ${{ runner.temp }}/xcsh-tool-installations.noindex/zig-*
+        key: selected-zig-noindex-${{ runner.os }}-${{ runner.arch }}-${{ steps.selection.outputs.zig }}
     - name: Install selected Zig
       if: contains(inputs.tools, 'zig')
       shell: bash
-      run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/install_selected_toolchain.py" zig --selection "$XCSH_TOOLCHAIN_SELECTION" --root "$RUNNER_TEMP/xcsh-tool-installations" --github-path "$GITHUB_PATH"
+      run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/install_selected_toolchain.py" zig --selection "$XCSH_TOOLCHAIN_SELECTION" --root "$RUNNER_TEMP/xcsh-tool-installations.noindex" --github-path "$GITHUB_PATH"
     - name: Cache verified bun installation
       if: contains(inputs.tools, 'bun') && steps.cache-bun.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ runner.temp }}/xcsh-tool-installations/bun-*
-        key: selected-bun-${{ runner.os }}-${{ runner.arch }}-${{ steps.selection.outputs.bun }}
+        path: ${{ runner.temp }}/xcsh-tool-installations.noindex/bun-*
+        key: selected-bun-noindex-${{ runner.os }}-${{ runner.arch }}-${{ steps.selection.outputs.bun }}
     - name: Cache verified zig installation
       if: contains(inputs.tools, 'zig') && steps.cache-zig.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ runner.temp }}/xcsh-tool-installations/zig-*
-        key: selected-zig-${{ runner.os }}-${{ runner.arch }}-${{ steps.selection.outputs.zig }}
+        path: ${{ runner.temp }}/xcsh-tool-installations.noindex/zig-*
+        key: selected-zig-noindex-${{ runner.os }}-${{ runner.arch }}-${{ steps.selection.outputs.zig }}
     - name: Set up Node
       if: contains(inputs.tools, 'node')
       uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
