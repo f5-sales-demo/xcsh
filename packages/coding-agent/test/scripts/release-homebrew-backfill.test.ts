@@ -37,7 +37,7 @@ describe("release Homebrew backfill workflow contract", () => {
 		const workflow = await fs.readFile(workflowPath, "utf8");
 		expect(workflow).toContain("os: macos-26-intel");
 		expect(workflow).toContain("arch: x64");
-		expect(workflow).toContain("os: macos-latest");
+		expect(workflow).toContain("os: xcode-27");
 		expect(workflow).toContain("arch: arm64");
 		expect(workflow).not.toContain('          cd "$UAT_HOME"');
 		expect(workflow).toContain('sudo -H -u "$UAT_USER" env');

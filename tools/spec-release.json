@@ -1,22 +1,22 @@
 {
-	"version": "12.5.5",
-	"release_tag": "v12.5.5",
-	"target_commit": "43511107976d6fb7b9f47e7e94d0bd69f99e3a53",
+	"version": "12.5.6",
+	"release_tag": "v12.5.6",
+	"target_commit": "a72815e29f17e3e10929f6d4cee584636089b48d",
 	"assets": {
-		"api-catalog.json": "sha256:c4ce9ef99fc4d619a7f41dfe3cc5759ee5ed63bcdd966b3f6f3983534a8e6a83",
-		"concurrency_contracts.json": "sha256:6ff1660014e3de359409a4ebe769c6f0c9c6a927a3d63c13a75fa29d04c60cd4",
-		"enrichment-coverage.json": "sha256:28070014a256007e6c9a4a4829043668c91239f1f86c5aa28d8f579852ad2a7b",
-		"f5xc-api-specs-v12.5.5.zip": "sha256:170d3560579890f3bee3265250a96042ae097817d0b052c9d7b528dfb0cb5088",
+		"api-catalog.json": "sha256:89b25fbfeaf940b19554a08970fd5f2714e8b0a5ca35c034bcbec25d39004de2",
+		"concurrency_contracts.json": "sha256:d9963a3a3cc24e2c812b338cad6af3d24694d0d0ed95e30d58c5c5ef9e5f80ff",
+		"enrichment-coverage.json": "sha256:fc07ceabc5691eae9a8e6a88137c9fe51cad0ad9b27345312edf5eb33c62a452",
+		"f5xc-api-specs-v12.5.6.zip": "sha256:fb6dbdd28bc87ecbfabf779650e06b6410a8776c291e46cd9218ccc35be6f8d6",
 		"gcp-operational-health-v2.json": "sha256:3fe0708d3a602a2b8fc5c73aaa636e6843fd3ab755e500c44b80f2fd9d414f0e",
 		"gcp-operational-qualification-v2.json": "sha256:a908e8644fbc246382518f5632089cf44acffc1cbc147d0feb0c845345897b8b",
-		"index.json": "sha256:9d7dbd7377b9205978ca0b6559e6182e46333269210a477f270ac945423e4552",
-		"minimal-export-defaults.json": "sha256:d9279b38faf825c280510fc8efa530034d3656602ba01e354ce18a69091abb1d",
-		"openapi.json": "sha256:aecd8d22f49d884155783b55776dbba772047fd4ceeb759720a09c59663a34c4",
-		"smsv2_parity_manifest.json": "sha256:38bba5eb16791b6c794ef24892d2b1b36cec1e84e21092afa85c9354d8dbb007",
-		"smsv2-contract-manifest.json": "sha256:6c1ee8c59a30887ecaae265612bc1e92be3f08ebfe5030ed2a1e25fd775aeae8",
+		"index.json": "sha256:8e828267a2fefed02387c640ff0e868576589878983e8823919c2e642fd37425",
+		"minimal-export-defaults.json": "sha256:266a36e442d91f0aaa7ad7390d799eb40f1ebdf9eee10d1d6f21ddef69d3088e",
+		"openapi.json": "sha256:e7ace8f012d0532f6c2a0eb6815c61ad2c6666c578f3f3b1d10008cc91af5e24",
+		"smsv2_parity_manifest.json": "sha256:2ebaed6cf3d7c7f04cde9dc8df3a8d56781ecf5ca9f64ad6fc6e0a11bd0f61ae",
+		"smsv2-contract-manifest.json": "sha256:e48c230a1ebf72eff41a62e0ccfbb15c1da382475332d8559267a36e31ea8ef3",
 		"smsv2-contract.json": "sha256:26b482365c5eb039dbece5caffc5c9fb941c55f46f7289cd670624bf2e4e4d26",
 		"smsv2-evidence-receipt.json": "sha256:a19494cc47c42c539f9c7f329744a8a7676b9ab5864b69ced9975e1d16c456a6",
-		"upstream-contract-changes.json": "sha256:bd044c04d52a9551820224bdea1520848304a2e8e0bea2bbcc2e8d63bc65ec49",
-		"upstream-contract-removals.json": "sha256:f51f120ed8af796cefe464e5a0ddce57123d4de90df13fe26f2a68d7a6a91c36"
+		"upstream-contract-changes.json": "sha256:fb93ff3264837f21c269cbb5cb442c3197bceff13312186c0053dabfe9581c32",
+		"upstream-contract-removals.json": "sha256:10437c4b19f76a3a0709e27e8acdf82dfc7c06ca7a658c596d054b52cfc1e17e"
 	}
 }

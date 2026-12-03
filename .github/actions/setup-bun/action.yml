@@ -24,4 +24,4 @@ runs:
         fi
         python3 scripts/install_selected_toolchain.py bun \
           --selection "$XCSH_TOOLCHAIN_SELECTION" \
-          --root "$RUNNER_TEMP/xcsh-tool-installations" --github-path "$GITHUB_PATH"
+          --root "$RUNNER_TEMP/xcsh-tool-installations.noindex" --github-path "$GITHUB_PATH"

@@ -338,7 +338,8 @@ def main() -> None:
         msg = "RUNNER_TEMP is required for bounded tool cleanup"
         raise RuntimeError(msg)
     parent = Path(temporary).resolve()
-    root = parent / "xcsh-tool-installations"
+    # Keep Spotlight from indexing disposable binaries before reader-guarded removal.
+    root = parent / "xcsh-tool-installations.noindex"
     if not root.exists():
         return
     if root.is_symlink() or root.resolve().parent != parent:

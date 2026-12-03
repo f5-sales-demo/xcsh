@@ -40,9 +40,9 @@ test("CI installs cross targets into the repository-selected Rust toolchain", as
 test("current macOS ARM qualification and signing use the explicit supported route", async () => {
 	const source = await Bun.file(CI_WORKFLOW).text();
 	const workflow = parse(source) as WorkflowDocument;
-	expect(workflow.jobs?.["image-runtime"]?.strategy?.matrix?.os).toContain("macos-latest");
+	expect(workflow.jobs?.["image-runtime"]?.strategy?.matrix?.os).toContain("xcode-27");
 	const signer = workflow.jobs?.["build-sign-macos"]?.strategy?.matrix?.include?.find(row => row.arch === "arm64");
-	expect(signer?.os).toBe("macos-latest");
+	expect(signer?.os).toBe("xcode-27");
 	expect(source).toContain("Verify native Apple runner architecture");
 	expect(source).toContain("arm64:arm64|x64:x86_64");
 });
