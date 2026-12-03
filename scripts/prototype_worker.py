@@ -13,6 +13,7 @@ import tarfile
 import tempfile
 import time
 from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,7 @@ from prototype_support import (
     APP_NAME,
     BUNDLE_ID,
     TEAM,
+    WORKFLOW_FAILURES,
     _abort,
     atomic_json,
     canonical,
@@ -43,7 +45,7 @@ Json = dict[str, Any]
 Args = Sequence[PathLike]
 
 
-def owned(root: PathLike) -> Path:
+def owned(root: Path) -> Path:
     """Validate the exact marked scratch directory before using it."""
     root = Path(root).resolve(strict=True)
     marker = json.loads((root / "owner.json").read_text())
@@ -105,7 +107,7 @@ def require_idle(root: Path) -> None:
         )
 
 
-def prepare_runtime(tree: PathLike, tooling: PathLike) -> None:
+def prepare_runtime(tree: Path, tooling: Path) -> None:
     """Apply only identity/update instrumentation to older selected feature branches.
 
     Reject unknown compiler/update entry points; never silently ship an unprotected candidate.
@@ -195,7 +197,258 @@ def isolate_native(file: Path, tree: Path) -> None:
             temporary.unlink(missing_ok=True)
 
 
-def build(root: PathLike, config_path: PathLike) -> None:
+@dataclass
+class BuildContext:
+    """Private inputs shared by the sequential iMac build stages."""
+
+    root: Path
+    tree: Path
+    config: Json
+    identity: Json
+    env: dict[str, str]
+    bun: str
+    bun_version: str
+    native_version: str
+
+
+def prepare_build(root: Path, config: Json, source: Json) -> BuildContext:
+    """Create and bootstrap the task worktree before applying build instrumentation."""
+    identity = source["identity"]
+    tree = root / "worktree"
+    tree.mkdir()
+    extract_snapshot(root / "snapshot.tar.gz", tree, identity)
+    # A task-owned native Git worktree, independent of other iMac sessions.
+    run(["git", "init", "-q", tree])
+    run(["git", "-C", tree, "config", "user.name", "xcsh prototype snapshot"])
+    run(["git", "-C", tree, "config", "user.email", "prototype@example.invalid"])
+    run(["git", "-C", tree, "add", "--all"])
+    run(
+        [
+            "git",
+            "-C",
+            tree,
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "-qm",
+            "Captured development snapshot",
+        ]
+    )
+    bun = str(Path(config.get("bun", "/opt/homebrew/bin/bun")).expanduser())
+    expected = json.loads((tree / "package.json").read_text())[
+        "packageManager"
+    ].removeprefix("bun@")
+    actual = run([bun, "--version"]).decode().strip()
+    if actual != expected:
+        _abort(
+            RuntimeError,
+            f"Selected source requires Bun {expected}; configured iMac Bun is {actual}",
+        )
+    env = {
+        "HOME": str(Path.home()),
+        "PATH": str(Path(bun).parent)
+        + ":/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+        "TMPDIR": str(root),
+        "CI": "1",
+        "TARGET_PLATFORM": "darwin",
+        "TARGET_ARCH": "arm64",
+        "XCSH_PROTOTYPE_QUIET": "1",
+    }
+    run(["bash", "scripts/ci-bun-install.sh"], cwd=tree, env=env)
+    prepare_runtime(tree, root)
+    # Isolate candidate native extraction while preserving the normal xcsh profile/sessions.
+    native_package = tree / "packages/natives/package.json"
+    package = json.loads(native_package.read_text())
+    package["version"] += "-prototype." + identity["build_id"].lower()
+    native_package.write_text(json.dumps(package, indent=2) + "\n")
+    atomic_json(root / "identity.json", identity)
+    env.update(
+        {
+            "XCSH_BUILD_COMMIT": identity["base_commit"],
+            "XCSH_BUILD_BRANCH": "prototype/" + identity["build_id"],
+            "XCSH_PROTOTYPE_IDENTITY_FILE": str(root / "identity.json"),
+            "XCSH_VERTEX_OAUTH_CLIENT_ID": config["vertex"]["clientId"],
+            "XCSH_VERTEX_OAUTH_CLIENT_SECRET": config["vertex"]["clientSecret"],
+        }
+    )
+    return BuildContext(
+        root, tree, config, identity, env, bun, actual, package["version"]
+    )
+
+
+def build_natives(context: BuildContext) -> tuple[list[Path], str]:
+    """Compile, isolate, sign and notarize both native inputs before embedding."""
+    root, tree, config, env, bun = (
+        context.root,
+        context.tree,
+        context.config,
+        context.env,
+        context.bun,
+    )
+    run([bun, "scripts/ci-build-native.ts"], cwd=tree, env=env)
+    pi = tree / "packages/natives/native/pi_natives.darwin-arm64.node"
+    if not pi.is_file():
+        _abort(ValueError, "Source-matched ARM64 native build produced no addon")
+    markit = Path(
+        run(
+            [
+                bun,
+                "-e",
+                'import path from "node:path"; const sdk = Bun.resolveSync("@shiftlabs/markit", process.argv[1]); process.stdout.write(Bun.resolveSync("@shiftlabs/markit-darwin-arm64", path.dirname(sdk)))',
+                str(tree / "packages/coding-agent"),
+            ],
+            cwd=tree,
+            env=env,
+        ).decode()
+    )
+    native_paths = [pi, markit]
+    native_submission = root / "native-submission"
+    native_submission.mkdir()
+    for i, file in enumerate(native_paths):
+        isolate_native(file, tree)
+        if "arm64" not in run(["lipo", "-archs", file]).decode().split():
+            _abort(ValueError, "Native payload lacks ARM64 architecture")
+        sign(file, config)
+        verify_signature(file)
+        shutil.copyfile(file, native_submission / (f"{i}-" + file.name))
+    native_zip = root / "native-submission.zip"
+    run(["ditto", "-c", "-k", "--keepParent", native_submission, native_zip])
+    native_ticket = notarize(native_zip, config, root / "native-notary.json")
+    return native_paths, native_ticket
+
+
+def compile_candidate(context: BuildContext) -> Path:
+    """Reuse the resource compiler and verify its embedded candidate identity."""
+    tree, config, env, bun = context.tree, context.config, context.env, context.bun
+    identity = context.identity
+    # Native signatures (including vendor Markit) are finalized before embedding.
+    run(
+        [
+            bun,
+            "scripts/ci-release-build-binaries.ts",
+            "--platform",
+            "darwin",
+            "--arch",
+            "arm64",
+        ],
+        cwd=tree,
+        env=env,
+    )
+    binary = tree / "packages/coding-agent/binaries/xcsh-darwin-arm64"
+    sign(binary, config, tree / "scripts/entitlements.plist")
+    verify_signature(binary, entitlements=True)
+    if json.loads(run([binary, "--prototype-identity"], env=env)) != identity:
+        _abort(ValueError, "Compiled source identity differs from captured snapshot")
+    return binary
+
+
+def stage_app(
+    context: BuildContext, binary: Path, native_paths: list[Path]
+) -> tuple[Path, str]:
+    """Stage and notarize the separate prototype app using the release layout."""
+    root, tree, config, env, bun = (
+        context.root,
+        context.tree,
+        context.config,
+        context.env,
+        context.bun,
+    )
+    identity = context.identity
+    distribution = root / "distribution"
+    app = distribution / APP_NAME
+    macos, libexec = app / "Contents/MacOS", app / "Contents/libexec"
+    macos.mkdir(parents=True)
+    libexec.mkdir()
+    shutil.copyfile(binary, macos / "xcsh-darwin-arm64")
+    (macos / "xcsh-darwin-arm64").chmod(0o755)
+    for file in native_paths:
+        shutil.copyfile(file, libexec / file.name)
+        (libexec / file.name).chmod(0o755)
+    # Reuse the release plist/packaging layout; prototype identity stays distinct.
+    plist = run(
+        [
+            bun,
+            "-e",
+            'import {appInfoPlist} from "./scripts/ci-release-macos-app.ts"; process.stdout.write(appInfoPlist("arm64", "1.0.0"));',
+        ],
+        cwd=tree,
+        env=env,
+    )
+    info = plistlib.loads(plist)
+    info.update(
+        {
+            "CFBundleIdentifier": BUNDLE_ID,
+            "CFBundleName": "xcsh Prototype",
+            "CFBundleDisplayName": "xcsh Prototype",
+            "CFBundleVersion": "1.0.0",
+            "XCSHPrototypeBuildID": identity["build_id"],
+        }
+    )
+    (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
+    resources = app / "Contents/Resources"
+    resources.mkdir()
+    atomic_json(resources / "prototype.json", identity)
+    sign(app, config, tree / "scripts/entitlements.plist")
+    run(["codesign", "--verify", "--deep", "--strict", app])
+    app_zip = root / "app-submission.zip"
+    run(["ditto", "-c", "-k", "--keepParent", app, app_zip])
+    app_ticket = notarize(app_zip, config, root / "app-notary.json")
+    staple(app)
+    run(["spctl", "--assess", "--type", "execute", app])
+    return app, app_ticket
+
+
+def make_dmg(context: BuildContext, app: Path) -> tuple[Path, str]:
+    """Create, sign, notarize and staple the prototype distribution image."""
+    root, config = context.root, context.config
+    distribution = app.parent
+    dmg = root / "candidate.dmg"
+    run(
+        [
+            "hdiutil",
+            "create",
+            "-fs",
+            "HFS+",
+            "-format",
+            "UDZO",
+            "-volname",
+            "xcsh Prototype",
+            "-srcfolder",
+            distribution,
+            dmg,
+        ]
+    )
+    if config.get("keychain_password_file"):
+        unlock_keychain(config["keychain"], config["keychain_password_file"])
+    run(
+        [
+            "codesign",
+            "--force",
+            "--sign",
+            config["signing_identity"],
+            "--keychain",
+            config["keychain"],
+            "--timestamp",
+            dmg,
+        ]
+    )
+    dmg_ticket = notarize(dmg, config, root / "dmg-notary.json")
+    staple(dmg)
+    run(
+        [
+            "spctl",
+            "--assess",
+            "--type",
+            "open",
+            "--context",
+            "context:primary-signature",
+            dmg,
+        ]
+    )
+    return dmg, dmg_ticket
+
+
+def build(root: Path, config_path: Path) -> None:
     """Build, sign and notarize the selected source on an ARM64 Mac."""
     if sys.platform != "darwin" or os.uname().machine != "arm64":
         _abort(ValueError, "Prototype build host must be an ARM64 Mac")
@@ -218,194 +471,11 @@ def build(root: PathLike, config_path: PathLike) -> None:
             lock / "owner.json",
             {"pid": os.getpid(), "task": str(root), "started": time.time()},
         )
-        tree = root / "worktree"
-        tree.mkdir()
-        extract_snapshot(root / "snapshot.tar.gz", tree, identity)
-        # A task-owned native Git worktree, independent of other iMac sessions.
-        run(["git", "init", "-q", tree])
-        run(["git", "-C", tree, "config", "user.name", "xcsh prototype snapshot"])
-        run(["git", "-C", tree, "config", "user.email", "prototype@example.invalid"])
-        run(["git", "-C", tree, "add", "--all"])
-        run(
-            [
-                "git",
-                "-C",
-                tree,
-                "-c",
-                "core.hooksPath=/dev/null",
-                "commit",
-                "-qm",
-                "Captured development snapshot",
-            ]
-        )
-        bun = str(Path(config.get("bun", "/opt/homebrew/bin/bun")).expanduser())
-        expected = json.loads((tree / "package.json").read_text())[
-            "packageManager"
-        ].removeprefix("bun@")
-        actual = run([bun, "--version"]).decode().strip()
-        if actual != expected:
-            _abort(
-                RuntimeError,
-                f"Selected source requires Bun {expected}; configured iMac Bun is {actual}",
-            )
-        env = {
-            "HOME": str(Path.home()),
-            "PATH": str(Path(bun).parent)
-            + ":/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
-            "TMPDIR": str(root),
-            "CI": "1",
-            "TARGET_PLATFORM": "darwin",
-            "TARGET_ARCH": "arm64",
-            "XCSH_PROTOTYPE_QUIET": "1",
-        }
-        run(["bash", "scripts/ci-bun-install.sh"], cwd=tree, env=env)
-        prepare_runtime(tree, root)
-        # Isolate candidate native extraction while preserving the normal xcsh profile/sessions.
-        native_package = tree / "packages/natives/package.json"
-        package = json.loads(native_package.read_text())
-        package["version"] += "-prototype." + identity["build_id"].lower()
-        native_package.write_text(json.dumps(package, indent=2) + "\n")
-        atomic_json(root / "identity.json", identity)
-        env.update(
-            {
-                "XCSH_BUILD_COMMIT": identity["base_commit"],
-                "XCSH_BUILD_BRANCH": "prototype/" + identity["build_id"],
-                "XCSH_PROTOTYPE_IDENTITY_FILE": str(root / "identity.json"),
-                "XCSH_VERTEX_OAUTH_CLIENT_ID": config["vertex"]["clientId"],
-                "XCSH_VERTEX_OAUTH_CLIENT_SECRET": config["vertex"]["clientSecret"],
-            }
-        )
-        run([bun, "scripts/ci-build-native.ts"], cwd=tree, env=env)
-        pi = tree / "packages/natives/native/pi_natives.darwin-arm64.node"
-        if not pi.is_file():
-            _abort(ValueError, "Source-matched ARM64 native build produced no addon")
-        markit = Path(
-            run(
-                [
-                    bun,
-                    "-e",
-                    'import path from "node:path"; const sdk = Bun.resolveSync("@shiftlabs/markit", process.argv[1]); process.stdout.write(Bun.resolveSync("@shiftlabs/markit-darwin-arm64", path.dirname(sdk)))',
-                    str(tree / "packages/coding-agent"),
-                ],
-                cwd=tree,
-                env=env,
-            ).decode()
-        )
-        native_paths = [pi, markit]
-        native_submission = root / "native-submission"
-        native_submission.mkdir()
-        for i, file in enumerate(native_paths):
-            isolate_native(file, tree)
-            if "arm64" not in run(["lipo", "-archs", file]).decode().split():
-                _abort(ValueError, "Native payload lacks ARM64 architecture")
-            sign(file, config)
-            verify_signature(file)
-            shutil.copyfile(file, native_submission / (f"{i}-" + file.name))
-        native_zip = root / "native-submission.zip"
-        run(["ditto", "-c", "-k", "--keepParent", native_submission, native_zip])
-        native_ticket = notarize(native_zip, config, root / "native-notary.json")
-        # Native signatures (including vendor Markit) are finalized before embedding.
-        run(
-            [
-                bun,
-                "scripts/ci-release-build-binaries.ts",
-                "--platform",
-                "darwin",
-                "--arch",
-                "arm64",
-            ],
-            cwd=tree,
-            env=env,
-        )
-        binary = tree / "packages/coding-agent/binaries/xcsh-darwin-arm64"
-        sign(binary, config, tree / "scripts/entitlements.plist")
-        verify_signature(binary, entitlements=True)
-        if json.loads(run([binary, "--prototype-identity"], env=env)) != identity:
-            _abort(
-                ValueError, "Compiled source identity differs from captured snapshot"
-            )
-        distribution = root / "distribution"
-        app = distribution / APP_NAME
-        macos, libexec = app / "Contents/MacOS", app / "Contents/libexec"
-        macos.mkdir(parents=True)
-        libexec.mkdir()
-        shutil.copyfile(binary, macos / "xcsh-darwin-arm64")
-        (macos / "xcsh-darwin-arm64").chmod(0o755)
-        for file in native_paths:
-            shutil.copyfile(file, libexec / file.name)
-            (libexec / file.name).chmod(0o755)
-        # Reuse the release plist/packaging layout; prototype identity stays distinct.
-        plist = run(
-            [
-                bun,
-                "-e",
-                'import {appInfoPlist} from "./scripts/ci-release-macos-app.ts"; process.stdout.write(appInfoPlist("arm64", "1.0.0"));',
-            ],
-            cwd=tree,
-            env=env,
-        )
-        info = plistlib.loads(plist)
-        info.update(
-            {
-                "CFBundleIdentifier": BUNDLE_ID,
-                "CFBundleName": "xcsh Prototype",
-                "CFBundleDisplayName": "xcsh Prototype",
-                "CFBundleVersion": "1.0.0",
-                "XCSHPrototypeBuildID": identity["build_id"],
-            }
-        )
-        (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
-        atomic_json(app / "Contents/Resources.prototype.json", identity)
-        sign(app, config, tree / "scripts/entitlements.plist")
-        run(["codesign", "--verify", "--deep", "--strict", app])
-        app_zip = root / "app-submission.zip"
-        run(["ditto", "-c", "-k", "--keepParent", app, app_zip])
-        app_ticket = notarize(app_zip, config, root / "app-notary.json")
-        staple(app)
-        run(["spctl", "--assess", "--type", "execute", app])
-        dmg = root / "candidate.dmg"
-        run(
-            [
-                "hdiutil",
-                "create",
-                "-fs",
-                "HFS+",
-                "-format",
-                "UDZO",
-                "-volname",
-                "xcsh Prototype",
-                "-srcfolder",
-                distribution,
-                dmg,
-            ]
-        )
-        if config.get("keychain_password_file"):
-            unlock_keychain(config["keychain"], config["keychain_password_file"])
-        run(
-            [
-                "codesign",
-                "--force",
-                "--sign",
-                config["signing_identity"],
-                "--keychain",
-                config["keychain"],
-                "--timestamp",
-                dmg,
-            ]
-        )
-        dmg_ticket = notarize(dmg, config, root / "dmg-notary.json")
-        staple(dmg)
-        run(
-            [
-                "spctl",
-                "--assess",
-                "--type",
-                "open",
-                "--context",
-                "context:primary-signature",
-                dmg,
-            ]
-        )
+        context = prepare_build(root, config, source)
+        native_paths, native_ticket = build_natives(context)
+        binary = compile_candidate(context)
+        app, app_ticket = stage_app(context, binary, native_paths)
+        dmg, dmg_ticket = make_dmg(context, app)
         records = [
             {"path": str(file.relative_to(app)), "sha256": digest(file)}
             for file in sorted(app.rglob("*"))
@@ -418,7 +488,7 @@ def build(root: PathLike, config_path: PathLike) -> None:
             "bundle_id": BUNDLE_ID,
             "dmg_sha256": digest(dmg),
             "files": records,
-            "native_version": package["version"],
+            "native_version": context.native_version,
             "notarization": {
                 "native": native_ticket,
                 "app": app_ticket,
@@ -438,7 +508,7 @@ def build(root: PathLike, config_path: PathLike) -> None:
                     }
                 )
             ).hexdigest(),
-            "bun": actual,
+            "bun": context.bun_version,
             "gates": {
                 "artifact_ready": True,
                 "macbook_smoke": False,
@@ -517,6 +587,6 @@ if __name__ == "__main__":
         )
     try:
         main()
-    except (Exception, KeyboardInterrupt) as error:  # noqa: BLE001 - SSH worker failure boundary.
+    except (*WORKFLOW_FAILURES, KeyboardInterrupt) as error:
         print(f"Prototype worker: {error}", file=sys.stderr)
         sys.exit(1)

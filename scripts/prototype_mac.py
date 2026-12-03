@@ -15,12 +15,13 @@ import tempfile
 import time
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, cast
 
 from prototype_support import (
     APP_NAME,
     BUNDLE_ID,
     TEAM,
+    WORKFLOW_FAILURES,
     _abort,
     atomic_json,
     canonical,
@@ -58,9 +59,16 @@ EXPORT_FILES = {
 class Remote:
     """Transport exact commands and task-owned artifacts over SSH."""
 
-    def __init__(self, host: str, helper: PathLike) -> None:
+    def __init__(self, host: str, helper: Path) -> None:
         """Initialize the requested SSH route and transport helper."""
-        self.host, self.helper, self.root = host, helper, None
+        self.host, self.helper = host, helper
+        self.root: str | None = None
+
+    def task_root(self) -> str:
+        """Require a started task before transporting task artifacts."""
+        if self.root is None:
+            _abort(RuntimeError, "Remote task has not been started")
+        return cast("str", self.root)
 
     def call(
         self,
@@ -127,31 +135,33 @@ with tarfile.open(fileobj=io.BytesIO(sys.stdin.buffer.read()),mode="r:") as arch
  if len(members)!=len(allowed) or any(not m.isfile() or m.name not in allowed for m in members) or len({m.name for m in members})!=len(members): raise ValueError("Unsafe task payload")
  archive.extractall(root,members=members,filter="data")
 """
-        self.call(["python3", "-c", code, self.root, *sorted(allowed)], input_data=data)
+        self.call(
+            ["python3", "-c", code, self.task_root(), *sorted(allowed)], input_data=data
+        )
 
     def action(self, name: str, *args: str) -> bytes:
         """Invoke a worker operation within the owned remote task."""
         return self.call(
             [
                 "python3",
-                self.root + "/prototype_worker.py",
+                self.task_root() + "/prototype_worker.py",
                 name,
                 "--root",
-                self.root,
+                self.task_root(),
                 *args,
             ]
         )
 
-    def export(self, target: PathLike, kind: str = "results") -> None:
+    def export(self, target: Path, kind: str = "results") -> None:
         """Retrieve only the requested source or build result files."""
         with Path(target).open("wb") as stream:
             self.call(
                 [
                     "python3",
-                    self.root + "/prototype_worker.py",
+                    self.task_root() + "/prototype_worker.py",
                     "export",
                     "--root",
-                    self.root,
+                    self.task_root(),
                     "--kind",
                     kind,
                 ],
@@ -165,7 +175,7 @@ with tarfile.open(fileobj=io.BytesIO(sys.stdin.buffer.read()),mode="r:") as arch
             self.root = None
 
 
-def unpack_export(archive_path: PathLike, target: PathLike) -> None:
+def unpack_export(archive_path: Path, target: Path) -> None:
     """Validate and unpack an exported candidate into task-owned scratch."""
     with tarfile.open(archive_path, "r:") as archive:
         members = archive.getmembers()
@@ -176,7 +186,7 @@ def unpack_export(archive_path: PathLike, target: PathLike) -> None:
         archive.extractall(target, members=members, filter="data")
 
 
-def candidate_receipt(directory: PathLike) -> Json:
+def candidate_receipt(directory: Path) -> Json:
     """Require complete artifact provenance and the transferred DMG hash."""
     receipt = json.loads((directory / "receipt.json").read_text())
     validate_identity(receipt["identity"])
@@ -196,7 +206,7 @@ def candidate_receipt(directory: PathLike) -> Json:
     return receipt
 
 
-def verify_app(app: PathLike, receipt: Json) -> None:
+def verify_app(app: Path, receipt: Json) -> None:
     """Verify the sealed app and every file against its receipt."""
     expected = {r["path"]: r["sha256"] for r in receipt["files"]}
     actual = {str(file.relative_to(app)) for file in app.rglob("*") if file.is_file()}
@@ -223,7 +233,7 @@ def verify_app(app: PathLike, receipt: Json) -> None:
     run(["spctl", "--assess", "--type", "execute", app])
 
 
-def smoke(binary: PathLike, receipt: Json, scratch: PathLike) -> None:
+def smoke(binary: Path, receipt: Json, scratch: Path) -> None:
     """Exercise compiled resources, embedded natives and the native helper."""
     env = os.environ.copy()
     env.update(
@@ -290,7 +300,7 @@ def smoke(binary: PathLike, receipt: Json, scratch: PathLike) -> None:
         verify_signature(file)
 
 
-def install(directory: PathLike, scratch: PathLike) -> Json:
+def install(directory: Path, scratch: Path) -> Json:
     """Verify the distribution and installed app before running smoke checks."""
     receipt = candidate_receipt(directory)
     dmg = directory / "candidate.dmg"
@@ -328,13 +338,13 @@ def install(directory: PathLike, scratch: PathLike) -> Json:
     return receipt
 
 
-def active(directory: PathLike) -> bool:
+def active(directory: Path) -> bool:
     """Check for a process that still references a candidate app."""
     processes = run(["ps", "-axo", "command="]).decode()
     return str(directory / APP_NAME) in processes
 
 
-def managed_directory(store: PathLike, build_id: str) -> tuple[Path, Json]:
+def managed_directory(store: Path, build_id: str) -> tuple[Path, Json]:
     """Validate a packaged candidate inside its owned store."""
     if not re.fullmatch(r"\d{8}T\d{6}Z-[0-9a-f]{12}", build_id):
         _abort(ValueError, "Invalid candidate ID")
@@ -351,7 +361,7 @@ def managed_directory(store: PathLike, build_id: str) -> tuple[Path, Json]:
     return directory, receipt
 
 
-def retained_directory(store: PathLike, build_id: str) -> tuple[Path, Json]:
+def retained_directory(store: Path, build_id: str) -> tuple[Path, Json]:
     """Permit release of captured or failed candidates that never reached packaging."""
     if not re.fullmatch(r"\d{8}T\d{6}Z-[0-9a-f]{12}", build_id):
         _abort(ValueError, "Invalid candidate ID")
@@ -368,7 +378,7 @@ def retained_directory(store: PathLike, build_id: str) -> tuple[Path, Json]:
     return directory, manifest
 
 
-def prune(store: PathLike, selection: Json) -> None:
+def prune(store: Path, selection: Json) -> None:
     """Remove superseded clean candidates that have no active processes."""
     for file in store.iterdir():
         if not file.is_dir() or file.name in {
@@ -387,7 +397,7 @@ def prune(store: PathLike, selection: Json) -> None:
             _abort(RuntimeError, "Candidate cleanup failed")
 
 
-def launcher(store: PathLike, bin_dir: PathLike) -> None:
+def launcher(store: Path, bin_dir: Path) -> None:
     """Install an argument-preserving launcher without replacing unrelated work."""
     bin_dir.mkdir(parents=True, exist_ok=True)
     file = bin_dir / "xcsh-prototype"
@@ -418,8 +428,8 @@ os.execv(str(binary),[str(binary),*sys.argv[1:]])
         temporary.unlink(missing_ok=True)
 
 
-def main() -> None:
-    """Execute the explicitly selected workflow operation."""
+def parse_arguments() -> argparse.Namespace:
+    """Read workflow options and reject a missing source before creating scratch."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path)
     parser.add_argument("--source-host", default="local")
@@ -443,10 +453,276 @@ def main() -> None:
         default=Path.home() / ".codex/skills/cross-host-cli/scripts/safe-ssh-exec",
     )
     args = parser.parse_args()
+    if not args.source and not any(
+        (args.preflight, args.select, args.release, args.accept_feature)
+    ):
+        parser.error("--source is required")
+    return args
+
+
+def accept_feature(args: argparse.Namespace, store: Path) -> None:
+    """Bind an explicit feature assertion to the verified installed candidate."""
+    if not args.note:
+        _abort(
+            ValueError,
+            "--accept-feature requires --note describing the observed feature and acceptance",
+        )
+    directory, receipt = managed_directory(store, args.accept_feature)
+    verify_app(directory / APP_NAME, receipt)
+    if not receipt["gates"]["macbook_smoke"]:
+        _abort(
+            ValueError,
+            "Feature acceptance requires a verified MacBook candidate",
+        )
+    receipt["gates"]["feature_accepted"] = True
+    receipt["feature_acceptance"] = {
+        "identity": receipt["identity"],
+        "note": args.note,
+        "at": time.time(),
+        "actor": "owner assertion",
+    }
+    atomic_json(directory / "receipt.json", receipt)
+    print("Feature acceptance recorded for " + args.accept_feature)
+
+
+def release_candidate(args: argparse.Namespace, store: Path, selection: Json) -> None:
+    """Release only unselected, idle candidates and explicitly abandoned dirty source."""
+    directory, receipt = retained_directory(store, args.release)
+    if args.release in (
+        selection.get("current"),
+        selection.get("previous"),
+    ) or active(directory):
+        _abort(
+            ValueError,
+            "Cannot release a selected, rollback, or running candidate",
+        )
+    if receipt["identity"]["dirty"] and not args.abandon_source:
+        _abort(
+            ValueError,
+            "Dirty snapshot retention requires explicit --abandon-source before release",
+        )
+    shutil.rmtree(directory)
+    if directory.exists():
+        _abort(RuntimeError, "Release cleanup failed")
+    print("Released " + args.release)
+
+
+def selected_candidate(args: argparse.Namespace, store: Path) -> str:
+    """Revalidate a candidate before selecting it for launch."""
+    directory, receipt = managed_directory(store, args.select)
+    verify_app(directory / APP_NAME, receipt)
+    if not receipt["gates"]["macbook_smoke"]:
+        _abort(ValueError, "Cannot select an unverified candidate")
+    return str(args.select)
+
+
+def prepare_remote(
+    args: argparse.Namespace, store: Path, remotes: list[Remote]
+) -> Remote:
+    """Require real signing and notarization access before source capture."""
+    builder = Remote(args.build_host, args.ssh_helper)
+    remotes.append(builder)
+    builder.start()
+    print("Verifying iMac signing and notarization access", flush=True)
+    builder.action("preflight", "--config", args.config)
+    for name in ("preflight-failure.json", "preflight-failure.private.log"):
+        (store / name).unlink(missing_ok=True)
+    return builder
+
+
+def capture_source(
+    args: argparse.Namespace, scratch: Path, remotes: list[Remote]
+) -> Json:
+    """Capture local or SSH source and verify its transferred identity and hash."""
+    if args.source_host == "local":
+        identity = capture(args.source, scratch / "snapshot.tar.gz", args.include)
+    else:
+        source = Remote(args.source_host, args.ssh_helper)
+        remotes.append(source)
+        source.start()
+        flags = [arg for name in args.include for arg in ("--include", name)]
+        identity = json.loads(
+            source.action("capture", "--source", str(args.source), *flags)
+        )
+        source.export(scratch / "source-export.tar", "source")
+        unpack_export(scratch / "source-export.tar", scratch)
+    validate_identity(identity)
+    source_manifest = json.loads((scratch / "snapshot.tar.json").read_text())
+    if source_manifest["identity"] != identity:
+        _abort(
+            ValueError,
+            "Transferred source identity differs from capture",
+        )
+    verify_hash(scratch / "snapshot.tar.gz", source_manifest["archive_sha256"])
+    return identity
+
+
+def retain_source(store: Path, scratch: Path, identity: Json) -> Path:
+    """Move the single canonical source archive into its retained candidate directory."""
+    directory = store / identity["build_id"]
+    directory.mkdir(mode=0o700)
+    for name in ("snapshot.tar.gz", "snapshot.tar.json"):
+        shutil.move(scratch / name, directory / name)
+    atomic_json(
+        directory / "retention.json",
+        {
+            "owner": "xcsh prototype workflow",
+            "identity": identity,
+            "purpose": "canonical selected source and candidate/failure evidence",
+            "release_condition": "dirty source committed or explicitly abandoned; failed clean candidate reviewed and released",
+        },
+    )
+    return directory
+
+
+def compile_remote(
+    builder: Remote,
+    args: argparse.Namespace,
+    directory: Path,
+    scratch: Path,
+    identity: Json,
+) -> None:
+    """Build on the iMac and retrieve the candidate or minimum original failure evidence."""
+    payload = io.BytesIO()
+    with tarfile.open(fileobj=payload, mode="w") as archive:
+        for name in ("snapshot.tar.gz", "snapshot.tar.json"):
+            archive.add(directory / name, arcname=name, recursive=False)
+    builder.upload(payload.getvalue(), {"snapshot.tar.gz", "snapshot.tar.json"})
+    print(
+        "Building and notarizing " + identity["build_id"] + " on " + args.build_host,
+        flush=True,
+    )
+    try:
+        builder.action("build", "--config", args.config)
+    finally:
+        builder.export(scratch / "build-export.tar")
+        unpack_export(scratch / "build-export.tar", scratch)
+        # Keep the original canonical source, never replace it with an exported duplicate.
+        for name in EXPORT_FILES - {
+            "snapshot.tar.gz",
+            "snapshot.tar.json",
+        }:
+            if (scratch / name).exists():
+                shutil.move(scratch / name, directory / name)
+    candidate_receipt(directory)
+
+
+def preserve_failure(
+    store: Path,
+    directory: Path | None,
+    identity: Json | None,
+    scratch: Path,
+    remotes: list[Remote],
+    error: BaseException,
+) -> None:
+    """Keep the original failure and any failure to retrieve its remote evidence."""
+    if directory:
+        atomic_json(
+            directory / "failure.json",
+            {
+                "identity": identity,
+                "error": str(error),
+                "at": time.time(),
+                "release_condition": "failure reviewed; dirty source committed or explicitly abandoned",
+            },
+        )
+    elif remotes:
+        atomic_json(
+            store / "preflight-failure.json",
+            {
+                "owner": "xcsh prototype workflow",
+                "error": str(error),
+                "at": time.time(),
+                "release_condition": "remove when headless preflight succeeds or prototype setup is retired",
+            },
+        )
+        try:
+            remotes[0].export(scratch / "preflight-export.tar")
+            unpack_export(scratch / "preflight-export.tar", scratch)
+            if (scratch / "failure.private.log").exists():
+                shutil.move(
+                    scratch / "failure.private.log",
+                    store / "preflight-failure.private.log",
+                )
+        except WORKFLOW_FAILURES as export_error:
+            record = json.loads((store / "preflight-failure.json").read_text())
+            record["evidence_export_error"] = str(export_error)
+            atomic_json(store / "preflight-failure.json", record)
+
+
+def cleanup_remotes(remotes: list[Remote], store: Path) -> None:
+    """Verify remote task release and retain references for any unfinished cleanup."""
+    failures = []
+    for remote in reversed(remotes):
+        try:
+            remote.cleanup()
+        except WORKFLOW_FAILURES as error:
+            failures.append(
+                {
+                    "host": remote.host,
+                    "task": remote.root,
+                    "error": str(error),
+                }
+            )
+    if failures:
+        atomic_json(store / "cleanup-pending.json", failures)
+        _abort(
+            RuntimeError,
+            "Remote cleanup incomplete; see cleanup-pending.json",
+        )
+
+
+def execute_build(args: argparse.Namespace, store: Path) -> str | None:
+    """Coordinate capture, remote compilation and managed-MacBook acceptance."""
+    if sys.platform != "darwin" and not args.capture_only:
+        _abort(ValueError, "Initiate prototype installation from the managed MacBook")
+    if not args.ssh_helper.is_file():
+        _abort(
+            ValueError,
+            "Install the cross-host-cli skill and verify parity on each SSH host",
+        )
+    remotes: list[Remote] = []
+    directory: Path | None = None
+    identity: Json | None = None
+    with tempfile.TemporaryDirectory(prefix="xcsh-prototype-local-") as temporary:
+        scratch = Path(temporary)
+        try:
+            builder = (
+                None if args.capture_only else prepare_remote(args, store, remotes)
+            )
+            if args.preflight:
+                print("Headless signing and notarization preflight passed")
+                return None
+            identity = capture_source(args, scratch, remotes)
+            directory = retain_source(store, scratch, identity)
+            if args.capture_only:
+                print("Captured " + identity["build_id"] + ": " + str(directory))
+                return None
+            if builder is None:
+                _abort(RuntimeError, "A build host is required for compilation")
+            compile_remote(cast("Remote", builder), args, directory, scratch, identity)
+            print(
+                "Verifying signatures, stapling, embedded resources and helpers on the MacBook",
+                flush=True,
+            )
+            install(directory, scratch)
+            if not identity["dirty"]:
+                (directory / "snapshot.tar.gz").unlink()
+                (directory / "snapshot.tar.json").unlink()
+            return str(identity["build_id"])
+        except BaseException as error:
+            preserve_failure(store, directory, identity, scratch, remotes, error)
+            raise
+        finally:
+            cleanup_remotes(remotes, store)
+
+
+def main() -> None:
+    """Serialize store operations and select only verified candidate artifacts."""
+    args = parse_arguments()
     os.umask(0o077)
     store = args.store.expanduser().resolve()
     store.mkdir(parents=True, exist_ok=True, mode=0o700)
-    # Serialize selection, installation and pruning; never remove a live owner's lock.
     lock = store / ".workflow.lock"
     try:
         lock.mkdir(mode=0o700)
@@ -466,228 +742,18 @@ def main() -> None:
             else {}
         )
         if args.accept_feature:
-            if not args.note:
-                _abort(
-                    ValueError,
-                    "--accept-feature requires --note describing the observed feature and acceptance",
-                )
-            directory, receipt = managed_directory(store, args.accept_feature)
-            verify_app(directory / APP_NAME, receipt)
-            if not receipt["gates"]["macbook_smoke"]:
-                _abort(
-                    ValueError,
-                    "Feature acceptance requires a verified MacBook candidate",
-                )
-            receipt["gates"]["feature_accepted"] = True
-            receipt["feature_acceptance"] = {
-                "identity": receipt["identity"],
-                "note": args.note,
-                "at": time.time(),
-                "actor": "owner assertion",
-            }
-            atomic_json(directory / "receipt.json", receipt)
-            print("Feature acceptance recorded for " + args.accept_feature)
+            accept_feature(args, store)
             return
         if args.release:
-            directory, receipt = retained_directory(store, args.release)
-            if args.release in (
-                selection.get("current"),
-                selection.get("previous"),
-            ) or active(directory):
-                _abort(
-                    ValueError,
-                    "Cannot release a selected, rollback, or running candidate",
-                )
-            if receipt["identity"]["dirty"] and not args.abandon_source:
-                _abort(
-                    ValueError,
-                    "Dirty snapshot retention requires explicit --abandon-source before release",
-                )
-            shutil.rmtree(directory)
-            if directory.exists():
-                _abort(RuntimeError, "Release cleanup failed")
-            print("Released " + args.release)
+            release_candidate(args, store, selection)
             return
-        if args.select:
-            directory, receipt = managed_directory(store, args.select)
-            verify_app(directory / APP_NAME, receipt)
-            if not receipt["gates"]["macbook_smoke"]:
-                _abort(ValueError, "Cannot select an unverified candidate")
-            current = args.select
-        else:
-            if not args.source and not args.preflight:
-                parser.error("--source is required")
-            if sys.platform != "darwin" and not args.capture_only:
-                _abort(
-                    ValueError,
-                    "Initiate prototype installation from the managed MacBook",
-                )
-            if not args.ssh_helper.is_file():
-                _abort(
-                    ValueError,
-                    "Install the cross-host-cli skill and verify parity on each SSH host",
-                )
-            remotes, directory, identity = [], None, None
-            with tempfile.TemporaryDirectory(
-                prefix="xcsh-prototype-local-"
-            ) as temporary:
-                scratch = Path(temporary)
-                try:
-                    if not args.capture_only:
-                        builder = Remote(args.build_host, args.ssh_helper)
-                        remotes.append(builder)
-                        builder.start()
-                        print(
-                            "Verifying iMac signing and notarization access", flush=True
-                        )
-                        builder.action("preflight", "--config", args.config)
-                        for name in (
-                            "preflight-failure.json",
-                            "preflight-failure.private.log",
-                        ):
-                            (store / name).unlink(missing_ok=True)
-                        if args.preflight:
-                            print("Headless signing and notarization preflight passed")
-                            return
-                    if args.source_host == "local":
-                        identity = capture(
-                            args.source, scratch / "snapshot.tar.gz", args.include
-                        )
-                    else:
-                        source = Remote(args.source_host, args.ssh_helper)
-                        remotes.append(source)
-                        source.start()
-                        flags = [
-                            arg for name in args.include for arg in ("--include", name)
-                        ]
-                        identity = json.loads(
-                            source.action(
-                                "capture", "--source", str(args.source), *flags
-                            )
-                        )
-                        source.export(scratch / "source-export.tar", "source")
-                        unpack_export(scratch / "source-export.tar", scratch)
-                    validate_identity(identity)
-                    source_manifest = json.loads(
-                        (scratch / "snapshot.tar.json").read_text()
-                    )
-                    if source_manifest["identity"] != identity:
-                        _abort(
-                            ValueError,
-                            "Transferred source identity differs from capture",
-                        )
-                    verify_hash(
-                        scratch / "snapshot.tar.gz", source_manifest["archive_sha256"]
-                    )
-                    directory = store / identity["build_id"]
-                    directory.mkdir(mode=0o700)
-                    for name in ("snapshot.tar.gz", "snapshot.tar.json"):
-                        shutil.move(scratch / name, directory / name)
-                    atomic_json(
-                        directory / "retention.json",
-                        {
-                            "owner": "xcsh prototype workflow",
-                            "identity": identity,
-                            "purpose": "canonical selected source and candidate/failure evidence",
-                            "release_condition": "dirty source committed or explicitly abandoned; failed clean candidate reviewed and released",
-                        },
-                    )
-                    if args.capture_only:
-                        print(
-                            "Captured " + identity["build_id"] + ": " + str(directory)
-                        )
-                        return
-                    payload = io.BytesIO()
-                    with tarfile.open(fileobj=payload, mode="w") as archive:
-                        for name in ("snapshot.tar.gz", "snapshot.tar.json"):
-                            archive.add(directory / name, arcname=name, recursive=False)
-                    builder.upload(
-                        payload.getvalue(), {"snapshot.tar.gz", "snapshot.tar.json"}
-                    )
-                    print(
-                        "Building and notarizing "
-                        + identity["build_id"]
-                        + " on "
-                        + args.build_host,
-                        flush=True,
-                    )
-                    try:
-                        builder.action("build", "--config", args.config)
-                    finally:
-                        builder.export(scratch / "build-export.tar")
-                        unpack_export(scratch / "build-export.tar", scratch)
-                        # Keep the original canonical source, never replace it with an exported duplicate.
-                        for name in EXPORT_FILES - {
-                            "snapshot.tar.gz",
-                            "snapshot.tar.json",
-                        }:
-                            if (scratch / name).exists():
-                                shutil.move(scratch / name, directory / name)
-                    candidate_receipt(directory)
-                    print(
-                        "Verifying signatures, stapling, embedded resources and helpers on the MacBook",
-                        flush=True,
-                    )
-                    install(directory, scratch)
-                    current = identity["build_id"]
-                    if not identity["dirty"]:
-                        (directory / "snapshot.tar.gz").unlink()
-                        (directory / "snapshot.tar.json").unlink()
-                except BaseException as error:
-                    if directory:
-                        atomic_json(
-                            directory / "failure.json",
-                            {
-                                "identity": identity,
-                                "error": str(error),
-                                "at": time.time(),
-                                "release_condition": "failure reviewed; dirty source committed or explicitly abandoned",
-                            },
-                        )
-                    elif remotes:
-                        atomic_json(
-                            store / "preflight-failure.json",
-                            {
-                                "owner": "xcsh prototype workflow",
-                                "error": str(error),
-                                "at": time.time(),
-                                "release_condition": "remove when headless preflight succeeds or prototype setup is retired",
-                            },
-                        )
-                        try:
-                            remotes[0].export(scratch / "preflight-export.tar")
-                            unpack_export(scratch / "preflight-export.tar", scratch)
-                            if (scratch / "failure.private.log").exists():
-                                shutil.move(
-                                    scratch / "failure.private.log",
-                                    store / "preflight-failure.private.log",
-                                )
-                        except Exception as export_error:  # noqa: BLE001 - Preserve every retrieval failure.
-                            record = json.loads(
-                                (store / "preflight-failure.json").read_text()
-                            )
-                            record["evidence_export_error"] = str(export_error)
-                            atomic_json(store / "preflight-failure.json", record)
-                    raise
-                finally:
-                    failures = []
-                    for remote in reversed(remotes):
-                        try:
-                            remote.cleanup()
-                        except Exception as error:  # noqa: BLE001 - Account for every cleanup failure.
-                            failures.append(
-                                {
-                                    "host": remote.host,
-                                    "task": remote.root,
-                                    "error": str(error),
-                                }
-                            )
-                    if failures:
-                        atomic_json(store / "cleanup-pending.json", failures)
-                        _abort(
-                            RuntimeError,
-                            "Remote cleanup incomplete; see cleanup-pending.json",
-                        )
+        current = (
+            selected_candidate(args, store)
+            if args.select
+            else execute_build(args, store)
+        )
+        if current is None:
+            return
         previous = (
             selection.get("current")
             if selection.get("current") != current
@@ -714,6 +780,6 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     try:
         main()
-    except (Exception, KeyboardInterrupt) as error:  # noqa: BLE001 - CLI failure boundary.
+    except (*WORKFLOW_FAILURES, KeyboardInterrupt) as error:
         print(f"Prototype workflow: {error}", file=sys.stderr)
         sys.exit(1)

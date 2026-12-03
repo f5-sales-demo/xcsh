@@ -4,6 +4,8 @@ import importlib.util
 import io
 import json
 import os
+import plistlib
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -28,21 +30,25 @@ from prototype_support import (
 spec = importlib.util.spec_from_file_location(
     "prototype_mac", Path(__file__).resolve().parents[1] / "scripts/prototype_mac.py"
 )
+assert spec is not None
+assert spec.loader is not None
 workflow = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(workflow)
 spec = importlib.util.spec_from_file_location(
     "prototype_worker",
     Path(__file__).resolve().parents[1] / "scripts/prototype_worker.py",
 )
+assert spec is not None
+assert spec.loader is not None
 worker = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(worker)
 
 
 class SnapshotTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(prefix="prototype-test-")
-        self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name) / "source"
+        self.tmp_path = tempfile.mkdtemp(prefix="prototype-test-")
+        self.addCleanup(shutil.rmtree, self.tmp_path)
+        self.root = Path(self.tmp_path) / "source"
         self.root.mkdir()
         self.git("init", "-q")
         self.git("config", "user.name", "Prototype fixture")
@@ -60,16 +66,16 @@ class SnapshotTests(unittest.TestCase):
         return subprocess.check_output(["/usr/bin/git", "-C", str(self.root), *args])  # noqa: S603 - Owned Git fixture.
 
     def snap(self, selected=()):
-        out = Path(self.tmp.name) / "snapshot.tar.gz"
+        out = Path(self.tmp_path) / "snapshot.tar.gz"
         identity = capture(self.root, out, list(selected))
-        target = Path(self.tmp.name) / "unpacked"
+        target = Path(self.tmp_path) / "unpacked"
         target.mkdir(exist_ok=True)
         extract_snapshot(out, target, identity)
         return identity, target, out
 
     def test_committed_snapshot_is_reproducible(self):
         identity, target, _ = self.snap()
-        again = capture(self.root, Path(self.tmp.name) / "again.tar.gz", [])
+        again = capture(self.root, Path(self.tmp_path) / "again.tar.gz", [])
         self.assertFalse(identity["dirty"])
         self.assertEqual(identity["snapshot_sha256"], again["snapshot_sha256"])
         self.assertEqual((target / "feature.ts").read_text(), "original")
@@ -127,7 +133,7 @@ class SnapshotTests(unittest.TestCase):
                 (self.root / "feature.ts").write_text("concurrent edit")
             return original(*args)
 
-        out = Path(self.tmp.name) / "snapshot.tar.gz"
+        out = Path(self.tmp_path) / "snapshot.tar.gz"
         with (
             patch.object(support, "scan", racing),
             self.assertRaisesRegex(ValueError, "changed"),
@@ -141,7 +147,7 @@ class SnapshotTests(unittest.TestCase):
             info = tarfile.TarInfo("../escape")
             info.size = 4
             archive.addfile(info, io.BytesIO(b"oops"))
-        target = Path(self.tmp.name) / "malicious"
+        target = Path(self.tmp_path) / "malicious"
         target.mkdir()
         with self.assertRaises(ValueError):
             extract_snapshot(out, target, identity)
@@ -201,11 +207,11 @@ class SnapshotTests(unittest.TestCase):
             patch.object(workflow, "run", failing),
             self.assertRaisesRegex(RuntimeError, "stapling"),
         ):
-            workflow.install(self.root, Path(self.tmp.name))
+            workflow.install(self.root, Path(self.tmp_path))
         self.assertFalse(any(args[0] == "hdiutil" for args in calls))
 
     def test_launcher_preserves_working_directory_and_literal_arguments(self):
-        store = Path(self.tmp.name) / "candidate store"
+        store = Path(self.tmp_path) / "candidate store"
         store.mkdir()
         build_id = "20261203T000000Z-123456abcdef"
         directory = store / build_id
@@ -220,7 +226,7 @@ class SnapshotTests(unittest.TestCase):
             {"identity": {"build_id": build_id}, "gates": {"macbook_smoke": True}},
         )
         atomic_json(store / "selection.json", {"current": build_id})
-        bin_dir = Path(self.tmp.name) / "bin"
+        bin_dir = Path(self.tmp_path) / "bin"
         workflow.launcher(store, bin_dir)
         args = ["a b", "$(touch forbidden)", "`literal`", "quote'\"", "line\nnext"]
         result = json.loads(
@@ -233,7 +239,7 @@ class SnapshotTests(unittest.TestCase):
 
     def test_capture_only_and_failed_candidates_can_be_released_safely(self):
         identity, _, _ = self.snap()
-        store = Path(self.tmp.name) / "store"
+        store = Path(self.tmp_path) / "store"
         directory = store / identity["build_id"]
         directory.mkdir(parents=True)
         atomic_json(
@@ -247,7 +253,7 @@ class SnapshotTests(unittest.TestCase):
             workflow.retained_directory(store, "../outside")
 
     def test_timeout_stops_a_child_writer_before_cleanup(self):
-        written = Path(self.tmp.name) / "child-writes.txt"
+        written = Path(self.tmp_path) / "child-writes.txt"
         child_code = "import time,sys\nf=open(sys.argv[1],'a')\nwhile True:\n f.write('x');f.flush();time.sleep(0.03)\n"
         parent_code = "import subprocess,sys,time\nsubprocess.Popen([sys.executable,'-c',sys.argv[1],sys.argv[2]])\ntime.sleep(20)\n"
         with self.assertRaises(subprocess.TimeoutExpired):
@@ -260,14 +266,14 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(written.stat().st_size, size)
 
     def test_remote_cleanup_rejects_an_active_worker(self):
-        directory = Path(self.tmp.name)
+        directory = Path(self.tmp_path)
         atomic_json(directory / "worker-owner.json", {"pid": os.getpid()})
         with self.assertRaisesRegex(RuntimeError, "active"):
             worker.require_idle(directory)
         self.assertTrue(directory.exists())
 
     def test_native_signing_input_isolated_from_shared_hardlink(self):
-        cache = Path(self.tmp.name) / "shared-cache.node"
+        cache = Path(self.tmp_path) / "shared-cache.node"
         cache.write_bytes(b"original")
         file = self.root / "native.node"
         file.hardlink_to(cache)
@@ -277,8 +283,56 @@ class SnapshotTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             worker.isolate_native(cache, self.root)
 
+    def test_app_identity_uses_resources_directory_for_the_apple_seal(self):
+        identity, _, _ = self.snap()
+        root = Path(self.tmp_path) / "build"
+        root.mkdir()
+        binary = self.root / "candidate"
+        binary.write_bytes(b"compiled fixture")
+        native = self.root / "fixture.node"
+        native.write_bytes(b"native fixture")
+        context = worker.BuildContext(
+            root,
+            self.root,
+            {},
+            identity,
+            {},
+            "/fixture/bun",
+            "1.4.5",
+            "1.0.0-prototype",
+        )
+        release_plist = plistlib.dumps(
+            {
+                "CFBundleIdentifier": "com.f5.xcsh",
+                "CFBundleExecutable": "xcsh-darwin-arm64",
+            }
+        )
+
+        def command(args, **kwargs):
+            return release_plist if len(args) > 1 and args[1] == "-e" else b""
+
+        with (
+            patch.object(worker, "run", command),
+            patch.object(worker, "sign"),
+            patch.object(worker, "notarize", return_value="ticket"),
+            patch.object(worker, "staple"),
+        ):
+            app, ticket = worker.stage_app(context, binary, [native])
+        self.assertEqual(ticket, "ticket")
+        self.assertEqual(
+            json.loads((app / "Contents/Resources/prototype.json").read_text()),
+            identity,
+        )
+        self.assertFalse((app / "Contents/Resources.prototype.json").exists())
+        self.assertEqual(
+            plistlib.loads((app / "Contents/Info.plist").read_bytes())[
+                "CFBundleIdentifier"
+            ],
+            "com.f5.xcsh.prototype",
+        )
+
     def test_old_branch_runtime_adapter_preserves_feature_code(self):
-        tree = Path(self.tmp.name) / "old source"
+        tree = Path(self.tmp_path) / "old source"
         (tree / "scripts").mkdir(parents=True)
         (tree / "packages/coding-agent/src/cli").mkdir(parents=True)
         compiler = tree / "scripts/ci-release-build-binaries.ts"
@@ -291,7 +345,7 @@ class SnapshotTests(unittest.TestCase):
         update.write_text(
             "function update() {\n\tdeps.stdout(chalk.dim(`Current version: ${deps.currentVersion}`));\n}\n"
         )
-        tooling = Path(self.tmp.name) / "tooling"
+        tooling = Path(self.tmp_path) / "tooling"
         tooling.mkdir()
         (tooling / "prototype-identity.ts").write_text(
             "export const identity = true;\n"

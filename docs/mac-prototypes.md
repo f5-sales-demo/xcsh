@@ -100,7 +100,7 @@ profile. Neither code compilation nor source capture starts until preflight pass
 
 The iMac creates a private task-owned Git worktree from the filtered source.
 It reuses the release native build, standalone entry point, Markit bundle plugin,
-API/catalog generation, documentation indexes, stats/Office resources, plist
+API/catalog generation, documentation indices, stats/Office resources, plist
 layout and hardened-runtime entitlements. Older compatible feature branches
 receive a narrow identity/update adapter; unknown compiler or update entry points
 are rejected. The adapter hash is recorded separately from the original source

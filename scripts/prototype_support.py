@@ -28,7 +28,15 @@ Args = Sequence[PathLike]
 TEAM = "97ZYL78T5F"
 BUNDLE_ID = "com.f5.xcsh.prototype"
 APP_NAME = "xcsh Prototype.app"
-EVIDENCE_ROOT = None
+EVIDENCE_ROOT: Path | None = None
+WORKFLOW_FAILURES = (
+    OSError,
+    RuntimeError,
+    ValueError,
+    LookupError,
+    TypeError,
+    subprocess.SubprocessError,
+)
 BLOCKED_PARTS = {
     ".git",
     "node_modules",
@@ -101,7 +109,7 @@ def run(
     timeout: float = 3600,
 ) -> bytes:
     """Execute an argument array and retain minimum private failure output."""
-    process = subprocess.Popen(  # noqa: S603 - Trusted argv, no shell or credential arguments.
+    with subprocess.Popen(  # noqa: S603 - Trusted argv, no shell or credential arguments.
         [str(arg) for arg in argv],
         cwd=cwd,
         env=env,
@@ -109,39 +117,45 @@ def run(
         stdout=subprocess.PIPE if capture_output else None,
         stderr=subprocess.PIPE if capture_output else None,
         start_new_session=True,
-    )
-    owner = Path(EVIDENCE_ROOT) / "command-owner.json" if EVIDENCE_ROOT else None
-    try:
-        if owner:
-            atomic_json(owner, {"owner_pid": os.getpid(), "process_group": process.pid})
-        stdout, stderr = process.communicate(input_data, timeout=timeout)
-    except BaseException:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(process.pid, signal.SIGTERM)
+    ) as process:
+        owner = Path(EVIDENCE_ROOT) / "command-owner.json" if EVIDENCE_ROOT else None
         try:
-            stdout, stderr = process.communicate(timeout=10)
-        except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
-            stdout, stderr = process.communicate()
-        if EVIDENCE_ROOT and capture_output:
-            file = Path(EVIDENCE_ROOT) / "failure.private.log"
-            with open(file, "wb", opener=lambda p, f: os.open(p, f, 0o600)) as stream:
-                stream.write((stdout or b"") + b"\n" + (stderr or b""))
-        raise
-    finally:
-        if owner:
-            owner.unlink(missing_ok=True)
-    if process.returncode:
-        if EVIDENCE_ROOT and capture_output:
-            file = Path(EVIDENCE_ROOT) / "failure.private.log"
-            with open(file, "wb", opener=lambda p, f: os.open(p, f, 0o600)) as stream:
-                stream.write((stdout or b"") + b"\n" + (stderr or b""))
-        # Do not echo environment, arbitrary command arguments or licensed build output.
-        _abort(
-            RuntimeError,
-            f"{Path(str(argv[0])).name} failed (exit {process.returncode})",
-        )
-    return (stdout or b"") if capture_output else b""
+            if owner:
+                atomic_json(
+                    owner, {"owner_pid": os.getpid(), "process_group": process.pid}
+                )
+            stdout, stderr = process.communicate(input_data, timeout=timeout)
+        except BaseException:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGTERM)
+            try:
+                stdout, stderr = process.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                stdout, stderr = process.communicate()
+            if EVIDENCE_ROOT and capture_output:
+                file = Path(EVIDENCE_ROOT) / "failure.private.log"
+                with open(
+                    file, "wb", opener=lambda p, f: os.open(p, f, 0o600)
+                ) as stream:
+                    stream.write((stdout or b"") + b"\n" + (stderr or b""))
+            raise
+        finally:
+            if owner:
+                owner.unlink(missing_ok=True)
+        if process.returncode:
+            if EVIDENCE_ROOT and capture_output:
+                file = Path(EVIDENCE_ROOT) / "failure.private.log"
+                with open(
+                    file, "wb", opener=lambda p, f: os.open(p, f, 0o600)
+                ) as stream:
+                    stream.write((stdout or b"") + b"\n" + (stderr or b""))
+            # Do not echo environment, arbitrary command arguments or licensed build output.
+            _abort(
+                RuntimeError,
+                f"{Path(str(argv[0])).name} failed (exit {process.returncode})",
+            )
+        return (stdout or b"") if capture_output else b""
 
 
 def canonical(value: Any) -> bytes:
@@ -204,7 +218,7 @@ def git(root: PathLike, *args: str) -> bytes:
     return run(["git", "-C", root, *args])
 
 
-def scan(root: PathLike, selected: Args) -> Json:
+def scan(root: PathLike, selected: Sequence[str]) -> Json:
     """Read source files and metadata while detecting concurrent changes."""
     root = Path(root).resolve(strict=True)
     if git(root, "rev-parse", "--show-toplevel").decode().strip() != str(root):
@@ -284,7 +298,7 @@ def scan(root: PathLike, selected: Args) -> Json:
     }
 
 
-def capture(root: PathLike, output: PathLike, selected: Args) -> Json:
+def capture(root: PathLike, output: PathLike, selected: Sequence[str]) -> Json:
     """Create a consistent filtered source archive and retention manifest."""
     root, output = Path(root), Path(output)
     before = scan(root, selected)
@@ -330,7 +344,7 @@ def validate_identity(identity: Json) -> None:
     """Reject malformed candidate identity and unsafe build identifiers."""
     if (
         identity.get("schema") != 1
-        or type(identity.get("dirty")) is not bool
+        or not isinstance(identity.get("dirty"), bool)
         or not re.fullmatch(r"[0-9a-f]{40,64}", identity.get("base_commit", ""))
         or not re.fullmatch(r"[0-9a-f]{64}", identity.get("snapshot_sha256", ""))
         or not re.fullmatch(r"\d{8}T\d{6}Z-[0-9a-f]{12}", identity.get("build_id", ""))
@@ -356,7 +370,11 @@ def extract_snapshot(archive_path: PathLike, target: PathLike, identity: Json) -
                 _abort(ValueError, "Unsafe snapshot archive")
             names.add(member.name)
         for member in members:
-            data = archive.extractfile(member).read()
+            stream = archive.extractfile(member)
+            if stream is None:
+                _abort(ValueError, "Snapshot member has no regular file contents")
+            with stream:
+                data = stream.read()
             records.append(
                 {
                     "path": member.name,
