@@ -569,6 +569,29 @@ const CONTEXT_SUBCOMMANDS: SubcommandDef[] = [
 
 const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 	{
+		name: "attach",
+		description: "Attach image files to the current draft",
+		inlineHint: "<image paths>",
+		allowArgs: true,
+		handle: async (command, runtime) => {
+			const { imagePathsFromPaste } = await import("../modes/components/image-file-input");
+			const { loadImageInput } = await import("../utils/image-loading");
+			const cwd = runtime.ctx.sessionManager.getCwd();
+			const paths = imagePathsFromPaste(command.args, cwd);
+			if (!paths.length || !runtime.ctx.imageDraft) throw new Error("Attach requires available image files");
+			const draft = runtime.ctx.imageDraft;
+			const results = await Promise.all(
+				paths.map(filename =>
+					draft.attach(async () => {
+						const image = await loadImageInput({ path: filename, cwd, autoResize: false });
+						return image ? { type: "image", data: image.data, mimeType: image.mimeType } : null;
+					}),
+				),
+			);
+			if (!results.some(Boolean)) throw new Error("No image files could be attached");
+		},
+	},
+	{
 		name: "settings",
 		description: t("commands.settings.description"),
 		handle: (_command, runtime) => {

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "bun:test";
+import { Editor } from "../src/components/editor";
 import type { SgrMouseEvent } from "../src/mouse";
 import type { Terminal, TerminalAppearance } from "../src/terminal";
 import { type Component, TUI } from "../src/tui";
+import { defaultEditorTheme } from "./test-themes";
 
 class RecordingTerminal implements Terminal {
 	columns = 40;
@@ -42,6 +44,27 @@ class MouseComponent implements Component {
 }
 
 describe("fullscreen overlay lifecycle", () => {
+	it("returns input focus to the unchanged editor when inspection closes", async () => {
+		const terminal = new RecordingTerminal();
+		const tui = new TUI(terminal);
+		const editor = new Editor(defaultEditorTheme);
+		editor.setText("original prompt");
+		editor.handleInput("\x1b[D");
+		const before = editor.getSnapshot();
+		tui.addChild(editor);
+		tui.setFocus(editor);
+		tui.start();
+		try {
+			const overlay = tui.showOverlay(new MouseComponent(), { fullscreen: true });
+			await Bun.sleep(0);
+			overlay.hide();
+			expect(editor.getSnapshot()).toEqual(before);
+			terminal.input?.("X");
+			expect(editor.getText()).toBe("original prompXt");
+		} finally {
+			tui.stop();
+		}
+	});
 	it("owns alternate screen and mouse modes until hidden", async () => {
 		const terminal = new RecordingTerminal();
 		const tui = new TUI(terminal);

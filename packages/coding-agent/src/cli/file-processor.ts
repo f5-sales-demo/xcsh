@@ -8,6 +8,7 @@ import { getProjectDir, isEnoent, readImageMetadata, t } from "@f5-sales-demo/pi
 import chalk from "chalk";
 import { resolveReadPath } from "../tools/path-utils";
 import { formatBytes } from "../tools/render-utils";
+import { MAX_IMAGE_SOURCE_BYTES, normalizeImageAttachment } from "../utils/image-loading";
 import { formatDimensionNote, resizeImage } from "../utils/image-resize";
 
 // Keep CLI startup responsive and avoid OOM when users pass huge files.
@@ -18,11 +19,13 @@ const MAX_CLI_IMAGE_BYTES = 25 * 1024 * 1024; // 25MB
 export interface ProcessedFiles {
 	text: string;
 	images: ImageContent[];
+	sourceImages?: ImageContent[];
 }
 
 export interface ProcessFileOptions {
 	/** Whether to auto-resize images to 2000x2000 max. Default: true */
 	autoResizeImages?: boolean;
+	preserveSources?: boolean;
 }
 
 /** Process @file arguments into text content and image attachments */
@@ -30,6 +33,7 @@ export async function processFileArguments(fileArgs: string[], options?: Process
 	const autoResizeImages = options?.autoResizeImages ?? true;
 	let text = "";
 	const images: ImageContent[] = [];
+	const sourceImages: ImageContent[] | undefined = options?.preserveSources ? [] : undefined;
 
 	for (const fileArg of fileArgs) {
 		// Expand and resolve path (handles ~ expansion and macOS screenshot Unicode spaces)
@@ -68,6 +72,10 @@ export async function processFileArguments(fileArgs: string[], options?: Process
 		if (mimeType) {
 			// Handle image file
 			const base64Content = buffer.toBase64();
+			if (sourceImages)
+				sourceImages.push(
+					await normalizeImageAttachment({ type: "image", data: base64Content, mimeType }, MAX_IMAGE_SOURCE_BYTES),
+				);
 			let attachment: ImageContent;
 			let dimensionNote: string | undefined;
 
@@ -117,5 +125,5 @@ export async function processFileArguments(fileArgs: string[], options?: Process
 		}
 	}
 
-	return { text, images };
+	return sourceImages ? { text, images, sourceImages } : { text, images };
 }

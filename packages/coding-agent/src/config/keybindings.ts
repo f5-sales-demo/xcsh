@@ -32,6 +32,7 @@ interface AppKeybindings {
 	"app.message.followUp": true;
 	"app.message.dequeue": true;
 	"app.clipboard.pasteImage": true;
+	"app.images.inspect": true;
 	"app.clipboard.copyLine": true;
 	"app.clipboard.copyPrompt": true;
 	"app.session.new": true;
@@ -122,6 +123,7 @@ export const KEYBINDINGS = {
 		defaultKeys: process.platform === "win32" ? "alt+v" : "ctrl+v",
 		description: "Paste image from clipboard",
 	},
+	"app.images.inspect": { defaultKeys: "alt+i", description: "Inspect draft and conversation images" },
 	"app.clipboard.copyLine": {
 		defaultKeys: "alt+shift+l",
 		description: "Copy current line",
