@@ -1,125 +1,80 @@
-const DEFAULT_MAX_RETRY_DELAY_MS = 60_000;
+import type { StreamOptions } from "../types";
+import { attachRecoveryFailure, classifyRecoveryFailure, RecoveryState } from "./recovery";
 
 interface ProviderRetryOptions {
 	maxRetries?: number;
 	maxRetryDelayMs?: number;
 	signal?: AbortSignal;
+	recovery?: RecoveryState;
 }
 
-interface ProviderError extends Error {
-	status: number | undefined;
-	headers: Headers | undefined;
-}
-
-function isProviderError(error: unknown): error is ProviderError {
-	if (!(error instanceof Error) || !("status" in error) || !("headers" in error)) return false;
-	return (
-		(error.status === undefined || typeof error.status === "number") &&
-		(error.headers === undefined || error.headers instanceof Headers)
-	);
-}
-
-/** Mirrors the pinned OpenAI/Anthropic SDK retry policy; review when either SDK is upgraded. */
-function isRetryableProviderError(error: ProviderError): boolean {
-	const shouldRetry = error.headers?.get("x-should-retry");
-	if (shouldRetry === "true") return true;
-	if (shouldRetry === "false") return false;
-
-	if (error.status === undefined) return true;
-	return (
-		error.status === 408 ||
-		error.status === 409 ||
-		error.status === 429 ||
-		(typeof error.status === "number" && error.status >= 500)
-	);
-}
-
-function validateServerRetryDelayMs(
-	delayMs: number,
-	maxRetryDelayMs: number | undefined,
-	providerErrorMessage: string,
-): number {
-	const maxDelayMs = maxRetryDelayMs ?? DEFAULT_MAX_RETRY_DELAY_MS;
-	if (maxDelayMs > 0 && delayMs > maxDelayMs) {
-		throw new Error(
-			`Server requested ${Math.ceil(delayMs / 1000)}s retry delay (max: ${Math.ceil(maxDelayMs / 1000)}s). ${providerErrorMessage}`,
-		);
-	}
-	return delayMs;
-}
-
-function getRetryDelayMs(error: ProviderError, retryIndex: number, maxRetryDelayMs: number | undefined): number {
-	const retryAfterMs = error.headers?.get("retry-after-ms");
-	if (retryAfterMs) {
-		const value = Number.parseFloat(retryAfterMs);
-		if (!Number.isNaN(value)) return validateServerRetryDelayMs(value, maxRetryDelayMs, error.message);
-	}
-
-	const retryAfter = error.headers?.get("retry-after");
-	if (retryAfter) {
-		const seconds = Number.parseFloat(retryAfter);
-		const delayMs = Number.isNaN(seconds) ? Date.parse(retryAfter) - Date.now() : seconds * 1000;
-		return validateServerRetryDelayMs(delayMs, maxRetryDelayMs, error.message);
-	}
-
-	const exponentialDelay = Math.min(0.5 * 2 ** retryIndex, 8) * 1000;
-	return exponentialDelay * (1 - Math.random() * 0.25);
-}
-
-function createAbortError(): Error {
-	const error = new Error("Request aborted");
-	error.name = "AbortError";
-	return error;
-}
-
-function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
-	return new Promise((resolve, reject) => {
-		if (signal?.aborted) {
-			reject(createAbortError());
-			return;
-		}
-
-		const onAbort = () => {
-			clearTimeout(timeout);
-			reject(createAbortError());
-		};
-		const timeout = setTimeout(
-			() => {
-				signal?.removeEventListener("abort", onAbort);
-				resolve();
-			},
-			Math.max(0, ms),
-		);
-		signal?.addEventListener("abort", onAbort, { once: true });
-	});
-}
-
-/**
- * Reproduce the retry behavior used by the OpenAI and Anthropic SDKs while making
- * their backoff sleep interruptible. Their built-in retry timers ignore the
- * request AbortSignal, so callers must invoke the SDK with `maxRetries: 0` and
- * wrap the request with this helper. Provider-requested delays above
- * `maxRetryDelayMs` fail immediately (60 seconds by default); set it to zero to
- * disable the limit.
- */
+/** SDK retries are disabled; the sampling owns request timing and a separate request budget. */
 export async function retryProviderRequest<T>(
 	request: () => Promise<T>,
 	options: ProviderRetryOptions = {},
 ): Promise<T> {
-	const maxRetries = options.maxRetries ?? 0;
-	let retriesRemaining = maxRetries;
-
+	const recovery =
+		options.recovery ?? new RecoveryState({ requestMaxRetries: options.maxRetries ?? 4, scope: "internal" });
 	for (;;) {
+		options.signal?.throwIfAborted();
 		try {
-			// Each retry is a fresh SDK request, so X-Stainless-Retry-Count remains zero.
 			return await request();
 		} catch (error) {
-			if (options.signal?.aborted) throw createAbortError();
-			if (retriesRemaining <= 0 || !isProviderError(error) || !isRetryableProviderError(error)) throw error;
-
-			const retryIndex = maxRetries - retriesRemaining;
-			retriesRemaining--;
-			await abortableSleep(getRetryDelayMs(error, retryIndex, options.maxRetryDelayMs), options.signal);
+			const failure = classifyRecoveryFailure(error, "connection");
+			const headers = (error as { headers?: Headers } | null)?.headers;
+			if (headers instanceof Headers && headers.get("x-should-retry") === "false") failure.kind = "terminal";
+			if (options.signal?.aborted) {
+				failure.kind = "interrupted";
+			}
+			if (
+				["connection", "transient"].includes(failure.kind) &&
+				options.maxRetryDelayMs !== undefined &&
+				options.maxRetryDelayMs > 0 &&
+				failure.retryAt !== undefined &&
+				failure.retryAt - Date.now() > options.maxRetryDelayMs
+			) {
+				const message = `Server requested ${Math.ceil((failure.retryAt - Date.now()) / 1000)}s retry delay (max: ${Math.ceil(options.maxRetryDelayMs / 1000)}s). ${error instanceof Error ? error.message : "Provider request failed"}`;
+				throw Object.assign(new Error(message, { cause: error }), {
+					recoveryFailure: {
+						...failure,
+						kind: "terminal",
+						reason: "Server retry delay exceeds the configured limit",
+					},
+				});
+			}
+			if (error && typeof error === "object") Object.assign(error, { recoveryFailure: failure });
+			if (!(await recovery.retry(failure, "request", options.signal))) throw error;
 		}
 	}
+}
+
+/** HTTP adapters retain structured status/code/deadline facts before converting failures to text. */
+export function recoveryFetch(options?: StreamOptions): typeof fetch {
+	const fetcher = options?.fetch ?? globalThis.fetch;
+	return (async (input: string | URL | Request, init?: RequestInit) =>
+		retryProviderRequest(
+			async () => {
+				const response = await fetcher(input, init);
+				if (response.ok) return response;
+				let body: Record<string, any> = {};
+				try {
+					body = (await response.clone().json()) as Record<string, any>;
+				} catch {
+					/* Non-JSON bodies need no text classification. */
+				}
+				const error = Object.assign(
+					new Error(body.error?.message ?? body.message ?? `Provider request failed (HTTP ${response.status})`),
+					{ status: response.status, headers: response.headers, error: body.error, code: body.code },
+				);
+				attachRecoveryFailure(error, error, "request");
+				void response.body?.cancel().catch(() => {});
+				throw error;
+			},
+			{
+				recovery: options?.recovery,
+				maxRetries: options?.maxRetries ?? 4,
+				maxRetryDelayMs: options?.maxRetryDelayMs,
+				signal: options?.signal ?? init?.signal ?? undefined,
+			},
+		)) as typeof fetch;
 }

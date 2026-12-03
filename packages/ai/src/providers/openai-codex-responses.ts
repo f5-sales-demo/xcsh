@@ -50,6 +50,8 @@ import { AssistantMessageEventStream } from "../utils/event-stream";
 import { finalizeErrorMessage, type RawHttpRequestDump } from "../utils/http-inspector";
 import { getOpenAIStreamIdleTimeoutMs } from "../utils/idle-iterator";
 import { parseStreamingJson } from "../utils/json-parse";
+import { retryProviderRequest } from "../utils/provider-retry";
+import { attachRecoveryFailure, classifyRecoveryFailure, type RecoveryState } from "../utils/recovery";
 import { isTransportClosureError } from "../utils/retry";
 import { adaptSchemaForStrict, NO_STRICT } from "../utils/schema";
 import {
@@ -119,7 +121,7 @@ const CODEX_DEBUG = $flag("PI_CODEX_DEBUG");
 const CODEX_MAX_RETRIES = 5;
 const CODEX_RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
 const CODEX_RETRY_DELAY_MS = 500;
-const CODEX_WEBSOCKET_CONNECT_TIMEOUT_MS = 10000;
+const CODEX_WEBSOCKET_CONNECT_TIMEOUT_MS = 15000;
 const CODEX_WEBSOCKET_IDLE_TIMEOUT_MS = 300000;
 const CODEX_WEBSOCKET_FIRST_EVENT_TIMEOUT_MS = 15000;
 const CODEX_WEBSOCKET_RETRY_BUDGET = CODEX_MAX_RETRIES;
@@ -217,6 +219,7 @@ interface CodexStreamRuntime {
 	providerRetryAttempt: number;
 	transportRestartAttempt: number;
 	sawReplayUnsafeActivity: boolean;
+	sawUnconfirmedServerWork?: boolean;
 	sawTerminalEvent: boolean;
 	canSafelyReplayWebsocketOverSse: boolean;
 }
@@ -301,14 +304,35 @@ function getCodexProviderSessionState(
 	return created;
 }
 
-function createCodexWebSocketTransportError(message: string): Error {
-	return Object.assign(new Error(`${CODEX_WEBSOCKET_TRANSPORT_ERROR_PREFIX}: ${message}`), {
+function createCodexWebSocketTransportError(
+	message: string,
+	stage: "connection" | "stream" = "stream",
+	cause?: unknown,
+): Error {
+	const error = Object.assign(new Error(`${CODEX_WEBSOCKET_TRANSPORT_ERROR_PREFIX}: ${message}`, { cause }), {
+		transport: "websocket",
 		codexTransportInterruption: message.startsWith("websocket closed")
 			? "socket_closed"
-			: message === "idle timeout waiting for websocket" || message === "timeout waiting for first websocket event"
+			: message.includes("timeout waiting")
 				? "idle_timeout"
 				: undefined,
 	});
+	const failure = classifyRecoveryFailure(error, stage);
+	const terminalCode =
+		failure.providerCode &&
+		classifyRecoveryFailure({ code: failure.providerCode, retryable: true }, stage).kind === "terminal";
+	if (/request was aborted/i.test(message)) failure.kind = "interrupted";
+	else if (
+		failure.kind === "terminal" &&
+		!terminalCode &&
+		failure.status !== 401 &&
+		failure.status !== 403 &&
+		!/unauthorized|forbidden|credits_required|quota|spend/i.test(message)
+	) {
+		failure.kind = stage === "connection" && failure.status === undefined ? "connection" : "transient";
+		failure.reason = stage === "connection" ? "Waiting for network" : "Response stream interrupted";
+	}
+	return Object.assign(error, { recoveryFailure: failure });
 }
 
 function isCodexWebSocketFatalError(error: Error): boolean {
@@ -666,6 +690,14 @@ async function openInitialCodexEventStream(
 				);
 			} catch (error) {
 				if (requestSetup.requestSignal.aborted) throw error;
+				if (options?.recovery) {
+					if (!options.recovery.enabled) throw error;
+					const failure = classifyRecoveryFailure(error, "connection");
+					if (failure.kind === "terminal" || failure.kind === "interrupted") throw error;
+					recordCodexWebSocketFailure(websocketState, true);
+					await options.recovery.fallback({ ...failure, transport: "websocket" }, requestSetup.requestSignal);
+					break;
+				}
 				const websocketError = error instanceof Error ? error : new Error(String(error));
 				const isFatal = isCodexWebSocketFatalError(websocketError);
 				const activateFallback = isFatal || websocketRetries >= websocketRetryBudget;
@@ -853,6 +885,7 @@ async function openCodexSseTransport(
 			state,
 			attempt.signal,
 			retryFetch,
+			options?.recovery,
 		);
 	} catch (error) {
 		attempt.abort();
@@ -1004,6 +1037,8 @@ function handleCodexStreamEvent(args: {
 	const { model, output, stream, runtime, rawEvent } = args;
 	const eventType = typeof rawEvent.type === "string" ? rawEvent.type : "";
 	if (!eventType) return args.firstTokenTime;
+	if (/^response\.(?!function_call|custom_tool_call).*_call\./.test(eventType))
+		runtime.sawUnconfirmedServerWork = true;
 	// Tool activity is unsafe from its first event, even if no arguments or tool result exists yet.
 	const item = asRecord(rawEvent.item);
 	const part = asRecord(rawEvent.part);
@@ -1509,6 +1544,46 @@ async function recoverCodexStreamError(
 	runtime: CodexStreamRuntime,
 	error: unknown,
 ): Promise<boolean> {
+	if (context.options?.recovery) {
+		const recovery = context.options.recovery;
+		if (!recovery.enabled) return false;
+		const websocketState = context.requestContext.websocketState;
+		const rejectedContinuation =
+			runtime.websocketRequestState?.usedContinuation &&
+			isCodexRejectedContinuation(error) &&
+			!runtime.sawResponseAccepted &&
+			!runtime.sawOutputEvent &&
+			!runtime.sawTerminalEvent;
+		const connectionLimit =
+			error instanceof CodexProviderStreamError && error.code === "websocket_connection_limit_reached";
+		if (websocketState && (rejectedContinuation || connectionLimit)) {
+			websocketState.connection?.close("recovery");
+			websocketState.connection = undefined;
+			resetCodexWebSocketAppendState(websocketState);
+			if (error && typeof error === "object")
+				Object.assign(error, {
+					recoveryFailure: {
+						...classifyRecoveryFailure(error, "stream"),
+						kind: "transient",
+						transport: "websocket",
+					},
+				});
+		}
+		const failure = classifyRecoveryFailure(error, "stream");
+		if (
+			runtime.transport === "websocket" &&
+			websocketState &&
+			failure.kind !== "terminal" &&
+			!runtime.sawTerminalEvent &&
+			!runtime.sawUnconfirmedServerWork &&
+			(isCodexWebSocketFatalError(error instanceof Error ? error : new Error(String(error))) ||
+				recovery.counters.stream >= recovery.options.maxRetries - 1)
+		) {
+			recordCodexWebSocketFailure(websocketState, true);
+			await recovery.fallback({ ...failure, transport: "websocket" }, context.options.signal);
+		}
+		return false;
+	}
 	if (runtime.transport === "sse" && (error instanceof CodexSseIdleTimeoutError || isTransportClosureError(error))) {
 		return tryRestartCodexSseTransport(context, runtime, error);
 	}
@@ -1909,6 +1984,8 @@ async function handleCodexStreamFailure(
 		resetCodexSessionMetadata(context.requestContext.websocketState);
 	}
 	const runtime = context.runtime;
+	if (runtime?.nativeOutputItems.length)
+		output.providerPayload = createOpenAIResponsesHistoryPayload(context.model.provider, runtime.nativeOutputItems);
 	const interrupted =
 		!context.requestSetup.requestSignal.aborted &&
 		runtime &&
@@ -1938,6 +2015,18 @@ async function handleCodexStreamFailure(
 		} catch {
 			/* Preserve the original failure. */
 		}
+	}
+	attachRecoveryFailure(output, error, runtime ? "stream" : "connection");
+	if (output.recoveryFailure) {
+		output.recoveryFailure.transport = runtime?.transport;
+		if (runtime?.sawTerminalEvent && !(error instanceof CodexProviderStreamError && error.retryable))
+			output.recoveryFailure.kind = "terminal";
+		if (runtime?.sawUnconfirmedServerWork)
+			output.recoveryFailure = {
+				...output.recoveryFailure,
+				kind: "blocked",
+				reason: "Recovery blocked: provider tool outcome cannot be safely replayed",
+			};
 	}
 	output.stopReason = context.options?.signal?.aborted ? "aborted" : "error";
 	output.errorMessage = await finalizeErrorMessage(error, context.requestContext.rawRequestDump);
@@ -2348,7 +2437,7 @@ class CodexWebSocketConnection {
 			socket.close(1000, "connect-timeout");
 			if (!settled) {
 				settled = true;
-				reject(createCodexWebSocketTransportError("connection timeout"));
+				reject(createCodexWebSocketTransportError("connection timeout", "connection"));
 			}
 		}, CODEX_WEBSOCKET_CONNECT_TIMEOUT_MS);
 
@@ -2368,7 +2457,11 @@ class CodexWebSocketConnection {
 				(typeof eventRecord.message === "string" && eventRecord.message) ||
 				(eventRecord.error instanceof Error && eventRecord.error.message) ||
 				String(event.type);
-			const error = createCodexWebSocketTransportError(`websocket error: ${detail}`);
+			const error = createCodexWebSocketTransportError(
+				`websocket error: ${detail}`,
+				settled ? "stream" : "connection",
+				eventRecord.error,
+			);
 			if (!settled) {
 				settled = true;
 				clearPending();
@@ -2383,7 +2476,7 @@ class CodexWebSocketConnection {
 			if (!settled) {
 				settled = true;
 				clearPending();
-				reject(createCodexWebSocketTransportError(`websocket closed before open (${event.code})`));
+				reject(createCodexWebSocketTransportError(`websocket closed before open (${event.code})`, "connection"));
 				return;
 			}
 			this.#push(createCodexWebSocketTransportError(`websocket closed (${event.code})`));
@@ -2635,6 +2728,7 @@ async function openCodexSseEventStream(
 	state: CodexWebSocketSessionState | undefined,
 	signal?: AbortSignal,
 	retryFetch = true,
+	recovery?: RecoveryState,
 ): Promise<AsyncGenerator<Record<string, unknown>>> {
 	const headers = createCodexHeaders(requestHeaders, accountId, apiKey, sessionId, "sse", state);
 	logCodexDebug("codex request", {
@@ -2654,6 +2748,7 @@ async function openCodexSseEventStream(
 		},
 		signal,
 		retryFetch,
+		recovery,
 	);
 	logCodexDebug("codex response", {
 		url: response.url,
@@ -2791,7 +2886,29 @@ function getRetryDelayMs(
 	return { delay: CODEX_RETRY_DELAY_MS * (attempt + 1), serverProvided: false };
 }
 
-async function fetchWithRetry(url: string, init: RequestInit, signal?: AbortSignal, retry = true): Promise<Response> {
+async function fetchWithRetry(
+	url: string,
+	init: RequestInit,
+	signal?: AbortSignal,
+	retry = true,
+	recovery?: RecoveryState,
+): Promise<Response> {
+	if (recovery)
+		return retryProviderRequest(
+			async () => {
+				const response = await fetch(url, { ...init, signal: signal ?? init.signal });
+				if (response.ok) return response;
+				const info = await parseCodexError(response);
+				const error = Object.assign(new Error(info.friendlyMessage || info.message), {
+					status: response.status,
+					headers: response.headers,
+					providerFailureCode: sanitizeProviderFailureCode(info.code),
+				});
+				void response.body?.cancel().catch(() => {});
+				throw error;
+			},
+			{ recovery, signal },
+		);
 	let attempt = 0;
 	let rateLimitTimeSpent = 0;
 	while (true) {

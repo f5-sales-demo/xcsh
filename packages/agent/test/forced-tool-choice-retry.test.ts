@@ -180,7 +180,7 @@ describe("exact named tool choice", () => {
 
 		const result = await harness.run();
 
-		expect(harness.calls).toHaveLength(1);
+		expect(harness.calls).toHaveLength(0);
 		expect(harness.invocations).toEqual([]);
 		expect(JSON.stringify(harness.events)).not.toContain("PRIVATE_ABORTED");
 		const aborted = result.find(message => message.role === "assistant") as AssistantMessage;

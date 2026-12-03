@@ -47,6 +47,8 @@ import { finalizeErrorMessage, type RawHttpRequestDump, rewriteCopilotAuthError 
 import { createFirstEventWatchdog, getStreamFirstEventTimeoutMs, markFirstStreamEvent } from "../utils/idle-iterator";
 import { parseStreamingJson } from "../utils/json-parse";
 import { parseGitHubCopilotApiKey } from "../utils/oauth/github-copilot";
+import { retryProviderRequest } from "../utils/provider-retry";
+import { attachRecoveryFailure } from "../utils/recovery";
 import { adaptSchemaForStrict } from "../utils/schema";
 import { ToolCallArgumentsStream } from "../utils/streaming-json";
 import { type AnthropicAuthentication, resolveAnthropicAuthentication } from "./anthropic-authentication";
@@ -850,10 +852,8 @@ export const streamAnthropic: StreamFunction<"anthropic-messages"> = (
 					"Anthropic stream timed out while waiting for the first event",
 				);
 				const { requestSignal } = activeAbortTracker;
-				const anthropicRequest = client.messages.create(
-					{ ...requestParams, stream: true },
-					{ signal: requestSignal },
-				);
+				const anthropicRequest = () =>
+					client.messages.create({ ...requestParams, stream: true }, { signal: requestSignal, maxRetries: 0 });
 				let streamedReplayUnsafeContent = false;
 
 				// SERVER-SIDE tools (Anthropic's built-in web search) are executed by the provider,
@@ -870,7 +870,10 @@ export const streamAnthropic: StreamFunction<"anthropic-messages"> = (
 				const serverToolNames = new Map<string, string>();
 
 				try {
-					const { data: anthropicStream, response } = await anthropicRequest.withResponse();
+					const { data: anthropicStream, response } = await retryProviderRequest(
+						() => anthropicRequest().withResponse(),
+						{ recovery: options?.recovery, signal: requestSignal },
+					);
 					await options?.onResponse?.(
 						{ status: response.status, headers: Object.fromEntries(response.headers.entries()) },
 						model,
@@ -1303,6 +1306,7 @@ export const streamAnthropic: StreamFunction<"anthropic-messages"> = (
 					const canRetryTransientEnvelopeFailure = isTransientEnvelopeFailure && !streamedReplayUnsafeContent;
 					const canRetryProviderFailure = firstTokenTime === undefined && isProviderRetryableError(streamFailure);
 					if (
+						options?.recovery ||
 						activeAbortTracker.wasCallerAbort() ||
 						providerRetryAttempt >= PROVIDER_MAX_RETRIES ||
 						(!canReplayThread && !canRetryTransientEnvelopeFailure && !canRetryProviderFailure)
@@ -1343,6 +1347,7 @@ export const streamAnthropic: StreamFunction<"anthropic-messages"> = (
 				delete (block as { hasJsonDeltas?: boolean }).hasJsonDeltas;
 			}
 			const firstEventTimeoutError = activeAbortTracker.getLocalAbortReason();
+			attachRecoveryFailure(output, firstEventTimeoutError ?? error);
 			output.stopReason = activeAbortTracker.wasCallerAbort() ? "aborted" : "error";
 			output.errorMessage = firstEventTimeoutError?.message ?? (await finalizeErrorMessage(error, rawRequestDump));
 			output.errorMessage = rewriteCopilotAuthError(output.errorMessage, error, model.provider);

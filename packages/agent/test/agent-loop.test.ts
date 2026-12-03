@@ -1192,7 +1192,7 @@ it("shares mixed provider and agent interruption budget without another session 
 	const stream = agentLoop(
 		[createUserMessage("Synthetic interruption")],
 		{ systemPrompt: "Synthetic", messages: [], tools: [] },
-		{ model, convertToLlm: identityConverter },
+		{ model, convertToLlm: identityConverter, recoveryOptions: { maxRetries: 2, baseDelayMs: 0 } },
 		undefined,
 		(_model, _context, options) => {
 			allowances.push(options?.maxRetries);
@@ -1324,7 +1324,7 @@ it("retains noncontiguous completed content once in quiet recovery and subsequen
 		},
 	);
 	for await (const event of loop) events.push(event);
-	const quiet = events.find(e => e.type === "message_end" && e.message.role === "assistant") as Extract<
+	const quiet = events.find(e => e.type === "message_recovery" && e.message.role === "assistant") as Extract<
 		AgentEvent,
 		{ type: "message_end" }
 	>;
@@ -1527,7 +1527,12 @@ it("retains served forced choice through later empty interruption exhaustion", a
 				},
 			],
 		},
-		{ model, toolChoice: { type: "tool", name: "synthetic" }, convertToLlm: identityConverter },
+		{
+			model,
+			toolChoice: { type: "tool", name: "synthetic" },
+			convertToLlm: identityConverter,
+			recoveryOptions: { maxRetries: 2, baseDelayMs: 0 },
+		},
 		undefined,
 		() => {
 			const response = new MockAssistantStream();

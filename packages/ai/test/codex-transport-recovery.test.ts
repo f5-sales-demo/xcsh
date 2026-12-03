@@ -465,7 +465,7 @@ it("cancellation during cleanup prevents reopening without waiting for cancel ho
 	expect(events.filter(e => e.type === "error")).toHaveLength(1);
 });
 
-for (const interruptionKind of ["socket", "eof"] as const)
+for (const interruptionKind of ["socket", "eof", "provider"] as const)
 	it(`continues completed five-child task after ${interruptionKind} interruption with exact native history`, async () => {
 		const assignments = [1, 2, 3, 4, 5];
 		const argumentsText = '{ "assignments" : [1,2,3,4,5] }';
@@ -508,8 +508,11 @@ for (const interruptionKind of ["socket", "eof"] as const)
 					},
 					{ type: "response.function_call_arguments.delta", output_index: 7, delta: argumentsText },
 					{ type: "response.function_call_arguments.done", output_index: 7, arguments: argumentsText },
+					...(interruptionKind === "provider"
+						? [{ type: "error", code: "server_error", message: "Temporary server error" }]
+						: []),
 				],
-				interruptionKind === "eof" ? undefined : new Error(socketMessage),
+				interruptionKind === "socket" ? new Error(socketMessage) : undefined,
 			),
 			response(success),
 		]);

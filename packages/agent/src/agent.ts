@@ -69,6 +69,8 @@ export class AgentBusyError extends Error {
 	}
 }
 export interface AgentOptions {
+	beforeRecoveryRetry?: AgentLoopConfig["beforeRecoveryRetry"];
+	getRecoveryOptions?: () => import("@f5-sales-demo/pi-ai/utils/recovery").RecoveryOptions;
 	anthropicControls?: AnthropicRequestControls;
 	initialState?: Partial<AgentState>;
 
@@ -164,7 +166,8 @@ export interface AgentOptions {
 	 * Maximum delay in milliseconds to wait for a retry when the server requests a long wait.
 	 * If the server's requested delay exceeds this value, the request fails immediately,
 	 * allowing higher-level retry logic to handle it with user visibility.
-	 * Default: 60000 (60 seconds). Set to 0 to disable the cap.
+	 * Unset and zero leave server deadlines uncapped. An explicit positive cap
+	 * terminates recovery when the requested delay exceeds it.
 	 */
 	maxRetryDelayMs?: number;
 
@@ -282,6 +285,8 @@ export class Agent {
 	#serviceTier?: ServiceTier;
 	#anthropicControls: AnthropicRequestControls = {};
 	#maxRetryDelayMs?: number;
+	#getRecoveryOptions?: AgentOptions["getRecoveryOptions"];
+	#beforeRecoveryRetry?: AgentOptions["beforeRecoveryRetry"];
 	#getToolContext?: (toolCall?: ToolCallContext) => AgentToolContext | undefined;
 	#cursorExecHandlers?: CursorExecHandlers;
 	#cursorOnToolResult?: CursorToolResultHandler;
@@ -324,6 +329,8 @@ export class Agent {
 		this.#serviceTier = opts.serviceTier;
 		this.#anthropicControls = opts.anthropicControls ?? {};
 		this.#maxRetryDelayMs = opts.maxRetryDelayMs;
+		this.#getRecoveryOptions = opts.getRecoveryOptions;
+		this.#beforeRecoveryRetry = opts.beforeRecoveryRetry;
 		this.getApiKey = opts.getApiKey;
 		this.#onPayload = opts.onPayload;
 		this.#onFinalPayload = opts.onFinalPayload;
@@ -473,6 +480,14 @@ export class Agent {
 	subscribe(fn: (e: AgentEvent) => void): () => void {
 		this.#listeners.add(fn);
 		return () => this.#listeners.delete(fn);
+	}
+
+	setRecoveryRetryHandler(fn: NonNullable<AgentOptions["beforeRecoveryRetry"]>): void {
+		this.#beforeRecoveryRetry = fn;
+	}
+
+	setRecoveryOptionsProvider(fn: NonNullable<AgentOptions["getRecoveryOptions"]>): void {
+		this.#getRecoveryOptions = fn;
 	}
 
 	setAssistantCheckpointHandler(fn: (message: AssistantMessage) => Promise<void>): void {
@@ -866,6 +881,10 @@ export class Agent {
 				providerSessionState: this.#providerSessionState,
 				thinkingBudgets: this.#thinkingBudgets,
 				maxRetryDelayMs: this.#maxRetryDelayMs,
+				recoveryOptions: this.#getRecoveryOptions?.(),
+				getRecoveryOptions: this.#getRecoveryOptions,
+				beforeRecoveryRetry: this.#beforeRecoveryRetry,
+				getRecoveryModel: () => ({ model: this.#state.model, reasoning: this.#state.thinkingLevel }),
 				kimiApiFormat: this.#kimiApiFormat,
 				preferWebsockets: this.#preferWebsockets,
 				convertToLlm: this.#convertToLlm,
@@ -955,6 +974,18 @@ export class Agent {
 						);
 						if (index >= 0) this.#state.messages[index] = event.message;
 						else this.appendMessage(event.message);
+						break;
+					}
+					case "message_recovery": {
+						partial = null;
+						this.#state.streamMessage = null;
+						const index = this.#state.messages.findIndex(
+							m => m.role === "assistant" && m.timestamp === event.message.timestamp,
+						);
+						if (index >= 0) {
+							if (event.message.content.length) this.#state.messages[index] = event.message;
+							else this.#state.messages.splice(index, 1);
+						} else if (event.message.content.length) this.appendMessage(event.message);
 						break;
 					}
 					case "message_end":

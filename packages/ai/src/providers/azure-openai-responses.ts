@@ -22,6 +22,7 @@ import {
 	markFirstStreamEvent,
 } from "../utils/idle-iterator";
 import { retryProviderRequest } from "../utils/provider-retry";
+import { attachRecoveryFailure } from "../utils/recovery";
 import { buildParams as buildSharedParams } from "./openai-responses";
 import { processResponsesStream } from "./openai-responses-shared";
 import { validateFinalResponsesRequest } from "./sol-request-boundary";
@@ -128,7 +129,12 @@ export const streamAzureOpenAIResponses: StreamFunction<"azure-openai-responses"
 							...(options?.timeoutMs !== undefined ? { timeout: options.timeoutMs } : {}),
 						})
 						.withResponse(),
-				{ maxRetries: options?.maxRetries ?? 5, maxRetryDelayMs: options?.maxRetryDelayMs, signal: requestSignal },
+				{
+					recovery: options?.recovery,
+					maxRetries: options?.maxRetries ?? 4,
+					maxRetryDelayMs: options?.maxRetryDelayMs,
+					signal: requestSignal,
+				},
 			);
 			await options?.onResponse?.(
 				{ status: response.response.status, headers: Object.fromEntries(response.response.headers.entries()) },
@@ -183,6 +189,7 @@ export const streamAzureOpenAIResponses: StreamFunction<"azure-openai-responses"
 		} catch (error) {
 			for (const block of output.content) delete (block as { index?: number }).index;
 			const firstEventTimeoutError = abortTracker.getLocalAbortReason();
+			attachRecoveryFailure(output, firstEventTimeoutError ?? error);
 			output.stopReason = abortTracker.wasCallerAbort() ? "aborted" : "error";
 			output.errorMessage = firstEventTimeoutError?.message ?? (await finalizeErrorMessage(error, rawRequestDump));
 			output.duration = Date.now() - startTime;
