@@ -182,6 +182,19 @@ if (prototype && process.argv[2] !== "--xcsh-native-markit-worker" && process.en
         update.write_text(text)
 
 
+def isolate_native(file: Path, tree: Path) -> None:
+    """Keep signing changes inside this build even when Bun uses cache hardlinks."""
+    if not file.is_file() or not file.resolve().is_relative_to(tree.resolve()):
+        _abort(ValueError, "Native payload is outside the task worktree")
+    if file.stat().st_nlink > 1:
+        temporary = file.with_name(file.name + ".prototype-private")
+        try:
+            shutil.copyfile(file, temporary)
+            temporary.replace(file)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
 def build(root: PathLike, config_path: PathLike) -> None:
     """Build, sign and notarize the selected source on an ARM64 Mac."""
     if sys.platform != "darwin" or os.uname().machine != "arm64":
@@ -282,6 +295,7 @@ def build(root: PathLike, config_path: PathLike) -> None:
         native_submission = root / "native-submission"
         native_submission.mkdir()
         for i, file in enumerate(native_paths):
+            isolate_native(file, tree)
             if "arm64" not in run(["lipo", "-archs", file]).decode().split():
                 _abort(ValueError, "Native payload lacks ARM64 architecture")
             sign(file, config)

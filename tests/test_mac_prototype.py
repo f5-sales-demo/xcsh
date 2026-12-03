@@ -266,6 +266,17 @@ class SnapshotTests(unittest.TestCase):
             worker.require_idle(directory)
         self.assertTrue(directory.exists())
 
+    def test_native_signing_input_isolated_from_shared_hardlink(self):
+        cache = Path(self.tmp.name) / "shared-cache.node"
+        cache.write_bytes(b"original")
+        file = self.root / "native.node"
+        file.hardlink_to(cache)
+        worker.isolate_native(file, self.root)
+        file.write_bytes(b"candidate signed payload")
+        self.assertEqual(cache.read_bytes(), b"original")
+        with self.assertRaises(ValueError):
+            worker.isolate_native(cache, self.root)
+
     def test_old_branch_runtime_adapter_preserves_feature_code(self):
         tree = Path(self.tmp.name) / "old source"
         (tree / "scripts").mkdir(parents=True)
