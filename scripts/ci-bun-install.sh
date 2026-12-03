@@ -39,8 +39,8 @@ if [[ "$launcher_summary" == " mode change 100644 => 100755 $launcher" &&
 fi
 
 [[ "$(git -C "$workspace" hash-object package.json)" == "$before_package" &&
-"$(git -C "$workspace" hash-object bun.lock)" == "$before_lock" ]] || {
-  echo "bun install modified package.json or bun.lock" >&2
-  exit 1
-}
+  "$(git -C "$workspace" hash-object bun.lock)" == "$before_lock" ]] || {
+    echo "bun install modified package.json or bun.lock" >&2
+    exit 1
+  }
 git -C "$workspace" diff --exit-code
