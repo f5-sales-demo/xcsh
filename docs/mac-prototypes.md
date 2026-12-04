@@ -20,8 +20,8 @@ capture an Ubuntu source worktree, add the source route:
 
 ```sh
 bun run prototype:mac -- \
-  --source /home/robin/GIT/f5-sales-demo/xcsh/.worktrees/feature \
-  --source-host r.mordasiewicz@f5.com
+  --source /srv/xcsh/.worktrees/feature \
+  --source-host developer@source.example.com
 ```
 
 Use `--include relative/path.ts` repeatedly to select untracked source files.
@@ -58,15 +58,15 @@ login. An explicit `GITHUB_TOKEN` or `GH_TOKEN` in the worker environment takes
 precedence. The credential stays in the build process environment and is excluded
 from the source archive, command evidence and candidate receipt.
 
-Create `/Users/robin/.config/xcsh/prototype.json`, owned by `robin` with mode 0600:
+Create `~/.config/xcsh/prototype.json`, owned by the build account with mode 0600:
 
 ```json
 {
-  "signing_identity": "Developer ID Application: Robin Mordasiewicz (97ZYL78T5F)",
-  "keychain": "/Users/robin/Library/Keychains/login.keychain-db",
-  "keychain_password_file": "/Users/robin/.config/xcsh/prototype-keychain-password.txt",
+  "signing_identity": "Developer ID Application: Example Developer (97ZYL78T5F)",
+  "keychain": "~/Library/Keychains/login.keychain-db",
+  "keychain_password_file": "~/.config/xcsh/prototype-keychain-password.txt",
   "notary_profile": "xcsh-prototype",
-  "vertex_file": "/Users/robin/.config/xcsh/vertex-build.json",
+  "vertex_file": "~/.config/xcsh/vertex-build.json",
   "bun": "/opt/homebrew/bin/bun"
 }
 ```
@@ -89,7 +89,7 @@ Store and validate the notarization credential once:
 ```sh
 ssh -t imac 'xcrun notarytool store-credentials xcsh-prototype \
   --apple-id YOUR_APPLE_ID --team-id 97ZYL78T5F \
-  --keychain /Users/robin/Library/Keychains/login.keychain-db'
+  --keychain ~/Library/Keychains/login.keychain-db'
 ```
 
 Enter the Apple **app-specific** password at the secure prompt. An ordinary

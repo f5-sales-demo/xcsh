@@ -99,7 +99,7 @@ class SnapshotTests(unittest.TestCase):
         self.root.mkdir()
         self.git("init", "-q")
         self.git("config", "user.name", "Prototype fixture")
-        self.git("config", "user.email", "fixture@example.invalid")
+        self.git("config", "user.email", "fixture@example.com")
         for name, text in {
             "feature.ts": "original",
             "native.rs": "original",

@@ -247,7 +247,7 @@ def prepare_build(root: Path, config: Json, source: Json) -> BuildContext:
     # A task-owned native Git worktree, independent of other iMac sessions.
     run(["git", "init", "-q", tree])
     run(["git", "-C", tree, "config", "user.name", "xcsh prototype snapshot"])
-    run(["git", "-C", tree, "config", "user.email", "prototype@example.invalid"])
+    run(["git", "-C", tree, "config", "user.email", "prototype@example.com"])
     run(["git", "-C", tree, "add", "--all"])
     run(
         [
