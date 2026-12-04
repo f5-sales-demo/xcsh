@@ -1,14 +1,14 @@
 {
   "version": 1,
   "ledgerSha256": [
-    "74a03130",
-    "1487b843",
-    "f0a507a0",
-    "6f939a6b",
-    "50ce3c28",
-    "474357c4",
-    "40a2001f",
-    "941ff067"
+    "bd21a9e8",
+    "dff0f083",
+    "87515882",
+    "5f22e486",
+    "1444b179",
+    "02aad319",
+    "ee21f84f",
+    "44bc7763"
   ],
   "sourceSha256": {
     "packages/coding-agent/src/autoresearch/dashboard.ts": [

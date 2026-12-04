@@ -147,7 +147,7 @@
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "command"
       },
-      "status": "in-progress",
+      "status": "verified",
       "adapter": "Managed draft elements and shared bounded image inspection",
       "reviewPolicy": "Draft deletion changes unsent input; sent and tool images are read-only in inspection.",
       "states": [
@@ -164,12 +164,20 @@
         "test/image-inspector.test.ts",
         "test/input-controller-images.test.ts"
       ],
-      "persistence": [],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
+      "persistence": [
+        "Private versioned draft snapshots, accepted history blobs and original-source recovery; external viewer files have reader-aware retention."
+      ],
+      "captures": [
+        "test/evidence/image-parity-5365/receipt.json",
+        "test/evidence/image-parity-5365/final-narrow.png",
+        "test/evidence/image-parity-5365/final-fallback.png"
+      ],
+      "visualVerdicts": [
+        "Final signed candidate: fitted graphics and readable 20-column controls; fallback and overlay closure passed."
+      ],
+      "fingerprint": "1bb8c6508a3ee9dfb786272fa29e04a48a47318af894d45847619b871084d221",
       "notes": [
-        "Issue #5365. Source and initial signed-prototype checks passed; final candidate qualification is in progress."
+        "Issue #5365. Runtime code revision 53c060c44ff93c54e1b660060dd389e62b0a6b6b qualified with signed candidate 20261204T014259Z-d192638efc20. Evidence-only updates follow qualification."
       ]
     },
     {
@@ -179,7 +187,7 @@
         "kind": "typed-arguments",
         "parent": "/attach"
       },
-      "status": "in-progress",
+      "status": "verified",
       "adapter": "Managed draft elements and shared bounded image inspection",
       "reviewPolicy": "Draft deletion changes unsent input; sent and tool images are read-only in inspection.",
       "states": [
@@ -196,12 +204,20 @@
         "test/image-inspector.test.ts",
         "test/input-controller-images.test.ts"
       ],
-      "persistence": [],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
+      "persistence": [
+        "Private versioned draft snapshots, accepted history blobs and original-source recovery; external viewer files have reader-aware retention."
+      ],
+      "captures": [
+        "test/evidence/image-parity-5365/receipt.json",
+        "test/evidence/image-parity-5365/final-narrow.png",
+        "test/evidence/image-parity-5365/final-fallback.png"
+      ],
+      "visualVerdicts": [
+        "Final signed candidate: fitted graphics and readable 20-column controls; fallback and overlay closure passed."
+      ],
+      "fingerprint": "1bb8c6508a3ee9dfb786272fa29e04a48a47318af894d45847619b871084d221",
       "notes": [
-        "Issue #5365. Source and initial signed-prototype checks passed; final candidate qualification is in progress."
+        "Issue #5365. Runtime code revision 53c060c44ff93c54e1b660060dd389e62b0a6b6b qualified with signed candidate 20261204T014259Z-d192638efc20. Evidence-only updates follow qualification."
       ]
     },
     {
@@ -11612,7 +11628,7 @@
         "source": "packages/coding-agent/src/modes/components/image-draft.ts",
         "kind": "component"
       },
-      "status": "in-progress",
+      "status": "verified",
       "adapter": "Managed draft elements and shared bounded image inspection",
       "reviewPolicy": "Draft deletion changes unsent input; sent and tool images are read-only in inspection.",
       "states": [
@@ -11629,12 +11645,20 @@
         "test/image-inspector.test.ts",
         "test/input-controller-images.test.ts"
       ],
-      "persistence": [],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
+      "persistence": [
+        "Private versioned draft snapshots, accepted history blobs and original-source recovery; external viewer files have reader-aware retention."
+      ],
+      "captures": [
+        "test/evidence/image-parity-5365/receipt.json",
+        "test/evidence/image-parity-5365/final-narrow.png",
+        "test/evidence/image-parity-5365/final-fallback.png"
+      ],
+      "visualVerdicts": [
+        "Final signed candidate: fitted graphics and readable 20-column controls; fallback and overlay closure passed."
+      ],
+      "fingerprint": "dce86547a7c2c756c73f3cfd639f69e771f3ec7f9b51c82ab11ddb8330fbf749",
       "notes": [
-        "Issue #5365. Source and initial signed-prototype checks passed; final candidate qualification is in progress."
+        "Issue #5365. Runtime code revision 53c060c44ff93c54e1b660060dd389e62b0a6b6b qualified with signed candidate 20261204T014259Z-d192638efc20. Evidence-only updates follow qualification."
       ]
     },
     {
@@ -11643,7 +11667,7 @@
         "source": "packages/coding-agent/src/modes/components/image-file-input.ts",
         "kind": "component"
       },
-      "status": "in-progress",
+      "status": "verified",
       "adapter": "Managed draft elements and shared bounded image inspection",
       "reviewPolicy": "Draft deletion changes unsent input; sent and tool images are read-only in inspection.",
       "states": [
@@ -11660,12 +11684,20 @@
         "test/image-inspector.test.ts",
         "test/input-controller-images.test.ts"
       ],
-      "persistence": [],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
+      "persistence": [
+        "Private versioned draft snapshots, accepted history blobs and original-source recovery; external viewer files have reader-aware retention."
+      ],
+      "captures": [
+        "test/evidence/image-parity-5365/receipt.json",
+        "test/evidence/image-parity-5365/final-narrow.png",
+        "test/evidence/image-parity-5365/final-fallback.png"
+      ],
+      "visualVerdicts": [
+        "Final signed candidate: fitted graphics and readable 20-column controls; fallback and overlay closure passed."
+      ],
+      "fingerprint": "230331f57cbb190c405eb3120f297b67056740175d04116e2fbd2455413d7393",
       "notes": [
-        "Issue #5365. Source and initial signed-prototype checks passed; final candidate qualification is in progress."
+        "Issue #5365. Runtime code revision 53c060c44ff93c54e1b660060dd389e62b0a6b6b qualified with signed candidate 20261204T014259Z-d192638efc20. Evidence-only updates follow qualification."
       ]
     },
     {
@@ -11674,7 +11706,7 @@
         "source": "packages/coding-agent/src/modes/components/image-inspector-files.ts",
         "kind": "component"
       },
-      "status": "in-progress",
+      "status": "verified",
       "adapter": "Managed draft elements and shared bounded image inspection",
       "reviewPolicy": "Draft deletion changes unsent input; sent and tool images are read-only in inspection.",
       "states": [
@@ -11691,12 +11723,20 @@
         "test/image-inspector.test.ts",
         "test/input-controller-images.test.ts"
       ],
-      "persistence": [],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
+      "persistence": [
+        "Private versioned draft snapshots, accepted history blobs and original-source recovery; external viewer files have reader-aware retention."
+      ],
+      "captures": [
+        "test/evidence/image-parity-5365/receipt.json",
+        "test/evidence/image-parity-5365/final-narrow.png",
+        "test/evidence/image-parity-5365/final-fallback.png"
+      ],
+      "visualVerdicts": [
+        "Final signed candidate: fitted graphics and readable 20-column controls; fallback and overlay closure passed."
+      ],
+      "fingerprint": "9cc6e02480ff862409bf209660116d07deb553120756b69856ee654491a9a4cb",
       "notes": [
-        "Issue #5365. Source and initial signed-prototype checks passed; final candidate qualification is in progress."
+        "Issue #5365. Runtime code revision 53c060c44ff93c54e1b660060dd389e62b0a6b6b qualified with signed candidate 20261204T014259Z-d192638efc20. Evidence-only updates follow qualification."
       ]
     },
     {
@@ -11705,7 +11745,7 @@
         "source": "packages/coding-agent/src/modes/components/image-inspector.ts",
         "kind": "component"
       },
-      "status": "in-progress",
+      "status": "verified",
       "adapter": "Managed draft elements and shared bounded image inspection",
       "reviewPolicy": "Draft deletion changes unsent input; sent and tool images are read-only in inspection.",
       "states": [
@@ -11722,12 +11762,20 @@
         "test/image-inspector.test.ts",
         "test/input-controller-images.test.ts"
       ],
-      "persistence": [],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
+      "persistence": [
+        "Private versioned draft snapshots, accepted history blobs and original-source recovery; external viewer files have reader-aware retention."
+      ],
+      "captures": [
+        "test/evidence/image-parity-5365/receipt.json",
+        "test/evidence/image-parity-5365/final-narrow.png",
+        "test/evidence/image-parity-5365/final-fallback.png"
+      ],
+      "visualVerdicts": [
+        "Final signed candidate: fitted graphics and readable 20-column controls; fallback and overlay closure passed."
+      ],
+      "fingerprint": "7f2e389a01ea288b749cc93f88047b79c27b24155329751e5d7bd9f56e414675",
       "notes": [
-        "Issue #5365. Source and initial signed-prototype checks passed; final candidate qualification is in progress."
+        "Issue #5365. Runtime code revision 53c060c44ff93c54e1b660060dd389e62b0a6b6b qualified with signed candidate 20261204T014259Z-d192638efc20. Evidence-only updates follow qualification."
       ]
     },
     {
@@ -11736,7 +11784,7 @@
         "source": "packages/coding-agent/src/modes/components/image-source-records.ts",
         "kind": "component"
       },
-      "status": "in-progress",
+      "status": "verified",
       "adapter": "Managed draft elements and shared bounded image inspection",
       "reviewPolicy": "Draft deletion changes unsent input; sent and tool images are read-only in inspection.",
       "states": [
@@ -11753,12 +11801,20 @@
         "test/image-inspector.test.ts",
         "test/input-controller-images.test.ts"
       ],
-      "persistence": [],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
+      "persistence": [
+        "Private versioned draft snapshots, accepted history blobs and original-source recovery; external viewer files have reader-aware retention."
+      ],
+      "captures": [
+        "test/evidence/image-parity-5365/receipt.json",
+        "test/evidence/image-parity-5365/final-narrow.png",
+        "test/evidence/image-parity-5365/final-fallback.png"
+      ],
+      "visualVerdicts": [
+        "Final signed candidate: fitted graphics and readable 20-column controls; fallback and overlay closure passed."
+      ],
+      "fingerprint": "81b038462d9d943a10b69ba2b2385f9a31dd7810861ede0d9bcb8aa1028ea5a7",
       "notes": [
-        "Issue #5365. Source and initial signed-prototype checks passed; final candidate qualification is in progress."
+        "Issue #5365. Runtime code revision 53c060c44ff93c54e1b660060dd389e62b0a6b6b qualified with signed candidate 20261204T014259Z-d192638efc20. Evidence-only updates follow qualification."
       ]
     },
     {
@@ -20486,7 +20542,7 @@
         "source": "packages/tui/src/image-preview.ts",
         "kind": "integration"
       },
-      "status": "in-progress",
+      "status": "verified",
       "adapter": "Managed draft elements and shared bounded image inspection",
       "reviewPolicy": "Draft deletion changes unsent input; sent and tool images are read-only in inspection.",
       "states": [
@@ -20503,12 +20559,20 @@
         "test/image-inspector.test.ts",
         "test/input-controller-images.test.ts"
       ],
-      "persistence": [],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
+      "persistence": [
+        "Private versioned draft snapshots, accepted history blobs and original-source recovery; external viewer files have reader-aware retention."
+      ],
+      "captures": [
+        "test/evidence/image-parity-5365/receipt.json",
+        "test/evidence/image-parity-5365/final-narrow.png",
+        "test/evidence/image-parity-5365/final-fallback.png"
+      ],
+      "visualVerdicts": [
+        "Final signed candidate: fitted graphics and readable 20-column controls; fallback and overlay closure passed."
+      ],
+      "fingerprint": "1b053e3b31aadcab0fa739832126b53103709330c64aa777e7302eb962ac8dc8",
       "notes": [
-        "Issue #5365. Source and initial signed-prototype checks passed; final candidate qualification is in progress."
+        "Issue #5365. Runtime code revision 53c060c44ff93c54e1b660060dd389e62b0a6b6b qualified with signed candidate 20261204T014259Z-d192638efc20. Evidence-only updates follow qualification."
       ]
     },
     {

@@ -1,0 +1,121 @@
+{
+  "schema": 1,
+  "issue": 5365,
+  "owner": "xcsh image parity qualification",
+  "purpose": "Reproducible synthetic runtime qualification evidence",
+  "release_condition": "Retain as source regression evidence",
+  "code_revision": "53c060c44ff93c54e1b660060dd389e62b0a6b6b",
+  "final_candidate": {
+    "base_commit": "53c060c44ff93c54e1b660060dd389e62b0a6b6b",
+    "build_id": "20261204T014259Z-d192638efc20",
+    "dirty": false,
+    "schema": 1,
+    "snapshot_sha256": "337ec7cd3ff2d18cbdc044e198f60a69306dc516d3ebf3fd884c0cc2785e7bb4"
+  },
+  "gates": {
+    "artifact_ready": true,
+    "feature_accepted": false,
+    "macbook_smoke": true
+  },
+  "executable_sha256": "a38051e2eb57584e551801ef8a59626eefddc0a3d72a53c666f68f92ea2dd239",
+  "native_sha256": "bcfc4a4a7897a40886684cd05e889f802769fa96d61dd8792d3ebcbda2e72202",
+  "runtime": {
+    "build": "20261204T014259Z-d192638efc20",
+    "shutdown_draft_save": {
+      "attachments": 5,
+      "distinct_sources": 4,
+      "mode": "0600"
+    },
+    "restored_draft_retained": true,
+    "narrow_20_column_picker": "Readable Enter, Esc and Backspace/Del hints; direct pane launch",
+    "recording_resize_limit": "Apple script wrapper retained the initial child PTY size; narrow qualification repeated directly",
+    "clipboard_restore": "Every native NSPasteboard item and format restored byte-for-byte",
+    "image_only_transport": {
+      "attachment_count": 6,
+      "request_count": 3,
+      "bounded_provider": true,
+      "duplicate_indices": [
+        0,
+        4
+      ],
+      "wide_model_bytes": 6987,
+      "wide_original_bytes": 164592
+    },
+    "accepted_draft_released": true,
+    "newer_text_saved": "NEWER_DRAFT with zero attachments",
+    "newer_text_restored": true,
+    "sent_tool_markdown_inspection": "Six sent images, tool image and Markdown images offered in read-only picker",
+    "source_inspection": {
+      "source_sha256": "66cf3954d02c2ab974920e266a18e3046ff48ff3ff21abf9368f7b20cf2c9cb6",
+      "size": [
+        2000,
+        1000
+      ],
+      "exact_bytes": true
+    },
+    "deletion_undo": "Draft image deletion removed one marker; Ctrl+_ restored all five",
+    "fallback_and_overlay_closure": "Tool/Markdown source labels and dimensions remain visible; editor returns after separate Escape intervals.",
+    "scrolling": "Herdr scrollback at offset 96 retains the synthetic response; returned to bottom.",
+    "theme": "Repeated the restored session under the task-owned light-slot setting; readable fallback."
+  },
+  "source_checks": {
+    "base": "a721cf0a0e7c22023bcba887bbbac485ed8ee9a9",
+    "diff_sha256": "63b0c2a3088b0da45d22a4e25b04d366991145fc40755f39fe976db6060b4b4a",
+    "execution_host": "iMac",
+    "bun": "1.4.5",
+    "focused_tests": 74,
+    "affected_tests_passed": 208,
+    "affected_tests_skipped": 3,
+    "skip_reason": "Existing live OpenAI tests require external credentials; fixture-backed transport qualification continues",
+    "full_tui_suite": "passed",
+    "full_typescript_gate": "passed",
+    "documentation_contract": "passed",
+    "documentation_contract_tests": 37
+  },
+  "initial_runtime": {
+    "build": "20261203T234509Z-ccb3b51d0629",
+    "fallback_tiles": "passed",
+    "keyboard_inspection": "passed",
+    "draft_delete_and_undo": "passed",
+    "image_only_submission": "passed",
+    "fixture_transport_image_count": 2,
+    "sent_turn_fallback": "passed",
+    "markdown_fallback": "passed",
+    "tool_read_contract": "Read returns metadata text; inspect_image will exercise image tool results",
+    "keyboard_timing_note": "Bare Escape needs a separate input interval in the terminal key parser",
+    "negotiated_kitty_graphics": "visually passed",
+    "thumbnail_aspect_ratio": "wide/tall/transparent fixtures visually passed",
+    "clipboard_image_paste": "passed",
+    "clipboard_restore": "Native NSPasteboard items and every data format restored byte-for-byte",
+    "clipboard_earlier_verification": "AppleScript record equality was inconclusive after restoration; native byte comparison passed",
+    "original_focus_restored": true,
+    "external_viewer_original_source": {
+      "source_sha256": "66cf3954d02c2ab974920e266a18e3046ff48ff3ff21abf9368f7b20cf2c9cb6",
+      "size": [
+        2000,
+        1000
+      ],
+      "exact_bytes": true
+    },
+    "narrow_graphics_40_columns": "passed with +2 overflow",
+    "mouse_image_click": "passed",
+    "narrow_inspector_controls": "Superseded by final 20-column control qualification"
+  },
+  "captures": [
+    {
+      "path": "final-narrow.png",
+      "sha256": "8f871200434a4254e14a0754dc4ba77825eb14a7a29f91953b6b3bd2303e6525",
+      "verdict": "Synthetic image, complete controls and no private profile data; visually reviewed"
+    },
+    {
+      "path": "final-fallback.png",
+      "sha256": "90dd88956d2a404ecb6620373957adc2909d29d8c55bad90b10668fc6c3f3517",
+      "verdict": "Synthetic image, complete controls and no private profile data; visually reviewed"
+    }
+  ],
+  "limits": [
+    "Synthetic provider transport; existing live OpenAI tests require external credentials.",
+    "Actual terminal acceptance uses Herdr Kitty graphics and disabled-graphics fallback; other terminal environments were not exercised.",
+    "Apple script recorder did not forward resizing; narrow acceptance repeated directly in the managed pane."
+  ]
+}
