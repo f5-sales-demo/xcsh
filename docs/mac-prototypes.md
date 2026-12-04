@@ -53,6 +53,11 @@ The orchestrator and SSH workers require Python 3.13 or newer. They use only the
 standard library. Compilation, signing and notarization run on the iMac. The
 MacBook uses Apple verification tools and the compiled candidate for acceptance.
 
+Corpus generation reads GitHub release metadata using the iMac's existing `gh`
+login. An explicit `GITHUB_TOKEN` or `GH_TOKEN` in the worker environment takes
+precedence. The credential stays in the build process environment and is excluded
+from the source archive, command evidence and candidate receipt.
+
 Create `/Users/robin/.config/xcsh/prototype.json`, owned by `robin` with mode 0600:
 
 ```json

@@ -8,6 +8,7 @@ import os
 import plistlib
 import shutil
 import signal
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -43,6 +44,32 @@ from prototype_support import (
 PathLike = Path | str
 Json = dict[str, Any]
 Args = Sequence[PathLike]
+
+
+def builder_github_environment() -> dict[str, str]:
+    """Use the builder's existing login for read-only corpus metadata requests."""
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if not token:
+        executable = shutil.which("gh")
+        if not executable:
+            return {}
+        try:
+            # Token output must never pass through the retained command logger.
+            result = subprocess.run(  # noqa: S603 - Resolved existing host CLI, fixed arguments, no shell.
+                [executable, "auth", "token"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return {}
+        if result.returncode != 0:
+            return {}
+        token = result.stdout.strip()
+    if not token or any(character.isspace() for character in token):
+        return {}
+    return {"GITHUB_TOKEN": token}
 
 
 def owned(root: Path) -> Path:
@@ -254,6 +281,7 @@ def prepare_build(root: Path, config: Json, source: Json) -> BuildContext:
         "TARGET_ARCH": "arm64",
         "XCSH_PROTOTYPE_QUIET": "1",
     }
+    env.update(builder_github_environment())
     run(["bash", "scripts/ci-bun-install.sh"], cwd=tree, env=env)
     prepare_runtime(tree, root)
     # Isolate candidate native extraction while preserving the normal xcsh profile/sessions.
