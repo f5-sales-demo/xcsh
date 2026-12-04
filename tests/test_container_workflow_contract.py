@@ -69,6 +69,26 @@ class ContainerWorkflowContractTests(unittest.TestCase):
         self.assertIn("GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}", workflow)
         self.assertEqual(workflow.count("github_token=${{ secrets.GITHUB_TOKEN }}"), 2)
 
+    def test_release_toolchain_selection_is_mounted_from_file(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        for job, next_job in (
+            ("publish-ghcr-amd64", "publish-ghcr-arm64"),
+            ("publish-ghcr-arm64", "publish-ghcr"),
+        ):
+            with self.subTest(job=job):
+                block = job_block(workflow, job, next_job)
+                self.assertIn(
+                    "          secret-files: |\n"
+                    "            toolchain_selection=${{ env.XCSH_TOOLCHAIN_SELECTION }}",
+                    block,
+                )
+                self.assertIn(
+                    "          secrets: |\n"
+                    "            github_token=${{ secrets.GITHUB_TOKEN }}\n"
+                    "          secret-files:",
+                    block,
+                )
+
     def test_native_builds_publish_digest_receipts_before_manifest_merge(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
         amd64 = job_block(workflow, "publish-ghcr-amd64", "publish-ghcr-arm64")

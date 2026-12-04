@@ -185,6 +185,7 @@ jobs:
           file: Dockerfile.debian
           secrets: |
             github_token=${{ secrets.GITHUB_TOKEN }}
+          secret-files: |
             toolchain_selection=${{ env.XCSH_TOOLCHAIN_SELECTION }}
           target: runtime
           platforms: linux/amd64
@@ -282,6 +283,7 @@ jobs:
           file: Dockerfile.debian
           secrets: |
             github_token=${{ secrets.GITHUB_TOKEN }}
+          secret-files: |
             toolchain_selection=${{ env.XCSH_TOOLCHAIN_SELECTION }}
           target: runtime
           platforms: linux/arm64
