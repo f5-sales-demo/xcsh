@@ -4,8 +4,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { $flag, getDebugLogPath } from "@f5-sales-demo/pi-utils";
+import { hitTestImage, type InspectionImage, setImageLifecycleCallbacks } from "./components/image";
 import { isKeyRelease, matchesKey } from "./keys";
-import { type MouseRoutable, routeSgrMouseInput } from "./mouse";
+import { type MouseRoutable, parseSgrMouse, routeSgrMouseInput } from "./mouse";
 import { setAlternateScreenActive, type Terminal } from "./terminal";
 import { ImageProtocol, setCellDimensions, setTerminalImageProtocol, TERMINAL } from "./terminal-capabilities";
 import { isInsideHerdr, isInsideTerminalMultiplexer } from "./terminal-multiplexer";
@@ -326,6 +327,10 @@ export class Container implements Component {
 		this.children = [];
 	}
 
+	unmount(): void {
+		for (const child of this.children) child.unmount?.();
+	}
+
 	invalidate(): void {
 		for (const child of this.children) {
 			child.invalidate?.();
@@ -356,6 +361,8 @@ export class TUI extends Container {
 	#previousHeight = 0;
 	#focusedComponent: Component | null = null;
 	#inputListeners = new Set<InputListener>();
+	#imageLifecycleRelease?: () => void;
+	#imageInspector?: (image: InspectionImage) => void;
 
 	/** Global callback for debug key (Shift+Ctrl+D). Called before input is forwarded to focused component. */
 	onDebug?: () => void;
@@ -500,6 +507,7 @@ export class TUI extends Container {
 				const index = this.overlayStack.indexOf(entry);
 				if (index !== -1) {
 					this.overlayStack.splice(index, 1);
+					component.unmount?.();
 					// Restore focus if this overlay had focus
 					if (this.#focusedComponent === component) {
 						const topVisible = this.#getTopmostVisibleOverlay();
@@ -535,6 +543,7 @@ export class TUI extends Container {
 	hideOverlay(): void {
 		const overlay = this.overlayStack.pop();
 		if (!overlay) return;
+		overlay.component.unmount?.();
 		// Find topmost visible overlay, or fall back to preFocus
 		const topVisible = this.#getTopmostVisibleOverlay();
 		this.setFocus(topVisible?.component ?? overlay.preFocus);
@@ -573,6 +582,12 @@ export class TUI extends Container {
 
 	start(clearScreen = true): void {
 		this.#stopped = false;
+		this.#imageLifecycleRelease?.();
+		this.#imageLifecycleRelease = setImageLifecycleCallbacks(
+			() => this.requestRender(),
+			sequence => this.terminal.write(sequence),
+		);
+		this.invalidate();
 		this.terminal.start(
 			data => {
 				// Guard: drop terminal capability responses that leaked through
@@ -591,6 +606,7 @@ export class TUI extends Container {
 		);
 		if (this.#stopped) return;
 		this.terminal.hideCursor();
+		if (this.#imageInspector) this.terminal.write(MOUSE_TRACKING_ON);
 		this.#querySixelSupport();
 		this.#queryCellSize();
 		this.requestRender(clearScreen);
@@ -605,6 +621,11 @@ export class TUI extends Container {
 
 	removeInputListener(listener: InputListener): void {
 		this.#inputListeners.delete(listener);
+	}
+
+	setImageInspector(inspect: (image: InspectionImage) => void): void {
+		this.#imageInspector = inspect;
+		if (!this.#stopped) this.terminal.write(MOUSE_TRACKING_ON);
 	}
 
 	#querySixelSupport(): void {
@@ -746,6 +767,9 @@ export class TUI extends Container {
 	}
 
 	stop(): void {
+		this.#imageLifecycleRelease?.();
+		this.#imageLifecycleRelease = undefined;
+		if (this.#imageInspector) this.terminal.write(MOUSE_TRACKING_OFF);
 		this.#clearSixelProbeState();
 		this.#stopped = true;
 		this.#leaveFullscreen();
@@ -796,6 +820,16 @@ export class TUI extends Container {
 	}
 
 	#handleInput(data: string): void {
+		if (this.#imageInspector && !this.hasOverlay()) {
+			const event = parseSgrMouse(data);
+			if (event?.leftClick) {
+				const image = hitTestImage(this.#previousLines, this.#viewportTopRow + event.row, event.col);
+				if (image) {
+					this.#imageInspector(image);
+					return;
+				}
+			}
+		}
 		if (this.#inputListeners.size > 0) {
 			let current = data;
 			for (const listener of this.#inputListeners) {
@@ -1564,6 +1598,7 @@ export class TUI extends Container {
 		this.#fullscreenLines = [];
 		this.#fullscreenWidth = 0;
 		this.#fullscreenHeight = 0;
+		if (this.#imageInspector && !this.#stopped) this.terminal.write(MOUSE_TRACKING_ON);
 	}
 
 	/**

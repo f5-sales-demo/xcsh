@@ -304,6 +304,46 @@
       "mergedPr": "#4366"
     },
     {
+      "id": "image-draft-5365",
+      "surface": "Draft image thumbnail strip",
+      "source": "packages/coding-agent/src/modes/components/image-draft.ts",
+      "sinks": [
+        "truncateToWidth"
+      ],
+      "category": "image labels and controls",
+      "policy": "truncate-with-full-detail",
+      "detailView": true,
+      "reproductionWidth": 20,
+      "fixture": "Synthetic wide, tall and transparent PNGs; 20x10, 60x20 and 120x40.",
+      "status": "verified",
+      "issue": "#5365",
+      "tests": [
+        "packages/coding-agent/test/image-draft.test.ts"
+      ],
+      "terminalUat": "Signed candidate 20261204T014259Z-d192638efc20: 20-column controls, fitted graphics and fallback reviewed; test/evidence/image-parity-5365/receipt.json",
+      "mergedPr": "#5371"
+    },
+    {
+      "id": "image-inspector-5365",
+      "surface": "Image picker and fitted inspection",
+      "source": "packages/coding-agent/src/modes/components/image-inspector.ts",
+      "sinks": [
+        "truncateToWidth"
+      ],
+      "category": "image labels and controls",
+      "policy": "truncate-with-full-detail",
+      "detailView": true,
+      "reproductionWidth": 20,
+      "fixture": "Synthetic wide, tall and transparent PNGs; 20x10, 60x20 and 120x40.",
+      "status": "verified",
+      "issue": "#5365",
+      "tests": [
+        "packages/coding-agent/test/image-inspector.test.ts"
+      ],
+      "terminalUat": "Signed candidate 20261204T014259Z-d192638efc20: 20-column controls, fitted graphics and fallback reviewed; test/evidence/image-parity-5365/receipt.json",
+      "mergedPr": "#5371"
+    },
+    {
       "id": "selector-surfaces",
       "surface": "interactive selectors and bounded dialogs",
       "source": "packages/coding-agent/src/modes/components/**",

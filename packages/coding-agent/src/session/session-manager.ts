@@ -28,6 +28,8 @@ import {
 	toError,
 } from "@f5-sales-demo/pi-utils";
 import type { MediaMessage } from "../media/types";
+import type { ImageDraftSnapshot } from "../modes/components/image-draft";
+import { MAX_IMAGE_SOURCE_BYTES, normalizeImageAttachment } from "../utils/image-loading";
 import { ArtifactManager } from "./artifacts";
 import {
 	type BlobPutResult,
@@ -1575,6 +1577,7 @@ export class SessionManager {
 	#inMemoryArtifacts: Map<string, string> | null = null;
 	#inMemoryArtifactCounter = 0;
 	readonly #blobStore: BlobStore;
+	#imageSourcePersistTail: Promise<void> = Promise.resolve();
 
 	private constructor(
 		private cwd: string,
@@ -2193,6 +2196,7 @@ export class SessionManager {
 
 	/** Close the persistent writer after flushing all pending data. */
 	async close(): Promise<void> {
+		await this.#imageSourcePersistTail;
 		// Atomic rewrites use a temporary writer, so absence of an append writer
 		// does not mean persistence is idle. Always join the queue before closing.
 		await this.#queuePersistTask(async () => {
@@ -2240,6 +2244,242 @@ export class SessionManager {
 		return artifactsDir ? path.join(artifactsDir, "draft.txt") : null;
 	}
 
+	#queueImageSourceTask<T>(task: () => Promise<T>): Promise<T> {
+		const operation = this.#imageSourcePersistTail.then(task);
+		this.#imageSourcePersistTail = operation.then(
+			() => {},
+			() => {},
+		);
+		return operation;
+	}
+
+	#validateImageSources(sources: Record<string, ImageContent>): void {
+		for (const [hash, image] of Object.entries(sources)) {
+			if (image?.type !== "image" || typeof image.data !== "string" || typeof image.mimeType !== "string")
+				throw new Error("Invalid recovered image source");
+			const bytes = Buffer.from(image.data, "base64");
+			if (
+				!bytes.length ||
+				bytes.length > MAX_IMAGE_SOURCE_BYTES ||
+				new Bun.CryptoHasher("sha256").update(bytes).digest("hex") !== hash
+			)
+				throw new Error("Invalid recovered image source integrity");
+		}
+	}
+
+	recordImageSources(
+		records: { id: string; label: string; index: number; modelHash: string; source: ImageContent }[],
+		sources: Record<string, ImageContent>,
+		timestamps: { messageTimestamp?: number; optimisticTimestamp?: number },
+	): Promise<void> {
+		this.#validateImageSources(sources);
+		const artifacts = this.getArtifactsDir();
+		const owner = this.#sessionId;
+		const storage = this.storage;
+		const store = this.#blobStore;
+		const images = records.map(record => ({
+			...record,
+			source: artifacts
+				? record.source
+				: (sources[record.source.data.slice("blob:sha256:".length)] ?? record.source),
+		}));
+		this.appendCustomEntry("image-sources", { images, ...timestamps });
+		if (!artifacts) return Promise.resolve();
+		return this.#queueImageSourceTask(async () => {
+			const recovery = path.join(artifacts, "pending-image-sources.json");
+			let previous: { owner?: string; sources?: Record<string, ImageContent> } | undefined;
+			try {
+				previous = JSON.parse(await storage.readText(recovery));
+			} catch (error) {
+				if (!isEnoent(error)) throw error;
+			}
+			if (previous && (previous.owner !== owner || !previous.sources))
+				throw new Error("Image source recovery owner mismatch");
+			const retained = { ...previous?.sources, ...sources };
+			this.#validateImageSources(retained);
+			try {
+				for (const image of Object.values(retained)) await store.put(Buffer.from(image.data, "base64"));
+				if (owner !== this.#sessionId) throw new Error("Image source session changed during persistence");
+				await this.ensureOnDisk();
+				await this.flush();
+				if (previous) await storage.unlink(recovery);
+			} catch (error) {
+				const temporary = `${recovery}.${crypto.randomUUID()}.tmp`;
+				try {
+					await storage.writeText(
+						temporary,
+						JSON.stringify({
+							owner,
+							purpose: "Accepted image sources awaiting blob persistence",
+							releaseCondition: "All referenced blobs persist or the session history is removed",
+							sources: retained,
+						}),
+					);
+					if (storage instanceof FileSessionStorage) await fs.promises.chmod(temporary, 0o600);
+					await storage.rename(temporary, recovery);
+				} finally {
+					await storage.unlink(temporary).catch(cleanupError => {
+						if (!isEnoent(cleanupError))
+							logger.warn("Image recovery temporary cleanup failed", { path: temporary });
+					});
+				}
+				throw error;
+			}
+		});
+	}
+
+	readImageSourceRecovery(hash: string): Promise<ImageContent | undefined> {
+		const directory = this.getArtifactsDir();
+		if (!directory) return Promise.resolve(undefined);
+		const owner = this.#sessionId;
+		return this.#queueImageSourceTask(async () => {
+			const filename = path.join(directory, "pending-image-sources.json");
+			let recovery: { owner: string; sources: Record<string, ImageContent> };
+			try {
+				recovery = JSON.parse(await this.storage.readText(filename));
+			} catch (error) {
+				if (isEnoent(error)) return undefined;
+				throw error;
+			}
+			if (recovery.owner !== owner || !recovery.sources) throw new Error("Image source recovery owner mismatch");
+			this.#validateImageSources(recovery.sources);
+			const image = recovery.sources[hash];
+			try {
+				for (const source of Object.values(recovery.sources))
+					await this.#blobStore.put(Buffer.from(source.data, "base64"));
+				if (owner !== this.#sessionId) throw new Error("Image source session changed during recovery");
+				await this.flush();
+				await this.storage.unlink(filename);
+			} catch (error) {
+				logger.warn("Image sources retained for recovery", { sessionId: owner, error: String(error) });
+			}
+			return image;
+		});
+	}
+
+	#draftSnapshotPath(): string | null {
+		const directory = this.getArtifactsDir();
+		return directory ? path.join(directory, "draft.json") : null;
+	}
+
+	async clearSavedDraft(): Promise<void> {
+		for (const draftPath of [this.#draftPath(), this.#draftSnapshotPath()]) {
+			if (!draftPath) continue;
+			try {
+				await this.storage.unlink(draftPath);
+			} catch (error) {
+				if (!isEnoent(error)) throw error;
+			}
+		}
+	}
+
+	async saveDraftSnapshot(snapshot: ImageDraftSnapshot): Promise<void> {
+		const draftPath = this.#draftSnapshotPath();
+		if (!draftPath || !this.persist) return;
+		if (!snapshot.editor.text && !snapshot.editor.elements.length) {
+			await this.clearSavedDraft();
+			return;
+		}
+		const sessionFile = this.#sessionFile;
+		const draftOnly =
+			sessionFile !== undefined && !this.storage.existsSync(sessionFile) && this.#fileEntries.length === 1;
+		await this.ensureOnDisk();
+		if (draftOnly) {
+			const marker = this.#draftOnlyMarkerPath();
+			if (marker) await this.storage.writeText(marker, "");
+			this.#draftOnlySessionCleanupArmed = true;
+		}
+		let cleanupError: unknown;
+		const temporary = `${draftPath}.${crypto.randomUUID()}.tmp`;
+		const serialized = JSON.stringify({
+			...snapshot,
+			retention: {
+				owner: this.#sessionId,
+				purpose: "Unsent editor draft",
+				releaseCondition: "Submitted or explicitly cleared",
+			},
+		});
+		try {
+			await this.storage.writeText(temporary, serialized);
+			if (this.storage instanceof FileSessionStorage) await fs.promises.chmod(temporary, 0o600);
+			await this.storage.rename(temporary, draftPath);
+			if ((await this.storage.readText(draftPath)) !== serialized)
+				throw new Error("Draft snapshot write was not retained");
+			const legacy = this.#draftPath();
+			if (legacy) {
+				try {
+					await this.storage.unlink(legacy);
+				} catch (error) {
+					if (!isEnoent(error)) throw error;
+				}
+			}
+		} finally {
+			try {
+				await this.storage.unlink(temporary);
+			} catch (error) {
+				if (!isEnoent(error)) {
+					cleanupError = error;
+					logger.warn("Draft temporary cleanup failed", { path: temporary });
+				}
+			}
+		}
+		if (cleanupError) throw cleanupError;
+	}
+
+	async readDraftSnapshot(): Promise<ImageDraftSnapshot | null> {
+		const draftPath = this.#draftSnapshotPath();
+		if (!draftPath) return null;
+		let serialized: string;
+		try {
+			serialized = await this.storage.readText(draftPath);
+		} catch (error) {
+			if (!isEnoent(error)) throw error;
+			const legacy = this.#draftPath();
+			if (!legacy) return null;
+			let text: string;
+			try {
+				text = await this.storage.readText(legacy);
+			} catch (legacyError) {
+				if (isEnoent(legacyError)) return null;
+				throw legacyError;
+			}
+			const lines = text.split("\n");
+			return {
+				version: 1,
+				editor: { text, cursor: { line: lines.length - 1, col: lines.at(-1)!.length }, elements: [] },
+				attachments: [],
+				sources: {},
+			};
+		}
+		const snapshot = JSON.parse(serialized) as ImageDraftSnapshot;
+		if (snapshot.version !== 1) throw new Error("Unsupported draft snapshot version");
+		if (
+			!snapshot.editor ||
+			typeof snapshot.editor.text !== "string" ||
+			!Array.isArray(snapshot.editor.elements) ||
+			!Array.isArray(snapshot.attachments) ||
+			!snapshot.sources ||
+			typeof snapshot.sources !== "object"
+		) {
+			throw new Error("Invalid draft snapshot");
+		}
+		for (const [hash, image] of Object.entries(snapshot.sources)) {
+			if (image.type !== "image" || typeof image.data !== "string" || typeof image.mimeType !== "string") {
+				throw new Error("Invalid draft image");
+			}
+			const bytes = Buffer.from(image.data, "base64");
+			if (
+				bytes.length > MAX_IMAGE_SOURCE_BYTES ||
+				new Bun.CryptoHasher("sha256").update(bytes).digest("hex") !== hash
+			) {
+				throw new Error("Invalid draft image integrity");
+			}
+			const normalized = await normalizeImageAttachment(image, MAX_IMAGE_SOURCE_BYTES);
+			if (normalized.mimeType !== image.mimeType) throw new Error("Invalid draft image encoding");
+		}
+		return snapshot;
+	}
+
 	#draftOnlyMarkerPath(): string | null {
 		const artifactsDir = this.getArtifactsDir();
 		return artifactsDir ? path.join(artifactsDir, DRAFT_ONLY_SESSION_MARKER) : null;
@@ -2249,7 +2489,13 @@ export class SessionManager {
 		if (!this.#draftOnlySessionCleanupArmed) return;
 		const sessionFile = this.#sessionFile;
 		const draftPath = this.#draftPath();
-		if (!sessionFile || (draftPath && this.storage.existsSync(draftPath))) return;
+		const snapshotPath = this.#draftSnapshotPath();
+		if (
+			!sessionFile ||
+			(draftPath && this.storage.existsSync(draftPath)) ||
+			(snapshotPath && this.storage.existsSync(snapshotPath))
+		)
+			return;
 		if (this.#fileEntries.length !== 1) {
 			const markerPath = this.#draftOnlyMarkerPath();
 			if (markerPath) {
@@ -2284,11 +2530,7 @@ export class SessionManager {
 		const draftPath = this.#draftPath();
 		if (!draftPath || !this.persist) return;
 		if (text.length === 0) {
-			try {
-				await this.storage.unlink(draftPath);
-			} catch (error) {
-				if (!isEnoent(error)) throw error;
-			}
+			await this.clearSavedDraft();
 			return;
 		}
 		const sessionFile = this.#sessionFile;
@@ -2301,9 +2543,23 @@ export class SessionManager {
 			this.#draftOnlySessionCleanupArmed = true;
 		}
 		await this.storage.writeText(draftPath, text);
+		const snapshotPath = this.#draftSnapshotPath();
+		if (snapshotPath) {
+			try {
+				await this.storage.unlink(snapshotPath);
+			} catch (error) {
+				if (!isEnoent(error)) throw error;
+			}
+		}
 	}
 
 	async consumeDraft(): Promise<string | null> {
+		const snapshotPath = this.#draftSnapshotPath();
+		if (snapshotPath && this.storage.existsSync(snapshotPath)) {
+			const snapshot = await this.readDraftSnapshot();
+			await this.clearSavedDraft();
+			return snapshot?.editor.text ?? null;
+		}
 		const draftPath = this.#draftPath();
 		if (!draftPath) return null;
 		let draft: string;

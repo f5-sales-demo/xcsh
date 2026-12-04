@@ -95,16 +95,17 @@ describe("terminal image rendering", () => {
 		expect(result?.sequence.startsWith("\x1bP")).toBe(true);
 	});
 
-	it("Image component forwards maxHeightCells to terminal rendering", () => {
+	it("Image component forwards maxHeightCells to terminal rendering", async () => {
 		terminal.imageProtocol = ImageProtocol.Kitty;
 		const image = new Image(
-			BASE64_DUMMY,
+			BASE64_ONE_PIXEL_PNG,
 			"image/png",
 			{ fallbackColor: text => text },
 			{ maxWidthCells: 10, maxHeightCells: 2 },
 			SQUARE_DIMENSIONS,
 		);
 
+		await image.ready();
 		const lines = image.render(20);
 
 		expect(lines).toHaveLength(2);

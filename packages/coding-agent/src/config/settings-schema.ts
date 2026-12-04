@@ -470,12 +470,12 @@ export const SETTINGS_SCHEMA = {
 
 	"images.pasteDir": {
 		type: "string",
-		default: ".",
+		default: "",
 		ui: {
 			tab: "tools",
 			label: "Clipboard Image Directory",
 			description:
-				"Directory to save clipboard-pasted images. Defaults to current working directory. Supports ~. Examples: ., ~/Screenshots, ./assets",
+				"Optional directory for saved clipboard images. Unset uses private draft storage. Supports ~. Examples: ., ~/Screenshots, ./assets",
 		},
 	},
 

@@ -18,6 +18,7 @@ type ConfigurableEditorAction = Extract<
 	| "app.history.search"
 	| "app.message.dequeue"
 	| "app.clipboard.pasteImage"
+	| "app.images.inspect"
 	| "app.clipboard.copyPrompt"
 >;
 
@@ -37,6 +38,7 @@ const DEFAULT_ACTION_KEYS: Record<ConfigurableEditorAction, KeyId[]> = {
 	"app.history.search": ["ctrl+r"],
 	"app.message.dequeue": ["alt+up"],
 	"app.clipboard.pasteImage": ["ctrl+v"],
+	"app.images.inspect": ["alt+i"],
 	"app.clipboard.copyPrompt": ["alt+shift+c"],
 };
 
@@ -66,6 +68,7 @@ export class CustomEditor extends Editor {
 	onCopyPrompt?: () => void;
 	/** Called when the configured image-paste shortcut is pressed. */
 	onPasteImage?: () => Promise<boolean>;
+	onInspectImages?: () => void;
 	/** Called when the configured dequeue shortcut is pressed. */
 	onDequeue?: () => void;
 	/** Called when Caps Lock is pressed. */
@@ -112,6 +115,10 @@ export class CustomEditor extends Editor {
 	}
 
 	handleInput(data: string): void {
+		if (this.#matchesAction(data, "app.images.inspect") && this.onInspectImages) {
+			this.onInspectImages();
+			return;
+		}
 		// Fixed and handled before configurable editor actions. Ignore Kitty repeats.
 		if (
 			matchesKey(data, "shift+tab") &&

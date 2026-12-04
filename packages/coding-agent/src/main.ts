@@ -1,3 +1,4 @@
+import { imageDraftForInput } from "./modes/components/image-draft";
 /**
  * Main entry point for the coding agent CLI.
  *
@@ -133,7 +134,8 @@ export interface InteractiveModeNotify {
 }
 
 export async function submitInteractiveInput(
-	mode: Pick<InteractiveMode, "markPendingSubmissionStarted" | "finishPendingSubmission" | "showError">,
+	mode: Pick<InteractiveMode, "markPendingSubmissionStarted" | "finishPendingSubmission" | "showError"> &
+		Partial<Pick<InteractiveMode, "restoreFailedSubmission" | "saveSubmittedImageSources">>,
 	session: Pick<AgentSession, "prompt">,
 	input: SubmittedUserInput,
 ): Promise<void> {
@@ -148,10 +150,17 @@ export async function submitInteractiveInput(
 		}
 		await session.prompt(input.text, { images: input.images });
 	} catch (error: unknown) {
+		await mode.restoreFailedSubmission?.(input);
 		const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
 		mode.showError(errorMessage);
 	} finally {
-		mode.finishPendingSubmission(input);
+		try {
+			await mode.saveSubmittedImageSources?.(input);
+		} catch (error) {
+			mode.showError(error instanceof Error ? error.message : "Could not retain image sources");
+		} finally {
+			mode.finishPendingSubmission(input);
+		}
 	}
 }
 
@@ -166,6 +175,7 @@ async function runInteractiveMode(
 	eventBus?: EventBus,
 	initialMessage?: string,
 	initialImages?: ImageContent[],
+	initialImageSources?: ImageContent[],
 ): Promise<void> {
 	profileMark("interactive: enter runInteractiveMode");
 
@@ -203,7 +213,22 @@ async function runInteractiveMode(
 
 	if (initialMessage !== undefined) {
 		try {
-			await session.prompt(initialMessage, { images: initialImages });
+			if (initialImageSources?.length && initialImages?.length) {
+				const draft = await imageDraftForInput(initialMessage, initialImageSources);
+				const imageModels: Record<string, string> = {};
+				draft.attachments.forEach((entry, index) => {
+					const image = initialImages[index];
+					if (image)
+						imageModels[entry.id] = new Bun.CryptoHasher("sha256")
+							.update(Buffer.from(image.data, "base64"))
+							.digest("hex");
+				});
+				await submitInteractiveInput(
+					mode,
+					session,
+					mode.startPendingSubmission({ text: initialMessage, images: initialImages, draft, imageModels }),
+				);
+			} else await session.prompt(initialMessage, { images: initialImages });
 		} catch (error: unknown) {
 			const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
 			mode.showError(errorMessage);
@@ -763,16 +788,25 @@ export async function runRootCommand(rawArgs: string[]): Promise<void> {
 	if (parsedArgs.noTitle || parsedArgs.mode === "rpc") {
 		Bun.env.PI_NO_TITLE = "1";
 	}
-	const { pipedInput, fileText, fileImages } = await logger.time("prepareInitialMessage", async () => {
-		const pipedInput = await readPipedInput();
-		if (parsedArgs.fileArgs.length === 0) {
-			return { pipedInput, fileText: undefined, fileImages: undefined };
-		}
-		const processed = await processFileArguments(parsedArgs.fileArgs, {
-			autoResizeImages: settings.get("images.autoResize"),
-		});
-		return { pipedInput, fileText: processed.text, fileImages: processed.images };
-	});
+	const { pipedInput, fileText, fileImages, fileImageSources } = await logger.time(
+		"prepareInitialMessage",
+		async () => {
+			const pipedInput = await readPipedInput();
+			if (parsedArgs.fileArgs.length === 0) {
+				return { pipedInput, fileText: undefined, fileImages: undefined, fileImageSources: undefined };
+			}
+			const processed = await processFileArguments(parsedArgs.fileArgs, {
+				autoResizeImages: settings.get("images.autoResize"),
+				preserveSources: !parsedArgs.print && !parsedArgs.mode && pipedInput === undefined,
+			});
+			return {
+				pipedInput,
+				fileText: processed.text,
+				fileImages: processed.images,
+				fileImageSources: processed.sourceImages,
+			};
+		},
+	);
 	const { initialMessage, initialImages } = buildInitialMessage({
 		parsed: parsedArgs,
 		fileText,
@@ -1138,6 +1172,7 @@ export async function runRootCommand(rawArgs: string[]): Promise<void> {
 			eventBus,
 			initialMessage,
 			initialImages,
+			fileImageSources,
 		);
 	} else {
 		// Non-interactive (--print, piped, --mode json): force temperature=0 for

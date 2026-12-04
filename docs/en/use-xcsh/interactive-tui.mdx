@@ -25,9 +25,32 @@ xcsh @README.md "List only the prerequisites"
 
 Attach an image when the chosen model supports vision. Treat every attached file as prompt content and exclude secrets.
 
+Use `/attach "my image.png"` to add a local image, paste one or more image file paths,
+or use the image-paste shortcut shown by `/hotkeys`. Quoted paths and paths with spaces
+are supported. Ordinary pasted text stays in the editor. Each attachment has a marker
+and thumbnail below the prompt; deleting its marker removes it from the outgoing
+message, and undo restores it. Images can also be sent without text.
+
+You can keep typing while a clipboard image loads. Submission waits for the read;
+a read that exceeds ten seconds leaves your text intact and reports the failure.
+Unsent attachments are saved privately with the session draft and restored when you
+resume. A failed preparation or submission restores the draft alongside newer text.
+
+With `images.autoResize` enabled, xcsh resizes model input while keeping the source
+for inspection. The default `images.pasteDir` uses managed draft storage. Set an
+explicit directory to keep clipboard image files there; those copies remain yours
+after submission.
+
 ## How do I discover controls?
 
 Type `/` to list the commands the running build registered, and `/hotkeys` to read the active key map. Those runtime views outrank a copied key list, because extensions and releases change the available controls.
+
+Press **Alt+I** to inspect draft and conversation images. This shortcut is configurable
+as `app.images.inspect`. Use arrows to select, Enter to inspect, O to open the source
+in a system viewer, and Escape to return. Clicking a preview opens inspection directly.
+Backspace or Delete removes the selected unsent attachment. Closing inspection
+preserves the prompt and cursor. Images in sent turns, tool results and Markdown use
+the same preview controls; terminals with graphics disabled show text fallbacks.
 
 Start `xcsh` in the intended working directory, confirm the model indicator, and use `/help` before
 relying on a remembered shortcut. Prefix a local path only when you intend its contents to enter

@@ -310,6 +310,9 @@ export class EventController {
 					const signature = `${textContent}\u0000${imageCount}`;
 
 					this.#resetReadGroup();
+					this.ctx.acceptQueuedImageDrafts?.(event.message);
+					if (this.ctx.optimisticUserMessageSignature === signature)
+						this.ctx.markPendingSubmissionAccepted?.(event.message);
 					if (this.ctx.optimisticUserMessageSignature !== signature) {
 						if (resolved) {
 							const unseen = unseenAnswerRecap(resolved, this.#renderedAnswerIds);
