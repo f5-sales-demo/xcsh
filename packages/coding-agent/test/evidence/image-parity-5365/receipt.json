@@ -14,7 +14,7 @@
   },
   "gates": {
     "artifact_ready": true,
-    "feature_accepted": false,
+    "feature_accepted": true,
     "macbook_smoke": true
   },
   "executable_sha256": "a38051e2eb57584e551801ef8a59626eefddc0a3d72a53c666f68f92ea2dd239",
