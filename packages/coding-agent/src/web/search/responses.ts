@@ -5,13 +5,46 @@ import { asRecord } from "@f5-sales-demo/pi-utils";
 import type { SearchCitation, SearchProviderId, SearchResponse, SearchSource, SearchUsage } from "./types";
 import { SearchProviderError } from "./types";
 
-export function parseResponsesSearch(payload: unknown, provider: SearchProviderId, modelId: string): SearchResponse {
+export function parseResponsesSearch(
+	payload: unknown,
+	provider: SearchProviderId,
+	modelId: string,
+	maxToolCalls?: number,
+): SearchResponse {
 	const response = asRecord(payload);
 	if (!response || !Array.isArray(response.output))
 		throw new SearchProviderError(provider, "Responses search returned malformed output.", 502);
 	const output = response.output.map(asRecord);
 	if (output.some(item => !item))
 		throw new SearchProviderError(provider, "Responses search returned malformed output items.", 502);
+	// Responses ignores further built-in tool attempts after max_tool_calls.
+	// Diagnose only the exact completed cap followed by valid nonterminal attempts;
+	// retain an error for the partial outcome, never promote it to complete search.
+	const toolCalls = output.filter(item => item?.type === "web_search_call");
+	const budgetReached =
+		maxToolCalls !== undefined &&
+		Number.isInteger(maxToolCalls) &&
+		maxToolCalls > 0 &&
+		response.status === "completed" &&
+		typeof response.id === "string" &&
+		response.id.length > 0 &&
+		!response.error &&
+		output.every(
+			item =>
+				item &&
+				!item.error &&
+				["web_search_call", "message", "reasoning"].includes(String(item.type)) &&
+				(item.type !== "message" || (item.status === "completed" && Array.isArray(item.content))),
+		) &&
+		toolCalls.length > maxToolCalls &&
+		toolCalls.every(
+			item =>
+				typeof item?.id === "string" &&
+				item.id.length > 0 &&
+				["search", "open_page", "find_in_page"].includes(String(asRecord(item.action)?.type)),
+		) &&
+		toolCalls.slice(0, maxToolCalls).every(item => item?.status === "completed") &&
+		toolCalls.slice(maxToolCalls).every(item => ["searching", "in_progress"].includes(String(item?.status)));
 	const sources: SearchSource[] = [];
 	const citations: SearchCitation[] = [];
 	const searchQueries: string[] = [];
@@ -40,6 +73,7 @@ export function parseResponsesSearch(payload: unknown, provider: SearchProviderI
 				searchCalls++;
 				searchCallIds.push(item.id);
 			}
+			if (budgetReached && item.status !== "completed") continue;
 			const action = asRecord(item.action);
 			if (!action || !["search", "open_page", "find_in_page"].includes(String(action.type))) failedCall = true;
 			if (action?.type === "search") {
@@ -87,7 +121,10 @@ export function parseResponsesSearch(payload: unknown, provider: SearchProviderI
 	const metrics = asRecord(response.usage);
 	const usage: SearchUsage = {
 		searchRequests: output.filter(
-			item => item?.type === "web_search_call" && asRecord(item.action)?.type === "search",
+			item =>
+				item?.type === "web_search_call" &&
+				(!budgetReached || item.status === "completed") &&
+				asRecord(item.action)?.type === "search",
 		).length,
 	};
 	if (typeof metrics?.input_tokens === "number") usage.inputTokens = metrics.input_tokens;
@@ -107,7 +144,10 @@ export function parseResponsesSearch(payload: unknown, provider: SearchProviderI
 	if (response.status !== "completed" || failedCall || response.error) {
 		const error = asRecord(response.error);
 		const code = typeof error?.code === "string" ? error.code : (outputErrorCode ?? response.status);
-		throw new SearchProviderError(provider, `Responses search did not complete (${String(code)}).`, 502, result);
+		const message = budgetReached
+			? `Responses search reached max_uses=${maxToolCalls}; uncompleted tool attempts remain after the requested cap. Partial evidence is retained.`
+			: `Responses search did not complete (${String(code)}).`;
+		throw new SearchProviderError(provider, message, 502, result);
 	}
 	if (typeof response.id !== "string" || !response.id)
 		throw new SearchProviderError(provider, "Responses search returned no response identity.", 502, result);
