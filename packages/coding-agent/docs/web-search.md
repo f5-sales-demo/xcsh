@@ -54,6 +54,11 @@ blocked domains, approximate location and `max_uses`. Unsupported constraints
 produce an explicit error. `limit` trims displayed sources; it does not increase
 a backend budget. Query text, including historical dates, is preserved.
 
+OpenAI maps `max_uses` to `max_tool_calls`, which counts searches, page opens and
+find-in-page calls together. If completed calls reach that cap and later tool
+attempts remain uncompleted, xcsh reports a partial budget error. It retains
+completed evidence and does not count ignored attempts as searches or sources.
+
 A successful hosted result requires actual search activity and a completed
 response. Results preserve sources, citations, usage, selected model and request
 identity. `max_uses_exceeded` remains an error with any partial results retained;

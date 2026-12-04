@@ -289,3 +289,145 @@ it("keeps the HTTP identity on incomplete OpenAI search responses", async () => 
 	expect(result.details.response.httpRequestId).toBe("req_partial");
 	expect(result.details.response.sources).toHaveLength(1);
 });
+
+it("reports the exhausted Responses tool cap and retains only completed evidence", async () => {
+	let requests = 0;
+	let body: any;
+	using _hook = hookFetch((_url, init) => {
+		requests++;
+		body = JSON.parse(String(init?.body));
+		const base = response();
+		return Response.json(
+			response({
+				output: [
+					base.output[0],
+					{
+						type: "web_search_call",
+						id: "ws_ignored",
+						status: "searching",
+						action: {
+							type: "open_page",
+							url: "https://ignored.example",
+							sources: [{ url: "https://ignored.example" }],
+						},
+					},
+					base.output[1],
+				],
+			}),
+			{ headers: { "x-request-id": "req_cap" } },
+		);
+	});
+	const result = await runSearchQuery({ query: "Bun", max_uses: 1 }, undefined, session());
+	expect(result.isError).toBe(true);
+	expect(result.details.error).toContain("max_uses=1");
+	expect(result.details.error).toContain("uncompleted tool attempt");
+	expect(result.details.response.requestId).toBe("resp_test");
+	expect(result.details.response.httpRequestId).toBe("req_cap");
+	expect(result.details.response.searchCallIds).toEqual(["ws_test"]);
+	expect(result.details.response.usage?.searchRequests).toBe(1);
+	expect(result.details.response.searchQueries).toEqual(["Bun release"]);
+	expect(result.details.response.sources.map(s => s.url)).toEqual(["https://bun.sh/blog"]);
+	expect(result.content[0].text).toContain("Partial results:");
+	expect(body.max_tool_calls).toBe(1);
+	expect(requests).toBe(1);
+});
+it("does not diagnose a tool cap without the exact completed budget boundary", async () => {
+	for (const [max_uses, top, pending] of [
+		[undefined, "completed", "searching"],
+		[2, "completed", "searching"],
+		[1, "incomplete", "searching"],
+		[1, "completed", "failed"],
+	] as const) {
+		using _hook = hookFetch(() => {
+			const base = response();
+			return Response.json(
+				response({
+					status: top,
+					output: [
+						base.output[0],
+						{
+							type: "web_search_call",
+							id: "ws_pending",
+							status: pending,
+							action: { type: "open_page", url: "https://bun.sh" },
+						},
+						base.output[1],
+					],
+				}),
+			);
+		});
+		const result = await runSearchQuery({ query: "Bun", max_uses }, undefined, session());
+		expect(result.isError).toBe(true);
+		expect(result.details.error).not.toContain("max_uses=");
+	}
+});
+it("counts completed page opens against the Responses tool cap", async () => {
+	using _hook = hookFetch(() => {
+		const base = response();
+		return Response.json(
+			response({
+				output: [
+					base.output[0],
+					{
+						type: "web_search_call",
+						id: "ws_page",
+						status: "completed",
+						action: { type: "open_page", url: "https://bun.sh" },
+					},
+					{
+						type: "web_search_call",
+						id: "ws_ignored",
+						status: "in_progress",
+						action: { type: "find_in_page", url: "https://bun.sh" },
+					},
+					base.output[1],
+				],
+			}),
+		);
+	});
+	const result = await runSearchQuery({ query: "Bun", max_uses: 2 }, undefined, session());
+	expect(result.isError).toBe(true);
+	expect(result.details.error).toContain("max_uses=2");
+	expect(result.details.response.searchCallIds).toEqual(["ws_test", "ws_page"]);
+	expect(result.details.response.usage?.searchRequests).toBe(1);
+});
+it("does not diagnose malformed or explicitly failed trailing tool attempts as a cap", async () => {
+	for (const pending of [
+		{ type: "web_search_call", status: "searching", action: { type: "search" } },
+		{ type: "web_search_call", id: "ws_pending", status: "searching", action: { type: "unknown" } },
+		{
+			type: "web_search_call",
+			id: "ws_pending",
+			status: "searching",
+			error: { code: "search_error" },
+			action: { type: "search" },
+		},
+	]) {
+		using _hook = hookFetch(() => {
+			const base = response();
+			return Response.json(response({ output: [base.output[0], pending, base.output[1]] }));
+		});
+		const result = await runSearchQuery({ query: "Bun", max_uses: 1 }, undefined, session());
+		expect(result.isError).toBe(true);
+		expect(result.details.error).not.toContain("max_uses=");
+	}
+});
+
+it("rejects a capped Responses envelope with no response identity", async () => {
+	using _hook = hookFetch(() => {
+		const base = response();
+		return Response.json(
+			response({
+				id: null,
+				output: [
+					base.output[0],
+					{ type: "web_search_call", id: "ws_pending", status: "searching", action: { type: "search" } },
+					base.output[1],
+				],
+			}),
+		);
+	});
+	const result = await runSearchQuery({ query: "Bun", max_uses: 1 }, undefined, session());
+	expect(result.isError).toBe(true);
+	expect(result.details.error).not.toContain("max_uses=");
+});
