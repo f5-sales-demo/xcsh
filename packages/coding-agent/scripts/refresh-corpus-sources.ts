@@ -62,7 +62,8 @@ export async function generalSourceRecord(source: CorpusSource, request: Request
 
 export async function refreshCorpusSources(
 	root = path.join(import.meta.dir, "../../.."),
-	resolve: () => Promise<CorpusSources> = resolveCorpusSources,
+	resolve: () => Promise<CorpusSources> = () =>
+		resolveCorpusSources(fetch, ms => Bun.sleep(ms), { waitForDocumentation: true }),
 	request: Request = fetchTerraformSnapshot,
 ) {
 	const sources = await resolve();

@@ -33,6 +33,10 @@ export async function runFreshCorpusCheck(directory = packageRoot): Promise<void
 	await run([process.execPath, "scripts/check-corpus-freshness.ts"], directory);
 }
 
+export async function runSnapshotCorpusCheck(directory = packageRoot): Promise<void> {
+	await run([process.execPath, "scripts/check-corpus-freshness.ts", "--verified-snapshot"], directory);
+}
+
 if (import.meta.main) {
 	const { refreshCorpusSources } = await import("./refresh-corpus-sources");
 	const { preparePublicCitations } = await import("./prepare-public-citations");
@@ -40,8 +44,8 @@ if (import.meta.main) {
 		refresh: () => refreshCorpusSources(),
 		generate: (name, arguments_) => run([process.execPath, "run", name, ...arguments_]),
 		citations: () => preparePublicCitations(),
-		// Load newly generated exports in a separate process; the parent may have
-		// imported an older mapping before preparation began.
-		verify: () => runFreshCorpusCheck(),
+		// Load the new mapping in a separate process and verify the captured snapshot.
+		// Later upstream releases are selected by the next preparation, not mixed in here.
+		verify: () => runSnapshotCorpusCheck(),
 	});
 }

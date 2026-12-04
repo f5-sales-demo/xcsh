@@ -11,7 +11,7 @@ import {
 	verifyTerraformSnapshot,
 } from "../src/internal-urls/terraform-documentation";
 
-import { assertSourceRecord, requireFreshCorpusSources } from "./corpus-sources";
+import { assertSourceRecord, requireVerifiedCorpusSources } from "./corpus-sources";
 import { formatTerraformIndex } from "./generate-terraform-index";
 import { fetchTerraformSnapshot } from "./terraform-snapshot-download";
 import { downloadVerifiedCorpusAsset } from "./verified-corpus-asset";
@@ -45,7 +45,7 @@ export interface TerraformGenerationPaths {
 }
 
 export interface TerraformGenerationOperations {
-	fresh: typeof requireFreshCorpusSources;
+	fresh: typeof requireVerifiedCorpusSources;
 	request: typeof fetchTerraformSnapshot;
 	verify: typeof verifyTerraformSnapshot;
 	build: typeof buildTerraformIndex;
@@ -189,7 +189,7 @@ function verifyCompressedIndex(compressed: Uint8Array, pin: ReturnType<typeof pa
 export async function generateTerraformDocumentationIndex(
 	paths: TerraformGenerationPaths,
 	operations: TerraformGenerationOperations = {
-		fresh: requireFreshCorpusSources,
+		fresh: requireVerifiedCorpusSources,
 		request: fetchTerraformSnapshot,
 		verify: verifyTerraformSnapshot,
 		build: buildTerraformIndex,
