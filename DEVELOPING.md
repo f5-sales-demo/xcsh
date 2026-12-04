@@ -49,7 +49,7 @@ When developing features or refactoring codebase components using AI coding assi
 
 - **Governance alignment**: Follow rules defined in `AGENTS.md` and repository `.claude/governance.json`.
 - **Managed prompt isolation**: Do not build system prompts in code. Prompts live in static `.md` files under `packages/coding-agent/src/prompts/` and render using Handlebars (`prompt.render`).
-- **Codex rigor compliance**: All non-trivial PRs require systematic planning (`rigor-planner`), strict TDD verification, and completion auditing (`rigor-completion-auditor`).
+- **Engineering verification**: All non-trivial PRs require systematic planning, strict TDD verification, and completion auditing.
 
 ---
 
@@ -256,7 +256,7 @@ Refer to the [Office add-in development guide](packages/office-pane/DEVELOPING.m
 
 ## Commit conventions
 
-The local pre-commit hook requires ShellCheck and shfmt 3.13.1 for staged shell sources.
+The local pre-commit hook requires ShellCheck and shfmt 3.15.0 for staged shell sources.
 Run `python3 scripts/check_shell.py` for a full tracked-shell audit before pushing.
 Repair existing findings locally; missing linters and failed checks block commits.
 
