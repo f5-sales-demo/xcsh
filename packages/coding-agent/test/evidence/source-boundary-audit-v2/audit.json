@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "d57f2e95671a73abd253aa84d4cfa6e719dc5ab1",
+  "revision": "f8029ae2e9937757af2afb094f817b096768286b",
   "fingerprint": "4e03826dfc7c355b8bbf12a70c72f93409e9366267919fc92ce91d3bbd3d54fc",
   "counts": {
     "total": 253,
@@ -12908,6 +12908,7 @@
         "packages/coding-agent/test/scripts/ci-native-manifest.test.ts",
         "packages/coding-agent/test/scripts/ci-workflow-contract.test.ts",
         "packages/coding-agent/test/scripts/console-catalog-predecessor.test.ts",
+        "packages/coding-agent/test/scripts/corpus-snapshot-selection.test.ts",
         "packages/coding-agent/test/scripts/ensure-dev-native.test.ts",
         "packages/coding-agent/test/scripts/homebrew-formula.test.ts",
         "packages/coding-agent/test/scripts/install-smoke-workspace.test.ts",
@@ -15747,6 +15748,7 @@
         "packages/coding-agent/test/remote-control/session-voice-history.test.ts",
         "packages/coding-agent/test/remote-control/timeline.test.ts",
         "packages/coding-agent/test/remote-control/voice-timeline.test.ts",
+        "packages/coding-agent/test/scripts/corpus-snapshot-selection.test.ts",
         "packages/coding-agent/test/scripts/general-source-record.test.ts",
         "packages/coding-agent/test/scripts/markit-native-bundle.test.ts",
         "packages/coding-agent/test/scripts/markit-worker.test.ts",
@@ -16042,6 +16044,7 @@
         "packages/coding-agent/test/scripts/api-spec-update-workflow.test.ts",
         "packages/coding-agent/test/scripts/collect-dag-profile.test.ts",
         "packages/coding-agent/test/scripts/corpus-failure-lifetime.test.ts",
+        "packages/coding-agent/test/scripts/corpus-snapshot-selection.test.ts",
         "packages/coding-agent/test/scripts/general-source-record.test.ts",
         "packages/coding-agent/test/scripts/homebrew-formula.test.ts",
         "packages/coding-agent/test/scripts/homebrew-postflight-dsl.test.ts",

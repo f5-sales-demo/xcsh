@@ -1,7 +1,7 @@
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { type CorpusSources, requireFreshCorpusSources } from "./corpus-sources";
+import { type CorpusSources, requireVerifiedCorpusSources } from "./corpus-sources";
 import { fetchTerraformSnapshot } from "./terraform-snapshot-download";
 import { type AssetRequest, downloadCorpusBytes, downloadVerifiedCorpusAsset } from "./verified-corpus-asset";
 
@@ -37,7 +37,7 @@ async function runGenerator(evidenceRoot: string): Promise<void> {
 }
 
 export async function preparePublicCitations(options: PublicCitationPreparation = {}): Promise<void> {
-	const sources = await (options.resolve ?? requireFreshCorpusSources)();
+	const sources = await (options.resolve ?? requireVerifiedCorpusSources)();
 	const request = options.request ?? fetchTerraformSnapshot;
 	const root = await mkdtemp(path.join(tmpdir(), "xcsh-public-citations-"));
 	let failed = false;
