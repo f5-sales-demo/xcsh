@@ -1,14 +1,14 @@
 {
   "version": 1,
   "ledgerSha256": [
-    "065ec7e5",
-    "20aa6fa3",
-    "d17923a4",
-    "eb343b7c",
-    "b8a0ca6a",
-    "4edd5a1c",
-    "af02d6da",
-    "81fa764c"
+    "bd21a9e8",
+    "dff0f083",
+    "87515882",
+    "5f22e486",
+    "1444b179",
+    "02aad319",
+    "ee21f84f",
+    "44bc7763"
   ],
   "sourceSha256": {
     "packages/coding-agent/src/autoresearch/dashboard.ts": [
@@ -220,6 +220,26 @@
       "f900c931",
       "0ef49193",
       "10ed7b31"
+    ],
+    "packages/coding-agent/src/modes/components/image-draft.ts": [
+      "dce86547",
+      "a7c2c756",
+      "c73f3cfd",
+      "639f69e7",
+      "71f3ec7f",
+      "9b51c82a",
+      "b11ddb83",
+      "30fbf749"
+    ],
+    "packages/coding-agent/src/modes/components/image-inspector.ts": [
+      "7f2e389a",
+      "01ea288b",
+      "749cc93f",
+      "88047b79",
+      "c27b2415",
+      "5329751e",
+      "5d7bd9f5",
+      "6e414675"
     ],
     "packages/coding-agent/src/modes/components/login-dialog.ts": [
       "09ef1119",
@@ -442,14 +462,14 @@
       "15ff8c9e"
     ],
     "packages/coding-agent/src/modes/utils/ui-helpers.ts": [
-      "99ecac4b",
-      "b67554f0",
-      "a876158b",
-      "f7a4c3a1",
-      "b1b11c7c",
-      "bf702cdc",
-      "8ef5b60a",
-      "983f98e1"
+      "4ecb54d9",
+      "d5867531",
+      "ffcdecd4",
+      "49eec993",
+      "c534479c",
+      "a0cb68fa",
+      "bb9660d6",
+      "5966bb7d"
     ],
     "packages/coding-agent/src/task/render.ts": [
       "f395a34f",
@@ -642,24 +662,34 @@
       "cc5062be"
     ],
     "packages/tui/src/components/editor.ts": [
-      "f19a7a73",
-      "908422ba",
-      "d680653d",
-      "20d69eb1",
-      "acc6fefa",
-      "a45e6027",
-      "86ddc536",
-      "9de4321d"
+      "87c6c1ae",
+      "76d46922",
+      "b061244f",
+      "71f6e284",
+      "ea8a4574",
+      "3cfe2ca1",
+      "6c775d63",
+      "9067081b"
+    ],
+    "packages/tui/src/components/image.ts": [
+      "beadcb0d",
+      "2c612a94",
+      "64632e2f",
+      "e09a488c",
+      "f6916173",
+      "fe31128c",
+      "f512de07",
+      "038a991c"
     ],
     "packages/tui/src/components/markdown.ts": [
-      "e600c76b",
-      "b43c8e0a",
-      "44010e1d",
-      "956de02c",
-      "9661f065",
-      "5db2ab0b",
-      "2ad48550",
-      "f98202ec"
+      "a7e0aa54",
+      "1fe9e4bd",
+      "7abe97ee",
+      "8530e18b",
+      "4a42a89b",
+      "54ebbf11",
+      "006833ae",
+      "35f7ea67"
     ],
     "packages/tui/src/components/select-list.ts": [
       "344ef4a0",
@@ -1320,6 +1350,30 @@
       "line": 128,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/image-draft.ts",
+      "line": 288,
+      "sink": "truncateToWidth",
+      "entry": "image-draft-5365"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/image-draft.ts",
+      "line": 294,
+      "sink": "truncateToWidth",
+      "entry": "image-draft-5365"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/image-draft.ts",
+      "line": 297,
+      "sink": "truncateToWidth",
+      "entry": "image-draft-5365"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/image-inspector.ts",
+      "line": 176,
+      "sink": "truncateToWidth",
+      "entry": "image-inspector-5365"
     },
     {
       "file": "packages/coding-agent/src/modes/components/login-dialog.ts",
@@ -2025,13 +2079,13 @@
     },
     {
       "file": "packages/coding-agent/src/modes/utils/ui-helpers.ts",
-      "line": 659,
+      "line": 663,
       "sink": "TruncatedText",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/modes/utils/ui-helpers.ts",
-      "line": 663,
+      "line": 667,
       "sink": "TruncatedText",
       "entry": "coding-agent-previews"
     },
@@ -2589,37 +2643,49 @@
     },
     {
       "file": "packages/tui/src/components/editor.ts",
-      "line": 730,
+      "line": 768,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },
     {
       "file": "packages/tui/src/components/editor.ts",
-      "line": 811,
+      "line": 849,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },
     {
       "file": "packages/tui/src/components/editor.ts",
-      "line": 854,
+      "line": 892,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },
     {
       "file": "packages/tui/src/components/editor.ts",
-      "line": 872,
+      "line": 910,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },
     {
       "file": "packages/tui/src/components/editor.ts",
-      "line": 2448,
+      "line": 2770,
       "sink": "SelectList",
       "entry": "tui-core-compact"
     },
     {
+      "file": "packages/tui/src/components/image.ts",
+      "line": 170,
+      "sink": "truncateToWidth",
+      "entry": "tui-core-compact"
+    },
+    {
+      "file": "packages/tui/src/components/image.ts",
+      "line": 202,
+      "sink": "truncateToWidth",
+      "entry": "tui-core-compact"
+    },
+    {
       "file": "packages/tui/src/components/markdown.ts",
-      "line": 695,
+      "line": 722,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },

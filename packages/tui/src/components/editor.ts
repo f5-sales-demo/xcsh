@@ -281,6 +281,23 @@ interface EditorState {
 	lines: string[];
 	cursorLine: number;
 	cursorCol: number;
+	elements?: EditorElement[];
+	elementText?: string;
+}
+
+export interface EditorElement {
+	id: string;
+	label: string;
+	start: number;
+	end: number;
+	submissionText?: string;
+}
+
+export interface EditorSnapshot {
+	text: string;
+	cursor: { line: number; col: number };
+	elements: EditorElement[];
+	pastes?: [number, string][];
 }
 
 interface LayoutLine {
@@ -378,6 +395,10 @@ export class Editor implements Component, Focusable {
 	// Undo stack for editor state changes
 	#undoStack: EditorState[] = [];
 	#suspendUndo = false;
+	#submittedSnapshot?: EditorSnapshot;
+	#editCursor?: number;
+	#editRange?: { start: number; end: number };
+	#editDirection?: "backward" | "forward";
 
 	// Debounce timer for autocomplete updates
 	#autocompleteTimeout?: NodeJS.Timeout;
@@ -385,8 +406,20 @@ export class Editor implements Component, Focusable {
 	onSubmit?: (text: string) => void;
 	onAltEnter?: (text: string) => void;
 	onChange?: (text: string) => void;
+	onPaste?: (text: string) => boolean;
 	onAutocompleteCancel?: () => void;
-	disableSubmit: boolean = false;
+	#disableSubmit = false;
+	#submitBlocks = new Set<symbol>();
+	get disableSubmit(): boolean {
+		return this.#disableSubmit || this.#submitBlocks.size > 0;
+	}
+	set disableSubmit(value: boolean) {
+		this.#disableSubmit = value;
+	}
+	setSubmitBlocked(owner: symbol, blocked: boolean): void {
+		if (blocked) this.#submitBlocks.add(owner);
+		else this.#submitBlocks.delete(owner);
+	}
 
 	// Custom top border (for status line integration)
 	#topBorderContent?: EditorTopBorder;
@@ -527,7 +560,12 @@ export class Editor implements Component, Focusable {
 	}
 	/** Internal setText that doesn't reset history state - used by navigateHistory */
 	#setTextInternal(text: string, cursorAnchor: HistoryCursorAnchor = "end"): void {
+		this.#editCursor = undefined;
+		this.#editRange = undefined;
 		this.#undoStack.length = 0;
+		this.#state.elements = [];
+		this.#state.elementText = undefined;
+		this.#submittedSnapshot = undefined;
 		const lines = sanitizeLoadedText(text).split("\n");
 		this.#state.lines = lines.length === 0 ? [""] : lines;
 		if (cursorAnchor === "start") {
@@ -944,6 +982,44 @@ export class Editor implements Component, Focusable {
 	}
 
 	handleInput(data: string): void {
+		this.#syncElements();
+		const before = this.#cursorOffset();
+		const bindings = getKeybindings();
+		this.#editDirection = (
+			["tui.editor.deleteCharBackward", "tui.editor.deleteWordBackward", "tui.editor.deleteToLineStart"] as const
+		).some(action => bindings.matches(data, action))
+			? "backward"
+			: (
+						[
+							"tui.editor.deleteCharForward",
+							"tui.editor.deleteWordForward",
+							"tui.editor.deleteToLineEnd",
+						] as const
+					).some(action => bindings.matches(data, action))
+				? "forward"
+				: undefined;
+		const backward = bindings.matches(data, "tui.editor.deleteCharBackward") || matchesKey(data, "shift+backspace");
+		const forward = bindings.matches(data, "tui.editor.deleteCharForward") || matchesKey(data, "shift+delete");
+		const element = this.#state.elements?.find(entry =>
+			backward
+				? entry.start < before && before <= entry.end
+				: forward && entry.start <= before && before < entry.end,
+		);
+		if (element) {
+			this.#jumpMode = null;
+			this.removeElement(element.id);
+			this.#editDirection = undefined;
+			return;
+		}
+		this.#handleInput(data);
+		this.#syncElements();
+		const after = this.#cursorOffset();
+		const interior = this.#state.elements?.find(entry => entry.start < after && after < entry.end);
+		if (interior) this.#setCursorOffset(after < before ? interior.start : interior.end);
+		this.#editDirection = undefined;
+	}
+
+	#handleInput(data: string): void {
 		const kb = getKeybindings();
 
 		// Handle character jump mode (awaiting next character to jump to)
@@ -1375,7 +1451,229 @@ export class Editor implements Component, Focusable {
 	}
 
 	getText(): string {
+		this.#syncElements();
 		return this.#state.lines.join("\n");
+	}
+
+	#syncElements(): void {
+		this.#state.elements ??= [];
+		const text = this.#state.lines.join("\n");
+		const previous = this.#state.elementText;
+		if (previous !== undefined && previous !== text && this.#state.elements?.length) {
+			let start = 0;
+			while (start < previous.length && start < text.length && previous[start] === text[start]) start++;
+			let oldEnd = previous.length;
+			let newEnd = text.length;
+			while (oldEnd > start && newEnd > start && previous[oldEnd - 1] === text[newEnd - 1]) {
+				oldEnd--;
+				newEnd--;
+			}
+			const delta = newEnd - oldEnd;
+			const cursor = this.#editCursor;
+			let range = this.#editRange;
+			if (!range && cursor !== undefined) {
+				if (delta > 0) range = { start: cursor, end: cursor };
+				else if (delta < 0 && this.#editDirection === "backward") range = { start: cursor + delta, end: cursor };
+				else if (delta < 0 && this.#editDirection === "forward") range = { start: cursor, end: cursor - delta };
+			}
+			if (range && range.start >= 0 && range.end <= previous.length) {
+				const nextEnd = range.end + delta;
+				if (
+					previous.slice(0, range.start) + text.slice(range.start, nextEnd) + previous.slice(range.end) ===
+					text
+				) {
+					start = range.start;
+					oldEnd = range.end;
+				}
+			}
+			this.#state.elements = this.#state.elements.flatMap(element => {
+				if (element.end <= start) return [element];
+				if (element.start >= oldEnd)
+					return [{ ...element, start: element.start + delta, end: element.end + delta }];
+				return [];
+			});
+		}
+		if (previous !== text) {
+			this.#editCursor = undefined;
+			this.#editRange = undefined;
+		}
+		this.#state.elementText = text;
+	}
+
+	#cursorOffset(): number {
+		return (
+			this.#state.lines.slice(0, this.#state.cursorLine).reduce((size, line) => size + line.length + 1, 0) +
+			this.#state.cursorCol
+		);
+	}
+
+	#setCursorOffset(offset: number): void {
+		let remaining = Math.max(0, Math.min(offset, this.#state.lines.join("\n").length));
+		let line = 0;
+		while (line < this.#state.lines.length - 1 && remaining > this.#state.lines[line]!.length) {
+			remaining -= this.#state.lines[line]!.length + 1;
+			line++;
+		}
+		this.#state.cursorLine = line;
+		this.#setCursorCol(remaining);
+	}
+
+	getSnapshot(): EditorSnapshot {
+		const snapshot: EditorSnapshot = {
+			text: this.getText(),
+			cursor: this.getCursor(),
+			elements: structuredClone(this.#state.elements ?? []),
+		};
+		if (this.#pastes.size) snapshot.pastes = [...this.#pastes];
+		return snapshot;
+	}
+
+	restoreSnapshot(snapshot: EditorSnapshot): void {
+		this.#editCursor = undefined;
+		this.#editRange = undefined;
+		const lines = snapshot.text.split("\n");
+		const elements = [...snapshot.elements].sort((a, b) => a.start - b.start);
+		const ids = new Set<string>();
+		let end = 0;
+		for (const element of elements) {
+			if (
+				!element.id ||
+				ids.has(element.id) ||
+				!element.label ||
+				!Number.isInteger(element.start) ||
+				!Number.isInteger(element.end) ||
+				element.start < end ||
+				element.end > snapshot.text.length ||
+				snapshot.text.slice(element.start, element.end) !== element.label
+			) {
+				throw new Error("Invalid editor snapshot element");
+			}
+			ids.add(element.id);
+			end = element.end;
+		}
+		if (
+			sanitizeLoadedText(snapshot.text) !== snapshot.text ||
+			!Number.isInteger(snapshot.cursor.line) ||
+			!Number.isInteger(snapshot.cursor.col) ||
+			snapshot.cursor.line < 0 ||
+			snapshot.cursor.line >= lines.length ||
+			snapshot.cursor.col < 0 ||
+			snapshot.cursor.col > lines[snapshot.cursor.line]!.length
+		) {
+			throw new Error("Invalid editor snapshot cursor or text");
+		}
+		const pastes = new Map<number, string>();
+		for (const [id, text] of snapshot.pastes ?? []) {
+			if (!Number.isInteger(id) || id < 1 || pastes.has(id) || typeof text !== "string") {
+				throw new Error("Invalid editor snapshot paste");
+			}
+			pastes.set(id, text);
+		}
+		this.#historyIndex = -1;
+		this.#resetKillSequence();
+		this.#cancelAutocomplete();
+		this.#undoStack.length = 0;
+		this.#submittedSnapshot = undefined;
+		this.#state = {
+			lines,
+			cursorLine: snapshot.cursor.line,
+			cursorCol: snapshot.cursor.col,
+			elements: structuredClone(elements),
+			elementText: snapshot.text,
+		};
+		this.#pastes = pastes;
+		this.#pasteCounter = Math.max(0, ...pastes.keys());
+		this.#preferredVisualCol = null;
+		this.onChange?.(this.getText());
+	}
+
+	insertElement(element: Omit<EditorElement, "start" | "end">): void {
+		this.#exitHistoryForEditing();
+		this.#cancelAutocomplete();
+		if (
+			!element.id ||
+			!element.label ||
+			element.label.includes("\n") ||
+			sanitizeLoadedText(element.label) !== element.label ||
+			this.getRetainedElementIds().includes(element.id)
+		)
+			throw new Error("Invalid editor element");
+		const start = this.#cursorOffset();
+		const changed = this.onChange;
+		this.onChange = undefined;
+		try {
+			this.#insertTextAtCursor(element.label);
+			this.#syncElements();
+			this.#state.elements ??= [];
+			this.#state.elements.push({ ...element, start, end: start + element.label.length });
+			this.#state.elements.sort((a, b) => a.start - b.start);
+		} finally {
+			this.onChange = changed;
+		}
+		changed?.(this.getText());
+	}
+
+	removeElement(id: string): void {
+		this.#syncElements();
+		const element = this.#state.elements?.find(entry => entry.id === id);
+		if (!element) return;
+		this.#recordUndoState();
+		this.#editRange = { start: element.start, end: element.end };
+		const text = this.getText();
+		this.#state.lines = (text.slice(0, element.start) + text.slice(element.end)).split("\n");
+		this.#setCursorOffset(element.start);
+		this.onChange?.(this.getText());
+	}
+
+	retireElement(id: string): void {
+		this.#syncElements();
+		for (const state of [this.#state, ...this.#undoStack]) {
+			const element = state.elements?.find(entry => entry.id === id);
+			if (!element) continue;
+			const text = state.lines.join("\n");
+			let cursor =
+				state.lines.slice(0, state.cursorLine).reduce((size, line) => size + line.length + 1, 0) + state.cursorCol;
+			const removed = element.end - element.start;
+			state.lines = (text.slice(0, element.start) + text.slice(element.end)).split("\n");
+			state.elements = (state.elements ?? [])
+				.filter(entry => entry.id !== id)
+				.map(entry =>
+					entry.start >= element.end
+						? { ...entry, start: entry.start - removed, end: entry.end - removed }
+						: entry,
+				);
+			state.elementText = state.lines.join("\n");
+			cursor = cursor >= element.end ? cursor - removed : Math.min(cursor, element.start);
+			let line = 0;
+			while (line < state.lines.length - 1 && cursor > state.lines[line]!.length) {
+				cursor -= state.lines[line]!.length + 1;
+				line++;
+			}
+			state.cursorLine = line;
+			state.cursorCol = cursor;
+		}
+		this.#editCursor = undefined;
+		this.#editRange = undefined;
+		this.onChange?.(this.getText());
+	}
+
+	getRetainedElementIds(): string[] {
+		this.#syncElements();
+		return [
+			...new Set(
+				[
+					...(this.#state.elements ?? []),
+					...this.#undoStack.flatMap(state => state.elements ?? []),
+					...(this.#submittedSnapshot?.elements ?? []),
+				].map(element => element.id),
+			),
+		];
+	}
+
+	takeSubmittedSnapshot(): EditorSnapshot | undefined {
+		const snapshot = this.#submittedSnapshot;
+		this.#submittedSnapshot = undefined;
+		return snapshot;
 	}
 
 	#expandPasteMarkers(text: string): string {
@@ -1393,6 +1691,21 @@ export class Editor implements Component, Focusable {
 	 */
 	getExpandedText(): string {
 		return this.#expandPasteMarkers(this.#state.lines.join("\n"));
+	}
+
+	submit(): void {
+		if (!this.disableSubmit) this.#submitValue();
+	}
+
+	getSubmissionText(snapshot = this.getSnapshot()): string {
+		let text = snapshot.text;
+		for (const element of [...snapshot.elements].sort((a, b) => b.start - a.start)) {
+			text = text.slice(0, element.start) + (element.submissionText ?? element.label) + text.slice(element.end);
+		}
+		for (const [id, content] of snapshot.pastes ?? []) {
+			text = text.replace(new RegExp(`\\[paste #${id}( (\\+\\d+ lines|\\d+ chars))?\\]`, "g"), () => content);
+		}
+		return text.trim();
 	}
 
 	getLines(): string[] {
@@ -1567,6 +1880,7 @@ export class Editor implements Component, Focusable {
 	}
 
 	#handlePaste(pastedText: string): void {
+		if (this.onPaste?.(pastedText)) return;
 		this.#historyIndex = -1; // Exit history browsing mode
 		this.#resetKillSequence();
 		this.#recordUndoState();
@@ -1664,8 +1978,12 @@ export class Editor implements Component, Focusable {
 
 	#submitValue(): void {
 		this.#resetKillSequence();
-
-		const result = this.#expandPasteMarkers(this.#state.lines.join("\n")).trim();
+		this.#submittedSnapshot = this.getSnapshot();
+		let text = this.#submittedSnapshot.text;
+		for (const element of [...this.#submittedSnapshot.elements].sort((a, b) => b.start - a.start)) {
+			text = text.slice(0, element.start) + (element.submissionText ?? element.label) + text.slice(element.end);
+		}
+		const result = this.#expandPasteMarkers(text).trim();
 
 		this.#state = { lines: [""], cursorLine: 0, cursorCol: 0 };
 		this.#pastes.clear();
@@ -1856,11 +2174,15 @@ export class Editor implements Component, Focusable {
 	}
 
 	#recordUndoState(): void {
+		this.#syncElements();
+		this.#editCursor = this.#cursorOffset();
 		if (this.#suspendUndo) return;
 		this.#undoStack.push(structuredClone(this.#state));
 	}
 
 	#applyUndo(): void {
+		this.#editCursor = undefined;
+		this.#editRange = undefined;
 		const snapshot = this.#undoStack.pop();
 		if (!snapshot) return;
 

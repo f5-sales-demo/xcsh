@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from "bun:test";
 import { visibleWidth } from "@f5-sales-demo/pi-tui";
+import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { UserMessageComponent } from "../src/modes/components/user-message";
 import { initTheme, theme } from "../src/modes/theme/theme";
 
@@ -32,6 +33,20 @@ function bgPrefix(token: Parameters<typeof theme.bg>[0]): string {
 describe("UserMessageComponent", () => {
 	beforeAll(() => {
 		initTheme();
+	});
+
+	it("keeps an image-only user turn visible with a clickable text fallback", async () => {
+		await Settings.init({ inMemory: true });
+		const source = { type: "image" as const, data: "AA==", mimeType: "image/png" };
+		const component = new UserMessageComponent("", false, [source], 123);
+		try {
+			const rendered = renderPlain(component, 40).join("\n");
+			expect(rendered).toContain("Image 1");
+			expect(component.render(40).join("\n")).toContain("xcsh-image;");
+		} finally {
+			component.unmount();
+			_resetSettingsForTest();
+		}
 	});
 
 	it("puts pi icon in gutter on first line and continuation bar in content area on every line, with exactly one space between bar and text", () => {

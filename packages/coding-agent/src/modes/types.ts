@@ -36,6 +36,12 @@ export type CompactionQueuedMessage = {
 export type SubmittedUserInput = {
 	text: string;
 	images?: ImageContent[];
+	draft?: import("./components/image-draft").ImageDraftSnapshot;
+	imageModels?: Record<string, string>;
+	accepted?: boolean;
+	inspectionTimestamp?: number;
+	acceptedTimestamp?: number;
+	acceptedImageIndices?: number[];
 	cancelled: boolean;
 	started: boolean;
 };
@@ -88,6 +94,7 @@ export interface InteractiveModeContext {
 	setRemoteCollaborationMode(mode: "plan" | "default"): Promise<void>;
 	hideThinkingBlock: boolean;
 	pendingImages: ImageContent[];
+	imageDraft?: import("./components/image-draft").ImageDraft;
 	compactionQueuedMessages: CompactionQueuedMessage[];
 	pendingTools: Map<string, ToolExecutionHandle>;
 	pendingBashComponents: BashExecutionComponent[];
@@ -149,7 +156,18 @@ export interface InteractiveModeContext {
 	setWorkingMessage(message?: string): void;
 	applyPendingWorkingMessage(): void;
 	ensureLoadingAnimation(): void;
-	startPendingSubmission(input: { text: string; images?: ImageContent[] }): SubmittedUserInput;
+	startPendingSubmission(input: {
+		text: string;
+		images?: ImageContent[];
+		draft?: import("./components/image-draft").ImageDraftSnapshot;
+		imageModels?: Record<string, string>;
+	}): SubmittedUserInput;
+	markPendingSubmissionAccepted?(message?: Message): void;
+	registerQueuedImageDraft?(input: SubmittedUserInput): void;
+	removeQueuedImageDraft?(input: SubmittedUserInput): void;
+	takeQueuedImageDrafts?(): import("./components/image-draft").ImageDraftSnapshot[];
+	acceptQueuedImageDrafts?(message: Message): void;
+	saveSubmittedImageSources?(input: SubmittedUserInput): Promise<void>;
 	cancelPendingSubmission(): boolean;
 	markPendingSubmissionStarted(input: SubmittedUserInput): boolean;
 	finishPendingSubmission(input: SubmittedUserInput): void;

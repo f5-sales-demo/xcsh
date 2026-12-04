@@ -41,6 +41,8 @@ import { DisposableContainer, type GutterBlock } from "./components/gutter-block
 import type { HookEditorComponent } from "./components/hook-editor";
 import type { HookInputComponent } from "./components/hook-input";
 import type { HookSelectorComponent } from "./components/hook-selector";
+import { ImageDraft, type ImageDraftSnapshot, mergeImageDrafts } from "./components/image-draft";
+import { imageHash, submittedImageSourceRecords } from "./components/image-source-records";
 import type { PythonExecutionComponent } from "./components/python-execution";
 import { StatusLineComponent } from "./components/status-line";
 import type { ToolExecutionHandle } from "./components/tool-execution";
@@ -127,6 +129,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	todoPhases: TodoPhase[] = [];
 	hideThinkingBlock = false;
 	pendingImages: ImageContent[] = [];
+	imageDraft: ImageDraft;
 	compactionQueuedMessages: CompactionQueuedMessage[] = [];
 	pendingTools = new Map<string, ToolExecutionHandle>();
 	pendingBashComponents: BashExecutionComponent[] = [];
@@ -148,6 +151,11 @@ export class InteractiveMode implements InteractiveModeContext {
 	onInputCallback?: (input: SubmittedUserInput) => void;
 	optimisticUserMessageSignature: string | undefined = undefined;
 	#pendingSubmittedInput: SubmittedUserInput | undefined;
+	#queuedImageDrafts: SubmittedUserInput[] = [];
+	#imageOwners = new WeakMap<SubmittedUserInput, string>();
+	#imageSourceInputs = new WeakMap<SubmittedUserInput, Promise<void>>();
+	#imageSourceWrites = new Set<Promise<void>>();
+	#draftPersistence: Promise<void> = Promise.resolve();
 	lastSigintTime = 0;
 	lastEscapeTime = 0;
 	shutdownRequested = false;
@@ -225,6 +233,15 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.todoContainer = new Container();
 		this.btwContainer = new Container();
 		this.editor = new CustomEditor(getEditorTheme());
+		this.imageDraft = new ImageDraft(this.editor, {
+			autoResize: () => this.settings.get("images.autoResize"),
+			showImages: () => this.settings.get("terminal.showImages"),
+			changed: () => {
+				this.pendingImages = this.imageDraft?.getImages() ?? [];
+				this.ui.requestRender();
+			},
+			status: message => this.showStatus(message),
+		});
 		this.editor.setUseTerminalCursor(this.ui.getShowHardwareCursor());
 		this.editor.setAutocompleteMaxVisible(settings.get("autocompleteMaxVisible"));
 		this.editor.onAutocompleteCancel = () => {
@@ -326,7 +343,15 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#signalTeardown = createSessionTeardown({
 			getDraftText: () => this.editor.getText(),
 			beginDispose: () => this.session.beginDispose(),
-			saveDraft: text => this.sessionManager.saveDraft(text),
+			saveDraft: async () => {
+				await this.#draftPersistence;
+				await this.imageDraft.settled();
+				await Promise.allSettled([...this.#imageSourceWrites]);
+				let draft = this.imageDraft.snapshot();
+				for (const input of [...this.#queuedImageDrafts].reverse())
+					if (input.draft) draft = mergeImageDrafts(input.draft, draft);
+				await this.sessionManager.saveDraftSnapshot(draft);
+			},
 			disposeSession: () => this.session.dispose(),
 		});
 		this.#cleanupUnsubscribe = postmortem.register("session-teardown", () => this.#signalTeardown!());
@@ -390,6 +415,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.ui.addChild(this.btwContainer);
 		this.ui.addChild(this.statusLine); // Only renders hook statuses (main status in editor border)
 		this.ui.addChild(this.hookWidgetContainerAbove);
+		this.ui.addChild(this.imageDraft);
 		this.ui.addChild(this.editorContainer);
 		this.ui.addChild(this.hookWidgetContainerBelow);
 		this.ui.setFocus(this.editor);
@@ -418,8 +444,10 @@ export class InteractiveMode implements InteractiveModeContext {
 
 		if (this.editor.getText().length === 0) {
 			try {
-				const draft = await this.sessionManager.consumeDraft();
-				if (draft && this.editor.getText().length === 0) this.editor.setText(draft);
+				const draft = await this.sessionManager.readDraftSnapshot();
+				if (draft && this.editor.getText().length === 0) {
+					this.imageDraft.restore(draft);
+				}
 			} catch (error) {
 				logger.warn("Failed to restore session draft", {
 					error: String(error),
@@ -523,22 +551,31 @@ export class InteractiveMode implements InteractiveModeContext {
 		return promise;
 	}
 
-	startPendingSubmission(input: { text: string; images?: ImageContent[] }): SubmittedUserInput {
+	startPendingSubmission(input: {
+		text: string;
+		images?: ImageContent[];
+		draft?: ImageDraftSnapshot;
+		imageModels?: Record<string, string>;
+	}): SubmittedUserInput {
 		const submission: SubmittedUserInput = {
 			text: input.text,
 			images: input.images,
+			draft: input.draft,
+			imageModels: input.imageModels,
 			cancelled: false,
 			started: false,
+			inspectionTimestamp: Date.now(),
 		};
 		this.#pendingSubmittedInput = submission;
+		this.#imageOwners.set(submission, this.sessionManager.getSessionId());
 		this.optimisticUserMessageSignature = `${submission.text}\u0000${submission.images?.length ?? 0}`;
 		this.addMessageToChat({
 			role: "user",
 			content: [{ type: "text", text: submission.text }, ...(submission.images ?? [])],
 			attribution: "user",
-			timestamp: Date.now(),
+			timestamp: submission.inspectionTimestamp!,
 		});
-		this.editor.setText("");
+		if (!input.draft) this.editor.setText("");
 		this.ensureLoadingAnimation();
 		this.ui.requestRender();
 		return submission;
@@ -561,7 +598,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		}
 		this.pendingImages = submission.images ? [...submission.images] : [];
 		this.rebuildChatFromMessages();
-		this.editor.setText(submission.text);
+		if (submission.draft) void this.restoreFailedSubmission(submission);
+		else this.editor.setText(submission.text);
 		this.updateEditorBorderColor();
 		this.ui.requestRender();
 		return true;
@@ -573,6 +611,120 @@ export class InteractiveMode implements InteractiveModeContext {
 		}
 		input.started = true;
 		return true;
+	}
+
+	#saveRemainingDraft(): void {
+		const manager = this.sessionManager;
+		const owner = manager.getSessionId();
+		const save = this.#draftPersistence.then(async () => {
+			await this.imageDraft.settled();
+			if (this.sessionManager !== manager || manager.getSessionId() !== owner) return;
+			let draft = this.imageDraft.snapshot();
+			for (const input of [...this.#queuedImageDrafts].reverse())
+				if (!input.accepted && input.draft) draft = mergeImageDrafts(input.draft, draft);
+			await manager.saveDraftSnapshot(draft);
+		});
+		this.#draftPersistence = save.catch(error => this.showError(String(error)));
+	}
+
+	markPendingSubmissionAccepted(message?: Message): void {
+		if (this.#pendingSubmittedInput) {
+			this.#pendingSubmittedInput.accepted = true;
+			this.#pendingSubmittedInput.acceptedTimestamp = message?.timestamp;
+			this.#saveRemainingDraft();
+			void this.saveSubmittedImageSources(this.#pendingSubmittedInput).catch(error => this.showError(String(error)));
+		}
+	}
+
+	async restoreFailedSubmission(input: SubmittedUserInput): Promise<void> {
+		if (!input.accepted && input.draft) {
+			await this.imageDraft.settled();
+			this.imageDraft.restore(mergeImageDrafts(input.draft, this.imageDraft.snapshot()));
+			this.optimisticUserMessageSignature = undefined;
+			this.rebuildChatFromMessages();
+			this.ui.requestRender();
+		}
+	}
+
+	registerQueuedImageDraft(input: SubmittedUserInput): void {
+		if (!input.draft?.attachments.length) return;
+		this.#imageOwners.set(input, this.sessionManager.getSessionId());
+		this.#queuedImageDrafts.push(input);
+	}
+
+	removeQueuedImageDraft(input: SubmittedUserInput): void {
+		this.#queuedImageDrafts = this.#queuedImageDrafts.filter(entry => entry !== input);
+	}
+
+	takeQueuedImageDrafts(): ImageDraftSnapshot[] {
+		const drafts = this.#queuedImageDrafts.filter(input => !input.accepted).map(input => input.draft!);
+		this.#queuedImageDrafts = [];
+		return drafts;
+	}
+
+	acceptQueuedImageDrafts(message: Message): void {
+		let accepted = false;
+		if (message.role !== "user" || typeof message.content === "string") return;
+		const remaining = message.content
+			.filter((part): part is ImageContent => part.type === "image")
+			.map((image, index) => ({ hash: imageHash(image), index }));
+		for (const input of [...this.#queuedImageDrafts]) {
+			if (this.#imageOwners.get(input) !== this.sessionManager.getSessionId()) continue;
+			const hashes = (input.images ?? []).map(imageHash);
+			const available = [...remaining];
+			const indices: number[] = [];
+			if (
+				!hashes.length ||
+				!hashes.every(hash => {
+					const index = available.findIndex(image => image.hash === hash);
+					if (index < 0) return false;
+					indices.push(available.splice(index, 1)[0]!.index);
+					return true;
+				})
+			)
+				continue;
+			input.accepted = true;
+			accepted = true;
+			input.acceptedTimestamp = message.timestamp;
+			input.acceptedImageIndices = indices;
+			this.removeQueuedImageDraft(input);
+			for (const index of indices)
+				remaining.splice(
+					remaining.findIndex(image => image.index === index),
+					1,
+				);
+			void this.saveSubmittedImageSources(input).catch(error => this.showError(String(error)));
+		}
+		if (accepted) this.#saveRemainingDraft();
+	}
+
+	async saveSubmittedImageSources(input: SubmittedUserInput): Promise<void> {
+		if (!input.accepted || !input.draft?.attachments.length) return;
+		const existing = this.#imageSourceInputs.get(input);
+		if (existing) return existing;
+		const owner = this.#imageOwners.get(input) ?? this.sessionManager.getSessionId();
+		if (owner !== this.sessionManager.getSessionId()) throw new Error("Image source session changed");
+		const draft = input.draft;
+		const records = submittedImageSourceRecords(input);
+		if (!records.length) return;
+		const sources: Record<string, ImageContent> = {};
+		for (const attachment of draft.attachments)
+			if (records.some(record => record.id === attachment.id))
+				sources[attachment.source] = draft.sources[attachment.source]!;
+		const write = this.sessionManager.recordImageSources(records, sources, {
+			messageTimestamp: input.acceptedTimestamp,
+			optimisticTimestamp: input.inspectionTimestamp,
+		});
+		this.#imageSourceInputs.set(input, write);
+		this.#imageSourceWrites.add(write);
+		void write.then(
+			() => this.#imageSourceWrites.delete(write),
+			() => {
+				this.#imageSourceWrites.delete(write);
+				this.#imageSourceInputs.delete(input);
+			},
+		);
+		await write;
 	}
 
 	finishPendingSubmission(input: SubmittedUserInput): void {

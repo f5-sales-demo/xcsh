@@ -12,6 +12,7 @@ import tarfile
 import tempfile
 import time
 import unittest
+import uuid
 from pathlib import Path
 from unittest.mock import patch
 
@@ -42,6 +43,52 @@ assert spec is not None
 assert spec.loader is not None
 worker = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(worker)
+
+
+class BuilderCredentialTests(unittest.TestCase):
+    def test_builder_uses_cached_login_without_recording_token_output(self):
+        token = "fixture-" + uuid.uuid4().hex
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch.object(worker.shutil, "which", return_value="/approved/gh"),
+            patch.object(
+                worker.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess([], 0, token + "\n", ""),
+            ) as query,
+            patch.object(worker, "run") as logged_command,
+        ):
+            self.assertEqual(
+                worker.builder_github_environment(), {"GITHUB_TOKEN": token}
+            )
+            self.assertEqual(query.call_args.args[0], ["/approved/gh", "auth", "token"])
+            self.assertTrue(query.call_args.kwargs["capture_output"])
+            logged_command.assert_not_called()
+
+    def test_builder_keeps_explicit_credential_and_ignores_failed_login_output(self):
+        with (
+            patch.dict(
+                os.environ, {"GITHUB_TOKEN": "fixture-explicit-token"}, clear=True
+            ),
+            patch.object(worker.subprocess, "run") as query,
+        ):
+            self.assertEqual(
+                worker.builder_github_environment(),
+                {"GITHUB_TOKEN": "fixture-explicit-token"},
+            )
+            query.assert_not_called()
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch.object(worker.shutil, "which", return_value="/approved/gh"),
+            patch.object(
+                worker.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess(
+                    [], 1, "unusable output", "failure"
+                ),
+            ),
+        ):
+            self.assertEqual(worker.builder_github_environment(), {})
 
 
 class SnapshotTests(unittest.TestCase):
