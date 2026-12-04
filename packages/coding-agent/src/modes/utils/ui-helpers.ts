@@ -219,7 +219,11 @@ export class UiHelpers {
 			case "user":
 			case "developer": {
 				const textContent = this.ctx.getUserMessageText(message);
-				if (textContent) {
+				const images =
+					message.role === "user" && Array.isArray(message.content)
+						? message.content.filter((content): content is ImageContent => content.type === "image")
+						: [];
+				if (textContent || images.length) {
 					const resolved =
 						message.role === "user" ? asyncBatchRecap(textContent, this.#asyncQuestionBatches) : undefined;
 					if (resolved) {
@@ -229,7 +233,7 @@ export class UiHelpers {
 						break;
 					}
 					const isSynthetic = message.role === "developer" ? true : (message.synthetic ?? false);
-					const userComponent = new UserMessageComponent(textContent, isSynthetic);
+					const userComponent = new UserMessageComponent(textContent, isSynthetic, images, message.timestamp);
 					this.ctx.chatContainer.addChild(userComponent);
 					if (options?.populateHistory && message.role === "user" && !isSynthetic) {
 						this.ctx.editor.addToHistory(textContent);

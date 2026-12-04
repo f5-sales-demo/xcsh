@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { inspectionImages } from "../src/components/image";
 import { Markdown, type MarkdownMediaResolver } from "../src/components/markdown";
 import { setTerminalImageProtocol, TERMINAL } from "../src/terminal-capabilities";
 import { defaultMarkdownTheme } from "./test-themes";
@@ -66,4 +67,30 @@ test("Markdown reports resolver failures without retrying each render", async ()
 	expect(markdown.render(80).join("\n")).toContain("Media unavailable: MIME mismatch");
 	markdown.render(80);
 	expect(calls).toBe(1);
+});
+
+test("Markdown releases removed images and ignores retired resolver completions", async () => {
+	let finish!: () => void;
+	let invalidated = 0;
+	const waiting = new Promise<void>(resolve => {
+		finish = resolve;
+	});
+	const markdown = new Markdown("![old](artifact://old)", 0, 0, defaultMarkdownTheme, undefined, 2, {
+		resolve: async () => {
+			await waiting;
+			return { id: "retired-media", data: png(), mimeType: "image/png" };
+		},
+		onInvalidate: () => {
+			invalidated++;
+		},
+	});
+	markdown.render(80);
+	markdown.setText("replacement text");
+	markdown.render(80);
+	finish();
+	await new Promise(resolve => setTimeout(resolve, 0));
+	expect(markdown.render(80).join("\n")).toContain("replacement text");
+	expect(inspectionImages().some(image => image.key === "markdown:retired-media")).toBe(false);
+	expect(invalidated).toBe(0);
+	markdown.unmount();
 });

@@ -1,14 +1,5 @@
 import type { AssistantMessage, ImageContent, Usage } from "@f5-sales-demo/pi-ai";
-import {
-	Container,
-	Image,
-	ImageProtocol,
-	Markdown,
-	type MarkdownMediaOptions,
-	Spacer,
-	TERMINAL,
-	Text,
-} from "@f5-sales-demo/pi-tui";
+import { Container, Image, Markdown, type MarkdownMediaOptions, Spacer, Text } from "@f5-sales-demo/pi-tui";
 import { formatNumber, getProjectDir, logger } from "@f5-sales-demo/pi-utils";
 import { settings } from "../../config/settings";
 import { hasPendingMermaid, mermaidThemeSignature, prerenderMermaid } from "../../modes/theme/mermaid-cache";
@@ -74,26 +65,21 @@ export class AssistantMessageComponent extends Container {
 
 	#renderToolImages(): void {
 		const images = Array.from(this.#toolImagesByCallId.values()).flat();
-		if (images.length === 0) return;
-
+		if (!images.length) return;
 		this.#contentContainer.addChild(new Spacer(1));
-		for (const image of images) {
-			if (
-				TERMINAL.imageProtocol &&
-				(TERMINAL.imageProtocol !== ImageProtocol.Kitty || image.mimeType === "image/png")
-			) {
-				this.#contentContainer.addChild(
-					new Image(
-						image.data,
-						image.mimeType,
-						{ fallbackColor: (text: string) => theme.fg("toolOutput", text) },
-						resolveImageOptions(),
-					),
-				);
-				continue;
-			}
-			this.#contentContainer.addChild(new Text(theme.fg("toolOutput", `[Image: ${image.mimeType}]`), 0, 0));
-		}
+		for (const [index, image] of images.entries())
+			this.#contentContainer.addChild(
+				new Image(
+					image.data,
+					image.mimeType,
+					{ fallbackColor: text => theme.fg("toolOutput", text) },
+					{
+						...resolveImageOptions(),
+						filename: `Tool image ${index + 1}`,
+						disabled: () => !settings.get("terminal.showImages"),
+					},
+				),
+			);
 	}
 	#triggerMermaidPrerender(message: AssistantMessage): void {
 		// ASCII/Unicode mermaid renders in any terminal — do NOT gate on image protocol.

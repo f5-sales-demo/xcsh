@@ -36,4 +36,28 @@ describe("SessionManager draft persistence", () => {
 		await manager.saveDraft("");
 		expect(await Bun.file(draftPath).exists()).toBe(false);
 	});
+
+	it("persists a versioned image draft privately and retains it until successful restoration", async () => {
+		const snapshot = {
+			version: 1 as const,
+			editor: { text: "unfinished", cursor: { line: 0, col: 10 }, elements: [] },
+			attachments: [],
+			sources: {},
+		};
+		await manager.saveDraftSnapshot(snapshot);
+		const draftPath = path.join(manager.getArtifactsDir()!, "draft.json");
+		expect((await manager.readDraftSnapshot())?.editor).toEqual(snapshot.editor);
+		expect(await Bun.file(draftPath).exists()).toBe(true);
+		expect(await Bun.file(path.join(manager.getArtifactsDir()!, "draft.txt")).exists()).toBe(false);
+		await manager.clearSavedDraft();
+		expect(await Bun.file(draftPath).exists()).toBe(false);
+	});
+
+	it("preserves malformed draft evidence instead of consuming it", async () => {
+		await manager.saveDraft("existing text");
+		const draftPath = path.join(manager.getArtifactsDir()!, "draft.json");
+		await Bun.write(draftPath, '{"version":99}');
+		await expect(manager.readDraftSnapshot()).rejects.toThrow("Unsupported");
+		expect(await Bun.file(draftPath).exists()).toBe(true);
+	});
 });

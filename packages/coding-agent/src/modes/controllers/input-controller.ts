@@ -1,24 +1,34 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
+import type { ImageContent } from "@f5-sales-demo/pi-ai";
 import { type AutocompleteProvider, ChordDispatcher, type SlashCommand } from "@f5-sales-demo/pi-tui";
+import { type InspectionImage, inspectionImages } from "@f5-sales-demo/pi-tui/components/image";
 import { t } from "@f5-sales-demo/pi-utils";
 import { settings } from "../../config/settings";
 import { createStreamingAssistantGutter } from "../../modes/components/gutter-block";
 import { createPromptActionAutocompleteProvider } from "../../modes/prompt-action-autocomplete";
 import { theme } from "../../modes/theme/theme";
-import type { InteractiveModeContext } from "../../modes/types";
+import type { InteractiveModeContext, SubmittedUserInput } from "../../modes/types";
 import { reviewClipboardAction } from "../../modes/utils/clipboard-action";
 import { appInterruptHint } from "../../modes/utils/keybinding-matchers";
 import type { AgentSessionEvent } from "../../session/agent-session";
+import { isBlobRef, resolveImageData } from "../../session/blob-store";
 import { SKILL_PROMPT_MESSAGE_TYPE, type SkillPromptDetails } from "../../session/messages";
 import { executeBuiltinSlashCommand } from "../../slash-commands/builtin-registry";
 import { resolveToCwd } from "../../tools/path-utils";
 import { readImageFromClipboard } from "../../utils/clipboard";
 import { getEditorCommand, openInEditor } from "../../utils/external-editor";
-import { ensureSupportedImageInput } from "../../utils/image-loading";
+import { ensureSupportedImageInput, loadImageInput } from "../../utils/image-loading";
 import { resizeImage } from "../../utils/image-resize";
 import { detachStandardStreamsForBackground } from "../background-terminal";
+import type { PreparedImageDraft } from "../components/image-draft";
+import { attachmentsOnlyDraft, type ImageDraftSnapshot, mergeImageDrafts } from "../components/image-draft";
+import { imagePathsFromPaste } from "../components/image-file-input";
+import { ImageInspector, type InspectableImage } from "../components/image-inspector";
+import { InspectorFiles } from "../components/image-inspector-files";
+
+let clipboardRead: ReturnType<typeof readImageFromClipboard> | undefined;
 
 interface Expandable {
 	setExpanded(expanded: boolean): void;
@@ -206,6 +216,10 @@ export class InputController {
 			this.ctx.keybindings.getKeys("app.clipboard.pasteImage"),
 		);
 		this.ctx.editor.onPasteImage = () => this.handleImagePaste();
+		this.ctx.editor.onPaste = text => this.handleImagePathPaste(text);
+		this.ctx.editor.setActionKeys("app.images.inspect", this.ctx.keybindings.getKeys("app.images.inspect"));
+		this.ctx.editor.onInspectImages = () => this.showImageInspector();
+		this.ctx.ui.setImageInspector?.(image => this.showImageInspector(image));
 		this.ctx.editor.setActionKeys(
 			"app.clipboard.copyPrompt",
 			this.ctx.keybindings.getKeys("app.clipboard.copyPrompt"),
@@ -246,6 +260,7 @@ export class InputController {
 		}
 
 		this.ctx.editor.onChange = (text: string) => {
+			this.ctx.imageDraft?.synchronize();
 			const wasBashMode = this.ctx.isBashMode;
 			const wasPythonMode = this.ctx.isPythonMode;
 			const trimmed = text.trimStart();
@@ -259,185 +274,251 @@ export class InputController {
 
 	setupEditorSubmitHandler(): void {
 		this.ctx.editor.onSubmit = async (text: string) => {
-			text = text.trim();
+			const submittedSession = this.ctx.sessionManager?.getSessionId?.();
+			const snapshot = this.ctx.imageDraft
+				? (this.ctx.editor.takeSubmittedSnapshot() ?? this.ctx.editor.getSnapshot())
+				: undefined;
+			let prepared: PreparedImageDraft | undefined;
+			let queuedInput: SubmittedUserInput | undefined;
+			let originalDraft: ImageDraftSnapshot | undefined;
+			try {
+				if (snapshot && this.ctx.imageDraft) originalDraft = this.ctx.imageDraft.snapshot(snapshot);
+				text = text.trim();
 
-			// Empty submit while streaming with queued messages: flush queues immediately
-			if (!text && this.ctx.session.isStreaming && this.ctx.session.queuedMessageCount > 0) {
-				// Abort current stream and let queued messages be processed
-				await this.ctx.session.abort();
-				return;
-			}
-
-			if (!text) return;
-
-			// Continue shortcuts: "." or "c" sends empty message (agent continues, no visible message)
-			if (text === "." || text === "c") {
-				if (this.ctx.onInputCallback) {
-					this.ctx.editor.setText("");
-					this.ctx.pendingImages = [];
-					this.ctx.onInputCallback({ text: "", cancelled: false, started: true });
-				}
-				return;
-			}
-
-			// Handle built-in slash commands
-			const slashResult = await executeBuiltinSlashCommand(text, {
-				ctx: this.ctx,
-				handleBackgroundCommand: () => this.handleBackgroundCommand(),
-			});
-			if (slashResult === true) {
-				return;
-			}
-			if (typeof slashResult === "string") {
-				// Command handled but returned remaining text to use as prompt
-				text = slashResult;
-			}
-
-			const runner = this.ctx.session.extensionRunner;
-			let inputImages = this.ctx.pendingImages.length > 0 ? [...this.ctx.pendingImages] : undefined;
-
-			if (runner?.hasHandlers("input")) {
-				const result = await runner.emitInput(text, inputImages, "interactive");
-				if (result?.handled) {
-					this.ctx.editor.setText("");
-					this.ctx.pendingImages = [];
+				// Empty submit while streaming with queued messages: flush queues immediately
+				if (
+					!text &&
+					!originalDraft?.attachments.length &&
+					this.ctx.session.isStreaming &&
+					this.ctx.session.queuedMessageCount > 0
+				) {
+					// Abort current stream and let queued messages be processed
+					await this.ctx.session.abort();
 					return;
 				}
-				if (result?.text !== undefined) {
-					text = result.text.trim();
-				}
-				if (result?.images !== undefined) {
-					inputImages = result.images;
-				}
-			}
 
-			if (!text) return;
+				if (!text && !originalDraft?.attachments.length) return;
 
-			// Handle skill commands (/skill:name [args])
-			if (text.startsWith("/skill:")) {
-				const spaceIndex = text.indexOf(" ");
-				const commandName = spaceIndex === -1 ? text.slice(1) : text.slice(1, spaceIndex);
-				const args = spaceIndex === -1 ? "" : text.slice(spaceIndex + 1).trim();
-				const skillPath = this.ctx.skillCommands?.get(commandName);
-				if (skillPath) {
-					this.ctx.editor.addToHistory(text);
-					this.ctx.editor.setText("");
-					try {
-						const content = await Bun.file(skillPath).text();
-						const body = content.replace(/^---\n[\s\S]*?\n---\n/, "").trim();
-						const metaLines = [`Skill: ${skillPath}`];
-						if (args) {
-							metaLines.push(`User: ${args}`);
-						}
-						const message = `${body}\n\n---\n\n${metaLines.join("\n")}`;
-						const skillName = commandName.slice("skill:".length);
-						const details: SkillPromptDetails = {
-							name: skillName || commandName,
-							path: skillPath,
-							args: args || undefined,
-							lineCount: body ? body.split("\n").length : 0,
-						};
-						await this.ctx.session.promptCustomMessage(
-							{
-								customType: SKILL_PROMPT_MESSAGE_TYPE,
-								content: message,
-								display: true,
-								details,
-								attribution: "user",
-							},
-							{ streamingBehavior: "followUp" },
+				// Continue shortcuts: "." or "c" sends empty message (agent continues, no visible message)
+				if (!originalDraft?.attachments.length && (text === "." || text === "c")) {
+					if (this.ctx.onInputCallback) {
+						if (!originalDraft) this.ctx.editor.setText("");
+						this.ctx.pendingImages = [];
+						this.ctx.onInputCallback({ text: "", cancelled: false, started: true });
+					}
+					return;
+				}
+
+				// Handle built-in slash commands
+				const slashResult = await executeBuiltinSlashCommand(text, {
+					ctx: this.ctx,
+					submittedDraft: originalDraft,
+					handleBackgroundCommand: () => this.handleBackgroundCommand(),
+				});
+				if (slashResult === true) {
+					if (
+						originalDraft?.attachments.length &&
+						this.ctx.imageDraft &&
+						this.ctx.sessionManager?.getSessionId?.() === submittedSession &&
+						!originalDraft.attachments.every(attachment =>
+							this.ctx.editor.getSnapshot().elements.some(element => element.id === attachment.id),
+						)
+					) {
+						await this.ctx.imageDraft.settled();
+						this.ctx.imageDraft.restore(
+							mergeImageDrafts(attachmentsOnlyDraft(originalDraft), this.ctx.imageDraft.snapshot()),
 						);
-					} catch (err) {
-						this.ctx.showError(`Failed to load skill: ${err instanceof Error ? err.message : String(err)}`);
 					}
 					return;
 				}
-			}
+				if (typeof slashResult === "string") {
+					// Command handled but returned remaining text to use as prompt
+					text = slashResult;
+				}
 
-			// Handle bash command (! for normal, !! for excluded from context)
-			if (text.startsWith("!")) {
-				const isExcluded = text.startsWith("!!");
-				const command = isExcluded ? text.slice(2).trim() : text.slice(1).trim();
-				if (command) {
-					if (this.ctx.session.isBashRunning) {
-						this.ctx.showWarning(`A bash command is already running. ${appInterruptHint()}.`);
-						this.ctx.editor.setText(text);
+				if (originalDraft && this.ctx.imageDraft)
+					prepared = await this.ctx.imageDraft.prepareSnapshot(originalDraft);
+				const runner = this.ctx.session.extensionRunner;
+				let inputImages =
+					prepared?.images ?? (this.ctx.pendingImages.length > 0 ? [...this.ctx.pendingImages] : undefined);
+
+				if (runner?.hasHandlers("input")) {
+					const result = await runner.emitInput(text, inputImages, "interactive");
+					if (result?.handled) {
+						if (!originalDraft) this.ctx.editor.setText("");
+						this.ctx.pendingImages = [];
 						return;
 					}
-					this.ctx.editor.addToHistory(text);
-					await this.ctx.handleBashCommand(command, isExcluded);
-					this.ctx.isBashMode = false;
-					this.ctx.updateEditorBorderColor();
+					if (result?.text !== undefined) {
+						text = result.text.trim();
+					}
+					if (result?.images !== undefined) {
+						inputImages = result.images;
+					}
+				}
+
+				if (!text && !inputImages?.length) return;
+
+				if (prepared?.draft.attachments.length && /^(?:!|\$|\/skill:)/.test(text)) {
+					await this.restoreImageDraft(prepared.draft);
+					this.ctx.showStatus("Send image attachments with a model message");
 					return;
 				}
-			}
 
-			// Handle python command ($ for normal, $$ for excluded from context)
-			if (text.startsWith("$")) {
-				const isExcluded = text.startsWith("$$");
-				const code = isExcluded ? text.slice(2).trim() : text.slice(1).trim();
-				if (code) {
-					if (this.ctx.session.isPythonRunning) {
-						this.ctx.showWarning(`A Python execution is already running. ${appInterruptHint()}.`);
-						this.ctx.editor.setText(text);
+				// Handle skill commands (/skill:name [args])
+				if (text.startsWith("/skill:")) {
+					const spaceIndex = text.indexOf(" ");
+					const commandName = spaceIndex === -1 ? text.slice(1) : text.slice(1, spaceIndex);
+					const args = spaceIndex === -1 ? "" : text.slice(spaceIndex + 1).trim();
+					const skillPath = this.ctx.skillCommands?.get(commandName);
+					if (skillPath) {
+						this.ctx.editor.addToHistory(text);
+						if (!originalDraft) this.ctx.editor.setText("");
+						try {
+							const content = await Bun.file(skillPath).text();
+							const body = content.replace(/^---\n[\s\S]*?\n---\n/, "").trim();
+							const metaLines = [`Skill: ${skillPath}`];
+							if (args) {
+								metaLines.push(`User: ${args}`);
+							}
+							const message = `${body}\n\n---\n\n${metaLines.join("\n")}`;
+							const skillName = commandName.slice("skill:".length);
+							const details: SkillPromptDetails = {
+								name: skillName || commandName,
+								path: skillPath,
+								args: args || undefined,
+								lineCount: body ? body.split("\n").length : 0,
+							};
+							await this.ctx.session.promptCustomMessage(
+								{
+									customType: SKILL_PROMPT_MESSAGE_TYPE,
+									content: message,
+									display: true,
+									details,
+									attribution: "user",
+								},
+								{ streamingBehavior: "followUp" },
+							);
+						} catch (err) {
+							this.ctx.showError(`Failed to load skill: ${err instanceof Error ? err.message : String(err)}`);
+						}
 						return;
 					}
+				}
+
+				// Handle bash command (! for normal, !! for excluded from context)
+				if (text.startsWith("!")) {
+					const isExcluded = text.startsWith("!!");
+					const command = isExcluded ? text.slice(2).trim() : text.slice(1).trim();
+					if (command) {
+						if (this.ctx.session.isBashRunning) {
+							this.ctx.showWarning(`A bash command is already running. ${appInterruptHint()}.`);
+							if (prepared) await this.restoreImageDraft(prepared.draft);
+							else this.ctx.editor.setText(text);
+							return;
+						}
+						this.ctx.editor.addToHistory(text);
+						await this.ctx.handleBashCommand(command, isExcluded);
+						this.ctx.isBashMode = false;
+						this.ctx.updateEditorBorderColor();
+						return;
+					}
+				}
+
+				// Handle python command ($ for normal, $$ for excluded from context)
+				if (text.startsWith("$")) {
+					const isExcluded = text.startsWith("$$");
+					const code = isExcluded ? text.slice(2).trim() : text.slice(1).trim();
+					if (code) {
+						if (this.ctx.session.isPythonRunning) {
+							this.ctx.showWarning(`A Python execution is already running. ${appInterruptHint()}.`);
+							if (prepared) await this.restoreImageDraft(prepared.draft);
+							else this.ctx.editor.setText(text);
+							return;
+						}
+						this.ctx.editor.addToHistory(text);
+						await this.ctx.handlePythonCommand(code, isExcluded);
+						this.ctx.isPythonMode = false;
+						this.ctx.updateEditorBorderColor();
+						return;
+					}
+				}
+
+				// LLM readiness gate: without a configured provider, natural language
+				// cannot be processed. Slash/skill/bash/python commands are handled and
+				// returned above, so only genuine natural language reaches here — block it
+				// with a clear /login prompt and preserve the user's text.
+				if (!this.ctx.hasActiveLlmProvider()) {
+					this.ctx.showWarning(t("gate.noProviderBlock"));
+					if (prepared) await this.restoreImageDraft(prepared.draft);
+					else this.ctx.editor.setText(text);
+					return;
+				}
+
+				// Queue input during compaction
+				if (this.ctx.session.isCompacting) {
+					if (inputImages?.length) {
+						this.ctx.showStatus("Compaction in progress. Retry after it completes to send images.");
+						if (prepared) await this.restoreImageDraft(prepared.draft);
+						return;
+					}
+					this.ctx.queueCompactionMessage(text, "steer");
+					return;
+				}
+
+				// If streaming, use prompt() with steer behavior
+				// This handles extension commands (execute immediately), prompt template expansion, and queueing
+				if (this.ctx.session.isStreaming) {
 					this.ctx.editor.addToHistory(text);
-					await this.ctx.handlePythonCommand(code, isExcluded);
-					this.ctx.isPythonMode = false;
-					this.ctx.updateEditorBorderColor();
+					if (!originalDraft) this.ctx.editor.setText("");
+					const images = inputImages && inputImages.length > 0 ? [...inputImages] : undefined;
+					this.ctx.pendingImages = [];
+					queuedInput = {
+						text,
+						images,
+						draft: prepared?.draft,
+						imageModels: prepared?.imageModels,
+						cancelled: false,
+						started: true,
+					};
+					this.ctx.registerQueuedImageDraft?.(queuedInput);
+					await this.ctx.session.prompt(text, { streamingBehavior: "steer", images });
+					this.ctx.updatePendingMessagesDisplay();
+					this.ctx.ui.requestRender();
 					return;
 				}
-			}
 
-			// LLM readiness gate: without a configured provider, natural language
-			// cannot be processed. Slash/skill/bash/python commands are handled and
-			// returned above, so only genuine natural language reaches here — block it
-			// with a clear /login prompt and preserve the user's text.
-			if (!this.ctx.hasActiveLlmProvider()) {
-				this.ctx.showWarning(t("gate.noProviderBlock"));
-				this.ctx.editor.setText(text);
-				return;
-			}
+				// Normal message submission
+				// First, move any pending bash components to chat
+				this.ctx.flushPendingBashComponents();
 
-			// Queue input during compaction
-			if (this.ctx.session.isCompacting) {
-				if (this.ctx.pendingImages.length > 0) {
-					this.ctx.showStatus("Compaction in progress. Retry after it completes to send images.");
-					return;
+				if (this.ctx.onInputCallback) {
+					// Include any pending images from clipboard paste
+					const images = inputImages && inputImages.length > 0 ? [...inputImages] : undefined;
+					this.ctx.pendingImages = [];
+
+					// Render user message immediately, then let session events catch up
+					const submission = this.ctx.startPendingSubmission({
+						text,
+						images,
+						draft: prepared?.draft,
+						imageModels: prepared?.imageModels,
+					});
+
+					this.ctx.onInputCallback(submission);
 				}
-				this.ctx.queueCompactionMessage(text, "steer");
-				return;
-			}
-
-			// If streaming, use prompt() with steer behavior
-			// This handles extension commands (execute immediately), prompt template expansion, and queueing
-			if (this.ctx.session.isStreaming) {
 				this.ctx.editor.addToHistory(text);
-				this.ctx.editor.setText("");
-				const images = inputImages && inputImages.length > 0 ? [...inputImages] : undefined;
-				this.ctx.pendingImages = [];
-				await this.ctx.session.prompt(text, { streamingBehavior: "steer", images });
-				this.ctx.updatePendingMessagesDisplay();
-				this.ctx.ui.requestRender();
-				return;
+			} catch (error) {
+				if (queuedInput) this.ctx.removeQueuedImageDraft?.(queuedInput);
+				if (prepared && !queuedInput?.accepted) {
+					await this.ctx.imageDraft?.settled();
+					this.ctx.imageDraft?.restore(mergeImageDrafts(prepared.draft, this.ctx.imageDraft.snapshot()));
+				} else if (originalDraft && this.ctx.imageDraft && !queuedInput?.accepted) {
+					await this.ctx.imageDraft.settled();
+					this.ctx.imageDraft.restore(mergeImageDrafts(originalDraft, this.ctx.imageDraft.snapshot()));
+				} else if (snapshot && !queuedInput?.accepted) this.ctx.editor.restoreSnapshot(snapshot);
+				this.ctx.showError(error instanceof Error ? error.message : "Could not submit image draft");
 			}
-
-			// Normal message submission
-			// First, move any pending bash components to chat
-			this.ctx.flushPendingBashComponents();
-
-			if (this.ctx.onInputCallback) {
-				// Include any pending images from clipboard paste
-				const images = inputImages && inputImages.length > 0 ? [...inputImages] : undefined;
-				this.ctx.pendingImages = [];
-
-				// Render user message immediately, then let session events catch up
-				const submission = this.ctx.startPendingSubmission({ text, images });
-
-				this.ctx.onInputCallback(submission);
-			}
-			this.ctx.editor.addToHistory(text);
 		};
 	}
 
@@ -489,38 +570,93 @@ export class InputController {
 		}
 	}
 
+	private async restoreImageDraft(draft: ImageDraftSnapshot): Promise<void> {
+		if (!this.ctx.imageDraft) return;
+		await this.ctx.imageDraft.settled();
+		this.ctx.imageDraft.restore(mergeImageDrafts(draft, this.ctx.imageDraft.snapshot()));
+	}
+
 	/** Send editor text as a follow-up message (queued behind current stream). */
 	async handleFollowUp(): Promise<void> {
-		const text = this.ctx.editor.getText().trim();
-		if (!text) return;
-
-		// LLM readiness gate — a follow-up is still natural language for the model.
+		if (this.ctx.editor.disableSubmit) return;
 		if (!this.ctx.hasActiveLlmProvider()) {
 			this.ctx.showWarning(t("gate.noProviderBlock"));
 			return;
 		}
-
-		if (this.ctx.session.isCompacting) {
-			this.ctx.queueCompactionMessage(text, "followUp");
-			return;
-		}
-
-		if (this.ctx.session.isStreaming) {
+		if (!this.ctx.imageDraft) {
+			const text = this.ctx.editor.getText().trim();
+			if (!text) return;
+			if (this.ctx.session.isCompacting) {
+				this.ctx.queueCompactionMessage(text, "followUp");
+				return;
+			}
 			this.ctx.editor.addToHistory(text);
 			this.ctx.editor.setText("");
-			await this.ctx.session.prompt(text, { streamingBehavior: "followUp" });
+			await this.ctx.session.prompt(
+				text,
+				this.ctx.session.isStreaming ? { streamingBehavior: "followUp" } : undefined,
+			);
 			this.ctx.updatePendingMessagesDisplay();
 			this.ctx.ui.requestRender();
 			return;
 		}
-
-		// Not streaming — just submit normally
-		this.ctx.editor.addToHistory(text);
-		this.ctx.editor.setText("");
-		await this.ctx.session.prompt(text);
+		if (!this.ctx.session.isStreaming) {
+			this.ctx.editor.submit();
+			return;
+		}
+		const snapshot = this.ctx.editor.getSnapshot();
+		const text = this.ctx.editor.getSubmissionText(snapshot);
+		if (!text && !snapshot.elements.length) return;
+		if (!this.ctx.hasActiveLlmProvider()) {
+			this.ctx.showWarning(t("gate.noProviderBlock"));
+			return;
+		}
+		if (this.ctx.session.isCompacting) {
+			if (snapshot.elements.length) {
+				this.ctx.showStatus("Retry after compaction to send images");
+				return;
+			}
+			this.ctx.queueCompactionMessage(text, "followUp");
+			return;
+		}
+		let prepared: PreparedImageDraft | undefined;
+		let queued: SubmittedUserInput | undefined;
+		const original = this.ctx.imageDraft.snapshot(snapshot);
+		try {
+			const preparation = this.ctx.imageDraft?.prepare(snapshot);
+			this.ctx.editor.setText("");
+			prepared = await preparation;
+			queued = {
+				text,
+				images: prepared?.images,
+				draft: prepared?.draft,
+				imageModels: prepared?.imageModels,
+				cancelled: false,
+				started: true,
+			};
+			this.ctx.registerQueuedImageDraft?.(queued);
+			await this.ctx.session.prompt(text, { streamingBehavior: "followUp", images: prepared?.images });
+			this.ctx.editor.addToHistory(text);
+			this.ctx.updatePendingMessagesDisplay();
+		} catch (error) {
+			if (queued) this.ctx.removeQueuedImageDraft?.(queued);
+			if (prepared && !queued?.accepted && this.ctx.imageDraft) {
+				await this.ctx.imageDraft.settled();
+				this.ctx.imageDraft.restore(mergeImageDrafts(prepared.draft, this.ctx.imageDraft.snapshot()));
+			} else if (!queued?.accepted) {
+				await this.ctx.imageDraft.settled();
+				this.ctx.imageDraft.restore(mergeImageDrafts(original, this.ctx.imageDraft.snapshot()));
+			}
+			this.ctx.showError(error instanceof Error ? error.message : "Could not queue image draft");
+		}
+		this.ctx.ui.requestRender();
 	}
 
 	restoreQueuedMessagesToEditor(options?: { abort?: boolean; currentText?: string }): number {
+		if (this.ctx.editor.disableSubmit) {
+			this.ctx.showStatus("Wait for the image read before restoring queued messages");
+			return 0;
+		}
 		const { steering, followUp } = this.ctx.session.clearQueue();
 		const allQueued = [...steering, ...followUp];
 		if (allQueued.length === 0) {
@@ -533,7 +669,24 @@ export class InputController {
 		const queuedText = allQueued.join("\n\n");
 		const currentText = options?.currentText ?? this.ctx.editor.getText();
 		const combinedText = [queuedText, currentText].filter(t => t.trim()).join("\n\n");
-		this.ctx.editor.setText(combinedText);
+		const imageDrafts = this.ctx.takeQueuedImageDrafts?.() ?? [];
+		if (imageDrafts.length && this.ctx.imageDraft) {
+			const unused = [...imageDrafts];
+			const queuedDrafts = allQueued.map(text => {
+				const index = unused.findIndex(draft => this.ctx.editor.getSubmissionText(draft.editor) === text);
+				if (index >= 0) return unused.splice(index, 1)[0]!;
+				const lines = text.split("\n");
+				return {
+					version: 1 as const,
+					editor: { text, elements: [], cursor: { line: lines.length - 1, col: lines.at(-1)!.length } },
+					attachments: [],
+					sources: {},
+				};
+			});
+			let restored = this.ctx.imageDraft.snapshot();
+			for (const draft of [...queuedDrafts, ...unused].reverse()) restored = mergeImageDrafts(draft, restored);
+			this.ctx.imageDraft.restore(restored);
+		} else this.ctx.editor.setText(combinedText);
 		this.ctx.updatePendingMessagesDisplay();
 		if (options?.abort) {
 			this.ctx.session.abort();
@@ -630,7 +783,113 @@ export class InputController {
 		process.kill(0, "SIGTSTP");
 	}
 
+	showImageInspector(clicked?: InspectionImage): void {
+		const images: InspectableImage[] = (this.ctx.imageDraft?.getInspectionImages() ?? []).map(entry => ({
+			id: entry.id,
+			key: `draft:${entry.id}`,
+			label: entry.label,
+			data: entry.image.data,
+			mimeType: entry.image.mimeType,
+			remove: entry.remove,
+		}));
+		const keys = new Set(images.map(image => image.key));
+		for (const image of inspectionImages()) {
+			const key = image.key ?? `render:${image.id}`;
+			if (keys.has(key)) continue;
+			keys.add(key);
+			images.push({ ...image, id: String(image.id), key });
+		}
+		if (clicked) {
+			const key = clicked.key ?? `render:${clicked.id}`;
+			const index = images.findIndex(image => image.key === key);
+			if (index > 0) images.unshift(images.splice(index, 1)[0]!);
+		}
+		if (!images.length) {
+			this.ctx.showStatus("No images to inspect");
+			return;
+		}
+		const files = new InspectorFiles();
+		let overlay: ReturnType<typeof this.ctx.ui.showOverlay>;
+		const inspector = new ImageInspector(images, {
+			rows: () => this.ctx.ui.terminal.rows,
+			changed: () => this.ctx.ui.requestRender(),
+			done: () => overlay.hide(),
+			direct: Boolean(clicked),
+			external: image => files.open(image),
+			closed: () => {
+				void files.close().catch(error => this.ctx.showError(String(error)));
+			},
+			resolve: image => this.resolveImageSource(image),
+		});
+		overlay = this.ctx.ui.showOverlay(inspector, { fullscreen: true, mouseTracking: true });
+	}
+
+	private async resolveImageSource(image: InspectableImage): Promise<InspectableImage> {
+		const key = image.key?.match(/^user:(\d+):(\d+)$/);
+		if (!key) return image;
+		const modelHash = new Bun.CryptoHasher("sha256").update(Buffer.from(image.data, "base64")).digest("hex");
+		for (const entry of [...this.ctx.sessionManager.getEntries()].reverse()) {
+			if (entry.type !== "custom" || entry.customType !== "image-sources") continue;
+			const data = entry.data as
+				| {
+						messageTimestamp?: number;
+						optimisticTimestamp?: number;
+						images?: { index: number; label: string; modelHash: string; source: ImageContent }[];
+				  }
+				| undefined;
+			if (data?.messageTimestamp !== Number(key[1]) && data?.optimisticTimestamp !== Number(key[1])) continue;
+			const original = data?.images?.find(
+				source => source.index === Number(key[2]) && source.modelHash === modelHash,
+			);
+			if (!original) continue;
+			let resolved = await resolveImageData(this.ctx.sessionManager.getBlobStore(), original.source.data);
+			if (isBlobRef(resolved)) {
+				const hash = resolved.slice("blob:sha256:".length);
+				const source = await this.ctx.sessionManager.readImageSourceRecovery(hash);
+				if (!source) throw new Error("Image source unavailable");
+				resolved = source.data;
+			}
+			return { ...image, data: resolved, mimeType: original.source.mimeType, label: original.label };
+		}
+		return image;
+	}
+
+	handleImagePathPaste(text: string): boolean {
+		const draft = this.ctx.imageDraft;
+		if (!draft) return false;
+		const cwd = this.ctx.sessionManager.getCwd();
+		const paths = imagePathsFromPaste(text, cwd);
+		if (!paths.length) return false;
+		for (const filename of paths)
+			void draft.attach(async () => {
+				const loaded = await loadImageInput({ path: filename, cwd, autoResize: false });
+				return loaded ? { type: "image", data: loaded.data, mimeType: loaded.mimeType } : null;
+			});
+		return true;
+	}
+
 	async handleImagePaste(): Promise<boolean> {
+		if (this.ctx.imageDraft) {
+			if (clipboardRead) {
+				this.ctx.showStatus("Clipboard image read is already in progress");
+				return false;
+			}
+			return this.ctx.imageDraft.attach(
+				async () => {
+					const reading = readImageFromClipboard();
+					clipboardRead = reading;
+					void reading
+						.finally(() => {
+							if (clipboardRead === reading) clipboardRead = undefined;
+						})
+						.catch(() => {});
+					const image = await reading;
+					if (!image) return null;
+					return { type: "image", data: image.data.toBase64(), mimeType: image.mimeType };
+				},
+				image => this.saveImageToDisk(image.data, this.ctx.sessionManager.getCwd(), image.mimeType).then(() => {}),
+			);
+		}
 		try {
 			const image = await readImageFromClipboard();
 			if (image) {
@@ -686,9 +945,10 @@ export class InputController {
 		}
 	}
 
-	private async saveImageToDisk(base64Data: string, cwd: string): Promise<string | null> {
+	private async saveImageToDisk(base64Data: string, cwd: string, mimeType = "image/png"): Promise<string | null> {
 		try {
-			const pasteDir = settings.get("images.pasteDir") ?? ".";
+			const pasteDir = settings.get("images.pasteDir");
+			if (!pasteDir) return null;
 			const resolvedDir = resolveToCwd(pasteDir, cwd);
 			await fs.mkdir(resolvedDir, { recursive: true });
 
@@ -696,12 +956,19 @@ export class InputController {
 			const pad = (n: number) => String(n).padStart(2, "0");
 			const timestamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
 
-			let filename = `clipboard-${timestamp}.png`;
+			const extension =
+				(
+					{ "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" } as Record<
+						string,
+						string
+					>
+				)[mimeType] ?? "img";
+			let filename = `clipboard-${timestamp}.${extension}`;
 			let filePath = path.join(resolvedDir, filename);
 
 			let counter = 2;
 			while (await fileExists(filePath)) {
-				filename = `clipboard-${timestamp}-${counter}.png`;
+				filename = `clipboard-${timestamp}-${counter}.${extension}`;
 				filePath = path.join(resolvedDir, filename);
 				counter++;
 			}

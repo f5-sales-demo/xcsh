@@ -6,10 +6,8 @@ import {
 	Container,
 	getImageDimensions,
 	Image,
-	ImageProtocol,
 	imageFallback,
 	Spacer,
-	TERMINAL,
 	Text,
 	type TUI,
 } from "@f5-sales-demo/pi-tui";
@@ -24,7 +22,6 @@ import { PYTHON_DEFAULT_PREVIEW_LINES } from "../../tools/python";
 import { formatExpandHint, replaceTabs, resolveImageOptions } from "../../tools/render-utils";
 import { toolRenderers } from "../../tools/renderers";
 import { F5_TOOL_BORDER_COLOR, renderOutputBlock, renderStatusLine } from "../../tui";
-import { convertToPng } from "../../utils/image-convert";
 import { sanitizeWithImagePassthrough } from "../../utils/image-passthrough";
 import { AnswerRecapComponent } from "./answer-recap";
 import { renderDiff } from "./diff";
@@ -97,8 +94,6 @@ export class ToolExecutionComponent extends Container {
 	// Cached edit diff preview (computed when args arrive, before tool executes)
 	#editDiffPreview?: DiffResult | DiffError;
 	#editDiffArgsKey?: string; // Track which args the preview is for
-	// Cached converted images for Kitty protocol (which requires PNG), keyed by index
-	#convertedImages: Map<number, { data: string; mimeType: string }> = new Map();
 	// Spinner animation for partial task results
 	#spinnerFrame?: number;
 	#spinnerInterval?: NodeJS.Timeout;
@@ -258,7 +253,6 @@ export class ToolExecutionComponent extends Container {
 		this.#updateSpinnerAnimation();
 		this.#updateDisplay();
 		// Convert non-PNG images to PNG for Kitty protocol (async)
-		this.#maybeConvertImagesForKitty();
 	}
 
 	/**
@@ -269,41 +263,12 @@ export class ToolExecutionComponent extends Container {
 		if (!this.#result) return [];
 		const contentImages = this.#result.content?.filter((c: any) => c.type === "image") || [];
 		const detailImages = this.#result.details?.images || [];
-		return [...contentImages, ...detailImages];
-	}
-
-	/**
-	 * Convert non-PNG images to PNG for Kitty graphics protocol.
-	 * Kitty requires PNG format (f=100), so JPEG/GIF/WebP won't display.
-	 */
-	#maybeConvertImagesForKitty(): void {
-		// Only needed for Kitty protocol
-		if (TERMINAL.imageProtocol !== ImageProtocol.Kitty) return;
-		if (!this.#result) return;
-
-		const imageBlocks = this.#getAllImageBlocks();
-
-		for (let i = 0; i < imageBlocks.length; i++) {
-			const img = imageBlocks[i];
-			if (!img.data || !img.mimeType) continue;
-			// Skip if already PNG or already converted
-			if (img.mimeType === "image/png") continue;
-			if (this.#convertedImages.has(i)) continue;
-
-			// Convert async - catch errors from processing
-			const index = i;
-			convertToPng(img.data, img.mimeType)
-				.then(converted => {
-					if (converted) {
-						this.#convertedImages.set(index, converted);
-						this.#updateDisplay();
-						this.#ui.requestRender();
-					}
-				})
-				.catch(() => {
-					// Ignore conversion failures - display will use original image format
-				});
+		const unique = new Map<string, { data?: string; mimeType?: string }>();
+		for (const image of [...contentImages, ...detailImages]) {
+			const key = `${image.mimeType ?? ""}:${new Bun.CryptoHasher("sha256").update(image.data ?? "").digest("hex")}`;
+			if (!unique.has(key)) unique.set(key, image);
 		}
+		return [...unique.values()];
 	}
 
 	/**
@@ -586,25 +551,15 @@ export class ToolExecutionComponent extends Container {
 
 			for (let i = 0; i < imageBlocks.length; i++) {
 				const img = imageBlocks[i];
-				if (TERMINAL.imageProtocol && this.#showImages && img.data && img.mimeType) {
-					// Use converted PNG for Kitty protocol if available
-					const converted = this.#convertedImages.get(i);
-					const imageData = converted?.data ?? img.data;
-					const imageMimeType = converted?.mimeType ?? img.mimeType;
-
-					// For Kitty, skip non-PNG images that haven't been converted yet
-					if (TERMINAL.imageProtocol === ImageProtocol.Kitty && imageMimeType !== "image/png") {
-						continue;
-					}
-
+				if (img.data && img.mimeType) {
 					const spacer = new Spacer(1);
 					this.addChild(spacer);
 					this.#imageSpacers.push(spacer);
 					const imageComponent = new Image(
-						imageData,
-						imageMimeType,
+						img.data,
+						img.mimeType,
 						{ fallbackColor: (s: string) => theme.fg("toolOutput", s) },
-						resolveImageOptions(),
+						{ ...resolveImageOptions(), disabled: () => !this.#showImages, filename: `Tool image ${i + 1}` },
 					);
 					this.#imageComponents.push(imageComponent);
 					this.addChild(imageComponent);
@@ -663,7 +618,7 @@ export class ToolExecutionComponent extends Container {
 		if (!this.#result) return "";
 
 		const textBlocks = this.#result.content?.filter((c: any) => c.type === "text") || [];
-		const imageBlocks = this.#getAllImageBlocks();
+		const imageBlocks = this.#getAllImageBlocks().filter(image => !image.data);
 
 		let output = textBlocks
 			.map((c: any) => {
@@ -671,7 +626,7 @@ export class ToolExecutionComponent extends Container {
 			})
 			.join("\n");
 
-		if (imageBlocks.length > 0 && (!TERMINAL.imageProtocol || !this.#showImages)) {
+		if (imageBlocks.length > 0) {
 			const imageIndicators = imageBlocks
 				.map((img: any) => {
 					const dims = img.data ? (getImageDimensions(img.data, img.mimeType) ?? undefined) : undefined;
