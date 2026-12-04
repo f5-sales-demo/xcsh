@@ -274,6 +274,7 @@ export class InputController {
 
 	setupEditorSubmitHandler(): void {
 		this.ctx.editor.onSubmit = async (text: string) => {
+			const submittedSession = this.ctx.sessionManager?.getSessionId?.();
 			const snapshot = this.ctx.imageDraft
 				? (this.ctx.editor.takeSubmittedSnapshot() ?? this.ctx.editor.getSnapshot())
 				: undefined;
@@ -311,10 +312,18 @@ export class InputController {
 				// Handle built-in slash commands
 				const slashResult = await executeBuiltinSlashCommand(text, {
 					ctx: this.ctx,
+					submittedDraft: originalDraft,
 					handleBackgroundCommand: () => this.handleBackgroundCommand(),
 				});
 				if (slashResult === true) {
-					if (originalDraft?.attachments.length && this.ctx.imageDraft) {
+					if (
+						originalDraft?.attachments.length &&
+						this.ctx.imageDraft &&
+						this.ctx.sessionManager?.getSessionId?.() === submittedSession &&
+						!originalDraft.attachments.every(attachment =>
+							this.ctx.editor.getSnapshot().elements.some(element => element.id === attachment.id),
+						)
+					) {
 						await this.ctx.imageDraft.settled();
 						this.ctx.imageDraft.restore(
 							mergeImageDrafts(attachmentsOnlyDraft(originalDraft), this.ctx.imageDraft.snapshot()),

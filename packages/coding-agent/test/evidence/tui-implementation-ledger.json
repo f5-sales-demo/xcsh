@@ -143,6 +143,69 @@
     },
     {
       "surface": {
+        "id": "/attach",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "command"
+      },
+      "status": "in-progress",
+      "adapter": "Managed draft elements and shared bounded image inspection",
+      "reviewPolicy": "Draft deletion changes unsent input; sent and tool images are read-only in inspection.",
+      "states": [
+        "loading",
+        "ready",
+        "unavailable",
+        "deleted",
+        "restored",
+        "inspection",
+        "external-viewer"
+      ],
+      "tests": [
+        "test/image-draft.test.ts",
+        "test/image-inspector.test.ts",
+        "test/input-controller-images.test.ts"
+      ],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Issue #5365. Source and initial signed-prototype checks passed; final candidate qualification is in progress."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/attach <arguments>",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "typed-arguments",
+        "parent": "/attach"
+      },
+      "status": "in-progress",
+      "adapter": "Managed draft elements and shared bounded image inspection",
+      "reviewPolicy": "Draft deletion changes unsent input; sent and tool images are read-only in inspection.",
+      "states": [
+        "loading",
+        "ready",
+        "unavailable",
+        "deleted",
+        "restored",
+        "inspection",
+        "external-viewer"
+      ],
+      "tests": [
+        "test/image-draft.test.ts",
+        "test/image-inspector.test.ts",
+        "test/input-controller-images.test.ts"
+      ],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Issue #5365. Source and initial signed-prototype checks passed; final candidate qualification is in progress."
+      ]
+    },
+    {
+      "surface": {
         "id": "/background",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "command"
@@ -11545,6 +11608,161 @@
     },
     {
       "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/image-draft.ts",
+        "source": "packages/coding-agent/src/modes/components/image-draft.ts",
+        "kind": "component"
+      },
+      "status": "in-progress",
+      "adapter": "Managed draft elements and shared bounded image inspection",
+      "reviewPolicy": "Draft deletion changes unsent input; sent and tool images are read-only in inspection.",
+      "states": [
+        "loading",
+        "ready",
+        "unavailable",
+        "deleted",
+        "restored",
+        "inspection",
+        "external-viewer"
+      ],
+      "tests": [
+        "test/image-draft.test.ts",
+        "test/image-inspector.test.ts",
+        "test/input-controller-images.test.ts"
+      ],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Issue #5365. Source and initial signed-prototype checks passed; final candidate qualification is in progress."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/image-file-input.ts",
+        "source": "packages/coding-agent/src/modes/components/image-file-input.ts",
+        "kind": "component"
+      },
+      "status": "in-progress",
+      "adapter": "Managed draft elements and shared bounded image inspection",
+      "reviewPolicy": "Draft deletion changes unsent input; sent and tool images are read-only in inspection.",
+      "states": [
+        "loading",
+        "ready",
+        "unavailable",
+        "deleted",
+        "restored",
+        "inspection",
+        "external-viewer"
+      ],
+      "tests": [
+        "test/image-draft.test.ts",
+        "test/image-inspector.test.ts",
+        "test/input-controller-images.test.ts"
+      ],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Issue #5365. Source and initial signed-prototype checks passed; final candidate qualification is in progress."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/image-inspector-files.ts",
+        "source": "packages/coding-agent/src/modes/components/image-inspector-files.ts",
+        "kind": "component"
+      },
+      "status": "in-progress",
+      "adapter": "Managed draft elements and shared bounded image inspection",
+      "reviewPolicy": "Draft deletion changes unsent input; sent and tool images are read-only in inspection.",
+      "states": [
+        "loading",
+        "ready",
+        "unavailable",
+        "deleted",
+        "restored",
+        "inspection",
+        "external-viewer"
+      ],
+      "tests": [
+        "test/image-draft.test.ts",
+        "test/image-inspector.test.ts",
+        "test/input-controller-images.test.ts"
+      ],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Issue #5365. Source and initial signed-prototype checks passed; final candidate qualification is in progress."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/image-inspector.ts",
+        "source": "packages/coding-agent/src/modes/components/image-inspector.ts",
+        "kind": "component"
+      },
+      "status": "in-progress",
+      "adapter": "Managed draft elements and shared bounded image inspection",
+      "reviewPolicy": "Draft deletion changes unsent input; sent and tool images are read-only in inspection.",
+      "states": [
+        "loading",
+        "ready",
+        "unavailable",
+        "deleted",
+        "restored",
+        "inspection",
+        "external-viewer"
+      ],
+      "tests": [
+        "test/image-draft.test.ts",
+        "test/image-inspector.test.ts",
+        "test/input-controller-images.test.ts"
+      ],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Issue #5365. Source and initial signed-prototype checks passed; final candidate qualification is in progress."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/image-source-records.ts",
+        "source": "packages/coding-agent/src/modes/components/image-source-records.ts",
+        "kind": "component"
+      },
+      "status": "in-progress",
+      "adapter": "Managed draft elements and shared bounded image inspection",
+      "reviewPolicy": "Draft deletion changes unsent input; sent and tool images are read-only in inspection.",
+      "states": [
+        "loading",
+        "ready",
+        "unavailable",
+        "deleted",
+        "restored",
+        "inspection",
+        "external-viewer"
+      ],
+      "tests": [
+        "test/image-draft.test.ts",
+        "test/image-inspector.test.ts",
+        "test/input-controller-images.test.ts"
+      ],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Issue #5365. Source and initial signed-prototype checks passed; final candidate qualification is in progress."
+      ]
+    },
+    {
+      "surface": {
         "id": "source:packages/coding-agent/src/modes/components/index.ts",
         "source": "packages/coding-agent/src/modes/components/index.ts",
         "kind": "component"
@@ -20260,6 +20478,37 @@
         "Individually classified from current source SHA-256 8340c359b27116a65afa37e4de6b0f3e7a12618573c6ef8b6f1f4887725010a4.",
         "Ownership: runtime-lifecycle; domain: core; direct tests: 3.",
         "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/tui/src/image-preview.ts",
+        "source": "packages/tui/src/image-preview.ts",
+        "kind": "integration"
+      },
+      "status": "in-progress",
+      "adapter": "Managed draft elements and shared bounded image inspection",
+      "reviewPolicy": "Draft deletion changes unsent input; sent and tool images are read-only in inspection.",
+      "states": [
+        "loading",
+        "ready",
+        "unavailable",
+        "deleted",
+        "restored",
+        "inspection",
+        "external-viewer"
+      ],
+      "tests": [
+        "test/image-draft.test.ts",
+        "test/image-inspector.test.ts",
+        "test/input-controller-images.test.ts"
+      ],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Issue #5365. Source and initial signed-prototype checks passed; final candidate qualification is in progress."
       ]
     },
     {

@@ -155,6 +155,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	#imageOwners = new WeakMap<SubmittedUserInput, string>();
 	#imageSourceInputs = new WeakMap<SubmittedUserInput, Promise<void>>();
 	#imageSourceWrites = new Set<Promise<void>>();
+	#draftPersistence: Promise<void> = Promise.resolve();
 	lastSigintTime = 0;
 	lastEscapeTime = 0;
 	shutdownRequested = false;
@@ -343,6 +344,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			getDraftText: () => this.editor.getText(),
 			beginDispose: () => this.session.beginDispose(),
 			saveDraft: async () => {
+				await this.#draftPersistence;
 				await this.imageDraft.settled();
 				await Promise.allSettled([...this.#imageSourceWrites]);
 				let draft = this.imageDraft.snapshot();
@@ -445,7 +447,6 @@ export class InteractiveMode implements InteractiveModeContext {
 				const draft = await this.sessionManager.readDraftSnapshot();
 				if (draft && this.editor.getText().length === 0) {
 					this.imageDraft.restore(draft);
-					await this.sessionManager.clearSavedDraft();
 				}
 			} catch (error) {
 				logger.warn("Failed to restore session draft", {
@@ -612,10 +613,25 @@ export class InteractiveMode implements InteractiveModeContext {
 		return true;
 	}
 
+	#saveRemainingDraft(): void {
+		const manager = this.sessionManager;
+		const owner = manager.getSessionId();
+		const save = this.#draftPersistence.then(async () => {
+			await this.imageDraft.settled();
+			if (this.sessionManager !== manager || manager.getSessionId() !== owner) return;
+			let draft = this.imageDraft.snapshot();
+			for (const input of [...this.#queuedImageDrafts].reverse())
+				if (!input.accepted && input.draft) draft = mergeImageDrafts(input.draft, draft);
+			await manager.saveDraftSnapshot(draft);
+		});
+		this.#draftPersistence = save.catch(error => this.showError(String(error)));
+	}
+
 	markPendingSubmissionAccepted(message?: Message): void {
 		if (this.#pendingSubmittedInput) {
 			this.#pendingSubmittedInput.accepted = true;
 			this.#pendingSubmittedInput.acceptedTimestamp = message?.timestamp;
+			this.#saveRemainingDraft();
 			void this.saveSubmittedImageSources(this.#pendingSubmittedInput).catch(error => this.showError(String(error)));
 		}
 	}
@@ -647,6 +663,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	acceptQueuedImageDrafts(message: Message): void {
+		let accepted = false;
 		if (message.role !== "user" || typeof message.content === "string") return;
 		const remaining = message.content
 			.filter((part): part is ImageContent => part.type === "image")
@@ -667,6 +684,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			)
 				continue;
 			input.accepted = true;
+			accepted = true;
 			input.acceptedTimestamp = message.timestamp;
 			input.acceptedImageIndices = indices;
 			this.removeQueuedImageDraft(input);
@@ -677,6 +695,7 @@ export class InteractiveMode implements InteractiveModeContext {
 				);
 			void this.saveSubmittedImageSources(input).catch(error => this.showError(String(error)));
 		}
+		if (accepted) this.#saveRemainingDraft();
 	}
 
 	async saveSubmittedImageSources(input: SubmittedUserInput): Promise<void> {

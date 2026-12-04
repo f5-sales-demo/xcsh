@@ -15,6 +15,43 @@ const source = {
 };
 
 describe("image follow-up recovery", () => {
+	it("restores unsent attachments before shutdown saves the draft", async () => {
+		const editor = new CustomEditor(getEditorTheme());
+		const draft = new ImageDraft(editor, { autoResize: () => false, changed: () => {}, status: () => {} });
+		editor.onChange = () => draft.synchronize();
+		let savedAttachments = -1;
+		const ctx = {
+			editor,
+			imageDraft: draft,
+			session: {
+				isStreaming: false,
+				isCompacting: false,
+				isGeneratingHandoff: false,
+				isBashRunning: false,
+				isPythonRunning: false,
+				queuedMessageCount: 0,
+				getAsyncJobSnapshot: () => ({ running: [] }),
+			},
+			sessionManager: { getSessionId: () => "fixture-session" },
+			shutdown: async () => {
+				savedAttachments = draft.snapshot().attachments.length;
+			},
+			showError: vi.fn(),
+			ui: { requestRender: () => {} },
+		} as unknown as InteractiveModeContext;
+		try {
+			editor.setText("/exit");
+			await draft.attach(async () => source);
+			new InputController(ctx).setupEditorSubmitHandler();
+			const submit = editor.onSubmit as unknown as (text: string) => Promise<void>;
+			editor.onSubmit = undefined;
+			editor.submit();
+			await submit("/exit");
+			expect(savedAttachments).toBe(1);
+		} finally {
+			draft.dispose();
+		}
+	});
 	for (const stage of ["preparation", "queue"] as const) {
 		it(`retains attachments and newly typed text after ${stage} fails`, async () => {
 			const editor = new CustomEditor(getEditorTheme());

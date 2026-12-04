@@ -232,14 +232,14 @@
       "30fbf749"
     ],
     "packages/coding-agent/src/modes/components/image-inspector.ts": [
-      "350cf40b",
-      "4e62dfd3",
-      "0fbe795b",
-      "0e07f1da",
-      "d153c411",
-      "d8971737",
-      "e752e831",
-      "75e52e09"
+      "7f2e389a",
+      "01ea288b",
+      "749cc93f",
+      "88047b79",
+      "c27b2415",
+      "5329751e",
+      "5d7bd9f5",
+      "6e414675"
     ],
     "packages/coding-agent/src/modes/components/login-dialog.ts": [
       "09ef1119",
@@ -1371,7 +1371,7 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/image-inspector.ts",
-      "line": 150,
+      "line": 176,
       "sink": "truncateToWidth",
       "entry": "image-inspector-5365"
     },

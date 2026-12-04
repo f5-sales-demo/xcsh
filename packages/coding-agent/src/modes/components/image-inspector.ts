@@ -31,6 +31,7 @@ export class ImageInspector implements Component {
 	#generation = 0;
 	#message?: string;
 	#lastRows?: number;
+	#lastWidth?: number;
 	#listStart = 0;
 
 	constructor(
@@ -62,7 +63,7 @@ export class ImageInspector implements Component {
 				{ fallbackColor: text => theme.fg("text", text) },
 				{
 					filename: source.label,
-					maxHeightCells: Math.max(1, this.options.rows() - 6),
+					maxHeightCells: Math.max(1, this.options.rows() - 3 - this.#footer(this.#lastWidth ?? 60).length),
 					onReady: this.options.changed,
 					disabled: () => !settings.get("terminal.showImages"),
 					previewMaxEdge: 1200,
@@ -143,10 +144,35 @@ export class ImageInspector implements Component {
 		void this.#inspect();
 	}
 
+	#footer(width: number): string[] {
+		const removable = Boolean(this.images[this.#index]?.remove);
+		if (width < 18) return ["Arrows", "Enter", "O open", "Esc", ...(removable ? ["Del remove"] : [])];
+		if (width < 30)
+			return [
+				"Arrows select",
+				"Enter inspect",
+				"O open · Esc return",
+				...(removable ? ["Backspace/Del remove"] : []),
+			];
+		if (width < 60)
+			return [
+				"Arrows select · Enter inspect",
+				"O open · Esc return",
+				...(removable ? ["Backspace/Del remove draft"] : []),
+			];
+		return [
+			"Arrows select · Enter inspect · O open · Esc return",
+			...(removable ? ["Backspace removes this draft attachment"] : []),
+		];
+	}
+
 	render(width: number): string[] {
 		const rows = this.options.rows();
-		if (this.#lastRows !== undefined && this.#lastRows !== rows && this.#view && this.#image) void this.#inspect();
+		const resized = this.#lastRows !== rows || this.#lastWidth !== width;
 		this.#lastRows = rows;
+		this.#lastWidth = width;
+		if (resized && this.#view && this.#image) void this.#inspect();
+		const footer = this.#footer(width);
 		const fit = (text: string) => truncateToWidth(text, Math.max(1, width));
 		const selected = this.images[this.#index];
 		const lines = [fit(theme.fg("accent", this.#view ? (selected?.label ?? "Image") : "Images")), ""];
@@ -154,7 +180,7 @@ export class ImageInspector implements Component {
 			if (this.#image) lines.push(...this.#image.render(Math.max(1, width)));
 			else lines.push(fit(this.#loading ? "Loading image…" : (this.#message ?? "Image unavailable")));
 		} else {
-			const capacity = Math.max(1, this.options.rows() - 5);
+			const capacity = Math.max(1, rows - footer.length - 3);
 			const start = Math.max(0, this.#index - capacity + 1);
 			this.#listStart = start;
 			for (const [offset, image] of this.images.slice(start, start + capacity).entries()) {
@@ -169,8 +195,7 @@ export class ImageInspector implements Component {
 				);
 			}
 		}
-		lines.push("", fit("Arrows select · Enter inspect · O open · Esc return"));
-		if (selected?.remove) lines.push(fit("Backspace removes this draft attachment"));
+		lines.push("", ...footer.map(fit));
 		if (this.#message) lines.push(fit(this.#message));
 		return lines.slice(0, Math.max(1, this.options.rows()));
 	}

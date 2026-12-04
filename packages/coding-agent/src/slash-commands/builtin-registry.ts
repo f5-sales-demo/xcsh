@@ -153,6 +153,7 @@ interface BuiltinSlashCommandSpec extends BuiltinSlashCommand {
 
 export interface BuiltinSlashCommandRuntime {
 	ctx: InteractiveModeContext;
+	submittedDraft?: import("../modes/components/image-draft").ImageDraftSnapshot;
 	handleBackgroundCommand: () => void;
 }
 
@@ -289,8 +290,15 @@ const shutdownHandler = async (
 ): Promise<void> => {
 	const ctx = runtime.ctx;
 	ctx.editor.setText("");
+	const restoreAttachments = async () => {
+		if (!runtime.submittedDraft?.attachments.length || !ctx.imageDraft) return;
+		await ctx.imageDraft.settled();
+		const { attachmentsOnlyDraft, mergeImageDrafts } = await import("../modes/components/image-draft");
+		ctx.imageDraft.restore(mergeImageDrafts(attachmentsOnlyDraft(runtime.submittedDraft), ctx.imageDraft.snapshot()));
+	};
 	const initial = inspectShutdown(ctx);
 	if (!hasOutstandingShutdownWork(initial)) {
+		await restoreAttachments();
 		await ctx.shutdown();
 		return;
 	}
@@ -308,7 +316,10 @@ const shutdownHandler = async (
 		execute: settleWorkBeforeShutdown,
 	});
 	if (outcome === "busy") ctx.showStatus("Another reviewed action is already open.");
-	else if (outcome === "succeeded") await ctx.shutdown();
+	else if (outcome === "succeeded") {
+		await restoreAttachments();
+		await ctx.shutdown();
+	}
 };
 
 const CONTEXT_SUBCOMMANDS: SubcommandDef[] = [

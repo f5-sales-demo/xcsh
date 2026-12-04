@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from "bun:test";
+import { visibleWidth } from "@f5-sales-demo/pi-tui";
 import { ImageInspector } from "../src/modes/components/image-inspector";
 import { initTheme } from "../src/modes/theme/theme";
 
@@ -12,6 +13,20 @@ beforeAll(async () => {
 	await initTheme();
 });
 describe("image inspection", () => {
+	it("keeps inspection and return controls visible in a 20-column window", () => {
+		const inspector = new ImageInspector([{ ...image, remove: () => {} }], {
+			rows: () => 10,
+			changed: () => {},
+			done: () => {},
+			external: async () => true,
+		});
+		const rows = inspector.render(20);
+		expect(rows.join("\n")).toContain("Esc return");
+		expect(rows.join("\n")).toContain("Enter inspect");
+		expect(rows.join("\n")).toContain("Del remove");
+		expect(rows.every(row => visibleWidth(row) <= 20)).toBe(true);
+		inspector.unmount();
+	});
 	it("ignores a delayed external-open result after overlay closure", async () => {
 		let finish!: (value: typeof image) => void;
 		let opened = 0;
