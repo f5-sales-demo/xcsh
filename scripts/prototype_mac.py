@@ -434,7 +434,7 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--source", type=Path)
     parser.add_argument("--source-host", default="local")
     parser.add_argument("--build-host", default="imac")
-    parser.add_argument("--config", default="/Users/robin/.config/xcsh/prototype.json")
+    parser.add_argument("--config", default="~/.config/xcsh/prototype.json")
     parser.add_argument("--include", action="append", default=[])
     parser.add_argument("--capture-only", action="store_true")
     parser.add_argument("--preflight", action="store_true")
