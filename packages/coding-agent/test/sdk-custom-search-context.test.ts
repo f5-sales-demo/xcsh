@@ -14,7 +14,7 @@ import { webSearchCustomTool } from "../src/web/search/index";
 import { getSearchProvider } from "../src/web/search/provider";
 import type { SearchParams } from "../src/web/search/providers/base";
 
-function fixture() {
+function fixture(initialize = true) {
 	const model = (provider: string, api: string, id: string) =>
 		({
 			provider,
@@ -53,17 +53,18 @@ function fixture() {
 		registry,
 		settings,
 	);
-	runner.initialize(
-		{ getThinkingLevel: () => thinking } as ExtensionActions,
-		{
-			getModel: () => active,
-			isIdle: () => true,
-			abort: () => {},
-			hasPendingMessages: () => false,
-			shutdown: () => {},
-			getSystemPrompt: () => "",
-		} as ExtensionContextActions,
-	);
+	if (initialize)
+		runner.initialize(
+			{ getThinkingLevel: () => thinking } as ExtensionActions,
+			{
+				getModel: () => active,
+				isIdle: () => true,
+				abort: () => {},
+				hasPendingMessages: () => false,
+				shutdown: () => {},
+				getSystemPrompt: () => "",
+			} as ExtensionContextActions,
+		);
 	const context = runner.createContext();
 	return {
 		values,
@@ -92,6 +93,9 @@ function intercept(provider: "openai" | "anthropic", calls: SearchParams[]) {
 	spies.push(spy);
 }
 describe("SDK custom search context", () => {
+	it("has no reasoning value before session actions are bound", () => {
+		expect(fixture(false).context.thinkingLevel).toBeUndefined();
+	});
 	it("enforces disabled session search before any provider call", async () => {
 		const f = fixture();
 		f.values["web_search.enabled"] = false;

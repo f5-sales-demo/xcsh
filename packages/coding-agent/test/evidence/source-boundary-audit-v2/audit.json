@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "a721cf0a0e7c22023bcba887bbbac485ed8ee9a9",
-  "fingerprint": "46f422b42f00733a9a7bac66d29f681213c2b1a9af90f96a0a6cfa874c959ca9",
+  "revision": "deb23b1ddafe14ea1fce55a784d3930d43b3e02e",
+  "fingerprint": "0c654329689172efcf9975add2b63d516de89aceadb868eed5cc1044ea06ac69",
   "counts": {
     "total": 247,
     "components": 104,
@@ -1496,7 +1496,7 @@
       "kind": "integration",
       "ownership": "public-extension-contract",
       "domain": "extensions",
-      "sha256": "122b96162e347f0ef6494cfc11df6cf8e963ca3df8dbfa1e265717219fcf934c",
+      "sha256": "00c6ac82b9a0a7418a3754d63699697bd1f332c70efb432c14a6f32e8defab38",
       "exports": [
         "BranchHandler",
         "ExtensionErrorListener",
