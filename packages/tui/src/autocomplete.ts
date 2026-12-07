@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { fuzzyFind } from "@f5-sales-demo/pi-natives";
+import { type FuzzyFindOptions, fuzzyFind } from "@f5-sales-demo/pi-natives";
 import { getProjectDir } from "@f5-sales-demo/pi-utils";
 
 const PATH_DELIMITERS = new Set([" ", "\t", '"', "'", "="]);
@@ -9,14 +9,8 @@ const PATH_DELIMITERS = new Set([" ", "\t", '"', "'", "="]);
 function buildAutocompleteFuzzyDiscoveryProfile(
 	query: string,
 	basePath: string,
-): {
-	query: string;
-	path: string;
-	maxResults: number;
-	hidden: boolean;
-	gitignore: boolean;
-	cache: boolean;
-} {
+	signal?: AbortSignal,
+): FuzzyFindOptions {
 	return {
 		query,
 		path: basePath,
@@ -24,6 +18,7 @@ function buildAutocompleteFuzzyDiscoveryProfile(
 		hidden: true,
 		gitignore: true,
 		cache: true,
+		signal,
 	};
 }
 
@@ -74,6 +69,35 @@ function extractQuotedPrefix(text: string): string | null {
 	}
 
 	return text.slice(quoteStart);
+}
+
+/** The prefix is the query at the caret, while the range covers the whole mention. */
+export function getFileMentionAtCursor(
+	line: string,
+	cursorCol: number,
+): { prefix: string; start: number; end: number } | null {
+	const before = line.slice(0, cursorCol);
+	const quoted = extractQuotedPrefix(before);
+	if (quoted?.startsWith('@"')) {
+		const closingQuote = line.indexOf('"', cursorCol);
+		return {
+			prefix: quoted,
+			start: cursorCol - quoted.length,
+			end: closingQuote === -1 ? line.length : closingQuote + 1,
+		};
+	}
+
+	const start = findLastDelimiter(before) + 1;
+	if (start === cursorCol || line[start] !== "@") return null;
+	// The caret can also sit between the @ and the opening quote.
+	if (line[cursorCol] === '"' && cursorCol === start + 1) {
+		const closingQuote = line.indexOf('"', cursorCol + 1);
+		return { prefix: "@", start, end: closingQuote === -1 ? line.length : closingQuote + 1 };
+	}
+
+	let end = cursorCol;
+	while (end < line.length && !PATH_DELIMITERS.has(line[end])) end++;
+	return { prefix: before.slice(start), start, end };
 }
 
 function parsePathPrefix(prefix: string): { rawPrefix: string; isAtPrefix: boolean; isQuotedPrefix: boolean } {
@@ -177,6 +201,7 @@ export interface AutocompleteProvider {
 		lines: string[],
 		cursorLine: number,
 		cursorCol: number,
+		signal?: AbortSignal,
 	): Promise<{
 		items: AutocompleteItem[];
 		prefix: string; // What we're matching against (e.g., "/" or "src/")
@@ -219,29 +244,15 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 		lines: string[],
 		cursorLine: number,
 		cursorCol: number,
+		signal?: AbortSignal,
 	): Promise<{ items: AutocompleteItem[]; prefix: string } | null> {
 		const currentLine = lines[cursorLine] || "";
 		const textBeforeCursor = currentLine.slice(0, cursorCol);
 
-		// Check for @ file reference (fuzzy search) - must be after a delimiter or at start
-		const atPrefix = this.#extractAtPrefix(textBeforeCursor);
-		if (atPrefix) {
-			const { rawPrefix, isQuotedPrefix } = parsePathPrefix(atPrefix);
-			const suggestions =
-				rawPrefix.length > 0
-					? await this.#getFuzzyFileSuggestions(rawPrefix, { isQuotedPrefix })
-					: await this.#getFileSuggestions("@");
-			if (suggestions.length === 0 && rawPrefix.length > 0) {
-				const fallback = await this.#getFileSuggestions(atPrefix);
-				if (fallback.length === 0) return null;
-				return { items: fallback, prefix: atPrefix };
-			}
-			if (suggestions.length === 0) return null;
-
-			return {
-				items: suggestions,
-				prefix: atPrefix,
-			};
+		const mention = getFileMentionAtCursor(currentLine, cursorCol);
+		if (mention) {
+			const items = await this.#getFileMentionSuggestions(mention.prefix, signal);
+			return items.length > 0 ? { items, prefix: mention.prefix } : null;
 		}
 
 		// Check for slash commands
@@ -368,16 +379,18 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 
 		// Check if we're completing a file attachment (prefix starts with "@")
 		if (prefix.startsWith("@")) {
-			// This is a file attachment completion. Keep directory paths open for traversal.
-			const suffix = isDirectoryCompletionValue(item.value) ? "" : " ";
-			const newLine = `${beforePrefix + item.value}${suffix}${afterCursor}`;
-			const newLines = [...lines];
-			newLines[cursorLine] = newLine;
+			const mention = getFileMentionAtCursor(currentLine, cursorCol);
+			if (mention?.prefix !== prefix) return { lines, cursorLine, cursorCol };
 
+			const afterMention = currentLine.slice(mention.end);
+			const isDirectory = isDirectoryCompletionValue(item.value);
+			const suffix = isDirectory || /^[\t ]/.test(afterMention) ? "" : " ";
+			const newLines = [...lines];
+			newLines[cursorLine] = beforePrefix + item.value + suffix + afterMention;
 			return {
 				lines: newLines,
 				cursorLine,
-				cursorCol: beforePrefix.length + item.value.length + suffix.length,
+				cursorCol: mention.start + item.value.length + (isDirectory ? 0 : 1),
 			};
 		}
 
@@ -406,23 +419,6 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 			cursorLine,
 			cursorCol: beforePrefix.length + item.value.length,
 		};
-	}
-
-	// Extract @ prefix for fuzzy file suggestions
-	#extractAtPrefix(text: string): string | null {
-		const quotedPrefix = extractQuotedPrefix(text);
-		if (quotedPrefix?.startsWith('@"')) {
-			return quotedPrefix;
-		}
-
-		const lastDelimiterIndex = findLastDelimiter(text);
-		const tokenStart = lastDelimiterIndex === -1 ? 0 : lastDelimiterIndex + 1;
-
-		if (text[tokenStart] === "@") {
-			return text.slice(tokenStart);
-		}
-
-		return null;
 	}
 
 	// Extract a path-like prefix from the text before cursor
@@ -467,42 +463,27 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 		return filePath;
 	}
 
-	async #resolveScopedFuzzyQuery(
-		rawQuery: string,
-	): Promise<{ baseDir: string; query: string; displayBase: string } | null> {
-		const slashIndex = rawQuery.lastIndexOf("/");
-		if (slashIndex === -1) {
-			return null;
-		}
-
-		const displayBase = rawQuery.slice(0, slashIndex + 1);
-		const query = rawQuery.slice(slashIndex + 1);
-
-		let baseDir: string;
-		if (displayBase.startsWith("~/")) {
-			baseDir = this.#expandHomePath(displayBase);
-		} else if (displayBase.startsWith("/")) {
-			baseDir = displayBase;
-		} else {
-			baseDir = path.join(this.#basePath, displayBase);
-		}
-
-		try {
-			if (!(await fs.promises.stat(baseDir)).isDirectory()) {
-				return null;
+	async #getFileMentionSuggestions(prefix: string, signal?: AbortSignal): Promise<AutocompleteItem[]> {
+		const { rawPrefix, isQuotedPrefix } = parsePathPrefix(prefix);
+		if (signal?.aborted) return [];
+		const hasParent = rawPrefix.includes("/");
+		if (hasParent || rawPrefix === "" || rawPrefix === "~") {
+			const direct = await this.#getFileSuggestions(prefix, signal);
+			if (
+				direct.length ||
+				rawPrefix.endsWith("/") ||
+				rawPrefix.startsWith("~/") ||
+				path.isAbsolute(rawPrefix) ||
+				!hasParent ||
+				signal?.aborted
+			) {
+				return direct;
 			}
-		} catch {
-			return null;
 		}
 
-		return { baseDir, query, displayBase };
-	}
-
-	#scopedPathForDisplay(displayBase: string, relativePath: string): string {
-		if (displayBase === "/") {
-			return `/${relativePath}`;
-		}
-		return `${displayBase}${relativePath}`;
+		const fuzzy = await this.#getFuzzyFileSuggestions(rawPrefix, { isQuotedPrefix, signal });
+		if (fuzzy.length || hasParent || signal?.aborted) return fuzzy;
+		return this.#getFileSuggestions(prefix, signal);
 	}
 
 	async #getCachedDirEntries(searchDir: string): Promise<fs.Dirent[]> {
@@ -538,7 +519,7 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 	}
 
 	// Get file/directory suggestions for a given path prefix
-	async #getFileSuggestions(prefix: string): Promise<AutocompleteItem[]> {
+	async #getFileSuggestions(prefix: string, signal?: AbortSignal): Promise<AutocompleteItem[]> {
 		try {
 			let searchDir: string;
 			let searchPrefix: string;
@@ -591,6 +572,7 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 			const suggestions: AutocompleteItem[] = [];
 
 			for (const entry of entries) {
+				if (signal?.aborted) return [];
 				if (!entry.name.toLowerCase().startsWith(searchPrefix.toLowerCase())) {
 					continue;
 				}
@@ -676,12 +658,17 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 		}
 	}
 
-	async #getFuzzyFileSuggestions(query: string, options: { isQuotedPrefix: boolean }): Promise<AutocompleteItem[]> {
+	async #getFuzzyFileSuggestions(
+		query: string,
+		options: { isQuotedPrefix: boolean; signal?: AbortSignal },
+	): Promise<AutocompleteItem[]> {
 		try {
-			const scopedQuery = await this.#resolveScopedFuzzyQuery(query);
-			const searchPath = scopedQuery?.baseDir ?? this.#basePath;
-			const fuzzyQuery = scopedQuery?.query ?? query;
-			const result = await fuzzyFind(buildAutocompleteFuzzyDiscoveryProfile(fuzzyQuery, searchPath));
+			const split = query.lastIndexOf("/") + 1;
+			const displayBase = query.slice(0, split);
+			const searchPath = path.resolve(this.#basePath, displayBase);
+			const fuzzyQuery = query.slice(split);
+			const result = await fuzzyFind(buildAutocompleteFuzzyDiscoveryProfile(fuzzyQuery, searchPath, options.signal));
+			if (options.signal?.aborted) return [];
 			const lowerQuery = fuzzyQuery.toLowerCase();
 			const filteredMatches = result.matches.filter(entry => {
 				const p = entry.path.endsWith("/") ? entry.path.slice(0, -1) : entry.path;
@@ -694,10 +681,8 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 			const topEntries = filteredMatches.slice(0, 20);
 			const suggestions: AutocompleteItem[] = [];
 			for (const { path: entryPath, isDirectory } of topEntries) {
-				const pathWithoutSlash = isDirectory ? entryPath.slice(0, -1) : entryPath;
-				const displayPath = scopedQuery
-					? this.#scopedPathForDisplay(scopedQuery.displayBase, pathWithoutSlash)
-					: pathWithoutSlash;
+				const pathWithoutSlash = entryPath.endsWith("/") ? entryPath.slice(0, -1) : entryPath;
+				const displayPath = displayBase + pathWithoutSlash;
 				const entryName = path.basename(pathWithoutSlash);
 				const completionPath = isDirectory ? `${displayPath}/` : displayPath;
 				const value = buildCompletionValue(completionPath, {
@@ -725,6 +710,10 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 	): Promise<{ items: AutocompleteItem[]; prefix: string } | null> {
 		const currentLine = lines[cursorLine] || "";
 		const textBeforeCursor = currentLine.slice(0, cursorCol);
+
+		if (getFileMentionAtCursor(currentLine, cursorCol)) {
+			return this.getSuggestions(lines, cursorLine, cursorCol);
+		}
 
 		// Don't trigger if we're typing a slash command at the start of the line
 		if (textBeforeCursor.trim().startsWith("/") && !textBeforeCursor.trim().includes(" ")) {
