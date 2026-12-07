@@ -9,7 +9,7 @@ import type { AgentSession } from "../../src/session/agent-session";
  *
  * A fake `BridgeServer` captures every `send()` frame and drives the inbound
  * `onMessage` path. A stub `AgentSession` exposes a fake `modelRegistry`
- * (registerProvider / find / authStorage.setRuntimeApiKey) plus `setModel`, so the
+ * (registerProvider / getAll / find / authStorage.setRuntimeApiKey) plus `setModel`, so the
  * test can assert the session-only, non-persistent provider swap and the ack/nack.
  */
 class FakeBridgeServer {
@@ -72,6 +72,10 @@ class FakeModelRegistry {
 
 	registerProvider(providerName: string, config: Record<string, unknown>, sourceId?: string): void {
 		this.registerProviderCalls.push({ providerName, config, sourceId });
+	}
+
+	getAll() {
+		return this.models;
 	}
 
 	find(provider: string, modelId: string): { provider: string; id: string; api?: string } | undefined {
@@ -263,15 +267,17 @@ describe("ChatHandler configure frame (#2095)", () => {
 		expect(server.ofType("configure_error")).toHaveLength(0);
 	});
 
-	it("model omitted after Opus was active → restores the baked GPT-6.1 Sol default", async () => {
+	it("model omitted after Opus was active resolves the latest available Sol default", async () => {
 		const { server, session } = makeHandler();
 		session.model = { provider: "anthropic", id: "claude-opus-5" };
+		session.modelRegistry.models.push({ provider: "litellm", id: "gpt-6.2-sol", api: "openai-responses" });
 		server.emit({ type: "configure", token: "<XC_API_TOKEN>" });
 		await flush();
 
 		expect(session.modelRegistry.runtimeApiKeys).toEqual([{ provider: "litellm", apiKey: "<XC_API_TOKEN>" }]);
-		expect(session.setModelCalls).toEqual([{ provider: "litellm", id: "gpt-6.1-sol" }]);
+		expect(session.setModelCalls).toEqual([{ provider: "litellm", id: "gpt-6.2-sol" }]);
 		expect(session.setThinkingLevelCalls).toEqual(["medium"]);
+		expect(server.ofType("configure_ack")).toEqual([{ type: "configure_ack", model: "gpt-6.2-sol" }]);
 	});
 
 	it("(b) key-only (no baseUrl) → setRuntimeApiKey path, no registerProvider", async () => {
