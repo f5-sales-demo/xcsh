@@ -46,7 +46,7 @@ import type {
 	SessionEntry,
 	SessionManager,
 } from "../../session/session-manager";
-import type { NormalizedTurnPhase } from "../../session/turn-phase";
+import type { TurnPhaseEvent } from "../../session/turn-phase";
 import type {
 	BashToolDetails,
 	BashToolInput,
@@ -64,7 +64,7 @@ import type { SlashCommandInfo } from "../slash-commands";
 
 export type { AppKeybinding, KeybindingsManager } from "../../config/keybindings";
 export type { ExecOptions, ExecResult } from "../../exec/exec";
-export type { NormalizedTurnPhase } from "../../session/turn-phase";
+export type { NormalizedTurnPhase, TurnPhaseEvent } from "../../session/turn-phase";
 export type { AgentToolResult, AgentToolUpdateCallback };
 
 // ============================================================================
@@ -567,11 +567,12 @@ export interface UserPromptEndEvent {
 	kind: UserPromptKind;
 }
 
-/** Provider-neutral, payload-free turn status shared by the TUI and external reporters. */
-export interface TurnPhaseEvent {
-	type: "turn_phase";
-	phase: NormalizedTurnPhase;
+/** Whether a settled plan is awaiting a decision for this turn. */
+export interface PlanReviewEvent {
+	type: "plan_review";
 	turnId: number;
+	open: boolean;
+	superseded?: boolean;
 }
 
 export interface RecapCreatedEvent {
@@ -858,6 +859,7 @@ export type ExtensionEvent =
 	| UserPromptStartEvent
 	| UserPromptEndEvent
 	| TurnPhaseEvent
+	| PlanReviewEvent
 	| RecapCreatedEvent
 	| ToolExecutionStartEvent
 	| ToolExecutionUpdateEvent
@@ -1113,6 +1115,7 @@ export interface ExtensionAPI {
 	on(event: "user_prompt_start", handler: ExtensionHandler<UserPromptStartEvent>): void;
 	on(event: "user_prompt_end", handler: ExtensionHandler<UserPromptEndEvent>): void;
 	on(event: "turn_phase", handler: ExtensionHandler<TurnPhaseEvent>): void;
+	on(event: "plan_review", handler: ExtensionHandler<PlanReviewEvent>): void;
 	on(event: "recap_created", handler: ExtensionHandler<RecapCreatedEvent>): void;
 	on(event: "tool_execution_start", handler: ExtensionHandler<ToolExecutionStartEvent>): void;
 	on(event: "tool_execution_update", handler: ExtensionHandler<ToolExecutionUpdateEvent>): void;

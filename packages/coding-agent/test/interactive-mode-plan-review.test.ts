@@ -345,6 +345,26 @@ describe("InteractiveMode plan review rendering", () => {
 		expect(session.getPlanModeState()).toBeUndefined();
 	});
 
+	it("dismisses a settled review without recording a plan decision", async () => {
+		await mode.setRemoteCollaborationMode("plan");
+		const plan = await offer("# Draft");
+		const resolved: string[] = [];
+		const unsubscribe = session.subscribe(event => {
+			if (event.type === "plan_resolved") resolved.push(event.planId);
+		});
+		try {
+			session.dismissPlanReview(plan.id);
+			await Bun.sleep(0);
+			expect(resolved).toEqual([plan.id]);
+			expect(session.isPlanReviewAvailable(plan.id)).toBe(false);
+			expect(session.sessionManager.getEntries()).not.toContainEqual(
+				expect.objectContaining({ type: "custom", customType: "plan-decision" }),
+			);
+		} finally {
+			unsubscribe();
+		}
+	});
+
 	it("staying and plain implementation language retain Plan; only a revised plan is offered", async () => {
 		await mode.handlePlanModeCommand();
 		const old = await offer("Old");

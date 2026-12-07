@@ -28,6 +28,7 @@ export interface UserInteractionSpec {
 	questionId?: string;
 	delivery?: "waiting" | "async";
 	isBlocking?: boolean;
+	attentionReason?: "approval";
 	autoResolutionMs?: number | null;
 	kind: "select" | "input" | "request_user_input";
 	inputQuestions?: readonly InputQuestion[];
