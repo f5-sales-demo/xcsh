@@ -21,15 +21,15 @@ function onceAutocompleteUpdate(editor: Editor): Promise<void> {
 	return promise;
 }
 
-async function untilAutocompleteShown(editor: Editor): Promise<void> {
-	while (!editor.isShowingAutocomplete()) {
+async function untilAutocompleteShown(editor: Editor, label: RegExp): Promise<void> {
+	while (!label.test(editor.render(80).join("\n"))) {
 		await onceAutocompleteUpdate(editor);
 	}
 }
 
-async function requireAutocompleteShown(editor: Editor): Promise<void> {
+async function requireAutocompleteShown(editor: Editor, label: RegExp): Promise<void> {
 	await Promise.race([
-		untilAutocompleteShown(editor),
+		untilAutocompleteShown(editor, label),
 		Bun.sleep(250).then(() => Promise.reject(new Error("autocomplete did not reopen"))),
 	]);
 }
@@ -101,11 +101,11 @@ describe("Editor directory autocomplete acceptance", () => {
 			};
 			editor.setText("@pack");
 
-			const autocompleteOpened = untilAutocompleteShown(editor);
+			const autocompleteOpened = requireAutocompleteShown(editor, /packets\/|packages\//);
 			editor.handleInput("\t");
 			await autocompleteOpened;
 			editor.handleInput(key);
-			await requireAutocompleteShown(editor);
+			await requireAutocompleteShown(editor, /tui\/|wire\//);
 
 			expect(editor.getText()).toMatch(/^@pack[^ ]+\/$/);
 			expect(editor.isShowingAutocomplete()).toBe(true);
@@ -113,5 +113,100 @@ describe("Editor directory autocomplete acceptance", () => {
 		} finally {
 			fs.rmSync(baseDir, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("Editor progressive file completion", () => {
+	it("invalidates old rows before handling rapid Tab or Enter and retains the selected path", async () => {
+		type Suggestions = Awaited<ReturnType<AutocompleteProvider["getSuggestions"]>>;
+		const requests: Array<{
+			prefix: string;
+			signal?: AbortSignal;
+			resolve: (result: Suggestions) => void;
+		}> = [];
+		const base = new CombinedAutocompleteProvider();
+		const editor = new Editor(defaultEditorTheme);
+		editor.setAutocompleteProvider({
+			getSuggestions(lines, line, col, signal?: AbortSignal) {
+				const { promise, resolve } = Promise.withResolvers<Suggestions>();
+				requests.push({ prefix: lines[line].slice(0, col), signal, resolve });
+				return promise;
+			},
+			applyCompletion: base.applyCompletion.bind(base),
+		});
+		const submitted: string[] = [];
+		editor.onSubmit = text => submitted.push(text);
+		const items = ["@/docs/mac-a.md", "@/docs/mac-b.md"].map(value => ({ value, label: path.basename(value) }));
+		const rendered = () => editor.render(100).join("\n");
+
+		editor.setText("@/docs/mac-");
+		editor.handleInput("\t");
+		const original = requests.at(-1)!;
+		original.resolve({ prefix: original.prefix, items });
+		await Bun.sleep(0);
+		editor.handleInput("\x1b[B");
+
+		editor.handleInput("z");
+		expect(rendered()).toContain("Searching files");
+		expect(rendered()).not.toContain("mac-b.md");
+		editor.handleInput("\t");
+		const typo = requests.at(-1)!;
+		expect(typo.prefix).toBe("@/docs/mac-z");
+		editor.handleInput("\r");
+		expect(editor.getText()).toBe("@/docs/mac-z");
+		expect(submitted).toEqual([]);
+
+		editor.handleInput("\x7f");
+		editor.handleInput("\t");
+		const recovery = requests.at(-1)!;
+		expect(typo.signal?.aborted).toBe(true);
+		recovery.resolve({ prefix: recovery.prefix, items });
+		await Bun.sleep(0);
+		typo.resolve(null);
+		await Bun.sleep(0);
+		expect(rendered()).toContain("mac-b.md");
+
+		editor.handleInput("m");
+		await Bun.sleep(120);
+		const noMatch = requests.at(-1)!;
+		expect(noMatch.prefix).toBe("@/docs/mac-m");
+		noMatch.resolve(null);
+		await Bun.sleep(0);
+		expect(rendered()).toContain("No matching files");
+
+		editor.handleInput("\x1b[D");
+		editor.handleInput("\t");
+		const caret = requests.at(-1)!;
+		expect(caret.prefix).toBe("@/docs/mac-");
+		caret.resolve({ prefix: caret.prefix, items });
+		await Bun.sleep(0);
+		editor.handleInput("\t");
+		expect(editor.getText()).toBe("@/docs/mac-b.md ");
+		expect(submitted).toEqual([]);
+	});
+	it("dismisses a pending quote-aware mention and reopens it on the next edit", async () => {
+		const editor = new Editor(defaultEditorTheme);
+		const base = new CombinedAutocompleteProvider();
+		const request = Promise.withResolvers<AbortSignal | undefined>();
+		editor.setAutocompleteProvider({
+			async getSuggestions(_lines, _line, _col, signal) {
+				request.resolve(signal);
+				return null;
+			},
+			applyCompletion: base.applyCompletion.bind(base),
+		});
+		editor.setText('see @"docs/file');
+		editor.handleInput(" ");
+		expect(editor.render(80).join("\n")).toContain("Searching files");
+		const signal = await request.promise;
+		editor.handleInput("\x1b");
+		expect(signal?.aborted).toBe(true);
+		expect(editor.isShowingAutocomplete()).toBe(false);
+
+		editor.handleInput("n");
+		expect(editor.getText()).toBe('see @"docs/file n');
+		expect(editor.isShowingAutocomplete()).toBe(true);
+		await Bun.sleep(0);
+		expect(editor.render(80).join("\n")).toContain("No matching files");
 	});
 });

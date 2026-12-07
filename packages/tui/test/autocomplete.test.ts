@@ -146,6 +146,54 @@ describe("CombinedAutocompleteProvider", () => {
 			fs.rmSync(rootDir, { recursive: true, force: true });
 		});
 
+		it("prefers direct relative matches and only browses immediate children after a slash", async () => {
+			fs.mkdirSync(path.join(baseDir, "docs", "images"), { recursive: true });
+			fs.writeFileSync(path.join(baseDir, "docs", "mac-prototypes.md"), "");
+			fs.writeFileSync(path.join(baseDir, "docs", "images", "mac-prototypes.png"), "");
+			const provider = new CombinedAutocompleteProvider([], baseDir);
+
+			for (const [line, expected] of [
+				["@docs/mac-p", ["@docs/mac-prototypes.md"]],
+				["@docs/", ["@docs/images/", "@docs/mac-prototypes.md"]],
+			] as const) {
+				const result = await provider.getSuggestions([line], 0, line.length);
+				expect(result?.items.map(item => item.value)).toEqual([...expected]);
+			}
+		});
+
+		it("only matches basename prefixes for absolute and home-relative paths", async () => {
+			fs.mkdirSync(path.join(outsideDir, "nested"));
+			fs.writeFileSync(path.join(outsideDir, "manual.md"), "");
+			fs.writeFileSync(path.join(outsideDir, "nested", "manual.md"), "");
+			const provider = new CombinedAutocompleteProvider([], baseDir);
+
+			for (const dir of [outsideDir, `~/${path.relative(os.homedir(), outsideDir)}`]) {
+				const prefix = `@${dir}/man`;
+				const result = await provider.getSuggestions([prefix], 0, prefix.length);
+				expect(result?.items.map(item => item.value)).toEqual([`@${dir}/manual.md`]);
+
+				const fuzzy = `@${dir}/mnl`;
+				expect(await provider.getSuggestions([fuzzy], 0, fuzzy.length)).toBeNull();
+			}
+		});
+
+		it("replaces the full mention after a caret edit and preserves surrounding text", () => {
+			const provider = new CombinedAutocompleteProvider([], baseDir);
+			const prefix = '@"docs/mac';
+			const before = `see ${prefix}`;
+			const line = `${before} old.md" for details`;
+			const value = '@"docs/mac prototypes.md"';
+			const result = provider.applyCompletion(
+				[line],
+				0,
+				before.length,
+				{ value, label: "mac prototypes.md" },
+				prefix,
+			);
+			expect(result.lines).toEqual(['see @"docs/mac prototypes.md" for details']);
+			expect(result.cursorCol).toBe('see @"docs/mac prototypes.md" '.length);
+		});
+
 		it("scopes @ fuzzy search to the typed relative path prefix", async () => {
 			fs.writeFileSync(path.join(baseDir, "alpha-local.ts"), "export const local = 1;\n");
 			fs.mkdirSync(path.join(outsideDir, "nested", "deeper"), { recursive: true });
