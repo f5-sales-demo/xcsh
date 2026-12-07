@@ -16,7 +16,7 @@
     },
     "packages/agent": {
       "name": "@f5-sales-demo/pi-agent-core",
-      "version": "25.4.1",
+      "version": "25.5.0",
       "dependencies": {
         "@f5-sales-demo/pi-ai": "workspace:*",
         "@f5-sales-demo/pi-utils": "workspace:*",
@@ -28,7 +28,7 @@
     },
     "packages/ai": {
       "name": "@f5-sales-demo/pi-ai",
-      "version": "25.4.1",
+      "version": "25.5.0",
       "bin": {
         "pi-ai": "./src/cli.ts",
       },
@@ -76,7 +76,7 @@
     },
     "packages/coding-agent": {
       "name": "@f5-sales-demo/xcsh",
-      "version": "25.4.1",
+      "version": "25.5.0",
       "bin": {
         "xcsh": "bin/xcsh.ts",
       },
@@ -118,7 +118,7 @@
     },
     "packages/f5-core": {
       "name": "@f5-sales-demo/xcsh-f5-core",
-      "version": "25.4.1",
+      "version": "25.5.0",
       "dependencies": {
         "@f5-sales-demo/pi-resource-management": "workspace:*",
       },
@@ -130,7 +130,7 @@
     },
     "packages/natives": {
       "name": "@f5-sales-demo/pi-natives",
-      "version": "25.4.1",
+      "version": "25.5.0",
       "devDependencies": {
         "@napi-rs/cli": "latest",
         "@types/bun": "latest",
@@ -167,7 +167,7 @@
     },
     "packages/resource-management": {
       "name": "@f5-sales-demo/pi-resource-management",
-      "version": "25.4.1",
+      "version": "25.5.0",
       "dependencies": {
         "yaml": "latest",
       },
@@ -177,7 +177,7 @@
     },
     "packages/stats": {
       "name": "@f5-sales-demo/xcsh-stats",
-      "version": "25.4.1",
+      "version": "25.5.0",
       "bin": {
         "xcsh-stats": "./src/index.ts",
       },
@@ -202,7 +202,7 @@
     },
     "packages/tui": {
       "name": "@f5-sales-demo/pi-tui",
-      "version": "25.4.1",
+      "version": "25.5.0",
       "dependencies": {
         "@f5-sales-demo/pi-natives": "workspace:*",
         "@f5-sales-demo/pi-utils": "workspace:*",
@@ -239,7 +239,7 @@
     },
     "packages/utils": {
       "name": "@f5-sales-demo/pi-utils",
-      "version": "25.4.1",
+      "version": "25.5.0",
       "dependencies": {
         "@f5-sales-demo/i18n-core": "1.0.60",
         "beautiful-mermaid": "latest",

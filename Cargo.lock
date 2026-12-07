@@ -686,7 +686,7 @@ dependencies = [
 
 [[package]]
 name = "containment-check"
-version = "25.4.1"
+version = "25.5.0"
 dependencies = [
  "brush-builtins",
  "brush-core",
@@ -2472,7 +2472,7 @@ dependencies = [
 
 [[package]]
 name = "pi-natives"
-version = "25.4.1"
+version = "25.5.0"
 dependencies = [
  "arboard",
  "ast-grep-core",
