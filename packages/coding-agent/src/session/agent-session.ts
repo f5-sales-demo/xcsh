@@ -1012,6 +1012,7 @@ export class AgentSession {
 		}
 		this.conversationPlans.invalidate();
 		this.#publishedPlanId = undefined;
+		this.#lastReviewedPlanTurnId = undefined;
 		this.#settledPlan = undefined;
 		this.#planModeState = this.sessionManager.buildSessionContext().mode === "plan" ? { enabled: true } : undefined;
 		this.#syncWaitingToolAvailability();
@@ -1076,6 +1077,9 @@ export class AgentSession {
 		)
 			return;
 
+		const previous = this.conversationPlans.current;
+		const reviewedMarkdown =
+			this.#lastReviewedPlanTurnId !== undefined && previous?.status === "resolved" ? previous.markdown : undefined;
 		for (let index = settled.messages.length - 1; index >= 0; index--) {
 			const message = settled.messages[index];
 			if (message.role === "user") break;
@@ -1086,7 +1090,7 @@ export class AgentSession {
 				.map(part => part.text)
 				.join("\n");
 			const itemId = `${this.sessionId}:${crypto.randomUUID()}`;
-			const plan = this.conversationPlans.complete(itemId, text);
+			const plan = this.conversationPlans.complete(itemId, text, reviewedMarkdown);
 			if (!plan) continue;
 			this.sessionManager.appendCustomEntry("proposed-plan", plan);
 			this.#publishedPlanId = plan.id;

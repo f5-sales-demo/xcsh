@@ -349,9 +349,10 @@ describe("InteractiveMode plan review rendering", () => {
 		await mode.handlePlanModeCommand();
 		const old = await offer("Old");
 		expect(await session.decidePlan(old.id, "stay")).toEqual({ accepted: true });
-		session.agent.streamFn = () => complete(assistant([{ type: "text", text: "Still planning" }]));
+		session.agent.streamFn = () => complete(answer("Old"));
 		await session.prompt("Go ahead and implement");
 		expect(session.getPlanModeState()?.enabled).toBe(true);
+		expect(session.conversationPlans.current).toEqual({ ...old, status: "resolved" });
 		const current = await offer("New");
 		expect(await session.decidePlan(old.id, "implement")).toEqual({ accepted: false });
 		expect(current.markdown).toBe("New");
