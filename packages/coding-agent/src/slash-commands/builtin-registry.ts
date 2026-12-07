@@ -626,8 +626,8 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		inlineHint: t("commands.plan.inlineHint"),
 		allowArgs: true,
 		handle: async (command, runtime) => {
-			await runtime.ctx.handlePlanModeCommand(command.args || undefined);
 			runtime.ctx.editor.setText("");
+			await runtime.ctx.handlePlanModeCommand(command.args || undefined);
 		},
 	},
 	{

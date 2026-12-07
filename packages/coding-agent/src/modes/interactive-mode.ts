@@ -1,13 +1,6 @@
 import * as os from "node:os";
 import type { Agent, AgentMessage, ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
-import {
-	type AssistantMessage,
-	type ImageContent,
-	type Message,
-	type Model,
-	modelsAreEqual,
-	type UsageReport,
-} from "@f5-sales-demo/pi-ai";
+import type { AssistantMessage, ImageContent, Message, UsageReport } from "@f5-sales-demo/pi-ai";
 import type { Component } from "@f5-sales-demo/pi-tui";
 import { Container, Loader, ProcessTerminal, Spacer, Text, TUI, visibleWidth } from "@f5-sales-demo/pi-tui";
 import { getProjectDir, hsvToRgb, logger, postmortem } from "@f5-sales-demo/pi-utils";
@@ -173,8 +166,6 @@ export class InteractiveMode implements InteractiveModeContext {
 	#cleanupUnsubscribe?: () => void;
 	#signalTeardown?: SessionTeardown;
 	readonly #version: string;
-	#planModePreviousModelState: { model: Model; thinkingLevel?: ThinkingLevel } | undefined;
-	#pendingModelSwitch: { model: Model; thinkingLevel?: ThinkingLevel } | undefined;
 	#planModeHasEntered = false;
 	#planTransition: Promise<void> = Promise.resolve();
 	lspServers?: import("../tools").LspStartupServerInfo[];
@@ -861,121 +852,60 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	async #applyPlanModeModel(): Promise<void> {
-		const resolved = this.session.resolveRoleModelWithThinking("plan");
-		if (!resolved.model) return;
-
-		const currentModel = this.session.model;
-		const sameModel = modelsAreEqual(currentModel, resolved.model);
-		const planThinkingLevel = resolved.explicitThinkingLevel ? resolved.thinkingLevel : undefined;
-
-		this.#planModePreviousModelState = currentModel
-			? { model: currentModel, thinkingLevel: this.session.thinkingLevel }
-			: undefined;
-
-		if (!sameModel) {
-			if (this.session.isStreaming) {
-				this.#pendingModelSwitch = {
-					model: resolved.model,
-					thinkingLevel: planThinkingLevel,
-				};
-				return;
-			}
-			try {
-				await this.session.setModelTemporary(resolved.model, planThinkingLevel);
-			} catch (error) {
-				this.showWarning(
-					`Failed to switch to plan model for plan mode: ${error instanceof Error ? error.message : String(error)}`,
-				);
-			}
-		} else if (planThinkingLevel) {
-			this.session.setThinkingLevel(planThinkingLevel);
-		}
-	}
-
-	/** Apply any deferred model switch after the current stream ends. */
-	async flushPendingModelSwitch(): Promise<void> {
-		const pending = this.#pendingModelSwitch;
-		if (!pending) return;
-		this.#pendingModelSwitch = undefined;
 		try {
-			await this.session.setModelTemporary(pending.model, pending.thinkingLevel);
+			await this.session.applyPlanModeModel();
 		} catch (error) {
-			this.showWarning(
-				`Failed to switch model after streaming: ${error instanceof Error ? error.message : String(error)}`,
-			);
+			this.showWarning(`Failed to switch to plan model: ${error instanceof Error ? error.message : String(error)}`);
 		}
 	}
 
-	/** Restore mode state from session entries on resume (e.g. plan mode). */
+	syncPlanModeFromSession(): void {
+		const mode = this.sessionManager.buildSessionContext().mode;
+		this.planModeEnabled = mode === "plan";
+		this.planModePaused = mode === "plan_paused";
+		this.#planModeHasEntered = this.sessionManager
+			.getBranch()
+			.some(entry => entry.type === "mode_change" && entry.mode === "plan");
+		this.#updatePlanModeStatus();
+	}
+
+	canShowPlanReview(): boolean {
+		return (
+			this.editorContainer.children.length === 1 &&
+			this.editorContainer.children[0] === this.editor &&
+			!this.ui.hasOverlay() &&
+			!this.editor.getText().trim() &&
+			!this.pendingImages.length &&
+			!this.compactionQueuedMessages.length &&
+			!(this.#pendingSubmittedInput && !this.#pendingSubmittedInput.accepted)
+		);
+	}
+
 	async #restoreModeFromSession(): Promise<void> {
-		const sessionContext = this.sessionManager.buildSessionContext();
-		if (sessionContext.mode === "plan") {
-			await this.#enterPlanMode();
-		} else if (sessionContext.mode === "plan_paused") {
-			this.planModePaused = true;
-			this.#planModeHasEntered = true;
-			this.#updatePlanModeStatus();
-		}
+		this.syncPlanModeFromSession();
+		if (this.planModeEnabled) await this.#applyPlanModeModel();
 	}
 
-	async #enterPlanMode(options?: {
-		workflow?: "parallel" | "iterative";
-		preserveModel?: boolean;
-		silent?: boolean;
-	}): Promise<void> {
-		if (this.planModeEnabled) {
-			return;
-		}
-
-		this.planModePaused = false;
-		this.planModeEnabled = true;
+	async #enterPlanMode(options?: { preserveModel?: boolean }): Promise<void> {
+		if (this.session.getPlanModeState()?.enabled) return;
 
 		await this.session.setPlanModeState({
 			enabled: true,
-			workflow: options?.workflow ?? "parallel",
+			workflow: "parallel",
 			reentry: this.#planModeHasEntered,
 		});
-		if (this.session.isStreaming) {
-			await this.session.sendPlanModeContext({ deliverAs: "steer" });
-		}
-		this.#planModeHasEntered = true;
+		if (this.session.isStreaming) await this.session.sendPlanModeContext({ deliverAs: "steer" });
 		if (!options?.preserveModel) await this.#applyPlanModeModel();
-		this.#updatePlanModeStatus();
 		this.sessionManager.appendModeChange("plan");
-		if (!options?.silent) this.showStatus("Plan mode enabled.");
+		this.syncPlanModeFromSession();
+		this.showStatus("Plan mode enabled.");
 	}
 
-	async #exitPlanMode(options?: { silent?: boolean; paused?: boolean }): Promise<void> {
-		if (!this.planModeEnabled) {
-			return;
-		}
-
-		if (this.#planModePreviousModelState) {
-			const prev = this.#planModePreviousModelState;
-			if (modelsAreEqual(this.session.model, prev.model)) {
-				// Same model — only thinking level may differ. Avoid setModelTemporary()
-				// which would reset provider-side sessions (openai-responses/Codex) and
-				// break conversation continuity.
-				this.session.setThinkingLevel(prev.thinkingLevel);
-			} else if (this.session.isStreaming) {
-				this.#pendingModelSwitch = {
-					model: prev.model,
-					thinkingLevel: prev.thinkingLevel,
-				};
-			} else {
-				await this.session.setModelTemporary(prev.model, prev.thinkingLevel);
-			}
-		}
-		await this.session.setPlanModeState(undefined);
-		this.planModeEnabled = false;
-		this.planModePaused = options?.paused ?? false;
-		this.#planModePreviousModelState = undefined;
-		this.#updatePlanModeStatus();
-		const paused = options?.paused ?? false;
-		this.sessionManager.appendModeChange(paused ? "plan_paused" : "none");
-		if (!options?.silent) {
-			this.showStatus(paused ? "Plan mode paused." : "Plan mode disabled.");
-		}
+	async #exitPlanMode(): Promise<void> {
+		if (!this.session.getPlanModeState()?.enabled && !this.planModePaused) return;
+		await this.session.leavePlanMode();
+		this.syncPlanModeFromSession();
+		this.showStatus("Plan mode disabled.");
 	}
 
 	#enqueuePlanTransition(operation: () => Promise<void>): Promise<void> {
@@ -985,10 +915,22 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	async handlePlanModeCommand(initialPrompt?: string): Promise<void> {
+		if (this.session.isStreaming || this.session.isSessionChanging) {
+			this.showWarning("Wait for the current turn to finish before using /plan.");
+			return;
+		}
 		await this.#enqueuePlanTransition(async () => {
-			if (this.planModeEnabled) await this.#exitPlanMode();
+			if (this.session.isStreaming || this.session.isSessionChanging) return;
+			await this.#enterPlanMode();
+			if (initialPrompt?.trim()) await this.session.prompt(initialPrompt);
+		});
+	}
+
+	async togglePlanMode(): Promise<void> {
+		await this.#enqueuePlanTransition(async () => {
+			if (this.session.isStreaming || this.session.isSessionChanging) return;
+			if (this.session.getPlanModeState()?.enabled) await this.#exitPlanMode();
 			else await this.#enterPlanMode();
-			if (initialPrompt?.trim()) await this.session.prompt(initialPrompt, { streamingBehavior: "followUp" });
 		});
 	}
 
@@ -997,18 +939,10 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	async setRemoteCollaborationMode(mode: "plan" | "default"): Promise<void> {
-		if (mode === "plan") {
-			await this.#enterPlanMode({ preserveModel: true });
-			return;
-		}
-		if (this.planModePaused && !this.planModeEnabled) {
-			this.planModePaused = false;
-			this.#updatePlanModeStatus();
-			this.sessionManager.appendModeChange("none");
-			this.showStatus("Plan mode disabled.");
-			return;
-		}
-		await this.#exitPlanMode();
+		await this.#enqueuePlanTransition(async () => {
+			if (mode === "plan") await this.#enterPlanMode({ preserveModel: true });
+			else await this.#exitPlanMode();
+		});
 	}
 
 	stop(): void {

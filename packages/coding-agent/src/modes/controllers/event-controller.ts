@@ -23,9 +23,15 @@ import { ReadGroupOutcomeAggregator } from "../../modes/utils/read-group-outcome
 import type { AgentSessionEvent } from "../../session/agent-session";
 import { calculatePromptTokens } from "../../session/compaction/compaction";
 import { unseenAnswerRecap } from "../../shared-interactions/answer-recap";
-import { PLAN_ACTIONS } from "../../shared-interactions/conversation-plan";
+import { PLAN_ACTIONS, type PlanAction } from "../../shared-interactions/conversation-plan";
 import { setSessionTerminalTitle, subscribeSessionTitle } from "../../utils/title-generator";
 import { HookSelectorComponent } from "../components/hook-selector";
+
+const planReviewLabels: Record<PlanAction, string> = {
+	implement: "Implement in this conversation",
+	fresh: "Start a new conversation and implement",
+	stay: "Keep planning",
+};
 
 export class EventController {
 	#terminalRecoveryErrors = new Set<string>();
@@ -214,7 +220,14 @@ export class EventController {
 				this.ctx.ui.requestRender();
 				break;
 			case "plan_resolved":
-				if (!this.ctx.session.getPlanModeState()?.enabled) await this.ctx.setRemoteCollaborationMode("default");
+				this.ctx.syncPlanModeFromSession();
+				if (event.freshContext) {
+					this.ctx.resetObserverRegistry();
+					this.ctx.renderInitialMessages();
+				}
+				break;
+			case "interaction_snapshot":
+				this.ctx.syncPlanModeFromSession();
 				break;
 			case "async_user_input":
 				this.#asyncQuestionBatches.set(event.item.id, { item: event.item, questionIds: event.questionIds });
@@ -224,6 +237,7 @@ export class EventController {
 				this.ctx.ui.requestRender();
 				break;
 			case "plan_available": {
+				if (!this.ctx.session.isPlanReviewAvailable(event.plan.id) || !this.ctx.canShowPlanReview()) break;
 				void this.ctx
 					.showHookCustom<string | undefined>((tui, _theme, _keys, done) => {
 						const unsubscribe = this.ctx.session.subscribe(next => {
@@ -235,10 +249,10 @@ export class EventController {
 						});
 						const component = new HookSelectorComponent(
 							"Implement this plan?",
-							PLAN_ACTIONS.map(action => action.label),
+							PLAN_ACTIONS.map(action => planReviewLabels[action.id]),
 							done,
 							() => done(undefined),
-							{ tui },
+							{ tui, searchable: false },
 						);
 						const dispose = component.dispose.bind(component);
 						component.dispose = () => {
@@ -248,14 +262,9 @@ export class EventController {
 						return component;
 					})
 					.then(async label => {
-						const action = PLAN_ACTIONS.find(action => action.label === label);
+						const action = PLAN_ACTIONS.find(action => planReviewLabels[action.id] === label);
 						if (!action) return;
 						await this.ctx.session.decidePlan(event.plan.id, action.id);
-						if (!this.ctx.session.getPlanModeState()?.enabled) {
-							this.ctx.planModeEnabled = false;
-							this.ctx.statusLine.setPlanModeStatus(undefined);
-							this.ctx.ui.requestRender();
-						}
 					})
 					.catch(error => this.ctx.showError(String(error)));
 				break;
@@ -716,7 +725,6 @@ export class EventController {
 					this.ctx.streamingComponent = undefined;
 					this.ctx.streamingMessage = undefined;
 				}
-				await this.ctx.flushPendingModelSwitch();
 				// Orphan pending tools at agent_end mean the turn aborted or
 				// errored before those tools completed. Mark the gutter as
 				// error so the live UI matches what a transcript rebuild

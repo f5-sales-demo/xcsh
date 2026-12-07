@@ -35,6 +35,7 @@ export interface HookSelectorOptions {
 	onRight?: () => void;
 	onExternalEditor?: () => void;
 	helpText?: string;
+	searchable?: boolean;
 }
 
 export class HookSelectorComponent extends Container {
@@ -83,9 +84,10 @@ export class HookSelectorComponent extends Container {
 	override render(width: number): string[] {
 		const rows = this.opts?.tui?.terminal?.rows || process.stdout.rows || 24;
 		const inner = selectorFrameContentWidth(width);
+		const searchable = this.opts?.searchable !== false;
 		const filtered = this.#filtered();
 		const position = filtered.indexOf(this.#selected);
-		this.#visible = Math.max(1, Math.min(this.opts?.maxVisible ?? 12, rows - 14));
+		this.#visible = Math.max(1, Math.min(this.opts?.maxVisible ?? 12, rows - (searchable ? 14 : 6)));
 		const start = Math.max(0, Math.min(position - Math.floor(this.#visible / 2), filtered.length - this.#visible));
 		const visible = filtered.slice(start, start + this.#visible);
 		const question = wrapTextWithAnsi(this.title, inner);
@@ -101,17 +103,20 @@ export class HookSelectorComponent extends Container {
 		const lines = selectorFrame(
 			width,
 			rows,
-			"Choose an option",
-			this.title,
-			[`${filtered.length} of ${this.options.length} options`, ...this.#search.render(inner)],
+			searchable ? "Choose an option" : this.title,
+			searchable ? this.title : "",
+			searchable ? [`${filtered.length} of ${this.options.length} options`, ...this.#search.render(inner)] : [],
 			visible.length
 				? visible.map(index => selectorRow([this.options[index]], [inner - 2], index === this.#selected))
 				: [selectorProse(this.options.length ? "No matching options." : "No options available.")],
 			details.slice(this.#offset, this.#offset + this.#capacity),
 			[
 				...(this.#remaining === undefined ? [] : [`Closes after ${this.#remaining}s idle`]),
-				selectorNavigationHint(),
-				selectorCancelHint(this.#search.getValue() ? "clear search" : "back"),
+				...(searchable
+					? [selectorNavigationHint(), selectorCancelHint(this.#search.getValue() ? "clear search" : "back")]
+					: [
+							`${selectorKeys("up")}/${selectorKeys("down")}: move · ${selectorKeys("confirm")}: select · ${selectorCancelHint("close")}`,
+						]),
 				...((this.opts?.onLeft || this.opts?.onRight) && !this.opts?.helpText ? ["Tab/Shift+Tab: section"] : []),
 				...(details.length > this.#capacity || filtered.length > this.#visible
 					? [
@@ -195,7 +200,7 @@ export class HookSelectorComponent extends Container {
 		} else if (matchesKey(data, "tab") && this.opts?.onRight) this.opts.onRight();
 		else if (matchesKey(data, "shift+tab") && this.opts?.onLeft) this.opts.onLeft();
 		else if (this.opts?.onExternalEditor && matchesAppExternalEditor(data)) this.opts.onExternalEditor();
-		else {
+		else if (this.opts?.searchable !== false) {
 			const before = this.#search.getValue();
 			this.#search.handleInput(data);
 			if (this.#search.getValue() !== before) {

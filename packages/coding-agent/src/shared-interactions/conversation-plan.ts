@@ -32,6 +32,9 @@ export class ConversationPlans {
 		if (this.#completed.has(itemId)) return;
 		const text = (this.#buffers.get(itemId) ?? "") + delta;
 		this.#buffers.set(itemId, text);
+		return this.#consume(itemId, text);
+	}
+	#consume(itemId: string, text: string, ignoredMarkdown?: string): ConversationPlan | undefined {
 		let fence = "";
 		let collecting = false;
 		const plan: string[] = [];
@@ -49,7 +52,7 @@ export class ConversationPlans {
 			}
 			if (collecting && line.trim() === "</proposed_plan>") {
 				const markdown = plan.join("\n").trim();
-				if (!markdown) return;
+				if (!markdown || markdown === ignoredMarkdown) return;
 				this.#completed.add(itemId);
 				this.#buffers.delete(itemId);
 				if (this.#current) this.#current.status = "superseded";
@@ -82,10 +85,10 @@ export class ConversationPlans {
 		this.#completed.add(plan.itemId);
 		this.#buffers.delete(plan.itemId);
 	}
-	complete(itemId: string, text: string): ConversationPlan | undefined {
+	complete(itemId: string, text: string, ignoredMarkdown?: string): ConversationPlan | undefined {
 		if (this.#completed.has(itemId)) return;
 		this.#buffers.delete(itemId);
-		return this.append(itemId, text);
+		return this.#consume(itemId, text, ignoredMarkdown);
 	}
 	reset(): void {
 		this.#buffers.clear();
