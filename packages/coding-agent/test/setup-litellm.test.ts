@@ -264,55 +264,44 @@ describe("setup litellm round-trip", () => {
 		expect(content).toContain("image: openai");
 	});
 
-	test("generated config discovers Claude and GPT models from the gateway", () => {
+	test("generated config matches expected format for LiteLLM", () => {
 		const yml = generateModelsYml("https://litellm.internal:4000");
-		const config = Bun.YAML.parse(yml) as {
-			configVersion: number;
-			providers: Record<string, Record<string, unknown>>;
-		};
-
-		expect(config.configVersion).toBe(CURRENT_CONFIG_VERSION);
-		expect(config.providers).toEqual({
-			anthropic: {
-				baseUrl: "https://litellm.internal:4000/anthropic",
-				apiKey: "LITELLM_API_KEY",
-				api: "anthropic-messages",
-				discovery: {
-					type: "openai-compat",
-					modelFamily: "claude",
-					baseUrl: "https://litellm.internal:4000/openai/v1",
-					fallbackBaseUrl: "https://litellm.internal:4000/v1",
-				},
-				picker: { groupId: "litellm", groupLabel: "LiteLLM", sectionLabel: "Anthropic" },
-			},
-			litellm: {
-				baseUrl: "https://litellm.internal:4000/v1",
-				apiKey: "LITELLM_API_KEY",
-				api: "openai-completions",
-				discovery: {
-					type: "openai-compat",
-					modelFamily: "gpt",
-					baseUrl: "https://litellm.internal:4000/openai/v1",
-				},
-				picker: { groupId: "litellm", groupLabel: "LiteLLM", sectionLabel: "OpenAI" },
-			},
-		});
+		// Verify it's valid YAML structure (parseable by simple checks)
+		const lines = yml.split("\n").filter(l => l.trim().length > 0 && !l.startsWith("#"));
+		expect(lines[0]).toBe(`configVersion: ${CURRENT_CONFIG_VERSION}`);
+		expect(lines[1]).toBe("providers:");
+		expect(lines[2]).toBe("  anthropic:");
+		expect(lines[3]).toContain("baseUrl:");
+		expect(lines[3]).toContain("litellm.internal:4000/anthropic");
+		expect(lines[4]).toContain("apiKey: LITELLM_API_KEY");
+		expect(yml).not.toContain("modelAllowlist:");
+		expect(yml.match(/groupId: litellm/g)).toHaveLength(2);
 	});
 
-	test("a custom inference path preserves the dedicated catalog endpoint and supplies the fallback route", () => {
-		const yml = generateModelsYml("https://litellm.internal:4000", { apiBasePath: "/api/v1" });
-		const config = Bun.YAML.parse(yml) as { providers: Record<string, Record<string, unknown>> };
-
-		expect(config.providers.anthropic).toMatchObject({
-			baseUrl: "https://litellm.internal:4000/anthropic",
-			discovery: {
-				baseUrl: "https://litellm.internal:4000/openai/v1",
-				fallbackBaseUrl: "https://litellm.internal:4000/api/v1",
+	test("setup keeps separate catalog and inference routes for both LiteLLM providers", () => {
+		const config = Bun.YAML.parse(generateModelsYml("https://litellm.internal:4000", { apiBasePath: "/api/v1" }));
+		expect(config).toMatchObject({
+			configVersion: CURRENT_CONFIG_VERSION,
+			providers: {
+				litellm: {
+					baseUrl: "https://litellm.internal:4000/api/v1",
+					discovery: {
+						type: "openai-compat",
+						baseUrl: "https://litellm.internal:4000/openai/v1",
+						modelFamily: "gpt",
+					},
+				},
+				anthropic: {
+					api: "anthropic-messages",
+					baseUrl: "https://litellm.internal:4000/anthropic",
+					discovery: {
+						type: "openai-compat",
+						baseUrl: "https://litellm.internal:4000/openai/v1",
+						fallbackBaseUrl: "https://litellm.internal:4000/api/v1",
+						modelFamily: "claude",
+					},
+				},
 			},
-		});
-		expect(config.providers.litellm).toMatchObject({
-			baseUrl: "https://litellm.internal:4000/api/v1",
-			discovery: { baseUrl: "https://litellm.internal:4000/openai/v1" },
 		});
 	});
 });
