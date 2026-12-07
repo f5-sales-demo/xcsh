@@ -85,7 +85,9 @@ export class ConversationPlans {
 	complete(itemId: string, text: string): ConversationPlan | undefined {
 		if (this.#completed.has(itemId)) return;
 		this.#buffers.delete(itemId);
-		return this.append(itemId, text);
+		const plan = this.append(itemId, text);
+		this.#buffers.delete(itemId);
+		return plan;
 	}
 	reset(): void {
 		this.#buffers.clear();

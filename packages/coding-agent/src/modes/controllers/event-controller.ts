@@ -214,7 +214,14 @@ export class EventController {
 				this.ctx.ui.requestRender();
 				break;
 			case "plan_resolved":
-				if (!this.ctx.session.getPlanModeState()?.enabled) await this.ctx.setRemoteCollaborationMode("default");
+				this.ctx.syncPlanModeFromSession();
+				if (event.freshContext) {
+					this.ctx.resetObserverRegistry();
+					this.ctx.renderInitialMessages();
+				}
+				break;
+			case "interaction_snapshot":
+				this.ctx.syncPlanModeFromSession();
 				break;
 			case "async_user_input":
 				this.#asyncQuestionBatches.set(event.item.id, { item: event.item, questionIds: event.questionIds });
@@ -224,6 +231,7 @@ export class EventController {
 				this.ctx.ui.requestRender();
 				break;
 			case "plan_available": {
+				if (!this.ctx.session.isPlanReviewAvailable(event.plan.id) || !this.ctx.canShowPlanReview()) break;
 				void this.ctx
 					.showHookCustom<string | undefined>((tui, _theme, _keys, done) => {
 						const unsubscribe = this.ctx.session.subscribe(next => {
@@ -251,11 +259,6 @@ export class EventController {
 						const action = PLAN_ACTIONS.find(action => action.label === label);
 						if (!action) return;
 						await this.ctx.session.decidePlan(event.plan.id, action.id);
-						if (!this.ctx.session.getPlanModeState()?.enabled) {
-							this.ctx.planModeEnabled = false;
-							this.ctx.statusLine.setPlanModeStatus(undefined);
-							this.ctx.ui.requestRender();
-						}
 					})
 					.catch(error => this.ctx.showError(String(error)));
 				break;
@@ -716,7 +719,6 @@ export class EventController {
 					this.ctx.streamingComponent = undefined;
 					this.ctx.streamingMessage = undefined;
 				}
-				await this.ctx.flushPendingModelSwitch();
 				// Orphan pending tools at agent_end mean the turn aborted or
 				// errored before those tools completed. Mark the gutter as
 				// error so the live UI matches what a transcript rebuild

@@ -93,7 +93,7 @@
 	"shell.errors.ttyRequired": "Error: shell console requires an interactive TTY.",
 	"search.errors.queryRequired": "Error: Query is required",
 	"commands.settings.description": "Open settings menu",
-	"commands.plan.description": "Toggle plan mode (agent plans before executing)",
+	"commands.plan.description": "Enter Plan mode (agent plans before executing)",
 	"commands.plan.inlineHint": "[prompt]",
 	"commands.model.description": "Select model (opens selector UI)",
 	"commands.fast.description": "Toggle fast mode (OpenAI service tier priority)",
