@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { parse } from "yaml";
 import {
 	autoFixModelsConfig,
 	CURRENT_CONFIG_VERSION,
@@ -264,51 +265,36 @@ describe("setup litellm round-trip", () => {
 		expect(content).toContain("image: openai");
 	});
 
-	test("generated config matches expected format for LiteLLM", () => {
-		const yml = generateModelsYml("https://litellm.internal:4000");
-		// Verify it's valid YAML structure (parseable by simple checks)
-		const lines = yml.split("\n").filter(l => l.trim().length > 0 && !l.startsWith("#"));
-		expect(lines[0]).toBe(`configVersion: ${CURRENT_CONFIG_VERSION}`);
-		expect(lines[1]).toBe("providers:");
-		expect(lines[2]).toBe("  anthropic:");
-		expect(lines[3]).toContain("baseUrl:");
-		expect(lines[3]).toContain("litellm.internal:4000/anthropic");
-		expect(lines[4]).toContain("apiKey: LITELLM_API_KEY");
-		expect(yml.match(/modelAllowlist:/g)).toHaveLength(2);
-		for (const id of [
-			"gpt-6-astra",
-			"gpt-5.6-sol",
-			"gpt-5.6-terra",
-			"gpt-5.6-luna",
-			"claude-opus-5",
-			"claude-sonnet-5-5",
-			"claude-haiku-5-5",
-		]) {
-			expect(yml).toContain(`- ${id}`);
-		}
-		expect(yml.match(/groupId: litellm/g)).toHaveLength(2);
-	});
-
-	test("generated config gives Astra the full LiteLLM route capabilities", () => {
-		const yml = generateModelsYml("https://litellm.internal:4000");
-		const astra = yml.slice(yml.indexOf("      gpt-6-astra:"), yml.indexOf("      gpt-5.6-sol:"));
-
-		expect(CURRENT_CONFIG_VERSION).toBe(13);
-		expect(yml).toContain(
-			'      - id: gpt-6-astra\n        name: GPT-6 Astra\n        api: openai-responses\n        baseUrl: "https://litellm.internal:4000/openai/v1"',
-		);
-		expect(astra).toContain("contextWindow: 1050000");
-		expect(astra).toContain("maxTokens: 128000");
-		expect(astra).toContain("- image");
-		expect(astra).toContain("defaultLevel: medium");
-		expect(astra.match(/effort: (low|medium|high|xhigh|max)/g)).toEqual([
-			"effort: low",
-			"effort: medium",
-			"effort: high",
-			"effort: xhigh",
-			"effort: max",
-		]);
-		expect(astra).not.toContain("effort: none");
-		expect(astra).toContain("supportsTemperature: false");
+	test("generated config discovers both gateway model families without static model entries", () => {
+		const generated = parse(generateModelsYml("https://litellm.internal:4000"));
+		expect(CURRENT_CONFIG_VERSION).toBe(14);
+		expect(generated).toEqual({
+			configVersion: CURRENT_CONFIG_VERSION,
+			providers: {
+				anthropic: {
+					baseUrl: "https://litellm.internal:4000/anthropic",
+					apiKey: "LITELLM_API_KEY",
+					api: "anthropic-messages",
+					discovery: {
+						type: "openai-compat",
+						modelFamily: "claude",
+						baseUrl: "https://litellm.internal:4000/openai/v1",
+						fallbackBaseUrl: "https://litellm.internal:4000/v1",
+					},
+					picker: { groupId: "litellm", groupLabel: "LiteLLM", sectionLabel: "Anthropic" },
+				},
+				litellm: {
+					baseUrl: "https://litellm.internal:4000/v1",
+					apiKey: "LITELLM_API_KEY",
+					api: "openai-completions",
+					discovery: {
+						type: "openai-compat",
+						modelFamily: "gpt",
+						baseUrl: "https://litellm.internal:4000/openai/v1",
+					},
+					picker: { groupId: "litellm", groupLabel: "LiteLLM", sectionLabel: "OpenAI" },
+				},
+			},
+		});
 	});
 });

@@ -9,7 +9,7 @@ import type { AgentSession } from "../../src/session/agent-session";
  *
  * A fake `BridgeServer` captures every `send()` frame and drives the inbound
  * `onMessage` path. A stub `AgentSession` exposes a fake `modelRegistry`
- * (registerProvider / find / authStorage.setRuntimeApiKey) plus `setModel`, so the
+ * (registerProvider / getAll / find / authStorage.setRuntimeApiKey) plus `setModel`, so the
  * test can assert the session-only, non-persistent provider swap and the ack/nack.
  */
 class FakeBridgeServer {
@@ -58,6 +58,7 @@ class FakeModelRegistry {
 		{ provider: "litellm", id: "gpt-6-astra" },
 		{ provider: "litellm", id: "gpt-5.6-sol", api: "openai-completions" },
 		{ provider: "litellm", id: "gpt-6.1-sol", api: "openai-responses" },
+		{ provider: "litellm", id: "gpt-6.2-sol", api: "openai-responses" },
 		{ provider: "anthropic", id: "claude-haiku-4-5" },
 		{ provider: "anthropic", id: "claude-sonnet-5" },
 		{ provider: "anthropic", id: "claude-opus-5-5" },
@@ -74,6 +75,10 @@ class FakeModelRegistry {
 		this.registerProviderCalls.push({ providerName, config, sourceId });
 	}
 
+	getAll(): typeof this.models {
+		return this.models;
+	}
+
 	find(provider: string, modelId: string): { provider: string; id: string; api?: string } | undefined {
 		return this.models.find(m => m.provider === provider && m.id === modelId);
 	}
@@ -87,7 +92,7 @@ class FakeAgentSession {
 	// AgentSession` cast means tsc cannot flag its absence.
 	readonly slashCommands = [];
 	modelRegistry = new FakeModelRegistry();
-	// Current default model (used when `configure` omits `model`).
+	// Model active before the Office client sends its configuration.
 	model = { provider: "litellm", id: "gpt-6.1-sol" };
 	agent = {
 		abort(): void {},
@@ -258,19 +263,22 @@ describe("ChatHandler configure frame (#2095)", () => {
 		await flush();
 
 		expect(session.modelRegistry.runtimeApiKeys).toEqual([{ provider: "litellm", apiKey: "<XC_API_TOKEN>" }]);
-		expect(session.setModelCalls).toEqual([{ provider: "litellm", id: "gpt-6.1-sol" }]);
-		expect(server.ofType("configure_ack")[0].model).toBe("gpt-6.1-sol");
+		expect(session.modelRegistry.registerProviderCalls[0]?.config.baseUrl).toBe(
+			"https://f5ai.pd.f5net.com/openai/v1",
+		);
+		expect(session.setModelCalls).toEqual([{ provider: "litellm", id: "gpt-6.2-sol" }]);
+		expect(server.ofType("configure_ack")[0].model).toBe("gpt-6.2-sol");
 		expect(server.ofType("configure_error")).toHaveLength(0);
 	});
 
-	it("model omitted after Opus was active → restores the baked GPT-6.1 Sol default", async () => {
+	it("model omitted after Opus was active → resolves the current Sol default", async () => {
 		const { server, session } = makeHandler();
 		session.model = { provider: "anthropic", id: "claude-opus-5" };
 		server.emit({ type: "configure", token: "<XC_API_TOKEN>" });
 		await flush();
 
 		expect(session.modelRegistry.runtimeApiKeys).toEqual([{ provider: "litellm", apiKey: "<XC_API_TOKEN>" }]);
-		expect(session.setModelCalls).toEqual([{ provider: "litellm", id: "gpt-6.1-sol" }]);
+		expect(session.setModelCalls).toEqual([{ provider: "litellm", id: "gpt-6.2-sol" }]);
 		expect(session.setThinkingLevelCalls).toEqual(["medium"]);
 	});
 
