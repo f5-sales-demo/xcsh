@@ -160,9 +160,9 @@ describe("Settings", () => {
 		const settings = await Settings.init({ cwd: projectDir, agentDir });
 		expect(settings.get("modelRoles")).toEqual({
 			smol: "litellm/gpt-6-luna:low",
-			default: "litellm/gpt-6.1-sol:medium",
-			slow: "litellm/gpt-6.1-sol:high",
-			plan: "litellm/gpt-6.1-sol:high",
+			default: "litellm/latest-sol:medium",
+			slow: "litellm/latest-sol:high",
+			plan: "litellm/latest-sol:high",
 		});
 		expect((await readSettings()).modelRoles).toEqual(settings.get("modelRoles"));
 
@@ -177,6 +177,30 @@ describe("Settings", () => {
 		const customized = await Settings.init({ cwd: projectDir, agentDir });
 		expect(customized.get("modelRoles")).toEqual(customRoles);
 		expect((await readSettings()).modelRoles).toEqual(customRoles);
+	});
+
+	it("migrates saved LiteLLM role efforts once and preserves later exact selections", async () => {
+		await writeSettings({
+			modelRoles: {
+				default: "litellm/gpt-6.1-sol:high",
+				slow: "litellm/gpt-6.1-sol:xhigh",
+				plan: "litellm/gpt-6.1-sol",
+				reviewer: "litellm/gpt-6.1-sol:medium",
+			},
+		});
+		const settings = await Settings.init({ cwd: projectDir, agentDir });
+		expect(settings.getModelRoles()).toMatchObject({
+			default: "litellm/latest-sol:high",
+			slow: "litellm/latest-sol:xhigh",
+			plan: "litellm/latest-sol",
+			reviewer: "litellm/gpt-6.1-sol:medium",
+		});
+		settings.setModelRole("default", "litellm/gpt-6.1-sol:medium");
+		await settings.flush();
+		_resetSettingsForTest();
+		expect((await Settings.init({ cwd: projectDir, agentDir })).getModelRole("default")).toBe(
+			"litellm/gpt-6.1-sol:medium",
+		);
 	});
 
 	describe.skipIf(process.platform === "win32")("config file permissions", () => {

@@ -15,7 +15,7 @@ beforeAll(async () => setThemeInstance((await getThemeByName("xcsh-dark"))!));
 test("profile save retry does not repeat an already completed profile/model application", async () => {
 	const settings = Settings.isolated();
 	const roles = { default: "anthropic/claude-sonnet-5-5:medium" };
-	const prepare = vi.fn(async () => ({ applied: true, roles, missingModels: [] }));
+	const prepare = vi.fn(async () => ({ applied: true, roles, resolvedRoles: roles, missingModels: [] }));
 	const flush = vi.fn(async () => {}).mockRejectedValueOnce(new Error("Synthetic disk failure"));
 	settings.flush = flush;
 	const apply = vi.fn(async () => {
@@ -82,7 +82,7 @@ test("route profile resolves exact assignments before a cancel-first review with
 		session: {
 			routingCoordinator: new RoutingCoordinator(),
 			getRoutingStatus: () => ({ mode: "off", profile: "none" }),
-			prepareRoutingProfile: vi.fn(async () => ({ applied: true, roles, missingModels: [] })),
+			prepareRoutingProfile: vi.fn(async () => ({ applied: true, roles, resolvedRoles: roles, missingModels: [] })),
 			applyRoutingProfile,
 		},
 		ui: {},
@@ -120,7 +120,12 @@ test("an already effective routing profile performs no review, model switch, or 
 			thinkingLevel: "medium",
 			routingCoordinator: new RoutingCoordinator(),
 			getRoutingStatus: () => ({ mode: "off", profile: "anthropic" }),
-			prepareRoutingProfile: vi.fn(async () => ({ applied: true, roles, missingModels: [] })),
+			prepareRoutingProfile: vi.fn(async () => ({
+				applied: true,
+				roles,
+				resolvedRoles: { default: "anthropic/claude-sonnet-5-5:medium" },
+				missingModels: [],
+			})),
 			applyRoutingProfile,
 		},
 		ui: {},

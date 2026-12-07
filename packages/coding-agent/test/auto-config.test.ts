@@ -173,8 +173,8 @@ describe("generateModelsYml()", () => {
 		expect(content).toContain(`configVersion: ${CURRENT_CONFIG_VERSION}`);
 		expect(content).toContain('apiKey: "literal-test-key"');
 		expect(content).toContain('baseUrl: "https://proxy.example.com/api/v1"');
-		expect(content).toContain("defaultLevel: medium");
-		expect(content).toContain("effort: xhigh");
+		expect(content).toContain("modelFamily: gpt");
+		expect(content).toContain("modelFamily: claude");
 	});
 
 	test("generates valid YAML with anthropic and litellm providers", () => {
@@ -186,13 +186,12 @@ describe("generateModelsYml()", () => {
 		expect(yml).toContain('baseUrl: "https://proxy.example.com/v1"');
 		expect(yml).toContain("type: openai-compat");
 		expect(yml).toContain("apiKey: LITELLM_API_KEY");
-		expect(yml).toContain("        input:\n          - text\n          - image");
+		expect(yml).toContain("modelFamily: gpt");
 	});
 
 	test("strips trailing slashes from baseUrl", () => {
 		const yml = generateModelsYml("https://proxy.example.com/");
-		// The function receives pre-normalized URL, but the /anthropic suffix is added
-		expect(yml).toContain("https://proxy.example.com//anthropic");
+		expect(yml).toContain("https://proxy.example.com/anthropic");
 	});
 
 	test("handles localhost URL", () => {
@@ -1020,16 +1019,16 @@ describe("config schema versioning", () => {
 			expect(repaired).toBe(true);
 			const content = fs.readFileSync(modelsPath, "utf-8");
 			expect(content).toContain(`configVersion: ${CURRENT_CONFIG_VERSION}`);
-			expect(content).toContain("gpt-5.6-sol:");
-			expect(content).toContain("defaultLevel: medium");
-			expect(content).toContain("effort: xhigh");
+			expect(content).not.toContain("modelAllowlist");
+			expect(content).toContain("modelFamily: gpt");
+			expect(content).toContain("modelFamily: claude");
 			expect(fs.statSync(modelsPath).mode & 0o777).toBe(0o600);
 			expect(fs.statSync(`${modelsPath}.bak`).mode & 0o777).toBe(0o600);
 		},
 	);
 
 	test.skipIf(process.platform === "win32")(
-		"startupHealthCheck upgrades generated v11 config to v13 without losing its route or credential",
+		"startupHealthCheck upgrades generated v11 config without losing its route or credential",
 		() => {
 			clearEnv();
 			const v8 = generateModelsYml("https://proxy.example.com", {
@@ -1048,7 +1047,7 @@ describe("config schema versioning", () => {
 			expect(content).toContain('baseUrl: "https://proxy.example.com/api/v1"');
 			expect(content).toContain('baseUrl: "https://proxy.example.com/openai/v1"');
 			expect(content).toContain('apiKey: "literal-test-key"');
-			expect(content).toContain("- gpt-6-astra");
+			expect(content).not.toContain("modelAllowlist");
 			expect(fs.readFileSync(`${modelsPath}.bak`, "utf-8")).toBe(v8);
 			expect(fs.statSync(modelsPath).mode & 0o777).toBe(0o600);
 			expect(fs.statSync(`${modelsPath}.bak`).mode & 0o777).toBe(0o600);
@@ -1265,14 +1264,11 @@ describe("probeLiteLLMConnection()", () => {
 });
 
 describe("generateModelsYml() always includes litellm discovery", () => {
-	test("pins all current Claude families and separates discovery from inference", () => {
+	test("filters Claude chat families and separates discovery from inference", () => {
 		const yaml = generateModelsYml("https://proxy.example.com");
 		const document = Bun.YAML.parse(yaml) as any;
-		expect(document.providers.anthropic.modelAllowlist).toEqual([
-			"claude-haiku-5-5",
-			"claude-sonnet-5-5",
-			"claude-opus-5-5",
-		]);
+		expect(document.providers.anthropic).not.toHaveProperty("modelAllowlist");
+		expect(document.providers.anthropic.discovery.modelFamily).toBe("claude");
 		expect(document.providers.anthropic.baseUrl).toBe("https://proxy.example.com/anthropic");
 		expect(document.providers.anthropic.discovery.baseUrl).toBe("https://proxy.example.com/openai/v1");
 	});

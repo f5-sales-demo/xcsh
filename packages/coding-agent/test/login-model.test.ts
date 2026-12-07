@@ -195,18 +195,18 @@ describe("getLiteLLMLoginModelRoles", () => {
 	it("maps only the latest GPT-6 tier defaults onto the LiteLLM provider", () => {
 		expect(getLiteLLMLoginModelRoles(GPT_CHOICE)).toEqual({
 			smol: "litellm/gpt-6-luna:low",
-			default: "litellm/gpt-6.1-sol:medium",
-			slow: "litellm/gpt-6.1-sol:high",
-			plan: "litellm/gpt-6.1-sol:high",
+			default: "litellm/latest-sol:medium",
+			slow: "litellm/latest-sol:high",
+			plan: "litellm/latest-sol:high",
 		});
 	});
 
 	it("maps only the latest Claude tier defaults onto the Anthropic proxy provider", () => {
 		expect(getLiteLLMLoginModelRoles(OPUS_CHOICE)).toEqual({
-			smol: "anthropic/claude-haiku-5-5:low",
-			default: "anthropic/claude-sonnet-5-5:medium",
-			slow: "anthropic/claude-opus-5-5:high",
-			plan: "anthropic/claude-opus-5-5:high",
+			smol: "anthropic/latest-haiku:low",
+			default: "anthropic/latest-sonnet:medium",
+			slow: "anthropic/latest-opus:high",
+			plan: "anthropic/latest-opus:high",
 		});
 	});
 });
@@ -339,10 +339,10 @@ describe("applyOAuthLoginModel", () => {
 			thinkingLevel: ThinkingLevel.Medium,
 		});
 		expect(getModelRoles()).toMatchObject({
-			smol: "anthropic/claude-haiku-5-5-20261007:low",
-			default: "anthropic/claude-sonnet-5-5:medium",
-			slow: "anthropic/claude-opus-5-5:high",
-			plan: "anthropic/claude-opus-5-5:high",
+			smol: "anthropic/latest-haiku:low",
+			default: "anthropic/latest-sonnet:medium",
+			slow: "anthropic/latest-opus:high",
+			plan: "anthropic/latest-opus:high",
 			vision: "google/vision",
 		});
 		expect(getRoutingProfile()).toBe("anthropic");
@@ -392,9 +392,9 @@ describe("applyOAuthLoginModel", () => {
 		});
 		expect(getModelRoles()).toMatchObject({
 			smol: "openai-codex/gpt-6-luna:low",
-			default: "openai-codex/gpt-6.1-sol:medium",
-			slow: "openai-codex/gpt-6.1-sol:high",
-			plan: "openai-codex/gpt-6.1-sol:high",
+			default: "openai-codex/latest-sol:medium",
+			slow: "openai-codex/latest-sol:high",
+			plan: "openai-codex/latest-sol:high",
 		});
 		expect(getRoutingProfile()).toBe("openai-codex");
 		expect(getRoutingMode()).toBe("off");
