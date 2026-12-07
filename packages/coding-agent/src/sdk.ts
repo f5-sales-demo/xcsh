@@ -31,11 +31,12 @@ import { createAutoresearchExtension } from "./autoresearch";
 import { getBundledRules } from "./bundled-rules";
 import { loadCapability } from "./capability";
 import { type Rule, ruleCapability } from "./capability/rule";
-import { hasLiteLLMEnv } from "./config/auto-config";
 import { ModelRegistry } from "./config/model-registry";
 import {
-	defaultModelPerProvider,
+	findProviderDefaultModel,
 	formatModelString,
+	getAutomaticModelProvider,
+	getDefaultModelRefreshProvider,
 	parseModelString,
 	resolveCliModel,
 	resolveModelRoleValue,
@@ -641,7 +642,13 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	const contextLoadingMode = configuredContextLoadingMode;
 	logger.time("initializeWithSettings");
 	initializeWithSettings(settings);
+	const defaultRole = settings.getModelRole("default");
+	const automaticProvider = getAutomaticModelProvider(defaultRole);
+	const defaultRefreshProvider = getDefaultModelRefreshProvider(defaultRole, modelRegistry);
 	if (!options.modelRegistry) {
+		if (defaultRefreshProvider && options.model === undefined && options.modelPattern === undefined) {
+			void modelRegistry.refreshAutomaticModelCatalog(defaultRefreshProvider);
+		}
 		modelRegistry.refreshInBackground();
 	}
 	const skillsSettings = settings.getGroup("skills");
@@ -835,12 +842,6 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	const modelMatchPreferences = {
 		usageOrder: settings.getStorage()?.getModelUsageOrder(),
 	};
-	// When LiteLLM is configured and no model cache exists yet (first run),
-	// await the background refresh so model discovery from the proxy completes
-	// before we select a default model. Bounded by the 3s probe timeout.
-	if (!options.modelRegistry && hasLiteLLMEnv() && modelRegistry.hasUncachedDiscoverableProviders()) {
-		await logger.time("awaitLiteLLMDiscovery", () => modelRegistry.awaitBackgroundRefresh());
-	}
 
 	// Kiro's service default (including "auto") is account/profile scoped and
 	// arrives through dynamic discovery. Resolve it before any startup fallback.
@@ -853,13 +854,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		await modelRegistry.awaitBackgroundRefresh();
 		await modelRegistry.refreshProvider("kiro", "online-if-uncached");
 	}
-	const defaultRoleSpec = logger.time("resolveDefaultModelRole", () =>
-		resolveModelRoleValue(settings.getModelRole("default"), modelRegistry.getAvailable(), {
-			settings,
-			matchPreferences: modelMatchPreferences,
-			modelRegistry,
-		}),
-	);
+
 	let model = options.model;
 	let modelFallbackMessage: string | undefined;
 	// If session has data, try to restore model from it.
@@ -880,6 +875,18 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		});
 	}
 
+	if (!hasExplicitModel && !model && defaultRefreshProvider) {
+		await logger.time("refreshAutomaticModelCatalog", () =>
+			modelRegistry.refreshAutomaticModelCatalog(defaultRefreshProvider),
+		);
+	}
+	const defaultRoleSpec = logger.time("resolveDefaultModelRole", () =>
+		resolveModelRoleValue(settings.getModelRole("default"), modelRegistry.getAvailable(), {
+			settings,
+			matchPreferences: modelMatchPreferences,
+			modelRegistry,
+		}),
+	);
 	// If still no model, try settings default.
 	// Skip settings fallback when an explicit model was requested.
 	if (!hasExplicitModel && !model && defaultRoleSpec.model) {
@@ -1380,14 +1387,17 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			// fresh install (nothing configured) falls straight through to /login guidance
 			// instead of walking legacy catalog entries the proxy can't serve.
 			const configuredProviders = modelRegistry.getConfiguredProviderIds();
-			const candidates =
-				configuredProviders.size > 0
-					? modelRegistry.getAll().filter(candidate => configuredProviders.has(candidate.provider))
-					: [];
-			// Within a configured provider, prefer its designated default model over raw
-			// catalog order (which begins at legacy ids like claude-3-5-sonnet-20240620).
-			const isProviderDefault = (candidate: Model): boolean =>
-				defaultModelPerProvider[candidate.provider as keyof typeof defaultModelPerProvider] === candidate.id;
+			// A configured automatic role is restricted to its provider and model family.
+			const scopedAutomaticProvider =
+				automaticProvider &&
+				(configuredProviders.has(automaticProvider) || modelRegistry.authStorage.hasAuth(automaticProvider));
+			const candidates = scopedAutomaticProvider
+				? []
+				: modelRegistry.getAll().filter(candidate => configuredProviders.has(candidate.provider));
+			const defaults = new Set(
+				[...configuredProviders].map(provider => findProviderDefaultModel(provider, candidates)),
+			);
+			const isProviderDefault = (candidate: Model): boolean => defaults.has(candidate);
 			const orderedCandidates = [
 				...candidates.filter(isProviderDefault),
 				...candidates.filter(candidate => !isProviderDefault(candidate)),

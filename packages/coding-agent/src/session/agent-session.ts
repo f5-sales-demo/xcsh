@@ -2310,7 +2310,12 @@ export class AgentSession {
 			),
 		);
 		if (!discovery || discovery.stale || discovery.status !== "ok") {
-			return { applied: false, roles: currentRoles, missingModels: [`${profileId}:authoritative-inventory`] };
+			return {
+				applied: false,
+				roles: currentRoles,
+				resolvedRoles: {},
+				missingModels: [`${profileId}:authoritative-inventory`],
+			};
 		}
 		return applySubscriptionProfileRoles(
 			profileId,
@@ -2321,7 +2326,10 @@ export class AgentSession {
 
 	public async applyRoutingProfile(
 		profileId: import("../routing/subscription-profiles").SubscriptionProfileId,
-		reviewedRoles?: Readonly<Record<string, string>>,
+		reviewed?: Pick<
+			import("../routing/subscription-profiles").ApplySubscriptionProfileResult,
+			"roles" | "resolvedRoles"
+		>,
 		isReviewedTargetCurrent?: () => boolean,
 	): Promise<{ applied: boolean; missingModels: string[] }> {
 		const resolved = await this.prepareRoutingProfile(profileId);
@@ -2330,9 +2338,12 @@ export class AgentSession {
 				"Routing profile reviewed target changed. Open the profile again to review its current state.",
 			);
 		if (!resolved.applied) return { applied: false, missingModels: resolved.missingModels };
-		if (reviewedRoles) {
-			if (!isDeepStrictEqual(reviewedRoles, resolved.roles))
-				throw new Error("Routing profile proposal changed. Review the current role assignments again.");
+		if (
+			reviewed &&
+			(!isDeepStrictEqual(reviewed.roles, resolved.roles) ||
+				!isDeepStrictEqual(reviewed.resolvedRoles, resolved.resolvedRoles))
+		) {
+			throw new Error("Routing profile proposal changed. Review the current role assignments again.");
 		}
 		const currentRoles = Object.fromEntries(
 			Object.entries(this.settings.inspectScopes("modelRoles").userValue ?? {}).filter(

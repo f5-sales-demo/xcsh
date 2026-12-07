@@ -161,10 +161,10 @@ const DEFAULT_CYCLE_ORDER: string[] = ["smol", "default", "slow"];
 /**
  * Binary-baked default model role. Ships in the binary so a fresh install needs
  * NO `~/.xcsh/agent/config.yml` — `/login` only supplies the (PII) proxy URL + key.
- * GPT-6.1 Sol Medium is the default through the OpenAI Responses route on LiteLLM. Keep the effort explicit in the role so returning
- * from a lower-effort role cannot inherit that role's effort.
+ * The newest available Sol is the default on LiteLLM. Keep the role effort explicit
+ * so returning from a lower-effort role restores the configured effort.
  */
-export const DEFAULT_MODEL_ROLE = "litellm/gpt-6.1-sol:medium";
+export const DEFAULT_MODEL_ROLE = "litellm/latest-sol:medium";
 /** Fast role for lightweight work (commit messages, titles, memory summaries). */
 const SMOL_MODEL_ROLE = "litellm/gpt-6-luna:low";
 /**
@@ -174,8 +174,8 @@ const SMOL_MODEL_ROLE = "litellm/gpt-6-luna:low";
 export const DEFAULT_MODEL_ROLES: Record<string, string> = {
 	default: DEFAULT_MODEL_ROLE,
 	smol: SMOL_MODEL_ROLE,
-	slow: "litellm/gpt-6.1-sol:high",
-	plan: "litellm/gpt-6.1-sol:high",
+	slow: "litellm/latest-sol:high",
+	plan: "litellm/latest-sol:high",
 };
 const EMPTY_MODEL_TAGS_RECORD: ModelTagsSettings = {};
 export const DEFAULT_BASH_INTERCEPTOR_RULES: BashInterceptorRule[] = [

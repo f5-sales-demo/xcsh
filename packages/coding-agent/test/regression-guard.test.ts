@@ -289,11 +289,10 @@ describe("ContextService obfuscator integration (PR #77)", () => {
 // ─── LiteLLM Integration ─────────────────────────────────────────────────
 
 describe("LiteLLM integration (PRs #51, #60, #63, #85)", () => {
-	it("sdk.ts awaits LiteLLM discovery on first run", async () => {
+	it("sdk.ts awaits a bounded catalog refresh for the startup role", async () => {
 		const src = await fs.readFile(path.join(import.meta.dir, "../src/sdk.ts"), "utf8");
-		expect(src).toContain("hasLiteLLMEnv");
-		expect(src).toContain("awaitBackgroundRefresh");
-		expect(src).toContain("hasUncachedDiscoverableProviders");
+		expect(src).toContain("getDefaultModelRefreshProvider");
+		expect(src).toContain("refreshAutomaticModelCatalog");
 	});
 
 	it("model-registry.ts has awaitBackgroundRefresh method", async () => {
@@ -751,9 +750,14 @@ describe("Provider registration: env var fallback must not send literal name (PR
 
 	it("probeAndUpgradeLiteLLMConfig preserves literal keys during upgrade", async () => {
 		const src = await fs.readFile(path.join(import.meta.dir, "../src/config/auto-config.ts"), "utf8");
-		// probeAndUpgradeLiteLLMConfig must use readApiKeyLiteral or apiKeyLiteral
-		const probeSection = src.slice(src.indexOf("probeAndUpgradeLiteLLMConfig"));
-		expect(probeSection).toContain("apiKeyLiteral");
+		// The route probe reads existing credentials and updates only its URL fields.
+		const probeSection = src.slice(
+			src.indexOf("probeAndUpgradeLiteLLMConfig"),
+			src.indexOf("export function warnIfConfigDrifted"),
+		);
+		expect(probeSection).toContain("readLiteLLMConfig(modelsPath)");
+		expect(probeSection).toContain("document.setIn(primary, correctBase)");
+		expect(probeSection).not.toContain("generateModelsYml(");
 	});
 });
 

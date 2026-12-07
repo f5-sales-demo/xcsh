@@ -10,18 +10,52 @@ function compareVersions(left: string, right: string): number {
 	return 0;
 }
 
-/** Present the exact model-interaction contract when each provider advertises the model. */
-const CODEX_INTERACTION_MODEL_IDS = new Set([
-	"gpt-6.1-terra",
-	"gpt-6.1-sol",
-	"gpt-6-astra",
-	"gpt-6-sol",
-	"gpt-6-luna",
-	"gpt-5.6-sol",
-	"gpt-5.6-terra",
-	"gpt-5.6-luna",
-	"gpt-5.5",
-]);
+const GPT_FAMILY = /^gpt-(\d+(?:\.\d+)*)(?:-(sol|astra|luna|terra))?$/i;
+const CLAUDE_FAMILY = /^claude-(haiku|sonnet|opus)-(\d+(?:[.-]\d{1,2})*)(?:-(\d{8}))?$/i;
+
+export function isGatewayChatModel(id: string, family: "gpt" | "claude"): boolean {
+	if (family === "claude") return CLAUDE_FAMILY.test(id);
+	const gpt = GPT_FAMILY.exec(id);
+	return !!gpt && compareVersions(gpt[1], "5.5") >= 0;
+}
+
+const AUTO_MODEL = /^(litellm|openai|openai-codex|anthropic)\/latest-(sol|haiku|sonnet|opus)$/i;
+
+export function parseAutomaticModelSelector(selector: string): { provider: string; family: string } | undefined {
+	const match = AUTO_MODEL.exec(selector);
+	if (!match) return undefined;
+	const [, provider, family] = match.map(part => part.toLowerCase());
+	if ((provider === "anthropic") === (family === "sol")) return undefined;
+	return { provider, family };
+}
+
+export function findAutomaticModel<T>(
+	selector: string,
+	candidates: readonly T[],
+	describe: (candidate: T) => {
+		provider: string;
+		id: string;
+	},
+): T | undefined {
+	const parsed = parseAutomaticModelSelector(selector);
+	if (!parsed) return undefined;
+	const { provider, family } = parsed;
+	let selected: { candidate: T; version: string; date: string } | undefined;
+	for (const candidate of candidates) {
+		const model = describe(candidate);
+		if (model.provider !== provider) continue;
+		const match = (family === "sol" ? GPT_FAMILY : CLAUDE_FAMILY).exec(model.id);
+		if (!match) continue;
+		const [modelFamily, version] =
+			family === "sol" ? [match[2], match[1]] : [match[1], match[2].replaceAll("-", ".")];
+		if (modelFamily?.toLowerCase() !== family) continue;
+		// Prefer the undated alias over a snapshot at the same version.
+		const date = match[3] ?? "99999999";
+		const order = selected ? compareVersions(version, selected.version) : 1;
+		if (!selected || order > 0 || (order === 0 && date > selected.date)) selected = { candidate, version, date };
+	}
+	return selected?.candidate;
+}
 
 /** Shared catalog boundary for the TUI and attached human interfaces. */
 export function filterCurrentBrowserModels(models: readonly Model[]): Model[] {
@@ -49,7 +83,7 @@ export function filterCurrentBrowserModels(models: readonly Model[]): Model[] {
 		const gpt = model.id.match(/^gpt-(\d+(?:\.\d+)?)(?:-|$)/i);
 		if (gpt?.[1]) {
 			if (model.provider === "openai-codex" || model.provider === "litellm") {
-				return CODEX_INTERACTION_MODEL_IDS.has(model.id.toLowerCase());
+				return isGatewayChatModel(model.id, "gpt");
 			}
 			if (compareVersions(gpt[1], "5.6") < 0) return false;
 		}

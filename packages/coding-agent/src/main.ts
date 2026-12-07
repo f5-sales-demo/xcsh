@@ -42,7 +42,13 @@ import {
 } from "./cli/update-recommendation";
 import { findConfigFile } from "./config";
 import { ModelRegistry, ModelsConfigFile } from "./config/model-registry";
-import { resolveCliModel, resolveModelRoleValue, resolveModelScope, type ScopedModel } from "./config/model-resolver";
+import {
+	getDefaultModelRefreshProvider,
+	resolveCliModel,
+	resolveModelRoleValue,
+	resolveModelScope,
+	type ScopedModel,
+} from "./config/model-resolver";
 import { getDefault, type SettingPath, Settings, settings } from "./config/settings";
 import { initializeWithSettings } from "./discovery";
 import {
@@ -821,6 +827,10 @@ export async function runRootCommand(rawArgs: string[]): Promise<void> {
 		throw new Error("--require-tool-call supports text and JSON output modes");
 	}
 
+	const defaultRefreshProvider = getDefaultModelRefreshProvider(settings.getModelRole("default"), modelRegistry);
+	if (defaultRefreshProvider && !parsedArgs.model && !parsedArgs.resume && !parsedArgs.continue) {
+		void modelRegistry.refreshAutomaticModelCatalog(defaultRefreshProvider);
+	}
 	modelRegistry.refreshInBackground();
 
 	// Apply model role overrides from CLI args or env vars (ephemeral, not persisted)

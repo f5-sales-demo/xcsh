@@ -13,7 +13,7 @@ import {
 	writeModelCache,
 } from "@f5-sales-demo/pi-ai";
 import { hookFetch, Snowflake } from "@f5-sales-demo/pi-utils";
-import { CURRENT_CONFIG_VERSION, generateModelsYml } from "../src/config/auto-config";
+import { generateModelsYml } from "../src/config/auto-config";
 import {
 	getProviderLocalCredentialFailure,
 	kNoAuth,
@@ -2330,41 +2330,6 @@ describe("ModelRegistry", () => {
 			expect(registry.find("litellm", "gpt-5.6-sol")?.input).toEqual(["text", "image"]);
 		});
 
-		test("existing generated config keeps GPT-5.6 image input through discovery without migration", async () => {
-			const previousBaseUrl = Bun.env.LITELLM_BASE_URL;
-			const previousApiKey = Bun.env.LITELLM_API_KEY;
-			try {
-				delete Bun.env.LITELLM_BASE_URL;
-				delete Bun.env.LITELLM_API_KEY;
-				const legacyModelsPath = path.join(tempDir, "legacy-models.yml");
-				const legacyGenerated = generateModelsYml("https://proxy.example.com", {
-					apiBasePath: "/api/v1",
-					apiKeyLiteral: "test-key",
-				}).replace(/( {6}gpt-5\.6-sol:\n {8}reasoning: true)\n {8}input:\n {10}- text\n {10}- image/, "$1");
-				expect(legacyGenerated).toContain(`configVersion: ${CURRENT_CONFIG_VERSION}`);
-				const solOverride = legacyGenerated.slice(
-					legacyGenerated.indexOf("      gpt-5.6-sol:"),
-					legacyGenerated.indexOf("      gpt-5.6-terra:"),
-				);
-				expect(solOverride).not.toContain("        input:");
-				fs.writeFileSync(legacyModelsPath, legacyGenerated);
-
-				const registry = new ModelRegistry(authStorage, legacyModelsPath);
-
-				expect(registry.find("litellm", "gpt-5.6-sol")?.input).toEqual(["text", "image"]);
-				using _hook = mockOpenAiCompatibleModels("https://proxy.example.com/api/v1/models", ["gpt-5.6-sol"]);
-				await registry.refreshProvider("litellm", "online");
-				expect(registry.getProviderDiscoveryState("litellm")?.status).toBe("ok");
-				expect(registry.find("litellm", "gpt-5.6-sol")?.input).toEqual(["text", "image"]);
-				expect(fs.readFileSync(legacyModelsPath, "utf8")).toBe(legacyGenerated);
-			} finally {
-				if (previousBaseUrl === undefined) delete Bun.env.LITELLM_BASE_URL;
-				else Bun.env.LITELLM_BASE_URL = previousBaseUrl;
-				if (previousApiKey === undefined) delete Bun.env.LITELLM_API_KEY;
-				else Bun.env.LITELLM_API_KEY = previousApiKey;
-			}
-		});
-
 		test("generated config preserves GPT-5.6 Sol effort metadata after discovery", async () => {
 			const previousBaseUrl = Bun.env.LITELLM_BASE_URL;
 			const previousApiKey = Bun.env.LITELLM_API_KEY;
@@ -2379,7 +2344,7 @@ describe("ModelRegistry", () => {
 						apiKeyLiteral: "test-key",
 					}),
 				);
-				using _hook = mockOpenAiCompatibleModels("https://proxy.example.com/api/v1/models", [
+				using _hook = mockOpenAiCompatibleModels("https://proxy.example.com/openai/v1/models", [
 					"gpt-5.6-sol",
 					"unrelated-model",
 				]);
@@ -2396,9 +2361,9 @@ describe("ModelRegistry", () => {
 						"effort",
 						Effort.Low,
 					),
-					contextWindow: 272_000,
-					effectiveContextWindow: 258_400,
-					autoCompactTokenLimit: 244_800,
+					contextWindow: 128_000,
+					effectiveContextWindow: 121_600,
+					autoCompactTokenLimit: 115_200,
 					maxTokens: 128_000,
 					compat: { supportsTemperature: false },
 				});
@@ -2422,6 +2387,8 @@ describe("ModelRegistry", () => {
 					...getBundledModel("litellm", "gpt-5.6-sol"),
 					id: "gpt-6-astra",
 					name: "GPT-6 Astra",
+					baseUrl: "https://proxy.example.com/api/v1",
+					headers: { Authorization: "Bearer test-key" },
 					input: ["text"] as Array<"text" | "image">,
 				};
 				writeModelCache("litellm", Date.now(), [cached], true, cacheDbPath);
@@ -2461,7 +2428,7 @@ describe("ModelRegistry", () => {
 			}
 		});
 
-		test("generated config makes Astra selectable before a discovery cache exists", () => {
+		test("generated config waits for discovery before making Astra selectable", () => {
 			const previousBaseUrl = Bun.env.LITELLM_BASE_URL;
 			const previousApiKey = Bun.env.LITELLM_API_KEY;
 			try {
@@ -2477,12 +2444,7 @@ describe("ModelRegistry", () => {
 				);
 
 				const registry = new ModelRegistry(authStorage, generatedModelsPath);
-				expect(registry.find("litellm", "gpt-6-astra")).toMatchObject({
-					name: "GPT-6 Astra",
-					input: ["text", "image"],
-					contextWindow: 272_000,
-					maxTokens: 128_000,
-				});
+				expect(registry.find("litellm", "gpt-6-astra")).toBeUndefined();
 			} finally {
 				if (previousBaseUrl === undefined) delete Bun.env.LITELLM_BASE_URL;
 				else Bun.env.LITELLM_BASE_URL = previousBaseUrl;
