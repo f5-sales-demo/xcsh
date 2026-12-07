@@ -42,7 +42,7 @@ describe("Google Gemini CLI alignment", () => {
 		const previousVersion = process.env.PI_AI_GEMINI_CLI_VERSION;
 		process.env.PI_AI_GEMINI_CLI_VERSION = "";
 		try {
-			expect(getGeminiCliUserAgent()).toContain("GeminiCLI/0.72.0/");
+			expect(getGeminiCliUserAgent()).toContain("GeminiCLI/0.72.1/");
 		} finally {
 			if (previousVersion === undefined) {
 				delete process.env.PI_AI_GEMINI_CLI_VERSION;
