@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "dafc1d9792b3d1a977ad7bc54e1464ccb9d349ca",
-  "fingerprint": "75c9e99c5716a00fd9937c321f8ae59fd7bf68ae63545ede7b2c9d5b3911d287",
+  "revision": "4f7f81f619c5d6a81118c59d92feb0054379ea93",
+  "fingerprint": "82df48a2b6cf93ff42b6f606b2cb333059d8ad9245b8bd5152caac7b74a313cb",
   "counts": {
     "total": 253,
     "components": 109,
@@ -1573,7 +1573,7 @@
       "kind": "integration",
       "ownership": "public-extension-contract",
       "domain": "extensions",
-      "sha256": "49a50f9f4ca575ac82ccffbcea29841621601b65ecec04d46cb1e90cedc0383d",
+      "sha256": "71bc51ef2a7043ce6126466a8d24496b4f171031a50324572de9d0d88df2bba9",
       "exports": [
         "AgentEndEvent",
         "AgentStartEvent",
@@ -1633,6 +1633,7 @@
         "MessageRenderer",
         "MessageStartEvent",
         "MessageUpdateEvent",
+        "PlanReviewEvent",
         "ProviderConfig",
         "ProviderModelConfig",
         "ReadToolCallEvent",
@@ -1685,7 +1686,6 @@
         "TreePreparation",
         "TtsrTriggeredEvent",
         "TurnEndEvent",
-        "TurnPhaseEvent",
         "TurnStartEvent",
         "UserBashEvent",
         "UserBashEventResult",
@@ -1965,7 +1965,6 @@
         "packages/coding-agent/test/tools/web-search-location.test.ts",
         "packages/coding-agent/test/tools/web-search-render.test.ts",
         "packages/coding-agent/test/tools/web-search-tavily.test.ts",
-        "packages/coding-agent/test/turn-phase.test.ts",
         "packages/coding-agent/test/utils/tool-choice.test.ts",
         "packages/coding-agent/test/xcsh-api-replacement.test.ts",
         "packages/coding-agent/test/xcsh-api-tool.test.ts",
@@ -7922,7 +7921,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "b666119bfd96fbfde79d939d49ff50610a5de14b9c9ff3b389724c63e53ff870",
+      "sha256": "61abe5f15e5e97f29566704da76f033a6aab1555517b7707b2b921fdb0da0fa8",
       "exports": [
         "EventController"
       ],
@@ -7950,7 +7949,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "f6eeb380c41f384006c04133b3184ccefe226293d2e2123432e29728b2fe8992",
+      "sha256": "2c74bfd284dd93b7e7250991f935eb554aeed28f29e4fda7fc86d1905dd61c3d",
       "exports": [
         "ExtensionUiController"
       ],
@@ -13101,6 +13100,7 @@
         "packages/coding-agent/test/discovery/agent-fields.test.ts",
         "packages/coding-agent/test/extension-dashboard.test.ts",
         "packages/coding-agent/test/file-mentions.test.ts",
+        "packages/coding-agent/test/herdr-reporter.test.ts",
         "packages/coding-agent/test/herdr-terminal.test.ts",
         "packages/coding-agent/test/host-software.test.ts",
         "packages/coding-agent/test/input-controller-clipboard-review.test.ts",
