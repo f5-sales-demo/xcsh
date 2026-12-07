@@ -248,7 +248,7 @@ describe("InteractiveMode plan review rendering", () => {
 		session.agent.setTools([write]);
 		const journal = session.sessionManager;
 		const sourceId = session.sessionId;
-		session.subscribe(async event => {
+		const stopEvents = session.subscribe(async event => {
 			if (event.type === "plan_available") {
 				await controller.handleEvent(event);
 				selectorReady.resolve();
@@ -256,6 +256,7 @@ describe("InteractiveMode plan review rendering", () => {
 			if (event.type === "plan_resolved") await controller.handleEvent(event);
 			if (event.type === "agent_end" && implementationCalls > 0) finished.resolve();
 		});
+		session.addBeforeDisposeHook(stopEvents);
 
 		const plan = await offer("Write report.json");
 		expect(await Bun.file(file).exists()).toBe(false);
@@ -280,7 +281,17 @@ describe("InteractiveMode plan review rendering", () => {
 		};
 		const selector = mode.editorContainer.children[0];
 		expect(selector).toBeInstanceOf(HookSelectorComponent);
-		selector?.handleInput?.("\r");
+		const review = selector.render(100).map(line => Bun.stripANSI(line));
+		expect(review).toHaveLength(8);
+		const reviewText = review.join("\n");
+		expect(reviewText).toContain("Implement this plan?");
+		expect(reviewText).toContain("Implement in this conversation");
+		expect(reviewText).toContain("Start a new conversation and implement");
+		expect(reviewText).toContain("Keep planning");
+		expect(reviewText).toContain("Enter: select");
+		expect(reviewText).toContain("Esc: close");
+		expect(reviewText).not.toMatch(/Choose an option|of 3 options|│\s*>\s*│/);
+		selector.handleInput?.("\r");
 		try {
 			await atProvider.promise;
 			expect(await session.decidePlan(plan.id, "implement")).toEqual({ accepted: false });
