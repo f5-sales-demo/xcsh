@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "182f99ebe53172c208e78b8b312094ecb51bb648",
-  "fingerprint": "10de9fa242f63a670db694e01999699c673a96257c79691724655e9501be6ed5",
+  "revision": "9f0b5c9a3f81446a4ca03638233d789b6769e8c3",
+  "fingerprint": "c84fb6149ed6e89b421623691fe78ad4172ddbbe8db7d2a5c5379ef3d92d45fe",
   "counts": {
     "total": 253,
     "components": 109,
@@ -4967,7 +4967,8 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
-        "packages/coding-agent/test/hook-selector-overflow.test.ts"
+        "packages/coding-agent/test/hook-selector-overflow.test.ts",
+        "packages/coding-agent/test/interactive-mode-plan-review.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/hook-selector.ts is individually classified as caller-owned-draft in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -7928,7 +7929,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "053e5b1accb0f582745489443a4f5a3982c8cfce833b8fc8d4a91de7f3ace684",
+      "sha256": "70fa3e57ebbea96e6449540e94b267d66308e3383ee47eeb6c950728e4fdb6a3",
       "exports": [
         "EventController"
       ],
@@ -7940,6 +7941,7 @@
       "testCandidates": [
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
         "packages/coding-agent/test/event-controller-warning-outcome.test.ts",
+        "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/modes/controllers/event-controller-background.test.ts",
         "packages/coding-agent/test/modes/controllers/event-controller-completed-tools.test.ts",
         "packages/coding-agent/test/modes/controllers/event-controller-idle-compaction.test.ts",
@@ -7982,7 +7984,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "a604abcaeee63c2d83c898c125a6827ba052d3bafdef51249eda6493d10157f0",
+      "sha256": "6535febfe8b35cd3c0a415963025870d0a07e9da9723652cf938c404ead428fc",
       "exports": [
         "InputController"
       ],
@@ -8641,7 +8643,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "79a27047433e0706988e3316fcdf7bf76bff4193d2c78dfc7576e030286882d6",
+      "sha256": "3211c96cdc43b37cfb006f6503c531d16a79e57d21d5d64225bed22f0ae3a5ba",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions",
@@ -8652,8 +8654,7 @@
         "terminal-control"
       ],
       "persistenceSignals": [
-        "session-persistence",
-        "settings-mutation"
+        "session-persistence"
       ],
       "testCandidates": [
         "packages/coding-agent/test/agent-session-force-tool-choice.test.ts",
@@ -9615,7 +9616,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "cf4772a2803917519da5ac14adbf5f48b8fc4a5eb070bc687d0dcaac0daa3053",
+      "sha256": "77ad3b83604bca471eb50f4ad61833a0ad6dc87492d5523717ad4d093a9032f7",
       "exports": [
         "CompactionQueuedMessage",
         "InteractiveModeContext",
@@ -10515,7 +10516,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "1bb8c6508a3ee9dfb786272fa29e04a48a47318af894d45847619b871084d221",
+      "sha256": "d69e3d2a95c01dbcecc3538c380dc3ae4cf064e5668a023705702dae394b6a37",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
@@ -12098,6 +12099,7 @@
         "packages/coding-agent/test/integration-registry.test.ts",
         "packages/coding-agent/test/interaction-parity.test.ts",
         "packages/coding-agent/test/interactive-mode-finish-pending.test.ts",
+        "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/interactive-mode-status.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-discovery.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-preflight.test.ts",
@@ -13462,6 +13464,7 @@
         "packages/coding-agent/test/interactive-mode-extension-shutdown.test.ts",
         "packages/coding-agent/test/interactive-mode-finish-pending.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
+        "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-discovery.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-production-runtime.test.ts",
         "packages/coding-agent/test/internal-urls/blindfold.test.ts",
@@ -14879,6 +14882,7 @@
         "packages/coding-agent/test/headless-bridge.test.ts",
         "packages/coding-agent/test/html-markdown-fidelity.test.ts",
         "packages/coding-agent/test/html-math-export.test.ts",
+        "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/internal-urls/build-info-runtime.test.ts",
         "packages/coding-agent/test/litellm-current-models.test.ts",
         "packages/coding-agent/test/loader-bundled-extensions.test.ts",
@@ -15016,6 +15020,7 @@
         "packages/coding-agent/test/input-controller-keybindings.test.ts",
         "packages/coding-agent/test/input-controller-llm-gate.test.ts",
         "packages/coding-agent/test/interactive-mode-finish-pending.test.ts",
+        "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/keybindings-migration.test.ts",
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
         "packages/coding-agent/test/model-registry.test.ts",
@@ -15731,6 +15736,7 @@
         "packages/coding-agent/test/highlight-languages.test.ts",
         "packages/coding-agent/test/html-markdown-fidelity.test.ts",
         "packages/coding-agent/test/html-math-export.test.ts",
+        "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-discovery.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/api-spec-integration.test.ts",
@@ -18148,6 +18154,7 @@
         "packages/coding-agent/test/input-controller-escape.test.ts",
         "packages/coding-agent/test/input-controller-llm-gate.test.ts",
         "packages/coding-agent/test/interactive-mode-finish-pending.test.ts",
+        "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/interactive-mode-status.test.ts",
         "packages/coding-agent/test/internal-urls/api-spec-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/build-info-runtime.test.ts",
