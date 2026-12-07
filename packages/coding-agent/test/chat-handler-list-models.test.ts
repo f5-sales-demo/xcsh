@@ -21,6 +21,7 @@ function harness(available: Array<{ provider: string; id: string }>, current = a
 		isStreaming: false,
 		model: current,
 		modelRegistry: {
+			getAll: () => available,
 			find: (provider: string, id: string) =>
 				available.find(model => model.provider === provider && model.id === id),
 		},

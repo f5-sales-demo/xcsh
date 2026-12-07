@@ -10,7 +10,9 @@ import {
 	type Context,
 	createModelManager,
 	createOperationCatalog,
+	createThinkingConfig,
 	DEFAULT_LOCAL_TOKEN,
+	Effort,
 	enrichModelThinking,
 	getBundledModels,
 	getBundledProviders,
@@ -35,11 +37,13 @@ import {
 	type ThinkingConfig,
 	unregisterCustomApis,
 	unregisterOAuthProviders,
+	writeModelCache,
 } from "@f5-sales-demo/pi-ai";
 import { $env, $envExact, getModelDbPath, isRecord, logger } from "@f5-sales-demo/pi-utils";
 import { type Static, Type } from "@sinclair/typebox";
 import { type ConfigError, ConfigFile } from "../config";
 import { hasLiteLLMEnv, probeAndUpgradeLiteLLMConfig, startupHealthCheck } from "../config/auto-config";
+import { isGatewayChatModel } from "../config/model-catalog";
 import { parseModelString, resolveProviderModelReference } from "../config/model-resolver";
 import { parseVllmModelsPayload } from "../config/vllm-config";
 import { isValidThemeColor, type ThemeColor } from "../modes/theme/theme";
@@ -379,6 +383,8 @@ type ModelOverride = Static<typeof ModelOverrideSchema>;
 const ProviderDiscoverySchema = Type.Object({
 	/** Discovery may use a separately qualified route from inference. */
 	baseUrl: Type.Optional(Type.String()),
+	fallbackBaseUrl: Type.Optional(Type.String()),
+	modelFamily: Type.Optional(Type.Union([Type.Literal("gpt"), Type.Literal("claude")])),
 	type: Type.Union([
 		Type.Literal("ollama"),
 		Type.Literal("llama.cpp"),
@@ -1000,6 +1006,7 @@ export class ModelRegistry {
 	#lastDiscoveryWarnings: Map<string, string> = new Map();
 	#hasProbed = false;
 	#refreshQueue: Promise<void> = Promise.resolve();
+	#automaticCatalogRefreshes = new Map<string, Promise<void>>();
 	#openAIContextTier: CodexContextTier = "standard";
 	#litellmContextTier: CodexContextTier = "standard";
 
@@ -1104,6 +1111,26 @@ export class ModelRegistry {
 			}
 		}
 		return false;
+	}
+
+	/** Bound how long startup waits for the selected provider, including queued work. */
+	refreshAutomaticModelCatalog(provider: string): Promise<void> {
+		const previous = this.#automaticCatalogRefreshes.get(provider);
+		if (previous) return previous;
+		if (!this.#keylessProviders.has(provider) && !this.authStorage.hasAuth(provider)) return Promise.resolve();
+		const waiting = new Promise<void>(resolve => {
+			const timer = setTimeout(resolve, 3500);
+			void this.refreshProvider(provider)
+				.catch(error => {
+					logger.warn("Automatic model catalog refresh failed", { provider, error: String(error) });
+				})
+				.finally(() => {
+					clearTimeout(timer);
+					resolve();
+				});
+		});
+		this.#automaticCatalogRefreshes.set(provider, waiting);
+		return waiting;
 	}
 
 	refreshProvider(providerId: string, strategy: ModelRefreshStrategy = "online"): Promise<void> {
@@ -1255,6 +1282,10 @@ export class ModelRegistry {
 	 *  Per-model overrides are applied later by #applyModelOverrides. */
 	#loadBuiltInModels(overrides: Map<string, ProviderOverride>): Model<Api>[] {
 		return getBundledProviders().flatMap(provider => {
+			// Gateway catalogs are account-scoped. Bundled records only supply metadata.
+			if (this.#discoverableProviders.some(config => config.provider === provider && config.discovery.modelFamily)) {
+				return [];
+			}
 			const models = getBundledModels(provider as Parameters<typeof getBundledModels>[0]) as Model<Api>[];
 			const providerOverride = overrides.get(provider);
 
@@ -1323,6 +1354,13 @@ export class ModelRegistry {
 	#filterOverlaysBySuccessfulDiscovery(models: CustomModelOverlay[]): CustomModelOverlay[] {
 		return models.filter(model => {
 			const discovery = this.#providerDiscoveryStates.get(model.provider);
+			if (
+				discovery?.status === "unauthenticated" &&
+				this.#discoverableProviders.some(
+					config => config.provider === model.provider && config.discovery.modelFamily,
+				)
+			)
+				return false;
 			return discovery?.status !== "ok" || discovery.models.includes(model.id);
 		});
 	}
@@ -1374,6 +1412,37 @@ export class ModelRegistry {
 	}
 
 	#normalizeDiscoverableModels(providerConfig: DiscoveryProviderConfig, models: Model<Api>[]): Model<Api>[] {
+		const { modelFamily, baseUrl: catalogBase } = providerConfig.discovery;
+		if (modelFamily) {
+			const allowlist = this.#modelAllowlists.get(providerConfig.provider);
+			return models.flatMap(model => {
+				if (!(allowlist?.has(model.id) ?? isGatewayChatModel(model.id, modelFamily))) return [];
+				// v13 cached the listing credential and applied the Responses route through
+				// separate overlays. Reconstruct it only for a cache from this gateway.
+				const primary = providerConfig.baseUrl?.replace(/\/+$/, "");
+				const split = catalogBase?.replace(/\/+$/, "");
+				const fromThisGateway = model.baseUrl === primary || model.baseUrl === split;
+				if (!fromThisGateway) return [];
+				const legacyGpt =
+					modelFamily === "gpt" &&
+					split &&
+					model.baseUrl === primary &&
+					new Headers(model.headers).has("Authorization");
+				return [
+					{
+						...model,
+						...(legacyGpt
+							? {
+									api: "openai-responses" as const,
+									baseUrl: split,
+									input: ["text", "image"] as const,
+								}
+							: {}),
+						headers: providerConfig.headers,
+					} as Model<Api>,
+				];
+			});
+		}
 		if (providerConfig.provider !== "ollama" || providerConfig.api !== "openai-responses") {
 			return models;
 		}
@@ -1561,6 +1630,14 @@ export class ModelRegistry {
 		]);
 		const discoveredModels = this.#applyHardcodedModelPolicies(
 			discovered.map(model => {
+				// The discovery route is authoritative for these generated providers.
+				if (
+					this.#discoverableProviders.some(
+						config => config.provider === model.provider && config.discovery.modelFamily,
+					)
+				) {
+					return model;
+				}
 				const existing = this.find(model.provider, model.id);
 				if (existing) {
 					return {
@@ -1583,9 +1660,19 @@ export class ModelRegistry {
 			}),
 			true,
 		);
-		this.#models = this.#models.filter(
-			model => !refreshed.has(model.provider) || this.#providerDiscoveryStates.get(model.provider)?.status !== "ok",
-		);
+		this.#models = this.#models.filter(model => {
+			if (!refreshed.has(model.provider)) return true;
+			const status = this.#providerDiscoveryStates.get(model.provider)?.status;
+			return (
+				status !== "ok" &&
+				!(
+					status === "unauthenticated" &&
+					selectedDiscoverableProviders.some(
+						config => config.provider === model.provider && config.discovery.modelFamily,
+					)
+				)
+			);
+		});
 		const resolved = this.#mergeResolvedModels(this.#models, discoveredModels);
 		const withConfigModels = this.#mergeCustomModels(
 			resolved,
@@ -1622,7 +1709,7 @@ export class ModelRegistry {
 					models: cached?.models.map(model => model.id) ?? [],
 				});
 				this.#lastDiscoveryWarnings.delete(providerConfig.provider);
-				return cached?.models ?? [];
+				return providerConfig.discovery.modelFamily ? [] : (cached?.models ?? []);
 			}
 		}
 
@@ -1646,7 +1733,9 @@ export class ModelRegistry {
 			cacheTtlMs: 24 * 60 * 60 * 1000,
 			fetchDynamicModels,
 		});
-		const result = await manager.refresh(strategy);
+		const gateway = providerConfig.discovery.modelFamily !== undefined;
+		// Refresh generated catalogs even with a warm v13 cache.
+		const result = await manager.refresh(gateway && strategy === "online-if-uncached" ? "online" : strategy);
 		const status = discoveryError
 			? isProviderAuthenticationFailure(discoveryError)
 				? "unauthenticated"
@@ -1670,6 +1759,10 @@ export class ModelRegistry {
 		});
 		if (discoveryError) {
 			this.#warnProviderDiscoveryFailure(providerConfig, discoveryError);
+		}
+		if (gateway && status === "unauthenticated") {
+			writeModelCache(providerId, Date.now(), [], false, this.#cacheDbPath);
+			return [];
 		}
 		return this.#applyProviderModelOverrides(
 			providerId,
@@ -2185,48 +2278,63 @@ export class ModelRegistry {
 			headers.Authorization = `Bearer ${apiKey}`;
 		}
 
-		const discoveryBase = (providerConfig.discovery.baseUrl ?? baseUrl).replace(/\/+$/, "");
-		const modelsUrl = `${discoveryBase}/models`;
-		const response = await fetch(modelsUrl, {
-			headers: { Accept: "application/json", ...headers },
-			signal: AbortSignal.timeout(3000),
-		});
+		const { modelFamily, fallbackBaseUrl } = providerConfig.discovery;
+		let discoveryBase = (providerConfig.discovery.baseUrl ?? baseUrl).replace(/\/+$/, "");
+		const signal = AbortSignal.timeout(3000);
+		const fetchCatalog = (url: string) =>
+			fetch(`${url}/models`, { headers: { Accept: "application/json", ...headers }, signal });
+		let response = await fetchCatalog(discoveryBase);
+		const fallback = (fallbackBaseUrl ?? (modelFamily === "gpt" ? baseUrl : undefined))?.replace(/\/+$/, "");
+		if ((response.status === 404 || response.status === 405) && fallback && fallback !== discoveryBase) {
+			await response.body?.cancel();
+			discoveryBase = fallback;
+			response = await fetchCatalog(discoveryBase);
+		}
 		if (!response.ok) {
-			throw new Error(`HTTP ${response.status} from ${modelsUrl}`);
+			await response.body?.cancel();
+			throw new Error(`HTTP ${response.status} from ${discoveryBase}/models`);
 		}
 		const payload = await response.json();
+		const data = isRecord(payload) ? payload.data : undefined;
+		if (modelFamily && !Array.isArray(data)) throw new Error("Invalid LiteLLM model catalog");
 		const items: Array<{
 			id: string;
+			mode?: string;
 			contextWindow?: number;
-			maxInputTokens?: number;
 			context_window?: unknown;
 			max_input_tokens?: unknown;
 			max_output_tokens?: unknown;
-		}> =
-			providerConfig.provider === "vllm"
-				? parseVllmModelsPayload(payload)
-				: ((payload as { data?: Array<{ id: string }> }).data ?? []);
+		}> = providerConfig.provider === "vllm" ? parseVllmModelsPayload(payload) : Array.isArray(data) ? data : [];
+		const splitOpenAI = modelFamily === "gpt" && discoveryBase !== baseUrl;
+		const allowlist = this.#modelAllowlists.get(providerConfig.provider);
 		const discovered: Model<Api>[] = [];
 		for (const item of items) {
-			const id = item.id;
-			if (!id) continue;
+			const id = item?.id;
+			if (typeof id !== "string" || !id) continue;
+			if (modelFamily) {
+				if (!(allowlist?.has(id) ?? isGatewayChatModel(id, modelFamily))) continue;
+				if (item.mode && item.mode !== "chat" && !(modelFamily === "gpt" && item.mode === "responses")) continue;
+			}
 			const reference =
 				providerConfig.api === "anthropic-messages"
 					? getBundledModels("anthropic").find(model => model.id === id)
 					: undefined;
 			const advertisedContextWindow =
-				positiveInteger(item.context_window) ?? positiveInteger(item.max_input_tokens) ?? item.contextWindow;
+				positiveInteger(item.context_window) ??
+				positiveInteger(item.max_input_tokens) ??
+				positiveInteger(item.contextWindow);
+			const gatewayReasoning = splitOpenAI && isGatewayChatModel(id, "gpt");
 			const advertisedOutputLimit = positiveInteger(item.max_output_tokens);
 			const contextWindow = advertisedContextWindow ?? reference?.contextWindow ?? 128000;
 			discovered.push(
 				enrichModelThinking({
 					id,
 					name: reference?.name ?? id,
-					api: providerConfig.api,
+					api: splitOpenAI ? "openai-responses" : providerConfig.api,
 					provider: providerConfig.provider,
-					baseUrl,
-					reasoning: reference?.reasoning ?? false,
-					input: reference?.input ?? ["text"],
+					baseUrl: splitOpenAI ? discoveryBase : baseUrl,
+					reasoning: reference?.reasoning ?? gatewayReasoning,
+					input: reference?.input ?? (gatewayReasoning ? ["text", "image"] : ["text"]),
 					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 					contextWindow,
 					maxTokens:
@@ -2235,10 +2343,19 @@ export class ModelRegistry {
 						(advertisedContextWindow === undefined
 							? 8192
 							: Math.max(1, Math.min(8192, Math.floor(advertisedContextWindow / 4)))),
-					thinking: reference?.thinking,
-					compat: reference?.compat,
+					thinking:
+						reference?.thinking ??
+						(gatewayReasoning
+							? createThinkingConfig(
+									[Effort.Low, Effort.Medium, Effort.High, Effort.XHigh, Effort.Max],
+									"effort",
+									Effort.Medium,
+								)
+							: undefined),
+					compat: reference?.compat ?? (gatewayReasoning ? { supportsTemperature: false } : undefined),
 					providerContextWindow: advertisedContextWindow,
-					headers,
+					maxInputTokens: modelFamily ? positiveInteger(item.max_input_tokens) : undefined,
+					headers: modelFamily ? undefined : headers,
 				}),
 			);
 		}
@@ -2319,7 +2436,20 @@ export class ModelRegistry {
 		// replaces its bundled peer; explicit user overrides still run afterward.
 		applyGeneratedModelPolicies(models, { preserveDiscoveredThinking });
 		return models.map(rawModel => {
-			const model = applyCodexInteractionMetadata(rawModel);
+			const model =
+				rawModel.provider === "litellm" && rawModel.api !== "openai-responses"
+					? rawModel
+					: applyCodexInteractionMetadata(rawModel);
+			const gatewayClaude = this.#discoverableProviders.some(
+				config => config.provider === model.provider && config.discovery.modelFamily === "claude",
+			);
+			if (gatewayClaude) {
+				return {
+					...model,
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+					compat: { ...model.compat, requiresThinkingEnabled: false, supportsMessageThreads: false },
+				};
+			}
 			if (model.id !== "gpt-5.4" || model.provider === "github-copilot") {
 				return model;
 			}

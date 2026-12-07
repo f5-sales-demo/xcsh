@@ -44,6 +44,23 @@ const mockModels: Model<"anthropic-messages">[] = [
 	},
 ];
 
+test("resolves the newest available Sol within the requested provider and preserves effort", () => {
+	const sol = (provider: string, id: string): Model => ({ ...mockModels[1], provider, id });
+	const candidates = [
+		sol("litellm", "gpt-6.2-sol"),
+		sol("litellm", "gpt-6.10-sol"),
+		sol("litellm", "gpt-7-astra"),
+		sol("openai-codex", "gpt-7-sol"),
+	];
+	expect(parseModelPattern("litellm/latest-sol:high", candidates)).toMatchObject({
+		model: { id: "gpt-6.10-sol", provider: "litellm" },
+		thinkingLevel: "high",
+		explicitThinkingLevel: true,
+	});
+	expect(parseModelPattern("openai/latest-sol:high", candidates).model).toBeUndefined();
+	expect(parseModelPattern("litellm/gpt-6.2-sol", candidates).model?.id).toBe("gpt-6.2-sol");
+});
+
 const fableModel = getBundledModel("anthropic", "claude-fable-5-1") as Model<"anthropic-messages">;
 
 // Mock OpenRouter models with colons in IDs

@@ -79,6 +79,7 @@ export interface SettingsOptions {
 // ═══════════════════════════════════════════════════════════════════════════
 
 const UNSAFE_PATH_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
+const LITELLM_ROLE_MIGRATION = "litellmRoleMigrationVersion";
 const LEGACY_GENERATED_LITELLM_MODEL_ROLES: Record<string, string> = {
 	smol: "litellm/gpt-5.6-luna:low",
 	default: "litellm/gpt-5.6-sol:medium",
@@ -490,11 +491,17 @@ export class Settings {
 			await hardenAgentConfigFile(this.#configPath!);
 
 			// Load global settings from config.yml
-			this.#global = await this.#loadYaml(this.#configPath!);
-			if (this.#migrateGeneratedLiteLLMModelRoles(this.#global)) {
+			const configPath = this.#configPath!;
+			this.#global = await this.#loadYaml(configPath);
+			if (this.#global[LITELLM_ROLE_MIGRATION] !== 1 && (await Bun.file(configPath).exists())) {
 				try {
-					await writeAgentConfigFile(this.#configPath!, YAML.stringify(this.#global, null, 2));
-					logger.debug("Settings: migrated generated LiteLLM model roles", { path: this.#configPath });
+					await withFileLock(configPath, async () => {
+						this.#global = await this.#loadYaml(configPath);
+						if (this.#global[LITELLM_ROLE_MIGRATION] === 1) return;
+						this.#migrateGeneratedLiteLLMModelRoles(this.#global);
+						this.#global[LITELLM_ROLE_MIGRATION] = 1;
+						await writeAgentConfigFile(configPath, YAML.stringify(this.#global, null, 2));
+					});
 				} catch (error) {
 					logger.warn("Settings: failed to persist migrated LiteLLM model roles", { error: String(error) });
 				}
@@ -540,20 +547,24 @@ export class Settings {
 		}
 	}
 
-	#migrateGeneratedLiteLLMModelRoles(raw: RawSettings): boolean {
+	#migrateGeneratedLiteLLMModelRoles(raw: RawSettings): void {
 		const roles = raw.modelRoles;
-		if (!roles || typeof roles !== "object" || Array.isArray(roles)) return false;
-
+		if (!roles || typeof roles !== "object" || Array.isArray(roles)) return;
 		const entries = Object.entries(roles);
 		if (
-			entries.length !== Object.keys(LEGACY_GENERATED_LITELLM_MODEL_ROLES).length ||
-			entries.some(([role, model]) => LEGACY_GENERATED_LITELLM_MODEL_ROLES[role] !== model)
+			entries.length === Object.keys(LEGACY_GENERATED_LITELLM_MODEL_ROLES).length &&
+			entries.every(([role, model]) => LEGACY_GENERATED_LITELLM_MODEL_ROLES[role] === model)
 		) {
-			return false;
+			raw.modelRoles = { ...DEFAULT_MODEL_ROLES };
+			return;
 		}
-
-		raw.modelRoles = { ...DEFAULT_MODEL_ROLES };
-		return true;
+		const values = roles as Record<string, unknown>;
+		for (const role of ["default", "slow", "plan"]) {
+			const model = values[role];
+			if (typeof model === "string" && /^litellm\/gpt-6\.1-sol(?::[^:]+)?$/.test(model)) {
+				values[role] = model.replace("gpt-6.1-sol", "latest-sol");
+			}
+		}
 	}
 
 	async #migrateFromLegacy(): Promise<void> {
@@ -678,6 +689,8 @@ export class Settings {
 					setByPath(current, segments, value);
 				}
 
+				// Newly saved role pins are already in the current format.
+				current[LITELLM_ROLE_MIGRATION] = 1;
 				// Update our global with any external changes we preserved
 				this.#global = current;
 				await writeAgentConfigFile(configPath, YAML.stringify(this.#global, null, 2));

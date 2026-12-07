@@ -2372,13 +2372,14 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 					const sessionId = manager.getSessionId();
 					const settings = ctx.settings;
 					const profile = res.newProfile;
-					const revision = (proposed: Record<string, string>) =>
+					const revision = (proposed: Record<string, string>, resolvedRoles?: Record<string, string>) =>
 						JSON.stringify({
 							roles: settings.inspectScopes("modelRoles"),
 							profileScopes: settings.inspectScopes("routing.profile"),
 							model: session.model ? `${session.model.provider}/${session.model.id}` : "none",
 							thinking: session.thinkingLevel,
 							proposed,
+							resolvedRoles,
 						});
 					const currentTarget = () =>
 						ctx.session === session &&
@@ -2399,7 +2400,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 						const pending = pendingProfileSaves.get(session);
 						const prepared =
 							pending && saveOnly(pending.roles)
-								? { applied: true, roles: pending.roles, missingModels: [] }
+								? { applied: true, roles: pending.roles, resolvedRoles: {}, missingModels: [] }
 								: await session.prepareRoutingProfile(profile);
 						if (!currentTarget()) return undefined;
 						if (!prepared.applied)
@@ -2408,6 +2409,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 						const profileScopes = settings.inspectScopes("routing.profile");
 						const effectiveRoles = {
 							...prepared.roles,
+							...prepared.resolvedRoles,
 							...roles.projectValue,
 							...roles.runtimeValue,
 						};
@@ -2415,7 +2417,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 						const review: ActionReview = {
 							identity: `routing-profile:${profile}:session:${sessionId}`,
 							scope: "User settings · Role assignments and profile; current session model switch",
-							revision: revision(prepared.roles),
+							revision: revision(prepared.roles, prepared.resolvedRoles),
 							changes: [
 								{
 									field: "User profile",
@@ -2441,7 +2443,10 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 									.map(role => ({
 										field: `User role ${role}`,
 										before: roles.userValue?.[role] ?? "unset",
-										after: prepared.roles[role],
+										after:
+											prepared.resolvedRoles[role] && prepared.resolvedRoles[role] !== prepared.roles[role]
+												? `${prepared.resolvedRoles[role]} (${prepared.roles[role]})`
+												: prepared.roles[role],
 									})),
 								{
 									field: "Active model / reasoning",
@@ -2451,11 +2456,15 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 							],
 							consequence: saveOnly(prepared.roles)
 								? "Retries only the unresolved settings save. Does not repeat the completed profile or model switch."
-								: "Saves exact role selectors, retaining project/runtime overrides. Switches the current model to the effective default role; later requests may have different costs. Routing mode is unchanged.",
+								: "Saves role selectors, retaining project/runtime overrides. Switches the current model to the effective default role; later requests may have different costs. Routing mode is unchanged.",
 						};
 						return {
 							review,
-							target: { roles: prepared.roles, revision: review.revision },
+							target: {
+								roles: prepared.roles,
+								resolvedRoles: prepared.resolvedRoles,
+								revision: review.revision,
+							},
 						};
 					};
 					const editorContainer = (
@@ -2493,6 +2502,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 					const expectedDefault = parseModelString(
 						{
 							...prepared.target.roles,
+							...prepared.target.resolvedRoles,
 							...roleScopes.projectValue,
 							...roleScopes.runtimeValue,
 						}.default ?? "",
@@ -2524,8 +2534,9 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 							if (!saveOnly(proposal.roles)) {
 								const applied = await session.applyRoutingProfile(
 									profile,
-									proposal.roles,
-									() => currentTarget() && revision(proposal.roles) === proposal.revision,
+									proposal,
+									() =>
+										currentTarget() && revision(proposal.roles, proposal.resolvedRoles) === proposal.revision,
 								);
 								if (!applied.applied)
 									throw new Error(`Profile unavailable: ${applied.missingModels.join(", ")}`);

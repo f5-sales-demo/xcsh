@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
 import { getBundledModel } from "@f5-sales-demo/pi-ai";
 import { Snowflake } from "@f5-sales-demo/pi-utils";
+import { generateModelsYml } from "../src/config/auto-config";
 import { ModelRegistry } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
 import { createAgentSession, type ExtensionFactory } from "../src/sdk";
@@ -196,6 +197,53 @@ describe("createAgentSession deferred model pattern resolution", () => {
 				await session.dispose();
 			}
 		} finally {
+			authStorage.close();
+		}
+	});
+
+	test("refreshes the selected catalog before automatic startup and preserves explicit precedence", async () => {
+		const modelsPath = path.join(tempDir, "models.yml");
+		const authStorage = await AuthStorage.create(path.join(tempDir, "auth.db"));
+		const settings = Settings.isolated();
+		settings.setModelRole("default", "litellm/latest-sol:high");
+		const server = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch: req => {
+				if (new URL(req.url).pathname !== "/openai/v1/models") return new Response(null, { status: 404 });
+				return Response.json({ data: ["gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.2-astra"].map(id => ({ id })) });
+			},
+		});
+		try {
+			fs.writeFileSync(modelsPath, generateModelsYml(server.url.href, { apiKeyLiteral: "test-key" }));
+			const modelRegistry = new ModelRegistry(authStorage, modelsPath);
+			const sessionOptions = {
+				...buildSessionOptions(""),
+				modelPattern: undefined,
+				authStorage,
+				modelRegistry,
+				settings,
+				extensions: [],
+			};
+			const { session } = await createAgentSession(sessionOptions);
+			try {
+				expect(session.model?.id).toBe("gpt-6.2-sol");
+				expect(session.thinkingLevel).toBe(ThinkingLevel.High);
+			} finally {
+				await session.dispose();
+			}
+			const { session: explicit } = await createAgentSession({
+				...sessionOptions,
+				sessionManager: SessionManager.inMemory(),
+				model: modelRegistry.find("litellm", "gpt-6.1-sol"),
+			});
+			try {
+				expect(explicit.model?.id).toBe("gpt-6.1-sol");
+			} finally {
+				await explicit.dispose();
+			}
+		} finally {
+			server.stop(true);
 			authStorage.close();
 		}
 	});

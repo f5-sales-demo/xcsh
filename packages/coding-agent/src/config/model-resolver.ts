@@ -16,11 +16,48 @@ import chalk from "chalk";
 import MODEL_PRIO from "../priority.json" with { type: "json" };
 import { parseThinkingLevel, resolveThinkingLevelForModel } from "../thinking";
 import { fuzzyMatch } from "../utils/fuzzy";
+import { findAutomaticModel, isGatewayChatModel, parseAutomaticModelSelector } from "./model-catalog";
 import { MODEL_ROLE_IDS, type ModelRegistry, type ModelRole } from "./model-registry";
 import type { Settings } from "./settings";
 
 /** Default model IDs for each known provider */
-export const defaultModelPerProvider: Record<KnownProvider, string> = DEFAULT_MODEL_PER_PROVIDER;
+export const defaultModelPerProvider: Record<KnownProvider, string> = {
+	...DEFAULT_MODEL_PER_PROVIDER,
+	anthropic: "latest-sonnet",
+	litellm: "latest-sol",
+	openai: "latest-sol",
+	"openai-codex": "latest-sol",
+};
+
+export function findProviderDefaultModel(provider: string, candidates: Model<Api>[]): Model<Api> | undefined {
+	const id = defaultModelPerProvider[provider as KnownProvider];
+	const selector = `${provider}/${id}`;
+	return parseAutomaticModelSelector(selector)
+		? findAutomaticModel(selector, candidates, model => model)
+		: candidates.find(model => model.provider === provider && model.id === id);
+}
+
+export function getAutomaticModelProvider(value: string | undefined): string | undefined {
+	const parsed = value && parseModelString(value.trim());
+	return parsed ? parseAutomaticModelSelector(`${parsed.provider}/${parsed.id}`)?.provider : undefined;
+}
+
+export function getDefaultModelRefreshProvider(
+	value: string | undefined,
+	registry: Pick<ModelRegistry, "getDiscoverableProviders" | "find">,
+): string | undefined {
+	const automatic = getAutomaticModelProvider(value);
+	if (automatic) return automatic;
+	const parsed = value && parseModelString(value.trim());
+	if (
+		parsed &&
+		!registry.find(parsed.provider, parsed.id) &&
+		registry.getDiscoverableProviders().includes(parsed.provider)
+	) {
+		return parsed.provider;
+	}
+	return undefined;
+}
 
 export interface ScopedModel {
 	model: Model<Api>;
@@ -312,6 +349,9 @@ function tryMatchModel(
 	context: ModelPreferenceContext,
 	options?: { modelRegistry?: CanonicalModelRegistry },
 ): Model<Api> | undefined {
+	if (parseAutomaticModelSelector(modelPattern)) {
+		return findAutomaticModel(modelPattern, availableModels, model => model);
+	}
 	// Explicit provider/model selectors always bypass canonical coalescing.
 	const exactRefMatch = findExactModelReferenceMatch(modelPattern, availableModels);
 	if (exactRefMatch) {
@@ -952,6 +992,16 @@ export function resolveCliModel(options: {
 		};
 	}
 
+	const qualified = cliProvider && !cliModel.includes("/") ? `${cliProvider}/${cliModel}` : cliModel;
+	if (getAutomaticModelProvider(qualified)) {
+		const resolved = parseModelPattern(qualified, availableModels);
+		return {
+			...resolved,
+			selector: resolved.model ? formatModelString(resolved.model) : undefined,
+			error: resolved.model ? undefined : `No available model matches "${qualified}".`,
+		};
+	}
+
 	const providerMap = new Map<string, string>();
 	for (const model of allModels) {
 		providerMap.set(model.provider.toLowerCase(), model.provider);
@@ -1121,16 +1171,27 @@ export function resolveCliModel(options: {
 			thinkingSeparator !== -1 && parseThinkingLevel(pattern.slice(thinkingSeparator + 1))
 				? pattern.slice(0, thinkingSeparator)
 				: pattern;
-		if (
-			!resolveProviderModelReference(provider, exactModelId, availableModels) &&
-			resolveProviderModelReference(provider, exactModelId, allModels)
-		) {
+		const exactFamily =
+			provider === "anthropic"
+				? isGatewayChatModel(exactModelId, "claude")
+				: ["openai", "openai-codex", "litellm"].includes(provider) && isGatewayChatModel(exactModelId, "gpt");
+		const availableMatch = resolveProviderModelReference(provider, exactModelId, availableModels);
+		if (!availableMatch && (exactFamily || resolveProviderModelReference(provider, exactModelId, allModels))) {
 			return {
 				model: undefined,
 				selector: undefined,
 				thinkingLevel: undefined,
 				warning: undefined,
 				error: `Model "${provider}/${exactModelId}" is unavailable. Configure or sign in to provider "${provider}".`,
+			};
+		}
+		if (availableMatch && thinkingSeparator !== -1 && exactModelId !== pattern) {
+			return {
+				model: availableMatch,
+				selector: formatModelString(availableMatch),
+				thinkingLevel: parseThinkingLevel(pattern.slice(thinkingSeparator + 1)),
+				warning: undefined,
+				error: undefined,
 			};
 		}
 	}
@@ -1254,7 +1315,10 @@ export async function findInitialModel(options: {
 
 	// 3. Try saved default from settings
 	if (defaultProvider && defaultModelId) {
-		const found = modelRegistry.find(defaultProvider, defaultModelId);
+		const selector = `${defaultProvider}/${defaultModelId}`;
+		const found = parseAutomaticModelSelector(selector)
+			? findAutomaticModel(selector, modelRegistry.getAvailable(), model => model)
+			: modelRegistry.find(defaultProvider, defaultModelId);
 		if (found) {
 			model = found;
 			thinkingLevel = clampThinkingLevelForModel(found, defaultThinkingSelector);
@@ -1268,8 +1332,7 @@ export async function findInitialModel(options: {
 	if (availableModels.length > 0) {
 		// Try to find a default model from known providers
 		for (const provider of Object.keys(defaultModelPerProvider) as KnownProvider[]) {
-			const defaultId = defaultModelPerProvider[provider];
-			const match = availableModels.find(m => m.provider === provider && m.id === defaultId);
+			const match = findProviderDefaultModel(provider, availableModels);
 			if (match) {
 				return { model: match, thinkingLevel: undefined, fallbackMessage: undefined };
 			}
@@ -1330,8 +1393,7 @@ export async function restoreModelFromSession(
 		// Try to find a default model from known providers
 		let fallbackModel: Model<Api> | undefined;
 		for (const provider of Object.keys(defaultModelPerProvider) as KnownProvider[]) {
-			const defaultId = defaultModelPerProvider[provider];
-			const match = availableModels.find(m => m.provider === provider && m.id === defaultId);
+			const match = findProviderDefaultModel(provider, availableModels);
 			if (match) {
 				fallbackModel = match;
 				break;

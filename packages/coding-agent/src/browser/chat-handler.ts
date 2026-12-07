@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { AssistantMessage, AssistantMessagePhase, ImageContent } from "@f5-sales-demo/pi-ai";
-import { parseModelString } from "../config/model-resolver";
+import { parseModelPattern, parseModelString } from "../config/model-resolver";
 import { settings } from "../config/settings";
 import { DEFAULT_MODEL_ROLE } from "../config/settings-schema";
 import { toSkillSummaries } from "../extensibility/skills";
@@ -18,7 +18,7 @@ import {
 	projectMediaDescriptorForTransport,
 	readMediaAssetChunk,
 } from "../media/transport";
-import { LITELLM_LOGIN_MODEL_CHOICES } from "../modes/controllers/login-model";
+import { getAvailableLiteLLMLoginModelChoices, LITELLM_LOGIN_MODEL_CHOICES } from "../modes/controllers/login-model";
 import { extractReferences } from "../references";
 import type { AgentSession, AgentSessionEvent } from "../session/agent-session";
 import { questionToolRecap } from "../shared-interactions/answer-recap";
@@ -663,7 +663,8 @@ export class ChatHandler {
 			// An omitted model means the baked Office default, never whichever model a
 			// previous CLI/global session happened to leave active. An explicit pane
 			// selection still wins through msg.model.
-			const modelId = msg.model ?? defaultModel.id;
+			const modelId = msg.model ?? parseModelPattern(DEFAULT_MODEL_ROLE, registry.getAll()).model?.id;
+			if (!modelId) throw new Error("No available Office default model");
 			const choice = LITELLM_LOGIN_MODEL_CHOICES.find(candidate => candidate.modelId === modelId);
 			const matchingProviders = (["anthropic", "litellm"] as const).filter(candidate =>
 				registry.find(candidate, modelId),
@@ -751,9 +752,15 @@ export class ChatHandler {
 
 	/** Reply with the curated Office models that resolve in the live registry. */
 	#handleListModels(): void {
-		const models = LITELLM_LOGIN_MODEL_CHOICES.filter(choice =>
-			this.#session.modelRegistry.find(choice.provider, choice.modelId),
-		).map(choice => ({ id: choice.modelId, label: choice.label }));
+		const registry = this.#session.modelRegistry;
+		const available = registry.getAll();
+		const models = getAvailableLiteLLMLoginModelChoices(
+			available
+				.filter(model => model.provider === "litellm" || model.provider === "anthropic")
+				.map(model => model.id),
+		)
+			.filter(choice => registry.find(choice.provider, choice.modelId))
+			.map(choice => ({ id: choice.modelId, label: choice.label }));
 		const current = this.#session.model?.id;
 		// A ready Office session normally always has an active model. During an
 		// unconfigured startup there is no truthful `current` value to advertise, so
