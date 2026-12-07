@@ -188,7 +188,7 @@ export class InputController {
 				this.ctx.hasActiveBtw()
 			)
 				return;
-			void this.ctx.handlePlanModeCommand();
+			void this.ctx.togglePlanMode().catch(error => this.ctx.showError(String(error)));
 		};
 		this.ctx.editor.setActionKeys("app.model.cycleForward", this.ctx.keybindings.getKeys("app.model.cycleForward"));
 		this.ctx.editor.onCycleModelForward = () => this.cycleRoleModel();

@@ -212,14 +212,14 @@
       "329d6a33"
     ],
     "packages/coding-agent/src/modes/components/hook-selector.ts": [
-      "2c509ab1",
-      "6e80e521",
-      "5f0cabb8",
-      "bac0912d",
-      "24716b07",
-      "f900c931",
-      "0ef49193",
-      "10ed7b31"
+      "7325965b",
+      "9c544425",
+      "d87af9d7",
+      "54faa68e",
+      "ba0517fa",
+      "f51ecc85",
+      "2c190c98",
+      "ac873476"
     ],
     "packages/coding-agent/src/modes/components/image-draft.ts": [
       "dce86547",
@@ -1329,25 +1329,25 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/hook-selector.ts",
-      "line": 101,
+      "line": 103,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/hook-selector.ts",
-      "line": 108,
+      "line": 110,
       "sink": "selectorRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/hook-selector.ts",
-      "line": 109,
+      "line": 111,
       "sink": "selectorProse",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/hook-selector.ts",
-      "line": 128,
+      "line": 133,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
