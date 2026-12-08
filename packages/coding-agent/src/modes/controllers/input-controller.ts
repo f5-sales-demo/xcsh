@@ -3,7 +3,7 @@ import * as path from "node:path";
 import { ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
 import type { ImageContent } from "@f5-sales-demo/pi-ai";
 import { type AutocompleteProvider, ChordDispatcher, type SlashCommand } from "@f5-sales-demo/pi-tui";
-import { type InspectionImage, inspectionImages } from "@f5-sales-demo/pi-tui/components/image";
+import { inspectionImages } from "@f5-sales-demo/pi-tui/components/image";
 import { t } from "@f5-sales-demo/pi-utils";
 import { settings } from "../../config/settings";
 import { createStreamingAssistantGutter } from "../../modes/components/gutter-block";
@@ -219,7 +219,6 @@ export class InputController {
 		this.ctx.editor.onPaste = text => this.handleImagePathPaste(text);
 		this.ctx.editor.setActionKeys("app.images.inspect", this.ctx.keybindings.getKeys("app.images.inspect"));
 		this.ctx.editor.onInspectImages = () => this.showImageInspector();
-		this.ctx.ui.setImageInspector?.(image => this.showImageInspector(image));
 		this.ctx.editor.setActionKeys(
 			"app.clipboard.copyPrompt",
 			this.ctx.keybindings.getKeys("app.clipboard.copyPrompt"),
@@ -783,7 +782,7 @@ export class InputController {
 		process.kill(0, "SIGTSTP");
 	}
 
-	showImageInspector(clicked?: InspectionImage): void {
+	showImageInspector(): void {
 		const images: InspectableImage[] = (this.ctx.imageDraft?.getInspectionImages() ?? []).map(entry => ({
 			id: entry.id,
 			key: `draft:${entry.id}`,
@@ -799,11 +798,6 @@ export class InputController {
 			keys.add(key);
 			images.push({ ...image, id: String(image.id), key });
 		}
-		if (clicked) {
-			const key = clicked.key ?? `render:${clicked.id}`;
-			const index = images.findIndex(image => image.key === key);
-			if (index > 0) images.unshift(images.splice(index, 1)[0]!);
-		}
 		if (!images.length) {
 			this.ctx.showStatus("No images to inspect");
 			return;
@@ -814,7 +808,6 @@ export class InputController {
 			rows: () => this.ctx.ui.terminal.rows,
 			changed: () => this.ctx.ui.requestRender(),
 			done: () => overlay.hide(),
-			direct: Boolean(clicked),
 			external: image => files.open(image),
 			closed: () => {
 				void files.close().catch(error => this.ctx.showError(String(error)));

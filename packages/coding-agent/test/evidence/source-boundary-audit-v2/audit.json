@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "4f7f81f619c5d6a81118c59d92feb0054379ea93",
-  "fingerprint": "82df48a2b6cf93ff42b6f606b2cb333059d8ad9245b8bd5152caac7b74a313cb",
+  "revision": "c772b998857b98e59006a6be47b9322d2b45fc7a",
+  "fingerprint": "0428f85ca9675acf9d619598aeb5529683b042a6302871857805a44cd443bbeb",
   "counts": {
     "total": 253,
     "components": 109,
@@ -52,6 +52,7 @@
         "settings-mutation"
       ],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
         "packages/coding-agent/test/agent-session-before-agent-start-attribution.test.ts",
@@ -690,6 +691,7 @@
         "packages/coding-agent/test/tools/task-template.test.ts",
         "packages/coding-agent/test/tools/web-search-location.test.ts",
         "packages/coding-agent/test/tools/web-search-tavily.test.ts",
+        "packages/coding-agent/test/transcript-mouse-pty.test.ts",
         "packages/coding-agent/test/transcript-prose-readability.test.ts",
         "packages/coding-agent/test/tui-source-boundary-audit.test.ts",
         "packages/coding-agent/test/vllm-config.test.ts",
@@ -785,6 +787,7 @@
         "file-replace"
       ],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
         "packages/coding-agent/test/agent-session-before-agent-start-attribution.test.ts",
@@ -2338,6 +2341,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-dashboard.test.ts",
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
@@ -3425,6 +3429,7 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
         "packages/coding-agent/test/agent-session-before-agent-start-attribution.test.ts",
@@ -4236,6 +4241,7 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
         "packages/coding-agent/test/agent-session-before-agent-start-attribution.test.ts",
@@ -4972,7 +4978,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "dce86547a7c2c756c73f3cfd639f69e771f3ec7f9b51c82ab11ddb8330fbf749",
+      "sha256": "1e6fdf6125e25520cac52f2c2c768b458cbeb36963d9c31c13de42c7dddfe33a",
       "exports": [
         "ImageDraft",
         "ImageDraftSnapshot",
@@ -5034,7 +5040,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "7f2e389a01ea288b749cc93f88047b79c27b24155329751e5d7bd9f56e414675",
+      "sha256": "a9c26acc269a723964cd0dbb21c28f4c11e0335de1b9a6bd4eeea29d2f3c4252",
       "exports": [
         "ImageInspector",
         "InspectableImage"
@@ -5077,6 +5083,7 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
         "packages/coding-agent/test/agent-session-before-agent-start-attribution.test.ts",
@@ -5475,6 +5482,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts",
         "packages/coding-agent/test/gpt-61-sol-config.test.ts",
         "packages/coding-agent/test/gpt-61-terra-catalog.test.ts",
@@ -5643,6 +5651,7 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
         "packages/coding-agent/test/agent-session-before-agent-start-attribution.test.ts",
@@ -6933,6 +6942,7 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
         "packages/coding-agent/test/agent-session-before-agent-start-attribution.test.ts",
@@ -7976,7 +7986,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "6535febfe8b35cd3c0a415963025870d0a07e9da9723652cf938c404ead428fc",
+      "sha256": "40f83901ec289fa95cdefb89e2c244e708bfb4c3b9765184e9f074492a06fa3e",
       "exports": [
         "InputController"
       ],
@@ -8053,7 +8063,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "foundation",
-      "sha256": "42a92dfa1f1f51c3296408ea30abbab9159bf940a814421931d94cee2c5587aa",
+      "sha256": "708d56bcd722d41e8b29bf0bad1eefcdc885e3ccad0385802866b07d8a293277",
       "exports": [
         "ANTHROPIC_LOGIN_MODEL_CHOICE",
         "GOOGLE_ANTIGRAVITY_LOGIN_MODEL_CHOICE",
@@ -8322,6 +8332,7 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
         "packages/coding-agent/test/agent-session-before-agent-start-attribution.test.ts",
@@ -9051,6 +9062,7 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
         "packages/coding-agent/test/agent-session-before-agent-start-attribution.test.ts",
@@ -11331,6 +11343,7 @@
         "network"
       ],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/agent-session-retry-fallback.test.ts",
         "packages/coding-agent/test/archive-install.test.ts",
         "packages/coding-agent/test/auth-storage-rotation.test.ts",
@@ -11460,6 +11473,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-dashboard.test.ts",
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
@@ -11705,6 +11719,7 @@
         "packages/coding-agent/test/tools/web-search-session.test.ts",
         "packages/coding-agent/test/ttft-report.test.ts",
         "packages/coding-agent/test/tui-source-boundary-audit.test.ts",
+        "packages/coding-agent/test/user-message.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/xcsh-api-tool.test.ts",
         "packages/coding-agent/test/xcsh-context-knowledge.test.ts",
@@ -11941,6 +11956,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/acquire-control-socket.test.ts",
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
@@ -12579,6 +12595,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-dashboard.test.ts",
         "packages/coding-agent/test/agent-session-auto-compaction-queue.test.ts",
@@ -13037,6 +13054,7 @@
         "packages/coding-agent/test/tools/web-search-provider-chain.test.ts",
         "packages/coding-agent/test/tools/web-search-session.test.ts",
         "packages/coding-agent/test/tools/web-search-tavily.test.ts",
+        "packages/coding-agent/test/transcript-mouse-pty.test.ts",
         "packages/coding-agent/test/truncated-string-retention.test.ts",
         "packages/coding-agent/test/ttsr.test.ts",
         "packages/coding-agent/test/tui-readability-audit.test.ts",
@@ -13698,6 +13716,7 @@
         "packages/coding-agent/test/tools/todo-write.test.ts",
         "packages/coding-agent/test/tools/vim.test.ts",
         "packages/coding-agent/test/tools/write-renderer.test.ts",
+        "packages/coding-agent/test/transcript-mouse-pty.test.ts",
         "packages/coding-agent/test/ttsr.test.ts",
         "packages/coding-agent/test/update-cli.test.ts",
         "packages/coding-agent/test/update-recommendation.test.ts",
@@ -15089,15 +15108,12 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "beadcb0d2c612a9464632e2fe09a488cf6916173fe31128cf512de07038a991c",
+      "sha256": "8782690512c7d0424c630414188483a5964289392edecf2a4040ba1b78cf2071",
       "exports": [
-        "IMAGE_MARKER",
         "Image",
         "ImageOptions",
         "ImageTheme",
         "InspectionImage",
-        "hitTestImage",
-        "imageForInspection",
         "inspectionImages",
         "setImageLifecycleCallbacks"
       ],
@@ -15106,6 +15122,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/acp-event-mapper.test.ts",
         "packages/coding-agent/test/agent-session-routing-rejection.test.ts",
@@ -15206,6 +15223,7 @@
         "packages/coding-agent/test/tools/read-renderer.test.ts",
         "packages/coding-agent/test/tools/render-utils.test.ts",
         "packages/coding-agent/test/tools/web-scrapers/package-managers-2.test.ts",
+        "packages/coding-agent/test/transcript-mouse-pty.test.ts",
         "packages/coding-agent/test/user-message.test.ts",
         "packages/coding-agent/test/utils/image-convert.test.ts",
         "packages/coding-agent/test/utils/image-resize.test.ts",
@@ -15237,6 +15255,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/acp-event-mapper.test.ts",
         "packages/coding-agent/test/agent-dashboard.test.ts",
@@ -15591,6 +15610,7 @@
         "packages/coding-agent/test/tools/web-search-render.test.ts",
         "packages/coding-agent/test/tools/web-search-session.test.ts",
         "packages/coding-agent/test/tools/web-search-tavily.test.ts",
+        "packages/coding-agent/test/transcript-mouse-pty.test.ts",
         "packages/coding-agent/test/transcript-prose-readability.test.ts",
         "packages/coding-agent/test/turn-phase.test.ts",
         "packages/coding-agent/test/user-interactions.test.ts",
@@ -15920,6 +15940,7 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/acp-event-mapper.test.ts",
         "packages/coding-agent/test/agent-dashboard.test.ts",
@@ -16164,6 +16185,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/acp-event-mapper.test.ts",
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
@@ -16843,6 +16865,7 @@
         "packages/coding-agent/test/tools/web-search-session.test.ts",
         "packages/coding-agent/test/tools/write-renderer.test.ts",
         "packages/coding-agent/test/tools/xcsh-api-renderer.test.ts",
+        "packages/coding-agent/test/transcript-mouse-pty.test.ts",
         "packages/coding-agent/test/transcript-prose-readability.test.ts",
         "packages/coding-agent/test/truncate-to-width.test.ts",
         "packages/coding-agent/test/truncated-string-retention.test.ts",
@@ -17163,6 +17186,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
         "packages/coding-agent/test/agent-session-before-agent-start-attribution.test.ts",
@@ -17711,6 +17735,7 @@
         "packages/coding-agent/test/modes/controllers/command-controller-memory.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-session-delete.test.ts",
         "packages/coding-agent/test/settings-editors.test.ts",
+        "packages/coding-agent/test/transcript-mouse-pty.test.ts",
         "packages/tui/test/emergency-fullscreen-restore.test.ts",
         "packages/tui/test/fullscreen-overlay.test.ts",
         "packages/tui/test/mouse.test.ts",
@@ -18018,6 +18043,7 @@
         "packages/coding-agent/test/tools/vim-renderer.test.ts",
         "packages/coding-agent/test/tools/web-search-render.test.ts",
         "packages/coding-agent/test/tools/write-renderer.test.ts",
+        "packages/coding-agent/test/transcript-mouse-pty.test.ts",
         "packages/coding-agent/test/truncate-to-width.test.ts",
         "packages/coding-agent/test/tui-readability-audit.test.ts",
         "packages/coding-agent/test/tui/hyperlink.test.ts",
@@ -18080,7 +18106,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "c81ad512a2ceaa06987969f40efb08a91c6dace8cfd20805257819ed1454f1ea",
+      "sha256": "abdd71c69d4d7cdf76f8d7be74c5ce4ab71b4eb9e3cb77dd5c3ccfb8591d31ab",
       "exports": [
         "CURSOR_MARKER",
         "Component",
@@ -18137,7 +18163,6 @@
         "packages/coding-agent/test/hook-input-timeout.test.ts",
         "packages/coding-agent/test/hook-selector-overflow.test.ts",
         "packages/coding-agent/test/hyperlink-settings-side-effects.test.ts",
-        "packages/coding-agent/test/image-draft.test.ts",
         "packages/coding-agent/test/image-inspector.test.ts",
         "packages/coding-agent/test/image-passthrough.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
@@ -18664,6 +18689,7 @@
         "file-write"
       ],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
         "packages/coding-agent/test/agent-session-before-agent-start-attribution.test.ts",

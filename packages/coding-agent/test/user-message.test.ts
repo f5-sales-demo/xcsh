@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from "bun:test";
 import { visibleWidth } from "@f5-sales-demo/pi-tui";
+import { inspectionImages } from "@f5-sales-demo/pi-tui/components/image";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { UserMessageComponent } from "../src/modes/components/user-message";
 import { initTheme, theme } from "../src/modes/theme/theme";
@@ -35,14 +36,17 @@ describe("UserMessageComponent", () => {
 		initTheme();
 	});
 
-	it("keeps an image-only user turn visible with a clickable text fallback", async () => {
+	it("keeps an image-only user turn visible and available for inspection", async () => {
 		await Settings.init({ inMemory: true });
 		const source = { type: "image" as const, data: "AA==", mimeType: "image/png" };
 		const component = new UserMessageComponent("", false, [source], 123);
 		try {
 			const rendered = renderPlain(component, 40).join("\n");
 			expect(rendered).toContain("Image 1");
-			expect(component.render(40).join("\n")).toContain("xcsh-image;");
+			expect(inspectionImages().find(image => image.key === "user:123:0")).toMatchObject({
+				data: source.data,
+				label: "Image 1",
+			});
 		} finally {
 			component.unmount();
 			_resetSettingsForTest();

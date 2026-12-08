@@ -222,24 +222,24 @@
       "ac873476"
     ],
     "packages/coding-agent/src/modes/components/image-draft.ts": [
-      "dce86547",
-      "a7c2c756",
-      "c73f3cfd",
-      "639f69e7",
-      "71f3ec7f",
-      "9b51c82a",
-      "b11ddb83",
-      "30fbf749"
+      "1e6fdf61",
+      "25e25520",
+      "cac52f2c",
+      "2c768b45",
+      "8cbeb369",
+      "63d9c31c",
+      "13de42c7",
+      "dddfe33a"
     ],
     "packages/coding-agent/src/modes/components/image-inspector.ts": [
-      "7f2e389a",
-      "01ea288b",
-      "749cc93f",
-      "88047b79",
-      "c27b2415",
-      "5329751e",
-      "5d7bd9f5",
-      "6e414675"
+      "a9c26acc",
+      "269a7239",
+      "64cd0dbb",
+      "21c28f4c",
+      "11e0335d",
+      "e1b9a6bd",
+      "4eeea29d",
+      "2f3c4252"
     ],
     "packages/coding-agent/src/modes/components/login-dialog.ts": [
       "09ef1119",
@@ -672,14 +672,14 @@
       "62dfef01"
     ],
     "packages/tui/src/components/image.ts": [
-      "beadcb0d",
-      "2c612a94",
-      "64632e2f",
-      "e09a488c",
-      "f6916173",
-      "fe31128c",
-      "f512de07",
-      "038a991c"
+      "87826905",
+      "12c7d042",
+      "4c630414",
+      "188483a5",
+      "96428939",
+      "2edecf2a",
+      "4040ba1b",
+      "78cf2071"
     ],
     "packages/tui/src/components/markdown.ts": [
       "a7e0aa54",
@@ -1353,25 +1353,25 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/image-draft.ts",
-      "line": 288,
+      "line": 287,
       "sink": "truncateToWidth",
       "entry": "image-draft-5365"
     },
     {
       "file": "packages/coding-agent/src/modes/components/image-draft.ts",
-      "line": 294,
+      "line": 293,
       "sink": "truncateToWidth",
       "entry": "image-draft-5365"
     },
     {
       "file": "packages/coding-agent/src/modes/components/image-draft.ts",
-      "line": 297,
+      "line": 296,
       "sink": "truncateToWidth",
       "entry": "image-draft-5365"
     },
     {
       "file": "packages/coding-agent/src/modes/components/image-inspector.ts",
-      "line": 176,
+      "line": 173,
       "sink": "truncateToWidth",
       "entry": "image-inspector-5365"
     },
@@ -2679,13 +2679,13 @@
     },
     {
       "file": "packages/tui/src/components/image.ts",
-      "line": 170,
+      "line": 152,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },
     {
       "file": "packages/tui/src/components/image.ts",
-      "line": 202,
+      "line": 184,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },

@@ -4,9 +4,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { $flag, getDebugLogPath } from "@f5-sales-demo/pi-utils";
-import { hitTestImage, type InspectionImage, setImageLifecycleCallbacks } from "./components/image";
+import { setImageLifecycleCallbacks } from "./components/image";
 import { isKeyRelease, matchesKey } from "./keys";
-import { type MouseRoutable, parseSgrMouse, routeSgrMouseInput } from "./mouse";
+import { type MouseRoutable, routeSgrMouseInput } from "./mouse";
 import { setAlternateScreenActive, type Terminal } from "./terminal";
 import { ImageProtocol, setCellDimensions, setTerminalImageProtocol, TERMINAL } from "./terminal-capabilities";
 import { isInsideHerdr, isInsideTerminalMultiplexer } from "./terminal-multiplexer";
@@ -91,7 +91,7 @@ type InputListener = (data: string) => InputListenerResult;
 /**
  * Component interface - all components must implement this
  */
-export interface Component {
+export interface Component extends Partial<MouseRoutable> {
 	/**
 	 * Render the component to lines for the given viewport width
 	 * @param width - Current viewport width
@@ -255,7 +255,7 @@ function isMultiplexer() {
 export interface OverlayOptions {
 	/** Borrow the alternate screen and render this overlay as a full viewport. */
 	fullscreen?: boolean;
-	/** Enable SGR mouse reporting while fullscreen. Defaults to true. */
+	/** Enable SGR mouse reporting while fullscreen. Defaults to whether the component handles mouse input. */
 	mouseTracking?: boolean;
 	// === Sizing ===
 	/** Width in columns, or percentage of terminal width (e.g., "50%") */
@@ -362,7 +362,6 @@ export class TUI extends Container {
 	#focusedComponent: Component | null = null;
 	#inputListeners = new Set<InputListener>();
 	#imageLifecycleRelease?: () => void;
-	#imageInspector?: (image: InspectionImage) => void;
 
 	/** Global callback for debug key (Shift+Ctrl+D). Called before input is forwarded to focused component. */
 	onDebug?: () => void;
@@ -606,7 +605,6 @@ export class TUI extends Container {
 		);
 		if (this.#stopped) return;
 		this.terminal.hideCursor();
-		if (this.#imageInspector) this.terminal.write(MOUSE_TRACKING_ON);
 		this.#querySixelSupport();
 		this.#queryCellSize();
 		this.requestRender(clearScreen);
@@ -621,11 +619,6 @@ export class TUI extends Container {
 
 	removeInputListener(listener: InputListener): void {
 		this.#inputListeners.delete(listener);
-	}
-
-	setImageInspector(inspect: (image: InspectionImage) => void): void {
-		this.#imageInspector = inspect;
-		if (!this.#stopped) this.terminal.write(MOUSE_TRACKING_ON);
 	}
 
 	#querySixelSupport(): void {
@@ -769,7 +762,6 @@ export class TUI extends Container {
 	stop(): void {
 		this.#imageLifecycleRelease?.();
 		this.#imageLifecycleRelease = undefined;
-		if (this.#imageInspector) this.terminal.write(MOUSE_TRACKING_OFF);
 		this.#clearSixelProbeState();
 		this.#stopped = true;
 		this.#leaveFullscreen();
@@ -820,16 +812,6 @@ export class TUI extends Container {
 	}
 
 	#handleInput(data: string): void {
-		if (this.#imageInspector && !this.hasOverlay()) {
-			const event = parseSgrMouse(data);
-			if (event?.leftClick) {
-				const image = hitTestImage(this.#previousLines, this.#viewportTopRow + event.row, event.col);
-				if (image) {
-					this.#imageInspector(image);
-					return;
-				}
-			}
-		}
 		if (this.#inputListeners.size > 0) {
 			let current = data;
 			for (const listener of this.#inputListeners) {
@@ -875,10 +857,10 @@ export class TUI extends Container {
 			}
 		}
 
-		const focusedComponent = this.#focusedComponent as (Component & Partial<MouseRoutable>) | null;
+		const focusedComponent = this.#focusedComponent;
 		const routeMouse = focusedComponent?.routeMouse;
 		if (
-			this.#fullscreenActive &&
+			this.#mouseTrackingActive &&
 			focusedComponent &&
 			typeof routeMouse === "function" &&
 			routeSgrMouseInput(data, event => {
@@ -1247,8 +1229,8 @@ export class TUI extends Container {
 		const height = this.terminal.rows;
 		const topOverlay = this.#getTopmostVisibleOverlay();
 		const wantFullscreen = topOverlay?.options?.fullscreen === true;
-		const wantMouse = wantFullscreen && topOverlay.options?.mouseTracking !== false;
 		if (wantFullscreen && topOverlay) {
+			const wantMouse = topOverlay.options?.mouseTracking ?? typeof topOverlay.component.routeMouse === "function";
 			if (!this.#fullscreenActive) {
 				this.terminal.write(`\x1b[?1049h${wantMouse ? MOUSE_TRACKING_ON : ""}`);
 				setAlternateScreenActive(true);
@@ -1598,7 +1580,6 @@ export class TUI extends Container {
 		this.#fullscreenLines = [];
 		this.#fullscreenWidth = 0;
 		this.#fullscreenHeight = 0;
-		if (this.#imageInspector && !this.#stopped) this.terminal.write(MOUSE_TRACKING_ON);
 	}
 
 	/**
