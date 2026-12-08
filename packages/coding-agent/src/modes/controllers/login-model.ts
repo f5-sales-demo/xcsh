@@ -301,12 +301,17 @@ export function getLoginRecommendation(
 	const provider = canonicalizeOAuthProviderId(providerId);
 	const discovery = registry.getProviderDiscoveryState?.(provider);
 	if (discovery?.status !== "ok" || discovery.stale) return undefined;
-	if (provider === "kiro") {
+	if (provider === "kiro" || provider === "abliteration") {
 		const model = registry
 			.getAll()
 			.find(model => model.provider === provider && model.providerDefault && discovery.models.includes(model.id));
 		return model
-			? { provider, modelId: model.id, label: model.name, description: "Kiro service default" }
+			? {
+					provider,
+					modelId: model.id,
+					label: model.name,
+					description: provider === "kiro" ? "Kiro service default" : "Abliteration project default",
+				}
 			: undefined;
 	}
 	const choices = [

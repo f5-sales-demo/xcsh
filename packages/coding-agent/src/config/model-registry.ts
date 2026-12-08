@@ -1,10 +1,13 @@
 import * as path from "node:path";
 import {
+	ABLITERATION_ROUTE_IDS,
+	ABLITERATION_ROUTES,
 	type AnyModel,
 	type Api,
 	type AssistantMessageEventStream,
 	applyCodexInteractionMetadata,
 	applyGeneratedModelPolicies,
+	assertAbliterationModel,
 	type ClassifierModel,
 	type CodexContextTier,
 	type Context,
@@ -20,6 +23,7 @@ import {
 	googleGeminiCliModelManagerOptions,
 	googleVertexModelManagerOptions,
 	type ImageModel,
+	isAbliterationRoute,
 	kiroModelManagerOptions,
 	type Model,
 	type ModelManagerOptions,
@@ -1000,6 +1004,7 @@ export class ModelRegistry {
 	#registeredProviderSources: Set<string> = new Set();
 	#providerDiscoveryStates: Map<string, ProviderDiscoveryState> = new Map();
 	#lastCredentialSources: Map<string, ProviderCredentialSource> = new Map();
+	#abliterationRejectedCatalogs = new Map<string, string>();
 	#cacheDbPath?: string;
 	#suppressedSelectors: Map<string, number> = new Map();
 	#backgroundRefresh?: Promise<void>;
@@ -1134,7 +1139,7 @@ export class ModelRegistry {
 	}
 
 	refreshProvider(providerId: string, strategy: ModelRefreshStrategy = "online"): Promise<void> {
-		return this.refreshProviders([providerId], strategy);
+		return this.refreshProviders(isAbliterationRoute(providerId) ? ABLITERATION_ROUTE_IDS : [providerId], strategy);
 	}
 
 	refreshProviders(providerIds: readonly string[], strategy: ModelRefreshStrategy = "online"): Promise<void> {
@@ -1541,6 +1546,8 @@ export class ModelRegistry {
 				modelAllowlists.set(providerName, new Set(providerConfig.modelAllowlist));
 			}
 			if (providerConfig.picker) pickerMetadata.set(providerName, providerConfig.picker);
+			// Built-in Abliteration routes only use the authenticated vendor catalog.
+			if (isAbliterationRoute(providerName)) continue;
 			// Always set overrides when baseUrl/headers/apiKey/compat are present
 			if (providerConfig.baseUrl || providerConfig.headers || providerConfig.apiKey || providerConfig.compat) {
 				overrides.set(providerName, {
@@ -1584,7 +1591,7 @@ export class ModelRegistry {
 		}
 
 		return {
-			models: this.#parseModels(value),
+			models: this.#parseModels(value).filter(model => !isAbliterationRoute(model.provider)),
 			overrides,
 			modelOverrides: allModelOverrides,
 			modelAllowlists,
@@ -1627,6 +1634,7 @@ export class ModelRegistry {
 			...selectedDiscoverableProviders.map(provider => provider.provider),
 			...discovered.map(model => model.provider),
 			...successfulDiscoveryProviders,
+			...ABLITERATION_ROUTE_IDS.filter(provider => !providerFilter || providerFilter.has(provider)),
 		]);
 		const discoveredModels = this.#applyHardcodedModelPolicies(
 			discovered.map(model => {
@@ -1638,6 +1646,7 @@ export class ModelRegistry {
 				) {
 					return model;
 				}
+				if (isAbliterationRoute(model.provider)) return model;
 				const existing = this.find(model.provider, model.id);
 				if (existing) {
 					return {
@@ -1662,6 +1671,7 @@ export class ModelRegistry {
 		);
 		this.#models = this.#models.filter(model => {
 			if (!refreshed.has(model.provider)) return true;
+			if (isAbliterationRoute(model.provider)) return false;
 			const status = this.#providerDiscoveryStates.get(model.provider)?.status;
 			return (
 				status !== "ok" &&
@@ -1998,9 +2008,23 @@ export class ModelRegistry {
 					: {}),
 			});
 			const result = await manager.refresh(strategy);
-			const models = result.models.map(model =>
-				model.provider === options.providerId ? model : { ...model, provider: options.providerId },
-			);
+			const namespace = options.cacheNamespace ?? options.providerId;
+			if (isAbliterationRoute(options.providerId)) {
+				if (isProviderAuthenticationFailure(discoveryError)) {
+					this.#abliterationRejectedCatalogs.set(options.providerId, namespace);
+					writeModelCache(namespace, 0, [], false, this.#cacheDbPath);
+				} else if (this.#abliterationRejectedCatalogs.get(options.providerId) === namespace && result.stale) {
+					discoveryError = "Abliteration requires reauthentication. Run /login abliteration.";
+				} else {
+					this.#abliterationRejectedCatalogs.delete(options.providerId);
+				}
+			}
+			const rejected = isAbliterationRoute(options.providerId) && isProviderAuthenticationFailure(discoveryError);
+			const models = rejected
+				? []
+				: result.models.map(model =>
+						model.provider === options.providerId ? model : { ...model, provider: options.providerId },
+					);
 			const status: ProviderDiscoveryStatus = discoveryError
 				? isProviderAuthenticationFailure(discoveryError)
 					? "unauthenticated"
@@ -2543,6 +2567,8 @@ export class ModelRegistry {
 		const disabledProviders = getDisabledProviderIdsFromSettings();
 		return (
 			!disabledProviders.has(model.provider) &&
+			(!isAbliterationRoute(model.provider) ||
+				this.#providerDiscoveryStates.get(model.provider)?.status !== "unauthenticated") &&
 			(this.#keylessProviders.has(model.provider) || this.authStorage.hasAuth(model.provider))
 		);
 	}
@@ -2691,9 +2717,12 @@ export class ModelRegistry {
 
 	getDiscoverableProviders(): string[] {
 		const disabledProviders = getDisabledProviderIdsFromSettings();
-		return this.#discoverableProviders
-			.filter(provider => !disabledProviders.has(provider.provider))
-			.map(provider => provider.provider);
+		return [
+			...new Set([
+				...this.#discoverableProviders.map(provider => provider.provider),
+				...ABLITERATION_ROUTE_IDS.filter(provider => this.authStorage.hasAuth(provider)),
+			]),
+		].filter(provider => !disabledProviders.has(provider));
 	}
 
 	/** Configured and authenticated providers remain browsable even with an empty catalog. */
@@ -2702,6 +2731,7 @@ export class ModelRegistry {
 		return [
 			...new Set([
 				...this.#configuredProviderIds,
+				...ABLITERATION_ROUTE_IDS.filter(provider => this.authStorage.hasAuth(provider)),
 				...this.#discoverableProviders
 					.filter(
 						provider =>
@@ -2718,11 +2748,16 @@ export class ModelRegistry {
 	}
 
 	getProviderPickerMetadata(provider: string): ProviderPickerMetadata | undefined {
-		return this.#pickerMetadata.get(provider);
+		return (
+			this.#pickerMetadata.get(provider) ??
+			(isAbliterationRoute(provider)
+				? { groupId: "abliteration", groupLabel: "Abliteration", sectionLabel: ABLITERATION_ROUTES[provider].label }
+				: undefined)
+		);
 	}
 
 	getProviderAccessState(provider: string): ProviderAccessState {
-		const groupId = this.#pickerMetadata.get(provider)?.groupId;
+		const groupId = this.getProviderPickerMetadata(provider)?.groupId;
 		const discovery =
 			this.#providerDiscoveryStates.get(provider) ??
 			(groupId
@@ -2785,6 +2820,7 @@ export class ModelRegistry {
 	 * Get API key for a model.
 	 */
 	async getApiKey(model: Model<Api>, sessionId?: string): Promise<string | undefined> {
+		if (isAbliterationRoute(model.provider)) assertAbliterationModel(model);
 		if (this.#keylessProviders.has(model.provider)) {
 			return kNoAuth;
 		}
@@ -2799,6 +2835,8 @@ export class ModelRegistry {
 	 * Get API key for a provider (e.g., "openai").
 	 */
 	async getApiKeyForProvider(provider: string, sessionId?: string, baseUrl?: string): Promise<string | undefined> {
+		if (isAbliterationRoute(provider) && baseUrl)
+			assertAbliterationModel({ provider, api: ABLITERATION_ROUTES[provider].api, baseUrl });
 		if (this.#keylessProviders.has(provider)) {
 			return kNoAuth;
 		}
@@ -2865,6 +2903,8 @@ export class ModelRegistry {
 	 * If provider has oauth: registers OAuth provider for /login support.
 	 */
 	registerProvider(providerName: string, config: ProviderConfigInput, sourceId?: string): void {
+		if (isAbliterationRoute(providerName))
+			throw new Error(`Provider ${providerName} is a built-in Abliteration route.`);
 		if (config.streamSimple && !config.api) {
 			throw new Error(`Provider ${providerName}: "api" is required when registering streamSimple.`);
 		}

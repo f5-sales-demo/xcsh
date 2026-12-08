@@ -23,6 +23,8 @@ import type {
 } from "./types";
 import { xaiOAuth } from "./xai";
 
+// ZenMux (API key)
+export { loginAbliteration } from "./abliteration";
 /**
  * OAuth credential management for AI providers.
  *
@@ -145,7 +147,6 @@ export { loginVllm } from "./vllm";
 export { loginXiaomi } from "./xiaomi";
 // Z.AI (API key)
 export { loginZai } from "./zai";
-// ZenMux (API key)
 export { loginZenMux } from "./zenmux";
 
 const builtInOAuthProviders: OAuthProviderInfo[] = [
@@ -334,6 +335,12 @@ const builtInOAuthProviders: OAuthProviderInfo[] = [
 		available: true,
 	},
 	{
+		id: "abliteration",
+		name: "Abliteration",
+		available: true,
+		description: "Connect Chat Completions, Responses, and Messages with a single project API key.",
+	},
+	{
 		id: "zenmux",
 		name: "ZenMux",
 		available: true,
@@ -480,6 +487,7 @@ export async function refreshOAuthToken(
 		case "cloudflare-ai-gateway":
 		case "vercel-ai-gateway":
 		case "qwen-portal":
+		case "abliteration":
 		case "zenmux":
 		case "vllm":
 			// API keys / static bearer tokens don't expire, return as-is

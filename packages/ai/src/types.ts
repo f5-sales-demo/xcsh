@@ -146,6 +146,9 @@ export type KnownProvider =
 	| "synthetic"
 	| "cloudflare-ai-gateway"
 	| "huggingface"
+	| "abliteration"
+	| "abliteration-responses"
+	| "abliteration-messages"
 	| "litellm"
 	| "moonshot"
 	| "nvidia"
@@ -216,6 +219,8 @@ export interface DeferredHandle {
 export interface AnthropicRequestControls {
 	thinkingDisplay?: "summarized" | "omitted";
 	anthropicPrefixMismatchBehavior?: "drop_block" | "error";
+	/** Enable provider-side web fetch on the Abliteration Messages route. */
+	abliterationWebFetch?: { maxUses?: number };
 	outputFormat?: { type: "json_schema"; schema: Record<string, unknown> };
 	taskBudget?: { type: "tokens"; total: number; remaining?: number };
 	contextManagement?: { edits: Record<string, unknown>[] };

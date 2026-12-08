@@ -40,7 +40,7 @@ import type {
 	Usage,
 	WebCitation,
 } from "../types";
-import { isAnthropicOAuthToken, normalizeToolCallId, resolveCacheRetention } from "../utils";
+import { isAnthropicOAuthToken, isRecord, normalizeToolCallId, resolveCacheRetention } from "../utils";
 import { createAbortSourceTracker } from "../utils/abort";
 import { AssistantMessageEventStream } from "../utils/event-stream";
 import { finalizeErrorMessage, type RawHttpRequestDump, rewriteCopilotAuthError } from "../utils/http-inspector";
@@ -51,6 +51,15 @@ import { retryProviderRequest } from "../utils/provider-retry";
 import { attachRecoveryFailure } from "../utils/recovery";
 import { adaptSchemaForStrict } from "../utils/schema";
 import { ToolCallArgumentsStream } from "../utils/streaming-json";
+import {
+	abliterationError,
+	abliterationFailure,
+	abliterationFetch,
+	abliterationReasoning,
+	abliterationSessionHeaders,
+	assertAbliterationModel,
+	isAbliterationRoute,
+} from "./abliteration";
 import { type AnthropicAuthentication, resolveAnthropicAuthentication } from "./anthropic-authentication";
 import {
 	applyAnthropicControls,
@@ -757,17 +766,22 @@ export const streamAnthropic: StreamFunction<"anthropic-messages"> = (
 		let rawRequestDump: RawHttpRequestDump | undefined;
 		let activeAbortTracker = createAbortSourceTracker(options?.signal);
 
+		const abliteration = isAbliterationRoute(model.provider);
 		try {
+			if (abliteration) assertAbliterationModel(model);
 			validateAnthropicControls(options ?? {});
 			let client: Anthropic;
 			let isOAuthToken: boolean;
 
-			if (options?.client) {
+			if (options?.client && !abliteration) {
 				client = options.client;
 				isOAuthToken = false;
 			} else {
 				const apiKey =
-					options?.apiKey ?? (options?.authentication ? undefined : getEnvApiKey(model.provider)) ?? "";
+					options?.apiKey ??
+					(abliteration || !options?.authentication ? getEnvApiKey(model.provider) : undefined) ??
+					"";
+				if (abliteration && !apiKey) throw new Error("Abliteration requires reauthentication.");
 
 				const created = createClient(model, {
 					model,
@@ -792,13 +806,13 @@ export const streamAnthropic: StreamFunction<"anthropic-messages"> = (
 						...(model.compat?.supportsMidConvoToolChanges ? ["mid-conversation-tool-changes-2026-07-01"] : []),
 					],
 					stream: true,
-					interleavedThinking: options?.interleavedThinking ?? true,
-					headers: options?.headers,
+					interleavedThinking: abliteration ? false : (options?.interleavedThinking ?? true),
+					headers: abliteration ? abliterationSessionHeaders(options) : options?.headers,
 					dynamicHeaders: copilotDynamicHeaders?.headers,
-					isOAuth: options?.isOAuth,
-					authentication: options?.authentication,
-					fetch: options?.fetch,
-					providerSessionState: options?.providerSessionState,
+					isOAuth: abliteration ? false : options?.isOAuth,
+					authentication: abliteration ? undefined : options?.authentication,
+					fetch: abliteration ? abliterationFetch(options?.fetch) : options?.fetch,
+					providerSessionState: abliteration ? undefined : options?.providerSessionState,
 				});
 				client = created.client;
 				isOAuthToken = created.isOAuthToken;
@@ -813,7 +827,7 @@ export const streamAnthropic: StreamFunction<"anthropic-messages"> = (
 				params = replacementPayload as typeof params;
 			}
 			normalizeAnthropicCompactionParams(params);
-			const threadState = getAnthropicThreadState(model, baseUrl, options ?? {});
+			const threadState = abliteration ? undefined : getAnthropicThreadState(model, baseUrl, options ?? {});
 			let requestParams = threadState?.prepare(params) ?? params;
 			rawRequestDump = {
 				provider: model.provider,
@@ -872,7 +886,13 @@ export const streamAnthropic: StreamFunction<"anthropic-messages"> = (
 				try {
 					const { data: anthropicStream, response } = await retryProviderRequest(
 						() => anthropicRequest().withResponse(),
-						{ recovery: options?.recovery, signal: requestSignal },
+						{
+							recovery: options?.recovery,
+							signal: requestSignal,
+							...(abliteration
+								? { maxRetries: options?.maxRetries, maxRetryDelayMs: options?.maxRetryDelayMs }
+								: {}),
+						},
 					);
 					await options?.onResponse?.(
 						{ status: response.status, headers: Object.fromEntries(response.headers.entries()) },
@@ -1308,7 +1328,7 @@ export const streamAnthropic: StreamFunction<"anthropic-messages"> = (
 					if (
 						options?.recovery ||
 						activeAbortTracker.wasCallerAbort() ||
-						providerRetryAttempt >= PROVIDER_MAX_RETRIES ||
+						providerRetryAttempt >= (abliteration ? (options?.maxRetries ?? 0) : PROVIDER_MAX_RETRIES) ||
 						(!canReplayThread && !canRetryTransientEnvelopeFailure && !canRetryProviderFailure)
 					) {
 						throw streamFailure;
@@ -1349,8 +1369,16 @@ export const streamAnthropic: StreamFunction<"anthropic-messages"> = (
 			const firstEventTimeoutError = activeAbortTracker.getLocalAbortReason();
 			attachRecoveryFailure(output, firstEventTimeoutError ?? error);
 			output.stopReason = activeAbortTracker.wasCallerAbort() ? "aborted" : "error";
-			output.errorMessage = firstEventTimeoutError?.message ?? (await finalizeErrorMessage(error, rawRequestDump));
+			output.errorMessage =
+				firstEventTimeoutError?.message ?? (abliteration ? "" : await finalizeErrorMessage(error, rawRequestDump));
 			output.errorMessage = rewriteCopilotAuthError(output.errorMessage, error, model.provider);
+			if (abliteration) {
+				const failure = abliterationError(error);
+				output.providerFailureCode = failure.code;
+				output.errorMessage =
+					firstEventTimeoutError?.message ??
+					(output.stopReason === "aborted" ? "Request was aborted" : failure.message);
+			}
 			if (model.provider === "anthropic") {
 				output.errorMessage = rewriteAnthropicPermanentError(output.errorMessage);
 			}
@@ -1826,6 +1854,7 @@ function buildParams(
 	isOAuthToken: boolean,
 	options?: AnthropicOptions,
 ): MessageCreateParamsStreaming {
+	const abliteration = isAbliterationRoute(model.provider);
 	const initialTools = [...(context.tools ?? [])];
 	if (options?.cacheRetention === "long" && model.compat?.supportsLongCacheRetention === false)
 		throw new Error("Anthropic one-hour cache retention is unsupported by this route");
@@ -1858,7 +1887,7 @@ function buildParams(
 			? context.messages
 			: context.messages.filter(message => message.role !== "developer"),
 	};
-	const { cacheControl } = getCacheControl(baseUrl, options?.cacheRetention);
+	const { cacheControl } = getCacheControl(baseUrl, abliteration ? "none" : options?.cacheRetention);
 	const alwaysThinking = isAnthropicAlwaysThinkingModel(model);
 	const requestedToolChoice = model.compat?.supportsToolChoice === false ? undefined : options?.toolChoice;
 	const forcedToolChoice =
@@ -1906,7 +1935,7 @@ function buildParams(
 		}
 	}
 
-	if ((options?.thinkingEnabled || alwaysThinking) && model.reasoning) {
+	if (!abliteration && (options?.thinkingEnabled || alwaysThinking) && model.reasoning) {
 		const mode = model.thinking?.mode;
 		const requestedEffort = options?.reasoning;
 		const effort =
@@ -1933,7 +1962,8 @@ function buildParams(
 		}
 	}
 
-	if (options?.thinkingEnabled === false && model.reasoning && !alwaysThinking) params.thinking = { type: "disabled" };
+	if (!abliteration && options?.thinkingEnabled === false && model.reasoning && !alwaysThinking)
+		params.thinking = { type: "disabled" };
 	const metadataUserId = resolveAnthropicMetadataUserId(options?.metadata?.user_id, isOAuthToken);
 	if (metadataUserId) {
 		params.metadata = { user_id: metadataUserId };
@@ -1980,8 +2010,71 @@ function buildParams(
 			delete (tool as Anthropic.Messages.Tool & { cache_control?: unknown }).cache_control;
 	enforceCacheControlLimit(params, 4);
 	normalizeCacheControlTtlOrdering(params);
-
+	if (abliteration) {
+		const requested = options?.thinkingEnabled === false ? "none" : (options?.reasoning ?? options?.effort);
+		const { effort, hidden } = abliterationReasoning(model.id, requested, model.api);
+		if (effort === "none" || hidden) Object.assign(params, { thinking: false });
+		else if (effort) Object.assign(params, { output_config: { ...params.output_config, effort } });
+		if (options?.abliterationWebFetch) {
+			const maxUses = options.abliterationWebFetch.maxUses;
+			if (maxUses !== undefined && (!Number.isSafeInteger(maxUses) || maxUses < 1))
+				throw new Error("Abliteration web fetch maxUses must be a positive integer.");
+			// The vendor uses a dated tool ID outside the Anthropic SDK's union.
+			const tool = { type: "web_fetch_2025_03_05", name: "web_fetch", max_uses: maxUses };
+			Object.assign(params, { tools: [...(params.tools ?? []), tool] });
+		}
+	}
 	return params;
+}
+
+/** Count input tokens using the same Messages conversion as generation. */
+export async function countAbliterationMessageTokens(
+	model: Model<"anthropic-messages">,
+	context: Context,
+	options?: AnthropicOptions,
+): Promise<number> {
+	assertAbliterationModel(model);
+	const apiKey = options?.apiKey ?? getEnvApiKey(model.provider);
+	if (!apiKey) throw new Error("Abliteration requires reauthentication. Run /login abliteration.");
+	const {
+		model: id,
+		messages,
+		system,
+		tools,
+		tool_choice,
+		thinking,
+		output_config,
+	} = buildParams(model, model.baseUrl, context, false, options);
+	const timeout = AbortSignal.timeout(options?.timeoutMs ?? 30_000);
+	const response = await abliterationFetch(options?.fetch)(
+		`${model.baseUrl.replace(/\/$/, "")}/v1/messages/count_tokens`,
+		{
+			method: "POST",
+			headers: {
+				...abliterationSessionHeaders(options),
+				"x-api-key": apiKey,
+				"anthropic-version": "2023-06-01",
+				"content-type": "application/json",
+			},
+			body: JSON.stringify({
+				model: id,
+				messages,
+				system,
+				tools,
+				tool_choice,
+				thinking,
+				output_config,
+				context_management: options?.contextManagement,
+			}),
+			signal: options?.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
+		},
+	);
+	const result = await response.json().catch(() => undefined);
+	if (!response.ok) throw new Error(abliterationFailure(response.status, result).message);
+	const count = isRecord(result) ? result.input_tokens : undefined;
+	if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0)
+		throw new Error("Invalid Abliteration input token count.");
+	return count;
 }
 
 export function convertAnthropicMessages(

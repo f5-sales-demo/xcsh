@@ -1,0 +1,9 @@
+xcsh 25.6.0 on Ubuntu
+Verification level: executed-offline with synthetic model API responses and an isolated agent directory.
+A Bun preload blocked external requests and served the project model catalog and each transport's stream.
+bun run dev -- --list-models abliteration listed the three provider-qualified routes.
+A short streamed prompt selected each qualified Large v2 model and returned the expected fixture text.
+The focused provider and registry tests verified the masked prompt, shared key, catalog isolation,
+inference frames, stateless Responses continuation, search citations, web-fetch request and token count.
+Exit status: 0 for the source CLI checks and focused provider checks.
+The temporary CLI fixture, state and test credentials were removed.

@@ -12,6 +12,7 @@ export * from "./operation-catalog";
 export * from "./operations";
 export * from "./provider-details";
 export * from "./provider-models";
+export * from "./providers/abliteration";
 export * from "./providers/anthropic";
 export * from "./providers/azure-openai-responses";
 export * from "./providers/cursor";

@@ -2015,6 +2015,7 @@ export const SETTINGS_SCHEMA = {
 		type: "enum",
 		values: [
 			"auto",
+			"abliteration",
 			"openai",
 			"exa",
 			"brave",

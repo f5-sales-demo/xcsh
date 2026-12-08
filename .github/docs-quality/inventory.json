@@ -1376,6 +1376,15 @@
       "headings": [
         {
           "evidence": [
+            "abliteration-provider-5418"
+          ],
+          "legacyConceptIds": [],
+          "purpose": "Connect an Abliteration project and choose a transport based on its available features.",
+          "readerQuestion": "How do I connect Abliteration and choose an API route?",
+          "text": "How do I connect Abliteration?"
+        },
+        {
+          "evidence": [
             "source-authority",
             "candidate-cli",
             "offline-configuration",
@@ -1444,7 +1453,11 @@
         "packages/coding-agent/src/modes/components/model-selector.ts",
         "packages/coding-agent/src/modes/controllers/model-selection.ts",
         "scripts/local-vertex-credentials.ts",
-        "scripts/dev-vertex-credentials.ts"
+        "scripts/dev-vertex-credentials.ts",
+        "packages/ai/src/provider-models/abliteration.ts",
+        "packages/ai/src/providers/abliteration.ts",
+        "packages/coding-agent/src/web/search/providers/abliteration.ts",
+        "packages/coding-agent/test/abliteration-provider.test.ts"
       ]
     },
     {

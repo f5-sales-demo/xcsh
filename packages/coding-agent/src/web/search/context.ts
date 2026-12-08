@@ -1,4 +1,4 @@
-import type { Model } from "@f5-sales-demo/pi-ai";
+import { isAbliterationRoute, type Model } from "@f5-sales-demo/pi-ai";
 import type { Reasoning, ReasoningEffort } from "openai/resources/shared";
 import type { ModelRegistry } from "../../config/model-registry";
 import { parseModelString } from "../../config/model-resolver";
@@ -17,6 +17,7 @@ export interface SearchSessionContext {
 export interface HostedSearchContext {
 	model: Model;
 	apiKey: string;
+	sessionId?: string;
 	authMode: "oauth" | "api-key";
 	accountId?: string;
 	reasoning?: Reasoning;
@@ -28,6 +29,7 @@ export interface SearchExecution {
 	hosted?: HostedSearchContext;
 }
 export function searchAdapterForModel(model: Model): SearchProviderId {
+	if (isAbliterationRoute(model.provider)) return "abliteration";
 	if (model.api === "openai-codex-responses") return "codex";
 	if (model.api === "anthropic-messages") return "anthropic";
 	if (model.api === "openai-responses") return "openai";
@@ -70,7 +72,7 @@ export async function resolveSearchExecution(
 			throw new Error(`web_search.model "${reference}" is not a registered model. Check the model registry.`);
 		thinking = parsed.thinkingLevel ?? thinking;
 	}
-	const hostedPreference = ["openai", "codex", "anthropic"].includes(preference);
+	const hostedPreference = ["openai", "codex", "anthropic", "abliteration"].includes(preference);
 	if (preference !== "auto" && !hostedPreference) {
 		if (reference) throw new Error("web_search.model applies only to hosted search adapters.");
 		if (mode !== "live") throw new SearchProviderError(preference, `${preference} does not support ${mode} search.`);
@@ -82,7 +84,10 @@ export async function resolveSearchExecution(
 		throw new Error(
 			`providers.webSearch=${preference} is incompatible with the active model. Configure a compatible registered web_search.model.`,
 		);
-	if ((adapter === "openai" && mode === "indexed") || (adapter === "anthropic" && mode !== "live"))
+	if (
+		(adapter === "openai" && mode === "indexed") ||
+		((adapter === "anthropic" || adapter === "abliteration") && mode !== "live")
+	)
 		throw new SearchProviderError(adapter, `${adapter} does not support web_search.mode=${mode}.`);
 	const registry = session?.modelRegistry;
 	if (!registry)
@@ -91,7 +96,8 @@ export async function resolveSearchExecution(
 		);
 	model = { ...model, headers: model.headers ? { ...model.headers } : undefined };
 	const budgetSnapshot = session?.settings?.getGroup?.("thinkingBudgets");
-	const apiKey = await registry.getApiKey(model, session?.getSessionId?.() ?? undefined);
+	const sessionId = session?.getSessionId?.() ?? undefined;
+	const apiKey = await registry.getApiKey(model, sessionId);
 	if (!apiKey)
 		throw new SearchProviderError(
 			adapter,
@@ -111,6 +117,7 @@ export async function resolveSearchExecution(
 	const hosted: HostedSearchContext = {
 		model: { ...model, headers: model.headers ? { ...model.headers } : undefined },
 		apiKey,
+		sessionId,
 		authMode,
 		accountId: credential?.type === "oauth" ? credential.accountId : undefined,
 	};

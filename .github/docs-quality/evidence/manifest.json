@@ -544,6 +544,20 @@
       ],
       "receipt": ".github/docs-quality/evidence/herdr-acceptance-v1.txt",
       "receiptSha256": "decef45af1ffc0bfada14d3a3b3fb9b5203014cf454e1e6b90fceef500fe5795"
+    },
+    {
+      "cleanupResult": "isolated-cli-and-test-state-removed",
+      "command": "bun run dev -- --list-models abliteration and bun run dev -- -p --model ROUTE/abliterated-model-large-v2 --thinking off against isolated mock; focused Bun provider tests",
+      "exitStatus": 0,
+      "id": "abliteration-provider-5418",
+      "receipt": ".github/docs-quality/evidence/abliteration-provider-5418.txt",
+      "receiptSha256": "fadbb7eedd133d0a6c4e061ba9cfafeae17d8525264dbe291fd91b4eff2d29c8",
+      "sections": [
+        "docs/en/configure-secure/providers-routing.mdx#How do I connect Abliteration?"
+      ],
+      "sourceDigest": "825cdc826164b182741fc8a3d43c737f944945cf",
+      "verificationLevel": "executed-offline",
+      "xcshVersion": "25.6.0"
     }
   ],
   "schemaVersion": 1

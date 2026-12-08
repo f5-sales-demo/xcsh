@@ -189,7 +189,7 @@ async function executeSearch(
 				`${provider.label} is not configured. Configure this adapter or choose another explicitly.`,
 			);
 		if (execution.hosted) {
-			if (provider.id !== "anthropic" && params.blocked_domains?.length)
+			if (provider.id !== "anthropic" && provider.id !== "abliteration" && params.blocked_domains?.length)
 				throw new SearchProviderError(
 					provider.id,
 					`${provider.label} does not support blocked_domains. Use allowed_domains or include constraints in the query.`,

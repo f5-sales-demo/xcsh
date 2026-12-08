@@ -1,4 +1,5 @@
 import { resolveSearchExecution, type SearchSessionContext } from "./context";
+import { AbliterationSearchProvider } from "./providers/abliteration";
 import { AnthropicProvider } from "./providers/anthropic";
 import type { SearchProvider } from "./providers/base";
 import { BraveProvider } from "./providers/brave";
@@ -22,6 +23,7 @@ export { SearchProvider } from "./providers/base";
 
 const SEARCH_PROVIDERS: Record<SearchProviderId, SearchProvider> = {
 	openai: new OpenAIProvider(),
+	abliteration: new AbliterationSearchProvider(),
 	exa: new ExaProvider(),
 	brave: new BraveProvider(),
 	jina: new JinaProvider(),
@@ -39,6 +41,7 @@ const SEARCH_PROVIDERS: Record<SearchProviderId, SearchProvider> = {
 
 /** Adapter IDs for discovery and CLI help; automatic selection does not use this order. */
 export const SEARCH_PROVIDER_ORDER: SearchProviderId[] = [
+	"abliteration",
 	"openai",
 	"firecrawl",
 	"tavily",

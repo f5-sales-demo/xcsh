@@ -428,6 +428,7 @@ export function getExtraHelpText(): string {
   GITHUB_TOKEN               - GitHub Copilot (or GH_TOKEN, COPILOT_GITHUB_TOKEN)
 
   ${chalk.dim("# Additional LLM Providers")}
+  ABLITERATION_API_KEY       - Abliteration project API key (or ABLIT_KEY)
   AZURE_OPENAI_API_KEY       - Azure OpenAI models
   GROQ_API_KEY               - Groq models
   CEREBRAS_API_KEY           - Cerebras models
