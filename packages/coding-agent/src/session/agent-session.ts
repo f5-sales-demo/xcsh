@@ -913,9 +913,7 @@ export class AgentSession {
 			this.userInteractions.subscribe(event => {
 				this.sessionManager.appendCustomEntry("interaction-event", event);
 				void this.#emitSessionEvent({ type: "interaction", event });
-				this.#turnPhase.setOutstandingUserPrompts(
-					this.userInteractions.pending().filter(request => request.delivery !== "async").length,
-				);
+				if (event.interaction.delivery !== "async") this.#updateTurnAttention();
 			}),
 		);
 		const interactionEvents: import("./user-interactions").UserInteractionEvent[] = [];
@@ -1048,7 +1046,9 @@ export class AgentSession {
 
 	#invalidatePlanReview(): void {
 		this.#planInputRevision++;
+		const superseded = this.#settledPlan;
 		this.#settledPlan = undefined;
+		if (superseded) this.#publishPlanReview(false, superseded.turnId, true);
 		const plan = this.#publishedPlanId;
 		this.#publishedPlanId = undefined;
 		if (!plan) return;
@@ -1074,8 +1074,10 @@ export class AgentSession {
 			settled.inputRevision !== this.#planInputRevision ||
 			this.#lastReviewedPlanTurnId === settled.turnId ||
 			this.agent.hasQueuedMessages()
-		)
+		) {
+			this.#publishPlanReview(false, settled.turnId, true);
 			return;
+		}
 
 		const previous = this.conversationPlans.current;
 		const reviewedMarkdown =
@@ -1096,8 +1098,13 @@ export class AgentSession {
 			this.#publishedPlanId = plan.id;
 			this.#lastReviewedPlanTurnId = settled.turnId;
 			void this.#emitSessionEvent({ type: "plan_available", plan });
-			break;
+			return;
 		}
+		this.#publishPlanReview(false, settled.turnId);
+	}
+
+	dismissPlanReview(planId: string): void {
+		if (this.isPlanReviewAvailable(planId)) this.#invalidatePlanReview();
 	}
 
 	async decidePlan(planId: string, action: PlanAction): Promise<{ accepted: boolean }> {
@@ -1443,6 +1450,9 @@ export class AgentSession {
 	}
 
 	async #emitSessionEvent(event: AgentSessionEvent): Promise<Promise<unknown>[]> {
+		if (event.type === "plan_available" || event.type === "plan_resolved") {
+			this.#publishPlanReview(event.type === "plan_available", this.#turnPhase.current.turnId);
+		}
 		if (event.type === "message_update" || event.type === "turn_phase") {
 			this.#emit(event);
 			void this.#queueExtensionEvent(event);
@@ -1785,13 +1795,6 @@ export class AgentSession {
 				.find((message): message is AssistantMessage => message.role === "assistant");
 			const settle = () => {
 				if (eventTurnId !== this.#turnPhase.current.turnId) return;
-				this.#turnPhase.settle(
-					lastAssistant?.stopReason === "aborted"
-						? "aborted"
-						: lastAssistant?.stopReason === "error"
-							? "error"
-							: "stop",
-				);
 				if (
 					eventGeneration === this.#promptGeneration &&
 					this.#planModeState?.enabled &&
@@ -1799,8 +1802,15 @@ export class AgentSession {
 					!this.#handoffAbortController
 				) {
 					this.#settledPlan = { turnId: eventTurnId, inputRevision: planInputRevision, messages: event.messages };
-					void this.agent.waitForIdle().then(() => this.#publishSettledPlan());
 				}
+				this.#turnPhase.settle(
+					lastAssistant?.stopReason === "aborted"
+						? "aborted"
+						: lastAssistant?.stopReason === "stop"
+							? "stop"
+							: "error",
+				);
+				if (this.#settledPlan) void this.agent.waitForIdle().then(() => this.#publishSettledPlan());
 			};
 			if (turnSettlementListeners.length === 0) {
 				settle();
@@ -3106,8 +3116,36 @@ export class AgentSession {
 		}
 	}
 
+	#publishPlanReview(open: boolean, turnId: number, superseded?: boolean): void {
+		const event = { type: "plan_review" as const, turnId, open, superseded };
+		const emit = async () => {
+			await this.#extensionRunner?.emit(event);
+		};
+		const queued = this.#queuedExtensionEvents.then(emit, emit);
+		this.#queuedExtensionEvents = queued.catch(() => {});
+	}
+
+	#updateTurnAttention(): void {
+		const previous = this.#turnPhase.current;
+		const pending = this.userInteractions.pending().filter(request => request.delivery !== "async");
+		this.#turnPhase.setOutstandingUserPrompts(pending.length);
+		if (previous.phase === this.#turnPhase.current.phase) this.#publishTurnPhase(previous);
+	}
+
 	#publishTurnPhase(event: TurnPhaseEvent): void {
-		void this.#emitSessionEvent(event);
+		const waiting = this.userInteractions.pending().filter(request => request.delivery !== "async");
+		void this.#emitSessionEvent({
+			...event,
+			mode: this.#planModeState?.enabled ? "plan" : "default",
+			...(waiting.length > 0
+				? {
+						attentionReason: waiting.some(request => request.attentionReason === "approval")
+							? "approval"
+							: "question",
+					}
+				: {}),
+			...(this.#settledPlan?.turnId === event.turnId ? { planReviewPending: true } : {}),
+		});
 	}
 
 	notifyUserPrompt(type: "start" | "end", kind: UserPromptKind): void {

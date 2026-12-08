@@ -297,7 +297,10 @@ describe("herdr-reporter extension", () => {
 				);
 				expect(aborts).toBe(1);
 				expect(shutdowns).toBe(1);
-				await handlers.get("turn_phase")?.({ type: "turn_phase", turnId: 1, phase: "cancelled" }, ctx);
+				await handlers.get("turn_phase")?.(
+					{ type: "turn_phase", turnId: 1, phase: "cancelled", outcome: "interrupted" },
+					ctx,
+				);
 				expect(fs.readdirSync(directory).filter(file => file.endsWith(".sock"))).toEqual([]);
 			} finally {
 				await handlers.get("session_shutdown")?.({}, ctx);
@@ -785,7 +788,10 @@ describe("herdr-reporter extension", () => {
 				},
 				idleCtx,
 			);
-			await handlers.get("turn_phase")?.({ type: "turn_phase", phase: "idle", turnId: 41 }, idleCtx);
+			await handlers.get("turn_phase")?.(
+				{ type: "turn_phase", phase: "idle", turnId: 41, outcome: "succeeded" },
+				idleCtx,
+			);
 
 			await waitFor(() => herdr.received.filter(frame => frame.method === "pane.report_metadata").length >= 2);
 			const metadata = herdr.received.filter(frame => frame.method === "pane.report_metadata");
@@ -837,7 +843,10 @@ describe("herdr-reporter extension", () => {
 				},
 				ctx,
 			);
-			await handlers.get("turn_phase")?.({ type: "turn_phase", phase: "idle", turnId: 1 }, ctx);
+			await handlers.get("turn_phase")?.(
+				{ type: "turn_phase", phase: "idle", turnId: 1, outcome: "succeeded" },
+				ctx,
+			);
 
 			await waitFor(() => herdr.received.filter(frame => frame.method === "agent.turn.report").length === 3);
 			await waitFor(() => (entries.at(-1)?.data as { delivered?: boolean } | undefined)?.delivered === true);
@@ -1121,7 +1130,10 @@ describe("herdr-reporter extension", () => {
 				state: "safe_point",
 			});
 
-			await handlers.get("turn_phase")?.({ type: "turn_phase", phase: "cancelled", turnId: 1 }, ctx);
+			await handlers.get("turn_phase")?.(
+				{ type: "turn_phase", phase: "cancelled", turnId: 1, outcome: "interrupted" },
+				ctx,
+			);
 			const cancelled = herdr.received.find(
 				frame => frame.method === "agent.turn.report" && frame.params.state === "cancelled",
 			);
@@ -1522,7 +1534,15 @@ describe("herdr-reporter extension", () => {
 				await handlers.get("before_agent_start")?.({ type: "before_agent_start", prompt: "private" }, ctx);
 				await handlers.get("turn_phase")?.({ type: "turn_phase", phase: "submitting", turnId }, ctx);
 				await handlers.get("turn_phase")?.({ type: "turn_phase", phase: "awaiting_user", turnId }, ctx);
-				await handlers.get("turn_phase")?.({ type: "turn_phase", phase: terminal, turnId }, ctx);
+				await handlers.get("turn_phase")?.(
+					{
+						type: "turn_phase",
+						phase: terminal,
+						turnId,
+						outcome: terminal === "error" ? "failed" : "interrupted",
+					},
+					ctx,
+				);
 			}
 			await waitFor(() => herdr.received.filter(frame => frame.method === "agent.turn.report").length === 8);
 			const turns = herdr.received.filter(frame => frame.method === "agent.turn.report").map(frame => frame.params);
@@ -1564,7 +1584,10 @@ describe("herdr-reporter extension", () => {
 					},
 					idleCtx,
 				);
-				await handlers.get("turn_phase")?.({ type: "turn_phase", phase, turnId }, idleCtx);
+				await handlers.get("turn_phase")?.(
+					{ type: "turn_phase", phase, turnId, outcome: stopReason === "error" ? "failed" : "interrupted" },
+					idleCtx,
+				);
 			}
 
 			await waitFor(() => herdr.received.filter(frame => frame.method === "pane.report_metadata").length >= 4);
@@ -1577,6 +1600,50 @@ describe("herdr-reporter extension", () => {
 				{ xcsh_result: null, xcsh_turn_id: "52", xcsh_turn_status: "cancelled" },
 			]);
 			expect(JSON.stringify(herdr.received)).not.toContain("PRIVATE_PARTIAL_RESULT");
+		} finally {
+			await herdr.close();
+		}
+	});
+
+	it("keeps settled planning blocked until review closes and sends no result text in typed status", async () => {
+		const herdr = await startFakeHerdr({ capabilities: { pane_agent_lifecycle: 1 } });
+		try {
+			process.env.HERDR_PANE_ID = "w1:p1";
+			process.env.HERDR_SOCKET_PATH = herdr.socketPath;
+			const { pi, handlers } = makeMockPi();
+			herdrReporter(pi);
+			const turnId = 1;
+			await handlers.get("turn_phase")?.({ type: "turn_phase", turnId, mode: "plan", phase: "thinking" }, busyCtx);
+			await handlers.get("turn_phase")?.(
+				{ type: "turn_phase", turnId, mode: "plan", phase: "awaiting_user", attentionReason: "approval" },
+				busyCtx,
+			);
+			await handlers.get("agent_end")?.(
+				{
+					messages: [{ role: "assistant", stopReason: "stop", content: [{ type: "text", text: "PRIVATE_PLAN" }] }],
+				},
+				idleCtx,
+			);
+			await handlers.get("turn_phase")?.(
+				{ type: "turn_phase", turnId, mode: "plan", phase: "idle", outcome: "succeeded", planReviewPending: true },
+				idleCtx,
+			);
+			await handlers.get("plan_review")?.({ type: "plan_review", turnId, open: true }, idleCtx);
+			await handlers.get("plan_review")?.({ type: "plan_review", turnId, open: false }, idleCtx);
+			const reports = herdr.received
+				.filter(frame => frame.method === "pane.report_agent")
+				.map(frame => frame.params);
+			expect(reports.map(({ state, lifecycle }) => ({ state, lifecycle }))).toEqual([
+				{ state: "working", lifecycle: { mode: "plan", turn_id: "1" } },
+				{ state: "blocked", lifecycle: { mode: "plan", turn_id: "1", attention_reason: "approval" } },
+				{ state: "working", lifecycle: { mode: "plan", turn_id: "1" } },
+				{
+					state: "blocked",
+					lifecycle: { mode: "plan", turn_id: "1", attention_reason: "plan_review", outcome: "succeeded" },
+				},
+				{ state: "idle", lifecycle: { mode: "plan", turn_id: "1", outcome: "succeeded" } },
+			]);
+			expect(JSON.stringify(herdr.received)).not.toContain("PRIVATE_PLAN");
 		} finally {
 			await herdr.close();
 		}

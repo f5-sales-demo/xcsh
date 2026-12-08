@@ -802,7 +802,7 @@ export class ExtensionUiController {
 		promptKind: UserPromptKind = "select",
 	): Promise<string | undefined> {
 		return this.ctx.session.userInteractions.request(
-			{ kind: "select", title, options },
+			{ kind: "select", title, options, ...(promptKind === "confirm" ? { attentionReason: "approval" } : {}) },
 			(signal, complete) =>
 				this.#showHookSelector(title, options, { ...dialogOptions, signal }, promptKind, complete),
 			dialogOptions?.signal,

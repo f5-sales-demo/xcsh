@@ -263,8 +263,8 @@ export class EventController {
 					})
 					.then(async label => {
 						const action = PLAN_ACTIONS.find(action => planReviewLabels[action.id] === label);
-						if (!action) return;
-						await this.ctx.session.decidePlan(event.plan.id, action.id);
+						if (action) await this.ctx.session.decidePlan(event.plan.id, action.id);
+						else this.ctx.session.dismissPlanReview(event.plan.id);
 					})
 					.catch(error => this.ctx.showError(String(error)));
 				break;

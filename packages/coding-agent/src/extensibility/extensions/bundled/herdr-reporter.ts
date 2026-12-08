@@ -368,6 +368,22 @@ export default function herdrReporter(pi: ExtensionAPI): void {
 	let currentTurnId = 0;
 	let lastNormalizedEventKey: string | undefined;
 	let pendingSuccessfulResult: string | undefined;
+	let normalizedState: "idle" | "working" | "blocked" = "idle";
+	let turnMode: "plan" | "default" | undefined;
+	let turnOutcome: "succeeded" | "failed" | "interrupted" | undefined;
+	let attentionReason: "question" | "approval" | undefined;
+	let planReviewPending = false;
+	let planReviewOpen = false;
+	const resetLifecycle = () => {
+		currentTurnId = 0;
+		lastNormalizedEventKey = undefined;
+		normalizedState = "idle";
+		turnMode = undefined;
+		turnOutcome = undefined;
+		attentionReason = undefined;
+		planReviewPending = false;
+		planReviewOpen = false;
+	};
 	let pendingSemanticResult = "";
 	let activeSemanticTurn: PersistedTurn | undefined;
 	let semanticRevision = 0;
@@ -779,7 +795,7 @@ export default function herdrReporter(pi: ExtensionAPI): void {
 
 	const report = (state: "idle" | "working" | "blocked", message?: string, ctx?: ExtensionContext): Promise<void> => {
 		const sessionCtx = ctx ?? latestContext;
-		return send(REPORT_METHOD, {
+		const frame = {
 			pane_id: paneId,
 			source: HERDR_SOURCE,
 			agent: HERDR_AGENT_LABEL,
@@ -787,7 +803,33 @@ export default function herdrReporter(pi: ExtensionAPI): void {
 			...(message === undefined ? {} : { message }),
 			...(sessionCtx === undefined ? {} : sessionRefFromContext(sessionCtx)),
 			seq: seq++,
+		};
+		const socketPath = process.env.HERDR_SOCKET_PATH;
+		if (!socketPath) return send(REPORT_METHOD, frame);
+		const lifecycle = {
+			mode: turnMode,
+			attention_reason:
+				state === "blocked" ? (planReviewOpen ? "plan_review" : (attentionReason ?? "question")) : undefined,
+			turn_id: currentTurnId > 0 ? String(currentTurnId) : undefined,
+			outcome: planReviewPending ? undefined : turnOutcome,
+		};
+		return enqueue(async () => {
+			const client = getHerdrClient(socketPath);
+			await client.ensureProtocol();
+			await requestHerdrIdempotent(
+				client,
+				REPORT_METHOD,
+				client.capabilityVersion("pane_agent_lifecycle") === 1 ? { ...frame, lifecycle } : frame,
+			);
 		});
+	};
+
+	const reportNormalizedState = (ctx?: ExtensionContext): Promise<void> => {
+		if (planReviewOpen) return report("blocked", "plan review required", ctx);
+		if (attentionReason || normalizedState === "blocked") {
+			return report("blocked", attentionReason === "approval" ? "approval required" : "user input required", ctx);
+		}
+		return report(planReviewPending ? "working" : normalizedState, undefined, ctx);
 	};
 
 	const reportRecapAuthority = (ctx: ExtensionContext): Promise<void> => {
@@ -795,6 +837,7 @@ export default function herdrReporter(pi: ExtensionAPI): void {
 		if (!socketPath || getHerdrClient(socketPath).capabilityVersion("agent_recaps") !== 1) {
 			return Promise.resolve();
 		}
+		if (normalizedPhasesObserved) return reportNormalizedState(ctx);
 		return report(ctx.isIdle() ? "idle" : "working", undefined, ctx);
 	};
 
@@ -1100,16 +1143,14 @@ export default function herdrReporter(pi: ExtensionAPI): void {
 
 	pi.on("session_switch", async (event, ctx) => {
 		latestContext = ctx;
-		currentTurnId = 0;
-		lastNormalizedEventKey = undefined;
+		resetLifecycle();
 		await reportSession(ctx, event.reason);
 		await reportRecapAuthority(ctx);
 	});
 
 	pi.on("session_branch", async (_event, ctx) => {
 		latestContext = ctx;
-		currentTurnId = 0;
-		lastNormalizedEventKey = undefined;
+		resetLifecycle();
 		await reportSession(ctx, "fork");
 	});
 
@@ -1160,62 +1201,88 @@ export default function herdrReporter(pi: ExtensionAPI): void {
 		}
 	});
 
+	pi.on("plan_review", async event => {
+		if (event.turnId !== currentTurnId) return;
+		planReviewOpen = event.open;
+		planReviewPending = false;
+		if (event.superseded) turnOutcome = undefined;
+		await reportNormalizedState();
+	});
+
 	pi.on("turn_phase", async (event, ctx) => {
 		normalizedPhasesObserved = true;
 		if (event.turnId < currentTurnId) return;
-		const eventKey = `${event.turnId}:${event.phase}`;
+		const eventKey = [
+			event.turnId,
+			event.phase,
+			event.mode,
+			event.attentionReason,
+			event.outcome,
+			event.planReviewPending,
+		].join(":");
 		if (eventKey === lastNormalizedEventKey) return;
 		if (event.turnId > currentTurnId) {
 			currentTurnId = event.turnId;
+			turnOutcome = undefined;
+			planReviewPending = false;
+			planReviewOpen = false;
 			pendingSuccessfulResult = undefined;
 		}
 		lastNormalizedEventKey = eventKey;
-		const state =
+		turnMode = event.mode;
+		if (event.outcome) {
+			turnOutcome = event.outcome;
+			planReviewPending = event.planReviewPending === true;
+		}
+		attentionReason = event.attentionReason;
+		normalizedState =
 			event.phase === "awaiting_user"
 				? "blocked"
 				: event.phase === "submitting" || event.phase === "thinking" || event.phase === "tool_call"
 					? "working"
 					: "idle";
-		await report(state, event.phase === "awaiting_user" ? "user input required" : undefined);
+		const semanticResult = pendingSemanticResult;
+		const successfulResult = pendingSuccessfulResult;
+		await reportNormalizedState();
 		const turnStatus =
-			event.phase === "idle"
+			event.outcome === "succeeded"
 				? "completed"
-				: event.phase === "error"
+				: event.outcome === "failed"
 					? "failed"
-					: event.phase === "cancelled"
+					: event.outcome === "interrupted"
 						? "cancelled"
-						: event.phase === "awaiting_user"
+						: normalizedState === "blocked"
 							? "waiting_input"
-							: "working";
+							: normalizedState;
+		const socketPath = process.env.HERDR_SOCKET_PATH;
+		const typedStatus = socketPath && getHerdrClient(socketPath).capabilityVersion("pane_agent_lifecycle") === 1;
 		await reportMetadata({
-			state_labels: { [state]: event.phase },
+			state_labels: {
+				[normalizedState]: event.mode === "plan" && normalizedState === "working" ? "Planning" : event.phase,
+			},
 			tokens: {
 				xcsh_turn_id: String(event.turnId),
 				xcsh_turn_status: turnStatus,
-				xcsh_result: event.phase === "idle" ? (pendingSuccessfulResult ?? null) : null,
+				xcsh_result: !typedStatus && event.outcome === "succeeded" ? (successfulResult ?? null) : null,
 			},
 			ttl_ms: PHASE_LABEL_TTL_MS,
 		});
-		// Preserve queued native phases while holding the awaited execution hook;
-		// their semantic writes must not advance its advertised journal revision.
+		// Preserve queued native phases while holding the awaited execution hook.
 		if (acceptanceReleaseGate) await acceptanceReleaseGate;
 		if (acceptance?.shutdownPending) {
-			// Teardown can emit cancelled before session_shutdown. The genuine
-			// shutdown callback owns interruption settlement for this cutpoint.
-		} else if (event.phase === "idle") {
-			await finishSemanticTurn("completed", { result: pendingSemanticResult });
-		} else if (event.phase === "error") {
+			// The shutdown callback owns interruption settlement for this cutpoint.
+		} else if (event.outcome === "succeeded") {
+			await finishSemanticTurn("completed", { result: semanticResult });
+		} else if (event.outcome === "failed") {
 			await finishSemanticTurn("failed", { reason: "xcsh turn failed" });
-		} else if (event.phase === "cancelled") {
+		} else if (event.outcome === "interrupted") {
 			await finishSemanticTurn("cancelled", { reason: "xcsh turn cancelled" });
 		} else if (event.phase === "awaiting_user") {
 			await reportSemanticTurn("waiting_input", { reason: "user input required" });
-		} else {
+		} else if (normalizedState === "working") {
 			await reportSemanticTurn("working");
 		}
-		if (event.phase === "idle" || event.phase === "error" || event.phase === "cancelled") {
-			pendingSuccessfulResult = undefined;
-		}
+		if (event.outcome) pendingSuccessfulResult = undefined;
 		await reportSession(ctx);
 	});
 
