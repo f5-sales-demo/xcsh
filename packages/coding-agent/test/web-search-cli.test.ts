@@ -117,7 +117,7 @@ it("loads saved Abliteration credentials and discovers the requested search rout
 		});
 		expect(requests).toEqual(["/v1/models", "/v1/messages"]);
 		expect(stdout).toContain(receiptUrl);
-		expect(process.exitCode).toBeUndefined();
+		expect(process.exitCode ?? 0).toBe(0);
 	} finally {
 		setAgentDir(previousAgentDir);
 		if (previousAgentOverride === undefined) delete process.env.PI_CODING_AGENT_DIR;
