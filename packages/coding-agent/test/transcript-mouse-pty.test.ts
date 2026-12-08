@@ -1,0 +1,174 @@
+import { expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import xterm, { type Terminal } from "@xterm/headless";
+
+const CLI = resolve(import.meta.dir, "../src/cli.ts");
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+const TRANSCRIPT_MARKER = "Saved transcript mouse fixture";
+const ROWS = 24;
+const COLS = 100;
+
+async function withTranscript(run: (terminal: Terminal, send: (data: string) => void) => Promise<void>) {
+	const root = await mkdtemp(join(tmpdir(), "xcsh-transcript-mouse-"));
+	const terminal = new xterm.Terminal({ cols: COLS, rows: ROWS, allowProposedApi: true });
+	let keyboardReady = false;
+	// The CLI enables the xterm fallback after its initial input-probe window.
+	terminal.parser.registerCsiHandler({ prefix: ">", final: "m" }, params => {
+		if (params[0] === 4 && params[1] === 2) keyboardReady = true;
+		return false;
+	});
+	try {
+		const agentDir = join(root, "agent");
+		const sessionFile = join(root, "session.jsonl");
+		const id = crypto.randomUUID();
+		const timestamp = new Date().toISOString();
+		const image = { type: "image", mimeType: "image/png", data: PNG };
+		const entries = [
+			{ type: "session", version: 3, id, cwd: root, timestamp },
+			{
+				type: "message",
+				id: "00000001",
+				parentId: null,
+				timestamp,
+				message: {
+					role: "user",
+					timestamp: Date.now(),
+					content: [{ type: "text", text: TRANSCRIPT_MARKER }, image, image],
+				},
+			},
+		];
+		await mkdir(agentDir);
+		await Bun.write(
+			join(agentDir, "config.yml"),
+			'marketplace:\n  autoUpdate: "off"\nstartup:\n  checkUpdate: false\n',
+		);
+		// The configured model keeps onboarding out of the transcript. No turn is sent.
+		await Bun.write(
+			join(agentDir, "models.yml"),
+			JSON.stringify({
+				configVersion: 2,
+				providers: {
+					fixture: {
+						api: "openai-completions",
+						apiKey: "synthetic-fixture-key",
+						baseUrl: "http://127.0.0.1:1/v1",
+						models: [{ id: "mouse-fixture", name: "Mouse fixture" }],
+					},
+				},
+			}),
+		);
+		await Bun.write(sessionFile, `${entries.map(entry => JSON.stringify(entry)).join("\n")}\n`);
+		const child = Bun.spawn(
+			[
+				process.execPath,
+				CLI,
+				"--session",
+				sessionFile,
+				"--model",
+				"fixture/mouse-fixture",
+				"--no-extensions",
+				"--no-skills",
+				"--no-lsp",
+				"--no-tools",
+				"--no-memories",
+			],
+			{
+				cwd: root,
+				env: {
+					PATH: process.env.PATH,
+					HOME: root,
+					XDG_CONFIG_HOME: join(root, "config"),
+					XDG_CACHE_HOME: join(root, "cache"),
+					XDG_DATA_HOME: join(root, "data"),
+					XDG_STATE_HOME: join(root, "state"),
+					XDG_RUNTIME_DIR: root,
+					TERM: "xterm-256color",
+					PI_CODING_AGENT_DIR: agentDir,
+					XCSH_PROFILE_DISCOVERY: "0",
+				},
+				terminal: { cols: COLS, rows: ROWS, data: (_pty, bytes) => terminal.write(bytes) },
+			},
+		);
+		try {
+			const pty = child.terminal;
+			if (!pty) throw new Error("xcsh did not start with a PTY");
+			const send = (data: string) => {
+				pty.write(data);
+			};
+			const replies = terminal.onData(send);
+			try {
+				await waitFor(terminal, lines => keyboardReady && lines.some(line => line.includes(TRANSCRIPT_MARKER)));
+				await run(terminal, send);
+			} finally {
+				replies.dispose();
+			}
+		} finally {
+			if (child.exitCode === null) child.kill("SIGKILL");
+			await child.exited;
+			child.terminal?.close();
+		}
+	} finally {
+		terminal.dispose();
+		await rm(root, { recursive: true, force: true });
+	}
+}
+
+function viewport(terminal: Terminal): string[] {
+	const buffer = terminal.buffer.active;
+	return Array.from(
+		{ length: ROWS },
+		(_, row) => buffer.getLine(buffer.viewportY + row)?.translateToString(true) ?? "",
+	);
+}
+
+async function waitFor(terminal: Terminal, predicate: (lines: string[]) => boolean) {
+	const end = Date.now() + 15_000;
+	while (!predicate(viewport(terminal))) {
+		if (Date.now() >= end)
+			throw new Error(`Expected terminal state was not reached:\n${viewport(terminal).join("\n")}`);
+		await Bun.sleep(20);
+	}
+}
+
+// Bun's PTY support is POSIX-only.
+const ptyTest = test.skipIf(process.platform === "win32");
+
+ptyTest(
+	"the interactive transcript starts with mouse reporting off",
+	async () => {
+		await withTranscript(async terminal => {
+			expect(terminal.buffer.active.type).toBe("normal");
+			expect(terminal.modes.mouseTrackingMode).toBe("none");
+		});
+	},
+	30_000,
+);
+
+ptyTest(
+	"the image inspector owns mouse reporting until Escape returns to the transcript",
+	async () => {
+		await withTranscript(async (terminal, send) => {
+			send("\x1bi");
+			await waitFor(terminal, lines => lines.some(line => line.includes("› Image 1")));
+			expect(terminal.buffer.active.type).toBe("alternate");
+			expect(terminal.modes.mouseTrackingMode).toBe("any");
+
+			send("\x1b[<65;3;3M");
+			await waitFor(terminal, lines => lines.some(line => line.includes("› Image 2")));
+			send("\x1b[<0;3;3M");
+			await waitFor(terminal, lines => lines[0] === "Image 1");
+
+			send("\x1b");
+			await waitFor(terminal, lines => lines.some(line => line.includes("› Image 1")));
+			expect(terminal.modes.mouseTrackingMode).toBe("any");
+
+			send("\x1b");
+			await waitFor(terminal, lines => lines.some(line => line.includes(TRANSCRIPT_MARKER)));
+			expect(terminal.buffer.active.type).toBe("normal");
+			expect(terminal.modes.mouseTrackingMode).toBe("none");
+		});
+	},
+	30_000,
+);

@@ -18,7 +18,6 @@ interface InspectorOptions {
 	done: () => void;
 	external: (source: InspectableImage) => Promise<boolean>;
 	resolve?: (source: InspectableImage) => Promise<InspectableImage>;
-	direct?: boolean;
 	closed?: () => void;
 }
 
@@ -37,9 +36,7 @@ export class ImageInspector implements Component {
 	constructor(
 		private images: InspectableImage[],
 		private options: InspectorOptions,
-	) {
-		if (options.direct && images.length) void this.#inspect();
-	}
+	) {}
 
 	async #source(): Promise<InspectableImage | undefined> {
 		const image = this.images[this.#index];
@@ -82,7 +79,7 @@ export class ImageInspector implements Component {
 	handleInput(data: string): void {
 		if (this.#closed) return;
 		if (matchesKey(data, "escape") || matchesKey(data, "ctrl+c")) {
-			if (this.#view && !this.options.direct) {
+			if (this.#view) {
 				this.#view = false;
 				this.#generation++;
 				this.#image?.dispose();

@@ -1,5 +1,4 @@
 import { afterEach, beforeAll, describe, expect, it } from "bun:test";
-import { hitTestImage } from "@f5-sales-demo/pi-tui/components/image";
 import { CustomEditor } from "../src/modes/components/custom-editor";
 import { ImageDraft } from "../src/modes/components/image-draft";
 import { getEditorTheme, initTheme } from "../src/modes/theme/theme";
@@ -51,7 +50,7 @@ describe("managed image drafts", () => {
 		expect(draft.getImages()).toEqual([]);
 		expect(editor.getSnapshot().elements).toEqual([]);
 	});
-	it("keeps text thumbnail tiles clickable when graphics are disabled", async () => {
+	it("keeps draft images available for inspection when graphics are disabled", async () => {
 		const { editor } = create();
 		const draft = new ImageDraft(editor, {
 			autoResize: () => false,
@@ -62,9 +61,8 @@ describe("managed image drafts", () => {
 		drafts.push(draft);
 		editor.onChange = () => draft.synchronize();
 		await draft.attach(async () => source);
-		const rows = draft.render(20);
-		expect(hitTestImage(rows, 1, 2)?.data).toBe(source.data);
-		expect(hitTestImage(rows, 1, 8)).toBeUndefined();
+		expect(draft.render(20).join("\n")).toContain("│ PNG│");
+		expect(draft.getInspectionImages()).toMatchObject([{ image: source }]);
 		await draft.attach(async () => source);
 		await draft.attach(async () => source);
 		expect(draft.render(14).join("\n")).toContain("+2");

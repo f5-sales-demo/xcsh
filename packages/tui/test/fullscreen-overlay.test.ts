@@ -140,6 +140,58 @@ describe("fullscreen overlay lifecycle", () => {
 		tui.stop();
 	});
 
+	it("leaves mouse reporting off when a fullscreen overlay has no mouse handler", async () => {
+		const terminal = new RecordingTerminal();
+		const tui = new TUI(terminal);
+		tui.showOverlay(
+			{
+				render: () => ["KEYBOARD ONLY"],
+				invalidate: () => {},
+			},
+			{ fullscreen: true },
+		);
+		tui.start();
+		try {
+			await Bun.sleep(0);
+			const output = terminal.writes.join("");
+			expect(output).toContain("\x1b[?1049h");
+			expect(output).not.toContain("\x1b[?1006h");
+		} finally {
+			tui.stop();
+		}
+	});
+
+	it("restores mouse reporting for a retained fullscreen overlay after restart only", async () => {
+		const terminal = new RecordingTerminal();
+		const tui = new TUI(terminal);
+		const overlay = tui.showOverlay(new MouseComponent(), { fullscreen: true, mouseTracking: true });
+		tui.start();
+		try {
+			await Bun.sleep(0);
+			terminal.writes.length = 0;
+			tui.stop();
+			expect(terminal.writes.join("")).toContain("\x1b[?1006l\x1b[?1003l\x1b[?1000l\x1b[?1049l");
+
+			terminal.writes.length = 0;
+			tui.start();
+			await Bun.sleep(0);
+			expect(terminal.writes.join("")).toContain("\x1b[?1049h\x1b[?1000h\x1b[?1003h\x1b[?1006h");
+
+			terminal.writes.length = 0;
+			overlay.hide();
+			await Bun.sleep(0);
+			expect(terminal.writes.join("")).toContain("\x1b[?1006l\x1b[?1003l\x1b[?1000l\x1b[?1049l");
+
+			tui.stop();
+			terminal.writes.length = 0;
+			tui.start();
+			await Bun.sleep(0);
+			expect(terminal.writes.join("")).not.toMatch(/\x1b\[\?(?:1000|1003|1006|1049)h/);
+		} finally {
+			tui.stop();
+		}
+	});
+
 	it("repaints on width-only resize and preserves scrollback on exit", async () => {
 		const terminal = new RecordingTerminal();
 		const tui = new TUI(terminal);

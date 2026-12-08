@@ -281,7 +281,6 @@ export class ImageDraft implements Component {
 							: "│ …  │",
 						"╰────╯",
 					];
-			if (!graphics && preview) lines[0] = `\x1b]777;xcsh-image;${preview.getSource().id};6;3\x07${lines[0]}`;
 			const top = Math.max(0, Math.floor((3 - lines.length) / 2));
 			const left = graphics && preview ? Math.max(0, Math.floor((6 - preview.renderedColumns) / 2)) : 0;
 			for (let row = 0; row < 3; row++) {
