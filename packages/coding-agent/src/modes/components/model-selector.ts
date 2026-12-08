@@ -100,6 +100,13 @@ export interface ModelItem {
 	groupId?: string;
 }
 
+function modelRowLabel(item: ModelItem | CanonicalModelItem): string {
+	const name = getModelDisplayName(item.model);
+	return item.kind === "provider" && item.groupId === "abliteration" && item.sectionLabel
+		? `${item.sectionLabel} · ${name}`
+		: name;
+}
+
 interface CanonicalModelItem {
 	kind: "canonical";
 	id: string;
@@ -416,7 +423,7 @@ export class ModelSelectorComponent extends Container {
 					? "Reasoning"
 					: this.#menuStep === "context"
 						? "Context window"
-						: getModelDisplayName(selected.model);
+						: modelRowLabel(selected);
 			const labels =
 				this.#menuStep === "context"
 					? this.#contextActions(selected.model).map(action => action.label)
@@ -526,9 +533,9 @@ export class ModelSelectorComponent extends Container {
 					selectorRow(
 						wide
 							? showProvider
-								? [getModelDisplayName(item.model), getProviderDisplayName(item.provider), assignment]
-								: [getModelDisplayName(item.model), assignment]
-							: [getModelDisplayName(item.model)],
+								? [modelRowLabel(item), getProviderDisplayName(item.provider), assignment]
+								: [modelRowLabel(item), assignment]
+							: [modelRowLabel(item)],
 						wide ? widths : [inner - 2],
 						i === this.#selectedIndex,
 					),

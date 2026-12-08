@@ -30,8 +30,8 @@ the key against the project catalog. You can also set `ABLITERATION_API_KEY` or 
 `ABLIT_KEY`. When both are set, xcsh uses `ABLITERATION_API_KEY`. `/logout abliteration` removes
 the stored key. Clear the environment variables separately if you configured them.
 
-The **Abliteration** tab in `/model` shows ready, unlocked models from your project in three sections.
-Use a provider-qualified model ID to select a route in the CLI.
+The **Abliteration** tab in `/model` shows ready, unlocked models from your project. Each row starts
+with its transport name. Use a provider-qualified model ID to select a route in the CLI.
 
 | Route | API | Live web search |
 | --- | --- | --- |
@@ -48,7 +48,8 @@ All three routes support streaming, function tools, structured output, and image
 advertise image input. Responses sends conversation history with each request and sets
 `store: false`. Prompt caching is automatic, and xcsh sends a per-session affinity hint.
 Choosing **Off** on Large v2 uses low-effort reasoning with the trace hidden. Published project
-policies apply on all routes, and the project key goes only to `api.abliteration.ai`.
+policies apply on all routes, and the project key goes only to `api.abliteration.ai`. The organization
+must enable Abliteration web tools before these routes can search or fetch.
 
 In the pi-ai SDK, set `abliterationWebFetch: { maxUses: 1 }` to enable native web fetch on a
 Messages request. Use `countAbliterationMessageTokens(model, context, options)` on the same

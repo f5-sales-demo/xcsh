@@ -60,6 +60,14 @@ export function abliterationFailure(status?: number, error?: unknown): { code: s
 	const code = envelope.code ?? details.providerFailureCode ?? recovery.providerCode;
 	const type = envelope.type;
 	const message = typeof details.message === "string" ? details.message : "";
+	if (
+		code === "web_search_organization_disabled" ||
+		(status === 403 && /Web search is disabled for this organization/i.test(message))
+	)
+		return {
+			code: "web_search_organization_disabled",
+			message: "Abliteration web tools are disabled for this organization.",
+		};
 	if (code === "policy_evaluation_unavailable" || /\bpolicy_evaluation_unavailable\b/.test(message))
 		return {
 			code: "policy_evaluation_unavailable",

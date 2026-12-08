@@ -103,7 +103,7 @@ function generation(route: AbliterationRoute, withTool: boolean): Response {
 						},
 					],
 				}
-			: { content: text };
+			: { content: text, reasoning_content: "synthetic hidden trace" };
 		return sse(
 			[
 				{ id: "chat", choices: [{ index: 0, delta, finish_reason: null }] },
@@ -251,11 +251,9 @@ for (const route of ABLITERATION_ROUTE_IDS) {
 		expect(JSON.stringify(requests[1])).toContain("tool output fixture");
 		expect(JSON.stringify(requests[1])).toContain("json_schema");
 		if (route === "abliteration") {
-			expect(requests[1]).toMatchObject({
-				reasoning_effort: "low",
-				include_reasoning: false,
-				prompt_cache_key: "fixture-session",
-			});
+			expect(requests[0]).toMatchObject({ include_reasoning: false });
+			expect(requests[1]).toMatchObject({ reasoning_effort: "low", prompt_cache_key: "fixture-session" });
+			expect(requests[1]).not.toHaveProperty("include_reasoning");
 			expect(requests[1].messages.at(-1)).toMatchObject({ role: "tool", tool_call_id: call.id });
 		} else if (route === "abliteration-responses") {
 			expect(requests[1]).toMatchObject({ store: false, reasoning: { effort: "low" }, include_reasoning: false });
@@ -265,7 +263,10 @@ for (const route of ABLITERATION_ROUTE_IDS) {
 				output: "tool output fixture",
 			});
 		} else {
-			expect(requests[1]).toMatchObject({ thinking: false });
+			expect(requests[1]).toMatchObject({
+				thinking: { type: "adaptive", display: "omitted" },
+				output_config: { effort: "low" },
+			});
 			expect(requests[1].tools.at(-1)).toMatchObject({ type: "web_fetch_2025_03_05", max_uses: 1 });
 			expect(JSON.stringify(requests[1].messages)).toContain("tool_result");
 		}

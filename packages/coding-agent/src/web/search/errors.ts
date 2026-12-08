@@ -64,6 +64,8 @@ function matchFieldPattern(text: string): RegExpMatchArray | null {
 
 export function parseWebSearchError(input: unknown): WebSearchError {
 	if (input instanceof SearchProviderError) {
+		if (input.provider === "abliteration" && input.status !== undefined)
+			return { status: input.status, userMessage: input.message, raw: input };
 		if (input.status === 401 || input.status === 403) {
 			return {
 				status: input.status,

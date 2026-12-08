@@ -162,7 +162,12 @@ export class AbliterationSearchProvider extends SearchProvider {
 						user_location: location,
 					},
 				],
-				...(hidden ? { thinking: false } : effort ? { output_config: { effort } } : {}),
+				...(effort === "none"
+					? { thinking: { type: "disabled" } }
+					: {
+							...(effort ? { output_config: { effort } } : {}),
+							...(hidden ? { thinking: { type: "adaptive", display: "omitted" } } : {}),
+						}),
 				max_tokens: params.maxOutputTokens ?? Math.min(8192, model.maxTokens),
 			};
 		}

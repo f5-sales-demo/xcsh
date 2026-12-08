@@ -558,6 +558,20 @@
       "sourceDigest": "825cdc826164b182741fc8a3d43c737f944945cf",
       "verificationLevel": "executed-offline",
       "xcshVersion": "25.6.0"
+    },
+    {
+      "cleanupResult": "temporary project key revoked and independently rejected by the API; shared local logout verified",
+      "command": "Ubuntu bun run dev in Herdr and bun run dev -p --model ROUTE/MODEL for all 12 qualified model routes",
+      "exitStatus": 0,
+      "id": "abliteration-live-5418",
+      "receipt": ".github/docs-quality/evidence/abliteration-live-5418.txt",
+      "receiptSha256": "cb41f8d2893e83e14981837794a5c9fedfe05b545e7cecdaf0fef325e3e82803",
+      "sections": [
+        "docs/en/configure-secure/providers-routing.mdx#How do I connect Abliteration?"
+      ],
+      "sourceDigest": "aa5f440e0f3899456551f6f06a11d9d67293e55c",
+      "verificationLevel": "executed-live",
+      "xcshVersion": "25.6.0"
     }
   ],
   "schemaVersion": 1

@@ -1007,6 +1007,15 @@ export const streamAnthropic: StreamFunction<"anthropic-messages"> = (
 									partial: output,
 								});
 							} else if (event.content_block.type === "thinking") {
+								if (
+									abliteration &&
+									abliterationReasoning(
+										model.id,
+										options?.thinkingEnabled === false ? "none" : (options?.reasoning ?? options?.effort),
+										model.api,
+									).hidden
+								)
+									continue;
 								const block: Block = {
 									type: "thinking",
 									thinking: "",
@@ -2013,8 +2022,12 @@ function buildParams(
 	if (abliteration) {
 		const requested = options?.thinkingEnabled === false ? "none" : (options?.reasoning ?? options?.effort);
 		const { effort, hidden } = abliterationReasoning(model.id, requested, model.api);
-		if (effort === "none" || hidden) Object.assign(params, { thinking: false });
-		else if (effort) Object.assign(params, { output_config: { ...params.output_config, effort } });
+		if (effort === "none") params.thinking = { type: "disabled" };
+		else if (effort) {
+			Object.assign(params, { output_config: { ...params.output_config, effort } });
+			if (hidden || options?.thinkingDisplay === "omitted")
+				params.thinking = { type: "adaptive", display: "omitted" };
+		}
 		if (options?.abliterationWebFetch) {
 			const maxUses = options.abliterationWebFetch.maxUses;
 			if (maxUses !== undefined && (!Number.isSafeInteger(maxUses) || maxUses < 1))

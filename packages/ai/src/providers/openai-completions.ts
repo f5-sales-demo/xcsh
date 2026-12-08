@@ -240,6 +240,7 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions"> = (
 		const { requestAbortController, requestSignal } = abortTracker;
 
 		const abliteration = isAbliterationRoute(model.provider);
+		const hideReasoning = abliteration && abliterationReasoning(model.id, options?.reasoning, model.api).hidden;
 		try {
 			if (abliteration) assertAbliterationModel(model);
 			const apiKey = options?.apiKey || getEnvApiKey(model.provider) || "";
@@ -454,6 +455,13 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions"> = (
 				if (abliteration && "error" in chunk) {
 					const failure = abliterationFailure(undefined, chunk);
 					throw Object.assign(new Error(failure.message), { code: failure.code });
+				}
+				if (hideReasoning && Array.isArray(chunk.choices)) {
+					for (const { delta } of chunk.choices) {
+						if (delta)
+							for (const field of ["reasoning_content", "reasoning", "reasoning_text", "reasoning_details"])
+								Reflect.deleteProperty(delta, field);
+					}
 				}
 				await options?.onProviderStreamEvent?.(chunk, model);
 
@@ -970,7 +978,10 @@ function buildParams(
 
 	if (isAbliterationRoute(model.provider)) {
 		const { effort, hidden } = abliterationReasoning(model.id, options?.reasoning, model.api);
-		Object.assign(params, { reasoning_effort: effort, ...(hidden ? { include_reasoning: false } : {}) });
+		// Large v2 drops the whole answer when JSON schema output and server-side trace hiding are combined.
+		// The stream adapter removes the trace locally for that combination.
+		const hideOnServer = hidden && !(effort === "low" && options?.outputFormat);
+		Object.assign(params, { reasoning_effort: effort, ...(hideOnServer ? { include_reasoning: false } : {}) });
 		if (options?.sessionId) params.prompt_cache_key = options.sessionId;
 		if (options?.outputFormat)
 			params.response_format = {

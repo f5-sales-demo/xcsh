@@ -1,5 +1,12 @@
 import { beforeAll, describe, expect, it, vi } from "bun:test";
-import { createThinkingConfig, Effort, type Model, ReasoningEffort } from "@f5-sales-demo/pi-ai";
+import {
+	ABLITERATION_ROUTE_IDS,
+	ABLITERATION_ROUTES,
+	createThinkingConfig,
+	Effort,
+	type Model,
+	ReasoningEffort,
+} from "@f5-sales-demo/pi-ai";
 import { type TUI, visibleWidth } from "@f5-sales-demo/pi-tui";
 import type { ModelRegistry, ProviderDiscoveryState } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
@@ -294,6 +301,43 @@ function selectorHarness(
 }
 
 describe("provider-tab model selector", () => {
+	it("distinguishes identical Abliteration model names by transport in the picker", async () => {
+		const models = ABLITERATION_ROUTE_IDS.map(provider =>
+			model(provider, "abliterated-model-large-v2", {
+				name: "Abliterated Large v2",
+				api: ABLITERATION_ROUTES[provider].api,
+			}),
+		);
+		const registry = {
+			authStorage: { hasAuth: () => true },
+			refresh: vi.fn(async () => undefined),
+			refreshProvider: vi.fn(async () => undefined),
+			getError: () => undefined,
+			getAll: () => models,
+			getAvailable: () => models,
+			getProviderDiscoveryState: (provider: string) => state(provider),
+			getProviderPickerMetadata: (provider: keyof typeof ABLITERATION_ROUTES) => ({
+				groupId: "abliteration",
+				groupLabel: "Abliteration",
+				sectionLabel: ABLITERATION_ROUTES[provider].label,
+			}),
+		} as unknown as ModelRegistry;
+		const selector = new ModelSelectorComponent(
+			{ requestRender: vi.fn() } as unknown as TUI,
+			models[0],
+			Settings.isolated({}),
+			registry,
+			[],
+			vi.fn(),
+			() => {},
+			{ temporaryOnly: true },
+		);
+		for (const width of [80, 120]) {
+			const rendered = Bun.stripANSI(selector.render(width).join("\n"));
+			for (const route of ABLITERATION_ROUTE_IDS)
+				expect(rendered).toContain(`${ABLITERATION_ROUTES[route].label} · Abliterated Large v2`);
+		}
+	});
 	for (const width of [40, 100]) {
 		it(`pages complete selected-model details and provider errors at width ${width}`, async () => {
 			const provider = "synthetic-provider-with-a-long-identifier";

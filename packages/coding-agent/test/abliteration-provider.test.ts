@@ -7,6 +7,7 @@ import { ModelRegistry } from "../src/config/model-registry";
 import { buildProviderModelGroups } from "../src/modes/components/model-selector";
 import { AuthStorage } from "../src/session/auth-storage";
 import { resolveSearchExecution } from "../src/web/search/context";
+import { runSearchQuery } from "../src/web/search/index";
 import { getSearchProvider } from "../src/web/search/provider";
 
 const projectKey = "ak_project_fixture_1";
@@ -292,6 +293,24 @@ test("Abliteration hosted search uses the active route, keeps citations and chec
 			expect(response.citations?.[0]).toMatchObject(source);
 		}
 		expect(requested).toEqual(["/v1/chat/completions", "/v1/responses", "/v1/messages"]);
+		fetchMock.mockResolvedValueOnce(
+			Response.json(
+				{
+					error: {
+						code: "web_search_organization_disabled",
+						type: "permission_error",
+						message: "Web search is disabled for this organization.",
+					},
+				},
+				{ status: 403 },
+			),
+		);
+		const blocked = await runSearchQuery({ query: "Find IANA example domains." }, undefined, {
+			getModel: () => registry.find("abliteration", catalogModel.id),
+			modelRegistry: registry,
+		});
+		expect(blocked.isError).toBe(true);
+		expect(blocked.details.error).toBe("Abliteration web tools are disabled for this organization.");
 	} finally {
 		fetchMock.mockRestore();
 		auth.close();
