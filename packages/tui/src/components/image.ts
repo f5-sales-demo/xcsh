@@ -11,7 +11,7 @@ import {
 	TERMINAL,
 } from "../terminal-capabilities";
 import type { Component } from "../tui";
-import { truncateToWidth, visibleWidth } from "../utils";
+import { truncateToWidth } from "../utils";
 
 export interface ImageTheme {
 	fallbackColor: (str: string) => string;
@@ -39,7 +39,6 @@ let counter = 0;
 const images = new Map<number, WeakRef<Image>>();
 let readyCallback: (() => void) | undefined;
 let releaseCallback: ((sequence: string) => void) | undefined;
-export const IMAGE_MARKER = /\x1b\]777;xcsh-image;(\d+);(\d+);(\d+)\x07/g;
 
 export function inspectionImages(): InspectionImage[] {
 	const result: InspectionImage[] = [];
@@ -49,23 +48,6 @@ export function inspectionImages(): InspectionImage[] {
 		else images.delete(id);
 	}
 	return result;
-}
-
-export function imageForInspection(id: number): InspectionImage | undefined {
-	return images.get(id)?.deref()?.getSource();
-}
-
-export function hitTestImage(lines: string[], row: number, col: number): InspectionImage | undefined {
-	for (let index = 0; index <= row && index < lines.length; index++) {
-		const line = lines[index] ?? "";
-		for (const match of line.matchAll(IMAGE_MARKER)) {
-			const left = visibleWidth(line.slice(0, match.index));
-			if (row < index + Number(match[3]) && col >= left && col < left + Number(match[2])) {
-				return imageForInspection(Number(match[1]));
-			}
-		}
-	}
-	return undefined;
 }
 
 export function setImageLifecycleCallbacks(ready: () => void, release: (sequence: string) => void): () => void {
@@ -205,7 +187,6 @@ export class Image implements Component {
 					),
 				),
 			];
-		lines[0] = `\x1b]777;xcsh-image;${this.#id};${this.#renderedColumns};${lines.length}\x07${lines[0] ?? ""}`;
 		lines[lines.length - 1] += `\x1b]777;xcsh-image-frame;${this.#id};${this.#revision}\x07`;
 		return lines;
 	}
