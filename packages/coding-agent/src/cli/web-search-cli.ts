@@ -8,7 +8,7 @@ import { AuthStorage, completeSimple } from "@f5-sales-demo/pi-ai";
 import { APP_NAME, getAgentDbPath, prompt } from "@f5-sales-demo/pi-utils";
 import chalk from "chalk";
 import { ModelRegistry } from "../config/model-registry";
-import { parseModelString, resolveModelRoleValue } from "../config/model-resolver";
+import { getDefaultModelRefreshProvider, parseModelString, resolveModelRoleValue } from "../config/model-resolver";
 import { resolveConfigValue } from "../config/resolve-config-value";
 import { Settings } from "../config/settings";
 import { initTheme, theme } from "../modes/theme/theme";
@@ -128,17 +128,22 @@ export async function synthesizeResponse(
 	);
 }
 
-async function createSearchContext(): Promise<SearchSessionContext & { close(): void }> {
+async function createSearchContext(searchModel?: string): Promise<SearchSessionContext & { close(): void }> {
 	const settings = await Settings.init({ cwd: process.cwd() });
 	const authStorage = await AuthStorage.create(getAgentDbPath(), { configValueResolver: resolveConfigValue });
 	try {
+		await authStorage.reload();
 		const modelRegistry = new ModelRegistry(authStorage, undefined, {
 			getProviderOrder: () => settings.get("modelProviderOrder"),
 			getOpenAIContextTier: () => settings.get("providers.openaiContextTier"),
 			getLiteLLMContextTier: () => settings.get("providers.litellmContextTier"),
 		});
 		await modelRegistry.refresh("offline");
-		const selected = resolveModelRoleValue(settings.getModelRole("default"), modelRegistry.getAvailable(), {
+		const defaultRole = settings.getModelRole("default");
+		const requestedModel = searchModel ?? settings.get("web_search.model") ?? defaultRole;
+		const refreshProvider = getDefaultModelRefreshProvider(requestedModel, modelRegistry);
+		if (refreshProvider) await modelRegistry.refreshProvider(refreshProvider, "online-if-uncached");
+		const selected = resolveModelRoleValue(defaultRole, modelRegistry.getAvailable(), {
 			settings,
 			modelRegistry,
 		});
@@ -191,7 +196,7 @@ export async function runSearchCommand(cmd: SearchCommandArgs): Promise<void> {
 		limit: cmd.limit,
 	};
 
-	const session = await createSearchContext();
+	const session = await createSearchContext(cmd.searchModel);
 	try {
 		const result = await runSearchQuery(params, undefined, session);
 		const component = renderSearchResult(result, { expanded: cmd.expanded, isPartial: false }, theme, {
