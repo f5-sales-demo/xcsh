@@ -3,7 +3,11 @@ import { ABLITERATION_CONSOLE } from "../../providers/abliteration";
 import type { OAuthLoginCallbacks } from "./types";
 
 export async function loginAbliteration(options: OAuthLoginCallbacks): Promise<string> {
-	options.onAuth({ url: ABLITERATION_CONSOLE, instructions: "Create or copy an Abliteration project API key" });
+	options.onAuth({
+		url: ABLITERATION_CONSOLE,
+		kind: "api-key",
+		instructions: "Create or copy an Abliteration project API key in your browser.",
+	});
 	const key = (
 		await options.onPrompt({
 			message: "Paste your Abliteration project API key",

@@ -78,7 +78,8 @@ export type OAuthAuthInfo = {
 	/** Optional URL opened automatically when it differs from the displayed URL. */
 	openUrl?: string;
 	instructions?: string;
-	kind?: "browser" | "device";
+	/** API-key dashboards are shown as manual links. */
+	kind?: "browser" | "device" | "api-key";
 	userCode?: string;
 	expiresInSeconds?: number;
 };

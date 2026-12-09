@@ -414,7 +414,7 @@ export class ModelSelectorComponent extends Container {
 		let purpose = "";
 		let footer = [
 			[selectorNavigationHint("choose"), "Tab: provider"].filter(Boolean).join(" · "),
-			`Ctrl+R: refresh${this.#onLogin ? " · Ctrl+L: providers" : ""} · ${selectorCancelHint(searching ? "clear search" : "back")}`,
+			`Ctrl+R: refresh${this.#onLogin ? " · Ctrl+L: add provider" : ""} · ${selectorCancelHint(searching ? "clear search" : "back")}`,
 		];
 		if (this.#isMenuOpen && selected) {
 			details.push(...wrapTextWithAnsi(selected.selector, inner));

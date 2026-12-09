@@ -7,6 +7,7 @@ import {
 	getOAuthProviders,
 	getOpenAICodexLoginMethods,
 	loginLiteLLM,
+	type OAuthAuthInfo,
 	type OAuthPrompt,
 	type OAuthProvider,
 } from "@f5-sales-demo/pi-ai";
@@ -1975,10 +1976,11 @@ export class SelectorController {
 		const manualInput = this.ctx.oauthManualInput;
 		const useManualInput =
 			CALLBACK_SERVER_PROVIDERS.has(providerId as OAuthProvider) || providerId === "openai-codex";
-		const shouldOpenBrowser = providerId !== "openai-codex" || openAICodexMethod === "browser";
+		const shouldOpenBrowser =
+			!isHeadlessTerminal(process.env) && (providerId !== "openai-codex" || openAICodexMethod === "browser");
 		let endAuthorizationWait: (() => void) | undefined;
 		let authorizationUrl: string | undefined;
-		let authorizationKind: "browser" | "device" = "browser";
+		let authorizationKind: OAuthAuthInfo["kind"] = "browser";
 
 		const abort = new AbortController();
 		let closeAuthFrame: (() => void) | undefined;
@@ -2034,13 +2036,7 @@ export class SelectorController {
 		const loginCallbacks = {
 			signal: abort.signal,
 			method: openAICodexMethod,
-			onAuth: (info: {
-				url: string;
-				openUrl?: string;
-				instructions?: string;
-				kind?: "browser" | "device";
-				userCode?: string;
-			}) => {
+			onAuth: (info: OAuthAuthInfo) => {
 				authorizationUrl = safeRecoveryUrl(info.url);
 				authorizationKind = info.kind ?? "browser";
 				if (useManualInput) {
@@ -2050,17 +2046,29 @@ export class SelectorController {
 				const frame = showAuthFrame();
 				frame.content.clear();
 				if (info.kind === "device" && info.userCode) presentDeviceCode(frame.content, info.url, info.userCode);
-				else presentAuthLink(frame.content, info.url);
+				else presentAuthLink(frame.content, info.url, { showUrl: info.kind === "api-key" });
 				if (info.instructions) frame.content.addChild(new Text(theme.fg("muted", info.instructions), 0, 0));
 				if (info.kind !== "device" && authorizationUrl)
 					frame.content.addChild(
-						new Text(theme.fg("dim", "Type c at the prompt to copy the exact sign-in URL."), 0, 0),
+						new Text(
+							theme.fg(
+								"dim",
+								info.kind === "api-key"
+									? "Type c at the prompt to copy the Console URL."
+									: "Type c at the prompt to copy the exact sign-in URL.",
+							),
+							0,
+							0,
+						),
 					);
 				if (useManualInput) frame.content.addChild(new Text(theme.fg("dim", MANUAL_LOGIN_TIP), 0, 0));
 				this.ctx.ui.requestRender();
-				if (shouldOpenBrowser)
+				if (shouldOpenBrowser && info.kind !== "api-key")
 					void this.#launchHttpUrl(info.openUrl ?? info.url).then(result => {
-						if (!result.ok) this.ctx.showWarning(`Could not open the sign-in page: ${result.error}`);
+						if (!result.ok)
+							this.ctx.showWarning(
+								"Could not open the browser. Open the sign-in link above or type c to copy it.",
+							);
 					});
 				endAuthorizationWait ??= this.#beginPromptSignal("input");
 			},
@@ -2203,7 +2211,10 @@ export class SelectorController {
 							if (!isHeadlessTerminal(runtime.environment)) {
 								const launch = this.#launchHttpUrl(info.url);
 								void launch.then(result => {
-									if (!result.ok) this.ctx.showWarning(`Could not open the sign-in page: ${result.error}`);
+									if (!result.ok)
+										this.ctx.showWarning(
+											"Could not open the browser. Open the sign-in link above or run /login copy.",
+										);
 								});
 							}
 							this.ctx.ui.requestRender();

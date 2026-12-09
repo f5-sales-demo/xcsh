@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it, spyOn, vi } from "bun:test";
 import { AuthCredentialStore, AuthStorage } from "@f5-sales-demo/pi-ai";
 import { setTerminalHyperlinks, TERMINAL } from "@f5-sales-demo/pi-tui";
 import { SelectorController } from "../../../src/modes/controllers/selector-controller";
+import { isHeadlessTerminal } from "../../../src/modes/controllers/vertex-login-flow";
 import { OAuthManualInputManager } from "../../../src/modes/oauth-manual-input";
 import { initTheme } from "../../../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../../../src/modes/types";
@@ -322,11 +323,73 @@ describe("SelectorController Google Antigravity login", () => {
 			expect(visible).toContain("Finish the provider instructions.");
 			expect(visible).toContain("Tip: You can complete pairing with /login <redirect URL>.");
 			expect(visible).not.toContain(LONG_AUTH_URL);
-			expect(openInBrowser).toHaveBeenCalledTimes(1);
-			expect(openInBrowser).toHaveBeenCalledWith(LONG_AUTH_URL);
+			expect(openInBrowser.mock.calls).toEqual(isHeadlessTerminal(process.env) ? [] : [[LONG_AUTH_URL]]);
 			copy.mockRestore();
 		});
 	}
+});
+
+describe("SelectorController browser launch policy", () => {
+	it.each([
+		{ provider: "abliteration", kind: "api-key", headless: true, opens: false },
+		{ provider: "abliteration", kind: "api-key", headless: false, opens: false },
+		{ provider: "anthropic", kind: "browser", headless: true, opens: false },
+		{ provider: "anthropic", kind: "browser", headless: false, opens: true },
+	] as const)("$provider $kind login (headless=$headless)", async ({ provider, kind, headless, opens }) => {
+		const environmentKeys = ["CLOUD_SHELL", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "DISPLAY", "WAYLAND_DISPLAY"];
+		const previousEnvironment = environmentKeys.map(key => [key, process.env[key]] as const);
+		for (const key of environmentKeys) delete process.env[key];
+		if (headless) process.env.SSH_CONNECTION = "synthetic-ssh";
+		else process.env.DISPLAY = ":0";
+		const previousHyperlinks = TERMINAL.hyperlinks;
+		setTerminalHyperlinks(true);
+
+		try {
+			const url = kind === "api-key" ? "https://abliteration.ai/console" : LONG_AUTH_URL;
+			const components: Array<{ render(width: number): string[]; handleInput?(key: string): void }> = [];
+			const openHttpUrl = vi.fn(async (_url: string) => ({ ok: true as const }));
+			const login = vi.fn(async (_provider, callbacks) => {
+				callbacks.onAuth({ url, kind });
+				const prompt = callbacks.onPrompt({ message: "Paste the credential", secret: true });
+				const frame = components.at(-1);
+				for (const key of "synthetic-secret") frame?.handleInput?.(key);
+				const rendered = renderVisible(components, 100);
+				expect(rendered).toContain("Paste the credential");
+				expect(rendered).not.toContain("synthetic-secret");
+				if (kind === "api-key") expect(rendered).toContain(url);
+				else expect(rendered).toContain("Open sign-in page");
+				frame?.handleInput?.("\x1b");
+				await prompt;
+			});
+			const showError = vi.fn();
+			const ctx = {
+				session: { modelRegistry: { authStorage: { login } } },
+				oauthManualInput: new OAuthManualInputManager(),
+				editor: { render: () => [] },
+				editorContainer: {
+					clear: vi.fn(),
+					addChild: (component: (typeof components)[number]) => components.push(component),
+				},
+				ui: { requestRender: vi.fn(), setFocus: vi.fn() },
+				showStatus: vi.fn(),
+				showError,
+				showHookCustom: confirmReviewedAction,
+				openHttpUrl,
+			} as unknown as InteractiveModeContext;
+
+			await new SelectorController(ctx).showOAuthSelector("login", provider);
+
+			expect(login).toHaveBeenCalledTimes(1);
+			expect(showError).not.toHaveBeenCalled();
+			expect(openHttpUrl.mock.calls).toEqual(opens ? [[url]] : []);
+		} finally {
+			setTerminalHyperlinks(previousHyperlinks);
+			for (const [key, value] of previousEnvironment) {
+				if (value === undefined) delete process.env[key];
+				else process.env[key] = value;
+			}
+		}
+	});
 });
 
 describe("SelectorController Corporate Vertex login", () => {
@@ -632,7 +695,7 @@ describe("SelectorController ChatGPT device login", () => {
 			editorContainer.children[0]?.handleInput?.("\n");
 			await loginPromise;
 			expect(login).toHaveBeenCalledTimes(1);
-			expect(openInBrowser).toHaveBeenCalledWith(LONG_AUTH_URL);
+			expect(openInBrowser).not.toHaveBeenCalled();
 		} finally {
 			setTerminalHyperlinks(previousHyperlinks);
 			if (previousSshConnection === undefined) delete process.env.SSH_CONNECTION;
