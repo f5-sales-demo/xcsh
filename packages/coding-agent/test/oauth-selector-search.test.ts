@@ -203,6 +203,37 @@ describe("OAuthSelectorComponent provider search", () => {
 		expect(renderText(selector)).toContain("LM Studio");
 	});
 
+	it("keeps Add provider available when a catalog provider is searched by name", () => {
+		const providers = buildProviderManagementOptions({
+			mode: "login",
+			providerInventory: ["anthropic"],
+			configuredProviderIds: ["anthropic"],
+			providerAllowlist: [],
+			getAccessState: () => undefined,
+			getPickerMetadata: () => undefined,
+			hasStoredCredential: provider => provider === "anthropic",
+		});
+		const { selector, onSelect } = createSelector("login", false, { providers, rows: () => 20 });
+
+		const management = renderText(selector);
+		for (const character of "abliteration") selector.handleInput(character);
+		const narrowRows = selector.render(48);
+		expect(narrowRows.every(line => visibleWidth(line) === 48)).toBe(true);
+		expect(Bun.stripANSI(narrowRows.join("\n"))).toContain("Add provider…");
+		expect(onSelect).not.toHaveBeenCalled();
+
+		selector.handleInput("\r");
+		const catalog = renderText(selector);
+		expect(catalog).toContain("Connect a provider");
+		expect(catalog).toContain("Abliteration");
+		expect(catalog).not.toContain("ChatGPT");
+		expect(onSelect).not.toHaveBeenCalled();
+
+		selector.handleInput("\r");
+		expect(onSelect).toHaveBeenCalledWith("abliteration");
+		expect(management).toContain("Choose Add provider… to search the full catalog.");
+	});
+
 	it("opens a searchable catalog when no connections exist", () => {
 		const providers = buildProviderManagementOptions({
 			mode: "login",

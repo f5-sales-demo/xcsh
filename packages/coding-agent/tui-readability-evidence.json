@@ -252,24 +252,24 @@
       "7fa4e874"
     ],
     "packages/coding-agent/src/modes/components/model-selector.ts": [
-      "231f3513",
-      "5b24a7f9",
-      "0107b681",
-      "129c4b14",
-      "7399b0d8",
-      "31d9ab85",
-      "d3fc38df",
-      "96ac6006"
+      "1ab22242",
+      "9d39efbd",
+      "22fc9a51",
+      "0a0300ed",
+      "50b98872",
+      "f8b16322",
+      "4016f124",
+      "b8e467f8"
     ],
     "packages/coding-agent/src/modes/components/oauth-selector.ts": [
-      "4ee12171",
-      "0660912e",
-      "58c499f8",
-      "23c26970",
-      "74f7bb78",
-      "138310e1",
-      "ebea1d66",
-      "cd1a58c2"
+      "e4700894",
+      "b0455b5b",
+      "797da461",
+      "c09b9b29",
+      "8db1327f",
+      "02af92f2",
+      "6fc30e11",
+      "c8eef604"
     ],
     "packages/coding-agent/src/modes/components/plan-preview.ts": [
       "40484c69",
@@ -1425,37 +1425,37 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/oauth-selector.ts",
-      "line": 309,
+      "line": 312,
       "sink": "selectorRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/oauth-selector.ts",
-      "line": 324,
+      "line": 327,
       "sink": "selectorRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/oauth-selector.ts",
-      "line": 333,
+      "line": 336,
       "sink": "selectorProse",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/oauth-selector.ts",
-      "line": 337,
+      "line": 340,
       "sink": "selectorRow",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/oauth-selector.ts",
-      "line": 350,
-      "sink": "selectorProse",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/oauth-selector.ts",
       "line": 353,
+      "sink": "selectorProse",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/oauth-selector.ts",
+      "line": 356,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },

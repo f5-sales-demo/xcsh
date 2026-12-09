@@ -138,10 +138,12 @@ export class OAuthSelectorComponent extends Container {
 	#filterProviders(query: string): void {
 		const normalizedQuery = query.trim().toLowerCase();
 		this.#filteredProviders = normalizedQuery
-			? this.#allProviders.filter(provider =>
-					`${provider.name} ${provider.id} ${provider.description ?? ""} ${providerPresentation(provider.id).access} ${providerPresentation(provider.id).description}`
-						.toLowerCase()
-						.includes(normalizedQuery),
+			? this.#allProviders.filter(
+					provider =>
+						provider.action === "add-provider" ||
+						`${provider.name} ${provider.id} ${provider.description ?? ""} ${providerPresentation(provider.id).access} ${providerPresentation(provider.id).description}`
+							.toLowerCase()
+							.includes(normalizedQuery),
 				)
 			: this.#allProviders;
 		this.#selectedIndex = 0;
@@ -283,6 +285,7 @@ export class OAuthSelectorComponent extends Container {
 		const rows = this.#rows();
 		const inner = selectorFrameContentWidth(width);
 		const wide = width >= 80;
+		const canAddProvider = this.#allProviders.some(provider => provider.action === "add-provider");
 		const selected = this.#detailsProvider ?? this.#filteredProviders[this.#selectedIndex];
 		const presentation = selected ? providerPresentation(selected.id) : undefined;
 		const title = this.#detailsProvider
@@ -356,7 +359,9 @@ export class OAuthSelectorComponent extends Container {
 			title,
 			this.#detailsProvider
 				? "Choose what to do with this connection."
-				: "Connect access, then choose a model when ready.",
+				: canAddProvider
+					? "Choose Add provider… to search the full catalog."
+					: "Connect access, then choose a model when ready.",
 			this.#detailsProvider
 				? []
 				: [
@@ -453,10 +458,11 @@ export class OAuthSelectorComponent extends Container {
 				this.stopValidation();
 				this.#catalogMode = true;
 				this.#allProviders = this.#catalogProviders;
-				this.#filteredProviders = this.#allProviders;
-				this.#selectedIndex = 0;
-				this.#searchInput.setValue("");
-				this.#updateList();
+				const query = this.#searchInput.getValue();
+				if (selectedProvider.name.toLowerCase().includes(query.trim().toLowerCase())) {
+					this.#searchInput.setValue("");
+				}
+				this.#filterProviders(this.#searchInput.getValue());
 				this.#startValidation();
 			} else if (
 				selectedProvider &&

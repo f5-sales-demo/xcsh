@@ -25,6 +25,7 @@ class RecoveryLinkText implements Component {
 
 export interface AuthLinkPresenterOptions {
 	platform?: NodeJS.Platform;
+	showUrl?: boolean;
 }
 
 /** Present a browser authorization target with exact links on every wrapped row. */
@@ -40,10 +41,10 @@ export function presentAuthLink(
 	}
 	const platform = options.platform ?? process.platform;
 	const clickHint = platform === "darwin" ? "Cmd+click to open" : "Ctrl+click to open";
-	const hyperlink = recoveryUrlHyperlink(target, "Open sign-in page");
-	container.addChild(new RecoveryLinkText(target, "Open sign-in page"));
+	const label = options.showUrl ? target : "Open sign-in page";
+	container.addChild(new RecoveryLinkText(target, label));
 	container.addChild(new Text(theme.fg("dim", `(${clickHint})`), 1, 0));
-	if (!TERMINAL.hyperlinks || hyperlink === "Open sign-in page") {
+	if (!options.showUrl && (!TERMINAL.hyperlinks || recoveryUrlHyperlink(target, label) === label)) {
 		container.addChild(new RecoveryLinkText(target, target));
 		container.addChild(new Text(theme.fg("dim", "The full URL is visible above for manual recovery."), 1, 0));
 	}
