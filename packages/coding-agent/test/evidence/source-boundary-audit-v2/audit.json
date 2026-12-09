@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "316ca57228b1fa8a498f26265ba508dc023829c9",
-  "fingerprint": "321c4f3bc4a743e0aca4186780000204611209746886591423dc18c238dda42b",
+  "revision": "5f059257a304c6257ae47daad4b555cbcdf3e526",
+  "fingerprint": "99e6d4bc61577e7efc9e0b925888fdd69165d1591bd2f8d3163b62ebf2ae5a30",
   "counts": {
     "total": 253,
     "components": 109,
@@ -3785,7 +3785,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "630f93f74f87059cd413af2331488fa200a284ca208d3bcd3c54b3a484088a28",
+      "sha256": "776d0280d55750627c2278945725a5924f6139f6229f62557685457efc13cf64",
       "exports": [
         "AuthLinkPresenterOptions",
         "presentAuthLink",
@@ -5457,7 +5457,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "foundation",
-      "sha256": "231f35135b24a7f90107b681129c4b147399b0d831d9ab85d3fc38df96ac6006",
+      "sha256": "1ab222429d39efbd22fc9a510a0300ed50b98872f8b163224016f124b8e467f8",
       "exports": [
         "DefaultPickerModelPresentation",
         "ModelItem",
@@ -5506,7 +5506,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "foundation",
-      "sha256": "4ee121710660912e58c499f823c2697074f7bb78138310e1ebea1d66cd1a58c2",
+      "sha256": "e4700894b0455b5b797da461c09b9b298db1327f02af92f26fc30e11c8eef604",
       "exports": [
         "OAuthSelectorComponent"
       ],
@@ -8184,7 +8184,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "aceb4d93c8ed6ea164cd0efcf179a5f7a468c861fcf782544d405856a4ee71b0",
+      "sha256": "96769afc4fc6d0013729b0572d5bf004311f7be205c025e160a9d7f0377ff3f3",
       "exports": [
         "SelectorController",
         "runInstallAuthorizedPluginSetup",
@@ -8260,6 +8260,7 @@
       ],
       "testCandidates": [
         "packages/coding-agent/test/login-model.test.ts",
+        "packages/coding-agent/test/modes/controllers/selector-controller-oauth-login.test.ts",
         "packages/coding-agent/test/vertex-login-flow.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/controllers/vertex-login-flow.ts is individually classified as runtime-lifecycle in the foundation domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
@@ -13287,6 +13288,7 @@
         "packages/coding-agent/test/git-url.test.ts",
         "packages/coding-agent/test/internal-urls/fleet-resolve.test.ts",
         "packages/coding-agent/test/marketplace/fetcher.test.ts",
+        "packages/coding-agent/test/modes/controllers/selector-controller-oauth-login.test.ts",
         "packages/coding-agent/test/modes/controllers/ssh-command-controller-review.test.ts",
         "packages/coding-agent/test/sandbox-containment-conformance.test.ts",
         "packages/coding-agent/test/sandbox-containment-pty.int.test.ts",
