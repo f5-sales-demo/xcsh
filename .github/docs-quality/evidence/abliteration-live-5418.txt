@@ -1,0 +1,20 @@
+xcsh 25.6.0 source on Ubuntu using the live Abliteration Default project
+Verification level: executed-live with an isolated xcsh agent directory and a temporary project key.
+The live catalog advertised four ready models and the picker exposed 12 qualified model routes.
+The Ubuntu Herdr pane ran bun run dev and /model showed labelled Chat Completions, Responses and Messages rows.
+Keyboard selection and confirmation switched the active conversation to each exact route.
+Each selected route streamed its expected synthetic reply in the same CLI conversation.
+Each live transport passed a function-tool round trip, JSON Schema output, and a synthetic image prompt.
+The live Anthropic token-count endpoint returned 17 input tokens for the fixture.
+The organization policy returned HTTP 403 for search on all three transports and for Anthropic web fetch.
+The CLI reported that web tools were disabled for the organization. Successful citation responses remain covered by fixtures.
+The execution used only synthetic prompts and retained no raw API payloads in this receipt.
+A human tester independently confirmed that the picker switched the conversation to the selected route.
+The Ubuntu source CLI sent the same arithmetic prompt to every one of the 12 qualified models.
+All four catalog models returned 42 through Chat Completions, Responses, and Messages.
+The temporary key was revoked, live catalog authorization rejected it, and the shared local logout succeeded.
+The organization temporarily enabled web search for the Ubuntu source acceptance.
+The xcsh q command loaded stored credentials and discovered the explicitly selected Abliteration route.
+Chat Completions and Responses returned inline IANA citation metadata. Messages returned linked IANA sources in tool results.
+The source CLI displayed official IANA links on all three transports. A native Messages web fetch returned Example Domain.
+The second temporary project key was revoked and rejected by the live model catalog. Organization web search returned to its prior setting.

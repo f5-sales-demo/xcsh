@@ -52,6 +52,14 @@ import { retryProviderRequest } from "../utils/provider-retry";
 import { attachRecoveryFailure } from "../utils/recovery";
 import { adaptSchemaForStrict, NO_STRICT } from "../utils/schema";
 import { mapToOpenAIResponsesToolChoice } from "../utils/tool-choice";
+import {
+	abliterationError,
+	abliterationFetch,
+	abliterationReasoning,
+	abliterationSessionHeaders,
+	assertAbliterationModel,
+	isAbliterationRoute,
+} from "./abliteration";
 import { cloudflareGatewayHeaders, resolveCloudflareEndpoint } from "./cloudflare-route";
 import {
 	buildCopilotDynamicHeaders,
@@ -200,22 +208,31 @@ export const streamOpenAIResponses: StreamFunction<"openai-responses"> = (
 		const firstEventTimeoutAbortError = new Error(OPENAI_RESPONSES_FIRST_EVENT_TIMEOUT_MESSAGE);
 		const { requestAbortController, requestSignal } = abortTracker;
 
+		const abliteration = isAbliterationRoute(model.provider);
 		try {
+			if (abliteration) assertAbliterationModel(model);
 			// Create OpenAI client
 			const apiKey = options?.apiKey || getEnvApiKey(model.provider) || "";
 			const { client, copilotPremiumRequests, baseUrl } = createClient(
 				model,
 				context,
 				apiKey,
-				options?.headers,
+				abliteration ? abliterationSessionHeaders(options) : options?.headers,
 				options?.initiatorOverride,
-				options?.fetch,
+				abliteration ? abliterationFetch(options?.fetch) : options?.fetch,
 			);
-			const providerSessionState = getOpenAIResponsesProviderSessionState(model, options?.providerSessionState);
+			const providerSessionState = abliteration
+				? undefined
+				: getOpenAIResponsesProviderSessionState(model, options?.providerSessionState);
 			let { params } = buildParams(model, context, options, providerSessionState, baseUrl);
 			const idleTimeoutMs = getOpenAIStreamIdleTimeoutMs();
 			const replacement = await options?.onPayload?.(params, model);
 			if (replacement !== undefined) params = replacement as typeof params;
+			if (abliteration) {
+				params.store = false;
+				delete params.previous_response_id;
+				delete params.conversation;
+			}
 			validateFinalResponsesRequest(model, params as unknown as Record<string, unknown>);
 			rawRequestDump = {
 				provider: model.provider,
@@ -301,7 +318,8 @@ export const streamOpenAIResponses: StreamFunction<"openai-responses"> = (
 				throw new Error("An unknown error occurred");
 			}
 
-			output.providerPayload = createOpenAIResponsesHistoryPayload(model.provider, nativeOutputItems);
+			if (!abliteration)
+				output.providerPayload = createOpenAIResponsesHistoryPayload(model.provider, nativeOutputItems);
 			if (providerSessionState) {
 				providerSessionState.nativeHistoryReplayWarmed = true;
 				if (model.compat?.supportsCachedReasoningUpdates && params.reasoning?.effort) {
@@ -331,8 +349,16 @@ export const streamOpenAIResponses: StreamFunction<"openai-responses"> = (
 			const firstEventTimeoutError = abortTracker.getLocalAbortReason();
 			attachRecoveryFailure(output, firstEventTimeoutError ?? error);
 			output.stopReason = abortTracker.wasCallerAbort() ? "aborted" : "error";
-			output.errorMessage = firstEventTimeoutError?.message ?? (await finalizeErrorMessage(error, rawRequestDump));
+			output.errorMessage =
+				firstEventTimeoutError?.message ?? (abliteration ? "" : await finalizeErrorMessage(error, rawRequestDump));
 			output.errorMessage = rewriteCopilotAuthError(output.errorMessage, error, model.provider);
+			if (abliteration) {
+				const failure = abliterationError(error);
+				output.providerFailureCode = failure.code;
+				output.errorMessage =
+					firstEventTimeoutError?.message ??
+					(output.stopReason === "aborted" ? "Request was aborted" : failure.message);
+			}
 			output.duration = Date.now() - startTime;
 			if (firstTokenTime) output.ttft = firstTokenTime - startTime;
 			stream.push({ type: "error", reason: output.stopReason, error: output });
@@ -356,6 +382,7 @@ function createClient(
 	baseUrl: string | undefined;
 } {
 	if (!apiKey) {
+		if (isAbliterationRoute(model.provider)) throw new Error("Abliteration requires reauthentication.");
 		if (!$env.OPENAI_API_KEY) {
 			throw new Error(
 				"OpenAI API key is required. Set OPENAI_API_KEY environment variable or pass it as an argument.",
@@ -533,7 +560,12 @@ export function buildParams(
 		params.parallel_tool_calls = model.supportsParallelToolCalls;
 	}
 
-	if (model.reasoning) {
+	if (isAbliterationRoute(model.provider)) {
+		const { effort, hidden } = abliterationReasoning(model.id, options?.reasoning, model.api);
+		if (effort) params.reasoning = { effort: effort as Exclude<ReasoningEffort, "ultra"> };
+		if (hidden) Object.assign(params, { include_reasoning: false });
+		if (options?.sessionId) params.prompt_cache_key = options.sessionId;
+	} else if (model.reasoning) {
 		// Always request encrypted reasoning content so reasoning items can be
 		// replayed in multi-turn conversations when store is false (items aren't
 		// persisted server-side, so we must include the full content).
@@ -570,6 +602,16 @@ export function buildParams(
 
 	if (options?.textVerbosity || model.defaultVerbosity) {
 		params.text = { verbosity: options?.textVerbosity ?? model.defaultVerbosity ?? "low" };
+	}
+	if (isAbliterationRoute(model.provider) && options?.outputFormat) {
+		params.text = {
+			...params.text,
+			format: {
+				type: "json_schema",
+				name: "xcsh_output",
+				schema: options.outputFormat.schema,
+			},
+		};
 	}
 	if (hasCodexInteractionDefaults) {
 		params.client_metadata = normalizeClientMetadata(options?.metadata);
@@ -632,7 +674,8 @@ export function convertConversationMessages(
 ): ResponseInput {
 	const messages: ResponseInput = [];
 	let knownCallIds = new Set<string>();
-	const shouldReplayNativeHistory = canReplayOpenAIResponsesNativeHistory(providerSessionState);
+	const shouldReplayNativeHistory =
+		!isAbliterationRoute(model.provider) && canReplayOpenAIResponsesNativeHistory(providerSessionState);
 	const transformedMessages = transformMessages(context.messages, model, normalizeResponsesToolCallIdForTransform);
 
 	let msgIndex = 0;

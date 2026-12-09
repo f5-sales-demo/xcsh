@@ -1,3 +1,5 @@
+import { isAbliterationRoute } from "../../providers/abliteration";
+
 export type OAuthCredentials = {
 	refresh: string;
 	access: string;
@@ -16,6 +18,7 @@ export type OAuthProvider =
 	| "openrouter"
 	| "meta"
 	| "radius"
+	| "abliteration"
 	| "alibaba-coding-plan"
 	| "anthropic"
 	| "cerebras"
@@ -96,7 +99,7 @@ export interface OAuthProviderInfo {
 
 /** Resolve login-only aliases to the provider ID used by credentials and models. */
 export function canonicalizeOAuthProviderId(provider: string): string {
-	return provider;
+	return isAbliterationRoute(provider) ? "abliteration" : provider;
 }
 
 export interface OAuthController {

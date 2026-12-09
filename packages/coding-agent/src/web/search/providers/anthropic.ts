@@ -240,7 +240,11 @@ function parsePageAge(pageAge: string | null | undefined): number | undefined {
  * @param response - Raw API response containing content blocks
  * @returns Normalized response with answer, sources, citations, and usage
  */
-function parseResponse(response: AnthropicApiResponse): SearchResponse {
+export function parseAnthropicSearchResponse(
+	response: AnthropicApiResponse,
+	provider: "anthropic" | "abliteration" = "anthropic",
+	label = "Anthropic",
+): SearchResponse {
 	if (
 		!response ||
 		!Array.isArray(response.content) ||
@@ -249,8 +253,8 @@ function parseResponse(response: AnthropicApiResponse): SearchResponse {
 		!response.id
 	)
 		throw new SearchProviderError(
-			"anthropic",
-			"Anthropic search returned malformed output or no response identity.",
+			provider,
+			`${label} search returned malformed output or no response identity.`,
 			502,
 		);
 	const answerParts: string[] = [];
@@ -304,7 +308,7 @@ function parseResponse(response: AnthropicApiResponse): SearchResponse {
 	}
 
 	const result: SearchResponse = {
-		provider: "anthropic",
+		provider,
 		answer: answerParts.join("\n\n") || undefined,
 		sources,
 		citations: citations.length > 0 ? citations : undefined,
@@ -317,19 +321,18 @@ function parseResponse(response: AnthropicApiResponse): SearchResponse {
 		model: response.model,
 		requestId: response.id,
 	};
-	if (failure)
-		throw new SearchProviderError("anthropic", `Anthropic web search failed: ${failure}`, undefined, result);
+	if (failure) throw new SearchProviderError(provider, `${label} web search failed: ${failure}`, undefined, result);
 	if (response.stop_reason !== "end_turn")
 		throw new SearchProviderError(
-			"anthropic",
-			`Anthropic search did not complete (${response.stop_reason}).`,
+			provider,
+			`${label} search did not complete (${response.stop_reason}).`,
 			502,
 			result,
 		);
 	if (searches === 0 && !response.usage.server_tool_use?.web_search_requests)
 		throw new SearchProviderError(
-			"anthropic",
-			"Anthropic returned a completion without hosted web search activity.",
+			provider,
+			`${label} returned a completion without hosted web search activity.`,
 			502,
 			result,
 		);
@@ -380,7 +383,7 @@ export async function searchAnthropic(params: AnthropicSearchParams): Promise<Se
 
 	let result: SearchResponse;
 	try {
-		result = parseResponse(response);
+		result = parseAnthropicSearchResponse(response);
 	} catch (error) {
 		if (error instanceof SearchProviderError && error.partialResponse) {
 			error.partialResponse.httpRequestId = httpRequestId;

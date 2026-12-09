@@ -1,3 +1,4 @@
+export * from "./abliteration";
 export * from "./descriptors";
 export * from "./google";
 export * from "./openai-compat";

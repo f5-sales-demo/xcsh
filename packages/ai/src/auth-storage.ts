@@ -29,6 +29,7 @@ import { kimiUsageProvider } from "./usage/kimi";
 import { codexRankingStrategy, openaiCodexUsageProvider } from "./usage/openai-codex";
 import { zaiUsageProvider } from "./usage/zai";
 import { getOAuthApiKey, getOAuthProvider, refreshOAuthToken } from "./utils/oauth";
+import { loginAbliteration } from "./utils/oauth/abliteration";
 // Re-export login functions so consumers of AuthStorage.login() have access
 // (these are used inside the login() switch-case)
 import { loginAlibabaCodingPlan } from "./utils/oauth/alibaba-coding-plan";
@@ -1061,6 +1062,10 @@ export class AuthStorage {
 					onManualCodeInput: ctrl.onManualCodeInput ?? manualCodeInput,
 				});
 				break;
+			case "abliteration": {
+				await saveApiKeyCredential(await loginAbliteration(ctrl));
+				return;
+			}
 			case "alibaba-coding-plan": {
 				const apiKey = await loginAlibabaCodingPlan(ctrl);
 				await saveApiKeyCredential(apiKey);

@@ -23,6 +23,47 @@ including Ultra where advertised. Saved roles can override that default independ
 Standard is the default speed; Fast selects `priority` where the route supports it. Sol has no
 Ultrafast option. A bundled model entry does not establish account entitlement.
 
+## How do I connect Abliteration?
+
+Run `/login abliteration` and paste a project API key from the console. The masked prompt validates
+the key against the project catalog. You can also set `ABLITERATION_API_KEY` or the vendor alias
+`ABLIT_KEY`. When both are set, xcsh uses `ABLITERATION_API_KEY`. `/logout abliteration` removes
+the stored key. Clear the environment variables separately if you configured them.
+
+The **Abliteration** tab in `/model` shows ready, unlocked models from your project. Each row starts
+with its transport name. Use a provider-qualified model ID to select a route in the CLI.
+
+The four models below passed live checks on all three routes. [Abliteration model catalog](https://docs.abliteration.ai/models)
+
+| Model | Model ID | Input |
+| --- | --- | --- |
+| Abliterated Model | `abliterated-model` | Text, images |
+| Abliterated Large Flash | `abliterated-model-large-flash` | Text, images |
+| Abliterated Large v2 | `abliterated-model-large-v2` | Text |
+| Abliterated Large (deprecated) | `abliterated-model-large` | Text |
+
+| Route | API | Live web search |
+| --- | --- | --- |
+| `abliteration` | OpenAI Chat Completions | Project domain settings |
+| `abliteration-responses` | OpenAI Responses | Project settings and request `allowed_domains` |
+| `abliteration-messages` | Anthropic Messages | Project settings and request `allowed_domains` and `blocked_domains` |
+
+```bash
+xcsh --list-models abliteration
+xcsh --model abliteration-responses/abliterated-model-large-v2
+```
+
+All three routes support streaming, function tools, structured output, and images on models that
+advertise image input. Responses sends conversation history with each request and sets
+`store: false`. Prompt caching is automatic, and xcsh sends a per-session affinity hint.
+Choosing **Off** on Large v2 uses low-effort reasoning with the trace hidden. Published project
+policies apply on all routes, and the project key goes only to `api.abliteration.ai`. The organization
+must enable Abliteration web tools before these routes can search or fetch.
+
+In the pi-ai SDK, set `abliterationWebFetch: { maxUses: 1 }` to enable native web fetch on a
+Messages request. Use `countAbliterationMessageTokens(model, context, options)` on the same
+route to count input tokens before generation. [Abliteration API documentation](https://docs.abliteration.ai/compatibility-matrix)
+
 ## How do I confirm a route?
 
 Run `xcsh --list-models <PROVIDER>`, then pass one returned name to `--model`. Environment keys and supported subscription sessions authenticate providers; never store tokens in committed settings.

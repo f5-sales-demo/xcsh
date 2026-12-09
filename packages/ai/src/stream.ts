@@ -11,6 +11,7 @@ import {
 	requireSupportedEffort,
 	requireSupportedReasoningEffort,
 } from "./model-thinking";
+import { assertAbliterationModel, isAbliterationRoute } from "./providers/abliteration";
 import { type BedrockOptions, streamBedrock } from "./providers/amazon-bedrock";
 import { type AnthropicOptions, streamAnthropic } from "./providers/anthropic";
 import { streamAzureOpenAIResponses } from "./providers/azure-openai-responses";
@@ -158,6 +159,7 @@ const serviceProviderMap: Record<string, KeyResolver> = {
  * Checks Bun.env, then cwd/.env, then ~/.env.
  */
 export function getEnvApiKey(provider: string): string | undefined {
+	if (isAbliterationRoute(provider)) return $pickenv("ABLITERATION_API_KEY", "ABLIT_KEY");
 	const resolver = serviceProviderMap[provider];
 	if (typeof resolver === "string") {
 		return $env[resolver];
@@ -170,13 +172,14 @@ export function stream<TApi extends Api>(
 	context: Context,
 	options?: OptionsForApi<TApi>,
 ): AssistantMessageEventStream {
+	if (isAbliterationRoute(model.provider)) assertAbliterationModel(model);
 	options = withProviderSessionHeader(model, options);
 	if (model.type !== undefined && model.type !== "chat") throw new Error("stream requires a chat model");
 	if (model.api === "pi-messages") return streamPiMessages(model as Model<"pi-messages">, context, options ?? {});
 	if (model.api === "mistral-conversations")
 		return streamMistral(model as Model<"mistral-conversations">, context, options ?? {});
 	// Check custom API registry first (extension-provided APIs like "vertex-claude-api")
-	const customApiProvider = getCustomApi(model.api);
+	const customApiProvider = isAbliterationRoute(model.provider) ? undefined : getCustomApi(model.api);
 	if (customApiProvider) {
 		return customApiProvider.stream(model, context, options as StreamOptions);
 	}
@@ -263,7 +266,7 @@ export function streamSimple<TApi extends Api>(
 	options = withProviderSessionHeader(model, options);
 	if (model.type !== undefined && model.type !== "chat") throw new Error("streamSimple requires a chat model");
 	// Check custom API registry first (extension-provided APIs)
-	const customApiProvider = getCustomApi(model.api);
+	const customApiProvider = isAbliterationRoute(model.provider) ? undefined : getCustomApi(model.api);
 	if (customApiProvider) {
 		return customApiProvider.streamSimple(model, context, options);
 	}
@@ -488,6 +491,20 @@ export function mapOptionsForApi<TApi extends Api>(
 		onPayload: options?.onPayload,
 		execHandlers: options?.execHandlers,
 	};
+
+	if (isAbliterationRoute(model.provider)) {
+		const routeOptions = {
+			...base,
+			reasoning: options?.reasoning,
+			outputFormat: options?.outputFormat,
+			abliterationWebFetch: options?.abliterationWebFetch,
+			toolChoice:
+				model.api === "anthropic-messages"
+					? mapAnthropicToolChoice(options?.toolChoice)
+					: mapOpenAiToolChoice(options?.toolChoice),
+		};
+		return routeOptions as OptionsForApi<TApi>;
+	}
 
 	switch (model.api) {
 		case "kiro-api":

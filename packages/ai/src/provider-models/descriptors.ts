@@ -4,8 +4,10 @@
  * generation (generate-models.ts).
  */
 import type { ModelManagerOptions } from "../model-manager";
+import { ABLITERATION_DEFAULT_MODEL, ABLITERATION_ROUTE_IDS } from "../providers/abliteration";
 import type { Api, KnownProvider } from "../types";
 import type { OAuthProvider } from "../utils/oauth/types";
+import { abliterationModelManagerOptions } from "./abliteration";
 import { googleModelManagerOptions } from "./google";
 import {
 	alibabaCodingPlanModelManagerOptions,
@@ -124,6 +126,9 @@ function catalogDescriptor(
  */
 export const PROVIDER_DESCRIPTORS: readonly ProviderDescriptor[] = [
 	...upstreamProviderDescriptors(),
+	...ABLITERATION_ROUTE_IDS.map(route =>
+		descriptor(route, ABLITERATION_DEFAULT_MODEL, config => abliterationModelManagerOptions(route, config.apiKey)),
+	),
 	descriptor("anthropic", "claude-opus-5-5", config => anthropicModelManagerOptions(config)),
 	catalogDescriptor(
 		"alibaba-coding-plan",

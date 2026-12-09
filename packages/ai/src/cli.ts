@@ -1,7 +1,9 @@
 #!/usr/bin/env bun
 import * as readline from "node:readline";
+import { Writable } from "node:stream";
 import { AuthCredentialStore } from "./auth-storage";
 import { getOAuthProviders } from "./utils/oauth";
+import { loginAbliteration } from "./utils/oauth/abliteration";
 import { loginAnthropic } from "./utils/oauth/anthropic";
 import { loginCursor } from "./utils/oauth/cursor";
 import { loginGitHubCopilot } from "./utils/oauth/github-copilot";
@@ -72,9 +74,29 @@ function prompt(rl: readline.Interface, question: string): Promise<string> {
 }
 
 async function login(provider: OAuthProvider): Promise<void> {
-	const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+	let muted = false;
+	const output =
+		provider === "abliteration"
+			? new Writable({
+					write(chunk, _encoding, done) {
+						if (!muted) process.stdout.write(chunk);
+						done();
+					},
+				})
+			: process.stdout;
+	const rl = readline.createInterface({ input: process.stdin, output, terminal: process.stdout.isTTY });
 
 	const promptFn = (msg: string) => prompt(rl, `${msg} `);
+	const secretPrompt = async (message: string) => {
+		process.stdout.write(`${message}: `);
+		muted = true;
+		try {
+			return await prompt(rl, "");
+		} finally {
+			muted = false;
+			process.stdout.write("\n");
+		}
+	};
 	const storage = await AuthCredentialStore.open();
 
 	try {
@@ -255,6 +277,16 @@ async function login(provider: OAuthProvider): Promise<void> {
 				return;
 			}
 
+			case "abliteration": {
+				const apiKey = await loginAbliteration({
+					onAuth: info => console.log(`Open this URL in your browser:\n${info.url}`),
+					onPrompt: request => secretPrompt(request.message),
+				});
+				storage.saveApiKey(provider, apiKey);
+				console.log("API key saved to ~/.xcsh/agent/agent.db");
+				return;
+			}
+
 			case "zenmux": {
 				const apiKey = await loginZenMux({
 					onAuth(info) {
@@ -347,6 +379,7 @@ Providers:
   minimax-code      MiniMax Coding Plan (International)
   minimax-code-cn   MiniMax Coding Plan (China)
   cursor            Cursor (Claude, GPT, etc.)
+  abliteration     Abliteration project API
   zenmux            ZenMux
 
 Examples:

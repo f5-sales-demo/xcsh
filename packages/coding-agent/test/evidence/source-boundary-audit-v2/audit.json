@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "4c46367fcf538e6d552e0345a42b261035a6bbe4",
-  "fingerprint": "b31633cf54b14e250ec307d9dafee3d9a874eb48af62444e4c9381c266d075fa",
+  "revision": "316ca57228b1fa8a498f26265ba508dc023829c9",
+  "fingerprint": "321c4f3bc4a743e0aca4186780000204611209746886591423dc18c238dda42b",
   "counts": {
     "total": 253,
     "components": 109,
@@ -52,6 +52,7 @@
         "settings-mutation"
       ],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
         "packages/coding-agent/test/agent-session-before-agent-start-attribution.test.ts",
@@ -786,6 +787,7 @@
         "file-replace"
       ],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
         "packages/coding-agent/test/agent-session-before-agent-start-attribution.test.ts",
@@ -2339,6 +2341,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-dashboard.test.ts",
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
@@ -3426,6 +3429,7 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
         "packages/coding-agent/test/agent-session-before-agent-start-attribution.test.ts",
@@ -4237,6 +4241,7 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
         "packages/coding-agent/test/agent-session-before-agent-start-attribution.test.ts",
@@ -5078,6 +5083,7 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
         "packages/coding-agent/test/agent-session-before-agent-start-attribution.test.ts",
@@ -5451,7 +5457,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "foundation",
-      "sha256": "950f32d8ebebef43e5fc41a41bb7c67613ec96f6d859526c9a4439f6e39403a0",
+      "sha256": "231f35135b24a7f90107b681129c4b147399b0d831d9ab85d3fc38df96ac6006",
       "exports": [
         "DefaultPickerModelPresentation",
         "ModelItem",
@@ -5476,6 +5482,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts",
         "packages/coding-agent/test/gpt-61-sol-config.test.ts",
         "packages/coding-agent/test/gpt-61-terra-catalog.test.ts",
@@ -5644,6 +5651,7 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
         "packages/coding-agent/test/agent-session-before-agent-start-attribution.test.ts",
@@ -6392,6 +6400,7 @@
         "packages/coding-agent/test/utils/image-resize.test.ts",
         "packages/coding-agent/test/utils/open.test.ts",
         "packages/coding-agent/test/utils/tool-choice.test.ts",
+        "packages/coding-agent/test/web-search-cli.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/xcsh-api-client-integration.test.ts",
         "packages/coding-agent/test/xcsh-context-command-local.test.ts",
@@ -6934,6 +6943,7 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
         "packages/coding-agent/test/agent-session-before-agent-start-attribution.test.ts",
@@ -8054,7 +8064,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "foundation",
-      "sha256": "42a92dfa1f1f51c3296408ea30abbab9159bf940a814421931d94cee2c5587aa",
+      "sha256": "708d56bcd722d41e8b29bf0bad1eefcdc885e3ccad0385802866b07d8a293277",
       "exports": [
         "ANTHROPIC_LOGIN_MODEL_CHOICE",
         "GOOGLE_ANTIGRAVITY_LOGIN_MODEL_CHOICE",
@@ -8323,6 +8333,7 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
         "packages/coding-agent/test/agent-session-before-agent-start-attribution.test.ts",
@@ -9052,6 +9063,7 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
         "packages/coding-agent/test/agent-session-before-agent-start-attribution.test.ts",
@@ -11332,6 +11344,7 @@
         "network"
       ],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/agent-session-retry-fallback.test.ts",
         "packages/coding-agent/test/archive-install.test.ts",
         "packages/coding-agent/test/auth-storage-rotation.test.ts",
@@ -11430,6 +11443,7 @@
         "packages/coding-agent/test/update-cli.test.ts",
         "packages/coding-agent/test/update-recommendation.test.ts",
         "packages/coding-agent/test/vllm-config.test.ts",
+        "packages/coding-agent/test/web-search-cli.test.ts",
         "packages/coding-agent/test/xcsh-api-client-integration.test.ts",
         "packages/coding-agent/test/xcsh-api-client.test.ts",
         "packages/coding-agent/test/xcsh-api-replacement.test.ts",
@@ -11461,6 +11475,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-dashboard.test.ts",
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
@@ -11943,6 +11958,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/acquire-control-socket.test.ts",
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
@@ -12581,6 +12597,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-dashboard.test.ts",
         "packages/coding-agent/test/agent-session-auto-compaction-queue.test.ts",
@@ -13710,6 +13727,7 @@
         "packages/coding-agent/test/utils/image-convert.test.ts",
         "packages/coding-agent/test/vllm-config.test.ts",
         "packages/coding-agent/test/vllm-login-transaction.test.ts",
+        "packages/coding-agent/test/web-search-cli.test.ts",
         "packages/coding-agent/test/windows-drive-containment.uat.test.ts",
         "packages/coding-agent/test/workflow-action-pins.test.ts",
         "packages/coding-agent/test/xcsh-api-client-integration.test.ts",
@@ -14101,6 +14119,7 @@
         "packages/coding-agent/test/utils/image-resize.test.ts",
         "packages/coding-agent/test/utils/open.test.ts",
         "packages/coding-agent/test/utils/tool-choice.test.ts",
+        "packages/coding-agent/test/web-search-cli.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/xcsh-api-client-integration.test.ts",
         "packages/coding-agent/test/xcsh-context-command-local.test.ts",
@@ -15107,6 +15126,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/acp-event-mapper.test.ts",
         "packages/coding-agent/test/agent-session-routing-rejection.test.ts",
@@ -15239,6 +15259,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/acp-event-mapper.test.ts",
         "packages/coding-agent/test/agent-dashboard.test.ts",
@@ -15601,6 +15622,7 @@
         "packages/coding-agent/test/utils/image-convert.test.ts",
         "packages/coding-agent/test/utils/image-resize.test.ts",
         "packages/coding-agent/test/waiting-registration.test.ts",
+        "packages/coding-agent/test/web-search-cli.test.ts",
         "packages/coding-agent/test/welcome-checks.test.ts",
         "packages/coding-agent/test/windows-drive-containment.uat.test.ts",
         "packages/coding-agent/test/xcsh-api-client-integration.test.ts",
@@ -15923,6 +15945,7 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/acp-event-mapper.test.ts",
         "packages/coding-agent/test/agent-dashboard.test.ts",
@@ -16167,6 +16190,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/acp-event-mapper.test.ts",
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
@@ -16863,6 +16887,7 @@
         "packages/coding-agent/test/vllm-config.test.ts",
         "packages/coding-agent/test/vllm-login-flow.test.ts",
         "packages/coding-agent/test/vllm-login-transaction.test.ts",
+        "packages/coding-agent/test/web-search-cli.test.ts",
         "packages/coding-agent/test/welcome-checks.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-context-retry.test.ts",
@@ -17167,6 +17192,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
         "packages/coding-agent/test/agent-session-before-agent-start-attribution.test.ts",
@@ -18625,6 +18651,7 @@
         "packages/coding-agent/test/utils/open.test.ts",
         "packages/coding-agent/test/utils/tool-choice.test.ts",
         "packages/coding-agent/test/visual-truncate.test.ts",
+        "packages/coding-agent/test/web-search-cli.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/xcsh-api-client-integration.test.ts",
@@ -18669,6 +18696,7 @@
         "file-write"
       ],
       "testCandidates": [
+        "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/acp-agent.test.ts",
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
         "packages/coding-agent/test/agent-session-before-agent-start-attribution.test.ts",

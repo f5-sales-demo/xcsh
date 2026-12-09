@@ -41,7 +41,7 @@ interface RecoveryRuntime extends RecoveryOptions {
 }
 
 const TERMINAL_CODES =
-	/^(?:credits_required|obsolete_client|fast_mode_not_honored|inference_speed_not_honored|insufficient_quota|usage_limit_reached|quota_exceeded|resource_exhausted|api_spend_limit_exceeded|spend_limit_exceeded|session_budget_exceeded|usage_accounting_failed|response_incomplete|inference_hook_denied|invalid_api_key|authentication_error|permission_denied|invalid_request(?:_error)?|bad_request|content_filter)$/i;
+	/^(?:credits_required|insufficient_credits|policy_violation|obsolete_client|fast_mode_not_honored|inference_speed_not_honored|insufficient_quota|usage_limit_reached|quota_exceeded|resource_exhausted|api_spend_limit_exceeded|spend_limit_exceeded|session_budget_exceeded|usage_accounting_failed|response_incomplete|inference_hook_denied|invalid_api_key|authentication_error|permission_denied|invalid_request(?:_error)?|bad_request|content_filter)$/i;
 const CONNECTION_CODES = new Set([
 	"ECONNREFUSED",
 	"ECONNRESET",

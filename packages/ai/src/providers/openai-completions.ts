@@ -56,6 +56,15 @@ import { attachRecoveryFailure } from "../utils/recovery";
 import { extractHttpStatusFromError } from "../utils/retry";
 import { adaptSchemaForStrict, NO_STRICT } from "../utils/schema";
 import { mapToOpenAICompletionsToolChoice } from "../utils/tool-choice";
+import {
+	abliterationError,
+	abliterationFailure,
+	abliterationFetch,
+	abliterationReasoning,
+	abliterationSessionHeaders,
+	assertAbliterationModel,
+	isAbliterationRoute,
+} from "./abliteration";
 import { cloudflareGatewayHeaders, resolveCloudflareEndpoint } from "./cloudflare-route";
 import {
 	appendReasoningDetail,
@@ -230,7 +239,10 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions"> = (
 		const firstEventTimeoutAbortError = new Error(OPENAI_COMPLETIONS_FIRST_EVENT_TIMEOUT_MESSAGE);
 		const { requestAbortController, requestSignal } = abortTracker;
 
+		const abliteration = isAbliterationRoute(model.provider);
+		const hideReasoning = abliteration && abliterationReasoning(model.id, options?.reasoning, model.api).hidden;
 		try {
+			if (abliteration) assertAbliterationModel(model);
 			const apiKey = options?.apiKey || getEnvApiKey(model.provider) || "";
 			const idleTimeoutMs = getOpenAIStreamIdleTimeoutMs();
 			const {
@@ -440,6 +452,17 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions"> = (
 				onIdle: () => requestAbortController.abort(),
 			})) {
 				if (!chunk || typeof chunk !== "object") continue;
+				if (abliteration && "error" in chunk) {
+					const failure = abliterationFailure(undefined, chunk);
+					throw Object.assign(new Error(failure.message), { code: failure.code });
+				}
+				if (hideReasoning && Array.isArray(chunk.choices)) {
+					for (const { delta } of chunk.choices) {
+						if (delta)
+							for (const field of ["reasoning_content", "reasoning", "reasoning_text", "reasoning_details"])
+								Reflect.deleteProperty(delta, field);
+					}
+				}
 				await options?.onProviderStreamEvent?.(chunk, model);
 
 				// OpenAI documents ChatCompletionChunk.id as the unique chat completion identifier,
@@ -661,11 +684,21 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions"> = (
 			output.stopReason = abortTracker.wasCallerAbort() ? "aborted" : "error";
 			output.errorMessage =
 				firstEventTimeoutError?.message ??
-				(await finalizeErrorMessage(error, rawRequestDump, getCapturedErrorResponse?.()));
+				(abliteration
+					? undefined
+					: await finalizeErrorMessage(error, rawRequestDump, getCapturedErrorResponse?.())) ??
+				"";
 			// Some providers via OpenRouter include extra details here.
 			const rawMetadata = (error as { error?: { metadata?: { raw?: string } } })?.error?.metadata?.raw;
-			if (rawMetadata) output.errorMessage += `\n${rawMetadata}`;
+			if (rawMetadata && !abliteration) output.errorMessage += `\n${rawMetadata}`;
 			output.errorMessage = rewriteCopilotAuthError(output.errorMessage, error, model.provider);
+			if (abliteration) {
+				const failure = abliterationError(error);
+				output.providerFailureCode = failure.code;
+				output.errorMessage =
+					firstEventTimeoutError?.message ??
+					(output.stopReason === "aborted" ? "Request was aborted" : failure.message);
+			}
 			output.duration = Date.now() - startTime;
 			if (firstTokenTime) output.ttft = firstTokenTime - startTime;
 			stream.push({ type: "error", reason: output.stopReason, error: output });
@@ -692,6 +725,7 @@ async function createClient(
 	clearCapturedErrorResponse: () => void;
 }> {
 	if (!apiKey) {
+		if (isAbliterationRoute(model.provider)) throw new Error("Abliteration requires reauthentication.");
 		if (!$env.OPENAI_API_KEY) {
 			throw new Error(
 				"OpenAI API key is required. Set OPENAI_API_KEY environment variable or pass it as an argument.",
@@ -731,6 +765,9 @@ async function createClient(
 		copilotPremiumRequests = copilot.premiumRequests;
 		baseUrl = resolveGitHubCopilotBaseUrl(model.baseUrl, rawApiKey) ?? model.baseUrl;
 	}
+	const abliteration = isAbliterationRoute(model.provider);
+	const transport = abliteration ? abliterationFetch(options?.fetch) : (options?.fetch ?? fetch);
+	if (abliteration) headers = abliterationSessionHeaders({ headers, sessionId: options?.sessionId });
 	let capturedErrorResponse: CapturedHttpErrorResponse | undefined;
 	const wrappedFetch = Object.assign(
 		async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
@@ -746,7 +783,7 @@ async function createClient(
 				headers.delete("Authorization");
 				fetchInit = { ...init, headers };
 			}
-			const response = await (options?.fetch ?? fetch)(fetchInput, fetchInit);
+			const response = await transport(fetchInput, fetchInit);
 			if (response.ok) {
 				capturedErrorResponse = undefined;
 				return response;
@@ -939,6 +976,19 @@ function buildParams(
 		Object.assign(params, compat.extraBody);
 	}
 
+	if (isAbliterationRoute(model.provider)) {
+		const { effort, hidden } = abliterationReasoning(model.id, options?.reasoning, model.api);
+		// Large v2 drops the whole answer when JSON schema output and server-side trace hiding are combined.
+		// The stream adapter removes the trace locally for that combination.
+		const hideOnServer = hidden && !(effort === "low" && options?.outputFormat);
+		Object.assign(params, { reasoning_effort: effort, ...(hideOnServer ? { include_reasoning: false } : {}) });
+		if (options?.sessionId) params.prompt_cache_key = options.sessionId;
+		if (options?.outputFormat)
+			params.response_format = {
+				type: "json_schema",
+				json_schema: { name: "xcsh_output", schema: options.outputFormat.schema },
+			};
+	}
 	return buildParamsResult(params, toolStrictMode);
 }
 

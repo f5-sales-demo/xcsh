@@ -7331,6 +7331,8 @@ export class AgentSession {
 	 */
 	#isRetryableError(message: AssistantMessage): boolean {
 		if (message.interruption || message.stopReason !== "error" || !message.errorMessage) return false;
+		if (message.providerFailureCode === "policy_violation" || message.providerFailureCode === "insufficient_credits")
+			return false;
 
 		// Context overflow is handled by compaction, not retry
 		const contextWindow = this.model ? getModelEffectiveContextWindow(this.model) : 0;
