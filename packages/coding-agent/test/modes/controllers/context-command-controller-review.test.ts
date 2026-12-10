@@ -610,9 +610,9 @@ test("save and activate retries only activation after partial failure", async ()
 const wafPath = "/api/config/namespaces/{namespace}/app_firewalls";
 const wafNamespace = "default";
 const wafCollection = wafPath.replace("{namespace}", wafNamespace);
-const accountName = "account@example.test";
+const accountEmail = "account@example.com";
 const accountUuid = "00000000-0000-4000-8000-8e0133588d70";
-const account = { type: "USER", name: accountName, user_uuid: accountUuid };
+const account = { type: "USER", name: accountEmail, user_uuid: accountUuid };
 const syntheticToken = "synthetic-waf-context-token";
 
 function wafApi() {
@@ -656,9 +656,9 @@ test("the first creator-filtered WAF request joins discovery started by Save and
 		if (url.pathname === wafCollection && !url.search) {
 			return Response.json({
 				items: [
-					{ name: "owned-by-name", namespace: wafNamespace, creator_id: accountName },
-					{ name: "other-creator", namespace: wafNamespace, creator_id: accountName.toUpperCase() },
-					{ name: "foreign-scope", namespace: "shared", creator_id: accountName },
+					{ name: "owned-by-name", namespace: wafNamespace, creator_id: accountEmail },
+					{ name: "other-creator", namespace: wafNamespace, creator_id: accountEmail.toUpperCase() },
+					{ name: "foreign-scope", namespace: "shared", creator_id: accountEmail },
 				],
 				next_page_token: "second & final",
 			});
@@ -744,7 +744,7 @@ test("Cancel and Save only never discover an account", async () => {
 test.each([
 	["service", () => Response.json({ ...account, type: "SERVICE" })],
 	["debug", () => Response.json({ ...account, type: "DEBUG" })],
-	["ambiguous", () => Response.json({ name: accountName, user_uuid: accountUuid })],
+	["ambiguous", () => Response.json({ name: accountEmail, user_uuid: accountUuid })],
 	["denied", () => new Response(null, { status: 403 })],
 	[
 		"timeout",

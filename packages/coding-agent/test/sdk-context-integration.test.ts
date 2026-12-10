@@ -99,7 +99,7 @@ describe("createAgentSession context tracking", () => {
 	it("uses the admitted account through the SDK settings proxy", async () => {
 		const { captureContextExecution, runWithContextExecution } = await import("../src/services/context-execution");
 		const service = ContextService.instance;
-		const namespace = "app";
+		const namespace = "example-namespace";
 		await service.createContext({
 			name: "fixture-account",
 			apiUrl: "https://fixture-account.example.invalid",
