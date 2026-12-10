@@ -35,7 +35,11 @@ import type { HookEditorComponent } from "./components/hook-editor";
 import type { HookInputComponent } from "./components/hook-input";
 import type { HookSelectorComponent } from "./components/hook-selector";
 import { ImageDraft, type ImageDraftSnapshot, mergeImageDrafts } from "./components/image-draft";
-import { imageHash, submittedImageSourceRecords } from "./components/image-source-records";
+import {
+	imageHash,
+	submittedImageDisplaySources,
+	submittedImageSourceRecords,
+} from "./components/image-source-records";
 import type { PythonExecutionComponent } from "./components/python-execution";
 import { StatusLineComponent } from "./components/status-line";
 import type { ToolExecutionHandle } from "./components/tool-execution";
@@ -562,7 +566,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.optimisticUserMessageSignature = `${submission.text}\u0000${submission.images?.length ?? 0}`;
 		this.addMessageToChat({
 			role: "user",
-			content: [{ type: "text", text: submission.text }, ...(submission.images ?? [])],
+			content: [{ type: "text", text: submission.text }, ...submittedImageDisplaySources(submission)],
 			attribution: "user",
 			timestamp: submission.inspectionTimestamp!,
 		});

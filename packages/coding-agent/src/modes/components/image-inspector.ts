@@ -63,7 +63,6 @@ export class ImageInspector implements Component {
 					maxHeightCells: Math.max(1, this.options.rows() - 3 - this.#footer(this.#lastWidth ?? 60).length),
 					onReady: this.options.changed,
 					disabled: () => !settings.get("terminal.showImages"),
-					previewMaxEdge: 1200,
 				},
 			);
 		} catch {

@@ -10,6 +10,9 @@ import {
 	setCellDimensions,
 	TERMINAL,
 } from "@f5-sales-demo/pi-tui/terminal-capabilities";
+import { type InspectionImage, inspectionImages } from "../src/components/image";
+import { imagePreviewCache } from "../src/image-preview";
+import { fineLinePng, kittyPng } from "./image-quality-fixture";
 
 type MutableTerminalInfo = {
 	imageProtocol: ImageProtocol | null;
@@ -112,6 +115,78 @@ describe("terminal image rendering", () => {
 		expect(lines[1]).toContain("\x1b[1A");
 		expect(lines[1]).toContain("c=2");
 		expect(lines[1]).toContain("r=2");
+	});
+
+	it("preserves fine-line source pixels in a native-size large display raster", async () => {
+		terminal.imageProtocol = ImageProtocol.Kitty;
+		setCellDimensions({ widthPx: 10, heightPx: 20 });
+		const source = fineLinePng(3840, 2160);
+		const image = new Image(
+			source.toString("base64"),
+			"image/png",
+			{ fallbackColor: text => text },
+			{ maxHeightCells: 108 },
+		);
+		try {
+			await image.ready(386);
+			const output = kittyPng(image.render(386));
+			expect(output.readUInt32BE(16)).toBe(3840);
+			expect(output.readUInt32BE(20)).toBe(2160);
+			expect(output.equals(source)).toBe(true);
+		} finally {
+			image.dispose();
+			imagePreviewCache.clear();
+		}
+	});
+
+	it("rebuilds display resolution when viewport or terminal pixel density grows", async () => {
+		terminal.imageProtocol = ImageProtocol.Kitty;
+		setCellDimensions({ widthPx: 10, heightPx: 20 });
+		const image = new Image(
+			fineLinePng(2400, 1200).toString("base64"),
+			"image/png",
+			{ fallbackColor: text => text },
+			{ maxHeightCells: 60 },
+		);
+		try {
+			await image.ready(82);
+			expect(kittyPng(image.render(82)).readUInt32BE(16)).toBe(800);
+			await image.ready(162);
+			expect(kittyPng(image.render(162)).readUInt32BE(16)).toBe(1600);
+			setCellDimensions({ widthPx: 20, heightPx: 40 });
+			await image.ready(122);
+			expect(kittyPng(image.render(122)).readUInt32BE(16)).toBe(2400);
+		} finally {
+			image.dispose();
+			imagePreviewCache.clear();
+		}
+	});
+
+	it("ignores original-source completion after the image is disposed", async () => {
+		let finish!: (source: InspectionImage) => void;
+		const source = new Promise<InspectionImage>(resolve => {
+			finish = resolve;
+		});
+		let callbacks = 0;
+		const image = new Image(
+			BASE64_ONE_PIXEL_PNG,
+			"image/png",
+			{ fallbackColor: text => text },
+			{
+				resolveSource: () => source,
+				onReady: () => {
+					callbacks++;
+				},
+			},
+		);
+		image.render(80);
+		await Promise.resolve();
+		image.dispose();
+		finish({ id: 1, data: BASE64_ONE_PIXEL_PNG, mimeType: "image/png", label: "original" });
+		await source;
+		await new Promise(resolve => setTimeout(resolve, 10));
+		expect(callbacks).toBe(0);
+		expect(inspectionImages().some(candidate => candidate.id === image.getSource().id)).toBe(false);
 	});
 });
 
