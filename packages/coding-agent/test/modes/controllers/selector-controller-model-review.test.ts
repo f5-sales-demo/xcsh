@@ -163,8 +163,11 @@ test("Abliteration review shows the selected route and refuses it when that exac
 	expect(proposal?.review.changes).toContainEqual({
 		field: "Active model / reasoning",
 		before: "None",
-		after: `${selector}:off · Low · hide trace`,
+		after: `${selector} · Low · hide trace`,
 	});
+	const high = prepareModelSelection(session, { ...choice, thinkingLevel: ThinkingLevel.High }, "test");
+	expect(high?.review.changes[0].after).toBe(`${selector} · High`);
+	expect(proposal?.target.thinkingLevel).toBe(ThinkingLevel.Off);
 	selectable = false;
 	expect(prepareModelSelection(session, choice, "test")).toBeUndefined();
 });

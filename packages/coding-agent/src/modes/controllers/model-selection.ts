@@ -5,7 +5,7 @@ import {
 	modelsAreEqual,
 	ReasoningEffort,
 } from "@f5-sales-demo/pi-ai";
-import { formatModelSelectorValue } from "../../config/model-resolver";
+import { formatModelSelectorValue, formatModelString } from "../../config/model-resolver";
 import type { AgentSession } from "../../session/agent-session";
 import { type ModelSelection, reasoningLabel } from "../components/model-selector";
 
@@ -20,6 +20,7 @@ export function prepareModelSelection(session: AgentSession, selection: ModelSel
 		const level = selection.thinkingLevel;
 		const effort = level === ThinkingLevel.Off ? ReasoningEffort.None : (level as ReasoningEffort);
 		if (
+			selection.selector !== formatModelString(model) ||
 			model.visibility === "hide" ||
 			!session.modelRegistry.getProviderAccessState(model.provider).selectable ||
 			!session.modelRegistry.getAvailable().some(candidate => modelsAreEqual(candidate, model)) ||
@@ -87,15 +88,14 @@ export function prepareModelSelection(session: AgentSession, selection: ModelSel
 				: `User settings · role ${role}`;
 	const changed = changes.filter(change => change.before !== change.after);
 	if (abliteration && changed.length > 0) {
-		const label = reasoningLabel(selection.thinkingLevel, model);
-		const modelChange = changed.find(
+		const summary = `${selection.selector} · ${reasoningLabel(selection.thinkingLevel, model)}`;
+		const assignments = changed.filter(
 			change => change.after === selectedModel && change.field !== "Manual routing pin",
 		);
-		if (!modelChange)
-			changed.push({ field: "Selected model / reasoning", before: "—", after: `${selection.selector} · ${label}` });
-		else if (selection.thinkingLevel === ThinkingLevel.Inherit || selection.thinkingLevel === ThinkingLevel.Off)
-			modelChange.after = `${selectedModel} · ${label}`;
+		for (const assignment of assignments) assignment.after = summary;
+		if (assignments.length === 0) changed.push({ field: "Selected model / reasoning", before: "—", after: summary });
 	}
+
 	return {
 		review: {
 			identity: selection.scope === "conversation" ? `session:${sessionId}:active-model` : `model-role:${role}`,

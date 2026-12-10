@@ -697,7 +697,13 @@ async function abliterationHarness(
 					api: ABLITERATION_ROUTES[provider].api,
 					input: id.endsWith("flash") || id === "abliterated-model" ? ["text", "image"] : ["text"],
 					contextWindow: id.endsWith("flash") ? 1_048_576 : 1_000_000,
-					cost: { input: 0.5, output: 2, cacheRead: 0.1, cacheWrite: 0.5, pricingKnown: true },
+					cost: {
+						input: 0.5,
+						output: 2,
+						cacheRead: Number("0.0000001") * 1_000_000,
+						cacheWrite: 0.5,
+						pricingKnown: true,
+					},
 					visibility: options.hidden === `${provider}/${id}` ? "hide" : undefined,
 					reasoning: true,
 					thinking: createThinkingConfig(
@@ -777,7 +783,7 @@ describe("Abliteration model picker", () => {
 		expect(rows().join("\n")).toContain("Screenshots and long text-and-image inputs");
 		expect(rows().join("\n")).toContain("Text, images");
 		expect(rows().join("\n")).toContain("1,048,576 tokens");
-		expect(rows().join("\n")).toContain("$0.5 input");
+		expect(rows().join("\n")).toContain("$0.5 input · $2 output · $0.1 cached input");
 		for (const row of rows(40)) expect(visibleWidth(row)).toBeLessThanOrEqual(40);
 	});
 
@@ -840,7 +846,12 @@ describe("Abliteration model picker", () => {
 		press("\r");
 		expect(focus()).toContain("Maximum");
 		choose("Advanced connection options");
-		expect(rows().join("\n")).toContain("Native URL fetch and input-token counting");
+		press("\x1b[A");
+		expect(
+			rows(40)
+				.map(row => row.replace(/^│|│$/g, "").trim())
+				.join(" "),
+		).toContain("Native URL fetch and input-token counting");
 		choose("Responses");
 		expect(rows().join("\n")).toContain("Connection: Responses");
 		expect(rows().join("\n")).not.toContain("Maximum");

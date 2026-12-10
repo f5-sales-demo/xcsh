@@ -144,6 +144,13 @@ function modelMatches(item: ModelItem | CanonicalModelItem, model: Model | undef
 		: modelsAreEqual(model, item.model);
 }
 
+const abliterationPrice = new Intl.NumberFormat("en-US", {
+	style: "currency",
+	currency: "USD",
+	minimumFractionDigits: 0,
+	maximumFractionDigits: 12,
+});
+
 function abliterationCatalogDetails(model: Model): string[] {
 	const use = ABLITERATION_MODEL_USES.get(model.id);
 	const tokens = model.contextWindow;
@@ -154,7 +161,9 @@ function abliterationCatalogDetails(model: Model): string[] {
 		...(tokens > 0 ? [`Context: ${tokens.toLocaleString("en-US")} tokens`] : []),
 		...(inputs ? [`Inputs: ${inputs[0].toUpperCase()}${inputs.slice(1)}`] : []),
 		...(cost?.pricingKnown
-			? [`USD per 1M tokens: $${cost.input} input · $${cost.output} output · $${cost.cacheRead} cached input`]
+			? [
+					`USD per 1M tokens: ${abliterationPrice.format(cost.input)} input · ${abliterationPrice.format(cost.output)} output · ${abliterationPrice.format(cost.cacheRead)} cached input`,
+				]
 			: []),
 	];
 }
@@ -530,6 +539,9 @@ export class ModelSelectorComponent extends Container {
 						`Thinking text: ${this.#menuThinkingDisplay === "omitted" ? "Omitted" : "Summarized"} · Ctrl+T: change`,
 					);
 			} else if (this.#menuStep === "connection") {
+				const route = this.#menuConnections[this.#menuSelectedIndex];
+				const description = route && ABLITERATION_CONNECTIONS[route.provider].description;
+				if (description && !this.#isItemDisabled(route)) details.push(description);
 				details.push("Project policy governs web tools.");
 			} else if (this.#menuStep === "context") {
 				const context = this.#contextActions(selected.model)[this.#menuSelectedIndex];
@@ -1476,9 +1488,8 @@ export class ModelSelectorComponent extends Container {
 		switch (this.#menuStep) {
 			case "connection":
 				return this.#menuConnections.map(route => {
-					const { label, description } = ABLITERATION_CONNECTIONS[route.provider];
-					const status = this.#isItemDisabled(route) ? "Unavailable" : description;
-					return status ? `${label} · ${status}` : label;
+					const { label } = ABLITERATION_CONNECTIONS[route.provider];
+					return this.#isItemDisabled(route) ? `${label} · Unavailable` : label;
 				});
 			case "context":
 				return this.#contextActions(model).map(action => action.label);
