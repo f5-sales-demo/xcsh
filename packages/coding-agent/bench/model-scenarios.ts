@@ -28,7 +28,7 @@ const REPO_ROOT = path.join(import.meta.dir, "../../..");
 export const DEFAULT_MODEL_SCENARIO_TARGETS: ModelBenchmarkTarget[] = [
 	{ label: "GPT-6 Sol", selector: "openai-codex/gpt-6-sol" },
 	{ label: "Claude Opus 5.5", selector: "anthropic/claude-opus-5-5" },
-	{ label: "Gemini 3.8 Flash", selector: "google-vertex/gemini-3.8-flash" },
+	{ label: "Gemini 4 Argon", selector: "google-vertex/gemini-4-argon" },
 ];
 
 export function orderedScenarioTurns(scenario: Pick<ModelBenchmarkScenario, "prompt" | "contract" | "quality" | "turns">): readonly ModelScenarioTurn[] {

@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "fd91395825aaa9796dbab8d38917b70962ddf1b2",
-  "fingerprint": "3adcff9366f6a42ffe9924dd4e14d1772356fa64176659509a9560e7d3edc5a2",
+  "revision": "fcd41c28a199811b1b9c9e4d3804c5d29b1c438a",
+  "fingerprint": "14cdaa82ee9099ff0e63b9d1d6a597772edd923f3e9400b33b8d65864f574e92",
   "counts": {
     "total": 253,
     "components": 109,
@@ -8067,7 +8067,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "foundation",
-      "sha256": "708d56bcd722d41e8b29bf0bad1eefcdc885e3ccad0385802866b07d8a293277",
+      "sha256": "a0381e324254cc865341d035a02adce0891e2a8d4e3a65923ce22409805f2662",
       "exports": [
         "ANTHROPIC_LOGIN_MODEL_CHOICE",
         "GOOGLE_ANTIGRAVITY_LOGIN_MODEL_CHOICE",
@@ -8187,7 +8187,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "96769afc4fc6d0013729b0572d5bf004311f7be205c025e160a9d7f0377ff3f3",
+      "sha256": "37bed5501003a950c78a8e0898286e7295e8a895e51c119d5354abf8098da9b2",
       "exports": [
         "SelectorController",
         "runInstallAuthorizedPluginSetup",
@@ -8244,7 +8244,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "foundation",
-      "sha256": "d2c9278976fbedf1c50ddc64fefe8d1f2b79ab74d0b72d66429549de42922967",
+      "sha256": "cac13f58d72d3d3d27b6b778941627e77148860f8adc3d3c0e1133676a4fa414",
       "exports": [
         "VERTEX_LOGIN_LOCATION",
         "VERTEX_LOGIN_MODEL",

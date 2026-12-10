@@ -6,7 +6,7 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 source "${SCRIPT_DIR}/uat-common.sh"
 
 PROMPTS_FILE=${1:-scripts/uat-prompts.json}
-MODEL=${GEMINI_MODEL:-gemini-3.8-flash}
+MODEL=${GEMINI_MODEL:-gemini-4-argon}
 LOCATION=${VERTEX_AI_LOCATION:-global}
 [ -f "$PROMPTS_FILE" ] || uat_die "The synthesized prompt fixture is unavailable."
 jq -e 'type == "array" and length > 0' "$PROMPTS_FILE" >/dev/null ||
