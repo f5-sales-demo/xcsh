@@ -11,6 +11,9 @@ import xcshApiDescription from "../prompts/tools/xcsh-api.md" with { type: "text
 import { SecretObfuscator } from "../secrets";
 import { type ContextEnv, createContextEnv } from "../services/context-env";
 import { captureContextExecution, currentContextExecution } from "../services/context-execution";
+import { resolveWhoamiPath, WHOAMI_NAMESPACE_GUIDANCE } from "../services/xcsh-api-paths";
+import { ContextError } from "../services/xcsh-context";
+import { fetchScim, httpsOrigin, isScimPath, scimReadUrl, scimStatusGuidance } from "../services/xcsh-scim";
 import type { ToolSession } from ".";
 import { humanizeResourceType } from "./render-utils";
 import { checkImmutableMutation } from "./xcsh-api-replacement";
@@ -63,6 +66,9 @@ function loadAllowedNamespaceTypes(domain?: string): ReadonlySet<NamespaceType> 
 }
 
 const xcshApiSchema = Type.Object({
+	auth: Type.Optional(
+		Type.Literal("scim", { description: "Dedicated SCIM Bearer credential for an explicitly requested SCIM GET." }),
+	),
 	onImmutableSelectionChange: Type.Optional(
 		Type.Literal("recreate", {
 			description: "Recreate immutable conversion; downtime and UID/VIP changes.",
@@ -268,7 +274,6 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		this.#contextEnv = createContextEnv(session.settings);
 		this.#getContextService = session.getContextService;
 		this.#getActiveTools = session.getActiveTools;
-		this.#warmTls();
 	}
 
 	#resolveCredentials(): [string, string] {
@@ -915,6 +920,71 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		return this.#maskOutput(await this.#execute(params, signal));
 	}
 
+	async #executeScim(params: XcshApiParams, signal?: AbortSignal): Promise<XcshApiResult> {
+		if (
+			params.method !== "GET" ||
+			!params.path ||
+			params.paths !== undefined ||
+			params.payload !== undefined ||
+			params.onImmutableSelectionChange ||
+			params.replacementId
+		)
+			return this.#errorResult("SCIM requires a single read-only GET path.");
+		const execution = captureContextExecution(this.session.settings);
+		const contextName = this.#contextEnv.getContextName();
+		if (execution.authority !== "context" || !contextName || !this.#getContextService)
+			return this.#errorResult("SCIM requires an active saved context. Select it before making a SCIM request.");
+		const [apiUrl, apiToken] = this.#resolveCredentials();
+		const origin = httpsOrigin(apiUrl);
+		const url = origin && scimReadUrl(origin, params.path, params.params?.id);
+		if (!url) return this.#errorResult("Use a documented SCIM v2 GET path on the saved HTTPS tenant.");
+
+		let credential: { origin: string; token: string };
+		try {
+			const service = await this.#getContextService();
+			credential = service.getScimCredential({ name: contextName, source: execution.source }, this.session.cwd, {
+				apiUrl,
+				apiToken,
+			});
+		} catch (error) {
+			return this.#errorResult(
+				error instanceof ContextError ? error.message : "Unable to load the dedicated SCIM credential.",
+			);
+		}
+		if (credential.origin !== url.origin) return this.#errorResult("SCIM tenant does not match the saved context.");
+
+		const { token } = credential;
+		const redact = (value: string) =>
+			value.replaceAll(token, "[REDACTED]").replaceAll(encodeURIComponent(token), "[REDACTED]");
+		const requestId = crypto.randomUUID();
+		const timeout = AbortSignal.timeout(30_000);
+		const start = performance.now();
+		try {
+			const response = await fetchScim(url, token, signal ? AbortSignal.any([signal, timeout]) : timeout, requestId);
+			const details: XcshApiToolDetails = {
+				status: response.status,
+				url: redact(url.href),
+				method: "GET",
+				requestId,
+				contextName,
+				durationMs: Math.round(performance.now() - start),
+			};
+			if (!response.ok) {
+				await response.body?.cancel().catch(() => {});
+				return this.#errorResult(`${response.status}\n\n${scimStatusGuidance(response.status)}`, details);
+			}
+			let body = await response.text();
+			try {
+				body = JSON.stringify(JSON.parse(body));
+			} catch {
+				// Preserve a successful non-JSON response after redaction.
+			}
+			return { content: [{ type: "text", text: redact(body) }], details };
+		} catch {
+			return this.#errorResult("SCIM request failed before a response could be read.");
+		}
+	}
+
 	async #execute(params: XcshApiParams, signal?: AbortSignal): Promise<XcshApiResult> {
 		if (params.contextName !== undefined && captureContextExecution(this.session.settings).authority !== "context")
 			return this.#errorResult(
@@ -929,6 +999,26 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 						contextSelectionToolAvailable: this.#getActiveTools?.().includes("xcsh_context"),
 					}),
 			);
+		}
+		if (params.auth === "scim") return this.#executeScim(params, signal);
+		const effectivePaths = params.paths?.filter(p => p.trim().length > 0);
+		const requestPaths = effectivePaths?.length ? effectivePaths : params.path ? [params.path] : [];
+		const resolvePath = (path: string) => this.#contextEnv.resolvePath(path, params.params);
+		if (requestPaths.some(path => isScimPath(path) || isScimPath(resolvePath(path))))
+			return this.#errorResult(
+				'SCIM reads require `auth: "scim"` and a dedicated credential from `xcsh context scim`.',
+			);
+		try {
+			if (effectivePaths?.length) {
+				params = {
+					...params,
+					paths: effectivePaths.map(path => resolveWhoamiPath(path, params.params?.namespace)),
+				};
+			} else if (params.path) {
+				params = { ...params, path: resolveWhoamiPath(params.path, params.params?.namespace) };
+			}
+		} catch {
+			return this.#errorResult(WHOAMI_NAMESPACE_GUIDANCE);
 		}
 		if (params.contextName !== undefined && currentContextExecution()) {
 			const [apiUrl, apiToken] = this.#resolveCredentials();
