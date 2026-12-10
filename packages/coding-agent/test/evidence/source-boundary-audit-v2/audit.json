@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "eb038bf1431a673c284b27eb194e01f5c095befe",
+  "revision": "fd91395825aaa9796dbab8d38917b70962ddf1b2",
   "fingerprint": "3adcff9366f6a42ffe9924dd4e14d1772356fa64176659509a9560e7d3edc5a2",
   "counts": {
     "total": 253,
@@ -4020,6 +4020,7 @@
         "packages/coding-agent/test/hook-editor.test.ts",
         "packages/coding-agent/test/image-draft.test.ts",
         "packages/coding-agent/test/input-controller-images.test.ts",
+        "packages/coding-agent/test/interactive-mode-extension-shutdown.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/custom-editor.ts is individually classified as caller-owned-draft in the reports domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
@@ -15043,6 +15044,7 @@
         "packages/coding-agent/test/input-controller-images.test.ts",
         "packages/coding-agent/test/input-controller-keybindings.test.ts",
         "packages/coding-agent/test/input-controller-llm-gate.test.ts",
+        "packages/coding-agent/test/interactive-mode-extension-shutdown.test.ts",
         "packages/coding-agent/test/interactive-mode-finish-pending.test.ts",
         "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/keybindings-migration.test.ts",
