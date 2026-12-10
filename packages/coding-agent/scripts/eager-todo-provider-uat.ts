@@ -46,10 +46,10 @@ const OPENAI_CODEX: ProviderTarget = {
 	model: "openai-codex/gpt-5.6-sol",
 	thinking: "medium",
 };
-const VERTEX_FLASH: ProviderTarget = {
-	label: "Google Vertex Flash",
-	model: "google-vertex/gemini-3.8-flash",
-	thinking: "high",
+const VERTEX_ARGON: ProviderTarget = {
+	label: "Google Vertex Argon",
+	model: "google-vertex/gemini-4-argon",
+	thinking: "medium",
 };
 const VERTEX_PRO: ProviderTarget = {
 	label: "Google Vertex Pro",
@@ -245,8 +245,8 @@ const schedule: Array<{ target: ProviderTarget; scenario: Scenario; repetitions:
 	{ target: ANTHROPIC, scenario: CONVERSATIONAL, repetitions: 1 },
 	{ target: OPENAI_CODEX, scenario: CONVERSATIONAL, repetitions: 1 },
 	{ target: OPENAI_CODEX, scenario: ADVERSARIAL_SCENARIOS.at(-1)!, repetitions: 1 },
-	{ target: VERTEX_FLASH, scenario: CONVERSATIONAL, repetitions: 1 },
-	{ target: VERTEX_FLASH, scenario: ADVERSARIAL_SCENARIOS.at(-1)!, repetitions: 1 },
+	{ target: VERTEX_ARGON, scenario: CONVERSATIONAL, repetitions: 1 },
+	{ target: VERTEX_ARGON, scenario: ADVERSARIAL_SCENARIOS.at(-1)!, repetitions: 1 },
 	{ target: VERTEX_PRO, scenario: CONVERSATIONAL, repetitions: 1 },
 	{ target: VERTEX_PRO, scenario: ADVERSARIAL_SCENARIOS.at(-1)!, repetitions: 1 },
 ];

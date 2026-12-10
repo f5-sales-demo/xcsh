@@ -19,7 +19,7 @@ describe("model scenario release matrix", () => {
 		expect(DEFAULT_MODEL_SCENARIO_TARGETS.map(target => target.selector)).toEqual([
 			"openai-codex/gpt-6-sol",
 			"anthropic/claude-opus-5-5",
-			"google-vertex/gemini-3.8-flash",
+			"google-vertex/gemini-4-argon",
 		]);
 	});
 

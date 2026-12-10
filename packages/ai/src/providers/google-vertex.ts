@@ -12,6 +12,7 @@ import {
 } from "@google/genai";
 import { $ } from "bun";
 import { OAuth2Client } from "google-auth-library";
+import { getSupportedEfforts, mapEffortToGoogleThinkingLevel } from "../model-thinking";
 import { calculateCost } from "../models";
 import type {
 	Api,
@@ -32,6 +33,7 @@ import type { GoogleThinkingLevel } from "./google-gemini-cli";
 import {
 	convertMessages,
 	convertTools,
+	getGeminiMajorVersion,
 	isThinkingPart,
 	mapStopReason,
 	mapToolChoice,
@@ -74,6 +76,7 @@ const THINKING_LEVEL_MAP: Record<GoogleThinkingLevel, ThinkingLevel> = {
 	LOW: ThinkingLevel.LOW,
 	MEDIUM: ThinkingLevel.MEDIUM,
 	HIGH: ThinkingLevel.HIGH,
+	XHIGH: ThinkingLevel.XHIGH,
 };
 
 // Counter for generating unique tool call IDs
@@ -461,7 +464,7 @@ export async function resolveGoogleVertexProject(
 }
 
 export function resolveGoogleVertexLocation(options?: GoogleVertexOptions): string {
-	// Gemini 3.8 Flash Corporate is served through the global endpoint only.
+	// This provider uses the global Vertex endpoint.
 	// Ignore inherited provider/environment locations so a request cannot drift.
 	void options;
 	return "global";
@@ -496,30 +499,32 @@ export function buildGoogleVertexParams(
 ): GenerateContentParameters {
 	const contents = convertMessages(model, context);
 	const isGemini38Flash = model.id === "gemini-3.8-flash";
-	if (isGemini38Flash && options.thinking?.level === "MINIMAL") {
-		throw new Error("MINIMAL thinking is not supported by Gemini 3.8 Flash");
+	const isGemini4 = getGeminiMajorVersion(model.id) === 4;
+	const hasFixedSampling = isGemini38Flash || isGemini4;
+	if (hasFixedSampling && options.thinking?.level === "MINIMAL") {
+		throw new Error(`MINIMAL thinking is not supported by ${model.name}`);
 	}
 
 	const generationConfig: GoogleVertexSamplingConfig = {};
-	if (!isGemini38Flash && options.temperature !== undefined) {
+	if (!hasFixedSampling && options.temperature !== undefined) {
 		generationConfig.temperature = options.temperature;
 	}
 	if (options.maxTokens !== undefined) {
 		generationConfig.maxOutputTokens = options.maxTokens;
 	}
-	if (!isGemini38Flash && options.topP !== undefined) {
+	if (!hasFixedSampling && options.topP !== undefined) {
 		generationConfig.topP = options.topP;
 	}
-	if (!isGemini38Flash && options.topK !== undefined) {
+	if (!hasFixedSampling && options.topK !== undefined) {
 		generationConfig.topK = options.topK;
 	}
-	if (!isGemini38Flash && options.minP !== undefined) {
+	if (!hasFixedSampling && options.minP !== undefined) {
 		generationConfig.minP = options.minP;
 	}
-	if (!isGemini38Flash && options.presencePenalty !== undefined) {
+	if (!hasFixedSampling && options.presencePenalty !== undefined) {
 		generationConfig.presencePenalty = options.presencePenalty;
 	}
-	if (!isGemini38Flash && options.repetitionPenalty !== undefined) {
+	if (!hasFixedSampling && options.repetitionPenalty !== undefined) {
 		generationConfig.repetitionPenalty = options.repetitionPenalty;
 	}
 
@@ -541,12 +546,19 @@ export function buildGoogleVertexParams(
 		config.toolConfig = undefined;
 	}
 
-	if (model.reasoning && (options.thinking?.enabled || isGemini38Flash)) {
+	if (model.reasoning && (options.thinking?.enabled || hasFixedSampling)) {
 		const cfg: ThinkingConfig = { includeThoughts: true };
 		if (options.thinking?.level !== undefined) {
 			cfg.thinkingLevel = THINKING_LEVEL_MAP[options.thinking.level];
 		} else if (isGemini38Flash) {
 			cfg.thinkingLevel = ThinkingLevel.HIGH;
+		} else if (isGemini4) {
+			if (model.thinking?.mode === "google-level") {
+				const defaultEffort = getSupportedEfforts(model).find(effort => effort === model.thinking?.defaultLevel);
+				if (defaultEffort !== undefined) {
+					cfg.thinkingLevel = THINKING_LEVEL_MAP[mapEffortToGoogleThinkingLevel(model, defaultEffort)];
+				}
+			}
 		} else if (options.thinking?.budgetTokens !== undefined) {
 			cfg.thinkingBudget = options.thinking.budgetTokens;
 		}

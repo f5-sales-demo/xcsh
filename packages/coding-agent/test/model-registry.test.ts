@@ -47,7 +47,15 @@ describe("ModelRegistry", () => {
 			status: "ok",
 			stale: false,
 		});
-		expect(registry.getProviderDiscoveryState("google-vertex")?.models).toContain("gemini-3.8-flash");
+		expect(registry.getProviderDiscoveryState("google-vertex")?.models).toEqual(
+			expect.arrayContaining([
+				"gemini-4-argon",
+				"gemini-4-carbon",
+				"gemini-4-hydrogen",
+				"gemini-4-neon",
+				"gemini-3.8-flash",
+			]),
+		);
 		expect(registry.getProviderDiscoveryState("google-vertex")?.models).not.toContain("gemini-3.7-flash");
 	});
 

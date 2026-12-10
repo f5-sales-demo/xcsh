@@ -68,7 +68,7 @@ export function requiresToolCallId(modelId: string): boolean {
 	return modelId.startsWith("claude-") || modelId === "gemini-3.8-flash";
 }
 
-function getGeminiMajorVersion(modelId: string): number | undefined {
+export function getGeminiMajorVersion(modelId: string): number | undefined {
 	const match = modelId.toLowerCase().match(/^gemini(?:-live)?-(\d+)/);
 	if (!match) return undefined;
 	return Number.parseInt(match[1], 10);
@@ -82,10 +82,6 @@ function supportsMultimodalFunctionResponse(modelId: string): boolean {
 	return true;
 }
 
-function isGemini3Model(modelId: string): boolean {
-	return modelId.includes("gemini-3");
-}
-
 /**
  * Convert internal messages to Gemini Content[] format.
  */
@@ -97,6 +93,7 @@ export function convertMessages<T extends GoogleApiType>(model: Model<T>, contex
 	};
 
 	const transformedMessages = transformMessages(context.messages, model, normalizeToolCallId);
+	const geminiMajorVersion = getGeminiMajorVersion(model.id) ?? 0;
 
 	for (const msg of transformedMessages) {
 		if (msg.role === "user" || msg.role === "developer") {
@@ -138,6 +135,7 @@ export function convertMessages<T extends GoogleApiType>(model: Model<T>, contex
 			const parts: Part[] = [];
 			// Check if message is from same provider and model - only then keep thinking blocks
 			const isSameProviderAndModel = msg.provider === model.provider && msg.model === model.id;
+			let hasToolCall = false;
 
 			for (const block of msg.content) {
 				if (block.type === "text") {
@@ -167,8 +165,11 @@ export function convertMessages<T extends GoogleApiType>(model: Model<T>, contex
 					}
 				} else if (block.type === "toolCall") {
 					const thoughtSignature = resolveThoughtSignature(isSameProviderAndModel, block.thoughtSignature);
+					// Gemini 4 validates the first call's signature and expects parallel siblings without one.
+					const needsFallbackSignature = geminiMajorVersion >= 4 ? !hasToolCall : model.id.includes("gemini-3");
 					const effectiveSignature =
-						thoughtSignature || (isGemini3Model(model.id) ? SKIP_THOUGHT_SIGNATURE : undefined);
+						thoughtSignature ?? (needsFallbackSignature ? SKIP_THOUGHT_SIGNATURE : undefined);
+					hasToolCall = true;
 
 					const part: Part = {
 						functionCall: {

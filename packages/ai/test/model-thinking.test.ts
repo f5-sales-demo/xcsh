@@ -15,7 +15,6 @@ import {
 import type { Api, Model, Provider, ThinkingConfig } from "@f5-sales-demo/pi-ai/types";
 import { getBundledModel } from "../src/models";
 import MODELS from "../src/models.json" with { type: "json" };
-import { DEFAULT_MODEL_PER_PROVIDER } from "../src/provider-models/descriptors";
 
 function createModel<TApi extends Api>(overrides: {
 	id: string;
@@ -144,7 +143,6 @@ describe("model thinking metadata", () => {
 			thinking: createThinkingConfig([Effort.Low, Effort.Medium, Effort.High], "google-level", Effort.High),
 		});
 		expect(getSupportedEfforts(model)).toEqual([Effort.Low, Effort.Medium, Effort.High]);
-		expect(DEFAULT_MODEL_PER_PROVIDER["google-vertex"]).toBe("gemini-3.8-flash");
 		expect(getBundledModel("google-vertex", "gemini-3.7-flash")).toBeUndefined();
 	});
 
