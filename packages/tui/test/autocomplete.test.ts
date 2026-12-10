@@ -177,6 +177,30 @@ describe("CombinedAutocompleteProvider", () => {
 			}
 		});
 
+		it("shows parent folders for fuzzy matches when they provide context", async () => {
+			const nested = "reports/東京";
+			const label = "Quarterly Review.pptx";
+			fs.mkdirSync(path.join(baseDir, nested), { recursive: true });
+			for (const file of [label, `${nested}/${label}`, "root-unique.md", `${nested}/nested-unique.md`]) {
+				fs.writeFileSync(path.join(baseDir, file), "");
+			}
+			const provider = new CombinedAutocompleteProvider([], baseDir);
+			const suggest = (prefix: string) => provider.getSuggestions([prefix], 0, prefix.length);
+			const duplicates = await suggest("@qrv");
+			expect(duplicates?.items).toHaveLength(2);
+			expect(duplicates?.items).toEqual(
+				expect.arrayContaining([
+					{ label, value: `@"${label}"`, description: "." },
+					{ label, value: `@"${nested}/${label}"`, description: nested },
+				]),
+			);
+			expect((await suggest("@rootunq"))?.items).toEqual([{ label: "root-unique.md", value: "@root-unique.md" }]);
+			expect((await suggest("@nstunq"))?.items).toEqual([
+				{ label: "nested-unique.md", value: `@${nested}/nested-unique.md`, description: nested },
+			]);
+			expect((await suggest('@"./reports/東京/Q'))?.items).toEqual([{ label, value: `@"./${nested}/${label}"` }]);
+		});
+
 		it("replaces the full mention after a caret edit and preserves surrounding text", () => {
 			const provider = new CombinedAutocompleteProvider([], baseDir);
 			const prefix = '@"docs/mac';

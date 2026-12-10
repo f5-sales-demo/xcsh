@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "fcd41c28a199811b1b9c9e4d3804c5d29b1c438a",
-  "fingerprint": "14cdaa82ee9099ff0e63b9d1d6a597772edd923f3e9400b33b8d65864f574e92",
+  "revision": "333a54db7db196f0054e2d03584c0ac26a95f440",
+  "fingerprint": "d0ec4a7ec22ceb7821ce7c770a03e148b101aae20eaff9825235ad5af5f3e8a2",
   "counts": {
     "total": 253,
     "components": 109,
@@ -13749,6 +13749,7 @@
         "packages/coding-agent/test/xcsh-security.test.ts",
         "packages/coding-agent/test/xcsh-status-segment.test.ts",
         "packages/tui/test/autocomplete.test.ts",
+        "packages/tui/test/editor-autocomplete-actions.test.ts",
         "packages/tui/test/emergency-fullscreen-restore.test.ts",
         "packages/tui/test/fullscreen-overlay.test.ts",
         "packages/tui/test/image-preview.test.ts",
@@ -14751,7 +14752,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "reports",
-      "sha256": "89e0ebff42b9b3cac0ea528b368a0e56788795b7c140d85d15a21c686493db2b",
+      "sha256": "a2b9beee208b288be4ebffedf45e469b20683f6360b05cadbc4552b06b38913a",
       "exports": [
         "AutocompleteItem",
         "AutocompleteProvider",
@@ -15006,7 +15007,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "6f41287b25470876188a6a5dffb9a29a442f7ad23988bb95b1865ba68f29faa8",
+      "sha256": "1ebb73bf92961c33fd89f35ee4b64f89098d6a1fa1f370f87a9b8ddb94c7bb3f",
       "exports": [
         "Editor",
         "EditorElement",
@@ -15850,7 +15851,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "344ef4a08e852c07572f350d7bcabbb58d7f09f9a6118c26bb813181a1bb321f",
+      "sha256": "c2e1171d66f3fda6c30412a948640dce1bad5ffcead095cbefda586546796df1",
       "exports": [
         "SelectItem",
         "SelectList",

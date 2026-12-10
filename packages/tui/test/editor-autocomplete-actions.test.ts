@@ -117,6 +117,30 @@ describe("Editor directory autocomplete acceptance", () => {
 });
 
 describe("Editor progressive file completion", () => {
+	it("uses the file layout for nested mentions and inserts the exact quoted value", async () => {
+		const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "editor-file-layout-"));
+		const name = "Quarterly Architecture Review for Synthetic Cloud Services and Traffic Management.pptx";
+		const folder = "reports/quarterly";
+		try {
+			fs.mkdirSync(path.join(baseDir, folder), { recursive: true });
+			fs.writeFileSync(path.join(baseDir, folder, name), "");
+			const editor = new Editor(defaultEditorTheme);
+			editor.setAutocompleteProvider(new CombinedAutocompleteProvider([], baseDir));
+			editor.setText("@qrv");
+			editor.handleInput("\t");
+			await requireAutocompleteShown(editor, /reports\/quarterly/);
+			const wide = Bun.stripANSI(editor.render(112).join("\n"));
+			expect(wide.split(name)).toHaveLength(2);
+			expect(wide).toContain(`${name}  ${folder}`);
+			const narrow = Bun.stripANSI(editor.render(40).join("\n"));
+			expect(narrow).toMatch(/Quarterly.+….*\.pptx[^\n]*\n[ \t]*reports\/quarterly/);
+			editor.handleInput("\t");
+			expect(editor.getText()).toBe(`@"${folder}/${name}" `);
+		} finally {
+			fs.rmSync(baseDir, { recursive: true, force: true });
+		}
+	});
+
 	it("invalidates old rows before handling rapid Tab or Enter and retains the selected path", async () => {
 		type Suggestions = Awaited<ReturnType<AutocompleteProvider["getSuggestions"]>>;
 		const requests: Array<{
