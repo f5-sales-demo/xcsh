@@ -112,14 +112,14 @@
       "ce903418"
     ],
     "packages/coding-agent/src/modes/components/async-question.ts": [
-      "eb5c6b6a",
-      "227f3c3f",
-      "9fa48397",
-      "d62cb338",
-      "3c150797",
-      "57243797",
-      "2d23a2d4",
-      "57e4050c"
+      "4647e72d",
+      "8c28a988",
+      "ada4caae",
+      "402f8c94",
+      "0da1f6af",
+      "ee973e91",
+      "6dddd877",
+      "d847ab61"
     ],
     "packages/coding-agent/src/modes/components/btw-panel.ts": [
       "a575bef8",
@@ -462,14 +462,14 @@
       "15ff8c9e"
     ],
     "packages/coding-agent/src/modes/utils/ui-helpers.ts": [
-      "4ecb54d9",
-      "d5867531",
-      "ffcdecd4",
-      "49eec993",
-      "c534479c",
-      "a0cb68fa",
-      "bb9660d6",
-      "5966bb7d"
+      "93fc77c4",
+      "a3a6ce2e",
+      "31b39763",
+      "224cad74",
+      "f6a5672a",
+      "aa9fd148",
+      "50fbc14e",
+      "46f13c98"
     ],
     "packages/coding-agent/src/task/render.ts": [
       "f395a34f",
@@ -662,14 +662,14 @@
       "cc5062be"
     ],
     "packages/tui/src/components/editor.ts": [
-      "e60ca57f",
-      "9030c978",
-      "1fbfe720",
-      "307b48c5",
-      "64aed4a3",
-      "9295583b",
-      "a9ae7c1b",
-      "62dfef01"
+      "6f41287b",
+      "25470876",
+      "188a6a5d",
+      "ffb9a29a",
+      "442f7ad2",
+      "3988bb95",
+      "b1865ba6",
+      "8f29faa8"
     ],
     "packages/tui/src/components/image.ts": [
       "87826905",
@@ -1089,20 +1089,14 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/async-question.ts",
-      "line": 89,
-      "sink": "selectorFrame",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/async-question.ts",
-      "line": 99,
+      "line": 104,
       "sink": "selectorRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/async-question.ts",
-      "line": 101,
-      "sink": "selectorProse",
+      "line": 117,
+      "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },
     {
@@ -2079,13 +2073,13 @@
     },
     {
       "file": "packages/coding-agent/src/modes/utils/ui-helpers.ts",
-      "line": 663,
+      "line": 665,
       "sink": "TruncatedText",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/modes/utils/ui-helpers.ts",
-      "line": 667,
+      "line": 671,
       "sink": "TruncatedText",
       "entry": "coding-agent-previews"
     },
@@ -2673,7 +2667,7 @@
     },
     {
       "file": "packages/tui/src/components/editor.ts",
-      "line": 2860,
+      "line": 2870,
       "sink": "SelectList",
       "entry": "tui-core-compact"
     },

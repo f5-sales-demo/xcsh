@@ -14,6 +14,10 @@ export class BracketedPasteHandler {
 	#buffer = "";
 	#active = false;
 
+	get active(): boolean {
+		return this.#active;
+	}
+
 	/**
 	 * Process incoming terminal data for bracketed paste sequences.
 	 *

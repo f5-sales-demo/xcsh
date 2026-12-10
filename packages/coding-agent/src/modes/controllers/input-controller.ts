@@ -227,6 +227,7 @@ export class InputController {
 		this.ctx.editor.setActionKeys("app.tools.expand", this.ctx.keybindings.getKeys("app.tools.expand"));
 		this.ctx.editor.onExpandTools = () => this.toggleToolOutputExpansion();
 		this.ctx.editor.setActionKeys("app.message.dequeue", this.ctx.keybindings.getKeys("app.message.dequeue"));
+		this.ctx.editor.setActionKeys("app.question.next", this.ctx.keybindings.getKeys("app.question.next"));
 		this.ctx.editor.onDequeue = () => this.handleDequeue();
 
 		this.ctx.editor.clearCustomKeyHandlers();
@@ -656,7 +657,7 @@ export class InputController {
 			this.ctx.showStatus("Wait for the image read before restoring queued messages");
 			return 0;
 		}
-		const { steering, followUp } = this.ctx.session.clearQueue();
+		const { steering, followUp } = this.ctx.session.clearQueue({ keepQuestionReplies: true });
 		const allQueued = [...steering, ...followUp];
 		if (allQueued.length === 0) {
 			this.ctx.updatePendingMessagesDisplay();

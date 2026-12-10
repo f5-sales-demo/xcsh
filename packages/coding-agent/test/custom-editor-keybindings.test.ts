@@ -28,6 +28,25 @@ it("Ctrl+C interrupts by default while Escape only navigates", () => {
 	expect(interrupt).toHaveBeenCalledTimes(2);
 });
 
+it("leaves queued-message and question shortcuts inactive during autocomplete or a bracketed paste", () => {
+	const editor = createEditor();
+	editor.onOpenQuestion = vi.fn(() => true);
+	editor.onDequeue = vi.fn();
+	const autocomplete = vi.spyOn(editor, "isShowingAutocomplete").mockReturnValue(true);
+	editor.handleInput("\x1b[1;2D");
+	editor.handleInput("\x1b[1;3A");
+	autocomplete.mockReturnValue(false);
+	editor.handleInput("\x1b[200~");
+	editor.handleInput("\x1b[1;2D");
+	editor.handleInput("\x1b[1;3A");
+	editor.handleInput("\x1b[201~");
+	expect(editor.onOpenQuestion).not.toHaveBeenCalled();
+	expect(editor.onDequeue).not.toHaveBeenCalled();
+	editor.handleInput("\x1b[1;3A");
+	expect(editor.onOpenQuestion).toHaveBeenCalledTimes(1);
+	expect(editor.onDequeue).not.toHaveBeenCalled();
+});
+
 describe("CustomEditor temporary model selector keybinding", () => {
 	it("triggers the temporary selector from a remapped action key instead of Alt+P", () => {
 		const editor = createEditor();

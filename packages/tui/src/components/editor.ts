@@ -1824,6 +1824,16 @@ export class Editor implements Component, Focusable {
 		this.#setTextInternal(text);
 	}
 
+	/** Append recovered text without losing existing draft elements or moving the cursor. */
+	appendDraftText(text: string): void {
+		const snapshot = this.getSnapshot();
+		this.restoreSnapshot({ ...snapshot, text: snapshot.text + sanitizeLoadedText(text) });
+	}
+
+	isHandlingPaste(data: string): boolean {
+		return this.#pasteHandler.active || data.includes("\x1b[200~");
+	}
+
 	#exitHistoryForEditing(): void {
 		if (this.#historyIndex === -1) return;
 		if (this.#state.cursorLine === 0 && this.#state.cursorCol === 0) {

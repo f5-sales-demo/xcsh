@@ -81,10 +81,15 @@ type Pending = {
 	finish(value: unknown, abortLocal: boolean, failure?: { error: unknown }, reason?: InteractionResolution): void;
 };
 const copy = (interaction: UserInteraction): UserInteraction => structuredClone(interaction);
+type AsyncPresenter = (
+	request: UserInteraction,
+	signal: AbortSignal,
+	dismiss: () => void,
+) => Promise<string | undefined>;
 
 /** One completion owner shared by terminal presentation and remote answers. */
 export class UserInteractions {
-	#asyncPresenter?: (request: UserInteraction, signal: AbortSignal) => Promise<string | undefined>;
+	#asyncPresenter?: AsyncPresenter;
 	#receipts = new Map<string, { requestId: string; value: unknown; identity: InteractionIdentity }>();
 	#questionPresenter?: (
 		questions: readonly InputQuestion[],
@@ -102,7 +107,7 @@ export class UserInteractions {
 	#cancelling = false;
 	#localActive?: string;
 	#localPauses = 0;
-	setAsyncPresenter(presenter: (request: UserInteraction, signal: AbortSignal) => Promise<string | undefined>): void {
+	setAsyncPresenter(presenter: AsyncPresenter): void {
 		this.#asyncPresenter = presenter;
 		for (const pending of this.#pending.values())
 			if (pending.interaction.delivery === "async" && !pending.localSkipped) pending.hasLocal = true;
@@ -353,7 +358,8 @@ export class UserInteractions {
 		return this.#request(
 			spec,
 			spec.delivery === "async"
-				? (abort, _done, request) => this.#asyncPresenter?.(request, abort) ?? Promise.resolve(undefined)
+				? (abort, complete, request) =>
+						this.#asyncPresenter?.(request, abort, () => complete(undefined)) ?? Promise.resolve(undefined)
 				: local,
 			signal,
 		);
@@ -411,8 +417,14 @@ export class UserInteractions {
 			};
 			const startLocal = () => {
 				if (!local) return;
+				let dismissed = false;
+				const complete = (value: T | undefined) => {
+					if (dismissed) return;
+					dismissed = interaction.delivery === "async" && value === undefined;
+					completeLocal(value);
+				};
 				try {
-					void local(abort.signal, completeLocal, interaction).then(completeLocal, error =>
+					void local(abort.signal, complete, interaction).then(complete, error =>
 						finish(undefined, false, { error }),
 					);
 				} catch (error) {

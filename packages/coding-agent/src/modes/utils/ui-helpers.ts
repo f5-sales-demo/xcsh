@@ -653,18 +653,24 @@ export class UiHelpers {
 		const allMessages = [...steeringMessages, ...followUpMessages];
 		if (allMessages.length > 0) {
 			this.ctx.pendingMessagesContainer.addChild(new Spacer(1));
+			let hasEditableMessage = false;
 			for (const entry of allMessages) {
 				const recap = asyncBatchRecap(entry.message, this.#asyncQuestionBatches, "queued");
 				if (recap) {
 					this.ctx.pendingMessagesContainer.addChild(new AnswerRecapComponent(recap));
 					continue;
 				}
+				hasEditableMessage = true;
 				const queuedText = theme.fg("dim", `${entry.label}: ${entry.message}`);
 				this.ctx.pendingMessagesContainer.addChild(new TruncatedText(queuedText, 1, 0));
 			}
-			const dequeueKey = this.ctx.keybindings.getDisplayString("app.message.dequeue") || "Alt+Up";
-			const hintText = theme.fg("dim", `${theme.tree.hook} ${dequeueKey} to edit`);
-			this.ctx.pendingMessagesContainer.addChild(new TruncatedText(hintText, 1, 0));
+			if (hasEditableMessage) {
+				const dequeueKey = this.ctx.keybindings.getDisplayString("app.message.dequeue");
+				if (dequeueKey) {
+					const hintText = theme.fg("dim", `${theme.tree.hook} ${dequeueKey} to edit`);
+					this.ctx.pendingMessagesContainer.addChild(new TruncatedText(hintText, 1, 0));
+				}
+			}
 		}
 	}
 
