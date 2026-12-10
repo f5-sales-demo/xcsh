@@ -679,11 +679,17 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 				return lowerQuery.length === 0 || fuzzyMatch(lowerQuery, normalized.toLowerCase());
 			});
 			const topEntries = filteredMatches.slice(0, 20);
+			const basenameCounts = new Map<string, number>();
+			for (const entry of topEntries) {
+				const name = path.basename(entry.path);
+				basenameCounts.set(name, (basenameCounts.get(name) ?? 0) + 1);
+			}
 			const suggestions: AutocompleteItem[] = [];
 			for (const { path: entryPath, isDirectory } of topEntries) {
 				const pathWithoutSlash = entryPath.endsWith("/") ? entryPath.slice(0, -1) : entryPath;
 				const displayPath = displayBase + pathWithoutSlash;
 				const entryName = path.basename(pathWithoutSlash);
+				const showParent = path.dirname(pathWithoutSlash) !== "." || (basenameCounts.get(entryName) ?? 0) > 1;
 				const completionPath = isDirectory ? `${displayPath}/` : displayPath;
 				const value = buildCompletionValue(completionPath, {
 					isDirectory,
@@ -693,7 +699,7 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 				suggestions.push({
 					value,
 					label: entryName + (isDirectory ? "/" : ""),
-					description: displayPath,
+					...(showParent && { description: path.dirname(displayPath) }),
 				});
 			}
 			return suggestions;

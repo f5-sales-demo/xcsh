@@ -29,7 +29,8 @@ const SLASH_COMMAND_SELECT_LIST_LAYOUT: SelectListLayoutOptions = {
 	minPrimaryColumnWidth: 12,
 	maxPrimaryColumnWidth: 32,
 };
-const FILE_SELECT_LIST_LAYOUT: SelectListLayoutOptions = { presentation: "compact-with-selected-detail" };
+const FILE_MENTION_SELECT_LIST_LAYOUT: SelectListLayoutOptions = { presentation: "file-suggestions" };
+const DEFAULT_AUTOCOMPLETE_LAYOUT: SelectListLayoutOptions = { presentation: "compact-with-selected-detail" };
 
 function sanitizeLoadedText(text: string): string {
 	return replaceTabs(text.replace(/\r\n/g, "\n").replace(/\r/g, "\n"))
@@ -2866,7 +2867,11 @@ export class Editor implements Component, Focusable {
 		prefix: string,
 		items: Array<{ value: string; label: string; description?: string }>,
 	): SelectList {
-		const layout = prefix.startsWith("/") ? SLASH_COMMAND_SELECT_LIST_LAYOUT : FILE_SELECT_LIST_LAYOUT;
+		const layout = prefix.startsWith("@")
+			? FILE_MENTION_SELECT_LIST_LAYOUT
+			: prefix.startsWith("/")
+				? SLASH_COMMAND_SELECT_LIST_LAYOUT
+				: DEFAULT_AUTOCOMPLETE_LAYOUT;
 		return new SelectList(items, this.#autocompleteMaxVisible, this.#theme.selectList, layout);
 	}
 
