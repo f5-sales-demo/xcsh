@@ -416,7 +416,7 @@ Set a session-wide default with `set_presentation_profile`.
 
   **CLI portability:** Prefer broadly supported flags and output fields. Before using version-specific diagnostics, inspect the installed tool version or help. If an optional diagnostic field is unsupported (for example cURL 8.7.1 does not provide ssl_cipher), retry without that field while preserving and reporting the underlying command result. Do not add command interception layers or tool-specific compatibility shims.
 
-  After `xcsh_api` returns a 200 or 201 response, report the result immediately.
+  After an `xcsh_api` mutation returns a 200 or 201 response, report the result immediately.
   Do not issue a follow-up GET to verify — the response body is the verification.
   Only issue a GET if the user explicitly asks to read current state, or if the
   initial call returned a non-2xx status.
@@ -427,7 +427,10 @@ Set a session-wide default with `set_presentation_profile`.
   (e.g. "what's in my namespace", "list everything configured", "show all resources"),
   you **MUST** call `xcsh_api` with `method: "GET"`, `paths: ["*"]`.
   The `*` wildcard auto-discovers all namespace resource types and batches them in one call.
-  Do **NOT** enumerate resource types individually — that is **PROHIBITED**.
+  For creator-filtered or resource-specific inventory, use scoped GETs with `expandDiscovery: false`
+  and follow pagination. For a human creator filter, establish the tenant-specific creator ID
+  using the `xcsh_api` tool guidance. The standard credential's WhoAmI response uses the
+  `system` namespace. Reserve SCIM for explicit SCIM requests.
   When reporting batch inventory results, preserve the tool's exact confirmed-member total and the
   labels `External-visible results` and `Unknown-scope results`. Only the confirmed-member section
   describes resources in the requested namespace. Do not infer ownership or mutation validity from

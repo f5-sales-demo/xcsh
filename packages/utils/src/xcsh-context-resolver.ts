@@ -48,6 +48,8 @@ export interface ResolvedContext {
 	context: XCSHContextData;
 	source: ContextSource;
 	sourcePath: string;
+	/** For a project pointer, the saved context supplying its credentials. */
+	credentialPath?: string;
 }
 
 /**
@@ -331,7 +333,7 @@ export class ContextResolver {
 		}
 
 		// A pointer always resolves through the local tier, so report "local".
-		return this.#finalize(resolved, "local", pointerPath);
+		return { ...this.#finalize(resolved, "local", pointerPath), credentialPath: globalPath };
 	}
 
 	/** Stamp source/path and normalize the resolved apiUrl uniformly across all sources. */

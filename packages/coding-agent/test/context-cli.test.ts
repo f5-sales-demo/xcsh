@@ -98,3 +98,41 @@ it("creates and replaces tokens from stdin, validates failures and never prints 
 	expect(JSON.parse(result.stdout).failureReason).toBe("unauthorized");
 	expect((await invoke(["edit", "stdin-demo", "--token-stdin"], "one\ntwo\n", mock)).code).toBe(2);
 });
+
+it("sets, validates and removes a dedicated SCIM token through the CLI", async () => {
+	const mock = path.join(root, "scim-fixture.ts");
+	const secret = "synthetic-scim-token-for-cli";
+	fs.writeFileSync(
+		mock,
+		`globalThis.fetch = async (url, init) => {
+			if (new URL(url).pathname === "/api/web/namespaces" &&
+				new Headers(init.headers).get("Authorization") === "APIToken synthetic-standard-token")
+				return Response.json({items: []});
+			if (new URL(url).pathname === "/api/scim/namespaces/system/v2/Users" &&
+				new URL(url).search === "?count=1" && init.method === "GET" && init.redirect === "manual" &&
+				new Headers(init.headers).get("Authorization") === "Bearer ${secret}")
+				return Response.json({Resources: [{echo: "${secret}"}]});
+			return new Response(null, {status: 403});
+		};`,
+	);
+	expect(
+		(
+			await invoke(
+				["create", "scim-demo", "https://tenant.example.test", "--token-stdin"],
+				"synthetic-standard-token\n",
+				mock,
+			)
+		).code,
+	).toBe(0);
+	expect((await invoke(["scim", "scim-demo", "set"], secret, mock)).code).toBe(2);
+	const set = await invoke(["scim", "scim-demo", "set", "--token-stdin"], `${secret}\n`, mock);
+	expect(set.code).toBe(0);
+	expect(JSON.stringify(set)).not.toContain(secret);
+	const validation = await invoke(["scim", "scim-demo", "validate", "--json"], "", mock);
+	expect(validation.code).toBe(0);
+	expect(JSON.parse(validation.stdout)).toEqual({ status: "connected", httpStatus: 200 });
+	expect((await invoke(["validate", "scim-demo", "--json"], "", mock)).code).toBe(0);
+	expect((await invoke(["export", "scim-demo", "--include-token"])).stdout).not.toContain(secret);
+	expect((await invoke(["scim", "scim-demo", "remove"])).code).toBe(0);
+	expect((await invoke(["scim", "scim-demo", "validate"], "", mock)).code).toBe(1);
+}, 20_000);

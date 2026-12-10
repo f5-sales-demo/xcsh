@@ -6,10 +6,17 @@ export interface ContextExecutionSnapshot {
 	readonly sensitiveKeys: readonly string[];
 	readonly source: "local" | "global";
 	readonly authority: "context" | "environment";
+	readonly scimBinding?: string;
 }
 
 const execution = new AsyncLocalStorage<ContextExecutionSnapshot>();
+const scimBindings = new WeakMap<object, string>();
 let settingsProvider: (() => Parameters<typeof captureContextExecution>[0] | undefined) | undefined;
+
+export function setContextExecutionScimBinding(settings: object, revision: string | undefined): void {
+	if (revision) scimBindings.set(settings, revision);
+	else scimBindings.delete(settings);
+}
 
 /** Settings registers itself; low-level execution must not load the settings runtime. */
 export function setContextExecutionSettingsProvider(
@@ -41,6 +48,7 @@ export function captureContextExecution(settings: {
 		source: settings.get("xcsh.contextSource") === "local" ? "local" : "global",
 		environment: Object.freeze(environment),
 		sensitiveKeys: Object.freeze([...((settings.get("xcsh.sensitiveKeys") as string[]) ?? [])]),
+		...(authority === "context" && scimBindings.has(settings) ? { scimBinding: scimBindings.get(settings) } : {}),
 	});
 }
 
