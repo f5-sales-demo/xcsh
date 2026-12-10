@@ -19,19 +19,9 @@ Set `contextName` to the user's requested context on subsequent API calls. This 
 Use `GET /api/web/custom/namespaces/system/whoami` for the active standard API credential's principal. The endpoint always uses `system`, regardless of the session namespace.
 Use `auth: "scim"` only when the user explicitly requests a SCIM read. It accepts one documented SCIM v2 GET on the active saved context with a dedicated credential. Direct the user to `xcsh context scim NAME set --token-stdin` or `validate` for credential management. Never ask for the token in chat or tool inputs. Identity correlation and resource inventory use the standard API.
 
-For "my load balancers" or another human creator filter, first use a creator ID explicitly supplied for the active tenant or a confirmed tenant-specific ID in `xcsh://user`. With a known human email or login and no confirmed ID, use the `system/whoami` GET above. Correlate the response's human identifier with the known identity and verify its documented user identifier against `creator_id` or `system_metadata.creator_id` before attributing resources. A successful WhoAmI, a service principal, or a profile email alone does not establish a human creator ID. If attribution remains unresolved, ask for the tenant-specific creator ID.
+For "my WAF policies", run a single GET to `/api/config/namespaces/{namespace}/app_firewalls` with `creator: "connected-account"`. Use this filter for other "my" inventory queries on their corresponding collections. Use the active namespace unless the user requests another. The tool resolves the account from the active API key, follows pagination, and returns matching resource names, namespace, and coverage. Report the names and namespace in one answer. Say no matches only when coverage is complete. If the identity lookup is unavailable, relay the tool's explanation and wait for the user to request broader inventory.
 
-For creator-filtered load balancers, query the relevant HTTP, TCP, UDP, or CDN collections with individual `expandDiscovery: false` GETs. Use the active namespace by default and honor the user's explicit resource types and namespace scope. Follow each collection's documented pagination to completion. Use exact creator ID matches and fetch details only when creator metadata is missing. Report which collections and namespaces were checked and any access, pagination, or attribution gaps. Report resources without usable creator metadata as unknown attribution.
-The payload templates below are reference examples. When the API catalog is available,
-prefer `xcsh://api-catalog/?resource={resource_name}&compact=true` for the current minimum payload
-over these static templates.
-Response format:
-**List**: `{"items": […], "errors": []}` — each item has `name`, `namespace`, `uid`.
-**Single resource**: `{"metadata": {"name", "namespace"}, "system_metadata": {"uid", "creation_timestamp"}, "spec": {…}}` — noise-reduced in TUI (nulls/empties stripped).
-**Create/Update**: Returns the full resource object. TUI shows a Created/Updated summary with name, uid, timestamp.
-**Delete**: Returns `{}`. TUI shows contextual confirmation.
-**Error**: `{"code": <int>, "message": "…"}` — codes: 3=INVALID_ARGUMENT, 5=NOT_FOUND, 6=ALREADY_EXISTS, 7=PERMISSION_DENIED, 13=INTERNAL.
-LB conversion: PUT with `onImmutableSelectionChange: "recreate"`, no extra approval. HTTPS is `https_auto_cert`. Explain downtime/UID/VIP changes. Resume with the same `replacementId` and corrected payload; never DELETE again or restore. Diagnose; ask for missing input. Success requires `replacement_complete`; errors never authorize DELETE.
+An explicit creator supplied by the user for the active tenant takes precedence. For an explicit creator filter, use scoped GETs with `expandDiscovery: false`, follow each collection's documented pagination, match creator IDs exactly, and fetch details where creator metadata is missing. Report the scope checked and any access, pagination, or attribution gaps. For load balancers, check the applicable HTTP, TCP, UDP, or CDN collections.
 
 GET requests auto-retry once on transient errors (429/503) after 1s backoff. POST/PUT/DELETE are never retried.
 API calls to the same F5 XC tenant reuse a single TLS connection — sequential calls are faster than parallel calls.

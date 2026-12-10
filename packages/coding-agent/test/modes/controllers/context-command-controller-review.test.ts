@@ -18,9 +18,11 @@ import { StatusLineComponent } from "../../../src/modes/components/status-line";
 import { ContextCommandController } from "../../../src/modes/controllers/context-command-controller";
 import { getThemeByName, setThemeInstance } from "../../../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../../../src/modes/types";
-import { captureContextExecution } from "../../../src/services/context-execution";
+import { captureContextExecution, runWithContextExecution } from "../../../src/services/context-execution";
+import { WHOAMI_PATH } from "../../../src/services/xcsh-api-paths";
 import { ContextService } from "../../../src/services/xcsh-context";
 import type { AgentSession } from "../../../src/session/agent-session";
+import { XcshApiTool } from "../../../src/tools/xcsh-api";
 
 beforeAll(async () => setThemeInstance((await getThemeByName("xcsh-dark"))!));
 let directory = "";
@@ -603,4 +605,248 @@ test("save and activate retries only activation after partial failure", async ()
 	await waitFor(() => service.getStatus().activeContextName === "draft");
 	expect(calls).toBe(2);
 	expect(fs.readFileSync(file, "utf8")).toBe(saved);
+});
+
+const wafPath = "/api/config/namespaces/{namespace}/app_firewalls";
+const wafNamespace = "default";
+const wafCollection = wafPath.replace("{namespace}", wafNamespace);
+const accountName = "account@example.test";
+const accountUuid = "00000000-0000-4000-8000-8e0133588d70";
+const account = { type: "USER", name: accountName, user_uuid: accountUuid };
+const syntheticToken = "synthetic-waf-context-token";
+
+function wafApi() {
+	const tool = new XcshApiTool({ cwd: directory, settings: Settings.instance } as never, directory);
+	return (filtered = true) =>
+		tool.execute("waf", {
+			method: "GET",
+			path: wafPath,
+			expandDiscovery: false,
+			...(filtered ? { creator: "connected-account" } : {}),
+		});
+}
+
+async function reviewWafContext() {
+	const h = harness([]);
+	await h.controller.handle({ name: "context", args: "create", text: "/context create" });
+	h.input("https://waf.example.test");
+	h.input("\r");
+	h.input(syntheticToken);
+	h.input("\r");
+	h.input("\r");
+	await waitFor(() => h.text().includes("Default namespace"));
+	h.input("\r");
+	expect(h.text()).toContain("Save and activate");
+	return h;
+}
+
+test("the first creator-filtered WAF request joins discovery started by Save and activate", async () => {
+	const original = globalThis.fetch;
+	const discovery = Promise.withResolvers<Response>();
+	const requests: string[] = [];
+	globalThis.fetch = (async (input: string, init?: RequestInit) => {
+		const url = new URL(input);
+		expect(url.origin).toBe("https://waf.example.test");
+		expect(new Headers(init?.headers).get("Authorization")).toBe(`APIToken ${syntheticToken}`);
+		if (url.pathname === "/api/web/namespaces" || url.pathname === "/api/config/namespaces") {
+			return Response.json({ items: [] });
+		}
+		requests.push(url.pathname + url.search);
+		if (url.pathname === WHOAMI_PATH) return discovery.promise;
+		if (url.pathname === wafCollection && !url.search) {
+			return Response.json({
+				items: [
+					{ name: "owned-by-name", namespace: wafNamespace, creator_id: accountName },
+					{ name: "other-creator", namespace: wafNamespace, creator_id: accountName.toUpperCase() },
+					{ name: "foreign-scope", namespace: "shared", creator_id: accountName },
+				],
+				next_page_token: "second & final",
+			});
+		}
+		if (url.pathname === wafCollection && url.searchParams.get("page_token") === "second & final") {
+			return Response.json({
+				items: [
+					{ name: "owned-by-uuid", namespace: wafNamespace },
+					{ name: "unknown-creator", namespace: wafNamespace },
+				],
+			});
+		}
+		if (url.pathname === `${wafCollection}/owned-by-uuid`) {
+			return Response.json({
+				metadata: { name: "owned-by-uuid", namespace: wafNamespace },
+				system_metadata: { creator_id: accountUuid },
+			});
+		}
+		return new Response(null, { status: 403 });
+	}) as typeof fetch;
+	try {
+		const h = await reviewWafContext();
+		expect(requests).toEqual([]);
+		h.input("\x1b[B");
+		h.input("\r");
+		await waitFor(() => ContextService.instance.getStatus().authStatus === "connected");
+		const pending = wafApi()();
+		expect(requests).toEqual([WHOAMI_PATH]);
+		discovery.resolve(Response.json(account));
+		const result = await pending;
+		expect(result.isError).toBeUndefined();
+		expect(result.content).toEqual([
+			{
+				type: "text",
+				text: JSON.stringify({
+					namespace: wafNamespace,
+					items: [
+						{ name: "owned-by-name", namespace: wafNamespace },
+						{ name: "owned-by-uuid", namespace: wafNamespace },
+					],
+					complete: false,
+					listingsComplete: true,
+					unknownAttribution: 1,
+				}),
+			},
+		]);
+		expect(requests).toEqual([
+			WHOAMI_PATH,
+			wafCollection,
+			`${wafCollection}?page_token=second+%26+final`,
+			`${wafCollection}/owned-by-uuid`,
+			`${wafCollection}/unknown-creator`,
+		]);
+	} finally {
+		discovery.resolve(new Response(null, { status: 500 }));
+		globalThis.fetch = original;
+	}
+});
+
+test("Cancel and Save only never discover an account", async () => {
+	const original = globalThis.fetch;
+	const requests: string[] = [];
+	globalThis.fetch = (async (input: string) => {
+		requests.push(new URL(input).pathname);
+		return Response.json({ items: [] });
+	}) as typeof fetch;
+	try {
+		const canceled = await reviewWafContext();
+		canceled.input("\r");
+		expect(await ContextService.instance.listContexts()).toHaveLength(0);
+		const saved = await reviewWafContext();
+		saved.input("\x1b[B");
+		saved.input("\x1b[B");
+		saved.input("\r");
+		await waitFor(() => fs.existsSync(join(directory, "contexts", "waf.json")));
+		expect(ContextService.instance.getStatus().activeContextName).toBeNull();
+		expect(requests).not.toContain(WHOAMI_PATH);
+	} finally {
+		globalThis.fetch = original;
+	}
+});
+
+test.each([
+	["service", () => Response.json({ ...account, type: "SERVICE" })],
+	["debug", () => Response.json({ ...account, type: "DEBUG" })],
+	["ambiguous", () => Response.json({ name: accountName, user_uuid: accountUuid })],
+	["denied", () => new Response(null, { status: 403 })],
+	[
+		"timeout",
+		() => {
+			throw new DOMException("Request timed out", "TimeoutError");
+		},
+	],
+] as const)("the %s WhoAmI result leaves ordinary inventory available", async (_label, whoamiResponse) => {
+	const original = globalThis.fetch;
+	const requests: string[] = [];
+	globalThis.fetch = (async (input: string, init?: RequestInit) => {
+		const pathname = new URL(input).pathname;
+		if (init?.method === "HEAD") return new Response(null);
+		requests.push(pathname);
+		return pathname === WHOAMI_PATH
+			? whoamiResponse()
+			: Response.json({ items: [{ name: "unfiltered-resource", namespace: wafNamespace }] });
+	}) as typeof fetch;
+	try {
+		const h = await reviewWafContext();
+		h.input("\x1b[B");
+		h.input("\r");
+		await waitFor(() => ContextService.instance.getStatus().authStatus === "connected");
+		const query = wafApi();
+		const result = await query();
+		expect(result.isError).toBe(true);
+		expect(result.content[0]).toEqual({
+			type: "text",
+			text: "I couldn’t identify the account behind this API key. I can list all WAF policies in this namespace.",
+		});
+		expect(requests).not.toContain(wafCollection);
+		expect(JSON.stringify((await query(false)).content)).toContain("unfiltered-resource");
+	} finally {
+		globalThis.fetch = original;
+	}
+});
+
+test("an account lookup is scoped to a single activation across switches and key rotation", async () => {
+	const original = globalThis.fetch;
+	const obsolete = Promise.withResolvers<Response>();
+	const requests: string[] = [];
+	globalThis.fetch = (async (input: string, init?: RequestInit) => {
+		const url = new URL(input);
+		const token = new Headers(init?.headers).get("Authorization");
+		if (url.pathname === WHOAMI_PATH) {
+			requests.push(`${url.hostname} ${token}`);
+			if (token === "APIToken obsolete") return obsolete.promise;
+			return Response.json({ ...account, name: token === "APIToken rotated" ? "new-user" : "other-user" });
+		}
+		return Response.json({
+			items:
+				url.pathname === wafCollection
+					? [{ name: "fresh-owner-policy", namespace: wafNamespace, creator_id: "new-user" }]
+					: [],
+		});
+	}) as typeof fetch;
+	try {
+		const service = ContextService.instance;
+		const target = { name: "before", source: "global" } as const;
+		const draft = {
+			name: target.name,
+			apiUrl: "https://waf.example.test",
+			apiToken: "obsolete",
+			defaultNamespace: wafNamespace,
+		};
+		await service.saveTarget(target, draft, null);
+		await service.createContext({ ...draft, name: "other", apiUrl: "https://other.example.test", apiToken: "other" });
+		await service.activate(target);
+		const query = wafApi();
+		const firstTurn = captureContextExecution(Settings.instance);
+		const pending = runWithContextExecution(firstTurn, () => query());
+		await service.activate("other");
+		expect((await query()).content[0]).toEqual({
+			type: "text",
+			text: JSON.stringify({
+				namespace: wafNamespace,
+				items: [],
+				complete: true,
+				listingsComplete: true,
+				unknownAttribution: 0,
+			}),
+		});
+		await service.saveTarget(
+			target,
+			{ ...draft, apiToken: "rotated" },
+			fs.readFileSync(service.targetPath(target), "utf8"),
+		);
+		await service.activate(target);
+		obsolete.resolve(Response.json({ ...account, name: "stale-user" }));
+		expect((await pending).isError).toBe(true);
+		expect((await runWithContextExecution(firstTurn, () => query())).isError).toBe(true);
+		expect(JSON.stringify((await query()).content)).toContain("fresh-owner-policy");
+		await service.activate(target);
+		expect(JSON.stringify((await query()).content)).toContain("fresh-owner-policy");
+		expect(requests).toEqual([
+			"waf.example.test APIToken obsolete",
+			"other.example.test APIToken other",
+			"waf.example.test APIToken rotated",
+			"waf.example.test APIToken rotated",
+		]);
+	} finally {
+		obsolete.resolve(new Response(null, { status: 500 }));
+		globalThis.fetch = original;
+	}
 });
