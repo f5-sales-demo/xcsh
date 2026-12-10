@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "5f059257a304c6257ae47daad4b555cbcdf3e526",
+  "revision": "70f6ecb144e8b1c9af0f006e25ef2b98dd605c5a",
   "fingerprint": "99e6d4bc61577e7efc9e0b925888fdd69165d1591bd2f8d3163b62ebf2ae5a30",
   "counts": {
     "total": 253,
@@ -4175,6 +4175,7 @@
         "packages/coding-agent/test/tools/web-scrapers/stackexchange.test.ts",
         "packages/coding-agent/test/tools/web-scrapers/wikipedia.test.ts",
         "packages/coding-agent/test/truncate-to-width.test.ts",
+        "packages/coding-agent/test/update-recommendation.test.ts",
         "packages/coding-agent/test/user-message-hotswap.test.ts",
         "packages/coding-agent/test/user-message.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",

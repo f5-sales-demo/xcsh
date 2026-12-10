@@ -60,6 +60,47 @@ describe("installation-channel recommendation", () => {
 		});
 	});
 
+	it.each([
+		["Apple silicon", "/opt/homebrew/bin/xcsh", "arm64"],
+		["Intel", "/usr/local/bin/xcsh", "x64"],
+	] as const)("recommends Homebrew for the %s cask app bundle", async (_name, launcher, arch) => {
+		const prefix = path.dirname(path.dirname(launcher));
+		const executable = `${prefix}/Caskroom/xcsh/${VERSION}/xcsh.app/Contents/MacOS/xcsh-darwin-${arch}`;
+		const resolveRecommendation = () =>
+			resolveInstallChannel(
+				dependencies({
+					platform: "darwin",
+					arch,
+					execPath: launcher,
+					realpath: async () => executable,
+				}),
+			);
+		expect(await resolveRecommendation()).toMatchObject({
+			channel: "homebrew-cask",
+			action: "external-command",
+			command: "brew upgrade --cask f5-sales-demo/tap/xcsh",
+		});
+		expect(
+			await getStartupUpdateNotice(VERSION, {
+				getLatestVersion: async () => "22.1.0",
+				resolveRecommendation,
+			}),
+		).toBe("Update available: v22.1.0 — run: brew upgrade --cask f5-sales-demo/tap/xcsh");
+	});
+
+	it.each([
+		["outside Homebrew", "/Applications/xcsh.app/Contents/MacOS/xcsh-darwin-arm64"],
+		["under an unrelated prefix", "/tmp/Caskroom/xcsh/22.0.0/xcsh.app/Contents/MacOS/xcsh-darwin-arm64"],
+		["with the wrong version", "/opt/homebrew/Caskroom/xcsh/21.0.0/xcsh.app/Contents/MacOS/xcsh-darwin-arm64"],
+		["with the wrong architecture", "/opt/homebrew/Caskroom/xcsh/22.0.0/xcsh.app/Contents/MacOS/xcsh-darwin-x64"],
+		["with a different executable name", "/opt/homebrew/Caskroom/xcsh/22.0.0/xcsh.app/Contents/MacOS/xcsh"],
+	] as const)("keeps updates blocked for an xcsh app %s", async (_name, executable) => {
+		const recommendation = await resolveInstallChannel(
+			dependencies({ platform: "darwin", arch: "arm64", execPath: executable }),
+		);
+		expect(recommendation).toMatchObject({ channel: "unknown", action: "blocked" });
+	});
+
 	it("requires exact executable identity and the com.f5.xcsh receipt for MDM", async () => {
 		const recommendation = await resolveInstallChannel(
 			dependencies({
