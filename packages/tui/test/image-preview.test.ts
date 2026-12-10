@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { deflateSync, inflateSync } from "node:zlib";
-import { ImagePreviewCache } from "../src/image-preview";
+import { ImagePreviewCache, MAX_IMAGE_PREVIEW_PIXELS } from "../src/image-preview";
+import { fineLinePng } from "./image-quality-fixture";
 
 const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
 describe("bounded asynchronous image previews", () => {
@@ -73,5 +74,59 @@ describe("bounded asynchronous image previews", () => {
 		await entry.ready;
 		expect(callbacks).toBe(0);
 		expect(entry.preview).toBeUndefined();
+	});
+	it("fits large original PNGs losslessly to explicit viewport pixel bounds", async () => {
+		const source = fineLinePng(2400, 1200);
+		const cache = new ImagePreviewCache();
+		try {
+			const entry = cache.get(source.toString("base64"), "image/png", undefined, {
+				maxWidthPx: 2400,
+				maxHeightPx: 1200,
+			});
+			await entry.ready;
+			expect(entry.status).toBe("ready");
+			expect(entry.preview?.widthPx).toBe(2400);
+			expect(entry.preview?.heightPx).toBe(1200);
+			expect(Buffer.from(entry.preview!.data, "base64").equals(source)).toBe(true);
+		} finally {
+			cache.clear();
+		}
+	});
+
+	it("fits portrait images and bounds high-resolution raster memory", async () => {
+		const cache = new ImagePreviewCache();
+		try {
+			const portrait = cache.get(fineLinePng(600, 2400).toString("base64"), "image/png", undefined, {
+				maxWidthPx: 1200,
+				maxHeightPx: 1200,
+			});
+			await portrait.ready;
+			expect(portrait.preview?.widthPx).toBe(300);
+			expect(portrait.preview?.heightPx).toBe(1200);
+			const large = cache.get(fineLinePng(4000, 4000).toString("base64"), "image/png", undefined, {
+				maxWidthPx: 4000,
+				maxHeightPx: 4000,
+			});
+			await large.ready;
+			expect(large.status).toBe("ready");
+			expect(large.preview!.widthPx * large.preview!.heightPx).toBeLessThanOrEqual(MAX_IMAGE_PREVIEW_PIXELS);
+			expect(large.preview!.widthPx).toBe(large.preview!.heightPx);
+			expect(cache.bytes).toBeLessThanOrEqual(48 * 1024 * 1024);
+		} finally {
+			cache.clear();
+		}
+	});
+	it("rejects invalid display bounds without allocating a malformed raster", async () => {
+		const cache = new ImagePreviewCache();
+		try {
+			for (const bounds of [{ maxWidthPx: Number.NaN }, { maxWidthPx: 0 }, { maxWidthPx: 128, maxHeightPx: -1 }]) {
+				const entry = cache.get(data, "image/png", undefined, bounds);
+				await entry.ready;
+				expect(entry.status).toBe("error");
+				expect(entry.preview).toBeUndefined();
+			}
+		} finally {
+			cache.clear();
+		}
 	});
 });

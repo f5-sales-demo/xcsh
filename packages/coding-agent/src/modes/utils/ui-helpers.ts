@@ -34,6 +34,7 @@ import type { SessionContext } from "../../session/session-manager";
 import { unseenAnswerRecap } from "../../shared-interactions/answer-recap";
 import type { AsyncQuestionItem } from "../../shared-interactions/contract";
 import { formatBytes, formatDuration } from "../../tools/render-utils";
+import { resolveRetainedImageSource } from "../components/image-source-records";
 
 type TextBlock = { type: "text"; text: string };
 
@@ -233,7 +234,15 @@ export class UiHelpers {
 						break;
 					}
 					const isSynthetic = message.role === "developer" ? true : (message.synthetic ?? false);
-					const userComponent = new UserMessageComponent(textContent, isSynthetic, images, message.timestamp);
+					const userComponent = new UserMessageComponent(
+						textContent,
+						isSynthetic,
+						images,
+						message.timestamp,
+						this.ctx.sessionManager
+							? image => resolveRetainedImageSource(this.ctx.sessionManager, image)
+							: undefined,
+					);
 					this.ctx.chatContainer.addChild(userComponent);
 					if (options?.populateHistory && message.role === "user" && !isSynthetic) {
 						this.ctx.editor.addToHistory(textContent);

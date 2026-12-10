@@ -21,7 +21,7 @@ it("replays creator-filtered inventory through an agent session and follows scop
 		"bash.environment": {
 			XCSH_API_URL: "https://synthetic.example.test",
 			XCSH_API_TOKEN: "synthetic-standard-credential",
-			XCSH_NAMESPACE: "app",
+			XCSH_NAMESPACE: "example-namespace",
 		},
 	});
 	const tool = new XcshApiTool(
@@ -31,7 +31,7 @@ it("replays creator-filtered inventory through an agent session and follows scop
 	const model = getBundledModel("anthropic", "claude-sonnet-4-5")!;
 	const whoami = "/api/web/custom/namespaces/system/whoami";
 	const inventory = "/api/config/namespaces/{namespace}/http_loadbalancers";
-	const collection = inventory.replace("{namespace}", "app");
+	const collection = inventory.replace("{namespace}", "example-namespace");
 	const requests: string[] = [];
 	const originalFetch = globalThis.fetch;
 	globalThis.fetch = (async (input: string, init?: RequestInit) => {
@@ -40,20 +40,20 @@ it("replays creator-filtered inventory through an agent session and follows scop
 		expect(new Headers(init?.headers).get("Authorization")).toBe("APIToken synthetic-standard-credential");
 		if (init?.method === "HEAD") return new Response(null);
 		requests.push(url.pathname + url.search);
-		if (url.pathname === whoami) return Response.json({ email: "person@example.test", user_uuid: "creator-1" });
+		if (url.pathname === whoami) return Response.json({ email: "person@example.com", user_uuid: "creator-1" });
 		if (url.pathname === collection && !url.search)
 			return Response.json({
 				items: [
-					{ name: "owned-first", namespace: "app", creator_id: "creator-1" },
-					{ name: "another-creator", namespace: "app", creator_id: "creator-2" },
+					{ name: "owned-first", namespace: "example-namespace", creator_id: "creator-1" },
+					{ name: "another-creator", namespace: "example-namespace", creator_id: "creator-2" },
 				],
 				next_page_token: "second",
 			});
 		if (url.pathname === collection && url.search === "?page_token=second")
 			return Response.json({
 				items: [
-					{ name: "owned-second", namespace: "app", system_metadata: { creator_id: "creator-1" } },
-					{ name: "unknown-creator", namespace: "app" },
+					{ name: "owned-second", namespace: "example-namespace", system_metadata: { creator_id: "creator-1" } },
+					{ name: "unknown-creator", namespace: "example-namespace" },
 				],
 			});
 		if (url.pathname === `${collection}/unknown-creator`)
@@ -77,7 +77,7 @@ it("replays creator-filtered inventory through an agent session and follows scop
 			][step];
 			if (step === 0)
 				expect(context.tools?.find(entry => entry.name === "xcsh_api")?.description).toMatch(/follow.*pagination/i);
-			if (step === 1) expect(body).toEqual({ email: "person@example.test", user_uuid: "creator-1" });
+			if (step === 1) expect(body).toEqual({ email: "person@example.com", user_uuid: "creator-1" });
 			const report = () => {
 				const evidence = results.map(result => {
 					const content = result.content[0];
@@ -89,7 +89,7 @@ it("replays creator-filtered inventory through an agent session and follows scop
 					item.creator_id ?? item.system_metadata?.creator_id;
 				const matching = items.filter(item => creatorId(item) === principal.user_uuid).map(item => item.name);
 				const unknown = items.filter(item => !creatorId(item) && !creatorId(evidence[3])).length;
-				return `${matching.join(" and ")} in app. Unknown attribution: ${unknown}.`;
+				return `${matching.join(" and ")} in example-namespace. Unknown attribution: ${unknown}.`;
 			};
 			const content: AssistantMessage["content"] = path
 				? [
@@ -132,7 +132,7 @@ it("replays creator-filtered inventory through an agent session and follows scop
 		toolRegistry: new Map([[tool.name, tool as unknown as AgentTool]]),
 	});
 	try {
-		await session.prompt("show me me my load balancers. I am person@example.test. Only HTTP.");
+		await session.prompt("show me me my load balancers. I am person@example.com. Only HTTP.");
 		expect(requests).toEqual([
 			whoami,
 			collection,
@@ -144,7 +144,7 @@ it("replays creator-filtered inventory through an agent session and follows scop
 			expect(transcript).toContain(fixture);
 		}
 		expect(JSON.stringify(session.messages.at(-1))).toContain(
-			"owned-first and owned-second in app. Unknown attribution: 1.",
+			"owned-first and owned-second in example-namespace. Unknown attribution: 1.",
 		);
 	} finally {
 		await session.dispose();
