@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "7b5ee1989a27342b3f8da9dff2817d8c4e30a6bc",
-  "fingerprint": "88cf00877b4335624536eec561669740d9e2ddce1ce3dc7e638385be17c93779",
+  "revision": "5fec298934cb0eab1b8615b276095cfb9d0339d4",
+  "fingerprint": "88d1d560f6e31ede9f164f75e77e20f2a41aca2f41f04289ed3e33c1816edd7b",
   "counts": {
     "total": 253,
     "components": 109,
@@ -10010,7 +10010,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "72474de497fb48e5bbda48f6cbcf85791aab3059a642f3f423b12418df76325b",
+      "sha256": "e106f5affa81de15baef3759c1b3fcc2ce20ff97b587e7851fcfb7b28960b36f",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -11310,6 +11310,7 @@
         "packages/coding-agent/test/e2e/stealth-surfaces.e2e.test.ts",
         "packages/coding-agent/test/extension-bridge-tools.test.ts",
         "packages/coding-agent/test/herdr-reporter.test.ts",
+        "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
         "packages/coding-agent/test/sandbox-containment.test.ts",
         "packages/coding-agent/test/sandbox-enforce.test.ts",
@@ -15570,6 +15571,7 @@
         "packages/coding-agent/test/scripts/vertex-build-credentials.test.ts",
         "packages/coding-agent/test/scripts/vertex-release-build-workflow.test.ts",
         "packages/coding-agent/test/scripts/zig-cache-prime.test.ts",
+        "packages/coding-agent/test/sdk-context-integration.test.ts",
         "packages/coding-agent/test/sdk-custom-search-context.test.ts",
         "packages/coding-agent/test/sdk-model-selection.test.ts",
         "packages/coding-agent/test/sdk-profile-builder.test.ts",

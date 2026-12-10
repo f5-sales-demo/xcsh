@@ -49,7 +49,7 @@ import { createCustomToolContext } from "./extensibility/custom-tools/context";
 import { ProfileBuilder } from "./person-profile/builder";
 import { type MachineProfileService, machineProfileService } from "./person-profile/machine-profile";
 import { type PersonProfileService, personProfileService } from "./person-profile/service";
-import { currentContextExecution } from "./services/context-execution";
+import { connectedAccountForExecution, currentContextExecution } from "./services/context-execution";
 import { asyncQuestionsSupported } from "./tools/question-eligibility";
 import "./discovery";
 import { resolveConfigValue } from "./config/resolve-config-value";
@@ -1145,6 +1145,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				return obfuscator;
 			},
 			settings: toolSettings,
+			getConnectedAccount: () => connectedAccountForExecution(settings),
 			getContextService: async () => {
 				// The CLI owns one context per process. Never select a different SDK session's settings.
 				if (Settings.instance !== settings) throw new Error("Context settings are not owned by this session");

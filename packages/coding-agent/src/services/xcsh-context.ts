@@ -17,6 +17,7 @@ import { SECRET_ENV_PATTERNS } from "../secrets/index";
 import {
 	captureNextContextExecution,
 	currentContextExecution,
+	refreshConnectedAccount,
 	runWithContextExecution,
 	setContextExecutionScimBinding,
 } from "./context-execution";
@@ -700,7 +701,7 @@ export class ContextService {
 					this.#activeContextCwd = cwd;
 					localContext.name = this.#activeTarget.name;
 					this.#refreshApiClient(localContext);
-					this.#applyToSettings(localContext);
+					this.#applyToSettings(localContext, true);
 					logger.debug("xcsh: using project context", {
 						name: localContext.name,
 						source: localResult.sourcePath,
@@ -762,7 +763,7 @@ export class ContextService {
 		this.#activeTarget = { name: context.name, source: "global" };
 		this.#activeContextCwd = undefined;
 		this.#refreshApiClient(context);
-		this.#applyToSettings(context);
+		this.#applyToSettings(context, true);
 		return context;
 	}
 
@@ -837,7 +838,7 @@ export class ContextService {
 		this.#lastAuthLatencyMs = undefined;
 		this.#lastAuthCheckedAt = undefined;
 		this.#refreshApiClient(context);
-		this.#applyToSettings(context);
+		this.#applyToSettings(context, true);
 
 		return context;
 	}
@@ -1735,7 +1736,7 @@ export class ContextService {
 		}
 	}
 
-	#applyToSettings(context: XCSHContext): void {
+	#applyToSettings(context: XCSHContext, reapplied = false): void {
 		// Applied context owns F5 configuration; preserve unrelated runtime settings.
 		const existing = (Settings.instance.get("bash.environment") ?? {}) as Record<string, string>;
 		// Preserve runtime settings (HTTP_PROXY, PATH, locale, etc.) and clear
@@ -1758,6 +1759,7 @@ export class ContextService {
 			this.#activeScimBinding = undefined;
 		}
 		setContextExecutionScimBinding(Settings.instance, this.#activeScimBinding);
+		refreshConnectedAccount(Settings.instance, merged, this.#activeTarget?.source ?? "global", reapplied);
 
 		// Notify listeners (e.g. obfuscator refresh) about the context change.
 		const next = captureNextContextExecution(Settings.instance);
