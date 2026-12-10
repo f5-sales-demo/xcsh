@@ -1,7 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
-import type { ImageContent } from "@f5-sales-demo/pi-ai";
 import { type AutocompleteProvider, ChordDispatcher, type SlashCommand } from "@f5-sales-demo/pi-tui";
 import { inspectionImages } from "@f5-sales-demo/pi-tui/components/image";
 import { t } from "@f5-sales-demo/pi-utils";
@@ -13,7 +12,6 @@ import type { InteractiveModeContext, SubmittedUserInput } from "../../modes/typ
 import { reviewClipboardAction } from "../../modes/utils/clipboard-action";
 import { appInterruptHint } from "../../modes/utils/keybinding-matchers";
 import type { AgentSessionEvent } from "../../session/agent-session";
-import { isBlobRef, resolveImageData } from "../../session/blob-store";
 import { SKILL_PROMPT_MESSAGE_TYPE, type SkillPromptDetails } from "../../session/messages";
 import { executeBuiltinSlashCommand } from "../../slash-commands/builtin-registry";
 import { resolveToCwd } from "../../tools/path-utils";
@@ -27,6 +25,7 @@ import { attachmentsOnlyDraft, type ImageDraftSnapshot, mergeImageDrafts } from 
 import { imagePathsFromPaste } from "../components/image-file-input";
 import { ImageInspector, type InspectableImage } from "../components/image-inspector";
 import { InspectorFiles } from "../components/image-inspector-files";
+import { resolveRetainedImageSource } from "../components/image-source-records";
 
 let clipboardRead: ReturnType<typeof readImageFromClipboard> | undefined;
 
@@ -819,33 +818,7 @@ export class InputController {
 	}
 
 	private async resolveImageSource(image: InspectableImage): Promise<InspectableImage> {
-		const key = image.key?.match(/^user:(\d+):(\d+)$/);
-		if (!key) return image;
-		const modelHash = new Bun.CryptoHasher("sha256").update(Buffer.from(image.data, "base64")).digest("hex");
-		for (const entry of [...this.ctx.sessionManager.getEntries()].reverse()) {
-			if (entry.type !== "custom" || entry.customType !== "image-sources") continue;
-			const data = entry.data as
-				| {
-						messageTimestamp?: number;
-						optimisticTimestamp?: number;
-						images?: { index: number; label: string; modelHash: string; source: ImageContent }[];
-				  }
-				| undefined;
-			if (data?.messageTimestamp !== Number(key[1]) && data?.optimisticTimestamp !== Number(key[1])) continue;
-			const original = data?.images?.find(
-				source => source.index === Number(key[2]) && source.modelHash === modelHash,
-			);
-			if (!original) continue;
-			let resolved = await resolveImageData(this.ctx.sessionManager.getBlobStore(), original.source.data);
-			if (isBlobRef(resolved)) {
-				const hash = resolved.slice("blob:sha256:".length);
-				const source = await this.ctx.sessionManager.readImageSourceRecovery(hash);
-				if (!source) throw new Error("Image source unavailable");
-				resolved = source.data;
-			}
-			return { ...image, data: resolved, mimeType: original.source.mimeType, label: original.label };
-		}
-		return image;
+		return resolveRetainedImageSource(this.ctx.sessionManager, image);
 	}
 
 	handleImagePathPaste(text: string): boolean {

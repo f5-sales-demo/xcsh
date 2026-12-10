@@ -26,7 +26,7 @@ beforeEach(async () => {
 		name: target.name,
 		apiUrl: origin,
 		apiToken: standardToken,
-		defaultNamespace: "app",
+		defaultNamespace: "example-namespace",
 	});
 	requests = [];
 	scimStatus = 200;
@@ -104,14 +104,22 @@ it("normalizes whoami within explicit batches and preserves ordinary namespace s
 	});
 	expect(result.details?.status).toBe(200);
 	expect(JSON.stringify(result.content)).toContain("fixture-principal");
-	expect(requests.map(request => request.path)).toEqual([whoami, inventory.replace("{namespace}", "app")]);
+	expect(requests.map(request => request.path)).toEqual([
+		whoami,
+		inventory.replace("{namespace}", "example-namespace"),
+	]);
 });
 
 it("rejects conflicting WhoAmI namespaces before sending single calls or batches", async () => {
 	for (const query of [
-		{ path: "/api/web/custom/namespaces/app/whoami" },
-		{ path: "/api/web/custom/namespaces/{namespace}/whoami", params: { namespace: "app" } },
-		{ paths: ["/api/config/namespaces/app/http_loadbalancers", "/api/web/custom/namespaces/app/whoami"] },
+		{ path: "/api/web/custom/namespaces/example-namespace/whoami" },
+		{ path: "/api/web/custom/namespaces/{namespace}/whoami", params: { namespace: "example-namespace" } },
+		{
+			paths: [
+				"/api/config/namespaces/example-namespace/http_loadbalancers",
+				"/api/web/custom/namespaces/example-namespace/whoami",
+			],
+		},
 	]) {
 		const result = await tool.execute("conflict", { method: "GET", ...query });
 		expect(result.isError).toBe(true);
@@ -190,7 +198,12 @@ it("uses the resolved pointer binding and rejects an admitted pointer after it i
 	expect((await tool.execute("pointer", { method: "GET", path: users, auth: "scim" })).details?.status).toBe(200);
 
 	const other = { ...target, name: "other" };
-	await service.createContext({ name: other.name, apiUrl: origin, apiToken: standardToken, defaultNamespace: "app" });
+	await service.createContext({
+		name: other.name,
+		apiUrl: origin,
+		apiToken: standardToken,
+		defaultNamespace: "example-namespace",
+	});
 	await service.manageScim(other, "set", dir, scimToken);
 	const oldPointer = readFileSync(service.targetPath(pointer, dir), "utf8");
 	await service.writePointer(pointer, { context: other.name }, oldPointer, dir);

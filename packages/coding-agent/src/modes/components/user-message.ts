@@ -1,5 +1,6 @@
 import type { ImageContent } from "@f5-sales-demo/pi-ai";
 import { Container, Image, Markdown, padding, Spacer, visibleWidth } from "@f5-sales-demo/pi-tui";
+import type { InspectionImage } from "@f5-sales-demo/pi-tui/components/image";
 import { settings } from "../../config/settings";
 import { getMarkdownTheme, theme } from "../../modes/theme/theme";
 import { resolveImageOptions } from "../../tools/render-utils";
@@ -36,6 +37,7 @@ export class UserMessageComponent extends Container {
 		synthetic = false,
 		private images: ImageContent[] = [],
 		private timestamp?: number,
+		private resolveSource?: (image: InspectionImage) => Promise<InspectionImage>,
 	) {
 		super();
 		this.#text = text;
@@ -67,6 +69,7 @@ export class UserMessageComponent extends Container {
 					{ fallbackColor: value => theme.fg("muted", value) },
 					{
 						filename: `Image ${index + 1}`,
+						resolveSource: this.resolveSource,
 						disabled: () => !settings.get("terminal.showImages"),
 						...resolveImageOptions(),
 						inspectionKey: this.timestamp === undefined ? undefined : `user:${this.timestamp}:${index}`,

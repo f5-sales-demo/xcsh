@@ -1,4 +1,4 @@
-import { imagePreviewCache } from "../image-preview";
+import { type ImagePreviewBounds, imagePreviewCache } from "../image-preview";
 import {
 	deleteKittyImage,
 	getCellDimensions,
@@ -25,6 +25,7 @@ export interface ImageOptions {
 	disabled?: boolean | (() => boolean);
 	previewMaxEdge?: number;
 	inspectionKey?: string;
+	resolveSource?: (image: InspectionImage) => Promise<InspectionImage>;
 }
 
 export interface InspectionImage {
@@ -68,9 +69,14 @@ export class Image implements Component {
 	#id: number;
 	#placed = false;
 	#lastWidth?: number;
+	#lastRasterBounds?: string;
 	#disposed = false;
 	#revision = 0;
 	#renderedColumns = 1;
+	#displaySource?: InspectionImage;
+	#sourceResolved: boolean;
+	#sourcePromise?: Promise<void>;
+	#sourceGeneration = 0;
 
 	constructor(
 		private base64Data: string,
@@ -79,6 +85,7 @@ export class Image implements Component {
 		private options: ImageOptions = {},
 		dimensions?: ImageDimensions,
 	) {
+		this.#sourceResolved = !options.resolveSource;
 		this.#dimensions = dimensions || getImageDimensions(base64Data, mimeType) || { widthPx: 800, heightPx: 600 };
 		this.#id = options.imageId ?? stableKittyImageId(`image-instance-${++counter}`);
 		images.set(this.#id, new WeakRef(this));
@@ -87,9 +94,9 @@ export class Image implements Component {
 	getSource(): InspectionImage {
 		return {
 			id: this.#id,
-			data: this.base64Data,
-			mimeType: this.mimeType,
-			label: this.options.filename ?? "Image",
+			data: this.#displaySource?.data ?? this.base64Data,
+			mimeType: this.#displaySource?.mimeType ?? this.mimeType,
+			label: this.#displaySource?.label ?? this.options.filename ?? "Image",
 			key: this.options.inspectionKey,
 		};
 	}
@@ -99,8 +106,47 @@ export class Image implements Component {
 		readyCallback?.();
 	};
 
-	async ready(): Promise<void> {
-		await imagePreviewCache.get(this.base64Data, this.mimeType, this.#ready, this.options.previewMaxEdge).ready;
+	#loadSource(): Promise<void> {
+		if (this.#sourceResolved) return Promise.resolve();
+		if (this.#sourcePromise) return this.#sourcePromise;
+		const generation = this.#sourceGeneration;
+		this.#sourcePromise = Promise.resolve()
+			.then(() => this.options.resolveSource!(this.getSource()))
+			.then(source => {
+				if (this.#disposed || generation !== this.#sourceGeneration) return;
+				this.#displaySource = source;
+				this.#dimensions = getImageDimensions(source.data, source.mimeType) ?? this.#dimensions;
+			})
+			.catch(() => {
+				/* Keep model bytes available if the original cannot be recovered. */
+			})
+			.finally(() => {
+				if (this.#disposed || generation !== this.#sourceGeneration) return;
+				this.#sourceResolved = true;
+				this.#sourcePromise = undefined;
+				this.#ready();
+			});
+		return this.#sourcePromise;
+	}
+
+	#previewBounds(width: number): ImagePreviewBounds {
+		const cells = getCellDimensions();
+		const cap = this.options.maxWidthCells;
+		const columns = Math.max(1, cap != null && cap > 0 ? Math.min(width - 2, cap) : width - 2);
+		return {
+			maxWidthPx: Math.max(1, Math.floor(columns * cells.widthPx)),
+			maxHeightPx:
+				this.options.maxHeightCells == null || this.options.maxHeightCells <= 0
+					? undefined
+					: Math.max(1, Math.floor(this.options.maxHeightCells * cells.heightPx)),
+			maxEdge: this.options.previewMaxEdge,
+		};
+	}
+
+	async ready(width = this.#lastWidth ?? 80): Promise<void> {
+		await this.#loadSource();
+		const source = this.getSource();
+		await imagePreviewCache.get(source.data, source.mimeType, this.#ready, this.#previewBounds(width)).ready;
 	}
 
 	#release(): void {
@@ -112,11 +158,16 @@ export class Image implements Component {
 	invalidate(): void {
 		this.#release();
 		this.#lastWidth = undefined;
+		this.#lastRasterBounds = undefined;
 	}
 
 	dispose(): void {
 		this.#release();
 		this.#disposed = true;
+		this.#sourceGeneration++;
+		this.#sourcePromise = undefined;
+		this.#displaySource = undefined;
+		this.#sourceResolved = !this.options.resolveSource;
 		if (images.get(this.#id)?.deref() === this) images.delete(this.#id);
 	}
 
@@ -133,7 +184,10 @@ export class Image implements Component {
 			this.#disposed = false;
 			images.set(this.#id, new WeakRef(this));
 		}
-		if (this.#lastWidth !== undefined && this.#lastWidth !== width) this.#release();
+		const bounds = this.#previewBounds(width);
+		const rasterKey = `${bounds.maxWidthPx}:${bounds.maxHeightPx ?? "auto"}:${bounds.maxEdge ?? "auto"}`;
+		if (this.#lastRasterBounds !== undefined && this.#lastRasterBounds !== rasterKey) this.#release();
+		this.#lastRasterBounds = rasterKey;
 		this.#lastWidth = width;
 		const cap = this.options.maxWidthCells;
 		const maxWidth = Math.max(1, cap != null && cap > 0 ? Math.min(width - 2, cap) : width - 2);
@@ -143,8 +197,13 @@ export class Image implements Component {
 		if (!TERMINAL.imageProtocol || disabled) {
 			if (this.#placed) this.#release();
 		}
+		if (!this.#sourceResolved) {
+			void this.#loadSource();
+			return [this.theme.fallbackColor("Loading image…")];
+		}
 		if (TERMINAL.imageProtocol && !disabled) {
-			const entry = imagePreviewCache.get(this.base64Data, this.mimeType, this.#ready, this.options.previewMaxEdge);
+			const source = this.getSource();
+			const entry = imagePreviewCache.get(source.data, source.mimeType, this.#ready, bounds);
 			if (entry.status !== "ready" || !entry.preview) {
 				const state = entry.status === "pending" ? "Loading image…" : "Preview unavailable";
 				lines = [
@@ -175,14 +234,16 @@ export class Image implements Component {
 					this.#placed = TERMINAL.imageProtocol === ImageProtocol.Kitty;
 				} else
 					lines = [
-						this.theme.fallbackColor(imageFallback(this.mimeType, this.#dimensions, this.options.filename)),
+						this.theme.fallbackColor(
+							imageFallback(this.getSource().mimeType, this.#dimensions, this.options.filename),
+						),
 					];
 			}
 		} else
 			lines = [
 				this.theme.fallbackColor(
 					truncateToWidth(
-						imageFallback(this.mimeType, this.#dimensions, this.options.filename),
+						imageFallback(this.getSource().mimeType, this.#dimensions, this.options.filename),
 						Math.max(1, width),
 					),
 				),

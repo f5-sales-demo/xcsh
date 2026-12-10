@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "5fec298934cb0eab1b8615b276095cfb9d0339d4",
-  "fingerprint": "88d1d560f6e31ede9f164f75e77e20f2a41aca2f41f04289ed3e33c1816edd7b",
+  "revision": "35fef49a92336cbfbd0bd54d2e6e81a60a9c9fb2",
+  "fingerprint": "dab33ad79d9b02dfd8c72a011e06f70176182bb59c1d875877ff27ea490b52a4",
   "counts": {
     "total": 253,
     "components": 109,
@@ -2519,6 +2519,7 @@
         "packages/coding-agent/test/html-math-export.test.ts",
         "packages/coding-agent/test/html-media-export.test.ts",
         "packages/coding-agent/test/hyperlink-settings-side-effects.test.ts",
+        "packages/coding-agent/test/image-display-source.test.ts",
         "packages/coding-agent/test/image-draft.test.ts",
         "packages/coding-agent/test/image-passthrough.test.ts",
         "packages/coding-agent/test/image-source-records.test.ts",
@@ -3111,6 +3112,7 @@
         "packages/coding-agent/test/html-math-export.test.ts",
         "packages/coding-agent/test/html-media-export.test.ts",
         "packages/coding-agent/test/hyperlink-settings-side-effects.test.ts",
+        "packages/coding-agent/test/image-display-source.test.ts",
         "packages/coding-agent/test/image-draft.test.ts",
         "packages/coding-agent/test/image-inspector.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
@@ -5048,7 +5050,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "a9c26acc269a723964cd0dbb21c28f4c11e0335de1b9a6bd4eeea29d2f3c4252",
+      "sha256": "52648b271d5fc340b0cb8e4aa748a97a82e54b051cfee909da3beaeb72a91f32",
       "exports": [
         "ImageInspector",
         "InspectableImage"
@@ -5069,13 +5071,17 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "81b038462d9d943a10b69ba2b2385f9a31dd7810861ede0d9bcb8aa1028ea5a7",
+      "sha256": "ebb71fe9ca71ef35e5bd01f06d738ae561771edbf5e3435263498b4cb24a0481",
       "exports": [
         "imageHash",
+        "resolveRetainedImageSource",
+        "submittedImageDisplaySources",
         "submittedImageSourceRecords"
       ],
       "interactionSignals": [],
-      "persistenceSignals": [],
+      "persistenceSignals": [
+        "session-persistence"
+      ],
       "testCandidates": [
         "packages/coding-agent/test/image-source-records.test.ts"
       ],
@@ -7677,7 +7683,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "sessions",
-      "sha256": "0aa507bca287bed61a30ad2be6f624db20de9ef0178cd722ce574d1879492f6b",
+      "sha256": "bba71f4446e1c975e928f1d1b382793e180133d98edd0ff073ac7a4f4f43d15d",
       "exports": [
         "UserMessageComponent"
       ],
@@ -7686,6 +7692,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/image-display-source.test.ts",
         "packages/coding-agent/test/modes/components/user-message-selector-navigation.test.ts",
         "packages/coding-agent/test/remote-control/session.test.ts",
         "packages/coding-agent/test/title-generator.test.ts",
@@ -7997,7 +8004,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "19891c52725f00c28cff41655a8a7d1b8135e837a37d5f9f5104b6e06a146339",
+      "sha256": "ebfe7e0ed6fe4a7632713d9508bf2faba0d7e6caa85ab683c9cec939d1c1e3b0",
       "exports": [
         "InputController"
       ],
@@ -8658,7 +8665,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "b43a16d0623b12c8b178d7e1f3eeafdf3d45228292220c76df706a971f7e5e6d",
+      "sha256": "3e4c18cf7058e190fb891e7e007a572f4008e26707fda02e1a24e2b804d3fc03",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions",
@@ -9465,6 +9472,7 @@
         "packages/coding-agent/test/hook-selector-overflow.test.ts",
         "packages/coding-agent/test/html-markdown-fidelity.test.ts",
         "packages/coding-agent/test/hyperlink-settings-side-effects.test.ts",
+        "packages/coding-agent/test/image-display-source.test.ts",
         "packages/coding-agent/test/image-draft.test.ts",
         "packages/coding-agent/test/image-inspector.test.ts",
         "packages/coding-agent/test/input-controller-clipboard-review.test.ts",
@@ -9989,7 +9997,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "93fc77c4a3a6ce2e31b39763224cad74f6a5672aaa9fd14850fbc14e46f13c98",
+      "sha256": "38cf4ded0e6c4cecc205a0fe0fbdefaa1cd9275b8c880e85a6b8655c6b4ca553",
       "exports": [
         "UiHelpers"
       ],
@@ -10120,6 +10128,7 @@
         "packages/coding-agent/test/git-sops-progressive-hints.test.ts",
         "packages/coding-agent/test/google-vertex-runtime-options.test.ts",
         "packages/coding-agent/test/headless-bridge.test.ts",
+        "packages/coding-agent/test/image-display-source.test.ts",
         "packages/coding-agent/test/interactive-mode-extension-shutdown.test.ts",
         "packages/coding-agent/test/interactive-mode-finish-pending.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
@@ -10764,6 +10773,7 @@
         "packages/coding-agent/test/html-math-export.test.ts",
         "packages/coding-agent/test/html-media-export.test.ts",
         "packages/coding-agent/test/hyperlink-settings-side-effects.test.ts",
+        "packages/coding-agent/test/image-display-source.test.ts",
         "packages/coding-agent/test/image-draft.test.ts",
         "packages/coding-agent/test/image-inspector.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
@@ -11570,6 +11580,7 @@
         "packages/coding-agent/test/hook-selector-overflow.test.ts",
         "packages/coding-agent/test/host-software.test.ts",
         "packages/coding-agent/test/html-media-export.test.ts",
+        "packages/coding-agent/test/image-display-source.test.ts",
         "packages/coding-agent/test/interactive-mode-extension-shutdown.test.ts",
         "packages/coding-agent/test/interactive-mode-finish-pending.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
@@ -12121,8 +12132,10 @@
         "packages/coding-agent/test/html-markdown-fidelity.test.ts",
         "packages/coding-agent/test/html-math-export.test.ts",
         "packages/coding-agent/test/html-media-export.test.ts",
+        "packages/coding-agent/test/image-display-source.test.ts",
         "packages/coding-agent/test/image-draft.test.ts",
         "packages/coding-agent/test/image-input.test.ts",
+        "packages/coding-agent/test/image-source-records.test.ts",
         "packages/coding-agent/test/immutable-selection.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
         "packages/coding-agent/test/input-controller-images.test.ts",
@@ -12735,6 +12748,7 @@
         "packages/coding-agent/test/html-media-export.test.ts",
         "packages/coding-agent/test/image-draft.test.ts",
         "packages/coding-agent/test/image-inspector.test.ts",
+        "packages/coding-agent/test/image-source-records.test.ts",
         "packages/coding-agent/test/immutable-selection.test.ts",
         "packages/coding-agent/test/input-controller-clipboard-review.test.ts",
         "packages/coding-agent/test/input-controller-images.test.ts",
@@ -13148,6 +13162,7 @@
         "packages/coding-agent/test/herdr-terminal.test.ts",
         "packages/coding-agent/test/hook-editor.test.ts",
         "packages/coding-agent/test/host-software.test.ts",
+        "packages/coding-agent/test/image-display-source.test.ts",
         "packages/coding-agent/test/input-controller-clipboard-review.test.ts",
         "packages/coding-agent/test/integration-configuration.test.ts",
         "packages/coding-agent/test/integration-registry.test.ts",
@@ -14250,6 +14265,7 @@
         "packages/coding-agent/test/html-math-export.test.ts",
         "packages/coding-agent/test/html-media-export.test.ts",
         "packages/coding-agent/test/hyperlink-settings-side-effects.test.ts",
+        "packages/coding-agent/test/image-display-source.test.ts",
         "packages/coding-agent/test/image-draft.test.ts",
         "packages/coding-agent/test/image-inspector.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
@@ -14546,6 +14562,7 @@
         "packages/coding-agent/test/html-math-export.test.ts",
         "packages/coding-agent/test/html-media-export.test.ts",
         "packages/coding-agent/test/hyperlink-settings-side-effects.test.ts",
+        "packages/coding-agent/test/image-display-source.test.ts",
         "packages/coding-agent/test/image-draft.test.ts",
         "packages/coding-agent/test/image-inspector.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
@@ -15143,7 +15160,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "8782690512c7d0424c630414188483a5964289392edecf2a4040ba1b78cf2071",
+      "sha256": "199a0a7d24e35fc661d8a5e293801f24be59fe21932711769240e0fd2ab0e7a5",
       "exports": [
         "Image",
         "ImageOptions",
@@ -15184,6 +15201,7 @@
         "packages/coding-agent/test/hook-editor.test.ts",
         "packages/coding-agent/test/html-media-export.test.ts",
         "packages/coding-agent/test/image-b64poly.test.ts",
+        "packages/coding-agent/test/image-display-source.test.ts",
         "packages/coding-agent/test/image-draft.test.ts",
         "packages/coding-agent/test/image-file-input.test.ts",
         "packages/coding-agent/test/image-input-normalization.test.ts",
@@ -17188,17 +17206,21 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "1b053e3b31aadcab0fa739832126b53103709330c64aa777e7302eb962ac8dc8",
+      "sha256": "378060eb21d23969e40e41577e0db5789dce4768e21acf8445ebe340d8863295",
       "exports": [
         "ImagePreview",
+        "ImagePreviewBounds",
         "ImagePreviewCache",
+        "MAX_IMAGE_PREVIEW_PIXELS",
         "PreviewEntry",
         "imagePreviewCache"
       ],
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
-        "packages/tui/test/image-preview.test.ts"
+        "packages/coding-agent/test/image-display-source.test.ts",
+        "packages/tui/test/image-preview.test.ts",
+        "packages/tui/test/image-render.test.ts"
       ],
       "classification": "packages/tui/src/image-preview.ts is individually classified as runtime-lifecycle in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -18211,6 +18233,7 @@
         "packages/coding-agent/test/hook-input-timeout.test.ts",
         "packages/coding-agent/test/hook-selector-overflow.test.ts",
         "packages/coding-agent/test/hyperlink-settings-side-effects.test.ts",
+        "packages/coding-agent/test/image-display-source.test.ts",
         "packages/coding-agent/test/image-inspector.test.ts",
         "packages/coding-agent/test/image-passthrough.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",

@@ -232,14 +232,14 @@
       "dddfe33a"
     ],
     "packages/coding-agent/src/modes/components/image-inspector.ts": [
-      "a9c26acc",
-      "269a7239",
-      "64cd0dbb",
-      "21c28f4c",
-      "11e0335d",
-      "e1b9a6bd",
-      "4eeea29d",
-      "2f3c4252"
+      "52648b27",
+      "1d5fc340",
+      "b0cb8e4a",
+      "a748a97a",
+      "82e54b05",
+      "1cfee909",
+      "da3beaeb",
+      "72a91f32"
     ],
     "packages/coding-agent/src/modes/components/login-dialog.ts": [
       "09ef1119",
@@ -462,14 +462,14 @@
       "15ff8c9e"
     ],
     "packages/coding-agent/src/modes/utils/ui-helpers.ts": [
-      "93fc77c4",
-      "a3a6ce2e",
-      "31b39763",
-      "224cad74",
-      "f6a5672a",
-      "aa9fd148",
-      "50fbc14e",
-      "46f13c98"
+      "38cf4ded",
+      "0e6c4cec",
+      "c205a0fe",
+      "0fbdefaa",
+      "1cd9275b",
+      "8c880e85",
+      "a6b8655c",
+      "6b4ca553"
     ],
     "packages/coding-agent/src/task/render.ts": [
       "f395a34f",
@@ -672,14 +672,14 @@
       "94c7bb3f"
     ],
     "packages/tui/src/components/image.ts": [
-      "87826905",
-      "12c7d042",
-      "4c630414",
-      "188483a5",
-      "96428939",
-      "2edecf2a",
-      "4040ba1b",
-      "78cf2071"
+      "199a0a7d",
+      "24e35fc6",
+      "61d8a5e2",
+      "93801f24",
+      "be59fe21",
+      "93271176",
+      "9240e0fd",
+      "2ab0e7a5"
     ],
     "packages/tui/src/components/markdown.ts": [
       "a7e0aa54",
@@ -1365,7 +1365,7 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/image-inspector.ts",
-      "line": 173,
+      "line": 172,
       "sink": "truncateToWidth",
       "entry": "image-inspector-5365"
     },
@@ -2073,13 +2073,13 @@
     },
     {
       "file": "packages/coding-agent/src/modes/utils/ui-helpers.ts",
-      "line": 665,
+      "line": 674,
       "sink": "TruncatedText",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/modes/utils/ui-helpers.ts",
-      "line": 671,
+      "line": 680,
       "sink": "TruncatedText",
       "entry": "coding-agent-previews"
     },
@@ -2673,13 +2673,13 @@
     },
     {
       "file": "packages/tui/src/components/image.ts",
-      "line": 152,
+      "line": 211,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },
     {
       "file": "packages/tui/src/components/image.ts",
-      "line": 184,
+      "line": 245,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },

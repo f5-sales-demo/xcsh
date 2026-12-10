@@ -1,3 +1,12 @@
+/** Display rasters are bounded independently of the original decode limit. */
+export const MAX_IMAGE_PREVIEW_PIXELS = 8 * 1024 * 1024;
+
+export interface ImagePreviewBounds {
+	maxWidthPx: number;
+	maxHeightPx?: number;
+	maxEdge?: number;
+}
+
 export interface ImagePreview {
 	data: string;
 	widthPx: number;
@@ -16,7 +25,7 @@ export class ImagePreviewCache {
 	#entries = new Map<string, PreviewEntry>();
 	#tail: Promise<void> = Promise.resolve();
 	#bytes = 0;
-	constructor(private limits = { maxEntries: 24, maxBytes: 16 * 1024 * 1024, maxEdge: 512 }) {}
+	constructor(private limits = { maxEntries: 24, maxBytes: 48 * 1024 * 1024, maxEdge: 512 }) {}
 	get size(): number {
 		return this.#entries.size;
 	}
@@ -24,8 +33,14 @@ export class ImagePreviewCache {
 		return this.#bytes;
 	}
 
-	get(data: string, mimeType: string, changed?: () => void, maxEdge = this.limits.maxEdge): PreviewEntry {
-		const key = `${mimeType}:${maxEdge}:${new Bun.CryptoHasher("sha256").update(data).digest("hex")}`;
+	get(
+		data: string,
+		mimeType: string,
+		changed?: () => void,
+		size: number | ImagePreviewBounds = this.limits.maxEdge,
+	): PreviewEntry {
+		const bounds = typeof size === "number" ? { maxWidthPx: size, maxHeightPx: size } : size;
+		const key = `${mimeType}:${bounds.maxWidthPx}:${bounds.maxHeightPx ?? "auto"}:${bounds.maxEdge ?? "auto"}:${new Bun.CryptoHasher("sha256").update(data).digest("hex")}`;
 		const cached = this.#entries.get(key);
 		if (cached) {
 			this.#entries.delete(key);
@@ -42,10 +57,27 @@ export class ImagePreviewCache {
 				if (!bytes.length || bytes.length > 25 * 1024 * 1024) throw new Error("Image input limit");
 				const image = new Bun.Image(bytes, { maxPixels: 128 * 1024 * 1024, autoOrient: false });
 				const metadata = await image.metadata();
-				const scale = Math.min(1, maxEdge / Math.max(metadata.width, metadata.height));
-				const widthPx = Math.max(1, Math.round(metadata.width * scale));
-				const heightPx = Math.max(1, Math.round(metadata.height * scale));
-				const encoded = await image.resize(widthPx, heightPx).png().bytes();
+				if (
+					!Number.isFinite(bounds.maxWidthPx) ||
+					bounds.maxWidthPx <= 0 ||
+					(bounds.maxHeightPx !== undefined &&
+						(!Number.isFinite(bounds.maxHeightPx) || bounds.maxHeightPx <= 0)) ||
+					(bounds.maxEdge !== undefined && (!Number.isFinite(bounds.maxEdge) || bounds.maxEdge <= 0))
+				)
+					throw new Error("Invalid image preview bounds");
+				const scale = Math.min(
+					1,
+					bounds.maxWidthPx / metadata.width,
+					bounds.maxHeightPx === undefined ? Infinity : bounds.maxHeightPx / metadata.height,
+					bounds.maxEdge === undefined ? Infinity : bounds.maxEdge / Math.max(metadata.width, metadata.height),
+					Math.sqrt(MAX_IMAGE_PREVIEW_PIXELS / (metadata.width * metadata.height)),
+				);
+				const widthPx = Math.max(1, Math.floor(metadata.width * scale));
+				const heightPx = Math.max(1, Math.floor(metadata.height * scale));
+				const encoded =
+					mimeType === "image/png" && widthPx === metadata.width && heightPx === metadata.height
+						? bytes
+						: await image.resize(widthPx, heightPx).png().bytes();
 				if (entry.retired) return;
 				entry.preview = { data: encoded.toBase64(), widthPx, heightPx, bytes: encoded.byteLength };
 				entry.status = "ready";
