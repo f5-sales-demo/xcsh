@@ -5,8 +5,9 @@ For a requested context switch, finish `xcsh_context` activation and confirm its
 
 `GET /api/web/custom/namespaces/system/whoami` identifies the standard credential principal. For an explicit SCIM read, set `auth: "scim"` on one documented SCIM v2 GET. The active saved context needs a dedicated credential configured with `xcsh context scim NAME set --token-stdin`. Keep tokens out of chat and tool inputs. Use standard API authentication for identity and inventory.
 
-For "my load balancers", use a creator ID confirmed for this tenant by the user or in `xcsh://user`. Otherwise use WhoAmI to match the known human email or login and verify its user identifier against `creator_id` or `system_metadata.creator_id`. Ask for the tenant's creator ID if you cannot establish it.
-Query the relevant HTTP, TCP, UDP, or CDN collections with `expandDiscovery: false`. Default to the active namespace and honor explicit scope. Follow documented pagination. Use exact creator ID matches and fetch details only for missing creator metadata. Report collection and namespace coverage, access or pagination gaps, and unknown attribution.
+For "my WAF policies", GET `/api/config/namespaces/{namespace}/app_firewalls` with `creator: "connected-account"`. Use this filter on the relevant collection for other "my" inventory. Default to the active namespace. Report matching names, scope and coverage. If WhoAmI is unavailable, relay the tool's explanation and wait for a broader request.
+
+An explicit creator for this tenant takes precedence. Use `expandDiscovery: false` and exact creator matches. Follow documented pagination and fetch details for missing creator metadata. Report access, pagination and attribution gaps.
 
 Prefer the current minimum payload in `xcsh://api-catalog/?resource={resource_name}&compact=true`.
 **List**: `{"items": […], "errors": []}` with names, namespaces and UIDs.

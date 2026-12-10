@@ -119,6 +119,7 @@ export interface ToolSession {
 	) => void;
 	deliverAsyncAnswer?: (itemId: string, questionId: string, answer: string) => Promise<void>;
 	reportInteractionFailure?: (itemId: string, error: unknown) => void;
+	getConnectedAccount?: () => import("../services/xcsh-connected-account").ConnectedAccountLookup | undefined;
 	getContextService?: () => Promise<import("../services/xcsh-context").ContextService>;
 	personProfileService?: import("../person-profile/service").PersonProfileService;
 	machineProfileService?: import("../person-profile/machine-profile").MachineProfileService;

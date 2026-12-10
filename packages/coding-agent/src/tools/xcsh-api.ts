@@ -10,13 +10,22 @@ import { mutationContract, objectValue } from "../internal-urls/immutable-select
 import xcshApiDescription from "../prompts/tools/xcsh-api.md" with { type: "text" };
 import { SecretObfuscator } from "../secrets";
 import { type ContextEnv, createContextEnv } from "../services/context-env";
-import { captureContextExecution, currentContextExecution } from "../services/context-execution";
+import {
+	captureContextExecution,
+	connectedAccountForExecution,
+	currentContextExecution,
+} from "../services/context-execution";
 import { resolveWhoamiPath, WHOAMI_NAMESPACE_GUIDANCE } from "../services/xcsh-api-paths";
 import { ContextError } from "../services/xcsh-context";
 import { fetchScim, httpsOrigin, isScimPath, scimReadUrl, scimStatusGuidance } from "../services/xcsh-scim";
 import type { ToolSession } from ".";
 import { humanizeResourceType } from "./render-utils";
 import { checkImmutableMutation } from "./xcsh-api-replacement";
+import {
+	CONNECTED_ACCOUNT_UNAVAILABLE,
+	CREATOR_COLLECTION_PATH,
+	listConnectedAccountResources,
+} from "./xcsh-creator-inventory";
 
 // Namespace filtering driven by x-f5xc-namespace-profile from enriched API specs.
 
@@ -66,6 +75,12 @@ function loadAllowedNamespaceTypes(domain?: string): ReadonlySet<NamespaceType> 
 }
 
 const xcshApiSchema = Type.Object({
+	creator: Type.Optional(
+		Type.Literal("connected-account", {
+			description:
+				"Return only resources created by the account behind the active API key. Use with one namespace-scoped collection GET.",
+		}),
+	),
 	auth: Type.Optional(
 		Type.Literal("scim", { description: "Dedicated SCIM Bearer credential for an explicitly requested SCIM GET." }),
 	),
@@ -985,6 +1000,37 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		}
 	}
 
+	async #executeConnectedAccount(params: XcshApiParams, signal?: AbortSignal): Promise<XcshApiResult> {
+		const path = params.path && this.#contextEnv.resolvePath(params.path, params.params);
+		const namespace = path && CREATOR_COLLECTION_PATH.exec(path)?.[1];
+		if (
+			params.creator !== "connected-account" ||
+			params.method !== "GET" ||
+			params.paths !== undefined ||
+			params.auth ||
+			params.payload !== undefined ||
+			params.onImmutableSelectionChange ||
+			params.replacementId ||
+			!path ||
+			!namespace ||
+			(params.params?.namespace !== undefined && params.params.namespace !== namespace)
+		)
+			return this.#errorResult("Connected-account filtering requires a single namespace-scoped collection GET.");
+		const identityFailure = path.endsWith("/app_firewalls")
+			? `${CONNECTED_ACCOUNT_UNAVAILABLE} I can list all WAF policies in this namespace.`
+			: CONNECTED_ACCOUNT_UNAVAILABLE;
+		const lookup = this.session.getConnectedAccount
+			? this.session.getConnectedAccount()
+			: connectedAccountForExecution(this.session.settings);
+		if (!lookup) return this.#errorResult(identityFailure);
+		const result = await listConnectedAccountResources(lookup, path, namespace, signal);
+		if ("error" in result)
+			return this.#errorResult(
+				result.error === "identity" ? identityFailure : "The connected-account query was cancelled.",
+			);
+		return { content: [{ type: "text", text: JSON.stringify(result) }], details: undefined };
+	}
+
 	async #execute(params: XcshApiParams, signal?: AbortSignal): Promise<XcshApiResult> {
 		if (params.contextName !== undefined && captureContextExecution(this.session.settings).authority !== "context")
 			return this.#errorResult(
@@ -1000,6 +1046,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					}),
 			);
 		}
+		if (params.creator !== undefined) return this.#executeConnectedAccount(params, signal);
 		if (params.auth === "scim") return this.#executeScim(params, signal);
 		const effectivePaths = params.paths?.filter(p => p.trim().length > 0);
 		const requestPaths = effectivePaths?.length ? effectivePaths : params.path ? [params.path] : [];

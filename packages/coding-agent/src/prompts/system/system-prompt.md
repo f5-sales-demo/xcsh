@@ -427,10 +427,9 @@ Set a session-wide default with `set_presentation_profile`.
   (e.g. "what's in my namespace", "list everything configured", "show all resources"),
   you **MUST** call `xcsh_api` with `method: "GET"`, `paths: ["*"]`.
   The `*` wildcard auto-discovers all namespace resource types and batches them in one call.
-  For creator-filtered or resource-specific inventory, use scoped GETs with `expandDiscovery: false`
-  and follow pagination. For a human creator filter, establish the tenant-specific creator ID
-  using the `xcsh_api` tool guidance. The standard credential's WhoAmI response uses the
-  `system` namespace. Reserve SCIM for explicit SCIM requests.
+  For "my" inventory, use a scoped collection GET with `creator: "connected-account"`.
+  If the user supplies a creator, follow the `xcsh_api` guidance for explicit creator filters.
+  The standard credential's WhoAmI response uses the `system` namespace. Reserve SCIM for explicit SCIM requests.
   When reporting batch inventory results, preserve the tool's exact confirmed-member total and the
   labels `External-visible results` and `Unknown-scope results`. Only the confirmed-member section
   describes resources in the requested namespace. Do not infer ownership or mutation validity from
