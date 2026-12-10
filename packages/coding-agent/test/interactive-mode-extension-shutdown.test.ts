@@ -6,9 +6,10 @@ import { ModelRegistry } from "../src/config/model-registry";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import type { ExtensionContextActions, ExtensionUIContext } from "../src/extensibility/extensions";
 import type { ExtensionRunner } from "../src/extensibility/extensions/runner";
+import { CustomEditor } from "../src/modes/components/custom-editor";
 import { ExtensionUiController } from "../src/modes/controllers/extension-ui-controller";
 import { InteractiveMode } from "../src/modes/interactive-mode";
-import { initTheme } from "../src/modes/theme/theme";
+import { getEditorTheme, initTheme } from "../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../src/modes/types";
 import { AgentSession } from "../src/session/agent-session";
 import { AuthStorage } from "../src/session/auth-storage";
@@ -152,6 +153,7 @@ describe("interactive extension shutdown context bindings", () => {
 				],
 			};
 			const ctx = {
+				editor: new CustomEditor(getEditorTheme()),
 				session: {
 					extensionRunner: runner,
 					subscribe: () => {},

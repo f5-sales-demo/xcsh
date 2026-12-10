@@ -653,9 +653,9 @@ export class Agent {
 		this.#followUpQueue = [];
 	}
 
-	clearAllQueues() {
-		this.#steeringQueue = [];
-		this.#followUpQueue = [];
+	clearAllQueues(keep?: (message: AgentMessage) => boolean) {
+		this.#steeringQueue = keep ? this.#steeringQueue.filter(keep) : [];
+		this.#followUpQueue = keep ? this.#followUpQueue.filter(keep) : [];
 	}
 
 	hasQueuedMessages(): boolean {

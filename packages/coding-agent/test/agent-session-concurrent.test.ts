@@ -20,6 +20,7 @@ import { AgentSession } from "../src/session/agent-session";
 import { AuthStorage } from "../src/session/auth-storage";
 import { convertToLlm } from "../src/session/messages";
 import { SessionManager } from "../src/session/session-manager";
+import { createQuestionReply } from "../src/shared-interactions/async-answer";
 
 // Mock stream that mimics AssistantMessageEventStream
 class MockAssistantStream extends AssistantMessageEventStream {}
@@ -310,6 +311,27 @@ describe("AgentSession concurrent prompt guard", () => {
 		// Cleanup
 		await session.abort();
 		await firstPrompt.catch(() => {});
+	});
+
+	it("restores ordinary queued messages while keeping an accepted correlated answer queued", async () => {
+		await createSession();
+		const active = session.prompt("First prompt");
+		try {
+			await waitFor(() => session.isStreaming);
+			const reply = createQuestionReply('["request_user_input_async","fixture",0]', "Name?", "Maple");
+			await session.steer(reply);
+			await session.steer("Edit steering");
+			await session.followUp("Edit follow-up");
+			expect(session.clearQueue({ keepQuestionReplies: true })).toEqual({
+				steering: ["Edit steering"],
+				followUp: ["Edit follow-up"],
+			});
+			expect(session.agent.hasQueuedMessages()).toBe(true);
+			expect(session.getQueuedMessages()).toEqual({ steering: [reply], followUp: [] });
+		} finally {
+			await session.abort();
+			await active;
+		}
 	});
 
 	it("should allow followUp() while streaming", async () => {

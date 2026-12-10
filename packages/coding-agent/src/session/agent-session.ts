@@ -5251,12 +5251,17 @@ export class AgentSession {
 	 * Clear queued messages and return them.
 	 * Useful for restoring to editor when user aborts.
 	 */
-	clearQueue(): { steering: string[]; followUp: string[] } {
-		const steering = [...this.#steeringMessages];
-		const followUp = [...this.#followUpMessages];
-		this.#steeringMessages = [];
-		this.#followUpMessages = [];
-		this.agent.clearAllQueues();
+	clearQueue(options?: { keepQuestionReplies?: boolean }): { steering: string[]; followUp: string[] } {
+		const keepReply = (text: string) => options?.keepQuestionReplies === true && Boolean(parseQuestionReplies(text));
+		const steering = this.#steeringMessages.filter(text => !keepReply(text));
+		const followUp = this.#followUpMessages.filter(text => !keepReply(text));
+		this.#steeringMessages = this.#steeringMessages.filter(keepReply);
+		this.#followUpMessages = this.#followUpMessages.filter(keepReply);
+		this.agent.clearAllQueues(
+			options?.keepQuestionReplies
+				? message => message.role === "user" && keepReply(this.#getUserMessageText(message))
+				: undefined,
+		);
 		return { steering, followUp };
 	}
 

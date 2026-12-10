@@ -1,7 +1,7 @@
 import type { Component, OverlayHandle, TUI } from "@f5-sales-demo/pi-tui";
 import { Container, Spacer, Text } from "@f5-sales-demo/pi-tui";
 import { logger } from "@f5-sales-demo/pi-utils";
-import { KeybindingsManager } from "../../config/keybindings";
+import { formatKeyHint, KeybindingsManager } from "../../config/keybindings";
 import type {
 	ExtensionActions,
 	ExtensionCommandContextActions,
@@ -21,7 +21,7 @@ import { HookSelectorComponent } from "../../modes/components/hook-selector";
 import { getAvailableThemesWithPaths, getThemeByName, setTheme, type Theme, theme } from "../../modes/theme/theme";
 import type { InteractiveModeContext } from "../../modes/types";
 import { setSessionTerminalTitle, setTerminalTitle } from "../../utils/title-generator";
-import { AsyncQuestionComponent } from "../components/async-question";
+import { AsyncQuestionComponent, type AsyncQuestionDraft } from "../components/async-question";
 import { RequestUserInputComponent } from "../components/request-user-input";
 
 const MAX_WIDGET_LINES = 10;
@@ -37,21 +37,40 @@ export class ExtensionUiController {
 	 * Initialize the hook system with TUI-based UI context.
 	 */
 	initializeInteractionPresenters(): void {
-		const drafts = new Map<string, { title: string; text: string }>();
-		const presentations = new Set<Promise<string | undefined>>();
+		const drafts = new Map<string, AsyncQuestionDraft>();
 		const deadlines = new Map<string, number>();
-		const owner = this.ctx.session.userInteractions;
-		const discardedDrafts = new Set<string>();
+		const { editor, keybindings, session, ui } = this.ctx;
+		const owner = session.userInteractions;
 		let timer: ReturnType<typeof setInterval> | undefined;
 		const stopTimer = () => {
 			if (timer) clearInterval(timer);
 			timer = undefined;
-			this.ctx.statusLine?.setHookStatus("async-questions", undefined);
-			this.ctx.ui.requestRender();
 		};
-		owner.subscribe(event => {
+		const updateHint = () => {
+			const count = owner.pendingAsyncLocal().length;
+			const key = keybindings.getKeys("app.question.next")[0];
+			const entry = key ? formatKeyHint(key) : "/questions";
+			const nextDeadline = Math.min(...deadlines.values());
+			const countdown = Math.ceil((nextDeadline - Date.now()) / 1000);
+			const expiry = countdown > 0 && countdown <= 20 ? ` · skip in ${countdown}s` : "";
+			editor.questionHint = count
+				? `${count} pending question${count === 1 ? "" : "s"} · ${entry} to answer${expiry}`
+				: undefined;
+			ui.requestRender();
+		};
+		const tick = () => {
+			for (const [id, deadline] of deadlines) {
+				if (Date.now() < deadline) continue;
+				deadlines.delete(id);
+				drafts.delete(id);
+				owner.skipAsyncLocal(id);
+			}
+			if (!deadlines.size) stopTimer();
+			updateHint();
+		};
+		const unsubscribe = owner.subscribe(event => {
 			if (event.interaction.delivery !== "async") return;
-			if (event.type === "opened" && !presentations.size) {
+			if (event.type === "opened" && !editor.inlineQuestion) {
 				deadlines.set(event.interaction.id, Date.now() + 30_000);
 				if (!timer) {
 					timer = setInterval(tick, 1000);
@@ -59,101 +78,77 @@ export class ExtensionUiController {
 				}
 			} else {
 				deadlines.delete(event.interaction.id);
-				if (event.reason === "answered") {
-					discardedDrafts.add(event.interaction.id);
-					drafts.delete(event.interaction.id);
-				}
+				if (event.reason === "answered") drafts.delete(event.interaction.id);
 			}
 			if (!deadlines.size) stopTimer();
+			updateHint();
 		});
-		this.ctx.session.addDisposeHook?.(stopTimer);
-		const tick = () => {
-			let countdown: number | undefined;
-			for (const [id, deadline] of deadlines)
-				if (Date.now() >= deadline) {
-					deadlines.delete(id);
-					drafts.delete(id);
-					owner.skipAsyncLocal(id);
-				}
-
-			for (const deadline of deadlines.values()) {
-				const seconds = Math.ceil((deadline - Date.now()) / 1000);
-				if (seconds > 0 && seconds <= 20) countdown = Math.min(countdown ?? seconds, seconds);
-			}
-			if (countdown !== undefined) {
-				this.ctx.statusLine?.setHookStatus(
-					"async-questions",
-					`Questions skip in ${countdown}s · /questions to answer`,
-				);
-				this.ctx.ui.requestRender();
-			}
-			if (!deadlines.size) stopTimer();
+		session.addDisposeHook?.(() => {
+			stopTimer();
+			unsubscribe();
+		});
+		editor.onOpenQuestion = () => {
+			const first = owner.pendingAsyncLocal()[0];
+			return first ? owner.presentAsync(first.id) : false;
 		};
-
-		this.ctx.session.subscribe(async event => {
+		session.subscribe(event => {
 			if (event.type !== "agent_end") return;
 			deadlines.clear();
 			stopTimer();
-			for (const request of this.ctx.session.userInteractions.pending()) {
-				if (request.delivery === "async") this.ctx.session.userInteractions.skipAsyncLocal(request.id);
-			}
-			// Await the real editor lifecycle before appending recovered drafts.
-			await Promise.allSettled([...presentations]);
+			for (const request of owner.pendingAsyncLocal()) owner.skipAsyncLocal(request.id);
 			const recovered = [...drafts.values()]
 				.filter(draft => draft.text.trim())
 				.map(draft => `> ${draft.title.replace(/\n/g, "\n> ")}\n\n${draft.text}`);
-			if (recovered.length)
-				this.ctx.editor.setText([this.ctx.editor.getText(), ...recovered].filter(Boolean).join("\n\n"));
+			if (recovered.length) editor.appendDraftText((editor.getText() ? "\n\n" : "") + recovered.join("\n\n"));
 			drafts.clear();
-			discardedDrafts.clear();
+			updateHint();
 		});
-		this.ctx.session.userInteractions.setAsyncPresenter(async (request, signal) => {
+		owner.setAsyncPresenter((request, signal, dismiss) => {
 			deadlines.clear();
 			stopTimer();
-			const presentation = this.showHookCustom<string | undefined>(
-				(tui, _theme, _keys, done) =>
-					new AsyncQuestionComponent(
-						tui,
-						request.title,
-						request.options,
-						done,
-						signal,
-						drafts.get(request.id)?.text ?? "",
-						text =>
-							!discardedDrafts.has(request.id) &&
-							drafts.set(request.id, {
-								title: request.title,
-								text,
-							}),
-						{
-							skip: () => {
-								discardedDrafts.add(request.id);
-								drafts.delete(request.id);
-								owner.skipAsyncLocal(request.id);
-							},
-							interrupt: () => {
-								void this.ctx.session.abort();
-							},
-							navigate: forward => {
-								const pending = owner.pendingAsyncLocal();
-								const index = pending.findIndex(item => item.id === request.id);
-								const next = pending[index + (forward ? 1 : -1)];
-								if (next) owner.presentAsync(next.id);
-							},
-						},
-					),
+			const { promise, resolve } = Promise.withResolvers<undefined>();
+			const close = () => {
+				signal.removeEventListener("abort", close);
+				if (editor.inlineQuestion === component) editor.inlineQuestion = undefined;
+				resolve(undefined);
+				updateHint();
+			};
+			const component = new AsyncQuestionComponent(
+				ui,
+				keybindings,
+				request.title,
+				request.options ?? [],
+				drafts.get(request.id),
+				draft => drafts.set(request.id, draft),
+				{
+					answer: answer => owner.respond(request.id, answer),
+					skip: () => {
+						drafts.delete(request.id);
+						owner.skipAsyncLocal(request.id);
+						updateHint();
+					},
+					interrupt: () => {
+						close();
+						dismiss();
+						void session.abort();
+					},
+					navigate: forward => {
+						const pending = owner.pendingAsyncLocal();
+						const index = pending.findIndex(item => item.id === request.id);
+						const next = pending[index + (forward ? 1 : -1)];
+						if (next) owner.presentAsync(next.id);
+						close();
+						dismiss();
+						if (!next && forward && editor.focused) this.ctx.handleDequeue();
+					},
+				},
 			);
-			presentations.add(presentation);
-			let answer: string | undefined;
-			try {
-				answer = await presentation;
-			} finally {
-				presentations.delete(presentation);
-			}
-			if (answer !== undefined || discardedDrafts.has(request.id)) drafts.delete(request.id);
-			return answer;
+			editor.inlineQuestion = component;
+			signal.addEventListener("abort", close, { once: true });
+			updateHint();
+			return promise;
 		});
-		this.ctx.session.userInteractions.setQuestionPresenter((questions, signal, request) =>
+		owner.setQuestionPresenter((questions, signal, request) =>
 			this.showHookCustom(
 				(tui, _theme, _keys, done) =>
 					new RequestUserInputComponent(tui, questions, done, signal, request.isBlocking ?? true),

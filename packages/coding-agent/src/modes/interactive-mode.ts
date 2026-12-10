@@ -873,6 +873,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		return (
 			this.editorContainer.children.length === 1 &&
 			this.editorContainer.children[0] === this.editor &&
+			!this.editor.inlineQuestion &&
 			!this.ui.hasOverlay() &&
 			!this.editor.getText().trim() &&
 			!this.pendingImages.length &&

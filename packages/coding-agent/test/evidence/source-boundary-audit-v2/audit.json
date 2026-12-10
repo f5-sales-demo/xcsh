@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "70f6ecb144e8b1c9af0f006e25ef2b98dd605c5a",
-  "fingerprint": "99e6d4bc61577e7efc9e0b925888fdd69165d1591bd2f8d3163b62ebf2ae5a30",
+  "revision": "fd91395825aaa9796dbab8d38917b70962ddf1b2",
+  "fingerprint": "3adcff9366f6a42ffe9924dd4e14d1772356fa64176659509a9560e7d3edc5a2",
   "counts": {
     "total": 253,
     "components": 109,
@@ -718,7 +718,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "settings",
-      "sha256": "b3e010f05dc55e9e802380359f62e59d4c000b3f36e78f569191e65a30ce837b",
+      "sha256": "a7611f400b8ed1e556080ff7a1b6f00d0c1543b4f5d4f601605ac5442afdc17f",
       "exports": [
         "AppKeybinding",
         "KEYBINDINGS",
@@ -3765,9 +3765,10 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "eb5c6b6a227f3c3f9fa48397d62cb3383c150797572437972d23a2d457e4050c",
+      "sha256": "4647e72d8c28a988ada4caae402f8c940da1f6afee973e916dddd877d847ab61",
       "exports": [
-        "AsyncQuestionComponent"
+        "AsyncQuestionComponent",
+        "AsyncQuestionDraft"
       ],
       "interactionSignals": [
         "render",
@@ -3775,9 +3776,7 @@
         "terminal-control"
       ],
       "persistenceSignals": [],
-      "testCandidates": [
-        "packages/coding-agent/test/hook-editor.test.ts"
-      ],
+      "testCandidates": [],
       "classification": "packages/coding-agent/src/modes/components/async-question.ts is individually classified as caller-owned-draft in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
@@ -4006,19 +4005,22 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "reports",
-      "sha256": "f11696848a99fb636cb52ba6f56d9e82260b9cca36b4da0279b3a1875dd40729",
+      "sha256": "646ff1e00705f604bc6a478ddce422c13ca20c96a7b49d622d3f5a324b9e41e2",
       "exports": [
         "CustomEditor"
       ],
       "interactionSignals": [
+        "render",
         "keyboard-input",
         "cancellation-callback"
       ],
       "persistenceSignals": [],
       "testCandidates": [
         "packages/coding-agent/test/custom-editor-keybindings.test.ts",
+        "packages/coding-agent/test/hook-editor.test.ts",
         "packages/coding-agent/test/image-draft.test.ts",
         "packages/coding-agent/test/input-controller-images.test.ts",
+        "packages/coding-agent/test/interactive-mode-extension-shutdown.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/custom-editor.ts is individually classified as caller-owned-draft in the reports domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
@@ -7961,7 +7963,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "2c74bfd284dd93b7e7250991f935eb554aeed28f29e4fda7fc86d1905dd61c3d",
+      "sha256": "76185d11302ac2cbf8e8e1391d500994f869377dda97fea6bf94ed0eed86c384",
       "exports": [
         "ExtensionUiController"
       ],
@@ -7988,7 +7990,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "40f83901ec289fa95cdefb89e2c244e708bfb4c3b9765184e9f074492a06fa3e",
+      "sha256": "19891c52725f00c28cff41655a8a7d1b8135e837a37d5f9f5104b6e06a146339",
       "exports": [
         "InputController"
       ],
@@ -8648,7 +8650,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "3211c96cdc43b37cfb006f6503c531d16a79e57d21d5d64225bed22f0ae3a5ba",
+      "sha256": "b43a16d0623b12c8b178d7e1f3eeafdf3d45228292220c76df706a971f7e5e6d",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions",
@@ -8923,6 +8925,7 @@
       "persistenceSignals": [],
       "testCandidates": [
         "packages/coding-agent/test/agent-session-blindfold-awareness.test.ts",
+        "packages/coding-agent/test/agent-session-concurrent.test.ts",
         "packages/coding-agent/test/agent-session-extension-tools.test.ts",
         "packages/coding-agent/test/agent-session-python-cleanup.test.ts",
         "packages/coding-agent/test/agent-storage-sqlite-compat.test.ts",
@@ -9978,7 +9981,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "4ecb54d9d5867531ffcdecd449eec993c534479ca0cb68fabb9660d65966bb7d",
+      "sha256": "93fc77c4a3a6ce2e31b39763224cad74f6a5672aaa9fd14850fbc14e46f13c98",
       "exports": [
         "UiHelpers"
       ],
@@ -10521,7 +10524,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "694a5dd96d131cecb75ffa740cc4ab122cfdedc3ebc72d35a53a9aea24d70796",
+      "sha256": "773527e4cc09da6394934ae3bc59256799e45d2073489e7337b4bae013ef00ff",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
@@ -13124,6 +13127,7 @@
         "packages/coding-agent/test/file-mentions.test.ts",
         "packages/coding-agent/test/herdr-reporter.test.ts",
         "packages/coding-agent/test/herdr-terminal.test.ts",
+        "packages/coding-agent/test/hook-editor.test.ts",
         "packages/coding-agent/test/host-software.test.ts",
         "packages/coding-agent/test/input-controller-clipboard-review.test.ts",
         "packages/coding-agent/test/integration-configuration.test.ts",
@@ -14763,6 +14767,7 @@
         "packages/coding-agent/test/agent-session-routing-profile.test.ts",
         "packages/coding-agent/test/autocomplete-max-visible.test.ts",
         "packages/coding-agent/test/chat-handler-slash-commands.test.ts",
+        "packages/coding-agent/test/custom-editor-keybindings.test.ts",
         "packages/coding-agent/test/file-mentions.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
@@ -14794,7 +14799,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "39e0e2070d2d198d6962cab8b371612d3d9a67eee66de9934f1e64521f1cb4da",
+      "sha256": "b337f5b5dadc54b931e55b73cfc13e54a7bcba78285a6b3c1a2cd884c92cdb16",
       "exports": [
         "BracketedPasteHandler",
         "PasteResult"
@@ -15001,7 +15006,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "e60ca57f9030c9781fbfe720307b48c564aed4a39295583ba9ae7c1b62dfef01",
+      "sha256": "6f41287b25470876188a6a5dffb9a29a442f7ad23988bb95b1865ba68f29faa8",
       "exports": [
         "Editor",
         "EditorElement",
@@ -15039,6 +15044,7 @@
         "packages/coding-agent/test/input-controller-images.test.ts",
         "packages/coding-agent/test/input-controller-keybindings.test.ts",
         "packages/coding-agent/test/input-controller-llm-gate.test.ts",
+        "packages/coding-agent/test/interactive-mode-extension-shutdown.test.ts",
         "packages/coding-agent/test/interactive-mode-finish-pending.test.ts",
         "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/keybindings-migration.test.ts",
@@ -15153,6 +15159,7 @@
         "packages/coding-agent/test/display-media.test.ts",
         "packages/coding-agent/test/e2e/stealth-surfaces.e2e.test.ts",
         "packages/coding-agent/test/extension-bridge-tools.test.ts",
+        "packages/coding-agent/test/hook-editor.test.ts",
         "packages/coding-agent/test/html-media-export.test.ts",
         "packages/coding-agent/test/image-b64poly.test.ts",
         "packages/coding-agent/test/image-draft.test.ts",
@@ -17561,6 +17568,7 @@
         "packages/coding-agent/test/herdr-reporter.test.ts",
         "packages/coding-agent/test/herdr-terminal.test.ts",
         "packages/coding-agent/test/highlight-languages.test.ts",
+        "packages/coding-agent/test/hook-editor.test.ts",
         "packages/coding-agent/test/hook-selector-overflow.test.ts",
         "packages/coding-agent/test/html-markdown-fidelity.test.ts",
         "packages/coding-agent/test/image-draft.test.ts",
