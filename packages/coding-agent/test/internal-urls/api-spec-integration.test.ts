@@ -44,6 +44,18 @@ function catalogUrl(value: string): InternalUrl {
 }
 
 describe("API spec integration — full traversal", () => {
+	it("advertises the fixed WhoAmI path in catalog, spec and troubleshooting views", async () => {
+		const router = createRouter();
+		for (const url of [
+			"xcsh://api-catalog/custom?compact=true",
+			"xcsh://api-spec/tenant_and_identity?resource=user",
+			"xcsh://api-spec/errors/403",
+		]) {
+			const result = await router.resolve(url);
+			expect(result.content).toContain("/api/web/custom/namespaces/system/whoami");
+			expect(result.content).not.toContain("/api/web/custom/namespaces/{namespace}/whoami");
+		}
+	});
 	it("Level 1: domain index lists known stable domains", async () => {
 		const result = await createRouter().resolve("xcsh://api-spec/");
 		expect(result.contentType).toBe("text/markdown");

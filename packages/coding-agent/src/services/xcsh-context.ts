@@ -14,7 +14,12 @@ import {
 import { validateXcshApiCredentials, type XcshAuthValidationFailure } from "@f5-sales-demo/pi-utils/xcsh-auth";
 import { Settings } from "../config/settings";
 import { SECRET_ENV_PATTERNS } from "../secrets/index";
-import { captureNextContextExecution, currentContextExecution, runWithContextExecution } from "./context-execution";
+import {
+	captureNextContextExecution,
+	currentContextExecution,
+	runWithContextExecution,
+	setContextExecutionScimBinding,
+} from "./context-execution";
 import { contextEnvironment, isF5ContextEnvKey, resolveF5Environment } from "./effective-f5-config";
 import { XCSHApiClient } from "./xcsh-api-client";
 import {
@@ -27,6 +32,15 @@ import {
 	XCSH_NAMESPACE,
 	XCSH_TENANT,
 } from "./xcsh-env";
+import {
+	fetchScim,
+	httpsOrigin,
+	isScimToken,
+	SCIM_VALIDATION_PATH,
+	type ScimBinding,
+	ScimCredentialStore,
+	scimBinding,
+} from "./xcsh-scim";
 
 export interface ContextTarget {
 	name: string;
@@ -187,6 +201,8 @@ export class ContextService {
 	#configDir: string;
 	#activeContext: XCSHContext | null = null;
 	#activeTarget: ContextTarget | null = null;
+	#activeContextCwd?: string;
+	#activeScimBinding?: string;
 	#previousTarget: ContextTarget | null = null;
 	#authStatus: AuthStatus = "unknown";
 	#contextsCache: XCSHContext[] = [];
@@ -401,7 +417,7 @@ export class ContextService {
 		});
 	}
 
-	resolveTarget(target: ContextTarget, cwd = getProjectDir()): XCSHContext {
+	#resolveSavedTarget(target: ContextTarget, cwd: string) {
 		this.#validateContextName(target.name);
 		const resolved = this.#resolver().resolveTarget(target, cwd);
 		if (!resolved)
@@ -417,7 +433,93 @@ export class ContextService {
 		const context = this.#validateContextShape(resolved.context, target.name);
 		if (!context) throw new ContextError(`Context '${target.name}' (${target.source}) has invalid configuration.`);
 		this.#assertCompatibleVersion(context);
-		return context;
+		return { context, file: resolved.credentialPath ?? resolved.sourcePath };
+	}
+
+	resolveTarget(target: ContextTarget, cwd = getProjectDir()): XCSHContext {
+		return this.#resolveSavedTarget(target, cwd).context;
+	}
+
+	#getScimBinding(target: ContextTarget, cwd: string, expected?: { apiUrl: string; apiToken: string }): ScimBinding {
+		const { context, file } = this.#resolveSavedTarget(target, cwd);
+		const origin = httpsOrigin(context.apiUrl);
+		const binding = origin && scimBinding(file, origin);
+		if (!binding || (expected && (origin !== httpsOrigin(expected.apiUrl) || context.apiToken !== expected.apiToken)))
+			throw new ContextError("SCIM requires the admitted saved context and its HTTPS tenant.");
+		return binding;
+	}
+
+	#inlineScimBinding(file: string, raw?: string): ScimBinding | undefined {
+		try {
+			const parsed = JSON.parse(raw ?? fs.readFileSync(file, "utf8"));
+			const origin = httpsOrigin(parsed.apiUrl);
+			return origin ? scimBinding(file, origin) : undefined;
+		} catch {
+			return undefined;
+		}
+	}
+
+	#retireScimBinding(binding: ScimBinding | undefined): void {
+		if (binding) new ScimCredentialStore(this.#configDir).remove(binding);
+	}
+
+	unlinkSavedTarget(target: ContextTarget, cwd = getProjectDir()): void {
+		const file = this.targetPath(target, cwd);
+		this.#retireScimBinding(this.#inlineScimBinding(file));
+		fs.unlinkSync(file);
+	}
+
+	getScimCredential(
+		target: ContextTarget,
+		cwd: string,
+		expected: { apiUrl: string; apiToken: string },
+	): { origin: string; token: string } {
+		const binding = this.#getScimBinding(target, cwd, expected);
+		const execution = currentContextExecution();
+		const admittedRevision = execution ? execution.scimBinding : this.#activeScimBinding;
+		if (binding.revision !== admittedRevision)
+			throw new ContextError("Saved context changed. Select it again before using SCIM.");
+		const token = new ScimCredentialStore(this.#configDir).read(binding);
+		if (!token)
+			throw new ContextError("No SCIM credential for this context. Use `xcsh context scim NAME set --token-stdin`.");
+		return { origin: binding.origin, token };
+	}
+
+	async manageScim(
+		target: ContextTarget,
+		action: "set" | "validate" | "remove",
+		cwd: string,
+		token?: string,
+	): Promise<unknown> {
+		const binding = this.#getScimBinding(target, cwd);
+		const store = new ScimCredentialStore(this.#configDir);
+		switch (action) {
+			case "set":
+				if (!isScimToken(token)) throw new ContextError("Token stdin must contain one valid SCIM Bearer token.");
+				store.write(binding, token);
+				return { target, saved: true };
+			case "remove":
+				store.remove(binding);
+				return { target, removed: true };
+			case "validate": {
+				const savedToken = store.read(binding);
+				if (!savedToken) throw new ContextError("No SCIM credential for this context. Set it with --token-stdin.");
+				try {
+					const response = await fetchScim(
+						new URL(SCIM_VALIDATION_PATH, binding.origin),
+						savedToken,
+						AbortSignal.timeout(5000),
+					);
+					await response.body?.cancel().catch(() => {});
+					return {
+						status: response.ok ? "connected" : "error",
+						httpStatus: response.status,
+					};
+				} catch {
+					return { status: "offline" };
+				}
+			}
+		}
 	}
 
 	async listChoices(cwd = getProjectDir()): Promise<ContextChoice[]> {
@@ -504,6 +606,7 @@ export class ContextService {
 			throw new ContextError("Saved context changed. Reopen the editor to review the current values.");
 		if (!this.#validateContextShape(context, target.name)) throw new ContextError("Invalid context configuration.");
 		this.#assertCompatibleVersion(context);
+		const previousScimBinding = current === null ? undefined : this.#inlineScimBinding(file, current);
 		fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
 		const tmp = `${file}.${process.pid}.tmp`;
 		try {
@@ -523,6 +626,7 @@ export class ContextService {
 			);
 			fs.renameSync(tmp, file);
 			fs.chmodSync(file, 0o600);
+			this.#retireScimBinding(previousScimBinding);
 		} finally {
 			if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
 		}
@@ -562,7 +666,7 @@ export class ContextService {
 	 * no settings mutation — a pure lookup used by the session bootstrap. */
 	async resolveFolderContextName(cwd: string): Promise<string | null> {
 		try {
-			const resolver = new ContextResolver({ paths: xcshContextPaths });
+			const resolver = this.#resolver();
 			const local = await resolver.resolve(cwd);
 			if (local && local.source === "local") return path.basename(local.sourcePath, ".json");
 		} catch {
@@ -593,6 +697,7 @@ export class ContextService {
 				if (versionOk) {
 					this.#activeContext = localContext;
 					this.#activeTarget = { name: path.basename(localResult.sourcePath, ".json"), source: "local" };
+					this.#activeContextCwd = cwd;
 					localContext.name = this.#activeTarget.name;
 					this.#refreshApiClient(localContext);
 					this.#applyToSettings(localContext);
@@ -655,6 +760,7 @@ export class ContextService {
 
 		this.#activeContext = context;
 		this.#activeTarget = { name: context.name, source: "global" };
+		this.#activeContextCwd = undefined;
 		this.#refreshApiClient(context);
 		this.#applyToSettings(context);
 		return context;
@@ -720,6 +826,7 @@ export class ContextService {
 		}
 		this.#activeContext = context;
 		this.#activeTarget = target;
+		this.#activeContextCwd = cwd;
 		this.#namespacesCache = [];
 		this.#activationEpoch += 1;
 
@@ -797,7 +904,7 @@ export class ContextService {
 		if (!fs.existsSync(contextPath)) {
 			throw new ContextError(`Context '${name}' not found.`, name);
 		}
-		fs.unlinkSync(contextPath);
+		this.unlinkSavedTarget({ name, source: "global" });
 		this.#contextsCache = this.#contextsCache.filter(p => p.name !== name);
 		if (this.#previousContextName === name) {
 			this.#previousContextName = null;
@@ -990,6 +1097,7 @@ export class ContextService {
 		const imported: string[] = [];
 		const overwritten: string[] = [];
 		const snapshots = new Map<string, string | undefined>();
+		const replacedScimBindings: ScimBinding[] = [];
 		for (const context of normalized) {
 			const filePath = path.join(this.contextsDir, `${context.name}.json`);
 			snapshots.set(
@@ -1001,12 +1109,14 @@ export class ContextService {
 			for (const context of normalized) {
 				const filePath = path.join(this.contextsDir, `${context.name}.json`);
 				const wasExisting = existingNames.has(context.name);
+				const oldBinding = wasExisting ? this.#inlineScimBinding(filePath) : undefined;
 				const payload: XCSHContext = {
 					...context,
 					version: context.version ?? CURRENT_SCHEMA_VERSION,
 					metadata: context.metadata ?? { createdAt: new Date().toISOString() },
 				};
 				this.#atomicWrite(filePath, JSON.stringify(payload, null, 2));
+				if (oldBinding) replacedScimBindings.push(oldBinding);
 				imported.push(context.name);
 				if (wasExisting) overwritten.push(context.name);
 			}
@@ -1036,6 +1146,7 @@ export class ContextService {
 		}
 
 		// 7. Cache refresh
+		for (const binding of replacedScimBindings) this.#retireScimBinding(binding);
 		await this.listContexts();
 
 		// 8. Refresh active-context state if its backing file was overwritten.
@@ -1088,6 +1199,7 @@ export class ContextService {
 		}
 
 		// Step 1: rename file (atomic rename(2) on the same filesystem)
+		this.#retireScimBinding(this.#inlineScimBinding(oldPath));
 		fs.renameSync(oldPath, newPath);
 
 		// Step 2: if renaming the active context, update the pointer. On failure
@@ -1181,7 +1293,9 @@ export class ContextService {
 			sensitiveKeys: sensitiveKeys.length > 0 ? sensitiveKeys : undefined,
 		};
 		const contextPath = path.join(this.contextsDir, `${name}.json`);
+		const previousScimBinding = this.#inlineScimBinding(contextPath);
 		this.#atomicWrite(contextPath, JSON.stringify(updated, null, 2));
+		this.#retireScimBinding(previousScimBinding);
 		this.#contextsCache = this.#contextsCache.map(p => (p.name === name ? updated : p));
 
 		if (this.#activeContext?.name === name) {
@@ -1219,7 +1333,9 @@ export class ContextService {
 			sensitiveKeys: sensitiveKeys.length > 0 ? sensitiveKeys : undefined,
 		};
 		const contextPath = path.join(this.contextsDir, `${name}.json`);
+		const previousScimBinding = this.#inlineScimBinding(contextPath);
 		this.#atomicWrite(contextPath, JSON.stringify(updated, null, 2));
+		this.#retireScimBinding(previousScimBinding);
 		this.#contextsCache = this.#contextsCache.map(p => (p.name === name ? updated : p));
 
 		if (this.#activeContext?.name === name) {
@@ -1634,6 +1750,14 @@ export class ContextService {
 		Settings.instance.override("xcsh.sensitiveKeys", context.sensitiveKeys ?? []);
 		Settings.instance.override("xcsh.contextSource", this.#activeTarget?.source ?? "global");
 		Settings.instance.override("xcsh.contextAuthority", "context");
+		try {
+			this.#activeScimBinding = this.#activeTarget
+				? this.#getScimBinding(this.#activeTarget, this.#activeContextCwd ?? getProjectDir(), context).revision
+				: undefined;
+		} catch {
+			this.#activeScimBinding = undefined;
+		}
+		setContextExecutionScimBinding(Settings.instance, this.#activeScimBinding);
 
 		// Notify listeners (e.g. obfuscator refresh) about the context change.
 		const next = captureNextContextExecution(Settings.instance);
