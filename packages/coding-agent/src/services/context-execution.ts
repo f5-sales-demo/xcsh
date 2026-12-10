@@ -1,5 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { resolveF5Environment } from "./effective-f5-config";
+import { type ConnectedAccountLookup, discoverConnectedAccount } from "./xcsh-connected-account";
+import { XCSH_API_TOKEN, XCSH_API_URL, XCSH_CONTEXT_NAME } from "./xcsh-env";
 
 export interface ContextExecutionSnapshot {
 	readonly environment: Readonly<Record<string, string>>;
@@ -11,6 +13,48 @@ export interface ContextExecutionSnapshot {
 
 const execution = new AsyncLocalStorage<ContextExecutionSnapshot>();
 const scimBindings = new WeakMap<object, string>();
+const activeAccounts = new WeakMap<object, ConnectedAccountLookup>();
+const admittedAccounts = new WeakMap<ContextExecutionSnapshot, ConnectedAccountLookup>();
+
+export function refreshConnectedAccount(
+	settings: object,
+	environment: Record<string, string>,
+	source: ContextExecutionSnapshot["source"],
+	reapplied: boolean,
+): void {
+	const apiBase = environment[XCSH_API_URL]?.replace(/\/+$/, "");
+	const apiToken = environment[XCSH_API_TOKEN];
+	const contextName = environment[XCSH_CONTEXT_NAME];
+	const previous = activeAccounts.get(settings);
+	if (
+		!reapplied &&
+		previous?.apiBase === apiBase &&
+		previous?.apiToken === apiToken &&
+		previous?.contextName === contextName &&
+		previous?.source === source
+	)
+		return;
+	previous?.controller.abort();
+	activeAccounts.delete(settings);
+	if (!apiBase || !apiToken || !contextName) return;
+	const controller = new AbortController();
+	activeAccounts.set(settings, {
+		apiBase,
+		apiToken,
+		contextName,
+		source,
+		controller,
+		identifiers: discoverConnectedAccount(apiBase, apiToken, controller.signal),
+	});
+}
+
+export function connectedAccountForExecution(
+	settings: Parameters<typeof captureContextExecution>[0],
+): ConnectedAccountLookup | undefined {
+	const admitted = admittedAccounts.get(captureContextExecution(settings));
+	return admitted === activeAccounts.get(settings) ? admitted : undefined;
+}
+
 let settingsProvider: (() => Parameters<typeof captureContextExecution>[0] | undefined) | undefined;
 
 export function setContextExecutionScimBinding(settings: object, revision: string | undefined): void {
@@ -43,13 +87,23 @@ export function captureContextExecution(settings: {
 		(settings.get("bash.environment") ?? {}) as Record<string, string>,
 		authority,
 	);
-	return Object.freeze({
+	const snapshot: ContextExecutionSnapshot = Object.freeze({
 		authority,
 		source: settings.get("xcsh.contextSource") === "local" ? "local" : "global",
 		environment: Object.freeze(environment),
 		sensitiveKeys: Object.freeze([...((settings.get("xcsh.sensitiveKeys") as string[]) ?? [])]),
 		...(authority === "context" && scimBindings.has(settings) ? { scimBinding: scimBindings.get(settings) } : {}),
 	});
+	const account = activeAccounts.get(settings);
+	if (
+		authority === "context" &&
+		account?.apiBase === environment[XCSH_API_URL]?.replace(/\/+$/, "") &&
+		account?.apiToken === environment[XCSH_API_TOKEN] &&
+		account?.contextName === environment[XCSH_CONTEXT_NAME] &&
+		account?.source === snapshot.source
+	)
+		admittedAccounts.set(snapshot, account);
+	return snapshot;
 }
 
 export function runWithContextExecution<T>(snapshot: ContextExecutionSnapshot, action: () => T): T {

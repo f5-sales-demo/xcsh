@@ -96,6 +96,65 @@ describe("createAgentSession context tracking", () => {
 		}
 	});
 
+	it("uses the admitted account through the SDK settings proxy", async () => {
+		const { captureContextExecution, runWithContextExecution } = await import("../src/services/context-execution");
+		const service = ContextService.instance;
+		const namespace = "app";
+		await service.createContext({
+			name: "fixture-account",
+			apiUrl: "https://fixture-account.example.invalid",
+			apiToken: "synthetic-token",
+			defaultNamespace: namespace,
+		});
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = Object.assign(
+			async (input: Parameters<typeof fetch>[0]) => {
+				const url = new URL(String(input));
+				if (url.pathname.endsWith("/whoami")) return Response.json({ type: "USER", name: "fixture-owner" });
+				if (url.pathname.endsWith("/app_firewalls"))
+					return Response.json({ items: [{ name: "fixture-waf", namespace, creator_id: "fixture-owner" }] });
+				return Response.json({ items: [] });
+			},
+			{ preconnect() {} },
+		) as typeof fetch;
+		let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
+		try {
+			({ session } = await createAgentSession({
+				cwd,
+				agentDir,
+				settings,
+				disableExtensionDiscovery: true,
+				enableLsp: false,
+				toolNames: ["xcsh_api"],
+			}));
+			await service.activate("fixture-account");
+			const tool = session.getToolByName("xcsh_api");
+			expect(tool).toBeDefined();
+			const result = await runWithContextExecution(captureContextExecution(settings), () =>
+				tool!.execute("connected-waf", {
+					method: "GET",
+					path: "/api/config/namespaces/{namespace}/app_firewalls",
+					creator: "connected-account",
+				}),
+			);
+			expect(result.content).toEqual([
+				{
+					type: "text",
+					text: JSON.stringify({
+						namespace,
+						items: [{ name: "fixture-waf", namespace }],
+						complete: true,
+						listingsComplete: true,
+						unknownAttribution: 0,
+					}),
+				},
+			]);
+		} finally {
+			await session?.dispose();
+			globalThis.fetch = originalFetch;
+		}
+	});
+
 	afterEach(() => {
 		ContextService._resetForTest();
 		_resetSettingsForTest();

@@ -37,6 +37,8 @@ beforeEach(async () => {
 		const authorization = new Headers(init?.headers).get("Authorization");
 		if (init?.method === "HEAD") return new Response(null);
 		if (path === "/api/web/namespaces") return Response.json({ items: [] });
+		// Background discovery is tested by the context walkthrough. Count explicit tool traffic here.
+		if (path === whoami && init?.redirect === "error") return Response.json({ type: "USER", name: "fixture-user" });
 		requests.push({ path: path + url.search, authorization, redirect: init?.redirect });
 		if (path === whoami) return Response.json({ user_id: "fixture-principal" });
 		if (path.endsWith("/whoami")) return Response.json({ message: "namespace must be system" }, { status: 400 });
