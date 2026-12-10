@@ -441,9 +441,9 @@ describe("resolveModelFromString", () => {
 });
 
 describe("restoreModelFromSession", () => {
-	test("falls back from a removed Vertex Gemini 3.7 session to the 3.8 provider default", async () => {
-		const vertexDefault = getBundledModel("google-vertex", "gemini-3.8-flash");
-		if (!vertexDefault) throw new Error("Expected bundled Gemini 3.8 Flash");
+	test("falls back from a removed Vertex Gemini 3.7 session to the Argon provider default", async () => {
+		const vertexDefault = getBundledModel("google-vertex", "gemini-4-argon");
+		if (!vertexDefault) throw new Error("Expected bundled Gemini 4 Argon");
 		const available = [vertexDefault];
 
 		const result = await restoreModelFromSession("google-vertex", "gemini-3.7-flash", undefined, false, {
@@ -455,7 +455,7 @@ describe("restoreModelFromSession", () => {
 
 		expect(result.model).toBe(vertexDefault);
 		expect(result.fallbackMessage).toContain(
-			"Could not restore model google-vertex/gemini-3.7-flash (model no longer exists). Using google-vertex/gemini-3.8-flash.",
+			"Could not restore model google-vertex/gemini-3.7-flash (model no longer exists). Using google-vertex/gemini-4-argon.",
 		);
 	});
 });

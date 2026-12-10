@@ -11,7 +11,7 @@ const registry = new ModelRegistry(auth);
 const results: { selector: string; outcome: string; reason?: string }[] = [];
 try {
 	const targets = [
-		["google-vertex", "gemini-3.8-flash"],
+		["google-vertex", "gemini-4-argon"],
 		["anthropic", "claude-haiku-4-5"],
 		["openai-codex", "gpt-5.6-luna"],
 	];
@@ -35,18 +35,17 @@ try {
 				results.push({ selector, outcome: "blocked", reason: "Authentication unavailable" });
 				continue;
 			}
+			const vertex = provider === "google-vertex";
 			const local = provider === "ollama" || provider === "vllm";
 			const response = await completeSimple(
 				model,
 				{ messages: [{ role: "user", content: "Reply with exactly UAT_OK.", timestamp: Date.now() }] },
 				{
 					apiKey,
-					maxTokens: local ? 1024 : 128,
+					maxTokens: vertex ? 4096 : local ? 1024 : 128,
 					...(local ? { reasoning: Effort.Low } : {}),
 					signal: AbortSignal.timeout(local ? 120000 : 45000),
-					...(provider === "google-vertex"
-						? { project: settings.get("providers.vertexProject"), location: "global" }
-						: {}),
+					...(vertex ? { project: settings.get("providers.vertexProject"), location: "global" } : {}),
 				},
 			);
 			const passed =

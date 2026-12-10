@@ -5,7 +5,7 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=scripts/uat-common.sh
 source "${SCRIPT_DIR}/uat-common.sh"
 
-MODEL=${GEMINI_MODEL:-gemini-3.8-flash}
+MODEL=${GEMINI_MODEL:-gemini-4-argon}
 LOCATION=${VERTEX_AI_LOCATION:-global}
 session_dir=$(uat_make_session gcloud)
 trap 'uat_cleanup_session "$session_dir"' EXIT

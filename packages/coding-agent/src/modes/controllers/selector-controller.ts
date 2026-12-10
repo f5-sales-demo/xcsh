@@ -75,7 +75,7 @@ import { buildCopyTargets } from "../utils/copy-targets";
 import { reviewExternalUrlAction } from "../utils/open-action";
 import type { LoginRecoveryAction, LoginRecoveryRequest } from "./litellm-login-flow";
 import { commitLiteLLMLogin } from "./litellm-login-transaction";
-import { getLoginRecommendation, type ProviderConnectedResult } from "./login-model";
+import { GOOGLE_VERTEX_LOGIN_MODEL_CHOICE, getLoginRecommendation, type ProviderConnectedResult } from "./login-model";
 import { buildProviderManagementOptions, getLoginOptions } from "./login-options";
 import { applyModelSelection, prepareModelSelection } from "./model-selection";
 import { runProviderConnectionFlow } from "./provider-connection-flow";
@@ -2251,7 +2251,9 @@ export class SelectorController {
 			}
 
 			try {
-				this.ctx.showStatus("Validating Vertex AI OAuth credentials and Gemini 3.8 Flash access…");
+				this.ctx.showStatus(
+					`Validating Vertex AI OAuth credentials and ${GOOGLE_VERTEX_LOGIN_MODEL_CHOICE.label} access…`,
+				);
 				await validateVertexLogin(runtime, project, accessToken);
 			} catch (error) {
 				const action = await this.#showLoginRecovery(

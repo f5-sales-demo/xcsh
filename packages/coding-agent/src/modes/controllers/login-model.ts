@@ -4,6 +4,7 @@ import { findAutomaticModel } from "../../config/model-catalog";
 import { DEFAULT_MODEL_ROLES, type Settings } from "../../config/settings";
 import type { VllmDiscoveredModel } from "../../config/vllm-config";
 import { applySubscriptionProfileRoles, type SubscriptionProfileId } from "../../routing/subscription-profiles";
+import { VERTEX_LOGIN_MODEL } from "./vertex-login-flow";
 
 export interface LoginModelChoice {
 	label: string;
@@ -43,11 +44,11 @@ export const GOOGLE_ANTIGRAVITY_LOGIN_MODEL_CHOICE: LoginModelChoice = {
 };
 
 export const GOOGLE_VERTEX_LOGIN_MODEL_CHOICE: LoginModelChoice = {
-	label: "Gemini 3.8 Flash High",
-	description: "Corporate Vertex AI model with high reasoning",
+	label: "Gemini 4 Argon",
+	description: "Corporate Vertex AI model with medium reasoning",
 	provider: "google-vertex",
-	modelId: "gemini-3.8-flash",
-	thinkingLevel: ThinkingLevel.High,
+	modelId: VERTEX_LOGIN_MODEL,
+	thinkingLevel: ThinkingLevel.Medium,
 };
 
 export const OPENAI_CODEX_LOGIN_MODEL_CHOICE: LoginModelChoice = {
