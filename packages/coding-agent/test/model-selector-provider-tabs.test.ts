@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from "bun:test";
+import { ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
 import {
 	ABLITERATION_ROUTE_IDS,
 	ABLITERATION_ROUTES,
@@ -15,7 +16,7 @@ import {
 	filterCurrentBrowserModels,
 	ModelSelectorComponent,
 } from "../src/modes/components/model-selector";
-import { initTheme } from "../src/modes/theme/theme";
+import { initTheme, theme } from "../src/modes/theme/theme";
 
 const model = (provider: string, id: string, metadata: Partial<Model> = {}): Model =>
 	({
@@ -301,43 +302,6 @@ function selectorHarness(
 }
 
 describe("provider-tab model selector", () => {
-	it("distinguishes identical Abliteration model names by transport in the picker", async () => {
-		const models = ABLITERATION_ROUTE_IDS.map(provider =>
-			model(provider, "abliterated-model-large-v2", {
-				name: "Abliterated Large v2",
-				api: ABLITERATION_ROUTES[provider].api,
-			}),
-		);
-		const registry = {
-			authStorage: { hasAuth: () => true },
-			refresh: vi.fn(async () => undefined),
-			refreshProvider: vi.fn(async () => undefined),
-			getError: () => undefined,
-			getAll: () => models,
-			getAvailable: () => models,
-			getProviderDiscoveryState: (provider: string) => state(provider),
-			getProviderPickerMetadata: (provider: keyof typeof ABLITERATION_ROUTES) => ({
-				groupId: "abliteration",
-				groupLabel: "Abliteration",
-				sectionLabel: ABLITERATION_ROUTES[provider].label,
-			}),
-		} as unknown as ModelRegistry;
-		const selector = new ModelSelectorComponent(
-			{ requestRender: vi.fn() } as unknown as TUI,
-			models[0],
-			Settings.isolated({}),
-			registry,
-			[],
-			vi.fn(),
-			() => {},
-			{ temporaryOnly: true },
-		);
-		for (const width of [80, 120]) {
-			const rendered = Bun.stripANSI(selector.render(width).join("\n"));
-			for (const route of ABLITERATION_ROUTE_IDS)
-				expect(rendered).toContain(`${ABLITERATION_ROUTES[route].label} · Abliterated Large v2`);
-		}
-	});
 	for (const width of [40, 100]) {
 		it(`pages complete selected-model details and provider errors at width ${width}`, async () => {
 			const provider = "synthetic-provider-with-a-long-identifier";
@@ -705,4 +669,250 @@ it("keeps model rows and panel height fixed while the refresh spinner advances a
 	for (const [width, idle] of before) {
 		expect(Bun.stripANSI(selector.render(width).join("\n"))).toBe(idle);
 	}
+});
+
+async function abliterationHarness(
+	options: {
+		active?: string;
+		defaultRole?: string;
+		providerAllowlist?: string[];
+		hidden?: string;
+		unavailable?: string[];
+		withoutLegacy?: boolean;
+		scoped?: string[];
+		search?: string;
+	} = {},
+) {
+	const models = [
+		["abliterated-model-large", "Abliterated Large"],
+		["abliterated-model", "Abliterated Model"],
+		["abliterated-model-large-flash", "Abliterated Large Flash"],
+		["abliterated-model-large-v2", "Abliterated Large v2"],
+	]
+		.filter(([id]) => !options.withoutLegacy || id !== "abliterated-model-large")
+		.flatMap(([id, name]) =>
+			ABLITERATION_ROUTE_IDS.map(provider =>
+				model(provider, id, {
+					name,
+					api: ABLITERATION_ROUTES[provider].api,
+					input: id.endsWith("flash") || id === "abliterated-model" ? ["text", "image"] : ["text"],
+					contextWindow: id.endsWith("flash") ? 1_048_576 : 1_000_000,
+					cost: {
+						input: 0.5,
+						output: 2,
+						cacheRead: Number("0.0000001") * 1_000_000,
+						cacheWrite: 0.5,
+						pricingKnown: true,
+					},
+					visibility: options.hidden === `${provider}/${id}` ? "hide" : undefined,
+					reasoning: true,
+					thinking: createThinkingConfig(
+						provider === "abliteration-responses" && id === "abliterated-model"
+							? [ReasoningEffort.None, Effort.Low, Effort.High]
+							: [ReasoningEffort.None, Effort.Low, Effort.High, Effort.Max],
+						"effort",
+						id.endsWith("v2") ? Effort.Max : Effort.High,
+					),
+				}),
+			),
+		);
+	const exact = (candidate: Model) => `${candidate.provider}/${candidate.id}`;
+	const unavailable = new Set(options.unavailable);
+	const registry = {
+		getError: () => undefined,
+		getAll: () => models,
+		getAvailable: () => models,
+		getProviderAccessState: (provider: string) => ({ selectable: !unavailable.has(provider) }),
+		getProviderDiscoveryState: (provider: string) => state(provider),
+		getProviderPickerMetadata: (provider: keyof typeof ABLITERATION_ROUTES) => ({
+			groupId: "abliteration",
+			groupLabel: "Abliteration",
+			sectionLabel: ABLITERATION_ROUTES[provider].label,
+		}),
+	} as unknown as ModelRegistry;
+	const onSelect = vi.fn();
+	const selector = new ModelSelectorComponent(
+		{ terminal: { rows: 32 }, requestRender: vi.fn() } as unknown as TUI,
+		models.find(candidate => exact(candidate) === options.active),
+		Settings.isolated({
+			modelProviderAllowlist: options.providerAllowlist ?? [],
+			...(options.defaultRole ? { modelRoles: { default: options.defaultRole } } : {}),
+		}),
+		registry,
+		models.filter(candidate => options.scoped?.includes(exact(candidate))).map(model => ({ model })),
+		onSelect,
+		vi.fn(),
+		{ initialSearchInput: options.search, currentThinkingLevel: ThinkingLevel.Low },
+	);
+	await Bun.sleep(0);
+	const press = (...keys: string[]) => {
+		for (const key of keys) selector.handleInput(key);
+	};
+	const rows = (width = 110) => selector.render(width).map(Bun.stripANSI);
+	const focus = () => rows().find(row => row.includes(theme.nav.cursor));
+	const choose = (label: string) => {
+		for (let i = 0; i < 10; i++) {
+			if (focus()?.includes(label)) {
+				press("\r");
+				return;
+			}
+			press("\x1b[B");
+		}
+		throw new Error(`Could not find ${label} in ${rows().join("\n")}`);
+	};
+	return { selector, press, rows, focus, choose, onSelect, unavailable };
+}
+
+describe("Abliteration model picker", () => {
+	it.each([undefined, "abliterated"])("groups models in catalog order in tab or search (%p)", async search => {
+		const { rows, press } = await abliterationHarness({ search });
+		const names = rows().flatMap(
+			row =>
+				row.match(
+					/^│\s*(?:❯ )?(Abliterated (?:Large v2|Large Flash|Model|Large · Legacy · deprecated))(?=\s{2,})/,
+				)?.[1] ?? [],
+		);
+		expect(names).toEqual([
+			"Abliterated Large v2",
+			"Abliterated Large Flash",
+			"Abliterated Model",
+			"Abliterated Large · Legacy · deprecated",
+		]);
+		expect(rows().join("\n")).toContain("Coding and long text");
+		press("\x1b[B");
+		expect(rows().join("\n")).toContain("Screenshots and long text-and-image inputs");
+		expect(rows().join("\n")).toContain("Text, images");
+		expect(rows().join("\n")).toContain("1,048,576 tokens");
+		expect(rows().join("\n")).toContain("$0.5 input · $2 output · $0.1 cached input");
+		for (const row of rows(40)) expect(visibleWidth(row)).toBeLessThanOrEqual(40);
+	});
+
+	it("preselects High for new models and exposes the provider default and trace behavior", async () => {
+		const { press, rows, focus } = await abliterationHarness();
+		press("\r");
+		expect(focus()).toContain("High");
+		const screen = rows().join("\n");
+		expect(screen).toContain("Standard · Chat Completions");
+		expect(screen).toContain("Low · hide trace");
+		expect(screen).toContain("Provider default · Maximum");
+		expect(screen).toContain("Starting point for multi-step work");
+		const narrow = rows(40);
+		expect(narrow.map(row => row.replace(/^│|│$/g, "").trim()).join(" ")).toContain("Standard · Chat Completions");
+		expect(narrow.join("\n")).toContain("Advanced connection options");
+		for (const row of narrow) expect(visibleWidth(row)).toBeLessThanOrEqual(40);
+	});
+
+	it("keeps the active route and valid effort ahead of the saved route", async () => {
+		const { press, rows, focus } = await abliterationHarness({
+			active: "abliteration-messages/abliterated-model-large-v2",
+			defaultRole: "abliteration-responses/abliterated-model-large-v2:max",
+		});
+		press("\r");
+		expect(rows().join("\n")).toContain("Connection: Messages");
+		expect(focus()).toContain("Low");
+	});
+
+	it("uses the available saved connection and its reasoning when the active connection is unavailable", async () => {
+		const { press, rows, focus } = await abliterationHarness({
+			active: "abliteration-messages/abliterated-model-large-v2",
+			defaultRole: "abliteration-responses/abliterated-model-large-v2:max",
+			unavailable: ["abliteration-messages"],
+		});
+		press("\r");
+		expect(rows().join("\n")).toContain("Connection: Responses");
+		expect(focus()).toContain("Maximum");
+	});
+
+	it("omits deprecated Large when the catalog no longer offers it", async () => {
+		const { rows } = await abliterationHarness({ withoutLegacy: true });
+		expect(rows().join("\n")).toContain("Abliterated Large v2");
+		expect(rows().join("\n")).not.toContain("Legacy · deprecated");
+	});
+
+	it("keeps the saved route and effort for that model", async () => {
+		const { press, rows, focus } = await abliterationHarness({
+			defaultRole: "abliteration-responses/abliterated-model-large-v2:max",
+		});
+		press("\r");
+		expect(rows().join("\n")).toContain("Connection: Responses");
+		expect(focus()).toContain("Maximum");
+	});
+
+	it("keeps qualified search exact and recalculates effort after changing connection", async () => {
+		const { press, rows, focus, choose, onSelect } = await abliterationHarness({
+			search: "abliteration/abliterated-model",
+			defaultRole: "abliteration/abliterated-model:max",
+		});
+		press("\r");
+		expect(focus()).toContain("Maximum");
+		choose("Advanced connection options");
+		press("\x1b[A");
+		expect(
+			rows(40)
+				.map(row => row.replace(/^│|│$/g, "").trim())
+				.join(" "),
+		).toContain("Native URL fetch and input-token counting");
+		choose("Responses");
+		expect(rows().join("\n")).toContain("Connection: Responses");
+		expect(rows().join("\n")).not.toContain("Maximum");
+		expect(focus()).toContain("High");
+		press("\r", "\r");
+		expect(onSelect).toHaveBeenCalledWith(
+			expect.objectContaining({
+				selector: "abliteration-responses/abliterated-model",
+				scope: "conversation",
+				thinkingLevel: "high",
+			}),
+		);
+	});
+
+	it("keeps an exact available route ahead of the normal route preference", async () => {
+		const { press, onSelect } = await abliterationHarness({
+			search: "abliteration-messages/abliterated-model-large-v2",
+		});
+		press("\r", "\r", "\r");
+		expect(onSelect).toHaveBeenCalledWith(
+			expect.objectContaining({
+				selector: "abliteration-messages/abliterated-model-large-v2",
+			}),
+		);
+	});
+
+	it("applies the allowlist and visibility before offering connections", async () => {
+		const { press, rows, choose } = await abliterationHarness({
+			providerAllowlist: ["abliteration", "abliteration-responses"],
+			hidden: "abliteration/abliterated-model-large-v2",
+		});
+		press("\r");
+		expect(rows().join("\n")).toContain("Connection: Responses");
+		choose("Advanced connection options");
+		const screen = rows().join("\n");
+		expect(screen).not.toContain("Chat Completions");
+		expect(screen).not.toContain("Messages");
+	});
+
+	it("does not offer routes outside the explicit models scope", async () => {
+		const { press, rows, choose } = await abliterationHarness({
+			scoped: ["abliteration-messages/abliterated-model-large-v2"],
+		});
+		press("\r");
+		expect(rows().join("\n")).toContain("Connection: Messages");
+		choose("Advanced connection options");
+		expect(rows().join("\n")).not.toContain("Chat Completions");
+	});
+
+	it("recovers from a stale selected route without applying it or changing the assignment on Escape", async () => {
+		const { press, rows, choose, onSelect, unavailable } = await abliterationHarness();
+		press("\r");
+		choose("Advanced connection options");
+		choose("Messages");
+		press("\r");
+		unavailable.add("abliteration-messages");
+		press("\r");
+		expect(rows().join("\n")).toContain("Messages · Unavailable");
+		expect(onSelect).not.toHaveBeenCalled();
+		choose("Standard");
+		press("\x1b", "\x1b");
+		expect(onSelect).not.toHaveBeenCalled();
+	});
 });

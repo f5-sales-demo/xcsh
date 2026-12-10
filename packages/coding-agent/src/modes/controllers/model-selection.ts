@@ -1,6 +1,13 @@
-import { formatModelSelectorValue } from "../../config/model-resolver";
+import { ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
+import {
+	getSupportedReasoningEfforts,
+	isAbliterationRoute,
+	modelsAreEqual,
+	ReasoningEffort,
+} from "@f5-sales-demo/pi-ai";
+import { formatModelSelectorValue, formatModelString } from "../../config/model-resolver";
 import type { AgentSession } from "../../session/agent-session";
-import type { ModelSelection } from "../components/model-selector";
+import { type ModelSelection, reasoningLabel } from "../components/model-selector";
 
 /** Resolve exact catalog identity and the saved/session effects before review. */
 export function prepareModelSelection(session: AgentSession, selection: ModelSelection, sessionId = session.sessionId) {
@@ -8,6 +15,19 @@ export function prepareModelSelection(session: AgentSession, selection: ModelSel
 		.getAll()
 		.find(candidate => candidate.provider === selection.model.provider && candidate.id === selection.model.id);
 	if (!model) return undefined;
+	const abliteration = isAbliterationRoute(model.provider);
+	if (abliteration) {
+		const level = selection.thinkingLevel;
+		const effort = level === ThinkingLevel.Off ? ReasoningEffort.None : (level as ReasoningEffort);
+		if (
+			selection.selector !== formatModelString(model) ||
+			model.visibility === "hide" ||
+			!session.modelRegistry.getProviderAccessState(model.provider).selectable ||
+			!session.modelRegistry.getAvailable().some(candidate => modelsAreEqual(candidate, model)) ||
+			(level !== ThinkingLevel.Inherit && !getSupportedReasoningEfforts(model).includes(effort))
+		)
+			return undefined;
+	}
 	const target = { ...selection, model };
 	const currentModel = session.model
 		? formatModelSelectorValue(
@@ -67,6 +87,15 @@ export function prepareModelSelection(session: AgentSession, selection: ModelSel
 				? `User settings · default role; session ${sessionId}`
 				: `User settings · role ${role}`;
 	const changed = changes.filter(change => change.before !== change.after);
+	if (abliteration && changed.length > 0) {
+		const summary = `${selection.selector} · ${reasoningLabel(selection.thinkingLevel, model)}`;
+		const assignments = changed.filter(
+			change => change.after === selectedModel && change.field !== "Manual routing pin",
+		);
+		for (const assignment of assignments) assignment.after = summary;
+		if (assignments.length === 0) changed.push({ field: "Selected model / reasoning", before: "—", after: summary });
+	}
+
 	return {
 		review: {
 			identity: selection.scope === "conversation" ? `session:${sessionId}:active-model` : `model-role:${role}`,
@@ -79,7 +108,9 @@ export function prepareModelSelection(session: AgentSession, selection: ModelSel
 			changes: changed,
 			consequence:
 				selection.scope === "conversation"
-					? "Switches this conversation and records a manual routing pin; the selected provider-wide context tier is saved."
+					? contextSetting
+						? "Switches this conversation, records a manual routing pin, and saves the provider-wide context tier."
+						: "Switches this conversation and records a manual routing pin."
 					: selection.scope === "default"
 						? "Saves the user default role, then switches this conversation and records a manual routing pin."
 						: `Saves the ${role} role for future routed work; the active conversation model is unchanged.`,

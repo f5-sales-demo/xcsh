@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "eb5e75c6047d9e09569ae37418db66bc2f15df04",
-  "fingerprint": "d0ec4a7ec22ceb7821ce7c770a03e148b101aae20eaff9825235ad5af5f3e8a2",
+  "revision": "35fef49a92336cbfbd0bd54d2e6e81a60a9c9fb2",
+  "fingerprint": "dab33ad79d9b02dfd8c72a011e06f70176182bb59c1d875877ff27ea490b52a4",
   "counts": {
     "total": 253,
     "components": 109,
@@ -531,6 +531,7 @@
         "packages/coding-agent/test/memories/instructions.test.ts",
         "packages/coding-agent/test/model-resolver.test.ts",
         "packages/coding-agent/test/model-selection-session.test.ts",
+        "packages/coding-agent/test/model-selector-provider-tabs.test.ts",
         "packages/coding-agent/test/model-selector-registry-integration.test.ts",
         "packages/coding-agent/test/modes/components/copy-selector.test.ts",
         "packages/coding-agent/test/modes/controllers/btw-controller.test.ts",
@@ -2518,6 +2519,7 @@
         "packages/coding-agent/test/html-math-export.test.ts",
         "packages/coding-agent/test/html-media-export.test.ts",
         "packages/coding-agent/test/hyperlink-settings-side-effects.test.ts",
+        "packages/coding-agent/test/image-display-source.test.ts",
         "packages/coding-agent/test/image-draft.test.ts",
         "packages/coding-agent/test/image-passthrough.test.ts",
         "packages/coding-agent/test/image-source-records.test.ts",
@@ -3110,6 +3112,7 @@
         "packages/coding-agent/test/html-math-export.test.ts",
         "packages/coding-agent/test/html-media-export.test.ts",
         "packages/coding-agent/test/hyperlink-settings-side-effects.test.ts",
+        "packages/coding-agent/test/image-display-source.test.ts",
         "packages/coding-agent/test/image-draft.test.ts",
         "packages/coding-agent/test/image-inspector.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
@@ -5047,7 +5050,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "a9c26acc269a723964cd0dbb21c28f4c11e0335de1b9a6bd4eeea29d2f3c4252",
+      "sha256": "52648b271d5fc340b0cb8e4aa748a97a82e54b051cfee909da3beaeb72a91f32",
       "exports": [
         "ImageInspector",
         "InspectableImage"
@@ -5068,13 +5071,17 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "81b038462d9d943a10b69ba2b2385f9a31dd7810861ede0d9bcb8aa1028ea5a7",
+      "sha256": "ebb71fe9ca71ef35e5bd01f06d738ae561771edbf5e3435263498b4cb24a0481",
       "exports": [
         "imageHash",
+        "resolveRetainedImageSource",
+        "submittedImageDisplaySources",
         "submittedImageSourceRecords"
       ],
       "interactionSignals": [],
-      "persistenceSignals": [],
+      "persistenceSignals": [
+        "session-persistence"
+      ],
       "testCandidates": [
         "packages/coding-agent/test/image-source-records.test.ts"
       ],
@@ -5464,7 +5471,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "foundation",
-      "sha256": "1ab222429d39efbd22fc9a510a0300ed50b98872f8b163224016f124b8e467f8",
+      "sha256": "9b3f78ba7bec3ae5ed8fa68c19e51d14db7e39e006f2c372b0044a7abe8f07c6",
       "exports": [
         "DefaultPickerModelPresentation",
         "ModelItem",
@@ -5502,6 +5509,7 @@
         "packages/coding-agent/test/model-selector-provider-tabs.test.ts",
         "packages/coding-agent/test/model-selector-registry-integration.test.ts",
         "packages/coding-agent/test/model-selector-role-badge-thinking.test.ts",
+        "packages/coding-agent/test/modes/controllers/selector-controller-model-review.test.ts",
         "packages/coding-agent/test/provider-selector-layout.test.ts",
         "packages/coding-agent/test/remote-control/model-lifecycle.test.ts",
         "packages/coding-agent/test/scripts/bun-test-guarded.test.ts"
@@ -7675,7 +7683,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "sessions",
-      "sha256": "0aa507bca287bed61a30ad2be6f624db20de9ef0178cd722ce574d1879492f6b",
+      "sha256": "bba71f4446e1c975e928f1d1b382793e180133d98edd0ff073ac7a4f4f43d15d",
       "exports": [
         "UserMessageComponent"
       ],
@@ -7684,6 +7692,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/image-display-source.test.ts",
         "packages/coding-agent/test/modes/components/user-message-selector-navigation.test.ts",
         "packages/coding-agent/test/remote-control/session.test.ts",
         "packages/coding-agent/test/title-generator.test.ts",
@@ -7995,7 +8004,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "19891c52725f00c28cff41655a8a7d1b8135e837a37d5f9f5104b6e06a146339",
+      "sha256": "ebfe7e0ed6fe4a7632713d9508bf2faba0d7e6caa85ab683c9cec939d1c1e3b0",
       "exports": [
         "InputController"
       ],
@@ -8136,7 +8145,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "foundation",
-      "sha256": "0cfa9fb86dbcf8fe6ef851aa0856c08ca9ac3eca157e1a1fe325ce67fcc7a017",
+      "sha256": "0800d954ae1b7a90eb95ceb01c3efd713a90e7725fa4e3e978f2ce32a71ebda8",
       "exports": [
         "applyModelSelection",
         "prepareModelSelection"
@@ -8148,6 +8157,7 @@
       "testCandidates": [
         "packages/coding-agent/test/commit-model-selection-role-thinking.test.ts",
         "packages/coding-agent/test/model-selection-session.test.ts",
+        "packages/coding-agent/test/modes/controllers/selector-controller-model-review.test.ts",
         "packages/coding-agent/test/remote-control/model-lifecycle.test.ts",
         "packages/coding-agent/test/sdk-model-selection.test.ts"
       ],
@@ -8655,7 +8665,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "b43a16d0623b12c8b178d7e1f3eeafdf3d45228292220c76df706a971f7e5e6d",
+      "sha256": "3e4c18cf7058e190fb891e7e007a572f4008e26707fda02e1a24e2b804d3fc03",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions",
@@ -9462,6 +9472,7 @@
         "packages/coding-agent/test/hook-selector-overflow.test.ts",
         "packages/coding-agent/test/html-markdown-fidelity.test.ts",
         "packages/coding-agent/test/hyperlink-settings-side-effects.test.ts",
+        "packages/coding-agent/test/image-display-source.test.ts",
         "packages/coding-agent/test/image-draft.test.ts",
         "packages/coding-agent/test/image-inspector.test.ts",
         "packages/coding-agent/test/input-controller-clipboard-review.test.ts",
@@ -9986,7 +9997,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "93fc77c4a3a6ce2e31b39763224cad74f6a5672aaa9fd14850fbc14e46f13c98",
+      "sha256": "38cf4ded0e6c4cecc205a0fe0fbdefaa1cd9275b8c880e85a6b8655c6b4ca553",
       "exports": [
         "UiHelpers"
       ],
@@ -10007,7 +10018,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "72474de497fb48e5bbda48f6cbcf85791aab3059a642f3f423b12418df76325b",
+      "sha256": "e106f5affa81de15baef3759c1b3fcc2ce20ff97b587e7851fcfb7b28960b36f",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -10117,6 +10128,7 @@
         "packages/coding-agent/test/git-sops-progressive-hints.test.ts",
         "packages/coding-agent/test/google-vertex-runtime-options.test.ts",
         "packages/coding-agent/test/headless-bridge.test.ts",
+        "packages/coding-agent/test/image-display-source.test.ts",
         "packages/coding-agent/test/interactive-mode-extension-shutdown.test.ts",
         "packages/coding-agent/test/interactive-mode-finish-pending.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
@@ -10761,6 +10773,7 @@
         "packages/coding-agent/test/html-math-export.test.ts",
         "packages/coding-agent/test/html-media-export.test.ts",
         "packages/coding-agent/test/hyperlink-settings-side-effects.test.ts",
+        "packages/coding-agent/test/image-display-source.test.ts",
         "packages/coding-agent/test/image-draft.test.ts",
         "packages/coding-agent/test/image-inspector.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
@@ -11307,6 +11320,7 @@
         "packages/coding-agent/test/e2e/stealth-surfaces.e2e.test.ts",
         "packages/coding-agent/test/extension-bridge-tools.test.ts",
         "packages/coding-agent/test/herdr-reporter.test.ts",
+        "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
         "packages/coding-agent/test/sandbox-containment.test.ts",
         "packages/coding-agent/test/sandbox-enforce.test.ts",
@@ -11409,6 +11423,7 @@
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
         "packages/coding-agent/test/marketplace/manager.test.ts",
         "packages/coding-agent/test/model-registry.test.ts",
+        "packages/coding-agent/test/model-selector-provider-tabs.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-reports.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
         "packages/coding-agent/test/native-api-masking.test.ts",
@@ -11565,6 +11580,7 @@
         "packages/coding-agent/test/hook-selector-overflow.test.ts",
         "packages/coding-agent/test/host-software.test.ts",
         "packages/coding-agent/test/html-media-export.test.ts",
+        "packages/coding-agent/test/image-display-source.test.ts",
         "packages/coding-agent/test/interactive-mode-extension-shutdown.test.ts",
         "packages/coding-agent/test/interactive-mode-finish-pending.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
@@ -12116,8 +12132,10 @@
         "packages/coding-agent/test/html-markdown-fidelity.test.ts",
         "packages/coding-agent/test/html-math-export.test.ts",
         "packages/coding-agent/test/html-media-export.test.ts",
+        "packages/coding-agent/test/image-display-source.test.ts",
         "packages/coding-agent/test/image-draft.test.ts",
         "packages/coding-agent/test/image-input.test.ts",
+        "packages/coding-agent/test/image-source-records.test.ts",
         "packages/coding-agent/test/immutable-selection.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
         "packages/coding-agent/test/input-controller-images.test.ts",
@@ -12730,6 +12748,7 @@
         "packages/coding-agent/test/html-media-export.test.ts",
         "packages/coding-agent/test/image-draft.test.ts",
         "packages/coding-agent/test/image-inspector.test.ts",
+        "packages/coding-agent/test/image-source-records.test.ts",
         "packages/coding-agent/test/immutable-selection.test.ts",
         "packages/coding-agent/test/input-controller-clipboard-review.test.ts",
         "packages/coding-agent/test/input-controller-images.test.ts",
@@ -13143,6 +13162,7 @@
         "packages/coding-agent/test/herdr-terminal.test.ts",
         "packages/coding-agent/test/hook-editor.test.ts",
         "packages/coding-agent/test/host-software.test.ts",
+        "packages/coding-agent/test/image-display-source.test.ts",
         "packages/coding-agent/test/input-controller-clipboard-review.test.ts",
         "packages/coding-agent/test/integration-configuration.test.ts",
         "packages/coding-agent/test/integration-registry.test.ts",
@@ -14245,6 +14265,7 @@
         "packages/coding-agent/test/html-math-export.test.ts",
         "packages/coding-agent/test/html-media-export.test.ts",
         "packages/coding-agent/test/hyperlink-settings-side-effects.test.ts",
+        "packages/coding-agent/test/image-display-source.test.ts",
         "packages/coding-agent/test/image-draft.test.ts",
         "packages/coding-agent/test/image-inspector.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
@@ -14541,6 +14562,7 @@
         "packages/coding-agent/test/html-math-export.test.ts",
         "packages/coding-agent/test/html-media-export.test.ts",
         "packages/coding-agent/test/hyperlink-settings-side-effects.test.ts",
+        "packages/coding-agent/test/image-display-source.test.ts",
         "packages/coding-agent/test/image-draft.test.ts",
         "packages/coding-agent/test/image-inspector.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
@@ -15138,7 +15160,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "8782690512c7d0424c630414188483a5964289392edecf2a4040ba1b78cf2071",
+      "sha256": "199a0a7d24e35fc661d8a5e293801f24be59fe21932711769240e0fd2ab0e7a5",
       "exports": [
         "Image",
         "ImageOptions",
@@ -15179,6 +15201,7 @@
         "packages/coding-agent/test/hook-editor.test.ts",
         "packages/coding-agent/test/html-media-export.test.ts",
         "packages/coding-agent/test/image-b64poly.test.ts",
+        "packages/coding-agent/test/image-display-source.test.ts",
         "packages/coding-agent/test/image-draft.test.ts",
         "packages/coding-agent/test/image-file-input.test.ts",
         "packages/coding-agent/test/image-input-normalization.test.ts",
@@ -15208,6 +15231,7 @@
         "packages/coding-agent/test/media-transport.test.ts",
         "packages/coding-agent/test/model-registry.test.ts",
         "packages/coding-agent/test/model-resolver.test.ts",
+        "packages/coding-agent/test/model-selector-provider-tabs.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-hotkeys.test.ts",
         "packages/coding-agent/test/openai-image-e2e.test.ts",
         "packages/coding-agent/test/openai-image-provider.test.ts",
@@ -15565,6 +15589,7 @@
         "packages/coding-agent/test/scripts/vertex-build-credentials.test.ts",
         "packages/coding-agent/test/scripts/vertex-release-build-workflow.test.ts",
         "packages/coding-agent/test/scripts/zig-cache-prime.test.ts",
+        "packages/coding-agent/test/sdk-context-integration.test.ts",
         "packages/coding-agent/test/sdk-custom-search-context.test.ts",
         "packages/coding-agent/test/sdk-model-selection.test.ts",
         "packages/coding-agent/test/sdk-profile-builder.test.ts",
@@ -16064,6 +16089,7 @@
         "packages/coding-agent/test/modes/components/status-line/context-gradient.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-memory.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-branch.test.ts",
+        "packages/coding-agent/test/modes/controllers/selector-controller-model-review.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-oauth-login.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-tree.test.ts",
         "packages/coding-agent/test/native-host-install.test.ts",
@@ -16498,6 +16524,7 @@
         "packages/coding-agent/test/model-selection-session.test.ts",
         "packages/coding-agent/test/model-selector-context-flow.test.ts",
         "packages/coding-agent/test/model-selector-openai-codex.test.ts",
+        "packages/coding-agent/test/model-selector-provider-tabs.test.ts",
         "packages/coding-agent/test/model-selector-registry-integration.test.ts",
         "packages/coding-agent/test/model-selector-role-badge-thinking.test.ts",
         "packages/coding-agent/test/modes/components/copy-selector.test.ts",
@@ -17179,17 +17206,21 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "1b053e3b31aadcab0fa739832126b53103709330c64aa777e7302eb962ac8dc8",
+      "sha256": "378060eb21d23969e40e41577e0db5789dce4768e21acf8445ebe340d8863295",
       "exports": [
         "ImagePreview",
+        "ImagePreviewBounds",
         "ImagePreviewCache",
+        "MAX_IMAGE_PREVIEW_PIXELS",
         "PreviewEntry",
         "imagePreviewCache"
       ],
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
-        "packages/tui/test/image-preview.test.ts"
+        "packages/coding-agent/test/image-display-source.test.ts",
+        "packages/tui/test/image-preview.test.ts",
+        "packages/tui/test/image-render.test.ts"
       ],
       "classification": "packages/tui/src/image-preview.ts is individually classified as runtime-lifecycle in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -17606,6 +17637,7 @@
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
         "packages/coding-agent/test/model-registry-runtime-provider.test.ts",
         "packages/coding-agent/test/model-registry.test.ts",
+        "packages/coding-agent/test/model-selector-provider-tabs.test.ts",
         "packages/coding-agent/test/modes/components/copy-selector.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-compact.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-fork.test.ts",
@@ -18201,6 +18233,7 @@
         "packages/coding-agent/test/hook-input-timeout.test.ts",
         "packages/coding-agent/test/hook-selector-overflow.test.ts",
         "packages/coding-agent/test/hyperlink-settings-side-effects.test.ts",
+        "packages/coding-agent/test/image-display-source.test.ts",
         "packages/coding-agent/test/image-inspector.test.ts",
         "packages/coding-agent/test/image-passthrough.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",

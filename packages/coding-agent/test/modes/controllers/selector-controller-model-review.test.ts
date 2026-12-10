@@ -1,12 +1,20 @@
 import { beforeAll, expect, test, vi } from "bun:test";
 import { ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
-import { getBundledModel } from "@f5-sales-demo/pi-ai";
+import {
+	ABLITERATION_DEFAULT_MODEL,
+	ABLITERATION_ROUTES,
+	createThinkingConfig,
+	getBundledModel,
+	type Model,
+} from "@f5-sales-demo/pi-ai";
 import type { Component } from "@f5-sales-demo/pi-tui";
 import { Settings } from "../../../src/config/settings";
+import { prepareModelSelection } from "../../../src/modes/controllers/model-selection";
 import { SelectorController } from "../../../src/modes/controllers/selector-controller";
 import { initTheme } from "../../../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../../../src/modes/types";
 import { RoutingCoordinator } from "../../../src/routing/coordinator";
+import type { AgentSession } from "../../../src/session/agent-session";
 
 beforeAll(() => initTheme());
 
@@ -125,4 +133,41 @@ test("model selection is cancel-first, preserves browse context, persists only a
 	expect(showStatus).toHaveBeenLastCalledWith(
 		"google-vertex/gemini-2.5-pro is already applied at this scope. Nothing changed.",
 	);
+});
+
+test("Abliteration review shows the selected route and refuses it when that exact connection becomes unavailable", () => {
+	const model = {
+		...getBundledModel("anthropic", "claude-sonnet-4-5")!,
+		...ABLITERATION_ROUTES["abliteration-messages"],
+		provider: "abliteration-messages",
+		id: ABLITERATION_DEFAULT_MODEL,
+		thinking: createThinkingConfig(["none", "low", "high", "max"], "effort", "max"),
+	} as Model;
+	const alternate = { ...model, ...ABLITERATION_ROUTES.abliteration, provider: "abliteration" } as Model;
+	const routingCoordinator = new RoutingCoordinator();
+	let selectable = true;
+	const session = {
+		settings: Settings.isolated(),
+		modelRegistry: {
+			getAll: () => [model, alternate],
+			getAvailable: () => [model, alternate],
+			getProviderAccessState: (provider: string) => ({ selectable: provider === alternate.provider || selectable }),
+		},
+		scopedModels: [],
+		getRoutingState: () => routingCoordinator.getStateMachine().getState(),
+	} as unknown as AgentSession;
+	const selector = `${model.provider}/${model.id}`;
+	const choice = { scope: "conversation" as const, model, selector, thinkingLevel: ThinkingLevel.Off };
+	const proposal = prepareModelSelection(session, choice, "test");
+	expect(proposal?.target.model).toBe(model);
+	expect(proposal?.review.changes).toContainEqual({
+		field: "Active model / reasoning",
+		before: "None",
+		after: `${selector} · Low · hide trace`,
+	});
+	const high = prepareModelSelection(session, { ...choice, thinkingLevel: ThinkingLevel.High }, "test");
+	expect(high?.review.changes[0].after).toBe(`${selector} · High`);
+	expect(proposal?.target.thinkingLevel).toBe(ThinkingLevel.Off);
+	selectable = false;
+	expect(prepareModelSelection(session, choice, "test")).toBeUndefined();
 });
