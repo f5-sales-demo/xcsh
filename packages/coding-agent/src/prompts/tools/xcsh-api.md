@@ -1,4 +1,4 @@
-Execute F5 Distributed Cloud API calls. Use catalog/schema evidence for examples and the shell for explicitly requested cURL execution. Example-only requests need no resource calls.
+Execute F5 Distributed Cloud API calls. Use catalog/schema evidence for examples and the shell for explicitly requested cURL execution. Example-only requests must not trigger resource operations.
 
 Use the active saved context or the selected environment configuration. Pass path placeholders through `params`. The context supplies an omitted namespace and expands payload variables such as `$XCSH_NAMESPACE`. A payload is sent on non-GET methods, including DELETE.
 For a requested context switch, finish `xcsh_context` activation and confirm its target and connection first. Set `contextName` on subsequent calls to require that saved context.
