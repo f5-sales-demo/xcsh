@@ -2,7 +2,15 @@ import { getKeybindings } from "../keybindings";
 import { type MouseRoutable, routeSelectListMouse, type SgrMouseEvent } from "../mouse";
 import type { SymbolTheme } from "../symbols";
 import type { Component } from "../tui";
-import { Ellipsis, padding, replaceTabs, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../utils";
+import {
+	Ellipsis,
+	padding,
+	replaceTabs,
+	sliceByColumn,
+	truncateToWidth,
+	visibleWidth,
+	wrapTextWithAnsi,
+} from "../utils";
 
 const DEFAULT_PRIMARY_COLUMN_WIDTH = 32;
 const PRIMARY_COLUMN_GAP = 2;
@@ -13,6 +21,22 @@ function sanitizeSingleLine(text: string): string {
 		.replace(/[\r\n]+/g, " ")
 		.replace(/\s+/g, " ")
 		.trim();
+}
+
+function sanitizePath(text: string): string {
+	return replaceTabs(text).replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ");
+}
+
+function truncatePath(text: string, maxWidth: number, extensionWidth = 0): string {
+	const width = visibleWidth(text);
+	if (width <= maxWidth) return text;
+	if (maxWidth <= 0) return "";
+
+	const contentWidth = maxWidth - 1;
+	const tailWidth = Math.max(Math.floor(contentWidth / 2), extensionWidth < contentWidth ? extensionWidth : 0);
+	const head = sliceByColumn(text, 0, contentWidth - tailWidth, true);
+	const tail = sliceByColumn(text, width - tailWidth, tailWidth, true);
+	return `${head}…${tail}`;
 }
 
 const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(value, max));
@@ -44,7 +68,7 @@ export interface SelectListTruncatePrimaryContext {
 }
 
 export interface SelectListLayoutOptions {
-	presentation: "wrapped-prose" | "compact-with-selected-detail";
+	presentation: "wrapped-prose" | "compact-with-selected-detail" | "file-suggestions";
 	minPrimaryColumnWidth?: number;
 	maxPrimaryColumnWidth?: number;
 	truncatePrimary?: (context: SelectListTruncatePrimaryContext) => string;
@@ -66,8 +90,12 @@ export class SelectList implements Component, MouseRoutable {
 		private readonly theme: SelectListTheme,
 		private readonly layout: SelectListLayoutOptions,
 	) {
-		if (layout.presentation !== "wrapped-prose" && layout.presentation !== "compact-with-selected-detail") {
-			throw new TypeError("SelectList requires an explicit wrapped-prose or compact-with-selected-detail policy.");
+		if (
+			layout.presentation !== "wrapped-prose" &&
+			layout.presentation !== "compact-with-selected-detail" &&
+			layout.presentation !== "file-suggestions"
+		) {
+			throw new TypeError("SelectList requires an explicit presentation policy.");
 		}
 		this.#filteredItems = items;
 	}
@@ -127,7 +155,8 @@ export class SelectList implements Component, MouseRoutable {
 			return lines;
 		}
 
-		const primaryColumnWidth = this.#getPrimaryColumnWidth();
+		const { presentation } = this.layout;
+		const primaryColumnWidth = presentation === "compact-with-selected-detail" ? this.#getPrimaryColumnWidth() : 0;
 
 		// Calculate visible range with scrolling
 		const startIndex = Math.max(
@@ -142,9 +171,12 @@ export class SelectList implements Component, MouseRoutable {
 			if (!item) continue;
 
 			const isSelected = i === this.#selectedIndex;
-			const descriptionText = item.description ? sanitizeSingleLine(item.description) : undefined;
-			if (this.layout.presentation === "wrapped-prose") {
-				for (const rendered of this.#renderWrappedItem(item, isSelected, width, descriptionText)) {
+			if (presentation !== "compact-with-selected-detail") {
+				const itemLines =
+					presentation === "file-suggestions"
+						? this.#renderFileItem(item, isSelected, width)
+						: this.#renderWrappedItem(item, isSelected, width);
+				for (const rendered of itemLines) {
 					this.#hitRows[lines.length] = i;
 					lines.push(
 						!isSelected && i === this.#hoveredIndex && this.theme.hovered
@@ -155,6 +187,7 @@ export class SelectList implements Component, MouseRoutable {
 				continue;
 			}
 
+			const descriptionText = item.description ? sanitizeSingleLine(item.description) : undefined;
 			const rendered = this.#renderCompactItem(item, isSelected, width, descriptionText, primaryColumnWidth);
 			this.#hitRows[lines.length] = i;
 			lines.push(
@@ -272,17 +305,44 @@ export class SelectList implements Component, MouseRoutable {
 		return { line: prefix + truncatedValue, omitted };
 	}
 
-	#renderWrappedItem(
-		item: SelectItem,
-		isSelected: boolean,
-		width: number,
-		descriptionSingleLine: string | undefined,
-	): string[] {
+	#renderFileItem(item: SelectItem, isSelected: boolean, width: number): string[] {
+		const cursor = `${this.theme.symbols.cursor} `;
+		const indent = padding(visibleWidth(cursor));
+		const prefix = isSelected ? cursor : indent;
+		const contentWidth = width - indent.length;
+		if (contentWidth <= 0) {
+			const marker = truncateToWidth(prefix, Math.max(0, width), Ellipsis.Omit);
+			return [isSelected ? this.theme.selectedText(marker) : marker];
+		}
+
+		const name = sanitizePath(item.label || item.value);
+		const parent = item.description ? sanitizePath(item.description) : "";
+		const parentWidth = visibleWidth(parent);
+		const fitsInline = visibleWidth(name) + PRIMARY_COLUMN_GAP + parentWidth <= contentWidth;
+		const showBelow = isSelected && parentWidth > 0 && !fitsInline;
+		const inlineWidth = showBelow
+			? 0
+			: fitsInline
+				? parentWidth
+				: Math.max(0, Math.min(parentWidth, Math.floor(contentWidth / 3), contentWidth - PRIMARY_COLUMN_GAP - 1));
+		const extensionStart = name.lastIndexOf(".");
+		const extensionWidth = extensionStart > 0 && !name.endsWith("/") ? visibleWidth(name.slice(extensionStart)) : 0;
+		const labelWidth = inlineWidth > 0 ? contentWidth - PRIMARY_COLUMN_GAP - inlineWidth : contentWidth;
+		const label = prefix + truncatePath(name, labelWidth, extensionWidth);
+		const line = isSelected ? this.theme.selectedText(label) : label;
+		if (showBelow) {
+			return [line, indent + this.theme.description(truncatePath(parent, contentWidth))];
+		}
+		const context =
+			inlineWidth > 0 ? padding(PRIMARY_COLUMN_GAP) + this.theme.description(truncatePath(parent, inlineWidth)) : "";
+		return [line + context];
+	}
+
+	#renderWrappedItem(item: SelectItem, isSelected: boolean, width: number): string[] {
+		const description = item.description ? sanitizeSingleLine(item.description) : undefined;
 		const cursor = `${this.theme.symbols.cursor} `;
 		const prefixWidth = visibleWidth(cursor);
-		const content = descriptionSingleLine
-			? `${this.#getDisplayValue(item)} — ${descriptionSingleLine}`
-			: this.#getDisplayValue(item);
+		const content = description ? `${this.#getDisplayValue(item)} — ${description}` : this.#getDisplayValue(item);
 		return wrapTextWithAnsi(content, Math.max(1, width - prefixWidth - 2)).map((wrapped, index) => {
 			const prefix = index === 0 && isSelected ? cursor : padding(prefixWidth);
 			const line = `${prefix}${wrapped}`;
