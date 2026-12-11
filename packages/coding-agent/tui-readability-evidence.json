@@ -432,14 +432,14 @@
       "5564ba5a"
     ],
     "packages/coding-agent/src/modes/components/status-line.ts": [
-      "93c82b31",
-      "d8e992f8",
-      "5e0516ca",
-      "0187a740",
-      "ebc9959f",
-      "1ce39e6d",
-      "7dd3ab3e",
-      "4c1b9463"
+      "e1e521c0",
+      "657a1258",
+      "16ed2646",
+      "11e5d13c",
+      "e0feaf05",
+      "5a937076",
+      "0c6869de",
+      "5b9c2446"
     ],
     "packages/coding-agent/src/modes/components/transcript-notice.ts": [
       "93ef3925",
