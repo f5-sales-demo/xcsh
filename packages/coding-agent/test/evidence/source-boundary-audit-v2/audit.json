@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "5d1920f713733b2b63b5e84461eb739f8bb21609",
-  "fingerprint": "e29bc86294c55e467947bbf0e32d15eeeb8196b3d059eaa1c81d88d4b9b4da91",
+  "revision": "b5f50c19003ffb4a18a4a6d78cc3171e5bc68f3a",
+  "fingerprint": "e53b96dfa858daa6ef5840402bb5867efbd5f83cd5a130fa04f8d2d683ddc247",
   "counts": {
     "total": 256,
     "components": 111,
@@ -6920,7 +6920,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "reports",
-      "sha256": "93c82b31d8e992f85e0516ca0187a740ebc9959f1ce39e6d7dd3ab3e4c1b9463",
+      "sha256": "e1e521c0657a125816ed264611e5d13ce0feaf055a9370760c6869de5b9c2446",
       "exports": [
         "StatusLineComponent",
         "StatusLineSegmentOptions",
@@ -12857,6 +12857,7 @@
         "packages/coding-agent/test/interactive-mode-finish-pending.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
         "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
+        "packages/coding-agent/test/interactive-mode-status-line-resize.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-resolve-direct.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/api-spec-array-render.test.ts",
