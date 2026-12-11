@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "31a9f8107d86de5e518254fa6d6cd3819d500770",
+  "revision": "2c9eb8558f3b64bd13a0b2a6b0576611cefd06ef",
   "fingerprint": "8f59c10115fa9aea5a8f5d9373ccb75b9311721e27676713d3b303a38eb5012d",
   "counts": {
     "total": 253,
@@ -13184,6 +13184,7 @@
         "packages/coding-agent/test/model-registry.test.ts",
         "packages/coding-agent/test/model-selection-session.test.ts",
         "packages/coding-agent/test/model-selector-provider-tabs.test.ts",
+        "packages/coding-agent/test/model-selector-registry-integration.test.ts",
         "packages/coding-agent/test/modes/components/login-dialog.test.ts",
         "packages/coding-agent/test/modes/components/tree-selector-navigation.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-compact.test.ts",
