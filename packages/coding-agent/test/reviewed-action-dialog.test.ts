@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, expect, test, vi } from "bun:test";
-import { type Component, getKeybindings, setKeybindings } from "@f5-sales-demo/pi-tui";
+import { type Component, getKeybindings, setKeybindings, type Terminal, TUI } from "@f5-sales-demo/pi-tui";
 import { KeybindingsManager } from "../src/config/keybindings";
 import type { ActionReview } from "../src/modes/components/reviewed-action";
 import {
@@ -131,40 +131,69 @@ test("failed review presentation releases the execution guard for another attemp
 	expect(action.execute).not.toHaveBeenCalled();
 });
 
-test("shared reviews use a fullscreen overlay without replacing the draft or transcript", async () => {
-	let component: Component | undefined;
-	const hide = vi.fn();
-	const setFocus = vi.fn();
-	const showOverlay = vi.fn((value: Component) => {
-		component = value;
-		return { hide };
-	});
-	const ctx = {
-		ui: { terminal: { rows: 24 }, showOverlay, requestRender() {}, setFocus },
-		editor: { getText: () => "retained draft", setText: vi.fn() },
-		editorContainer: { clear: vi.fn(), addChild: vi.fn() },
-	} as unknown as InteractiveModeContext;
+test("a cancelled fullscreen review restores focus to the picker and preserves the draft", async () => {
+	const ui = new TUI({ columns: 80, rows: 24, hideCursor() {} } as Terminal);
+	vi.spyOn(ui, "requestRender").mockImplementation(() => {});
+	const editor = {
+		render: () => [],
+		invalidate() {},
+		focused: false,
+		getText: () => "retained draft",
+		setText: vi.fn(),
+	};
+	const picker = { render: () => [], invalidate() {}, focused: false };
+	const editorContainer = { clear: vi.fn(), addChild: vi.fn() };
+	const ctx = { ui, editor, editorContainer } as unknown as InteractiveModeContext;
 	const controller = new ExtensionUiController(ctx);
 	ctx.showHookCustom = controller.showHookCustom.bind(controller);
-	const pending = runReviewedAction(ctx, "mode", {
-		review,
-		resolve: async () => ({ review, target: true }),
-		execute: async () => {},
-	});
-	for (let i = 0; i < 100 && !component; i++) await Bun.sleep(1);
-	expect(setFocus).toHaveBeenCalledWith(component);
-	// Settle even when an implementation incorrectly embeds the review instead of opening an overlay.
-	const rendered =
-		component ??
-		((ctx.editorContainer.addChild as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as Component | undefined);
-	if (rendered) rendered.handleInput?.("\r");
-	await pending;
-	expect(showOverlay).toHaveBeenCalledWith(expect.anything(), { fullscreen: true });
-	expect(hide).toHaveBeenCalledTimes(1);
-	expect(ctx.editorContainer.clear).not.toHaveBeenCalled();
-	expect(ctx.editor.setText).not.toHaveBeenCalled();
-	expect(setFocus).toHaveBeenLastCalledWith(ctx.editor);
+	ui.setFocus(picker);
+	const execute = vi.fn(async () => {});
+	const pending = runReviewedAction(ctx, "mode", { review, resolve: async () => ({ review, target: true }), execute });
+	await Bun.sleep(0);
+
+	const overlay = ui.overlayStack[0];
+	expect(overlay?.options).toEqual({ fullscreen: true });
+	expect(picker.focused).toBe(false);
+	overlay.component.handleInput?.("\r");
+	expect(await pending).toBe("cancelled");
+	expect(ui.hasOverlay()).toBe(false);
+	expect(picker.focused).toBe(true);
+	expect(editor.focused).toBe(false);
+	expect(editorContainer.clear).not.toHaveBeenCalled();
+	expect(editor.setText).not.toHaveBeenCalled();
+	expect(execute).not.toHaveBeenCalled();
 });
+
+test("closing an embedded custom component restores the editor and its draft", async () => {
+	const ui = new TUI({ rows: 24 } as Terminal);
+	vi.spyOn(ui, "requestRender").mockImplementation(() => {});
+	const editor = {
+		render: () => [],
+		invalidate() {},
+		focused: false,
+		getText: () => "retained draft",
+		setText: vi.fn(),
+	};
+	const custom = { render: () => [], invalidate() {}, focused: false };
+	const editorContainer = { clear: vi.fn(), addChild: vi.fn() };
+	const ctx = { ui, editor, editorContainer } as unknown as InteractiveModeContext;
+	const controller = new ExtensionUiController(ctx);
+	ui.setFocus(editor);
+	const close = Promise.withResolvers<(value: boolean) => void>();
+	const pending = controller.showHookCustom<boolean>((_ui, _theme, _keys, done) => {
+		close.resolve(done);
+		return custom;
+	});
+	const done = await close.promise;
+	await Bun.sleep(0);
+	expect(custom.focused).toBe(true);
+	done(true);
+	expect(await pending).toBe(true);
+	expect(editor.focused).toBe(true);
+	expect(editorContainer.addChild).toHaveBeenLastCalledWith(editor);
+	expect(editor.setText).toHaveBeenCalledWith("retained draft");
+});
+
 test("internal revision snapshots are never rendered as user-facing review content", () => {
 	const privateReview = { ...review, revision: JSON.stringify({ internal: "SYNTHETIC_PRIVATE_SNAPSHOT" }) };
 	const dialog = new ReviewedActionDialog(

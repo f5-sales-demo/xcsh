@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "1a64210850b248a1a1a3e159d7d1b381256b6155",
-  "fingerprint": "9cef744850489be7a8cd6db82d7b55fd26063b43ada00270883496ea7adb1fa1",
+  "revision": "22b6abb3575dbb89b966a40e26346b235d311350",
+  "fingerprint": "c0ebf056f7fa5a315fb5ac1a30d5e7951b76d6974a201cc321fff2863c276646",
   "counts": {
     "total": 256,
     "components": 111,
@@ -8032,7 +8032,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "45ff78f1301665250745ade58c9817850803e8f8f6273893a52611a6cc9a0fcf",
+      "sha256": "6b3e48f6a51ffe2edc5eec6d08337bd2eb16084ead113dad51ed848ebcd5ffb2",
       "exports": [
         "ExtensionUiController"
       ],
