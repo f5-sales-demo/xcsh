@@ -30,7 +30,7 @@ the key against the project catalog. You can also set `ABLITERATION_API_KEY` or 
 `ABLIT_KEY`. When both are set, xcsh uses `ABLITERATION_API_KEY`. `/logout abliteration` removes
 the stored key. Clear the environment variables separately if you configured them.
 
-The **Abliteration** tab in `/model` shows one row per ready, unlocked model from your project.
+The **Abliteration** tab in `/model` shows one row per current model that is ready and unlocked in your project.
 Select a model to see its reasoning choices and selected connection. For a new choice, start
 with **High** for multi-step work. xcsh prefers the available active or saved connection, then
 **Standard · Chat Completions**. Open **Advanced connection options…** on the reasoning screen
@@ -38,14 +38,13 @@ to choose **Responses** for OpenAI Responses compatibility or **Messages** for n
 and input-token counting. The review shows the exact route and reasoning before you apply it.
 Use a provider-qualified model ID to select a route in the CLI.
 
-The four models below passed live checks on all three routes. [Abliteration model catalog](https://docs.abliteration.ai/models)
+The three current models below passed live checks on all three routes. [Abliteration model catalog](https://docs.abliteration.ai/models)
 
 | Model | Model ID | Input |
 | --- | --- | --- |
 | Abliterated Large v2 | `abliterated-model-large-v2` | Text |
 | Abliterated Large Flash | `abliterated-model-large-flash` | Text, images |
 | Abliterated Model | `abliterated-model` | Text, images |
-| Abliterated Large (deprecated) | `abliterated-model-large` | Text |
 
 | Route | API | Live web search |
 | --- | --- | --- |

@@ -8,6 +8,7 @@ import {
 	type AbliterationRoute,
 	abliterationFailure,
 	abliterationFetch,
+	isRetiredAbliterationModel,
 } from "../providers/abliteration";
 import type { Model } from "../types";
 import { isRecord } from "../utils";
@@ -36,7 +37,6 @@ function modelThinking(id: string, api: Model["api"]) {
 	}
 	if (id === "abliterated-model-large-flash")
 		return createThinkingConfig(["none", "low", "high", "max"], "effort", "high");
-	if (id === "abliterated-model-large") return createThinkingConfig(["none", "high", "max"], "effort", "high");
 	return createThinkingConfig(
 		api === "openai-responses"
 			? ["none", "minimal", "low", "medium", "high", "xhigh"]
@@ -51,6 +51,7 @@ function mapCatalogEntry(provider: AbliterationRoute, entry: unknown): Model | u
 	if (
 		typeof id !== "string" ||
 		!id ||
+		isRetiredAbliterationModel({ id, provider }) ||
 		!Array.isArray(input_modalities) ||
 		!input_modalities.includes("text") ||
 		typeof context_length !== "number" ||

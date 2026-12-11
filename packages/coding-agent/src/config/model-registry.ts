@@ -24,6 +24,7 @@ import {
 	googleVertexModelManagerOptions,
 	type ImageModel,
 	isAbliterationRoute,
+	isRetiredAbliterationModel,
 	kiroModelManagerOptions,
 	type Model,
 	type ModelManagerOptions,
@@ -1373,7 +1374,7 @@ export class ModelRegistry {
 	#applyProviderModelAllowlists(models: Model<Api>[]): Model<Api>[] {
 		return models.filter(model => {
 			const allowlist = this.#modelAllowlists.get(model.provider);
-			return !allowlist || allowlist.has(model.id);
+			return !isRetiredAbliterationModel(model) && (!allowlist || allowlist.has(model.id));
 		});
 	}
 

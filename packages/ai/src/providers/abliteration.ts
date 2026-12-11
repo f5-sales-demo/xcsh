@@ -18,7 +18,18 @@ export function isAbliterationRoute(provider: string): provider is AbliterationR
 	return Object.hasOwn(ABLITERATION_ROUTES, provider);
 }
 
-export function assertAbliterationModel(model: Pick<Model, "provider" | "api" | "baseUrl">): void {
+export function isRetiredAbliterationModel({ id, provider }: { id: string; provider?: string }): boolean {
+	return (
+		id.trim().toLowerCase() === "abliterated-model-large" &&
+		(provider === undefined || isAbliterationRoute(provider.toLowerCase()))
+	);
+}
+
+export function assertAbliterationModel(
+	model: Pick<Model, "provider" | "api" | "baseUrl"> & Partial<Pick<Model, "id">>,
+): void {
+	if (model.id !== undefined && isRetiredAbliterationModel({ id: model.id, provider: model.provider }))
+		throw new Error("Abliterated Large is retired.");
 	if (!isAbliterationRoute(model.provider)) throw new Error("Select a built-in Abliteration route.");
 	const route = ABLITERATION_ROUTES[model.provider];
 	if (model.api !== route.api || model.baseUrl.replace(/\/$/, "") !== route.baseUrl)
@@ -40,7 +51,6 @@ export function abliterationReasoning(
 		effort = ["minimal", "low"].includes(effort) ? "low" : ["xhigh", "max"].includes(effort) ? "max" : "high";
 	else if (modelId === "abliterated-model-large-flash")
 		effort = ["minimal", "low"].includes(effort) ? "low" : effort === "max" ? "max" : "high";
-	else if (modelId === "abliterated-model-large") effort = ["xhigh", "max"].includes(effort) ? "max" : "high";
 	else if (effort === "max" && (api === "openai-responses" || !api)) effort = "xhigh";
 	return { effort, hidden: false };
 }

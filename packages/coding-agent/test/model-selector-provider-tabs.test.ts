@@ -678,7 +678,6 @@ async function abliterationHarness(
 		providerAllowlist?: string[];
 		hidden?: string;
 		unavailable?: string[];
-		withoutLegacy?: boolean;
 		scoped?: string[];
 		search?: string;
 	} = {},
@@ -688,34 +687,32 @@ async function abliterationHarness(
 		["abliterated-model", "Abliterated Model"],
 		["abliterated-model-large-flash", "Abliterated Large Flash"],
 		["abliterated-model-large-v2", "Abliterated Large v2"],
-	]
-		.filter(([id]) => !options.withoutLegacy || id !== "abliterated-model-large")
-		.flatMap(([id, name]) =>
-			ABLITERATION_ROUTE_IDS.map(provider =>
-				model(provider, id, {
-					name,
-					api: ABLITERATION_ROUTES[provider].api,
-					input: id.endsWith("flash") || id === "abliterated-model" ? ["text", "image"] : ["text"],
-					contextWindow: id.endsWith("flash") ? 1_048_576 : 1_000_000,
-					cost: {
-						input: 0.5,
-						output: 2,
-						cacheRead: Number("0.0000001") * 1_000_000,
-						cacheWrite: 0.5,
-						pricingKnown: true,
-					},
-					visibility: options.hidden === `${provider}/${id}` ? "hide" : undefined,
-					reasoning: true,
-					thinking: createThinkingConfig(
-						provider === "abliteration-responses" && id === "abliterated-model"
-							? [ReasoningEffort.None, Effort.Low, Effort.High]
-							: [ReasoningEffort.None, Effort.Low, Effort.High, Effort.Max],
-						"effort",
-						id.endsWith("v2") ? Effort.Max : Effort.High,
-					),
-				}),
-			),
-		);
+	].flatMap(([id, name]) =>
+		ABLITERATION_ROUTE_IDS.map(provider =>
+			model(provider, id, {
+				name,
+				api: ABLITERATION_ROUTES[provider].api,
+				input: id.endsWith("flash") || id === "abliterated-model" ? ["text", "image"] : ["text"],
+				contextWindow: id.endsWith("flash") ? 1_048_576 : 1_000_000,
+				cost: {
+					input: 0.5,
+					output: 2,
+					cacheRead: Number("0.0000001") * 1_000_000,
+					cacheWrite: 0.5,
+					pricingKnown: true,
+				},
+				visibility: options.hidden === `${provider}/${id}` ? "hide" : undefined,
+				reasoning: true,
+				thinking: createThinkingConfig(
+					provider === "abliteration-responses" && id === "abliterated-model"
+						? [ReasoningEffort.None, Effort.Low, Effort.High]
+						: [ReasoningEffort.None, Effort.Low, Effort.High, Effort.Max],
+					"effort",
+					id.endsWith("v2") ? Effort.Max : Effort.High,
+				),
+			}),
+		),
+	);
 	const exact = (candidate: Model) => `${candidate.provider}/${candidate.id}`;
 	const unavailable = new Set(options.unavailable);
 	const registry = {
@@ -772,12 +769,7 @@ describe("Abliteration model picker", () => {
 					/^│\s*(?:❯ )?(Abliterated (?:Large v2|Large Flash|Model|Large · Legacy · deprecated))(?=\s{2,})/,
 				)?.[1] ?? [],
 		);
-		expect(names).toEqual([
-			"Abliterated Large v2",
-			"Abliterated Large Flash",
-			"Abliterated Model",
-			"Abliterated Large · Legacy · deprecated",
-		]);
+		expect(names).toEqual(["Abliterated Large v2", "Abliterated Large Flash", "Abliterated Model"]);
 		expect(rows().join("\n")).toContain("Coding and long text");
 		press("\x1b[B");
 		expect(rows().join("\n")).toContain("Screenshots and long text-and-image inputs");
@@ -823,10 +815,13 @@ describe("Abliteration model picker", () => {
 		expect(focus()).toContain("Maximum");
 	});
 
-	it("omits deprecated Large when the catalog no longer offers it", async () => {
-		const { rows } = await abliterationHarness({ withoutLegacy: true });
-		expect(rows().join("\n")).toContain("Abliterated Large v2");
-		expect(rows().join("\n")).not.toContain("Legacy · deprecated");
+	it("leaves an exact retired route search empty", async () => {
+		const { press, rows, onSelect } = await abliterationHarness({
+			search: "abliteration-messages/abliterated-model-large",
+		});
+		expect(rows().join("\n")).toContain("No matching models");
+		press("\r");
+		expect(onSelect).not.toHaveBeenCalled();
 	});
 
 	it("keeps the saved route and effort for that model", async () => {

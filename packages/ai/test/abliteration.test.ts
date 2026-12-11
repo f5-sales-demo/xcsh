@@ -1,4 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, vi } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
 	ABLITERATION_DEFAULT_MODEL,
 	ABLITERATION_ROUTE_IDS,
@@ -13,8 +16,10 @@ import {
 	type Effort,
 	type Model,
 	ReasoningEffort,
+	resolveProviderModels,
 	type ToolCall,
 	Type,
+	writeModelCache,
 } from "../src";
 import { canonicalizeOAuthProviderId } from "../src/utils/oauth/types";
 
@@ -80,6 +85,73 @@ function modelFor(route: AbliterationRoute) {
 	};
 	return model;
 }
+
+test("excludes retired Abliterated Large from all live project catalogs", async () => {
+	const activeIds = ["abliterated-model", "abliterated-model-large-flash", ABLITERATION_DEFAULT_MODEL];
+	const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(
+		Object.assign(
+			async () =>
+				Response.json({
+					data: [...activeIds, "abliterated-model-large"].map(id => ({
+						id,
+						display_name: id,
+						input_modalities: ["text"],
+						context_length: 100_000,
+						max_output_length: 4_000,
+						is_ready: true,
+						access: { available: true, locked: false },
+					})),
+				}),
+			{ preconnect: fetch.preconnect },
+		),
+	);
+	try {
+		for (const route of ABLITERATION_ROUTE_IDS) {
+			const catalog = await abliterationModelManagerOptions(route, syntheticKey).fetchDynamicModels?.();
+			expect(catalog?.map(model => model.id)).toEqual(activeIds);
+		}
+	} finally {
+		fetchMock.mockRestore();
+	}
+});
+
+test("discards retired Abliteration entries from an older project cache on every route", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "xcsh-retired-abliteration-"));
+	try {
+		const cacheDbPath = join(dir, "models.db");
+		for (const route of ABLITERATION_ROUTE_IDS) {
+			const options = abliterationModelManagerOptions(route, syntheticKey);
+			const supported = modelFor(route);
+			writeModelCache(
+				options.cacheNamespace!,
+				Date.now(),
+				[{ ...supported, id: "abliterated-model-large" }, supported],
+				true,
+				cacheDbPath,
+			);
+			const cached = await resolveProviderModels({ ...options, cacheDbPath }, "offline");
+			expect(cached.models.map(model => model.id)).toEqual([ABLITERATION_DEFAULT_MODEL]);
+		}
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("rejects direct requests for retired Abliterated Large before network access", async () => {
+	let requests = 0;
+	for (const route of ABLITERATION_ROUTE_IDS) {
+		await expect(
+			completeSimple({ ...modelFor(route), id: "abliterated-model-large" }, context, {
+				apiKey: syntheticKey,
+				fetch: async () => {
+					requests++;
+					return new Response(null, { status: 404 });
+				},
+			}),
+		).rejects.toThrow(/retired/i);
+	}
+	expect(requests).toBe(0);
+});
 
 function sse(frames: Array<Record<string, unknown>>, eventNames: boolean, done = false): Response {
 	const body = frames
