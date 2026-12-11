@@ -133,6 +133,8 @@ export interface ContextChangeEntry extends SessionEntryBase {
 	source?: "local" | "global";
 	/** Tenant derived from the active context's apiUrl. */
 	tenant: string;
+	/** Tenant endpoint origin. Older logs record only the tenant label. */
+	origin?: string;
 	/** Effective namespace from the applied context, or environment when no context is applied. */
 	namespace: string;
 }
@@ -293,6 +295,8 @@ export interface SessionContext {
 	activeContextSource?: "local" | "global";
 	/** Active context tenant from the last context_change entry, or undefined if none. */
 	activeContextTenant?: string;
+	activeContextOrigin?: string;
+	activeContextNamespace?: string;
 	/** Names of TTSR rules that have been injected this session */
 	injectedTtsrRules: string[];
 	/** Active tool names restored for generalized progressive loading. */
@@ -640,6 +644,8 @@ export function buildSessionContext(
 	let activeContextName: string | undefined;
 	let activeContextSource: "local" | "global" | undefined;
 	let activeContextTenant: string | undefined;
+	let activeContextOrigin: string | undefined;
+	let activeContextNamespace: string | undefined;
 	let compaction: CompactionEntry | null = null;
 	const injectedTtsrRulesSet = new Set<string>();
 	let selectedToolNames: string[] = [];
@@ -663,6 +669,8 @@ export function buildSessionContext(
 			activeContextName = entry.contextName;
 			activeContextSource = entry.source ?? "global";
 			activeContextTenant = entry.tenant;
+			activeContextOrigin = entry.origin;
+			activeContextNamespace = entry.namespace;
 		} else if (entry.type === "service_tier_change") {
 			serviceTier = entry.serviceTier ?? undefined;
 		} else if (entry.type === "message" && entry.message.role === "assistant") {
@@ -802,6 +810,8 @@ export function buildSessionContext(
 		activeContextName,
 		activeContextSource,
 		activeContextTenant,
+		activeContextOrigin,
+		activeContextNamespace,
 		injectedTtsrRules,
 		selectedToolNames,
 		hasPersistedToolSelection,
@@ -2175,6 +2185,10 @@ export class SessionManager {
 		});
 	}
 
+	hasPersistedSessionFile(): boolean {
+		return this.#flushed;
+	}
+
 	isPersisted(): boolean {
 		return this.persist;
 	}
@@ -2925,6 +2939,7 @@ export class SessionManager {
 		tenant: string,
 		namespace: string,
 		source: "local" | "global" = "global",
+		origin?: string,
 	): string {
 		const entry: ContextChangeEntry = {
 			type: "context_change",
@@ -2934,6 +2949,7 @@ export class SessionManager {
 			contextName,
 			source,
 			tenant,
+			origin,
 			namespace,
 		};
 		this.#appendEntry(entry);
@@ -3642,6 +3658,33 @@ export class SessionManager {
 		} catch {
 			return [];
 		}
+	}
+
+	/** Read context history without opening or rewriting other sessions. */
+	static async findLatestContextChange(
+		cwd: string,
+		sessionDirs: readonly string[],
+		excludeFile?: string,
+		storage: SessionStorage = new FileSessionStorage(),
+	): Promise<ContextChangeEntry | undefined> {
+		let latest: ContextChangeEntry | undefined;
+		let latestTimestamp = Number.NEGATIVE_INFINITY;
+		for (const dir of new Set(sessionDirs.map(resolveEquivalentPath))) {
+			for (const file of storage.listFilesSync(dir, "*.jsonl").sort()) {
+				if (excludeFile && resolveEquivalentPath(file) === resolveEquivalentPath(excludeFile)) continue;
+				const entries = await loadEntriesFromFile(file, storage).catch(() => []);
+				const header = entries[0];
+				if (header?.type !== "session" || !sessionCwdMatches(header.cwd, cwd)) continue;
+				for (const entry of entries) {
+					if (entry.type !== "context_change") continue;
+					const timestamp = Date.parse(entry.timestamp);
+					if (timestamp < latestTimestamp || !Number.isFinite(timestamp)) continue;
+					latest = entry;
+					latestTimestamp = timestamp;
+				}
+			}
+		}
+		return latest;
 	}
 
 	/** List one resume scope without looking outside an explicitly supplied store. */

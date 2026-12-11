@@ -26,6 +26,20 @@ describe("context picker", () => {
 		picker.handleInput("\r");
 		expect(result).toEqual({ target: { name: "demo", source: "global" }, action: "activate" });
 	});
+	it("marks the historical source without moving the current focus", () => {
+		let result: unknown;
+		const picker = new ContextPicker(choices, null, value => {
+			result = value;
+		});
+		const before = picker.state;
+		picker.setSuggestedTarget({ name: "demo", source: "global" });
+		const output = Bun.stripANSI(picker.render(120).join("\n"));
+		expect(output).toContain("demo · global · From an earlier session");
+		expect(output).not.toContain("demo · local · From an earlier session");
+		expect(picker.state).toEqual(before);
+		picker.handleInput("\r");
+		expect(result).toEqual({ target: { name: "demo", source: "local" }, action: "activate" });
+	});
 	it("filters endpoint, retains identity across refresh, and opens actions", () => {
 		let result: unknown;
 		const picker = new ContextPicker(choices, null, value => {

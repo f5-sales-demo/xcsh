@@ -171,6 +171,8 @@ export interface CreateAgentSessionOptions {
 	/** Named F5 XC context to bind explicitly for this session. */
 	contextName?: string;
 	contextSource?: "local" | "global";
+	/** Startup context policy for an interactive terminal launch. */
+	interactiveStartup?: "fresh" | "restore";
 	/** Manager-provided tenant binding. Default: XCSH_SESSION_TENANT. */
 	sessionTenant?: string;
 	/** Spawns to allow. Default: "*" */
@@ -281,6 +283,9 @@ export interface CreateAgentSessionResult {
 	setToolUIContext: (uiContext: ExtensionUIContext, hasUI: boolean) => void;
 	/** Warning if session was restored with a different model than saved */
 	modelFallbackMessage?: string;
+	/** A previously selected startup target could not be restored. */
+	startupContextUnavailable?: boolean;
+	startupContextValidation?: Promise<import("./services/xcsh-context").TokenValidationResult>;
 	/** LSP servers detected for startup; warmup may continue in the background */
 	lspServers?: LspStartupServerInfo[];
 	/** Shared event bus for tool/extension communication */
@@ -684,13 +689,87 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		return hasKey;
 	};
 
+	const storedSessionContext = logger.time("loadSessionContext", () => sessionManager.buildSessionContext());
+
+	let contextServiceRef: typeof import("./services/xcsh-context").ContextService | null = null;
+	let startupContextUnavailable = false;
+	let startupContextValidation: CreateAgentSessionResult["startupContextValidation"];
+	try {
+		const { ContextService } = await import("./services/xcsh-context");
+		const svc = ContextService.instance;
+		contextServiceRef = ContextService;
+		const { resolveAutoBind, chooseSessionContext, activateTenantContext, shouldRunSessionContextBootstrap } =
+			await import("./services/session-context-binding");
+		if (
+			!currentContextExecution() &&
+			shouldRunSessionContextBootstrap({ XCSH_WORKER_SPARE: process.env.XCSH_WORKER_SPARE })
+		) {
+			const bound = storedSessionContext.activeContextName;
+			const tenantKey = options.sessionTenant ?? process.env.XCSH_SESSION_TENANT;
+			const explicit = options.contextName
+				? { name: options.contextName, source: options.contextSource ?? "global" }
+				: undefined;
+			if (options.interactiveStartup && (explicit || !tenantKey)) {
+				const { activateInteractiveStartupContext } = await import("./services/directory-context");
+				const restored = options.interactiveStartup === "restore" ? storedSessionContext : undefined;
+				const remembered =
+					!explicit && !restored && sessionManager.isPersisted()
+						? settings.getStorage()?.getDirectoryContext(cwd)
+						: undefined;
+				startupContextUnavailable = !(await activateInteractiveStartupContext(svc, cwd, {
+					explicit,
+					restored,
+					remembered,
+				}));
+				if (svc.activeTarget) {
+					startupContextValidation = svc.validateToken().catch(error => {
+						logger.debug("Startup context validation failed", { error: String(error) });
+						return { status: "unknown" };
+					});
+				}
+			} else if (explicit) {
+				await svc.activate(explicit, undefined, cwd);
+				await svc.validateToken();
+			} else if (tenantKey) {
+				await activateTenantContext(tenantKey, bound);
+			} else {
+				const contexts = await svc.listContexts();
+				const folderContext = await svc.resolveFolderContextName(cwd);
+				const choice = chooseSessionContext(
+					bound,
+					resolveAutoBind({ kind: "cli", availableContexts: contexts.map(c => c.name), folderContext }),
+				);
+				if ("activate" in choice) {
+					await svc.activate(
+						{
+							name: choice.activate,
+							source: bound
+								? (storedSessionContext.activeContextSource ?? "global")
+								: folderContext
+									? "local"
+									: "global",
+						},
+						undefined,
+						cwd,
+					);
+					await svc.validateToken();
+				}
+			}
+		}
+	} catch (error) {
+		if (options.contextName) throw error;
+		if (contextServiceRef) {
+			logger.warn("xcsh: session context bootstrap could not fully activate", { error: String(error) });
+		}
+	}
+
 	// Load and create secret obfuscator early so resumed session state and prompt warnings
 	// reflect actual loaded secrets, not just the setting toggle.
 	// Env-based secrets are always collected (hardcoded masking — no opt-in required).
 	// File-based secrets (secrets.yml) remain opt-in behind the secrets.enabled setting.
 	let obfuscator: SecretObfuscator | undefined;
 	{
-		// Collect context-sensitive values (context loads before session in main.ts).
+		// The selected startup context is already applied.
 		let contextSensitiveValues: string[] | undefined;
 		try {
 			const { ContextService } = await import("./services/xcsh-context");
@@ -720,21 +799,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	}
 	const secretsEnabled = obfuscator?.hasSecrets() === true;
 
-	// Capture ContextService reference for sync consumers (e.g., InternalDocsProtocolHandler's
-	// getContextStatus getter below). Null when ContextService isn't available (SDK consumers, tests).
-	let contextServiceRef: typeof import("./services/xcsh-context").ContextService | null = null;
 	let knowledgeServiceRef: typeof import("./services/xcsh-knowledge").KnowledgeService | null = null;
-
-	// Capture ContextService reference for sync consumers (rebuildSystemPrompt context resolution,
-	// InternalDocsProtocolHandler getContextStatus). The context-change listener itself is
-	// registered later, atomically with its addDisposeHook cleanup, AFTER session construction
-	// succeeds — registering it here would leak on createAgentSession failures.
-	try {
-		const { ContextService } = await import("./services/xcsh-context");
-		contextServiceRef = ContextService;
-	} catch {
-		// ContextService not available (SDK consumers, tests). Skip.
-	}
 	try {
 		const { KnowledgeService } = await import("./services/xcsh-knowledge");
 		const { getXCSHConfigDir } = await import("@f5-sales-demo/pi-utils");
@@ -747,89 +812,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		// KnowledgeService not available — skip.
 	}
 
-	// Check if session has existing data to restore
-	const existingSession = logger.time("loadSessionContext", () =>
-		deobfuscateSessionContext(sessionManager.buildSessionContext(), obfuscator),
-	);
-
-	// --- Session-scoped context bootstrap ------------------------------------
-	// No context is auto-loaded at startup. The session decides: a RESUMED session
-	// re-activates the context recorded in its context_change log; a NEW session
-	// smart-auto-binds (folder-local, else the single context, else ask). Loading
-	// is via the existing activate(); auth is validated but never blocks resume.
-	try {
-		const { ContextService } = await import("./services/xcsh-context");
-		const { resolveAutoBind, chooseSessionContext, activateTenantContext, shouldRunSessionContextBootstrap } =
-			await import("./services/session-context-binding");
-		const svc = ContextService.instance; // inited in main.ts (throws for SDK/tests → caught)
-		// A pre-warmed spare (XCSH_WORKER_SPARE=1) skips the bootstrap entirely and
-		// stays contextless until its IPC bind activates the correct tenant — see
-		// shouldRunSessionContextBootstrap. Cold workers and interactive CLI are
-		// unchanged (they have no spare marker).
-		if (
-			!currentContextExecution() &&
-			shouldRunSessionContextBootstrap({
-				XCSH_API_URL: process.env.XCSH_API_URL,
-				XCSH_WORKER_SPARE: process.env.XCSH_WORKER_SPARE,
-			})
-		) {
-			const bound = existingSession.activeContextName; // resumed binding, if any
-			const tenantKey = options.sessionTenant ?? process.env.XCSH_SESSION_TENANT;
-			if (options.contextName) {
-				await svc.activate(
-					{ name: options.contextName, source: options.contextSource ?? "global" },
-					undefined,
-					cwd,
-				); // fires onContextChange → records context_change
-				await svc.validateToken();
-			} else if (tenantKey) {
-				// Extension worker: match a context to this worker's tenant (shared with pool late-bind).
-				try {
-					await activateTenantContext(tenantKey, bound);
-				} catch (err) {
-					// Context deleted since last use, or auth failed → surface, never block.
-					logger.warn("xcsh: session context bootstrap could not fully activate", {
-						tenantKey,
-						error: String(err),
-					});
-				}
-			} else {
-				const contexts = await svc.listContexts();
-				const available = contexts.map(c => c.name);
-				const folderContext = await svc.resolveFolderContextName(cwd);
-				const autoBind = resolveAutoBind({ kind: "cli", availableContexts: available, folderContext });
-				const choice = chooseSessionContext(bound, autoBind);
-				if ("activate" in choice) {
-					try {
-						await svc.activate(
-							{
-								name: choice.activate,
-								source: bound
-									? (existingSession.activeContextSource ?? "global")
-									: folderContext
-										? "local"
-										: "global",
-							},
-							undefined,
-							cwd,
-						); // fires onContextChange → records context_change
-						await svc.validateToken(); // authenticate; non-blocking
-					} catch (err) {
-						// Context deleted since last use, or auth failed → surface, never block.
-						logger.warn("xcsh: session context bootstrap could not fully activate", {
-							context: choice.activate,
-							error: String(err),
-						});
-					}
-				}
-				// choice.needsSelection / choice.none → leave unbound; the /context status
-				// line and tools already prompt "run /context activate".
-			}
-		}
-	} catch (error) {
-		if (options.contextName) throw error;
-		// ContextService not initialized (SDK consumers / tests) — skip bootstrap.
-	}
+	const existingSession = deobfuscateSessionContext(storedSessionContext, obfuscator);
+	const knowledgeRefresh = knowledgeServiceRef?.instance.getOrRefreshIndex();
 
 	const existingBranch = logger.time("getSessionBranch", () => sessionManager.getBranch());
 	const hasExistingSession = existingBranch.length > 0;
@@ -1631,24 +1615,9 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				// ContextService not available or not initialized — leave contextForPrompt undefined.
 			}
 
-			let knowledgeTopics: string | undefined;
-			try {
-				if (knowledgeServiceRef) {
-					const svc = knowledgeServiceRef.instance;
-					let cached = svc.getIndex();
-					if (!cached) {
-						await svc.getOrRefreshIndex();
-						cached = svc.getIndex();
-					} else {
-						void svc.getOrRefreshIndex();
-					}
-					if (cached) {
-						knowledgeTopics = svc.getTopicSummary() || undefined;
-					}
-				}
-			} catch {
-				// KnowledgeService not available — leave undefined.
-			}
+			const knowledgeService = knowledgeServiceRef?.instance;
+			if (!options.interactiveStartup && !knowledgeService?.getIndex()) await knowledgeRefresh;
+			const knowledgeTopics = knowledgeService?.getTopicSummary() || undefined;
 
 			let contextSkillDirs: string[] | undefined;
 			let contextIncludeSkills: string[] | undefined;
@@ -1964,21 +1933,21 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				sessionManager.appendModelChange(`${model.provider}/${model.id}`);
 			}
 			sessionManager.appendThinkingLevelChange(thinkingLevel);
-			// Save active context (if any) so resumed sessions know their platform context.
-			try {
-				const { ContextService } = await import("./services/xcsh-context");
-				const status = ContextService.instance?.getStatus();
-				if (status?.isConfigured && status.activeContextName && status.activeContextTenant) {
-					sessionManager.appendContextChange(
-						status.activeContextName,
-						status.activeContextTenant,
-						status.activeContextNamespace ?? "default",
-						status.activeContextSource,
-					);
-				}
-			} catch {
-				// ContextService not available (SDK consumers, tests). Skip.
+		}
+		// Persist the applied startup selection on new sessions and explicit overrides.
+		try {
+			const status = contextServiceRef?.instance.getStatus();
+			if ((!hasExistingSession || options.contextName) && status?.activeContextName && status.activeContextTenant) {
+				sessionManager.appendContextChange(
+					status.activeContextName,
+					status.activeContextTenant,
+					status.activeContextNamespace ?? "default",
+					status.activeContextSource,
+					status.activeContextUrl ?? undefined,
+				);
 			}
+		} catch {
+			// ContextService is optional for SDK consumers.
 		}
 
 		session = new AgentSession({
@@ -2036,11 +2005,14 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			// Seed from current state so re-activating the same context, or firing for env-only
 			// mutations, does not produce a spurious "Context switched" directive.
 			const seedStatus = service.instance.getStatus();
-			let lastEmittedContext: { name: string; namespace: string; source?: "local" | "global" } | undefined =
+			let lastEmittedContext:
+				| { name: string; namespace: string; source?: "local" | "global"; origin: string | null }
+				| undefined =
 				seedStatus.activeContextName && seedStatus.activeContextTenant
 					? {
 							name: seedStatus.activeContextName,
 							source: seedStatus.activeContextSource,
+							origin: seedStatus.activeContextUrl,
 							namespace: seedStatus.activeContextNamespace ?? "default",
 						}
 					: undefined;
@@ -2085,6 +2057,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 						!lastEmittedContext ||
 						currentName !== lastEmittedContext.name ||
 						currentStatus.activeContextSource !== lastEmittedContext.source ||
+						currentStatus.activeContextUrl !== lastEmittedContext.origin ||
 						currentNamespace !== lastEmittedContext.namespace;
 					if (!changed) return;
 
@@ -2094,6 +2067,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 						currentTenant,
 						currentNamespace,
 						currentStatus.activeContextSource,
+						currentStatus.activeContextUrl ?? undefined,
 					);
 
 					// Push a custom_message into BOTH agent.state.messages AND the session log so
@@ -2101,8 +2075,11 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 					// streaming vs non-streaming correctly (queues via steer/followUp/nextTurn
 					// when a turn is in flight).
 					const nameChanged = !lastEmittedContext || currentName !== lastEmittedContext.name;
-					const selectionChanged = nameChanged || currentStatus.activeContextSource !== lastEmittedContext?.source;
-					const prefix = nameChanged
+					const selectionChanged =
+						nameChanged ||
+						currentStatus.activeContextSource !== lastEmittedContext?.source ||
+						currentStatus.activeContextUrl !== lastEmittedContext?.origin;
+					const prefix = selectionChanged
 						? `[Context switched to ${currentName}]`
 						: `[F5 XC namespace changed to ${currentNamespace}]`;
 					void session.sendCustomMessage(
@@ -2121,6 +2098,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 						name: currentName,
 						namespace: currentNamespace,
 						source: currentStatus.activeContextSource,
+						origin: currentStatus.activeContextUrl,
 					};
 					if (!session.isStreaming && !session.isRetrying) void session.refreshBaseSystemPrompt();
 					// Namespace selection is local. Keep cached authentication and notify the
@@ -2135,7 +2113,11 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 							const { status: authStatus, latencyMs } = await service.instance.validateToken({
 								timeoutMs: 5000,
 							});
-							if (service.instance.getStatus().activationGeneration !== activationGeneration) return;
+							if (
+								session.isDisposing ||
+								service.instance.getStatus().activationGeneration !== activationGeneration
+							)
+								return;
 							const qualifier =
 								authStatus === "connected"
 									? `connected${latencyMs ? ` (${latencyMs}ms)` : ""}`
@@ -2307,6 +2289,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			extensionsResult,
 			setToolUIContext,
 			modelFallbackMessage,
+			startupContextUnavailable,
+			startupContextValidation,
 			lspServers,
 			eventBus,
 		};

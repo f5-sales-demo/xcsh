@@ -51,7 +51,17 @@ describe("Terminal response filtering — no gibberish in editor", () => {
 		return { terminal, writes, received };
 	}
 
-	describe("race condition: responses arriving before settling period", () => {
+	it("delivers keystrokes and bracketed paste immediately while filtering probe replies", () => {
+		const { terminal, received } = setupTerminal();
+		try {
+			process.stdin.emit("data", "x\x1b[?0u\x1b[200~paste\x1b[201~\x1b]11;rgb:158e/193a/1e75\x07\x1b[?1;2c");
+			expect(received).toEqual(["x", "\x1b[200~paste\x1b[201~"]);
+		} finally {
+			terminal.stop();
+		}
+	});
+
+	describe("responses arriving during the handshake", () => {
 		it("Kitty response arriving at 10ms is blocked", () => {
 			const { terminal, received } = setupTerminal();
 
@@ -106,7 +116,7 @@ describe("Terminal response filtering — no gibberish in editor", () => {
 		});
 	});
 
-	describe("normal operation: responses arriving after settling period", () => {
+	describe("responses arriving after the initial handshake", () => {
 		it("Kitty response after settling is still blocked", () => {
 			const { terminal, received } = setupTerminal();
 
@@ -142,7 +152,7 @@ describe("Terminal response filtering — no gibberish in editor", () => {
 		});
 	});
 
-	describe("real keystrokes pass through after settling", () => {
+	describe("real keystrokes pass through", () => {
 		it("reports focus transitions without forwarding control sequences as input", () => {
 			const { terminal, received, writes } = setupTerminal();
 			const focus: boolean[] = [];

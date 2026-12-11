@@ -420,6 +420,8 @@ export class Editor implements Component, Focusable {
 	// Debounce timer for autocomplete updates
 	#autocompleteTimeout?: NodeJS.Timeout;
 
+	/** Return false to retain the full draft when a submission arrives too early. */
+	onSubmitAttempt?: () => boolean;
 	onSubmit?: (text: string) => void;
 	onAltEnter?: (text: string) => void;
 	onChange?: (text: string) => void;
@@ -1315,8 +1317,7 @@ export class Editor implements Component, Focusable {
 			(data === "\n" && data.length === 1) // Shift+Enter from iTerm2 mapping
 		) {
 			if (this.#shouldSubmitOnBackslashEnter(data, kb)) {
-				this.#handleBackspace();
-				this.#submitValue();
+				this.#submitValue(true);
 				return;
 			}
 			this.#addNewLine();
@@ -2035,7 +2036,9 @@ export class Editor implements Component, Focusable {
 		return this.#state.cursorCol > 0 && currentLine[this.#state.cursorCol - 1] === "\\";
 	}
 
-	#submitValue(): void {
+	#submitValue(removeTrailingBackslash = false): void {
+		if (this.onSubmitAttempt?.() === false) return;
+		if (removeTrailingBackslash) this.#handleBackspace();
 		this.#resetKillSequence();
 		this.#submittedSnapshot = this.getSnapshot();
 		let text = this.#submittedSnapshot.text;
