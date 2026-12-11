@@ -36,6 +36,7 @@ export interface HookSelectorOptions {
 	onExternalEditor?: () => void;
 	helpText?: string;
 	searchable?: boolean;
+	confirmationMessage?: string;
 }
 
 export class HookSelectorComponent extends Container {
@@ -85,6 +86,7 @@ export class HookSelectorComponent extends Container {
 		const rows = this.opts?.tui?.terminal?.rows || process.stdout.rows || 24;
 		const inner = selectorFrameContentWidth(width);
 		const searchable = this.opts?.searchable !== false;
+		const confirmation = this.opts?.confirmationMessage !== undefined;
 		const filtered = this.#filtered();
 		const position = filtered.indexOf(this.#selected);
 		this.#visible = Math.max(1, Math.min(this.opts?.maxVisible ?? 12, rows - (searchable ? 14 : 6)));
@@ -92,12 +94,14 @@ export class HookSelectorComponent extends Container {
 		const visible = filtered.slice(start, start + this.#visible);
 		const question = wrapTextWithAnsi(this.title, inner);
 		const selected = this.options[this.#selected] ?? "";
-		const detailText = [
-			...(question.length > 2 ? [this.title] : []),
-			...(selected.includes("\n") || visibleWidth(selected) > inner - 2 ? [selected] : []),
-		].join("\n");
+		const detailText =
+			this.opts?.confirmationMessage ??
+			[
+				...(question.length > 2 ? [this.title] : []),
+				...(selected.includes("\n") || visibleWidth(selected) > inner - 2 ? [selected] : []),
+			].join("\n");
 		const details = detailText ? wrapTextWithAnsi(detailText, inner) : [];
-		this.#capacity = Math.max(1, rows - visible.length - 11);
+		this.#capacity = Math.max(1, rows - visible.length - (confirmation ? 9 : 11));
 		this.#detailLength = details.length;
 		this.#offset = Math.min(this.#offset, Math.max(0, details.length - this.#capacity));
 		const lines = selectorFrame(
@@ -112,11 +116,13 @@ export class HookSelectorComponent extends Container {
 			details.slice(this.#offset, this.#offset + this.#capacity),
 			[
 				...(this.#remaining === undefined ? [] : [`Closes after ${this.#remaining}s idle`]),
-				...(searchable
-					? [selectorNavigationHint(), selectorCancelHint(this.#search.getValue() ? "clear search" : "back")]
-					: [
-							`${selectorKeys("up")}/${selectorKeys("down")}: move · ${selectorKeys("confirm")}: select · ${selectorCancelHint("close")}`,
-						]),
+				...(confirmation
+					? [selectorCancelHint("cancel")]
+					: searchable
+						? [selectorNavigationHint(), selectorCancelHint(this.#search.getValue() ? "clear search" : "back")]
+						: [
+								`${selectorKeys("up")}/${selectorKeys("down")}: move · ${selectorKeys("confirm")}: select · ${selectorCancelHint("close")}`,
+							]),
 				...((this.opts?.onLeft || this.opts?.onRight) && !this.opts?.helpText ? ["Tab/Shift+Tab: section"] : []),
 				...(details.length > this.#capacity || filtered.length > this.#visible
 					? [
@@ -142,6 +148,11 @@ export class HookSelectorComponent extends Container {
 	routeMouse(event: SgrMouseEvent, row: number, _col: number): void {
 		if (this.#closed || event.release) return;
 		if (event.wheel !== null) {
+			if (this.opts?.confirmationMessage !== undefined) {
+				this.#scrollDetails(Math.sign(event.wheel));
+				this.opts.tui?.requestRender();
+				return;
+			}
 			const filtered = this.#filtered();
 			const next = Math.max(
 				0,
@@ -159,6 +170,9 @@ export class HookSelectorComponent extends Container {
 		this.#closed = true;
 		this.dispose();
 		this.onSelect(this.options[index]);
+	}
+	#scrollDetails(delta: number): void {
+		this.#offset = Math.max(0, Math.min(this.#detailLength - this.#capacity, this.#offset + delta));
 	}
 	handleInput(data: string): void {
 		if (this.#closed) return;
@@ -178,7 +192,7 @@ export class HookSelectorComponent extends Container {
 		} else if (matchesSelectorKey(data, "up") || matchesSelectorKey(data, "down")) {
 			const next = Math.max(0, Math.min(filtered.length - 1, position + (matchesSelectorKey(data, "up") ? -1 : 1)));
 			this.#selected = filtered[next] ?? -1;
-			this.#offset = 0;
+			if (this.opts?.confirmationMessage === undefined) this.#offset = 0;
 		} else if (matchesSelectorKey(data, "confirm")) {
 			if (filtered.includes(this.#selected)) {
 				this.#closed = true;
@@ -188,11 +202,8 @@ export class HookSelectorComponent extends Container {
 		} else if (matchesSelectorKey(data, "pageDown") || matchesSelectorKey(data, "pageUp")) {
 			const direction = matchesSelectorKey(data, "pageDown") ? 1 : -1;
 			if (this.#detailLength > this.#capacity) {
-				this.#offset = Math.max(
-					0,
-					Math.min(this.#detailLength - this.#capacity, this.#offset + direction * this.#capacity),
-				);
-			} else {
+				this.#scrollDetails(direction * this.#capacity);
+			} else if (this.opts?.confirmationMessage === undefined) {
 				this.#selected =
 					filtered[Math.max(0, Math.min(filtered.length - 1, position + direction * this.#visible))] ?? -1;
 				this.#offset = 0;

@@ -143,6 +143,37 @@ describe("HookSelectorComponent", () => {
 			["end", "confirm"],
 		]);
 	});
+	it("confirmation keeps both choices visible and pages the review without searching or activating", async () => {
+		const terminal = { rows: 20 };
+		const hide = vi.fn();
+		const ctx = {
+			ui: { terminal, requestRender() {}, showOverlay: () => ({ hide }) },
+			session: { notifyUserPrompt() {}, userInteractions: new UserInteractions() },
+		} as unknown as InteractiveModeContext;
+		const controller = new ExtensionUiController(ctx);
+		const message = ["Org synthetic", "Record synthetic-1", ...Array(14).fill("Proposed value"), "Final value"].join(
+			"\n",
+		);
+		const pending = controller.showHookConfirm("Update record?", message);
+		const prompt = ctx.hookSelector!;
+		const render = (width: number) => Bun.stripANSI(prompt.render(width).join("\n"));
+		expect(ctx.session.userInteractions.pending()[0].title).toContain("Final value");
+		expect(render(60).match(/Update record\?/g)).toHaveLength(1);
+		expect(render(60)).toContain("Org synthetic");
+		expect(render(60)).toContain("Record synthetic-1");
+		prompt.handleInput("Yes");
+		expect(render(60)).toMatch(/\bNo\b[\s\S]*\bYes\b/);
+		expect(render(60)).not.toContain("of 2 options");
+		expect(render(60)).not.toContain("Final value");
+		for (let page = 0; page < 5; page++) prompt.handleInput("\x1b[6~");
+		expect(render(40)).toContain("Final value");
+		expect(render(40)).toMatch(/\bNo\b[\s\S]*\bYes\b/);
+		expect(hide).not.toHaveBeenCalled();
+		prompt.handleInput("\x1b");
+		expect(await pending).toBe(false);
+		expect(hide).toHaveBeenCalledTimes(1);
+		expect(ctx.hookSelector).toBeUndefined();
+	});
 	it("extension confirmation forwards cancellation options and fails closed on abort", async () => {
 		const notifyUserPrompt = vi.fn();
 		const ctx = {
