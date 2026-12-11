@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "22b6abb3575dbb89b966a40e26346b235d311350",
-  "fingerprint": "c0ebf056f7fa5a315fb5ac1a30d5e7951b76d6974a201cc321fff2863c276646",
+  "revision": "5d1920f713733b2b63b5e84461eb739f8bb21609",
+  "fingerprint": "e29bc86294c55e467947bbf0e32d15eeeb8196b3d059eaa1c81d88d4b9b4da91",
   "counts": {
     "total": 256,
     "components": 111,
@@ -375,15 +375,22 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "sessions",
-      "sha256": "b72b1f5bb5a6d87a0c8c487987fff0b9e00c29724ce980dbf0bb56698487d552",
+      "sha256": "d9a44bb1bf5907dc609e656728b388d2a206ab6ea99a0c40702d9110f3e901d4",
       "exports": [
         "SessionPickerResult",
+        "chooseResumeDirectory",
         "selectSession"
       ],
       "interactionSignals": [
+        "render",
+        "keyboard-input",
         "terminal-control"
       ],
-      "persistenceSignals": [],
+      "persistenceSignals": [
+        "file-write",
+        "file-replace",
+        "session-persistence"
+      ],
       "testCandidates": [
         "packages/coding-agent/test/component-boundary-contract.test.ts"
       ],
@@ -6741,7 +6748,7 @@
       "kind": "component",
       "ownership": "reviewed-mutation-adapter",
       "domain": "sessions",
-      "sha256": "8ab84af733fbbb1a204a02463fd9e8693a6ca434a7e55de4956746c43cc43eac",
+      "sha256": "b13b541cc64d68643671afcd9607360b9ce3aee4d4672d46f2cee100f0ef61ec",
       "exports": [
         "SessionSelectorComponent",
         "SessionSelectorOptions"
@@ -10394,7 +10401,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "sessions",
-      "sha256": "f2abe3318955cbe07023ce37a856285735c6ff8a4a66dc266533d303efd71b7c",
+      "sha256": "173957bd82da9b501f27d56d7fdb07ced1cdee1e91014d55d67e908b3ef71beb",
       "exports": [
         "AssistantCheckpointEntry",
         "AutomaticTitleState",
@@ -12927,6 +12934,7 @@
         "packages/coding-agent/test/model-selector-registry-integration.test.ts",
         "packages/coding-agent/test/model-selector-role-badge-thinking.test.ts",
         "packages/coding-agent/test/modes/components/login-dialog.test.ts",
+        "packages/coding-agent/test/modes/components/session-selector-readability.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-compact.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-dump.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-export.test.ts",
