@@ -1,6 +1,7 @@
 """Explicit local orchestrator; the MacBook never compiles or signs a candidate."""
 
 import argparse
+import fcntl
 import io
 import json
 import os
@@ -13,7 +14,8 @@ import sys
 import tarfile
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 
@@ -38,6 +40,7 @@ Json = dict[str, Any]
 Args = Sequence[PathLike]
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+LAUNCHER_MARKER = "# Owned by xcsh prototype workflow"
 TOOL_FILES = {
     "prototype_support.py",
     "prototype_worker.py",
@@ -300,12 +303,26 @@ def smoke(binary: Path, receipt: Json, scratch: Path) -> None:
         verify_signature(file)
 
 
-def install(directory: Path, scratch: Path) -> Json:
-    """Verify the distribution and installed app before running smoke checks."""
-    receipt = candidate_receipt(directory)
-    dmg = directory / "candidate.dmg"
-    verify_signature(dmg, runtime=False)
+def verify_distribution(dmg: Path) -> str:
+    """Check the signed, stapled DMG without attaching it or opening the app."""
+    publisher = verify_signature(dmg, runtime=False)
     run(["xcrun", "stapler", "validate", dmg])
+    return publisher
+
+
+def set_verified_publisher(directory: Path, receipt: Json) -> None:
+    """Bind the verified distribution publisher, including on older receipts."""
+    publisher = verify_distribution(directory / "candidate.dmg")
+    if receipt.get("publisher") not in (None, publisher):
+        _abort(ValueError, "Distribution publisher differs from the artifact receipt")
+    receipt["publisher"] = publisher
+
+
+@contextmanager
+def mounted_candidate(directory: Path, receipt: Json, scratch: Path) -> Iterator[Path]:
+    """Assess the signed image, then verify its mounted app without executing it."""
+    set_verified_publisher(directory, receipt)
+    dmg = directory / "candidate.dmg"
     run(
         [
             "spctl",
@@ -325,32 +342,102 @@ def install(directory: Path, scratch: Path) -> Json:
         attached = True
         app = mount / APP_NAME
         verify_app(app, receipt)
-        installed = directory / APP_NAME
-        run(["ditto", app, installed])
-        verify_app(installed, receipt)
+        yield app
     finally:
         if attached:
             run(["hdiutil", "detach", mount])
-    smoke(directory / APP_NAME / "Contents/MacOS/xcsh-darwin-arm64", receipt, scratch)
+
+
+def verify_candidate(directory: Path, receipt: Json) -> None:
+    """Verify the sealed artifact without installing or launching the candidate."""
+    with (
+        tempfile.TemporaryDirectory(prefix="xcsh-prototype-verify-") as temporary,
+        mounted_candidate(directory, receipt, Path(temporary)),
+    ):
+        pass
+    print(
+        f"Verified artifact {receipt['identity']['build_id']} ({receipt['publisher']}). "
+        "Checksum, signatures, notarization staples, and Gatekeeper assessments passed."
+    )
+
+
+def install(directory: Path, receipt: Json, scratch: Path) -> None:
+    """Verify the distribution and installed app before running smoke checks."""
+    with mounted_candidate(directory, receipt, scratch) as app:
+        installed = directory / APP_NAME
+        if installed.exists():
+            verify_app(installed, receipt)
+        else:
+            with tempfile.TemporaryDirectory(
+                prefix=".install-", dir=directory
+            ) as local:
+                staged = Path(local) / APP_NAME
+                run(["ditto", app, staged])
+                verify_app(staged, receipt)
+                staged.rename(installed)
+    try:
+        smoke(
+            directory / APP_NAME / "Contents/MacOS/xcsh-darwin-arm64", receipt, scratch
+        )
+    except (*WORKFLOW_FAILURES, KeyboardInterrupt) as error:
+        atomic_json(
+            directory / "macbook-smoke-failure.json",
+            {
+                "build_id": receipt["identity"]["build_id"],
+                "publisher": receipt["publisher"],
+                "error": str(error) or type(error).__name__,
+                "release_condition": "remove after successful smoke or candidate release",
+            },
+        )
+        print(
+            f"Prototype smoke stopped for {receipt['identity']['build_id']} ({receipt['publisher']}). "
+            "Smoke acceptance is incomplete.",
+            file=sys.stderr,
+        )
+        raise
     receipt["gates"]["macbook_smoke"] = True
     receipt["macbook_smoke_at"] = time.time()
     atomic_json(directory / "receipt.json", receipt)
-    return receipt
+    (directory / "macbook-smoke-failure.json").unlink(missing_ok=True)
+
+
+@contextmanager
+def directory_lock(directory: Path, operation: int) -> Iterator[None]:
+    """Lock a directory without creating or deleting lock files."""
+    descriptor = os.open(directory, os.O_RDONLY)
+    try:
+        fcntl.flock(descriptor, operation)
+        yield
+    finally:
+        os.close(descriptor)
 
 
 def active(directory: Path) -> bool:
-    """Check for a process that still references a candidate app."""
-    processes = run(["ps", "-axo", "command="]).decode()
-    return str(directory / APP_NAME) in processes
+    """Check launcher-held locks and processes started directly or by old launchers."""
+    try:
+        with directory_lock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB):
+            pass
+    except BlockingIOError:
+        return True
+    except FileNotFoundError:
+        pass
+    processes = run(["ps", "-ww", "-axo", "command="]).decode()
+    return str(directory / APP_NAME) + "/" in processes
 
 
-def managed_directory(store: Path, build_id: str) -> tuple[Path, Json]:
-    """Validate a packaged candidate inside its owned store."""
+def candidate_path(store: Path, build_id: str) -> Path:
+    """Return the path for a validated build ID within its store."""
     if not re.fullmatch(r"\d{8}T\d{6}Z-[0-9a-f]{12}", build_id):
         _abort(ValueError, "Invalid candidate ID")
     directory = store / build_id
     if directory.is_symlink() or directory.resolve().parent != store.resolve():
         _abort(ValueError, "Candidate path escapes its store")
+    return directory
+
+
+def managed_directory(store: Path, build_id: str) -> tuple[Path, Json]:
+    """Validate a packaged candidate inside its owned store."""
+    directory = candidate_path(store, build_id)
     receipt = candidate_receipt(directory)
     if (
         receipt["identity"]["build_id"] != build_id
@@ -363,11 +450,7 @@ def managed_directory(store: Path, build_id: str) -> tuple[Path, Json]:
 
 def retained_directory(store: Path, build_id: str) -> tuple[Path, Json]:
     """Permit release of captured or failed candidates that never reached packaging."""
-    if not re.fullmatch(r"\d{8}T\d{6}Z-[0-9a-f]{12}", build_id):
-        _abort(ValueError, "Invalid candidate ID")
-    directory = store / build_id
-    if directory.is_symlink() or directory.resolve().parent != store.resolve():
-        _abort(ValueError, "Candidate path escapes its store")
+    directory = candidate_path(store, build_id)
     manifest = json.loads((directory / "retention.json").read_text())
     validate_identity(manifest["identity"])
     if (
@@ -390,62 +473,113 @@ def prune(store: Path, selection: Json) -> None:
             directory, receipt = managed_directory(store, file.name)
         except (ValueError, KeyError, OSError):
             continue
-        if receipt["identity"]["dirty"] or active(directory):
+        if (
+            receipt["identity"]["dirty"]
+            or not receipt["gates"]["macbook_smoke"]
+            or active(directory)
+        ):
             continue
         shutil.rmtree(directory)
         if directory.exists():
             _abort(RuntimeError, "Candidate cleanup failed")
 
 
+def owns_launcher(file: Path, store: Path) -> bool:
+    """Recognize launchers generated for this store, including older launchers."""
+    if file.is_symlink() or not file.is_file():
+        return False
+    lines = file.read_text(errors="replace").splitlines()
+    return (
+        lines[:2] == ["#!/usr/bin/env python3", LAUNCHER_MARKER]
+        and f"store=Path({str(store.resolve())!r})" in lines
+    )
+
+
 def launcher(store: Path, bin_dir: Path) -> None:
     """Install an argument-preserving launcher without replacing unrelated work."""
     bin_dir.mkdir(parents=True, exist_ok=True)
     file = bin_dir / "xcsh-prototype"
-    marker = "# Owned by xcsh prototype workflow"
-    if file.exists() and marker not in file.read_text():
+    if (file.exists() or file.is_symlink()) and not owns_launcher(file, store):
         _abort(ValueError, "Refusing to replace an unrelated xcsh-prototype launcher")
-    # Python preserves cwd/argv; no shell interpolation, profile overrides, or saved argument transcripts.
-    text = """#!/usr/bin/env python3
-# Owned by xcsh prototype workflow
-import json,os,sys
-from pathlib import Path
-store=Path(STORE)
-build=os.environ.get("XCSH_PROTOTYPE_BUILD_ID") or json.loads((store/"selection.json").read_text())["current"]
+    header = f"#!/usr/bin/env python3\n{LAUNCHER_MARKER}\n"
+    # Keep the candidate lock across exec. The store lock closes on exec, so
+    # management can proceed while a different candidate is in use.
+    text = """import fcntl
+import json
+import os
 import re
-if not re.fullmatch(r"\\d{8}T\\d{6}Z-[0-9a-f]{12}",build): raise SystemExit("Invalid prototype selection")
-directory=store/build
-receipt=json.loads((directory/"receipt.json").read_text())
-if receipt["identity"]["build_id"]!=build or not receipt["gates"]["macbook_smoke"]: raise SystemExit("Candidate has not passed MacBook installation verification")
-binary=directory/"xcsh Prototype.app/Contents/MacOS/xcsh-darwin-arm64"
-os.execv(str(binary),[str(binary),*sys.argv[1:]])
-""".replace("STORE", repr(str(store)))
-    temporary = file.with_suffix(".tmp")
-    try:
-        temporary.write_text(text)
+import sys
+from pathlib import Path
+
+store=Path(STORE)
+store_fd = os.open(store, os.O_RDONLY)
+fcntl.flock(store_fd, fcntl.LOCK_SH)
+selection_file = store / "selection.json"
+if not selection_file.exists():
+    raise SystemExit("No active xcsh prototype selection")
+selection = json.loads(selection_file.read_text())
+build = os.environ.get("XCSH_PROTOTYPE_BUILD_ID") or selection.get("current")
+if not isinstance(build, str) or not re.fullmatch(r"\\d{8}T\\d{6}Z-[0-9a-f]{12}", build):
+    raise SystemExit("Invalid prototype selection")
+directory = store / build
+if directory.is_symlink():
+    raise SystemExit("Candidate path escapes its store")
+receipt = json.loads((directory / "receipt.json").read_text())
+gates = receipt["gates"]
+if (receipt["identity"]["build_id"] != build or gates.get("artifact_ready") is not True
+    or gates.get("macbook_smoke") is not True):
+    raise SystemExit(f"Prototype launch blocked for {build}. Installation verification is incomplete.")
+
+candidate_fd = os.open(directory, os.O_RDONLY)
+fcntl.flock(candidate_fd, fcntl.LOCK_SH)
+os.set_inheritable(candidate_fd, True)
+binary = directory / "xcsh Prototype.app/Contents/MacOS/xcsh-darwin-arm64"
+os.execv(str(binary), [str(binary), *sys.argv[1:]])
+""".replace("STORE", repr(str(store.resolve())))
+    with tempfile.TemporaryDirectory(prefix=".launcher-", dir=bin_dir) as scratch:
+        temporary = Path(scratch) / file.name
+        temporary.write_text(header + text)
         temporary.chmod(0o755)
         temporary.replace(file)
-    finally:
-        temporary.unlink(missing_ok=True)
+
+
+def deactivate(store: Path, bin_dir: Path, selection: Json) -> None:
+    """Clear the selection once the selected and rollback candidates are idle."""
+    for key in ("current", "previous"):
+        build_id = selection.get(key)
+        if build_id and active(candidate_path(store, build_id)):
+            _abort(
+                ValueError, f"Cannot deactivate while candidate {build_id} is running"
+            )
+    (store / "selection.json").unlink(missing_ok=True)
+    file = bin_dir / "xcsh-prototype"
+    if owns_launcher(file, store):
+        file.unlink()
+    print("Prototype selection deactivated")
 
 
 def parse_arguments() -> argparse.Namespace:
     """Read workflow options and reject a missing source before creating scratch."""
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--source", type=Path)
     parser.add_argument("--source-host", default="local")
     parser.add_argument("--build-host", default="imac")
     parser.add_argument("--config", default="~/.config/xcsh/prototype.json")
     parser.add_argument("--include", action="append", default=[])
-    parser.add_argument("--capture-only", action="store_true")
-    parser.add_argument("--preflight", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--capture-only", action="store_true")
+    mode.add_argument("--preflight", action="store_true")
     parser.add_argument(
         "--store", type=Path, default=Path.home() / "Applications/xcsh-prototypes"
     )
     parser.add_argument("--bin-dir", type=Path, default=Path.home() / ".local/bin")
-    parser.add_argument("--select")
-    parser.add_argument("--accept-feature")
+    mode.add_argument("--verify", metavar="BUILD_ID")
+    mode.add_argument("--install", metavar="BUILD_ID")
+    mode.add_argument("--select")
+    mode.add_argument("--accept-feature")
     parser.add_argument("--note")
-    parser.add_argument("--release")
+    mode.add_argument("--deactivate", action="store_true")
+    mode.add_argument("--release", metavar="BUILD_ID")
     parser.add_argument("--abandon-source", action="store_true")
     parser.add_argument(
         "--ssh-helper",
@@ -454,7 +588,15 @@ def parse_arguments() -> argparse.Namespace:
     )
     args = parser.parse_args()
     if not args.source and not any(
-        (args.preflight, args.select, args.release, args.accept_feature)
+        (
+            args.preflight,
+            args.select,
+            args.release,
+            args.accept_feature,
+            args.deactivate,
+            args.verify,
+            args.install,
+        )
     ):
         parser.error("--source is required")
     return args
@@ -468,12 +610,14 @@ def accept_feature(args: argparse.Namespace, store: Path) -> None:
             "--accept-feature requires --note describing the observed feature and acceptance",
         )
     directory, receipt = managed_directory(store, args.accept_feature)
-    verify_app(directory / APP_NAME, receipt)
-    if not receipt["gates"]["macbook_smoke"]:
+    if receipt["gates"]["macbook_smoke"] is not True:
         _abort(
             ValueError,
-            "Feature acceptance requires a verified MacBook candidate",
+            "Feature acceptance requires a verified candidate that passed macOS smoke checks",
         )
+    if not receipt.get("publisher"):
+        set_verified_publisher(directory, receipt)
+    verify_app(directory / APP_NAME, receipt)
     receipt["gates"]["feature_accepted"] = True
     receipt["feature_acceptance"] = {
         "identity": receipt["identity"],
@@ -510,9 +654,12 @@ def release_candidate(args: argparse.Namespace, store: Path, selection: Json) ->
 def selected_candidate(args: argparse.Namespace, store: Path) -> str:
     """Revalidate a candidate before selecting it for launch."""
     directory, receipt = managed_directory(store, args.select)
-    verify_app(directory / APP_NAME, receipt)
-    if not receipt["gates"]["macbook_smoke"]:
+    if receipt["gates"]["macbook_smoke"] is not True:
         _abort(ValueError, "Cannot select an unverified candidate")
+    verify_app(directory / APP_NAME, receipt)
+    if not receipt.get("publisher"):
+        set_verified_publisher(directory, receipt)
+        atomic_json(directory / "receipt.json", receipt)
     return str(args.select)
 
 
@@ -672,10 +819,10 @@ def cleanup_remotes(remotes: list[Remote], store: Path) -> None:
         )
 
 
-def execute_build(args: argparse.Namespace, store: Path) -> str | None:
-    """Coordinate capture, remote compilation and managed-MacBook acceptance."""
+def execute_build(args: argparse.Namespace, store: Path) -> None:
+    """Coordinate capture, remote compilation and verification of the sealed DMG."""
     if sys.platform != "darwin" and not args.capture_only:
-        _abort(ValueError, "Initiate prototype installation from the managed MacBook")
+        _abort(ValueError, "Initiate prototype packaging from a Mac")
     if not args.ssh_helper.is_file():
         _abort(
             ValueError,
@@ -692,29 +839,89 @@ def execute_build(args: argparse.Namespace, store: Path) -> str | None:
             )
             if args.preflight:
                 print("Headless signing and notarization preflight passed")
-                return None
+                return
             identity = capture_source(args, scratch, remotes)
             directory = retain_source(store, scratch, identity)
             if args.capture_only:
                 print("Captured " + identity["build_id"] + ": " + str(directory))
-                return None
+                return
             if builder is None:
                 _abort(RuntimeError, "A build host is required for compilation")
             compile_remote(cast("Remote", builder), args, directory, scratch, identity)
-            print(
-                "Verifying signatures, stapling, embedded resources and helpers on the MacBook",
-                flush=True,
-            )
-            install(directory, scratch)
+            receipt = candidate_receipt(directory)
+            publisher = verify_distribution(directory / "candidate.dmg")
+            receipt["publisher"] = publisher
+            atomic_json(directory / "receipt.json", receipt)
             if not identity["dirty"]:
                 (directory / "snapshot.tar.gz").unlink()
                 (directory / "snapshot.tar.json").unlink()
-            return str(identity["build_id"])
+            print(
+                f"Packaged and verified the signed, notarized DMG for {identity['build_id']} "
+                f"({publisher}) at {directory / 'candidate.dmg'}. "
+                "Run --verify for a launch-free artifact check."
+            )
         except BaseException as error:
             preserve_failure(store, directory, identity, scratch, remotes, error)
             raise
         finally:
             cleanup_remotes(remotes, store)
+
+
+def manage_candidates(args: argparse.Namespace, store: Path) -> None:
+    """Serialize selection changes with launcher startup."""
+    with directory_lock(store, fcntl.LOCK_EX):
+        selection_file = store / "selection.json"
+        selection = (
+            json.loads(selection_file.read_text()) if selection_file.exists() else {}
+        )
+        if args.deactivate:
+            deactivate(store, args.bin_dir, selection)
+            return
+        if args.release:
+            release_candidate(args, store, selection)
+            return
+        file = args.bin_dir / "xcsh-prototype"
+        if (file.exists() or file.is_symlink()) and not owns_launcher(file, store):
+            _abort(
+                ValueError, "Refusing to replace an unrelated xcsh-prototype launcher"
+            )
+        if args.install:
+            current = args.install
+            directory, receipt = managed_directory(store, current)
+            if sys.platform != "darwin":
+                _abort(ValueError, "Candidate installation requires macOS")
+            if active(directory):
+                _abort(ValueError, "Stop the running candidate before reinstalling")
+            # Invalidate old acceptance before replacing or exercising an installed app.
+            receipt["gates"]["macbook_smoke"] = False
+            receipt["gates"]["feature_accepted"] = False
+            receipt.pop("macbook_smoke_at", None)
+            receipt.pop("feature_acceptance", None)
+            atomic_json(directory / "receipt.json", receipt)
+            with tempfile.TemporaryDirectory(
+                prefix="xcsh-prototype-install-"
+            ) as temporary:
+                install(directory, receipt, Path(temporary))
+        else:
+            current = selected_candidate(args, store)
+        previous = (
+            selection.get("current")
+            if selection.get("current") != current
+            else selection.get("previous")
+        )
+        selection = {"current": current, "previous": previous}
+        launcher(store, args.bin_dir)
+        atomic_json(store / "selection.json", selection)
+        prune(store, selection)
+        print(
+            "Selected "
+            + current
+            + "; launch with "
+            + str(args.bin_dir / "xcsh-prototype")
+        )
+        print(
+            "Artifact and macOS smoke gates passed. Record feature acceptance after testing the intended change."
+        )
 
 
 def main() -> None:
@@ -736,42 +943,16 @@ def main() -> None:
             lock / "owner.json",
             {"pid": os.getpid(), "owner": "xcsh prototype workflow"},
         )
-        selection = (
-            json.loads((store / "selection.json").read_text())
-            if (store / "selection.json").exists()
-            else {}
-        )
         if args.accept_feature:
             accept_feature(args, store)
-            return
-        if args.release:
-            release_candidate(args, store, selection)
-            return
-        current = (
-            selected_candidate(args, store)
-            if args.select
-            else execute_build(args, store)
-        )
-        if current is None:
-            return
-        previous = (
-            selection.get("current")
-            if selection.get("current") != current
-            else selection.get("previous")
-        )
-        selection = {"current": current, "previous": previous}
-        launcher(store, args.bin_dir)
-        atomic_json(store / "selection.json", selection)
-        prune(store, selection)
-        print(
-            "Selected "
-            + current
-            + "; launch with "
-            + str(args.bin_dir / "xcsh-prototype")
-        )
-        print(
-            "Artifact and MacBook smoke gates passed. Feature acceptance remains to be recorded for this snapshot."
-        )
+        elif args.verify:
+            if sys.platform != "darwin":
+                _abort(ValueError, "Candidate verification requires macOS")
+            verify_candidate(*managed_directory(store, args.verify))
+        elif args.install or args.select or args.deactivate or args.release:
+            manage_candidates(args, store)
+        else:
+            execute_build(args, store)
     finally:
         shutil.rmtree(lock)
 
@@ -781,5 +962,7 @@ if __name__ == "__main__":
     try:
         main()
     except (*WORKFLOW_FAILURES, KeyboardInterrupt) as error:
-        print(f"Prototype workflow: {error}", file=sys.stderr)
+        print(
+            f"Prototype workflow: {str(error) or type(error).__name__}", file=sys.stderr
+        )
         sys.exit(1)
