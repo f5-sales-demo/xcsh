@@ -13,6 +13,10 @@ on:
         description: "Original CI tag run containing successful release artifacts"
         required: true
         type: string
+      published_tap_commit:
+        description: "Exact published tap commit to verify without updating the tap"
+        required: false
+        type: string
 
 permissions:
   actions: read # Required to download artifacts from the validated source run.
@@ -64,6 +68,7 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           SOURCE_RUN_ID: ${{ inputs.source_run_id }}
           TAG: ${{ inputs.tag }}
+          PUBLISHED_TAP_COMMIT: ${{ inputs.published_tap_commit }}
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
@@ -74,6 +79,11 @@ jobs:
             echo "::error::SOURCE_RUN_ID must be numeric"
             exit 1
           }
+
+          if [[ -n "$PUBLISHED_TAP_COMMIT" && ! "$PUBLISHED_TAP_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::PUBLISHED_TAP_COMMIT must be an exact Git commit SHA"
+            exit 1
+          fi
 
           tag_sha=$(git -C .release-source rev-parse 'HEAD^{commit}')
           run=$(gh api "repos/${REPOSITORY}/actions/runs/${SOURCE_RUN_ID}")
@@ -99,20 +109,28 @@ jobs:
           test "$(jq -r .version .release-source/packages/coding-agent/package.json)" = "$version"
 
       - name: Download immutable macOS Homebrew archives
+        if: inputs.published_tap_commit == ''
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
           REPOSITORY: ${{ github.repository }}
         run: |
+          set -euo pipefail
+          extension=zip
+          if [ "$(bun -e 'import {usesStapledHomebrew} from "./scripts/ci-release-homebrew.ts"; console.log(usesStapledHomebrew(process.argv[1]));' "${TAG#v}")" = true ]; then
+            extension=dmg
+          fi
           gh release download "$TAG" \
             --repo "$REPOSITORY" \
-            --pattern 'xcsh-*.zip' \
+            --pattern "xcsh-darwin-*.$extension" \
             --dir .release-source/packages/coding-agent/binaries
 
       - name: Overlay trusted Homebrew publisher
+        if: inputs.published_tap_commit == ''
         run: cp scripts/ci-release-homebrew.ts .release-source/scripts/ci-release-homebrew.ts
 
       - name: Reconcile Homebrew tap
+        if: inputs.published_tap_commit == ''
         working-directory: .release-source
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
@@ -158,6 +176,7 @@ jobs:
           brew_prefix=$(brew --prefix)
           sudo mkdir -p "$uat_home/tmp"
           sudo cp .controller/scripts/ci-verify-homebrew-cask.sh "$uat_home/ci-verify-homebrew-cask.sh"
+          sudo cp .controller/scripts/ci-verify-homebrew-dmg.sh .controller/scripts/verify_macos_app_payload.py "$uat_home/"
           sudo cp .controller/scripts/ci-homebrew-upgrade-fixture.sh "$uat_home/ci-homebrew-upgrade-fixture.sh"
           sudo cp -R .controller/scripts/installed_agent_acceptance "$uat_home/"
           sudo cp .controller/scripts/installed_agent_e2e.py .controller/scripts/ci-package-installed-agent-evidence.sh \
@@ -173,12 +192,14 @@ jobs:
         env:
           EXPECTED_VERSION: ${{ inputs.tag }}
           RELEASE_ARCH: ${{ matrix.arch }}
+          PUBLISHED_TAP_COMMIT: ${{ inputs.published_tap_commit }}
           HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
           set -euo pipefail
           sudo -H -u "$UAT_USER" env \
             EXPECTED_VERSION="$EXPECTED_VERSION" \
             RELEASE_ARCH="$RELEASE_ARCH" \
+            PUBLISHED_TAP_COMMIT="$PUBLISHED_TAP_COMMIT" \
             HOMEBREW_NO_AUTO_UPDATE="$HOMEBREW_NO_AUTO_UPDATE" \
             TMPDIR="$UAT_HOME/tmp" \
             PATH="$UAT_BREW_PREFIX/bin:/usr/bin:/bin:/usr/sbin:/sbin" \

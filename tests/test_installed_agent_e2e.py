@@ -9,8 +9,11 @@ import tempfile
 import time
 import unittest
 from contextlib import closing, contextmanager
+from unittest.mock import Mock
 
 from scripts import installed_agent_acceptance as e2e
+from scripts.installed_agent_acceptance.fixtures import Fixture, FixtureState
+from scripts.installed_agent_acceptance.profiles import make_profile
 
 
 @contextmanager
@@ -137,6 +140,33 @@ def evidence():
         "inheritedFallbackUnused": True,
     }
     return [metadata, messages, requests, expected, observations]
+
+
+class ProfileFixtureTests(unittest.TestCase):
+    def test_automatic_startup_links_saved_context_as_project_default(self):
+        fixture = Mock(
+            spec=Fixture,
+            scenario="automatic-startup",
+            urls={
+                "context-a": "https://tenant.example.test",
+                "inherited": "https://inherited.example.test",
+            },
+            state=FixtureState("automatic-startup"),
+            provider_url="https://provider.example.test",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            profile, cwd, _env, args = make_profile(
+                root, fixture, root / "xcsh", "deterministic", root, None
+            )
+
+            local = cwd / ".xcsh" / "contexts"
+            assert (local / "active_context").read_text() == "context-a"
+            assert json.loads((local / "context-a.json").read_text()) == {
+                "context": "context-a"
+            }
+            assert (profile / "xdg-config/xcsh/contexts/context-a.json").is_file()
+            assert "--context" not in args
 
 
 class EvidenceValidationTests(unittest.TestCase):
