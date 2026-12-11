@@ -1476,9 +1476,10 @@ export class SelectorController {
 
 	async showSessionSelector(): Promise<void> {
 		const cwd = this.ctx.sessionManager.getCwd();
+		const sessionDir = this.ctx.sessionManager.getResumeSessionDir();
 		const [sessions, allSessions] = await Promise.all([
-			SessionManager.list(cwd, this.ctx.sessionManager.getSessionDir()),
-			SessionManager.listAll(),
+			SessionManager.listForResume(cwd, false, sessionDir),
+			SessionManager.listForResume(cwd, true, sessionDir),
 		]);
 		let hideOverlay = () => {};
 		const done = () => {
@@ -1501,7 +1502,7 @@ export class SelectorController {
 			async (session: SessionInfo) => {
 				const pending = this.#pendingSessionDeletes.get(session.path);
 				if (!pending) {
-					const current = (await SessionManager.list(session.cwd, this.ctx.sessionManager.getSessionDir())).find(
+					const current = (await SessionManager.list(session.cwd, path.dirname(session.path))).find(
 						candidate => candidate.path === session.path,
 					);
 					if (!current || current.id !== session.id || current.modified.getTime() !== session.modified.getTime())
@@ -1613,10 +1614,7 @@ export class SelectorController {
 			const sourceFile = this.#pendingResume?.sourceFile ?? manager.getSessionFile();
 			const candidates = selected
 				? [selected]
-				: [
-						...(await SessionManager.list(manager.getCwd(), manager.getSessionDir())),
-						...(await SessionManager.listAll()),
-					];
+				: await SessionManager.listForResume(manager.getCwd(), true, manager.getResumeSessionDir());
 			const target = this.#pendingResume?.target ?? candidates.find(candidate => candidate.path === sessionPath);
 			if (!target) throw new Error(`Session is no longer available: ${sessionPath}`);
 			if (manager.getSessionFile() === target.path && !this.#pendingResume) {
@@ -1684,7 +1682,7 @@ export class SelectorController {
 				execute: async targetState => {
 					if (!targetState.recovery) {
 						await manager.retryPersistence();
-						const switched = await session.switchSession(target.path);
+						const switched = await session.switchSession(target.path, target);
 						if (!switched) throw new Error("Session resume was declined; the current session is retained.");
 						this.#pendingResume = { target, sourceId, sourceFile };
 					}

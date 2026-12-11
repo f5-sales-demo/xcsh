@@ -79,3 +79,9 @@ describe("root launch flag scope", () => {
 		expect(stderr).not.toContain("node:util");
 	});
 });
+
+it("registers resume with last, all, and cwd help", async () => {
+	const result = await $`${process.execPath} ${cli} resume --help`.quiet().nothrow();
+	expect(result.exitCode).toBe(0);
+	for (const option of ["--last", "--all", "--cd"]) expect(result.stdout.toString()).toContain(option);
+});

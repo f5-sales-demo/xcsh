@@ -43,7 +43,7 @@ rollback-safe transaction.
 
 ## Which global flags does a session accept?
 
-These flags configure an agent launch. They precede the prompt and do not apply to a subcommand.
+These flags configure an agent launch and also apply to the `resume` subcommand.
 
 | Group | Flags |
 | --- | --- |
@@ -51,12 +51,14 @@ These flags configure an agent launch. They precede the prompt and do not apply 
 | Credentials and context | `--api-key`, `--context` |
 | Prompt | `--system-prompt`, `--append-system-prompt`, `--no-title` |
 | Mode | `--mode` (`text`, `json`, `rpc`, `acp`), `-p`/`--print` |
-| Session | `-c`/`--continue`, `-r`/`--resume`, `--fork`, `--session-dir`, `--no-session`, `--no-memories`, `--export` |
-| Filesystem | `--allow-home`, `--allow-path`, `--no-sandbox` |
+| Session | `-c`/`--continue`, `-r`/`--resume`/`--session`, `--last`, `--all`, `--fork`, `--session-dir`, `--no-session`, `--no-memories`, `--export` |
+| Filesystem | `-C`/`--cd`, `--allow-home`, `--allow-path`, `--no-sandbox` |
 | Capabilities | `--tools`, `--no-tools`, `--no-lsp`, `--no-pty` |
 | Discovery | `-e`/`--extension`, `--hook`, `--plugin-dir`, `--no-extensions`, `--skills`, `--no-skills`, `--no-rules` |
 
 `packages/coding-agent/src/cli/flag-spec.ts` is the single source that renders `--help` and drives the parser, so the two cannot disagree.
+
+Use `xcsh resume [SESSION] [PROMPT ...]` to open the current-directory picker or resume by ID, saved name, or path. Use `xcsh resume --last [PROMPT ...]` to select by update time. Add `--all` to include other directories and `--cd <PATH>` to choose the runtime working directory. See the [session guide](/xcsh/en/use-xcsh/sessions-memory/) for picker keys and storage behavior.
 
 ## How do I script a command safely?
 

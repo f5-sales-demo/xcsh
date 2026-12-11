@@ -85,6 +85,7 @@ function createContext(currentSessionFile: string): {
 		sessionManager: {
 			getCwd: () => "/tmp/project",
 			getSessionDir: () => "/tmp/project/sessions",
+			getResumeSessionDir: () => undefined,
 			getSessionFile: () => sessionFile,
 			getSessionId: () => sessionId,
 			getSessionName: () => "Active session",

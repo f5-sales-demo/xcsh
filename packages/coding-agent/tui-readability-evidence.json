@@ -362,14 +362,14 @@
       "a526aebf"
     ],
     "packages/coding-agent/src/modes/components/session-selector.ts": [
-      "b4c01025",
-      "90c92d40",
-      "3747aee7",
-      "9bcb8250",
-      "187472b0",
-      "9fd7da49",
-      "5399dee3",
-      "5d63e786"
+      "8ab84af7",
+      "33fbbb1a",
+      "204a0246",
+      "3fd9e869",
+      "3a6ca434",
+      "a7e55de4",
+      "956746c4",
+      "3cc43eac"
     ],
     "packages/coding-agent/src/modes/components/settings-browser.ts": [
       "88faab48",
@@ -1803,43 +1803,61 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/session-selector.ts",
-      "line": 109,
+      "line": 108,
       "sink": "selectorCompactRow",
       "entry": "sessions-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/session-selector.ts",
-      "line": 114,
+      "line": 113,
       "sink": "selectorProse",
       "entry": "sessions-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/session-selector.ts",
-      "line": 130,
+      "line": 138,
       "sink": "selectorRow",
       "entry": "sessions-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/session-selector.ts",
-      "line": 139,
+      "line": 145,
       "sink": "selectorCompactRow",
       "entry": "sessions-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/session-selector.ts",
-      "line": 313,
-      "sink": "selectorFrame",
-      "entry": "sessions-compact-rows"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/session-selector.ts",
-      "line": 319,
+      "line": 151,
       "sink": "selectorRow",
       "entry": "sessions-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/session-selector.ts",
-      "line": 344,
+      "line": 160,
+      "sink": "selectorCompactRow",
+      "entry": "sessions-compact-rows"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/session-selector.ts",
+      "line": 323,
+      "sink": "selectorFrame",
+      "entry": "sessions-compact-rows"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/session-selector.ts",
+      "line": 359,
+      "sink": "selectorFrame",
+      "entry": "sessions-compact-rows"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/session-selector.ts",
+      "line": 365,
+      "sink": "selectorRow",
+      "entry": "sessions-compact-rows"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/session-selector.ts",
+      "line": 390,
       "sink": "selectorFrame",
       "entry": "sessions-compact-rows"
     },

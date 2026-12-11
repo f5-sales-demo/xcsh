@@ -5,6 +5,7 @@ import {
 	type MouseRoutable,
 	matchesKey,
 	type SgrMouseEvent,
+	visibleWidth,
 	wrapTextWithAnsi,
 } from "@f5-sales-demo/pi-tui";
 import { theme } from "../../modes/theme/theme";
@@ -30,8 +31,7 @@ function formatDate(date: Date): string {
 	const hours = Math.floor(diffMinutes / 60);
 	if (hours < 24) return `${hours}h`;
 	const days = Math.floor(hours / 24);
-	if (days < 7) return `${days}d`;
-	return date.toLocaleDateString();
+	return `${days}d`;
 }
 
 class SessionList implements Component {
@@ -41,9 +41,8 @@ class SessionList implements Component {
 	#searchInput = new Input();
 	#hitRows: (number | undefined)[] = [];
 	#capacity = 4;
-	onSelect?: (sessionPath: string) => void;
+	onSelect?: (session: SessionInfo) => void;
 	onCancel?: () => void;
-	onExit: () => void = () => {};
 	onDeleteRequest?: (session: SessionInfo) => void;
 
 	constructor(sessions: SessionInfo[]) {
@@ -97,12 +96,12 @@ class SessionList implements Component {
 		const session = this.#filteredSessions[index];
 		if (!session) return;
 		this.#selectedIndex = index;
-		this.onSelect?.(session.path);
+		this.onSelect?.(session);
 	}
 
 	invalidate(): void {}
 
-	renderFrameLines(width: number): SelectorFrameLine[] {
+	renderFrameLines(width: number, startup = false, showCwd = false): SelectorFrameLine[] {
 		const lines: SelectorFrameLine[] = [];
 		this.#hitRows = [];
 		lines.push(
@@ -126,6 +125,28 @@ class SessionList implements Component {
 			const session = this.#filteredSessions[index];
 			const title = session.title || session.firstMessage.replace(/\s+/g, " ").trim() || "Untitled session";
 			this.#hitRows[lines.length] = index;
+			if (startup || showCwd) {
+				const text = Bun.stripANSI(title).replace(/\s+/g, " ").trim();
+				const directory = Bun.stripANSI(session.cwd || "Unknown directory").replace(/\s+/g, " ");
+				const age = formatDate(session.modified);
+				const available = Math.max(0, width - age.length - 4);
+				const cwdWidth = showCwd ? Math.floor(available * 0.48) : 0;
+				const shortDirectory =
+					visibleWidth(directory) > cwdWidth
+						? `…/${directory.split(/[/\\]/).filter(Boolean).at(-1) ?? ""}`
+						: directory;
+				const row = selectorRow(
+					showCwd ? [text, shortDirectory, age] : [text, age],
+					showCwd ? [Math.max(0, available - cwdWidth - 2), cwdWidth, age.length] : [available, age.length],
+					index === this.#selectedIndex,
+				);
+				lines.push(
+					showCwd && shortDirectory !== directory
+						? selectorCompactRow(row.content, row.selected, `${text} · ${directory}`, true)
+						: row,
+				);
+				continue;
+			}
 			lines.push(
 				selectorRow(
 					[`${title} · ${session.id.slice(-8)}`, `${session.messageCount} msg`, formatDate(session.modified)],
@@ -163,13 +184,12 @@ class SessionList implements Component {
 		}
 		if (matchesSelectorKey(data, "confirm")) {
 			const session = this.selected();
-			if (session) this.onSelect?.(session.path);
+			if (session) this.onSelect?.(session);
 			return;
 		}
 		if (matchesSelectorKey(data, "cancel")) {
 			if (this.getQuery()) {
-				this.#searchInput.setValue("");
-				this.#filterSessions("");
+				this.setSessions(this.#sessions, "");
 			} else this.onCancel?.();
 			return;
 		}
@@ -180,7 +200,8 @@ class SessionList implements Component {
 }
 
 export interface SessionSelectorOptions {
-	fillHeight?: boolean;
+	startup?: boolean;
+	initialScope?: "current" | "all";
 	getTerminalRows?: () => number;
 	allSessions?: SessionInfo[];
 	currentCwd?: string;
@@ -202,8 +223,9 @@ export class SessionSelectorComponent extends Container implements MouseRoutable
 	#queries = { current: "", all: "" };
 	readonly #getTerminalRows: () => number;
 	readonly #currentCwd: string;
-	readonly #currentSessions: SessionInfo[];
-	readonly #allSessions: SessionInfo[];
+	#currentSessions: SessionInfo[];
+	#allSessions: SessionInfo[];
+	readonly #startup: boolean;
 
 	constructor(
 		sessions: SessionInfo[],
@@ -218,15 +240,20 @@ export class SessionSelectorComponent extends Container implements MouseRoutable
 		this.#currentCwd = options.currentCwd ?? sessions[0]?.cwd ?? "";
 		this.#currentSessions = sessions;
 		this.#allSessions = options.allSessions ?? sessions;
-		this.#sessionList = new SessionList(sessions);
-		this.#sessionList.onSelect = path => {
-			this.#detail = this.#allSessions.find(session => session.path === path);
+		this.#startup = options.startup ?? false;
+		this.#scope = options.initialScope ?? "current";
+		this.#sessionList = new SessionList(this.#scope === "current" ? this.#currentSessions : this.#allSessions);
+		this.#sessionList.onSelect = session => {
+			if (this.#startup) {
+				this.onResume(session.path);
+				return;
+			}
+			this.#detail = session;
 			this.#detailAction = 0;
 			this.#resetDetailPage();
 			this.#onRequestRender?.();
 		};
 		this.#sessionList.onCancel = this.onCancel;
-		this.#sessionList.onExit = this.onExit;
 		this.#sessionList.onDeleteRequest = session => this.#showDeleteConfirmation(session);
 	}
 
@@ -292,6 +319,25 @@ export class SessionSelectorComponent extends Container implements MouseRoutable
 		if (this.#confirmationDialog) return this.#confirmationDialog.render(width);
 		const inner = selectorFrameContentWidth(width);
 		const height = this.#getTerminalRows();
+		if (this.#startup) {
+			const frame = selectorFrame(
+				width,
+				height,
+				"Resume session",
+				this.#scope === "current" ? "Current directory" : "All saved directories",
+				[],
+				this.#sessionList.renderFrameLines(inner, true, this.#scope === "all"),
+				[],
+				[
+					`${selectorKeys("up")}/${selectorKeys("down")}: select · ${selectorKeys("confirm")}: resume`,
+					`Tab: switch scope${this.onDelete ? " · Del: review deletion" : ""}`,
+					`${selectorCancelHint(this.#sessionList.getQuery() ? "clear search" : "start fresh")} · Ctrl+C: quit`,
+				],
+				{ stickyBodyRows: 1 },
+			);
+			this.#listLineOffset = frame.findIndex(line => Bun.stripANSI(line).includes("Search:"));
+			return frame;
+		}
 		if (this.#detail) {
 			const session = this.#detail;
 			const actions = ["Resume this session", "Delete this session"];
@@ -324,7 +370,7 @@ export class SessionSelectorComponent extends Container implements MouseRoutable
 			this.#detailActionRows = actions.map(label => lines.findIndex(line => Bun.stripANSI(line).includes(label)));
 			return lines;
 		}
-		const list = this.#sessionList.renderFrameLines(inner);
+		const list = this.#sessionList.renderFrameLines(inner, false, this.#scope === "all");
 		const selected = this.#sessionList.selected();
 		const page = this.#pagedDetails(
 			selected
@@ -354,7 +400,7 @@ export class SessionSelectorComponent extends Container implements MouseRoutable
 			[
 				"Tab/Shift+Tab: scope",
 				"Del: review deletion",
-				selectorCancelHint("back"),
+				selectorCancelHint(this.#sessionList.getQuery() ? "clear search" : "back"),
 				...(page.hint
 					? [page.hint]
 					: list.length >= Math.max(1, height - 10)
@@ -371,6 +417,7 @@ export class SessionSelectorComponent extends Container implements MouseRoutable
 	}
 
 	#showDeleteConfirmation(session: SessionInfo): void {
+		if (!this.onDelete) return;
 		const displayName = session.title || session.firstMessage.slice(0, 40) || session.id;
 		const review = {
 			identity: `session:${session.id}`,
@@ -396,6 +443,8 @@ export class SessionSelectorComponent extends Container implements MouseRoutable
 			},
 			outcome => {
 				if (outcome === "succeeded") {
+					this.#currentSessions = this.#currentSessions.filter(item => item.path !== session.path);
+					this.#allSessions = this.#allSessions.filter(item => item.path !== session.path);
 					this.#sessionList.removeSession(session.path);
 					if (this.#detail?.path === session.path) this.#detail = undefined;
 				}
@@ -408,6 +457,10 @@ export class SessionSelectorComponent extends Container implements MouseRoutable
 	}
 
 	handleInput(data: string): void {
+		if (this.#startup && matchesKey(data, "ctrl+c")) {
+			this.onExit();
+			return;
+		}
 		if (this.#confirmationDialog) {
 			this.#confirmationDialog.handleInput(data);
 			return;
