@@ -1,25 +1,13 @@
-/**
- * Supersede / recycle a foreground `xcsh office serve`.
- *
- * `office serve` binds a FIXED :8444 listener, so after a `brew upgrade` the old
- * serve squats the port on the stale binary and a fresh `office serve` dies with
- * "port 8444 in use". These helpers let the new serve step the old one down on
- * start (supersede), and give `office recycle` (run from brew post_install) a way
- * to stop the stale serve so the next start is clean — the office analog of
- * `chrome recycle`.
- *
- * Safety: we only ever signal a PID that (a) actually holds :8444 AND (b) looks
- * like an `office serve` (its `ps` command line contains "office serve"). A
- * foreign holder is reported, never killed — so PID reuse can't make us signal an
- * unrelated process.
- */
+/** Recycle or replace the foreground xcsh service holding the Office pane port. */
+import { readlinkSync } from "node:fs";
+import { basename } from "node:path";
 import { OFFICE_PANE_PORT } from "./office-pane-server";
 
 /** Injectable seams so the wait/signal logic is unit-testable without real procs. */
 export interface ServeLifecycleDeps {
 	/** PID listening on `port`, or 0 if none/unknown (best-effort via lsof). */
 	pidListeningOn: (port: number) => number;
-	/** Whether `pid`'s command line is an `xcsh office serve`. */
+	/** Whether `pid` is a verified xcsh Office service. */
 	isOfficeServe: (pid: number) => boolean;
 	/** Send a signal to `pid` (process.kill). */
 	signal: (pid: number, sig: NodeJS.Signals) => void;
@@ -37,25 +25,65 @@ export interface SupersedeResult {
 const WAIT_MS = 3000;
 const POLL_MS = 100;
 
-/** PID listening on `port`, or 0 (best-effort; lsof unavailable → 0). */
+/** Return a PID only when there is exactly one listener to inspect. */
 function pidListeningOn(port: number): number {
 	try {
-		const out = Bun.spawnSync(["lsof", "-t", `-iTCP:${port}`, "-sTCP:LISTEN"])
-			.stdout.toString()
-			.trim()
-			.split("\n")[0];
-		const pid = Number(out);
-		return Number.isInteger(pid) && pid > 0 ? pid : 0;
+		const pids = new Set(
+			Bun.spawnSync(["lsof", "-nP", "-t", `-iTCP:${port}`, "-sTCP:LISTEN"])
+				.stdout.toString()
+				.trim()
+				.split("\n")
+				.map(Number)
+				.filter(pid => Number.isInteger(pid) && pid > 0),
+		);
+		return pids.size === 1 ? (pids.values().next().value ?? 0) : 0;
 	} catch {
 		return 0;
 	}
 }
 
-/** Whether `pid`'s full command line is an `xcsh office serve` (ps, best-effort). */
+const XCSH_EXECUTABLE = /^xcsh(?:-(?:darwin|linux)-(?:arm64|x64))?$/;
+const OFFICE_SERVICE_ARGS = /\s+office\s+(?:serve|sideload(?:\s+(?:excel|powerpoint|word))?)$/;
+
+/** Verify both the executable name and its Office foreground command. */
+export function isOfficeServiceCommand(executable: string, command: string): boolean {
+	const binary = basename(executable);
+	const args = OFFICE_SERVICE_ARGS.exec(command.trim());
+	if (!args) return false;
+	const entrypoint = command.trim().slice(0, args.index);
+	if (XCSH_EXECUTABLE.test(binary)) {
+		return entrypoint === executable || (/^\S+$/.test(entrypoint) && XCSH_EXECUTABLE.test(basename(entrypoint)));
+	}
+	return (
+		binary === "bun" &&
+		/^(?:\S*\/)?bun(?:\s+--preload\s+\S+)?\s+(?:.*\/)?packages\/coding-agent\/src\/cli(?:-bootstrap)?\.ts$/.test(
+			entrypoint,
+		)
+	);
+}
+
+function executableForPid(pid: number): string | undefined {
+	if (process.platform === "linux") {
+		return readlinkSync(`/proc/${pid}/exe`).replace(/ \(deleted\)$/, "");
+	}
+	if (process.platform === "darwin") {
+		const result = Bun.spawnSync(["lsof", "-nP", "-a", "-p", String(pid), "-d", "txt", "-Fn"]);
+		// lsof lists the main executable before the mapped dynamic libraries.
+		return result.stdout
+			.toString()
+			.split("\n")
+			.find(line => line.startsWith("n"))
+			?.slice(1);
+	}
+}
+
 function isOfficeServe(pid: number): boolean {
 	try {
-		const out = Bun.spawnSync(["ps", "-p", String(pid), "-o", "command="]).stdout.toString();
-		return /office\s+serve/.test(out);
+		const result = Bun.spawnSync(["ps", "-ww", "-p", String(pid), "-o", "uid=", "-o", "command="]);
+		const identity = /^\s*(\d+)\s+(.+)$/m.exec(result.stdout.toString());
+		if (!identity || Number(identity[1]) !== process.getuid?.()) return false;
+		const executable = executableForPid(pid);
+		return executable !== undefined && isOfficeServiceCommand(executable, identity[2]);
 	} catch {
 		return false;
 	}
@@ -70,19 +98,24 @@ const defaultDeps: ServeLifecycleDeps = {
 
 /** SIGTERM `pid` and poll until `port` is released by it, or throw on timeout. */
 async function signalAndWait(pid: number, port: number, deps: ServeLifecycleDeps): Promise<void> {
-	deps.signal(pid, "SIGTERM");
+	try {
+		deps.signal(pid, "SIGTERM");
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "ESRCH") return;
+		throw err;
+	}
 	for (let waited = 0; waited < WAIT_MS; waited += POLL_MS) {
 		await deps.sleep(POLL_MS);
 		const now = deps.pidListeningOn(port);
 		if (now <= 0 || now !== pid) return; // freed (or a different serve took over)
 	}
-	throw new Error(`Timed out waiting for the stale office serve (PID ${pid}) to release port ${port}.`);
+	throw new Error(`Timed out waiting for the previous xcsh Office service (PID ${pid}) to release port ${port}.`);
 }
 
 /**
- * Step down a stale `office serve` holding `port` so a fresh serve can bind.
+ * Step down a previous xcsh Office service holding `port` so a fresh serve can bind.
  * No-op when the port is free. Throws (without signalling) when the holder is not
- * an office serve — the caller should surface that rather than kill a stranger.
+ * an xcsh Office service — the caller should surface that rather than kill a stranger.
  */
 export async function supersedeStaleServe(
 	port = OFFICE_PANE_PORT,
@@ -92,7 +125,7 @@ export async function supersedeStaleServe(
 	if (pid <= 0 || pid === process.pid) return { superseded: false };
 	if (!deps.isOfficeServe(pid)) {
 		throw new Error(
-			`Port ${port} is held by PID ${pid}, which isn't an xcsh office serve. Stop it manually, then retry.`,
+			`Port ${port} is held by PID ${pid}, which isn't a verified xcsh Office service. Stop it manually, then retry.`,
 		);
 	}
 	await signalAndWait(pid, port, deps);
@@ -100,7 +133,7 @@ export async function supersedeStaleServe(
 }
 
 /**
- * Stop a running `office serve` (if any) — used by `office recycle` and brew
+ * Stop a running xcsh Office service — used by `office recycle` and brew
  * post_install so an upgrade clears the stale serve. Returns a human message;
  * never throws for the ordinary cases (nothing running / foreign holder).
  */
@@ -109,10 +142,10 @@ export async function recycleOfficeServe(
 	deps: ServeLifecycleDeps = defaultDeps,
 ): Promise<string> {
 	const pid = deps.pidListeningOn(port);
-	if (pid <= 0) return "No xcsh office serve is running.";
+	if (pid <= 0 || pid === process.pid) return "No xcsh Office service is running.";
 	if (!deps.isOfficeServe(pid)) {
-		return `Port ${port} is held by PID ${pid}, which isn't an xcsh office serve — leaving it alone.`;
+		return `Port ${port} is held by PID ${pid}, which isn't a verified xcsh Office service — leaving it alone.`;
 	}
 	await signalAndWait(pid, port, deps);
-	return `Stopped the running office serve (PID ${pid}). Start it again with \`xcsh office serve\`.`;
+	return `Stopped the xcsh Office service (PID ${pid}). Run \`xcsh office serve\` from your workspace to restart it.`;
 }

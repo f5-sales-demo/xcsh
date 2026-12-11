@@ -30,8 +30,8 @@ export default class Office extends Command {
 			console.log(`Usage: xcsh office <${OFFICE_ACTIONS.join("|")}>`);
 			console.log("  serve     Start the https://127-0-0-1.local-ip.sh:8444 task-pane listener");
 			console.log("  manifest  Print (or -o write) the add-in manifest.json");
-			console.log("  sideload  Sideload the add-in into a desktop Office app");
-			console.log("  recycle   Stop a running serve (so the next `serve` starts clean after an upgrade)");
+			console.log("  sideload  Register the add-in for a desktop Office app and start the service");
+			console.log("  recycle   Stop a service started by serve or sideload");
 			return;
 		}
 		await runOfficeCommand({
