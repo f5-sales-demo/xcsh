@@ -252,14 +252,14 @@
       "7fa4e874"
     ],
     "packages/coding-agent/src/modes/components/model-selector.ts": [
-      "07576807",
-      "dbad4930",
-      "649490f6",
-      "afc9bd98",
-      "9b317695",
-      "fe740ae3",
-      "d039e9f6",
-      "871d69ac"
+      "10eb876f",
+      "2acd35e2",
+      "f01d31ee",
+      "6396a0e7",
+      "c7dfb005",
+      "5e7f23d5",
+      "6641ebf6",
+      "604f8c7a"
     ],
     "packages/coding-agent/src/modes/components/oauth-selector.ts": [
       "e4700894",
@@ -332,14 +332,14 @@
       "d06d09d8"
     ],
     "packages/coding-agent/src/modes/components/reviewed-action-dialog.ts": [
-      "cb43ee0e",
-      "e36adaf7",
-      "e71cc09d",
-      "edb9b3a0",
-      "1458034c",
-      "69e2bbc6",
-      "9f5839fe",
-      "685d3042"
+      "1c3c89d7",
+      "78082665",
+      "4c785498",
+      "8d48cf0e",
+      "2f8e6b2b",
+      "3151d980",
+      "f09e3e09",
+      "0ce42ab7"
     ],
     "packages/coding-agent/src/modes/components/searchable-select-list.ts": [
       "75332bd8",
@@ -722,14 +722,14 @@
       "992a749c"
     ],
     "packages/tui/src/components/tab-bar.ts": [
-      "e9e76f67",
-      "8ba3f840",
-      "2972db6a",
-      "c3e17d05",
-      "a4360a05",
-      "47324c63",
-      "73bdd40f",
-      "490648e7"
+      "e739d5a8",
+      "f526f104",
+      "e682f2dc",
+      "75763c32",
+      "5e2b5595",
+      "4a4ed448",
+      "3484f0b1",
+      "dde1d9e4"
     ],
     "packages/tui/src/components/truncated-text.ts": [
       "d294a62a",
@@ -1399,31 +1399,31 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 511,
+      "line": 503,
       "sink": "selectorRow",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 601,
+      "line": 608,
       "sink": "selectorRow",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 615,
+      "line": 623,
       "sink": "selectorRow",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 631,
+      "line": 626,
       "sink": "selectorProse",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 633,
+      "line": 628,
       "sink": "selectorFrame",
       "entry": "models-compact-rows"
     },
@@ -1687,19 +1687,19 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/reviewed-action-dialog.ts",
-      "line": 63,
+      "line": 66,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/reviewed-action-dialog.ts",
-      "line": 71,
+      "line": 74,
       "sink": "selectorProse",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/reviewed-action-dialog.ts",
-      "line": 80,
+      "line": 83,
       "sink": "selectorRow",
       "entry": "selector-surfaces"
     },
@@ -2803,7 +2803,7 @@
     },
     {
       "file": "packages/tui/src/components/tab-bar.ts",
-      "line": 155,
+      "line": 156,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },

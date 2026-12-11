@@ -19,6 +19,7 @@ import {
 	type Tab,
 	TabBar,
 	type TUI,
+	visibleWidth,
 	wrapTextWithAnsi,
 } from "@f5-sales-demo/pi-tui";
 import { filterCurrentBrowserModels } from "../../config/model-catalog";
@@ -457,17 +458,6 @@ export class ModelSelectorComponent extends Container {
 		const selected = this.#menuItem ?? this.#getSelectedItem();
 		const wide = width >= 80;
 		const searching = Boolean(this.#searchInput.getValue().trim());
-		const assignments = (item: ModelItem | CanonicalModelItem, detailed = false) =>
-			[
-				...(modelMatches(item, this.#currentModel) ? ["Active"] : []),
-				...Object.entries(this.#roles).flatMap(([role, assigned]) =>
-					assigned && modelMatches(item, assigned.model)
-						? [
-								`${getRoleInfo(role, this.#settings).name}${detailed ? ` (${reasoningLabel(assigned.thinkingLevel, assigned.model)})` : ""}`,
-							]
-						: [],
-				),
-			].join(", ") || "Unassigned";
 		let body: SelectorFrameLine[] = [];
 		let selectedBodyIndex: number | undefined;
 		let stickyBodyRows = 0;
@@ -477,7 +467,9 @@ export class ModelSelectorComponent extends Container {
 		let title = "Choose a model";
 		let purpose = "";
 		let footer = [
-			[selectorNavigationHint("choose"), "Tab: provider"].filter(Boolean).join(" · "),
+			[selectorNavigationHint("choose"), !searching && this.#providerGroups.length > 1 ? "Tab: provider" : ""]
+				.filter(Boolean)
+				.join(" · "),
 			`Ctrl+R: refresh${this.#onLogin ? " · Ctrl+L: add provider" : ""} · ${selectorCancelHint(searching ? "clear search" : "back")}`,
 		];
 		if (this.#isMenuOpen && selected) {
@@ -513,17 +505,18 @@ export class ModelSelectorComponent extends Container {
 			if (this.#menuStep === "scope")
 				details.push(
 					[
-						"Changes only this conversation.",
-						"Uses now and saves the default for future conversations.",
-						"Changes only the selected specialist role.",
+						"Future conversations keep their saved default.",
+						"Also switches the active conversation.",
+						"Applies when routing uses that role.",
 					][this.#menuSelectedIndex],
 				);
 			else if (this.#menuStep === "thinking") {
 				const effort = this.#getThinkingLevelsForModel(selected.model)[this.#menuSelectedIndex];
-				if (effort === ThinkingLevel.High && connection) details.unshift("Starting point for multi-step work.");
-				else if (effort === ThinkingLevel.Off && connection && selected.model.id === ABLITERATION_DEFAULT_MODEL)
-					details.unshift("Uses low reasoning and hides the trace.");
-				else if (effort) details.push(`Reasoning: ${labels[this.#menuSelectedIndex]}`);
+				if (effort === ThinkingLevel.High) details.unshift("Starting point for multi-step work.");
+				else if (effort === ThinkingLevel.Max)
+					details.unshift("Uses the largest reasoning budget this model offers.");
+				else if (effort === undefined && connection)
+					details.unshift("Choose which protocol sends requests to this model.");
 				if (selected.model.api === "anthropic-messages")
 					details.push(
 						`Thinking text: ${this.#menuThinkingDisplay === "omitted" ? "Omitted" : "Summarized"} · Ctrl+T: change`,
@@ -531,7 +524,8 @@ export class ModelSelectorComponent extends Container {
 			} else if (this.#menuStep === "connection") {
 				const route = this.#menuConnections[this.#menuSelectedIndex];
 				const description = route && ABLITERATION_CONNECTIONS[route.provider].description;
-				if (description && !this.#isItemDisabled(route)) details.push(description);
+				if (route && this.#isItemDisabled(route)) details.push("Reconnect or refresh to use this connection.");
+				else if (description) details.push(description);
 				details.push("Project policy governs web tools.");
 			} else if (this.#menuStep === "context") {
 				const context = this.#contextActions(selected.model)[this.#menuSelectedIndex];
@@ -547,32 +541,41 @@ export class ModelSelectorComponent extends Container {
 				selectorCancelHint(),
 			];
 		} else {
-			navigation = [
-				...(this.#tabBar?.render(inner) ?? []).slice(0, 2),
-				"Search all providers",
-				...this.#searchInput.render(inner),
-			];
+			const group = this.#providerGroups[this.#activeTabIndex];
+			const tabLines = this.#tabBar?.render(inner, false) ?? [];
+			const activeTabRow = group ? tabLines.findIndex(line => Bun.stripANSI(line).includes(group.label)) : -1;
+			const visibleTabs = activeTabRow > 1 ? [tabLines[0], tabLines[activeTabRow]] : tabLines.slice(0, 2);
+			navigation = [...visibleTabs, "Search all providers", ...this.#searchInput.render(inner)];
+			const showProvider = wide && searching;
+			const widths = showProvider ? [inner - 42, 18, 18] : wide ? [inner - 24, 20] : [inner - 2];
 			if (this.#scopedModels.length) purpose = "Showing models from --models scope";
 			if (selected) {
-				const providerRowLabel = getProviderDisplayName(selected.model.provider);
-				const providerLabel =
-					this.#modelRegistry.getProviderPickerMetadata?.(selected.model.provider)?.groupLabel ?? providerRowLabel;
+				const name = getModelDisplayName(selected.model);
+				const provider = this.#rowProviderLabel(selected);
+				const tabRepresentsProvider = group && (group.id === selected.model.provider || group.label === provider);
+				const tabShowsProvider = tabRepresentsProvider && activeTabRow >= 0;
+				const showProviderDetail = searching
+					? !showProvider || visibleWidth(provider) > widths[1]
+					: !tabShowsProvider;
+				const hasConnections = selected.kind === "provider" && selected.connections;
+				const hasExactSelector =
+					this.#searchInput.getValue().includes("/") ||
+					(!hasConnections && (name !== selected.model.id || (!searching && !tabRepresentsProvider)));
+				const disabled = this.#isItemDisabled(selected);
+				const [transientStatus = "", ...providerStatuses] = this.#renderProviderStatus();
 				const detailValues = [
-					`Model: ${getModelDisplayName(selected.model)}`,
-					`Provider: ${providerLabel}`,
-					...(providerRowLabel !== providerLabel && !isAbliterationRoute(selected.model.provider)
-						? [`Provider row label: ${providerRowLabel}`]
-						: []),
 					...(isAbliterationRoute(selected.model.provider) ? abliterationCatalogDetails(selected.model) : []),
-					...(selected.kind === "provider" && selected.connections && !this.#searchInput.getValue().includes("/")
-						? []
-						: [`Selector: ${selected.selector}`]),
-					`Assignments: ${assignments(selected, true)}`,
-					...(this.#isItemDisabled(selected) && !this.#refreshingProvider
-						? ["Status: Unavailable · reconnect or refresh this provider."]
+					...(visibleWidth(name) > Math.max(0, widths[0]) ? [`Model: ${name}`] : []),
+					...(showProviderDetail
+						? [`Provider: ${!searching && tabRepresentsProvider ? group.label : provider}`]
+						: []),
+					...(hasExactSelector ? [`Selector: ${selected.selector}`] : []),
+					...this.#assignmentDetails(selected, wide && !disabled),
+					...(disabled && !this.#refreshingProvider
+						? [wide ? "Reconnect or refresh this provider." : "Unavailable · reconnect or refresh this provider."]
 						: []),
 					...(selected.model.description ? [`Description: ${selected.model.description}`] : []),
-					...this.#renderProviderStatus().filter(line => line.trim()),
+					...[transientStatus, ...providerStatuses].filter(line => line.trim()),
 					...(this.#errorMessage ? [`Error: ${String(this.#errorMessage)}`] : []),
 				];
 				const wrappedDetails = detailValues.flatMap(value => wrapTextWithAnsi(value, inner));
@@ -584,9 +587,15 @@ export class ModelSelectorComponent extends Container {
 					Math.max(0, Math.ceil(this.#detailLength / this.#detailCapacity) - 1) * this.#detailCapacity;
 				this.#detailOffset = Math.min(this.#detailOffset, lastPageOffset);
 				details.push(...wrappedDetails.slice(this.#detailOffset, this.#detailOffset + this.#detailCapacity));
+				// Reserve two lines for refresh and cache status, including any already in use.
+				const statusRows = transientStatus.trim() ? wrapTextWithAnsi(transientStatus, inner).length : 0;
+				minimumDetailRows =
+					this.#detailLength > this.#detailCapacity
+						? this.#detailCapacity
+						: details.length + Math.max(0, 2 - statusRows);
+			} else {
+				this.#detailLength = 0;
 			}
-			// Keep the selected compact row stable while status and detail pages change.
-			minimumDetailRows = this.#detailLength > this.#detailCapacity ? this.#detailCapacity : details.length + 2;
 			if (this.#detailLength > this.#detailCapacity) {
 				const first = this.#detailOffset + 1;
 				const last = Math.min(this.#detailLength, this.#detailOffset + this.#detailCapacity);
@@ -594,8 +603,6 @@ export class ModelSelectorComponent extends Container {
 					`${selectorKeys("pageUp")}/${selectorKeys("pageDown")}: details ${first}–${last} of ${this.#detailLength}`,
 				);
 			}
-			const showProvider = searching;
-			const widths = showProvider ? [inner - 42, 18, 18] : [inner - 24, 20];
 			if (wide) {
 				body.push(
 					selectorRow(
@@ -609,23 +616,11 @@ export class ModelSelectorComponent extends Container {
 			}
 			for (let i = 0; i < this.#filteredModels.length; i++) {
 				const item = this.#filteredModels[i];
-				const assignment = this.#isItemDisabled(item) ? "Unavailable" : assignments(item);
 				if (i === this.#selectedIndex) selectedBodyIndex = body.length;
-				body.push(
-					selectorRow(
-						wide
-							? showProvider
-								? [
-										getModelDisplayName(item.model),
-										item.connections ? "Abliteration" : getProviderDisplayName(item.provider),
-										assignment,
-									]
-								: [getModelDisplayName(item.model), assignment]
-							: [getModelDisplayName(item.model)],
-						wide ? widths : [inner - 2],
-						i === this.#selectedIndex,
-					),
-				);
+				const cells = [getModelDisplayName(item.model)];
+				if (showProvider) cells.push(this.#rowProviderLabel(item));
+				if (wide) cells.push(this.#isItemDisabled(item) ? "Unavailable" : this.#assignmentLabel(item));
+				body.push(selectorRow(cells, widths, i === this.#selectedIndex));
 			}
 			if (!this.#filteredModels.length)
 				body.push(selectorProse(this.#getProviderEmptyStateMessage() ?? "No matching models"));
@@ -636,6 +631,42 @@ export class ModelSelectorComponent extends Container {
 			selectedDetail: this.#isMenuOpen ? "automatic" : "provided",
 			stickyBodyRows,
 		});
+	}
+
+	#rowProviderLabel(item: ModelItem | CanonicalModelItem): string {
+		return item.kind === "provider" && item.connections
+			? "Abliteration"
+			: getProviderDisplayName(item.model.provider);
+	}
+
+	#assignedRoles(item: ModelItem | CanonicalModelItem) {
+		return Object.entries(this.#roles).flatMap(([role, assignment]) =>
+			assignment && modelMatches(item, assignment.model)
+				? [{ name: getRoleInfo(role, this.#settings).name, assignment }]
+				: [],
+		);
+	}
+
+	#assignmentLabel(item: ModelItem | CanonicalModelItem): string {
+		return (
+			[
+				...(modelMatches(item, this.#currentModel) ? ["Active"] : []),
+				...this.#assignedRoles(item).map(({ name }) => name),
+			].join(", ") || "Unassigned"
+		);
+	}
+
+	#assignmentDetails(item: ModelItem | CanonicalModelItem, statusInRow: boolean): string[] {
+		const active = modelMatches(item, this.#currentModel);
+		const roles = this.#assignedRoles(item);
+		const values = [
+			...(active && !statusInRow ? ["Active"] : []),
+			...roles.map(
+				({ name, assignment }) => `${name} (${reasoningLabel(assignment.thinkingLevel, assignment.model)})`,
+			),
+			...(!active && roles.length === 0 && !statusInRow ? ["Unassigned"] : []),
+		];
+		return values.length ? [`Assignments: ${values.join(", ")}`] : [];
 	}
 
 	#stopSpinner(): void {
@@ -675,25 +706,25 @@ export class ModelSelectorComponent extends Container {
 		for (const [index, provider] of group.providers.entries()) {
 			const state = this.#modelRegistry.getProviderDiscoveryState?.(provider);
 			const access = this.#modelRegistry.getProviderAccessState?.(provider);
-			const label = getProviderDisplayName(provider);
+			const label = group.providers.length > 1 ? `${getProviderDisplayName(provider)}: ` : "";
 			let message = "";
 			let color: ThemeColor = "muted";
 			if (state?.error) {
-				message = `${label}: ${state.error} · Ctrl+R: retry`;
+				message = `${label}${state.error} · Ctrl+R: retry`;
 				color = "warning";
 			} else if (state?.status === "unauthenticated" || group.discoveryStatus === "unauthenticated") {
-				message = `${label}: authentication required · Ctrl+L: login`;
+				message = `${label}Authentication required · Ctrl+L: login`;
 				color = "warning";
 			} else if (!state || state.status === "idle") {
 				if (access?.status === "connected") {
-					message = `${label}: ${access.credentialSource === "keyless" ? "Available" : "Connected"}`;
+					message = `${label}${access.credentialSource === "keyless" ? "Available" : "Connected"}`;
 				} else if (access?.status === "configured-unverified") {
-					message = `${label}: Configured`;
+					message = `${label}Configured`;
 				} else {
-					message = `${label}: availability unverified · Ctrl+R: refresh`;
+					message = `${label}Availability unverified · Ctrl+R: refresh`;
 				}
 			} else if (state.status === "ok" && state.models.length === 0)
-				message = `${label}: empty catalog · Ctrl+R: refresh`;
+				message = `${label}Empty catalog · Ctrl+R: refresh`;
 			rows[index + 1] = theme.fg(color, message);
 		}
 		return rows;

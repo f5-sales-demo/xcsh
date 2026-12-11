@@ -352,16 +352,22 @@ describe("provider-tab model selector", () => {
 				const paging = plain.match(/details (\d+)–(\d+) of (\d+)/u);
 				expect(paging).not.toBeNull();
 				const selectedIndex = content.findIndex(line => line.includes("❯"));
-				const footerIndex = content.findIndex(line => line.startsWith("Tab: provider"));
+				const footerIndex = content.findIndex(line => line.startsWith("Ctrl+R: refresh"));
 				detailLines.push(...content.slice(selectedIndex + 1, footerIndex).filter(Boolean));
 				if (paging?.[2] === paging?.[3]) break;
 				selector.handleInput("\x1b[6~");
 			}
 			const reconstructed = detailLines.join("").replace(/\s+/gu, "");
-			for (const expected of [selectorValue, description, providerLabel, providerError]) {
+			for (const expected of [selectorValue, description, providerError]) {
 				expect(reconstructed).toContain(expected.replace(/\s+/gu, ""));
 			}
 			expect(pages.some(page => page.includes("details"))).toBe(true);
+			if (width === 40) {
+				expect(reconstructed).toContain("Model:SyntheticModelWithADeliberatelyLongCafé東京DisplayName");
+				expect(reconstructed).toContain(providerLabel.replace(/\s+/gu, ""));
+			} else {
+				expect(reconstructed).not.toContain("Model:SyntheticModel");
+			}
 		});
 	}
 
@@ -374,7 +380,8 @@ describe("provider-tab model selector", () => {
 		await Bun.sleep(0);
 
 		const rendered = Bun.stripANSI(selector.render(180).join("\n"));
-		expect(rendered).toContain("Anthropic: Connected");
+		expect(rendered).toContain("Connected");
+		expect(rendered).not.toContain("Anthropic: Connected");
 		expect(rendered).not.toContain("availability unverified");
 	});
 
@@ -519,6 +526,31 @@ describe("provider-tab model selector", () => {
 		expect(rendered).not.toContain("Gemini 3.8 Flash");
 	});
 
+	it("uses each layout to show provider identity once in mixed search and recovers the local backend", async () => {
+		const { selector } = selectorHarness(undefined, { antigravity: true });
+		await Bun.sleep(0);
+		for (const character of "gemini") selector.handleInput(character);
+		const wide = Bun.stripANSI(selector.render(100).join("\n"));
+		expect(wide).toContain("Gemini 3.1 Pro High (Vertex, Antigravity)");
+		expect(wide).toContain("Google Vertex AI");
+		expect(wide).not.toContain("Provider: Google Vertex AI");
+		const compact = Bun.stripANSI(selector.render(60).join("\n"));
+		expect(compact).toContain("Provider: Google Vertex AI");
+		selector.handleInput("\x1b[A");
+		expect(Bun.stripANSI(selector.render(100).join("\n"))).toContain("Provider: Antigravity");
+
+		selector.handleInput("\x1b");
+		selector.handleInput("\t");
+		selector.handleInput("\t");
+		selector.handleInput("\t");
+		await Bun.sleep(0);
+		const local = Bun.stripANSI(selector.render(60).join("\n"));
+		expect(local).toContain("Local Providers");
+		expect(local).toContain("Provider: Ollama");
+		expect(local.match(/Tab: provider/g)).toHaveLength(1);
+		expect(local).not.toContain("(tab to cycle)");
+	});
+
 	it("allows exact provider selectors containing the secondary-role shortcut", async () => {
 		const { selector } = selectorHarness(undefined, { antigravity: true });
 		await Bun.sleep(0);
@@ -575,6 +607,8 @@ describe("provider-tab model selector", () => {
 		const rendered = Bun.stripANSI(selector.render(120).join("\n"));
 		expect(rendered).toContain("Gemini 3.8 Flash");
 		expect(rendered).toContain("Unavailable");
+		expect(rendered).toContain("refresh this provider.");
+		expect(Bun.stripANSI(selector.render(60).join("\n"))).toContain("Unavailable");
 
 		selector.handleInput("\r");
 		selector.handleInput("\r");
@@ -772,7 +806,15 @@ describe("Abliteration model picker", () => {
 				)?.[1] ?? [],
 		);
 		expect(names).toEqual(["Abliterated Large v2", "Abliterated Large Flash", "Abliterated Model"]);
-		expect(rows().join("\n")).toContain("Coding and long text");
+		const wide = rows().join("\n");
+		expect(wide).toContain("Coding and long text");
+		expect(wide).not.toContain("Model: Abliterated Large v2");
+		expect(wide).not.toContain("Provider: Abliteration");
+		expect(wide).not.toContain("Assignments: Unassigned");
+		const compact = rows(60).join("\n");
+		expect(compact).toContain("Assignments: Unassigned");
+		if (search) expect(compact).toContain("Provider: Abliteration");
+		else expect(compact).not.toContain("Provider: Abliteration");
 		press("\x1b[B");
 		expect(rows().join("\n")).toContain("Screenshots and long text-and-image inputs");
 		expect(rows().join("\n")).toContain("Text, images");
@@ -833,6 +875,10 @@ describe("Abliteration model picker", () => {
 		press("\r");
 		expect(rows().join("\n")).toContain("Connection: Responses");
 		expect(focus()).toContain("Maximum");
+		expect(rows().join("\n")).not.toContain("Reasoning: Maximum");
+		press("\r");
+		expect(rows().join("\n")).toContain("Future conversations keep their saved default.");
+		expect(rows().join("\n")).not.toContain("Changes only this conversation");
 	});
 
 	it("keeps qualified search exact and recalculates effort after changing connection", async () => {

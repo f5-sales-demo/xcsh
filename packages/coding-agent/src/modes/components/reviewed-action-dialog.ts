@@ -48,11 +48,14 @@ export class ReviewedActionDialog<T> extends Container {
 	}
 	override render(width: number): string[] {
 		const inner = selectorFrameContentWidth(width);
+		const { presentation, identity, changes, consequence, scope } = this.#review;
 		const details = [
 			this.#error ? theme.fg(this.#errorTone, this.#error) : "",
-			`Target: ${this.#review.identity}`,
-			...this.#review.changes.map(change => `${change.field}: ${change.before} → ${change.after}`),
-			this.#review.consequence,
+			...(presentation?.details ?? [
+				`Target: ${identity}`,
+				...changes.map(change => `${change.field}: ${change.before} → ${change.after}`),
+				consequence,
+			]),
 		].flatMap(line => (line ? wrapTextWithAnsi(line, inner) : []));
 		const capacity = Math.max(1, this.rows() - 12);
 		const keys = getKeybindings();
@@ -64,7 +67,7 @@ export class ReviewedActionDialog<T> extends Container {
 			width,
 			this.rows(),
 			`${this.#running ? "Applying" : this.#executed ? "Unresolved" : "Review"} ${this.title}`,
-			this.#review.scope,
+			presentation?.purpose ?? scope,
 			[],
 			this.#running
 				? [
