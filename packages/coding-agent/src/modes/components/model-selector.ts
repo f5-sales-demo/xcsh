@@ -514,7 +514,7 @@ export class ModelSelectorComponent extends Container {
 				const effort = this.#getThinkingLevelsForModel(selected.model)[this.#menuSelectedIndex];
 				if (effort === ThinkingLevel.High) details.unshift("Starting point for multi-step work.");
 				else if (effort === ThinkingLevel.Max)
-					details.unshift("Uses the largest reasoning budget this model offers.");
+					details.unshift("For difficult work where response time matters less.");
 				else if (effort === undefined && connection)
 					details.unshift("Choose which protocol sends requests to this model.");
 				if (selected.model.api === "anthropic-messages")

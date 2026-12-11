@@ -876,6 +876,7 @@ describe("Abliteration model picker", () => {
 		expect(rows().join("\n")).toContain("Connection: Responses");
 		expect(focus()).toContain("Maximum");
 		expect(rows().join("\n")).not.toContain("Reasoning: Maximum");
+		expect(rows().join("\n")).toContain("For difficult work where response time matters less.");
 		press("\r");
 		expect(rows().join("\n")).toContain("Future conversations keep their saved default.");
 		expect(rows().join("\n")).not.toContain("Changes only this conversation");
