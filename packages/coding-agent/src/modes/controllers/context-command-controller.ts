@@ -7,9 +7,11 @@ import {
 	isSafeContextName,
 } from "@f5-sales-demo/pi-utils";
 import { type ContextOperation, executeContextOperation } from "../../services/context-operations";
+import { directoryContext, suggestHistoricalContext } from "../../services/directory-context";
 import type { ContextTarget, XCSHContext } from "../../services/xcsh-context";
 import { ContextError, ContextService } from "../../services/xcsh-context";
 import { isSensitiveEnvKey } from "../../services/xcsh-env";
+import { SessionManager } from "../../session/session-manager";
 import { expandTilde } from "../../tools/path-utils";
 import { ContextAddWizard } from "../components/context-add-wizard";
 import { ContextInput, ContextMenu, ContextPicker } from "../components/context-picker";
@@ -226,23 +228,41 @@ export class ContextCommandController {
 		if (this.#pickerActive) return;
 		this.#pickerActive = true;
 		try {
-			const service = await ContextService.getOrInit();
+			const manager = this.#ctx.sessionManager;
+			const settings = this.#ctx.session?.settings;
+			const cwd = manager?.getCwd?.() ?? getProjectDir();
+			const service = await ContextService.getOrInit(undefined, cwd);
+			const history =
+				manager?.isPersisted?.() && !settings?.getStorage()?.getDirectoryContext(cwd)
+					? SessionManager.findLatestContextChange(
+							cwd,
+							[manager.getSessionDir(), SessionManager.getDefaultSessionDir(cwd, settings?.getAgentDir())],
+							manager.getSessionFile(),
+						).catch(() => undefined)
+					: undefined;
 			let state: import("../components/context-picker").ContextPickerState | undefined;
 			for (;;) {
-				const choices = await service.listChoices();
+				const choices = await service.listChoices(cwd);
 				const result = await this.#ctx.showHookCustom<
 					import("../components/context-picker").ContextPickerResult | undefined
 				>((ui, _theme, _keys, done) => {
+					let open = true;
 					const picker = new ContextPicker(
 						choices,
 						service.activeTarget,
 						result => {
+							open = false;
 							state = picker.state;
 							done(result);
 						},
 						() => ui.terminal.rows,
 						state,
 					);
+					void history?.then(entry => {
+						if (!open || settings?.getStorage()?.getDirectoryContext(cwd)) return;
+						picker.setSuggestedTarget(suggestHistoricalContext(entry, choices));
+						ui.requestRender();
+					});
 					return picker;
 				});
 				if (!result) return;
@@ -270,8 +290,22 @@ export class ContextCommandController {
 	}
 	async #activate(target?: ContextTarget, previous = false, reportOnly = true): Promise<void> {
 		try {
-			const service = await ContextService.getOrInit();
-			const context = previous ? await service.activatePrevious() : await service.activate(target!);
+			const manager = this.#ctx.sessionManager;
+			const cwd = manager?.getCwd?.() ?? getProjectDir();
+			const service = await ContextService.getOrInit(undefined, cwd);
+			const context = previous
+				? await service.activatePrevious(cwd)
+				: await service.activate(target!, undefined, cwd);
+			const active = service.activeTarget;
+			if (active && manager?.isPersisted?.()) {
+				try {
+					this.#ctx.session?.settings
+						?.getStorage()
+						?.recordDirectoryContext(cwd, directoryContext(active, context));
+				} catch {
+					this.#ctx.showStatus("Context selected. Could not remember it for this directory.");
+				}
+			}
 			const generation = service.getStatus().activationGeneration;
 			const currentWork = this.#ctx.session?.currentWorkContextName;
 			if (currentWork && currentWork !== context.name)
@@ -685,7 +719,7 @@ export class ContextCommandController {
 						},
 					],
 					consequence:
-						"Replaces the current process endpoint, masked credential, namespace, and context-derived environment. Saved context files and the startup selection are unchanged.",
+						"Selects the endpoint, credential, namespace, and context environment for future turns. Persistent sessions remember the selection for this directory.",
 				},
 			};
 		}

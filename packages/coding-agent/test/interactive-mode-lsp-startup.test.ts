@@ -86,4 +86,28 @@ describe("InteractiveMode welcome banner status checks", () => {
 		expect(output).not.toContain("LSP Servers");
 		expect(output).not.toContain("Recent sessions");
 	}, 30_000);
+
+	it("retains typed and pasted input when Enter arrives during startup", async () => {
+		const reachedHooks = Promise.withResolvers<void>();
+		const releaseHooks = Promise.withResolvers<void>();
+		vi.spyOn(mode, "initHooksAndCustomTools").mockImplementation(async () => {
+			reachedHooks.resolve();
+			await releaseHooks.promise;
+		});
+		const initializing = mode.init();
+		await reachedHooks.promise;
+		mode.editor.handleInput("hello ");
+		mode.editor.handleInput("\x1b[200~startup draft\x1b[201~");
+		mode.editor.handleInput("\r");
+		expect(mode.editor.getText()).toBe("hello startup draft");
+		expect(Bun.stripANSI(mode.ui.render(120).join("\n"))).toContain("Startup is in progress");
+		releaseHooks.resolve();
+		await initializing;
+		const input = mode.getUserInput();
+		expect(Bun.stripANSI(mode.ui.render(120).join("\n"))).not.toContain("Startup is in progress");
+		mode.editor.handleInput("\r");
+		expect((await input).text).toBe("hello startup draft");
+		expect(mode.editor.getText()).toBe("");
+		expect(mode.onInputCallback).toBeUndefined();
+	});
 });

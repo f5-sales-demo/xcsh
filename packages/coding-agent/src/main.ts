@@ -36,6 +36,7 @@ import { LAUNCH_FLAGS } from "./cli/flag-spec";
 import { buildInitialMessage } from "./cli/initial-message";
 import { listModels } from "./cli/list-models";
 import { prepareSessionResume, type StartupResume } from "./cli/session-resume";
+import { isInteractiveTerminal, shouldShowStartupFeedback } from "./cli/startup";
 import {
 	defaultInstallChannelDependencies,
 	getStartupUpdateNotice,
@@ -69,9 +70,15 @@ import {
 	MarketplaceManager,
 } from "./extensibility/plugins/marketplace";
 import { InteractiveMode, runAcpMode, runPrintMode, runRpcMode } from "./modes";
+import { StartupContextGuidance } from "./modes/components/startup-context";
 import { initTheme, stopThemeWatcher } from "./modes/theme/theme";
 import type { SubmittedUserInput } from "./modes/types";
-import { type CreateAgentSessionOptions, createAgentSession, discoverAuthStorage } from "./sdk";
+import {
+	type CreateAgentSessionOptions,
+	type CreateAgentSessionResult,
+	createAgentSession,
+	discoverAuthStorage,
+} from "./sdk";
 import { ContextService } from "./services/xcsh-context";
 import { deriveTenantEnv } from "./services/xcsh-env";
 import type { AgentSession } from "./session/agent-session";
@@ -179,7 +186,10 @@ async function runInteractiveMode(
 	initialMessages: string[],
 	setExtensionUIContext: (uiContext: ExtensionUIContext, hasUI: boolean) => void,
 	lspServers: LspStartupServerInfo[] | undefined,
-	eventBus?: EventBus,
+	eventBus: EventBus | undefined,
+	startup: Pick<CreateAgentSessionResult, "startupContextUnavailable" | "startupContextValidation"> & {
+		kind: CreateAgentSessionOptions["interactiveStartup"];
+	},
 	initialMessage?: string,
 	initialImages?: ImageContent[],
 	initialImageSources?: ImageContent[],
@@ -188,13 +198,34 @@ async function runInteractiveMode(
 
 	const mode = new InteractiveMode(session, version, setExtensionUIContext, lspServers, eventBus);
 
-	await mode.init();
+	const contextService = ContextService.instance;
+	const contextStatus = contextService.getStatus();
+	let guidance: StartupContextGuidance | undefined;
+	if (startup.kind && !settings.get("startup.quiet")) {
+		if (startup.kind === "fresh" || contextStatus.activeContextName || startup.startupContextUnavailable) {
+			guidance = new StartupContextGuidance(
+				() => contextService.getStatus(),
+				contextStatus.activationGeneration,
+				!contextStatus.activeContextName &&
+					!startup.startupContextUnavailable &&
+					(await contextService.listChoices(session.sessionManager.getCwd())).some(choice => !choice.error),
+				startup.startupContextUnavailable ?? false,
+			);
+		}
+	}
+	void startup.startupContextValidation?.then(() => {
+		if (session.isDisposing || contextService.getStatus().activationGeneration !== contextStatus.activationGeneration)
+			return;
+		mode.updateEditorTopBorder();
+		mode.ui.requestRender();
+	});
+	await mode.init(guidance);
 	profileMark("interactive: mode.init() done");
 
 	// Update notice: fully non-blocking. Startup never waits on the network version
 	// check; surface the notice whenever it resolves (typically after the prompt is
 	// already up). If it never resolves, the update is available on demand via /plugins.
-	if (settings.get("startup.checkUpdate")) {
+	if (settings.get("startup.checkUpdate") && !settings.get("startup.quiet")) {
 		void versionCheckPromise
 			.then(notice => {
 				if (notice) mode.showStatus(notice, { dim: true });
@@ -218,6 +249,7 @@ async function runInteractiveMode(
 		}
 	}
 
+	let nextInput = mode.getUserInput();
 	if (initialMessage !== undefined) {
 		try {
 			if (initialImageSources?.length && initialImages?.length) {
@@ -254,8 +286,8 @@ async function runInteractiveMode(
 	profileMark("interactive: READY — awaiting first input");
 	profileDump();
 	while (true) {
-		const input = await mode.getUserInput();
-		await submitInteractiveInput(mode, session, input);
+		await submitInteractiveInput(mode, session, await nextInput);
+		nextInput = mode.getUserInput();
 	}
 }
 
@@ -656,6 +688,19 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 				cwd,
 				overrides: Object.keys(sandboxOverrides).length > 0 ? sandboxOverrides : undefined,
 			});
+			if (bootstrapArgs.quietStartup) settings.override("startup.quiet", true);
+			if (
+				process.env.XCSH_BROWSER_PROVIDER?.toLowerCase() !== "extension" &&
+				shouldShowStartupFeedback(
+					bootstrapArgs,
+					process.stdin.isTTY,
+					process.stdout.isTTY,
+					settings.get("startup.quiet"),
+				)
+			) {
+				process.stdout.write("Starting xcsh…\n");
+				profileMark("startup: visible feedback");
+			}
 			initializeWithSettings(settings);
 
 			const home = os.homedir();
@@ -770,21 +815,8 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 
 	const cwd = getProjectDir();
 
-	// F5 XC context is session-scoped: nothing loads at startup. We still init the
-	// ContextService singleton so /context commands and the session bootstrap work.
-	try {
-		const contextService = ContextService.init(getXCSHConfigDir());
-		if (parsedArgs.context) {
-			await contextService.activate(parsedArgs.context);
-		}
-	} catch (error) {
-		if (parsedArgs.context) {
-			const message = error instanceof Error ? error.message : String(error);
-			process.stderr.write(`${chalk.red(`Error: ${message}`)}\n`);
-			process.exit(1);
-		}
-		// ContextService remains optional for SDK consumers and tests.
-	}
+	// The SDK applies the session's selected context before constructing the prompt.
+	ContextService.init(getXCSHConfigDir());
 
 	if (parsedArgs.mode === "rpc") {
 		applyRpcDefaultSettingOverrides();
@@ -949,6 +981,12 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 	sessionOptions.authStorage = authStorage;
 	sessionOptions.modelRegistry = modelRegistry;
 	sessionOptions.hasUI = isInteractive;
+	if (isInteractive && isInteractiveTerminal(parsedArgs)) {
+		sessionOptions.interactiveStartup =
+			startupResume?.kind === "resume" || parsedArgs.fork || sessionManager?.hasPersistedSessionFile()
+				? "restore"
+				: "fresh";
+	}
 	if (preloadedExtensions && extensionEventBus) {
 		sessionOptions.preloadedExtensions = preloadedExtensions;
 		sessionOptions.eventBus = extensionEventBus;
@@ -1059,11 +1097,15 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 	// Trusted process configuration can disable automatic discovery (for isolated CLI tests or embedding).
 	sessionOptions.profileDiscovery = process.env.XCSH_PROFILE_DISCOVERY !== "0";
 
-	const { session, setToolUIContext, modelFallbackMessage, lspServers, eventBus } = await logger.time(
-		"createAgentSession",
-		createAgentSession,
-		sessionOptions,
-	);
+	const {
+		session,
+		setToolUIContext,
+		modelFallbackMessage,
+		lspServers,
+		eventBus,
+		startupContextUnavailable,
+		startupContextValidation,
+	} = await logger.time("createAgentSession", createAgentSession, sessionOptions);
 	logger.time("main:afterCreateSession");
 	profileMark("createAgentSession done");
 	if (parsedArgs.apiKey && !sessionOptions.model && session.model) {
@@ -1168,6 +1210,7 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 			setToolUIContext,
 			lspServers,
 			eventBus,
+			{ kind: sessionOptions.interactiveStartup, startupContextUnavailable, startupContextValidation },
 			initialMessage,
 			initialImages,
 			fileImageSources,

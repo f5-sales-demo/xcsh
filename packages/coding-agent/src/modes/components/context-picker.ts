@@ -29,6 +29,7 @@ export class ContextPicker extends Container {
 	#detailLength = 0;
 	#detailCapacity = 2;
 	#error = "";
+	#suggestedTarget?: ContextTarget;
 	constructor(
 		private choices: ContextChoice[],
 		private active: ContextTarget | null,
@@ -48,6 +49,9 @@ export class ContextPicker extends Container {
 	}
 	get state(): ContextPickerState {
 		return { search: this.#search.getValue(), selected: this.#selected };
+	}
+	setSuggestedTarget(target: ContextTarget | undefined): void {
+		this.#suggestedTarget = target;
 	}
 	refresh(choices: ContextChoice[]): void {
 		this.choices = choices;
@@ -85,7 +89,8 @@ export class ContextPicker extends Container {
 			selectorProse(`Search: ${clean(this.#search.getValue()) || "type to filter"}`),
 			...filtered.map(choice => {
 				const active = this.active && identity(this.active) === identity(choice.target);
-				const label = `${clean(choice.target.name)} · ${choice.target.source}${active ? " · active" : ""} · ${choice.error ? "unavailable" : "unchecked"} · ${clean(choice.context?.apiUrl ?? "")} · ${clean(choice.context?.defaultNamespace ?? "")}`;
+				const suggested = this.#suggestedTarget && identity(this.#suggestedTarget) === identity(choice.target);
+				const label = `${clean(choice.target.name)} · ${choice.target.source}${active ? " · active" : ""}${suggested ? " · From an earlier session" : ""} · ${choice.error ? "unavailable" : "unchecked"} · ${clean(choice.context?.apiUrl ?? "")} · ${clean(choice.context?.defaultNamespace ?? "")}`;
 				return selectorCompactRow(label, identity(choice.target) === this.#selected, label);
 			}),
 			...(!filtered.length ? [selectorProse(this.choices.length ? "No matches" : "No saved contexts")] : []),

@@ -23,6 +23,7 @@ export type ExtensionFlagRegistry = ReadonlyMap<string, { type: "boolean" | "str
 export interface Args {
 	cwd?: string;
 	allowHome?: boolean;
+	quietStartup?: boolean;
 	/** Disable the session filesystem discovery guard; OS-user permissions are unchanged. */
 	noSandbox?: boolean;
 	/** Extra directories whose entries the session may discover (repeatable). */
@@ -124,6 +125,9 @@ const APPLY: Record<LaunchFlagName, (result: Args, value: string | true) => void
 	},
 	"allow-home": r => {
 		r.allowHome = true;
+	},
+	"quiet-startup": r => {
+		r.quietStartup = true;
 	},
 	"no-sandbox": r => {
 		r.noSandbox = true;

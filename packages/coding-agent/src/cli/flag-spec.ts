@@ -51,6 +51,7 @@ export const LAUNCH_FLAGS = defineFlags({
 	"api-key": { arity: "value", description: "API key (defaults to env vars)" },
 	"system-prompt": { arity: "value", description: "System prompt (default: coding assistant prompt)" },
 	"append-system-prompt": { arity: "value", description: "Append text or file contents to the system prompt" },
+	"quiet-startup": { arity: "boolean", description: "Suppress interactive startup messages for this launch" },
 	"allow-home": { arity: "boolean", description: "Allow starting in ~ without auto-switching to a temp dir" },
 	"no-sandbox": {
 		arity: "boolean",

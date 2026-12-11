@@ -15,7 +15,11 @@ import type {
 } from "../extensibility/extensions";
 import { discoverAndLoadExtensions } from "../extensibility/extensions";
 import type { CompactOptions } from "../extensibility/extensions/types";
-import { getBuiltinSlashCommandDiscoveryCandidates, loadSlashCommands } from "../extensibility/slash-commands";
+import {
+	type FileSlashCommand,
+	getBuiltinSlashCommandDiscoveryCandidates,
+	loadSlashCommands,
+} from "../extensibility/slash-commands";
 import { startSessionBridge } from "../remote-control/bridge";
 import type { ModelResolutionSource } from "../session/active-model";
 import type { AgentSession, AgentSessionEvent } from "../session/agent-session";
@@ -193,6 +197,8 @@ export class InteractiveMode implements InteractiveModeContext {
 	#eventBus?: EventBus;
 	#eventBusUnsubscribers: Array<() => void> = [];
 	#welcomeComponent?: WelcomeComponent;
+	#acceptingInput = false;
+	#startupSubmitNotice?: Text;
 
 	constructor(
 		session: AgentSession,
@@ -317,7 +323,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			}
 		}
 
-		// Store pending commands for init() where file commands are loaded async
+		// Add the session's discovered file commands when the editor is initialized.
 		this.#pendingSlashCommands = [...builtinCommands, ...extensionCommands, ...customCommands, ...skillCommandList];
 
 		this.#uiHelpers = new UiHelpers(this);
@@ -330,7 +336,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#observerRegistry = new SessionObserverRegistry();
 	}
 
-	async init(): Promise<void> {
+	async init(startupGuidance?: Component): Promise<void> {
 		if (this.isInitialized) return;
 
 		profileMark("init: start");
@@ -353,12 +359,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		});
 		this.#cleanupUnsubscribe = postmortem.register("session-teardown", () => this.#signalTeardown!());
 
-		await logger.time(
-			"InteractiveMode.init:slashCommands",
-			this.refreshSlashCommandState.bind(this),
-			getProjectDir(),
-		);
-		profileMark("init: refreshSlashCommandState done");
+		this.#setSlashCommandState(this.session.slashCommands, this.sessionManager.getCwd());
+		profileMark("init: slash command state ready");
 
 		const startupQuiet = settings.get("startup.quiet");
 		this.#welcomeComponent = undefined;
@@ -405,6 +407,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			}
 		}
 
+		if (startupGuidance) this.ui.addChild(startupGuidance);
 		this.ui.addChild(this.chatContainer);
 		this.ui.addChild(this.pendingMessagesContainer);
 		this.ui.addChild(this.statusContainer);
@@ -424,6 +427,18 @@ export class InteractiveMode implements InteractiveModeContext {
 
 		this.#inputController.setupKeyHandlers();
 		this.#inputController.setupEditorSubmitHandler();
+		this.editor.onSubmitAttempt = () => {
+			if (!this.#startupSubmitNotice) {
+				this.#startupSubmitNotice = new Text(
+					theme.fg("muted", "Startup is in progress. Press Enter when ready."),
+					1,
+					0,
+				);
+				this.statusContainer.addChild(this.#startupSubmitNotice);
+				this.ui.requestRender();
+			}
+			return false;
+		};
 
 		// Wire observer registry to EventBus
 		if (this.#eventBus) {
@@ -518,6 +533,11 @@ export class InteractiveMode implements InteractiveModeContext {
 			}
 		}
 		const fileCommands = await loadSlashCommands({ cwd: basePath });
+		this.session.setSlashCommands(fileCommands);
+		this.#setSlashCommandState(fileCommands, basePath);
+	}
+
+	#setSlashCommandState(fileCommands: readonly FileSlashCommand[], basePath: string): void {
 		this.fileSlashCommands = new Set(fileCommands.map(cmd => cmd.name));
 		const fileSlashCommands: SlashCommandDiscoveryCandidate[] = fileCommands.map(cmd => ({
 			name: cmd.name,
@@ -536,7 +556,6 @@ export class InteractiveMode implements InteractiveModeContext {
 			basePath,
 		);
 		this.editor.setAutocompleteProvider(autocompleteProvider);
-		this.session.setSlashCommands(fileCommands);
 	}
 
 	async getUserInput(): Promise<SubmittedUserInput> {
@@ -545,6 +564,17 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.onInputCallback = undefined;
 			resolve(input);
 		};
+		if (!this.#acceptingInput) {
+			this.#acceptingInput = true;
+			this.editor.onSubmitAttempt = undefined;
+			if (this.#startupSubmitNotice) {
+				this.statusContainer.removeChild(this.#startupSubmitNotice);
+				this.#startupSubmitNotice = undefined;
+				this.ui.requestRender();
+			}
+			// Herdr announces idle from session_start. The input callback is already installed.
+			void this.session.extensionRunner?.emit({ type: "session_start" });
+		}
 		return promise;
 	}
 

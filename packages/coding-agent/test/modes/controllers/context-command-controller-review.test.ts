@@ -22,6 +22,8 @@ import { captureContextExecution, runWithContextExecution } from "../../../src/s
 import { WHOAMI_PATH } from "../../../src/services/xcsh-api-paths";
 import { ContextService } from "../../../src/services/xcsh-context";
 import type { AgentSession } from "../../../src/session/agent-session";
+import { AgentStorage } from "../../../src/session/agent-storage";
+import { SessionManager } from "../../../src/session/session-manager";
 import { XcshApiTool } from "../../../src/tools/xcsh-api";
 
 beforeAll(async () => setThemeInstance((await getThemeByName("xcsh-dark"))!));
@@ -628,6 +630,12 @@ function wafApi() {
 
 async function reviewWafContext() {
 	const h = harness([]);
+	const cwd = getProjectDir();
+	const storage = await AgentStorage.open(join(directory, "directory-memory.db"));
+	Object.assign(h.ctx.session, {
+		settings: { getStorage: () => storage, getAgentDir: () => join(directory, "agent") },
+	});
+	Object.assign(h.ctx, { sessionManager: SessionManager.create(cwd, join(directory, "sessions")) });
 	await h.controller.handle({ name: "context", args: "create", text: "/context create" });
 	h.input("https://waf.example.test");
 	h.input("\r");
@@ -637,7 +645,7 @@ async function reviewWafContext() {
 	await waitFor(() => h.text().includes("Default namespace"));
 	h.input("\r");
 	expect(h.text()).toContain("Save and activate");
-	return h;
+	return { ...h, remembered: () => storage.getDirectoryContext(cwd) };
 }
 
 test("the first creator-filtered WAF request joins discovery started by Save and activate", async () => {
@@ -685,6 +693,7 @@ test("the first creator-filtered WAF request joins discovery started by Save and
 		h.input("\x1b[B");
 		h.input("\r");
 		await waitFor(() => ContextService.instance.getStatus().authStatus === "connected");
+		expect(h.remembered()).toEqual({ name: "waf", source: "global", origin: "https://waf.example.test" });
 		const pending = wafApi()();
 		expect(requests).toEqual([WHOAMI_PATH]);
 		discovery.resolve(Response.json(account));
@@ -735,6 +744,7 @@ test("Cancel and Save only never discover an account", async () => {
 		saved.input("\r");
 		await waitFor(() => fs.existsSync(join(directory, "contexts", "waf.json")));
 		expect(ContextService.instance.getStatus().activeContextName).toBeNull();
+		expect(saved.remembered()).toBeUndefined();
 		expect(requests).not.toContain(WHOAMI_PATH);
 	} finally {
 		globalThis.fetch = original;

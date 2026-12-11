@@ -142,14 +142,14 @@
       "2e3e06e0"
     ],
     "packages/coding-agent/src/modes/components/context-picker.ts": [
-      "25ee4cf6",
-      "ce7df1f9",
-      "3697b069",
-      "20e2d14c",
-      "1a74664d",
-      "504515d9",
-      "15062593",
-      "4ad5298f"
+      "423841ce",
+      "a7d19ff9",
+      "0d5fd562",
+      "acf03e3f",
+      "36333009",
+      "aed25945",
+      "cc7c80f9",
+      "aa8b6c88"
     ],
     "packages/coding-agent/src/modes/components/copy-selector.ts": [
       "a6db56bc",
@@ -410,6 +410,16 @@
       "acb525b7",
       "2fefd04b",
       "826f8668"
+    ],
+    "packages/coding-agent/src/modes/components/startup-context.ts": [
+      "4bf6537f",
+      "2778747f",
+      "914fa875",
+      "8c384ec0",
+      "0a1a671c",
+      "5e0d6c90",
+      "f306ea59",
+      "5564ba5a"
     ],
     "packages/coding-agent/src/modes/components/status-line.ts": [
       "93c82b31",
@@ -672,14 +682,14 @@
       "cc5062be"
     ],
     "packages/tui/src/components/editor.ts": [
-      "b2d726c1",
-      "96779b26",
-      "18a5debf",
-      "9567248f",
-      "acdca507",
-      "1e1570d0",
-      "e0308d84",
-      "3d09b660"
+      "2d035e91",
+      "9aa34f72",
+      "b6c293e6",
+      "e0ee219a",
+      "21595f7e",
+      "51fddfc5",
+      "bd301848",
+      "7afbfbe8"
     ],
     "packages/tui/src/components/image.ts": [
       "199a0a7d",
@@ -1147,55 +1157,55 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/context-picker.ts",
-      "line": 85,
-      "sink": "selectorProse",
-      "entry": "context-picker-4754"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/context-picker.ts",
       "line": 89,
-      "sink": "selectorCompactRow",
-      "entry": "context-picker-4754"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/context-picker.ts",
-      "line": 91,
       "sink": "selectorProse",
       "entry": "context-picker-4754"
     },
     {
       "file": "packages/coding-agent/src/modes/components/context-picker.ts",
-      "line": 93,
+      "line": 94,
       "sink": "selectorCompactRow",
       "entry": "context-picker-4754"
     },
     {
       "file": "packages/coding-agent/src/modes/components/context-picker.ts",
-      "line": 111,
-      "sink": "selectorFrame",
+      "line": 96,
+      "sink": "selectorProse",
       "entry": "context-picker-4754"
     },
     {
       "file": "packages/coding-agent/src/modes/components/context-picker.ts",
-      "line": 208,
-      "sink": "selectorFrame",
-      "entry": "context-picker-4754"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/context-picker.ts",
-      "line": 214,
+      "line": 98,
       "sink": "selectorCompactRow",
       "entry": "context-picker-4754"
     },
     {
       "file": "packages/coding-agent/src/modes/components/context-picker.ts",
-      "line": 237,
+      "line": 116,
       "sink": "selectorFrame",
       "entry": "context-picker-4754"
     },
     {
       "file": "packages/coding-agent/src/modes/components/context-picker.ts",
-      "line": 243,
+      "line": 213,
+      "sink": "selectorFrame",
+      "entry": "context-picker-4754"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/context-picker.ts",
+      "line": 219,
+      "sink": "selectorCompactRow",
+      "entry": "context-picker-4754"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/context-picker.ts",
+      "line": 242,
+      "sink": "selectorFrame",
+      "entry": "context-picker-4754"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/context-picker.ts",
+      "line": 248,
       "sink": "selectorCompactRow",
       "entry": "context-picker-4754"
     },
@@ -1974,6 +1984,12 @@
       "entry": "selector-surfaces"
     },
     {
+      "file": "packages/coding-agent/src/modes/components/startup-context.ts",
+      "line": 45,
+      "sink": "truncateToWidth",
+      "entry": "selector-surfaces"
+    },
+    {
       "file": "packages/coding-agent/src/modes/components/status-line.ts",
       "line": 692,
       "sink": "truncateToWidth",
@@ -2695,37 +2711,37 @@
     },
     {
       "file": "packages/tui/src/components/editor.ts",
-      "line": 811,
+      "line": 813,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },
     {
       "file": "packages/tui/src/components/editor.ts",
-      "line": 892,
+      "line": 894,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },
     {
       "file": "packages/tui/src/components/editor.ts",
-      "line": 935,
+      "line": 937,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },
     {
       "file": "packages/tui/src/components/editor.ts",
-      "line": 953,
+      "line": 955,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },
     {
       "file": "packages/tui/src/components/editor.ts",
-      "line": 1001,
+      "line": 1003,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },
     {
       "file": "packages/tui/src/components/editor.ts",
-      "line": 2903,
+      "line": 2906,
       "sink": "SelectList",
       "entry": "tui-core-compact"
     },
