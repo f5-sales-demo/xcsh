@@ -1,12 +1,12 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "248b5ec758b7ae552e2ca7801b41e8d891dc0366",
-  "fingerprint": "d2982f9ebc06c1742784fd9e434892cd6b87907511ec63b9ff298fff2bc19203",
+  "revision": "d5d19152558cab824f7d2e8c7aaf7e046d9f2fe4",
+  "fingerprint": "26bb167755e04c1c2fd53341b2b26f68e5ac1d236950e2a09fe732d1778f0b78",
   "counts": {
-    "total": 254,
+    "total": 255,
     "components": 110,
-    "integrations": 144
+    "integrations": 145
   },
   "audits": [
     {
@@ -10347,6 +10347,24 @@
         "packages/tui/test/tab-bar.test.ts"
       ],
       "classification": "packages/coding-agent/src/sdk.ts is individually classified as machine-protocol-contract in the protocols domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
+      "source": "packages/coding-agent/src/services/xcsh-context-display.ts",
+      "kind": "integration",
+      "ownership": "runtime-lifecycle",
+      "domain": "connections",
+      "sha256": "446e5578d343f2a442a84d801fd68ea7ad41499e8548c38cdf829d165874e758",
+      "exports": [
+        "formatContextLabel",
+        "truncateContextLabel"
+      ],
+      "interactionSignals": [],
+      "persistenceSignals": [],
+      "testCandidates": [
+        "packages/coding-agent/test/status-line-truncation.test.ts",
+        "packages/coding-agent/test/xcsh-context-display.test.ts"
+      ],
+      "classification": "packages/coding-agent/src/services/xcsh-context-display.ts is individually classified as runtime-lifecycle in the connections domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
       "source": "packages/coding-agent/src/session/session-manager.ts",
