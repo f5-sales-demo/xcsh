@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "b5f50c19003ffb4a18a4a6d78cc3171e5bc68f3a",
-  "fingerprint": "e53b96dfa858daa6ef5840402bb5867efbd5f83cd5a130fa04f8d2d683ddc247",
+  "revision": "729e9c3689319b5a08d1947f35004a1b7b335ee7",
+  "fingerprint": "ea3a50aab0e27b2f0e073409de3e721fadc23d5614d0a60dbe778c52ef7ab6fa",
   "counts": {
     "total": 256,
     "components": 111,
@@ -4981,7 +4981,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "7325965b9c544425d87af9d754faa68eba0517faf51ecc852c190c98ac873476",
+      "sha256": "97874fc159c472b6e49eba6d7047a12e9a1ef8850a24aecb42c95434a79aac91",
       "exports": [
         "HookSelectorComponent",
         "HookSelectorOptions"
@@ -8039,7 +8039,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "6b3e48f6a51ffe2edc5eec6d08337bd2eb16084ead113dad51ed848ebcd5ffb2",
+      "sha256": "b5a7a4904f77bf9e0ebbfbddeb28030f9ab472d4b8f9946050c0da76507bcafc",
       "exports": [
         "ExtensionUiController"
       ],
@@ -13259,6 +13259,7 @@
         "packages/coding-agent/test/herdr-reporter.test.ts",
         "packages/coding-agent/test/herdr-terminal.test.ts",
         "packages/coding-agent/test/hook-editor.test.ts",
+        "packages/coding-agent/test/hook-selector-overflow.test.ts",
         "packages/coding-agent/test/host-software.test.ts",
         "packages/coding-agent/test/image-display-source.test.ts",
         "packages/coding-agent/test/input-controller-clipboard-review.test.ts",
