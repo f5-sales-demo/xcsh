@@ -10,7 +10,7 @@
  *
  * This listener is SEPARATE from the extension bridge and serves ONLY static GET
  * requests (no WebSocket). It never auto-starts — it is launched exclusively by
- * `xcsh office serve`, keeping blast radius zero.
+ * `xcsh office serve` and `xcsh office sideload`.
  *
  * Compiled vs dev (Option A — the pane is a build-time embedded asset of the
  * binary, not a published library):
@@ -337,8 +337,8 @@ export interface OfficePaneServer {
 	port: number;
 	url: string;
 	taskpaneUrl: string;
-	/** true when a publicly-trusted `*.local-ip.sh` cert is in use. */
-	trusted: boolean;
+	/** Whether the listener uses TLS. */
+	secure: boolean;
 	stop: () => void;
 }
 
@@ -376,7 +376,7 @@ export async function startOfficePaneServer(port = OFFICE_PANE_PORT, assetDir?: 
 		port: server.port ?? port,
 		url: OFFICE_PANE_URL,
 		taskpaneUrl: OFFICE_PANE_TASKPANE_URL,
-		trusted: tls !== undefined,
-		stop: () => server.stop(),
+		secure: tls !== undefined,
+		stop: () => server.stop(true),
 	};
 }

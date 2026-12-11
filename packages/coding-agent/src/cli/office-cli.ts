@@ -8,7 +8,7 @@
  * mirroring `stats-cli.ts` / `chrome-cli.ts`.
  */
 import { spawnSync } from "node:child_process";
-import * as fs from "node:fs";
+import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { LOCALIP_HOST } from "../browser/bridge-cert";
@@ -81,7 +81,10 @@ export interface OfficeServeHandle {
  * "pane only" rather than failing outright. Returns a teardown that disposes both.
  * Extracted from {@link runServe} so the start/teardown wiring is unit-testable.
  */
-export async function startOfficeServe(deps: OfficeServeDeps = defaultServeDeps): Promise<OfficeServeHandle> {
+export async function startOfficeServe(
+	deps: OfficeServeDeps = defaultServeDeps,
+	requireSecureBridge = false,
+): Promise<OfficeServeHandle> {
 	// Prove there is a pane to serve BEFORE anything is torn down. supersedeStaleServe SIGTERMs a
 	// running serve to take the port, so checking afterwards let an install with no pane at all stop
 	// the operator's working one and then exit with nothing in its place. Refusing loudly is only an
@@ -93,14 +96,28 @@ export async function startOfficeServe(deps: OfficeServeDeps = defaultServeDeps)
 	const superseded = await deps.supersedeStaleServe(OFFICE_PANE_PORT);
 	if (superseded.superseded) {
 		console.log(
-			`Superseded a previous office serve (PID ${superseded.pid}) that was holding port ${OFFICE_PANE_PORT}.`,
+			`Superseded a previous xcsh Office service (PID ${superseded.pid}) that was holding port ${OFFICE_PANE_PORT}.`,
 		);
 	}
 	const server = await deps.startOfficePaneServer();
 	let chat: HeadlessChatBridge | null = null;
 	try {
+		if (requireSecureBridge && !server.secure) {
+			throw new Error("The Office pane could not start over HTTPS.");
+		}
 		chat = await deps.startHeadlessChatBridge();
+		if (requireSecureBridge && !chat.bridge.wssPort) {
+			throw new Error("The Office chat bridge could not start over secure WebSocket.");
+		}
 	} catch (err) {
+		if (requireSecureBridge) {
+			try {
+				await chat?.dispose();
+			} finally {
+				server.stop();
+			}
+			throw err;
+		}
 		console.warn(
 			`Warning: the chat bridge could not start (${err instanceof Error ? err.message : String(err)}). ` +
 				"The task pane will load but chat is unavailable until a bridge is running.",
@@ -110,141 +127,166 @@ export async function startOfficeServe(deps: OfficeServeDeps = defaultServeDeps)
 		server,
 		chat,
 		dispose: async () => {
-			if (chat) await chat.dispose();
-			server.stop();
+			try {
+				await chat?.dispose();
+			} finally {
+				server.stop();
+			}
 		},
 	};
 }
 
-/** Start the pane server + chat bridge, print status, and block until killed. */
-async function runServe(): Promise<void> {
-	const { server, chat, dispose } = await startOfficeServe();
+/** Print the service status and hold the listeners open until shutdown. */
+async function waitForOfficeShutdown({ server, chat, dispose }: OfficeServeHandle): Promise<void> {
 	console.log(`Serving the xcsh Office task pane at ${server.taskpaneUrl}`);
-	if (!server.trusted) {
-		console.warn(
-			"Warning: a publicly-trusted local-ip.sh cert could not be provisioned; using a self-signed fallback. " +
-				"Office's WebView may refuse to load the page until the cert is trusted.",
-		);
+	if (!server.secure) {
+		console.warn("Warning: TLS could not be provisioned for the Office pane. The Office WebView requires HTTPS.");
 	}
-	if (chat) {
-		if (chat.bridge.wssPort) {
-			console.log(
-				`Chat bridge ready on wss://${LOCALIP_HOST}:${chat.bridge.wssPort} — the pane connects automatically.`,
-			);
-		} else {
-			console.warn(
-				"Warning: the chat bridge is ws-only (no wss cert). The pane connects over wss and may not reach it.",
-			);
-		}
+	if (chat?.bridge.wssPort) {
+		console.log(
+			`Chat bridge ready on wss://${LOCALIP_HOST}:${chat.bridge.wssPort} — the pane connects automatically.`,
+		);
+	} else if (chat) {
+		console.warn("Warning: the chat bridge is ws-only. The Office pane requires a secure WebSocket.");
 	}
 	console.log("Press Ctrl+C to stop.");
-	// Block until a signal tears us down, then dispose the bridge + pane server.
-	await new Promise<void>(resolve => {
-		const shutdown = (): void => {
-			void dispose().finally(resolve);
-		};
-		process.once("SIGINT", shutdown);
-		process.once("SIGTERM", shutdown);
-	});
-}
-
-/** The macOS Office desktop containers whose `wef` folder holds sideloaded manifests. */
-const OFFICE_WEF_CONTAINERS = ["com.microsoft.Excel", "com.microsoft.Powerpoint", "com.microsoft.Word"];
-
-/** The `wef` sideload directories for the desktop Office apps under `homeDir`. */
-export function officeWefDirs(homeDir: string): string[] {
-	return OFFICE_WEF_CONTAINERS.map(c => path.join(homeDir, "Library", "Containers", c, "Data", "Documents", "wef"));
-}
-
-/**
- * `office-addin-debugging` symlinks the add-in manifest into each Office container's
- * `wef` folder as `<manifestId>.manifest.json` and fails `EEXIST` if a link from a
- * prior sideload is already there — so a repeat sideload errors even though the
- * add-in registered fine. Remove any stale copy for our id so `office sideload` is
- * idempotent. Best-effort per dir (a missing file or container is a no-op). Returns
- * the paths actually removed.
- */
-export function removeStaleWefManifests(manifestId: string, homeDir: string = os.homedir()): string[] {
-	const removed: string[] = [];
-	for (const dir of officeWefDirs(homeDir)) {
-		const p = path.join(dir, `${manifestId}.manifest.json`);
-		try {
-			if (fs.existsSync(p)) {
-				fs.rmSync(p);
-				removed.push(p);
-			}
-		} catch {
-			/* best-effort: a permission error or race here must not block the sideload */
-		}
-	}
-	return removed;
-}
-
-/** The add-in manifest id from the bundled manifest.json (the `wef` link's basename). */
-function manifestIdFrom(manifestText: string): string | undefined {
+	const { promise, resolve } = Promise.withResolvers<void>();
+	process.once("SIGINT", resolve);
+	process.once("SIGTERM", resolve);
 	try {
-		const id = (JSON.parse(manifestText) as { id?: unknown }).id;
-		return typeof id === "string" && id.length > 0 ? id : undefined;
-	} catch {
-		return undefined;
+		await promise;
+		await dispose();
+	} finally {
+		process.off("SIGINT", resolve);
+		process.off("SIGTERM", resolve);
 	}
 }
 
-/** Run the Office sideload against the embedded bundle (idempotent + best-effort). */
-async function runSideload(app: OfficeApp): Promise<void> {
-	// Point office-addin-debugging at the extracted bundle dir, which has
-	// manifest.json AND its referenced `assets/` icons colocated. A bare temp
-	// manifest (without the icons next to it) fails office-addin-debugging's zip
-	// step: `File to zip ".../assets/color.png" does not exist`.
-	const dir = await getOfficePaneDir();
-	const manifestPath = path.join(dir, "manifest.json");
+async function runServe(): Promise<void> {
+	await waitForOfficeShutdown(await startOfficeServe());
+}
 
-	// Idempotency: office-addin-debugging fails EEXIST if a prior sideload left a
-	// `<id>.manifest.json` link in a container's wef folder. Clear stale copies first.
-	const manifestId = manifestIdFrom(
-		await Bun.file(manifestPath)
-			.text()
-			.catch(() => ""),
-	);
-	if (manifestId) {
-		const removed = removeStaleWefManifests(manifestId);
-		if (removed.length > 0) {
-			console.log(`Cleared ${removed.length} stale sideload manifest link(s) from a previous sideload.`);
-		}
+const OFFICE_WEF_CONTAINERS: Record<OfficeApp, string> = {
+	excel: "com.microsoft.Excel",
+	powerpoint: "com.microsoft.Powerpoint",
+	word: "com.microsoft.Word",
+};
+
+/** Publish a complete XML registration in the chosen Office app's container. */
+export async function registerMacOfficeManifest(app: OfficeApp, text: string, homeDir = os.homedir()): Promise<string> {
+	const manifestId = text.match(/<Id>([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})<\/Id>/i)?.[1];
+	if (!manifestId) throw new Error("The bundled XML manifest has no add-in ID.");
+	const wef = path.join(homeDir, "Library", "Containers", OFFICE_WEF_CONTAINERS[app], "Data", "Documents", "wef");
+	const destination = path.join(wef, `${manifestId}.xml`);
+	await fs.mkdir(wef, { recursive: true });
+	const staging = await fs.mkdtemp(path.join(wef, ".xcsh-"));
+	try {
+		const candidate = path.join(staging, "manifest.xml");
+		await fs.writeFile(candidate, text);
+		await fs.rename(candidate, destination);
+	} finally {
+		await fs.rm(staging, { recursive: true, force: true });
 	}
 
-	console.log(`Sideloading ${manifestPath} into ${app} (requires the office-addin-debugging / atk tool on PATH)...`);
+	// Remove the legacy unified-manifest link only after XML publication succeeds.
+	const legacy = path.join(wef, `${manifestId}.manifest.json`);
+	try {
+		await fs.rm(legacy, { force: true });
+	} catch (err) {
+		console.warn(`Could not remove the previous Office registration at ${legacy}: ${errorMessage(err)}`);
+	}
+	return destination;
+}
 
+interface MacSideloadDeps {
+	readManifest: () => Promise<string>;
+	start: () => Promise<OfficeServeHandle>;
+	register: typeof registerMacOfficeManifest;
+}
+
+const defaultMacSideloadDeps: MacSideloadDeps = {
+	readManifest: async () => fs.readFile(path.join(await getOfficePaneDir(), "manifest.xml"), "utf8"),
+	start: () => startOfficeServe(defaultServeDeps, true),
+	register: registerMacOfficeManifest,
+};
+
+class OfficeSideloadError extends Error {}
+
+function errorMessage(err: unknown): string {
+	return err instanceof Error ? err.message : String(err);
+}
+
+export async function startMacOfficeSideload(
+	app: OfficeApp,
+	deps: MacSideloadDeps = defaultMacSideloadDeps,
+): Promise<OfficeServeHandle & { registration: string }> {
+	let manifest: string;
+	let handle: OfficeServeHandle;
+	try {
+		manifest = await deps.readManifest();
+		handle = await deps.start();
+	} catch (err) {
+		throw new OfficeSideloadError(`Could not start the Office service: ${errorMessage(err)}`, { cause: err });
+	}
+	try {
+		const registration = await deps.register(app, manifest);
+		return { ...handle, registration };
+	} catch (err) {
+		const details = [errorMessage(err)];
+		try {
+			await handle.dispose();
+		} catch (cleanupError) {
+			details.push(`service cleanup failed: ${errorMessage(cleanupError)}`);
+		}
+		throw new OfficeSideloadError(`Could not register the xcsh add-in for ${app}: ${details.join("; ")}`, {
+			cause: err,
+		});
+	}
+}
+
+async function runMacSideload(app: OfficeApp): Promise<void> {
+	const handle = await startMacOfficeSideload(app);
+	console.log(`Registered the xcsh add-in for ${app} at ${handle.registration}.`);
+	console.log("Reopen the Office app and select xcsh on the Home ribbon.");
+	await waitForOfficeShutdown(handle);
+}
+
+/** The existing unified-manifest helper interface for non-macOS hosts. */
+async function runUnifiedSideload(app: OfficeApp): Promise<void> {
+	const manifestPath = path.join(await getOfficePaneDir(), "manifest.json");
+	console.log(`Sideloading ${manifestPath} into ${app} (requires office-addin-debugging on PATH)...`);
 	const result = spawnSync("office-addin-debugging", ["start", manifestPath, "desktop", "--app", app], {
 		stdio: "inherit",
 	});
-	if (result.error) {
-		const code = (result.error as NodeJS.ErrnoException).code;
-		if (code === "ENOENT") {
-			console.error(
-				"office-addin-debugging was not found on PATH. Install it (e.g. `npm i -g office-addin-debugging` " +
-					"or `npm i -g @microsoft/m365agentstoolkit-cli` for `atk`), then run:\n" +
-					`  office-addin-debugging start ${manifestPath} desktop --app ${app}`,
-			);
-			return;
-		}
-		throw result.error;
+	if ((result.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+		throw new OfficeSideloadError(
+			"office-addin-debugging was not found on PATH. Install it with npm i -g office-addin-debugging.",
+		);
 	}
-	if (typeof result.status === "number" && result.status !== 0) {
-		console.error(`office-addin-debugging exited with status ${result.status}.`);
+	if (result.error) throw result.error;
+	if (result.status !== 0) {
+		throw new OfficeSideloadError(`office-addin-debugging failed (${result.signal ?? `status ${result.status}`}).`);
 	}
 }
 
 /**
- * The two long-running halves of the command, injectable so the dispatch order can be
- * tested without binding :8444 or shelling out to `office-addin-debugging`.
+ * Foreground commands, injectable so dispatch can be tested without opening listeners.
  */
 export interface OfficeCommandDeps {
 	sideload: (app: OfficeApp) => Promise<void>;
 	serve: () => Promise<void>;
 }
 
-const defaultCommandDeps: OfficeCommandDeps = { sideload: runSideload, serve: runServe };
+const defaultCommandDeps: OfficeCommandDeps = {
+	sideload:
+		process.platform === "darwin"
+			? runMacSideload
+			: async app => {
+					await runUnifiedSideload(app);
+					await runServe();
+				},
+	serve: runServe,
+};
 
 /** Dispatch an `xcsh office <action>` invocation. */
 export async function runOfficeCommand(
@@ -254,13 +296,8 @@ export async function runOfficeCommand(
 	try {
 		await dispatchOfficeCommand(args, deps);
 	} catch (err) {
-		// Only this one class. The published npm form carries `office` and no pane bundle, so every
-		// action here can legitimately have nothing to work with — that is a fact about the install,
-		// not a defect, and it deserves the remedy rather than a stack trace. Anything else rethrows
-		// with its stack intact, because swallowing a real failure here is how the original silent
-		// 404 survived.
-		if (!(err instanceof OfficePaneUnavailableError)) throw err;
-		console.error(err instanceof Error ? err.message : String(err));
+		if (!(err instanceof OfficePaneUnavailableError || err instanceof OfficeSideloadError)) throw err;
+		console.error(err.message);
 		process.exitCode = 1;
 	}
 }
@@ -280,16 +317,7 @@ async function dispatchOfficeCommand(args: OfficeCommandArgs, deps: OfficeComman
 			return;
 		}
 		case "sideload":
-			// Register FIRST, then serve — serve blocks until a signal, so anything
-			// sequenced after it would never run.
-			//
-			// Registering alone used to be the whole command, which quietly left the
-			// operator half-configured: the pane's cwd (what its file tools and shell are
-			// confined to) comes from wherever `office serve` was launched, so a bare
-			// sideload produced a pane pointed at some unrelated folder, or at nothing.
-			// One command from the folder you care about now does both.
 			await deps.sideload(args.app ?? "excel");
-			await deps.serve();
 			return;
 		case "recycle":
 			console.log(await recycleOfficeServe());

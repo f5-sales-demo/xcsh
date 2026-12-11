@@ -226,8 +226,7 @@ export async function build(): Promise<void> {
 	await Bun.write(path.join(DIST, "taskpane.html"), html);
 
 	// Ship the manifest + ribbon/app icons so the served set is self-contained.
-	await Bun.write(path.join(DIST, "manifest.json"), await Bun.file(path.join(MANIFEST_DIR, "manifest.json")).text());
-	await copyDir(path.join(MANIFEST_DIR, "assets"), path.join(DIST, "assets"));
+	await copyDir(MANIFEST_DIR, DIST);
 
 	// Ship the bundled MesloLGS NF fonts → dist/fonts/, matching the relative
 	// `fonts/*.ttf` URLs the shared `injectFontFaces` identity resolver emits.
