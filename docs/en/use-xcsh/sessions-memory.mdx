@@ -6,7 +6,10 @@ sidebar:
   label: "Sessions and memory"
 ---
 
-Sessions persist conversation and tool events. Run `xcsh resume` to search saved sessions in the current directory. Type to search by title or conversation text, use the arrow keys to move, and press Enter to resume the highlighted session. Tab switches between the current directory and all saved directories. Escape clears an active search or starts a fresh session when the search is empty. Ctrl+C quits.
+Sessions persist conversation and tool events. Run `xcsh resume` to search saved sessions in the current directory.
+Type to search by title or conversation text, use the arrow keys to move, and press Enter to resume
+the highlighted session. Tab switches between the current directory and all saved directories.
+Escape clears an active search or starts a fresh session when the search is empty. Ctrl+C quits.
 
 | Command | Result |
 | --- | --- |
@@ -18,7 +21,11 @@ Sessions persist conversation and tool events. Run `xcsh resume` to search saved
 
 The aliases `--resume`, `-r`, and `--session` open the same picker or accept a target. Use a full ID if a name or prefix matches multiple sessions. Include `--session-dir <PATH>` to restrict the saved-session catalog to one storage directory.
 
-When you choose a session from another directory by name, ID, or the picker, xcsh asks which working directory to use. That choice applies to the current run and preserves the session's identity and saved directory. Use `-C <PATH>` or `--cd <PATH>` to set the directory explicitly, including for headless catalog lookups. Automation can pass an exact JSONL path with `--session <PATH>` and set its working directory before invocation.
+When you choose a session from another directory by name, ID, or the picker, xcsh asks which
+working directory to use. That choice applies to the current run and preserves the session's
+identity and saved directory. Use `-C <PATH>` or `--cd <PATH>` to set the directory explicitly,
+including for headless catalog lookups. Automation can pass an exact JSONL path with
+`--session <PATH>` and set its working directory before invocation.
 
 ## When does a session get a name?
 
