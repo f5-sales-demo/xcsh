@@ -12046,6 +12046,7 @@
 		"gemini-4-argon": {
 			"id": "gemini-4-argon",
 			"name": "Gemini 4 Argon",
+			"description": "Deep reasoning for complex coding and analysis. Cloud GA Oct 13, 2026.",
 			"api": "google-vertex",
 			"provider": "google-vertex",
 			"baseUrl": "https://{location}-aiplatform.googleapis.com",
@@ -12084,6 +12085,7 @@
 		"gemini-4-carbon": {
 			"id": "gemini-4-carbon",
 			"name": "Gemini 4 Carbon",
+			"description": "Frontier reasoning for difficult coding and document-heavy work. Cloud GA Nov 10, 2026. Available to verified enterprises in select regions.",
 			"api": "google-vertex",
 			"provider": "google-vertex",
 			"baseUrl": "https://{location}-aiplatform.googleapis.com",
@@ -12122,6 +12124,7 @@
 		"gemini-4-hydrogen": {
 			"id": "gemini-4-hydrogen",
 			"name": "Gemini 4 Hydrogen",
+			"description": "Fast, efficient everyday coding and agent workflows. Cloud GA Nov 12, 2026.",
 			"api": "google-vertex",
 			"provider": "google-vertex",
 			"baseUrl": "https://{location}-aiplatform.googleapis.com",
@@ -12164,6 +12167,7 @@
 		"gemini-4-neon": {
 			"id": "gemini-4-neon",
 			"name": "Gemini 4 Neon",
+			"description": "Low-latency coding, multi-step reasoning, and multimodal analysis. Cloud GA Nov 18, 2026.",
 			"api": "google-vertex",
 			"provider": "google-vertex",
 			"baseUrl": "https://{location}-aiplatform.googleapis.com",

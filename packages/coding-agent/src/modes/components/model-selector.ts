@@ -569,12 +569,12 @@ export class ModelSelectorComponent extends Container {
 					...(showProviderDetail
 						? [`Provider: ${!searching && tabRepresentsProvider ? group.label : provider}`]
 						: []),
+					...(selected.model.description ? [`Description: ${selected.model.description}`] : []),
 					...(hasExactSelector ? [`Selector: ${selected.selector}`] : []),
 					...this.#assignmentDetails(selected, wide && !disabled),
 					...(disabled && !this.#refreshingProvider
 						? [wide ? "Reconnect or refresh this provider." : "Unavailable · reconnect or refresh this provider."]
 						: []),
-					...(selected.model.description ? [`Description: ${selected.model.description}`] : []),
 					...[transientStatus, ...providerStatuses].filter(line => line.trim()),
 					...(this.#errorMessage ? [`Error: ${String(this.#errorMessage)}`] : []),
 				];

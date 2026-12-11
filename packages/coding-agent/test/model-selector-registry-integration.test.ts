@@ -2,7 +2,7 @@ import { afterEach, beforeAll, describe, expect, test, vi } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { TUI } from "@f5-sales-demo/pi-tui";
+import { type TUI, visibleWidth } from "@f5-sales-demo/pi-tui";
 import { hookFetch } from "@f5-sales-demo/pi-utils";
 import { ModelRegistry } from "../src/config/model-registry";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
@@ -10,13 +10,23 @@ import { ModelSelectorComponent } from "../src/modes/components/model-selector";
 import { initTheme } from "../src/modes/theme/theme";
 import { AuthStorage } from "../src/session/auth-storage";
 
+const vertexDescriptions = [
+	["argon", "Deep reasoning for complex coding and analysis. Cloud GA Oct 13, 2026."],
+	[
+		"carbon",
+		"Frontier reasoning for difficult coding and document-heavy work. Cloud GA Nov 10, 2026. Available to verified enterprises in select regions.",
+	],
+	["hydrogen", "Fast, efficient everyday coding and agent workflows. Cloud GA Nov 12, 2026."],
+	["neon", "Low-latency coding, multi-step reasoning, and multimodal analysis. Cloud GA Nov 18, 2026."],
+] as const;
+
 beforeAll(() => initTheme());
 const cleanup: (() => void)[] = [];
 afterEach(() => {
 	for (const close of cleanup.splice(0).reverse()) close();
 });
 
-async function harness(extraProviders: Record<string, unknown> = {}) {
+async function harness(extraProviders: Record<string, unknown> = {}, rows = 24) {
 	const dir = mkdtempSync(join(tmpdir(), "selector-registry-"));
 	cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
 	const auth = await AuthStorage.create(join(dir, "auth.db"));
@@ -55,7 +65,7 @@ async function harness(extraProviders: Record<string, unknown> = {}) {
 	await registry.refreshProvider("test-cloud");
 	const onSelect = vi.fn();
 	const selector = new ModelSelectorComponent(
-		{ requestRender: vi.fn() } as unknown as TUI,
+		{ requestRender: vi.fn(), terminal: { rows } } as unknown as TUI,
 		registry.find("google-vertex", "gemini-3.8-flash"),
 		Settings.isolated({ modelProviderOrder: ["test-cloud"] }),
 		registry,
@@ -70,27 +80,67 @@ async function harness(extraProviders: Record<string, unknown> = {}) {
 describe("real registry and provider picker", () => {
 	test("renders and finds every bundled Gemini 4 model in the authenticated Vertex picker", async () => {
 		const { registry, selector } = await harness();
-		const models = ["argon", "carbon", "hydrogen", "neon"].map(family =>
-			registry.find("google-vertex", `gemini-4-${family}`),
-		);
-		const initial = Bun.stripANSI(selector.render(180).join("\n"));
+		const render = () => Bun.stripANSI(selector.render(180).join("\n"));
+		const detailText = (frame: string) => frame.replace(/[│\n]/gu, " ").replace(/\s+/gu, " ");
+		const initial = render();
 		expect(initial).toContain("Google Vertex AI");
 		expect(initial).toContain("Gemini 3.8 Flash");
 		expect(initial).toContain("Gemini 3.1 Pro Preview");
+		expect(initial).toContain("Selector: google-vertex/gemini-3.8-flash");
+		expect(initial).not.toContain("Description:");
 
-		let visible = initial;
-		for (let row = 0; row < models.length; row++) {
+		for (const [family, description] of vertexDescriptions) {
+			const model = registry.find("google-vertex", `gemini-4-${family}`);
+			if (!model) throw new Error(`Gemini 4 ${family} missing from the bundled registry`);
 			selector.handleInput("\x1b[B");
-			visible += Bun.stripANSI(selector.render(180).join("\n"));
+			const highlighted = render();
+			expect(highlighted.split("\n").find(line => line.includes("❯"))).toContain(model.name);
+			expect(detailText(highlighted)).toContain(`Description: ${description}`);
 		}
-		for (const model of models) {
-			if (!model) throw new Error("Gemini 4 model missing from the bundled registry");
-			expect(visible).toContain(model.name);
-			const query = `google-vertex/${model.id}`;
+		for (const [family, description] of vertexDescriptions) {
+			const query = `google-vertex/gemini-4-${family}`;
 			for (const character of query) selector.handleInput(character);
-			expect(Bun.stripANSI(selector.render(180).join("\n"))).toContain(`Selector: ${query}`);
+			const found = detailText(render());
+			const descriptionIndex = found.indexOf(`Description: ${description}`);
+			expect(descriptionIndex).toBeGreaterThan(-1);
+			expect(found.indexOf(`Selector: ${query}`)).toBeGreaterThan(descriptionIndex);
 			for (const _character of query) selector.handleInput("\x7f");
 		}
+	});
+
+	test("wraps and pages the full Gemini 4 Carbon description in a narrow picker", async () => {
+		const { selector } = await harness({}, 18);
+		for (const character of "google-vertex/gemini-4-carbon") selector.handleInput(character);
+
+		const width = 40;
+		const detailLines: string[] = [];
+		const compact = (text: string) => text.replace(/\s+/gu, "");
+		let last = 0;
+		let total = 0;
+		do {
+			const frame = selector.render(width);
+			expect(frame.every(line => visibleWidth(line) === width)).toBe(true);
+			const lines = frame.map(line => Bun.stripANSI(line).slice(1, -1).trim());
+			const pagination = lines.join("\n").match(/details (\d+)–(\d+) of (\d+)/u);
+			if (!pagination) throw new Error("Expected paginated Carbon details");
+			expect(Number(pagination[1])).toBe(last + 1);
+			last = Number(pagination[2]);
+			total = Number(pagination[3]);
+			const selected = lines.findIndex(line => line.includes("❯"));
+			expect(selected).toBeGreaterThan(-1);
+			detailLines.push(
+				...lines
+					.slice(selected + 1)
+					.filter(Boolean)
+					.slice(0, last - Number(pagination[1]) + 1),
+			);
+			selector.handleInput("\x1b[6~");
+		} while (last < total);
+		const reconstructed = compact(detailLines.join(""));
+		expect(reconstructed).toContain(`Description:${compact(vertexDescriptions[1][1])}`);
+		expect(reconstructed.indexOf("Selector:google-vertex/gemini-4-carbon")).toBeGreaterThan(
+			reconstructed.indexOf("Description:"),
+		);
 	});
 
 	test("retains unrelated live discovery state through repeated cloud and local refreshes", async () => {
