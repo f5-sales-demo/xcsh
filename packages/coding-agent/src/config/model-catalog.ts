@@ -93,6 +93,8 @@ export function filterCurrentBrowserModels(models: readonly Model[]): Model[] {
 			return newestClaudeVersion.get(`${model.provider}:${claude[1].toLowerCase()}`) === version;
 		}
 		if (!model.provider.startsWith("google-")) return true;
+		if (model.provider === "google-vertex" && /^gemini-4-(?:argon|carbon|hydrogen|neon)$/i.test(model.id))
+			return true;
 		if (!model.id.startsWith("gemini-"))
 			return model.provider === "google-antigravity" && /^gpt-oss-/i.test(model.id);
 		const match = model.id.match(/^gemini-(\d+(?:\.\d+)?)-(flash|pro)(?:-|$)/i);
