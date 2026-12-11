@@ -4,7 +4,7 @@
 
 import { APP_NAME } from "@f5-sales-demo/pi-utils";
 import { Args, Command } from "@f5-sales-demo/pi-utils/cli";
-import { buildCliFlags } from "../cli/flag-spec";
+import { buildCliFlags, validateInlineFlagSyntax } from "../cli/flag-spec";
 import { runRootCommand } from "../main";
 
 export default class Index extends Command {
@@ -36,5 +36,24 @@ export default class Index extends Command {
 
 	async run(): Promise<void> {
 		await runRootCommand(this.argv);
+	}
+}
+
+export class Resume extends Index {
+	static override description = "Resume a saved conversation";
+	static override hidden = false;
+	static override args = {
+		messages: Args.string({ description: "[SESSION] [PROMPT ...]", required: false, multiple: true }),
+	};
+	static override examples = [
+		`${APP_NAME} resume`,
+		`${APP_NAME} resume "Saved session name" "What should we do next?"`,
+		`${APP_NAME} resume --last "Continue where we left off"`,
+		`${APP_NAME} resume --all`,
+	];
+
+	override async run(): Promise<void> {
+		validateInlineFlagSyntax(this.argv);
+		await runRootCommand(this.argv, true);
 	}
 }

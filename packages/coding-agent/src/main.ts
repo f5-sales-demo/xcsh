@@ -10,7 +10,6 @@ import { realpathSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { createInterface } from "node:readline/promises";
 import type { ImageContent } from "@f5-sales-demo/pi-ai";
 import {
 	$env,
@@ -21,20 +20,22 @@ import {
 	logger,
 	postmortem,
 	setProjectDir,
+	setShellPwd,
 	VERSION,
 } from "@f5-sales-demo/pi-utils";
+import { CliUsageError } from "@f5-sales-demo/pi-utils/cli";
 import chalk from "chalk";
 import { LOCALIP_HOST, resolveBridgeTls } from "./browser/bridge-cert";
 import { ChatHandler } from "./browser/chat-handler";
 import { type BridgeServer, startBridgeServer } from "./browser/extension-bridge";
 import { setSharedBridgeServer } from "./browser/provider";
 import { invalidate as invalidateFsCache } from "./capability/fs";
-import { type Args, resolveLaunchArgs } from "./cli/args";
+import { type Args, parseArgs, resolveLaunchArgs } from "./cli/args";
 import { processFileArguments } from "./cli/file-processor";
 import { LAUNCH_FLAGS } from "./cli/flag-spec";
 import { buildInitialMessage } from "./cli/initial-message";
 import { listModels } from "./cli/list-models";
-import { selectSession } from "./cli/session-picker";
+import { prepareSessionResume, type StartupResume } from "./cli/session-resume";
 import {
 	defaultInstallChannelDependencies,
 	getStartupUpdateNotice,
@@ -74,7 +75,7 @@ import { type CreateAgentSessionOptions, createAgentSession, discoverAuthStorage
 import { ContextService } from "./services/xcsh-context";
 import { deriveTenantEnv } from "./services/xcsh-env";
 import type { AgentSession } from "./session/agent-session";
-import { resolveResumableSession, type SessionInfo, SessionManager } from "./session/session-manager";
+import { resolveResumableSession, SessionManager } from "./session/session-manager";
 import { profileDump, profileMark } from "./startup-profile";
 import { resolvePromptInput } from "./system-prompt";
 import type { LspStartupServerInfo } from "./tools";
@@ -267,20 +268,6 @@ function normalizePathForComparison(value: string): string {
 	return process.platform === "win32" ? realPath.toLowerCase() : realPath;
 }
 
-async function promptForkSession(session: SessionInfo): Promise<boolean> {
-	if (!process.stdin.isTTY) {
-		return false;
-	}
-	const message = `Session found in different project: ${session.cwd}. Fork into current directory? [y/N] `;
-	const rl = createInterface({ input: process.stdin, output: process.stdout });
-	try {
-		const answer = (await rl.question(message)).trim().toLowerCase();
-		return answer === "y" || answer === "yes";
-	} finally {
-		rl.close();
-	}
-}
-
 async function createSessionManager(parsed: Args, cwd: string): Promise<SessionManager | undefined> {
 	if (parsed.fork) {
 		if (parsed.noSession) {
@@ -300,33 +287,10 @@ async function createSessionManager(parsed: Args, cwd: string): Promise<SessionM
 	if (parsed.noSession) {
 		return SessionManager.inMemory();
 	}
-	if (typeof parsed.resume === "string") {
-		const sessionArg = parsed.resume;
-		if (sessionArg.includes("/") || sessionArg.includes("\\") || sessionArg.endsWith(".jsonl")) {
-			return await SessionManager.open(sessionArg, parsed.sessionDir);
-		}
-		const match = await resolveResumableSession(sessionArg, cwd, parsed.sessionDir);
-		if (!match) {
-			throw new Error(`Session "${sessionArg}" not found.`);
-		}
-		if (match.scope === "global") {
-			const normalizedCwd = normalizePathForComparison(cwd);
-			const normalizedMatchCwd = normalizePathForComparison(match.session.cwd || cwd);
-			if (normalizedCwd !== normalizedMatchCwd) {
-				const shouldFork = await promptForkSession(match.session);
-				if (!shouldFork) {
-					throw new Error(`Session "${sessionArg}" is in another project (${match.session.cwd}).`);
-				}
-				return await SessionManager.forkFrom(match.session.path, cwd, parsed.sessionDir);
-			}
-		}
-		return await SessionManager.open(match.session.path, parsed.sessionDir);
-	}
 	if (parsed.continue) {
 		return await SessionManager.continueRecent(cwd, parsed.sessionDir);
 	}
-	// --resume without value is handled separately (needs picker UI)
-	// If --session-dir provided without --continue/--resume, create new session there
+	// An explicit storage directory also takes precedence over auto-resume.
 	if (parsed.sessionDir) {
 		return SessionManager.create(cwd, parsed.sessionDir);
 	}
@@ -346,7 +310,16 @@ async function createSessionManager(parsed: Args, cwd: string): Promise<SessionM
 }
 
 async function maybeAutoChdir(parsed: Pick<Args, "allowHome" | "cwd">): Promise<void> {
-	if (parsed.allowHome || parsed.cwd) {
+	if (parsed.cwd !== undefined) {
+		try {
+			setProjectDir(parsed.cwd);
+			setShellPwd(getProjectDir());
+		} catch {
+			throw new CliUsageError(`Cannot use working directory "${parsed.cwd}".`);
+		}
+		return;
+	}
+	if (parsed.allowHome) {
 		return;
 	}
 
@@ -431,7 +404,7 @@ async function buildSessionOptions(
 	modelRegistry: ModelRegistry,
 ): Promise<{ options: CreateAgentSessionOptions }> {
 	const options: CreateAgentSessionOptions = {
-		cwd: parsed.cwd ?? getProjectDir(),
+		cwd: getProjectDir(),
 		contextName: parsed.context,
 		contextSource: parsed.contextSource,
 	};
@@ -641,7 +614,7 @@ function collectExtensionFlags(result: LoadExtensionsResult): {
 	return { flags, registeredNames };
 }
 
-export async function runRootCommand(rawArgs: string[]): Promise<void> {
+export async function runRootCommand(rawArgs: string[], resumeCommand = false): Promise<void> {
 	logger.startTiming();
 	profileMark("entry: runtime + module-graph loaded (pre-main)");
 
@@ -652,56 +625,84 @@ export async function runRootCommand(rawArgs: string[]): Promise<void> {
 	let preloadedExtensions: LoadExtensionsResult | undefined;
 	let extensionEventBus: EventBus | undefined;
 	let registeredFlagNames = new Map<string, string>();
-	const resolved = await resolveLaunchArgs(rawArgs, async bootstrap => {
-		await logger.time("maybeAutoChdir", maybeAutoChdir, bootstrap);
-		const cwd = getProjectDir();
-		const sandboxOverrides: Partial<Record<SettingPath, unknown>> = {};
-		if (bootstrap.noSandbox) sandboxOverrides["sandbox.enabled"] = false;
-		if (bootstrap.noMemories) sandboxOverrides["memories.enabled"] = false;
-		if (bootstrap.allowPath.length > 0) {
-			sandboxOverrides["sandbox.allowRead"] = bootstrap.allowPath;
-			sandboxOverrides["sandbox.allowWrite"] = bootstrap.allowPath;
-		}
-		await logger.time("settings:init", Settings.init, {
-			cwd,
-			overrides: Object.keys(sandboxOverrides).length > 0 ? sandboxOverrides : undefined,
-		});
-		initializeWithSettings(settings);
+	let startupResume: StartupResume | undefined;
+	let bootstrapArgs: Args | undefined;
+	const resolved = await resolveLaunchArgs(
+		rawArgs,
+		async bootstrap => {
+			bootstrapArgs = parseArgs(rawArgs, undefined, resumeCommand);
+			if (bootstrapArgs.all && !bootstrapArgs.resume) throw new CliUsageError("--all requires session resume");
+			// Resume scopes are relative to where the user invoked the command, including from home.
+			await logger.time("maybeAutoChdir", maybeAutoChdir, {
+				...bootstrap,
+				allowHome: bootstrap.allowHome || Boolean(bootstrapArgs.resume),
+			});
+			if (bootstrapArgs.resume && !bootstrapArgs.fork && !bootstrapArgs.noSession) {
+				startupResume = await prepareSessionResume(bootstrapArgs, getProjectDir());
+				if (startupResume.kind === "quit") return new Map();
+				if (startupResume.cwd !== getProjectDir()) {
+					await maybeAutoChdir({ cwd: startupResume.cwd });
+				}
+			}
+			const cwd = getProjectDir();
+			const sandboxOverrides: Partial<Record<SettingPath, unknown>> = {};
+			if (bootstrap.noSandbox) sandboxOverrides["sandbox.enabled"] = false;
+			if (bootstrap.noMemories) sandboxOverrides["memories.enabled"] = false;
+			if (bootstrap.allowPath.length > 0) {
+				sandboxOverrides["sandbox.allowRead"] = bootstrap.allowPath;
+				sandboxOverrides["sandbox.allowWrite"] = bootstrap.allowPath;
+			}
+			await logger.time("settings:init", Settings.init, {
+				cwd,
+				overrides: Object.keys(sandboxOverrides).length > 0 ? sandboxOverrides : undefined,
+			});
+			initializeWithSettings(settings);
 
-		const home = os.homedir();
-		if (bootstrap.pluginDirs.length > 0) {
-			await logger.time("injectPluginDirRoots", injectPluginDirRoots, home, bootstrap.pluginDirs, cwd);
-		} else {
-			await logger.time("preloadPluginRoots", preloadPluginRoots, home, cwd);
-		}
+			const home = os.homedir();
+			if (bootstrap.pluginDirs.length > 0) {
+				await logger.time("injectPluginDirRoots", injectPluginDirRoots, home, bootstrap.pluginDirs, cwd);
+			} else {
+				await logger.time("preloadPluginRoots", preloadPluginRoots, home, cwd);
+			}
 
-		const configuredPaths = [...bootstrap.extensions, ...bootstrap.hooks];
-		extensionEventBus = new EventBus();
-		preloadedExtensions = bootstrap.noExtensions
-			? await logger.time(
-					"loadExtensions",
-					loadExtensions,
-					configuredPaths,
-					cwd,
-					extensionEventBus,
-					bootstrap.bundledExtensions,
-				)
-			: await logger.time(
-					"discoverAndLoadExtensions",
-					discoverAndLoadExtensions,
-					[...configuredPaths, ...(settings.get("extensions") ?? [])],
-					cwd,
-					extensionEventBus,
-					settings.get("disabledExtensions") ?? [],
-				);
-		for (const { path: extensionPath, error } of preloadedExtensions.errors) {
-			logger.error("Failed to load extension", { path: extensionPath, error });
-		}
-		const collected = collectExtensionFlags(preloadedExtensions);
-		registeredFlagNames = collected.registeredNames;
-		return collected.flags;
-	});
+			const configuredPaths = [...bootstrap.extensions, ...bootstrap.hooks];
+			extensionEventBus = new EventBus();
+			preloadedExtensions = bootstrap.noExtensions
+				? await logger.time(
+						"loadExtensions",
+						loadExtensions,
+						configuredPaths,
+						cwd,
+						extensionEventBus,
+						bootstrap.bundledExtensions,
+					)
+				: await logger.time(
+						"discoverAndLoadExtensions",
+						discoverAndLoadExtensions,
+						[...configuredPaths, ...(settings.get("extensions") ?? [])],
+						cwd,
+						extensionEventBus,
+						settings.get("disabledExtensions") ?? [],
+					);
+			for (const { path: extensionPath, error } of preloadedExtensions.errors) {
+				logger.error("Failed to load extension", { path: extensionPath, error });
+			}
+			const collected = collectExtensionFlags(preloadedExtensions);
+			registeredFlagNames = collected.registeredNames;
+			return collected.flags;
+		},
+		resumeCommand,
+	);
+	if (startupResume?.kind === "quit") return;
 	const parsedArgs = resolved.parsed;
+	if (bootstrapArgs && parsedArgs.resume !== bootstrapArgs.resume) {
+		throw new CliUsageError("Place the session ID or name before extension flags, or use --resume=SESSION.");
+	}
+	if (startupResume && parsedArgs.sessionDir) parsedArgs.sessionDir = startupResume.sessionDir;
+	if (startupResume?.kind === "fresh") {
+		parsedArgs.resume = undefined;
+		parsedArgs.continue = false;
+	}
 	if (resolved.bootstrap.preExtensionExit) {
 		await logger.time("maybeAutoChdir", maybeAutoChdir, parsedArgs);
 	} else {
@@ -871,23 +872,10 @@ export async function runRootCommand(rawArgs: string[]): Promise<void> {
 		);
 	}
 
-	// Create session manager based on CLI flags
-	let sessionManager = await logger.time("createSessionManager", createSessionManager, parsedArgs, cwd);
-
-	// Handle --resume (no value): show session picker
-	if (parsedArgs.resume === true && !parsedArgs.fork) {
-		const sessions = await logger.time("SessionManager.list", SessionManager.list, cwd, parsedArgs.sessionDir);
-		if (sessions.length === 0) {
-			process.stdout.write(`${chalk.dim("No sessions found")}\n`);
-			return;
-		}
-		const selectedPath = await logger.time("selectSession", selectSession, sessions);
-		if (!selectedPath) {
-			process.stdout.write(`${chalk.dim("No session selected")}\n`);
-			return;
-		}
-		sessionManager = await SessionManager.open(selectedPath);
-	}
+	// Prepare the target before project discovery, then revalidate it at the point of activation.
+	const sessionManager = startupResume
+		? await logger.time("openStartupSession", startupResume.open)
+		: await logger.time("createSessionManager", createSessionManager, parsedArgs, cwd);
 
 	// Refresh stale marketplace clones in the background so startup never blocks on
 	// git/network. Upgraded plugin code applies on the next launch (same trade-off as

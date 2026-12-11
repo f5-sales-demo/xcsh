@@ -3,6 +3,7 @@
  */
 import { type Effort, THINKING_EFFORTS } from "@f5-sales-demo/pi-ai";
 import { APP_NAME, CONFIG_DIR_NAME, logger } from "@f5-sales-demo/pi-utils";
+import { CliUsageError } from "@f5-sales-demo/pi-utils/cli";
 import chalk from "chalk";
 import { parseEffort } from "../thinking";
 import {
@@ -39,6 +40,8 @@ export interface Args {
 	thinking?: Effort;
 	continue?: boolean;
 	resume?: string | true;
+	last?: boolean;
+	all?: boolean;
 	help?: boolean;
 	version?: boolean;
 	mode?: Mode;
@@ -140,6 +143,15 @@ const APPLY: Record<LaunchFlagName, (result: Args, value: string | true) => void
 	},
 	resume: (r, v) => {
 		r.resume = v;
+	},
+	last: r => {
+		r.last = true;
+	},
+	all: r => {
+		r.all = true;
+	},
+	cd: (r, v) => {
+		r.cwd = v as string;
 	},
 	session: (r, v) => {
 		r.resume = v;
@@ -280,14 +292,18 @@ export function scanLaunchBootstrapArgs(args: readonly string[]): LaunchBootstra
 		if (token === "--") break;
 		if (!token.startsWith("-") || token === "-") continue;
 
-		const name = token.startsWith("--") ? token.slice(2) : flagNameForChar(token.slice(1));
+		const separator = token.indexOf("=");
+		const name = token.startsWith("--")
+			? token.slice(2, separator < 0 ? undefined : separator)
+			: flagNameForChar(token.slice(1));
 		if (name === undefined) continue;
 		const spec = flagSpec(name);
 		if (!spec) continue;
 
 		let value: string | true = true;
 		if (spec.arity === "optional-value") {
-			if (isValueToken(tokens[i + 1])) value = tokens[++i];
+			if (separator >= 0) value = token.slice(separator + 1);
+			else if (isValueToken(tokens[i + 1])) value = tokens[++i];
 		} else if (takesValue(spec)) {
 			if (tokens[i + 1] === undefined) continue;
 			value = tokens[++i];
@@ -295,6 +311,7 @@ export function scanLaunchBootstrapArgs(args: readonly string[]): LaunchBootstra
 
 		if (PRE_EXTENSION_EXITS.has(name)) result.preExtensionExit = true;
 		if (name === "allow-home") result.allowHome = true;
+		if (name === "cd" && value !== true) result.cwd = value;
 		if (name === "no-sandbox") result.noSandbox = true;
 		if (name === "no-memories") result.noMemories = true;
 		if (name === "no-extensions") result.noExtensions = true;
@@ -323,17 +340,22 @@ export interface ResolvedLaunchArgs {
 export async function resolveLaunchArgs(
 	args: readonly string[],
 	loadExtensionFlags: (bootstrap: LaunchBootstrapArgs) => Promise<ExtensionFlagRegistry>,
+	resumeCommand = false,
 ): Promise<ResolvedLaunchArgs> {
 	const bootstrap = scanLaunchBootstrapArgs(args);
 	const extensionFlags = bootstrap.preExtensionExit ? undefined : await loadExtensionFlags(bootstrap);
 	return {
 		bootstrap,
-		parsed: parseArgs([...args], extensionFlags),
+		parsed: parseArgs(args, extensionFlags, resumeCommand),
 		...(extensionFlags ? { extensionFlags } : {}),
 	};
 }
 
-export function parseArgs(args: string[], extensionFlags?: ExtensionFlagRegistry): Args {
+export function parseArgs(
+	args: readonly string[],
+	extensionFlags?: ExtensionFlagRegistry,
+	resumeCommand = false,
+): Args {
 	const result: Args = {
 		messages: [],
 		fileArgs: [],
@@ -342,6 +364,8 @@ export function parseArgs(args: string[], extensionFlags?: ExtensionFlagRegistry
 	};
 
 	const tokens = normalizeFlagTokens(args, extensionFlags);
+	let positionalCount = 0;
+	let unknownBeforePositionals = false;
 
 	for (let i = 0; i < tokens.length; i++) {
 		const token = tokens[i];
@@ -360,6 +384,7 @@ export function parseArgs(args: string[], extensionFlags?: ExtensionFlagRegistry
 
 		if (!token.startsWith("-") || token === "-") {
 			result.messages.push(token);
+			positionalCount++;
 			continue;
 		}
 
@@ -374,7 +399,10 @@ export function parseArgs(args: string[], extensionFlags?: ExtensionFlagRegistry
 				continue;
 			}
 			if (spec.arity === "optional-value") {
-				APPLY[name as LaunchFlagName](result, isValueToken(tokens[i + 1]) ? tokens[++i] : true);
+				const separator = token.indexOf("=");
+				const value =
+					separator >= 0 ? token.slice(separator + 1) : isValueToken(tokens[i + 1]) ? tokens[++i] : true;
+				APPLY[name as LaunchFlagName](result, value);
 				continue;
 			}
 			const value = tokens[i + 1];
@@ -406,8 +434,24 @@ export function parseArgs(args: string[], extensionFlags?: ExtensionFlagRegistry
 		// Do not consume a following token for a genuine unknown flag: it may be prompt content.
 		// Registered extension flags never reach this path because launch discovers them first.
 		result.unrecognizedFlags.push({ token, name: name ?? token.replace(/^-+/, "") });
+		if (positionalCount === 0) unknownBeforePositionals = true;
 	}
 
+	if (resumeCommand && result.resume === undefined) {
+		if (!result.last && positionalCount > 0) {
+			if (unknownBeforePositionals) {
+				throw new CliUsageError("Place the session ID or name before extension flags, or use --resume=SESSION.");
+			}
+			result.resume = result.messages.shift();
+		} else {
+			result.resume = true;
+		}
+	}
+	if (result.last) {
+		if (typeof result.resume === "string")
+			throw new CliUsageError("--last cannot be combined with a session ID, name, or path");
+		result.resume = true;
+	}
 	return result;
 }
 

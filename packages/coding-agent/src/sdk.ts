@@ -662,9 +662,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 
 	const sessionManager =
 		options.sessionManager ??
-		logger.time("sessionManager", () =>
-			SessionManager.create(cwd, SessionManager.getDefaultSessionDir(cwd, agentDir)),
-		);
+		logger.time("sessionManager", () => SessionManager.create(cwd, undefined, undefined, agentDir));
 	const initialSessionManagerCwd = sessionManager.getCwd();
 	const getEffectivePromptCwd = (): string => {
 		const managerCwd = sessionManager.getCwd();

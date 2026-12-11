@@ -15,7 +15,6 @@ import type {
 import { getTerminalId } from "@f5-sales-demo/pi-tui";
 import {
 	getBlobsDir,
-	getAgentDir as getDefaultAgentDir,
 	getProjectDir,
 	getSessionsDir,
 	getTerminalSessionsDir,
@@ -310,6 +309,9 @@ export interface SessionContext {
 
 export interface SessionInfo {
 	path: string;
+	fileIdentity?: string;
+	/** The saved name, when present. The display title may also come from a compaction. */
+	name?: string;
 	id: string;
 	/** Working directory where the session was started. Empty string for old sessions. */
 	cwd: string;
@@ -854,6 +856,7 @@ function writeTerminalBreadcrumb(cwd: string, sessionFile: string): void {
 function sessionCwdMatches(headerCwd: unknown, cwd: string): boolean {
 	return (
 		typeof headerCwd === "string" &&
+		headerCwd !== "" &&
 		resolveEquivalentPath(path.resolve(headerCwd)) === resolveEquivalentPath(path.resolve(cwd))
 	);
 }
@@ -1416,6 +1419,7 @@ async function collectSessionsFromFiles(files: string[], storage: SessionStorage
 	await Promise.all(
 		files.map(async file => {
 			try {
+				const before = storage.statSync(file);
 				const content = await storage.readText(file);
 				const entries = parseJsonlLenient<Record<string, unknown>>(content);
 				if (entries.length === 0) return;
@@ -1462,8 +1466,11 @@ async function collectSessionsFromFiles(files: string[], storage: SessionStorage
 				}
 
 				const stats = storage.statSync(file);
+				if (before.fileIdentity !== stats.fileIdentity) return;
 				sessions.push({
 					path: file,
+					fileIdentity: stats.fileIdentity,
+					name: typeof header.title === "string" ? header.title : undefined,
 					id: header.id,
 					cwd: typeof header.cwd === "string" ? header.cwd : "",
 					title: header.title ?? shortSummary,
@@ -1478,7 +1485,7 @@ async function collectSessionsFromFiles(files: string[], storage: SessionStorage
 		}),
 	);
 
-	sessions.sort((a, b) => b.modified.getTime() - a.modified.getTime());
+	sessions.sort((a, b) => b.modified.getTime() - a.modified.getTime() || b.path.localeCompare(a.path));
 	return sessions;
 }
 
@@ -1514,24 +1521,28 @@ export async function resolveResumableSession(
 	sessionDir?: string,
 	storage: SessionStorage = new FileSessionStorage(),
 ): Promise<ResolvedSessionMatch | undefined> {
-	const localSessionDir = sessionDir ?? SessionManager.getDefaultSessionDir(cwd, undefined, storage);
-	const localSessions = await SessionManager.list(cwd, localSessionDir, storage);
-	const localMatch = localSessions.find(session => sessionMatchesResumeArg(session, sessionArg));
-	if (localMatch) {
-		return { session: localMatch, scope: "local" };
+	const localSessions = sessionDir
+		? await SessionManager.listForResume(cwd, true, sessionDir, storage)
+		: await SessionManager.list(cwd, undefined, storage);
+	const sessions = sessionDir ? localSessions : await SessionManager.listAll(storage);
+	const catalog = [...new Map([...sessions, ...localSessions].map(session => [session.path, session])).values()];
+	const normalized = sessionArg.toLowerCase();
+	const matches = [
+		(session: SessionInfo) => session.id.toLowerCase() === normalized,
+		(session: SessionInfo) => session.name?.toLowerCase() === normalized,
+		(session: SessionInfo) => sessionMatchesResumeArg(session, normalized),
+	];
+	for (const match of matches) {
+		const candidates = catalog.filter(match);
+		if (candidates.length > 1) {
+			throw new Error(`Session "${sessionArg}" is ambiguous. Specify a full session ID (or an exact file path).`);
+		}
+		if (candidates.length === 1) {
+			const session = candidates[0];
+			return { session, scope: localSessions.some(local => local.path === session.path) ? "local" : "global" };
+		}
 	}
-
-	if (sessionDir) {
-		return undefined;
-	}
-
-	const globalSessions = await SessionManager.listAll(storage);
-	const globalMatch = globalSessions.find(session => sessionMatchesResumeArg(session, sessionArg));
-	if (!globalMatch) {
-		return undefined;
-	}
-
-	return { session: globalMatch, scope: "global" };
+	return undefined;
 }
 interface SessionManagerStateSnapshot {
 	sessionId: string;
@@ -1584,6 +1595,7 @@ export class SessionManager {
 		private sessionDir: string,
 		private readonly persist: boolean,
 		private readonly storage: SessionStorage,
+		private readonly explicitSessionDir = false,
 	) {
 		this.#blobStore = new BlobStore(getBlobsDir());
 		if (persist && sessionDir) {
@@ -1649,15 +1661,40 @@ export class SessionManager {
 	}
 
 	/** Switch to a different session file (used for resume and branching) */
-	async setSessionFile(sessionFile: string): Promise<void> {
+	async setSessionFile(sessionFile: string, expected?: Pick<SessionInfo, "id" | "fileIdentity">): Promise<void> {
+		await this.#setSessionFile(sessionFile, expected);
+	}
+
+	async #setSessionFile(
+		sessionFile: string,
+		expected?: Pick<SessionInfo, "id" | "fileIdentity">,
+		loadedEntries?: FileEntry[],
+	): Promise<void> {
 		this.#titleRevision++;
 		await this.#closePersistWriter();
+		const filePath = path.resolve(sessionFile);
+		const checkIdentity = () => {
+			if (!expected?.fileIdentity) return;
+			if (
+				!this.storage.existsSync(filePath) ||
+				this.storage.statSync(filePath).fileIdentity !== expected.fileIdentity
+			) {
+				throw new Error(`Session changed or is no longer available: ${filePath}`);
+			}
+		};
+		checkIdentity();
+		const entries = loadedEntries ?? (await loadEntriesFromFile(filePath, this.storage));
+		if (expected) {
+			if (entries[0]?.type !== "session" || entries[0].id !== expected.id) {
+				throw new Error(`Session changed or is no longer available: ${filePath}`);
+			}
+			checkIdentity();
+		}
 		this.#persistError = undefined;
 		this.#persistErrorReported = false;
-		this.#sessionFile = path.resolve(sessionFile);
-		writeTerminalBreadcrumb(this.cwd, this.#sessionFile);
-		this.#fileEntries = await loadEntriesFromFile(this.#sessionFile, this.storage);
-		if (this.#fileEntries.length > 0) {
+		this.#sessionFile = filePath;
+		this.#fileEntries = entries;
+		if (entries.length > 0) {
 			const header = this.#fileEntries.find(e => e.type === "session") as SessionHeader | undefined;
 			this.#titleRevision++;
 			this.#sessionId = header?.id ?? Snowflake.next();
@@ -1667,6 +1704,8 @@ export class SessionManager {
 			this.#needsFullRewriteOnNextPersist = migrateToCurrentVersion(this.#fileEntries);
 
 			await resolveBlobRefsInEntries(this.#fileEntries, this.#blobStore);
+			checkIdentity();
+			writeTerminalBreadcrumb(this.cwd, this.#sessionFile);
 			this.sanitizeLoadedOpenAIResponsesReplayMetadata();
 
 			this.#buildIndex();
@@ -1677,6 +1716,7 @@ export class SessionManager {
 			this.#newSessionSync();
 			this.#sessionFile = explicitPath; // preserve explicit path from --session flag
 			await this.#rewriteFile();
+			writeTerminalBreadcrumb(this.cwd, this.#sessionFile);
 			this.#flushed = true;
 			this.#ensuredOnDisk = true;
 			return;
@@ -2220,6 +2260,10 @@ export class SessionManager {
 
 	getSessionDir(): string {
 		return this.sessionDir;
+	}
+
+	getResumeSessionDir(): string | undefined {
+		return this.explicitSessionDir ? this.sessionDir : undefined;
 	}
 
 	getSessionId(): string {
@@ -3438,9 +3482,14 @@ export class SessionManager {
 	 * @param cwd Working directory (stored in session header)
 	 * @param sessionDir Optional session directory. If omitted, uses default (~/.xcsh/agent/sessions/<encoded-cwd>/).
 	 */
-	static create(cwd: string, sessionDir?: string, storage: SessionStorage = new FileSessionStorage()): SessionManager {
-		const dir = sessionDir ?? SessionManager.getDefaultSessionDir(cwd, undefined, storage);
-		const manager = new SessionManager(cwd, dir, true, storage);
+	static create(
+		cwd: string,
+		sessionDir?: string,
+		storage: SessionStorage = new FileSessionStorage(),
+		agentDir?: string,
+	): SessionManager {
+		const dir = sessionDir ?? SessionManager.getDefaultSessionDir(cwd, agentDir, storage);
+		const manager = new SessionManager(cwd, dir, true, storage, sessionDir !== undefined);
 		manager.#initNewSession();
 		return manager;
 	}
@@ -3456,7 +3505,7 @@ export class SessionManager {
 		storage: SessionStorage = new FileSessionStorage(),
 	): Promise<SessionManager> {
 		const dir = sessionDir ?? SessionManager.getDefaultSessionDir(cwd, undefined, storage);
-		const manager = new SessionManager(cwd, dir, true, storage);
+		const manager = new SessionManager(cwd, dir, true, storage, sessionDir !== undefined);
 		const forkEntries = structuredClone(await loadEntriesFromFile(sourcePath, storage)) as FileEntry[];
 		migrateToCurrentVersion(forkEntries);
 		await resolveBlobRefsInEntries(forkEntries, manager.#blobStore);
@@ -3514,15 +3563,29 @@ export class SessionManager {
 		filePath: string,
 		sessionDir?: string,
 		storage: SessionStorage = new FileSessionStorage(),
+		runtimeCwd?: string,
 	): Promise<SessionManager> {
 		// Extract cwd from session header if possible, otherwise use getProjectDir()
 		const entries = await loadEntriesFromFile(filePath, storage);
 		const header = entries.find(e => e.type === "session") as SessionHeader | undefined;
-		const cwd = header?.cwd ?? getProjectDir();
+		const cwd = runtimeCwd ?? header?.cwd ?? getProjectDir();
 		// If no sessionDir provided, derive from file's parent directory
 		const dir = sessionDir ?? path.resolve(filePath, "..");
-		const manager = new SessionManager(cwd, dir, true, storage);
-		await manager.#initSessionFile(filePath);
+		const manager = new SessionManager(cwd, dir, true, storage, sessionDir !== undefined);
+		await manager.#setSessionFile(filePath, undefined, entries);
+		return manager;
+	}
+
+	/** Reopen a catalog record without ever creating a replacement at its path. */
+	static async openExisting(
+		session: Pick<SessionInfo, "id" | "path" | "fileIdentity">,
+		cwd: string,
+		sessionDir?: string,
+		storage: SessionStorage = new FileSessionStorage(),
+	): Promise<SessionManager> {
+		const dir = sessionDir ?? SessionManager.getDefaultSessionDir(cwd, undefined, storage);
+		const manager = new SessionManager(cwd, dir, true, storage, sessionDir !== undefined);
+		await manager.setSessionFile(session.path, session);
 		return manager;
 	}
 
@@ -3540,7 +3603,7 @@ export class SessionManager {
 		// Prefer terminal-scoped breadcrumb (handles concurrent sessions correctly)
 		const terminalSession = await readTerminalBreadcrumb(cwd, dir);
 		const mostRecent = terminalSession ?? (await findMostRecentSession(dir, storage, cwd));
-		const manager = new SessionManager(cwd, dir, true, storage);
+		const manager = new SessionManager(cwd, dir, true, storage, sessionDir !== undefined);
 		if (mostRecent) {
 			await manager.#initSessionFile(mostRecent);
 		} else {
@@ -3581,11 +3644,26 @@ export class SessionManager {
 		}
 	}
 
+	/** List one resume scope without looking outside an explicitly supplied store. */
+	static async listForResume(
+		cwd: string,
+		all: boolean,
+		sessionDir?: string,
+		storage: SessionStorage = new FileSessionStorage(),
+	): Promise<SessionInfo[]> {
+		if (!sessionDir) return all ? SessionManager.listAll(storage) : SessionManager.list(cwd, undefined, storage);
+		try {
+			const sessions = await collectSessionsFromFiles(storage.listFilesSync(sessionDir, "*.jsonl"), storage);
+			return all ? sessions : sessions.filter(session => !session.cwd || sessionCwdMatches(session.cwd, cwd));
+		} catch {
+			return [];
+		}
+	}
 	/**
 	 * List all sessions across all project directories.
 	 */
 	static async listAll(storage: SessionStorage = new FileSessionStorage()): Promise<SessionInfo[]> {
-		const sessionsRoot = path.join(getDefaultAgentDir(), "sessions");
+		const sessionsRoot = getSessionsDir();
 		try {
 			const files = Array.from(new Bun.Glob("**/*.jsonl").scanSync(sessionsRoot)).map(name =>
 				path.join(sessionsRoot, name),

@@ -221,6 +221,7 @@ import type {
 	SessionBranchPreview,
 	SessionContext,
 	SessionForkPreview,
+	SessionInfo,
 	SessionManager,
 	SessionNewPreview,
 } from "./session-manager";
@@ -8124,7 +8125,7 @@ export class AgentSession {
 	 * Listeners are preserved and will continue receiving events.
 	 * @returns true if switch completed, false if cancelled by hook
 	 */
-	async switchSession(sessionPath: string): Promise<boolean> {
+	async switchSession(sessionPath: string, expected?: Pick<SessionInfo, "id" | "fileIdentity">): Promise<boolean> {
 		const assertCurrent = this.#sessionTransitions.checkpoint();
 		const previousSessionFile = this.sessionManager.getSessionFile();
 		const switchingToDifferentSession = previousSessionFile
@@ -8176,7 +8177,7 @@ export class AgentSession {
 			this.#scheduledHiddenNextTurnGeneration = undefined;
 
 			try {
-				await this.sessionManager.setSessionFile(sessionPath);
+				await this.sessionManager.setSessionFile(sessionPath, expected);
 				this.agent.sessionId = this.sessionManager.getSessionId();
 				this.#restorePlanStateFromSession();
 				this.#restoreInteractionStateFromSession();

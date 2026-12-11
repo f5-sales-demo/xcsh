@@ -177,12 +177,12 @@ describe("resolveResumableSession", () => {
 		fs.rmSync(tempDir, { recursive: true, force: true });
 	});
 
-	function writeSession(fileName: string, headerCwd: string, id: string = Snowflake.next()): string {
+	function writeSession(fileName: string, headerCwd: string, id: string = Snowflake.next(), title?: string): string {
 		const filePath = path.join(sessionDir, fileName);
 		fs.writeFileSync(
 			filePath,
 			`${[
-				JSON.stringify({ type: "session", id, timestamp: "2025-01-01T00:00:00Z", cwd: headerCwd }),
+				JSON.stringify({ type: "session", id, timestamp: "2025-01-01T00:00:00Z", cwd: headerCwd, title }),
 				JSON.stringify({
 					type: "message",
 					id: "msg-1",
@@ -222,6 +222,22 @@ describe("resolveResumableSession", () => {
 		expect(byFileSuffix?.session.id).toBe("legacyabcd");
 	});
 
+	it("prefers an exact id over a saved name and resolves a unique name before prefixes", async () => {
+		writeSession("first.jsonl", "/tmp/project", "alpha", "Unique plan");
+		writeSession("second.jsonl", "/tmp/project", "alphabet", "alpha");
+		expect((await resolveResumableSession("alpha", "/tmp/project", sessionDir))?.session.id).toBe("alpha");
+		expect((await resolveResumableSession("Unique plan", "/tmp/project", sessionDir))?.session.id).toBe("alpha");
+	});
+
+	it("requires a full id for an ambiguous saved name or prefix", async () => {
+		writeSession("first.jsonl", "/tmp/project", "worker-1", "Shared plan");
+		writeSession("second.jsonl", "/tmp/project", "worker-2", "Shared plan");
+		await expect(resolveResumableSession("Shared plan", "/tmp/project", sessionDir)).rejects.toThrow(
+			/full session id/i,
+		);
+		await expect(resolveResumableSession("worker", "/tmp/project", sessionDir)).rejects.toThrow(/full session id/i);
+	});
+
 	it("keeps local matches resumable when header cwd differs", async () => {
 		writeSession("2025-01-01_moved.jsonl", "/Users/example/project", "moved1234");
 
@@ -229,6 +245,28 @@ describe("resolveResumableSession", () => {
 
 		expect(match?.scope).toBe("local");
 		expect(match?.session.path).toBe(path.join(sessionDir, "2025-01-01_moved.jsonl"));
+	});
+});
+
+describe("catalog resume activation", () => {
+	it("does not create a session when the selected file was deleted or replaced", async () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xcsh-stale-resume-"));
+		try {
+			const file = path.join(dir, "old.jsonl");
+			const content = JSON.stringify({ type: "session", version: 3, id: "old", cwd: dir, timestamp: "2026-01-01" });
+			fs.writeFileSync(file, `${content}\n`);
+			const [selected] = await SessionManager.list(dir, dir);
+
+			fs.renameSync(file, path.join(dir, "original"));
+			await expect(SessionManager.openExisting(selected, dir, dir)).rejects.toThrow(/no longer available/);
+			expect(fs.existsSync(file)).toBe(false);
+
+			fs.writeFileSync(file, `${content}\n`);
+			await expect(SessionManager.openExisting(selected, dir, dir)).rejects.toThrow(/no longer available/);
+			expect(fs.readFileSync(file, "utf8")).toBe(`${content}\n`);
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });
 

@@ -38,7 +38,7 @@ function selector(onSelect: (path: string) => void, rows = 28): SessionSelectorC
 		() => {},
 		() => {},
 		undefined,
-		{ fillHeight: true, getTerminalRows: () => rows },
+		{ getTerminalRows: () => rows },
 	);
 }
 
@@ -95,7 +95,6 @@ describe("SessionSelectorComponent mouse", () => {
 			() => {},
 			() => {},
 			async () => false,
-			{ fillHeight: true, getTerminalRows: () => 24 },
 		);
 		component.handleInput("\x1b[3~");
 		const rendered = component

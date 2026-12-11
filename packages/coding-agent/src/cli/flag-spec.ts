@@ -74,9 +74,12 @@ export const LAUNCH_FLAGS = defineFlags({
 	resume: {
 		arity: "optional-value",
 		char: "r",
-		description: "Resume a session (by ID prefix, path, or picker if omitted)",
+		description: "Resume a session by ID, saved name, or path; omit the value for the picker",
 	},
 	session: { arity: "optional-value", description: "Alias of --resume", hidden: true },
+	last: { arity: "boolean", description: "Resume the most recently updated session in scope" },
+	all: { arity: "boolean", description: "Include all saved directories in the resume picker or --last" },
+	cd: { arity: "value", char: "C", description: "Run the session in this working directory" },
 	fork: { arity: "value", description: "Fork an existing session by ID prefix or path" },
 	"session-dir": { arity: "value", description: "Directory for session storage and lookup" },
 	"no-session": { arity: "boolean", description: "Don't save session (ephemeral)" },
@@ -232,7 +235,7 @@ export function normalizeFlagTokens(args: readonly string[], extensionFlags?: Ex
 
 		const { name, value } = inline;
 		const spec = flagSpec(name);
-		if (spec) {
+		if (spec && spec.arity !== "optional-value") {
 			normalized.push(`--${name}`, value);
 			continue;
 		}

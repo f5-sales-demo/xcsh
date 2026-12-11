@@ -92,3 +92,35 @@ describe("SessionSelectorComponent readability", () => {
 		expect(resized).toContain(longMessage.replace(/\s+/gu, ""));
 	});
 });
+
+describe("startup session picker", () => {
+	it("clears search without losing the highlighted session and resumes with one Enter", () => {
+		const other = { ...session(), id: "second-id", path: "/other.jsonl", title: "Second project" };
+		const onResume = vi.fn();
+		const onCancel = vi.fn();
+		const component = new SessionSelectorComponent([session(), other], onResume, onCancel, vi.fn(), undefined, {
+			startup: true,
+		});
+		for (const char of "Second") component.handleInput(char);
+		expect(Bun.stripANSI(component.render(52).join("\n"))).toContain("Esc: clear search");
+		component.handleInput("\x1b");
+		expect(onCancel).not.toHaveBeenCalled();
+		component.handleInput("\r");
+		expect(onResume).toHaveBeenCalledWith(other.path);
+	});
+
+	it("distinguishes an empty scope from an empty result, starts fresh and quits", () => {
+		const fresh = vi.fn();
+		const quit = vi.fn();
+		const component = new SessionSelectorComponent([], vi.fn(), fresh, quit, undefined, { startup: true });
+		expect(Bun.stripANSI(component.render(40).join("\n"))).toContain("No sessions in this scope");
+		component.handleInput("x");
+		expect(Bun.stripANSI(component.render(40).join("\n"))).toContain("No matching sessions");
+		component.handleInput("\x1b");
+		expect(fresh).not.toHaveBeenCalled();
+		component.handleInput("\x1b");
+		expect(fresh).toHaveBeenCalledTimes(1);
+		component.handleInput("\x03");
+		expect(quit).toHaveBeenCalledTimes(1);
+	});
+});
