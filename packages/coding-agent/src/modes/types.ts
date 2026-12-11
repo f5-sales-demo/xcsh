@@ -151,7 +151,7 @@ export interface InteractiveModeContext {
 	hasActiveLlmProvider(): boolean;
 	clearEditor(): void;
 	updatePendingMessagesDisplay(): void;
-	queueCompactionMessage(text: string, mode: "steer" | "followUp"): void;
+	queueCompactionMessage(text: string, mode: "steer" | "followUp", historyCwd?: string): void;
 	flushCompactionQueue(options?: { willRetry?: boolean }): Promise<void>;
 	flushPendingBashComponents(): void;
 	setWorkingMessage(message?: string): void;
@@ -173,11 +173,8 @@ export interface InteractiveModeContext {
 	markPendingSubmissionStarted(input: SubmittedUserInput): boolean;
 	finishPendingSubmission(input: SubmittedUserInput): void;
 	isKnownSlashCommand(text: string): boolean;
-	addMessageToChat(message: AgentMessage, options?: { populateHistory?: boolean }): void;
-	renderSessionContext(
-		sessionContext: SessionContext,
-		options?: { updateFooter?: boolean; populateHistory?: boolean },
-	): void;
+	addMessageToChat(message: AgentMessage): void;
+	renderSessionContext(sessionContext: SessionContext, options?: { updateFooter?: boolean }): void;
 	renderInitialMessages(): void;
 	getUserMessageText(message: Message): string;
 	findLastAssistantMessage(): AssistantMessage | undefined;

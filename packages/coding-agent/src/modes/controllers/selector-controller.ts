@@ -525,14 +525,16 @@ export class SelectorController {
 
 	showHistorySearch(): void {
 		const historyStorage = this.ctx.historyStorage;
-		if (!historyStorage) return;
+		const scope = this.ctx.editor.historyScope;
+		if (!historyStorage || !scope) return;
 
 		this.showSelector(done => {
 			const component = new HistorySearchComponent(
 				historyStorage,
+				scope.cwd,
 				prompt => {
 					done();
-					this.ctx.editor.setText(prompt);
+					if (this.ctx.editor.historyScope === scope) this.ctx.editor.setText(prompt);
 					this.ctx.ui.requestRender();
 				},
 				() => {

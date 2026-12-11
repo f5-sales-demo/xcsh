@@ -88,10 +88,10 @@ describe("component escape bindings", () => {
 		);
 		const onCancel = vi.fn();
 		const storage = {
-			getRecent: () => [{ id: 1, prompt: "Alpha", created_at: 1 }],
-			search: () => [{ id: 1, prompt: "Alpha", created_at: 1 }],
+			getRecent: () => [{ id: 1, prompt: "Alpha", created_at: 1, cwd: "/test" }],
+			search: () => [{ id: 1, prompt: "Alpha", created_at: 1, cwd: "/test" }],
 		} as unknown as HistoryStorage;
-		const component = new HistorySearchComponent(storage, () => {}, onCancel);
+		const component = new HistorySearchComponent(storage, "/test", () => {}, onCancel);
 
 		component.handleInput("A");
 		component.handleInput("\x03");

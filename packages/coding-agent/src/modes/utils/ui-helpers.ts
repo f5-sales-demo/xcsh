@@ -95,7 +95,7 @@ export class UiHelpers {
 		this.ctx.ui.requestRender();
 	}
 
-	addMessageToChat(message: AgentMessage, options?: { populateHistory?: boolean }): void {
+	addMessageToChat(message: AgentMessage): void {
 		switch (message.role) {
 			case "bashExecution": {
 				const component = new BashExecutionComponent(message.command, this.ctx.ui, message.excludeFromContext);
@@ -244,9 +244,6 @@ export class UiHelpers {
 							: undefined,
 					);
 					this.ctx.chatContainer.addChild(userComponent);
-					if (options?.populateHistory && message.role === "user" && !isSynthetic) {
-						this.ctx.editor.addToHistory(textContent);
-					}
 				}
 				break;
 			}
@@ -282,12 +279,8 @@ export class UiHelpers {
 	 * Render session context to chat. Used for initial load and rebuild after compaction.
 	 * @param sessionContext Session context to render
 	 * @param options.updateFooter Update footer state
-	 * @param options.populateHistory Add user messages to editor history
 	 */
-	renderSessionContext(
-		sessionContext: SessionContext,
-		options: { updateFooter?: boolean; populateHistory?: boolean } = {},
-	): void {
+	renderSessionContext(sessionContext: SessionContext, options: { updateFooter?: boolean } = {}): void {
 		this.ctx.optimisticUserMessageSignature = undefined;
 		this.#asyncQuestionBatches.clear();
 		this.#renderedAnswerIds.clear();
@@ -539,13 +532,13 @@ export class UiHelpers {
 				}
 			} else {
 				// All other messages use standard rendering
-				this.ctx.addMessageToChat(message, options);
+				this.ctx.addMessageToChat(message);
 			}
 		}
 
 		// Render deferred messages (compaction summaries) at the bottom so they're visible
 		for (const message of deferredMessages) {
-			this.ctx.addMessageToChat(message, options);
+			this.ctx.addMessageToChat(message);
 		}
 
 		// Finalize any still-open read group at the tail of the transcript.
@@ -585,7 +578,6 @@ export class UiHelpers {
 		const context = this.ctx.session.buildDisplaySessionContext();
 		this.ctx.renderSessionContext(context, {
 			updateFooter: true,
-			populateHistory: true,
 		});
 
 		// Show compaction info if session was compacted
@@ -683,9 +675,9 @@ export class UiHelpers {
 		}
 	}
 
-	queueCompactionMessage(text: string, mode: "steer" | "followUp"): void {
+	queueCompactionMessage(text: string, mode: "steer" | "followUp", historyCwd?: string): void {
 		this.ctx.compactionQueuedMessages.push({ text, mode } as CompactionQueuedMessage);
-		this.ctx.editor.addToHistory(text);
+		this.ctx.editor.addToHistory(text, historyCwd);
 		this.ctx.editor.setText("");
 		this.ctx.updatePendingMessagesDisplay();
 		this.ctx.showStatus("Queued message for after compaction");
