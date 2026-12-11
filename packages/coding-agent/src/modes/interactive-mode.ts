@@ -246,10 +246,6 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.ui.requestRender();
 		};
 		this.#syncEditorMaxHeight();
-		this.#resizeHandler = () => {
-			this.#syncEditorMaxHeight();
-		};
-		process.stdout.on("resize", this.#resizeHandler);
 		this.editor.setHistoryScope(normalizePathForComparison(getProjectDir()));
 		try {
 			this.historyStorage = HistoryStorage.open();
@@ -263,6 +259,11 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.editorContainer.addChild(this.editor);
 		this.statusLine = new StatusLineComponent(session);
 		this.statusLine.setAutoCompactEnabled(session.autoCompactionEnabled);
+		this.#resizeHandler = () => {
+			this.#syncEditorMaxHeight();
+			this.updateEditorTopBorder();
+		};
+		process.stdout.on("resize", this.#resizeHandler);
 
 		this.hideThinkingBlock = settings.get("hideThinkingBlock");
 

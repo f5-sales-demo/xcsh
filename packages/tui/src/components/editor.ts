@@ -472,16 +472,10 @@ export class Editor implements Component, Focusable {
 	}
 
 	/**
-	 * Get the available width for top border content given a total terminal width.
-	 * Accounts for the border characters and horizontal padding when visible.
+	 * Get the width for a status line given the total terminal width, even before it is installed.
 	 */
 	getTopBorderAvailableWidth(terminalWidth: number): number {
-		const paddingX = this.#getEditorPaddingX();
-		const borderWidth = this.#getHorizontalChromeWidth(paddingX);
-		// When status content is present: left corner loses 1 dash, frame is 1 char narrower (gutter)
-		const topLeftWidth = this.#topBorderContent ? Math.max(1, borderWidth - 1) : borderWidth;
-		const gutter = this.#topBorderContent ? 1 : 0;
-		return Math.max(0, terminalWidth - gutter - topLeftWidth - borderWidth);
+		return this.#getTopBorderLayout(terminalWidth, this.#getEditorPaddingX(), true).fillWidth;
 	}
 
 	/**
@@ -636,6 +630,17 @@ export class Editor implements Component, Focusable {
 		return this.#borderVisible ? paddingX + 1 : 0;
 	}
 
+	#getTopBorderLayout(width: number, paddingX: number, hasStatus: boolean) {
+		// Status mode reserves a trailing column and removes one dash on the left.
+		const effectiveWidth = width - (hasStatus ? 1 : 0);
+		const box = this.#theme.symbols.boxRound;
+		const leftPadding = hasStatus ? Math.max(0, paddingX - 1) : paddingX;
+		const left = box.topLeft + box.horizontal.repeat(leftPadding);
+		const right = box.horizontal.repeat(paddingX) + box.topRight;
+		const chromeWidth = this.#borderVisible ? visibleWidth(left) + visibleWidth(right) : 0;
+		return { effectiveWidth, left, right, fillWidth: Math.max(0, effectiveWidth - chromeWidth) };
+	}
+
 	#getPromptGutterWidth(width: number, paddingX: number): number {
 		if (this.#borderVisible || !this.#promptGutter) return 0;
 		const chromeWidth = 2 * this.#getHorizontalChromeWidth(paddingX);
@@ -766,9 +771,13 @@ export class Editor implements Component, Focusable {
 	}
 
 	render(width: number): string[] {
-		// When powerline status bar is present, reserve 1-char trailing gutter to match zsh
-		const effectiveWidth = this.#topBorderContent ? width - 1 : width;
 		const paddingX = this.#getEditorPaddingX();
+		const {
+			effectiveWidth,
+			left,
+			right,
+			fillWidth: topFillWidth,
+		} = this.#getTopBorderLayout(width, paddingX, this.#topBorderContent !== undefined);
 		const borderVisible = this.#borderVisible;
 		const promptGutter = this.#getPromptGutter(effectiveWidth, paddingX);
 		const contentAreaWidth = this.#getContentWidth(effectiveWidth, paddingX);
@@ -777,11 +786,8 @@ export class Editor implements Component, Focusable {
 
 		// Box-drawing characters for rounded corners
 		const box = this.#theme.symbols.boxRound;
-		const borderWidth = this.#getHorizontalChromeWidth(paddingX);
-		const topPad = this.#topBorderContent ? Math.max(0, paddingX - 1) : paddingX;
-		const topLeft = this.borderColor(`${box.topLeft}${box.horizontal.repeat(topPad)}`);
-		const topRightPad = this.#topBorderContent ? paddingX : paddingX;
-		const topRight = this.borderColor(`${box.horizontal.repeat(topRightPad)}${box.topRight}`);
+		const topLeft = this.borderColor(left);
+		const topRight = this.borderColor(right);
 		const bottomLeft = this.borderColor(`${box.bottomLeft}${box.horizontal}${padding(Math.max(0, paddingX - 1))}`);
 		const horizontal = this.borderColor(box.horizontal);
 
@@ -794,12 +800,6 @@ export class Editor implements Component, Focusable {
 		const result: string[] = [];
 
 		if (borderVisible) {
-			// Render top border: ╭[status content]───────────────── ──╮
-			// When status content is present, topLeft has no padding (just ╭)
-			// but topRight still has paddingX dashes (──╮)
-			const topLeftWidth = this.#topBorderContent ? Math.max(1, borderWidth - 1) : borderWidth;
-			const topRightWidth = borderWidth;
-			const topFillWidth = Math.max(0, effectiveWidth - topLeftWidth - topRightWidth);
 			if (this.#topBorderContent) {
 				const { content, width: statusWidth } = this.#topBorderContent;
 				if (statusWidth <= topFillWidth) {

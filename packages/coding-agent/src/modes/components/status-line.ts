@@ -488,6 +488,8 @@ export class StatusLineComponent implements Component {
 	}
 
 	#buildStatusLine(width: number): string {
+		if (width <= 0) return "";
+
 		const ctx = this.#buildSegmentContext(width);
 		const effectiveSettings = this.#resolveSettings();
 		const separatorDef = getSeparator(effectiveSettings.separator ?? "powerline-thin", theme);
@@ -496,138 +498,51 @@ export class StatusLineComponent implements Component {
 		const defaultFg = theme.getFgAnsi("text");
 		const sepAnsi = theme.getFgAnsi("statusLineSep");
 
-		// Collect visible segments (preserving bg/fg metadata)
-		type SegPart = { content: string; bg: string; fg: string };
-		const collectParts = (segIds: readonly string[]): { parts: SegPart[]; ids: string[] } => {
+		type SegPart = { id?: StatusLineSegmentId; content: string; bg: string; fg: string };
+		const collectParts = (ids: readonly StatusLineSegmentId[]): SegPart[] => {
 			const parts: SegPart[] = [];
-			const ids: string[] = [];
-			for (const segId of segIds) {
-				const rendered = renderSegment(segId as any, ctx);
+			for (const id of ids) {
+				const rendered = renderSegment(id, ctx);
 				if (rendered.visible && rendered.content) {
 					parts.push({
+						id,
 						content: rendered.content,
 						bg: rendered.bg || defaultBg,
 						fg: rendered.fg || defaultFg,
 					});
-					ids.push(segId);
 				}
 			}
-			return { parts, ids };
+			return parts;
 		};
 
-		const { parts: leftParts, ids: leftIds } = collectParts(effectiveSettings.leftSegments);
-		const { parts: rightParts, ids: rightIds } = collectParts(effectiveSettings.rightSegments);
+		const left = collectParts(effectiveSettings.leftSegments);
+		const right = collectParts(effectiveSettings.rightSegments);
 
 		const runningBackgroundJobs = this.session.getAsyncJobSnapshot()?.running.length ?? 0;
 		if (runningBackgroundJobs > 0) {
 			const icon = theme.icon.agents ? `${theme.icon.agents} ` : "";
 			const label = `${formatCount("job", runningBackgroundJobs)} running`;
-			rightParts.push({
+			right.push({
 				content: theme.fg("statusLineSubagents", `${icon}${label}`),
 				bg: defaultBg,
 				fg: defaultFg,
 			});
 		}
 
-		rightParts.push({
+		right.push({
 			content: theme.fg("statusLineContext", this.#turnPhase),
 			bg: defaultBg,
 			fg: defaultFg,
 		});
 
 		// Chord-pending indicator: rightmost segment, status-background-aware color. Appended last
-		// so it visually sits at the far right of the top border (after any
-		// background-jobs indicator). Swallowed by truncation-from-right in the
-		// sizing loop below if the terminal is too narrow, which is acceptable.
+		// so it sits at the far right of the top border when space allows.
 		if (this.#chordPending !== null) {
-			rightParts.push({
+			right.push({
 				content: theme.fg("statusLineContext", this.#chordPending),
 				bg: defaultBg,
 				fg: defaultFg,
 			});
-		}
-
-		const topFillWidth = Math.max(0, width);
-		const left = [...leftParts];
-		const right = [...rightParts];
-		const leftSegIds = [...leftIds];
-		const rightSegIds = [...rightIds];
-
-		const sepWidth = visibleWidth(separatorDef.left);
-		const capWidth = separatorDef.endCaps ? visibleWidth(separatorDef.endCaps.right) : 0;
-
-		const groupWidth = (parts: SegPart[]): number => {
-			if (parts.length === 0) return 0;
-			const partsWidth = parts.reduce((sum, p) => sum + visibleWidth(p.content), 0);
-			const sepTotal = Math.max(0, parts.length - 1) * sepWidth;
-			return partsWidth + parts.length * 2 + sepTotal + capWidth;
-		};
-
-		let leftWidth = groupWidth(left);
-		let rightWidth = groupWidth(right);
-		const totalWidth = () => leftWidth + rightWidth;
-
-		if (topFillWidth > 0 && totalWidth() > topFillWidth) {
-			const preset = getPreset(effectiveSettings.preset ?? "default");
-			const dropOrder = preset.dropOrder;
-
-			if (dropOrder) {
-				type SegRef = { group: "left" | "right"; part: SegPart; segId: string };
-				const segRefs: SegRef[] = [
-					...left.map((part, i) => ({ group: "left" as const, part, segId: leftSegIds[i] })),
-					...right.map((part, i) => ({ group: "right" as const, part, segId: rightSegIds[i] })),
-				];
-
-				const inOrder: SegRef[] = [];
-				const notInOrder: SegRef[] = [];
-				for (const ref of segRefs) {
-					const orderIdx = dropOrder.indexOf(ref.segId as any);
-					if (orderIdx === -1) notInOrder.push(ref);
-					else inOrder.push(ref);
-				}
-				inOrder.sort((a, b) => dropOrder.indexOf(a.segId as any) - dropOrder.indexOf(b.segId as any));
-				const dropQueue = [...notInOrder, ...inOrder];
-
-				for (const ref of dropQueue) {
-					if (totalWidth() <= topFillWidth) break;
-
-					const segDef = SEGMENTS[ref.segId as StatusLineSegmentId];
-					const group = ref.group === "left" ? left : right;
-
-					const currentIdx = group.indexOf(ref.part);
-					if (currentIdx === -1) continue;
-
-					if (segDef?.truncate) {
-						const currentContentWidth = visibleWidth(ref.part.content);
-						const deficit = totalWidth() - topFillWidth;
-						const targetWidth = Math.max(1, currentContentWidth - deficit);
-						const truncated = segDef.truncate(targetWidth, ctx);
-						if (truncated?.visible && truncated.content) {
-							group[currentIdx] = {
-								content: truncated.content,
-								bg: truncated.bg || ref.part.bg,
-								fg: truncated.fg || ref.part.fg,
-							};
-							if (ref.group === "left") leftWidth = groupWidth(left);
-							else rightWidth = groupWidth(right);
-							continue;
-						}
-					}
-
-					group.splice(currentIdx, 1);
-					if (ref.group === "left") leftWidth = groupWidth(left);
-					else rightWidth = groupWidth(right);
-				}
-			} else {
-				while (totalWidth() > topFillWidth && right.length > 0) {
-					right.pop();
-					rightWidth = groupWidth(right);
-				}
-				while (totalWidth() > topFillWidth && left.length > 0) {
-					left.pop();
-					leftWidth = groupWidth(left);
-				}
-			}
 		}
 
 		// Render a group of segments with per-segment backgrounds and separators
@@ -701,22 +616,58 @@ export class StatusLineComponent implements Component {
 			return output;
 		};
 
-		const leftGroup = renderGroup(left, "left");
-		const rightGroup = renderGroup(right, "right");
-		if (!leftGroup && !rightGroup) return "";
+		const measureGroup = (parts: SegPart[], direction: "left" | "right") => {
+			const content = renderGroup(parts, direction);
+			return { content, width: visibleWidth(content) };
+		};
+		const leftGroup = { parts: left, direction: "left" as const, rendered: measureGroup(left, "left") };
+		const rightGroup = { parts: right, direction: "right" as const, rendered: measureGroup(right, "right") };
+		const totalWidth = () => leftGroup.rendered.width + rightGroup.rendered.width;
 
-		if (topFillWidth === 0 || (left.length === 0 && right.length === 0)) {
-			return leftGroup + (leftGroup && rightGroup ? " " : "") + rightGroup;
+		if (totalWidth() > width) {
+			const { dropOrder } = getPreset(effectiveSettings.preset ?? "default");
+			if (dropOrder) {
+				const dropQueue = [leftGroup, rightGroup].flatMap(group =>
+					group.parts.map(part => ({ group, part, priority: part.id ? dropOrder.indexOf(part.id) : -1 })),
+				);
+				dropQueue.sort((a, b) => a.priority - b.priority);
+
+				for (const { group, part } of dropQueue) {
+					if (totalWidth() <= width) break;
+
+					const index = group.parts.indexOf(part);
+					const targetWidth = visibleWidth(part.content) - (totalWidth() - width);
+					const truncate = part.id ? SEGMENTS[part.id].truncate : undefined;
+					const truncated = targetWidth > 0 ? truncate?.(targetWidth, ctx) : undefined;
+					if (truncated?.visible && truncated.content && visibleWidth(truncated.content) <= targetWidth) {
+						group.parts[index] = {
+							...part,
+							content: truncated.content,
+							bg: truncated.bg || part.bg,
+							fg: truncated.fg || part.fg,
+						};
+					} else {
+						group.parts.splice(index, 1);
+					}
+					group.rendered = measureGroup(group.parts, group.direction);
+				}
+			} else {
+				for (const group of [rightGroup, leftGroup]) {
+					while (totalWidth() > width && group.parts.length > 0) {
+						group.parts.pop();
+						group.rendered = measureGroup(group.parts, group.direction);
+					}
+				}
+			}
 		}
 
-		const actualLeftWidth = visibleWidth(leftGroup);
-		const actualRightWidth = visibleWidth(rightGroup);
-		const gapWidth = Math.max(0, topFillWidth - actualLeftWidth - actualRightWidth);
-		if (gapWidth === 0) {
-			return leftGroup + rightGroup;
-		}
-		const gapFill = theme.fg("border", theme.boxRound.horizontal.repeat(gapWidth));
-		return leftGroup + gapFill + rightGroup;
+		const leftContent = leftGroup.rendered.content;
+		const rightContent = rightGroup.rendered.content;
+		if (!leftContent && !rightContent) return "";
+
+		const gapWidth = width - totalWidth();
+		const gapFill = gapWidth > 0 ? theme.fg("border", theme.boxRound.horizontal.repeat(gapWidth)) : "";
+		return leftContent + gapFill + rightContent;
 	}
 
 	getTopBorder(width: number): { content: string; width: number } {

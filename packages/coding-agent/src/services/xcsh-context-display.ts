@@ -1,3 +1,4 @@
+import { sliceByColumn, visibleWidth } from "@f5-sales-demo/pi-tui";
 import type { ContextStatus } from "./xcsh-context";
 
 export function formatContextLabel(status: ContextStatus): string {
@@ -15,18 +16,18 @@ export function truncateContextLabel(status: ContextStatus, maxWidth: number): s
 	const right = status.activeContextNamespace ?? "default";
 	const hasWarning = status.tokenHealth === "expiring" || status.tokenHealth === "expired";
 	const warningSuffix = hasWarning ? " ⚠" : "";
-	const warningLen = warningSuffix.length;
-	const available = maxWidth - warningLen;
+	const available = maxWidth - visibleWidth(warningSuffix);
 
 	if (available < 4) return null;
 
 	const full = `${left}:${right}`;
-	if (full.length <= available) return `${full}${warningSuffix}`;
+	if (visibleWidth(full) <= available) return `${full}${warningSuffix}`;
 
 	// Tier 1: Truncate right side, keep full left
-	if (available >= left.length + 3) {
-		const rightMax = available - left.length - 1 - 1;
-		return `${left}:${right.slice(0, rightMax)}…${warningSuffix}`;
+	const leftWidth = visibleWidth(left);
+	if (available >= leftWidth + 3) {
+		const rightBudget = available - leftWidth - 2;
+		return `${left}:${sliceByColumn(right, 0, rightBudget, true)}…${warningSuffix}`;
 	}
 
 	// Tier 2: Abbreviate both sides
@@ -34,16 +35,12 @@ export function truncateContextLabel(status: ContextStatus, maxWidth: number): s
 		const contentBudget = available - 2;
 		const leftBudget = Math.max(2, Math.ceil(contentBudget / 2));
 		const rightBudget = contentBudget - leftBudget;
-		const abbrLeft = left.slice(0, leftBudget);
-		const abbrRight = rightBudget > 0 ? right.slice(0, rightBudget) : "";
+		const abbrLeft = sliceByColumn(left, 0, leftBudget, true);
+		const abbrRight = sliceByColumn(right, 0, rightBudget, true);
 		return `${abbrLeft}:${abbrRight}…${warningSuffix}`;
 	}
 
 	// Tier 3: Tenant abbreviation only
-	if (available >= 4) {
-		const leftBudget = available - 2;
-		return `${left.slice(0, leftBudget)}:…${warningSuffix}`;
-	}
-
-	return null;
+	const leftBudget = available - 2;
+	return `${sliceByColumn(left, 0, leftBudget, true)}:…${warningSuffix}`;
 }
