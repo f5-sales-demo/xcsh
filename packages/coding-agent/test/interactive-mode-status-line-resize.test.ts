@@ -11,6 +11,7 @@ import { ContextService } from "../src/services/xcsh-context";
 import { AgentSession } from "../src/session/agent-session";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";
+import * as git from "../src/utils/git";
 
 describe("interactive input status line", () => {
 	let authStorage: AuthStorage;
@@ -98,6 +99,33 @@ describe("interactive input status line", () => {
 			expect(topBorder()).toBe(wide);
 		});
 	}
+
+	it("keeps rendering after the optional Git default-branch lookup fails", async () => {
+		const cwd = tempDir.path();
+		const gitDir = join(cwd, ".git");
+		vi.spyOn(git.head, "resolveSync").mockReturnValue({
+			kind: "ref",
+			ref: "refs/heads/main",
+			branchName: "main",
+			commit: null,
+			headContent: "ref: refs/heads/main",
+			commonDir: gitDir,
+			gitDir,
+			gitEntryPath: gitDir,
+			headPath: join(gitDir, "HEAD"),
+			repoRoot: cwd,
+		});
+		const lookup = vi.spyOn(git.branch, "default").mockRejectedValue(new Error("Git could not start"));
+
+		mode.updateEditorTopBorder();
+		expect(lookup).toHaveBeenCalledTimes(1);
+		await Bun.sleep(0);
+
+		columns = 119;
+		process.stdout.emit("resize");
+		expect(topBorder()).toEndWith(` idle ${theme.boxRound.horizontal.repeat(2)}${theme.boxRound.topRight}`);
+		expect(visibleWidth(topBorder())).toBe(118);
+	});
 
 	it("reserves the trailing gutter on the first render with zero padding", () => {
 		mode.editor.setPaddingX(0);

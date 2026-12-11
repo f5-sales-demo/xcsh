@@ -254,7 +254,7 @@ export class StatusLineComponent implements Component {
 		if (this.#defaultBranch === undefined) {
 			this.#defaultBranch = "main";
 			(async () => {
-				const resolved = await git.branch.default(this.#cwd);
+				const resolved = await git.branch.default(this.#cwd).catch(() => null);
 				if (resolved) {
 					this.#defaultBranch = resolved;
 					if (this.#onBranchChange) {
