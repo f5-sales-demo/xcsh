@@ -83,6 +83,31 @@ def bang_command(terminal: Terminal, command: str, expected_output: str) -> None
     terminal.bang_obligations.append((command, expected_output))
 
 
+def save_contexts(contexts: pathlib.Path, cwd: pathlib.Path, fixture: Fixture) -> None:
+    """Seed synthetic saved contexts and the automatic scenario's project link."""
+    for name in (
+        ("context-a",)
+        if fixture.scenario == "automatic-startup"
+        else ("context-a", "context-b")
+    ):
+        values: Json = {
+            "name": name,
+            "apiUrl": fixture.urls[name],
+            "apiToken": fixture.state.tokens[name],
+            "defaultNamespace": "example-old" if name == "context-a" else "example-b",
+        }
+        if name == "context-a":
+            values["env"] = {"XCSH_REGION": "region-a"}
+        if fixture.scenario == "missing-token" and name == "context-b":
+            values.pop("apiToken")
+        write_json(contexts / (name + ".json"), values)
+    if fixture.scenario == "automatic-startup":
+        local_contexts = cwd / ".xcsh/contexts"
+        local_contexts.mkdir(parents=True, mode=0o700)
+        write_json(local_contexts / "context-a.json", {"context": "context-a"})
+        (local_contexts / "active_context").write_text("context-a")
+
+
 def make_profile(
     private: pathlib.Path,
     fixture: Fixture,
@@ -114,27 +139,7 @@ def make_profile(
         },
     )
     contexts = profile / "xdg-config/xcsh/contexts"
-    for name in (
-        ("context-a",)
-        if fixture.scenario == "automatic-startup"
-        else ("context-a", "context-b")
-    ):
-        values: Json = {
-            "name": name,
-            "apiUrl": fixture.urls[name],
-            "apiToken": fixture.state.tokens[name],
-            "defaultNamespace": "example-old" if name == "context-a" else "example-b",
-        }
-        if name == "context-a":
-            values["env"] = {"XCSH_REGION": "region-a"}
-        if fixture.scenario == "missing-token" and name == "context-b":
-            values.pop("apiToken")
-        write_json(contexts / (name + ".json"), values)
-    if fixture.scenario == "automatic-startup":
-        local_contexts = cwd / ".xcsh/contexts"
-        local_contexts.mkdir(parents=True, mode=0o700)
-        write_json(local_contexts / "context-a.json", {"context": "context-a"})
-        (local_contexts / "active_context").write_text("context-a")
+    save_contexts(contexts, cwd, fixture)
     pointer = contexts.parent / "active_context"
     if (
         not fixture.scenario.startswith("environment")

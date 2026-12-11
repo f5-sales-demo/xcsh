@@ -9,9 +9,10 @@ import tempfile
 import time
 import unittest
 from contextlib import closing, contextmanager
-from types import SimpleNamespace
+from unittest.mock import Mock
 
 from scripts import installed_agent_acceptance as e2e
+from scripts.installed_agent_acceptance.fixtures import Fixture, FixtureState
 from scripts.installed_agent_acceptance.profiles import make_profile
 
 
@@ -143,20 +144,14 @@ def evidence():
 
 class ProfileFixtureTests(unittest.TestCase):
     def test_automatic_startup_links_saved_context_as_project_default(self):
-        fixture = SimpleNamespace(
+        fixture = Mock(
+            spec=Fixture,
             scenario="automatic-startup",
             urls={
                 "context-a": "https://tenant.example.test",
                 "inherited": "https://inherited.example.test",
             },
-            state=SimpleNamespace(
-                tokens={
-                    "context-a": "synthetic-context-token",
-                    "inherited": "synthetic-inherited-token",
-                },
-                search_marker="search-marker",
-                cache_marker="cache-marker",
-            ),
+            state=FixtureState("automatic-startup"),
             provider_url="https://provider.example.test",
         )
         with tempfile.TemporaryDirectory() as directory:
