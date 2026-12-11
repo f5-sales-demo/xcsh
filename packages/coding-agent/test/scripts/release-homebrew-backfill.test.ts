@@ -20,10 +20,13 @@ describe("release Homebrew backfill workflow contract", () => {
 		expect(workflow).toContain(".immutable == true");
 	});
 
-	it("reconciles the cask from immutable ZIPs without publishing npm", async () => {
+	it("reconciles the cask from the immutable macOS archive format for that version", async () => {
 		const workflow = await fs.readFile(workflowPath, "utf8");
 		expect(workflow).toContain("path: .release-source");
-		expect(workflow).toContain("--pattern 'xcsh-*.zip'");
+		expect(workflow).toContain("extension=zip");
+		expect(workflow).toContain("usesStapledHomebrew(process.argv[1])");
+		expect(workflow).toContain("extension=dmg");
+		expect(workflow).toContain('--pattern "xcsh-darwin-*.$extension"');
 		expect(workflow).toContain("cp scripts/ci-release-homebrew.ts .release-source/scripts/ci-release-homebrew.ts");
 		expect(workflow).toMatch(/RELEASE_TAG: \$\{\{ inputs\.tag \}\}/);
 		expect(workflow).toContain('GITHUB_REF_NAME="$RELEASE_TAG" bun scripts/ci-release-homebrew.ts --update-tap');
@@ -31,6 +34,21 @@ describe("release Homebrew backfill workflow contract", () => {
 		expect(workflow).toContain("RELEASE_TOKEN");
 		expect(workflow).not.toContain("NPM_TOKEN");
 		expect(workflow).not.toContain("ci-release-publish.ts");
+	});
+
+	it("verifies a pinned tap revision without publishing to the tap", async () => {
+		const workflow = await fs.readFile(workflowPath, "utf8");
+		expect(workflow).toContain("published_tap_commit:");
+		const skipForPublishedTap = "if: inputs.published_tap_commit == ''";
+		for (const step of [
+			"Download immutable macOS Homebrew archives",
+			"Overlay trusted Homebrew publisher",
+			"Reconcile Homebrew tap",
+		]) {
+			expect(workflow).toContain(`- name: ${step}\n        ${skipForPublishedTap}`);
+		}
+		expect(workflow).toContain("PUBLISHED_TAP_COMMIT: $" + "{{ inputs.published_tap_commit }}");
+		expect(workflow).toContain('PUBLISHED_TAP_COMMIT="$PUBLISHED_TAP_COMMIT"');
 	});
 
 	it("runs the existing no-sudo UAT on arm64 and Intel macOS", async () => {
