@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { createThinkingConfig, Effort, getBundledModel, type Model } from "@f5-sales-demo/pi-ai";
+import {
+	ABLITERATION_ROUTE_IDS,
+	ABLITERATION_ROUTES,
+	createThinkingConfig,
+	Effort,
+	getBundledModel,
+	type Model,
+} from "@f5-sales-demo/pi-ai";
 import {
 	expandFableAlias,
 	expandRoleAlias,
@@ -43,6 +50,42 @@ const mockModels: Model<"anthropic-messages">[] = [
 		maxTokens: 4096,
 	},
 ];
+
+test("rejects explicit and saved retired Abliteration selectors instead of fuzzy matching a current model", () => {
+	const available: Model[] = ABLITERATION_ROUTE_IDS.flatMap(provider =>
+		["abliterated-model-large-v2", "abliterated-model-large-flash"].map(id => ({
+			...mockModels[0],
+			...ABLITERATION_ROUTES[provider],
+			id,
+			name: id,
+			provider,
+		})),
+	);
+	const modelRegistry = { getAll: () => available };
+	for (const cliProvider of ABLITERATION_ROUTE_IDS) {
+		const cliModel = "abliterated-model-large:high";
+		expect(resolveCliModel({ cliProvider, cliModel, modelRegistry })).toMatchObject({
+			model: undefined,
+			error: expect.stringMatching(/retired/i),
+		});
+		expect(resolveCliModel({ cliModel: `${cliProvider}/${cliModel}`, modelRegistry })).toMatchObject({
+			model: undefined,
+			error: expect.stringMatching(/retired/i),
+		});
+		expect(resolveModelRoleValue(`${cliProvider}/${cliModel}`, available)).toMatchObject({
+			model: undefined,
+			warning: expect.stringMatching(/retired/i),
+		});
+	}
+	expect(resolveCliModel({ cliModel: "abliterated-model-large", modelRegistry })).toMatchObject({
+		model: undefined,
+		error: expect.stringMatching(/retired/i),
+	});
+	expect(resolveCliModel({ cliModel: "abliteration/abliterated-model-large-v2:high", modelRegistry })).toMatchObject({
+		model: available[0],
+		thinkingLevel: "high",
+	});
+});
 
 test("resolves the newest available Sol within the requested provider and preserves effort", () => {
 	const sol = (provider: string, id: string): Model => ({ ...mockModels[1], provider, id });

@@ -252,14 +252,14 @@
       "7fa4e874"
     ],
     "packages/coding-agent/src/modes/components/model-selector.ts": [
-      "9b3f78ba",
-      "7bec3ae5",
-      "ed8fa68c",
-      "19e51d14",
-      "db7e39e0",
-      "06f2c372",
-      "b0044a7a",
-      "be8f07c6"
+      "07576807",
+      "dbad4930",
+      "649490f6",
+      "afc9bd98",
+      "9b317695",
+      "fe740ae3",
+      "d039e9f6",
+      "871d69ac"
     ],
     "packages/coding-agent/src/modes/components/oauth-selector.ts": [
       "e4700894",
@@ -1389,31 +1389,31 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 521,
+      "line": 511,
       "sink": "selectorRow",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 611,
+      "line": 601,
       "sink": "selectorRow",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 625,
+      "line": 615,
       "sink": "selectorRow",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 641,
+      "line": 631,
       "sink": "selectorProse",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 643,
+      "line": 633,
       "sink": "selectorFrame",
       "entry": "models-compact-rows"
     },

@@ -8,6 +8,7 @@ import {
 	clampThinkingLevelForModel,
 	DEFAULT_MODEL_PER_PROVIDER,
 	type Effort,
+	isRetiredAbliterationModel,
 	type KnownProvider,
 	type Model,
 	modelsAreEqual,
@@ -86,6 +87,16 @@ export function parseModelString(
 		}
 	}
 	return { provider, id };
+}
+
+const RETIRED_ABLITERATION_MODEL_MESSAGE = "Abliterated Large is retired. Use --list-models to see available models.";
+
+export function isRetiredAbliterationSelector(selector: string): boolean {
+	const qualified = selector.trim();
+	const slash = qualified.indexOf("/");
+	const provider = slash === -1 ? undefined : qualified.slice(0, slash);
+	const [id] = qualified.slice(slash + 1).split(":", 1);
+	return isRetiredAbliterationModel({ id, provider });
 }
 
 /**
@@ -461,6 +472,10 @@ function parseModelPatternWithContext(
 	context: ModelPreferenceContext,
 	options?: { allowInvalidThinkingSelectorFallback?: boolean; modelRegistry?: CanonicalModelRegistry },
 ): ParsedModelResult {
+	if (isRetiredAbliterationSelector(pattern)) {
+		return { model: undefined, explicitThinkingLevel: false, warning: RETIRED_ABLITERATION_MODEL_MESSAGE };
+	}
+
 	// Try exact match first
 	const exactMatch = tryMatchModel(pattern, availableModels, context, options);
 	if (exactMatch) {
@@ -979,6 +994,10 @@ export function resolveCliModel(options: {
 		return { model: undefined, selector: undefined, warning: undefined, error: undefined };
 	}
 
+	const qualified = cliProvider && !cliModel.includes("/") ? `${cliProvider}/${cliModel}` : cliModel;
+	if (isRetiredAbliterationSelector(qualified))
+		return { model: undefined, selector: undefined, warning: undefined, error: RETIRED_ABLITERATION_MODEL_MESSAGE };
+
 	const allModels = modelRegistry.getAll();
 	const availableModels = (modelRegistry.getAvailable?.() ?? allModels).filter(
 		model => modelRegistry.getProviderAccessState?.(model.provider).selectable !== false,
@@ -992,7 +1011,6 @@ export function resolveCliModel(options: {
 		};
 	}
 
-	const qualified = cliProvider && !cliModel.includes("/") ? `${cliProvider}/${cliModel}` : cliModel;
 	if (getAutomaticModelProvider(qualified)) {
 		const resolved = parseModelPattern(qualified, availableModels);
 		return {

@@ -6,6 +6,7 @@ import {
 	type CodexContextTier,
 	getSupportedReasoningEfforts,
 	isAbliterationRoute,
+	isRetiredAbliterationModel,
 	type Model,
 	modelsAreEqual,
 	ReasoningEffort,
@@ -32,7 +33,7 @@ import type {
 export { filterCurrentBrowserModels } from "../../config/model-catalog";
 
 import { getKnownRoleIds, getRoleInfo, MODEL_ROLE_IDS } from "../../config/model-registry";
-import { resolveModelRoleValue } from "../../config/model-resolver";
+import { isRetiredAbliterationSelector, resolveModelRoleValue } from "../../config/model-resolver";
 import type { Settings } from "../../config/settings";
 import { type ThemeColor, theme } from "../../modes/theme/theme";
 
@@ -109,13 +110,10 @@ export interface ModelItem {
 
 type AbliterationModelItem = ModelItem & { provider: AbliterationRoute };
 
-const ABLITERATION_LEGACY_MODEL = "abliterated-model-large";
-
 const ABLITERATION_MODEL_USES = new Map([
 	[ABLITERATION_DEFAULT_MODEL, "Coding and long text"],
 	["abliterated-model-large-flash", "Screenshots and long text-and-image inputs"],
 	["abliterated-model", "Text and images, with a smaller context window and finer reasoning controls"],
-	[ABLITERATION_LEGACY_MODEL, "Legacy · deprecated"],
 ]);
 const ABLITERATION_MODEL_IDS = [...ABLITERATION_MODEL_USES.keys()];
 
@@ -127,15 +125,7 @@ const ABLITERATION_CONNECTIONS: Record<AbliterationRoute, { label: string; descr
 
 function abliterationModelRank(id: string): number {
 	const rank = ABLITERATION_MODEL_IDS.indexOf(id);
-	if (id === ABLITERATION_LEGACY_MODEL) return ABLITERATION_MODEL_IDS.length;
-	return rank === -1 ? ABLITERATION_MODEL_IDS.length - 1 : rank;
-}
-
-function modelRowLabel(item: ModelItem | CanonicalModelItem): string {
-	const name = getModelDisplayName(item.model);
-	if (isAbliterationRoute(item.model.provider) && item.model.id === ABLITERATION_LEGACY_MODEL)
-		return `${name} · Legacy · deprecated`;
-	return name;
+	return rank === -1 ? ABLITERATION_MODEL_IDS.length : rank;
 }
 
 function modelMatches(item: ModelItem | CanonicalModelItem, model: Model | undefined): boolean {
@@ -157,7 +147,7 @@ function abliterationCatalogDetails(model: Model): string[] {
 	const inputs = model.input?.map(type => (type === "image" ? "images" : type)).join(", ");
 	const { cost } = model;
 	return [
-		...(use && model.id !== ABLITERATION_LEGACY_MODEL ? [use] : []),
+		...(use ? [use] : []),
 		...(tokens > 0 ? [`Context: ${tokens.toLocaleString("en-US")} tokens`] : []),
 		...(inputs ? [`Inputs: ${inputs[0].toUpperCase()}${inputs.slice(1)}`] : []),
 		...(cost?.pricingKnown
@@ -196,7 +186,7 @@ export function presentModelsForDefaultPicker(
 	_explicitlyScoped = false,
 ): DefaultPickerModelPresentation[] {
 	return models
-		.filter(model => model.visibility !== "hide")
+		.filter(model => model.visibility !== "hide" && !isRetiredAbliterationModel(model))
 		.map(model => {
 			const selector = `${model.provider}/${model.id}`;
 			return { model, displaySelector: selector, selector };
@@ -502,7 +492,7 @@ export class ModelSelectorComponent extends Container {
 						? "Context window"
 						: this.#menuStep === "connection"
 							? "Advanced connection options"
-							: modelRowLabel(selected);
+							: getModelDisplayName(selected.model);
 			const labels = this.#menuLabels(selected.model);
 			purpose =
 				this.#menuStep === "thinking"
@@ -626,12 +616,12 @@ export class ModelSelectorComponent extends Container {
 						wide
 							? showProvider
 								? [
-										modelRowLabel(item),
+										getModelDisplayName(item.model),
 										item.connections ? "Abliteration" : getProviderDisplayName(item.provider),
 										assignment,
 									]
-								: [modelRowLabel(item), assignment]
-							: [modelRowLabel(item)],
+								: [getModelDisplayName(item.model), assignment]
+							: [getModelDisplayName(item.model)],
 						wide ? widths : [inner - 2],
 						i === this.#selectedIndex,
 					),
@@ -1242,11 +1232,13 @@ export class ModelSelectorComponent extends Container {
 				const exact = exactRoute
 					? baseModels.find(item => item.selector.toLowerCase() === selectorQuery)
 					: undefined;
-				const selectorMatches = selectorQuery.includes("/")
-					? exact
+				const selectorMatches = isRetiredAbliterationSelector(selectorQuery)
+					? []
+					: exact
 						? [exact]
-						: baseModels.filter(item => item.selector.toLowerCase().includes(selectorQuery))
-					: undefined;
+						: selectorQuery.includes("/")
+							? baseModels.filter(item => item.selector.toLowerCase().includes(selectorQuery))
+							: undefined;
 				const alphaTokens = getAlphaSearchTokens(query);
 				const alphaFiltered = (selectorMatches ?? baseModels).filter(item => {
 					const searchText = normalizeSearchText(
