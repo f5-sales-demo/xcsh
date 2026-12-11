@@ -230,12 +230,12 @@ describe("resolveResumableSession", () => {
 	});
 
 	it("requires a full id for an ambiguous saved name or prefix", async () => {
-		writeSession("first.jsonl", "/tmp/project", "alpha", "Shared plan");
-		writeSession("second.jsonl", "/tmp/project", "alphabet", "Shared plan");
+		writeSession("first.jsonl", "/tmp/project", "worker-1", "Shared plan");
+		writeSession("second.jsonl", "/tmp/project", "worker-2", "Shared plan");
 		await expect(resolveResumableSession("Shared plan", "/tmp/project", sessionDir)).rejects.toThrow(
 			/full session id/i,
 		);
-		await expect(resolveResumableSession("alph", "/tmp/project", sessionDir)).rejects.toThrow(/full session id/i);
+		await expect(resolveResumableSession("worker", "/tmp/project", sessionDir)).rejects.toThrow(/full session id/i);
 	});
 
 	it("keeps local matches resumable when header cwd differs", async () => {
