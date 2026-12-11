@@ -788,11 +788,25 @@ export class ExtensionUiController {
 		options: string[],
 		dialogOptions?: ExtensionUIDialogOptions,
 		promptKind: UserPromptKind = "select",
+		confirmationMessage?: string,
 	): Promise<string | undefined> {
+		const interactionTitle = confirmationMessage === undefined ? title : `${title}\n${confirmationMessage}`;
 		return this.ctx.session.userInteractions.request(
-			{ kind: "select", title, options, ...(promptKind === "confirm" ? { attentionReason: "approval" } : {}) },
+			{
+				kind: "select",
+				title: interactionTitle,
+				options,
+				...(promptKind === "confirm" ? { attentionReason: "approval" } : {}),
+			},
 			(signal, complete) =>
-				this.#showHookSelector(title, options, { ...dialogOptions, signal }, promptKind, complete),
+				this.#showHookSelector(
+					title,
+					options,
+					{ ...dialogOptions, signal },
+					promptKind,
+					complete,
+					confirmationMessage,
+				),
 			dialogOptions?.signal,
 		);
 	}
@@ -802,6 +816,7 @@ export class ExtensionUiController {
 		dialogOptions?: ExtensionUIDialogOptions,
 		promptKind: UserPromptKind = "select",
 		complete?: (value: string | undefined) => void,
+		confirmationMessage?: string,
 	): Promise<string | undefined> {
 		if (this.ctx.hookSelector || dialogOptions?.signal?.aborted) return Promise.resolve(undefined);
 		const { promise, resolve } = Promise.withResolvers<string | undefined>();
@@ -854,6 +869,8 @@ export class ExtensionUiController {
 				tui: this.ctx.ui,
 				outline: dialogOptions?.outline,
 				maxVisible,
+				searchable: promptKind !== "confirm",
+				confirmationMessage,
 			},
 		);
 		this.ctx.hookSelector = component;
@@ -885,7 +902,7 @@ export class ExtensionUiController {
 	 * Show a confirmation dialog for hooks.
 	 */
 	async showHookConfirm(title: string, message: string, dialogOptions?: ExtensionUIDialogOptions): Promise<boolean> {
-		const result = await this.showHookSelector(`${title}\n${message}`, ["No", "Yes"], dialogOptions, "confirm");
+		const result = await this.showHookSelector(title, ["No", "Yes"], dialogOptions, "confirm", message);
 		return result === "Yes";
 	}
 
