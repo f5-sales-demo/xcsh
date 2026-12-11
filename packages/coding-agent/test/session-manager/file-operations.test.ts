@@ -249,6 +249,23 @@ describe("resolveResumableSession", () => {
 });
 
 describe("catalog resume activation", () => {
+	it("can archive and restore the same file without rewriting its history", async () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xcsh-archive-resume-"));
+		try {
+			const file = path.join(dir, "saved.jsonl");
+			const content = `${JSON.stringify({ type: "session", version: 3, id: "saved", cwd: dir, timestamp: "2026-01-01" })}\n`;
+			fs.writeFileSync(file, content);
+			const [session] = await SessionManager.list(dir, dir);
+			await SessionManager.archiveSession(session, true);
+			expect((await SessionManager.list(dir, dir))[0]).toMatchObject({ id: "saved", archived: true, path: file });
+			expect(fs.readFileSync(file, "utf8")).toBe(content);
+			await SessionManager.archiveSession(session, false);
+			expect((await SessionManager.list(dir, dir))[0].archived).toBe(false);
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
 	it("does not create a session when the selected file was deleted or replaced", async () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xcsh-stale-resume-"));
 		try {

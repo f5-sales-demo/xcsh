@@ -52,7 +52,7 @@ import {
 	sanitizeRehydratedOpenAIResponsesAssistantMessage,
 } from "./messages";
 import type { SessionStorage, SessionStorageWriter } from "./session-storage";
-import { FileSessionStorage, MemorySessionStorage } from "./session-storage";
+import { FileSessionStorage, MemorySessionStorage, sessionArchivePath } from "./session-storage";
 
 export const CURRENT_SESSION_VERSION = 3;
 const DRAFT_ONLY_SESSION_MARKER = ".draft-only-session";
@@ -313,6 +313,7 @@ export interface SessionContext {
 
 export interface SessionInfo {
 	path: string;
+	archived?: boolean;
 	fileIdentity?: string;
 	/** The saved name, when present. The display title may also come from a compaction. */
 	name?: string;
@@ -1477,8 +1478,12 @@ async function collectSessionsFromFiles(files: string[], storage: SessionStorage
 
 				const stats = storage.statSync(file);
 				if (before.fileIdentity !== stats.fileIdentity) return;
+				const marker = sessionArchivePath(file);
+				const archived =
+					storage.existsSync(marker) && (await storage.readTextPrefix(marker, 256).catch(() => "")) === header.id;
 				sessions.push({
 					path: file,
+					archived,
 					fileIdentity: stats.fileIdentity,
 					name: typeof header.title === "string" ? header.title : undefined,
 					id: header.id,
@@ -3590,6 +3595,48 @@ export class SessionManager {
 		const manager = new SessionManager(cwd, dir, true, storage, sessionDir !== undefined);
 		await manager.#setSessionFile(filePath, undefined, entries);
 		return manager;
+	}
+
+	/** Read the selected conversation without activating it or updating its terminal breadcrumb. */
+	static async readResumeTranscript(session: SessionInfo): Promise<string[]> {
+		const [header, ...entries] = await loadEntriesFromFile(session.path);
+		if (header?.type !== "session" || header.id !== session.id) {
+			throw new Error("Session changed or is no longer available.");
+		}
+		const history = buildSessionContext(entries.filter((entry): entry is SessionEntry => entry.type !== "session"));
+		const lines: string[] = [];
+		for (const message of history.messages) {
+			if (message.role !== "user" && message.role !== "assistant") continue;
+			const content = extractTextFromContent(message.content);
+			if (content) lines.push(message.role === "user" ? "User" : "Assistant", ...content.split("\n"), "");
+		}
+		return lines;
+	}
+
+	/** Store the archive flag next to the session while preserving its identity and file location. */
+	static async archiveSession(session: SessionInfo, archived: boolean): Promise<void> {
+		const storage = new FileSessionStorage();
+		const check = async () => {
+			const [header] = await loadEntriesFromFile(session.path, storage);
+			const stat = storage.statSync(session.path);
+			if (header?.type !== "session" || header.id !== session.id || stat.fileIdentity !== session.fileIdentity)
+				throw new Error("Session changed or is no longer available.");
+		};
+		await check();
+		const marker = sessionArchivePath(session.path);
+		if (!archived) {
+			await fs.promises.rm(marker, { force: true });
+			return;
+		}
+		const temporary = `${marker}.${crypto.randomUUID()}.tmp`;
+		await fs.promises.mkdir(path.dirname(marker), { recursive: true, mode: 0o700 });
+		try {
+			await fs.promises.writeFile(temporary, session.id, { mode: 0o600, flag: "wx" });
+			await check();
+			await fs.promises.rename(temporary, marker);
+		} finally {
+			await fs.promises.rm(temporary, { force: true });
+		}
 	}
 
 	/** Reopen a catalog record without ever creating a replacement at its path. */
