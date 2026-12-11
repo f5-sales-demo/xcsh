@@ -17055,6 +17055,25 @@
     },
     {
       "surface": {
+        "id": "source:packages/coding-agent/src/services/xcsh-context-display.ts",
+        "source": "packages/coding-agent/src/services/xcsh-context-display.ts",
+        "kind": "integration"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
         "id": "source:packages/coding-agent/src/session/session-manager.ts",
         "source": "packages/coding-agent/src/session/session-manager.ts",
         "kind": "integration"
