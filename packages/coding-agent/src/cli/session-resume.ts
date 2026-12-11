@@ -1,11 +1,10 @@
 import * as os from "node:os";
 import * as path from "node:path";
-import { createInterface } from "node:readline";
 import { normalizePathForComparison } from "@f5-sales-demo/pi-utils";
 import { CliUsageError } from "@f5-sales-demo/pi-utils/cli";
 import { resolveResumableSession, type SessionInfo, SessionManager } from "../session/session-manager";
 import type { Args } from "./args";
-import { selectSession } from "./session-picker";
+import { chooseResumeDirectory, selectSession } from "./session-picker";
 
 export type StartupResume =
 	| { kind: "quit" }
@@ -15,25 +14,6 @@ export type StartupResume =
 			sessionDir?: string;
 			open: () => Promise<SessionManager>;
 	  };
-
-async function chooseWorkingDirectory(current: string, saved: string): Promise<string | undefined> {
-	const rl = createInterface({ input: process.stdin, output: process.stdout });
-	rl.once("SIGINT", () => rl.close());
-	try {
-		process.stdout.write(
-			`Session working directory differs from the current directory.\n  1. Current: ${JSON.stringify(current)}\n  2. Saved:   ${JSON.stringify(saved)}\nChoose a directory [1/2, default 1]: `,
-		);
-		for await (const line of rl) {
-			const choice = line.trim();
-			if (choice === "" || choice === "1") return current;
-			if (choice === "2") return saved;
-			process.stdout.write("Choose 1 for current or 2 for saved: ");
-		}
-		return undefined;
-	} finally {
-		rl.close();
-	}
-}
 
 export async function prepareSessionResume(args: Args, cwd: string): Promise<StartupResume> {
 	const sessionDir = args.sessionDir ? path.resolve(cwd, args.sessionDir) : undefined;
@@ -58,7 +38,9 @@ export async function prepareSessionResume(args: Args, cwd: string): Promise<Sta
 			throw new CliUsageError(`Session "${name}" not found.`);
 		}
 	} else if (args.last) {
-		[target] = await SessionManager.listForResume(cwd, Boolean(args.all), sessionDir);
+		target = (await SessionManager.listForResume(cwd, Boolean(args.all), sessionDir)).find(
+			session => !session.archived,
+		);
 	} else {
 		if (!hasTerminal || args.print || args.mode || args.requireToolCall) {
 			throw new CliUsageError(
@@ -85,7 +67,7 @@ export async function prepareSessionResume(args: Args, cwd: string): Promise<Sta
 		if (!hasTerminal || args.print || args.mode || args.requireToolCall) {
 			throw new CliUsageError(`Session is saved in "${target.cwd}". Use --cd to choose the working directory.`);
 		}
-		const chosen = await chooseWorkingDirectory(cwd, target.cwd);
+		const chosen = await chooseResumeDirectory(cwd, target.cwd);
 		if (chosen === undefined) return { kind: "quit" };
 		runtimeCwd = chosen;
 	}

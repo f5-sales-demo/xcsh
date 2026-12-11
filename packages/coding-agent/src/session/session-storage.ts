@@ -122,6 +122,10 @@ class FileSessionStorageWriter implements SessionStorageWriter {
 	}
 }
 
+export function sessionArchivePath(sessionPath: string): string {
+	return path.join(sessionPath.slice(0, -6), ".archived");
+}
+
 export class FileSessionStorage implements SessionStorage {
 	ensureDirSync(dir: string): void {
 		if (!fs.existsSync(dir)) {

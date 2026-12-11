@@ -5,6 +5,7 @@ import {
 	type MouseRoutable,
 	matchesKey,
 	type SgrMouseEvent,
+	truncateToWidth,
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "@f5-sales-demo/pi-tui";
@@ -34,6 +35,12 @@ function formatDate(date: Date): string {
 	return `${days}d`;
 }
 
+function sessionPickerText(text: string): string {
+	return Bun.stripANSI(text)
+		.replace(/[\p{Cc}\s]+/gu, " ")
+		.trim();
+}
+
 class SessionList implements Component {
 	#sessions: SessionInfo[];
 	#filteredSessions: SessionInfo[];
@@ -41,6 +48,7 @@ class SessionList implements Component {
 	#searchInput = new Input();
 	#hitRows: (number | undefined)[] = [];
 	#capacity = 4;
+	#scrollTop = 0;
 	onSelect?: (session: SessionInfo) => void;
 	onCancel?: () => void;
 	onDeleteRequest?: (session: SessionInfo) => void;
@@ -101,7 +109,67 @@ class SessionList implements Component {
 
 	invalidate(): void {}
 
-	renderFrameLines(width: number, startup = false, showCwd = false): SelectorFrameLine[] {
+	renderViewport(width: number, rows: number, showCwd: boolean, roomy: boolean, expanded?: string): string[] {
+		const rowHeight = roomy ? 3 : 1;
+		const detailBudget = expanded ? Math.min(4, Math.floor(rows / 3)) : 0;
+		this.#capacity = Math.max(1, Math.floor((rows - detailBudget) / rowHeight));
+		const maxScroll = Math.max(0, this.#filteredSessions.length - this.#capacity);
+		const leading = Math.min(this.#scrollTop, this.#selectedIndex);
+		this.#scrollTop = Math.max(0, Math.min(maxScroll, Math.max(leading, this.#selectedIndex - this.#capacity + 1)));
+		this.#hitRows = [];
+		if (this.#filteredSessions.length === 0) {
+			return [theme.fg("muted", this.getQuery() ? "  No matching sessions" : "  No sessions in this scope")];
+		}
+		const lines: string[] = [];
+		const end = Math.min(this.#filteredSessions.length, this.#scrollTop + this.#capacity);
+		for (let index = this.#scrollTop; index < end; index++) {
+			const session = this.#filteredSessions[index];
+			const selected = index === this.#selectedIndex;
+			const title = sessionPickerText(session.title || session.firstMessage || "Untitled session");
+			const age = formatDate(session.modified);
+			const ageLabel = age === "now" ? age : `${age} ago`;
+			const directory = sessionPickerText(session.cwd);
+			const directoryWidth = showCwd && width >= 56 ? Math.min(34, Math.floor(width / 3)) : 0;
+			const directoryColumn = directoryWidth > 0 ? `  ${truncateToWidth(directory, directoryWidth)}` : "";
+			const prefix = `  ${selected ? theme.nav.cursor : " "} ${ageLabel.padEnd(11)}  `;
+			const titleWidth = Math.max(0, width - visibleWidth(prefix) - visibleWidth(directoryColumn) - 2);
+			const label = truncateToWidth(title, titleWidth, undefined, directoryWidth > 0);
+			const line = `${theme.fg("muted", prefix)}${selected ? theme.bold(theme.fg("accent", label)) : label}${theme.fg("muted", directoryColumn)}`;
+			this.#hitRows[lines.length] = index;
+			if (roomy) {
+				const roomyTitle = selected ? theme.bold(theme.fg("accent", title)) : title;
+				lines.push(`  ${selected ? theme.nav.cursor : " "} ${roomyTitle}`);
+				lines.push(theme.fg("muted", `    ${ageLabel}${showCwd ? `        ${directory}` : ""}`), "");
+			} else {
+				lines.push(line);
+			}
+			if (expanded === session.path) {
+				const detail = [directory, sessionPickerText(session.allMessagesText || session.firstMessage)].filter(
+					Boolean,
+				);
+				lines.push(
+					...detail
+						.flatMap(value => wrapTextWithAnsi(value, Math.max(1, width - 6)))
+						.slice(0, detailBudget)
+						.map(value => theme.fg("muted", `    ${value}`)),
+				);
+			}
+		}
+		return lines;
+	}
+
+	viewportPosition(): string {
+		const total = this.#filteredSessions.length;
+		const maxScroll = Math.max(0, total - this.#capacity);
+		const percent = maxScroll === 0 ? 100 : Math.round((100 * this.#scrollTop) / maxScroll);
+		return ` ${total ? this.#selectedIndex + 1 : 0} / ${total} · ${percent}% `;
+	}
+
+	jump(end: boolean): void {
+		this.#selectedIndex = end ? Math.max(0, this.#filteredSessions.length - 1) : 0;
+	}
+
+	renderFrameLines(width: number, showCwd = false): SelectorFrameLine[] {
 		const lines: SelectorFrameLine[] = [];
 		this.#hitRows = [];
 		lines.push(
@@ -125,7 +193,7 @@ class SessionList implements Component {
 			const session = this.#filteredSessions[index];
 			const title = session.title || session.firstMessage.replace(/\s+/g, " ").trim() || "Untitled session";
 			this.#hitRows[lines.length] = index;
-			if (startup || showCwd) {
+			if (showCwd) {
 				const text = Bun.stripANSI(title).replace(/\s+/g, " ").trim();
 				const directory = Bun.stripANSI(session.cwd || "Unknown directory").replace(/\s+/g, " ");
 				const age = formatDate(session.modified);
@@ -199,12 +267,16 @@ class SessionList implements Component {
 	}
 }
 
+type PickerControl = "filter" | "status" | "sort";
+
 export interface SessionSelectorOptions {
 	startup?: boolean;
 	initialScope?: "current" | "all";
 	getTerminalRows?: () => number;
 	allSessions?: SessionInfo[];
 	currentCwd?: string;
+	onArchive?: (session: SessionInfo, archived: boolean) => Promise<void>;
+	loadTranscript?: (session: SessionInfo) => Promise<string[]>;
 }
 
 export class SessionSelectorComponent extends Container implements MouseRoutable {
@@ -226,6 +298,19 @@ export class SessionSelectorComponent extends Container implements MouseRoutable
 	#currentSessions: SessionInfo[];
 	#allSessions: SessionInfo[];
 	readonly #startup: boolean;
+	#toolbarFocus: PickerControl = "filter";
+	#archived = false;
+	#archivePending = false;
+	#archiveError?: string;
+	readonly #onArchive?: (session: SessionInfo, archived: boolean) => Promise<void>;
+	#sort: "modified" | "created" = "modified";
+	#roomy = false;
+	#expandedPath?: string;
+	#preview?: { session: SessionInfo; lines: string[] };
+	readonly #loadTranscript?: (session: SessionInfo) => Promise<string[]>;
+	#previewOffset = 0;
+	#previewPage = 1;
+	#previewRows = 0;
 
 	constructor(
 		sessions: SessionInfo[],
@@ -242,10 +327,13 @@ export class SessionSelectorComponent extends Container implements MouseRoutable
 		this.#allSessions = options.allSessions ?? sessions;
 		this.#startup = options.startup ?? false;
 		this.#scope = options.initialScope ?? "current";
-		this.#sessionList = new SessionList(this.#scope === "current" ? this.#currentSessions : this.#allSessions);
+		this.#onArchive = options.onArchive;
+		this.#loadTranscript = options.loadTranscript;
+		this.#sessionList = new SessionList(this.#visibleSessions());
 		this.#sessionList.onSelect = session => {
 			if (this.#startup) {
-				this.onResume(session.path);
+				if (this.#archived) void this.#archive(session, false);
+				else this.onResume(session.path);
 				return;
 			}
 			this.#detail = session;
@@ -266,10 +354,7 @@ export class SessionSelectorComponent extends Container implements MouseRoutable
 		this.#queries[this.#scope] = this.#sessionList.getQuery();
 		this.#scope = next;
 		this.#resetDetailPage();
-		this.#sessionList.setSessions(
-			next === "current" ? this.#currentSessions : this.#allSessions,
-			this.#queries[next],
-		);
+		this.#sessionList.setSessions(this.#visibleSessions(), this.#queries[next]);
 	}
 
 	#resetDetailPage(): void {
@@ -319,25 +404,7 @@ export class SessionSelectorComponent extends Container implements MouseRoutable
 		if (this.#confirmationDialog) return this.#confirmationDialog.render(width);
 		const inner = selectorFrameContentWidth(width);
 		const height = this.#getTerminalRows();
-		if (this.#startup) {
-			const frame = selectorFrame(
-				width,
-				height,
-				"Resume session",
-				this.#scope === "current" ? "Current directory" : "All saved directories",
-				[],
-				this.#sessionList.renderFrameLines(inner, true, this.#scope === "all"),
-				[],
-				[
-					`${selectorKeys("up")}/${selectorKeys("down")}: select · ${selectorKeys("confirm")}: resume`,
-					`Tab: switch scope${this.onDelete ? " · Del: review deletion" : ""}`,
-					`${selectorCancelHint(this.#sessionList.getQuery() ? "clear search" : "start fresh")} · Ctrl+C: quit`,
-				],
-				{ stickyBodyRows: 1 },
-			);
-			this.#listLineOffset = frame.findIndex(line => Bun.stripANSI(line).includes("Search:"));
-			return frame;
-		}
+		if (this.#startup) return this.#renderStartup(width, height);
 		if (this.#detail) {
 			const session = this.#detail;
 			const actions = ["Resume this session", "Delete this session"];
@@ -370,7 +437,7 @@ export class SessionSelectorComponent extends Container implements MouseRoutable
 			this.#detailActionRows = actions.map(label => lines.findIndex(line => Bun.stripANSI(line).includes(label)));
 			return lines;
 		}
-		const list = this.#sessionList.renderFrameLines(inner, false, this.#scope === "all");
+		const list = this.#sessionList.renderFrameLines(inner, this.#scope === "all");
 		const selected = this.#sessionList.selected();
 		const page = this.#pagedDetails(
 			selected
@@ -414,6 +481,196 @@ export class SessionSelectorComponent extends Container implements MouseRoutable
 		);
 		this.#listLineOffset = lines.findIndex(line => Bun.stripANSI(line).includes("Search:"));
 		return lines;
+	}
+
+	#visibleSessions(): SessionInfo[] {
+		const items = this.#scope === "current" ? this.#currentSessions : this.#allSessions;
+		return items
+			.filter(session => Boolean(session.archived) === this.#archived)
+			.toSorted((a, b) => b[this.#sort].getTime() - a[this.#sort].getTime());
+	}
+
+	async #archive(session: SessionInfo, archived: boolean): Promise<void> {
+		if (!this.#onArchive || this.#archivePending) return;
+		this.#archivePending = true;
+		this.#archiveError = undefined;
+		try {
+			await this.#onArchive(session, archived);
+			const update = (item: SessionInfo) => (item.path === session.path ? { ...item, archived } : item);
+			this.#currentSessions = this.#currentSessions.map(update);
+			this.#allSessions = this.#allSessions.map(update);
+			this.#sessionList.setSessions(this.#visibleSessions(), this.#sessionList.getQuery());
+			this.#preview = undefined;
+		} catch (error) {
+			this.#archiveError = error instanceof Error ? error.message : String(error);
+		} finally {
+			this.#archivePending = false;
+			this.#onRequestRender?.();
+		}
+	}
+
+	#renderStartup(width: number, height: number): string[] {
+		const fit = (line: string) => truncateToWidth(line, width);
+		const footer = (parts: string[]) => ` ${parts.join("   ")}`;
+		if (this.#preview) {
+			const { session, lines: transcript } = this.#preview;
+			const title = sessionPickerText(session.title || session.firstMessage);
+			const wrapped = transcript.flatMap(line => wrapTextWithAnsi(sessionPickerText(line), Math.max(1, width - 4)));
+			this.#previewPage = Math.max(1, height - 5);
+			this.#previewRows = wrapped.length;
+			this.#previewOffset = Math.min(this.#previewOffset, Math.max(0, wrapped.length - this.#previewPage));
+			const lines = wrapped.slice(this.#previewOffset, this.#previewOffset + this.#previewPage);
+			return [
+				theme.bold(` ${title}`),
+				"",
+				...lines.map(line => `  ${line}`),
+				...Array(Math.max(0, this.#previewPage - lines.length)).fill(""),
+				theme.fg("border", "─".repeat(width)),
+				theme.fg("muted", footer(["Enter: resume", "Esc: back", "↑/↓: scroll"])),
+				"",
+			]
+				.slice(0, height)
+				.map(fit);
+		}
+
+		const highlight = (control: PickerControl, value: string) =>
+			this.#toolbarFocus === control ? theme.inverse(theme.fg("accent", value)) : theme.fg("text", value);
+		const status = this.#onArchive ? `   ${highlight("status", this.#archived ? "Archived" : "Active")}` : "";
+		const toolbar = ` ${theme.fg("muted", "Filter:")} ${highlight("filter", this.#scope === "current" ? "Cwd" : "All")}${status}   ${theme.fg("muted", "Sort:")} ${highlight("sort", this.#sort === "modified" ? "Updated" : "Created")}`;
+		const query = this.#sessionList.getQuery();
+		const gaps = Math.min(3, Math.max(0, height - 13));
+		const chrome = [
+			theme.bold(" Resume a previous session"),
+			...(gaps >= 3 ? [""] : []),
+			toolbar,
+			...(gaps >= 2 ? [""] : []),
+			this.#archiveError
+				? theme.fg("error", ` ${sessionPickerText(this.#archiveError)}`)
+				: query
+					? ` Search: ${sessionPickerText(query)}`
+					: theme.fg("muted", " Type to search"),
+			...(gaps >= 1 ? [""] : []),
+		];
+		const listRows = Math.max(0, height - chrome.length - 4);
+		const rows = this.#sessionList.renderViewport(
+			width,
+			listRows,
+			this.#scope === "all",
+			this.#roomy,
+			this.#expandedPath,
+		);
+		this.#listLineOffset = chrome.length;
+		const position = this.#sessionList.viewportPosition();
+		const divider =
+			visibleWidth(position) < width
+				? `${"─".repeat(width - visibleWidth(position) - 1)}${position}─`
+				: "─".repeat(width);
+		const resume = `${selectorKeys("confirm")}: ${this.#archived ? "restore" : "resume"}`;
+		const cancel = selectorCancelHint(query ? "clear search" : "start fresh");
+		const primary = [resume, cancel, "Ctrl+C: quit", "Tab: focus"];
+		const secondary = [
+			`Ctrl+O: ${this.#roomy ? "dense" : "comfy"}`,
+			"Ctrl+T: preview",
+			"Ctrl+E: expand",
+			"↑/↓: browse",
+		];
+		const option = "←/→: change option";
+		const hints =
+			width >= 72
+				? [
+						primary,
+						secondary,
+						[
+							option,
+							...(this.#onArchive && !this.#archived ? ["Ctrl+A: archive"] : []),
+							...(this.onDelete ? ["Del: review deletion"] : []),
+						],
+					]
+				: [
+						[resume, cancel],
+						["Ctrl+C: quit", "Tab: focus", "←/→: set"],
+						[`⌃O ${this.#roomy ? "dense" : "comfy"}`, "⌃T preview", "⌃E expand"],
+					];
+		return [
+			...chrome,
+			...rows.slice(0, listRows),
+			...Array(Math.max(0, listRows - rows.length)).fill(""),
+			theme.fg("border", divider),
+			...hints.map(parts => theme.fg("muted", footer(parts))),
+		]
+			.slice(0, height)
+			.map(fit);
+	}
+
+	#handleStartupNavigation(data: string): boolean {
+		if (this.#preview) {
+			if (matchesSelectorKey(data, "cancel") || matchesKey(data, "ctrl+t")) this.#preview = undefined;
+			else if (matchesSelectorKey(data, "confirm")) {
+				if (this.#archived) void this.#archive(this.#preview.session, false);
+				else this.onResume(this.#preview.session.path);
+			} else if (matchesSelectorKey(data, "up")) this.#previewOffset = Math.max(0, this.#previewOffset - 1);
+			else if (matchesSelectorKey(data, "down")) this.#previewOffset++;
+			else if (matchesSelectorKey(data, "pageUp"))
+				this.#previewOffset = Math.max(0, this.#previewOffset - this.#previewPage);
+			else if (matchesSelectorKey(data, "pageDown")) this.#previewOffset += this.#previewPage;
+			else if (matchesKey(data, "home")) this.#previewOffset = 0;
+			else if (matchesKey(data, "end")) this.#previewOffset = this.#previewRows;
+			return true;
+		}
+		if (matchesKey(data, "tab") || matchesKey(data, "shift+tab")) {
+			const controls: PickerControl[] = this.#onArchive ? ["filter", "status", "sort"] : ["filter", "sort"];
+			const index = controls.indexOf(this.#toolbarFocus);
+			const move = matchesKey(data, "shift+tab") ? -1 : 1;
+			this.#toolbarFocus = controls[(index + move + controls.length) % controls.length];
+		} else if (matchesKey(data, "left") || matchesKey(data, "right")) {
+			if (this.#toolbarFocus === "filter") {
+				this.#scope = this.#scope === "current" ? "all" : "current";
+			} else if (this.#toolbarFocus === "status") {
+				this.#archived = !this.#archived;
+			} else {
+				this.#sort = this.#sort === "modified" ? "created" : "modified";
+			}
+			this.#archiveError = undefined;
+			this.#sessionList.setSessions(this.#visibleSessions(), this.#sessionList.getQuery());
+		} else if (matchesKey(data, "ctrl+a") && this.#onArchive) {
+			const selected = this.#sessionList.selected();
+			if (selected && !this.#archived) void this.#archive(selected, true);
+		} else if (matchesKey(data, "home") || matchesKey(data, "end")) {
+			this.#sessionList.jump(matchesKey(data, "end"));
+		} else if (matchesKey(data, "ctrl+o")) {
+			this.#roomy = !this.#roomy;
+		} else if (matchesKey(data, "ctrl+t")) {
+			const session = this.#sessionList.selected();
+			if (session) this.#openTranscript(session);
+		} else if (matchesKey(data, "ctrl+e")) {
+			const path = this.#sessionList.selected()?.path;
+			this.#expandedPath = this.#expandedPath === path ? undefined : path;
+		} else {
+			return false;
+		}
+		return true;
+	}
+
+	#openTranscript(session: SessionInfo): void {
+		const preview = {
+			session,
+			lines: [this.#loadTranscript ? "Loading transcript…" : session.allMessagesText || session.firstMessage],
+		};
+		this.#preview = preview;
+		this.#previewOffset = 0;
+		if (!this.#loadTranscript) return;
+		void this.#loadTranscript(session).then(
+			lines => {
+				if (this.#preview !== preview) return;
+				preview.lines = lines.length ? lines : ["No transcript messages"];
+				this.#onRequestRender?.();
+			},
+			error => {
+				if (this.#preview !== preview) return;
+				preview.lines = [error instanceof Error ? error.message : String(error)];
+				this.#onRequestRender?.();
+			},
+		);
 	}
 
 	#showDeleteConfirmation(session: SessionInfo): void {
@@ -465,6 +722,8 @@ export class SessionSelectorComponent extends Container implements MouseRoutable
 			this.#confirmationDialog.handleInput(data);
 			return;
 		}
+		if (this.#startup && this.#archivePending) return;
+		if (this.#startup && this.#handleStartupNavigation(data)) return;
 		if (this.#detail) {
 			if (matchesSelectorKey(data, "pageUp") && this.#pageDetails(-1)) return;
 			if (matchesSelectorKey(data, "pageDown") && this.#pageDetails(1)) return;
@@ -491,7 +750,7 @@ export class SessionSelectorComponent extends Container implements MouseRoutable
 	}
 
 	routeMouse(event: SgrMouseEvent, _line: number, _col: number): void {
-		if (this.#confirmationDialog) return;
+		if (this.#confirmationDialog || this.#preview) return;
 		if (this.#detail) {
 			const index = this.#detailActionRows.indexOf(event.row);
 			if (event.leftClick && index >= 0) {

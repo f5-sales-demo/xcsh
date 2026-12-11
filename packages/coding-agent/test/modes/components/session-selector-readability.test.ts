@@ -124,3 +124,80 @@ describe("startup session picker", () => {
 		expect(quit).toHaveBeenCalledTimes(1);
 	});
 });
+
+describe("fullscreen resume picker navigation", () => {
+	const local = { ...session(), id: "local", title: "Local history" };
+	const sibling = { ...session(), id: "sibling", title: "Sibling history", path: "/sibling.jsonl", cwd: "/sibling" };
+
+	it("pins the indicator and controls below the viewport after a resize", () => {
+		let rows = 26;
+		const picker = new SessionSelectorComponent([local], vi.fn(), vi.fn(), vi.fn(), undefined, {
+			startup: true,
+			getTerminalRows: () => rows,
+		});
+		for (const [width, height] of [
+			[73, 26],
+			[40, 18],
+		]) {
+			rows = height;
+			const lines = picker.render(width).map(line => Bun.stripANSI(line));
+			expect(lines).toHaveLength(height);
+			expect(lines[0]).toContain("Resume a previous session");
+			expect(lines.at(-4)).toContain("1 / 1 · 100%");
+			expect(lines.slice(-3).join(" ")).toContain("Tab: focus");
+		}
+	});
+
+	it("uses Tab to move toolbar focus and horizontal arrows to change the focused value", () => {
+		const picker = new SessionSelectorComponent([local], vi.fn(), vi.fn(), vi.fn(), undefined, {
+			startup: true,
+			allSessions: [local, sibling],
+		});
+		const screen = () => Bun.stripANSI(picker.render(73).join("\n"));
+		picker.handleInput("\t");
+		expect(screen()).not.toContain("Sibling history");
+		picker.handleInput("\x1b[Z");
+		picker.handleInput("\x1b[C");
+		expect(screen()).toContain("Sibling history");
+		expect(screen()).toContain("Filter: All");
+	});
+
+	it("pages by the visible list height and keeps the selection visible on resize", () => {
+		let rows = 24;
+		const sessions = Array.from({ length: 40 }, (_, index) => ({
+			...local,
+			id: String(index),
+			path: `/session-${index}.jsonl`,
+			title: `Conversation ${index + 1}`,
+		}));
+		const picker = new SessionSelectorComponent(sessions, vi.fn(), vi.fn(), vi.fn(), undefined, {
+			startup: true,
+			getTerminalRows: () => rows,
+		});
+		picker.render(80);
+		picker.handleInput("\x1b[6~");
+		expect(Bun.stripANSI(picker.render(80).at(-4)!)).toContain("15 / 40");
+		rows = 16;
+		const lines = picker.render(52).map(line => Bun.stripANSI(line));
+		expect(lines.at(-4)).toContain("15 / 40");
+		expect(lines.some(line => line.includes("Conversation 15"))).toBe(true);
+	});
+	it("archives with Ctrl+A and restores from the archived status without opening a conversation", async () => {
+		const archive = vi.fn(async () => {});
+		const resume = vi.fn();
+		const picker = new SessionSelectorComponent([local], resume, vi.fn(), vi.fn(), undefined, {
+			startup: true,
+			onArchive: archive,
+		});
+		picker.handleInput("\x01");
+		await Promise.resolve();
+		expect(archive).toHaveBeenCalledWith(local, true);
+		picker.handleInput("\t");
+		picker.handleInput("\x1b[C");
+		expect(Bun.stripANSI(picker.render(73).join("\n"))).toContain("Archived");
+		picker.handleInput("\r");
+		await Promise.resolve();
+		expect(archive).toHaveBeenLastCalledWith(expect.objectContaining({ id: local.id, archived: true }), false);
+		expect(resume).not.toHaveBeenCalled();
+	});
+});
