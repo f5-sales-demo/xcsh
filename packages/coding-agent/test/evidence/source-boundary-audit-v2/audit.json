@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "8d6a719eeafdb956bb797844fed9253e7b209e84",
-  "fingerprint": "0c4f246253bb5d191889236d26d665a4e9751a89d7e3f1ae879984cd5d23b4a0",
+  "revision": "1a64210850b248a1a1a3e159d7d1b381256b6155",
+  "fingerprint": "9cef744850489be7a8cd6db82d7b55fd26063b43ada00270883496ea7adb1fa1",
   "counts": {
-    "total": 255,
-    "components": 110,
+    "total": 256,
+    "components": 111,
     "integrations": 145
   },
   "audits": [
@@ -483,6 +483,7 @@
         "packages/coding-agent/test/core/python-modules.test.ts",
         "packages/coding-agent/test/cursor-generic-tool-bridge.test.ts",
         "packages/coding-agent/test/debug/debug-selector-review.test.ts",
+        "packages/coding-agent/test/directory-context.test.ts",
         "packages/coding-agent/test/discovery/agents-md-walk.test.ts",
         "packages/coding-agent/test/discovery/agents-monorepo-skills.test.ts",
         "packages/coding-agent/test/discovery/claude-plugins.test.ts",
@@ -1299,6 +1300,7 @@
         "packages/coding-agent/test/integration-configuration.test.ts",
         "packages/coding-agent/test/interactive-mode-extension-shutdown.test.ts",
         "packages/coding-agent/test/interactive-mode-finish-pending.test.ts",
+        "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
         "packages/coding-agent/test/interactive-mode-status.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-discovery.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-resolve-direct.test.ts",
@@ -2478,6 +2480,7 @@
         "packages/coding-agent/test/default-model.test.ts",
         "packages/coding-agent/test/deprecations.test.ts",
         "packages/coding-agent/test/deterministic-tar-gzip.test.ts",
+        "packages/coding-agent/test/directory-context.test.ts",
         "packages/coding-agent/test/discovery/agents-md-walk.test.ts",
         "packages/coding-agent/test/discovery/agents-monorepo-skills.test.ts",
         "packages/coding-agent/test/discovery/disabled-extensions.test.ts",
@@ -3938,7 +3941,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "connections",
-      "sha256": "25ee4cf6ce7df1f93697b06920e2d14c1a74664d504515d9150625934ad5298f",
+      "sha256": "423841cea7d19ff90d5fd562acf03e3f36333009aed25945cc7c80f9aa8b6c88",
       "exports": [
         "ContextInput",
         "ContextMenu",
@@ -6272,6 +6275,7 @@
         "packages/coding-agent/test/core/python-modules.test.ts",
         "packages/coding-agent/test/core/python-prelude.test.ts",
         "packages/coding-agent/test/debug/debug-selector-review.test.ts",
+        "packages/coding-agent/test/directory-context.test.ts",
         "packages/coding-agent/test/discovery/helpers.test.ts",
         "packages/coding-agent/test/extensibility/custom-commands/ci-green.test.ts",
         "packages/coding-agent/test/extension-loading-contract.test.ts",
@@ -6887,6 +6891,22 @@
         "packages/coding-agent/test/component-boundary-contract.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/skill-message.ts is individually classified as read-only-renderer in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
+      "source": "packages/coding-agent/src/modes/components/startup-context.ts",
+      "kind": "component",
+      "ownership": "read-only-renderer",
+      "domain": "connections",
+      "sha256": "4bf6537f2778747f914fa8758c384ec00a1a671c5e0d6c90f306ea595564ba5a",
+      "exports": [
+        "StartupContextGuidance"
+      ],
+      "interactionSignals": [
+        "render"
+      ],
+      "persistenceSignals": [],
+      "testCandidates": [],
+      "classification": "packages/coding-agent/src/modes/components/startup-context.ts is individually classified as read-only-renderer in the connections domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
       "source": "packages/coding-agent/src/modes/components/status-line.ts",
@@ -7924,12 +7944,14 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "connections",
-      "sha256": "11bfd536ff66d4b9d6b3155c7ec9a63567c9d43da8f3a06446a10fcbbc19aebf",
+      "sha256": "fed1cc32a925fe844c14167d2767f57640f92776adf0b36fc650f7100e1d2dd0",
       "exports": [
         "ContextCommandController"
       ],
       "interactionSignals": [],
-      "persistenceSignals": [],
+      "persistenceSignals": [
+        "session-persistence"
+      ],
       "testCandidates": [
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
         "packages/coding-agent/test/slash-command-parity-ledger.test.ts"
@@ -8010,7 +8032,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "76185d11302ac2cbf8e8e1391d500994f869377dda97fea6bf94ed0eed86c384",
+      "sha256": "45ff78f1301665250745ade58c9817850803e8f8f6273893a52611a6cc9a0fcf",
       "exports": [
         "ExtensionUiController"
       ],
@@ -8698,7 +8720,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "66fbefad59ad09cc9c1dc211859b8f3c036ffc5fdade12aeba0804e98d3656b9",
+      "sha256": "760be96286869b17207f0cf584ec818ad0b69b6d80110caec84aa64008f8e79d",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions",
@@ -10055,7 +10077,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "20c8738c3f1c0e807f048d71b68a8cdbc78247a792dbe8f7bfc0861203062a90",
+      "sha256": "658ad7ad1d68af3abbc42c9eb714fdc1039231ba281f95b157668b9735710b02",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -10157,6 +10179,7 @@
         "packages/coding-agent/test/curl-shell-execution.test.ts",
         "packages/coding-agent/test/cycle-order-custom-roles.test.ts",
         "packages/coding-agent/test/default-model.test.ts",
+        "packages/coding-agent/test/directory-context.test.ts",
         "packages/coding-agent/test/discovery/agents-md-walk.test.ts",
         "packages/coding-agent/test/discovery/disabled-extensions.test.ts",
         "packages/coding-agent/test/discovery/xcsh-md-init-file.test.ts",
@@ -10371,7 +10394,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "sessions",
-      "sha256": "0391b7cf621879ef9557fa3ba11b1725d0fdfea0bee2ceb31e2c9b4243f004a8",
+      "sha256": "f2abe3318955cbe07023ce37a856285735c6ff8a4a66dc266533d303efd71b7c",
       "exports": [
         "AssistantCheckpointEntry",
         "AutomaticTitleState",
@@ -10467,6 +10490,7 @@
         "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/context-operations.test.ts",
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
+        "packages/coding-agent/test/directory-context.test.ts",
         "packages/coding-agent/test/extensions-runner.test.ts",
         "packages/coding-agent/test/google-vertex-runtime-options.test.ts",
         "packages/coding-agent/test/herdr-reporter.test.ts",
@@ -11616,6 +11640,7 @@
         "packages/coding-agent/test/core/apply-patch.test.ts",
         "packages/coding-agent/test/core/chunk-tree.test.ts",
         "packages/coding-agent/test/core/python-prelude.test.ts",
+        "packages/coding-agent/test/directory-context.test.ts",
         "packages/coding-agent/test/discovery/agents-md-walk.test.ts",
         "packages/coding-agent/test/discovery/agents-monorepo-skills.test.ts",
         "packages/coding-agent/test/discovery/claude-plugins.test.ts",
@@ -12154,6 +12179,7 @@
         "packages/coding-agent/test/curl-shell-execution.test.ts",
         "packages/coding-agent/test/debug/context-profile.test.ts",
         "packages/coding-agent/test/default-model.test.ts",
+        "packages/coding-agent/test/directory-context.test.ts",
         "packages/coding-agent/test/discovery/agent-fields.test.ts",
         "packages/coding-agent/test/discovery/agents-md-walk.test.ts",
         "packages/coding-agent/test/discovery/agents-monorepo-skills.test.ts",
@@ -12822,6 +12848,7 @@
         "packages/coding-agent/test/interaction-parity.test.ts",
         "packages/coding-agent/test/interactive-mode-extension-shutdown.test.ts",
         "packages/coding-agent/test/interactive-mode-finish-pending.test.ts",
+        "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
         "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-resolve-direct.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-resolve.test.ts",
@@ -13556,6 +13583,7 @@
         "packages/coding-agent/test/core/python-prelude.test.ts",
         "packages/coding-agent/test/debug/debug-selector-review.test.ts",
         "packages/coding-agent/test/default-model.test.ts",
+        "packages/coding-agent/test/directory-context.test.ts",
         "packages/coding-agent/test/discovery/agents-md-walk.test.ts",
         "packages/coding-agent/test/discovery/agents-monorepo-skills.test.ts",
         "packages/coding-agent/test/discovery/claude-plugins.test.ts",
@@ -14051,6 +14079,7 @@
         "packages/coding-agent/test/core/python-modules.test.ts",
         "packages/coding-agent/test/core/python-prelude.test.ts",
         "packages/coding-agent/test/debug/debug-selector-review.test.ts",
+        "packages/coding-agent/test/directory-context.test.ts",
         "packages/coding-agent/test/discovery/helpers.test.ts",
         "packages/coding-agent/test/extensibility/custom-commands/ci-green.test.ts",
         "packages/coding-agent/test/extension-loading-contract.test.ts",
@@ -15116,7 +15145,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "b2d726c196779b2618a5debf9567248facdca5071e1570d0e0308d843d09b660",
+      "sha256": "2d035e919aa34f72b6c293e6e0ee219a21595f7e51fddfc5bd3018487afbfbe8",
       "exports": [
         "Editor",
         "EditorElement",
@@ -15157,6 +15186,7 @@
         "packages/coding-agent/test/input-controller-llm-gate.test.ts",
         "packages/coding-agent/test/interactive-mode-extension-shutdown.test.ts",
         "packages/coding-agent/test/interactive-mode-finish-pending.test.ts",
+        "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
         "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/interactive-mode-status-line-resize.test.ts",
         "packages/coding-agent/test/keybindings-migration.test.ts",
@@ -15464,6 +15494,7 @@
         "packages/coding-agent/test/debug/debug-selector-review.test.ts",
         "packages/coding-agent/test/debug/log-formatting.test.ts",
         "packages/coding-agent/test/debug/log-viewer.test.ts",
+        "packages/coding-agent/test/directory-context.test.ts",
         "packages/coding-agent/test/extension-bridge-tools.test.ts",
         "packages/coding-agent/test/extension-dashboard.test.ts",
         "packages/coding-agent/test/extension-loading-contract.test.ts",
@@ -15497,6 +15528,7 @@
         "packages/coding-agent/test/interaction-parity.test.ts",
         "packages/coding-agent/test/interactive-mode-extension-shutdown.test.ts",
         "packages/coding-agent/test/interactive-mode-finish-pending.test.ts",
+        "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
         "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/interactive-mode-status-line-resize.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-production-runtime.test.ts",
@@ -16460,6 +16492,7 @@
         "packages/coding-agent/test/debug/context-profile.test.ts",
         "packages/coding-agent/test/debug/debug-selector-review.test.ts",
         "packages/coding-agent/test/deterministic-tar-gzip.test.ts",
+        "packages/coding-agent/test/directory-context.test.ts",
         "packages/coding-agent/test/discovery/agents-monorepo-skills.test.ts",
         "packages/coding-agent/test/discovery/context-file-dedup.test.ts",
         "packages/coding-agent/test/discovery/disabled-extensions.test.ts",
@@ -18040,7 +18073,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "8f5976b36f88229c3e2002ac45ac5259e602a2967f7e06d35dd29279b65a74c1",
+      "sha256": "909534242fb97358f8e985995d9d69d42d2f7fcce70ce81a31ecb0c97e8480f5",
       "exports": [
         "ProcessTerminal",
         "Terminal",
@@ -18076,6 +18109,7 @@
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
         "packages/coding-agent/test/debug/debug-selector-review.test.ts",
         "packages/coding-agent/test/debug/log-viewer.test.ts",
+        "packages/coding-agent/test/directory-context.test.ts",
         "packages/coding-agent/test/e2e/panel-harness.test.ts",
         "packages/coding-agent/test/gutter-block.test.ts",
         "packages/coding-agent/test/herdr-reporter.test.ts",
@@ -18590,6 +18624,7 @@
         "packages/coding-agent/test/core/python-prelude.test.ts",
         "packages/coding-agent/test/curl-shell-execution.test.ts",
         "packages/coding-agent/test/debug/debug-selector-review.test.ts",
+        "packages/coding-agent/test/directory-context.test.ts",
         "packages/coding-agent/test/discovery/helpers.test.ts",
         "packages/coding-agent/test/extensibility/custom-commands/ci-green.test.ts",
         "packages/coding-agent/test/extension-loading-contract.test.ts",

@@ -259,8 +259,10 @@ export class ContextService {
 	startRevalidation(intervalMs = 300_000): void {
 		this.stopRevalidation();
 		const tick = async () => {
+			const timer = this.#revalidationTimer;
 			const previousStatus = this.#authStatus;
 			await this.validateToken();
+			if (timer !== this.#revalidationTimer) return;
 			if (this.#authStatus !== previousStatus) {
 				for (const cb of ContextService.#onAuthStatusChangeListeners) {
 					try {
@@ -332,8 +334,7 @@ export class ContextService {
 	 * before returning.
 	 *
 	 * Primary patterns used in-tree:
-	 *   - main.ts: CLI startup calls `ContextService.init(dir).loadActive()`
-	 *     eagerly — deterministic, synchronous path for the CLI.
+	 *   - main.ts: CLI startup initializes the service before the SDK binds the session context.
 	 *   - SDK/embedder paths and slash-command handlers call
 	 *     `ContextService.getOrInit()` — returns existing or bootstraps.
 	 *   - Synchronous render paths (e.g. status-line segments) call `.instance`
@@ -796,7 +797,7 @@ export class ContextService {
 
 	async activate(
 		nameOrTarget: string | ContextTarget,
-		options?: { revision: string; beforeCommit: () => void },
+		options?: { revision: string; beforeCommit: () => void } | { expectedOrigin?: string; expectedTenant?: string },
 		cwd = getProjectDir(),
 	): Promise<XCSHContext> {
 		const target: ContextTarget =
@@ -816,9 +817,16 @@ export class ContextService {
 		this.#assertCompatibleVersion(context);
 
 		// No await between this guard and the synchronous runtime-state commit.
-		options?.beforeCommit();
-		if (options && options.revision !== this.#activationRevision(context)) {
-			throw new ContextError("Context selection changed during approval. Inspect and retry the selection.");
+		if (options && "revision" in options) {
+			options.beforeCommit();
+			if (options.revision !== this.#activationRevision(context)) {
+				throw new ContextError("Context selection changed during approval. Inspect and retry the selection.");
+			}
+		} else if (options) {
+			const matches = options.expectedOrigin
+				? normalizeApiUrl(context.apiUrl) === options.expectedOrigin
+				: !options.expectedTenant || deriveTenantFromUrl(context.apiUrl) === options.expectedTenant;
+			if (!matches) throw new ContextError("Saved context now points to a different tenant.");
 		}
 
 		if (this.#activeContext && (this.#activeContext.name !== name || this.#activeTarget?.source !== target.source)) {
@@ -843,11 +851,11 @@ export class ContextService {
 		return context;
 	}
 
-	async activatePrevious(): Promise<XCSHContext> {
+	async activatePrevious(cwd = getProjectDir()): Promise<XCSHContext> {
 		if (!this.#previousContextName) {
 			throw new ContextError("No previous context. Switch contexts first with /context activate <name>.");
 		}
-		return this.activate(this.#previousTarget ?? this.#previousContextName);
+		return this.activate(this.#previousTarget ?? this.#previousContextName, undefined, cwd);
 	}
 
 	async listContexts(): Promise<XCSHContext[]> {

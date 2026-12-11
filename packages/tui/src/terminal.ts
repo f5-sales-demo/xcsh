@@ -240,12 +240,8 @@ export class ProcessTerminal implements Terminal {
 		// Capabilities are now probed; subsequent start() calls re-enable from cache.
 		this.#hasProbedCapabilities = true;
 
-		// Defer activating the user input handler until terminal capability
-		// queries have settled. Without this, query responses (Kitty, DA1,
-		// OSC 11) race into the editor as typed text.
-		setTimeout(() => {
-			this.#inputHandler = onInput;
-		}, 50);
+		// The stdin buffer filters capability replies independently of user input.
+		this.#inputHandler = onInput;
 	}
 
 	/**

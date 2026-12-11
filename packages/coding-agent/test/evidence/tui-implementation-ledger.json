@@ -13627,6 +13627,25 @@
     },
     {
       "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/startup-context.ts",
+        "source": "packages/coding-agent/src/modes/components/startup-context.ts",
+        "kind": "component"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
         "id": "source:packages/coding-agent/src/modes/components/status-line.ts",
         "source": "packages/coding-agent/src/modes/components/status-line.ts",
         "kind": "component"
