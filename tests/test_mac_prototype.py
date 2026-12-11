@@ -6,6 +6,7 @@ import json
 import os
 import plistlib
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -13,6 +14,7 @@ import tempfile
 import time
 import unittest
 import uuid
+from argparse import Namespace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -238,7 +240,7 @@ class SnapshotTests(unittest.TestCase):
                 verify_signature(self.root / "feature.ts")
 
     def test_stapling_failure_stops_before_disk_image_attachment(self):
-        receipt = {"identity": {"build_id": "20261203T000000Z-123456abcdef"}}
+        receipt = self.artifact_receipt()
         calls = []
 
         def failing(args, **kwargs):
@@ -249,13 +251,211 @@ class SnapshotTests(unittest.TestCase):
             return b""
 
         with (
-            patch.object(workflow, "candidate_receipt", return_value=receipt),
             patch.object(workflow, "verify_signature"),
             patch.object(workflow, "run", failing),
             self.assertRaisesRegex(RuntimeError, "stapling"),
         ):
-            workflow.install(self.root, Path(self.tmp_path))
+            workflow.install(self.root, receipt, Path(self.tmp_path))
         self.assertFalse(any(args[0] == "hdiutil" for args in calls))
+
+    def test_gatekeeper_rejection_stops_before_attachment_and_smoke(self):
+        receipt = self.artifact_receipt()
+        gatekeeper = [
+            "spctl",
+            "--assess",
+            "--type",
+            "open",
+            "--context",
+            "context:primary-signature",
+            self.root / "candidate.dmg",
+        ]
+        with (
+            patch.object(
+                workflow, "verify_distribution", return_value=receipt["publisher"]
+            ),
+            patch.object(
+                workflow, "run", side_effect=RuntimeError("Gatekeeper rejected")
+            ) as run,
+            patch.object(workflow, "smoke") as smoke,
+            self.assertRaisesRegex(RuntimeError, "Gatekeeper rejected"),
+        ):
+            workflow.install(self.root, receipt, Path(self.tmp_path))
+        run.assert_called_once_with(gatekeeper)
+        smoke.assert_not_called()
+        self.assertFalse(receipt["gates"]["macbook_smoke"])
+
+    @staticmethod
+    def artifact_receipt():
+        build_id = "20261203T000000Z-123456abcdef"
+        publisher = "Developer ID Application: Fixture (97ZYL78T5F)"
+        return {
+            "identity": {"build_id": build_id, "dirty": True},
+            "gates": {
+                "artifact_ready": True,
+                "macbook_smoke": False,
+                "feature_accepted": False,
+            },
+            "dmg_sha256": "0" * 64,
+            "publisher": publisher,
+        }
+
+    def test_verify_checks_the_mounted_app_without_installing_or_launching(self):
+        receipt = self.artifact_receipt()
+        store = Path(self.tmp_path) / "store"
+        build = receipt["identity"]["build_id"]
+        directory = store / build
+        directory.mkdir(parents=True)
+        atomic_json(directory / "receipt.json", receipt)
+        original = (directory / "receipt.json").read_bytes()
+        args = ["prototype_mac.py", "--store", str(store), "--verify", build]
+        with (
+            patch.object(workflow.sys, "argv", args),
+            patch.object(workflow.sys, "platform", "darwin"),
+            patch.object(
+                workflow, "managed_directory", return_value=(directory, receipt)
+            ),
+            patch.object(
+                workflow, "verify_distribution", return_value=receipt["publisher"]
+            ),
+            patch.object(workflow, "verify_app") as verify_app,
+            patch.object(workflow, "run") as run,
+            patch.object(workflow, "smoke") as smoke,
+            patch.object(workflow, "launcher") as launcher,
+        ):
+            workflow.main()
+        verify_app.assert_called_once()
+        self.assertEqual(
+            [call.args[0][0] for call in run.call_args_list],
+            ["spctl", "hdiutil", "hdiutil"],
+        )
+        self.assertEqual(
+            [call.args[0][1] for call in run.call_args_list],
+            ["--assess", "attach", "detach"],
+        )
+        smoke.assert_not_called()
+        launcher.assert_not_called()
+        self.assertFalse((directory / workflow.APP_NAME).exists())
+        self.assertFalse((store / "selection.json").exists())
+        self.assertEqual((directory / "receipt.json").read_bytes(), original)
+
+    def test_packaging_keeps_macbook_acceptance_and_selection_pending(self):
+        receipt = self.artifact_receipt()
+        store = Path(self.tmp_path) / "store"
+        build = receipt["identity"]["build_id"]
+        directory = store / build
+        directory.mkdir(parents=True)
+        original_selection = {"current": "previously-installed-build"}
+        atomic_json(store / "selection.json", original_selection)
+        (directory / "candidate.dmg").touch()
+        args = [
+            "prototype_mac.py",
+            "--store",
+            str(store),
+            "--source",
+            str(self.root),
+            "--ssh-helper",
+            str(directory / "candidate.dmg"),
+        ]
+        with (
+            patch.object(workflow.sys, "argv", args),
+            patch.object(workflow.sys, "platform", "darwin"),
+            patch.object(workflow, "prepare_remote") as prepare_remote,
+            patch.object(workflow, "capture_source", return_value=receipt["identity"]),
+            patch.object(workflow, "retain_source", return_value=directory),
+            patch.object(workflow, "compile_remote") as compile_remote,
+            patch.object(workflow, "candidate_receipt", return_value=receipt),
+            patch.object(
+                workflow, "verify_signature", return_value=receipt["publisher"]
+            ),
+            patch.object(workflow, "run") as subprocess_run,
+            patch.object(workflow, "install") as install,
+            patch.object(workflow, "launcher") as launcher,
+            patch("builtins.print") as output,
+        ):
+            workflow.main()
+        self.assertEqual(prepare_remote.call_args.args[0].build_host, "imac")
+        compile_remote.assert_called_once()
+        subprocess_run.assert_called_once_with(
+            ["xcrun", "stapler", "validate", directory / "candidate.dmg"]
+        )
+        install.assert_not_called()
+        launcher.assert_not_called()
+        output.assert_called_once_with(
+            f"Packaged and verified the signed, notarized DMG for {build} "
+            f"({receipt['publisher']}) at {directory / 'candidate.dmg'}. "
+            "Run --verify for a launch-free artifact check."
+        )
+        self.assertEqual(
+            json.loads((store / "selection.json").read_text()), original_selection
+        )
+        self.assertFalse(
+            json.loads((directory / "receipt.json").read_text())["gates"][
+                "macbook_smoke"
+            ]
+        )
+
+    def test_install_without_reference_records_smoke_success(self):
+        receipt = self.artifact_receipt()
+        installed = self.root / workflow.APP_NAME
+        installed.mkdir()
+        scratch = Path(self.tmp_path)
+        with (
+            patch.object(
+                workflow, "verify_distribution", return_value=receipt["publisher"]
+            ),
+            patch.object(workflow, "verify_app"),
+            patch.object(workflow, "run"),
+            patch.object(workflow, "smoke") as smoke,
+        ):
+            workflow.install(self.root, receipt, scratch)
+        smoke.assert_called_once_with(
+            installed / "Contents/MacOS/xcsh-darwin-arm64", receipt, scratch
+        )
+        self.assertTrue(
+            json.loads((self.root / "receipt.json").read_text())["gates"][
+                "macbook_smoke"
+            ]
+        )
+
+    def test_canceling_smoke_at_grc_stops_launch_and_reports_identity(self):
+        scratch = Path(self.tmp_path)
+        receipt = self.artifact_receipt()
+        installed = self.root / workflow.APP_NAME
+        installed.mkdir()
+        binary = installed / "Contents/MacOS/xcsh-darwin-arm64"
+        commands = []
+
+        def run_command(args, **_kwargs):
+            commands.append(args)
+            if args[0] == binary:
+                # The operator cancels the first candidate process on seeing GRC.
+                raise KeyboardInterrupt
+            return b""
+
+        with (
+            patch.object(
+                workflow, "verify_distribution", return_value=receipt["publisher"]
+            ),
+            patch.object(workflow, "verify_app"),
+            patch.object(workflow, "run", side_effect=run_command),
+            patch("builtins.print") as output,
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            workflow.install(self.root, receipt, scratch)
+        self.assertEqual(commands[-2][:2], ["hdiutil", "detach"])
+        self.assertEqual(
+            [args for args in commands if args[0] == binary],
+            [[binary, "--prototype-identity"]],
+        )
+        output.assert_called_once_with(
+            f"Prototype smoke stopped for {receipt['identity']['build_id']} "
+            f"({receipt['publisher']}). Smoke acceptance is incomplete.",
+            file=sys.stderr,
+        )
+        failure = json.loads((self.root / "macbook-smoke-failure.json").read_text())
+        self.assertEqual(failure["build_id"], receipt["identity"]["build_id"])
+        self.assertEqual(failure["publisher"], receipt["publisher"])
+        self.assertFalse(receipt["gates"]["macbook_smoke"])
 
     def test_launcher_preserves_working_directory_and_literal_arguments(self):
         store = Path(self.tmp_path) / "candidate store"
@@ -268,21 +468,129 @@ class SnapshotTests(unittest.TestCase):
             "#!/usr/bin/env python3\nimport os,sys,json\nprint(json.dumps({'cwd':os.getcwd(),'args':sys.argv[1:]}))\n"
         )
         binary.chmod(0o755)
-        atomic_json(
-            directory / "receipt.json",
-            {"identity": {"build_id": build_id}, "gates": {"macbook_smoke": True}},
-        )
+        receipt = self.artifact_receipt()
+        receipt["gates"]["macbook_smoke"] = True
         atomic_json(store / "selection.json", {"current": build_id})
         bin_dir = Path(self.tmp_path) / "bin"
         workflow.launcher(store, bin_dir)
         args = ["a b", "$(touch forbidden)", "`literal`", "quote'\"", "line\nnext"]
-        result = json.loads(
-            subprocess.check_output(  # noqa: S603 - Owned fixture launcher, no shell.
-                [str(bin_dir / "xcsh-prototype"), *args], cwd=self.root
-            )
-        )
-        self.assertEqual(result, {"cwd": str(self.root.resolve()), "args": args})
+        for legacy in ({}, {"f5_authorization": {"reference": "legacy fixture"}}):
+            with self.subTest(legacy=bool(legacy)):
+                atomic_json(directory / "receipt.json", {**receipt, **legacy})
+                result = json.loads(
+                    subprocess.check_output(  # noqa: S603 - Owned fixture launcher.
+                        [str(bin_dir / "xcsh-prototype"), *args], cwd=self.root
+                    )
+                )
+                self.assertEqual(
+                    result, {"cwd": str(self.root.resolve()), "args": args}
+                )
         self.assertFalse((self.root / "forbidden").exists())
+
+    def test_select_and_accept_legacy_receipt_without_publisher(self):
+        receipt = self.artifact_receipt()
+        publisher = receipt.pop("publisher")
+        receipt["gates"]["macbook_smoke"] = True
+        build = receipt["identity"]["build_id"]
+        with (
+            patch.object(
+                workflow, "managed_directory", return_value=(self.root, receipt)
+            ),
+            patch.object(workflow, "verify_distribution", return_value=publisher),
+            patch.object(workflow, "verify_app"),
+        ):
+            self.assertEqual(
+                workflow.selected_candidate(Namespace(select=build), self.root), build
+            )
+            workflow.accept_feature(
+                Namespace(accept_feature=build, note="Feature exercised"), self.root
+            )
+        saved = json.loads((self.root / "receipt.json").read_text())
+        self.assertEqual(saved["publisher"], publisher)
+        self.assertTrue(saved["gates"]["feature_accepted"])
+
+    def test_deactivation_preserves_running_rollback_and_unique_source(self):
+        store = Path(self.tmp_path) / "store"
+        receipt = self.artifact_receipt()
+        current = receipt["identity"]["build_id"]
+        identity, _, source = self.snap()
+        identity["dirty"] = True
+        previous = identity["build_id"]
+        directory = store / previous
+        binary = directory / workflow.APP_NAME / "Contents/MacOS/xcsh-darwin-arm64"
+        binary.parent.mkdir(parents=True)
+        binary.write_text(
+            "#!/usr/bin/env python3\nimport time\nprint('running', flush=True)\ntime.sleep(20)\n"
+        )
+        binary.chmod(0o755)
+        snapshot = directory / "snapshot.tar.gz"
+        source.rename(snapshot)
+        atomic_json(
+            directory / "retention.json",
+            {"identity": identity, "owner": "xcsh prototype workflow"},
+        )
+        atomic_json(
+            directory / "receipt.json",
+            {
+                **receipt,
+                "identity": identity,
+                "gates": {"artifact_ready": True, "macbook_smoke": True},
+            },
+        )
+        selection = store / "selection.json"
+        atomic_json(selection, {"current": current, "previous": previous})
+        bin_dir = Path(self.tmp_path) / "bin"
+        workflow.launcher(store, bin_dir)
+        launcher = bin_dir / "xcsh-prototype"
+        args = ["prototype_mac.py", "--store", str(store), "--bin-dir", str(bin_dir)]
+        with subprocess.Popen(  # noqa: S603 - Owned fixture launcher.
+            [str(launcher)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env={**os.environ, "XCSH_PROTOTYPE_BUILD_ID": previous},
+        ) as running:
+            try:
+                self.assertEqual(running.stdout.readline(), b"running\n")
+                with (
+                    patch.object(workflow.sys, "argv", [*args, "--deactivate"]),
+                    self.assertRaisesRegex(ValueError, "running"),
+                ):
+                    workflow.main()
+                self.assertTrue(selection.exists())
+                self.assertTrue(launcher.exists())
+            finally:
+                running.send_signal(signal.SIGTERM)
+                running.wait(timeout=5)
+        with patch.object(workflow.sys, "argv", [*args, "--deactivate"]):
+            workflow.main()
+            workflow.main()
+        self.assertFalse(selection.exists())
+        self.assertFalse(launcher.exists())
+        with (
+            patch.object(workflow.sys, "argv", [*args, "--release", previous]),
+            self.assertRaisesRegex(ValueError, "Dirty snapshot"),
+        ):
+            workflow.main()
+        self.assertTrue(snapshot.exists())
+
+    def test_deactivation_preserves_unrelated_launchers(self):
+        store = Path(self.tmp_path) / "store"
+        other_store = Path(self.tmp_path) / "other"
+        store.mkdir()
+        bin_dir = Path(self.tmp_path) / "bin"
+        launcher = bin_dir / "xcsh-prototype"
+        workflow.launcher(other_store, bin_dir)
+        other_launcher = launcher.read_bytes()
+        selection = store / "selection.json"
+        args = ["prototype_mac.py", "--store", str(store), "--bin-dir", str(bin_dir)]
+        with patch.object(workflow.sys, "argv", [*args, "--deactivate"]):
+            for contents in (other_launcher, b"unrelated user file"):
+                with self.subTest(contents=contents[:20]):
+                    launcher.write_bytes(contents)
+                    atomic_json(selection, {})
+                    workflow.main()
+                    self.assertEqual(launcher.read_bytes(), contents)
+                    self.assertFalse(selection.exists())
 
     def test_capture_only_and_failed_candidates_can_be_released_safely(self):
         identity, _, _ = self.snap()
