@@ -105,6 +105,8 @@ describe("authenticated provider model groups", () => {
 			model("google-antigravity", "gemini-3-pro-high"),
 			model("google-antigravity", "gemini-3.1-pro-high"),
 			model("google-vertex", "gemini-3-pro-preview"),
+			model("google-vertex", "gemini-4-argon-preview"),
+			model("google-antigravity", "gemini-4-argon"),
 			model("google-vertex", "gemini-3.1-pro-preview"),
 			model("google-vertex", "gemini-3.1-pro-preview-customtools"),
 			model("google-antigravity", "claude-sonnet-4-5-thinking"),

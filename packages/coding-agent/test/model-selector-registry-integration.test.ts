@@ -68,6 +68,31 @@ async function harness(extraProviders: Record<string, unknown> = {}) {
 }
 
 describe("real registry and provider picker", () => {
+	test("renders and finds every bundled Gemini 4 model in the authenticated Vertex picker", async () => {
+		const { registry, selector } = await harness();
+		const models = ["argon", "carbon", "hydrogen", "neon"].map(family =>
+			registry.find("google-vertex", `gemini-4-${family}`),
+		);
+		const initial = Bun.stripANSI(selector.render(180).join("\n"));
+		expect(initial).toContain("Google Vertex AI");
+		expect(initial).toContain("Gemini 3.8 Flash");
+		expect(initial).toContain("Gemini 3.1 Pro Preview");
+
+		let visible = initial;
+		for (let row = 0; row < models.length; row++) {
+			selector.handleInput("\x1b[B");
+			visible += Bun.stripANSI(selector.render(180).join("\n"));
+		}
+		for (const model of models) {
+			if (!model) throw new Error("Gemini 4 model missing from the bundled registry");
+			expect(visible).toContain(model.name);
+			const query = `google-vertex/${model.id}`;
+			for (const character of query) selector.handleInput(character);
+			expect(Bun.stripANSI(selector.render(180).join("\n"))).toContain(`Selector: ${query}`);
+			for (const _character of query) selector.handleInput("\x7f");
+		}
+	});
+
 	test("retains unrelated live discovery state through repeated cloud and local refreshes", async () => {
 		const { registry, selector } = await harness();
 		await registry.refreshProvider("google-vertex");
