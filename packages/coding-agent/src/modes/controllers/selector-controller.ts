@@ -1475,10 +1475,13 @@ export class SelectorController {
 	}
 
 	async showSessionSelector(): Promise<void> {
-		const cwd = this.ctx.sessionManager.getCwd();
-		const sessionDir = this.ctx.sessionManager.getResumeSessionDir();
+		const manager = this.ctx.sessionManager;
+		const cwd = manager.getCwd();
+		const sessionDir = manager.getResumeSessionDir();
 		const [sessions, allSessions] = await Promise.all([
-			SessionManager.listForResume(cwd, false, sessionDir),
+			sessionDir
+				? SessionManager.listForResume(cwd, false, sessionDir)
+				: SessionManager.list(cwd, manager.getSessionDir()),
 			SessionManager.listForResume(cwd, true, sessionDir),
 		]);
 		let hideOverlay = () => {};

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, realpath, rm, symlink, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import xterm from "@xterm/headless";
 
 const cli = resolve(import.meta.dir, "../../src/cli.ts");
 const flags = ["--no-extensions", "--no-skills", "--no-lsp", "--no-tools", "--no-memories"];
@@ -163,37 +164,68 @@ test("startup resume aliases, last, and exact paths activate the expected histor
 	}
 }, 120_000);
 
+async function runTerminal(
+	profile: Awaited<ReturnType<typeof fixture>>,
+	args: string[],
+	run: (output: () => string, send: (text: string) => void) => Promise<void>,
+) {
+	let output = "";
+	let keyboardReady = false;
+	const screen = new xterm.Terminal({ cols: 100, rows: 26, allowProposedApi: true });
+	screen.parser.registerCsiHandler({ prefix: ">", final: "m" }, params => {
+		if (params[0] === 4 && params[1] === 2) keyboardReady = true;
+		return false;
+	});
+	const child = Bun.spawn(profile.argv(...args), {
+		cwd: profile.cwd,
+		env: profile.env,
+		terminal: {
+			cols: 100,
+			rows: 26,
+			data: (_pty, bytes) => {
+				output += Buffer.from(bytes).toString();
+				screen.write(bytes);
+			},
+		},
+	});
+	try {
+		const terminal = child.terminal;
+		if (!terminal) throw new Error("xcsh did not start with a PTY");
+		const replies = screen.onData(text => terminal.write(text));
+		try {
+			await eventually(() => keyboardReady, "keyboard negotiation");
+			await run(
+				() => Bun.stripANSI(output),
+				text => terminal.write(text),
+			);
+		} finally {
+			replies.dispose();
+		}
+	} finally {
+		if (child.exitCode === null) child.kill("SIGKILL");
+		await child.exited;
+		child.terminal?.close();
+		screen.dispose();
+	}
+}
+
+async function eventually(check: () => boolean | Promise<boolean>, description: string) {
+	const deadline = Date.now() + 22_000;
+	while (Date.now() < deadline) {
+		if (await check()) return;
+		await Bun.sleep(30);
+	}
+	throw new Error(`Timed out waiting for ${description}.`);
+}
+
 test.skipIf(process.platform === "win32")(
 	"a completed turn produces a title visible in the picker after restart",
 	async () => {
-		const { agent, argv, cwd, env, home } = await fixture();
-		const dir = join(agent, "sessions", "-project");
-		async function run(args: string[], waitFor: (output: () => string) => Promise<void>) {
-			let output = "";
-			const child = Bun.spawn(argv(...args), {
-				cwd,
-				env,
-				terminal: { cols: 100, rows: 26, data: (_pty, bytes) => (output += Buffer.from(bytes).toString()) },
-			});
-			try {
-				await waitFor(() => Bun.stripANSI(output));
-			} finally {
-				if (child.exitCode === null) child.kill("SIGKILL");
-				await child.exited;
-				child.terminal?.close();
-			}
-		}
-		async function eventually(check: () => Promise<boolean>) {
-			const deadline = Date.now() + 22_000;
-			while (Date.now() < deadline) {
-				if (await check()) return;
-				await Bun.sleep(30);
-			}
-			throw new Error("Timed out waiting for contextual session title.");
-		}
+		const profile = await fixture();
+		const dir = join(profile.agent, "sessions", "-project");
 		try {
 			await mkdir(dir, { recursive: true });
-			await run(["resume", "--last", "Repair the worker"], async () => {
+			await runTerminal(profile, ["resume", "--last", "Repair the worker"], async () => {
 				await eventually(async () => {
 					const files = await readdir(dir);
 					for (const file of files.filter(file => file.endsWith(".jsonl"))) {
@@ -201,12 +233,55 @@ test.skipIf(process.platform === "win32")(
 						if (header.title === title && header.titleSource === "auto") return true;
 					}
 					return false;
-				});
+				}, "the persisted contextual title");
 			});
-			await run(["resume"], output => eventually(async () => output().includes(title)));
+			await runTerminal(profile, ["resume"], output =>
+				eventually(() => output().includes(title), "the picker title after restart"),
+			);
 		} finally {
-			await rm(home, { recursive: true, force: true });
+			await rm(profile.home, { recursive: true, force: true });
 		}
 	},
 	50_000,
+);
+
+test.skipIf(process.platform === "win32")(
+	"in-session All scope follows the default or explicit storage boundary",
+	async () => {
+		const profile = await fixture();
+		try {
+			const configFile = join(profile.agent, "config.yml");
+			await Bun.write(
+				configFile,
+				(await Bun.file(configFile).text()).replace("autoResume: true", "autoResume: false"),
+			);
+			await writeSession(
+				join(profile.agent, "sessions", "-project-next"),
+				profile.sibling,
+				"other",
+				"Sibling history",
+				100,
+			);
+			await writeSession(profile.custom, profile.sibling, "custom", "Private store history", 100);
+
+			for (const [args, expected, unexpected] of [
+				[[], "Sibling history", "Private store history"],
+				[["--session-dir", profile.custom], "Private store history", "Sibling history"],
+			] as const) {
+				await runTerminal(profile, [...args], async (output, send) => {
+					await eventually(() => output().includes("idle"), "the interactive editor");
+					send("\x1b[200~/resume\x1b[201~");
+					await eventually(() => output().includes("/resume"), "the typed slash command");
+					send("\r");
+					await eventually(() => output().includes("No sessions in this scope"), "the in-session picker");
+					send("\t");
+					await eventually(() => output().includes(expected), "the session from the All scope");
+					expect(output()).not.toContain(unexpected);
+				});
+			}
+		} finally {
+			await rm(profile.home, { recursive: true, force: true });
+		}
+	},
+	105_000,
 );
