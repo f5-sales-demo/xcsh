@@ -9,147 +9,150 @@ sidebar:
 head:
   - tag: style
     content: |
-      main:has(.landing-hero) > .content-panel:first-of-type { padding-block-end: .5rem; }
-      main:has(.landing-hero) > .content-panel:first-of-type + .content-panel { border-top: 0; padding-block-start: 0; }
-      .landing-hero { display: grid; gap: clamp(2rem, 4vw, 4rem); grid-template-columns: minmax(0, 1fr) minmax(18rem, 35rem); align-items: center; margin-block: .75rem 2rem; }
-      .landing-hero__content, .landing-hero__image, .landing-installer, .landing-installer .expressive-code, .landing-command { min-width: 0; }
+      .landing-installer, .landing-installer .expressive-code { min-width: 0; }
       h1#_top { max-width: 13ch; margin-block-end: 0; text-wrap: balance; }
       .landing-hero__lede { max-width: 42rem; color: var(--sl-color-gray-2); font-size: var(--sl-text-lg); }
-      .landing-installer { margin-block: 0 4rem; padding: clamp(1rem, 2vw, 1.5rem); border: 1px solid var(--sl-color-gray-5); border-radius: .75rem; background: var(--sl-color-bg-nav); }
-      .landing-installer h2 { margin: 0; font-size: var(--sl-text-lg); }
+      .landing-installer { margin-block: 1rem; padding: clamp(1rem, 2vw, 1.5rem); border: 1px solid var(--sl-color-gray-5); border-radius: .75rem; background: var(--sl-color-bg-nav); }
       .landing-installer p { margin-block: .5rem 0; }
       .landing-installer pre { max-width: 100%; overflow-x: auto; }
-      .landing-installer .expressive-code .ec-line .code { padding-inline-end: 3.5rem; white-space: pre; overflow-wrap: normal; }
+      .landing-installer .expressive-code .ec-line .code { padding-inline-end: 3.5rem; }
       .landing-installer .expressive-code .copy button { opacity: 1; }
-      .landing-hero__image { margin: 0; }
+      .landing-hero__image { max-width: 42rem; margin: 1.5rem auto; }
       .landing-hero__image img { display: block; width: 100%; height: auto; aspect-ratio: 1442 / 1268; object-fit: contain; filter: drop-shadow(0 1rem 2.5rem color-mix(in srgb, var(--sl-color-accent) 28%, transparent)); }
       .landing-grid { display: grid; gap: 1rem; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-block: 1.5rem; }
       .landing-explore { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       details.landing-disclosure { margin-block: 1rem 0; padding: .75rem 1rem; border: 1px solid var(--sl-color-gray-5); border-radius: .5rem; background: var(--sl-color-bg-nav); }
       details.landing-disclosure summary { cursor: pointer; font-weight: 600; }
-      :is(.landing-hero, .landing-installer, .landing-grid, .landing-disclosure) :is(a, button, summary):focus-visible { outline: 2px solid var(--sl-color-accent-high); outline-offset: 3px; }
-      @media (max-width: 50rem) { .landing-hero { grid-template-columns: minmax(0, 1fr); gap: 2rem; margin-block: .5rem 2rem; } .landing-installer { margin-block-end: 3rem; padding: 1rem; } .landing-grid { grid-template-columns: minmax(0, 1fr); } }
+      :is(.landing-installer, .landing-grid, .landing-disclosure) :is(a, button, summary):focus-visible { outline: 2px solid var(--sl-color-accent-high); outline-offset: 3px; }
+      @media (max-width: 50rem) { .landing-installer { padding: 1rem; } .landing-grid { grid-template-columns: minmax(0, 1fr); } }
 ---
 
-import { Aside, Card, LinkCard, TabItem, Tabs } from '@astrojs/starlight/components';
+import { Card, LinkCard, TabItem, Tabs } from '@astrojs/starlight/components';
 
-<section class="landing-hero" aria-labelledby="_top">
-  <div class="landing-hero__content">
-    <p class="landing-hero__lede">An AI-native terminal assistant for engineering, automation, and reviewable F5 Distributed Cloud workflows.</p>
-    <p>xcsh is an independent open-source project derived from pi/pi-mono, specialized for F5 Distributed Cloud workflows; it is not an F5 product.</p>
-  </div>
-
-  <figure class="landing-hero__image">
-    <img src="/xcsh/images/xcsh-ghostty-terminal.png" width="1442" height="1268" alt="xcsh running in a Ghostty terminal with the model selector, prompt, and session status visible." />
-  </figure>
-</section>
-
-<section class="landing-installer" aria-labelledby="install-xcsh">
+<p class="landing-hero__lede">xcsh is an AI assistant for your terminal that helps you work with code and automate F5 Distributed Cloud tasks.</p>
 
 ## Install xcsh
 
-  <p>Universal installer for macOS and Linux.</p>
+Choose your platform to install the [latest release](https://github.com/f5-sales-demo/xcsh/releases/latest).
 
-  ```bash
-  curl -fsSL https://raw.githubusercontent.com/f5-sales-demo/xcsh/main/scripts/install.sh | sh
-  ```
+<div class="landing-installer">
 
-  <p>
-    It installs the latest prebuilt release and a schema-v2 provenance receipt into <code>~/.local/bin</code>.
-    The native addons are embedded in the executable.
-  </p>
-  <p>
-    On Linux, the installer also retains the published SHA-256 checksums and build provenance,
-    and verifies them before running or replacing the binary.
-    A failed download, validation, or replacement restores the previous installation.
-  </p>
-  <p>
-    The binary installer requires cURL, <code>jq</code>, and <code>sha256sum</code> or <code>shasum</code>.
-    This is the only channel that <code>xcsh self-update</code> replaces in process.
-    Need a managed or platform-specific channel? Compare the <a href="#installation-options">installation options</a>.
-  </p>
-</section>
+<Tabs>
+<TabItem label="macOS">
 
-## What xcsh helps you do
+With [Homebrew](https://brew.sh/), install the signed and notarized cask.
 
-<div class="landing-grid landing-capabilities">
-  <Card title="Agentic terminal work" icon="terminal">
-    Run interactive or print-mode prompts, inspect files, use tools, and keep durable session history when the task needs it. [Learn the agent loop](/xcsh/en/use-xcsh/agent-loop/).
-  </Card>
-  <Card title="Reviewable F5 Distributed Cloud workflows" icon="document">
-    Discover schemas, validate manifests, and inspect proposed differences before an authorized resource change. [Use resource workflows](/xcsh/en/f5-distributed-cloud/).
-  </Card>
-  <Card title="Extensible automation" icon="puzzle">
-    Add headless workflows, custom tools, skills, or plugins when built-in commands are not enough. [Automate and extend](/xcsh/en/automate-extend/).
-  </Card>
-</div>
-These workflows start with a working executable; choose another channel only when the universal installer is not the right fit.
-
-## Installation options
-
-Use one channel for install and upgrades. Mixing package-manager and standalone installations can leave more than one `xcsh` on `PATH`; the universal installer above is not repeated here.
-
-<Tabs syncKey="install-platform">
-<TabItem label="macOS" icon="seti:apple">
-Install the signed and notarized macOS archive through the Homebrew cask. The cask preserves the released executable and native addon byte for byte and does not require `sudo`:
-
-```bash
+```bash wrap
 brew install --cask f5-sales-demo/tap/xcsh
 ```
 
-<details class="landing-disclosure">
-<summary>Upgrade or remove</summary>
-
-Upgrade with `brew upgrade --cask f5-sales-demo/tap/xcsh`. Remove the cask with `brew uninstall --cask xcsh`. `xcsh self-update` reports the tap-qualified command but never invokes Homebrew. These commands preserve configuration, credentials, and sessions under `~/.xcsh`.
-</details>
-
-<Aside type="caution" title="Clean break from the historical package cask">
-Before installing this cask on a Mac that received an earlier xcsh package,
-uninstall both old Homebrew entries (`brew uninstall --formula xcsh` and
-`brew uninstall --cask xcsh`). Then have MDM forget the `com.f5.xcsh` receipt
-and remove only the package-owned `/usr/local/bin/xcsh` and
-`/Library/Application Support/xcsh` payload. Do not remove `~/.xcsh`. The signed
-and stapled `.pkg` release assets remain available only for direct MDM
-deployment.
-</Aside>
 </TabItem>
+<TabItem label="Linux">
 
-<TabItem label="Ubuntu or Debian" icon="seti:ubuntu">
-The signed apt repository supports amd64 and arm64 and follows normal system upgrades:
+On x64 or ARM64, make sure you have cURL, `jq`, and either `sha256sum` or `shasum`.
+This is also the recommended installer for Ubuntu and Debian.
 
-```bash
-sudo install -d -m 0755 /etc/apt/keyrings
-curl -fsSL https://f5-sales-demo.github.io/apt-repo/f5xc-archive-keyring.gpg \
-  | sudo tee /etc/apt/keyrings/f5xc-archive-keyring.gpg >/dev/null
-echo "deb [arch=amd64,arm64 signed-by=/etc/apt/keyrings/f5xc-archive-keyring.gpg] https://f5-sales-demo.github.io/apt-repo stable main" \
-  | sudo tee /etc/apt/sources.list.d/f5xc.list
-sudo apt-get update && sudo apt-get install xcsh
+```bash wrap
+curl -fsSL https://raw.githubusercontent.com/f5-sales-demo/xcsh/main/scripts/install.sh | sh
 ```
 
-<details class="landing-disclosure">
-<summary>Upgrade or remove</summary>
+If your shell cannot find `xcsh`, add `~/.local/bin` to your `PATH`.
 
-Upgrade with `sudo apt-get update && sudo apt-get install --only-upgrade xcsh`. Remove the package with `sudo apt-get remove xcsh`. `xcsh self-update` reports this command when `dpkg-query` proves that package `xcsh` owns the running executable; it never invokes apt.
-</details>
 </TabItem>
+<TabItem label="Windows x64">
 
-<TabItem label="Windows" icon="seti:windows">
-Run the PowerShell installer, then restart the terminal so its user `PATH` refreshes:
+Run this command in PowerShell, then restart your terminal to refresh its `PATH`.
+For sessions that run tools, install Git Bash from [Git for Windows](https://git-scm.com/download/win).
 
-```powershell
+```powershell wrap
 irm https://raw.githubusercontent.com/f5-sales-demo/xcsh/main/scripts/install.ps1 | iex
 ```
 
-It installs `xcsh.exe` and its schema-v2 provenance receipt to `%LOCALAPPDATA%\\xcsh`; the native addon is embedded. **Bash is required for tool-backed sessions.** Install Git for Windows, WSL, Cygwin, or MSYS2; set `shellPath` in `%USERPROFILE%\\.xcsh\\agent\\settings.json` when Bash is elsewhere.
+</TabItem>
+</Tabs>
+
+</div>
+
+<span id="verification" aria-hidden="true"></span>
+
+## Verify installation
+
+<span id="verify-the-active-installation" aria-hidden="true"></span>
+
+In your terminal, run `xcsh --version` to check that it prints a version, then run `xcsh` to open the interactive prompt.
+
+```bash
+xcsh --version
+xcsh
+```
+
+<span id="authentication" aria-hidden="true"></span>
+
+## Authenticate a provider
+
+You need a model provider account for your first prompt. F5 Distributed Cloud credentials are only needed for live tenant commands.
+
+At the xcsh prompt, enter `/login`, choose a provider, and follow its sign-in steps. Choose a model when prompted.
+
+```text
+/login
+```
+
+If you use an API key, follow the [model authentication instructions](/xcsh/en/getting-started/model-authentication/#which-authentication-method-should-i-choose).
+
+## Quickstart
+
+At the xcsh prompt, send this message.
+
+```text
+Reply with only: xcsh is ready
+```
+
+If you see `xcsh is ready`, your selected model is responding. If the prompt fails, reopen `/login`
+and confirm the selected model is available to your account. Continue with the
+[interactive terminal UI guide](/xcsh/en/use-xcsh/interactive-tui/).
+
+## Installation options
+
+Use one installation channel and its matching upgrade procedure. On Ubuntu and Debian, choose
+the **Linux** tab under [Install xcsh](#install-xcsh).
 
 <details class="landing-disclosure">
-<summary>Upgrade or remove</summary>
+<summary>Standalone installer on macOS</summary>
 
-Re-run the installer to upgrade. `xcsh self-update` reports the PowerShell installer command but does not replace a Windows installer-owned executable. To uninstall, remove `%LOCALAPPDATA%\\xcsh` and its entry from the user `PATH`.
+The standalone installer also supports macOS. It requires cURL, `jq`, and either
+`sha256sum` or `shasum`, and installs to `~/.local/bin`.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/f5-sales-demo/xcsh/main/scripts/install.sh | sh
+```
+
 </details>
-</TabItem>
 
-<TabItem label="Container" icon="seti:docker">
+<details class="landing-disclosure">
+<summary>Upgrade, remove, or migrate an installation</summary>
+
+Run `xcsh self-update --check` to identify the active channel and check for updates.
+
+- **Homebrew**. Upgrade with `brew upgrade --cask f5-sales-demo/tap/xcsh`. Remove with
+  `brew uninstall --cask xcsh`. These commands preserve configuration, credentials, and
+  sessions under `~/.xcsh`.
+- **Standalone**. Run `xcsh self-update` to upgrade. If you have an older schema-v1 receipt,
+  rerun the installer once before using self-update. To remove the standalone installation,
+  delete its `xcsh` executable, adjacent `xcsh-install.json` receipt, and any matching Linux
+  checksum and provenance files from its install directory.
+- **Windows**. Rerun the PowerShell installer to upgrade. To uninstall, remove
+  `%LOCALAPPDATA%\xcsh` and its entry from your user `PATH`.
+- **Legacy macOS package**. Before switching to the cask, remove any old Homebrew formula and cask
+  entries with `brew uninstall --formula xcsh` and `brew uninstall --cask xcsh`. For an older MDM
+  package, have your administrator forget the `com.f5.xcsh` receipt and remove only the package-owned
+  `/usr/local/bin/xcsh` and `/Library/Application Support/xcsh` payload. Keep `~/.xcsh`.
+  The signed and stapled `.pkg` release assets are available for direct MDM deployment.
+
+</details>
+
+### Containers
+
 Run the latest multi-architecture marketplace image with persistent private state and an explicit workspace.
 [Open the complete container guide](/xcsh/en/integrations-deployment/containers/) for first launch, model setup, configuration import, and service authentication.
 
@@ -180,19 +183,25 @@ Continue with the [Docker procedure](/xcsh/en/integrations-deployment/containers
 
 Pull `latest` again to upgrade, then restart using the same state. Remove an unused image with `docker image rm IMAGE` or `podman image rm IMAGE`. See [state and removal](/xcsh/en/integrations-deployment/containers/#how-do-i-upgrade-roll-back-or-remove-the-container) before deleting private data.
 </details>
-</TabItem>
 
-<TabItem label="Packages and source" icon="seti:config">
-Use a JavaScript package or a source/ref install when you need a toolchain or an unreleased ref. Source installs require Git and Bun 1.4.2 or newer:
+### Packages and source
+
+Choose Bun or npm to install the published package.
 
 ```bash
 bun install --global @f5-sales-demo/xcsh
+```
+
+```bash
 npm install --global @f5-sales-demo/xcsh
+```
+
+To install from source, use Git and Bun 1.4.5 or newer. Replace `vX.Y.Z` with the tag or commit you want to install.
+
+```bash
 curl -fsSL https://raw.githubusercontent.com/f5-sales-demo/xcsh/main/scripts/install.sh \
   | sh -s -- --source --ref vX.Y.Z
 ```
-
-The explicit `--source` and `--ref` arguments select a reproducible source install.
 
 <details class="landing-disclosure">
 <summary>Upgrade or remove</summary>
@@ -204,79 +213,38 @@ manager. Remove the package with `bun remove --global @f5-sales-demo/xcsh` or
 `npm uninstall --global @f5-sales-demo/xcsh`; re-run the source command at a new
 ref to replace that unsupported development channel.
 </details>
-</TabItem>
-</Tabs>
 
-Run `xcsh self-update --check` for a read-only version and installation-channel report. A direct MDM package remains organization-managed. Missing, stale, spoofed, or conflicting provenance is blocked without downloading, invoking a package manager, or changing the executable; reinstall through the documented channel instead of mixing installers.
+## What xcsh helps you do
 
-<Aside type="caution" title="Standalone receipt schema v2">
-Standalone installations with an older schema-v1 receipt must run the documented installer once before using `xcsh self-update`. There is no compatibility parser or automatic receipt migration. A successful self-update advances the executable and adjacent receipt together and restores both if the transaction fails.
-</Aside>
+xcsh is an independent open-source project derived from pi/pi-mono and specialized for
+F5 Distributed Cloud workflows.
 
-Whichever installation channel you choose, open xcsh next.
-
-<span id="verification" aria-hidden="true"></span>
-
-## Verify installation
-
-<span id="verify-the-active-installation" aria-hidden="true"></span>
-
-Start the interactive terminal UI:
-
-<div class="landing-command">
-
-```bash
-xcsh
-```
-
+<div class="landing-grid landing-capabilities">
+  <Card title="Agentic terminal work" icon="terminal">
+    Run interactive or print-mode prompts, inspect files, use tools, and keep durable session history when the task needs it. [Learn the agent loop](/xcsh/en/use-xcsh/agent-loop/).
+  </Card>
+  <Card title="Reviewable F5 Distributed Cloud workflows" icon="document">
+    Discover schemas, validate manifests, and inspect proposed differences before an authorized resource change. [Use resource workflows](/xcsh/en/f5-distributed-cloud/).
+  </Card>
+  <Card title="Extensible automation" icon="puzzle">
+    Add headless workflows, custom tools, skills, or plugins when built-in commands are not enough. [Automate and extend](/xcsh/en/automate-extend/).
+  </Card>
 </div>
 
-When the xcsh prompt appears, connect a model provider from inside the TUI.
+<figure class="landing-hero__image">
+  <img src="/xcsh/images/xcsh-ghostty-terminal.png" width="1442" height="1268" loading="lazy" alt="xcsh running in a Ghostty terminal with the model selector, prompt, and session status visible." />
+</figure>
 
-<span id="authentication" aria-hidden="true"></span>
-
-## Authenticate a provider
-
-At the xcsh prompt, open the provider picker:
-
-<div class="landing-command">
-
-```text
-/login
-```
-
-</div>
-
-Choose a provider and follow its sign-in flow. You can also enter `/login PROVIDER` to open a known provider directly. Keep credentials in the provider-supported environment or subscription login—never in a prompt or committed settings file. See [model authentication](/xcsh/en/getting-started/model-authentication/) for provider-specific options.
+<details class="landing-disclosure">
+<summary>ChatGPT subscription context settings</summary>
 
 GPT-6 Luna, Sol, and Sol 6.1 use a 272K-token context window by default for ChatGPT subscription
 sessions. Open `/settings` and select **Providers** to choose Standard, Codex maximum, or Provider
 maximum context. Codex maximum is 872K, and each route remains clamped to its advertised input
 ceiling. Internal LiteLLM GPT routes use the same 272K default independently. Direct API pricing
-above 272K input applies to the whole request; subscription usage is reported separately.
+above 272K input applies to the whole request. Subscription usage is reported separately.
 
-After sign-in selects a model, stay in the TUI and send a small first prompt.
-
-## Quickstart
-
-At the xcsh prompt, enter:
-
-<div class="landing-command">
-
-```text
-Reply with only: xcsh is ready
-```
-
-</div>
-
-A matching response confirms the installation, provider, and selected model are working together
-without granting a tool any file or network side effect. If it fails, verify the active executable
-with `command -v xcsh`, reopen `/login`, and confirm the selected model is available to that
-account. Next, learn the [interactive TUI](/xcsh/en/use-xcsh/interactive-tui/) or choose a [context and
-namespace](/xcsh/en/f5-distributed-cloud/contexts-namespaces/) before an authorized F5 Distributed Cloud
-change.
-
-From here, continue with the documentation path that matches your goal.
+</details>
 
 <span id="exploration" aria-hidden="true"></span>
 
