@@ -2124,7 +2124,7 @@
       ]
     },
     {
-      "audience": "xcsh users",
+      "audience": "New xcsh users and users choosing an installation channel",
       "classification": "landing",
       "evidence": [
         "browser-build",
@@ -2135,7 +2135,8 @@
         "legacy-enrichment",
         "production-build-20260916",
         "source-authority",
-        "container-instructions-20261017"
+        "container-instructions-20261017",
+        "first-install-linux-25.9.0"
       ],
       "headings": [
         {
@@ -2147,11 +2148,12 @@
             "legacy-build-browser",
             "legacy-enrichment",
             "production-build-20260916",
-            "source-authority"
+            "source-authority",
+            "first-install-linux-25.9.0"
           ],
           "legacyConceptIds": [],
-          "purpose": "Provide the default copyable installation path beside the product introduction.",
-          "readerQuestion": "How do I install xcsh on macOS or Linux?",
+          "purpose": "Show one recommended install command per platform with its requirements.",
+          "readerQuestion": "Which installer should I run on macOS, Linux, or Windows x64?",
           "text": "Install xcsh"
         },
         {
@@ -2163,44 +2165,12 @@
             "legacy-build-browser",
             "legacy-enrichment",
             "production-build-20260916",
-            "source-authority"
-          ],
-          "legacyConceptIds": [],
-          "purpose": "Explain terminal work, reviewable F5 workflows, and extensible automation before setup choices.",
-          "readerQuestion": "What can xcsh help me accomplish?",
-          "text": "What xcsh helps you do"
-        },
-        {
-          "evidence": [
-            "browser-build",
-            "candidate-cli",
-            "install-channels-20260916",
-            "installed-release",
-            "legacy-build-browser",
-            "legacy-enrichment",
-            "production-build-20260916",
             "source-authority",
-            "container-instructions-20261017"
+            "first-install-linux-25.9.0"
           ],
           "legacyConceptIds": [],
-          "purpose": "Present platform and package alternatives, including channel-specific upgrades and removal.",
-          "readerQuestion": "Which installation channel fits my platform and lifecycle?",
-          "text": "Installation options"
-        },
-        {
-          "evidence": [
-            "browser-build",
-            "candidate-cli",
-            "install-channels-20260916",
-            "installed-release",
-            "legacy-build-browser",
-            "legacy-enrichment",
-            "production-build-20260916",
-            "source-authority"
-          ],
-          "legacyConceptIds": [],
-          "purpose": "Open the interactive terminal UI before provider setup.",
-          "readerQuestion": "How do I start xcsh and confirm the TUI opens?",
+          "purpose": "Confirm that xcsh resolves on PATH and launches before model setup.",
+          "readerQuestion": "How do I check the installed version and open the xcsh prompt?",
           "text": "Verify installation"
         },
         {
@@ -2215,7 +2185,7 @@
             "source-authority"
           ],
           "legacyConceptIds": [],
-          "purpose": "Introduce the /login flow and credential boundary before the first prompt.",
+          "purpose": "Show where to sign in, where to set up an API key, and when tenant credentials are needed.",
           "readerQuestion": "How do I connect a model provider from the xcsh TUI?",
           "text": "Authenticate a provider"
         },
@@ -2231,8 +2201,8 @@
             "source-authority"
           ],
           "legacyConceptIds": [],
-          "purpose": "Prove the executable and model route without granting tool side effects.",
-          "readerQuestion": "How do I run a bounded first prompt?",
+          "purpose": "Provide a short prompt and the expected model response.",
+          "readerQuestion": "How do I confirm my selected model can answer a prompt?",
           "text": "Quickstart"
         },
         {
@@ -2244,14 +2214,22 @@
             "legacy-build-browser",
             "legacy-enrichment",
             "production-build-20260916",
-            "source-authority"
+            "source-authority",
+            "container-instructions-20261017"
           ],
-          "legacyConceptIds": [
-            "lc-bd4c386fa2a16e57"
+          "legacyConceptIds": [],
+          "purpose": "Explain how to choose and maintain an installation channel after the first prompt.",
+          "readerQuestion": "Which installation channel fits my platform and lifecycle?",
+          "text": "Installation options"
+        },
+        {
+          "text": "Containers",
+          "readerQuestion": "Where do I start if I prefer a container?",
+          "purpose": "Link to the container guide for first launch, persistent state, and credentials.",
+          "evidence": [
+            "container-instructions-20261017"
           ],
-          "purpose": "Route readers to task-oriented documentation and catalog context.",
-          "readerQuestion": "Where should I go after xcsh is working?",
-          "text": "Explore by goal"
+          "legacyConceptIds": []
         },
         {
           "text": "Podman",
@@ -2286,14 +2264,59 @@
             "container-instructions-20261017"
           ],
           "legacyConceptIds": []
+        },
+        {
+          "text": "Packages and source",
+          "readerQuestion": "How do I install xcsh with Bun, npm, or a source ref?",
+          "purpose": "Show the package commands and the explicit source-ref install path.",
+          "evidence": [
+            "install-channels-20260916",
+            "source-authority"
+          ],
+          "legacyConceptIds": []
+        },
+        {
+          "evidence": [
+            "browser-build",
+            "candidate-cli",
+            "install-channels-20260916",
+            "installed-release",
+            "legacy-build-browser",
+            "legacy-enrichment",
+            "production-build-20260916",
+            "source-authority"
+          ],
+          "legacyConceptIds": [],
+          "purpose": "Explain terminal work, reviewable F5 workflows, and extensible automation after setup.",
+          "readerQuestion": "What can xcsh help me accomplish?",
+          "text": "What xcsh helps you do"
+        },
+        {
+          "evidence": [
+            "browser-build",
+            "candidate-cli",
+            "install-channels-20260916",
+            "installed-release",
+            "legacy-build-browser",
+            "legacy-enrichment",
+            "production-build-20260916",
+            "source-authority"
+          ],
+          "legacyConceptIds": [
+            "lc-bd4c386fa2a16e57"
+          ],
+          "purpose": "Route readers to task-oriented documentation and catalog context.",
+          "readerQuestion": "Where should I go after xcsh is working?",
+          "text": "Explore by goal"
         }
       ],
       "path": "docs/en/index.mdx",
-      "purpose": "Introduce xcsh, provide the canonical installation and quickstart, and route readers by goal.",
-      "readerNeed": "xcsh: Independent open-source agentic shell for terminal work and F5 Distributed Cloud workflows.",
+      "purpose": "Take readers from a platform installer to a first model response before presenting alternate channels and maintenance.",
+      "readerNeed": "How do I install xcsh for my platform, connect a model provider, and get a response?",
       "sourceAuthority": [
         "packages/coding-agent/src/cli.ts",
         "scripts/install.sh",
+        "scripts/install.ps1",
         ".github/workflows/release-reconcile.yml"
       ]
     },
