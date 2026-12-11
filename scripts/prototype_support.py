@@ -486,8 +486,8 @@ def sign(file: PathLike, config: Json, entitlements: PathLike | None = None) -> 
 
 def verify_signature(
     file: PathLike, entitlements: bool = False, runtime: bool = True
-) -> None:
-    """Require the expected signing team, timestamp and entitlements."""
+) -> str:
+    """Require the expected signing team, timestamp and entitlements and return the publisher."""
     run(["codesign", "--verify", "--strict", file])
     result = subprocess.run(  # noqa: S603 - Read-only inspection of the selected payload.
         ["/usr/bin/codesign", "--display", "--verbose=4", str(file)],
@@ -495,9 +495,12 @@ def verify_signature(
         check=True,
     )
     details = (result.stdout + result.stderr).decode()
+    publisher = re.search(
+        r"^Authority=(Developer ID Application: .+)$", details, re.MULTILINE
+    )
     if (
         f"TeamIdentifier={TEAM}" not in details
-        or "Authority=Developer ID Application:" not in details
+        or publisher is None
         or not re.search(
             r"^Timestamp=(?!none\s*$).+", details, re.MULTILINE | re.IGNORECASE
         )
@@ -525,6 +528,7 @@ def verify_signature(
         )
         if keys != expected:
             _abort(ValueError, "Prototype signature entitlements differ from policy")
+    return publisher.group(1)
 
 
 def notarize(file: PathLike, config: Json, evidence: PathLike) -> str:
