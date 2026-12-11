@@ -153,6 +153,7 @@ interface BuiltinSlashCommandSpec extends BuiltinSlashCommand {
 
 export interface BuiltinSlashCommandRuntime {
 	ctx: InteractiveModeContext;
+	historyCwd?: string;
 	submittedDraft?: import("../modes/components/image-draft").ImageDraftSnapshot;
 	handleBackgroundCommand: () => void;
 }
@@ -1015,7 +1016,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		],
 		allowArgs: true,
 		handle: async (command, runtime) => {
-			runtime.ctx.editor.addToHistory(command.text);
+			runtime.ctx.editor.addToHistory(command.text, runtime.historyCwd);
 			runtime.ctx.editor.setText("");
 			await runtime.ctx.handleSSHCommand(command.text);
 		},
@@ -2025,7 +2026,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		},
 		handle: async (command, runtime) => {
 			const { handleResourceCommand } = await import("./resource-commands");
-			await handleResourceCommand("apply", command, runtime.ctx);
+			await handleResourceCommand("apply", command, runtime.ctx, runtime.historyCwd);
 		},
 	},
 	{
@@ -2038,7 +2039,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		},
 		handle: async (command, runtime) => {
 			const { handleResourceCommand } = await import("./resource-commands");
-			await handleResourceCommand("create", command, runtime.ctx);
+			await handleResourceCommand("create", command, runtime.ctx, runtime.historyCwd);
 		},
 	},
 	{
@@ -2056,7 +2057,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		},
 		handle: async (command, runtime) => {
 			const { handleResourceCommand } = await import("./resource-commands");
-			await handleResourceCommand("delete", command, runtime.ctx);
+			await handleResourceCommand("delete", command, runtime.ctx, runtime.historyCwd);
 		},
 	},
 	{
@@ -2074,7 +2075,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		},
 		handle: async (command, runtime) => {
 			const { handleResourceCommand } = await import("./resource-commands");
-			await handleResourceCommand("describe", command, runtime.ctx);
+			await handleResourceCommand("describe", command, runtime.ctx, runtime.historyCwd);
 		},
 	},
 	{
@@ -2087,7 +2088,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		},
 		handle: async (command, runtime) => {
 			const { handleResourceCommand } = await import("./resource-commands");
-			await handleResourceCommand("diff", command, runtime.ctx);
+			await handleResourceCommand("diff", command, runtime.ctx, runtime.historyCwd);
 		},
 	},
 	{
@@ -2105,7 +2106,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		},
 		handle: async (command, runtime) => {
 			const { handleResourceCommand } = await import("./resource-commands");
-			await handleResourceCommand("get", command, runtime.ctx);
+			await handleResourceCommand("get", command, runtime.ctx, runtime.historyCwd);
 		},
 	},
 	{
@@ -2123,7 +2124,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		},
 		handle: async (command, runtime) => {
 			const { handleExportResourceCommand } = await import("./export-command");
-			await handleExportResourceCommand(command, runtime.ctx);
+			await handleExportResourceCommand(command, runtime.ctx, runtime.historyCwd);
 		},
 	},
 	{
@@ -2203,7 +2204,10 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 				subcommand === "add" ||
 				(subcommand === "env" && /^(?:env\s+)?(?:set|add)\b/i.test(command.args.trim())) ||
 				/^[A-Za-z_][A-Za-z0-9_]*=/.test(command.args.trim());
-			runtime.ctx.editor.addToHistory(mayContainCredential ? `/context ${subcommand || "change"}` : command.text);
+			runtime.ctx.editor.addToHistory(
+				mayContainCredential ? `/context ${subcommand || "change"}` : command.text,
+				runtime.historyCwd,
+			);
 			runtime.ctx.editor.setText("");
 			const { ContextCommandController } = await import("../modes/controllers/context-command-controller");
 			const controller = new ContextCommandController(runtime.ctx);
@@ -2234,7 +2238,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 			},
 		],
 		handle: async (command, runtime) => {
-			runtime.ctx.editor.addToHistory(command.text);
+			runtime.ctx.editor.addToHistory(command.text, runtime.historyCwd);
 			runtime.ctx.editor.setText("");
 			const { handleRouteCommand } = await import("../routing/commands");
 			const args = command.args ? command.args.split(/\s+/) : ["status"];

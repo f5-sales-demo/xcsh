@@ -273,6 +273,7 @@ export class InputController {
 
 	setupEditorSubmitHandler(): void {
 		this.ctx.editor.onSubmit = async (text: string) => {
+			const historyCwd = this.ctx.editor.historyScope?.cwd;
 			const submittedSession = this.ctx.sessionManager?.getSessionId?.();
 			const snapshot = this.ctx.imageDraft
 				? (this.ctx.editor.takeSubmittedSnapshot() ?? this.ctx.editor.getSnapshot())
@@ -312,6 +313,7 @@ export class InputController {
 				const slashResult = await executeBuiltinSlashCommand(text, {
 					ctx: this.ctx,
 					submittedDraft: originalDraft,
+					historyCwd,
 					handleBackgroundCommand: () => this.handleBackgroundCommand(),
 				});
 				if (slashResult === true) {
@@ -371,7 +373,7 @@ export class InputController {
 					const args = spaceIndex === -1 ? "" : text.slice(spaceIndex + 1).trim();
 					const skillPath = this.ctx.skillCommands?.get(commandName);
 					if (skillPath) {
-						this.ctx.editor.addToHistory(text);
+						this.ctx.editor.addToHistory(text, historyCwd);
 						if (!originalDraft) this.ctx.editor.setText("");
 						try {
 							const content = await Bun.file(skillPath).text();
@@ -416,7 +418,7 @@ export class InputController {
 							else this.ctx.editor.setText(text);
 							return;
 						}
-						this.ctx.editor.addToHistory(text);
+						this.ctx.editor.addToHistory(text, historyCwd);
 						await this.ctx.handleBashCommand(command, isExcluded);
 						this.ctx.isBashMode = false;
 						this.ctx.updateEditorBorderColor();
@@ -435,7 +437,7 @@ export class InputController {
 							else this.ctx.editor.setText(text);
 							return;
 						}
-						this.ctx.editor.addToHistory(text);
+						this.ctx.editor.addToHistory(text, historyCwd);
 						await this.ctx.handlePythonCommand(code, isExcluded);
 						this.ctx.isPythonMode = false;
 						this.ctx.updateEditorBorderColor();
@@ -461,14 +463,14 @@ export class InputController {
 						if (prepared) await this.restoreImageDraft(prepared.draft);
 						return;
 					}
-					this.ctx.queueCompactionMessage(text, "steer");
+					this.ctx.queueCompactionMessage(text, "steer", historyCwd);
 					return;
 				}
 
 				// If streaming, use prompt() with steer behavior
 				// This handles extension commands (execute immediately), prompt template expansion, and queueing
 				if (this.ctx.session.isStreaming) {
-					this.ctx.editor.addToHistory(text);
+					this.ctx.editor.addToHistory(text, historyCwd);
 					if (!originalDraft) this.ctx.editor.setText("");
 					const images = inputImages && inputImages.length > 0 ? [...inputImages] : undefined;
 					this.ctx.pendingImages = [];
@@ -506,7 +508,7 @@ export class InputController {
 
 					this.ctx.onInputCallback(submission);
 				}
-				this.ctx.editor.addToHistory(text);
+				this.ctx.editor.addToHistory(text, historyCwd);
 			} catch (error) {
 				if (queuedInput) this.ctx.removeQueuedImageDraft?.(queuedInput);
 				if (prepared && !queuedInput?.accepted) {
@@ -578,6 +580,7 @@ export class InputController {
 	/** Send editor text as a follow-up message (queued behind current stream). */
 	async handleFollowUp(): Promise<void> {
 		if (this.ctx.editor.disableSubmit) return;
+		const historyCwd = this.ctx.editor.historyScope?.cwd;
 		if (!this.ctx.hasActiveLlmProvider()) {
 			this.ctx.showWarning(t("gate.noProviderBlock"));
 			return;
@@ -586,10 +589,10 @@ export class InputController {
 			const text = this.ctx.editor.getText().trim();
 			if (!text) return;
 			if (this.ctx.session.isCompacting) {
-				this.ctx.queueCompactionMessage(text, "followUp");
+				this.ctx.queueCompactionMessage(text, "followUp", historyCwd);
 				return;
 			}
-			this.ctx.editor.addToHistory(text);
+			this.ctx.editor.addToHistory(text, historyCwd);
 			this.ctx.editor.setText("");
 			await this.ctx.session.prompt(
 				text,
@@ -615,7 +618,7 @@ export class InputController {
 				this.ctx.showStatus("Retry after compaction to send images");
 				return;
 			}
-			this.ctx.queueCompactionMessage(text, "followUp");
+			this.ctx.queueCompactionMessage(text, "followUp", historyCwd);
 			return;
 		}
 		let prepared: PreparedImageDraft | undefined;
@@ -635,7 +638,7 @@ export class InputController {
 			};
 			this.ctx.registerQueuedImageDraft?.(queued);
 			await this.ctx.session.prompt(text, { streamingBehavior: "followUp", images: prepared?.images });
-			this.ctx.editor.addToHistory(text);
+			this.ctx.editor.addToHistory(text, historyCwd);
 			this.ctx.updatePendingMessagesDisplay();
 		} catch (error) {
 			if (queued) this.ctx.removeQueuedImageDraft?.(queued);

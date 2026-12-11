@@ -196,6 +196,7 @@ describe("SessionManager.moveTo", () => {
 		const identity = manager.getSessionId();
 		const oldFile = manager.getSessionFile()!;
 		const setCwd = vi.fn();
+		const setHistoryScope = vi.fn();
 		const refreshBaseSystemPrompt = vi.fn(async () => {
 			expect(manager.getCwd()).toBe(cwdB);
 		});
@@ -204,6 +205,7 @@ describe("SessionManager.moveTo", () => {
 			expect(getShellPwd()).toBe(cwdB);
 			expect(getProjectDir()).toBe(cwdB);
 			expect(setCwd).toHaveBeenLastCalledWith(cwdB);
+			expect(setHistoryScope).toHaveBeenLastCalledWith(fs.realpathSync(cwdB));
 			const reopened = await SessionManager.open(manager.getSessionFile()!);
 			expect(reopened.getSessionId()).toBe(identity);
 			expect(reopened.getCwd()).toBe(cwdB);
@@ -213,6 +215,7 @@ describe("SessionManager.moveTo", () => {
 			sessionManager: manager,
 			session: { isStreaming: false, refreshBaseSystemPrompt },
 			statusLine: { setCwd },
+			editor: { setHistoryScope },
 			updateEditorTopBorder: vi.fn(),
 			refreshSlashCommandState: refresh,
 			ui: { requestRender() {} },

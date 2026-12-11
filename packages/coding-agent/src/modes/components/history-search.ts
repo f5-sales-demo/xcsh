@@ -1,4 +1,5 @@
 import { Container, Input, type SgrMouseEvent, truncateToWidth } from "@f5-sales-demo/pi-tui";
+import { logger } from "@f5-sales-demo/pi-utils";
 import type { HistoryEntry, HistoryStorage } from "../../session/history-storage";
 import { matchesAppInterrupt } from "../utils/keybinding-matchers";
 import {
@@ -23,6 +24,7 @@ export class HistorySearchComponent extends Container {
 
 	constructor(
 		private readonly historyStorage: HistoryStorage,
+		private readonly cwd: string,
 		private readonly onSelect: (prompt: string) => void,
 		private readonly onCancel: () => void,
 	) {
@@ -58,7 +60,7 @@ export class HistorySearchComponent extends Container {
 			selected
 				? [
 						selected.prompt,
-						selected.cwd ? `Working directory: ${selected.cwd}` : "",
+						`Working directory: ${selected.cwd}`,
 						`Saved: ${new Date(selected.created_at * 1000).toISOString()}`,
 					]
 				: [],
@@ -131,9 +133,14 @@ export class HistorySearchComponent extends Container {
 
 	#updateResults(selectedIndex = 0): void {
 		const query = this.#searchInput.getValue().trim();
-		this.#results = query
-			? this.historyStorage.search(query, this.#resultLimit)
-			: this.historyStorage.getRecent(this.#resultLimit);
+		try {
+			this.#results = query
+				? this.historyStorage.search(this.cwd, query, this.#resultLimit)
+				: this.historyStorage.getRecent(this.cwd, this.#resultLimit);
+		} catch (error) {
+			this.#results = [];
+			logger.error("HistoryStorage search failed", { error: String(error) });
+		}
 		this.#selectedIndex = Math.max(0, Math.min(selectedIndex, this.#results.length - 1));
 	}
 }
