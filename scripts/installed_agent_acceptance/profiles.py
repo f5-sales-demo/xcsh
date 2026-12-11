@@ -130,6 +130,11 @@ def make_profile(
         if fixture.scenario == "missing-token" and name == "context-b":
             values.pop("apiToken")
         write_json(contexts / (name + ".json"), values)
+    if fixture.scenario == "automatic-startup":
+        local_contexts = cwd / ".xcsh/contexts"
+        local_contexts.mkdir(parents=True, mode=0o700)
+        write_json(local_contexts / "context-a.json", {"context": "context-a"})
+        (local_contexts / "active_context").write_text("context-a")
     pointer = contexts.parent / "active_context"
     if (
         not fixture.scenario.startswith("environment")

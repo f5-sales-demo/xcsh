@@ -20,6 +20,11 @@ tap="f5-sales-demo/tap"
 cask="${tap}/xcsh"
 brew_prefix=$(brew --prefix)
 caskroom=$(brew --caskroom)
+published_tap_commit=${PUBLISHED_TAP_COMMIT:-}
+if [[ -n "$published_tap_commit" && ! "$published_tap_commit" =~ ^[0-9a-f]{40}$ ]]; then
+  echo "::error::Published tap commit must be an exact Git commit SHA"
+  exit 1
+fi
 installed_link="${brew_prefix}/bin/xcsh"
 installed_root="${caskroom}/xcsh/${expected}"
 app_delivery=$(/usr/bin/python3 -c 'import re, sys; v=sys.argv[1]; assert re.fullmatch(r"\d+\.\d+\.\d+", v); print("true" if tuple(map(int,v.split("."))) >= (25,2,4) else "false")' "$expected")
@@ -241,6 +246,17 @@ for attempt in $(seq 1 "$max_attempts"); do
   echo "=== Homebrew cask install attempt ${attempt}/${max_attempts} ==="
   brew untap "$tap" >/dev/null 2>&1 || true
   brew tap "$tap"
+  if [[ -n "$published_tap_commit" ]]; then
+    tap_repo=$(brew --repo "$tap")
+    if [[ "$(git -C "$tap_repo" rev-parse --is-shallow-repository)" == true ]]; then
+      git -C "$tap_repo" fetch --unshallow origin main
+    fi
+    git -C "$tap_repo" merge-base --is-ancestor "$published_tap_commit" origin/main
+    git -C "$tap_repo" checkout --detach "$published_tap_commit"
+    cask_definition="$tap_repo/Casks/xcsh.rb"
+    grep -Fq "version \"$expected\"" "$cask_definition"
+    grep -Fq "\"$(sha256 "$archive")\"" "$cask_definition"
+  fi
   if brew install --cask "$cask"; then
     installed=$("$installed_link" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)
     if [[ "$installed" == "$expected" ]]; then
