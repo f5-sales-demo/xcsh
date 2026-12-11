@@ -49,6 +49,7 @@ class SessionList implements Component {
 	#hitRows: (number | undefined)[] = [];
 	#capacity = 4;
 	#scrollTop = 0;
+	#scrollPercent = 100;
 	onSelect?: (session: SessionInfo) => void;
 	onCancel?: () => void;
 	onDeleteRequest?: (session: SessionInfo) => void;
@@ -110,19 +111,47 @@ class SessionList implements Component {
 	invalidate(): void {}
 
 	renderViewport(width: number, rows: number, showCwd: boolean, roomy: boolean, expanded?: string): string[] {
-		const rowHeight = roomy ? 3 : 1;
-		const detailBudget = expanded ? Math.min(4, Math.floor(rows / 3)) : 0;
-		this.#capacity = Math.max(1, Math.floor((rows - detailBudget) / rowHeight));
-		const maxScroll = Math.max(0, this.#filteredSessions.length - this.#capacity);
-		const leading = Math.min(this.#scrollTop, this.#selectedIndex);
-		this.#scrollTop = Math.max(0, Math.min(maxScroll, Math.max(leading, this.#selectedIndex - this.#capacity + 1)));
+		this.#capacity = Math.max(1, rows);
 		this.#hitRows = [];
-		if (this.#filteredSessions.length === 0) {
-			return [theme.fg("muted", this.getQuery() ? "  No matching sessions" : "  No sessions in this scope")];
+		const total = this.#filteredSessions.length;
+		if (total === 0 || rows === 0) {
+			this.#scrollTop = 0;
+			this.#scrollPercent = 100;
+			return rows > 0
+				? [theme.fg("muted", this.getQuery() ? "  No matching sessions" : "  No sessions in this scope")]
+				: [];
 		}
-		const lines: string[] = [];
-		const end = Math.min(this.#filteredSessions.length, this.#scrollTop + this.#capacity);
-		for (let index = this.#scrollTop; index < end; index++) {
+
+		const rowHeight = roomy ? 3 : 1;
+		const separator = roomy ? 1 : 0;
+		const selected = this.selected();
+		const details =
+			selected && expanded === selected.path
+				? [selected.cwd, selected.allMessagesText || selected.firstMessage]
+						.map(sessionPickerText)
+						.filter(Boolean)
+						.flatMap(value => wrapTextWithAnsi(value, Math.max(1, width - 6)))
+						.slice(0, Math.min(4, Math.floor(rows / 3)))
+				: [];
+		const rowsFor = (count: number) => count * rowHeight - separator + details.length;
+		const available = (above: boolean) => Math.max(1, rows - Number(above) - Number(this.#selectedIndex + 1 < total));
+		this.#scrollTop = Math.min(this.#scrollTop, this.#selectedIndex);
+		if (rowsFor(this.#selectedIndex - this.#scrollTop + 1) > available(this.#scrollTop > 0)) {
+			const capacity = Math.max(1, Math.floor((available(true) + separator - details.length) / rowHeight));
+			this.#scrollTop = Math.max(this.#scrollTop, this.#selectedIndex - capacity + 1);
+		}
+		const above = this.#scrollTop > 0;
+		const remaining = rowsFor(total - this.#scrollTop);
+		const maxScroll = Math.max(0, rowsFor(total) - available(above));
+		this.#scrollPercent =
+			remaining <= available(above) || !maxScroll
+				? 100
+				: Math.round((100 * Math.min(maxScroll, this.#scrollTop * rowHeight)) / maxScroll);
+
+		const below = remaining > rows - Number(above);
+		const lines = above ? [theme.fg("muted", "  ↑ more")] : [];
+		const limit = Math.max(0, rows - Number(below));
+		for (let index = this.#scrollTop; index < total && lines.length < limit; index++) {
 			const session = this.#filteredSessions[index];
 			const selected = index === this.#selectedIndex;
 			const title = sessionPickerText(session.title || session.firstMessage || "Untitled session");
@@ -143,26 +172,21 @@ class SessionList implements Component {
 			} else {
 				lines.push(line);
 			}
-			if (expanded === session.path) {
-				const detail = [directory, sessionPickerText(session.allMessagesText || session.firstMessage)].filter(
-					Boolean,
-				);
-				lines.push(
-					...detail
-						.flatMap(value => wrapTextWithAnsi(value, Math.max(1, width - 6)))
-						.slice(0, detailBudget)
-						.map(value => theme.fg("muted", `    ${value}`)),
-				);
+			if (selected) {
+				lines.push(...details.map(value => theme.fg("muted", `    ${value}`)));
 			}
+		}
+		lines.length = Math.min(lines.length, limit);
+		if (below) {
+			while (lines.length < limit) lines.push("");
+			lines.push(theme.fg("muted", "  ↓ more"));
 		}
 		return lines;
 	}
 
 	viewportPosition(): string {
 		const total = this.#filteredSessions.length;
-		const maxScroll = Math.max(0, total - this.#capacity);
-		const percent = maxScroll === 0 ? 100 : Math.round((100 * this.#scrollTop) / maxScroll);
-		return ` ${total ? this.#selectedIndex + 1 : 0} / ${total} · ${percent}% `;
+		return ` ${total ? this.#selectedIndex + 1 : 0} / ${total} · ${this.#scrollPercent}% `;
 	}
 
 	jump(end: boolean): void {
@@ -567,28 +591,16 @@ export class SessionSelectorComponent extends Container implements MouseRoutable
 				: "─".repeat(width);
 		const resume = `${selectorKeys("confirm")}: ${this.#archived ? "restore" : "resume"}`;
 		const cancel = selectorCancelHint(query ? "clear search" : "start fresh");
-		const primary = [resume, cancel, "Ctrl+C: quit", "Tab: focus"];
-		const secondary = [
-			`Ctrl+O: ${this.#roomy ? "dense" : "comfy"}`,
-			"Ctrl+T: preview",
-			"Ctrl+E: expand",
-			"↑/↓: browse",
-		];
+		const archive = this.#onArchive && !this.#archived ? ["⌃A: archive"] : [];
+		const primary = [resume, ...archive, cancel, "⌃C: quit", "Tab: focus"];
+		const secondary = [`⌃O: ${this.#roomy ? "dense" : "comfy"}`, "⌃T: preview", "⌃E: expand", "↑/↓: browse"];
 		const option = "←/→: change option";
 		const hints =
-			width >= 72
-				? [
-						primary,
-						secondary,
-						[
-							option,
-							...(this.#onArchive && !this.#archived ? ["Ctrl+A: archive"] : []),
-							...(this.onDelete ? ["Del: review deletion"] : []),
-						],
-					]
+			visibleWidth(footer(primary)) <= width
+				? [primary, secondary, [option, ...(this.onDelete ? ["Del: review deletion"] : [])]]
 				: [
 						[resume, cancel],
-						["Ctrl+C: quit", "Tab: focus", "←/→: set"],
+						["⌃C: quit", "Tab: focus", ...archive],
 						[`⌃O ${this.#roomy ? "dense" : "comfy"}`, "⌃T preview", "⌃E expand"],
 					];
 		return [

@@ -201,3 +201,25 @@ describe("fullscreen resume picker navigation", () => {
 		expect(resume).not.toHaveBeenCalled();
 	});
 });
+
+it("reserves the top and bottom overflow rows and reports the same scroll position as Codex", () => {
+	const sessions = Array.from({ length: 22 }, (_, index) => ({
+		...session(),
+		id: String(index),
+		path: `/session-${index}.jsonl`,
+		title: `Conversation ${index + 1}`,
+	}));
+	const picker = new SessionSelectorComponent(sessions, vi.fn(), vi.fn(), vi.fn(), undefined, {
+		startup: true,
+		getTerminalRows: () => 24,
+		onArchive: async () => {},
+	});
+	const screen = () => picker.render(71).map(line => Bun.stripANSI(line));
+	expect(screen().at(-5)?.trim()).toBe("↓ more");
+	expect(screen().at(-3)).toContain("archive");
+	picker.handleInput("\x1b[6~");
+	const lines = screen();
+	expect(lines[6].trim()).toBe("↑ more");
+	expect(lines.at(-5)?.trim()).toBe("↓ more");
+	expect(lines.at(-4)).toContain("15 / 22 · 30%");
+});
