@@ -382,14 +382,14 @@
       "a526aebf"
     ],
     "packages/coding-agent/src/modes/components/session-selector.ts": [
-      "dcf98138",
-      "fc816329",
-      "8bedad52",
-      "dc362493",
-      "2711e3f3",
-      "0a15e1a0",
-      "9b058a04",
-      "4e18e3e3"
+      "b13b541c",
+      "c64d6864",
+      "3671afcd",
+      "9607360b",
+      "9ce3aee4",
+      "d4672d46",
+      "f2cee100",
+      "f0ef61ec"
     ],
     "packages/coding-agent/src/modes/components/settings-browser.ts": [
       "88faab48",
@@ -1869,73 +1869,73 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/session-selector.ts",
-      "line": 133,
+      "line": 162,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/session-selector.ts",
-      "line": 136,
+      "line": 165,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/session-selector.ts",
-      "line": 176,
+      "line": 200,
       "sink": "selectorCompactRow",
       "entry": "sessions-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/session-selector.ts",
-      "line": 181,
+      "line": 205,
       "sink": "selectorProse",
       "entry": "sessions-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/session-selector.ts",
-      "line": 206,
+      "line": 230,
       "sink": "selectorRow",
       "entry": "sessions-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/session-selector.ts",
-      "line": 213,
+      "line": 237,
       "sink": "selectorCompactRow",
       "entry": "sessions-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/session-selector.ts",
-      "line": 219,
+      "line": 243,
       "sink": "selectorRow",
       "entry": "sessions-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/session-selector.ts",
-      "line": 228,
+      "line": 252,
       "sink": "selectorCompactRow",
       "entry": "sessions-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/session-selector.ts",
-      "line": 426,
+      "line": 450,
       "sink": "selectorFrame",
       "entry": "sessions-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/session-selector.ts",
-      "line": 432,
+      "line": 456,
       "sink": "selectorRow",
       "entry": "sessions-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/session-selector.ts",
-      "line": 457,
+      "line": 481,
       "sink": "selectorFrame",
       "entry": "sessions-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/session-selector.ts",
-      "line": 513,
+      "line": 537,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
