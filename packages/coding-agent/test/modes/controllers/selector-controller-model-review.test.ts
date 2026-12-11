@@ -9,6 +9,7 @@ import {
 } from "@f5-sales-demo/pi-ai";
 import type { Component } from "@f5-sales-demo/pi-tui";
 import { Settings } from "../../../src/config/settings";
+import { ReviewedActionDialog } from "../../../src/modes/components/reviewed-action-dialog";
 import { prepareModelSelection } from "../../../src/modes/controllers/model-selection";
 import { SelectorController } from "../../../src/modes/controllers/selector-controller";
 import { initTheme } from "../../../src/modes/theme/theme";
@@ -100,9 +101,10 @@ test("model selection is cancel-first, preserves browse context, persists only a
 	await Bun.sleep(0);
 
 	expect(reviews[0]).toContain("Review model selection");
-	expect(reviews[0]).toContain("Session model-review-session · active model and routing pin");
-	expect(reviews[0]).toContain("Active model / reasoning:");
-	expect(reviews[0]).toContain("google-vertex/gemini-2.5-pro");
+	expect(reviews[0]).toContain("google-vertex/gemini-2.5-pro · Provider default");
+	expect(reviews[0].match(/google-vertex\/gemini-2\.5-pro/g)).toHaveLength(1);
+	expect(reviews[0]).toContain("This conversation: anthropic/claude-sonnet-4-5 → selected model");
+	expect(reviews[0]).toContain("Manual routing pin: None → selected model");
 	expect(setModelTemporary).not.toHaveBeenCalled();
 	expect(sessionFlush).not.toHaveBeenCalled();
 	expect(active).toBe(selector);
@@ -135,7 +137,7 @@ test("model selection is cancel-first, preserves browse context, persists only a
 	);
 });
 
-test("Abliteration review shows the selected route and refuses it when that exact connection becomes unavailable", () => {
+test("Abliteration review shows the selected route and refuses it when that exact connection becomes unavailable", async () => {
 	const model = {
 		...getBundledModel("anthropic", "claude-sonnet-4-5")!,
 		...ABLITERATION_ROUTES["abliteration-messages"],
@@ -147,7 +149,7 @@ test("Abliteration review shows the selected route and refuses it when that exac
 	const routingCoordinator = new RoutingCoordinator();
 	let selectable = true;
 	const session = {
-		settings: Settings.isolated(),
+		settings: Settings.isolated({ modelRoles: { default: "litellm/default:medium", smol: "litellm/fast:low" } }),
 		modelRegistry: {
 			getAll: () => [model, alternate],
 			getAvailable: () => [model, alternate],
@@ -168,6 +170,48 @@ test("Abliteration review shows the selected route and refuses it when that exac
 	const high = prepareModelSelection(session, { ...choice, thinkingLevel: ThinkingLevel.High }, "test");
 	expect(high?.review.changes[0].after).toBe(`${selector} · High`);
 	expect(proposal?.target.thinkingLevel).toBe(ThinkingLevel.Off);
-	selectable = false;
-	expect(prepareModelSelection(session, choice, "test")).toBeUndefined();
+	for (const scope of ["conversation", "default", "role"] as const) {
+		const selection = {
+			...choice,
+			scope,
+			role: scope === "role" ? "smol" : undefined,
+			thinkingLevel: ThinkingLevel.High,
+		};
+		const resolve = async () => prepareModelSelection(session, selection, "test");
+		const prepared = (await resolve())!;
+		const execute = vi.fn(async () => {});
+		const done = vi.fn();
+		const dialog = new ReviewedActionDialog(
+			"model selection",
+			{ review: prepared.review, resolve, execute },
+			done,
+			undefined,
+			() => 32,
+		);
+		for (const width of [60, 100]) {
+			const rendered = dialog
+				.render(width)
+				.map(line => Bun.stripANSI(line).slice(1, -1).trim())
+				.join(" ");
+			expect(rendered.split(selector)).toHaveLength(2);
+			expect(rendered).toContain(`${selector} · High`);
+			if (scope !== "role") {
+				expect(rendered).toContain("This conversation: None → selected model");
+				expect(rendered).toContain("Manual routing pin: None → selected model");
+			}
+			if (scope === "default") expect(rendered).toContain("Saved default: litellm/default:medium → selected model");
+			if (scope === "role") expect(rendered).toContain("Specialist role smol: litellm/fast:low → selected model");
+		}
+		if (scope === "conversation") {
+			selectable = false;
+			dialog.handleInput("\x1b[B");
+			dialog.handleInput("\r");
+			await Bun.sleep(0);
+			expect(Bun.stripANSI(dialog.render(100).join("\n"))).toContain("The target changed or is unavailable");
+			expect(execute).not.toHaveBeenCalled();
+			dialog.handleInput("\r");
+			expect(done).toHaveBeenCalledWith("cancelled");
+			selectable = true;
+		}
+	}
 });
