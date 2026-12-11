@@ -1,4 +1,4 @@
-import { $flag, getProjectDir, logger } from "@f5-sales-demo/pi-utils";
+import { $flag, logger } from "@f5-sales-demo/pi-utils";
 import {
 	type AutocompleteProvider,
 	type CombinedAutocompleteProvider,
@@ -329,8 +329,8 @@ interface HistoryEntry {
 }
 
 interface HistoryStorage {
-	add(prompt: string, cwd?: string): Promise<void>;
-	getRecent(limit: number): HistoryEntry[];
+	add(prompt: string, cwd: string): void;
+	getRecent(cwd: string, limit: number): HistoryEntry[];
 }
 
 type HistoryCursorAnchor = "start" | "end";
@@ -405,6 +405,9 @@ export class Editor implements Component, Focusable {
 	#history: string[] = [];
 	#historyIndex: number = -1; // -1 = not browsing, 0 = most recent, 1 = older, etc.
 	#historyStorage?: HistoryStorage;
+	#historyScope?: { readonly cwd: string };
+	#localHistory = new Map<string | undefined, string[]>();
+	#failedHistoryWrites = new Set<string>();
 
 	// Undo stack for editor state changes
 	#undoStack: EditorState[] = [];
@@ -515,32 +518,56 @@ export class Editor implements Component, Focusable {
 
 	setHistoryStorage(storage: HistoryStorage): void {
 		this.#historyStorage = storage;
-		const recent = storage.getRecent(100);
-		this.#history = recent.map(entry => entry.prompt);
-		this.#historyIndex = -1;
 	}
 
-	/**
-	 * Add a prompt to history for up/down arrow navigation.
-	 * Called after successful submission.
-	 */
-	addToHistory(text: string): void {
+	get historyScope(): { readonly cwd: string } | undefined {
+		return this.#historyScope;
+	}
+
+	setHistoryScope(cwd: string): void {
+		if (this.#historyScope?.cwd === cwd) return;
+		this.#historyScope = { cwd };
+		this.#history = [];
+		if (this.#historyIndex !== -1) {
+			this.#historyIndex = -1;
+			this.#setTextInternal("");
+		}
+	}
+
+	/** Save a submitted prompt under the folder captured at submission. */
+	addToHistory(text: string, cwd = this.#historyScope?.cwd): void {
 		const trimmed = text.trim();
 		if (!trimmed) return;
-		// Don't add consecutive duplicates
-		if (this.#history.length > 0 && this.#history[0] === trimmed) return;
-		this.#history.unshift(trimmed);
-		// Limit history size
-		if (this.#history.length > 100) {
-			this.#history.pop();
+
+		const local = this.#localHistory.get(cwd) ?? [];
+		if (local[0] !== trimmed) {
+			local.unshift(trimmed);
+			if (local.length > 100) local.pop();
+			this.#localHistory.set(cwd, local);
 		}
 
-		const stor = this.#historyStorage;
-		if (stor) {
-			stor.add(trimmed, getProjectDir()).catch(error => {
+		// Always let SQLite compare against the latest committed row, even if
+		// this editor's previous submission was identical.
+		if (this.#historyStorage && cwd !== undefined) {
+			try {
+				this.#historyStorage.add(trimmed, cwd);
+			} catch (error) {
+				this.#failedHistoryWrites.add(cwd);
 				logger.error("HistoryStorage add failed", { error: String(error) });
-			});
+			}
 		}
+	}
+
+	#readHistory(): string[] {
+		const cwd = this.#historyScope?.cwd;
+		if (this.#historyStorage && cwd !== undefined && !this.#failedHistoryWrites.has(cwd)) {
+			try {
+				return this.#historyStorage.getRecent(cwd, 100).map(entry => entry.prompt);
+			} catch (error) {
+				logger.error("HistoryStorage getRecent failed", { error: String(error) });
+			}
+		}
+		return [...(this.#localHistory.get(cwd) ?? [])];
 	}
 
 	#isEditorEmpty(): boolean {
@@ -561,6 +588,7 @@ export class Editor implements Component, Focusable {
 
 	#navigateHistory(direction: 1 | -1): void {
 		this.#resetKillSequence();
+		if (this.#historyIndex === -1 && direction === -1) this.#history = this.#readHistory();
 		if (this.#history.length === 0) return;
 		const newIndex = this.#historyIndex - direction; // Up(-1) increases index, Down(1) decreases
 		if (newIndex < -1 || newIndex >= this.#history.length) return;

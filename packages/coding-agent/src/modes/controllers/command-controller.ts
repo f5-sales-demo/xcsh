@@ -10,7 +10,16 @@ import {
 	type UsageReport,
 } from "@f5-sales-demo/pi-ai";
 import { Loader, Markdown, padding, Spacer, Text, visibleWidth } from "@f5-sales-demo/pi-tui";
-import { APP_NAME, formatDuration, isEnoent, Snowflake, setProjectDir, setShellPwd, t } from "@f5-sales-demo/pi-utils";
+import {
+	APP_NAME,
+	formatDuration,
+	isEnoent,
+	normalizePathForComparison,
+	Snowflake,
+	setProjectDir,
+	setShellPwd,
+	t,
+} from "@f5-sales-demo/pi-utils";
 import { $ } from "bun";
 import { reset as resetCapabilities } from "../../capability";
 import { clearXcshPluginRootsCache } from "../../discovery/helpers";
@@ -1563,6 +1572,7 @@ export class CommandController {
 					}
 					await target.retryPersistence();
 					setProjectDir(destination);
+					this.ctx.editor.setHistoryScope(normalizePathForComparison(destination));
 					setShellPwd(destination);
 					this.ctx.statusLine.setCwd(destination);
 					this.ctx.updateEditorTopBorder();
