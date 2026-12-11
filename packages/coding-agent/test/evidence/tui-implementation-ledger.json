@@ -13627,6 +13627,25 @@
     },
     {
       "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/startup-context.ts",
+        "source": "packages/coding-agent/src/modes/components/startup-context.ts",
+        "kind": "component"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
         "id": "source:packages/coding-agent/src/modes/components/status-line.ts",
         "source": "packages/coding-agent/src/modes/components/status-line.ts",
         "kind": "component"
@@ -17051,6 +17070,25 @@
         "Individually classified from current source SHA-256 58760c3d865cd813b7b7fe0de14f9d08e9b61287aadd9d60602b8ee9cac67d3f.",
         "Ownership: machine-protocol-contract; domain: protocols; direct tests: 20.",
         "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/services/xcsh-context-display.ts",
+        "source": "packages/coding-agent/src/services/xcsh-context-display.ts",
+        "kind": "integration"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
       ]
     },
     {
