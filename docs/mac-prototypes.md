@@ -136,8 +136,9 @@ can prompt for device authorization.
 
 ## Install and smoke-test the candidate on the iMac
 
-Run this command on the iMac with the verified DMG and receipt in its prototype
-store:
+Keep the verified `candidate.dmg`, `receipt.json`, and `retention.json` together
+in the iMac prototype store so the workflow can verify and later release the
+candidate. Run the installation command on the iMac:
 
 ```sh
 bun run prototype:mac -- --install BUILD_ID

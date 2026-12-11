@@ -93,7 +93,7 @@ class BuilderCredentialTests(unittest.TestCase):
             self.assertEqual(worker.builder_github_environment(), {})
 
 
-class SnapshotTests(unittest.TestCase):
+class PrototypeTestCase(unittest.TestCase):
     def setUp(self):
         self.tmp_path = tempfile.mkdtemp(prefix="prototype-test-")
         self.addCleanup(shutil.rmtree, self.tmp_path)
@@ -122,6 +122,23 @@ class SnapshotTests(unittest.TestCase):
         extract_snapshot(out, target, identity)
         return identity, target, out
 
+    @staticmethod
+    def artifact_receipt():
+        build_id = "20261203T000000Z-123456abcdef"
+        publisher = "Developer ID Application: Fixture (97ZYL78T5F)"
+        return {
+            "identity": {"build_id": build_id, "dirty": True},
+            "gates": {
+                "artifact_ready": True,
+                "macbook_smoke": False,
+                "feature_accepted": False,
+            },
+            "dmg_sha256": "0" * 64,
+            "publisher": publisher,
+        }
+
+
+class SnapshotTests(PrototypeTestCase):
     def test_committed_snapshot_is_reproducible(self):
         identity, target, _ = self.snap()
         again = capture(self.root, Path(self.tmp_path) / "again.tar.gz", [])
@@ -239,6 +256,8 @@ class SnapshotTests(unittest.TestCase):
             ):
                 verify_signature(self.root / "feature.ts")
 
+
+class PrototypeWorkflowTests(PrototypeTestCase):
     def test_stapling_failure_stops_before_disk_image_attachment(self):
         receipt = self.artifact_receipt()
         calls = []
@@ -283,21 +302,6 @@ class SnapshotTests(unittest.TestCase):
         run.assert_called_once_with(gatekeeper)
         smoke.assert_not_called()
         self.assertFalse(receipt["gates"]["macbook_smoke"])
-
-    @staticmethod
-    def artifact_receipt():
-        build_id = "20261203T000000Z-123456abcdef"
-        publisher = "Developer ID Application: Fixture (97ZYL78T5F)"
-        return {
-            "identity": {"build_id": build_id, "dirty": True},
-            "gates": {
-                "artifact_ready": True,
-                "macbook_smoke": False,
-                "feature_accepted": False,
-            },
-            "dmg_sha256": "0" * 64,
-            "publisher": publisher,
-        }
 
     def test_verify_checks_the_mounted_app_without_installing_or_launching(self):
         receipt = self.artifact_receipt()
@@ -550,6 +554,7 @@ class SnapshotTests(unittest.TestCase):
             env={**os.environ, "XCSH_PROTOTYPE_BUILD_ID": previous},
         ) as running:
             try:
+                assert running.stdout is not None
                 self.assertEqual(running.stdout.readline(), b"running\n")
                 with (
                     patch.object(workflow.sys, "argv", [*args, "--deactivate"]),
