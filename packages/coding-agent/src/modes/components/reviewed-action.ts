@@ -7,6 +7,8 @@ export interface ActionReview {
 	revision: string;
 	changes: ReadonlyArray<{ field: string; before: string; after: string }>;
 	consequence: string;
+	/** Display text for reviews whose changes share a destination. The full proposal still drives revalidation. */
+	presentation?: { purpose: string; details: readonly string[] };
 }
 
 export class StaleActionReviewError extends Error {

@@ -29,6 +29,7 @@ export function prepareModelSelection(session: AgentSession, selection: ModelSel
 			return undefined;
 	}
 	const target = { ...selection, model };
+	const summary = `${selection.selector} · ${reasoningLabel(selection.thinkingLevel, model)}`;
 	const currentModel = session.model
 		? formatModelSelectorValue(
 				`${session.model.provider}/${session.model.id}`,
@@ -87,8 +88,24 @@ export function prepareModelSelection(session: AgentSession, selection: ModelSel
 				? `User settings · default role; session ${sessionId}`
 				: `User settings · role ${role}`;
 	const changed = changes.filter(change => change.before !== change.after);
+	const assignmentFields = new Map([
+		["Active model / reasoning", "This conversation"],
+		["Manual routing pin", "Manual routing pin"],
+		[`User role ${role}`, selection.scope === "default" ? "Saved default" : `Specialist role ${role}`],
+	]);
+	const details = [
+		summary,
+		...changed.map(({ field, before, after }) => {
+			const assignment = assignmentFields.get(field);
+			if (assignment === undefined) return `${field}: ${before} → ${after}`;
+			const previous =
+				field === "Active model / reasoning" && modelsAreEqual(session.model, model)
+					? `selected model · ${reasoningLabel(session.thinkingLevel ?? selection.thinkingLevel, model)}`
+					: before;
+			return `${assignment}: ${previous} → selected model`;
+		}),
+	];
 	if (abliteration && changed.length > 0) {
-		const summary = `${selection.selector} · ${reasoningLabel(selection.thinkingLevel, model)}`;
 		const assignments = changed.filter(
 			change => change.after === selectedModel && change.field !== "Manual routing pin",
 		);
@@ -106,6 +123,7 @@ export function prepareModelSelection(session: AgentSession, selection: ModelSel
 				changes: changed,
 			}),
 			changes: changed,
+			presentation: { purpose: selection.scope === "role" ? "Applies to future routed work." : "", details },
 			consequence:
 				selection.scope === "conversation"
 					? contextSetting
