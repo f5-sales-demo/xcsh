@@ -1,13 +1,13 @@
 # Local signed Mac prototypes
 
-Build a manually selected xcsh worktree on an ARM64 iMac, notarize it, and install
-the verified candidate on a managed MacBook before merging feature changes.
-This explicitly invoked workflow does not register runners or publish releases.
+Use a signed xcsh prototype to reproduce an issue or test a fix while CI runs.
+Build, sign, notarize, and smoke-test the selected worktree on an ARM64 iMac.
+On the managed MacBook, verify the sealed artifact without launching it.
 
 Run its source-capture, failure-path, launcher and identity tests with
 `bun run test:prototype`. They use task-owned fixtures and clean them after each run.
 
-## Run a candidate
+## Package a candidate
 
 Run from the checkout containing the prototype workflow on your MacBook:
 
@@ -34,6 +34,10 @@ credential pasted into an otherwise legitimate source file.
 
 `--capture-only` produces a retained source archive without signing or building.
 `--preflight` checks headless signing and notarization access without compiling.
+Packaging verifies the transferred DMG hash, signature, and notarization staple.
+It reports the build ID, Developer ID publisher, and DMG location. Use the
+verification command for artifact checks and the installation command on the
+iMac for smoke tests.
 The capture identity records the base commit, included source digest, dirty
 status and unique build ID. An SSH source uses the same capture code as local
 source; each SSH host must have the matching `cross-host-cli` skill installed.
@@ -51,7 +55,7 @@ reports a source/toolchain version mismatch and never substitutes another versio
 
 The orchestrator and SSH workers require Python 3.13 or newer. They use only the
 standard library. Compilation, signing and notarization run on the iMac. The
-MacBook uses Apple verification tools and the compiled candidate for acceptance.
+MacBook can verify the sealed candidate with Apple tools without launching it.
 
 Corpus generation reads GitHub release metadata using the iMac's existing `gh`
 login. An explicit `GITHUB_TOKEN` or `GH_TOKEN` in the worker environment takes
@@ -118,9 +122,34 @@ notarization and valid app/DMG staples are required. The distinct app is
 identity does not advance the release version. Its native extraction version
 includes the build ID to avoid replacing a release or another candidate's addon.
 
-On the MacBook, the workflow verifies the transferred DMG hash, every sealed app
-file, signing team, runtime entitlements, notarization assessment and staples.
-It copies the app to `~/Applications/xcsh-prototypes/<build-id>/`, then exercises
+## Verify the artifact on the managed MacBook
+
+```sh
+bun run prototype:mac -- --verify BUILD_ID
+```
+
+Verification checks the DMG checksum, Developer ID signature, notarization
+staple, and Gatekeeper assessment. It mounts the DMG read-only, verifies the
+app's sealed files, signature, entitlements, staple, and Gatekeeper assessment,
+then detaches it. Use this path on managed hosts where opening the prototype
+can prompt for device authorization.
+
+## Install and smoke-test the candidate on the iMac
+
+Keep the verified `candidate.dmg`, `receipt.json`, and `retention.json` together
+in the iMac prototype store so the workflow can verify and later release the
+candidate. Run the installation command on the iMac:
+
+```sh
+bun run prototype:mac -- --install BUILD_ID
+```
+
+The workflow uses the artifact identity, checksum, publisher, and verification
+gates in the candidate receipt. Receipts from earlier versions remain usable.
+
+Installation verifies every sealed app file, signing team, runtime entitlements,
+notarization assessment and staples. It copies the app to
+`~/Applications/xcsh-prototypes/<build-id>/`, then exercises
 the embedded xcsh native addon, API specs, documentation/QMD, Office resources,
 native conversion helper and executable update protection in disposable state.
 The installed executable reports its embedded identity with `--prototype-identity`.
@@ -139,11 +168,16 @@ configuration and sessions. Prototype execution can modify that normal profile.
 Candidate identity is printed on launch, and executable self-update is blocked
 in the shared update path even when the app executable is launched directly.
 
-Select another verified candidate with `--select BUILD_ID`. For a single launch,
-set `XCSH_PROTOTYPE_BUILD_ID=BUILD_ID`. This selects an installed candidate; it
-does not manufacture the compile-time identity or bypass installation checks.
+Use `--select BUILD_ID` to switch to a previously installed candidate that
+passed smoke checks. For a single invocation, use
+`XCSH_PROTOTYPE_BUILD_ID=BUILD_ID xcsh-prototype` with an active selection.
+Installing or selecting a candidate refreshes the launcher for its store.
 
-Artifact readiness, automated managed-MacBook smoke checks and intended feature
+If a GRC prompt appears, stop the launch and report the build ID and publisher
+from the receipt. Leave MDM, Gatekeeper, quarantine, and signing enforcement
+enabled. Never solicit F5 or GRC authorization.
+
+Artifact readiness, automated macOS smoke checks, and intended feature
 acceptance are separate receipt fields. After observing the intended feature
 with the normal profile, record the owner assertion:
 
@@ -156,6 +190,34 @@ Acceptance binds to that exact source digest. A new source change needs a new
 candidate and fresh checks. Automated smoke success establishes the behaviors
 exercised by those checks; it does not establish arbitrary feature acceptance.
 
+## Return to the official Homebrew build
+
+After the official release containing the fix ships, use the existing
+Homebrew installation:
+
+```sh
+/opt/homebrew/bin/brew install --cask f5-sales-demo/tap/xcsh
+# For an existing installation:
+/opt/homebrew/bin/brew upgrade --cask f5-sales-demo/tap/xcsh
+command -v xcsh
+/opt/homebrew/bin/brew list --cask --versions xcsh
+xcsh --version
+```
+
+Confirm that `xcsh` resolves to the Homebrew installation and that the installed
+version contains the change. Exercise the delivered behavior and record the
+release result separately from prototype acceptance. Once the task's candidates
+are idle, deactivate the selection on the host running the prototype:
+
+```sh
+bun run prototype:mac -- --deactivate
+bun run prototype:mac -- --release BUILD_ID
+```
+
+Deactivation refuses to clear a selection while its current or rollback
+candidate is running. It clears the selection and removes the launcher generated
+for that store. Release each finished candidate with its build ID.
+
 ## Cleanup and recovery
 
 Every ordinary success, failure and interruption removes remote build worktrees,
@@ -166,7 +228,9 @@ Never remove a live `.workflow.lock` or iMac `build.lock`; inspect their PID and
 task reference first. `cleanup-pending.json` records any unfinished remote cleanup.
 
 The store retains the current and previous verified candidates. Superseded clean
-candidates are pruned only when no process references their app. A dirty candidate
+candidates that passed smoke checks are pruned only when no process references
+their app. Pending candidates remain until installed or explicitly released after
+the acceptance decision. A dirty candidate
 retains its single canonical compressed source until committed or explicitly
 abandoned. Captures and minimum original failure evidence have a retention manifest
 and can be released after review. A failed candidate is never selected automatically.
