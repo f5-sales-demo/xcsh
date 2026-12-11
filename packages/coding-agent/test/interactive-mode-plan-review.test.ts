@@ -4,11 +4,11 @@ import * as path from "node:path";
 import { Agent, type AgentTool, ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
 import { type AssistantMessage, Effort } from "@f5-sales-demo/pi-ai";
 import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
+import { visibleWidth } from "@f5-sales-demo/pi-tui";
 import { TempDir } from "@f5-sales-demo/pi-utils";
 import { Type } from "@sinclair/typebox";
 import { ModelRegistry } from "../src/config/model-registry";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
-import { HookSelectorComponent } from "../src/modes/components/hook-selector";
 import { EventController } from "../src/modes/controllers/event-controller";
 import { InteractiveMode } from "../src/modes/interactive-mode";
 import { initTheme } from "../src/modes/theme/theme";
@@ -125,6 +125,79 @@ describe("InteractiveMode plan review rendering", () => {
 			unsubscribe();
 		}
 	}
+
+	async function showReview(markdown: string) {
+		mode.isInitialized = true;
+		const controller = new EventController(mode);
+		const unsubscribe = session.subscribe(event => {
+			if (event.type === "plan_available" || event.type === "plan_resolved") return controller.handleEvent(event);
+		});
+		session.addBeforeDisposeHook(unsubscribe);
+		const plan = await offer(markdown);
+		const selector = mode.editorContainer.children[0];
+		expect(selector).not.toBe(mode.editor);
+		return { plan, selector };
+	}
+
+	const labels = ["Yes, implement this plan", "Yes, clear context and implement", "No, stay in Plan mode"];
+	const explanations = [
+		"Switch to Default and start coding",
+		"Start a fresh thread (current context: 13% used)",
+		"Continue planning with the model",
+	];
+
+	it("uses the Codex copy and adapts the explanations to the terminal width", async () => {
+		await mode.handlePlanModeCommand();
+		const usage = vi.spyOn(session, "getContextUsage").mockReturnValue({
+			percent: 12.6,
+			tokens: 126,
+			contextWindow: 1000,
+		});
+		const { selector } = await showReview("Write report.json");
+		usage.mockReturnValue(undefined);
+
+		const wide = selector.render(100).map(line => Bun.stripANSI(line));
+		expect(wide).toHaveLength(8);
+		expect(wide.join("\n")).toContain("Implement this plan?");
+		for (const [index, label] of labels.entries()) {
+			expect(wide.find(line => line.includes(label))).toContain(explanations[index]);
+		}
+		expect(wide.join("\n")).toContain("Up/Down: move · Enter: select · Esc: close");
+		expect(wide.join("\n")).not.toMatch(/Choose an option|\d+ of \d+|│\s*>\s*│/);
+
+		selector.handleInput?.("\x1b[B");
+		const narrowFrame = selector.render(42);
+		const narrow = narrowFrame.map(line => Bun.stripANSI(line).replace(/^│|│$/g, "").trim());
+		for (const label of labels) expect(narrow.some(line => line.endsWith(label))).toBe(true);
+		const selection = narrow.findIndex(line => line.endsWith(labels[1]));
+		expect(narrow.slice(selection + 1, selection + 3).join(" ")).toBe(explanations[1]);
+		expect(narrowFrame[selection]).toMatch(/\x1b\[(48;|10[0-7]m|4[0-7]m)/);
+		expect(narrow[selection + 3]).toBe(labels[2]);
+		const text = narrow.join("\n");
+		expect(text).not.toContain(explanations[0]);
+		expect(text).not.toContain(explanations[2]);
+		expect(text).toContain("Enter: select");
+		expect(text).toContain("Esc: close");
+		expect(narrowFrame.every(line => visibleWidth(line) <= 42)).toBe(true);
+		selector.handleInput?.("\x1b");
+	});
+
+	it.each([undefined, null, Number.NaN, Infinity, -1, 101])(
+		"shows the fallback when context usage is %s",
+		async percent => {
+			await mode.handlePlanModeCommand();
+			vi.spyOn(session, "getContextUsage").mockReturnValue(
+				percent === undefined ? undefined : { percent, tokens: null, contextWindow: 1000 },
+			);
+			const { selector } = await showReview("Write report.json");
+			const line = selector
+				.render(100)
+				.map(value => Bun.stripANSI(value))
+				.find(value => value.includes(labels[1]));
+			expect(line?.trimEnd()).toMatch(/Fresh thread with this plan\s*│$/);
+			selector.handleInput?.("\x1b");
+		},
+	);
 
 	it("selects Plan on every /plan invocation", async () => {
 		await mode.handlePlanModeCommand();
@@ -280,17 +353,6 @@ describe("InteractiveMode plan review rendering", () => {
 			return complete(assistant([{ type: "toolCall", id: "write-1", name: write.name, arguments: {} }], "toolUse"));
 		};
 		const selector = mode.editorContainer.children[0];
-		expect(selector).toBeInstanceOf(HookSelectorComponent);
-		const review = selector.render(100).map(line => Bun.stripANSI(line));
-		expect(review).toHaveLength(8);
-		const reviewText = review.join("\n");
-		expect(reviewText).toContain("Implement this plan?");
-		expect(reviewText).toContain("Implement in this conversation");
-		expect(reviewText).toContain("Start a new conversation and implement");
-		expect(reviewText).toContain("Keep planning");
-		expect(reviewText).toContain("Enter: select");
-		expect(reviewText).toContain("Esc: close");
-		expect(reviewText).not.toMatch(/Choose an option|of 3 options|│\s*>\s*│/);
 		selector.handleInput?.("\r");
 		try {
 			await atProvider.promise;
@@ -324,39 +386,44 @@ describe("InteractiveMode plan review rendering", () => {
 
 	it("transfers the full plan before publishing the new session", async () => {
 		await mode.handlePlanModeCommand();
-		const plan = await offer("Selected plan");
+		const { selector } = await showReview("Selected plan");
 		const original = session.sessionId;
 		const switched = Promise.withResolvers<string>();
 		session.subscribe(event => {
 			if (event.type === "interaction_snapshot")
 				switched.resolve(JSON.stringify(session.sessionManager.getBranch()));
 		});
-		let request = "";
+		const request = Promise.withResolvers<string>();
 		session.agent.streamFn = (_model, context) => {
-			request = JSON.stringify(context.messages);
+			request.resolve(JSON.stringify(context.messages));
 			return complete(assistant([{ type: "text", text: "Done" }]));
 		};
-		expect(await session.decidePlan(plan.id, "fresh")).toEqual({ accepted: true });
+		selector.handleInput?.("\x1b[B");
+		selector.handleInput?.("\r");
+		const transferred = await switched.promise;
+		const providerRequest = await request.promise;
 		await session.waitForIdle();
 		expect(session.sessionId).not.toBe(original);
-		expect(await switched.promise).toContain("Selected plan");
-		expect(request).toContain("Selected plan");
-		expect(request).not.toContain("Make a plan");
+		expect(transferred).toContain("Selected plan");
+		expect(providerRequest).toContain("Selected plan");
+		expect(providerRequest).not.toContain("Make a plan");
 		expect(session.getPlanModeState()).toBeUndefined();
 	});
 
 	it("dismisses a settled review without recording a plan decision", async () => {
 		await mode.setRemoteCollaborationMode("plan");
-		const plan = await offer("# Draft");
+		const { plan, selector } = await showReview("# Draft");
 		const resolved: string[] = [];
 		const unsubscribe = session.subscribe(event => {
 			if (event.type === "plan_resolved") resolved.push(event.planId);
 		});
 		try {
-			session.dismissPlanReview(plan.id);
+			selector.handleInput?.("\x1b");
 			await Bun.sleep(0);
 			expect(resolved).toEqual([plan.id]);
 			expect(session.isPlanReviewAvailable(plan.id)).toBe(false);
+			expect(mode.editorContainer.children[0]).toBe(mode.editor);
+			expect(mode.getRemoteCollaborationMode()).toBe("plan");
 			expect(session.sessionManager.getEntries()).not.toContainEqual(
 				expect.objectContaining({ type: "custom", customType: "plan-decision" }),
 			);
@@ -367,8 +434,17 @@ describe("InteractiveMode plan review rendering", () => {
 
 	it("staying and plain implementation language retain Plan; only a revised plan is offered", async () => {
 		await mode.handlePlanModeCommand();
-		const old = await offer("Old");
-		expect(await session.decidePlan(old.id, "stay")).toEqual({ accepted: true });
+		const { plan: old, selector } = await showReview("Old");
+		const decide = vi.spyOn(session, "decidePlan");
+		const original = session.sessionId;
+		selector.handleInput?.("\x1b[B");
+		selector.handleInput?.("\x1b[B");
+		selector.handleInput?.("\r");
+		await Bun.sleep(0);
+		expect(decide).toHaveBeenCalledWith(old.id, "stay");
+		expect(await decide.mock.results[0]?.value).toEqual({ accepted: true });
+		expect(session.sessionId).toBe(original);
+		expect(mode.getRemoteCollaborationMode()).toBe("plan");
 		session.agent.streamFn = () => complete(answer("Old"));
 		await session.prompt("Go ahead and implement");
 		expect(session.getPlanModeState()?.enabled).toBe(true);

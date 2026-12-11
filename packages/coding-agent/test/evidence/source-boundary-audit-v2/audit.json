@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "2c9eb8558f3b64bd13a0b2a6b0576611cefd06ef",
-  "fingerprint": "8f59c10115fa9aea5a8f5d9373ccb75b9311721e27676713d3b303a38eb5012d",
+  "revision": "99c7a03d83b2fc5d85583ad0eb47a723756175ab",
+  "fingerprint": "72d20f16796826d843399ee1d70d81b08e64922fe6b2e2f6cd21ac5218ea6e93",
   "counts": {
-    "total": 253,
-    "components": 109,
+    "total": 254,
+    "components": 110,
     "integrations": 144
   },
   "audits": [
@@ -107,6 +107,7 @@
         "packages/coding-agent/test/immutable-selection.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
+        "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-discovery.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-preflight.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-production-runtime.test.ts",
@@ -848,6 +849,7 @@
         "packages/coding-agent/test/input-controller-escape.test.ts",
         "packages/coding-agent/test/input-controller-keybindings.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
+        "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-discovery.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-preflight.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-production-runtime.test.ts",
@@ -1797,6 +1799,7 @@
         "packages/coding-agent/test/integration/provider-selection.test.ts",
         "packages/coding-agent/test/interactive-mode-extension-shutdown.test.ts",
         "packages/coding-agent/test/interactive-mode-finish-pending.test.ts",
+        "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/interactive-mode-status.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-discovery.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-resolve-direct.test.ts",
@@ -3491,6 +3494,7 @@
         "packages/coding-agent/test/immutable-selection.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
+        "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-discovery.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-preflight.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-production-runtime.test.ts",
@@ -4306,6 +4310,7 @@
         "packages/coding-agent/test/immutable-selection.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
+        "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-discovery.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-preflight.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-production-runtime.test.ts",
@@ -4978,8 +4983,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
-        "packages/coding-agent/test/hook-selector-overflow.test.ts",
-        "packages/coding-agent/test/interactive-mode-plan-review.test.ts"
+        "packages/coding-agent/test/hook-selector-overflow.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/hook-selector.ts is individually classified as caller-owned-draft in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -5152,6 +5156,7 @@
         "packages/coding-agent/test/immutable-selection.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
+        "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-discovery.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-preflight.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-production-runtime.test.ts",
@@ -5561,6 +5566,28 @@
       "classification": "packages/coding-agent/src/modes/components/plan-preview.ts is individually classified as read-only-renderer in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
+      "source": "packages/coding-agent/src/modes/components/plan-review.ts",
+      "kind": "component",
+      "ownership": "caller-owned-draft",
+      "domain": "core",
+      "sha256": "6cf69f29d3a9d20091a2c32cac7d3f7e9ccca6b5c5c3569ba9e9514bb036aa06",
+      "exports": [
+        "PlanReviewComponent"
+      ],
+      "interactionSignals": [
+        "render",
+        "keyboard-input",
+        "terminal-control"
+      ],
+      "persistenceSignals": [],
+      "testCandidates": [
+        "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
+        "packages/coding-agent/test/scripts/bun-test-guarded.test.ts",
+        "packages/coding-agent/test/slash-command-parity-ledger.test.ts"
+      ],
+      "classification": "packages/coding-agent/src/modes/components/plan-review.ts is individually classified as caller-owned-draft in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
       "source": "packages/coding-agent/src/modes/components/plugin-lifecycle.ts",
       "kind": "component",
       "ownership": "read-only-renderer",
@@ -5721,6 +5748,7 @@
         "packages/coding-agent/test/immutable-selection.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
+        "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-discovery.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-preflight.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-production-runtime.test.ts",
@@ -7014,6 +7042,7 @@
         "packages/coding-agent/test/immutable-selection.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
+        "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-discovery.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-preflight.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-production-runtime.test.ts",
@@ -7949,7 +7978,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "61abe5f15e5e97f29566704da76f033a6aab1555517b7707b2b921fdb0da0fa8",
+      "sha256": "0e0dc6dd97abd532d7783b0c1ccb410dfabba115cc3f507ed95ec9d7a3e12806",
       "exports": [
         "EventController"
       ],
@@ -9138,6 +9167,7 @@
         "packages/coding-agent/test/immutable-selection.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
+        "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-discovery.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-preflight.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-production-runtime.test.ts",
@@ -17310,6 +17340,7 @@
         "packages/coding-agent/test/immutable-selection.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
+        "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-discovery.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-preflight.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-production-runtime.test.ts",
@@ -18818,6 +18849,7 @@
         "packages/coding-agent/test/immutable-selection.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
+        "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-discovery.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-preflight.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-production-runtime.test.ts",
