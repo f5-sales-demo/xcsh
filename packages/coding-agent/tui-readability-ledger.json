@@ -344,6 +344,27 @@
       "mergedPr": "#5371"
     },
     {
+      "id": "terminal-plan-review",
+      "surface": "terminal plan review",
+      "source": "packages/coding-agent/src/modes/components/plan-review.ts",
+      "sinks": [
+        "selectorFrame",
+        "selectorRow",
+        "selectorCompactRow"
+      ],
+      "category": "prose",
+      "policy": "wrap",
+      "reproductionWidth": 42,
+      "fixture": "Plan actions with 13% context usage and keyboard hints.",
+      "status": "verified",
+      "issue": "#5479",
+      "tests": [
+        "test/interactive-mode-plan-review.test.ts"
+      ],
+      "terminalUat": "Published Herdr verification tracked in #5479",
+      "mergedPr": "Tracked in #5479"
+    },
+    {
       "id": "selector-surfaces",
       "surface": "interactive selectors and bounded dialogs",
       "source": "packages/coding-agent/src/modes/components/**",

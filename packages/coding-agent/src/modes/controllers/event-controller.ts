@@ -23,15 +23,9 @@ import { ReadGroupOutcomeAggregator } from "../../modes/utils/read-group-outcome
 import type { AgentSessionEvent } from "../../session/agent-session";
 import { calculatePromptTokens } from "../../session/compaction/compaction";
 import { unseenAnswerRecap } from "../../shared-interactions/answer-recap";
-import { PLAN_ACTIONS, type PlanAction } from "../../shared-interactions/conversation-plan";
+import type { PlanAction } from "../../shared-interactions/conversation-plan";
 import { setSessionTerminalTitle, subscribeSessionTitle } from "../../utils/title-generator";
-import { HookSelectorComponent } from "../components/hook-selector";
-
-const planReviewLabels: Record<PlanAction, string> = {
-	implement: "Implement in this conversation",
-	fresh: "Start a new conversation and implement",
-	stay: "Keep planning",
-};
+import { PlanReviewComponent } from "../components/plan-review";
 
 export class EventController {
 	#terminalRecoveryErrors = new Set<string>();
@@ -239,7 +233,8 @@ export class EventController {
 			case "plan_available": {
 				if (!this.ctx.session.isPlanReviewAvailable(event.plan.id) || !this.ctx.canShowPlanReview()) break;
 				void this.ctx
-					.showHookCustom<string | undefined>((tui, _theme, _keys, done) => {
+					.showHookCustom<PlanAction | undefined>((tui, _theme, _keys, done) => {
+						const contextPercent = this.ctx.session.getContextUsage()?.percent;
 						const unsubscribe = this.ctx.session.subscribe(next => {
 							if (
 								(next.type === "plan_resolved" && next.planId === event.plan.id) ||
@@ -247,23 +242,10 @@ export class EventController {
 							)
 								done(undefined);
 						});
-						const component = new HookSelectorComponent(
-							"Implement this plan?",
-							PLAN_ACTIONS.map(action => planReviewLabels[action.id]),
-							done,
-							() => done(undefined),
-							{ tui, searchable: false },
-						);
-						const dispose = component.dispose.bind(component);
-						component.dispose = () => {
-							unsubscribe();
-							dispose();
-						};
-						return component;
+						return new PlanReviewComponent(tui, contextPercent, done, unsubscribe);
 					})
-					.then(async label => {
-						const action = PLAN_ACTIONS.find(action => planReviewLabels[action.id] === label);
-						if (action) await this.ctx.session.decidePlan(event.plan.id, action.id);
+					.then(async action => {
+						if (action) await this.ctx.session.decidePlan(event.plan.id, action);
 						else this.ctx.session.dismissPlanReview(event.plan.id);
 					})
 					.catch(error => this.ctx.showError(String(error)));

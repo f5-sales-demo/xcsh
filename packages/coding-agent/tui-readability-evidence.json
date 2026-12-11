@@ -1,14 +1,14 @@
 {
   "version": 1,
   "ledgerSha256": [
-    "bd21a9e8",
-    "dff0f083",
-    "87515882",
-    "5f22e486",
-    "1444b179",
-    "02aad319",
-    "ee21f84f",
-    "44bc7763"
+    "3b6d5af3",
+    "f5f00b5c",
+    "821c0d29",
+    "e4b9a169",
+    "99cc49b6",
+    "f18c0a62",
+    "acfd65fa",
+    "baa45bee"
   ],
   "sourceSha256": {
     "packages/coding-agent/src/autoresearch/dashboard.ts": [
@@ -280,6 +280,16 @@
       "280f3ede",
       "be3b8205",
       "e8fc0c67"
+    ],
+    "packages/coding-agent/src/modes/components/plan-review.ts": [
+      "6cf69f29",
+      "d3a9d200",
+      "91a2c32c",
+      "ac7d3f7e",
+      "9ccca6b5",
+      "c5c3569b",
+      "a9e9514b",
+      "b036aa06"
     ],
     "packages/coding-agent/src/modes/components/plugin-settings.ts": [
       "76282665",
@@ -1464,6 +1474,36 @@
       "line": 18,
       "sink": "selectorProse",
       "entry": "complete-plan-preview"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/plan-review.ts",
+      "line": 55,
+      "sink": "selectorRow",
+      "entry": "terminal-plan-review"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/plan-review.ts",
+      "line": 64,
+      "sink": "selectorRow",
+      "entry": "terminal-plan-review"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/plan-review.ts",
+      "line": 65,
+      "sink": "selectorCompactRow",
+      "entry": "terminal-plan-review"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/plan-review.ts",
+      "line": 70,
+      "sink": "selectorCompactRow",
+      "entry": "terminal-plan-review"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/plan-review.ts",
+      "line": 88,
+      "sink": "selectorFrame",
+      "entry": "terminal-plan-review"
     },
     {
       "file": "packages/coding-agent/src/modes/components/plugin-settings.ts",
