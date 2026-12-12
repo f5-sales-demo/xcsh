@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "ef618f1163b0ff0375d4a65487f6cade7f3def15",
-  "fingerprint": "75287beee9f89dd879f07404849db97cbed8e059f6a7a3b35156f259552ea59b",
+  "revision": "09ba66ee9925e1b836a08928c5a25fcb659e59dc",
+  "fingerprint": "3aa899e882370d1d4da1387166d815cb01d796f4b2eb9c9ae407ee1e8744d3c5",
   "counts": {
     "total": 258,
     "components": 112,
@@ -6944,7 +6944,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "connections",
-      "sha256": "e53447ff2a5e9d0133f5291a8f56c7702ff3aaf0c0dc4afe4bb1e9c3ca6056a6",
+      "sha256": "fdb0ab63d87b5b0677248d356bbe39c6f25c308b14d4d0b16eb22586614c32be",
       "exports": [
         "StartupContextGuidance",
         "StartupGuidance",
@@ -15203,6 +15203,7 @@
         "packages/coding-agent/test/sdk-tool-activation.test.ts",
         "packages/coding-agent/test/settings-draft-review.test.ts",
         "packages/coding-agent/test/shared-presentation-layout.test.ts",
+        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/streaming-edit-abort.test.ts",
         "packages/coding-agent/test/system-prompt-workspace-boundary.test.ts",
         "packages/coding-agent/test/tool-result-errors.test.ts",
@@ -18315,6 +18316,7 @@
         "packages/coding-agent/test/slash-commands/resource-commands-review.test.ts",
         "packages/coding-agent/test/slash-commands/route.test.ts",
         "packages/coding-agent/test/sol-uat-launch.test.ts",
+        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/streaming-output.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
         "packages/coding-agent/test/terminal-capture.test.ts",

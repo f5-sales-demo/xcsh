@@ -148,7 +148,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		expect(render(6).split("\n")).toContain("/model");
 
 		await session.setModelTemporary(model);
-		expect(render()).toContain("For F5 XC, set up an API token");
+		expect(render()).toContain("Type /context wizard to set up your first connection.");
 		expect(render()).not.toContain("Choose a model to use AI features");
 	});
 
@@ -219,7 +219,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		session.agent.setModel(model);
 		vi.spyOn(registry, "isProviderKeyless").mockImplementation(provider => provider === model.provider);
 		await mode.init(contextGuidance());
-		expect(render()).toContain("For F5 XC, set up an API token");
+		expect(render()).toContain("Type /context wizard to set up your first connection.");
 		const input = mode.getUserInput();
 		mode.editor.setText("hello");
 		mode.editor.handleInput("\r");
@@ -244,7 +244,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		Settings.instance.override("startup.quiet", true);
 		await mode.init(contextGuidance());
 		expect(render()).not.toContain("xcsh vtest");
-		expect(render()).not.toContain("For F5 XC");
+		expect(render()).not.toContain("F5 Distributed Cloud");
 		Reflect.set(session.state, "model", undefined);
 		expect(render()).not.toContain("to use AI features");
 	});
@@ -259,11 +259,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 			expect(StartupContextGuidance.create(service, tempDir.path(), { kind: "restore" })).toBeUndefined();
 			await mode.init(StartupContextGuidance.create(service, tempDir.path(), { kind: "fresh" }));
 			expect(render()).toContain("F5 XC environment credentials configured");
-			expect(
-				render()
-					.split("\n")
-					.map(line => line.trim()),
-			).not.toContain("/context");
+			expect(render()).not.toContain("/context");
 		} finally {
 			if (originalUrl === undefined) delete process.env.XCSH_API_URL;
 			else process.env.XCSH_API_URL = originalUrl;
@@ -277,12 +273,8 @@ describe("InteractiveMode welcome banner status checks", () => {
 		fs.mkdirSync(path.dirname(service.contextsDir), { recursive: true });
 		fs.writeFileSync(service.contextsDir, "fixture");
 		await mode.init(StartupContextGuidance.create(service, tempDir.path(), { kind: "fresh" }));
-		expect(render()).toContain("Cannot read global contexts · Check directory access");
-		expect(
-			render()
-				.split("\n")
-				.map(line => line.trim()),
-		).not.toContain("/context");
+		expect(render()).toMatch(/Cannot read global contexts\s+Check directory access\./);
+		expect(render()).not.toContain("/context");
 	});
 
 	it("retains typed and pasted input when Enter arrives during startup", async () => {
