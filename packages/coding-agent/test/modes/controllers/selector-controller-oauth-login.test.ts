@@ -8,6 +8,7 @@ import { OAuthManualInputManager } from "../../../src/modes/oauth-manual-input";
 import { initTheme } from "../../../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../../../src/modes/types";
 import * as clipboardAction from "../../../src/modes/utils/clipboard-action";
+import { providerSelectorFixture } from "../../helpers/provider-selector-fixture";
 
 const LONG_AUTH_URL =
 	"https://login.example.test/authorize?client_id=synthetic-client&redirect_uri=https%3A%2F%2Flocalhost%2Fcallback&scope=openid%20profile&state=synthetic-state&code_challenge=synthetic-challenge";
@@ -138,6 +139,87 @@ describe("SelectorController native login lifecycle", () => {
 		expect(editorContainer.children[0]).toBe(selector);
 		expect(Bun.stripANSI(selector.render(80).join("\n"))).toContain("google-antigravity");
 		expect(emit).not.toHaveBeenCalledWith({ type: "user_prompt_end", kind: "select" });
+	});
+
+	it("opens the catalog from /model and restores both pickers after backing out", async () => {
+		const fixture = providerSelectorFixture();
+		const editorContainer = {
+			children: [] as Array<{ handleInput?(key: string): void; render(width: number): string[] }>,
+			clear() {
+				this.children = [];
+			},
+			addChild(child: (typeof this.children)[number]) {
+				this.children.push(child);
+			},
+		};
+		const login = vi.fn(async (_provider, callbacks) => {
+			callbacks.onAuth({ url: "https://abliteration.ai/console", kind: "api-key" });
+			const prompt = callbacks.onPrompt({ message: "Paste your project API key", secret: true });
+			const key = await prompt;
+			expect(key).toBe("synthetic-rejected");
+			throw Object.assign(new Error("upstream failure"), { status: 401 });
+		});
+		const accessState = fixture.registry.getProviderAccessState;
+		fixture.registry.getProviderAccessState = provider =>
+			provider === "abliteration"
+				? { ...accessState(provider), configured: false, status: "unconfigured", selectable: false }
+				: accessState(provider);
+		Object.assign(fixture.registry.authStorage, {
+			has: () => false,
+			hasAuth: () => false,
+			login,
+		});
+		const ctx = {
+			editorContainer,
+			editor: { render: () => [] },
+			settings: fixture.settings,
+			session: { model: fixture.active, modelRegistry: fixture.registry, scopedModels: [] },
+			ui: { terminal: { rows: 30 }, requestRender: vi.fn(), setFocus: vi.fn() },
+			oauthManualInput: new OAuthManualInputManager(),
+			showStatus: vi.fn(),
+			showHookCustom: confirmReviewedAction,
+		} as unknown as InteractiveModeContext;
+		const screen = () => renderVisible(editorContainer.children, 100);
+		const key = (data: string) => editorContainer.children[0]?.handleInput?.(data);
+		const type = (value: string) => {
+			for (const character of value) key(character);
+		};
+
+		new SelectorController(ctx).showModelSelector();
+		await Bun.sleep(0);
+		type("gpt");
+		key("\x1b[B");
+		const modelResults = screen();
+
+		key("\x0c");
+		expect(screen()).toContain("Connect a provider");
+		expect(screen()).toContain("Search providers (1/");
+		type("abli");
+		const catalog = editorContainer.children[0];
+		key("\r");
+		await Bun.sleep(0);
+		expect(screen()).toContain("Paste your project API key");
+		key("\x1b");
+		await Bun.sleep(0);
+		expect(editorContainer.children[0]).toBe(catalog);
+		expect(screen()).toContain("Search providers (1/1)");
+		expect(screen()).toContain("abli");
+
+		key("\r");
+		await Bun.sleep(0);
+		type("synthetic-rejected");
+		expect(screen()).not.toContain("synthetic-rejected");
+		key("\r");
+		await Bun.sleep(0);
+		expect(screen()).toContain("Abliteration API key rejected");
+		expect(screen()).toContain("Retry");
+		key("\x1b");
+		await Bun.sleep(0);
+		expect(editorContainer.children[0]).toBe(catalog);
+		key("\x1b");
+		key("\x1b");
+		await Bun.sleep(0);
+		expect(screen()).toBe(modelResults);
 	});
 });
 

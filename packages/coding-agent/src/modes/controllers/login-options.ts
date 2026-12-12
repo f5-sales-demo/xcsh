@@ -108,7 +108,6 @@ export function buildProviderManagementOptions(options: ProviderManagementOption
 		});
 
 	return [
-		...relevant,
 		{
 			id: ADD_PROVIDER_ID,
 			kind: "local",
@@ -118,6 +117,7 @@ export function buildProviderManagementOptions(options: ProviderManagementOption
 			action: "add-provider",
 			providerIds: [],
 		},
+		...relevant,
 	];
 }
 

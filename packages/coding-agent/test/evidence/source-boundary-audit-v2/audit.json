@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "b4bf745d102ed37579399a304cc130e6edb0b629",
-  "fingerprint": "466bf3c38566f05c0709220d547ea2a497f3b7f484f1856ef74e937d965a7e51",
+  "revision": "283fe18b50b31e503cf2bec5f6b9793dd07d58d9",
+  "fingerprint": "aea6d0fb8b4a746f2f1a1a6e07be90d3cc3d1c2217924f9cd7386a494283a1b6",
   "counts": {
     "total": 256,
     "components": 111,
@@ -5547,7 +5547,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "foundation",
-      "sha256": "e4700894b0455b5b797da461c09b9b298db1327f02af92f26fc30e11c8eef604",
+      "sha256": "6cecb20a8c8bdc43765f193354801ad6f92c6f579720fe53e86eb420f63e5db5",
       "exports": [
         "OAuthSelectorComponent"
       ],
@@ -6696,7 +6696,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "c74a4126d6691484531e911d7ec9518c6aecef1dae99fb5c0a6a15f1fff317a6",
+      "sha256": "8c9adafcfcbc0259af41e45e888daed9adfa0d5ea306252d77ee51e1600a4e13",
       "exports": [
         "ConnectionChoiceComponent",
         "ConnectionInputComponent",
@@ -8162,7 +8162,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "foundation",
-      "sha256": "f1a0dd216ab1cb34510191ded0b427662186e16defcffd4ae6bd88c597982fa4",
+      "sha256": "990deee92221e592c560f5f2441b653cd8145975f14a2a51a06048e3597774fa",
       "exports": [
         "ANTHROPIC_LOGIN_MODEL_CHOICE",
         "GOOGLE_ANTIGRAVITY_LOGIN_MODEL_CHOICE",
@@ -8203,7 +8203,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "foundation",
-      "sha256": "517950562f72929be3bd85ad3858616be4fe417abb45bc66d2b03f033eda8644",
+      "sha256": "d25e8ee081f44e58fa5cbe1b5f7f210a7bc3c6dc6282c8e193c8099af98fede6",
       "exports": [
         "ADD_PROVIDER_ID",
         "LoginOption",
@@ -8265,7 +8265,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "foundation",
-      "sha256": "c1f28a7465518c9073e1c1ef192e82b4cd4b06f1023287c22af4de83c812c8df",
+      "sha256": "233ab52b473667fa44090f8476b78e4cd1ea80df431f8af7e18022049ac113cf",
       "exports": [
         "ProviderCategory",
         "getProviderDisplayName",
@@ -8283,7 +8283,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "bc00c849d25229bbbdcc8ad8ef12601b555688c53f8356241fc8e3d982e27f7a",
+      "sha256": "2b930b9a4a3d1084b46808af076f58b500791f4f5d96e68e607eac09d1225c02",
       "exports": [
         "SelectorController",
         "runInstallAuthorizedPluginSetup",
