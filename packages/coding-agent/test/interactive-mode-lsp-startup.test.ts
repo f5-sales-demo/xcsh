@@ -249,6 +249,30 @@ describe("InteractiveMode welcome banner status checks", () => {
 		expect(render()).not.toContain("to use AI features");
 	});
 
+	for (const kind of ["fresh", "restore"] as const) {
+		it.each(["local", "global"] as const)(
+			`skips the saved-choice lookup on ${kind} startup with an applied %s context`,
+			async source => {
+				const service = ContextService.init(path.join(tempDir.path(), "config"));
+				vi.spyOn(service, "getStatus").mockReturnValue({
+					...service.getStatus(),
+					activeContextName: "demo",
+					activeContextSource: source,
+					activeContextTenant: "fixture",
+					activeContextNamespace: "system",
+					credentialSource: "context",
+					isConfigured: true,
+				});
+				const inspect = vi.spyOn(service, "inspectChoices");
+				const guidance = StartupContextGuidance.create(service, tempDir.path(), { kind });
+				expect(inspect).not.toHaveBeenCalled();
+				await mode.init(guidance);
+				expect(render()).toContain("xcsh vtest");
+				expect(render()).not.toMatch(/F5 Distributed Cloud|Active context|Saved context|Type \/context/);
+			},
+		);
+	}
+
 	it("reports environment-only configuration and omits context hints on unbound restores", async () => {
 		const service = ContextService.init(path.join(tempDir.path(), "config"));
 		const originalUrl = process.env.XCSH_API_URL;

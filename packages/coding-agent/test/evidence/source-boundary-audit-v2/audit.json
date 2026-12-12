@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "09ba66ee9925e1b836a08928c5a25fcb659e59dc",
-  "fingerprint": "3aa899e882370d1d4da1387166d815cb01d796f4b2eb9c9ae407ee1e8744d3c5",
+  "revision": "0cff1355a8ed05081e17f796d586e569d1f0d9d4",
+  "fingerprint": "1a33c5918354ec558456533f649c5ac295a20ac13c82cd2d877773a0c958a150",
   "counts": {
     "total": 258,
     "components": 112,
@@ -6944,7 +6944,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "connections",
-      "sha256": "fdb0ab63d87b5b0677248d356bbe39c6f25c308b14d4d0b16eb22586614c32be",
+      "sha256": "1b577f6ccc7e03d3acc17ece487431177e7a7a58e410000fc36f11d38e8b9699",
       "exports": [
         "StartupContextGuidance",
         "StartupGuidance",
@@ -13224,7 +13224,6 @@
         "packages/coding-agent/test/slash-commands/route.test.ts",
         "packages/coding-agent/test/slash-commands/session.test.ts",
         "packages/coding-agent/test/start-folder.test.ts",
-        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/startup-prerequisite-cache.test.ts",
         "packages/coding-agent/test/status-line-git-utils.test.ts",
         "packages/coding-agent/test/streaming-edit-abort.test.ts",
