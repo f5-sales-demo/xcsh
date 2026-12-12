@@ -382,14 +382,14 @@
       "a526aebf"
     ],
     "packages/coding-agent/src/modes/components/session-selector.ts": [
-      "50772fd8",
-      "4890559d",
-      "881b1f4a",
-      "e6d9c679",
-      "6819e034",
-      "b384947c",
-      "c0e1cbc7",
-      "0059d13b"
+      "fbd23436",
+      "8191d0f8",
+      "edc8bf89",
+      "84b56e7d",
+      "a930357a",
+      "32637687",
+      "3adb19d6",
+      "f5f1d3e2"
     ],
     "packages/coding-agent/src/modes/components/session-transcript.ts": [
       "2583242e",
@@ -1855,19 +1855,19 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/session-selector.ts",
-      "line": 150,
+      "line": 157,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/session-selector.ts",
-      "line": 153,
+      "line": 160,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/session-selector.ts",
-      "line": 308,
+      "line": 315,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },

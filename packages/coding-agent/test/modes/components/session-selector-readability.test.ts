@@ -81,14 +81,18 @@ describe("in-session resume picker", () => {
 
 describe("startup session picker", () => {
 	it("clears search without losing the highlighted session and resumes with one Enter", () => {
+		const misleading = { ...session(), title: "S e c o n d" };
 		const other = { ...session(), id: "second-id", path: "/other.jsonl", title: "Second project" };
 		const onResume = vi.fn();
 		const onCancel = vi.fn();
-		const component = new SessionSelectorComponent([session(), other], onResume, onCancel, vi.fn(), undefined, {
+		const component = new SessionSelectorComponent([misleading, other], onResume, onCancel, vi.fn(), undefined, {
 			startup: true,
 		});
-		for (const char of "Second") component.handleInput(char);
-		expect(Bun.stripANSI(component.render(52).join("\n"))).toContain("esc clear");
+		for (const char of "sECOND") component.handleInput(char);
+		const filtered = Bun.stripANSI(component.render(52).join("\n"));
+		expect(filtered).toContain("esc clear");
+		expect(filtered).toContain("1 / 1 · 100%");
+		expect(filtered).toContain("Second project");
 		component.handleInput("\x1b");
 		expect(onCancel).not.toHaveBeenCalled();
 		component.handleInput("\r");

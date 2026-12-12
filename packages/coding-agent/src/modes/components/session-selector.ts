@@ -10,7 +10,6 @@ import {
 } from "@f5-sales-demo/pi-tui";
 import { theme } from "../../modes/theme/theme";
 import type { ResumeTranscriptMessage, SessionInfo } from "../../session/session-manager";
-import { fuzzyFilter } from "../../utils/fuzzy";
 import { ReviewedActionDialog } from "./reviewed-action-dialog";
 import { matchesSelectorKey, selectorKeys } from "./selector-frame";
 import { SessionTranscript } from "./session-transcript";
@@ -70,11 +69,19 @@ class SessionList {
 	}
 
 	#filterSessions(query: string): void {
-		this.#filteredSessions = fuzzyFilter(this.#sessions, query, session =>
-			[session.id, session.title ?? "", session.cwd, session.firstMessage, session.allMessagesText, session.path]
-				.filter(Boolean)
-				.join(" "),
-		);
+		const needle = query.trim().toLowerCase();
+		this.#filteredSessions = needle
+			? this.#sessions.filter(session =>
+					[
+						session.id,
+						session.title,
+						session.cwd,
+						session.firstMessage,
+						session.allMessagesText,
+						session.path,
+					].some(text => text?.toLowerCase().includes(needle)),
+				)
+			: this.#sessions;
 		this.#selectedIndex = Math.min(this.#selectedIndex, Math.max(0, this.#filteredSessions.length - 1));
 	}
 
