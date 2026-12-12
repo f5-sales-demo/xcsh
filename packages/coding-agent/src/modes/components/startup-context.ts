@@ -1,4 +1,4 @@
-import { type Component, truncateToWidth, visibleWidth } from "@f5-sales-demo/pi-tui";
+import { type Component, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
 import {
 	type ContextChoiceListing,
 	type ContextService,
@@ -7,7 +7,8 @@ import {
 	contextDirectoryLabel,
 	type TokenValidationResult,
 } from "../../services/xcsh-context";
-import { XCSH_API_TOKEN, XCSH_API_URL } from "../../services/xcsh-env";
+import { sessionKeyFromUrl, XCSH_API_TOKEN, XCSH_API_URL } from "../../services/xcsh-env";
+import { padToWidth } from "../../tui/utils";
 import { sanitizeStatusText } from "../shared";
 import { theme } from "../theme/theme";
 
@@ -55,7 +56,62 @@ type ContextGuidanceOptions = {
 	validation?: Promise<TokenValidationResult>;
 };
 
+type SavedRow = { name: string; source: ContextTarget["source"]; tenant: string };
+
+function locationLabel(source: ContextTarget["source"]): string {
+	return source === "local" ? "Project" : "Global";
+}
+
+function savedTable(rows: SavedRow[], width: number, active: boolean): string[] {
+	const gap = "  ";
+	const columnsWidth = width - "Saved in".length - gap.length;
+	if (columnsWidth < 8) {
+		const count = active ? `${rows.length} other` : `${rows.length} saved`;
+		const full = `${count} context${rows.length === 1 ? "" : "s"}`;
+		return [visibleWidth(full) <= width ? full : truncateToWidth(count, width)];
+	}
+
+	const fullLabel = active ? "Other saved contexts" : "Saved context";
+	const nameLabel = columnsWidth >= fullLabel.length ? fullLabel : active ? "Other" : "Context";
+	// Keep the location intact and leave room for a useful slice of both variable columns.
+	const fullWidth = columnsWidth - gap.length;
+	const withTenant = fullWidth >= nameLabel.length + 12;
+	let nameWidth = nameLabel.length;
+	let tenantWidth = "Tenant".length;
+	for (const row of rows) {
+		nameWidth = Math.max(nameWidth, visibleWidth(row.name));
+		tenantWidth = Math.max(tenantWidth, visibleWidth(row.tenant));
+	}
+	if (withTenant) {
+		nameWidth = Math.min(nameWidth, Math.max(nameLabel.length, Math.floor(fullWidth / 2), fullWidth - tenantWidth));
+		tenantWidth = Math.min(tenantWidth, fullWidth - nameWidth);
+	} else {
+		nameWidth = Math.min(nameWidth, columnsWidth);
+	}
+	const format = (name: string, tenant: string, location: string) => {
+		const cells = [padToWidth(truncateToWidth(name, nameWidth), nameWidth)];
+		if (withTenant) cells.push(padToWidth(truncateToWidth(tenant, tenantWidth), tenantWidth));
+		cells.push(location);
+		return cells.join(gap);
+	};
+	return [
+		theme.fg("muted", format(nameLabel, "Tenant", "Saved in")),
+		...rows.map(row => theme.fg("text", format(sanitizeStatusText(row.name), row.tenant, locationLabel(row.source)))),
+	];
+}
+
+function actionLine(width: number, command: string, explanation: string, short: string): string {
+	const hint = visibleWidth(command) > width ? CONTEXT_COMMAND : command;
+	const action = theme.bold(theme.fg("chromeAccent", hint));
+	for (const suffix of [explanation, short, ""]) {
+		if (visibleWidth(`Type ${hint}${suffix}`) <= width) return `Type ${action}${suffix}`;
+	}
+	return action;
+}
+
 export class StartupContextGuidance implements Component {
+	readonly #rows: SavedRow[];
+	readonly #unreadable: ContextChoiceListing["unreadable"];
 	#validationPending: boolean;
 	#validationResult?: TokenValidationResult;
 
@@ -84,9 +140,13 @@ export class StartupContextGuidance implements Component {
 	constructor(
 		private readonly getStatus: () => ContextStatus,
 		private readonly generation: number | undefined,
-		private readonly listing: ContextChoiceListing,
+		listing: ContextChoiceListing,
 		private readonly options: ContextGuidanceOptions,
 	) {
+		this.#unreadable = listing.unreadable;
+		this.#rows = listing.choices.flatMap(({ target, context, error }) =>
+			context && !error ? [{ ...target, tenant: sessionKeyFromUrl(context.apiUrl)?.tenant ?? "Unknown" }] : [],
+		);
 		this.#validationPending = options.validation !== undefined;
 		void options.validation?.then(result => {
 			this.#validationResult = result;
@@ -99,9 +159,82 @@ export class StartupContextGuidance implements Component {
 	render(width: number): string[] {
 		const status = this.getStatus();
 		if (status.activationGeneration !== this.generation || width < visibleWidth(CONTEXT_COMMAND)) return [];
-		const hint = this.#guidance(status);
-		if (hint.command === WIZARD_COMMAND && width < visibleWidth(WIZARD_COMMAND)) hint.command = CONTEXT_COMMAND;
-		return renderHint(width, hint);
+
+		const indent = width === visibleWidth(CONTEXT_COMMAND) || width === visibleWidth(WIZARD_COMMAND) ? "" : " ";
+		const available = width - indent.length;
+		const active = status.activeContextName;
+		const source = status.activeContextSource ?? "global";
+		const alternatives = this.#rows.filter(row => row.name !== active || row.source !== source);
+		const environment = this.options.environment;
+		const heading = available >= "F5 Distributed Cloud".length ? "F5 Distributed Cloud" : "F5 XC";
+		const lines = [theme.bold(heading), ...this.#activeLines(status, available)];
+
+		lines.push("");
+		if (this.#unreadable.length) {
+			const location =
+				this.#unreadable.length > 1 ? "project and global contexts" : contextDirectoryLabel(this.#unreadable);
+			lines.push(
+				...wrapTextWithAnsi(theme.fg("error", `Cannot read ${location}`), available),
+				...wrapTextWithAnsi("Check directory access.", available),
+			);
+		} else {
+			if (alternatives.length) lines.push(...savedTable(alternatives, available, Boolean(active)), "");
+			else if (!active) {
+				lines.push(...wrapTextWithAnsi("No saved contexts yet", available));
+				if (environment !== "complete") lines.push("");
+			}
+			if (active || (environment === "complete" && alternatives.length)) {
+				lines.push(actionLine(available, CONTEXT_COMMAND, " to switch connections.", " to switch."));
+			} else if (alternatives.length) {
+				lines.push(
+					actionLine(
+						available,
+						CONTEXT_COMMAND,
+						" to choose the tenant and credentials xcsh will use.",
+						" to choose.",
+					),
+				);
+			} else if (environment !== "complete") {
+				lines.push(actionLine(available, WIZARD_COMMAND, " to set up your first connection.", " to set up."));
+			}
+		}
+		return lines.map(line => (line ? indent + line : ""));
+	}
+
+	#activeLines(status: ContextStatus, available: number): string[] {
+		const lines: string[] = [];
+		const active = status.activeContextName;
+		const environment = this.options.environment;
+
+		if (active) {
+			const source = status.activeContextSource ?? "global";
+			const duplicate = this.#rows.some(row => row.name === active && row.source !== source);
+			const name = sanitizeStatusText(active) + (duplicate ? ` (${locationLabel(source)})` : "");
+			const validation = this.#connectionLabel(status);
+			const label = "Active context   ";
+			const nameWidth = available - label.length - visibleWidth(validation) - 3;
+			if (nameWidth >= 8)
+				lines.push(`${theme.fg("muted", label)}${truncateToWidth(name, nameWidth)} · ${validation}`);
+			else
+				lines.push(
+					...wrapTextWithAnsi(theme.fg("muted", "Active context"), available),
+					truncateToWidth(name, available),
+					...wrapTextWithAnsi(validation, available),
+				);
+		} else {
+			const label = "Active context";
+			if (available >= 30) lines.push(`${theme.fg("muted", label)}   None selected`);
+			else lines.push(...wrapTextWithAnsi("None selected", available));
+			if (this.options.unavailable)
+				lines.push(...wrapTextWithAnsi(theme.fg("warning", "Saved selection unavailable"), available));
+			if (environment) {
+				const complete = environment === "complete";
+				const message = `F5 XC environment credentials ${complete ? "configured" : "incomplete"}`;
+				lines.push(...wrapTextWithAnsi(complete ? message : theme.fg("warning", message), available));
+			}
+		}
+
+		return lines;
 	}
 
 	#connectionLabel(status: ContextStatus): string {
@@ -110,62 +243,13 @@ export class StartupContextGuidance implements Component {
 			status.authCheckedAt === undefined ? (this.#validationResult?.status ?? status.authStatus) : status.authStatus;
 		switch (authStatus) {
 			case "connected":
-				return "connected";
+				return theme.fg("success", "connected");
 			case "unknown":
-				return status.authCheckedAt === undefined ? "not checked" : "validation failed";
+				return status.authCheckedAt === undefined ? "not checked" : theme.fg("error", "validation failed");
 			case "auth_error":
-				return "credentials rejected";
+				return theme.fg("error", "credentials rejected");
 			case "offline":
-				return "validation failed";
+				return theme.fg("error", "validation failed");
 		}
-	}
-
-	#guidance(status: ContextStatus): StartupHint {
-		const activeName = status.activeContextName;
-		const activeSource = status.activeContextSource ?? "global";
-		const choices = this.listing.choices
-			.filter(choice => choice.context && !choice.error)
-			.map(choice => choice.target);
-		const nameCounts = new Map<string, number>();
-		for (const { name } of choices) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
-		const label = ({ name, source }: ContextTarget) => {
-			const text = sanitizeStatusText(name);
-			return (nameCounts.get(name) ?? 0) > 1 ? `${text} (${source})` : text;
-		};
-		const alternatives = choices
-			.filter(({ name, source }) => name !== activeName || source !== activeSource)
-			.map(label)
-			.join(", ");
-
-		const parts: string[] = [];
-		const environment = this.options.environment;
-		if (activeName) {
-			parts.push(`${label({ name: activeName, source: activeSource })} selected (${this.#connectionLabel(status)})`);
-		} else {
-			if (this.options.unavailable) parts.push("Saved selection unavailable");
-			if (environment) {
-				parts.push(`F5 XC environment credentials ${environment === "complete" ? "configured" : "incomplete"}`);
-			}
-		}
-
-		let command: string | undefined;
-		if (this.listing.unreadable.length > 0) {
-			parts.unshift(`Cannot read ${contextDirectoryLabel(this.listing.unreadable)}`, "Check directory access");
-		} else if (alternatives) {
-			const action =
-				activeName || environment === "complete"
-					? "Switch to"
-					: parts.length > 0
-						? "Choose"
-						: "For F5 XC, choose a saved context ·";
-			parts.push(`${action} ${alternatives}`);
-			command = CONTEXT_COMMAND;
-		} else if (activeName) {
-			command = CONTEXT_COMMAND;
-		} else if (environment !== "complete") {
-			parts.push(parts.length > 0 ? "Set up an API token" : "For F5 XC, set up an API token");
-			command = WIZARD_COMMAND;
-		}
-		return { description: parts.join(" · "), command };
 	}
 }
