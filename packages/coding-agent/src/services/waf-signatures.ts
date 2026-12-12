@@ -207,7 +207,7 @@ export async function publishedRecord(id: string, signal?: AbortSignal): Promise
 export function publishedCna(record: unknown, id: string): JsonObject | undefined {
 	const r = object(record),
 		meta = object(r.cveMetadata);
-	if (meta.state === "PUBLISHED" && meta.cveId === id) return object(object(r.containers).cna);
+	if (meta.state === "PUBLISHED" && meta.cveId === id) return object(object(r.containers).cna); // codespell:ignore cna
 }
 
 export async function resolveNickname(
@@ -227,10 +227,12 @@ export async function resolveNickname(
 		const verified: string[] = [];
 		const literal = alias.toLowerCase();
 		for (const id of candidates) {
-			const cna = publishedCna(await record(id), id);
-			if (!cna) continue;
-			const description = [cna.title, ...array(cna.descriptions).map(v => object(v).value)].join(" ").toLowerCase();
-			const refs = array(cna.references).map(object);
+			const authority = publishedCna(await record(id), id);
+			if (!authority) continue;
+			const description = [authority.title, ...array(authority.descriptions).map(v => object(v).value)]
+				.join(" ")
+				.toLowerCase();
+			const refs = array(authority.references).map(object);
 			const advisoryUrls = refs.filter(ref => array(ref.tags).includes("vendor-advisory")).map(ref => ref.url);
 			if (
 				description.includes(literal) ||
@@ -245,7 +247,10 @@ export async function resolveNickname(
 				verified.push(id);
 		}
 		if (verified.length === 1)
-			return { cve: verified[0], note: `${alias} maps to ${verified[0]} (published CNA record).` };
+			return {
+				cve: verified[0],
+				note: `${alias} maps to ${verified[0]} (published CVE Numbering Authority record).`,
+			};
 		return { note: clarify };
 	} catch (err) {
 		return {

@@ -78,7 +78,7 @@ test("disabled search and ambiguous verified nickname mappings ask for clarifica
 		async () => [{ title: `alias ${cve} and CVE-2025-66478`, url: "https://example.com/notice" }],
 		async id => ({
 			cveMetadata: { cveId: id, state: "PUBLISHED" },
-			containers: { cna: { title: "alias", references: [] } },
+			containers: { cna: { title: "alias", references: [] } }, // codespell:ignore cna
 		}),
 	);
 	expect(ambiguous.cve).toBeUndefined();
@@ -149,11 +149,11 @@ test("route the transcript's vulnerability nickname and context-bound follow-up"
 	expect(parseSignatureCommand("coverage CVE-2025-55182 --app store")).toMatchObject({ application: "store" });
 });
 
-test("a single published CNA alias resolves, while an unrelated source snippet does not", async () => {
+test("a single published CVE Numbering Authority alias resolves, while an unrelated source snippet does not", async () => {
 	const sources = async () => [{ url: "https://example.org/advisory", title: "Alias CVE-2025-55182" }];
 	const lookup = (title: string) => async () => ({
 		cveMetadata: { cveId: cve, state: "PUBLISHED" },
-		containers: { cna: { title, references: [] } },
+		containers: { cna: { title, references: [] } }, // codespell:ignore cna
 	});
 	expect((await resolveNickname("Alias", sources, lookup("Issue also called Alias"))).cve).toBe(cve);
 	expect((await resolveNickname("Alias", sources, lookup("Different vulnerability"))).cve).toBeUndefined();

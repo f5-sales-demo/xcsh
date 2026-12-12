@@ -26,7 +26,8 @@ const schema = Type.Object(
 		),
 		nickname: Type.Optional(
 			Type.Boolean({
-				description: "Resolve a vulnerability nickname through configured search and a published CNA record.",
+				description:
+					"Resolve a vulnerability nickname through configured search and a published CVE Numbering Authority record.",
 			}),
 		),
 		previous: Type.Optional(
@@ -183,7 +184,7 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 						throw Error("Web search unavailable in this session");
 					const { runSearchQuery } = await import("../web/search");
 					const result = await runSearchQuery(
-						{ query: `Vendor advisory or CNA CVE record explicitly naming ${alias}`, limit: 8 },
+						{ query: `Vendor advisory or CVE Numbering Authority record explicitly naming ${alias}`, limit: 8 },
 						signal,
 						this.session,
 					);
