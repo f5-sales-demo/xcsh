@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, mock } from "bun:test";
 import {
 	createDocumentationResolver,
 	type DocumentationRepository,
@@ -153,11 +153,14 @@ function router(): InternalUrlRouter {
 }
 
 describe("xcsh://documentation", () => {
-	it("is wired through the default xcsh protocol handler", async () => {
+	it("opens offline documentation on first use through the xcsh protocol", async () => {
 		const value = new InternalUrlRouter();
-		value.register(new InternalDocsProtocolHandler({ documentationRepository: repository() }));
-		const result = await value.resolve("xcsh://documentation/");
-		expect(result.content).toContain("# Offline F5 documentation");
+		const documentationRepository = { ...repository(), prime: mock(() => Promise.resolve()) };
+		value.register(new InternalDocsProtocolHandler({ documentationRepository }));
+		expect(documentationRepository.prime).not.toHaveBeenCalled();
+
+		const result = await value.resolve("xcsh://documentation/?search=protect%20applications");
+		expect(result.content).toContain("Protect applications");
 	});
 
 	it("renders bounded inventory and pinned provenance", async () => {
