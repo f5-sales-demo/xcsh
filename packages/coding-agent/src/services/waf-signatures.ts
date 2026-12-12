@@ -28,7 +28,8 @@ export interface Signature {
 export const exactCve = /^CVE-\d{4}-\d{4,}$/i;
 const cveTokens = /\bCVE-\d{4}-\d{4,}\b/gi;
 
-class CatalogSnapshot {
+export class CatalogSnapshot {
+	readonly signatureCves = new Map<string, string[]>();
 	readonly byId = new Map<string, Signature>();
 	readonly byCve = new Map<string, Signature[]>();
 	readonly entries: Signature[] = [];
@@ -55,6 +56,7 @@ class CatalogSnapshot {
 			this.byId.set(id, signature);
 			this.entries.push(signature);
 			const cves = JSON.stringify(raw).toUpperCase().match(cveTokens) ?? [];
+			this.signatureCves.set(id, [...new Set(cves)]);
 			for (const cve of new Set(cves)) {
 				const group = this.byCve.get(cve) ?? [];
 				group.push(signature);
@@ -174,26 +176,21 @@ export function parseSignatureIntent(input: string): SignatureRequest | undefine
 	if (ids.length > 1) return;
 	const id = ids[0] ?? text.match(/\b\d{9}\b/)?.[0];
 	if (id) return { query: id, coverage };
-	const target = text.match(
-		/\b(?:against|from|for|about|called|named)\s+(?:the\s+)?["'\x60]?([\w.+-]{2,80})["'\x60]?(?:\s+(?:vulnerability|CVE|exploit))?$/i,
-	)?.[1];
 	if (
 		/^(?:am I protected|are we protected|is there a signature)(?: (?:against|for|from) (?:it|this|that))?$/i.test(
 			text,
 		)
 	)
 		return { query: "", coverage, previous: true };
+	const prefix = coverage
+		? /\b(?:protected|protects?|blocks?)\s+(?:(?:against|from|for)\s+)?(.+)$/i
+		: /\bsignatures?\s+(?:available\s+)?(?:to\s+(?:block|detect|prevent)|for|against|about|called|named)\s+(.+)$/i;
+	const target = vulnerabilityDescription(text.match(prefix)?.[1] ?? "");
 	if (target) return { query: target, coverage, nickname: true };
 	if (coverage || /\bsignature\s+(?:for|against)\b/i.test(text)) return;
 	if (/\bsignatures?$/i.test(text)) return { query: "" };
 }
 
-interface Source {
-	title: string;
-	url: string;
-	snippet?: string;
-}
-type LookupRecord = (id: string) => Promise<unknown>;
 export async function publishedRecord(id: string, signal?: AbortSignal): Promise<unknown> {
 	const timeout = AbortSignal.timeout(7000);
 	const response = await fetch(`https://cveawg.mitre.org/api/cve/${encodeURIComponent(id)}`, {
@@ -210,52 +207,16 @@ export function publishedCna(record: unknown, id: string): JsonObject | undefine
 	if (meta.state === "PUBLISHED" && meta.cveId === id) return object(object(r.containers).cna); // codespell:ignore cna
 }
 
-export async function resolveNickname(
-	alias: string,
-	search: (alias: string) => Promise<Source[]>,
-	record: LookupRecord,
-): Promise<{ cve?: string; note: string }> {
-	const clarify = "Provide the product, vendor advisory or CVE to identify this nickname.";
-	try {
-		const sources = await search(alias);
-		const candidates = new Set<string>();
-		for (const source of sources.slice(0, 10)) {
-			for (const id of `${source.title} ${source.snippet ?? ""} ${source.url}`.toUpperCase().match(cveTokens) ?? [])
-				candidates.add(id);
-		}
-		if (candidates.size > 8) return { note: clarify };
-		const verified: string[] = [];
-		const aliasPattern = `(?<![\\w.-])${RegExp.escape(alias)}(?![\\w-])`;
-		const namesAlias = new RegExp(aliasPattern, "iu");
-		const explicitAlias = new RegExp(`\\b(?:known as|called|nicknamed|dubbed|aka)\\s+["'“]?${aliasPattern}`, "iu");
-		for (const id of candidates) {
-			const authority = publishedCna(await record(id), id);
-			if (!authority) continue;
-			const descriptions = array(authority.descriptions).map(v => object(v).value);
-			const refs = array(authority.references).map(object);
-			const advisoryUrls = refs.filter(ref => array(ref.tags).includes("vendor-advisory")).map(ref => ref.url);
-			if (
-				namesAlias.test(String(authority.title ?? "")) ||
-				descriptions.some(text => typeof text === "string" && explicitAlias.test(text)) ||
-				refs.some(ref => typeof ref.name === "string" && namesAlias.test(ref.name)) ||
-				sources.some(
-					s =>
-						advisoryUrls.includes(s.url) &&
-						namesAlias.test(s.title) &&
-						`${s.title} ${s.snippet ?? ""} ${s.url}`.toUpperCase().match(cveTokens)?.includes(id),
-				)
-			)
-				verified.push(id);
-		}
-		if (verified.length === 1)
-			return {
-				cve: verified[0],
-				note: `${alias} maps to ${verified[0]} (published CVE Numbering Authority record).`,
-			};
-		return { note: clarify };
-	} catch (err) {
-		return {
-			note: `${(err instanceof Error ? err.message : "Nickname lookup unavailable").replace(/[.!]+$/, "")}. ${clarify}`,
-		};
-	}
+/** Public research receives only the vulnerability terms, never an application or namespace qualifier. */
+export function vulnerabilityDescription(input: string): string {
+	const terms = input
+		.trim()
+		.split(
+			/\s+(?:(?:in|on|for|at|within|under)\s+(?:(?:my|our|the|this|a)\s+)?(?:namespace|tenant|context|application|app|load balancer|cluster|site|environment)\b|(?:in|on|at)\s+(?:my|our)\b|--(?:app|namespace)\b)/i,
+		)[0]!
+		.replace(/^the\s+/i, "")
+		.replace(/\s+(?:vuln?erabil(?:ity|ty|lity|tiy)|vuln|CVE|exploit)s?$/i, "")
+		.replace(/^["'“]|["'”]$/g, "")
+		.trim();
+	return terms.length <= 200 && /^[\p{L}\p{N}][\p{L}\p{N} .,()_+'-]*$/u.test(terms) ? terms : "";
 }

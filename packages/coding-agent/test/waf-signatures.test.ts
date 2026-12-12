@@ -2,12 +2,8 @@ import { expect, test } from "bun:test";
 import { PluginViewComponent } from "../src/modes/components/plugin-view";
 import { initTheme } from "../src/modes/theme/theme";
 import { assessApplications } from "../src/services/waf-coverage";
-import {
-	parseSignatureCommand,
-	parseSignatureIntent,
-	resolveNickname,
-	SignatureCatalog,
-} from "../src/services/waf-signatures";
+import { researchSignatures } from "../src/services/waf-research";
+import { parseSignatureCommand, parseSignatureIntent, SignatureCatalog } from "../src/services/waf-signatures";
 import { signatureView } from "../src/tools/waf-signatures";
 
 const cve = "CVE-2025-55182";
@@ -64,24 +60,18 @@ test("keep the scope and input of lookup and coverage questions", () => {
 	expect(() => parseSignatureCommand("list --size 20")).toThrow();
 });
 
-test("disabled search and ambiguous verified nickname mappings ask for clarification", async () => {
-	const disabled = await resolveNickname(
-		"alias",
-		async () => {
-			throw Error("Search disabled");
-		},
-		async () => undefined,
-	);
-	expect(disabled.note).toContain("Search disabled");
-	const ambiguous = await resolveNickname(
-		"alias",
-		async () => [{ title: `alias ${cve} and CVE-2025-66478`, url: "https://example.com/notice" }],
-		async id => ({
+test("retain both published candidates for an ambiguous nickname", async () => {
+	const result = await researchSignatures("alias", {
+		catalog: new SignatureCatalog().refresh("test", async () => catalog),
+		web: async () => ({ sources: [{ title: `alias ${cve} and CVE-2025-66478`, url: "https://example.com/notice" }] }),
+		keyword: async () => ({ total: 0, records: [] }),
+		record: async id => ({
 			cveMetadata: { cveId: id, state: "PUBLISHED" },
-			containers: { cna: { title: "alias", references: [] } }, // codespell:ignore cna
+			containers: { cna: { title: "alias" } }, // codespell:ignore cna
 		}),
-	);
-	expect(ambiguous.cve).toBeUndefined();
+	});
+	expect(result.candidates.map(c => c.id)).toEqual([cve, "CVE-2025-66478"]);
+	expect(result.clarify).toBe(true);
 });
 
 test("fold owned hosts and evaluate shared policy, overrides, exclusions, staging and partial reads", async () => {
@@ -149,15 +139,19 @@ test("route the transcript's vulnerability nickname and context-bound follow-up"
 	expect(parseSignatureCommand("coverage CVE-2025-55182 --app store")).toMatchObject({ application: "store" });
 });
 
-test("a single published CVE Numbering Authority alias resolves, while an unrelated source snippet does not", async () => {
-	const sources = async () => [{ url: "https://example.org/advisory", title: "Alias CVE-2025-55182" }];
-	const lookup = (title: string) => async () => ({
-		cveMetadata: { cveId: cve, state: "PUBLISHED" },
-		containers: { cna: { title, references: [] } }, // codespell:ignore cna
-	});
-	expect((await resolveNickname("Alias", sources, lookup("Issue also called Alias"))).cve).toBe(cve);
-	expect((await resolveNickname("Alias", sources, lookup("Different vulnerability"))).cve).toBeUndefined();
-	expect((await resolveNickname("Alias", sources, lookup("AliasTwo vulnerability"))).cve).toBeUndefined();
+test("distinguish an explicit alias from a search-only candidate or alias substring", async () => {
+	const reason = async (title: string) =>
+		(
+			await researchSignatures("Alias", {
+				catalog: new SignatureCatalog().refresh("test", async () => catalog),
+				web: async () => ({ sources: [{ url: "https://example.org/advisory", title: "Alias CVE-2025-55182" }] }),
+				keyword: async () => ({ total: 0, records: [] }),
+				record: async () => ({ cveMetadata: { cveId: cve, state: "PUBLISHED" }, containers: { cna: { title } } }), // codespell:ignore cna
+			})
+		).candidates[0]?.reason;
+	expect(await reason("Issue also called Alias")).toContain("names");
+	expect(await reason("Different vulnerability")).toContain("web search");
+	expect(await reason("AliasTwo vulnerability")).toContain("web search");
 });
 
 test("verify deployment only for a reporting application site at the exact successful catalog version", async () => {

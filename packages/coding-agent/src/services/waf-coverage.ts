@@ -221,13 +221,12 @@ async function exclusionRules(scope: JsonObject, ns: string, spec: GetObject, ev
 	return rules;
 }
 
-export async function assessApplications(
+export async function prepareApplicationAssessment(
 	ns: string,
-	signatures: Signature[],
 	read: ReadApi,
 	signal?: AbortSignal,
 	catalogVersion?: string,
-): Promise<CoverageReport> {
+) {
 	if (!ns) throw Error("Select a default namespace before checking coverage.");
 	const warnings: string[] = [];
 	const applications = new Map<string, Application>();
@@ -281,130 +280,148 @@ export async function assessApplications(
 		}
 	}
 
-	const assess = async (app: Application): Promise<CoverageRow | undefined> => {
-		const evidence: string[] = [];
-		const verifiedSites: string[] = [];
-		const statuses: string[] = [];
-		const record = (where: string, outcome: Assessment) => {
-			statuses.push(outcome.status);
-			evidence.push(`${where} · ${outcome.status} · ${outcome.reason}`);
-		};
-		try {
-			if (app.item.disabled === true) throw Error("Application disabled");
-			const cfg = await spec(configPath(ns, app.kind, app.name));
-			if (
-				app.kind === "virtual_hosts" &&
-				(/^(?:TCP|UDP)_/.test(String(cfg.type)) ||
-					/(?:^|_)(?:TCP|UDP|DNS|SMA|ZTNA|UZTNA)_PROXY$/.test(String(cfg.proxy)))
-			)
-				return;
-			if (signatures.length && catalogVersion && app.kind !== "virtual_hosts")
-				await readDeployment(ns, app, catalogVersion, get, verifiedSites, evidence);
-			const stageResults = signatures.length ? await readStaging(ns, app, get) : [];
-			let serviceRules: Promise<unknown[]> | undefined;
-			const evaluate = async (
-				route: string,
-				scope: JsonObject,
-				exclusions: JsonObject,
-				policyNs = ns,
-				exclusionNs = ns,
-			) => {
-				try {
-					const firewall = object(scope.waf_type);
-					if (scope.disable_waf || firewall.disable_waf) {
-						record(route, { status: OFF, reason: "WAF disabled" });
-						return;
-					}
-					const nested = object(firewall.app_firewall).app_firewall;
-					const ref = scope.app_firewall ?? array(nested)[0] ?? nested;
-					if (!ref) {
-						record(route, { status: UNKNOWN, reason: "unresolved WAF attachment" });
-						return;
-					}
-					const path = refPath(ref, "app_firewalls", policyNs);
-					const policy = await spec(path);
-					const where = `${route} · ${path}`;
-					if (!signatures.length) {
-						record(where, {
-							status: policy.blocking
-								? "Blocking WAF attached"
-								: policy.monitoring
-									? "Monitoring WAF attached"
-									: UNKNOWN,
-							reason: "CVE-specific enforcement unverified",
-						});
-						return;
-					}
-					const rules = await exclusionRules(exclusions, exclusionNs, spec, evidence);
-					serviceRules ??= serviceExclusions(cfg, ns, get, spec);
-					rules.push(...(await serviceRules));
-					for (const signature of signatures) {
-						const key = `${where} · ${signature.id}`;
-						let result = signatureAction(policy, signature);
-						if (result.status === BLOCK || result.status === MONITOR)
-							result = ruleEffect(rules, signature) ?? result;
-						if (result.status === BLOCK) {
-							const settings = object(policy.detection_settings);
-							const staged = stageResults.filter(r => r.ids.has(signature.id));
-							if (staged.length)
-								result = {
-									status: staged.length === stageResults.length ? MONITOR : MIXED,
-									reason: `staged on ${staged.map(r => r.host).join(", ")}`,
-								};
-							else if (!settings.disable_staging && (!stageResults.length || stageResults.some(r => r.error)))
-								result = { status: UNKNOWN, reason: "staging evidence unavailable" };
-							if (result.status === BLOCK && (settings.enable_suppression || policy.default_detection_settings))
-								result = {
-									status: UNKNOWN,
-									reason: "blocking selected; automatic tuning or suppression exceptions unverified",
-								};
-						}
-						record(key, result);
-					}
-				} catch (err) {
-					record(route, { status: UNKNOWN, reason: failure(err) });
-				}
+	return async (signatures: Signature[]): Promise<CoverageReport> => {
+		const assess = async (app: Application): Promise<CoverageRow | undefined> => {
+			const evidence: string[] = [];
+			const verifiedSites: string[] = [];
+			const statuses: string[] = [];
+			const record = (where: string, outcome: Assessment) => {
+				statuses.push(outcome.status);
+				evidence.push(`${where} · ${outcome.status} · ${outcome.reason}`);
 			};
-			await evaluate("Default", cfg, cfg);
-			for (const r of stageResults) if (r.error) evidence.push(`${r.host} · staging read failed: ${r.error}`);
-			const routeScope = async (label: string, options: JsonObject, ownerNs = ns) => {
-				const own = Boolean(
-					options.app_firewall ||
-						options.disable_waf ||
-						(options.waf_type && !object(options.waf_type).inherit_waf),
-				);
-				await evaluate(
-					label,
-					own ? options : cfg,
-					options.waf_exclusion_policy || options.waf_exclusion ? options : cfg,
-					own ? ownerNs : ns,
-					options.waf_exclusion_policy || options.waf_exclusion ? ownerNs : ns,
-				);
-			};
-			for (const [i, value] of array(cfg.routes).entries()) {
-				const route = object(value),
-					label = `Route ${i + 1}`;
-				if (route.route_state_disabled) continue;
-				const ref = app.kind === "virtual_hosts" ? route : object(route.custom_route_object).route_ref;
-				if (ref) {
+			try {
+				if (app.item.disabled === true) throw Error("Application disabled");
+				const cfg = await spec(configPath(ns, app.kind, app.name));
+				if (
+					app.kind === "virtual_hosts" &&
+					(/^(?:TCP|UDP)_/.test(String(cfg.type)) ||
+						/(?:^|_)(?:TCP|UDP|DNS|SMA|ZTNA|UZTNA)_PROXY$/.test(String(cfg.proxy)))
+				)
+					return;
+				if (signatures.length && catalogVersion && app.kind !== "virtual_hosts")
+					await readDeployment(ns, app, catalogVersion, get, verifiedSites, evidence);
+				const stageResults = signatures.length ? await readStaging(ns, app, get) : [];
+				let serviceRules: Promise<unknown[]> | undefined;
+				const evaluate = async (
+					route: string,
+					scope: JsonObject,
+					exclusions: JsonObject,
+					policyNs = ns,
+					exclusionNs = ns,
+				) => {
 					try {
-						const routeSpec = await spec(refPath(ref, "routes", ns));
-						if (!Array.isArray(routeSpec.routes) || !routeSpec.routes.length) throw Error("Missing route rules");
-						for (const [j, rule] of routeSpec.routes.entries())
-							await routeScope(`${label}.${j + 1}`, object(rule), String(object(ref).namespace || ns));
+						const firewall = object(scope.waf_type);
+						if (scope.disable_waf || firewall.disable_waf) {
+							record(route, { status: OFF, reason: "WAF disabled" });
+							return;
+						}
+						const nested = object(firewall.app_firewall).app_firewall;
+						const ref = scope.app_firewall ?? array(nested)[0] ?? nested;
+						if (!ref) {
+							record(route, { status: UNKNOWN, reason: "unresolved WAF attachment" });
+							return;
+						}
+						const path = refPath(ref, "app_firewalls", policyNs);
+						const policy = await spec(path);
+						const where = `${route} · ${path}`;
+						if (!signatures.length) {
+							record(where, {
+								status: policy.blocking
+									? "Blocking WAF attached"
+									: policy.monitoring
+										? "Monitoring WAF attached"
+										: UNKNOWN,
+								reason: "CVE-specific enforcement unverified",
+							});
+							return;
+						}
+						const rules = await exclusionRules(exclusions, exclusionNs, spec, evidence);
+						serviceRules ??= serviceExclusions(cfg, ns, get, spec);
+						rules.push(...(await serviceRules));
+						for (const signature of signatures) {
+							const key = `${where} · ${signature.id}`;
+							let result = signatureAction(policy, signature);
+							if (result.status === BLOCK || result.status === MONITOR)
+								result = ruleEffect(rules, signature) ?? result;
+							if (result.status === BLOCK) {
+								const settings = object(policy.detection_settings);
+								const staged = stageResults.filter(r => r.ids.has(signature.id));
+								if (staged.length)
+									result = {
+										status: staged.length === stageResults.length ? MONITOR : MIXED,
+										reason: `staged on ${staged.map(r => r.host).join(", ")}`,
+									};
+								else if (!settings.disable_staging && (!stageResults.length || stageResults.some(r => r.error)))
+									result = { status: UNKNOWN, reason: "staging evidence unavailable" };
+								if (
+									result.status === BLOCK &&
+									(settings.enable_suppression || policy.default_detection_settings)
+								)
+									result = {
+										status: UNKNOWN,
+										reason: "blocking selected; automatic tuning or suppression exceptions unverified",
+									};
+							}
+							record(key, result);
+						}
 					} catch (err) {
-						record(label, { status: UNKNOWN, reason: failure(err) });
+						record(route, { status: UNKNOWN, reason: failure(err) });
 					}
-				} else if (route.simple_route) await routeScope(label, object(object(route.simple_route).advanced_options));
-				else if (route.redirect_route || route.direct_response_route) await routeScope(label, {});
-				else record(label, { status: UNKNOWN, reason: "unrecognized route" });
+				};
+				await evaluate("Default", cfg, cfg);
+				for (const r of stageResults) if (r.error) evidence.push(`${r.host} · staging read failed: ${r.error}`);
+				const routeScope = async (label: string, options: JsonObject, ownerNs = ns) => {
+					const own = Boolean(
+						options.app_firewall ||
+							options.disable_waf ||
+							(options.waf_type && !object(options.waf_type).inherit_waf),
+					);
+					await evaluate(
+						label,
+						own ? options : cfg,
+						options.waf_exclusion_policy || options.waf_exclusion ? options : cfg,
+						own ? ownerNs : ns,
+						options.waf_exclusion_policy || options.waf_exclusion ? ownerNs : ns,
+					);
+				};
+				for (const [i, value] of array(cfg.routes).entries()) {
+					const route = object(value),
+						label = `Route ${i + 1}`;
+					if (route.route_state_disabled) continue;
+					const ref = app.kind === "virtual_hosts" ? route : object(route.custom_route_object).route_ref;
+					if (ref) {
+						try {
+							const routeSpec = await spec(refPath(ref, "routes", ns));
+							if (!Array.isArray(routeSpec.routes) || !routeSpec.routes.length)
+								throw Error("Missing route rules");
+							for (const [j, rule] of routeSpec.routes.entries())
+								await routeScope(`${label}.${j + 1}`, object(rule), String(object(ref).namespace || ns));
+						} catch (err) {
+							record(label, { status: UNKNOWN, reason: failure(err) });
+						}
+					} else if (route.simple_route)
+						await routeScope(label, object(object(route.simple_route).advanced_options));
+					else if (route.redirect_route || route.direct_response_route) await routeScope(label, {});
+					else record(label, { status: UNKNOWN, reason: "unrecognized route" });
+				}
+			} catch (err) {
+				record(app.name, { status: UNKNOWN, reason: failure(err) });
 			}
-		} catch (err) {
-			record(app.name, { status: UNKNOWN, reason: failure(err) });
-		}
-		return { kind: app.kind, name: app.name, status: aggregate(statuses), evidence, verifiedSites };
+			return { kind: app.kind, name: app.name, status: aggregate(statuses), evidence, verifiedSites };
+		};
+		const { results } = await mapWithConcurrencyLimit([...applications.values()], 4, assess, signal);
+		signal?.throwIfAborted();
+		return { rows: results.filter((r): r is CoverageRow => r !== undefined), warnings };
 	};
-	const { results } = await mapWithConcurrencyLimit([...applications.values()], 4, assess, signal);
-	signal?.throwIfAborted();
-	return { rows: results.filter((r): r is CoverageRow => r !== undefined), warnings };
+}
+
+export async function assessApplications(
+	ns: string,
+	signatures: Signature[],
+	read: ReadApi,
+	signal?: AbortSignal,
+	catalogVersion?: string,
+) {
+	const assess = await prepareApplicationAssessment(ns, read, signal, catalogVersion);
+	return assess(signatures);
 }
