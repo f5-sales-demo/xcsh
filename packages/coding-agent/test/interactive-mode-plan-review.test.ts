@@ -212,6 +212,22 @@ describe("InteractiveMode plan review rendering", () => {
 		},
 	);
 
+	it("uses the last terminal column for the picker description", async () => {
+		await mode.handlePlanModeCommand();
+		proposalTokens = 12_545;
+		session.agent.setModel({
+			...session.model!,
+			contextWindow: 100_000,
+			effectiveContextWindow: undefined,
+		});
+		const { selector } = await showReview("Write report.json");
+		expect(plain(selector.render(80)).slice(4, 6)).toEqual([
+			"  2. Yes, clear context and implement  Start a fresh thread (current context: 1%",
+			"                                       used)",
+		]);
+		selector.handleInput?.("\x1b");
+	});
+
 	it("keeps the proposed plan between assistant prose during streaming and replay", () => {
 		const before = "Before the proposal.";
 		const after = "After the proposal.";
