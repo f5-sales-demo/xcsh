@@ -248,10 +248,10 @@ describe("SelectorController Google Antigravity login", () => {
 		expect(setModel).not.toHaveBeenCalled();
 	});
 
-	for (const providerId of ["google-antigravity", "anthropic"] as const) {
+	for (const providerId of ["google-antigravity", "google-gemini-cli"] as const) {
 		it(`presents the shared exact link, copy action, and manual pairing for ${providerId}`, async () => {
 			const model = {
-				id: providerId === "anthropic" ? "claude-sonnet-synthetic" : "gemini-3.6-flash-high",
+				id: providerId === "google-gemini-cli" ? "gemini-synthetic" : "gemini-3.6-flash-high",
 				provider: providerId,
 			};
 			const addedComponents: Array<{ render(width: number): string[]; handleInput?(key: string): void }> = [];
@@ -329,12 +329,36 @@ describe("SelectorController Google Antigravity login", () => {
 	}
 });
 
+describe("SelectorController retired Claude subscription login", () => {
+	it("shows API-key guidance without requesting browser sign-in", async () => {
+		const login = vi.fn();
+		const openHttpUrl = vi.fn();
+		const openInBrowser = vi.fn();
+		const showStatus = vi.fn();
+		const returnToSetup = vi.fn();
+		const ctx = {
+			session: { modelRegistry: { authStorage: { login } } },
+			openHttpUrl,
+			openInBrowser,
+			showStatus,
+		} as unknown as InteractiveModeContext;
+
+		await new SelectorController(ctx).showOAuthSelector("login", "anthropic", returnToSetup);
+
+		expect(showStatus).toHaveBeenCalledWith(expect.stringContaining("ANTHROPIC_API_KEY"));
+		expect(login).not.toHaveBeenCalled();
+		expect(openHttpUrl).not.toHaveBeenCalled();
+		expect(openInBrowser).not.toHaveBeenCalled();
+		expect(returnToSetup).toHaveBeenCalledTimes(1);
+	});
+});
+
 describe("SelectorController browser launch policy", () => {
 	it.each([
 		{ provider: "abliteration", kind: "api-key", headless: true, opens: false },
 		{ provider: "abliteration", kind: "api-key", headless: false, opens: false },
-		{ provider: "anthropic", kind: "browser", headless: true, opens: false },
-		{ provider: "anthropic", kind: "browser", headless: false, opens: true },
+		{ provider: "google-gemini-cli", kind: "browser", headless: true, opens: false },
+		{ provider: "google-gemini-cli", kind: "browser", headless: false, opens: true },
 	] as const)("$provider $kind login (headless=$headless)", async ({ provider, kind, headless, opens }) => {
 		const environmentKeys = ["CLOUD_SHELL", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "DISPLAY", "WAYLAND_DISPLAY"];
 		const previousEnvironment = environmentKeys.map(key => [key, process.env[key]] as const);
