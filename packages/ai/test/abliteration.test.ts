@@ -7,6 +7,7 @@ import {
 	ABLITERATION_ROUTE_IDS,
 	ABLITERATION_ROUTES,
 	type AbliterationRoute,
+	AuthStorage,
 	abliterationFetch,
 	abliterationModelManagerOptions,
 	abliterationReasoning,
@@ -22,6 +23,28 @@ import {
 	writeModelCache,
 } from "../src";
 import { canonicalizeOAuthProviderId } from "../src/utils/oauth/types";
+
+test("a rejected Abliteration replacement key leaves the stored project key intact", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "xcsh-abliteration-login-"));
+	const auth = await AuthStorage.create(join(dir, "auth.db"));
+	const fetchMock = vi
+		.spyOn(globalThis, "fetch")
+		.mockResolvedValue(Response.json({ error: { code: "invalid_api_key" } }, { status: 401 }));
+	try {
+		await auth.set("abliteration", { type: "api_key", key: "synthetic-stored" });
+		await expect(
+			auth.login("abliteration", {
+				onAuth: () => {},
+				onPrompt: async () => "synthetic-replacement",
+			}),
+		).rejects.toMatchObject({ status: 401, code: "invalid_api_key" });
+		expect(await auth.getApiKey("abliteration")).toBe("synthetic-stored");
+	} finally {
+		fetchMock.mockRestore();
+		auth.close();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
 
 describe("Abliteration provider", () => {
 	test("keeps three model routes and one credential identity", () => {
