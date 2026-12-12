@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "b07556569a5bb4610451b3f987b2842883aa10fa",
-  "fingerprint": "2308b25879d7ab755b67d25214c1f38fa9b8cac276c6211944c06b5df7a6f4d7",
+  "revision": "f4da10a45d1f5a4f477cb29015f97cd84fc1e40b",
+  "fingerprint": "0d417474ba550fbdd7b76347cf8c1f1ab3d39e2aad9035a01621db7e193f0fb6",
   "counts": {
     "total": 256,
     "components": 111,
@@ -4035,7 +4035,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "reports",
-      "sha256": "646ff1e00705f604bc6a478ddce422c13ca20c96a7b49d622d3f5a324b9e41e2",
+      "sha256": "1092e292805f6cede6a32bab476b8af7b6a9c332e74894e24d3b3a937f022ffd",
       "exports": [
         "CustomEditor"
       ],
@@ -5498,7 +5498,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "foundation",
-      "sha256": "29e77105c7b6aff0e4b6df45de5df84852ee30654b45e7b77088e3716d1530f4",
+      "sha256": "6286ebf9ccf5db9857fab8113410597ae867738ab4253c9d13293b2197163ced",
       "exports": [
         "DefaultPickerModelPresentation",
         "ModelItem",
@@ -5510,6 +5510,7 @@
         "filterCurrentBrowserModels",
         "getModelSearchText",
         "getProviderDisplayName",
+        "hasUsablePickerModel",
         "presentModelsForDefaultPicker",
         "reasoningLabel"
       ],
@@ -6918,15 +6919,18 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "connections",
-      "sha256": "b06c282986ecdef8b4b78addd4af82bfeb0f99d4696ddd1a4053428087184c5f",
+      "sha256": "e53447ff2a5e9d0133f5291a8f56c7702ff3aaf0c0dc4afe4bb1e9c3ca6056a6",
       "exports": [
-        "StartupContextGuidance"
+        "StartupContextGuidance",
+        "StartupGuidance",
+        "StartupModelState"
       ],
       "interactionSignals": [
         "render"
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
         "packages/coding-agent/test/startup-context.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/startup-context.ts is individually classified as read-only-renderer in the connections domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
@@ -8745,7 +8749,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "da8e1b7373ce2d09ad9615b4870f0583f25adc27e3605c52497cfcbece9eca08",
+      "sha256": "4a4b445858a0bf0b545fc5221cab3935f87b3d5e6ec360b9eafd443daba2412a",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions",
@@ -10104,7 +10108,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "658ad7ad1d68af3abbc42c9eb714fdc1039231ba281f95b157668b9735710b02",
+      "sha256": "47e792679180d106d33775c89e6c19748e73093165b2cb65dd5efd8faef5fa48",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -12257,6 +12261,7 @@
         "packages/coding-agent/test/integration-registry.test.ts",
         "packages/coding-agent/test/interaction-parity.test.ts",
         "packages/coding-agent/test/interactive-mode-finish-pending.test.ts",
+        "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
         "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/interactive-mode-status.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-discovery.test.ts",
@@ -13160,6 +13165,7 @@
         "packages/coding-agent/test/slash-commands/route.test.ts",
         "packages/coding-agent/test/slash-commands/session.test.ts",
         "packages/coding-agent/test/start-folder.test.ts",
+        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/startup-prerequisite-cache.test.ts",
         "packages/coding-agent/test/status-line-git-utils.test.ts",
         "packages/coding-agent/test/streaming-edit-abort.test.ts",
@@ -16192,6 +16198,7 @@
         "packages/coding-agent/test/immutable-selection.test.ts",
         "packages/coding-agent/test/input-controller-suspend.test.ts",
         "packages/coding-agent/test/integration-registry.test.ts",
+        "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-discovery.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/api-spec-integration.test.ts",
@@ -18392,6 +18399,7 @@
         "packages/coding-agent/test/input-controller-escape.test.ts",
         "packages/coding-agent/test/input-controller-llm-gate.test.ts",
         "packages/coding-agent/test/interactive-mode-finish-pending.test.ts",
+        "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
         "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/interactive-mode-status-line-resize.test.ts",
         "packages/coding-agent/test/interactive-mode-status.test.ts",

@@ -52,6 +52,7 @@ import {
 	selectorProse,
 	selectorRow,
 } from "./selector-frame";
+import { hasActiveLlmProvider } from "./welcome-checks";
 
 export { getProviderDisplayName } from "../controllers/provider-presentation";
 
@@ -286,6 +287,55 @@ function modelItems(
 		sectionLabel: getPickerMetadata(item.model.provider)?.sectionLabel,
 		groupId: getPickerMetadata(item.model.provider)?.groupId,
 	}));
+}
+
+function pickerProviderFilter(allowlist: readonly string[]): (provider: string) => boolean {
+	const allowed = new Set(allowlist);
+	return provider => allowed.size === 0 || allowed.has(provider);
+}
+
+function listPickerModels(registry: ModelRegistry, providerVisible: (provider: string) => boolean): Model[] {
+	const available = registry.getAvailable().filter(model => providerVisible(model.provider));
+	for (const model of registry.getAll()) {
+		if (!providerVisible(model.provider)) continue;
+		const discovery = registry.getProviderDiscoveryState?.(model.provider);
+		if (
+			discovery?.stale &&
+			discovery.models.includes(model.id) &&
+			registry.getProviderAccessState?.(model.provider)?.status !== "unconfigured" &&
+			!available.some(candidate => modelsAreEqual(candidate, model))
+		) {
+			available.push(model);
+		}
+	}
+	return available;
+}
+
+function isPickerModelDisabled(registry: ModelRegistry, model: Model, scoped: boolean): boolean {
+	const { provider } = model;
+	if (isAbliterationRoute(provider)) {
+		return (
+			registry.getProviderAccessState?.(provider)?.selectable === false ||
+			registry.authStorage?.hasAuth?.(provider) === false ||
+			!registry.getAll().some(candidate => candidate.visibility !== "hide" && modelsAreEqual(candidate, model))
+		);
+	}
+	return !scoped && registry.getProviderAccessState?.(provider)?.selectable === false;
+}
+
+export function hasUsablePickerModel(
+	registry: ModelRegistry,
+	allowlist: readonly string[],
+	scope: readonly ScopedModelItem[],
+): boolean {
+	const scoped = scope.length > 0;
+	const models = scoped
+		? scope.map(entry => entry.model)
+		: filterCurrentBrowserModels(listPickerModels(registry, pickerProviderFilter(allowlist)));
+	return presentModelsForDefaultPicker(models).some(
+		({ model }) =>
+			!isPickerModelDisabled(registry, model, scoped) && hasActiveLlmProvider(model, registry.authStorage, registry),
+	);
 }
 
 /** Provider identity is independent of catalog discovery success. */
@@ -1030,25 +1080,8 @@ export class ModelSelectorComponent extends Container {
 	}
 
 	#availableItems(): ModelItem[] {
-		const providerAllowlist = new Set(this.#settings.get("modelProviderAllowlist"));
-		const providerVisible = (provider: string) => providerAllowlist.size === 0 || providerAllowlist.has(provider);
-		const available = this.#modelRegistry
-			.getAvailable()
-			.filter(model => (this.#scopedModels.length > 0 ? true : providerVisible(model.provider)));
-		if (this.#scopedModels.length === 0) {
-			for (const model of this.#modelRegistry.getAll()) {
-				if (!providerVisible(model.provider) || available.some(candidate => modelsAreEqual(candidate, model)))
-					continue;
-				const discovery = this.#modelRegistry.getProviderDiscoveryState?.(model.provider);
-				if (
-					discovery?.stale &&
-					discovery.models.includes(model.id) &&
-					this.#modelRegistry.getProviderAccessState?.(model.provider)?.status !== "unconfigured"
-				) {
-					available.push(model);
-				}
-			}
-		}
+		const providerVisible = pickerProviderFilter(this.#settings.get("modelProviderAllowlist"));
+		const available = listPickerModels(this.#modelRegistry, providerVisible);
 		const retained = [this.#currentModel, ...Object.values(this.#roles).map(role => role?.model)].filter(
 			(model): model is Model => Boolean(model),
 		);
@@ -1462,18 +1495,7 @@ export class ModelSelectorComponent extends Container {
 
 	#isItemDisabled(item: ModelItem | CanonicalModelItem): boolean {
 		if (item.kind === "canonical") return false;
-		if (isAbliterationRoute(item.provider))
-			return (
-				this.#modelRegistry.getProviderAccessState?.(item.provider)?.selectable === false ||
-				this.#modelRegistry.authStorage?.hasAuth?.(item.provider) === false ||
-				!this.#modelRegistry
-					.getAll()
-					.some(model => model.visibility !== "hide" && modelsAreEqual(model, item.model))
-			);
-		return (
-			this.#scopedModels.length === 0 &&
-			this.#modelRegistry.getProviderAccessState?.(item.provider)?.selectable === false
-		);
+		return isPickerModelDisabled(this.#modelRegistry, item.model, this.#scopedModels.length > 0);
 	}
 
 	#openMenu(exactSelector?: string): void {
