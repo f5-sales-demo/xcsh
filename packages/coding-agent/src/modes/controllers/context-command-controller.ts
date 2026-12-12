@@ -90,7 +90,7 @@ export class ContextCommandController {
 					"Choose a connection",
 					...savedNames.map(name => `  /context activate ${name}`),
 					"",
-					"Create a connection",
+					"Create an XC tenant authentication profile",
 					"  /context wizard",
 				].join("\n"),
 			);

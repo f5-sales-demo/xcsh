@@ -580,7 +580,7 @@ test("guided Platform setup offers saved contexts instead of reopening context c
 			"  /context activate alpha",
 			"  /context activate zeta",
 			"",
-			"Create a connection",
+			"Create an XC tenant authentication profile",
 			"  /context wizard",
 		].join("\n"),
 	);

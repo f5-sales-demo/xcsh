@@ -44,7 +44,7 @@ function lines(status: ContextStatus, choices: ContextChoiceListing, options = {
 }
 
 const choose = ["Choose a connection", "/context"];
-const setup = ["Create a connection", "/context wizard"];
+const setup = ["Create an XC tenant authentication profile", "/context wizard"];
 const switchConnection = ["Switch connections", "/context"];
 
 describe("startup context guidance", () => {
@@ -145,6 +145,8 @@ describe("startup context guidance", () => {
 		expect(narrow.join("\n")).toMatch(/界+… +Global/);
 		expect(narrow.join("\n")).not.toContain("Tenant");
 		expect(lines(unselected, rows, {}, 18)[0]).toBe("2 saved contexts");
+		expect(lines(unselected, listing([]), {}, 34)).toEqual(["Create an XC auth profile", "/context wizard"]);
+		expect(lines(unselected, listing([]), {}, 15)).toEqual(["Create profile", "/context wizard"]);
 		for (let width = 8; width <= 110; width++) {
 			for (const [choices, command] of [
 				[rows, "/context"],
@@ -154,7 +156,9 @@ describe("startup context guidance", () => {
 				expect(output.every(row => visibleWidth(row) <= width)).toBe(true);
 				expect(Bun.stripANSI(output.at(-1)!).trim()).toBe(command);
 				expect(Bun.stripANSI(output.at(-2)!).trim()).toMatch(
-					choices.choices.length ? /^Choose( a connection)?$/ : /^Create( a connection)?$/,
+					choices.choices.length
+						? /^Choose( a connection)?$/
+						: /^Create(?: an XC tenant authentication profile| an XC auth profile| profile)?$/,
 				);
 			}
 		}

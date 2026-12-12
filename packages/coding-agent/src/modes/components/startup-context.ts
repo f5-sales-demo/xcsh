@@ -97,10 +97,10 @@ function savedTable(rows: SavedRow[], width: number): string[] {
 	];
 }
 
-function actionLines(width: number, command: string, verb: string, object: string): string[] {
-	const description = `${verb} ${object}`;
+function actionLines(width: number, command: string, compact: string, ...descriptions: string[]): string[] {
+	const description = descriptions.find(label => visibleWidth(label) <= width) ?? compact;
 	const hint = visibleWidth(command) <= width ? command : CONTEXT_COMMAND;
-	return [visibleWidth(description) <= width ? description : verb, theme.bold(theme.fg("chromeAccent", hint))];
+	return [description, theme.bold(theme.fg("chromeAccent", hint))];
 }
 
 export class StartupContextGuidance implements Component {
@@ -173,11 +173,20 @@ export class StartupContextGuidance implements Component {
 			lines.push(...savedTable(this.#rows, available), "");
 			const action =
 				environment === "complete"
-					? actionLines(available, CONTEXT_COMMAND, "Switch", "connections")
-					: actionLines(available, CONTEXT_COMMAND, "Choose", "a connection");
+					? actionLines(available, CONTEXT_COMMAND, "Switch", "Switch connections")
+					: actionLines(available, CONTEXT_COMMAND, "Choose", "Choose a connection");
 			lines.push(...action);
 		} else if (environment !== "complete") {
-			lines.push(...actionLines(available, WIZARD_COMMAND, "Create", "a connection"));
+			lines.push(
+				...actionLines(
+					available,
+					WIZARD_COMMAND,
+					"Create",
+					"Create an XC tenant authentication profile",
+					"Create an XC auth profile",
+					"Create profile",
+				),
+			);
 		}
 		if (notices.length && lines.length) notices.push("");
 		return [...notices, ...lines].map(line => (line ? indent + line : ""));
