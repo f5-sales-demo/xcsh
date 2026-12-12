@@ -572,6 +572,43 @@ describe("ModelRegistry", () => {
 			expect(fallback.some(variant => variant.selector === "demo/anthropic/claude-sonnet-4.5")).toBe(true);
 		});
 
+		test("refresh applies current selector rules and metadata to previously indexed model IDs", async () => {
+			const id = "anthropic/claude-sonnet-4.5";
+			const defaultCanonicalId = "claude-sonnet-4-5";
+			const selector = `demo/${id}`;
+			const models = (contextWindow: number) =>
+				providerConfig("https://demo.example.com/v1", [{ id, contextWindow }]);
+			writeRawModelsConfig({ providers: { demo: models(100000), peer: models(100000) } });
+			const registry = new ModelRegistry(authStorage, modelsJsonPath);
+			expect(registry.getCanonicalVariants(defaultCanonicalId).map(variant => variant.selector)).toContain(selector);
+
+			writeRawModelsConfig({
+				providers: { demo: models(200000), peer: models(300000) },
+				equivalence: { overrides: { [selector]: "custom-sonnet" }, exclude: [`peer/${id}`] },
+			});
+			await registry.refresh("offline");
+			expect(registry.getCanonicalVariants("custom-sonnet")).toMatchObject([
+				{ selector, model: { contextWindow: 200000 }, source: "override" },
+			]);
+			expect(registry.getCanonicalVariants(id)).toContainEqual(
+				expect.objectContaining({
+					selector: `peer/${id}`,
+					model: expect.objectContaining({ contextWindow: 300000 }),
+				}),
+			);
+			expect(registry.getCanonicalVariants(defaultCanonicalId).map(variant => variant.selector)).not.toContain(
+				selector,
+			);
+
+			writeRawModelsConfig({ providers: { demo: models(400000) } });
+			await registry.refresh("offline");
+			const variant = registry
+				.getCanonicalVariants(defaultCanonicalId)
+				.find(variant => variant.selector === selector);
+			expect(variant?.model.contextWindow).toBe(400000);
+			expect(registry.getCanonicalVariants("custom-sonnet")).toEqual([]);
+		});
+
 		test("resolves interleaved registries using their owning provider order", () => {
 			writeRawModelsJson({
 				demo: providerConfig("https://demo.example.com/v1", [{ id: "anthropic/claude-sonnet-4.5" }]),
