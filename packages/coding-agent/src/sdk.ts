@@ -1719,6 +1719,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			"write",
 			"xcsh_api",
 			"xcsh_context",
+			"waf_signatures",
 			"search_tool_bm25",
 			"request_user_input_async",
 		];
