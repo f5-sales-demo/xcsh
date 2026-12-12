@@ -198,10 +198,7 @@ describe("SelectorController session deletion", () => {
 			mouseTracking: true,
 		});
 
-		const sessionList = selector.getSessionList() as unknown as {
-			onDeleteRequest?: (session: SessionInfo) => void;
-		};
-		sessionList.onDeleteRequest?.(activeSession);
+		selector.handleInput("\x1b[3~");
 		selector.handleInput("\x1b[B");
 		selector.handleInput("\n");
 		await Bun.sleep(0);
@@ -227,10 +224,7 @@ describe("SelectorController session deletion", () => {
 			throw new Error("Expected session selector component");
 		}
 
-		const sessionList = selector.getSessionList() as unknown as {
-			onDeleteRequest?: (session: SessionInfo) => void;
-		};
-		sessionList.onDeleteRequest?.(activeSession);
+		selector.handleInput("\x1b[3~");
 		selector.handleInput("\x1b[B");
 		selector.handleInput("\n");
 		await Bun.sleep(0);
