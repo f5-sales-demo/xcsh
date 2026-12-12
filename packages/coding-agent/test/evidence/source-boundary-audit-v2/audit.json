@@ -1,12 +1,12 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "283fe18b50b31e503cf2bec5f6b9793dd07d58d9",
-  "fingerprint": "aea6d0fb8b4a746f2f1a1a6e07be90d3cc3d1c2217924f9cd7386a494283a1b6",
+  "revision": "bef8b7ca55eba9c314031da629fbded52b27910f",
+  "fingerprint": "2bbf1b4e54a1fbbd6f6437b18b80f65d0c8d8920e103c77bec9ccb5114588886",
   "counts": {
-    "total": 256,
-    "components": 111,
-    "integrations": 145
+    "total": 258,
+    "components": 112,
+    "integrations": 146
   },
   "audits": [
     {
@@ -288,6 +288,7 @@
         "packages/coding-agent/test/tools/web-search-session.test.ts",
         "packages/coding-agent/test/update-recommendation.test.ts",
         "packages/coding-agent/test/user-message.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/worker-spawn.int.test.ts",
@@ -1042,6 +1043,7 @@
         "packages/coding-agent/test/tools/web-search-session.test.ts",
         "packages/coding-agent/test/update-recommendation.test.ts",
         "packages/coding-agent/test/user-message.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/worker-spawn.int.test.ts",
@@ -3002,6 +3004,7 @@
         "packages/coding-agent/test/vertex-login-flow.test.ts",
         "packages/coding-agent/test/vllm-config.test.ts",
         "packages/coding-agent/test/vllm-login-transaction.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/web-search-cli.test.ts",
         "packages/coding-agent/test/welcome-checks.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
@@ -3320,6 +3323,7 @@
         "packages/coding-agent/test/user-message-hotswap.test.ts",
         "packages/coding-agent/test/user-message.test.ts",
         "packages/coding-agent/test/visual-truncate.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/xcsh-context-command.test.ts",
@@ -3690,6 +3694,7 @@
         "packages/coding-agent/test/tools/web-search-session.test.ts",
         "packages/coding-agent/test/update-recommendation.test.ts",
         "packages/coding-agent/test/user-message.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/worker-spawn.int.test.ts",
@@ -4512,6 +4517,7 @@
         "packages/coding-agent/test/tools/web-search-session.test.ts",
         "packages/coding-agent/test/update-recommendation.test.ts",
         "packages/coding-agent/test/user-message.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/worker-spawn.int.test.ts",
@@ -5357,6 +5363,7 @@
         "packages/coding-agent/test/tools/web-search-session.test.ts",
         "packages/coding-agent/test/update-recommendation.test.ts",
         "packages/coding-agent/test/user-message.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/worker-spawn.int.test.ts",
@@ -5702,7 +5709,8 @@
         "packages/coding-agent/test/markdown-component-fidelity.test.ts",
         "packages/coding-agent/test/marketplace-presentation.test.ts",
         "packages/coding-agent/test/plugin-lifecycle-presentation.test.ts",
-        "packages/coding-agent/test/shared-presentation-layout.test.ts"
+        "packages/coding-agent/test/shared-presentation-layout.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/plugin-view.ts is individually classified as read-only-renderer in the settings domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -5952,6 +5960,7 @@
         "packages/coding-agent/test/tools/web-search-session.test.ts",
         "packages/coding-agent/test/update-recommendation.test.ts",
         "packages/coding-agent/test/user-message.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/worker-spawn.int.test.ts",
@@ -6784,6 +6793,23 @@
       "classification": "packages/coding-agent/src/modes/components/session-selector.ts is individually classified as reviewed-mutation-adapter in the sessions domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
+      "source": "packages/coding-agent/src/modes/components/session-transcript.ts",
+      "kind": "component",
+      "ownership": "caller-owned-draft",
+      "domain": "sessions",
+      "sha256": "2583242e0ab8114bb8a38321675eea8d5948c56e4044fb0501f998f528bc05b2",
+      "exports": [
+        "SessionTranscript"
+      ],
+      "interactionSignals": [
+        "render",
+        "keyboard-input"
+      ],
+      "persistenceSignals": [],
+      "testCandidates": [],
+      "classification": "packages/coding-agent/src/modes/components/session-transcript.ts is individually classified as caller-owned-draft in the sessions domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
       "source": "packages/coding-agent/src/modes/components/settings-browser.ts",
       "kind": "component",
       "ownership": "caller-owned-draft",
@@ -7272,6 +7298,7 @@
         "packages/coding-agent/test/tools/web-search-session.test.ts",
         "packages/coding-agent/test/update-recommendation.test.ts",
         "packages/coding-agent/test/user-message.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/worker-spawn.int.test.ts",
@@ -8085,7 +8112,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "fc8806631e9daf4ffccb5dbd84927f20cafbf82d970b0071f9e68f963341b343",
+      "sha256": "f838e99405040010234af60012c87d518d277b182296a8c360cb720e6eee8bd2",
       "exports": [
         "InputController"
       ],
@@ -8726,6 +8753,7 @@
         "packages/coding-agent/test/tools/web-search-session.test.ts",
         "packages/coding-agent/test/update-recommendation.test.ts",
         "packages/coding-agent/test/user-message.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/worker-spawn.int.test.ts",
@@ -9111,6 +9139,7 @@
         "packages/coding-agent/test/tools/bash-skill-urls.test.ts",
         "packages/coding-agent/test/tools/chunk-mode.test.ts",
         "packages/coding-agent/test/tools/search-path-lists.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/xcsh-api-tool.test.ts",
         "packages/coding-agent/test/xcsh-context-command-local.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
@@ -9404,6 +9433,7 @@
         "packages/coding-agent/test/tools/web-search-session.test.ts",
         "packages/coding-agent/test/update-recommendation.test.ts",
         "packages/coding-agent/test/user-message.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/worker-spawn.int.test.ts",
@@ -9704,6 +9734,7 @@
         "packages/coding-agent/test/tui-tree-list-collapsed-lines.test.ts",
         "packages/coding-agent/test/user-message-hotswap.test.ts",
         "packages/coding-agent/test/user-message.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/xcsh-context-indicators.test.ts",
@@ -10085,7 +10116,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "0b3750f2bda709e44de4a019c3f34fe662e9caf3e568821be2bbceea806aca26",
+      "sha256": "259327c8e7eec7531e5fb103dca4d84675f39fe19fb90a72fd07d88f06795788",
       "exports": [
         "UiHelpers"
       ],
@@ -10106,7 +10137,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "47e792679180d106d33775c89e6c19748e73093165b2cb65dd5efd8faef5fa48",
+      "sha256": "1e390da779d7d8089c51d08cf4bf08331fafc2f255d439687cc8dbb2af5196e3",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -10655,7 +10686,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "594c238a774fb984e1538b5d47d280fac74050af1fed8444affaf572d7f39cef",
+      "sha256": "b8f5f23384cc3b879181f3561cc152659ba37b946cb33219bd7fe8bf243421fc",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
@@ -10810,6 +10841,28 @@
         "packages/coding-agent/test/slash-commands/resource-commands-review.test.ts"
       ],
       "classification": "packages/coding-agent/src/slash-commands/resource-commands.ts is individually classified as reviewed-mutation-adapter in the resources domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
+      "source": "packages/coding-agent/src/slash-commands/signatures.ts",
+      "kind": "integration",
+      "ownership": "runtime-lifecycle",
+      "domain": "core",
+      "sha256": "5b764fe6f91047471b7b4e0aa29389f2ec5dd8160a63e987440407367864a42a",
+      "exports": [
+        "runSignatureCommand"
+      ],
+      "interactionSignals": [],
+      "persistenceSignals": [],
+      "testCandidates": [
+        "packages/coding-agent/test/interactive-mode-status.test.ts",
+        "packages/coding-agent/test/internal-urls/xcsh-protocol.test.ts",
+        "packages/coding-agent/test/scripts/macos-release-provenance.test.ts",
+        "packages/coding-agent/test/session-manager/signature-persistence.test.ts",
+        "packages/coding-agent/test/session/messages-sanitize.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
+        "packages/coding-agent/test/xcsh-api-tool.test.ts"
+      ],
+      "classification": "packages/coding-agent/src/slash-commands/signatures.ts is individually classified as runtime-lifecycle in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
       "source": "packages/coding-agent/src/task/render.ts",
@@ -11076,6 +11129,7 @@
         "packages/coding-agent/test/user-message-hotswap.test.ts",
         "packages/coding-agent/test/user-message.test.ts",
         "packages/coding-agent/test/visual-truncate.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/xcsh-context-command.test.ts",
@@ -11870,6 +11924,7 @@
         "packages/coding-agent/test/ttft-report.test.ts",
         "packages/coding-agent/test/tui-source-boundary-audit.test.ts",
         "packages/coding-agent/test/user-message.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/xcsh-api-tool.test.ts",
         "packages/coding-agent/test/xcsh-context-knowledge.test.ts",
@@ -12601,6 +12656,7 @@
         "packages/coding-agent/test/vertex-login-flow.test.ts",
         "packages/coding-agent/test/vllm-config.test.ts",
         "packages/coding-agent/test/vllm-login-transaction.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/waiting-registration.test.ts",
         "packages/coding-agent/test/web-search-cli.test.ts",
         "packages/coding-agent/test/windows-drive-containment.uat.test.ts",
@@ -13230,6 +13286,7 @@
         "packages/coding-agent/test/utils/clipboard-x11.test.ts",
         "packages/coding-agent/test/utils/open.test.ts",
         "packages/coding-agent/test/vertex-login-flow.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/waiting-registration.test.ts",
         "packages/coding-agent/test/welcome-checks.test.ts",
         "packages/coding-agent/test/xcsh-api-auth-routing.test.ts",
@@ -14593,6 +14650,7 @@
         "packages/coding-agent/test/user-message-hotswap.test.ts",
         "packages/coding-agent/test/user-message.test.ts",
         "packages/coding-agent/test/visual-truncate.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/xcsh-context-command.test.ts",
@@ -14892,6 +14950,7 @@
         "packages/coding-agent/test/user-message-hotswap.test.ts",
         "packages/coding-agent/test/user-message.test.ts",
         "packages/coding-agent/test/visual-truncate.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/xcsh-context-command.test.ts",
@@ -15822,6 +15881,7 @@
         "packages/coding-agent/test/user-message.test.ts",
         "packages/coding-agent/test/utils/image-convert.test.ts",
         "packages/coding-agent/test/utils/image-resize.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/waiting-registration.test.ts",
         "packages/coding-agent/test/web-search-cli.test.ts",
         "packages/coding-agent/test/welcome-checks.test.ts",
@@ -17097,6 +17157,7 @@
         "packages/coding-agent/test/vllm-config.test.ts",
         "packages/coding-agent/test/vllm-login-flow.test.ts",
         "packages/coding-agent/test/vllm-login-transaction.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/web-search-cli.test.ts",
         "packages/coding-agent/test/welcome-checks.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
@@ -17643,6 +17704,7 @@
         "packages/coding-agent/test/tools/web-search-session.test.ts",
         "packages/coding-agent/test/update-recommendation.test.ts",
         "packages/coding-agent/test/user-message.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/worker-spawn.int.test.ts",
@@ -18518,6 +18580,7 @@
         "packages/coding-agent/test/tui/hyperlink.test.ts",
         "packages/coding-agent/test/user-message-hotswap.test.ts",
         "packages/coding-agent/test/user-message.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/xcsh-security.test.ts",
@@ -19164,6 +19227,7 @@
         "packages/coding-agent/test/tools/web-search-session.test.ts",
         "packages/coding-agent/test/update-recommendation.test.ts",
         "packages/coding-agent/test/user-message.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/worker-spawn.int.test.ts",

@@ -34,7 +34,9 @@ import type { SessionContext } from "../../session/session-manager";
 import { unseenAnswerRecap } from "../../shared-interactions/answer-recap";
 import type { AsyncQuestionItem } from "../../shared-interactions/contract";
 import { formatBytes, formatDuration } from "../../tools/render-utils";
+import { type SignatureReport, signatureView } from "../../tools/waf-signatures";
 import { resolveRetainedImageSource } from "../components/image-source-records";
+import { PluginViewComponent } from "../components/plugin-view";
 
 type TextBlock = { type: "text"; text: string };
 
@@ -173,7 +175,14 @@ export class UiHelpers {
 						this.ctx.chatContainer.addChild(createTextGutter(this.ctx.ui, component));
 						break;
 					}
-					const renderer = this.ctx.session.extensionRunner?.getMessageRenderer(message.customType);
+					const renderer =
+						message.customType === "WAF signatures" && message.details
+							? (_message: unknown, options: { expanded: boolean }) =>
+									new PluginViewComponent(
+										width => signatureView(message.details as SignatureReport, options.expanded, width),
+										options.expanded,
+									)
+							: this.ctx.session.extensionRunner?.getMessageRenderer(message.customType);
 					// Both HookMessage and CustomMessage have the same structure, cast for compatibility
 					const component = new CustomMessageComponent(message as CustomMessage<unknown>, renderer);
 					component.setExpanded(this.ctx.toolOutputExpanded);
