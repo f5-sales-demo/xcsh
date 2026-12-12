@@ -33,6 +33,7 @@ import { loadCapability } from "./capability";
 import { type Rule, ruleCapability } from "./capability/rule";
 import { ModelRegistry } from "./config/model-registry";
 import {
+	expandRoleAlias,
 	findProviderDefaultModel,
 	formatModelString,
 	getAutomaticModelProvider,
@@ -653,7 +654,6 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	logger.time("initializeWithSettings");
 	initializeWithSettings(settings);
 	const defaultRole = settings.getModelRole("default");
-	const automaticProvider = getAutomaticModelProvider(defaultRole);
 	const skillsSettings = settings.getGroup("skills");
 	const disabledExtensionIds = settings.get("disabledExtensions") ?? [];
 	// Initialize provider preferences from settings
@@ -821,10 +821,12 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	// If session has data, try to restore model from it.
 	// Skip restore when an explicit model was requested.
 	const defaultModelStr = existingSession.models.default;
-	const selector =
+	const roleOrSelector =
 		options.startupModelSelector ??
 		options.modelPattern ??
 		(options.model ? undefined : (hasExistingSession && defaultModelStr) || defaultRole);
+	const selector = roleOrSelector && expandRoleAlias(roleOrSelector, settings);
+	const automaticProvider = getAutomaticModelProvider(selector);
 	const parsedSelector = selector ? parseModelString(selector) : undefined;
 	const selectedProvider = parsedSelector?.provider ?? options.model?.provider;
 	const codexId = selectedProvider === "openai-codex" ? (parsedSelector?.id ?? options.model?.id) : undefined;
@@ -2208,7 +2210,10 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		}
 
 		if (options.inputReady && refreshProvider) {
-			session.prepareStartupModel(options.inputReady, refreshStartupModel, requestedThinkingLevel);
+			const startupThinkingLevel =
+				options.thinkingLevel ??
+				(hasThinkingEntry ? requestedThinkingLevel : (parsedSelector?.thinkingLevel ?? requestedThinkingLevel));
+			session.prepareStartupModel(options.inputReady, refreshStartupModel, startupThinkingLevel);
 		}
 
 		const startBackgroundWork = () => {

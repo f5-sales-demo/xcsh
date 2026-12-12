@@ -204,52 +204,68 @@ describe("createAgentSession deferred model pattern resolution", () => {
 		}
 	});
 
-	test("refreshes the selected catalog before automatic startup and preserves explicit precedence", async () => {
-		const modelsPath = path.join(tempDir, "models.yml");
-		const authStorage = await AuthStorage.create(path.join(tempDir, "auth.db"));
-		const settings = Settings.isolated();
-		settings.setModelRole("default", "litellm/latest-sol:high");
-		const server = Bun.serve({
-			hostname: "127.0.0.1",
-			port: 0,
-			fetch: req => {
-				if (new URL(req.url).pathname !== "/openai/v1/models") return new Response(null, { status: 404 });
-				return Response.json({ data: ["gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.2-astra"].map(id => ({ id })) });
-			},
-		});
-		try {
-			fs.writeFileSync(modelsPath, generateModelsYml(server.url.href, { apiKeyLiteral: "test-key" }));
-			const modelRegistry = new ModelRegistry(authStorage, modelsPath);
-			const sessionOptions = {
-				...buildSessionOptions(""),
-				modelPattern: undefined,
-				authStorage,
-				modelRegistry,
-				settings,
-				extensions: [],
-			};
-			const { session } = await createAgentSession(sessionOptions);
-			try {
-				expect(session.model?.id).toBe("gpt-6.2-sol");
-				expect(session.thinkingLevel).toBe(ThinkingLevel.High);
-			} finally {
-				await session.dispose();
-			}
-			const { session: explicit } = await createAgentSession({
-				...sessionOptions,
-				sessionManager: SessionManager.inMemory(),
-				model: modelRegistry.find("litellm", "gpt-6.1-sol"),
+	test.each([false, true])(
+		"refreshes the selected automatic catalog and preserves explicit precedence (role alias %s)",
+		async alias => {
+			const modelsPath = path.join(tempDir, "models.yml");
+			const authStorage = await AuthStorage.create(path.join(tempDir, "auth.db"));
+			const settings = Settings.isolated();
+			settings.setModelRole("smol", "litellm/latest-sol");
+			settings.setModelRole("default", alias ? "pi/smol:high" : "litellm/latest-sol:high");
+			const ready = alias ? Promise.withResolvers<void>() : undefined;
+			let catalogs = 0;
+			const server = Bun.serve({
+				hostname: "127.0.0.1",
+				port: 0,
+				fetch: req => {
+					if (new URL(req.url).pathname !== "/openai/v1/models") return new Response(null, { status: 404 });
+					catalogs++;
+					return Response.json({ data: ["gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.2-astra"].map(id => ({ id })) });
+				},
 			});
 			try {
-				expect(explicit.model?.id).toBe("gpt-6.1-sol");
+				fs.writeFileSync(modelsPath, generateModelsYml(server.url.href, { apiKeyLiteral: "test-key" }));
+				const modelRegistry = new ModelRegistry(authStorage, modelsPath);
+				const sessionOptions = {
+					...buildSessionOptions(""),
+					modelPattern: undefined,
+					inputReady: ready?.promise,
+					toolNames: ["read"],
+					authStorage,
+					modelRegistry,
+					settings,
+					extensions: [],
+				};
+				const { session } = await createAgentSession(sessionOptions);
+				try {
+					if (ready) {
+						expect(catalogs).toBe(0);
+						ready.resolve();
+						await session.startupModelReady;
+					}
+					expect(catalogs).toBe(1);
+					expect(session.model?.id).toBe("gpt-6.2-sol");
+					expect(session.thinkingLevel).toBe(ThinkingLevel.High);
+				} finally {
+					await session.dispose();
+				}
+				const { session: explicit } = await createAgentSession({
+					...sessionOptions,
+					sessionManager: SessionManager.inMemory(),
+					model: modelRegistry.find("litellm", "gpt-6.1-sol"),
+				});
+				try {
+					expect(explicit.model?.id).toBe("gpt-6.1-sol");
+				} finally {
+					await explicit.dispose();
+				}
 			} finally {
-				await explicit.dispose();
+				server.stop(true);
+				authStorage.close();
 			}
-		} finally {
-			server.stop(true);
-			authStorage.close();
-		}
-	});
+		},
+		15000,
+	);
 
 	test("does not silently fallback when explicit modelPattern is unresolved", async () => {
 		const { session, modelFallbackMessage } = await createAgentSession(
