@@ -110,7 +110,7 @@ describe("Context overflow error handling", () => {
 		}, 120000);
 	});
 
-	describe.skipIf(!e2eApiKey("ANTHROPIC_API_KEY"))("Anthropic (OAuth)", () => {
+	describe.skipIf(!e2eApiKey("ANTHROPIC_API_KEY"))("Anthropic Sonnet (API key)", () => {
 		it("claude-sonnet-4 - should detect overflow via isContextOverflow", async () => {
 			const model = getBundledModel("anthropic", "claude-sonnet-4-20250514");
 			const result = await testContextOverflow(model, e2eApiKey("ANTHROPIC_API_KEY")!);

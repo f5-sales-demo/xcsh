@@ -6,13 +6,12 @@ import { e2eApiKey, resolveApiKey } from "./oauth";
 
 // Resolve OAuth tokens at module level (async, runs before tests)
 const oauthTokens = await Promise.all([
-	resolveApiKey("anthropic"),
 	resolveApiKey("github-copilot"),
 	resolveApiKey("google-gemini-cli"),
 	resolveApiKey("google-antigravity"),
 	resolveApiKey("openai-codex"),
 ]);
-const [anthropicOAuthToken, githubCopilotToken, geminiCliToken, antigravityToken, openaiCodexToken] = oauthTokens;
+const [githubCopilotToken, geminiCliToken, antigravityToken, openaiCodexToken] = oauthTokens;
 
 async function testTokensOnAbort<TApi extends Api>(llm: Model<TApi>, options: OptionsForApi<TApi> = {}) {
 	const context: Context = {
@@ -175,18 +174,6 @@ describe("Token Statistics on Abort", () => {
 			"should include token stats when aborted mid-stream",
 			async () => {
 				await testTokensOnAbort(llm);
-			},
-			{ retry: 3, timeout: 30000 },
-		);
-	});
-
-	describe("Anthropic OAuth Provider", () => {
-		const llm = getBundledModel("anthropic", "claude-haiku-4-5-20251001");
-
-		it.skipIf(!anthropicOAuthToken)(
-			"should include token stats when aborted mid-stream",
-			async () => {
-				await testTokensOnAbort(llm, { apiKey: anthropicOAuthToken });
 			},
 			{ retry: 3, timeout: 30000 },
 		);

@@ -21,19 +21,18 @@ import type {
 	UsageProvider,
 	UsageReport,
 } from "./usage";
-import { claudeRankingStrategy, claudeUsageProvider } from "./usage/claude";
 import { googleGeminiCliUsageProvider } from "./usage/gemini";
 import { githubCopilotUsageProvider } from "./usage/github-copilot";
 import { antigravityUsageProvider } from "./usage/google-antigravity";
 import { kimiUsageProvider } from "./usage/kimi";
 import { codexRankingStrategy, openaiCodexUsageProvider } from "./usage/openai-codex";
 import { zaiUsageProvider } from "./usage/zai";
+import { ANTHROPIC_SUBSCRIPTION_RETIRED } from "./utils";
 import { getOAuthApiKey, getOAuthProvider, refreshOAuthToken } from "./utils/oauth";
 import { loginAbliteration } from "./utils/oauth/abliteration";
 // Re-export login functions so consumers of AuthStorage.login() have access
 // (these are used inside the login() switch-case)
 import { loginAlibabaCodingPlan } from "./utils/oauth/alibaba-coding-plan";
-import { loginAnthropic } from "./utils/oauth/anthropic";
 import { loginCerebras } from "./utils/oauth/cerebras";
 import { loginCloudflareAiGateway } from "./utils/oauth/cloudflare-ai-gateway";
 import { loginCursor } from "./utils/oauth/cursor";
@@ -166,7 +165,6 @@ const DEFAULT_USAGE_PROVIDERS: UsageProvider[] = [
 	kimiUsageProvider,
 	antigravityUsageProvider,
 	googleGeminiCliUsageProvider,
-	claudeUsageProvider,
 	zaiUsageProvider,
 	githubCopilotUsageProvider,
 ];
@@ -297,7 +295,6 @@ function resolveDefaultUsageProvider(provider: Provider): UsageProvider | undefi
 
 const DEFAULT_RANKING_STRATEGIES = new Map<Provider, CredentialRankingStrategy>([
 	["openai-codex", codexRankingStrategy],
-	["anthropic", claudeRankingStrategy],
 ]);
 
 function resolveDefaultRankingStrategy(provider: Provider): CredentialRankingStrategy | undefined {
@@ -446,6 +443,7 @@ export class AuthStorage {
 		const records = this.#store.listAuthCredentials();
 		const grouped = new Map<string, StoredCredential[]>();
 		for (const record of records) {
+			if (record.provider === "anthropic" && record.credential.type === "oauth") continue;
 			const list = grouped.get(record.provider) ?? [];
 			list.push({ id: record.id, credential: record.credential });
 			grouped.set(record.provider, list);
@@ -477,6 +475,7 @@ export class AuthStorage {
 	 * @param credentials - Array of stored credentials to cache
 	 */
 	#setStoredCredentials(provider: string, credentials: StoredCredential[]): void {
+		if (provider === "anthropic") credentials = credentials.filter(entry => entry.credential.type !== "oauth");
 		if (credentials.length === 0) {
 			this.#data.delete(provider);
 		} else {
@@ -708,6 +707,8 @@ export class AuthStorage {
 	async set(provider: string, credential: AuthCredentialEntry): Promise<void> {
 		provider = canonicalizeOAuthProviderId(provider);
 		const normalized = Array.isArray(credential) ? credential : [credential];
+		if (provider === "anthropic" && normalized.some(entry => entry.type === "oauth"))
+			throw new Error(ANTHROPIC_SUBSCRIPTION_RETIRED);
 		const deduped = this.#dedupeOAuthCredentials(provider, normalized);
 		const stored = this.#store.replaceAuthCredentialsForProvider(provider, deduped);
 		this.#setStoredCredentials(
@@ -744,6 +745,7 @@ export class AuthStorage {
 		options: StoredOAuthRefreshOptions<T>,
 	): Promise<StoredOAuthRefreshResult<T>> {
 		provider = canonicalizeOAuthProviderId(provider);
+		if (provider === "anthropic") throw new Error(ANTHROPIC_SUBSCRIPTION_RETIRED);
 		if (options.credentialId !== undefined) {
 			const existing = this.#oauthRefreshInFlight.get(options.credentialId);
 			if (existing) {
@@ -1050,18 +1052,13 @@ export class AuthStorage {
 	): Promise<void> {
 		let credentials: OAuthCredentials;
 		const credentialProvider = canonicalizeOAuthProviderId(provider);
+		if (credentialProvider === "anthropic") throw new Error(ANTHROPIC_SUBSCRIPTION_RETIRED);
 		const saveApiKeyCredential = async (apiKey: string): Promise<void> => {
 			const newCredential: ApiKeyCredential = { type: "api_key", key: apiKey };
 			await this.set(credentialProvider, newCredential);
 		};
 		const manualCodeInput = () => ctrl.onPrompt({ message: "Paste the authorization code (or full redirect URL):" });
 		switch (provider) {
-			case "anthropic":
-				credentials = await loginAnthropic({
-					...ctrl,
-					onManualCodeInput: ctrl.onManualCodeInput ?? manualCodeInput,
-				});
-				break;
 			case "abliteration": {
 				await saveApiKeyCredential(await loginAbliteration(ctrl));
 				return;

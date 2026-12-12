@@ -184,7 +184,7 @@ describe("Anthropic native replay and fallback", () => {
 		const { result } = await run([block], { anthropicCompaction: {} });
 		expect(result.stopReason).toBe("stop");
 		expect(result.rawStopReason).toBe("compaction");
-		const replay = convertAnthropicMessages([result], model, false);
+		const replay = convertAnthropicMessages([result], model);
 		expect(replay[0].content as unknown).toEqual([block]);
 	});
 
@@ -211,7 +211,7 @@ describe("Anthropic native replay and fallback", () => {
 		expect(result.usage.input).toBe(40);
 		expect(result.usage.output).toBe(10);
 		expect(result.usage.cost.input).toBeCloseTo((20 * 3 + 20 * 0.1) / 1_000_000, 10);
-		expect(convertAnthropicMessages([result], model, false)[0].content as unknown).toEqual([first, boundary, last]);
+		expect(convertAnthropicMessages([result], model)[0].content as unknown).toEqual([first, boundary, last]);
 	});
 
 	it("keeps provider web-fetch results out of client tool dispatch while preserving exact history", async () => {
@@ -228,6 +228,6 @@ describe("Anthropic native replay and fallback", () => {
 		const { result, events } = await run([use, fetched]);
 		expect(result.content.some(b => b.type === "toolCall")).toBe(false);
 		expect(events.some(e => e.type === "server_tool_end" && e.toolName === "web_fetch")).toBe(true);
-		expect(convertAnthropicMessages([result], model, false)[0].content as unknown).toEqual([use, fetched]);
+		expect(convertAnthropicMessages([result], model)[0].content as unknown).toEqual([use, fetched]);
 	});
 });

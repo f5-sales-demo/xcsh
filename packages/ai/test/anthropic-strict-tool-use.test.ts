@@ -133,18 +133,6 @@ describe("Anthropic strict tool use", () => {
 		expect(request.tools?.[1]?.strict).toBeUndefined();
 	});
 
-	it("preserves OAuth tool-name prefixing for strict forced tools", async () => {
-		const request = await captureRequest({
-			toolChoice: { type: "tool", name: "todo_write" },
-			oauth: true,
-		});
-
-		expect(request.tool_choice).toEqual({ type: "tool", name: "proxy_todo_write" });
-		expect(request.tools?.[0]).toMatchObject({ name: "proxy_todo_write", strict: true });
-		expect(request.tools?.[1]).toMatchObject({ name: "proxy_read" });
-		expect(request.tools?.[1]?.strict).toBeUndefined();
-	});
-
 	it("leaves tools non-strict for automatic selection", async () => {
 		const request = await captureRequest({ toolChoice: "auto" });
 

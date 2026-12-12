@@ -73,7 +73,7 @@ describe("Anthropic authenticated model discovery", () => {
 		expect(models?.map(model => model.id)).toEqual(["claude-haiku-5-5"]);
 		expect(models?.[0].baseUrl).toBe("https://gateway.example/anthropic");
 	});
-	it("queries the versioned inventory endpoint with OAuth headers and preserves inference base URL", async () => {
+	it("queries the versioned inventory endpoint with API-key headers and preserves inference base URL", async () => {
 		const requested: Array<{ url: string; headers: Headers }> = [];
 		global.fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
@@ -96,15 +96,15 @@ describe("Anthropic authenticated model discovery", () => {
 		}) as unknown as typeof fetch;
 
 		const options = anthropicModelManagerOptions({
-			apiKey: "sk-ant-oat-test",
+			apiKey: "sk-ant-api-test",
 			baseUrl: "https://api.anthropic.com",
 		});
 		const models = await options.fetchDynamicModels?.();
 
 		expect(requested.some(request => request.url === "https://api.anthropic.com/v1/models")).toBe(true);
 		const inventory = requested.find(request => request.url.endsWith("/v1/models"));
-		expect(inventory?.headers.get("authorization")).toBe("Bearer sk-ant-oat-test");
-		expect(inventory?.headers.get("anthropic-beta")).toContain("oauth-2025-04-20");
+		expect(inventory?.headers.get("x-api-key")).toBe("sk-ant-api-test");
+		expect(inventory?.headers.get("authorization")).toBeNull();
 		expect(models?.[0]).toMatchObject({
 			provider: "anthropic",
 			id: "claude-sonnet-5",

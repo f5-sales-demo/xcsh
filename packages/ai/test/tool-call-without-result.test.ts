@@ -7,13 +7,12 @@ import { e2eApiKey, resolveApiKey } from "./oauth";
 
 // Resolve OAuth tokens at module level (async, runs before tests)
 const oauthTokens = await Promise.all([
-	resolveApiKey("anthropic"),
 	resolveApiKey("github-copilot"),
 	resolveApiKey("google-gemini-cli"),
 	resolveApiKey("google-antigravity"),
 	resolveApiKey("openai-codex"),
 ]);
-const [anthropicOAuthToken, githubCopilotToken, geminiCliToken, antigravityToken, openaiCodexToken] = oauthTokens;
+const [githubCopilotToken, geminiCliToken, antigravityToken, openaiCodexToken] = oauthTokens;
 
 // Simple calculate tool
 const calculateSchema = Type.Object({
@@ -201,18 +200,6 @@ describe("Tool Call Without Result Tests", () => {
 			"should filter out tool calls without corresponding tool results",
 			async () => {
 				await testToolCallWithoutResult(model);
-			},
-			{ retry: 3, timeout: 30000 },
-		);
-	});
-
-	describe("Anthropic OAuth Provider", () => {
-		const model = getBundledModel("anthropic", "claude-haiku-4-5-20251001");
-
-		it.skipIf(!anthropicOAuthToken)(
-			"should filter out tool calls without corresponding tool results",
-			async () => {
-				await testToolCallWithoutResult(model, { apiKey: anthropicOAuthToken });
 			},
 			{ retry: 3, timeout: 30000 },
 		);

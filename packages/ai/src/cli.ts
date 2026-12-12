@@ -2,9 +2,9 @@
 import * as readline from "node:readline";
 import { Writable } from "node:stream";
 import { AuthCredentialStore } from "./auth-storage";
+import { ANTHROPIC_SUBSCRIPTION_RETIRED } from "./utils";
 import { getOAuthProviders } from "./utils/oauth";
 import { loginAbliteration } from "./utils/oauth/abliteration";
-import { loginAnthropic } from "./utils/oauth/anthropic";
 import { loginCursor } from "./utils/oauth/cursor";
 import { loginGitHubCopilot } from "./utils/oauth/github-copilot";
 import { loginAntigravity } from "./utils/oauth/google-antigravity";
@@ -103,19 +103,6 @@ async function login(provider: OAuthProvider): Promise<void> {
 		let credentials: OAuthCredentials;
 
 		switch (provider) {
-			case "anthropic":
-				credentials = await loginAnthropic({
-					onAuth(info) {
-						const { url } = info;
-						console.log(`\nOpen this URL in your browser:\n${url}\n`);
-					},
-					onProgress(message) {
-						console.log(message);
-					},
-					onManualCodeInput: () => promptFn("Paste the complete code#state from the hosted callback:"),
-				});
-				break;
-
 			case "github-copilot":
 				credentials = await loginGitHubCopilot({
 					onAuth(url, instructions) {
@@ -364,7 +351,6 @@ Commands:
   list              List available providers
 
 Providers:
-  anthropic         Anthropic (Claude Pro/Max)
   github-copilot    GitHub Copilot
   google-gemini-cli Google Gemini CLI
   google-antigravity Antigravity (Gemini 3, Claude, GPT-OSS)
@@ -511,6 +497,7 @@ Examples:
 			return;
 		}
 
+		if (provider === "anthropic") throw new Error(ANTHROPIC_SUBSCRIPTION_RETIRED);
 		if (!PROVIDERS.some(p => p.id === provider)) {
 			console.error(`Unknown provider: ${provider}`);
 			console.error(`Use 'bunx @f5-sales-demo/pi-ai list' to see available providers`);

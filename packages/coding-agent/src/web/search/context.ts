@@ -106,7 +106,7 @@ export async function resolveSearchExecution(
 	const credential = registry.authStorage
 		?.listStoredCredentials(model.provider)
 		.find(row => row.credential.type === "oauth" && row.credential.access === apiKey)?.credential;
-	const oauth = credential?.type === "oauth" || apiKey.includes("sk-ant-oat");
+	const oauth = credential?.type === "oauth";
 	if (adapter === "openai" && oauth)
 		throw new SearchProviderError(
 			adapter,

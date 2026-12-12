@@ -3,7 +3,6 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import * as path from "node:path";
 import { Type } from "@sinclair/typebox";
-import { AuthCredentialStore } from "../src/auth-storage";
 import { CURRENT_ANTHROPIC_MODELS } from "../src/current-anthropic-models";
 import { enrichModelThinking } from "../src/model-thinking";
 import { type AnthropicOptions, buildAnthropicHeaders, streamAnthropic } from "../src/providers/anthropic";
@@ -17,10 +16,10 @@ function arg(name: string): string | undefined {
 const route = arg("--route");
 const directory = arg("--output");
 const group = arg("--group") ?? "all";
-if (!directory || !["gateway", "subscription"].includes(route ?? ""))
-	throw new Error("Use --route gateway|subscription --output PRIVATE_DIRECTORY [--group base|advanced|all]");
-if (route === "subscription" && process.platform !== "linux")
-	throw new Error("Public Pro operations are permitted only on Ubuntu; never on the MDM MacBook");
+if (!directory || !["gateway", "api-key"].includes(route ?? ""))
+	throw new Error("Use --route gateway|api-key --output PRIVATE_DIRECTORY [--group base|advanced|all]");
+if (route === "api-key" && process.platform !== "linux")
+	throw new Error("Direct Anthropic API acceptance are permitted only on Ubuntu; never on the MDM MacBook");
 await mkdir(directory, { recursive: true, mode: 0o700 });
 const output = path.resolve(directory);
 const repo = path.resolve(import.meta.dir, "../../..");
@@ -46,7 +45,6 @@ const sourceNewFiles = await Promise.all(
 const sdk = await Bun.file(new URL("./package.json", import.meta.resolve("@anthropic-ai/sdk"))).json();
 let key: string;
 let baseUrl: string;
-let oauth = false;
 if (route === "gateway") {
 	const configured = new URL(Bun.env.LITELLM_BASE_URL ?? "");
 	if (configured.hostname !== "f5ai.pd.f5net.com")
@@ -56,26 +54,14 @@ if (route === "gateway") {
 	if (!key) throw new Error("Corporate gateway credential is unavailable");
 } else {
 	baseUrl = "https://api.anthropic.com";
-	const store = await AuthCredentialStore.open();
-	try {
-		const record = store
-			.listAuthCredentials("anthropic")
-			.find(row => row.credential.type === "oauth" && row.credential.expires > Date.now() + 300000);
-		if (record?.credential.type !== "oauth") throw new Error("A fresh Ubuntu Claude Pro login is required");
-		key = record.credential.access;
-	} finally {
-		store.close();
-	}
-	oauth = true;
+	key = Bun.env.ANTHROPIC_API_KEY ?? "";
+	if (!key) throw new Error("ANTHROPIC_API_KEY is required for direct API acceptance.");
 }
 const expectedUrl = new URL(baseUrl);
 const catalogUrl = route === "gateway" ? `${expectedUrl.origin}/openai/v1/models` : `${baseUrl}/v1/models`;
 const catalogResponse = await fetch(catalogUrl, {
 	redirect: "manual",
-	headers:
-		route === "gateway"
-			? { Authorization: `Bearer ${key}` }
-			: buildAnthropicHeaders({ apiKey: key, baseUrl, isOAuth: true }),
+	headers: route === "gateway" ? { Authorization: `Bearer ${key}` } : buildAnthropicHeaders({ apiKey: key, baseUrl }),
 });
 if (!catalogResponse.ok) throw new Error(`Model discovery failed with HTTP ${catalogResponse.status}`);
 const catalog = (await catalogResponse.json()) as { data: { id: string; allowed_fallback_models?: string[] }[] };
@@ -101,7 +87,6 @@ async function call(
 	const errorResponses: { status: number; body: string }[] = [];
 	const result = await streamAnthropic(model, context, {
 		apiKey: key,
-		isOAuth: oauth,
 		maxTokens: 4096,
 		thinkingEnabled: true,
 		effort: "low",
@@ -467,8 +452,8 @@ for (const model of models) {
 	});
 	await test("server-fallback-handoff", model, async () => {
 		let targets = catalog.data.find(entry => entry.id === model.id)?.allowed_fallback_models;
-		if (route === "subscription") {
-			const headers = new Headers(buildAnthropicHeaders({ apiKey: key, baseUrl, isOAuth: oauth }));
+		if (route === "api-key") {
+			const headers = new Headers(buildAnthropicHeaders({ apiKey: key, baseUrl }));
 			headers.set("anthropic-beta", `${headers.get("anthropic-beta")},server-side-fallback-2026-06-01`);
 			const response = await fetch(`${baseUrl}/v1/models/${encodeURIComponent(model.id)}`, {
 				headers,

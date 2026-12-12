@@ -133,16 +133,12 @@ describe("searchAnthropic headers", () => {
 		expect(capturedRequest?.body?.model).toBe("claude-haiku-5-5");
 	});
 
-	it("includes web-search beta header and sends OAuth token in Authorization mode", async () => {
+	it("rejects a retired subscription credential before contacting Anthropic", async () => {
 		process.env.ANTHROPIC_SEARCH_API_KEY = "sk-ant-oat-test";
 		using _hook = mockFetch(makeAnthropicResponse());
 
-		await searchAnthropic({ query: "test oauth mode" });
-
-		expect(capturedRequest).not.toBeNull();
-		expect(getHeaderCaseInsensitive(capturedRequest?.headers, "anthropic-beta")).toContain(WEB_SEARCH_BETA);
-		expect(getHeaderCaseInsensitive(capturedRequest?.headers, "authorization")).toBe("Bearer sk-ant-oat-test");
-		expect(getHeaderCaseInsensitive(capturedRequest?.headers, "x-api-key")).toBeUndefined();
+		await expect(searchAnthropic({ query: "synthetic query" })).rejects.toThrow(/ANTHROPIC_API_KEY/);
+		expect(capturedRequest).toBeNull();
 	});
 
 	it("sends allowed_domains in tool definition when provided", async () => {
