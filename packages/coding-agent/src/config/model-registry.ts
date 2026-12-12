@@ -54,10 +54,10 @@ import { parseVllmModelsPayload } from "../config/vllm-config";
 import { isValidThemeColor, type ThemeColor } from "../modes/theme/theme";
 import type { AuthStorage, OAuthCredential } from "../session/auth-storage";
 import {
-	buildCanonicalModelIndex,
 	type CanonicalModelIndex,
 	type CanonicalModelRecord,
 	type CanonicalModelVariant,
+	createCanonicalModelIndexBuilder,
 	formatCanonicalVariantSelector,
 	type ModelEquivalenceConfig,
 } from "./model-equivalence";
@@ -988,6 +988,7 @@ function getDisabledProviderIdsFromSettings(): Set<string> {
 export class ModelRegistry {
 	#operationCatalog: ReturnType<typeof createOperationCatalog>;
 	#models: Model<Api>[] = [];
+	readonly #buildCanonicalIndex = createCanonicalModelIndexBuilder();
 	#canonicalIndex: CanonicalModelIndex = { records: [], byId: new Map(), bySelector: new Map() };
 	#customProviderApiKeys: Map<string, string> = new Map();
 	#keylessProviders: Set<string> = new Set();
@@ -2490,7 +2491,7 @@ export class ModelRegistry {
 	}
 
 	#rebuildCanonicalIndex(): void {
-		this.#canonicalIndex = buildCanonicalModelIndex(this.#models, this.#equivalenceConfig);
+		this.#canonicalIndex = this.#buildCanonicalIndex(this.#models, this.#equivalenceConfig);
 	}
 
 	#parseModels(config: ModelsConfig): CustomModelOverlay[] {

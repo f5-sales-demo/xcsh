@@ -565,35 +565,20 @@ function getPreferredFallbackCanonicalCandidate(modelId: string, candidates: rea
 	return selectBestOfficialCandidate(cleanCandidates);
 }
 
-function resolveCanonicalIdForModel(
-	model: Model<Api>,
-	equivalence: CompiledEquivalenceConfig,
-	referenceData: CanonicalReferenceData,
-): ResolvedCanonicalModel {
-	const selector = formatCanonicalVariantSelector(model);
-	const normalizedSelector = normalizeSelectorKey(selector);
-
-	if (equivalence.overrides.has(normalizedSelector)) {
-		return { id: equivalence.overrides.get(normalizedSelector)!, source: "override" };
-	}
-
-	if (equivalence.exclude.has(normalizedSelector)) {
-		return { id: model.id, source: "fallback" };
-	}
-
-	const anthropicAlias = getAnthropicAliasOfficial(model.id, referenceData.officialIds);
+function inferCanonicalId(modelId: string, officialIds: Set<string>): ResolvedCanonicalModel {
+	const anthropicAlias = getAnthropicAliasOfficial(modelId, officialIds);
 	if (anthropicAlias) {
-		return { id: anthropicAlias, source: anthropicAlias === model.id ? "bundled" : "heuristic" };
+		return { id: anthropicAlias, source: anthropicAlias === modelId ? "bundled" : "heuristic" };
 	}
 
-	const claudeFamilyAlias = getClaudeFamilyAliasOfficial(model.id, referenceData.officialIds);
+	const claudeFamilyAlias = getClaudeFamilyAliasOfficial(modelId, officialIds);
 	if (claudeFamilyAlias) {
-		return { id: claudeFamilyAlias, source: claudeFamilyAlias === model.id ? "bundled" : "heuristic" };
+		return { id: claudeFamilyAlias, source: claudeFamilyAlias === modelId ? "bundled" : "heuristic" };
 	}
 
-	const heuristicCandidates = getHeuristicCanonicalCandidates(model.id);
-	const officialMatches = heuristicCandidates.filter(candidate => referenceData.officialIds.has(candidate));
-	const preferredFallback = getPreferredFallbackCanonicalCandidate(model.id, heuristicCandidates);
+	const heuristicCandidates = getHeuristicCanonicalCandidates(modelId);
+	const officialMatches = heuristicCandidates.filter(candidate => officialIds.has(candidate));
+	const preferredFallback = getPreferredFallbackCanonicalCandidate(modelId, heuristicCandidates);
 	const match = selectBestOfficialCandidate(officialMatches);
 	if (match) {
 		if (
@@ -603,14 +588,14 @@ function resolveCanonicalIdForModel(
 		) {
 			return { id: preferredFallback, source: "heuristic" };
 		}
-		return { id: match, source: match === model.id ? "bundled" : "heuristic" };
+		return { id: match, source: match === modelId ? "bundled" : "heuristic" };
 	}
 
 	if (preferredFallback) {
 		return { id: preferredFallback, source: "heuristic" };
 	}
 
-	return { id: model.id, source: "fallback" };
+	return { id: modelId, source: "fallback" };
 }
 
 function getCanonicalRecordName(
@@ -635,18 +620,28 @@ function compareCanonicalVariants(left: CanonicalModelVariant, right: CanonicalM
 	return leftSelector.localeCompare(rightSelector);
 }
 
-export function buildCanonicalModelIndex(
+function buildCanonicalModelIndex(
 	models: readonly Model<Api>[],
-	equivalence?: ModelEquivalenceConfig,
+	equivalence: ModelEquivalenceConfig | undefined,
+	referenceData: CanonicalReferenceData,
+	infer: (modelId: string) => ResolvedCanonicalModel,
 ): CanonicalModelIndex {
-	const referenceData = createCanonicalReferenceData();
 	const compiledEquivalence = compileEquivalenceConfig(equivalence);
 	const byId = new Map<string, CanonicalModelRecord>();
 	const bySelector = new Map<string, string>();
 
 	for (const model of models) {
-		const canonical = resolveCanonicalIdForModel(model, compiledEquivalence, referenceData);
 		const selector = formatCanonicalVariantSelector(model);
+		const selectorKey = normalizeSelectorKey(selector);
+		const override = compiledEquivalence.overrides.get(selectorKey);
+		let canonical: ResolvedCanonicalModel;
+		if (override !== undefined) {
+			canonical = { id: override, source: "override" };
+		} else if (compiledEquivalence.exclude.has(selectorKey)) {
+			canonical = { id: model.id, source: "fallback" };
+		} else {
+			canonical = infer(model.id);
+		}
 		const variant: CanonicalModelVariant = {
 			canonicalId: canonical.id,
 			selector,
@@ -663,7 +658,7 @@ export function buildCanonicalModelIndex(
 		nextRecord.name = getCanonicalRecordName(existing, canonical.id, variant, referenceData);
 		nextRecord.variants.push(variant);
 		byId.set(canonicalKey, nextRecord);
-		bySelector.set(normalizeSelectorKey(selector), canonical.id);
+		bySelector.set(selectorKey, canonical.id);
 	}
 
 	const records = [...byId.values()].sort(compareCanonicalRecords);
@@ -672,4 +667,27 @@ export function buildCanonicalModelIndex(
 	}
 
 	return { records, byId, bySelector };
+}
+
+export function createCanonicalModelIndexBuilder(): (
+	models: readonly Model<Api>[],
+	equivalence?: ModelEquivalenceConfig,
+) => CanonicalModelIndex {
+	const referenceData = createCanonicalReferenceData();
+	// Inference depends only on the model ID and bundled catalog. Rebuild the
+	// records from current models and config, and keep only active inferences.
+	let previousInferences = new Map<string, ResolvedCanonicalModel>();
+	return (models, equivalence) => {
+		const nextInferences = new Map<string, ResolvedCanonicalModel>();
+		const index = buildCanonicalModelIndex(models, equivalence, referenceData, modelId => {
+			const canonical =
+				nextInferences.get(modelId) ??
+				previousInferences.get(modelId) ??
+				inferCanonicalId(modelId, referenceData.officialIds);
+			nextInferences.set(modelId, canonical);
+			return canonical;
+		});
+		previousInferences = nextInferences;
+		return index;
+	};
 }
