@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "270bda0b24694fcf25bf9bbe9b9987cbaad53488",
-  "fingerprint": "945eb0ce7571b9cc1b8a86c2d7f0fb70cae0a8c0891307ca191df716b86e2cb0",
+  "revision": "719d0ecc94e1c9ff337bc4553eed70a083f7bd8e",
+  "fingerprint": "67f76f3bf12514f66cc807d8a78780be52ef14cd5537e35c8c5d950a9e1443ae",
   "counts": {
     "total": 256,
     "components": 111,
@@ -6761,7 +6761,7 @@
       "kind": "component",
       "ownership": "reviewed-mutation-adapter",
       "domain": "sessions",
-      "sha256": "d8f5ccf13614d834c7f577f33ce28915cb9f3817fea4eb96899c7734e1cb12c0",
+      "sha256": "50772fd84890559d881b1f4ae6d9c6796819e034b384947cc0e1cbc70059d13b",
       "exports": [
         "SessionSelectorComponent",
         "SessionSelectorOptions"

@@ -382,24 +382,24 @@
       "a526aebf"
     ],
     "packages/coding-agent/src/modes/components/session-selector.ts": [
-      "d8f5ccf1",
-      "3614d834",
-      "c7f577f3",
-      "3ce28915",
-      "cb9f3817",
-      "fea4eb96",
-      "899c7734",
-      "e1cb12c0"
+      "50772fd8",
+      "4890559d",
+      "881b1f4a",
+      "e6d9c679",
+      "6819e034",
+      "b384947c",
+      "c0e1cbc7",
+      "0059d13b"
     ],
     "packages/coding-agent/src/modes/components/session-transcript.ts": [
-      "bdd4da7d",
-      "208fcb0a",
-      "76d3f927",
-      "006e90b7",
-      "3660c832",
-      "49c26c3f",
-      "7107b5f4",
-      "a785b8be"
+      "2583242e",
+      "0ab8114b",
+      "b8a38321",
+      "675eea8d",
+      "5948c56e",
+      "4044fb05",
+      "01f998f5",
+      "28bc05b2"
     ],
     "packages/coding-agent/src/modes/components/settings-browser.ts": [
       "88faab48",

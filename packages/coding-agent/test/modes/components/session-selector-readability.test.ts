@@ -65,9 +65,15 @@ describe("in-session resume picker", () => {
 		expect(resume).not.toHaveBeenCalled();
 		picker.handleInput("\x00");
 		expect(screen()).toContain("Select transcript");
-		picker.handleInput("v");
 		picker.handleInput("\x1b[B");
 		picker.handleInput("q");
+		expect(screen()).toContain("Resume a previous session");
+		picker.handleInput("\x14");
+		await Promise.resolve();
+		picker.handleInput("/");
+		expect(screen()).toContain("Find:");
+		picker.handleInput("\x03");
+		picker.handleInput("\x14");
 		expect(screen()).toContain("Resume a previous session");
 		expect(cancel).not.toHaveBeenCalled();
 	});
@@ -82,7 +88,7 @@ describe("startup session picker", () => {
 			startup: true,
 		});
 		for (const char of "Second") component.handleInput(char);
-		expect(Bun.stripANSI(component.render(52).join("\n"))).toContain("Esc: clear search");
+		expect(Bun.stripANSI(component.render(52).join("\n"))).toContain("esc clear");
 		component.handleInput("\x1b");
 		expect(onCancel).not.toHaveBeenCalled();
 		component.handleInput("\r");
@@ -117,14 +123,16 @@ describe("fullscreen resume picker navigation", () => {
 		});
 		for (const [width, height] of [
 			[73, 26],
-			[40, 18],
+			[48, 18],
 		]) {
 			rows = height;
 			const lines = picker.render(width).map(line => Bun.stripANSI(line));
 			expect(lines).toHaveLength(height);
 			expect(lines[0]).toContain("Resume a previous session");
 			expect(lines.at(-4)).toContain("1 / 1 · 100%");
-			expect(lines.slice(-3).join(" ")).toContain("Tab: focus");
+			expect(lines.at(-3)).toContain("enter resume");
+			expect(lines.at(-2)).toContain("⌃t preview");
+			expect(lines.at(-1)).toBe("");
 		}
 	});
 

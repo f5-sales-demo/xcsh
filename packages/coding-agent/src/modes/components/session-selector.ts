@@ -12,7 +12,7 @@ import { theme } from "../../modes/theme/theme";
 import type { ResumeTranscriptMessage, SessionInfo } from "../../session/session-manager";
 import { fuzzyFilter } from "../../utils/fuzzy";
 import { ReviewedActionDialog } from "./reviewed-action-dialog";
-import { matchesSelectorKey, selectorCancelHint, selectorKeys } from "./selector-frame";
+import { matchesSelectorKey, selectorKeys } from "./selector-frame";
 import { SessionTranscript } from "./session-transcript";
 
 function formatDate(date: Date): string {
@@ -307,6 +307,10 @@ export class SessionSelectorComponent extends Container implements MouseRoutable
 		if (this.#preview) return this.#preview.render(width, height);
 		const fit = (line: string) => truncateToWidth(line, width);
 		const footer = (parts: string[]) => ` ${parts.join("   ")}`;
+		const fitHints = (parts: string[]) => {
+			while (parts.length > 1 && visibleWidth(footer(parts)) > width) parts.pop();
+			return theme.fg("muted", footer(parts));
+		};
 		const highlight = (control: PickerControl, value: string) =>
 			this.#toolbarFocus === control ? theme.inverse(theme.fg("accent", value)) : theme.fg("text", value);
 		const status = this.#onArchive ? `   ${highlight("status", this.#archived ? "Archived" : "Active")}` : "";
@@ -339,27 +343,22 @@ export class SessionSelectorComponent extends Container implements MouseRoutable
 			visibleWidth(position) < width
 				? `${"─".repeat(width - visibleWidth(position) - 1)}${position}─`
 				: "─".repeat(width);
-		const resume = `${selectorKeys("confirm")}: ${this.#archived ? "restore" : "resume"}`;
-		const cancel = selectorCancelHint(query ? "clear search" : this.#startup ? "start fresh" : "exit");
-		const interrupt = this.#startup ? "⌃C: quit" : "⌃C: exit";
-		const archive = this.#onArchive && !this.#archived ? ["⌃A: archive"] : [];
-		const primary = [resume, ...archive, cancel, interrupt, "Tab: focus"];
-		const secondary = [`⌃O: ${this.#roomy ? "dense" : "comfy"}`, "⌃T: preview", "⌃E: expand", "↑/↓: browse"];
-		const option = "←/→: change option";
-		const hints =
-			visibleWidth(footer(primary)) <= width
-				? [primary, secondary, [option, ...(this.onDelete ? ["Del: review deletion"] : [])]]
-				: [
-						[resume, cancel],
-						[interrupt, "Tab: focus", ...archive],
-						[`⌃O ${this.#roomy ? "dense" : "comfy"}`, "⌃T preview", "⌃E expand"],
-					];
+		const resume = `${selectorKeys("confirm").toLowerCase()} ${this.#archived ? "restore" : "resume"}`;
+		const cancel = `${selectorKeys("cancel").toLowerCase()} ${query ? "clear" : this.#startup ? "new" : "exit"}`;
+		const interrupt = this.#startup ? "⌃c quit" : "⌃c exit";
+		const archive = this.#onArchive && !this.#archived && this.#sessionList.selected() ? ["⌃a archive"] : [];
+		const primary = [resume, ...archive, cancel, interrupt, "tab focus", "←/→ option"];
+		if (visibleWidth(footer([resume, ...archive, cancel])) > width) primary.splice(1, archive.length);
+		const secondary = [`⌃o ${this.#roomy ? "dense" : "comfy"}`, "⌃t preview", "⌃e exp", "↑/↓ browse"];
+		if (this.onDelete) secondary.push("del review deletion");
 		return [
 			...chrome,
 			...rows.slice(0, listRows),
 			...Array(Math.max(0, listRows - rows.length)).fill(""),
 			theme.fg("border", divider),
-			...hints.map(parts => theme.fg("muted", footer(parts))),
+			fitHints(primary),
+			fitHints(secondary),
+			"",
 		]
 			.slice(0, height)
 			.map(fit);

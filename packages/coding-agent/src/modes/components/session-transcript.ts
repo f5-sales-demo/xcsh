@@ -66,7 +66,7 @@ export class SessionTranscript {
 	render(width: number, height: number): string[] {
 		this.#layout(width);
 		const heading = " TRANSCRIPT ";
-		const footer = this.#footer();
+		const footer = [...this.#footer(), ""];
 		this.#page = Math.max(0, height - footer.length - 2);
 		if (this.#prompt !== undefined) this.#reveal(this.#rows.findIndex(row => row.prompt === this.#prompt));
 		if (this.#cursor !== undefined) this.#reveal(this.#cursor);
@@ -150,7 +150,7 @@ export class SessionTranscript {
 		const up = matchesKey(data, "up");
 		const down = matchesKey(data, "down");
 		if (this.#search === "editing") {
-			if (escaped) this.#exitFind();
+			if (escaped || matchesKey(data, "ctrl+c")) this.#exitFind();
 			else if (enter) this.#search = "reading";
 			else if (matchesKey(data, "ctrl+p")) this.#findMatch(-1, (this.#match ?? this.#offset) - 1);
 			else if (matchesKey(data, "ctrl+n")) this.#findMatch(1, (this.#match ?? this.#offset) + 1);
@@ -160,11 +160,11 @@ export class SessionTranscript {
 			}
 			return;
 		}
-		if (matchesKey(data, "q") || matchesKey(data, "ctrl+c")) {
+		if (matchesKey(data, "q") || matchesKey(data, "ctrl+c") || matchesKey(data, "ctrl+t")) {
 			this.close();
 			return;
 		}
-		if (matchesKey(data, "f3") || (this.#cursor !== undefined && matchesKey(data, "/"))) {
+		if (matchesKey(data, "f3") || matchesKey(data, "/")) {
 			this.#startFind();
 			return;
 		}
@@ -203,6 +203,7 @@ export class SessionTranscript {
 		}
 		if (matchesKey(data, "ctrl+space") || data === "\x00") {
 			this.#cursor = this.#offset;
+			this.#anchor = this.#cursor;
 			return;
 		}
 		if (this.#cursor !== undefined && (matchesKey(data, "v") || matchesKey(data, "space"))) {
@@ -219,8 +220,12 @@ export class SessionTranscript {
 		let next = row;
 		if (up || matchesKey(data, "k")) next--;
 		else if (down || matchesKey(data, "j")) next++;
-		else if (matchesKey(data, "pageUp")) next -= this.#page;
-		else if (matchesKey(data, "pageDown")) next += this.#page;
+		else if (matchesKey(data, "pageUp") || matchesKey(data, "ctrl+b") || matchesKey(data, "shift+space"))
+			next -= this.#page;
+		else if (matchesKey(data, "pageDown") || matchesKey(data, "ctrl+f") || matchesKey(data, "space"))
+			next += this.#page;
+		else if (matchesKey(data, "ctrl+u")) next -= Math.ceil(this.#page / 2);
+		else if (matchesKey(data, "ctrl+d")) next += Math.ceil(this.#page / 2);
 		else if (matchesKey(data, "home")) next = 0;
 		else if (matchesKey(data, "end")) next = this.#rows.length - 1;
 		next = Math.max(0, Math.min(next, this.#rows.length - 1));
