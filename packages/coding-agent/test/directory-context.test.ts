@@ -89,6 +89,14 @@ describe("directory context", () => {
 		expect(db.getDirectoryContext(root.path())).toBeUndefined();
 	});
 
+	test("reports a project default whose pointer target is missing", async () => {
+		writeTarget(local);
+		fs.writeFileSync(service.targetPath(local, cwd), JSON.stringify({ context: "missing" }));
+		service.writeProjectActive(local.name, cwd);
+		expect(await activateInteractiveStartupContext(service, cwd, {})).toBe(false);
+		expect(service.activeTarget).toBeNull();
+	});
+
 	test("a removed or retargeted remembered context leaves the session unbound", async () => {
 		writeTarget(local);
 		fs.writeFileSync(path.join(cwd, ".xcsh", "contexts", "active_context"), local.name);

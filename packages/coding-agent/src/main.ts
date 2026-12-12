@@ -200,18 +200,13 @@ async function runInteractiveMode(
 
 	const contextService = ContextService.instance;
 	const contextStatus = contextService.getStatus();
-	let guidance: StartupContextGuidance | undefined;
-	if (startup.kind && !settings.get("startup.quiet")) {
-		if (startup.kind === "fresh" || contextStatus.activeContextName || startup.startupContextUnavailable) {
-			const choices = await contextService.listChoices(session.sessionManager.getCwd()).catch(() => undefined);
-			guidance = new StartupContextGuidance(
-				() => contextService.getStatus(),
-				contextStatus.activationGeneration,
-				choices?.filter(choice => choice.context && !choice.error).map(choice => choice.target),
-				startup.startupContextUnavailable ?? false,
-			);
-		}
-	}
+	const guidance = settings.get("startup.quiet")
+		? undefined
+		: StartupContextGuidance.create(contextService, session.sessionManager.getCwd(), {
+				kind: startup.kind,
+				unavailable: startup.startupContextUnavailable,
+				validation: startup.startupContextValidation,
+			});
 	void startup.startupContextValidation?.then(() => {
 		if (session.isDisposing || contextService.getStatus().activationGeneration !== contextStatus.activationGeneration)
 			return;
