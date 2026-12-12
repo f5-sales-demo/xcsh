@@ -43,9 +43,9 @@ function lines(status: ContextStatus, choices: ContextChoiceListing, options = {
 		.map(line => Bun.stripANSI(line).trim());
 }
 
-const choose = "/context  Choose a connection";
-const setup = "/context wizard  Create a connection";
-const switchConnection = "/context  Switch connections";
+const choose = ["Choose a connection", "/context"];
+const setup = ["Create a connection", "/context wizard"];
+const switchConnection = ["Switch connections", "/context"];
 
 describe("startup context guidance", () => {
 	it("shows five saved connections in picker order, with tenant and scope in aligned columns", () => {
@@ -70,7 +70,7 @@ describe("startup context guidance", () => {
 			]),
 		]);
 		expect(new Set(output.slice(0, 6).map(line => line.search(/Saved in|Project|Global/))).size).toBe(1);
-		expect(output.at(-1)).toBe(choose);
+		expect(output.slice(-2)).toEqual(choose);
 	});
 
 	it("shows an unknown tenant for an unrecognized URL and skips unreadable profiles", () => {
@@ -101,10 +101,10 @@ describe("startup context guidance", () => {
 							environment === "partial" ? "Incomplete environment credentials" : "Using environment credentials",
 						);
 					}
-					if (!hasChoices && !environment && !unavailable) expect(output).toEqual([setup]);
+					if (!hasChoices && !environment && !unavailable) expect(output).toEqual(setup);
 					if (!hasChoices && environment === "complete") expect(output.join("\n")).not.toContain("/context");
 					else
-						expect(output.at(-1)).toBe(
+						expect(output.slice(-2)).toEqual(
 							hasChoices ? (environment === "complete" ? switchConnection : choose) : setup,
 						);
 				}
@@ -124,7 +124,12 @@ describe("startup context guidance", () => {
 	it("retires the picker hint when a saved context is applied", () => {
 		let status = unselected;
 		const guidance = new StartupContextGuidance(() => status, status.activationGeneration, listing([demo]), {});
-		expect(Bun.stripANSI(guidance.render(100).at(-1)!).trim()).toBe(choose);
+		expect(
+			guidance
+				.render(100)
+				.slice(-2)
+				.map(line => Bun.stripANSI(line).trim()),
+		).toEqual(choose);
 		status = { ...selected, activationGeneration: 2 };
 		expect(guidance.render(100)).toEqual([]);
 		status = { ...unselected, activationGeneration: 3 };
@@ -147,7 +152,10 @@ describe("startup context guidance", () => {
 			] as const) {
 				const output = new StartupContextGuidance(() => unselected, 1, choices, {}).render(width);
 				expect(output.every(row => visibleWidth(row) <= width)).toBe(true);
-				expect(Bun.stripANSI(output.at(-1)!)).toContain(command);
+				expect(Bun.stripANSI(output.at(-1)!).trim()).toBe(command);
+				expect(Bun.stripANSI(output.at(-2)!).trim()).toMatch(
+					choices.choices.length ? /^Choose( a connection)?$/ : /^Create( a connection)?$/,
+				);
 			}
 		}
 		expect(lines(unselected, rows, {}, 7)).toEqual([]);

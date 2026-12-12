@@ -55,7 +55,7 @@ flowchart TD
 
 ## Interactive context flow
 
-The flowchart shows what the editor displays. Startup prepares context guidance only when the session needs it and skips the saved-choice lookup for an applied context. Quiet startup omits the banner. For an unavailable saved selection or incomplete environment credentials, xcsh adds a recovery notice to the applicable setup action.
+The flowchart shows what the editor displays. Startup prepares context guidance only when the session needs it and skips the saved-choice lookup for an applied context. Each setup hint places its explanation above the example command. Quiet startup omits the banner. For an unavailable saved selection or incomplete environment credentials, xcsh adds a recovery notice to the applicable setup action.
 
 ```mermaid
 flowchart TD

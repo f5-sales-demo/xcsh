@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "ddd72538b5964d7b05efe5f280ace590f6c977eb",
-  "fingerprint": "6e439c0e7b6bdcc378447258edc6ef348e4affb1f547a5fd8de69fb106e996ac",
+  "revision": "b1a20617a775ceb524934895bf69b7bef5a28a28",
+  "fingerprint": "6f0d81ba58d1b143e66c7341d0432b0a881d1a9b24d5813b97a38c789b792fa2",
   "counts": {
     "total": 258,
     "components": 112,
@@ -6952,7 +6952,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "connections",
-      "sha256": "29f9f257d012a9df9745d9aa7e6b6fe94b3f7f78bbce97735f54cf42b9d15a4f",
+      "sha256": "16cf93a0be84fda2896c5d87146931ce90fc03a11ff78a0f16177f12f0358b22",
       "exports": [
         "StartupContextGuidance",
         "StartupGuidance",
@@ -8007,7 +8007,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "connections",
-      "sha256": "543bc77dd2de42df0d59f6b88468aeff8efe6367fc791b55d0987ca3fc6aff24",
+      "sha256": "5a5def92a338dfcb81e7833b684661f958ba9ffab618b27bce46c03c68421d11",
       "exports": [
         "ContextCommandController"
       ],

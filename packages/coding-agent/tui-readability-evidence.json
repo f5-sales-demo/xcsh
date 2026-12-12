@@ -432,14 +432,14 @@
       "826f8668"
     ],
     "packages/coding-agent/src/modes/components/startup-context.ts": [
-      "29f9f257",
-      "d012a9df",
-      "9745d9aa",
-      "7e6b6fe9",
-      "4b3f7f78",
-      "bbce9773",
-      "5f54cf42",
-      "b9d15a4f"
+      "16cf93a0",
+      "be84fda2",
+      "896c5d87",
+      "146931ce",
+      "90fc03a1",
+      "1ff78a0f",
+      "16177f12",
+      "f0358b22"
     ],
     "packages/coding-agent/src/modes/components/status-line.ts": [
       "e1e521c0",

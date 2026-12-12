@@ -97,10 +97,10 @@ function savedTable(rows: SavedRow[], width: number): string[] {
 	];
 }
 
-function actionLine(width: number, command: string, label: string): string {
+function actionLines(width: number, command: string, verb: string, object: string): string[] {
+	const description = `${verb} ${object}`;
 	const hint = visibleWidth(command) <= width ? command : CONTEXT_COMMAND;
-	const action = theme.bold(theme.fg("chromeAccent", hint));
-	return visibleWidth(`${hint}  ${label}`) <= width ? `${action}  ${label}` : action;
+	return [visibleWidth(description) <= width ? description : verb, theme.bold(theme.fg("chromeAccent", hint))];
 }
 
 export class StartupContextGuidance implements Component {
@@ -171,15 +171,13 @@ export class StartupContextGuidance implements Component {
 			lines.push(...wrapTextWithAnsi(theme.fg("error", `Check read access to ${location}.`), available));
 		} else if (this.#rows.length) {
 			lines.push(...savedTable(this.#rows, available), "");
-			lines.push(
-				actionLine(
-					available,
-					CONTEXT_COMMAND,
-					environment === "complete" ? "Switch connections" : "Choose a connection",
-				),
-			);
+			const action =
+				environment === "complete"
+					? actionLines(available, CONTEXT_COMMAND, "Switch", "connections")
+					: actionLines(available, CONTEXT_COMMAND, "Choose", "a connection");
+			lines.push(...action);
 		} else if (environment !== "complete") {
-			lines.push(actionLine(available, WIZARD_COMMAND, "Create a connection"));
+			lines.push(...actionLines(available, WIZARD_COMMAND, "Create", "a connection"));
 		}
 		if (notices.length && lines.length) notices.push("");
 		return [...notices, ...lines].map(line => (line ? indent + line : ""));

@@ -152,7 +152,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		expect(render(6).split("\n")).toContain("/model");
 
 		await session.setModelTemporary(model);
-		expect(render()).toContain("/context wizard  Create a connection");
+		expect(render()).toMatch(/Create a connection *\n +\/context wizard *(?:\n|$)/);
 		expect(render()).not.toContain("Choose a model");
 	});
 
@@ -227,7 +227,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		session.agent.setModel(model);
 		vi.spyOn(registry, "isProviderKeyless").mockImplementation(provider => provider === model.provider);
 		await mode.init(contextGuidance());
-		expect(render()).toContain("/context wizard  Create a connection");
+		expect(render()).toMatch(/Create a connection *\n +\/context wizard *(?:\n|$)/);
 		const input = mode.getUserInput();
 		mode.editor.setText("hello");
 		mode.editor.handleInput("\r");
