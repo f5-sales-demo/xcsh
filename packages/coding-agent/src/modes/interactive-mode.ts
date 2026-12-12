@@ -340,7 +340,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#observerRegistry = new SessionObserverRegistry();
 	}
 
-	async init(startupContext?: StartupContextGuidance): Promise<void> {
+	async init(startupContext?: StartupContextGuidance, inputReady?: Promise<void>): Promise<void> {
 		if (this.isInitialized) return;
 
 		profileMark("init: start");
@@ -447,7 +447,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			editorTouched = true;
 		};
 		const registry = this.session.modelRegistry;
-		void registry.awaitBackgroundRefresh().then(() => {
+		void Promise.all([inputReady, this.session.startupModelReady ?? registry.awaitBackgroundRefresh()]).then(() => {
 			this.editor.onInput = undefined;
 			if (!this.isInitialized || this.session.isDisposing) return;
 			this.ui.requestRender();
@@ -520,12 +520,13 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	#startupModelState(): StartupModelState {
+		if (this.session.startupModelReady && !this.hasActiveLlmProvider()) return "discovering";
 		if (this.hasActiveLlmProvider()) return "ready";
 		const registry = this.session.modelRegistry;
 		if (hasUsablePickerModel(registry, this.settings.get("modelProviderAllowlist"), this.session.scopedModels)) {
 			return "choose";
 		}
-		return registry.backgroundRefreshPending ? "discovering" : "connect";
+		return this.session.startupModelReady || registry.backgroundRefreshPending ? "discovering" : "connect";
 	}
 
 	#moveStartupGuidanceToEditor(): void {

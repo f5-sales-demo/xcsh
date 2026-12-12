@@ -30,6 +30,7 @@ import {
 	markStage1SucceededNoOutput,
 	markStage1SucceededWithOutput,
 	openMemoryDb,
+	releaseStage1Claims,
 	type Stage1Claim,
 	type Stage1OutputRow,
 	tryClaimGlobalPhase2Job,
@@ -397,24 +398,6 @@ async function runPhase1(options: {
 		const threads = await collectThreads(session, currentThreadId);
 		upsertThreads(db, threads);
 
-		const phase1Model = await resolveMemoryModel({
-			modelRegistry,
-			session,
-			fallbackRole: "default",
-		});
-		if (!phase1Model) {
-			logger.debug("Phase1 skipped: no model available");
-			return;
-		}
-		const phase1ApiKey = await modelRegistry.getApiKey(phase1Model, session.sessionManager.getSessionId());
-		if (!phase1ApiKey) {
-			logger.debug("Phase1 skipped: no API key for phase1 model", {
-				provider: phase1Model.provider,
-				model: phase1Model.id,
-			});
-			return;
-		}
-
 		const claims = claimStage1Jobs(db, {
 			nowSec,
 			threadScanLimit: config.threadScanLimit,
@@ -427,6 +410,30 @@ async function runPhase1(options: {
 			excludeThreadIds: currentThreadId ? [currentThreadId] : [],
 		});
 		if (claims.length === 0) return;
+
+		let phase1Model: Model | undefined;
+		let phase1ApiKey: string | undefined;
+		try {
+			phase1Model = await resolveMemoryModel({
+				modelRegistry,
+				session,
+				fallbackRole: "default",
+			});
+			if (!phase1Model) {
+				logger.debug("Phase1 skipped: no model available");
+				return;
+			}
+			phase1ApiKey = await modelRegistry.getApiKey(phase1Model, session.sessionManager.getSessionId());
+			if (!phase1ApiKey) {
+				logger.debug("Phase1 skipped: no API key for phase1 model", {
+					provider: phase1Model.provider,
+					model: phase1Model.id,
+				});
+				return;
+			}
+		} finally {
+			if (!phase1ApiKey) releaseStage1Claims(db, claims);
+		}
 
 		const stats: Stage1Stats = {
 			claimed: claims.length,

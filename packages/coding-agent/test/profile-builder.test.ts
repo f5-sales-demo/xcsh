@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { ProfileBuilder } from "../src/person-profile/builder";
 
-test("builder gathers both profiles repeatedly and stops on disposal", async () => {
+test("builder refreshes selected person sources repeatedly and stops on disposal", async () => {
 	let person = 0,
 		machine = 0,
 		allowed = true;
@@ -20,14 +20,14 @@ test("builder gathers both profiles repeatedly and stops on disposal", async () 
 	);
 	await builder.refresh();
 	await builder.refresh();
-	expect([person, machine]).toEqual([2, 2]);
+	expect([person, machine]).toEqual([2, 0]);
 	allowed = false;
 	await builder.refresh();
-	expect([person, machine]).toEqual([2, 2]);
+	expect([person, machine]).toEqual([2, 0]);
 	allowed = true;
 	await builder.dispose();
 	await builder.refresh();
-	expect([person, machine]).toEqual([2, 2]);
+	expect([person, machine]).toEqual([2, 0]);
 });
 
 test("builder joins overlapping requests and aborts active collection on disposal", async () => {

@@ -457,7 +457,7 @@ export class InputController {
 				// cannot be processed. Slash/skill/bash/python commands are handled and
 				// returned above, so only genuine natural language reaches here — block it
 				// with a clear /login prompt and preserve the user's text.
-				if (!this.ctx.hasActiveLlmProvider()) {
+				if (!this.ctx.hasActiveLlmProvider() && !this.ctx.session.startupModelReady) {
 					this.ctx.showWarning(t("gate.noProviderBlock"));
 					if (prepared) await this.restoreImageDraft(prepared.draft);
 					else this.ctx.editor.setText(text);
@@ -589,7 +589,7 @@ export class InputController {
 	async handleFollowUp(): Promise<void> {
 		if (this.ctx.editor.disableSubmit) return;
 		const historyCwd = this.ctx.editor.historyScope?.cwd;
-		if (!this.ctx.hasActiveLlmProvider()) {
+		if (!this.ctx.hasActiveLlmProvider() && !this.ctx.session.startupModelReady) {
 			this.ctx.showWarning(t("gate.noProviderBlock"));
 			return;
 		}
@@ -617,7 +617,7 @@ export class InputController {
 		const snapshot = this.ctx.editor.getSnapshot();
 		const text = this.ctx.editor.getSubmissionText(snapshot);
 		if (!text && !snapshot.elements.length) return;
-		if (!this.ctx.hasActiveLlmProvider()) {
+		if (!this.ctx.hasActiveLlmProvider() && !this.ctx.session.startupModelReady) {
 			this.ctx.showWarning(t("gate.noProviderBlock"));
 			return;
 		}

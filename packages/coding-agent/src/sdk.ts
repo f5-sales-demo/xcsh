@@ -33,6 +33,7 @@ import { loadCapability } from "./capability";
 import { type Rule, ruleCapability } from "./capability/rule";
 import { ModelRegistry } from "./config/model-registry";
 import {
+	expandRoleAlias,
 	findProviderDefaultModel,
 	formatModelString,
 	getAutomaticModelProvider,
@@ -40,6 +41,7 @@ import {
 	parseModelString,
 	resolveCliModel,
 	resolveModelRoleValue,
+	resolveModelScope,
 } from "./config/model-resolver";
 import { loadPromptTemplates as loadPromptTemplatesInternal, type PromptTemplate } from "./config/prompt-templates";
 import { Settings, type SkillsSettings } from "./config/settings";
@@ -91,7 +93,6 @@ import {
 } from "./internal-urls";
 import { createLiveCwdGetter } from "./internal-urls/fleet-resolve";
 import { disposeAllKernelSessions, disposeKernelSessionsByOwner } from "./ipy/executor";
-import { LSP_STARTUP_EVENT_CHANNEL, type LspStartupEvent } from "./lsp/startup-events";
 import { buildMemoryToolDeveloperInstructions, getMemoryRoot, startMemoryStartupTask } from "./memories";
 import asyncResultTemplate from "./prompts/tools/async-result.md" with { type: "text" };
 import { containmentStatus } from "./sandbox/containment";
@@ -115,6 +116,7 @@ import { convertToLlm } from "./session/messages";
 import { SessionManager } from "./session/session-manager";
 import { closeAllConnections } from "./ssh/connection-manager";
 import { unmountAll } from "./ssh/sshfs-mount";
+import { profileMark } from "./startup-profile";
 import {
 	assertPreparedSystemPromptCwd,
 	buildSystemPrompt as buildSystemPromptInternal,
@@ -130,7 +132,6 @@ import {
 	BashTool,
 	BUILTIN_TOOLS,
 	createTools,
-	discoverStartupLspServers,
 	EditTool,
 	FindTool,
 	GrepTool,
@@ -146,7 +147,6 @@ import {
 	type Tool,
 	type ToolSession,
 	WriteTool,
-	warmupLspServers,
 } from "./tools";
 import { wrapAsyncTool } from "./tools/async-tool";
 import { ToolContextStore } from "./tools/context";
@@ -164,6 +164,12 @@ export interface CreateAgentSessionOptions {
 	machineProfileService?: MachineProfileService;
 	/** Enable application-owned automatic discovery. CLI sessions enable this; embedders own this lifecycle choice. */
 	profileDiscovery?: boolean;
+	/** Resolves after the interactive editor has rendered and installed its submit callback. */
+	inputReady?: Promise<void>;
+	/** Original CLI selector, including automatic families and explicitly qualified cold catalogs. */
+	startupModelSelector?: string;
+	/** CLI scope patterns whose models were absent from the local registry. */
+	startupScopePatterns?: string[];
 	/** Working directory for project-local discovery. Default: getProjectDir() */
 	cwd?: string;
 	/** Global config directory. Default: ~/.omp/agent */
@@ -648,14 +654,6 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	logger.time("initializeWithSettings");
 	initializeWithSettings(settings);
 	const defaultRole = settings.getModelRole("default");
-	const automaticProvider = getAutomaticModelProvider(defaultRole);
-	const defaultRefreshProvider = getDefaultModelRefreshProvider(defaultRole, modelRegistry);
-	if (!options.modelRegistry) {
-		if (defaultRefreshProvider && options.model === undefined && options.modelPattern === undefined) {
-			void modelRegistry.refreshAutomaticModelCatalog(defaultRefreshProvider);
-		}
-		modelRegistry.refreshInBackground();
-	}
 	const skillsSettings = settings.getGroup("skills");
 	const disabledExtensionIds = settings.get("disabledExtensions") ?? [];
 	// Initialize provider preferences from settings
@@ -674,21 +672,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		return path.resolve(managerCwd) === path.resolve(initialSessionManagerCwd) ? cwd : managerCwd;
 	};
 	const providerSessionId = options.providerSessionId ?? sessionManager.getSessionId();
-	const modelApiKeyAvailability = new Map<string, boolean>();
-	const getModelAvailabilityKey = (candidate: Model): string =>
-		`${candidate.provider}\u0000${candidate.baseUrl ?? ""}`;
-	const hasModelApiKey = async (candidate: Model): Promise<boolean> => {
-		const availabilityKey = getModelAvailabilityKey(candidate);
-		const cached = modelApiKeyAvailability.get(availabilityKey);
-		if (cached !== undefined) {
-			return cached;
-		}
-
-		const hasKey = !!(await modelRegistry.getApiKey(candidate, providerSessionId));
-		modelApiKeyAvailability.set(availabilityKey, hasKey);
-		return hasKey;
-	};
-
+	let session!: AgentSession;
 	const storedSessionContext = logger.time("loadSessionContext", () => sessionManager.buildSessionContext());
 
 	let contextServiceRef: typeof import("./services/xcsh-context").ContextService | null = null;
@@ -722,10 +706,17 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 					remembered,
 				}));
 				if (svc.activeTarget) {
-					startupContextValidation = svc.validateToken().catch(error => {
-						logger.debug("Startup context validation failed", { error: String(error) });
-						return { status: "offline" };
-					});
+					const generation = svc.getStatus().activationGeneration;
+					startupContextValidation = Promise.resolve(options.inputReady)
+						.then(() => {
+							if (svc.getStatus().activationGeneration !== generation || session?.isDisposing)
+								return { status: "unknown" as const };
+							return svc.validateToken();
+						})
+						.catch(error => {
+							logger.debug("Startup context validation failed", { error: String(error) });
+							return { status: "offline" as const };
+						});
 				}
 			} else if (explicit) {
 				await svc.activate(explicit, undefined, cwd);
@@ -763,6 +754,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		}
 	}
 
+	profileMark("session: context restored");
 	// Load and create secret obfuscator early so resumed session state and prompt warnings
 	// reflect actual loaded secrets, not just the setting toggle.
 	// Env-based secrets are always collected (hardcoded masking — no opt-in required).
@@ -813,7 +805,6 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	}
 
 	const existingSession = deobfuscateSessionContext(storedSessionContext, obfuscator);
-	const knowledgeRefresh = knowledgeServiceRef?.instance.getOrRefreshIndex();
 
 	const existingBranch = logger.time("getSessionBranch", () => sessionManager.getBranch());
 	const hasExistingSession = existingBranch.length > 0;
@@ -825,29 +816,64 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		usageOrder: settings.getStorage()?.getModelUsageOrder(),
 	};
 
-	// Kiro's service default (including "auto") is account/profile scoped and
-	// arrives through dynamic discovery. Resolve it before any startup fallback.
-	if (
-		!hasExplicitModel &&
-		[settings.getModelRole("default"), existingSession.models.default].some(
-			value => value && parseModelString(value)?.provider === "kiro",
-		)
-	) {
-		await modelRegistry.awaitBackgroundRefresh();
-		await modelRegistry.refreshProvider("kiro", "online-if-uncached");
-	}
-
 	let model = options.model;
 	let modelFallbackMessage: string | undefined;
 	// If session has data, try to restore model from it.
 	// Skip restore when an explicit model was requested.
 	const defaultModelStr = existingSession.models.default;
+	const roleOrSelector =
+		options.startupModelSelector ??
+		options.modelPattern ??
+		(options.model ? undefined : (hasExistingSession && defaultModelStr) || defaultRole);
+	const selector = roleOrSelector && expandRoleAlias(roleOrSelector, settings);
+	const automaticProvider = getAutomaticModelProvider(selector);
+	const parsedSelector = selector ? parseModelString(selector) : undefined;
+	const selectedProvider = parsedSelector?.provider ?? options.model?.provider;
+	const codexId = selectedProvider === "openai-codex" ? (parsedSelector?.id ?? options.model?.id) : undefined;
+	const cachedCodex = codexId ? modelRegistry.getCachedCodexModel(codexId) : undefined;
+	const refreshProvider =
+		getDefaultModelRefreshProvider(selector, modelRegistry) ??
+		(selectedProvider === "kiro" && parsedSelector && !modelRegistry.find(selectedProvider, parsedSelector.id)
+			? selectedProvider
+			: codexId && !cachedCodex
+				? "openai-codex"
+				: undefined);
+	const scopedModels = [...(options.scopedModels ?? [])];
+	const refreshStartupModel = async (current = () => true): Promise<Model | undefined> => {
+		if (refreshProvider === "kiro" || (refreshProvider === "openai-codex" && !getAutomaticModelProvider(selector)))
+			await modelRegistry.refreshProvider(refreshProvider, "online-if-uncached");
+		else if (refreshProvider) await modelRegistry.refreshAutomaticModelCatalog(refreshProvider);
+		if (!current()) return undefined;
+		if (options.startupScopePatterns) {
+			const resolved = await resolveModelScope(options.startupScopePatterns, modelRegistry, modelMatchPreferences);
+			if (!current()) return undefined;
+			scopedModels.splice(0, scopedModels.length, ...resolved);
+			return resolved.find(entry => entry.model.provider === refreshProvider)?.model;
+		}
+		const candidates = modelRegistry
+			.getAvailable()
+			.filter(
+				candidate =>
+					candidate.provider === refreshProvider &&
+					(!options.scopedModels?.length ||
+						options.scopedModels.some(
+							scoped => scoped.model.provider === candidate.provider && scoped.model.id === candidate.id,
+						)),
+			);
+		if (!selector) return candidates.find(candidate => candidate.id === options.model?.id);
+		return resolveModelRoleValue(selector, candidates, {
+			settings,
+			matchPreferences: modelMatchPreferences,
+			modelRegistry,
+		}).model;
+	};
+	if (refreshProvider && !options.inputReady) model = (await refreshStartupModel()) ?? model;
 	if (!hasExplicitModel && !model && hasExistingSession && defaultModelStr) {
 		await logger.time("restoreSessionModel", async () => {
 			const parsedModel = parseModelString(defaultModelStr);
 			if (parsedModel) {
 				const restoredModel = modelRegistry.find(parsedModel.provider, parsedModel.id);
-				if (restoredModel && (await hasModelApiKey(restoredModel))) {
+				if (restoredModel && modelRegistry.isModelAvailable(restoredModel)) {
 					model = restoredModel;
 				}
 			}
@@ -857,11 +883,6 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		});
 	}
 
-	if (!hasExplicitModel && !model && defaultRefreshProvider) {
-		await logger.time("refreshAutomaticModelCatalog", () =>
-			modelRegistry.refreshAutomaticModelCatalog(defaultRefreshProvider),
-		);
-	}
 	const defaultRoleSpec = logger.time("resolveDefaultModelRole", () =>
 		resolveModelRoleValue(settings.getModelRole("default"), modelRegistry.getAvailable(), {
 			settings,
@@ -871,7 +892,12 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	);
 	// If still no model, try settings default.
 	// Skip settings fallback when an explicit model was requested.
-	if (!hasExplicitModel && !model && defaultRoleSpec.model) {
+	if (
+		!hasExplicitModel &&
+		!model &&
+		!(options.inputReady && refreshProvider && defaultModelStr) &&
+		defaultRoleSpec.model
+	) {
 		const settingsDefaultModel = defaultRoleSpec.model;
 		logger.time("resolveSettingsDefaultModel", () => {
 			// defaultRoleSpec.model already comes from modelRegistry.getAvailable(),
@@ -880,19 +906,14 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		});
 	}
 
-	const taskDepth = options.taskDepth ?? 0;
-	if (model?.provider === "openai-codex") {
-		await modelRegistry.awaitBackgroundRefresh();
-		await modelRegistry.refresh("online-if-uncached");
-		const catalogModel = modelRegistry.find(model.provider, model.id);
-		if (catalogModel)
-			model = {
-				...model,
-				experimentalSupportedTools: catalogModel.experimentalSupportedTools,
-				modelMessages: catalogModel.modelMessages,
-			};
+	if (model && cachedCodex && model.provider === "openai-codex" && model.id === cachedCodex.id) {
+		model = {
+			...model,
+			experimentalSupportedTools: cachedCodex.experimentalSupportedTools,
+			modelMessages: cachedCodex.modelMessages,
+		};
 	}
-
+	const taskDepth = options.taskDepth ?? 0;
 	let thinkingLevel = options.thinkingLevel;
 
 	// If session has data and includes a thinking entry, restore it
@@ -969,7 +990,6 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	const contextFiles = [...preparedSystemPromptInputs.contextFiles];
 
 	let agent: Agent;
-	let session!: AgentSession;
 	let hasSession = false;
 	// LSP is opt-in: a language server initialized against a very large workspace
 	// (e.g. terraform-ls on a multi-repo tree) can stream unbounded output that is
@@ -1066,6 +1086,12 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			},
 			skipPythonPreflight: options.skipPythonPreflight,
 			forcePythonWarmup: options.forcePythonWarmup,
+			onPythonUnavailable: async () => {
+				const bash = wrapToolWithMetaNotice(wrapAsyncTool(new BashTool(toolSession), toolSession));
+				await session.enablePythonBashFallback(
+					extensionRunner ? new ExtensionToolWrapper(bash, extensionRunner) : bash,
+				);
+			},
 			contextFiles,
 			skills,
 			get preparedSystemPromptInputs() {
@@ -1212,6 +1238,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		// Create built-in tools (already wrapped with meta notice formatting)
 		const builtinTools = await logger.time("createAllTools", createTools, toolSession, options.toolNames);
 
+		profileMark("session: built-in tools registered");
 		const customTools: CustomTool[] = [];
 
 		// This is a bundled capability, so an explicit tool scope must govern it just
@@ -1331,9 +1358,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		if (!hasExplicitModel && hasExistingSession && defaultModelStr) {
 			const parsedModel = parseModelString(defaultModelStr);
 			if (parsedModel && (model?.provider !== parsedModel.provider || model?.id !== parsedModel.id)) {
-				await logger.time("awaitSavedModelDiscovery", () => modelRegistry.awaitBackgroundRefresh());
 				const restoredModel = modelRegistry.find(parsedModel.provider, parsedModel.id);
-				if (restoredModel && (await hasModelApiKey(restoredModel))) {
+				if (restoredModel && modelRegistry.isModelAvailable(restoredModel)) {
 					model = restoredModel;
 					modelFallbackMessage = undefined;
 					thinkingLevel = resolveThinkingLevelForModel(model, requestedThinkingLevel);
@@ -1343,7 +1369,6 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 
 		// Resolve deferred --model pattern now that extension models are registered.
 		if (!model && options.modelPattern) {
-			await logger.time("awaitExplicitModelDiscovery", () => modelRegistry.awaitBackgroundRefresh());
 			const matchPreferences = {
 				usageOrder: settings.getStorage()?.getModelUsageOrder(),
 			};
@@ -1362,7 +1387,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 
 		// Fall back to first available model with a valid API key.
 		// Skip fallback if the user explicitly requested a model via --model that wasn't found.
-		if (!model && !options.modelPattern) {
+		if (!model && !options.modelPattern && !(options.inputReady && refreshProvider)) {
 			// Scope automatic selection to providers the user has actually configured
 			// in models.yml. This keeps a stray credential for an unconfigured provider
 			// (e.g. an expired AWS_PROFILE that makes Bedrock look "authenticated") from
@@ -1386,7 +1411,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				...candidates.filter(candidate => !isProviderDefault(candidate)),
 			];
 			for (const candidate of orderedCandidates) {
-				if (await hasModelApiKey(candidate)) {
+				if (modelRegistry.isModelAvailable(candidate)) {
 					model = candidate;
 					break;
 				}
@@ -1616,7 +1641,6 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			}
 
 			const knowledgeService = knowledgeServiceRef?.instance;
-			if (!options.interactiveStartup && !knowledgeService?.getIndex()) await knowledgeRefresh;
 			const knowledgeTopics = knowledgeService?.getTopicSummary() || undefined;
 
 			let contextSkillDirs: string[] | undefined;
@@ -1770,6 +1794,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		}
 		const systemPrompt = await logger.time("buildSystemPrompt", rebuildSystemPrompt, initialToolNames, toolRegistry);
 
+		profileMark("session: system prompt built");
 		const promptTemplates =
 			options.promptTemplates ??
 			(await logger.time("discoverPromptTemplates", discoverPromptTemplates, cwd, agentDir));
@@ -1962,7 +1987,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			sessionManager,
 			settings,
 			pythonKernelOwnerId,
-			scopedModels: options.scopedModels,
+			scopedModels,
 			promptTemplates,
 			slashCommands,
 			extensionRunner,
@@ -2185,106 +2210,79 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			// Tests and SDK consumers that don't use contexts won't reach this branch.
 		}
 
-		if (model?.api === "openai-codex-responses") {
-			const codexModel = model;
-			const codexTransport = getOpenAICodexTransportDetails(codexModel, {
-				sessionId: providerSessionId,
-				baseUrl: codexModel.baseUrl,
-				preferWebsockets: preferOpenAICodexWebsockets,
-				providerSessionState: session.providerSessionState,
-			});
-			if (codexTransport.websocketPreferred) {
-				void (async () => {
-					try {
-						const codexPrewarmApiKey = await modelRegistry.getApiKey(codexModel, providerSessionId);
-						if (!codexPrewarmApiKey) return;
-						await logger.time("prewarmOpenAICodexResponses", prewarmOpenAICodexResponses, codexModel, {
-							apiKey: codexPrewarmApiKey,
-							sessionId: providerSessionId,
-							preferWebsockets: preferOpenAICodexWebsockets,
-							providerSessionState: session.providerSessionState,
-						});
-					} catch (error) {
-						const errorMessage = error instanceof Error ? error.message : String(error);
-						logger.debug("Codex websocket prewarm failed", {
-							error: errorMessage,
-							provider: codexModel.provider,
-							model: codexModel.id,
-						});
-					}
-				})();
-			}
+		if (options.inputReady && refreshProvider) {
+			const startupThinkingLevel =
+				options.thinkingLevel ??
+				(hasThinkingEntry ? requestedThinkingLevel : (parsedSelector?.thinkingLevel ?? requestedThinkingLevel));
+			session.prepareStartupModel(options.inputReady, refreshStartupModel, startupThinkingLevel);
 		}
 
-		// Start LSP warmup in the background so startup does not block on language server initialization.
-		let lspServers: CreateAgentSessionResult["lspServers"];
-		if (enableLsp && settings.get("lsp.diagnosticsOnWrite")) {
-			lspServers = discoverStartupLspServers(cwd);
-			if (lspServers.length > 0) {
-				void (async () => {
-					try {
-						const result = await logger.time("warmupLspServers", warmupLspServers, cwd);
-						const serversByName = new Map(result.servers.map(server => [server.name, server] as const));
-						for (const server of lspServers ?? []) {
-							const next = serversByName.get(server.name);
-							if (!next) continue;
-							server.status = next.status;
-							server.fileTypes = next.fileTypes;
-							server.error = next.error;
+		const startBackgroundWork = () => {
+			if (session.isDisposing) return;
+			if (session.model?.api === "openai-codex-responses") {
+				const codexModel = session.model;
+				const codexTransport = getOpenAICodexTransportDetails(codexModel, {
+					sessionId: providerSessionId,
+					baseUrl: codexModel.baseUrl,
+					preferWebsockets: preferOpenAICodexWebsockets,
+					providerSessionState: session.providerSessionState,
+				});
+				if (codexTransport.websocketPreferred) {
+					void (async () => {
+						try {
+							const codexPrewarmApiKey = await modelRegistry.getApiKey(codexModel, providerSessionId);
+							if (!codexPrewarmApiKey || session.isDisposing || session.model !== codexModel) return;
+							await logger.time("prewarmOpenAICodexResponses", prewarmOpenAICodexResponses, codexModel, {
+								apiKey: codexPrewarmApiKey,
+								sessionId: providerSessionId,
+								preferWebsockets: preferOpenAICodexWebsockets,
+								providerSessionState: session.providerSessionState,
+							});
+						} catch (error) {
+							const errorMessage = error instanceof Error ? error.message : String(error);
+							logger.debug("Codex websocket prewarm failed", {
+								error: errorMessage,
+								provider: codexModel.provider,
+								model: codexModel.id,
+							});
 						}
-						const event: LspStartupEvent = {
-							type: "completed",
-							servers: result.servers,
-						};
-						eventBus.emit(LSP_STARTUP_EVENT_CHANNEL, event);
-					} catch (error) {
-						const errorMessage = error instanceof Error ? error.message : String(error);
-						logger.warn("LSP server warmup failed", { cwd, error: errorMessage });
-						for (const server of lspServers ?? []) {
-							server.status = "error";
-							server.error = errorMessage;
-						}
-						const event: LspStartupEvent = {
-							type: "failed",
-							error: errorMessage,
-						};
-						eventBus.emit(LSP_STARTUP_EVENT_CHANNEL, event);
-					}
-				})();
+					})();
+				}
 			}
-		}
 
-		logger.time("startMemoryStartupTask", () =>
-			startMemoryStartupTask({
-				session,
-				settings,
-				modelRegistry,
-				agentDir,
-				taskDepth,
-			}),
-		);
-
-		logger.time("createAgentSession:return");
-		if (options.profileDiscovery) {
-			let restoringPlan = sessionManager.buildSessionContext().mode === "plan";
-			const builder = new ProfileBuilder(
-				profileService,
-				deviceService,
-				() => {
-					const plan = session.getPlanModeState();
-					if (restoringPlan && (plan || sessionManager.buildSessionContext().mode !== "plan"))
-						restoringPlan = false;
-					return !restoringPlan && !session.isDisposing && !plan?.enabled;
-				},
-				() => logger.warn("Background profile discovery unavailable"),
+			logger.time("startMemoryStartupTask", () =>
+				startMemoryStartupTask({
+					session,
+					settings,
+					modelRegistry,
+					agentDir,
+					taskDepth,
+				}),
 			);
-			builder.start();
-			const unsubscribe = session.addBeforeUserInputHook(() => builder.refresh());
-			session.addBeforeDisposeHook(async () => {
-				unsubscribe();
-				await builder.dispose();
-			});
-		}
+
+			logger.time("createAgentSession:return");
+			if (options.profileDiscovery) {
+				let restoringPlan = sessionManager.buildSessionContext().mode === "plan";
+				const builder = new ProfileBuilder(
+					profileService,
+					deviceService,
+					() => {
+						const plan = session.getPlanModeState();
+						if (restoringPlan && (plan || sessionManager.buildSessionContext().mode !== "plan"))
+							restoringPlan = false;
+						return !restoringPlan && !session.isDisposing && !plan?.enabled;
+					},
+					() => logger.warn("Background profile discovery unavailable"),
+				);
+				builder.start();
+				session.addBeforeDisposeHook(() => builder.dispose());
+			}
+		};
+		if (options.inputReady)
+			void options.inputReady
+				.then(startBackgroundWork)
+				.catch(error => logger.warn("Startup maintenance failed", { error: String(error) }));
+		else startBackgroundWork();
 		return {
 			session,
 			extensionsResult,
@@ -2292,7 +2290,6 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			modelFallbackMessage,
 			startupContextUnavailable,
 			startupContextValidation,
-			lspServers,
 			eventBus,
 		};
 	} catch (error) {

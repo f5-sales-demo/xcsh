@@ -132,6 +132,7 @@ export interface ToolSession {
 	skipPythonPreflight?: boolean;
 	/** Force Python prelude warmup even when test env would normally skip it */
 	forcePythonWarmup?: boolean;
+	onPythonUnavailable?: () => Promise<void>;
 	/** Pre-loaded context files (XCSH.md, etc) */
 	contextFiles?: ContextFileEntry[];
 	/** Pre-loaded skills */
@@ -323,6 +324,7 @@ export async function createTools(session: ToolSession, toolNames?: string[]): P
 	const skipPythonPreflight = session.skipPythonPreflight === true;
 	let pythonAvailable = true;
 	const shouldCheckPython =
+		session.forcePythonWarmup === true &&
 		!skipPythonPreflight &&
 		pythonMode !== "bash-only" &&
 		(requestedTools === undefined || requestedTools.includes("python"));

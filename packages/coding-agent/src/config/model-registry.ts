@@ -1012,14 +1012,28 @@ export class ModelRegistry {
 	#backgroundRefresh?: Promise<void>;
 	#lastDiscoveryWarnings: Map<string, string> = new Map();
 	#hasProbed = false;
-	#refreshQueue: Promise<void> = Promise.resolve();
+	#fullRefresh: Promise<void> = Promise.resolve();
+	#providerRefreshes = new Map<string, Promise<void>>();
 	#automaticCatalogRefreshes = new Map<string, Promise<void>>();
 	#openAIContextTier: CodexContextTier = "standard";
 	#litellmContextTier: CodexContextTier = "standard";
 
-	#enqueueRefresh(operation: () => Promise<void>): Promise<void> {
-		const pending = this.#refreshQueue.then(operation);
-		this.#refreshQueue = pending.catch(() => {});
+	#enqueueRefresh(operation: () => Promise<void>, providers?: readonly string[]): Promise<void> {
+		const prior = providers
+			? providers.map(provider => this.#providerRefreshes.get(provider))
+			: this.#providerRefreshes.values();
+		const pending = Promise.all([this.#fullRefresh, ...prior]).then(operation);
+		const finished = pending.catch(() => {});
+		if (providers) {
+			for (const provider of providers) this.#providerRefreshes.set(provider, finished);
+			void finished.then(() => {
+				for (const provider of providers) {
+					if (this.#providerRefreshes.get(provider) === finished) this.#providerRefreshes.delete(provider);
+				}
+			});
+		} else {
+			this.#fullRefresh = finished;
+		}
 		return pending;
 	}
 	// Runtime extension model overlays — persist across refresh() cycles so that
@@ -1124,6 +1138,13 @@ export class ModelRegistry {
 		return false;
 	}
 
+	/** Codex can attach account-discovered tool and prompt metadata to a bundled model. */
+	getCachedCodexModel(id: string): Model | undefined {
+		return readModelCache<Api>("openai-codex", 24 * 60 * 60 * 1000, Date.now, this.#cacheDbPath)?.models.find(
+			model => model.id === id,
+		);
+	}
+
 	/** Bound how long startup waits for the selected provider, including queued work. */
 	refreshAutomaticModelCatalog(provider: string): Promise<void> {
 		const previous = this.#automaticCatalogRefreshes.get(provider);
@@ -1186,7 +1207,7 @@ export class ModelRegistry {
 					else this.#providerDiscoveryStates.delete(providerId);
 				}
 			}
-		});
+		}, providerIds);
 	}
 
 	#reloadStaticModels(): void {
@@ -2569,7 +2590,7 @@ export class ModelRegistry {
 		});
 	}
 
-	#isModelAvailable(model: Model<Api>): boolean {
+	isModelAvailable(model: Model<Api>): boolean {
 		const disabledProviders = getDisabledProviderIdsFromSettings();
 		return (
 			!disabledProviders.has(model.provider) &&
@@ -2590,7 +2611,7 @@ export class ModelRegistry {
 			if (candidateKeys && !candidateKeys.has(variant.selector)) {
 				return false;
 			}
-			if (options?.availableOnly && !this.#isModelAvailable(variant.model)) {
+			if (options?.availableOnly && !this.isModelAvailable(variant.model)) {
 				return false;
 			}
 			return true;
@@ -2703,7 +2724,7 @@ export class ModelRegistry {
 	 * This is a fast check that doesn't refresh OAuth tokens.
 	 */
 	getAvailable(): Model<Api>[] {
-		return this.#models.filter(model => this.#isModelAvailable(model));
+		return this.#models.filter(model => this.isModelAvailable(model));
 	}
 
 	/**

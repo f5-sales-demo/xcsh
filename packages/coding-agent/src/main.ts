@@ -178,11 +178,36 @@ export async function submitInteractiveInput(
 	}
 }
 
+async function runMarketplaceMaintenance(): Promise<void> {
+	const policy = settings.get("marketplace.autoUpdate");
+	if (policy === "off") return;
+	try {
+		const startupMgr = new MarketplaceManager({
+			marketplacesRegistryPath: getMarketplacesRegistryPath(),
+			installedRegistryPath: getInstalledPluginsRegistryPath(),
+			projectInstalledRegistryPath: (await resolveActiveProjectRegistryPath(getProjectDir())) ?? undefined,
+			marketplacesCacheDir: getMarketplacesCacheDir(),
+			pluginsCacheDir: getPluginsCacheDir(),
+			clearPluginRootsCache: (extraPaths?: readonly string[]) => {
+				const h = os.homedir();
+				invalidateFsCache(path.join(h, getConfigDirName(), "plugins", "installed_plugins.json"));
+				for (const p of extraPaths ?? []) invalidateFsCache(p);
+				clearXcshPluginRootsCache();
+			},
+		});
+		await startupMgr.refreshStaleMarketplaces();
+		const updates = policy === "auto" ? await startupMgr.upgradeAllPlugins() : await startupMgr.checkForUpdates();
+		if (updates.length) logger.debug("Marketplace plugin updates", { policy, count: updates.length });
+	} catch (error) {
+		logger.debug("Marketplace maintenance failed", { error: String(error) });
+	}
+}
+
 async function runInteractiveMode(
 	session: AgentSession,
 	version: string,
 	notifs: (InteractiveModeNotify | null)[],
-	versionCheckPromise: Promise<string | undefined>,
+	inputReady: ReturnType<typeof Promise.withResolvers<void>>,
 	initialMessages: string[],
 	setExtensionUIContext: (uiContext: ExtensionUIContext, hasUI: boolean) => void,
 	lspServers: LspStartupServerInfo[] | undefined,
@@ -213,19 +238,8 @@ async function runInteractiveMode(
 		mode.updateEditorTopBorder();
 		mode.ui.requestRender();
 	});
-	await mode.init(guidance);
+	await mode.init(guidance, inputReady.promise);
 	profileMark("interactive: mode.init() done");
-
-	// Update notice: fully non-blocking. Startup never waits on the network version
-	// check; surface the notice whenever it resolves (typically after the prompt is
-	// already up). If it never resolves, the update is available on demand via /plugins.
-	if (settings.get("startup.checkUpdate") && !settings.get("startup.quiet")) {
-		void versionCheckPromise
-			.then(notice => {
-				if (notice) mode.showStatus(notice, { dim: true });
-			})
-			.catch(() => {});
-	}
 
 	mode.renderInitialMessages();
 	profileMark("interactive: initial render requested");
@@ -244,6 +258,21 @@ async function runInteractiveMode(
 	}
 
 	let nextInput = mode.getUserInput();
+	process.nextTick(() => {
+		inputReady.resolve();
+		if (session.isDisposing) return;
+		void runMarketplaceMaintenance();
+		if (settings.get("startup.checkUpdate") && !settings.get("startup.quiet")) {
+			void getStartupUpdateNotice(VERSION, {
+				getLatestVersion: checkForNewVersion,
+				resolveRecommendation: () => resolveInstallChannel(defaultInstallChannelDependencies(VERSION)),
+			})
+				.then(notice => {
+					if (notice && !session.isDisposing) mode.showStatus(notice, { dim: true });
+				})
+				.catch(() => {});
+		}
+	});
 	if (initialMessage !== undefined) {
 		try {
 			if (initialImageSources?.length && initialImages?.length) {
@@ -457,29 +486,27 @@ async function buildSessionOptions(
 	if (parsed.model) {
 		// Both branches below originate from --model, including the deferred modelPattern path.
 		options.modelResolutionSource = "launch-flag";
-		let resolved = resolveCliModel({
+		const resolved = resolveCliModel({
 			cliProvider: parsed.provider,
 			cliModel: parsed.model,
 			modelRegistry,
 			preferences: modelMatchPreferences,
 		});
-		if (resolved.error) {
-			await logger.time("awaitExplicitModelDiscovery", () => modelRegistry.awaitBackgroundRefresh());
-			resolved = resolveCliModel({
-				cliProvider: parsed.provider,
-				cliModel: parsed.model,
-				modelRegistry,
-				preferences: modelMatchPreferences,
-			});
-		}
 		if (resolved.warning) {
 			process.stderr.write(`${chalk.yellow(`Warning: ${resolved.warning}`)}\n`);
 		}
+		options.startupModelSelector =
+			parsed.provider && !parsed.model.startsWith(`${parsed.provider}/`)
+				? `${parsed.provider}/${parsed.model}`
+				: parsed.model;
 		if (resolved.error) {
-			if (resolved.deferToExtensions) {
+			if (
+				resolved.deferToExtensions ||
+				getDefaultModelRefreshProvider(options.startupModelSelector, modelRegistry)
+			) {
 				// Model not found in built-in registry — defer resolution to after extensions load
 				// (extensions may register additional providers/models via registerProvider)
-				options.modelPattern = parsed.model;
+				options.modelPattern = options.startupModelSelector;
 			} else {
 				process.stderr.write(`${chalk.red(resolved.error)}\n`);
 				process.exit(1);
@@ -506,6 +533,7 @@ async function buildSessionOptions(
 				},
 			);
 			const rememberedResolvedModel = rememberedSpec.model;
+			if (rememberedResolvedModel) options.startupModelSelector = remembered;
 			const rememberedModel = rememberedResolvedModel
 				? scopedModels.find(
 						scopedModel =>
@@ -682,6 +710,7 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 				cwd,
 				overrides: Object.keys(sandboxOverrides).length > 0 ? sandboxOverrides : undefined,
 			});
+			profileMark("startup: settings loaded");
 			if (bootstrapArgs.quietStartup) settings.override("startup.quiet", true);
 			if (
 				process.env.XCSH_BROWSER_PROVIDER?.toLowerCase() !== "extension" &&
@@ -766,6 +795,8 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 	for (const registration of preloadedExtensions?.runtime.pendingProviderRegistrations ?? []) {
 		modelRegistry.registerProvider(registration.name, registration.config, registration.sourceId);
 	}
+
+	profileMark("startup: local model registry ready");
 
 	// The three early exits below return before extensions load, so no extension flag could ever be
 	// legal on them: anything unrecognized on those paths is a typo and is reported now. Every other
@@ -854,12 +885,6 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 		throw new Error("--require-tool-call supports text and JSON output modes");
 	}
 
-	const defaultRefreshProvider = getDefaultModelRefreshProvider(settings.getModelRole("default"), modelRegistry);
-	if (defaultRefreshProvider && !parsedArgs.model && !parsedArgs.resume && !parsedArgs.continue) {
-		void modelRegistry.refreshAutomaticModelCatalog(defaultRefreshProvider);
-	}
-	modelRegistry.refreshInBackground();
-
 	// Apply model role overrides from CLI args or env vars (ephemeral, not persisted)
 	const smolModel = parsedArgs.smol ?? $env.PI_SMOL_MODEL;
 	const slowModel = parsedArgs.slow ?? $env.PI_SLOW_MODEL;
@@ -903,67 +928,7 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 		? await logger.time("openStartupSession", startupResume.open)
 		: await logger.time("createSessionManager", createSessionManager, parsedArgs, cwd);
 
-	// Refresh stale marketplace clones in the background so startup never blocks on
-	// git/network. Upgraded plugin code applies on the next launch (same trade-off as
-	// the "notify" branch below). Offline/corrupt data is tolerated by the try/catch.
-	const autoUpdate = settings.get("marketplace.autoUpdate");
-	if (autoUpdate !== "off") {
-		void (async () => {
-			try {
-				const startupMgr = new MarketplaceManager({
-					marketplacesRegistryPath: getMarketplacesRegistryPath(),
-					installedRegistryPath: getInstalledPluginsRegistryPath(),
-					projectInstalledRegistryPath: (await resolveActiveProjectRegistryPath(getProjectDir())) ?? undefined,
-					marketplacesCacheDir: getMarketplacesCacheDir(),
-					pluginsCacheDir: getPluginsCacheDir(),
-					clearPluginRootsCache: (extraPaths?: readonly string[]) => {
-						const h = os.homedir();
-						invalidateFsCache(path.join(h, getConfigDirName(), "plugins", "installed_plugins.json"));
-						for (const p of extraPaths ?? []) invalidateFsCache(p);
-						clearXcshPluginRootsCache();
-					},
-				});
-				await startupMgr.refreshStaleMarketplaces();
-				if (autoUpdate === "auto") {
-					const updates = await startupMgr.checkForUpdates();
-					if (updates.length > 0) {
-						await startupMgr.upgradeAllPlugins();
-						logger.debug(`Auto-upgraded ${updates.length} marketplace plugin(s) at startup`);
-					}
-				}
-			} catch {
-				// Network failure, corrupt data, offline — proceed with cached plugins.
-			}
-		})();
-	}
-
-	// Background marketplace update notification (non-blocking).
-	if (autoUpdate === "notify") {
-		void (async () => {
-			try {
-				const mgr = new MarketplaceManager({
-					marketplacesRegistryPath: getMarketplacesRegistryPath(),
-					installedRegistryPath: getInstalledPluginsRegistryPath(),
-					projectInstalledRegistryPath: (await resolveActiveProjectRegistryPath(getProjectDir())) ?? undefined,
-					marketplacesCacheDir: getMarketplacesCacheDir(),
-					pluginsCacheDir: getPluginsCacheDir(),
-					clearPluginRootsCache: (extraPaths?: readonly string[]) => {
-						const h = os.homedir();
-						invalidateFsCache(path.join(h, getConfigDirName(), "plugins", "installed_plugins.json"));
-						for (const p of extraPaths ?? []) invalidateFsCache(p);
-						clearXcshPluginRootsCache();
-					},
-				});
-				const updates = await mgr.checkForUpdates();
-				if (updates.length > 0) {
-					logger.debug(`${updates.length} marketplace plugin update(s) available \u2014 /plugin upgrade`);
-				}
-			} catch {
-				// Silently ignore — network failure, corrupt data, offline.
-			}
-		})();
-	}
-
+	profileMark("startup: scope and target session resolved");
 	const { options: sessionOptions } = await logger.time(
 		"buildSessionOptions",
 		buildSessionOptions,
@@ -972,9 +937,23 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 		sessionManager,
 		modelRegistry,
 	);
+	if (
+		!parsedArgs.model &&
+		!scopedModels.length &&
+		modelPatterns?.length &&
+		!startupResume &&
+		!parsedArgs.continue &&
+		!parsedArgs.resume
+	) {
+		// An empty local scope must not silently select an unrelated default.
+		sessionOptions.startupScopePatterns = modelPatterns;
+		sessionOptions.modelPattern = modelPatterns[0];
+	}
 	sessionOptions.authStorage = authStorage;
 	sessionOptions.modelRegistry = modelRegistry;
 	sessionOptions.hasUI = isInteractive;
+	const inputReady = Promise.withResolvers<void>();
+	if (isInteractive) sessionOptions.inputReady = inputReady.promise;
 	if (isInteractive && isInteractiveTerminal(parsedArgs)) {
 		sessionOptions.interactiveStartup =
 			startupResume?.kind === "resume" || parsedArgs.fork || sessionManager?.hasPersistedSessionFile()
@@ -994,8 +973,9 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 			);
 			process.exit(1);
 		}
-		if (sessionOptions.model) {
-			authStorage.setRuntimeApiKey(sessionOptions.model.provider, parsedArgs.apiKey);
+		const provider = sessionOptions.model?.provider ?? sessionOptions.modelPattern?.split("/")[0];
+		if (provider && (sessionOptions.model || sessionOptions.modelPattern?.includes("/"))) {
+			authStorage.setRuntimeApiKey(provider, parsedArgs.apiKey);
 		}
 	}
 
@@ -1171,11 +1151,6 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 	} else if (mode === "acp") {
 		await runAcpMode(session, createAcpSession);
 	} else if (isInteractive) {
-		const versionCheckPromise = getStartupUpdateNotice(VERSION, {
-			getLatestVersion: checkForNewVersion,
-			resolveRecommendation: () => resolveInstallChannel(defaultInstallChannelDependencies(VERSION)),
-		}).catch(() => undefined);
-
 		const scopedModelsForDisplay = sessionOptions.scopedModels ?? scopedModels;
 		if (scopedModelsForDisplay.length > 0) {
 			const modelList = scopedModelsForDisplay
@@ -1199,7 +1174,7 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 			session,
 			VERSION,
 			notifs,
-			versionCheckPromise,
+			inputReady,
 			parsedArgs.messages,
 			setToolUIContext,
 			lspServers,

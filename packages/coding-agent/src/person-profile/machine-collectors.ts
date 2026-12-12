@@ -2,6 +2,7 @@ import * as os from "node:os";
 import { $which } from "@f5-sales-demo/pi-utils";
 import { probeManagement } from "../host/management";
 import { runCli } from "./collectors";
+import { collectGpu } from "./gpu";
 import type { MachineFacts, SecurityPosture } from "./machine-profile";
 
 // Adapted from the historical computer collector. All subprocesses are now bounded and cancellable.
@@ -288,7 +289,7 @@ async function collectEndpointAgents(signal?: AbortSignal): Promise<string[]> {
 }
 
 export async function collectDeferred(signal?: AbortSignal): Promise<Partial<MachineFacts>> {
-	const [platformData, diskData, managementData, securityData, agents, tools] = await Promise.all([
+	const [platformData, diskData, managementData, securityData, agents, tools, gpu] = await Promise.all([
 		process.platform === "darwin"
 			? collectDarwin(signal)
 			: process.platform === "linux"
@@ -301,10 +302,12 @@ export async function collectDeferred(signal?: AbortSignal): Promise<Partial<Mac
 		collectSecurity(signal).catch(() => ({}) as Partial<MachineFacts>),
 		collectEndpointAgents(signal).catch(() => [] as string[]),
 		collectInstalledTools(),
+		collectGpu(signal),
 	]);
 
 	return {
 		...platformData,
+		...(gpu ? { gpu } : {}),
 		...diskData,
 		...managementData,
 		...securityData,

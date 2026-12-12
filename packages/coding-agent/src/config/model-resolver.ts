@@ -45,7 +45,8 @@ export function getAutomaticModelProvider(value: string | undefined): string | u
 
 export function getDefaultModelRefreshProvider(
 	value: string | undefined,
-	registry: Pick<ModelRegistry, "getDiscoverableProviders" | "find">,
+	registry: Pick<ModelRegistry, "getDiscoverableProviders" | "find"> &
+		Partial<Pick<ModelRegistry, "getProviderInventory">>,
 ): string | undefined {
 	const automatic = getAutomaticModelProvider(value);
 	if (automatic) return automatic;
@@ -53,7 +54,8 @@ export function getDefaultModelRefreshProvider(
 	if (
 		parsed &&
 		!registry.find(parsed.provider, parsed.id) &&
-		registry.getDiscoverableProviders().includes(parsed.provider)
+		(registry.getDiscoverableProviders().includes(parsed.provider) ||
+			registry.getProviderInventory?.().includes(parsed.provider))
 	) {
 		return parsed.provider;
 	}
@@ -857,10 +859,9 @@ function resolveExactCanonicalScopePattern(
  */
 export async function resolveModelScope(
 	patterns: string[],
-	modelRegistry: Pick<ModelRegistry, "awaitBackgroundRefresh" | "getAvailable" | "getCanonicalVariants">,
+	modelRegistry: Pick<ModelRegistry, "getAvailable" | "getCanonicalVariants">,
 	preferences?: ModelMatchPreferences,
 ): Promise<ScopedModel[]> {
-	await modelRegistry.awaitBackgroundRefresh();
 	const availableModels = modelRegistry.getAvailable();
 	const context = buildPreferenceContext(availableModels, preferences);
 	const scopedModels: ScopedModel[] = [];
@@ -1237,7 +1238,7 @@ export function resolveCliModel(options: {
 			warning,
 			error: knownProviderModel
 				? `Model "${display}" is unavailable. Configure or sign in to provider "${provider}".`
-				: `Model "${display}" not found. Use --list-models to see available models.`,
+				: `Model "${display}" not found. Qualify the provider or open /model. Use --list-models to discover available models.`,
 			deferToExtensions: !provider && !display.includes("/"),
 		};
 	}
