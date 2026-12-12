@@ -602,14 +602,14 @@
       "3fff1e7b"
     ],
     "packages/coding-agent/src/tools/python.ts": [
-      "da2cb832",
-      "475cc162",
-      "9339b5fe",
-      "56597bf7",
-      "6bb1a3bc",
-      "cdacccb1",
-      "079d1c9c",
-      "1d6c2b6c"
+      "c4dd5d32",
+      "0971e5b0",
+      "f31dffd0",
+      "4f269416",
+      "f051221a",
+      "e23a0621",
+      "77ce43bf",
+      "fd5d4cc0"
     ],
     "packages/coding-agent/src/tools/render-utils.ts": [
       "ef7152be",
@@ -2433,79 +2433,79 @@
     },
     {
       "file": "packages/coding-agent/src/tools/python.ts",
-      "line": 639,
+      "line": 653,
       "sink": "truncateToWidth",
       "entry": "tool-output-previews"
     },
     {
       "file": "packages/coding-agent/src/tools/python.ts",
-      "line": 648,
+      "line": 662,
       "sink": "truncateToWidth",
       "entry": "tool-output-previews"
     },
     {
       "file": "packages/coding-agent/src/tools/python.ts",
-      "line": 656,
+      "line": 670,
       "sink": "truncateToWidth",
       "entry": "tool-output-previews"
     },
     {
       "file": "packages/coding-agent/src/tools/python.ts",
-      "line": 660,
+      "line": 674,
       "sink": "truncateToWidth",
       "entry": "tool-output-previews"
     },
     {
       "file": "packages/coding-agent/src/tools/python.ts",
-      "line": 775,
+      "line": 789,
       "sink": "truncateToWidth",
       "entry": "tool-output-previews"
     },
     {
       "file": "packages/coding-agent/src/tools/python.ts",
-      "line": 795,
+      "line": 809,
       "sink": "truncateToWidth",
       "entry": "tool-output-previews"
     },
     {
       "file": "packages/coding-agent/src/tools/python.ts",
-      "line": 803,
+      "line": 817,
       "sink": "truncateToWidth",
       "entry": "tool-output-previews"
     },
     {
       "file": "packages/coding-agent/src/tools/python.ts",
-      "line": 822,
-      "sink": "truncateToWidth",
-      "entry": "tool-output-previews"
-    },
-    {
-      "file": "packages/coding-agent/src/tools/python.ts",
-      "line": 1156,
-      "sink": "truncateToWidth",
-      "entry": "tool-output-previews"
-    },
-    {
-      "file": "packages/coding-agent/src/tools/python.ts",
-      "line": 1161,
-      "sink": "truncateToWidth",
-      "entry": "tool-output-previews"
-    },
-    {
-      "file": "packages/coding-agent/src/tools/python.ts",
-      "line": 1163,
-      "sink": "truncateToWidth",
-      "entry": "tool-output-previews"
-    },
-    {
-      "file": "packages/coding-agent/src/tools/python.ts",
-      "line": 1167,
+      "line": 836,
       "sink": "truncateToWidth",
       "entry": "tool-output-previews"
     },
     {
       "file": "packages/coding-agent/src/tools/python.ts",
       "line": 1170,
+      "sink": "truncateToWidth",
+      "entry": "tool-output-previews"
+    },
+    {
+      "file": "packages/coding-agent/src/tools/python.ts",
+      "line": 1175,
+      "sink": "truncateToWidth",
+      "entry": "tool-output-previews"
+    },
+    {
+      "file": "packages/coding-agent/src/tools/python.ts",
+      "line": 1177,
+      "sink": "truncateToWidth",
+      "entry": "tool-output-previews"
+    },
+    {
+      "file": "packages/coding-agent/src/tools/python.ts",
+      "line": 1181,
+      "sink": "truncateToWidth",
+      "entry": "tool-output-previews"
+    },
+    {
+      "file": "packages/coding-agent/src/tools/python.ts",
+      "line": 1184,
       "sink": "truncateToWidth",
       "entry": "tool-output-previews"
     },

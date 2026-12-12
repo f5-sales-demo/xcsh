@@ -59,12 +59,13 @@ describe("LSP startup warmup gating", () => {
 		}
 	});
 
-	it("starts the LSP warmup only when lsp.enabled is opted in", async () => {
+	it("keeps enabled LSP available without starting servers", async () => {
 		const { session, lspServers } = await createSession(
 			Settings.isolated({ "lsp.enabled": true, "lsp.diagnosticsOnWrite": true }),
 		);
 		try {
-			expect(lspServers).toBeDefined();
+			expect(lspServers).toBeUndefined();
+			expect(session.getToolByName("lsp")).toBeDefined();
 		} finally {
 			await session.dispose();
 		}

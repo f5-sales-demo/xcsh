@@ -148,6 +148,19 @@ describe("memories runtime", () => {
 		expect(openSpy).not.toHaveBeenCalled();
 	});
 
+	test("an empty extraction queue does not resolve model credentials", async () => {
+		const fx = await createFixture();
+		const finished = Promise.withResolvers<void>();
+		const phase2 = vi.spyOn(memoryStorage, "tryClaimGlobalPhase2Job");
+		phase2.mockImplementation(() => {
+			finished.resolve();
+			return { kind: "skipped_not_dirty" };
+		});
+		startMemoryStartupTask({ ...fx, taskDepth: 0 });
+		await finished.promise;
+		expect(fx.modelRegistry.getApiKey).not.toHaveBeenCalled();
+	});
+
 	test("startup gating skips when DB is unavailable", async () => {
 		const fx = await createFixture();
 		vi.spyOn(memoryStorage, "openMemoryDb").mockImplementation(() => {

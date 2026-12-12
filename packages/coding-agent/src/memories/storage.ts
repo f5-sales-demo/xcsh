@@ -244,6 +244,17 @@ WHERE kind = ? AND job_key = ?
 	return claims;
 }
 
+/** Return unstarted jobs without consuming an extraction retry. */
+export function releaseStage1Claims(db: Database, claims: readonly Stage1Claim[]): void {
+	const release = db.prepare(`
+UPDATE jobs SET status = 'pending', worker_id = NULL, ownership_token = NULL, lease_until = NULL
+WHERE kind = ? AND job_key = ? AND status = 'running' AND ownership_token = ?
+`);
+	db.transaction(() => {
+		for (const claim of claims) release.run(STAGE1_KIND, claim.threadId, claim.ownershipToken);
+	})();
+}
+
 export function enqueueGlobalWatermark(
 	db: Database,
 	sourceUpdatedAt: number,

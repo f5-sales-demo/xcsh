@@ -49,8 +49,8 @@ test.each([false, true])(
 		});
 		try {
 			await session.steer("Synthetic input");
-			expect([personCalls, machineCalls]).toEqual(plan ? [0, 0] : [1, 1]);
-			expect((await person.get()).state).toBe(plan ? "empty" : "ready");
+			expect([personCalls, machineCalls]).toEqual([0, 0]);
+			expect((await person.get()).state).toBe("empty");
 			expect(session.getToolByName("person_profile")).toBeDefined();
 			expect(session.getToolByName("machine_profile")).toBeDefined();
 		} finally {
@@ -76,6 +76,11 @@ test("profile builders for the same paths share one process-wide refresh", async
 		},
 	});
 	const machine = new MachineProfileService(join(dir, "private", "computer-profile.json"), async () => ({}));
+	await person.refresh(["synthetic"], undefined, undefined, true);
+	const saved = JSON.parse(await Bun.file(person.path).text());
+	saved.collectionState.synthetic.attemptedAt = new Date(0).toISOString();
+	await writeFile(person.path, JSON.stringify(saved), { mode: 0o600 });
+	calls = 0;
 	const first = new ProfileBuilder(person, machine, () => true);
 	const second = new ProfileBuilder(person, machine, () => true);
 	await Promise.all([first.refresh(), second.refresh()]);
@@ -85,7 +90,7 @@ test("profile builders for the same paths share one process-wide refresh", async
 	await rm(dir, { recursive: true, force: true });
 });
 
-test("an invalid person store does not disable machine collection", async () => {
+test("an invalid person store does not trigger machine inventory", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "profile-independent-"));
 	const privateDir = join(dir, "private");
 	await mkdir(privateDir, { mode: 0o700 });
@@ -96,7 +101,7 @@ test("an invalid person store does not disable machine collection", async () => 
 	}));
 	const builder = new ProfileBuilder(person, machine, () => true);
 	await builder.refresh();
-	expect((await machine.get()).facts.hostname).toBe("synthetic-machine");
+	expect((await machine.get()).facts.hostname).toBeUndefined();
 	expect(await person.status()).toMatchObject({ status: "invalid", reason: "unsupported_format" });
 	await builder.dispose();
 	await rm(dir, { recursive: true, force: true });

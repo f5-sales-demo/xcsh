@@ -3338,6 +3338,7 @@ export class AgentSession {
 		}
 		this.#beforeDisposeHooks.clear();
 		this.#recaps.dispose();
+		this.#cancelStartupModel?.();
 		this.#beforeUserInputHooks.clear();
 		await this.abort();
 		await this.#sessionTransitions.waitForIdle();
@@ -3646,6 +3647,14 @@ export class AgentSession {
 		if (this.settings.get("context.loadingMode") === "progressive") {
 			this.sessionManager.appendToolSelection(validToolNames);
 		}
+	}
+
+	/** Make Bash available for the next call when the session permits it. */
+	async enablePythonBashFallback(bash: AgentTool): Promise<void> {
+		if (this.isDisposing || !this.#toolAllowed("bash") || !this.#toolAllowed("python")) return;
+		if (!this.#toolRegistry.has("bash")) this.#toolRegistry.set("bash", bash);
+		this.#discoverableToolSearchIndex = null;
+		await this.#applyActiveToolsByName([...this.getActiveToolNames().filter(name => name !== "python"), "bash"]);
 	}
 
 	/**
@@ -4130,6 +4139,8 @@ export class AgentSession {
 						timestamp: Date.now(),
 					}
 				: { role: "user" as const, content: userContent, attribution: promptAttribution, timestamp: Date.now() };
+			if (this.#startupModel) await this.#startupModel;
+			if (!this.#isPromptCurrent(generation)) return;
 			if (message.role === "user") await this.#prepareUserInput(message, options?.userTaskText);
 
 			if (!reviewed) await this.#maybeRestoreRetryFallbackPrimary();
@@ -4474,7 +4485,43 @@ export class AgentSession {
 		return () => lifecycleCurrent() && this.sessionId === sessionId;
 	}
 
+	#startupModel?: Promise<void>;
+	#cancelStartupModel?: () => void;
+
+	get startupModelReady(): Promise<void> | undefined {
+		return this.#startupModel;
+	}
+
+	prepareStartupModel(
+		ready: Promise<void>,
+		resolveModel: (isCurrent: () => boolean) => Promise<Model | undefined>,
+		thinking?: ThinkingLevel,
+	): void {
+		const current = this.#modelChangeGuard();
+		const cancelled = Promise.withResolvers<void>();
+		this.#cancelStartupModel = cancelled.resolve;
+		const work = ready
+			.then(async () => {
+				if (!current()) return;
+				const model = await resolveModel(current);
+				if (!model || !current() || model === this.model) return;
+				await this.#setModelWithProviderSessionReset(model, this.modelResolutionSource, current);
+				if (!current()) return;
+				this.setThinkingLevel(resolveThinkingLevelForModel(model, thinking));
+				this.sessionManager.appendModelChange(`${model.provider}/${model.id}`);
+			})
+			.catch(error => logger.debug("Startup model discovery failed", { error: String(error) }));
+		const pending = Promise.race([work, cancelled.promise]).finally(() => {
+			if (this.#startupModel === pending) {
+				this.#startupModel = undefined;
+				this.#cancelStartupModel = undefined;
+			}
+		});
+		this.#startupModel = pending;
+	}
+
 	#modelChangeGuard(cancelOnAbort = false): () => boolean {
+		this.#cancelStartupModel?.();
 		const revision = ++this.#modelChangeRevision;
 		const configurationCurrent = this.#configurationGuard();
 		const generation = this.#promptGeneration;

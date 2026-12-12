@@ -14,7 +14,6 @@ class ProfileCoordinator {
 	#timer?: ReturnType<typeof setInterval>;
 	constructor(
 		private readonly person: PersonProfileService,
-		private readonly machine: MachineProfileService,
 		private readonly release: () => void,
 	) {}
 	start(): void {
@@ -36,24 +35,16 @@ class ProfileCoordinator {
 			if (!allowed()) controller.abort();
 		}, 25);
 		guard.unref();
-		this.#pending = Promise.allSettled([
-			this.person.reconcileFromCollectors(controller.signal, 5 * 60000, allowed),
-			this.machine.refresh(controller.signal, 24 * 60 * 60000, allowed),
-		])
-			.then(results => {
-				if (results.some(result => result.status === "rejected") && !controller.signal.aborted)
-					for (const client of this.clients) client.unavailable();
-				const person = results[0];
-				if (
-					person.status === "fulfilled" &&
-					person.value &&
-					!controller.signal.aborted &&
-					!process.env.XCSH_LOCALE
-				) {
-					const primary = person.value.facts.preferredLanguage ?? person.value.facts.knowsLanguage?.[0];
-					const locale = primary ? mapToSupportedLocale(primary) : undefined;
-					if (locale) setLocale(locale);
-				}
+		this.#pending = this.person
+			.reconcileFromCollectors(controller.signal, 5 * 60000, allowed, true)
+			.then(person => {
+				if (!person || controller.signal.aborted || process.env.XCSH_LOCALE) return;
+				const primary = person.facts.preferredLanguage ?? person.facts.knowsLanguage?.[0];
+				const locale = primary ? mapToSupportedLocale(primary) : undefined;
+				if (locale) setLocale(locale);
+			})
+			.catch(() => {
+				if (!controller.signal.aborted) for (const client of this.clients) client.unavailable();
 			})
 			.finally(() => {
 				clearInterval(guard);
@@ -66,9 +57,10 @@ class ProfileCoordinator {
 		this.clients.delete(client);
 		if (this.clients.size) return;
 		clearInterval(this.#timer);
+		this.#timer = undefined;
 		this.#controller?.abort();
 		await this.#pending;
-		this.release();
+		if (!this.clients.size) this.release();
 	}
 }
 
@@ -88,7 +80,7 @@ export class ProfileBuilder {
 		const key = `${person.path}\u0000${machine.path}`;
 		let coordinator = coordinators.get(key);
 		if (!coordinator) {
-			coordinator = new ProfileCoordinator(person, machine, () => coordinators.delete(key));
+			coordinator = new ProfileCoordinator(person, () => coordinators.delete(key));
 			coordinators.set(key, coordinator);
 		}
 		this.#coordinator = coordinator;

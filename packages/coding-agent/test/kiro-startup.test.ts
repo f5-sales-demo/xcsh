@@ -56,7 +56,7 @@ it("awaits the saved Kiro service default before selecting a startup fallback", 
 		});
 		try {
 			expect(session.model).toMatchObject({ provider: "kiro", id: "auto" });
-			expect(background).toHaveBeenCalled();
+			expect(background).not.toHaveBeenCalled();
 			expect(refresh).toHaveBeenCalled();
 		} finally {
 			await session.dispose();
@@ -66,3 +66,87 @@ it("awaits the saved Kiro service default before selecting a startup fallback", 
 		await rm(dir, { recursive: true, force: true });
 	}
 });
+
+it.each(["kiro", "fixture"])(
+	"a resumed %s model owns its catalog work",
+	async provider => {
+		const dir = await mkdtemp(join(tmpdir(), "resume-provider-"));
+		const auth = await AuthStorage.create(join(dir, "auth.db"));
+		const registry = new ModelRegistry(auth, join(dir, "models.yml"));
+		const settings = Settings.isolated();
+		const ready = Promise.withResolvers<void>();
+		const catalog = Promise.withResolvers<void>();
+		const register = (name: string, id: string) =>
+			registry.registerProvider(name, {
+				api: "openai-completions",
+				apiKey: "fixture",
+				baseUrl: "http://127.0.0.1:1",
+				models: [
+					{
+						id,
+						name: id,
+						reasoning: false,
+						input: ["text"],
+						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+						contextWindow: 16000,
+						maxTokens: 1000,
+					},
+				],
+			});
+		register("fixture", "local");
+		await auth.set("google-gemini-cli", {
+			type: "oauth",
+			access: "fixture-access",
+			refresh: "fixture-refresh",
+			expires: Date.now() + 3600000,
+		});
+		const all = vi.spyOn(registry, "refresh");
+		const liveKey = vi.spyOn(registry, "getApiKeyForProvider");
+		const discover = vi.spyOn(registry, "refreshProvider").mockImplementation(async name => {
+			expect(name).toBe("kiro");
+			await catalog.promise;
+			register(name, "cold");
+		});
+		const manager = SessionManager.inMemory(dir);
+		settings.setModelRole("default", provider === "kiro" ? "fixture/local" : "kiro/cold");
+		manager.appendModelChange(provider === "kiro" ? "kiro/cold" : "fixture/local");
+		try {
+			const { session } = await createAgentSession({
+				cwd: dir,
+				agentDir: dir,
+				settings,
+				authStorage: auth,
+				modelRegistry: registry,
+				sessionManager: manager,
+				inputReady: ready.promise,
+				disableExtensionDiscovery: true,
+				toolNames: ["read"],
+				enableLsp: false,
+			});
+			try {
+				expect(discover).not.toHaveBeenCalled();
+				ready.resolve();
+				await Bun.sleep(0);
+				if (provider === "kiro") {
+					expect(discover).toHaveBeenCalledTimes(1);
+					const staleWork = session.startupModelReady;
+					await session.setModelTemporary(registry.find("fixture", "local")!);
+					await staleWork;
+					catalog.resolve();
+					await Bun.sleep(0);
+				} else expect(discover).not.toHaveBeenCalled();
+				expect(session.model).toMatchObject({ provider: "fixture", id: "local" });
+				expect(all).not.toHaveBeenCalled();
+				expect(liveKey.mock.calls.map(([name]) => name)).not.toContain("google-gemini-cli");
+			} finally {
+				ready.resolve();
+				catalog.resolve();
+				await session.dispose();
+			}
+		} finally {
+			auth.close();
+			await rm(dir, { recursive: true, force: true });
+		}
+	},
+	20000,
+);

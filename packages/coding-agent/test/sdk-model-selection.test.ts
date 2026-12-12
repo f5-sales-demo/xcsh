@@ -156,10 +156,13 @@ describe("createAgentSession deferred model pattern resolution", () => {
 		}
 	});
 
-	test("waits for runtime discovery before resolving an explicit modelPattern", async () => {
+	test("refreshes only the named cold catalog before resolving an explicit modelPattern", async () => {
 		const authStorage = await AuthStorage.create(path.join(tempDir, "discovery-auth.db"));
 		const modelRegistry = new ModelRegistry(authStorage, path.join(tempDir, "models.yml"));
-		const awaitDiscovery = vi.spyOn(modelRegistry, "awaitBackgroundRefresh").mockImplementation(async () => {
+		vi.spyOn(modelRegistry, "getDiscoverableProviders").mockReturnValue(["discovery-provider"]);
+		authStorage.setRuntimeApiKey("discovery-provider", "fixture");
+		const awaitDiscovery = vi.spyOn(modelRegistry, "refreshProvider").mockImplementation(async provider => {
+			expect(provider).toBe("discovery-provider");
 			modelRegistry.registerProvider(
 				"discovery-provider",
 				{
@@ -255,7 +258,7 @@ describe("createAgentSession deferred model pattern resolution", () => {
 
 		expect(session.model).toBeUndefined();
 		expect(modelFallbackMessage).toBe(
-			'Model "missing-provider/missing-model" not found. Use --list-models to see available models.',
+			'Model "missing-provider/missing-model" not found. Qualify the provider or open /model. Use --list-models to discover available models.',
 		);
 	});
 
@@ -272,6 +275,46 @@ describe("createAgentSession deferred model pattern resolution", () => {
 		expect(session.model?.provider).toBe("runtime-provider");
 		expect(session.model?.id).toBe("runtime-reasoning-model");
 		expect(session.thinkingLevel).toBe("off");
+	});
+
+	test.each(["google-vertex", "anthropic"])("resume keeps %s over a different configured default", async provider => {
+		const auth = await AuthStorage.create(path.join(tempDir, "resume-auth.db"));
+		const registry = new ModelRegistry(auth, path.join(tempDir, "models.yml"));
+		const models = ["google-vertex", "anthropic"].map(id => registry.getAll().find(model => model.provider === id)!);
+		const saved = models.find(model => model.provider === provider)!;
+		const other = models.find(model => model.provider !== provider)!;
+		auth.setRuntimeApiKey(saved.provider, "fixture-saved");
+		auth.setRuntimeApiKey(other.provider, "fixture-default");
+		const settings = Settings.isolated();
+		settings.setModelRole("default", `${other.provider}/${other.id}`);
+		const manager = SessionManager.inMemory(tempDir);
+		manager.appendModelChange(`${saved.provider}/${saved.id}`);
+		const live = vi.spyOn(registry, "getApiKey");
+		const refresh = vi.spyOn(registry, "refreshProvider");
+		try {
+			const { session } = await createAgentSession({
+				...buildSessionOptions(""),
+				modelPattern: undefined,
+				sessionManager: manager,
+				settings,
+				authStorage: auth,
+				modelRegistry: registry,
+				extensions: [],
+				toolNames: ["read"],
+			});
+			try {
+				expect(session.model).toMatchObject({ provider: saved.provider, id: saved.id });
+				expect(live).not.toHaveBeenCalled();
+				expect(refresh).not.toHaveBeenCalled();
+				await session.setModelTemporary(other);
+				expect(session.model?.provider).toBe(other.provider);
+				expect(live.mock.calls.map(([model]) => model.provider)).toEqual([other.provider]);
+			} finally {
+				await session.dispose();
+			}
+		} finally {
+			auth.close();
+		}
 	});
 
 	test("selects the settings default model without synchronously validating auth", async () => {
