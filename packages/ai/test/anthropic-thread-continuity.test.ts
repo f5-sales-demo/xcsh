@@ -124,29 +124,6 @@ describe("Anthropic thread continuity", () => {
 	});
 });
 
-it("continues OAuth threads despite changing generated billing and request metadata", async () => {
-	const bodies = install();
-	const state = new Map<string, ProviderSessionState>();
-	const options = {
-		apiKey: "synthetic-oauth",
-		isOAuth: true,
-		sessionId: "oauth-telemetry",
-		messageThreads: true,
-		providerSessionState: state,
-	};
-	const context: Context = {
-		systemPrompt: "Preserve user instructions",
-		messages: [{ role: "user", content: "Remember the synthetic canary", timestamp: 1 }],
-	};
-	const first = await streamAnthropic(model, context, options).result();
-	context.messages.push(first, { role: "user", content: "Continue", timestamp: 2 });
-	const second = await streamAnthropic(model, context, options).result();
-	expect(second.stopReason).toBe("stop");
-	expect(bodies[0].metadata.user_id).not.toBe(bodies[1].metadata.user_id);
-	expect(bodies[1].thread).toEqual({ type: "continue", previous_message_id: "msg_1" });
-	expect(bodies[1].messages).toHaveLength(1);
-	expect(bodies[1].system).toBeUndefined();
-});
 it("keeps caller-owned identity metadata in the thread binding", async () => {
 	const bodies = install();
 	const state = new Map<string, ProviderSessionState>();
@@ -162,7 +139,6 @@ it("does not ignore a caller's changed billing-like system text", async () => {
 	const state = new Map<string, ProviderSessionState>();
 	const options = {
 		apiKey: "test",
-		isOAuth: true,
 		sessionId: "caller-system",
 		messageThreads: true,
 		providerSessionState: state,

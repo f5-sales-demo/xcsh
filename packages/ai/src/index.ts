@@ -31,7 +31,6 @@ export * from "./rate-limit-utils";
 export * from "./stream";
 export * from "./types";
 export * from "./usage";
-export * from "./usage/claude";
 export * from "./usage/gemini";
 export * from "./usage/github-copilot";
 export * from "./usage/google-antigravity";

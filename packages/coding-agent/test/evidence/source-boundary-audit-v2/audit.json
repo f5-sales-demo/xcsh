@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "c90fc7009180af0dcb28417da8f4ef2f0206a041",
-  "fingerprint": "8bfacf3ce4ad35dd4bcd25b418e0e6c86c7ea48b92a221b8ddfd7b28880e6129",
+  "revision": "cbe7440555249ffcc66eda5eaa42ce5879410629",
+  "fingerprint": "aee48f31304b6cc73d474be80e24388d03c1ce1e843239d1d246defc5970a2cd",
   "counts": {
     "total": 256,
     "components": 111,
@@ -8157,7 +8157,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "foundation",
-      "sha256": "a0381e324254cc865341d035a02adce0891e2a8d4e3a65923ce22409805f2662",
+      "sha256": "f1a0dd216ab1cb34510191ded0b427662186e16defcffd4ae6bd88c597982fa4",
       "exports": [
         "ANTHROPIC_LOGIN_MODEL_CHOICE",
         "GOOGLE_ANTIGRAVITY_LOGIN_MODEL_CHOICE",
@@ -8198,7 +8198,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "foundation",
-      "sha256": "9072d6d8fa34ace68fa0f6061ea13a308506cd07ffc6da28ae75a5ac6e2b97fa",
+      "sha256": "517950562f72929be3bd85ad3858616be4fe417abb45bc66d2b03f033eda8644",
       "exports": [
         "ADD_PROVIDER_ID",
         "LoginOption",
@@ -8278,7 +8278,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "5bbdd3d3b2cb36d8af6097e10ba8359101ed3d8c5283bdf15009ff2bd16f5c5f",
+      "sha256": "7e148269fce44cd70093e48409a8202a5878615d72a9e2d31fa8bf684876e752",
       "exports": [
         "SelectorController",
         "runInstallAuthorizedPluginSetup",

@@ -135,6 +135,13 @@ export function getLoginOptions(): LoginOption[] {
 			available: true,
 			loginOrder: -100,
 		},
+		{
+			id: "anthropic",
+			kind: "local",
+			name: "Anthropic",
+			description: "Configure an Anthropic API key",
+			available: true,
+		},
 		...getOAuthProviders().map(provider => ({
 			...provider,
 			name: getProviderDisplayName(provider.id),

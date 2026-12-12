@@ -21,13 +21,12 @@ import { e2eApiKey, resolveApiKey } from "./oauth";
 
 // Resolve OAuth tokens at module level (async, runs before tests)
 const oauthTokens = await Promise.all([
-	resolveApiKey("anthropic"),
 	resolveApiKey("github-copilot"),
 	resolveApiKey("google-gemini-cli"),
 	resolveApiKey("google-antigravity"),
 	resolveApiKey("openai-codex"),
 ]);
-const [anthropicOAuthToken, githubCopilotToken, geminiCliToken, antigravityToken, openaiCodexToken] = oauthTokens;
+const [githubCopilotToken, geminiCliToken, antigravityToken, openaiCodexToken] = oauthTokens;
 
 function hasBedrockCredentials(): boolean {
 	const region = Bun.env.AWS_REGION ?? Bun.env.AWS_DEFAULT_REGION;
@@ -1106,58 +1105,6 @@ describe("Generate E2E Tests", () => {
 			"should handle image input",
 			async () => {
 				await handleImage(llm);
-			},
-			{ retry: 3 },
-		);
-	});
-
-	describe("Anthropic OAuth Provider (claude-sonnet-4-20250514)", () => {
-		const model = getBundledModel("anthropic", "claude-sonnet-4-20250514");
-
-		it.skipIf(!anthropicOAuthToken)(
-			"should complete basic text generation",
-			async () => {
-				await basicTextGeneration(model, { apiKey: anthropicOAuthToken });
-			},
-			{ retry: 3 },
-		);
-
-		it.skipIf(!anthropicOAuthToken)(
-			"should handle tool calling",
-			async () => {
-				await handleToolCall(model, { apiKey: anthropicOAuthToken });
-			},
-			{ retry: 3 },
-		);
-
-		it.skipIf(!anthropicOAuthToken)(
-			"should handle streaming",
-			async () => {
-				await handleStreaming(model, { apiKey: anthropicOAuthToken });
-			},
-			{ retry: 3 },
-		);
-
-		it.skipIf(!anthropicOAuthToken)(
-			"should handle thinking",
-			async () => {
-				await handleThinking(model, { apiKey: anthropicOAuthToken, thinkingEnabled: true });
-			},
-			{ retry: 3 },
-		);
-
-		it.skipIf(!anthropicOAuthToken)(
-			"should handle multi-turn with thinking and tools",
-			async () => {
-				await multiTurn(model, { apiKey: anthropicOAuthToken, thinkingEnabled: true });
-			},
-			{ retry: 3 },
-		);
-
-		it.skipIf(!anthropicOAuthToken)(
-			"should handle image input",
-			async () => {
-				await handleImage(model, { apiKey: anthropicOAuthToken });
 			},
 			{ retry: 3 },
 		);

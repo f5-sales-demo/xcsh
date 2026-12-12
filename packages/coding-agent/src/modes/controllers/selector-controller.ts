@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
 import {
+	ANTHROPIC_SUBSCRIPTION_RETIRED,
 	canonicalizeOAuthProviderId,
 	getOAuthProviders,
 	getOpenAICodexLoginMethods,
@@ -1946,6 +1947,11 @@ export class SelectorController {
 	}
 
 	async #handleOAuthLogin(providerId: string, reviewed = false): Promise<void> {
+		if (providerId === "anthropic") {
+			this.ctx.showStatus(ANTHROPIC_SUBSCRIPTION_RETIRED);
+			this.#returnFromProviderSetup?.();
+			return;
+		}
 		if (providerId === "google-vertex") {
 			await this.#handleVertexLogin();
 			return;

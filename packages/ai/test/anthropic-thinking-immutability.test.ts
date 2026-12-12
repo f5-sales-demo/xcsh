@@ -46,7 +46,7 @@ describe("Anthropic thinking replay immutability", () => {
 			timestamp: Date.now(),
 		};
 
-		const params = convertAnthropicMessages([user, assistant], model, false);
+		const params = convertAnthropicMessages([user, assistant], model);
 		const assistantParam = params.find(message => message.role === "assistant");
 		expect(assistantParam).toBeDefined();
 		expect(assistantParam?.content).toEqual([

@@ -62,18 +62,13 @@ describe("progressive context loading", () => {
 		});
 	}
 
-	async function createOAuthSession(model: Model, toolNames?: string[]) {
-		const tempDir = path.join(os.tmpdir(), `xcsh-anthropic-oauth-tools-${Snowflake.next()}`);
+	async function createEagerProviderSession(model: Model, toolNames?: string[]) {
+		const tempDir = path.join(os.tmpdir(), `xcsh-eager-provider-tools-${Snowflake.next()}`);
 		tempDirs.push(tempDir);
 		fs.mkdirSync(tempDir, { recursive: true });
 		const authStorage = await AuthStorage.create(path.join(tempDir, "auth.db"));
 		authStorages.push(authStorage);
-		await authStorage.set("anthropic", {
-			type: "oauth",
-			access: "subscription-access-token",
-			refresh: "subscription-refresh-token",
-			expires: Date.now() + 60_000,
-		});
+		authStorage.setRuntimeApiKey("anthropic", "anthropic-api-key");
 		authStorage.setRuntimeApiKey("openai", "openai-api-key");
 		return await createAgentSession({
 			cwd: tempDir,
@@ -315,10 +310,10 @@ describe("progressive context loading", () => {
 		}
 	});
 
-	it("honors explicit eager mode for OAuth and preserves the mode on model changes", async () => {
+	it("honors explicit eager mode with an API key and preserves the mode on model changes", async () => {
 		const anthropic = getBundledModel("anthropic", "claude-haiku-4-5");
 		const openai = getBundledModel("openai", "gpt-4o-mini");
-		const { session } = await createOAuthSession(anthropic);
+		const { session } = await createEagerProviderSession(anthropic);
 		try {
 			for (const model of [anthropic, openai, anthropic]) {
 				await session.setModel(model);
@@ -331,10 +326,10 @@ describe("progressive context loading", () => {
 		}
 	});
 
-	it("keeps non-Anthropic eager sessions and explicit OAuth tool scopes unchanged", async () => {
+	it("keeps non-Anthropic eager sessions and explicit Anthropic tool scopes unchanged", async () => {
 		const anthropic = getBundledModel("anthropic", "claude-haiku-4-5");
 		const openai = getBundledModel("openai", "gpt-4o-mini");
-		const eager = await createOAuthSession(openai);
+		const eager = await createEagerProviderSession(openai);
 		try {
 			expect(eager.session.getActiveToolNames()).toContain("task");
 			expect(eager.session.getActiveToolNames()).toContain("deferred_weather");
@@ -343,7 +338,7 @@ describe("progressive context loading", () => {
 			await eager.session.dispose();
 		}
 
-		const explicit = await createOAuthSession(anthropic, ["read", "deferred_weather"]);
+		const explicit = await createEagerProviderSession(anthropic, ["read", "deferred_weather"]);
 		try {
 			expect(explicit.session.getActiveToolNames()).toEqual(["read", "deferred_weather"]);
 		} finally {

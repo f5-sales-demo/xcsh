@@ -6,14 +6,12 @@
  */
 import {
 	type AnthropicAuthConfig,
-	type AnthropicSystemBlock,
 	buildAnthropicSearchHeaders,
 	buildAnthropicSystemBlocks,
 	buildAnthropicUrl,
 	type Effort,
 	findAnthropicAuth,
 	mapEffortToAnthropicAdaptiveEffort,
-	stripClaudeToolPrefix,
 } from "@f5-sales-demo/pi-ai";
 import { $env } from "@f5-sales-demo/pi-utils";
 import type {
@@ -88,30 +86,8 @@ function getModel(): string {
 }
 
 /**
- * Builds system instruction blocks for the Anthropic API request.
- * @param auth - Authentication configuration
- * @param model - Model identifier (affects whether xcsh instruction is included)
- * @param systemPrompt - Optional system prompt for guiding response style
- * @returns Array of system blocks for the API request
- */
-function buildSystemBlocks(
-	auth: AnthropicAuthConfig,
-	model: string,
-	systemPrompt?: string,
-): AnthropicSystemBlock[] | undefined {
-	const includeClaudeCode = !model.startsWith("claude-3-5-haiku");
-	const extraInstructions = auth.isOAuth ? ["You are a helpful AI assistant with web search capabilities."] : [];
-
-	return buildAnthropicSystemBlocks(systemPrompt, {
-		includeClaudeCodeInstruction: includeClaudeCode,
-		extraInstructions,
-		cacheControl: { type: "ephemeral" },
-	});
-}
-
-/**
  * Calls the Anthropic API with web search tool enabled.
- * @param auth - Authentication configuration (API key or OAuth)
+ * @param auth - Authentication configuration (API key)
  * @param model - Model identifier to use
  * @param query - Search query from the user
  * @param systemPrompt - Optional system prompt for guiding response style
@@ -132,7 +108,7 @@ async function callSearch(
 	const url = buildAnthropicUrl(auth);
 	const headers = { ...buildAnthropicSearchHeaders(auth), ...context?.model.headers };
 
-	const systemBlocks = buildSystemBlocks(auth, model, systemPrompt);
+	const systemBlocks = buildAnthropicSystemBlocks(systemPrompt, { cacheControl: { type: "ephemeral" } });
 
 	const tool: Record<string, unknown> = {
 		type: WEB_SEARCH_TOOL_TYPE,
@@ -265,11 +241,7 @@ export function parseAnthropicSearchResponse(
 	let searches = 0;
 
 	for (const block of response.content) {
-		if (
-			block.type === "server_tool_use" &&
-			block.name &&
-			stripClaudeToolPrefix(block.name) === WEB_SEARCH_TOOL_NAME
-		) {
+		if (block.type === "server_tool_use" && block.name && block.name === WEB_SEARCH_TOOL_NAME) {
 			searches++;
 			// Intermediate search query
 			if (block.input?.query) {
@@ -350,7 +322,6 @@ export async function searchAnthropic(params: AnthropicSearchParams): Promise<Se
 		? {
 				apiKey: params.context.apiKey,
 				baseUrl: params.context.model.baseUrl,
-				isOAuth: params.context.authMode === "oauth",
 			}
 		: await findAnthropicAuth();
 	if (!auth) {
@@ -387,12 +358,12 @@ export async function searchAnthropic(params: AnthropicSearchParams): Promise<Se
 	} catch (error) {
 		if (error instanceof SearchProviderError && error.partialResponse) {
 			error.partialResponse.httpRequestId = httpRequestId;
-			error.partialResponse.authMode = auth.isOAuth ? "oauth" : "api-key";
+			error.partialResponse.authMode = params.context?.authMode ?? "api-key";
 		}
 		throw error;
 	}
 	result.httpRequestId = httpRequestId;
-	result.authMode = auth.isOAuth ? "oauth" : "api-key";
+	result.authMode = params.context?.authMode ?? "api-key";
 
 	// Apply num_results limit if specified
 	if (params.num_results && result.sources.length > params.num_results) {

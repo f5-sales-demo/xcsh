@@ -54,7 +54,7 @@ describe.each([
 	it("sends the 1M beta on the wire and still composes with interleaved-thinking", () => {
 		const options = buildAnthropicClientOptions({
 			model: anthropicModel(id),
-			apiKey: "sk-ant-oat-test",
+			apiKey: "sk-ant-api-test",
 			extraBetas: [],
 			stream: true,
 			interleavedThinking: true,
@@ -70,7 +70,7 @@ describe("models that do not opt into the 1M beta", () => {
 	it("does not inject the 1M beta for a non-opted model", () => {
 		const options = buildAnthropicClientOptions({
 			model: anthropicModel("claude-sonnet-4-6"),
-			apiKey: "sk-ant-oat-test",
+			apiKey: "sk-ant-api-test",
 			extraBetas: [],
 			stream: true,
 			interleavedThinking: false,

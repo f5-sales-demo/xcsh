@@ -5,7 +5,6 @@ import { getBundledModel } from "../src/models";
 import {
 	buildAnthropicClientOptions,
 	buildAnthropicHeaders,
-	claudeCodeVersion,
 	isAnthropicPermanentErrorMessage,
 	isProviderRetryableError,
 	rewriteAnthropicPermanentError,
@@ -112,15 +111,12 @@ describe("Claude Fable transport", () => {
 		},
 	);
 
-	it("uses the native Anthropic header for API keys and Claude Code bearer headers for OAuth", () => {
-		const apiKeyHeaders = buildAnthropicHeaders({ apiKey: "sk-ant-api-test" });
-		const oauthHeaders = buildAnthropicHeaders({ apiKey: "sk-ant-oat-test", isOAuth: true });
-
-		expect(apiKeyHeaders["X-Api-Key"]).toBe("sk-ant-api-test");
-		expect(apiKeyHeaders.Authorization).toBeUndefined();
-		expect(oauthHeaders.Authorization).toBe("Bearer sk-ant-oat-test");
-		expect(oauthHeaders["X-Api-Key"]).toBeUndefined();
-		expect(oauthHeaders["User-Agent"]).toBe(`claude-cli/${claudeCodeVersion} (external, cli)`);
+	it("uses the Anthropic API-key header without Claude Code identity", () => {
+		const headers = buildAnthropicHeaders({ apiKey: "sk-ant-api-test" });
+		expect(headers["X-Api-Key"]).toBe("sk-ant-api-test");
+		expect(headers.Authorization).toBeUndefined();
+		expect(headers["User-Agent"]).toBeUndefined();
+		expect(headers["Anthropic-Beta"]).not.toContain("claude-code");
 	});
 
 	it("leaves retries to the classified provider loop", () => {
@@ -137,7 +133,7 @@ describe("Claude Fable transport", () => {
 			expect(isProviderRetryableError(new Error(message))).toBe(false);
 		}
 		expect(rewriteAnthropicPermanentError("credits_required token-secret")).toBe(
-			"Anthropic access requires credits for this model. Check the account's Claude subscription or API billing entitlement, then retry.",
+			"Anthropic access requires credits for this model. Check the account's API billing entitlement, then retry.",
 		);
 		expect(rewriteAnthropicPermanentError("obsolete_client token-secret")).toBe(
 			"Anthropic rejected this xcsh client version. Upgrade xcsh to the latest release, then retry.",

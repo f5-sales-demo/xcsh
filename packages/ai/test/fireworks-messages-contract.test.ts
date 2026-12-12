@@ -56,7 +56,7 @@ describe("Fireworks Messages compatibility", () => {
 				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 			},
 		};
-		expect(convertAnthropicMessages([message], model, false)[0].content).toContainEqual({
+		expect(convertAnthropicMessages([message], model)[0].content).toContainEqual({
 			type: "thinking",
 			thinking: "synthetic reasoning",
 			signature: "",

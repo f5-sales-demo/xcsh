@@ -4,9 +4,7 @@
 
 import * as path from "node:path";
 
-type ReleaseSource =
-	| { type: "github"; repo: string; parseTag: (tag: string) => string | null }
-	| { type: "npm"; packageName: string };
+type ReleaseSource = { repo: string; parseTag: (tag: string) => string | null };
 
 interface VersionCheck {
 	name: string;
@@ -30,41 +28,15 @@ async function fetchLatestGitHubRelease(repo: string, parseTag: (tag: string) =>
 
 const SEMVER_RE = /(\d+\.\d+\.\d+)/;
 
-async function fetchLatestNpmVersion(packageName: string): Promise<string | null> {
-	try {
-		const response = await fetch(`https://registry.npmjs.org/${encodeURIComponent(packageName)}/latest`, {
-			headers: { Accept: "application/json", "User-Agent": "xcsh/version-check" },
-		});
-		if (!response.ok) return null;
-		const data = (await response.json()) as { version?: unknown };
-		return typeof data.version === "string" && SEMVER_RE.test(data.version) ? data.version : null;
-	} catch {
-		return null;
-	}
-}
-
-async function fetchLatestVersion(source: ReleaseSource): Promise<string | null> {
-	return source.type === "github"
-		? fetchLatestGitHubRelease(source.repo, source.parseTag)
-		: fetchLatestNpmVersion(source.packageName);
-}
-
 const checks: VersionCheck[] = [
 	{
 		name: "Gemini CLI",
 		sourceFile: path.join(import.meta.dir, "../packages/ai/src/providers/google-gemini-cli.ts"),
 		sourcePattern: /PI_AI_GEMINI_CLI_VERSION\s*\|\|\s*"(\d+\.\d+\.\d+)"/,
 		releaseSource: {
-			type: "github",
 			repo: "google-gemini/gemini-cli",
 			parseTag: tag => SEMVER_RE.exec(tag)?.[1] ?? null,
 		},
-	},
-	{
-		name: "Claude Code",
-		sourceFile: path.join(import.meta.dir, "../packages/ai/src/providers/anthropic.ts"),
-		sourcePattern: /claudeCodeVersion\s*=\s*"(\d+\.\d+\.\d+)"/,
-		releaseSource: { type: "npm", packageName: "@anthropic-ai/claude-code" },
 	},
 ];
 
@@ -86,7 +58,7 @@ async function run() {
 		}
 
 		const current = match[1];
-		const latest = await fetchLatestVersion(check.releaseSource);
+		const latest = await fetchLatestGitHubRelease(check.releaseSource.repo, check.releaseSource.parseTag);
 
 		if (!latest) {
 			console.error(`[FAIL] Could not fetch latest ${check.name} version`);
