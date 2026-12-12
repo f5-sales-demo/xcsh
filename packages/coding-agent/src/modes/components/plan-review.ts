@@ -91,7 +91,8 @@ export class PlanReviewComponent extends Container {
 		const longestLabel = Math.max(...PLAN_ACTIONS.map(action => visibleWidth(action.label)));
 		const columns = available >= 34;
 		const labelWidth = Math.max(1, Math.min(longestLabel, available - prefixWidth - (columns ? gap + 14 : 0)));
-		const descriptionWidth = columns ? available - prefixWidth - labelWidth - gap : available - prefixWidth;
+		const rowContentWidth = width - prefixWidth;
+		const descriptionWidth = columns ? rowContentWidth - labelWidth - gap : rowContentWidth;
 		const rows = PLAN_ACTIONS.flatMap((action, index) => {
 			const selected = this.#selected === index;
 			const prefix = `${selected ? "›" : " "} ${index + 1}. `;

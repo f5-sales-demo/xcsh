@@ -292,14 +292,14 @@
       "dbf2d821"
     ],
     "packages/coding-agent/src/modes/components/plan-review.ts": [
-      "b615e088",
-      "3365bb21",
-      "cc8f854b",
-      "408b1fb8",
-      "41db417d",
-      "4b171e1b",
-      "7a159243",
-      "117c08a7"
+      "0277af7a",
+      "9f92a755",
+      "5f607567",
+      "987403e3",
+      "2790f085",
+      "4d58555f",
+      "f8468e3d",
+      "7d62a327"
     ],
     "packages/coding-agent/src/modes/components/plugin-settings.ts": [
       "76282665",
@@ -1503,7 +1503,7 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/plan-review.ts",
-      "line": 108,
+      "line": 109,
       "sink": "truncateToWidth",
       "entry": "terminal-plan-review"
     },
