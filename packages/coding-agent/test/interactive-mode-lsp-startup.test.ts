@@ -148,7 +148,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		expect(render(6).split("\n")).toContain("/model");
 
 		await session.setModelTemporary(model);
-		expect(render()).toContain("Type /context wizard to set up your first connection.");
+		expect(render()).toContain("/context wizard  Create a connection");
 		expect(render()).not.toContain("Choose a model to use AI features");
 	});
 
@@ -219,7 +219,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		session.agent.setModel(model);
 		vi.spyOn(registry, "isProviderKeyless").mockImplementation(provider => provider === model.provider);
 		await mode.init(contextGuidance());
-		expect(render()).toContain("Type /context wizard to set up your first connection.");
+		expect(render()).toContain("/context wizard  Create a connection");
 		const input = mode.getUserInput();
 		mode.editor.setText("hello");
 		mode.editor.handleInput("\r");
@@ -282,7 +282,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		try {
 			expect(StartupContextGuidance.create(service, tempDir.path(), { kind: "restore" })).toBeUndefined();
 			await mode.init(StartupContextGuidance.create(service, tempDir.path(), { kind: "fresh" }));
-			expect(render()).toContain("F5 XC environment credentials configured");
+			expect(render()).toContain("Using environment credentials");
 			expect(render()).not.toContain("/context");
 		} finally {
 			if (originalUrl === undefined) delete process.env.XCSH_API_URL;
@@ -297,7 +297,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		fs.mkdirSync(path.dirname(service.contextsDir), { recursive: true });
 		fs.writeFileSync(service.contextsDir, "fixture");
 		await mode.init(StartupContextGuidance.create(service, tempDir.path(), { kind: "fresh" }));
-		expect(render()).toMatch(/Cannot read global contexts\s+Check directory access\./);
+		expect(render()).toContain("Check read access to global contexts.");
 		expect(render()).not.toContain("/context");
 	});
 

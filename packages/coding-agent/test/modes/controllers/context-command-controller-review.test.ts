@@ -576,11 +576,10 @@ test("guided Platform setup offers saved contexts instead of reopening context c
 
 	expect(h.ctx.showStatus).toHaveBeenCalledWith(
 		[
-			"Platform setup requires an active context for this xcsh session.",
-			"Saved contexts:",
+			"Choose a connection",
 			"  /context activate alpha",
 			"  /context activate zeta",
-			"Run one command above. To add another context, run /context wizard.",
+			"/context wizard  Create a connection",
 		].join("\n"),
 	);
 	expect(h.ctx.editorContainer.addChild).not.toHaveBeenCalled();

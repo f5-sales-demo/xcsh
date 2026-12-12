@@ -152,14 +152,14 @@
       "2e3e06e0"
     ],
     "packages/coding-agent/src/modes/components/context-picker.ts": [
-      "abfdc07a",
-      "59537958",
-      "174d410b",
-      "4f74bad3",
-      "ceedfcff",
-      "0a691d10",
-      "ad1a3847",
-      "2b936ee5"
+      "ccd0ce27",
+      "3b3618dc",
+      "1f2224d0",
+      "efa900f6",
+      "8164e7cc",
+      "f08f9487",
+      "20f45c4a",
+      "5546d36d"
     ],
     "packages/coding-agent/src/modes/components/copy-selector.ts": [
       "a6db56bc",
@@ -432,14 +432,14 @@
       "826f8668"
     ],
     "packages/coding-agent/src/modes/components/startup-context.ts": [
-      "1b577f6c",
-      "cc7e03d3",
-      "acc17ece",
-      "48743117",
-      "7e7a7a58",
-      "e410000f",
-      "c36f11d3",
-      "8e8b9699"
+      "0d6564f2",
+      "8a0a7412",
+      "9f8921bd",
+      "a583b1a3",
+      "5245e148",
+      "e42e9237",
+      "a95e6466",
+      "258b9a89"
     ],
     "packages/coding-agent/src/modes/components/status-line.ts": [
       "e1e521c0",
@@ -1183,31 +1183,31 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/context-picker.ts",
-      "line": 89,
+      "line": 90,
       "sink": "selectorProse",
       "entry": "context-picker-4754"
     },
     {
       "file": "packages/coding-agent/src/modes/components/context-picker.ts",
-      "line": 94,
+      "line": 95,
       "sink": "selectorCompactRow",
       "entry": "context-picker-4754"
     },
     {
       "file": "packages/coding-agent/src/modes/components/context-picker.ts",
-      "line": 96,
+      "line": 97,
       "sink": "selectorProse",
       "entry": "context-picker-4754"
     },
     {
       "file": "packages/coding-agent/src/modes/components/context-picker.ts",
-      "line": 98,
+      "line": 99,
       "sink": "selectorCompactRow",
       "entry": "context-picker-4754"
     },
     {
       "file": "packages/coding-agent/src/modes/components/context-picker.ts",
-      "line": 116,
+      "line": 117,
       "sink": "selectorFrame",
       "entry": "context-picker-4754"
     },

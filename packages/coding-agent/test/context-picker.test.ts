@@ -22,7 +22,10 @@ describe("context picker", () => {
 		const picker = new ContextPicker(choices, { name: "demo", source: "global" }, value => {
 			result = value;
 		});
-		expect(picker.render(80).join("\n")).not.toContain("synthetic-private");
+		const frame = Bun.stripANSI(picker.render(100).join("\n"));
+		expect(frame).not.toContain("synthetic-private");
+		expect(frame.match(/https:\/\/global\.example\.test/g)).toHaveLength(1);
+		expect(frame).toContain("namespace global");
 		picker.handleInput("\r");
 		expect(result).toEqual({ target: { name: "demo", source: "global" }, action: "activate" });
 	});

@@ -43,9 +43,9 @@ function lines(status: ContextStatus, choices: ContextChoiceListing, options = {
 		.map(line => Bun.stripANSI(line).trim());
 }
 
-const choose = "Type /context to choose the tenant and credentials xcsh will use.";
-const setup = "Type /context wizard to set up your first connection.";
-const switchConnection = "Type /context to switch connections.";
+const choose = "/context  Choose a connection";
+const setup = "/context wizard  Create a connection";
+const switchConnection = "/context  Switch connections";
 
 describe("startup context guidance", () => {
 	it("shows five saved connections in picker order, with tenant and scope in aligned columns", () => {
@@ -98,7 +98,7 @@ describe("startup context guidance", () => {
 					expect(output.includes("Saved selection unavailable")).toBe(unavailable);
 					if (environment) {
 						expect(output).toContain(
-							`F5 XC environment credentials ${environment === "partial" ? "incomplete" : "configured"}`,
+							environment === "partial" ? "Incomplete environment credentials" : "Using environment credentials",
 						);
 					}
 					if (!hasChoices && !environment && !unavailable) expect(output).toEqual([setup]);
@@ -118,7 +118,7 @@ describe("startup context guidance", () => {
 		[["local", "global"], "project and global contexts"],
 	] as const)("identifies unreadable directories %j before giving recovery guidance", (sources, location) => {
 		const output = lines(unselected, listing([staging], [...sources]));
-		expect(output).toEqual([`Cannot read ${location}`, "Check directory access."]);
+		expect(output).toEqual([`Check read access to ${location}.`]);
 	});
 
 	it("retires the picker hint when a saved context is applied", () => {

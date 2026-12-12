@@ -6,6 +6,7 @@ import {
 	selectorCancelHint,
 	selectorCompactRow,
 	selectorFrame,
+	selectorFrameContentWidth,
 	selectorKeys,
 	selectorProse,
 } from "./selector-frame";
@@ -86,11 +87,11 @@ export class ContextPicker extends Container {
 		const selected = filtered.find(choice => identity(choice.target) === this.#selected);
 		this.#pageSize = Math.max(1, this.rows() - 14);
 		const body = [
-			selectorProse(`Search: ${clean(this.#search.getValue()) || "type to filter"}`),
+			selectorProse(`Search: ${clean(this.#search.getValue())}`),
 			...filtered.map(choice => {
 				const active = this.active && identity(this.active) === identity(choice.target);
 				const suggested = this.#suggestedTarget && identity(this.#suggestedTarget) === identity(choice.target);
-				const label = `${clean(choice.target.name)} · ${choice.target.source}${active ? " · active" : ""}${suggested ? " · From an earlier session" : ""} · ${choice.error ? "unavailable" : "unchecked"} · ${clean(choice.context?.apiUrl ?? "")} · ${clean(choice.context?.defaultNamespace ?? "")}`;
+				const label = `${clean(choice.target.name)} · ${choice.target.source}${active ? " · active" : ""}${suggested ? " · From an earlier session" : ""}${choice.error ? " · unavailable" : ""}`;
 				return selectorCompactRow(label, identity(choice.target) === this.#selected, label);
 			}),
 			...(!filtered.length && this.#search.getValue() ? [selectorProse("No matches")] : []),
@@ -106,9 +107,9 @@ export class ContextPicker extends Container {
 			this.#error ||
 				selected?.error ||
 				(selected?.context
-					? `${clean(selected.context.apiUrl)} · namespace ${clean(selected.context.defaultNamespace)} · ${selected.target.source} · authentication unchecked`
+					? `${clean(selected.context.apiUrl)} · namespace ${clean(selected.context.defaultNamespace)}`
 					: ""),
-			Math.max(1, Math.min(width, 100) - 6),
+			selectorFrameContentWidth(width),
 		);
 		this.#detailCapacity = Math.max(2, Math.floor(this.rows() / 5));
 		this.#detailLength = details.length;
@@ -117,13 +118,13 @@ export class ContextPicker extends Container {
 			width,
 			this.rows(),
 			"Choose context",
-			"Select the tenant for future turns",
+			"",
 			[],
 			body,
 			details.slice(this.#detailOffset, this.#detailOffset + this.#detailCapacity),
 			[
 				`${selectorKeys("up")}/${selectorKeys("down")}: navigate · ${selectorKeys("confirm")}: select`,
-				`${actionHint}: context actions`,
+				`${actionHint}: actions`,
 				...(details.length > this.#detailCapacity ? ["Ctrl+N/Ctrl+P: endpoint details"] : []),
 				selectorCancelHint("close"),
 			],
@@ -131,7 +132,6 @@ export class ContextPicker extends Container {
 				stickyBodyRows: 1,
 				selectedBodyIndex: body.findIndex(row => row.kind === "compact-row" && row.selected),
 				minimumDetailRows: 2,
-				selectedDetail: "provided",
 			},
 		);
 	}

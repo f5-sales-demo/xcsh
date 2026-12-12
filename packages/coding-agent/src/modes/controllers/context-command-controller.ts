@@ -87,10 +87,9 @@ export class ContextCommandController {
 		if (!service.getStatus().activeContextName && savedNames.length > 0) {
 			this.#ctx.showStatus(
 				[
-					"Platform setup requires an active context for this xcsh session.",
-					"Saved contexts:",
+					"Choose a connection",
 					...savedNames.map(name => `  /context activate ${name}`),
-					"Run one command above. To add another context, run /context wizard.",
+					"/context wizard  Create a connection",
 				].join("\n"),
 			);
 			return;

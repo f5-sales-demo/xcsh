@@ -97,13 +97,10 @@ function savedTable(rows: SavedRow[], width: number): string[] {
 	];
 }
 
-function actionLine(width: number, command: string, explanation: string, short: string): string {
-	const hint = visibleWidth(command) > width ? CONTEXT_COMMAND : command;
+function actionLine(width: number, command: string, label: string): string {
+	const hint = visibleWidth(command) <= width ? command : CONTEXT_COMMAND;
 	const action = theme.bold(theme.fg("chromeAccent", hint));
-	for (const suffix of [explanation, short, ""]) {
-		if (visibleWidth(`Type ${hint}${suffix}`) <= width) return `Type ${action}${suffix}`;
-	}
-	return action;
+	return visibleWidth(`${hint}  ${label}`) <= width ? `${action}  ${label}` : action;
 }
 
 export class StartupContextGuidance implements Component {
@@ -163,7 +160,7 @@ export class StartupContextGuidance implements Component {
 			notices.push(...wrapTextWithAnsi(theme.fg("warning", "Saved selection unavailable"), available));
 		if (environment) {
 			const complete = environment === "complete";
-			const message = `F5 XC environment credentials ${complete ? "configured" : "incomplete"}`;
+			const message = complete ? "Using environment credentials" : "Incomplete environment credentials";
 			notices.push(...wrapTextWithAnsi(complete ? message : theme.fg("warning", message), available));
 		}
 
@@ -171,24 +168,18 @@ export class StartupContextGuidance implements Component {
 		if (this.#unreadable.length) {
 			const location =
 				this.#unreadable.length > 1 ? "project and global contexts" : contextDirectoryLabel(this.#unreadable);
-			lines.push(
-				...wrapTextWithAnsi(theme.fg("error", `Cannot read ${location}`), available),
-				...wrapTextWithAnsi("Check directory access.", available),
-			);
+			lines.push(...wrapTextWithAnsi(theme.fg("error", `Check read access to ${location}.`), available));
 		} else if (this.#rows.length) {
 			lines.push(...savedTable(this.#rows, available), "");
 			lines.push(
-				environment === "complete"
-					? actionLine(available, CONTEXT_COMMAND, " to switch connections.", " to switch.")
-					: actionLine(
-							available,
-							CONTEXT_COMMAND,
-							" to choose the tenant and credentials xcsh will use.",
-							" to choose.",
-						),
+				actionLine(
+					available,
+					CONTEXT_COMMAND,
+					environment === "complete" ? "Switch connections" : "Choose a connection",
+				),
 			);
 		} else if (environment !== "complete") {
-			lines.push(actionLine(available, WIZARD_COMMAND, " to set up your first connection.", " to set up."));
+			lines.push(actionLine(available, WIZARD_COMMAND, "Create a connection"));
 		}
 		if (notices.length && lines.length) notices.push("");
 		return [...notices, ...lines].map(line => (line ? indent + line : ""));

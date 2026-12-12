@@ -2214,7 +2214,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 				items.push({
 					value: `${sub.name} `,
 					label: sub.name,
-					description: `Action · ${sub.description}`,
+					description: sub.description,
 					hint: sub.usage,
 				});
 			}
