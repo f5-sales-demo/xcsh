@@ -303,15 +303,23 @@ export function getLoginRecommendation(
 	const discovery = registry.getProviderDiscoveryState?.(provider);
 	if (discovery?.status !== "ok" || discovery.stale) return undefined;
 	if (provider === "kiro" || provider === "abliteration") {
-		const model = registry
+		const models = registry
 			.getAll()
-			.find(model => model.provider === provider && model.providerDefault && discovery.models.includes(model.id));
+			.filter(model => model.provider === provider && discovery.models.includes(model.id));
+		const model =
+			models.find(model => model.providerDefault) ??
+			(provider === "abliteration" ? models.sort((a, b) => a.id.localeCompare(b.id))[0] : undefined);
 		return model
 			? {
 					provider,
 					modelId: model.id,
 					label: model.name,
-					description: provider === "kiro" ? "Kiro service default" : "Abliteration project default",
+					description:
+						provider === "kiro"
+							? "Kiro service default"
+							: model.providerDefault
+								? "Abliteration project default"
+								: "Available Abliteration model",
 				}
 			: undefined;
 	}

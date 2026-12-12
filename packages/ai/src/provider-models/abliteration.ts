@@ -20,7 +20,10 @@ export async function listAbliterationModels(apiKey: string, signal?: AbortSigna
 		signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
 	});
 	const catalog: unknown = await response.json().catch(() => undefined);
-	if (!response.ok) throw new Error(abliterationFailure(response.status, catalog).message);
+	if (!response.ok) {
+		const { code, message } = abliterationFailure(response.status, catalog);
+		throw Object.assign(new Error(message), { code, status: response.status });
+	}
 	if (!isRecord(catalog) || !Array.isArray(catalog.data)) throw new Error("Invalid Abliteration model catalog.");
 	return catalog.data;
 }
