@@ -225,22 +225,23 @@ export async function resolveNickname(
 		}
 		if (candidates.size > 8) return { note: clarify };
 		const verified: string[] = [];
-		const literal = alias.toLowerCase();
+		const aliasPattern = `(?<![\\w.-])${RegExp.escape(alias)}(?![\\w-])`;
+		const namesAlias = new RegExp(aliasPattern, "iu");
+		const explicitAlias = new RegExp(`\\b(?:known as|called|nicknamed|dubbed|aka)\\s+["'“]?${aliasPattern}`, "iu");
 		for (const id of candidates) {
 			const authority = publishedCna(await record(id), id);
 			if (!authority) continue;
-			const description = [authority.title, ...array(authority.descriptions).map(v => object(v).value)]
-				.join(" ")
-				.toLowerCase();
+			const descriptions = array(authority.descriptions).map(v => object(v).value);
 			const refs = array(authority.references).map(object);
 			const advisoryUrls = refs.filter(ref => array(ref.tags).includes("vendor-advisory")).map(ref => ref.url);
 			if (
-				description.includes(literal) ||
-				refs.some(ref => typeof ref.name === "string" && ref.name.toLowerCase().includes(literal)) ||
+				namesAlias.test(String(authority.title ?? "")) ||
+				descriptions.some(text => typeof text === "string" && explicitAlias.test(text)) ||
+				refs.some(ref => typeof ref.name === "string" && namesAlias.test(ref.name)) ||
 				sources.some(
 					s =>
 						advisoryUrls.includes(s.url) &&
-						`${s.title} ${s.snippet ?? ""}`.toLowerCase().includes(literal) &&
+						namesAlias.test(s.title) &&
 						`${s.title} ${s.snippet ?? ""} ${s.url}`.toUpperCase().match(cveTokens)?.includes(id),
 				)
 			)
