@@ -2,7 +2,12 @@ import { beforeAll, describe, expect, it } from "bun:test";
 import { visibleWidth } from "@f5-sales-demo/pi-tui";
 import { StartupContextGuidance } from "../src/modes/components/startup-context";
 import { initTheme } from "../src/modes/theme/theme";
-import type { ContextStatus, ContextTarget } from "../src/services/xcsh-context";
+import type {
+	ContextChoiceListing,
+	ContextStatus,
+	ContextTarget,
+	TokenValidationResult,
+} from "../src/services/xcsh-context";
 
 const unselected: ContextStatus = {
 	activeContextName: null,
@@ -25,10 +30,12 @@ const selected: ContextStatus = {
 	isConfigured: true,
 };
 
-function render(status: ContextStatus, choices: readonly ContextTarget[] | undefined, unavailable = false) {
-	return new StartupContextGuidance(() => status, status.activationGeneration, choices, unavailable)
-		.render(100)
-		.map(line => Bun.stripANSI(line).trim());
+function listing(targets: readonly ContextTarget[], failures: ContextChoiceListing["unreadable"] = []) {
+	const choices: ContextChoiceListing["choices"] = targets.map(target => ({
+		target,
+		context: { name: target.name, apiUrl: "https://example.test", apiToken: "fixture", defaultNamespace: "system" },
+	}));
+	return { choices, unreadable: failures };
 }
 
 beforeAll(async () => {
@@ -36,70 +43,149 @@ beforeAll(async () => {
 });
 
 describe("startup context guidance", () => {
-	it("directs fresh users to API-token setup", () => {
-		expect(render(unselected, [])).toEqual(["Connect with an API token", "/context wizard"]);
-	});
+	const cases: Array<{
+		active?: boolean;
+		targets?: readonly ContextTarget[];
+		failures?: ContextChoiceListing["unreadable"];
+		unavailable?: boolean;
+		environment?: "complete" | "partial";
+		description: string;
+		command?: string;
+	}> = [
+		{ description: "For F5 XC, set up an API token", command: "/context wizard" },
+		{
+			targets: [demo, staging],
+			description: "For F5 XC, choose a saved context · demo, staging",
+			command: "/context",
+		},
+		{
+			active: true,
+			targets: [demo, staging],
+			description: "demo selected (connected) · Switch to staging",
+			command: "/context",
+		},
+		{ active: true, targets: [demo], description: "demo selected (connected)", command: "/context" },
+		{ environment: "complete", description: "F5 XC environment credentials configured" },
+		{
+			environment: "complete",
+			targets: [staging],
+			description: "F5 XC environment credentials configured · Switch to staging",
+			command: "/context",
+		},
+		{
+			environment: "partial",
+			targets: [staging],
+			description: "F5 XC environment credentials incomplete · Choose staging",
+			command: "/context",
+		},
+		{
+			environment: "partial",
+			description: "F5 XC environment credentials incomplete · Set up an API token",
+			command: "/context wizard",
+		},
+		{
+			unavailable: true,
+			targets: [staging],
+			description: "Saved selection unavailable · Choose staging",
+			command: "/context",
+		},
+		{
+			unavailable: true,
+			description: "Saved selection unavailable · Set up an API token",
+			command: "/context wizard",
+		},
+		{
+			unavailable: true,
+			environment: "complete",
+			description: "Saved selection unavailable · F5 XC environment credentials configured",
+		},
+		{
+			unavailable: true,
+			environment: "complete",
+			targets: [staging],
+			description: "Saved selection unavailable · F5 XC environment credentials configured · Switch to staging",
+			command: "/context",
+		},
+		{
+			unavailable: true,
+			environment: "partial",
+			targets: [staging],
+			description: "Saved selection unavailable · F5 XC environment credentials incomplete · Choose staging",
+			command: "/context",
+		},
+		{
+			unavailable: true,
+			environment: "partial",
+			description: "Saved selection unavailable · F5 XC environment credentials incomplete · Set up an API token",
+			command: "/context wizard",
+		},
+		{ failures: ["local"], targets: [staging], description: "Cannot read project contexts · Check directory access" },
+		{
+			failures: ["global"],
+			active: true,
+			description: "Cannot read global contexts · Check directory access · demo selected (connected)",
+		},
+		{
+			failures: ["local", "global"],
+			unavailable: true,
+			environment: "partial",
+			description:
+				"Cannot read saved contexts · Check directory access · Saved selection unavailable · F5 XC environment credentials incomplete",
+		},
+	];
 
-	it("lists saved contexts in picker order", () => {
-		expect(render(unselected, [demo, staging])).toEqual(["Choose a saved context · demo, staging", "/context"]);
-	});
+	it.each(cases)(
+		"shows $description",
+		({ active, targets, failures, unavailable, environment, description, command }) => {
+			const status = active ? selected : unselected;
+			const guidance = new StartupContextGuidance(
+				() => status,
+				status.activationGeneration,
+				listing(targets ?? [], failures),
+				{
+					unavailable,
+					environment,
+				},
+			);
+			expect(guidance.render(180).map(line => Bun.stripANSI(line).trim())).toEqual(
+				command ? [description, command] : [description],
+			);
+		},
+	);
 
-	it("shows the selected context and only lists alternatives", () => {
-		expect(render(selected, [demo, staging])).toEqual(["demo selected (connected) · Switch to staging", "/context"]);
-		expect(render(selected, [demo])).toEqual(["demo selected (connected)", "/context"]);
-	});
-
-	it("directs users with an unavailable selection to existing alternatives or setup", () => {
-		expect(render(unselected, [staging], true)).toEqual(["Saved selection unavailable · Choose staging", "/context"]);
-		expect(render(unselected, [], true)).toEqual([
-			"Saved selection unavailable · Set up an API token",
-			"/context wizard",
-		]);
-	});
-
-	it("qualifies both scopes of a duplicate name and keeps the unselected duplicate available", () => {
-		const choices = [demo, { ...demo, source: "global" }, staging] as const;
-		expect(render(unselected, choices)).toEqual([
-			"Choose a saved context · demo (local), demo (global), staging",
-			"/context",
-		]);
-		expect(render(selected, choices)).toEqual([
+	it("qualifies duplicate scopes in picker order and excludes unreadable profiles", () => {
+		const choices = listing([demo, { ...demo, source: "global" }, staging]);
+		choices.choices.push({ target: { name: "broken", source: "local" }, error: "Unreadable" });
+		const guidance = new StartupContextGuidance(() => selected, selected.activationGeneration, choices, {});
+		expect(guidance.render(100).map(line => Bun.stripANSI(line).trim())).toEqual([
 			"demo (local) selected (connected) · Switch to demo (global), staging",
 			"/context",
 		]);
 	});
 
-	it("distinguishes a failed lookup from an empty list", () => {
-		expect(render(unselected, undefined)).toEqual(["Saved context availability unknown", "/context"]);
-		expect(render(unselected, undefined, true)).toEqual([
-			"Saved selection unavailable · Saved context availability unknown",
-			"/context",
-		]);
-		expect(render(selected, undefined)).toEqual([
-			"demo selected (connected) · Saved context availability unknown",
-			"/context",
-		]);
-	});
-
-	it("updates connection status until the activation changes", () => {
+	it("updates connection status until the activation changes", async () => {
 		let status: ContextStatus = { ...selected, authStatus: "unknown" };
-		const guidance = new StartupContextGuidance(() => status, status.activationGeneration, [demo], false);
+		const validation = Promise.withResolvers<TokenValidationResult>();
+		const guidance = new StartupContextGuidance(() => status, status.activationGeneration, listing([demo]), {
+			validation: validation.promise,
+		});
 		const description = () => Bun.stripANSI(guidance.render(100)[0]).trim();
 		expect(description()).toBe("demo selected (checking)");
-		status = { ...status, authCheckedAt: 1 };
-		expect(description()).toBe("demo selected (unchecked)");
-		status = { ...status, authStatus: "connected" };
+		validation.resolve({ status: "unknown" });
+		await validation.promise;
+		expect(description()).toBe("demo selected (not checked)");
+		status = { ...status, authStatus: "connected", authCheckedAt: 1 };
 		expect(description()).toBe("demo selected (connected)");
 		status = { ...status, authStatus: "auth_error" };
 		expect(description()).toBe("demo selected (credentials rejected)");
 		status = { ...status, authStatus: "offline" };
-		expect(description()).toBe("demo selected (unreachable)");
+		expect(description()).toBe("demo selected (validation failed)");
 		status = { ...status, activationGeneration: 2 };
 		expect(guidance.render(100)).toEqual([]);
 	});
 
 	it("truncates the description and keeps the command whole at width boundaries", () => {
-		const guidance = new StartupContextGuidance(() => unselected, unselected.activationGeneration, [], false);
+		const guidance = new StartupContextGuidance(() => unselected, unselected.activationGeneration, listing([]), {});
 		for (const [width, command] of [
 			[15, "/context wizard"],
 			[14, "/context"],

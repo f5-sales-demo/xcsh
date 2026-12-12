@@ -724,7 +724,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				if (svc.activeTarget) {
 					startupContextValidation = svc.validateToken().catch(error => {
 						logger.debug("Startup context validation failed", { error: String(error) });
-						return { status: "unknown" };
+						return { status: "offline" };
 					});
 				}
 			} else if (explicit) {

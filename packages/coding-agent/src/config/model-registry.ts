@@ -1097,6 +1097,10 @@ export class ModelRegistry {
 		this.#backgroundRefresh = refreshPromise;
 	}
 
+	get backgroundRefreshPending(): boolean {
+		return this.#backgroundRefresh !== undefined;
+	}
+
 	/**
 	 * Await the in-flight background refresh if one is running.
 	 * Returns immediately if no background refresh is in progress.

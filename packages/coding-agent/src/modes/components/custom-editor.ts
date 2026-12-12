@@ -57,6 +57,7 @@ const DEFAULT_ACTION_KEYS: Record<ConfigurableEditorAction, KeyId[]> = {
  * Custom editor that handles configurable app-level shortcuts for coding-agent.
  */
 export class CustomEditor extends Editor {
+	onInput?: () => void;
 	onEscape?: () => void;
 	onNavigateBack?: () => void;
 	shouldBypassAutocompleteOnEscape?: () => boolean;
@@ -142,6 +143,7 @@ export class CustomEditor extends Editor {
 	}
 
 	handleInput(data: string): void {
+		this.onInput?.();
 		if (this.inlineQuestion) {
 			this.#lastInputWasQuestion = true;
 			this.inlineQuestion.handleInput(data);

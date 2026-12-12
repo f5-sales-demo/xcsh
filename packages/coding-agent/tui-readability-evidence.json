@@ -262,14 +262,14 @@
       "7fa4e874"
     ],
     "packages/coding-agent/src/modes/components/model-selector.ts": [
-      "29e77105",
-      "c7b6aff0",
-      "e4b6df45",
-      "de5df848",
-      "52ee3065",
-      "4b45e7b7",
-      "7088e371",
-      "6d1530f4"
+      "6286ebf9",
+      "ccf5db98",
+      "57fab811",
+      "3410597a",
+      "e867738a",
+      "b4253c9d",
+      "13293b21",
+      "97163ced"
     ],
     "packages/coding-agent/src/modes/components/oauth-selector.ts": [
       "e4700894",
@@ -422,14 +422,14 @@
       "826f8668"
     ],
     "packages/coding-agent/src/modes/components/startup-context.ts": [
-      "b06c2829",
-      "86ecdef8",
-      "b4b78add",
-      "d4af82bf",
-      "eb0f99d4",
-      "696ddd1a",
-      "40534280",
-      "87184c5f"
+      "e53447ff",
+      "2a5e9d01",
+      "33f5291a",
+      "8f56c770",
+      "2ff3aaf0",
+      "c0dc4afe",
+      "4bb1e9c3",
+      "ca6056a6"
     ],
     "packages/coding-agent/src/modes/components/status-line.ts": [
       "e1e521c0",
@@ -1425,31 +1425,31 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 503,
+      "line": 553,
       "sink": "selectorRow",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 608,
+      "line": 658,
       "sink": "selectorRow",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 623,
+      "line": 673,
       "sink": "selectorRow",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 626,
+      "line": 676,
       "sink": "selectorProse",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 628,
+      "line": 678,
       "sink": "selectorFrame",
       "entry": "models-compact-rows"
     },
@@ -1989,7 +1989,7 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/startup-context.ts",
-      "line": 40,
+      "line": 23,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },

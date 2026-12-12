@@ -53,6 +53,16 @@ export interface ContextChoice {
 	error?: string;
 }
 
+export interface ContextChoiceListing {
+	choices: ContextChoice[];
+	unreadable: ContextTarget["source"][];
+}
+
+export function contextDirectoryLabel(unreadable: readonly ContextTarget["source"][]): string {
+	if (unreadable.length > 1) return "saved contexts";
+	return unreadable[0] === "local" ? "project contexts" : "global contexts";
+}
+
 export const CURRENT_SCHEMA_VERSION = 1;
 
 export const CURRENT_EXPORT_VERSION = 1;
@@ -525,27 +535,49 @@ export class ContextService {
 	}
 
 	async listChoices(cwd = getProjectDir()): Promise<ContextChoice[]> {
-		const result: ContextChoice[] = [];
+		const { choices, unreadable } = this.inspectChoices(cwd);
+		if (unreadable.length > 0) {
+			throw new ContextError(`Cannot read ${contextDirectoryLabel(unreadable)}.`);
+		}
+		return choices;
+	}
+
+	inspectChoices(cwd = getProjectDir()): ContextChoiceListing {
+		const choices: ContextChoice[] = [];
+		const unreadable: ContextTarget["source"][] = [];
 		for (const source of ["local", "global"] as const) {
 			const dir = source === "local" ? xcshContextPaths.getLocalContextsDir(cwd) : this.contextsDir;
-			if (!fs.existsSync(dir)) continue;
-			for (const file of fs
-				.readdirSync(dir)
-				.filter(file => file.endsWith(".json"))
-				.sort()) {
+			let files: string[];
+			try {
+				files = fs.readdirSync(dir);
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "ENOENT") unreadable.push(source);
+				continue;
+			}
+			for (const file of files.filter(file => file.endsWith(".json")).sort()) {
 				const target = { name: file.slice(0, -5), source };
 				if (!isSafeContextName(target.name)) continue;
 				try {
-					result.push({ target, context: this.resolveTarget(target, cwd) });
+					choices.push({ target, context: this.resolveTarget(target, cwd) });
 				} catch (error) {
-					result.push({
+					choices.push({
 						target,
 						error: error instanceof ContextError ? error.message : "Unreadable context file",
 					});
 				}
 			}
 		}
-		return result;
+		return { choices, unreadable };
+	}
+
+	readProjectActive(cwd = getProjectDir()): string | null {
+		try {
+			return fs.readFileSync(getLocalXCSHActiveContextPath(cwd), "utf8").trim();
+		} catch (error) {
+			const { code } = error as NodeJS.ErrnoException;
+			if (code === "ENOENT" || code === "ENOTDIR") return null;
+			throw error;
+		}
 	}
 
 	writeProjectActive(name: string, cwd = getProjectDir()): void {

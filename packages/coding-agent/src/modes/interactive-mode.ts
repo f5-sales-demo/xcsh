@@ -44,7 +44,9 @@ import {
 	submittedImageDisplaySources,
 	submittedImageSourceRecords,
 } from "./components/image-source-records";
+import { hasUsablePickerModel } from "./components/model-selector";
 import type { PythonExecutionComponent } from "./components/python-execution";
+import { type StartupContextGuidance, StartupGuidance, type StartupModelState } from "./components/startup-context";
 import { StatusLineComponent } from "./components/status-line";
 import type { ToolExecutionHandle } from "./components/tool-execution";
 import { WelcomeComponent } from "./components/welcome";
@@ -199,6 +201,8 @@ export class InteractiveMode implements InteractiveModeContext {
 	#welcomeComponent?: WelcomeComponent;
 	#acceptingInput = false;
 	#startupSubmitNotice?: Text;
+	#startupGuidance?: StartupGuidance;
+	readonly #editorGuidance = new Container();
 
 	constructor(
 		session: AgentSession,
@@ -336,7 +340,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#observerRegistry = new SessionObserverRegistry();
 	}
 
-	async init(startupGuidance?: Component): Promise<void> {
+	async init(startupContext?: StartupContextGuidance): Promise<void> {
 		if (this.isInitialized) return;
 
 		profileMark("init: start");
@@ -371,41 +375,16 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.ui.addChild(new Spacer(1));
 		}
 
-		// LLM readiness gate: instant, local check (no network). When no provider is
-		// configured we still initialize immediately, but warn the user to /login —
-		// natural-language input is blocked until then (enforced in input-controller).
-		const needsLogin = !hasActiveLlmProvider(
-			this.session.model,
-			this.session.modelRegistry.authStorage,
-			this.session.modelRegistry,
-		);
-
 		if (!startupQuiet) {
 			this.#welcomeComponent = new WelcomeComponent(this.#version);
+			this.#startupGuidance = new StartupGuidance(
+				() => (this.editor.focused ? this.#startupModelState() : undefined),
+				startupContext,
+			);
 			this.ui.addChild(new Spacer(1));
 			this.ui.addChild(this.#welcomeComponent);
-			if (startupGuidance) this.ui.addChild(startupGuidance);
+			this.ui.addChild(this.#startupGuidance);
 			this.ui.addChild(new Spacer(1));
-			if (needsLogin) {
-				const guidance = new Text(
-					theme.fg("muted", "Checking providers… Connect access, then choose a model."),
-					1,
-					0,
-				);
-				this.ui.addChild(guidance);
-				void this.session.modelRegistry.awaitBackgroundRefresh().then(() => {
-					guidance.setText(
-						theme.fg(
-							"muted",
-							this.session.modelRegistry.getAvailable().length > 0
-								? "Models discovered. Use /model to choose one, or connect another provider."
-								: "Connect a provider with /login, then choose a model.",
-						),
-					);
-					this.ui.requestRender();
-				});
-				this.ui.addChild(new Spacer(1));
-			}
 		}
 
 		this.ui.addChild(this.chatContainer);
@@ -416,14 +395,10 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.ui.addChild(this.statusLine); // Only renders hook statuses (main status in editor border)
 		this.ui.addChild(this.hookWidgetContainerAbove);
 		this.ui.addChild(this.imageDraft);
+		this.ui.addChild(this.#editorGuidance);
 		this.ui.addChild(this.editorContainer);
 		this.ui.addChild(this.hookWidgetContainerBelow);
 		this.ui.setFocus(this.editor);
-
-		// Auto-launch login wizard when model provider is missing or unreachable
-		if (shouldAutoLaunchProviderLogin(needsLogin, this.session.modelResolutionSource)) {
-			queueMicrotask(() => void this.#selectorController.showFirstRunLogin());
-		}
 
 		this.#inputController.setupKeyHandlers();
 		this.#inputController.setupEditorSubmitHandler();
@@ -466,6 +441,29 @@ export class InteractiveMode implements InteractiveModeContext {
 				});
 			}
 		}
+
+		let editorTouched = false;
+		this.editor.onInput = () => {
+			editorTouched = true;
+		};
+		const registry = this.session.modelRegistry;
+		void registry.awaitBackgroundRefresh().then(() => {
+			this.editor.onInput = undefined;
+			if (!this.isInitialized || this.session.isDisposing) return;
+			this.ui.requestRender();
+			const state = this.#startupModelState();
+			if (
+				shouldAutoLaunchProviderLogin(state === "connect", this.session.modelResolutionSource) &&
+				this.editor.focused &&
+				!editorTouched &&
+				!this.editor.inlineQuestion &&
+				!this.editor.getText() &&
+				this.editor.getSnapshot().elements.length === 0
+			) {
+				this.#moveStartupGuidanceToEditor();
+				void this.#selectorController.showFirstRunLogin();
+			}
+		});
 
 		// Start the UI
 		const clearScreen = settings.get("startup.clearScreen");
@@ -519,6 +517,21 @@ export class InteractiveMode implements InteractiveModeContext {
 
 		// Initial top border update
 		this.updateEditorTopBorder();
+	}
+
+	#startupModelState(): StartupModelState {
+		if (this.hasActiveLlmProvider()) return "ready";
+		const registry = this.session.modelRegistry;
+		if (hasUsablePickerModel(registry, this.settings.get("modelProviderAllowlist"), this.session.scopedModels)) {
+			return "choose";
+		}
+		return registry.backgroundRefreshPending ? "discovering" : "connect";
+	}
+
+	#moveStartupGuidanceToEditor(): void {
+		if (!this.#startupGuidance || this.#editorGuidance.children.length > 0) return;
+		this.ui.removeChild(this.#startupGuidance);
+		this.#editorGuidance.addChild(this.#startupGuidance);
 	}
 
 	/** Reload slash commands and autocomplete for the provided working directory. */
@@ -1497,6 +1510,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	showOAuthSelector(mode: "login" | "logout", providerId?: string): Promise<void> {
+		if (mode === "login") this.#moveStartupGuidanceToEditor();
 		return this.#selectorController.showOAuthSelector(mode, providerId);
 	}
 

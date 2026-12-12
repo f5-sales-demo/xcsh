@@ -21,11 +21,10 @@ export async function activateInteractiveStartupContext(
 		return true;
 	}
 	const { restored, remembered } = options;
-	const folder = !restored && !remembered ? await service.resolveFolderContextName(cwd) : null;
-	const name = restored ? restored.activeContextName : (remembered?.name ?? folder);
-	if (!name) return true;
-	const source = restored ? (restored.activeContextSource ?? "global") : (remembered?.source ?? "local");
 	try {
+		const name = restored ? restored.activeContextName : (remembered?.name ?? service.readProjectActive(cwd));
+		if (name == null) return true;
+		const source = restored ? (restored.activeContextSource ?? "global") : (remembered?.source ?? "local");
 		await service.activate(
 			{ name, source },
 			{
