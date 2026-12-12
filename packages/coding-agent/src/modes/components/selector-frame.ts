@@ -36,6 +36,8 @@ export interface SelectorFrameOptions {
 	selectedBodyIndex?: number;
 	/** Leading body rows, such as table headings, that remain visible while the choices scroll. */
 	stickyBodyRows?: number;
+	/** Receives the number of visible body rows excluding sticky headings. */
+	onBodyViewport?: (rows: number) => void;
 	/** Optional upper bound for body rows in otherwise tall terminals. */
 	maxBodyRows?: number;
 	/** Intentional stable detail area for asynchronous status updates. Empty caller entries are still discarded. */
@@ -223,6 +225,7 @@ export function selectorFrame(
 		);
 	}
 
+	options.onBodyViewport?.(Math.max(0, visibleBody.length - (options.stickyBodyRows ?? 0)));
 	return [
 		top,
 		...heading.map(value => line(value)),

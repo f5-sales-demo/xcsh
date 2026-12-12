@@ -274,8 +274,10 @@ test.skipIf(process.platform === "win32")(
 					await eventually(() => output().includes("/resume"), "the typed slash command");
 					send("\r");
 					await eventually(() => output().includes("No sessions in this scope"), "the in-session picker");
-					send("\t");
+					send("\x1b[C");
 					await eventually(() => output().includes(expected), "the session from the All scope");
+					send("\r");
+					await eventually(() => output().includes("Review session resume"), "the switch review");
 					expect(output()).not.toContain(unexpected);
 				});
 			}

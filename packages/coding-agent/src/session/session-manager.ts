@@ -311,6 +311,11 @@ export interface SessionContext {
 	usedTokens: number;
 }
 
+export interface ResumeTranscriptMessage {
+	role: "user" | "assistant";
+	text: string;
+}
+
 export interface SessionInfo {
 	path: string;
 	archived?: boolean;
@@ -3598,19 +3603,17 @@ export class SessionManager {
 	}
 
 	/** Read the selected conversation without activating it or updating its terminal breadcrumb. */
-	static async readResumeTranscript(session: SessionInfo): Promise<string[]> {
+	static async readResumeTranscript(session: SessionInfo): Promise<ResumeTranscriptMessage[]> {
 		const [header, ...entries] = await loadEntriesFromFile(session.path);
 		if (header?.type !== "session" || header.id !== session.id) {
 			throw new Error("Session changed or is no longer available.");
 		}
 		const history = buildSessionContext(entries.filter((entry): entry is SessionEntry => entry.type !== "session"));
-		const lines: string[] = [];
-		for (const message of history.messages) {
-			if (message.role !== "user" && message.role !== "assistant") continue;
-			const content = extractTextFromContent(message.content);
-			if (content) lines.push(message.role === "user" ? "User" : "Assistant", ...content.split("\n"), "");
-		}
-		return lines;
+		return history.messages.flatMap(message => {
+			if (message.role !== "user" && message.role !== "assistant") return [];
+			const text = extractTextFromContent(message.content);
+			return text ? [{ role: message.role, text }] : [];
+		});
 	}
 
 	/** Store the archive flag next to the session while preserving its identity and file location. */
