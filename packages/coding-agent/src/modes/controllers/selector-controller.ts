@@ -1518,10 +1518,7 @@ export class SelectorController {
 				if (this.ctx.sessionManager.getSessionFile() === sessionPath) done();
 			},
 			done,
-			() => {
-				done();
-				void this.ctx.shutdown();
-			},
+			done,
 			async (session: SessionInfo) => {
 				const pending = this.#pendingSessionDeletes.get(session.path);
 				if (!pending) {
@@ -1563,7 +1560,12 @@ export class SelectorController {
 					});
 				}
 			},
-			{ getTerminalRows: () => this.ctx.ui.terminal.rows, allSessions, currentCwd: cwd },
+			{
+				getTerminalRows: () => this.ctx.ui.terminal.rows,
+				allSessions,
+				onArchive: (session, archived) => SessionManager.archiveSession(session, archived),
+				loadTranscript: session => SessionManager.readResumeTranscript(session),
+			},
 		);
 		selector.setOnRequestRender(() => this.ctx.ui.requestRender());
 		const overlay = this.ctx.ui.showOverlay(selector, {
