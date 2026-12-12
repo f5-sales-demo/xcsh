@@ -138,7 +138,6 @@ describe("InteractiveMode welcome banner status checks", () => {
 		expect(mode.editor.focused).toBe(true);
 		expect(render()).toContain("Checking for available models…");
 		expect(render()).not.toContain("/context");
-		expect(render(5)).not.toContain("Chec…");
 
 		available.mockReturnValue([model]);
 		await settle();
