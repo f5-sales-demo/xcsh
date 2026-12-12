@@ -7940,6 +7940,173 @@
     },
     {
       "surface": {
+        "id": "/signatures",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "command"
+      },
+      "status": "in-progress",
+      "adapter": "Bound waf_signatures tool and expandable transcript report",
+      "reviewPolicy": "Read-only lookup in the active context.",
+      "states": [
+        "catalog",
+        "detail",
+        "coverage",
+        "unresolved",
+        "partial"
+      ],
+      "tests": [
+        "test/waf-signatures.test.ts"
+      ],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Linux terminal acceptance covered catalog pagination, exact CVEs, nickname ambiguity, application rows and expansion. Private tenant captures are excluded."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/signatures <arguments>",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "typed-arguments",
+        "parent": "/signatures"
+      },
+      "status": "in-progress",
+      "adapter": "Bound waf_signatures tool and expandable transcript report",
+      "reviewPolicy": "Read-only lookup in the active context.",
+      "states": [
+        "catalog",
+        "detail",
+        "coverage",
+        "unresolved",
+        "partial"
+      ],
+      "tests": [
+        "test/waf-signatures.test.ts"
+      ],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Linux terminal acceptance covered catalog pagination, exact CVEs, nickname ambiguity, application rows and expansion. Private tenant captures are excluded."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/signatures coverage",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "subcommand",
+        "parent": "/signatures"
+      },
+      "status": "in-progress",
+      "adapter": "Bound waf_signatures tool and expandable transcript report",
+      "reviewPolicy": "Read-only lookup in the active context.",
+      "states": [
+        "catalog",
+        "detail",
+        "coverage",
+        "unresolved",
+        "partial"
+      ],
+      "tests": [
+        "test/waf-signatures.test.ts"
+      ],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Linux terminal acceptance covered catalog pagination, exact CVEs, nickname ambiguity, application rows and expansion. Private tenant captures are excluded."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/signatures list",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "subcommand",
+        "parent": "/signatures"
+      },
+      "status": "in-progress",
+      "adapter": "Bound waf_signatures tool and expandable transcript report",
+      "reviewPolicy": "Read-only lookup in the active context.",
+      "states": [
+        "catalog",
+        "detail",
+        "coverage",
+        "unresolved",
+        "partial"
+      ],
+      "tests": [
+        "test/waf-signatures.test.ts"
+      ],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Linux terminal acceptance covered catalog pagination, exact CVEs, nickname ambiguity, application rows and expansion. Private tenant captures are excluded."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/signatures search",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "subcommand",
+        "parent": "/signatures"
+      },
+      "status": "in-progress",
+      "adapter": "Bound waf_signatures tool and expandable transcript report",
+      "reviewPolicy": "Read-only lookup in the active context.",
+      "states": [
+        "catalog",
+        "detail",
+        "coverage",
+        "unresolved",
+        "partial"
+      ],
+      "tests": [
+        "test/waf-signatures.test.ts"
+      ],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Linux terminal acceptance covered catalog pagination, exact CVEs, nickname ambiguity, application rows and expansion. Private tenant captures are excluded."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/signatures show",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "subcommand",
+        "parent": "/signatures"
+      },
+      "status": "in-progress",
+      "adapter": "Bound waf_signatures tool and expandable transcript report",
+      "reviewPolicy": "Read-only lookup in the active context.",
+      "states": [
+        "catalog",
+        "detail",
+        "coverage",
+        "unresolved",
+        "partial"
+      ],
+      "tests": [
+        "test/waf-signatures.test.ts"
+      ],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Linux terminal acceptance covered catalog pagination, exact CVEs, nickname ambiguity, application rows and expansion. Private tenant captures are excluded."
+      ]
+    },
+    {
+      "surface": {
         "id": "/ssh",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "command"
@@ -13343,6 +13510,25 @@
     },
     {
       "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/session-transcript.ts",
+        "source": "packages/coding-agent/src/modes/components/session-transcript.ts",
+        "kind": "component"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
         "id": "source:packages/coding-agent/src/modes/components/settings-browser.ts",
         "source": "packages/coding-agent/src/modes/components/settings-browser.ts",
         "kind": "component"
@@ -17483,6 +17669,33 @@
         "Individually classified from current source SHA-256 82733fc771ddba61c2b7c8b9e30c0843edfaf948526bba94089e699566610b8c.",
         "Ownership: reviewed-mutation-adapter; domain: resources; direct tests: 1.",
         "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/slash-commands/signatures.ts",
+        "source": "packages/coding-agent/src/slash-commands/signatures.ts",
+        "kind": "integration"
+      },
+      "status": "in-progress",
+      "adapter": "Bound waf_signatures tool and expandable transcript report",
+      "reviewPolicy": "Read-only lookup in the active context.",
+      "states": [
+        "catalog",
+        "detail",
+        "coverage",
+        "unresolved",
+        "partial"
+      ],
+      "tests": [
+        "test/waf-signatures.test.ts"
+      ],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Linux terminal acceptance covered catalog pagination, exact CVEs, nickname ambiguity, application rows and expansion. Private tenant captures are excluded."
       ]
     },
     {

@@ -2092,6 +2092,31 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		},
 	},
 	{
+		name: "signatures",
+		description: "Browse F5 WAF signatures and check application coverage",
+		allowArgs: true,
+		subcommands: [
+			{ name: "list", description: "Browse the catalog", usage: "[--page N] [--size 10|50|100]" },
+			{ name: "search", description: "Search CVE, ID, name, risk, accuracy, attack_type or system" },
+			{ name: "show", description: "Inspect a signature ID" },
+			{ name: "coverage", description: "Check application configuration for a CVE or signature" },
+		],
+		handle: async (command, runtime) => {
+			const { parseSignatureCommand } = await import("../services/waf-signatures");
+			const { runSignatureCommand } = await import("./signatures");
+			try {
+				await runSignatureCommand(
+					runtime.ctx,
+					command.text,
+					parseSignatureCommand(command.args),
+					runtime.historyCwd,
+				);
+			} catch (error) {
+				runtime.ctx.showError(error instanceof Error ? error.message : "Invalid /signatures arguments");
+			}
+		},
+	},
+	{
 		name: "get",
 		description: "List or fetch F5 XC resources",
 		inlineHint: "<kind> [name] [-n namespace] [-o json|yaml|table]",
