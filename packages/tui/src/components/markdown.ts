@@ -241,6 +241,8 @@ export interface MarkdownMediaOptions {
 }
 
 export interface MarkdownOptions {
+	/** Use visible heading markers and unframed code and tables for transcript cells. */
+	blockStyle?: "compact";
 	/** Complete data-row preview; omitted means show every row. */
 	tablePreviewRows?: number;
 	/** Render supported LaTeX expressions as Unicode text (default: true). */
@@ -374,6 +376,7 @@ function formatHyperlink(text: string, target: string, linkBasePath?: string): s
 
 export class Markdown implements Component {
 	#text: string;
+	#compactBlocks: boolean;
 	#paddingX: number; // Left/right padding
 	#paddingY: number; // Top/bottom padding
 	#defaultTextStyle?: DefaultTextStyle;
@@ -450,6 +453,7 @@ export class Markdown implements Component {
 					}
 				: optionsOrCodeBlockIndent;
 		this.#text = text;
+		this.#compactBlocks = options.blockStyle === "compact";
 		this.#paddingX = paddingX;
 		this.#paddingY = paddingY;
 		this.#theme = theme;
@@ -657,7 +661,9 @@ export class Markdown implements Component {
 				const headingLevel = token.depth;
 				const headingText = this.#renderInlineTokens(token.tokens || [], styleContext);
 				let styledHeading: string;
-				if (headingLevel === 1) {
+				if (this.#compactBlocks) {
+					styledHeading = this.#theme.heading(this.#theme.bold(`${"#".repeat(headingLevel)} ${headingText}`));
+				} else if (headingLevel === 1) {
 					styledHeading = this.#theme.heading(this.#theme.bold(this.#theme.underline(headingText)));
 				} else {
 					styledHeading = this.#theme.heading(this.#theme.bold(headingText));
@@ -735,7 +741,7 @@ export class Markdown implements Component {
 					isCodeBlockComplete(token.raw, token.codeBlockStyle === "indented"),
 				);
 				const indentWidth = Math.min(this.#codeBlockIndent, Math.max(0, width - 5));
-				const prefixWidth = Math.min(width - 1, indentWidth + 4);
+				const prefixWidth = this.#compactBlocks ? 0 : Math.min(width - 1, indentWidth + 4);
 				const available = Math.max(1, width - prefixWidth);
 				const codeLines = this.#theme.highlightCode
 					? this.#theme.highlightCode(view.display, view.language)
@@ -749,16 +755,18 @@ export class Markdown implements Component {
 					for (const part of wrapCodeLine(body, available - sourceIndent, visibleWidth)) {
 						const a = visibleWidth(plain.slice(0, sourceIndent + part.start));
 						const b = visibleWidth(plain.slice(0, sourceIndent + part.end));
+						const code = padding(sourceIndent) + sliceWithWidth(displayed, a, b - a, true).text;
+						if (this.#compactBlocks) {
+							lines.push(code);
+							continue;
+						}
 						const gutter =
 							this.#theme.symbols.boxSharp.vertical +
 							" " +
 							(part.continuation ? this.#theme.symbols.boxSharp.teeRight : " ") +
 							" ";
 						const prefix = padding(indentWidth) + this.#theme.codeBlockBorder(gutter);
-						const visual =
-							sliceWithWidth(prefix, 0, prefixWidth, true).text +
-							padding(sourceIndent) +
-							sliceWithWidth(displayed, a, b - a, true).text;
+						const visual = sliceWithWidth(prefix, 0, prefixWidth, true).text + code;
 						lines.push(
 							this.#theme.codeBlockBackground
 								? applyBackgroundToLine(visual, width, this.#theme.codeBlockBackground)
@@ -1071,7 +1079,7 @@ export class Markdown implements Component {
 				row.map(cell => this.#renderInlineTokens(cell.tokens || [], styleContext)),
 			),
 			availableWidth,
-			{ symbols: this.#theme.symbols.table, bold: text => this.#theme.bold(text) },
+			{ symbols: this.#theme.symbols.table, bold: text => this.#theme.bold(text), compact: this.#compactBlocks },
 			token.align,
 		);
 		if (this.#tablePreviewRows !== undefined && token.rows.length > this.#tablePreviewRows)

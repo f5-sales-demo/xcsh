@@ -25,7 +25,7 @@ import { calculatePromptTokens } from "../../session/compaction/compaction";
 import { unseenAnswerRecap } from "../../shared-interactions/answer-recap";
 import type { PlanAction } from "../../shared-interactions/conversation-plan";
 import { setSessionTerminalTitle, subscribeSessionTitle } from "../../utils/title-generator";
-import { PlanReviewComponent } from "../components/plan-review";
+import { getPlanReviewContext, PlanReviewComponent } from "../components/plan-review";
 
 export class EventController {
 	#terminalRecoveryErrors = new Set<string>();
@@ -234,7 +234,7 @@ export class EventController {
 				if (!this.ctx.session.isPlanReviewAvailable(event.plan.id) || !this.ctx.canShowPlanReview()) break;
 				void this.ctx
 					.showHookCustom<PlanAction | undefined>((tui, _theme, _keys, done) => {
-						const contextPercent = this.ctx.session.getContextUsage()?.percent;
+						const context = getPlanReviewContext(this.ctx.session.messages, this.ctx.session.model);
 						const unsubscribe = this.ctx.session.subscribe(next => {
 							if (
 								(next.type === "plan_resolved" && next.planId === event.plan.id) ||
@@ -242,7 +242,7 @@ export class EventController {
 							)
 								done(undefined);
 						});
-						return new PlanReviewComponent(tui, contextPercent, done, unsubscribe);
+						return new PlanReviewComponent(tui, context, done, unsubscribe);
 					})
 					.then(async action => {
 						if (action) await this.ctx.session.decidePlan(event.plan.id, action);
@@ -336,7 +336,7 @@ export class EventController {
 						this.ctx.streamingComponent,
 					);
 					this.ctx.chatContainer.addChild(this.ctx.streamingAssistantGutter);
-					this.ctx.streamingComponent.updateContent(this.ctx.streamingMessage);
+					this.ctx.streamingComponent.updateContent(this.ctx.streamingMessage, true);
 					this.ctx.ui.requestRender();
 				}
 				break;
@@ -344,7 +344,7 @@ export class EventController {
 			case "message_update":
 				if (this.ctx.streamingComponent && event.message.role === "assistant") {
 					this.ctx.streamingMessage = event.message;
-					this.ctx.streamingComponent.updateContent(this.ctx.streamingMessage);
+					this.ctx.streamingComponent.updateContent(this.ctx.streamingMessage, true);
 					if (
 						event.assistantMessageEvent.type === "text_end" &&
 						event.assistantMessageEvent.phase === "commentary"

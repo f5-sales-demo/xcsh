@@ -4,6 +4,7 @@ import { padding, visibleWidth, wrapTextWithAnsi } from "../utils";
 export interface TableTheme {
 	symbols: BoxSymbols;
 	bold(text: string): string;
+	compact?: boolean;
 }
 function longestWordWidth(text: string, maxWidth: number): number {
 	return Math.min(maxWidth, Math.max(1, ...text.split(/\s+/).map(visibleWidth)));
@@ -26,7 +27,7 @@ export function renderTable(
 
 	// Calculate border overhead: "│ " + (n-1) * " │ " + " │"
 	// = 2 + (n-1) * 3 + 2 = 3n + 1
-	const borderOverhead = 3 * numCols + 1;
+	const borderOverhead = theme.compact ? 4 * numCols - 2 : 3 * numCols + 1;
 	const availableForCells = availableWidth - borderOverhead;
 	const reflow = (): string[] => {
 		const records = rows.length ? rows : [headers.map(() => "")];
@@ -146,9 +147,12 @@ export function renderTable(
 	const h = t.horizontal;
 	const v = t.vertical;
 
+	const renderRow = (cells: string[]) =>
+		theme.compact ? cells.map(cell => ` ${cell} `).join("  ") : `${v} ${cells.join(` ${v} `)} ${v}`;
+
 	// Render top border
 	const topBorderCells = columnWidths.map(w => h.repeat(w));
-	lines.push(`${t.topLeft}${h}${topBorderCells.join(`${h}${t.teeDown}${h}`)}${h}${t.topRight}`);
+	if (!theme.compact) lines.push(`${t.topLeft}${h}${topBorderCells.join(`${h}${t.teeDown}${h}`)}${h}${t.topRight}`);
 
 	// Render header with wrapping
 	const headerCellLines: string[][] = headers.map((text, i) => wrapTextWithAnsi(text, columnWidths[i]));
@@ -160,13 +164,13 @@ export function renderTable(
 			const padded = text + padding(Math.max(0, columnWidths[colIdx] - visibleWidth(text)));
 			return theme.bold(padded);
 		});
-		lines.push(`${v} ${rowParts.join(` ${v} `)} ${v}`);
+		lines.push(renderRow(rowParts));
 	}
 
 	// Render separator
 	const separatorCells = columnWidths.map(w => h.repeat(w));
 	const separatorLine = `${t.teeRight}${h}${separatorCells.join(`${h}${t.cross}${h}`)}${h}${t.teeLeft}`;
-	lines.push(separatorLine);
+	lines.push(theme.compact ? columnWidths.map(width => "━".repeat(width + 2)).join("  ") : separatorLine);
 
 	// Render rows with wrapping
 	for (let rowIndex = 0; rowIndex < rows.length; rowIndex++) {
@@ -184,17 +188,18 @@ export function renderTable(
 						rows.every(row => !row[colIdx] || /^-?\d+(?:[.,]\d+)*%?$/.test(row[colIdx])));
 				return numeric ? pad + text : text + pad;
 			});
-			lines.push(`${v} ${rowParts.join(` ${v} `)} ${v}`);
+			lines.push(renderRow(rowParts));
 		}
 
-		if (rowIndex < rows.length - 1) {
+		if (!theme.compact && rowIndex < rows.length - 1) {
 			lines.push(separatorLine);
 		}
 	}
 
 	// Render bottom border
 	const bottomBorderCells = columnWidths.map(w => h.repeat(w));
-	lines.push(`${t.bottomLeft}${h}${bottomBorderCells.join(`${h}${t.teeUp}${h}`)}${h}${t.bottomRight}`);
+	if (!theme.compact)
+		lines.push(`${t.bottomLeft}${h}${bottomBorderCells.join(`${h}${t.teeUp}${h}`)}${h}${t.bottomRight}`);
 
 	return lines;
 }
