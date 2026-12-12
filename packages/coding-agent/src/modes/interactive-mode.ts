@@ -384,6 +384,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.#welcomeComponent = new WelcomeComponent(this.#version);
 			this.ui.addChild(new Spacer(1));
 			this.ui.addChild(this.#welcomeComponent);
+			if (startupGuidance) this.ui.addChild(startupGuidance);
 			this.ui.addChild(new Spacer(1));
 			if (needsLogin) {
 				const guidance = new Text(
@@ -407,7 +408,6 @@ export class InteractiveMode implements InteractiveModeContext {
 			}
 		}
 
-		if (startupGuidance) this.ui.addChild(startupGuidance);
 		this.ui.addChild(this.chatContainer);
 		this.ui.addChild(this.pendingMessagesContainer);
 		this.ui.addChild(this.statusContainer);

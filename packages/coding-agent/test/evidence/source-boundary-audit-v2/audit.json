@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "cbe7440555249ffcc66eda5eaa42ce5879410629",
-  "fingerprint": "aee48f31304b6cc73d474be80e24388d03c1ce1e843239d1d246defc5970a2cd",
+  "revision": "b07556569a5bb4610451b3f987b2842883aa10fa",
+  "fingerprint": "2308b25879d7ab755b67d25214c1f38fa9b8cac276c6211944c06b5df7a6f4d7",
   "counts": {
     "total": 256,
     "components": 111,
@@ -3252,6 +3252,7 @@
         "packages/coding-agent/test/slash-commands/fast.test.ts",
         "packages/coding-agent/test/slash-commands/resource-commands-review.test.ts",
         "packages/coding-agent/test/slash-commands/route.test.ts",
+        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/status-line-chord-indicator.test.ts",
         "packages/coding-agent/test/status-line-cwd-watch.test.ts",
         "packages/coding-agent/test/status-line-git-segment.test.ts",
@@ -6917,7 +6918,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "connections",
-      "sha256": "4bf6537f2778747f914fa8758c384ec00a1a671c5e0d6c90f306ea595564ba5a",
+      "sha256": "b06c282986ecdef8b4b78addd4af82bfeb0f99d4696ddd1a4053428087184c5f",
       "exports": [
         "StartupContextGuidance"
       ],
@@ -6925,7 +6926,9 @@
         "render"
       ],
       "persistenceSignals": [],
-      "testCandidates": [],
+      "testCandidates": [
+        "packages/coding-agent/test/startup-context.test.ts"
+      ],
       "classification": "packages/coding-agent/src/modes/components/startup-context.ts is individually classified as read-only-renderer in the connections domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
@@ -8742,7 +8745,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "760be96286869b17207f0cf584ec818ad0b69b6d80110caec84aa64008f8e79d",
+      "sha256": "da8e1b7373ce2d09ad9615b4870f0583f25adc27e3605c52497cfcbece9eca08",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions",
@@ -9648,6 +9651,7 @@
         "packages/coding-agent/test/slash-commands/plugin-status.test.ts",
         "packages/coding-agent/test/slash-commands/resource-commands-review.test.ts",
         "packages/coding-agent/test/slash-commands/route.test.ts",
+        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/status-line-chord-indicator.test.ts",
         "packages/coding-agent/test/status-line-cwd-watch.test.ts",
         "packages/coding-agent/test/status-line-git-segment.test.ts",
@@ -11000,6 +11004,7 @@
         "packages/coding-agent/test/slash-commands/fast.test.ts",
         "packages/coding-agent/test/slash-commands/resource-commands-review.test.ts",
         "packages/coding-agent/test/slash-commands/route.test.ts",
+        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/status-line-chord-indicator.test.ts",
         "packages/coding-agent/test/status-line-cwd-watch.test.ts",
         "packages/coding-agent/test/status-line-git-segment.test.ts",
@@ -12530,6 +12535,7 @@
         "packages/coding-agent/test/slash-commands/resource-commands-review.test.ts",
         "packages/coding-agent/test/slash-commands/route.test.ts",
         "packages/coding-agent/test/start-folder.test.ts",
+        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/startup-prerequisite-cache.test.ts",
         "packages/coding-agent/test/status-line-chord-indicator.test.ts",
         "packages/coding-agent/test/status-line-cwd-watch.test.ts",
@@ -14511,6 +14517,7 @@
         "packages/coding-agent/test/slash-commands/fast.test.ts",
         "packages/coding-agent/test/slash-commands/resource-commands-review.test.ts",
         "packages/coding-agent/test/slash-commands/route.test.ts",
+        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/status-line-chord-indicator.test.ts",
         "packages/coding-agent/test/status-line-cwd-watch.test.ts",
         "packages/coding-agent/test/status-line-git-segment.test.ts",
@@ -14809,6 +14816,7 @@
         "packages/coding-agent/test/slash-commands/fast.test.ts",
         "packages/coding-agent/test/slash-commands/resource-commands-review.test.ts",
         "packages/coding-agent/test/slash-commands/route.test.ts",
+        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/status-line-chord-indicator.test.ts",
         "packages/coding-agent/test/status-line-cwd-watch.test.ts",
         "packages/coding-agent/test/status-line-git-segment.test.ts",
@@ -16938,6 +16946,7 @@
         "packages/coding-agent/test/slash-commands/route.test.ts",
         "packages/coding-agent/test/slash-commands/session.test.ts",
         "packages/coding-agent/test/start-folder.test.ts",
+        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/startup-prerequisite-cache.test.ts",
         "packages/coding-agent/test/status-line-chord-indicator.test.ts",
         "packages/coding-agent/test/status-line-git-segment.test.ts",
@@ -18478,6 +18487,7 @@
         "packages/coding-agent/test/slash-commands/plugin-setup.test.ts",
         "packages/coding-agent/test/slash-commands/resource-commands-review.test.ts",
         "packages/coding-agent/test/slash-commands/route.test.ts",
+        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/status-line-chord-indicator.test.ts",
         "packages/coding-agent/test/status-line-cwd-watch.test.ts",
         "packages/coding-agent/test/streaming-output.test.ts",
@@ -18810,6 +18820,7 @@
         "packages/coding-agent/test/slash-commands/plugin-setup.test.ts",
         "packages/coding-agent/test/slash-commands/plugin-status.test.ts",
         "packages/coding-agent/test/start-folder.test.ts",
+        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/startup-prerequisite-cache.test.ts",
         "packages/coding-agent/test/status-line-cwd-watch.test.ts",
         "packages/coding-agent/test/status-line-git-utils.test.ts",

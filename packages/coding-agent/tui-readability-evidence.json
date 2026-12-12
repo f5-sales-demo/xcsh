@@ -422,14 +422,14 @@
       "826f8668"
     ],
     "packages/coding-agent/src/modes/components/startup-context.ts": [
-      "4bf6537f",
-      "2778747f",
-      "914fa875",
-      "8c384ec0",
-      "0a1a671c",
-      "5e0d6c90",
-      "f306ea59",
-      "5564ba5a"
+      "b06c2829",
+      "86ecdef8",
+      "b4b78add",
+      "d4af82bf",
+      "eb0f99d4",
+      "696ddd1a",
+      "40534280",
+      "87184c5f"
     ],
     "packages/coding-agent/src/modes/components/status-line.ts": [
       "e1e521c0",
@@ -1989,7 +1989,7 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/startup-context.ts",
-      "line": 45,
+      "line": 40,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },

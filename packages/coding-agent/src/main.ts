@@ -203,12 +203,11 @@ async function runInteractiveMode(
 	let guidance: StartupContextGuidance | undefined;
 	if (startup.kind && !settings.get("startup.quiet")) {
 		if (startup.kind === "fresh" || contextStatus.activeContextName || startup.startupContextUnavailable) {
+			const choices = await contextService.listChoices(session.sessionManager.getCwd()).catch(() => undefined);
 			guidance = new StartupContextGuidance(
 				() => contextService.getStatus(),
 				contextStatus.activationGeneration,
-				!contextStatus.activeContextName &&
-					!startup.startupContextUnavailable &&
-					(await contextService.listChoices(session.sessionManager.getCwd())).some(choice => !choice.error),
+				choices?.filter(choice => choice.context && !choice.error).map(choice => choice.target),
 				startup.startupContextUnavailable ?? false,
 			);
 		}
