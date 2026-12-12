@@ -291,8 +291,6 @@ async function handleActivate(ctx: CommandContext, service: ContextService, name
 		ctx.statusLine?.invalidate();
 		ctx.updateEditorTopBorder?.();
 		ctx.ui?.requestRender();
-		ctx.showStatus(`Selected ${name} · namespace ${service.getStatus().activeContextNamespace}`, { dim: false });
-		return;
 	} catch (err) {
 		ctx.showError(err instanceof ContextError ? err.message : String(err));
 	}
@@ -304,11 +302,6 @@ async function handleDirectSwitch(ctx: CommandContext, service: ContextService, 
 		ctx.statusLine?.invalidate();
 		ctx.updateEditorTopBorder?.();
 		ctx.ui?.requestRender();
-		ctx.showStatus(
-			`Selected ${service.getStatus().activeContextName} · namespace ${service.getStatus().activeContextNamespace}`,
-			{ dim: false },
-		);
-		return;
 	} catch (err) {
 		if (err instanceof ContextError && err.message.includes("not found")) {
 			ctx.showError(t("context.activate.notFound", { name }));
@@ -324,11 +317,6 @@ async function handleActivatePrevious(ctx: CommandContext, service: ContextServi
 		ctx.statusLine?.invalidate();
 		ctx.updateEditorTopBorder?.();
 		ctx.ui?.requestRender();
-		ctx.showStatus(
-			`Selected ${service.getStatus().activeContextName} · namespace ${service.getStatus().activeContextNamespace}`,
-			{ dim: false },
-		);
-		return;
 	} catch (err) {
 		ctx.showError(err instanceof ContextError ? err.message : String(err));
 	}
@@ -665,7 +653,6 @@ async function handleNamespace(ctx: CommandContext, service: ContextService, nam
 	}
 	try {
 		service.setNamespace(namespace);
-		ctx.showStatus(renderContextMessage("namespace", `Namespace → ${namespace}`), { dim: false });
 		ctx.statusLine?.invalidate();
 		ctx.updateEditorTopBorder?.();
 		ctx.ui?.requestRender();

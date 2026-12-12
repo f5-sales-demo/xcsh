@@ -217,6 +217,7 @@ export class ContextService {
 	#previousTarget: ContextTarget | null = null;
 	#authStatus: AuthStatus = "unknown";
 	#contextsCache: XCSHContext[] = [];
+	#contextsListed = false;
 	#namespacesCache: string[] = [];
 	/** Incremented on every `activate()`. Fire-and-forget namespace body-parses snapshot
 	 * this at fetch time and discard the result if it has advanced — prevents a stale
@@ -542,10 +543,13 @@ export class ContextService {
 		return choices;
 	}
 
-	inspectChoices(cwd = getProjectDir()): ContextChoiceListing {
+	inspectChoices(
+		cwd = getProjectDir(),
+		sources: readonly ContextTarget["source"][] = ["local", "global"],
+	): ContextChoiceListing {
 		const choices: ContextChoice[] = [];
 		const unreadable: ContextTarget["source"][] = [];
-		for (const source of ["local", "global"] as const) {
+		for (const source of sources) {
 			const dir = source === "local" ? xcshContextPaths.getLocalContextsDir(cwd) : this.contextsDir;
 			let files: string[];
 			try {
@@ -891,6 +895,11 @@ export class ContextService {
 	}
 
 	async listContexts(): Promise<XCSHContext[]> {
+		this.#refreshContextsCache();
+		return [...this.#contextsCache];
+	}
+
+	#refreshContextsCache(): void {
 		const files = this.#listContextFiles();
 		const contexts: XCSHContext[] = [];
 		for (const file of files) {
@@ -908,8 +917,8 @@ export class ContextService {
 				contexts.push(context);
 			}
 		}
-		this.#contextsCache = [...contexts].sort((a, b) => a.name.localeCompare(b.name));
-		return [...this.#contextsCache];
+		this.#contextsCache = contexts.sort((a, b) => a.name.localeCompare(b.name));
+		this.#contextsListed = true;
 	}
 
 	async createContext(context: Omit<XCSHContext, "metadata" | "version">): Promise<void> {
@@ -1515,6 +1524,12 @@ export class ContextService {
 	/** Sync list of known context names, sorted. [] before the first listContexts()/loadActive(). */
 	listContextNamesCached(): string[] {
 		return this.#contextsCache.map(p => p.name);
+	}
+
+	/** A contextless interactive launch can reach completion before any global profiles have been listed. */
+	listContextNamesForCompletion(): string[] {
+		if (!this.#contextsListed) this.#refreshContextsCache();
+		return this.listContextNamesCached();
 	}
 
 	/**

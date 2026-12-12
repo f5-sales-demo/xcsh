@@ -22,7 +22,10 @@ describe("context picker", () => {
 		const picker = new ContextPicker(choices, { name: "demo", source: "global" }, value => {
 			result = value;
 		});
-		expect(picker.render(80).join("\n")).not.toContain("synthetic-private");
+		const frame = Bun.stripANSI(picker.render(100).join("\n"));
+		expect(frame).not.toContain("synthetic-private");
+		expect(frame.match(/https:\/\/global\.example\.test/g)).toHaveLength(1);
+		expect(frame).toContain("namespace global");
 		picker.handleInput("\r");
 		expect(result).toEqual({ target: { name: "demo", source: "global" }, action: "activate" });
 	});
@@ -64,6 +67,12 @@ describe("context picker", () => {
 		const lines = picker.render(width);
 		expect(lines.length).toBeLessThanOrEqual(height);
 		for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(width);
+	});
+	it("opens an empty picker on the create action", () => {
+		const picker = new ContextPicker([], null, () => {});
+		const lines = Bun.stripANSI(picker.render(80).join("\n")).split("\n");
+		expect(lines.some(line => line.includes("Create context"))).toBe(true);
+		expect(lines.some(line => line.includes("No saved"))).toBe(false);
 	});
 	it("empty results offer creation and clearing; unavailable targets cannot activate", () => {
 		let result: unknown;

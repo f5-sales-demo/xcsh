@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Snowflake } from "@f5-sales-demo/pi-utils";
+import { getLocalXCSHContextsDir, getProjectDir, Snowflake, setProjectDir } from "@f5-sales-demo/pi-utils";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { BUILTIN_SLASH_COMMANDS } from "../src/extensibility/slash-commands";
 import { ContextService, type XCSHContext } from "../src/services/xcsh-context";
@@ -738,6 +738,29 @@ describe("/context mixed completions", () => {
 		fs.rmSync(testDir, { recursive: true, force: true });
 		ContextService._resetForTest();
 		_resetSettingsForTest();
+	});
+
+	it("offers saved project and global targets on the first completion of a fresh session", () => {
+		const previousDir = getProjectDir();
+		setProjectDir(projectDir);
+		try {
+			writeContext(xcshContextsDir, TEST_CONTEXT);
+			writeContext(getLocalXCSHContextsDir(projectDir), TEST_CONTEXT);
+			ContextService.init(xcshConfigDir);
+			for (const prefix of ["", "PRO", "activate ", "activate PRO"]) {
+				const items = getContextTopLevelCompletions(prefix)?.filter(item => item.label === TEST_CONTEXT.name);
+				expect(items).toHaveLength(2);
+				const values = items!.map(item => item.value.trim());
+				expect(values).toContain(`activate ${TEST_CONTEXT.name} --source local`);
+				expect(values).toContain(
+					prefix.startsWith("activate") ? `activate ${TEST_CONTEXT.name}` : TEST_CONTEXT.name,
+				);
+				expect(items![0].description).toContain("Project");
+				expect(items![1].description).toContain("Global");
+			}
+		} finally {
+			setProjectDir(previousDir);
+		}
 	});
 
 	it("shows context names first, then dash-previous, then subcommands", async () => {

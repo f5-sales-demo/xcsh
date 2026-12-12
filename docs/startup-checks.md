@@ -53,6 +53,44 @@ flowchart TD
 | Maintenance | After readiness, check enabled updates, refresh stale marketplaces and compare versions once. Scan enabled memory queues for eligible work. | Network, Git or SQLite as applicable. Empty queues skip credential resolution. Unstarted extraction claims are released when credentials are unavailable. | Explicit maintenance commands and claimed memory jobs |
 | Herdr | Attached pane and installed input callback | Reporter negotiates over the pane socket, reports lifecycle and session identity, and stops on disposal. | Reporter handshake and acknowledgements |
 
+## Interactive context flow
+
+The flowchart shows what the editor displays. Startup prepares context guidance only when the session needs it and skips the saved-choice lookup for an applied context. Quiet startup omits the banner. For an unavailable saved selection or incomplete environment credentials, xcsh adds a recovery notice to the applicable setup action.
+
+```mermaid
+flowchart TD
+    Launch([Fresh or restored session]) --> Logo[Show F5 logo and xcsh version]
+    Logo --> Model{Model ready?}
+    Model -->|No| Setup[Show provider or model setup]
+    Setup -->|Ready| Applied
+    Model -->|Yes| Applied{Context applied?}
+    Applied -->|Yes| Prompt[Show tenant and namespace in the prompt]
+    Applied -->|No| Restore{Unbound restore with no recovery needed?}
+    Restore -->|Yes| Editor
+    Restore -->|No| Lookup{Available saved choices?}
+    Lookup -->|Directory unreadable| Recover[Show directory recovery]
+    Lookup -->|Saved choices| Choices[Show table and /context]
+    Lookup -->|No choices and credentials missing or incomplete| Wizard[Show /context wizard]
+    Lookup -->|No choices and credentials complete| Env[Show credential source]
+    Prompt --> Editor([Editor ready])
+    Recover --> Editor
+    Choices --> Editor
+    Wizard --> Editor
+    Env --> Editor
+
+    Editor -->|Submit /context| Picker[Open context picker]
+    Editor -->|Type /context and a space| Complete[Suggest project and global profiles]
+    Picker -->|Select| Apply
+    Complete -->|Submit a profile| Apply[Apply selected scope and retire startup guidance]
+    Apply --> Refresh[Refresh tenant and namespace in the prompt]
+    Refresh --> Validate{Credential validation result}
+    Validate -->|Connected| Editor
+    Validate -->|Failed for current selection| Action[Show reason and recovery action]
+    Action --> Editor
+```
+
+An already-applied context validates in the background. Its result refreshes the prompt. Changing the selection while validation is in flight discards the previous selection's result.
+
 ## Replaying a launch
 
 Run the following in a native development environment with the exact executable under test.

@@ -87,10 +87,9 @@ export class ContextCommandController {
 		if (!service.getStatus().activeContextName && savedNames.length > 0) {
 			this.#ctx.showStatus(
 				[
-					"Platform setup requires an active context for this xcsh session.",
-					"Saved contexts:",
+					"Choose a connection",
 					...savedNames.map(name => `  /context activate ${name}`),
-					"Run one command above. To add another context, run /context wizard.",
+					"/context wizard  Create a connection",
 				].join("\n"),
 			);
 			return;
@@ -111,15 +110,17 @@ export class ContextCommandController {
 			void this.#handleWizard(tokens.slice(1));
 			return;
 		}
-		if (
-			sub === "activate" ||
-			sub === "-" ||
-			((await service.listContexts()).some(context => context.name === tokens[0]) && tokens.length === 1)
-		) {
-			const target =
-				sub === "-" ? undefined : { name: sub === "activate" ? tokens[1] : tokens[0], source: "global" as const };
-			return this.#activate(target, sub === "-");
+		if (sub === "activate") {
+			const [, name, flag, source] = tokens;
+			if (tokens.length === 2) return this.#activate({ name, source: "global" });
+			if (tokens.length === 4 && flag === "--source" && (source === "local" || source === "global"))
+				return this.#activate({ name, source });
+			this.#ctx.showError("Usage: /context activate <name> [--source local|global]");
+			return;
 		}
+		if (sub === "-") return this.#activate(undefined, true);
+		if (tokens.length === 1 && (await service.listContexts()).some(context => context.name === tokens[0]))
+			return this.#activate({ name: tokens[0], source: "global" });
 		if (
 			[
 				"rename",
@@ -303,29 +304,29 @@ export class ContextCommandController {
 						?.getStorage()
 						?.recordDirectoryContext(cwd, directoryContext(active, context));
 				} catch {
-					this.#ctx.showStatus("Context selected. Could not remember it for this directory.");
+					this.#ctx.showStatus("Could not remember this context for the directory.");
 				}
 			}
 			const generation = service.getStatus().activationGeneration;
 			const currentWork = this.#ctx.session?.currentWorkContextName;
 			if (currentWork && currentWork !== context.name)
 				this.#ctx.showStatus(`Current work: ${currentWork} · Next turn: ${context.name}`);
-			this.#ctx.showStatus(
-				`Selected ${context.name} · namespace ${service.getStatus().activeContextNamespace} · Checking`,
-				{ dim: false },
-			);
 			this.#ctx.statusLine?.invalidate();
 			this.#ctx.updateEditorTopBorder?.();
 			this.#invalidateIntegrations();
 			void service.validateToken({ timeoutMs: 5000 }).then(result => {
 				if (service.getStatus().activationGeneration !== generation) return;
-				this.#ctx.showStatus(
-					result.status === "connected"
-						? `Connected · ${context.name}`
-						: `Selected ${context.name} · ${result.failureReason ?? "connection unavailable"}. Open context actions to validate or edit credentials.`,
-					{ dim: false },
-				);
+				if (result.status !== "connected") {
+					const reason = result.failureReason?.replaceAll("_", " ") ?? "connection unavailable";
+					this.#ctx.showStatus(
+						`Validation failed (${reason}). Open context actions to validate or edit credentials.`,
+						{
+							dim: false,
+						},
+					);
+				}
 				this.#ctx.statusLine?.invalidate();
+				this.#ctx.updateEditorTopBorder?.();
 				this.#ctx.ui.requestRender();
 			});
 		} catch (error) {
@@ -468,7 +469,7 @@ export class ContextCommandController {
 		}
 		this.#ctx.statusLine?.invalidate();
 		this.#ctx.updateEditorTopBorder?.();
-		this.#ctx.showStatus(`Namespace ${service.getStatus().activeContextNamespace} · future turns`, { dim: false });
+		this.#ctx.ui.requestRender();
 	}
 	async #guided(sub: string, args: string[] = [], selected?: ContextTarget): Promise<void> {
 		const service = await ContextService.getOrInit();

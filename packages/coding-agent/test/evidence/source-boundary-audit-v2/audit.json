@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "0cff1355a8ed05081e17f796d586e569d1f0d9d4",
-  "fingerprint": "3aa899e882370d1d4da1387166d815cb01d796f4b2eb9c9ae407ee1e8744d3c5",
+  "revision": "ddd72538b5964d7b05efe5f280ace590f6c977eb",
+  "fingerprint": "6e439c0e7b6bdcc378447258edc6ef348e4affb1f547a5fd8de69fb106e996ac",
   "counts": {
     "total": 258,
     "components": 112,
@@ -3965,7 +3965,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "connections",
-      "sha256": "423841cea7d19ff90d5fd562acf03e3f36333009aed25945cc7c80f9aa8b6c88",
+      "sha256": "ccd0ce273b3618dc1f2224d0efa900f68164e7ccf08f948720f45c4a5546d36d",
       "exports": [
         "ContextInput",
         "ContextMenu",
@@ -6952,7 +6952,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "connections",
-      "sha256": "fdb0ab63d87b5b0677248d356bbe39c6f25c308b14d4d0b16eb22586614c32be",
+      "sha256": "29f9f257d012a9df9745d9aa7e6b6fe94b3f7f78bbce97735f54cf42b9d15a4f",
       "exports": [
         "StartupContextGuidance",
         "StartupGuidance",
@@ -8007,7 +8007,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "connections",
-      "sha256": "fed1cc32a925fe844c14167d2767f57640f92776adf0b36fc650f7100e1d2dd0",
+      "sha256": "543bc77dd2de42df0d59f6b88468aeff8efe6367fc791b55d0987ca3fc6aff24",
       "exports": [
         "ContextCommandController"
       ],
@@ -10699,7 +10699,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "b8f5f23384cc3b879181f3561cc152659ba37b946cb33219bd7fe8bf243421fc",
+      "sha256": "3312893237f5eac725b2d170aa03e9c29f102714668a4078d445a405beb545cc",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
@@ -13240,7 +13240,6 @@
         "packages/coding-agent/test/slash-commands/route.test.ts",
         "packages/coding-agent/test/slash-commands/session.test.ts",
         "packages/coding-agent/test/start-folder.test.ts",
-        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/startup-prerequisite-cache.test.ts",
         "packages/coding-agent/test/status-line-git-utils.test.ts",
         "packages/coding-agent/test/streaming-edit-abort.test.ts",

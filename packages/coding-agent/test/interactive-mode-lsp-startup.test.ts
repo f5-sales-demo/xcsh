@@ -142,14 +142,18 @@ describe("InteractiveMode welcome banner status checks", () => {
 		available.mockReturnValue([model]);
 		await settle();
 		expect(mode.editor.focused).toBe(true);
-		expect(render()).toContain("Choose a model to use AI features");
+		expect(
+			render()
+				.split("\n")
+				.map(line => line.trim()),
+		).toContain("Choose a model");
 		expect(render()).not.toContain("/context");
 		expect(render(5)).not.toContain("/mode");
 		expect(render(6).split("\n")).toContain("/model");
 
 		await session.setModelTemporary(model);
-		expect(render()).toContain("Type /context wizard to set up your first connection.");
-		expect(render()).not.toContain("Choose a model to use AI features");
+		expect(render()).toContain("/context wizard  Create a connection");
+		expect(render()).not.toContain("Choose a model");
 	});
 
 	it.each([false, true])(
@@ -209,7 +213,11 @@ describe("InteractiveMode welcome banner status checks", () => {
 			if (reason === "editor interaction") mode.editor.handleInput("\x1b[D");
 			await settle();
 			expect(mode.editor.focused).toBe(true);
-			expect(render()).toContain("Connect a model provider to use AI features");
+			expect(
+				render()
+					.split("\n")
+					.map(line => line.trim()),
+			).toContain("Connect a model provider");
 			expect(render()).not.toContain("/context");
 		},
 	);
@@ -219,7 +227,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		session.agent.setModel(model);
 		vi.spyOn(registry, "isProviderKeyless").mockImplementation(provider => provider === model.provider);
 		await mode.init(contextGuidance());
-		expect(render()).toContain("Type /context wizard to set up your first connection.");
+		expect(render()).toContain("/context wizard  Create a connection");
 		const input = mode.getUserInput();
 		mode.editor.setText("hello");
 		mode.editor.handleInput("\r");
@@ -233,21 +241,57 @@ describe("InteractiveMode welcome banner status checks", () => {
 		vi.spyOn(registry, "getAvailable").mockReturnValue([model]);
 		session.settings.set("modelProviderAllowlist", ["openai"]);
 		await mode.init(contextGuidance());
-		expect(render()).toContain("Connect a model provider to use AI features");
+		expect(
+			render()
+				.split("\n")
+				.map(line => line.trim()),
+		).toContain("Connect a model provider");
 		scopedModels.push({ model });
-		expect(render()).toContain("Choose a model to use AI features");
+		expect(
+			render()
+				.split("\n")
+				.map(line => line.trim()),
+		).toContain("Choose a model");
 		scopedModels[0] = { model: { ...model, visibility: "hide" } };
-		expect(render()).toContain("Connect a model provider to use AI features");
+		expect(
+			render()
+				.split("\n")
+				.map(line => line.trim()),
+		).toContain("Connect a model provider");
 	});
 
 	it("suppresses startup hints in quiet mode", async () => {
 		Settings.instance.override("startup.quiet", true);
 		await mode.init(contextGuidance());
 		expect(render()).not.toContain("xcsh vtest");
-		expect(render()).not.toContain("F5 Distributed Cloud");
+		expect(render()).not.toContain("/context");
 		Reflect.set(session.state, "model", undefined);
-		expect(render()).not.toContain("to use AI features");
+		expect(render()).not.toMatch(/Choose a model|Connect a model provider/);
 	});
+
+	for (const kind of ["fresh", "restore"] as const) {
+		it.each(["local", "global"] as const)(
+			`skips the saved-choice lookup on ${kind} startup with an applied %s context`,
+			async source => {
+				const service = ContextService.init(path.join(tempDir.path(), "config"));
+				vi.spyOn(service, "getStatus").mockReturnValue({
+					...service.getStatus(),
+					activeContextName: "demo",
+					activeContextSource: source,
+					activeContextTenant: "fixture",
+					activeContextNamespace: "system",
+					credentialSource: "context",
+					isConfigured: true,
+				});
+				const inspect = vi.spyOn(service, "inspectChoices");
+				const guidance = StartupContextGuidance.create(service, tempDir.path(), { kind });
+				expect(inspect).not.toHaveBeenCalled();
+				expect(guidance).toBeUndefined();
+				await mode.init(guidance);
+				expect(render()).toContain("xcsh vtest");
+			},
+		);
+	}
 
 	it("reports environment-only configuration and omits context hints on unbound restores", async () => {
 		const service = ContextService.init(path.join(tempDir.path(), "config"));
@@ -258,7 +302,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		try {
 			expect(StartupContextGuidance.create(service, tempDir.path(), { kind: "restore" })).toBeUndefined();
 			await mode.init(StartupContextGuidance.create(service, tempDir.path(), { kind: "fresh" }));
-			expect(render()).toContain("F5 XC environment credentials configured");
+			expect(render()).toContain("Using environment credentials");
 			expect(render()).not.toContain("/context");
 		} finally {
 			if (originalUrl === undefined) delete process.env.XCSH_API_URL;
@@ -273,7 +317,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		fs.mkdirSync(path.dirname(service.contextsDir), { recursive: true });
 		fs.writeFileSync(service.contextsDir, "fixture");
 		await mode.init(StartupContextGuidance.create(service, tempDir.path(), { kind: "fresh" }));
-		expect(render()).toMatch(/Cannot read global contexts\s+Check directory access\./);
+		expect(render()).toContain("Check read access to global contexts.");
 		expect(render()).not.toContain("/context");
 	});
 

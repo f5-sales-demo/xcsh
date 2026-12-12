@@ -112,6 +112,33 @@ function harness(inputs: string[][], storedBorder = false) {
 	};
 }
 
+test("submitting a project completion applies the selected scope when a global name matches", async () => {
+	const service = ContextService.instance;
+	const global = {
+		name: "demo",
+		apiUrl: "https://global.example.invalid",
+		apiToken: "test",
+		defaultNamespace: "shared",
+	};
+	await service.createContext(global);
+	fs.mkdirSync(getLocalXCSHContextsDir(getProjectDir()), { recursive: true });
+	fs.writeFileSync(
+		getLocalXCSHContextPath("demo", getProjectDir()),
+		JSON.stringify({ ...global, defaultNamespace: "project" }),
+	);
+	const validate = vi.spyOn(service, "validateToken").mockResolvedValue({ status: "connected" });
+	const h = harness([]);
+	for (const [args, source, namespace] of [
+		["activate demo --source local", "local", "project"],
+		["demo", "global", "shared"],
+	] as const) {
+		await h.controller.handle({ name: "context", args, text: `/context ${args}` });
+		expect(service.activeTarget).toEqual({ name: "demo", source });
+		expect(service.getStatus().activeContextNamespace).toBe(namespace);
+	}
+	expect(validate).toHaveBeenCalledTimes(2);
+});
+
 test("refused namespace selection reports a normal status and leaves the controller usable", async () => {
 	const h = harness([]);
 	await expect(
@@ -256,7 +283,7 @@ test("R2 inherited namespace yields to the applied context for future controller
 	expect(service.activeNamespace).toBe("default");
 	expect(service.getStatus().activeContextNamespace).toBe("default");
 	expect(captureContextExecution(Settings.instance).environment.XCSH_NAMESPACE).toBe("default");
-	expect(h.ctx.showStatus).toHaveBeenCalledWith("Namespace default · future turns", { dim: false });
+	expect(h.ctx.showStatus).not.toHaveBeenCalled();
 	expect(fs.readFileSync(join(directory, "contexts", "context-a.json"), "utf8")).toBe(saved);
 	expect(process.env.XCSH_NAMESPACE).toBe("ns-old");
 });
@@ -285,7 +312,7 @@ test("R1 R3 R8 explicit and guided namespace commands immediately refresh the st
 		expect(h.border()).toContain("tenant-a:default");
 		expect(h.border()).not.toContain("tenant-a:ns-old");
 		expect(service.getStatus().activeContextNamespace).toBe("default");
-		expect(h.ctx.showStatus).toHaveBeenCalledWith("Namespace default · future turns", { dim: false });
+		expect(h.ctx.showStatus).not.toHaveBeenCalled();
 		expect(fs.readFileSync(join(directory, "contexts", "context-a.json"), "utf8")).toBe(saved);
 		expect(fs.readFileSync(service.activeContextPath, "utf8")).toBe("context-a");
 	}
@@ -466,7 +493,29 @@ test("explicit activation is immediate and leaves saved files unchanged", async 
 	expect(service.getStatus().activeContextName).toBe("second");
 	expect(h.screens).toHaveLength(0);
 	expect(fs.readFileSync(join(directory, "contexts", "second.json"), "utf8")).toBe(before);
-	expect(h.ctx.showStatus).toHaveBeenCalledWith("Selected second · namespace default · Checking", { dim: false });
+	expect(h.ctx.showStatus).not.toHaveBeenCalled();
+	expect(h.ctx.updateEditorTopBorder).toHaveBeenCalled();
+});
+
+test("background validation reports one recovery action for the current failed selection", async () => {
+	const service = ContextService.instance;
+	const pending = Promise.withResolvers<Awaited<ReturnType<typeof service.validateToken>>>();
+	vi.spyOn(service, "validateToken").mockReturnValue(pending.promise);
+	await service.createContext({
+		name: "demo",
+		apiUrl: "https://demo.example.invalid",
+		apiToken: "fixture",
+		defaultNamespace: "test",
+	});
+	const h = harness([]);
+	await h.controller.handle({ name: "context", args: "demo", text: "/context demo" });
+	expect(h.ctx.showStatus).not.toHaveBeenCalled();
+	pending.resolve({ status: "auth_error", failureReason: "unauthorized" });
+	await pending.promise;
+	expect(h.ctx.showStatus).toHaveBeenCalledTimes(1);
+	expect(h.ctx.showStatus).toHaveBeenCalledWith(expect.stringMatching(/unauthorized.*context actions/i), {
+		dim: false,
+	});
 });
 
 test("documented context delete confirmation still requires Cancel-first review", async () => {
@@ -527,11 +576,10 @@ test("guided Platform setup offers saved contexts instead of reopening context c
 
 	expect(h.ctx.showStatus).toHaveBeenCalledWith(
 		[
-			"Platform setup requires an active context for this xcsh session.",
-			"Saved contexts:",
+			"Choose a connection",
 			"  /context activate alpha",
 			"  /context activate zeta",
-			"Run one command above. To add another context, run /context wizard.",
+			"/context wizard  Create a connection",
 		].join("\n"),
 	);
 	expect(h.ctx.editorContainer.addChild).not.toHaveBeenCalled();

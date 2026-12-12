@@ -230,7 +230,6 @@ async function runInteractiveMode(
 		: StartupContextGuidance.create(contextService, session.sessionManager.getCwd(), {
 				kind: startup.kind,
 				unavailable: startup.startupContextUnavailable,
-				validation: startup.startupContextValidation,
 			});
 	void startup.startupContextValidation?.then(() => {
 		if (session.isDisposing || contextService.getStatus().activationGeneration !== contextStatus.activationGeneration)

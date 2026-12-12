@@ -2,12 +2,7 @@ import { beforeAll, describe, expect, it } from "bun:test";
 import { visibleWidth } from "@f5-sales-demo/pi-tui";
 import { StartupContextGuidance } from "../src/modes/components/startup-context";
 import { initTheme } from "../src/modes/theme/theme";
-import type {
-	ContextChoiceListing,
-	ContextStatus,
-	ContextTarget,
-	TokenValidationResult,
-} from "../src/services/xcsh-context";
+import type { ContextChoiceListing, ContextStatus, ContextTarget } from "../src/services/xcsh-context";
 
 const unselected: ContextStatus = {
 	activeContextName: null,
@@ -48,9 +43,9 @@ function lines(status: ContextStatus, choices: ContextChoiceListing, options = {
 		.map(line => Bun.stripANSI(line).trim());
 }
 
-const choose = "Type /context to choose the tenant and credentials xcsh will use.";
-const setup = "Type /context wizard to set up your first connection.";
-const switchConnection = "Type /context to switch connections.";
+const choose = "/context  Choose a connection";
+const setup = "/context wizard  Create a connection";
+const switchConnection = "/context  Switch connections";
 
 describe("startup context guidance", () => {
 	it("shows five saved connections in picker order, with tenant and scope in aligned columns", () => {
@@ -66,8 +61,7 @@ describe("startup context guidance", () => {
 			choice.context!.apiUrl = `https://${tenants[i]}.console.ves.volterra.io`;
 		}
 		const output = lines(unselected, rows);
-		expect(output.slice(0, 3)).toEqual(["F5 Distributed Cloud", "Active context   None selected", ""]);
-		expect(output.slice(3, 9).map(row => row.split(/ {2,}/))).toEqual([
+		expect(output.slice(0, 6).map(row => row.split(/ {2,}/))).toEqual([
 			["Saved context", "Tenant", "Saved in"],
 			...rows.choices.map(({ target }, i) => [
 				target.name,
@@ -75,7 +69,7 @@ describe("startup context guidance", () => {
 				target.source === "local" ? "Project" : "Global",
 			]),
 		]);
-		expect(new Set(output.slice(3, 9).map(line => line.search(/Saved in|Project|Global/))).size).toBe(1);
+		expect(new Set(output.slice(0, 6).map(line => line.search(/Saved in|Project|Global/))).size).toBe(1);
 		expect(output.at(-1)).toBe(choose);
 	});
 
@@ -88,13 +82,13 @@ describe("startup context guidance", () => {
 		expect(output).not.toMatch(/example\.test|192\.0\.2|fixture|broken/);
 	});
 
-	it("identifies the active duplicate and shows only other saved contexts", () => {
-		const output = lines(selected, listing([demo, { ...demo, source: "global" }, staging]));
-		expect(output[1]).toMatch(/Active context +demo \(Project\) · connected/);
-		expect(output.join("\n")).toMatch(/Other saved contexts +Tenant +Saved in\ndemo +Unknown +Global\nstaging/);
-		expect(output.at(-1)).toBe(switchConnection);
-		expect(lines(selected, listing([demo])).join("\n")).not.toContain("Other saved contexts");
-	});
+	it.each(["unknown", "connected", "auth_error", "offline"] as const)(
+		"renders zero context lines with an applied context and auth status %s",
+		authStatus => {
+			const status = { ...selected, authStatus };
+			expect(lines(status, listing([demo, { ...demo, source: "global" }, staging], ["local"]))).toEqual([]);
+		},
+	);
 
 	for (const environment of [undefined, "partial", "complete"] as const) {
 		for (const unavailable of [false, true]) {
@@ -104,10 +98,10 @@ describe("startup context guidance", () => {
 					expect(output.includes("Saved selection unavailable")).toBe(unavailable);
 					if (environment) {
 						expect(output).toContain(
-							`F5 XC environment credentials ${environment === "partial" ? "incomplete" : "configured"}`,
+							environment === "partial" ? "Incomplete environment credentials" : "Using environment credentials",
 						);
 					}
-					expect(output.includes("No saved contexts yet")).toBe(!hasChoices);
+					if (!hasChoices && !environment && !unavailable) expect(output).toEqual([setup]);
 					if (!hasChoices && environment === "complete") expect(output.join("\n")).not.toContain("/context");
 					else
 						expect(output.at(-1)).toBe(
@@ -123,34 +117,17 @@ describe("startup context guidance", () => {
 		[["global"], "global contexts"],
 		[["local", "global"], "project and global contexts"],
 	] as const)("identifies unreadable directories %j before giving recovery guidance", (sources, location) => {
-		const output = lines(selected, listing([staging], [...sources]));
-		expect(output).toContain(`Cannot read ${location}`);
-		expect(output.at(-1)).toBe("Check directory access.");
-		expect(output.join("\n")).not.toMatch(/wizard|\/context|No saved contexts/);
-		expect(output[1]).toContain("connected");
+		const output = lines(unselected, listing([staging], [...sources]));
+		expect(output).toEqual([`Check read access to ${location}.`]);
 	});
 
-	it("updates validation and retires the complete block on activation change", async () => {
-		let status: ContextStatus = { ...selected, authStatus: "unknown" };
-		const validation = Promise.withResolvers<TokenValidationResult>();
-		const guidance = new StartupContextGuidance(() => status, status.activationGeneration, listing([demo]), {
-			validation: validation.promise,
-		});
-		const state = () => Bun.stripANSI(guidance.render(100)[1]).trim();
-		expect(state()).toEndWith("demo · checking");
-		validation.resolve({ status: "unknown" });
-		await validation.promise;
-		expect(state()).toEndWith("demo · not checked");
-		for (const [authStatus, label] of [
-			["connected", "connected"],
-			["auth_error", "credentials rejected"],
-			["offline", "validation failed"],
-			["unknown", "validation failed"],
-		] as const) {
-			status = { ...status, authStatus, authCheckedAt: 1 };
-			expect(state()).toEndWith(`demo · ${label}`);
-		}
-		status = { ...status, activationGeneration: 2 };
+	it("retires the picker hint when a saved context is applied", () => {
+		let status = unselected;
+		const guidance = new StartupContextGuidance(() => status, status.activationGeneration, listing([demo]), {});
+		expect(Bun.stripANSI(guidance.render(100).at(-1)!).trim()).toBe(choose);
+		status = { ...selected, activationGeneration: 2 };
+		expect(guidance.render(100)).toEqual([]);
+		status = { ...unselected, activationGeneration: 3 };
 		expect(guidance.render(100)).toEqual([]);
 	});
 
@@ -162,7 +139,7 @@ describe("startup context guidance", () => {
 		const narrow = lines(unselected, rows, {}, 28);
 		expect(narrow.join("\n")).toMatch(/界+… +Global/);
 		expect(narrow.join("\n")).not.toContain("Tenant");
-		expect(lines(unselected, rows, {}, 18)).toContain("2 saved contexts");
+		expect(lines(unselected, rows, {}, 18)[0]).toBe("2 saved contexts");
 		for (let width = 8; width <= 110; width++) {
 			for (const [choices, command] of [
 				[rows, "/context"],
