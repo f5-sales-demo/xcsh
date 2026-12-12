@@ -112,6 +112,33 @@ function harness(inputs: string[][], storedBorder = false) {
 	};
 }
 
+test("submitting a project completion applies the selected scope when a global name matches", async () => {
+	const service = ContextService.instance;
+	const global = {
+		name: "demo",
+		apiUrl: "https://global.example.invalid",
+		apiToken: "test",
+		defaultNamespace: "shared",
+	};
+	await service.createContext(global);
+	fs.mkdirSync(getLocalXCSHContextsDir(getProjectDir()), { recursive: true });
+	fs.writeFileSync(
+		getLocalXCSHContextPath("demo", getProjectDir()),
+		JSON.stringify({ ...global, defaultNamespace: "project" }),
+	);
+	const validate = vi.spyOn(service, "validateToken").mockResolvedValue({ status: "connected" });
+	const h = harness([]);
+	for (const [args, source, namespace] of [
+		["activate demo --source local", "local", "project"],
+		["demo", "global", "shared"],
+	] as const) {
+		await h.controller.handle({ name: "context", args, text: `/context ${args}` });
+		expect(service.activeTarget).toEqual({ name: "demo", source });
+		expect(service.getStatus().activeContextNamespace).toBe(namespace);
+	}
+	expect(validate).toHaveBeenCalledTimes(2);
+});
+
 test("refused namespace selection reports a normal status and leaves the controller usable", async () => {
 	const h = harness([]);
 	await expect(

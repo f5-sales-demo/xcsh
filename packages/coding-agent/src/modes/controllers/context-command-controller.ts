@@ -111,15 +111,17 @@ export class ContextCommandController {
 			void this.#handleWizard(tokens.slice(1));
 			return;
 		}
-		if (
-			sub === "activate" ||
-			sub === "-" ||
-			((await service.listContexts()).some(context => context.name === tokens[0]) && tokens.length === 1)
-		) {
-			const target =
-				sub === "-" ? undefined : { name: sub === "activate" ? tokens[1] : tokens[0], source: "global" as const };
-			return this.#activate(target, sub === "-");
+		if (sub === "activate") {
+			const [, name, flag, source] = tokens;
+			if (tokens.length === 2) return this.#activate({ name, source: "global" });
+			if (tokens.length === 4 && flag === "--source" && (source === "local" || source === "global"))
+				return this.#activate({ name, source });
+			this.#ctx.showError("Usage: /context activate <name> [--source local|global]");
+			return;
 		}
+		if (sub === "-") return this.#activate(undefined, true);
+		if (tokens.length === 1 && (await service.listContexts()).some(context => context.name === tokens[0]))
+			return this.#activate({ name: tokens[0], source: "global" });
 		if (
 			[
 				"rename",

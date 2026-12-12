@@ -323,35 +323,44 @@ const shutdownHandler = async (
 	}
 };
 
+function savedContextCompletions(service: ContextService, prefix: string, shorthand: boolean): AutocompleteItem[] {
+	const lower = prefix.toLowerCase();
+	const matches = (name: string) => name.toLowerCase().startsWith(lower);
+	const items: AutocompleteItem[] = [];
+	for (const { target, context } of service.inspectChoices(undefined, ["local"]).choices) {
+		if (!context || !matches(target.name)) continue;
+		const scoped = `${target.name} --source local`;
+		items.push({
+			value: shorthand ? `activate ${scoped} ` : scoped,
+			label: target.name,
+			description: `Project · ${context.apiUrl}`,
+		});
+	}
+	for (const name of service.listContextNamesForCompletion().filter(matches)) {
+		const hint = service.getContextHint(name);
+		const description = ["Global", hint?.apiUrl];
+		if (hint?.incompatible) description.push(`incompatible: v${hint.schemaVersion}`);
+		items.push({
+			value: shorthand ? (name === "-" ? "activate - " : `${name} `) : name,
+			label: name,
+			description: description.filter(Boolean).join(" · "),
+		});
+	}
+	return items;
+}
+
 const CONTEXT_SUBCOMMANDS: SubcommandDef[] = [
 	{ name: "edit", description: "Edit saved fields with masked credential replacement", usage: "[name]" },
 	{ name: "list", description: t("commands.context.sub.list.description") },
 	{
 		name: "activate",
 		description: t("commands.context.sub.activate.description"),
-		usage: "<name>",
+		usage: "<name> [--source local|global]",
 		getArgumentCompletions(prefix: string) {
 			if (prefix.includes(" ")) return null;
 			const svc = tryGetContextService();
-			if (!svc) return null;
-			const lower = prefix.toLowerCase();
-			const items = svc
-				.listContextNamesCached()
-				.filter(n => n.toLowerCase().startsWith(lower))
-				.map(n => {
-					const hint = svc.getContextHint(n);
-					const parts: string[] = [];
-					if (hint?.apiUrl) parts.push(hint.apiUrl);
-					if (hint?.incompatible && hint.schemaVersion !== undefined) {
-						parts.push(`incompatible: v${hint.schemaVersion}`);
-					}
-					return {
-						value: n,
-						label: n,
-						description: parts.length > 0 ? parts.join(" · ") : undefined,
-					};
-				});
-			return items.length > 0 ? items : null;
+			const items = svc && savedContextCompletions(svc, prefix, false);
+			return items?.length ? items : null;
 		},
 	},
 	{
@@ -364,7 +373,7 @@ const CONTEXT_SUBCOMMANDS: SubcommandDef[] = [
 			if (!svc) return null;
 			const lower = prefix.toLowerCase();
 			const items = svc
-				.listContextNamesCached()
+				.listContextNamesForCompletion()
 				.filter(n => n.toLowerCase().startsWith(lower))
 				.map(n => {
 					const hint = svc.getContextHint(n);
@@ -408,7 +417,7 @@ const CONTEXT_SUBCOMMANDS: SubcommandDef[] = [
 			if (!svc) return null;
 			const lower = prefix.toLowerCase();
 			const items = svc
-				.listContextNamesCached()
+				.listContextNamesForCompletion()
 				.filter(n => n.toLowerCase().startsWith(lower))
 				.map(n => ({ value: n, label: n }));
 			return items.length > 0 ? items : null;
@@ -454,7 +463,7 @@ const CONTEXT_SUBCOMMANDS: SubcommandDef[] = [
 			// there's no double-offer of the same token.
 			if (typedPositionalCount === 0) {
 				const lower = completingToken.toLowerCase();
-				for (const n of svc.listContextNamesCached()) {
+				for (const n of svc.listContextNamesForCompletion()) {
 					if (!n.toLowerCase().startsWith(lower)) continue;
 					const hint = svc.getContextHint(n);
 					items.push({
@@ -2164,7 +2173,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 				const sub = CONTEXT_SUBCOMMANDS.find(s => s.name === subName);
 				if (!sub) return null;
 				if (!sub.getArgumentCompletions && ["show", "edit", "delete", "link"].includes(subName)) {
-					const names = tryGetContextService()?.listContextNamesCached() ?? [];
+					const names = tryGetContextService()?.listContextNamesForCompletion() ?? [];
 					const [name = "", ...tail] = subPrefix.split(/\s+/);
 					if (tail.length)
 						return subName === "delete" && "--confirm".startsWith(tail.join(" "))
@@ -2191,15 +2200,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 			}[] = [];
 			const svc = tryGetContextService();
 			if (svc) {
-				for (const n of svc.listContextNamesCached()) {
-					if (!n.toLowerCase().startsWith(lower)) continue;
-					const hint = svc.getContextHint(n);
-					items.push({
-						value: `${n} `,
-						label: n,
-						description: `Context · global · ${hint?.apiUrl ?? ""}`,
-					});
-				}
+				items.push(...savedContextCompletions(svc, argumentPrefix, true));
 				if (svc.previousContextName && "-".startsWith(lower)) {
 					items.push({
 						value: "- ",

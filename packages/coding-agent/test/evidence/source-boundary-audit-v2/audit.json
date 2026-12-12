@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "0cff1355a8ed05081e17f796d586e569d1f0d9d4",
-  "fingerprint": "1a33c5918354ec558456533f649c5ac295a20ac13c82cd2d877773a0c958a150",
+  "revision": "339f28a8a0d749676b69a6c78b087d0078cbf3c3",
+  "fingerprint": "64c6680e6a095e1d337dfdc8fbc8cc74d3e1ece7103e87e97341acc73aac1a0b",
   "counts": {
     "total": 258,
     "components": 112,
@@ -7998,7 +7998,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "connections",
-      "sha256": "fed1cc32a925fe844c14167d2767f57640f92776adf0b36fc650f7100e1d2dd0",
+      "sha256": "aed976a682e008144630cb61befc2ac6bce6a13fe5eff36b14431eef425898f7",
       "exports": [
         "ContextCommandController"
       ],
@@ -10687,7 +10687,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "b8f5f23384cc3b879181f3561cc152659ba37b946cb33219bd7fe8bf243421fc",
+      "sha256": "0536752556de12a81d156c9020dee6fdbf714788be099728da95a59ec48166d7",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
