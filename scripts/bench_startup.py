@@ -54,19 +54,21 @@ class FixtureServer(http.server.ThreadingHTTPServer):
 class Fixture(http.server.BaseHTTPRequestHandler):
     """Serve a local model response and reject external proxy connections."""
 
+    server: FixtureServer
+
     def log_message(self, *args: object) -> None:
         """Keep request details out of benchmark output."""
 
-    def do_CONNECT(self) -> None:
+    def do_CONNECT(self) -> None:  # pylint: disable=invalid-name
         """Record an attempted external connection."""
         self.server.connections.append(self.path.split(":")[0])
         self.send_error(503)
 
-    def do_GET(self) -> None:
+    def do_GET(self) -> None:  # pylint: disable=invalid-name
         """Reject unconfigured catalog routes."""
         self.send_error(404)
 
-    def do_POST(self) -> None:
+    def do_POST(self) -> None:  # pylint: disable=invalid-name
         """Stream a synthetic assistant response."""
         self.rfile.read(int(self.headers.get("Content-Length", "0")))
         if self.path != "/v1/chat/completions":
@@ -91,8 +93,8 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         self.wfile.write(b"data: [DONE]\n\n")
 
 
-def replay(binary: Path, delay: int, root: Path, server: FixtureServer) -> dict:
-    """Run one isolated launch with a controlled collector delay."""
+def fixture_environment(root: Path, delay: int, port: int) -> dict[str, str]:
+    """Prepare tool stubs and a local model in an empty profile."""
     agent = root / "agent"
     bins = root / "bin"
     agent.mkdir()
@@ -117,7 +119,7 @@ def replay(binary: Path, delay: int, root: Path, server: FixtureServer) -> dict:
             'if [ "${0##*/}" = gcloud ]; then sleep "$REPLAY_DELAY"; fi\nexit 1\n'
         )
         probe.chmod(0o700)
-    endpoint = f"http://127.0.0.1:{server.server_port}"
+    endpoint = f"http://127.0.0.1:{port}"
     (agent / "models.yml").write_text(
         json.dumps(
             {
@@ -167,6 +169,12 @@ def replay(binary: Path, delay: int, root: Path, server: FixtureServer) -> dict:
         env[f"XDG_{kind}_{'DIR' if kind == 'RUNTIME' else 'HOME'}"] = str(
             root / kind.lower()
         )
+    return env
+
+
+def replay(binary: Path, delay: int, root: Path, server: FixtureServer) -> dict:
+    """Run one isolated launch with a controlled collector delay."""
+    env = fixture_environment(root, delay, server.server_port)
     server.requests.clear()
     server.connections.clear()
     master, slave = pty.openpty()
@@ -176,7 +184,7 @@ def replay(binary: Path, delay: int, root: Path, server: FixtureServer) -> dict:
         attrs[3] &= ~termios.ECHO
         termios.tcsetattr(slave, termios.TCSANOW, attrs)
         start = time.monotonic()
-        proc = subprocess.Popen(  # noqa: S603 - caller selects the exact executable under test
+        with subprocess.Popen(  # noqa: S603 - caller selects the exact executable under test
             [str(binary), "--no-session", "--extension", str(root / "collector.ts")],
             cwd=root,
             env=env,
@@ -184,34 +192,47 @@ def replay(binary: Path, delay: int, root: Path, server: FixtureServer) -> dict:
             stdout=slave,
             stderr=slave,
             start_new_session=True,
-        )
-        try:
-            return measure(proc, master, start, profile, probes, server)
-        finally:
-            if proc.poll() is None:
-                os.killpg(proc.pid, signal.SIGTERM)
-                try:
-                    proc.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                    proc.wait()
+        ) as proc:
+            try:
+                result = measure(proc, master, start, server)
+            finally:
+                if proc.poll() is None:
+                    os.killpg(proc.pid, signal.SIGTERM)
+                    try:
+                        proc.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                        proc.wait()
     finally:
         os.close(slave)
         os.close(master)
+    result["profile_marks_ms"] = {
+        label: float(at)
+        for at, label in re.findall(
+            r"^\s*([\d.]+) ms\s+\([^)]*\)\s+(.+)$",
+            (root / "profile").read_text(),
+            re.MULTILINE,
+        )
+    }
+    probes = root / "probes"
+    result["processes"] = (
+        dict(collections.Counter(probes.read_text().splitlines()))
+        if probes.exists()
+        else {}
+    )
+    return result
 
 
 def measure(
     proc: subprocess.Popen,
     master: int,
     start: float,
-    profile: Path,
-    probes: Path,
     server: FixtureServer,
 ) -> dict:
     """Measure rendered input, first request and first returned content."""
     raw = b""
-    sent = []
-    rendered = []
+    sent: list[float] = []
+    rendered: list[float] = []
     submitted = None
     while time.monotonic() - start < REPLAY_TIMEOUT:
         now = time.monotonic()
@@ -248,19 +269,13 @@ def measure(
     else:
         message = (
             f"replay timed out, keys sent={len(sent)}, drawn={len(rendered)}, "
-            f"editable marker={profile.exists()}, first requests={len(server.requests)}"
+            f"first requests={len(server.requests)}"
         )
         raise RuntimeError(message)
 
     def ms(seconds: float) -> float:
         return round(1000 * seconds, 1)
 
-    marks = {
-        label: float(at)
-        for at, label in re.findall(
-            r"^\s*([\d.]+) ms\s+\([^)]*\)\s+(.+)$", profile.read_text(), re.MULTILINE
-        )
-    }
     return {
         "editable_ms": ms(rendered[2] - start),
         "max_postpaint_key_ms": max(
@@ -268,11 +283,7 @@ def measure(
         ),
         "first_request_ms": ms(server.requests[0] - submitted),
         "first_turn_ms": ms(time.monotonic() - submitted),
-        "profile_marks_ms": marks,
         "keys": len(rendered),
-        "processes": dict(collections.Counter(probes.read_text().splitlines()))
-        if probes.exists()
-        else {},
         "proxy_hosts": sorted(set(server.connections)),
     }
 
@@ -286,7 +297,7 @@ def main() -> None:
     with FixtureServer(("127.0.0.1", 0), Fixture) as server:
         server.requests, server.connections = [], []
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        timings = {0: [], 3: []}
+        timings: dict[int, list[float]] = {0: [], 3: []}
         for pair in range(args.pairs):
             for delay in (0, 3) if pair % 2 == 0 else (3, 0):
                 with tempfile.TemporaryDirectory(prefix="xcsh-startup-") as scratch:
