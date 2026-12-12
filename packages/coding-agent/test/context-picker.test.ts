@@ -65,6 +65,12 @@ describe("context picker", () => {
 		expect(lines.length).toBeLessThanOrEqual(height);
 		for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(width);
 	});
+	it("opens an empty picker on the create action", () => {
+		const picker = new ContextPicker([], null, () => {});
+		const lines = Bun.stripANSI(picker.render(80).join("\n")).split("\n");
+		expect(lines.some(line => line.includes("Create context"))).toBe(true);
+		expect(lines.some(line => line.includes("No saved"))).toBe(false);
+	});
 	it("empty results offer creation and clearing; unavailable targets cannot activate", () => {
 		let result: unknown;
 		const picker = new ContextPicker(

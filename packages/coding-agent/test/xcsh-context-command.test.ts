@@ -278,11 +278,8 @@ describe("/context slash command handler", () => {
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: "activate staging", text: "/context activate staging" }, ctx);
 
-		expect(ctx.messages[0].type).toBe("status");
-		// Activation acknowledges selection without reporting configuration or authentication.
-		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
-		expect(plain).toContain("staging");
-		expect(plain).toContain("Selected staging");
+		expect(ctx.messages).toEqual([]);
+		expect(service.activeTarget?.name).toBe("staging");
 
 		const bashEnv = Settings.instance.get("bash.environment") as Record<string, string>;
 		expect(bashEnv.XCSH_API_URL).toBe(TEST_CONTEXT_2.apiUrl);
@@ -587,7 +584,7 @@ describe("/context slash command handler", () => {
 
 	// --- /context namespace ---
 
-	it("/context namespace switches namespace and shows confirmation", async () => {
+	it("/context namespace updates the prompt", async () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
@@ -600,10 +597,8 @@ describe("/context slash command handler", () => {
 			ctx,
 		);
 
-		expect(ctx.messages[0].type).toBe("status");
-		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
-		expect(plain).toContain("namespace");
-		expect(plain).toContain("other-ns");
+		expect(ctx.messages).toEqual([]);
+		expect(ctx.calls.invalidate).toBeGreaterThan(0);
 		expect(service.getStatus().activeContextNamespace).toBe("other-ns");
 	});
 
@@ -1184,8 +1179,7 @@ describe("/context slash command handler", () => {
 			ctx,
 		);
 
-		expect(ctx.messages.length).toBeGreaterThanOrEqual(1);
-		expect(ctx.messages[0].type).toBe("status");
+		expect(ctx.messages).toEqual([]);
 		expect(ctx.calls.invalidate).toBeGreaterThan(0);
 	});
 
@@ -1217,8 +1211,7 @@ describe("/context slash command handler", () => {
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: "-", text: "/context -" }, ctx);
 
-		expect(ctx.messages.length).toBeGreaterThanOrEqual(1);
-		expect(ctx.messages[0].type).toBe("status");
+		expect(ctx.messages).toEqual([]);
 		expect(service.getStatus().activeContextName).toBe(TEST_CONTEXT.name);
 		expect(ctx.calls.invalidate).toBeGreaterThan(0);
 	});

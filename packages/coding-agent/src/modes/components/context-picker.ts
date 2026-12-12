@@ -93,7 +93,7 @@ export class ContextPicker extends Container {
 				const label = `${clean(choice.target.name)} · ${choice.target.source}${active ? " · active" : ""}${suggested ? " · From an earlier session" : ""} · ${choice.error ? "unavailable" : "unchecked"} · ${clean(choice.context?.apiUrl ?? "")} · ${clean(choice.context?.defaultNamespace ?? "")}`;
 				return selectorCompactRow(label, identity(choice.target) === this.#selected, label);
 			}),
-			...(!filtered.length ? [selectorProse(this.choices.length ? "No matches" : "No saved contexts")] : []),
+			...(!filtered.length && this.#search.getValue() ? [selectorProse("No matches")] : []),
 			...["Create context", "Manage contexts", ...(this.#search.getValue() ? ["Clear search"] : [])].map(
 				(label, index) => selectorCompactRow(label, ["create", "manage", "clear"][index] === this.#selected),
 			),

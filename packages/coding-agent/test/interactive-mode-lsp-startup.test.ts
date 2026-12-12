@@ -244,7 +244,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		Settings.instance.override("startup.quiet", true);
 		await mode.init(contextGuidance());
 		expect(render()).not.toContain("xcsh vtest");
-		expect(render()).not.toContain("F5 Distributed Cloud");
+		expect(render()).not.toContain("/context");
 		Reflect.set(session.state, "model", undefined);
 		expect(render()).not.toContain("to use AI features");
 	});
@@ -266,9 +266,9 @@ describe("InteractiveMode welcome banner status checks", () => {
 				const inspect = vi.spyOn(service, "inspectChoices");
 				const guidance = StartupContextGuidance.create(service, tempDir.path(), { kind });
 				expect(inspect).not.toHaveBeenCalled();
+				expect(guidance).toBeUndefined();
 				await mode.init(guidance);
 				expect(render()).toContain("xcsh vtest");
-				expect(render()).not.toMatch(/F5 Distributed Cloud|Active context|Saved context|Type \/context/);
 			},
 		);
 	}

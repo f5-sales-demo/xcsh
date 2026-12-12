@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "339f28a8a0d749676b69a6c78b087d0078cbf3c3",
-  "fingerprint": "64c6680e6a095e1d337dfdc8fbc8cc74d3e1ece7103e87e97341acc73aac1a0b",
+  "revision": "29550350d379a437a61c4d8bc8f7c009173eb82b",
+  "fingerprint": "61441d885ba31b81b9a62fad6ead621ee9f3a348749bf0c6e877a2d60815c88f",
   "counts": {
     "total": 258,
     "components": 112,
@@ -3960,7 +3960,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "connections",
-      "sha256": "423841cea7d19ff90d5fd562acf03e3f36333009aed25945cc7c80f9aa8b6c88",
+      "sha256": "abfdc07a59537958174d410b4f74bad3ceedfcff0a691d10ad1a38472b936ee5",
       "exports": [
         "ContextInput",
         "ContextMenu",
@@ -7998,7 +7998,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "connections",
-      "sha256": "aed976a682e008144630cb61befc2ac6bce6a13fe5eff36b14431eef425898f7",
+      "sha256": "351dad0282eab2713b2266a4ad85a25e70f1c457acf136247f4cd8b0eeae2395",
       "exports": [
         "ContextCommandController"
       ],

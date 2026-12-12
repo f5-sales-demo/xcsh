@@ -118,9 +118,7 @@ describe("startup context guidance", () => {
 		[["local", "global"], "project and global contexts"],
 	] as const)("identifies unreadable directories %j before giving recovery guidance", (sources, location) => {
 		const output = lines(unselected, listing([staging], [...sources]));
-		expect(output).toContain(`Cannot read ${location}`);
-		expect(output.at(-1)).toBe("Check directory access.");
-		expect(output.join("\n")).not.toMatch(/wizard|\/context|No saved contexts/);
+		expect(output).toEqual([`Cannot read ${location}`, "Check directory access."]);
 	});
 
 	it("retires the picker hint when a saved context is applied", () => {

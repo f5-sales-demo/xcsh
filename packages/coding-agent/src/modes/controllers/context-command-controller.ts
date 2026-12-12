@@ -305,29 +305,29 @@ export class ContextCommandController {
 						?.getStorage()
 						?.recordDirectoryContext(cwd, directoryContext(active, context));
 				} catch {
-					this.#ctx.showStatus("Context selected. Could not remember it for this directory.");
+					this.#ctx.showStatus("Could not remember this context for the directory.");
 				}
 			}
 			const generation = service.getStatus().activationGeneration;
 			const currentWork = this.#ctx.session?.currentWorkContextName;
 			if (currentWork && currentWork !== context.name)
 				this.#ctx.showStatus(`Current work: ${currentWork} · Next turn: ${context.name}`);
-			this.#ctx.showStatus(
-				`Selected ${context.name} · namespace ${service.getStatus().activeContextNamespace} · Checking`,
-				{ dim: false },
-			);
 			this.#ctx.statusLine?.invalidate();
 			this.#ctx.updateEditorTopBorder?.();
 			this.#invalidateIntegrations();
 			void service.validateToken({ timeoutMs: 5000 }).then(result => {
 				if (service.getStatus().activationGeneration !== generation) return;
-				this.#ctx.showStatus(
-					result.status === "connected"
-						? `Connected · ${context.name}`
-						: `Selected ${context.name} · ${result.failureReason ?? "connection unavailable"}. Open context actions to validate or edit credentials.`,
-					{ dim: false },
-				);
+				if (result.status !== "connected") {
+					const reason = result.failureReason?.replaceAll("_", " ") ?? "connection unavailable";
+					this.#ctx.showStatus(
+						`Validation failed (${reason}). Open context actions to validate or edit credentials.`,
+						{
+							dim: false,
+						},
+					);
+				}
 				this.#ctx.statusLine?.invalidate();
+				this.#ctx.updateEditorTopBorder?.();
 				this.#ctx.ui.requestRender();
 			});
 		} catch (error) {
@@ -470,7 +470,7 @@ export class ContextCommandController {
 		}
 		this.#ctx.statusLine?.invalidate();
 		this.#ctx.updateEditorTopBorder?.();
-		this.#ctx.showStatus(`Namespace ${service.getStatus().activeContextNamespace} · future turns`, { dim: false });
+		this.#ctx.ui.requestRender();
 	}
 	async #guided(sub: string, args: string[] = [], selected?: ContextTarget): Promise<void> {
 		const service = await ContextService.getOrInit();
