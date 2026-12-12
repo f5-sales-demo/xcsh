@@ -157,6 +157,7 @@ test("a single published CVE Numbering Authority alias resolves, while an unrela
 	});
 	expect((await resolveNickname("Alias", sources, lookup("Issue also called Alias"))).cve).toBe(cve);
 	expect((await resolveNickname("Alias", sources, lookup("Different vulnerability"))).cve).toBeUndefined();
+	expect((await resolveNickname("Alias", sources, lookup("AliasTwo vulnerability"))).cve).toBeUndefined();
 });
 
 test("verify deployment only for a reporting application site at the exact successful catalog version", async () => {
