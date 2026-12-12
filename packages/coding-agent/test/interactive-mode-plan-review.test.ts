@@ -9,6 +9,7 @@ import { TempDir } from "@f5-sales-demo/pi-utils";
 import { Type } from "@sinclair/typebox";
 import { ModelRegistry } from "../src/config/model-registry";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
+import { AssistantMessageComponent } from "../src/modes/components/assistant-message";
 import { EventController } from "../src/modes/controllers/event-controller";
 import { InteractiveMode } from "../src/modes/interactive-mode";
 import { initTheme } from "../src/modes/theme/theme";
@@ -25,6 +26,7 @@ describe("InteractiveMode plan review rendering", () => {
 	let session: AgentSession;
 	let mode: InteractiveMode;
 	let toolRegistry: Map<string, AgentTool>;
+	let proposalTokens: number;
 
 	beforeAll(() => {
 		initTheme();
@@ -43,6 +45,7 @@ describe("InteractiveMode plan review rendering", () => {
 		}
 
 		toolRegistry = new Map();
+		proposalTokens = 0;
 		session = new AgentSession({
 			agent: new Agent({
 				getApiKey: () => "test-key",
@@ -95,7 +98,9 @@ describe("InteractiveMode plan review rendering", () => {
 	}
 
 	function answer(markdown: string): AssistantMessage {
-		return assistant([{ type: "text", text: `<proposed_plan>\n${markdown}\n</proposed_plan>` }]);
+		const message = assistant([{ type: "text", text: `<proposed_plan>\n${markdown}\n</proposed_plan>` }]);
+		message.usage.totalTokens = proposalTokens;
+		return message;
 	}
 
 	function complete(message: AssistantMessage): AssistantMessageEventStream {
@@ -139,65 +144,111 @@ describe("InteractiveMode plan review rendering", () => {
 		return { plan, selector };
 	}
 
-	const labels = ["Yes, implement this plan", "Yes, clear context and implement", "No, stay in Plan mode"];
-	const explanations = [
-		"Switch to Default and start coding",
-		"Start a fresh thread (current context: 13% used)",
-		"Continue planning with the model",
-	];
+	function plain(lines: string[]): string[] {
+		return lines.map(line => Bun.stripANSI(line).trimEnd());
+	}
 
-	it("uses the Codex copy and adapts the explanations to the terminal width", async () => {
+	it("renders the reference picker at 80 columns and keeps every description at 44", async () => {
 		await mode.handlePlanModeCommand();
-		const usage = vi.spyOn(session, "getContextUsage").mockReturnValue({
-			percent: 12.6,
-			tokens: 126,
-			contextWindow: 1000,
+		proposalTokens = 90_000;
+		session.agent.setModel({
+			...session.model!,
+			contextWindow: 100_000,
+			effectiveContextWindow: undefined,
 		});
 		const { selector } = await showReview("Write report.json");
-		usage.mockReturnValue(undefined);
-
-		const wide = selector.render(100).map(line => Bun.stripANSI(line));
-		expect(wide).toHaveLength(8);
-		expect(wide.join("\n")).toContain("Implement this plan?");
-		for (const [index, label] of labels.entries()) {
-			expect(wide.find(line => line.includes(label))).toContain(explanations[index]);
-		}
-		expect(wide.join("\n")).toContain("Up/Down: move · Enter: select · Esc: close");
-		expect(wide.join("\n")).not.toMatch(/Choose an option|\d+ of \d+|│\s*>\s*│/);
-
+		expect(plain(selector.render(80))).toEqual([
+			"  Implement this plan?",
+			"",
+			"",
+			"› 1. Yes, implement this plan          Switch to Default and start coding",
+			"  2. Yes, clear context and implement  Start a fresh thread (current context:",
+			"                                       89% used)",
+			"  3. No, stay in Plan mode             Continue planning with the model",
+			"",
+			"  enter select · esc back",
+		]);
+		const narrow = selector.render(44);
+		expect(narrow.every(line => visibleWidth(line) <= 44)).toBe(true);
+		const descriptions = plain(narrow)
+			.slice(3, -2)
+			.map(line => line.slice(28).trim())
+			.filter(Boolean)
+			.join(" ");
+		expect(descriptions).toBe(
+			"Switch to Default and start coding Start a fresh thread (current context: 89% used) Continue planning with the model",
+		);
+		selector.handleInput?.("\x1b[A");
+		expect(plain(selector.render(80))[6]).toStartWith("› 3.");
 		selector.handleInput?.("\x1b[B");
-		const narrowFrame = selector.render(42);
-		const narrow = narrowFrame.map(line => Bun.stripANSI(line).replace(/^│|│$/g, "").trim());
-		for (const label of labels) expect(narrow.some(line => line.endsWith(label))).toBe(true);
-		const selection = narrow.findIndex(line => line.endsWith(labels[1]));
-		expect(narrow.slice(selection + 1, selection + 3).join(" ")).toBe(explanations[1]);
-		expect(narrowFrame[selection]).toMatch(/\x1b\[(48;|10[0-7]m|4[0-7]m)/);
-		expect(narrow[selection + 3]).toBe(labels[2]);
-		const text = narrow.join("\n");
-		expect(text).not.toContain(explanations[0]);
-		expect(text).not.toContain(explanations[2]);
-		expect(text).toContain("Enter: select");
-		expect(text).toContain("Esc: close");
-		expect(narrowFrame.every(line => visibleWidth(line) <= 42)).toBe(true);
-		selector.handleInput?.("\x1b");
+		expect(plain(selector.render(80))[3]).toStartWith("› 1.");
+		selector.handleInput?.("\x03");
+		await Bun.sleep(0);
+		expect(mode.editorContainer.children[0]).toBe(mode.editor);
+		expect(mode.getRemoteCollaborationMode()).toBe("plan");
 	});
 
-	it.each([undefined, null, Number.NaN, Infinity, -1, 101])(
-		"shows the fallback when context usage is %s",
-		async percent => {
+	it.each([
+		[0, 0, "Fresh thread with this plan"],
+		[12_100, 1_000_000, "Fresh thread with this plan"],
+		[123_000, 0, "Start a fresh thread (current context: 123K used)"],
+		[200_000, 100_000, "Start a fresh thread (current context: 100% used)"],
+	] as const)(
+		"formats proposal context used with %s tokens and a %s token window",
+		async (tokens, contextWindow, copy) => {
 			await mode.handlePlanModeCommand();
-			vi.spyOn(session, "getContextUsage").mockReturnValue(
-				percent === undefined ? undefined : { percent, tokens: null, contextWindow: 1000 },
-			);
+			proposalTokens = tokens;
+			session.agent.setModel({
+				...session.model!,
+				contextWindow,
+				effectiveContextWindow: undefined,
+			});
 			const { selector } = await showReview("Write report.json");
-			const line = selector
-				.render(100)
-				.map(value => Bun.stripANSI(value))
-				.find(value => value.includes(labels[1]));
-			expect(line?.trimEnd()).toMatch(/Fresh thread with this plan\s*│$/);
-			selector.handleInput?.("\x1b");
+			expect(plain(selector.render(146)).find(line => line.includes("2. Yes"))).toEndWith(copy);
+			selector.handleInput?.("3");
+			await Bun.sleep(0);
+			expect(mode.editorContainer.children[0]).toBe(mode.editor);
+			expect(mode.getRemoteCollaborationMode()).toBe("plan");
 		},
 	);
+
+	it("keeps the proposed plan between assistant prose during streaming and replay", () => {
+		const before = "Before the proposal.";
+		const after = "After the proposal.";
+		const markdown =
+			"# Fixture plan\n\nInspect the input and write the requested acceptance file. This sentence is deliberately long enough to wrap in a narrow pane.\n\n1. Verify the result.\n\n| File | Contents |\n| --- | --- |\n| accepted.txt | fixture applied |\n\n```text\nfixture applied\n```";
+		const source = `${before}\n\n<proposed_plan>\n${markdown}\n</proposed_plan>\n\n${after}`;
+		const live = new AssistantMessageComponent();
+		for (const length of [before.length + 7, source.indexOf("\n</proposed_plan>") + 10, source.length]) {
+			live.updateContent(assistant([{ type: "text", text: source.slice(0, length) }]), true);
+			expect(plain(live.render(44)).join("\n")).not.toMatch(/<\/?pro/);
+		}
+		const resumed = new AssistantMessageComponent(assistant([{ type: "text", text: source }]));
+		const narrow = live.render(44);
+		const wide = live.render(146);
+		expect(narrow).toEqual(resumed.render(44));
+		expect(wide).toEqual(resumed.render(146));
+		expect(narrow.length).toBeGreaterThan(wide.length);
+		for (const lines of [narrow, wide]) {
+			const text = plain(lines);
+			const header = text.indexOf("• Proposed Plan");
+			expect(text.filter(line => line === "• Proposed Plan")).toHaveLength(1);
+			expect(text[header - 2]).toBe(before);
+			expect(text.slice(header + 1, header + 4)).toEqual(["", "", "  # Fixture plan"]);
+			expect(lines[header + 2]).toMatch(/\x1b\[(48;|10[0-7]m|4[0-7]m)/);
+			expect(text).toContain("  1. Verify the result.");
+			expect(text).toContain("  fixture applied");
+			expect(text.at(-1)).toBe(after);
+		}
+	});
+
+	it("keeps literal proposal tags inside fenced assistant code", () => {
+		const source = "```xml\n<proposed_plan>\nexample\n</proposed_plan>\n```";
+		const component = new AssistantMessageComponent(assistant([{ type: "text", text: source }]));
+		const text = plain(component.render(80)).join("\n");
+		expect(text).toContain("<proposed_plan>");
+		expect(text).not.toContain("Proposed Plan");
+	});
 
 	it("selects Plan on every /plan invocation", async () => {
 		await mode.handlePlanModeCommand();

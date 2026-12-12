@@ -47,6 +47,10 @@ export interface GutterConfig {
 	activeIntervalMs?: number;
 }
 
+type GutterContent = Component & {
+	renderWithGutter?(width: number, innerWidth: number, applyGutter: (lines: string[]) => string[]): string[];
+};
+
 type GutterState = "active" | "done";
 type GutterOutcome = "success" | "error" | "warning";
 
@@ -55,7 +59,7 @@ type GutterOutcome = "success" | "error" | "warning";
  * to every rendered line. The first line shows an indicator (optionally animated),
  * continuation lines show 2 spaces.
  */
-export class GutterBlock<T extends Component> implements Component {
+export class GutterBlock<T extends GutterContent> implements Component {
 	#child: T;
 	#config: GutterConfig;
 	#state: GutterState;
@@ -122,8 +126,14 @@ export class GutterBlock<T extends Component> implements Component {
 	}
 
 	render(width: number): string[] {
-		const childLines = this.#child.render(Math.max(1, width - GUTTER_WIDTH));
+		const innerWidth = Math.max(1, width - GUTTER_WIDTH);
+		if (this.#child.renderWithGutter) {
+			return this.#child.renderWithGutter(width, innerWidth, lines => this.#applyGutter(lines));
+		}
+		return this.#applyGutter(this.#child.render(innerWidth));
+	}
 
+	#applyGutter(childLines: string[]): string[] {
 		if (childLines.length === 0) {
 			return [];
 		}

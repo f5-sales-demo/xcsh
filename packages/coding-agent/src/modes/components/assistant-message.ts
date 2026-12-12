@@ -5,6 +5,7 @@ import { settings } from "../../config/settings";
 import { hasPendingMermaid, mermaidThemeSignature, prerenderMermaid } from "../../modes/theme/mermaid-cache";
 import { getMarkdownTheme, theme } from "../../modes/theme/theme";
 import { resolveImageOptions } from "../../tools/render-utils";
+import { PlanPreviewComponent, splitProposedPlan } from "./plan-preview";
 
 /**
  * Component that renders a complete assistant message
@@ -12,6 +13,7 @@ import { resolveImageOptions } from "../../tools/render-utils";
 export class AssistantMessageComponent extends Container {
 	#contentContainer: Container;
 	#lastMessage?: AssistantMessage;
+	#streaming = false;
 	#prerenderInFlight = false;
 	#toolImagesByCallId = new Map<string, ImageContent[]>();
 	#usageInfo?: Usage;
@@ -35,7 +37,7 @@ export class AssistantMessageComponent extends Container {
 	override invalidate(): void {
 		super.invalidate();
 		if (this.#lastMessage) {
-			this.updateContent(this.#lastMessage);
+			this.updateContent(this.#lastMessage, this.#streaming);
 		}
 	}
 
@@ -52,14 +54,14 @@ export class AssistantMessageComponent extends Container {
 			this.#toolImagesByCallId.set(toolCallId, validImages);
 		}
 		if (this.#lastMessage) {
-			this.updateContent(this.#lastMessage);
+			this.updateContent(this.#lastMessage, this.#streaming);
 		}
 	}
 
 	setUsageInfo(usage: Usage): void {
 		this.#usageInfo = usage;
 		if (this.#lastMessage) {
-			this.updateContent(this.#lastMessage);
+			this.updateContent(this.#lastMessage, this.#streaming);
 		}
 	}
 
@@ -114,8 +116,45 @@ export class AssistantMessageComponent extends Container {
 		})();
 	}
 
-	updateContent(message: AssistantMessage): void {
+	#addProse(text: string): void {
+		if (!text.trim()) return;
+		this.#contentContainer.addChild(
+			new Markdown(text.trim(), 0, 0, getMarkdownTheme(), undefined, {
+				codeBlockIndent: 2,
+				mediaOptions: this.markdownMediaOptions,
+				linkBasePath: getProjectDir(),
+			}),
+		);
+	}
+
+	renderWithGutter(width: number, innerWidth: number, applyGutter: (lines: string[]) => string[]): string[] {
+		return this.#renderBlocks(width, innerWidth, applyGutter);
+	}
+
+	override render(width: number): string[] {
+		return this.#renderBlocks(width, width, lines => lines);
+	}
+
+	#renderBlocks(width: number, innerWidth: number, applyGutter: (lines: string[]) => string[]): string[] {
+		const result: string[] = [];
+		let ordinaryLines: string[] = [];
+		for (const child of this.#contentContainer.children) {
+			if (child instanceof PlanPreviewComponent) {
+				if (ordinaryLines.some(line => Bun.stripANSI(line).trim())) ordinaryLines.push("");
+				result.push(...applyGutter(ordinaryLines), ...child.render(width), "");
+				ordinaryLines = [];
+			} else {
+				ordinaryLines.push(...child.render(innerWidth));
+			}
+		}
+		if (ordinaryLines.length) result.push(...applyGutter(ordinaryLines));
+		else if (result.length) result.pop();
+		return result;
+	}
+
+	updateContent(message: AssistantMessage, streaming = false): void {
 		this.#lastMessage = message;
+		this.#streaming = streaming;
 
 		// Clear content container
 		this.#contentContainer.clear();
@@ -134,16 +173,21 @@ export class AssistantMessageComponent extends Container {
 		// Render content in order
 		for (let i = 0; i < message.content.length; i++) {
 			const content = message.content[i];
-			if (content.type === "text" && content.text.trim()) {
-				// Assistant text messages with no background - trim the text
-				// Set paddingY=0 to avoid extra spacing before tool executions
-				this.#contentContainer.addChild(
-					new Markdown(content.text.trim(), 0, 0, getMarkdownTheme(), undefined, {
-						codeBlockIndent: 2,
-						mediaOptions: this.markdownMediaOptions,
-						linkBasePath: getProjectDir(),
-					}),
-				);
+			if (content.type === "text") {
+				const parts = [content.text];
+				while (message.content[i + 1]?.type === "text") {
+					const part = message.content[++i];
+					if (part.type === "text") parts.push(part.text);
+				}
+				const blocks = splitProposedPlan(parts.join("\n"), streaming);
+				if (!blocks) {
+					for (const part of parts) this.#addProse(part);
+				} else {
+					for (const block of blocks) {
+						if (block.kind === "plan") this.#contentContainer.addChild(new PlanPreviewComponent(block.markdown));
+						else this.#addProse(block.markdown);
+					}
+				}
 			} else if (content.type === "thinking" && content.thinking.trim()) {
 				// Add spacing only when another visible assistant content block follows.
 				// This avoids a superfluous blank line before separately-rendered tool execution blocks.

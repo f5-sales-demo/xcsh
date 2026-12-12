@@ -50,7 +50,7 @@
       "policy": "wrap",
       "detailView": true,
       "reproductionWidth": 40,
-      "fixture": "Synthetic long ANSI/Unicode prose with caf\u00e9 \u6771\u4eac and end markers.",
+      "fixture": "Synthetic long ANSI/Unicode prose with café 東京 and end markers.",
       "status": "verified",
       "issue": "#4577",
       "tests": [
@@ -65,22 +65,21 @@
       "surface": "static plan previews",
       "source": "packages/coding-agent/src/modes/components/plan-preview.ts",
       "sinks": [
-        "selectorTranscriptFrame",
-        "selectorProse"
+        "truncateToWidth"
       ],
       "category": "prose",
       "policy": "wrap",
       "detailView": true,
       "reproductionWidth": 40,
-      "fixture": "Synthetic long ANSI/Unicode prose with caf\u00e9 \u6771\u4eac and end markers.",
+      "fixture": "Proposed plan Markdown with headings, lists, a table, a code block, and surrounding prose.",
       "status": "verified",
-      "issue": "#4577",
+      "issue": "#5528",
       "tests": [
-        "packages/coding-agent/test/searchable-select-list.test.ts",
-        "packages/coding-agent/test/transcript-prose-readability.test.ts"
+        "packages/coding-agent/test/transcript-prose-readability.test.ts",
+        "packages/coding-agent/test/interactive-mode-plan-review.test.ts"
       ],
-      "terminalUat": "pass: 40x24 xterm through real ProcessTerminal/TUI; static wrapped notice preserves word0 and PURPOSE-BEGIN in scrollback and word59/PROSE-END at bottom; source 3281dcab1 with #4577 working changes; v22.4.3",
-      "mergedPr": "#4584"
+      "terminalUat": "Herdr reference and release acceptance tracked in #5528.",
+      "mergedPr": "Tracked in #5528"
     },
     {
       "id": "complete-transcript-notice",
@@ -95,7 +94,7 @@
       "policy": "truncate-with-full-detail",
       "detailView": true,
       "reproductionWidth": 40,
-      "fixture": "Synthetic long ANSI/Unicode prose with caf\u00e9 \u6771\u4eac and end markers.",
+      "fixture": "Synthetic long ANSI/Unicode prose with café 東京 and end markers.",
       "status": "verified",
       "issue": "#4577",
       "tests": [
@@ -117,7 +116,7 @@
       "policy": "wrap",
       "detailView": true,
       "reproductionWidth": 40,
-      "fixture": "Synthetic long ANSI/Unicode prose with caf\u00e9 \u6771\u4eac and end markers.",
+      "fixture": "Synthetic long ANSI/Unicode prose with café 東京 and end markers.",
       "status": "verified",
       "issue": "#4577",
       "tests": [
@@ -140,7 +139,7 @@
       "policy": "truncate-with-full-detail",
       "detailView": true,
       "reproductionWidth": 40,
-      "fixture": "Synthetic long ANSI/Unicode prose with caf\u00e9 \u6771\u4eac and end markers.",
+      "fixture": "Synthetic long ANSI/Unicode prose with café 東京 and end markers.",
       "status": "verified",
       "issue": "#4577",
       "tests": [
@@ -161,7 +160,7 @@
       "category": "prose",
       "policy": "wrap",
       "reproductionWidth": 40,
-      "fixture": "Synthetic long authentication guidance with caf\u00e9, \u6771\u4eac, and ANSI emphasis.",
+      "fixture": "Synthetic long authentication guidance with café, 東京, and ANSI emphasis.",
       "status": "verified",
       "issue": "#4337",
       "tests": [
@@ -185,7 +184,7 @@
       "policy": "truncate-with-full-detail",
       "detailView": true,
       "reproductionWidth": 40,
-      "fixture": "synthetic-provider/very-long-model-selector with caf\u00e9 \u6771\u4eac description and ANSI status",
+      "fixture": "synthetic-provider/very-long-model-selector with café 東京 description and ANSI status",
       "status": "verified",
       "issue": "#4338",
       "tests": [
@@ -210,7 +209,7 @@
       "policy": "truncate-with-full-detail",
       "detailView": true,
       "reproductionWidth": 40,
-      "fixture": "Synthetic long selected label plus wrapped caf\u00e9 \u6771\u4eac detail text with ANSI emphasis.",
+      "fixture": "Synthetic long selected label plus wrapped café 東京 detail text with ANSI emphasis.",
       "status": "verified",
       "issue": "#4577",
       "tests": [
@@ -231,7 +230,7 @@
       "policy": "truncate-with-full-detail",
       "detailView": true,
       "reproductionWidth": 40,
-      "fixture": "Synthetic long completion label and caf\u00e9 \u6771\u4eac description with ANSI emphasis.",
+      "fixture": "Synthetic long completion label and café 東京 description with ANSI emphasis.",
       "status": "verified",
       "issue": "#4340",
       "tests": [
@@ -250,7 +249,7 @@
       "category": "compact status or label",
       "policy": "intentionally-compact",
       "reproductionWidth": 24,
-      "fixture": "Synthetic compact status identifier caf\u00e9-\u6771\u4eac-with-ANSI.",
+      "fixture": "Synthetic compact status identifier café-東京-with-ANSI.",
       "status": "verified",
       "issue": "#4339",
       "tests": [
@@ -294,7 +293,7 @@
       "policy": "truncate-with-full-detail",
       "detailView": true,
       "reproductionWidth": 40,
-      "fixture": "Synthetic long session title, identifier, path, and first message with caf\u00e9 \u6771\u4eac and ANSI emphasis.",
+      "fixture": "Synthetic long session title, identifier, path, and first message with café 東京 and ANSI emphasis.",
       "status": "verified",
       "issue": "#4364",
       "tests": [
@@ -348,21 +347,19 @@
       "surface": "terminal plan review",
       "source": "packages/coding-agent/src/modes/components/plan-review.ts",
       "sinks": [
-        "selectorFrame",
-        "selectorRow",
-        "selectorCompactRow"
+        "truncateToWidth"
       ],
       "category": "prose",
       "policy": "wrap",
-      "reproductionWidth": 42,
-      "fixture": "Plan actions with 13% context usage and keyboard hints.",
+      "reproductionWidth": 44,
+      "fixture": "Numbered actions with 89% context usage, aligned descriptions, and keyboard shortcuts.",
       "status": "verified",
-      "issue": "#5479",
+      "issue": "#5528",
       "tests": [
         "test/interactive-mode-plan-review.test.ts"
       ],
-      "terminalUat": "Published Herdr verification tracked in #5479",
-      "mergedPr": "Tracked in #5479"
+      "terminalUat": "Herdr reference and release acceptance tracked in #5528.",
+      "mergedPr": "Tracked in #5528"
     },
     {
       "id": "selector-surfaces",
@@ -382,7 +379,7 @@
       "policy": "truncate-with-full-detail",
       "detailView": false,
       "reproductionWidth": 40,
-      "fixture": "Synthetic long selected value and caf\u00e9 \u6771\u4eac explanatory detail with ANSI emphasis.",
+      "fixture": "Synthetic long selected value and café 東京 explanatory detail with ANSI emphasis.",
       "status": "finding-open",
       "issue": "#4336",
       "tests": [

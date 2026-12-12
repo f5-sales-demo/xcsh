@@ -1,14 +1,14 @@
 {
   "version": 1,
   "ledgerSha256": [
-    "3b6d5af3",
-    "f5f00b5c",
-    "821c0d29",
-    "e4b9a169",
-    "99cc49b6",
-    "f18c0a62",
-    "acfd65fa",
-    "baa45bee"
+    "03adc18b",
+    "faa679f8",
+    "75d2253e",
+    "a3788337",
+    "b912ccf3",
+    "e5d4373f",
+    "381750a5",
+    "b70375a4"
   ],
   "sourceSha256": {
     "packages/coding-agent/src/autoresearch/dashboard.ts": [
@@ -282,24 +282,24 @@
       "c8eef604"
     ],
     "packages/coding-agent/src/modes/components/plan-preview.ts": [
-      "40484c69",
-      "4572f2b7",
-      "9d40bc6e",
-      "94668f38",
-      "2775bbda",
-      "280f3ede",
-      "be3b8205",
-      "e8fc0c67"
+      "113c2efe",
+      "16fb412e",
+      "6058b507",
+      "642a5c4a",
+      "9c56690e",
+      "60e13d29",
+      "da008fe7",
+      "dbf2d821"
     ],
     "packages/coding-agent/src/modes/components/plan-review.ts": [
-      "6cf69f29",
-      "d3a9d200",
-      "91a2c32c",
-      "ac7d3f7e",
-      "9ccca6b5",
-      "c5c3569b",
-      "a9e9514b",
-      "b036aa06"
+      "b615e088",
+      "3365bb21",
+      "cc8f854b",
+      "408b1fb8",
+      "41db417d",
+      "4b171e1b",
+      "7a159243",
+      "117c08a7"
     ],
     "packages/coding-agent/src/modes/components/plugin-settings.ts": [
       "76282665",
@@ -712,14 +712,14 @@
       "2ab0e7a5"
     ],
     "packages/tui/src/components/markdown.ts": [
-      "a7e0aa54",
-      "1fe9e4bd",
-      "7abe97ee",
-      "8530e18b",
-      "4a42a89b",
-      "54ebbf11",
-      "006833ae",
-      "35f7ea67"
+      "4581f8ff",
+      "8ed6a4bb",
+      "21f42785",
+      "14ba813b",
+      "f209694c",
+      "fc06429e",
+      "a2f45f15",
+      "1d0f1405"
     ],
     "packages/tui/src/components/select-list.ts": [
       "c2e1171d",
@@ -1491,44 +1491,20 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/plan-preview.ts",
-      "line": 14,
-      "sink": "selectorTranscriptFrame",
-      "entry": "complete-plan-preview"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/plan-preview.ts",
-      "line": 18,
-      "sink": "selectorProse",
+      "line": 79,
+      "sink": "truncateToWidth",
       "entry": "complete-plan-preview"
     },
     {
       "file": "packages/coding-agent/src/modes/components/plan-review.ts",
-      "line": 55,
-      "sink": "selectorRow",
+      "line": 85,
+      "sink": "truncateToWidth",
       "entry": "terminal-plan-review"
     },
     {
       "file": "packages/coding-agent/src/modes/components/plan-review.ts",
-      "line": 64,
-      "sink": "selectorRow",
-      "entry": "terminal-plan-review"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/plan-review.ts",
-      "line": 65,
-      "sink": "selectorCompactRow",
-      "entry": "terminal-plan-review"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/plan-review.ts",
-      "line": 70,
-      "sink": "selectorCompactRow",
-      "entry": "terminal-plan-review"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/plan-review.ts",
-      "line": 88,
-      "sink": "selectorFrame",
+      "line": 108,
+      "sink": "truncateToWidth",
       "entry": "terminal-plan-review"
     },
     {
@@ -2787,7 +2763,7 @@
     },
     {
       "file": "packages/tui/src/components/markdown.ts",
-      "line": 722,
+      "line": 728,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },

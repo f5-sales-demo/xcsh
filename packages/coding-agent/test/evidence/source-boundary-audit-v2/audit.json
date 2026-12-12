@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "ea10e1c2f8bb783d02a3092567d9e23f4234f2ab",
-  "fingerprint": "9d2f3ee269585f6fbfb0ea746591561f54473b47feaae5ddee0a2bad612302c4",
+  "revision": "a5b6ee50181f7c8450a8f9622c3ffbea78ff4bb3",
+  "fingerprint": "986b4cd9b86c4d7d47ab95fa14c863b76ebdcb07b6b7a792d1a6c6cbcf2ae1f4",
   "counts": {
     "total": 256,
     "components": 111,
@@ -1812,7 +1812,6 @@
         "packages/coding-agent/test/integration/provider-selection.test.ts",
         "packages/coding-agent/test/interactive-mode-extension-shutdown.test.ts",
         "packages/coding-agent/test/interactive-mode-finish-pending.test.ts",
-        "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/interactive-mode-status.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-discovery.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-resolve-direct.test.ts",
@@ -3772,14 +3771,17 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "f973526bc915da5d8dd2899af1546b071995611629b870ce52299c08a8238cda",
+      "sha256": "d2a0ab64ae08b96048fc30a00c9d5cca1a7746e5e485097585ad225f0e7b217d",
       "exports": [
         "AssistantMessageComponent"
       ],
-      "interactionSignals": [],
+      "interactionSignals": [
+        "render"
+      ],
       "persistenceSignals": [],
       "testCandidates": [
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
+        "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/markdown-component-fidelity.test.ts",
         "packages/coding-agent/test/modes/components/assistant-message-outcomes.test.ts",
         "packages/coding-agent/test/user-message-hotswap.test.ts",
@@ -4872,7 +4874,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "f9829478783e8e117b40ca67a78a562ebbb92828ea42cca74c9d35a85313aa11",
+      "sha256": "33bc9aabd1a04f63eefbbca5bb8cf8c8f70262885d0de830b19ed76c95d9e753",
       "exports": [
         "DisposableContainer",
         "GutterBlock",
@@ -5570,9 +5572,10 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "40484c694572f2b79d40bc6e94668f382775bbda280f3edebe3b8205e8fc0c67",
+      "sha256": "113c2efe16fb412e6058b507642a5c4a9c56690e60e13d29da008fe7dbf2d821",
       "exports": [
-        "PlanPreviewComponent"
+        "PlanPreviewComponent",
+        "splitProposedPlan"
       ],
       "interactionSignals": [
         "render"
@@ -5589,9 +5592,10 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "6cf69f29d3a9d20091a2c32cac7d3f7e9ccca6b5c5c3569ba9e9514bb036aa06",
+      "sha256": "b615e0883365bb21cc8f854b408b1fb841db417d4b171e1b7a159243117c08a7",
       "exports": [
-        "PlanReviewComponent"
+        "PlanReviewComponent",
+        "getPlanReviewContext"
       ],
       "interactionSignals": [
         "render",
@@ -8021,7 +8025,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "0e0dc6dd97abd532d7783b0c1ccb410dfabba115cc3f507ed95ec9d7a3e12806",
+      "sha256": "fc558f4e6da3beb394c63e4cbed0d310b6548770c29d412d53fb840b8d29107c",
       "exports": [
         "EventController"
       ],
@@ -15902,7 +15906,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "a7e0aa541fe9e4bd7abe97ee8530e18b4a42a89b54ebbf11006833ae35f7ea67",
+      "sha256": "4581f8ff8ed6a4bb21f4278514ba813bf209694cfc06429ea2f45f151d0f1405",
       "exports": [
         "DefaultTextStyle",
         "Markdown",
@@ -16120,7 +16124,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "1ddffd1069ea0c9aa51938e9f60dc0af0ffdca06d2c0a2833accb2361bc35d39",
+      "sha256": "94e61318b9adf1ead0134b18ef4fcb531e5166a731955c99b897bfcf70e8cab5",
       "exports": [
         "TableTheme",
         "renderTable"
