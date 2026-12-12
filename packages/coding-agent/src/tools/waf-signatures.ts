@@ -3,14 +3,15 @@ import type { AgentTool, AgentToolResult, PluginView } from "@f5-sales-demo/pi-a
 import { SingleAttemptTransport } from "@f5-sales-demo/xcsh-f5-core";
 import { type Static, Type } from "@sinclair/typebox";
 import { captureContextExecution } from "../services/context-execution";
-import { assessApplications, type CoverageReport } from "../services/waf-coverage";
+import { assessApplications, type CoverageReport, prepareApplicationAssessment } from "../services/waf-coverage";
+import { type Candidate, researchSignatures, searchCveKeywords } from "../services/waf-research";
 import {
 	exactCve,
-	publishedCna,
 	publishedRecord,
-	resolveNickname,
+	type ReadApi,
 	type Signature,
 	SignatureCatalog,
+	vulnerabilityDescription,
 } from "../services/waf-signatures";
 import type { ToolSession } from "./index";
 
@@ -27,7 +28,7 @@ const schema = Type.Object(
 		nickname: Type.Optional(
 			Type.Boolean({
 				description:
-					"Resolve a vulnerability nickname through configured search and a published CVE Numbering Authority record.",
+					"Research a vulnerability description (default for free text). Set false for a literal catalog search.",
 			}),
 		),
 		previous: Type.Optional(
@@ -43,17 +44,94 @@ const schema = Type.Object(
 	{ additionalProperties: false },
 );
 
+interface CandidateReport extends Candidate {
+	coverageUnknown?: boolean;
+	advisoryCoverage?: boolean;
+	coverage?: CoverageReport;
+}
+
 export interface SignatureReport {
 	summary: string;
 	notes: string[];
 	signatures: Signature[];
 	show: boolean;
 	coverage?: CoverageReport;
+	candidates?: CandidateReport[];
+	catalogUnavailable?: boolean;
+	clarification?: string;
+}
+
+function configuration(report: CoverageReport): string {
+	const counts = new Map<string, number>();
+	for (const row of report.rows) counts.set(row.status, (counts.get(row.status) ?? 0) + 1);
+	return [...counts].map(([status, n]) => `${n} ${status}`).join(", ") || "No visible applications";
+}
+
+function candidateFinding(c: CandidateReport, unavailable?: boolean): string {
+	const groups = new Map<string, string[]>();
+	for (const { signature, basis } of c.associations) {
+		const ids = groups.get(basis) ?? [];
+		ids.push(signature.id);
+		groups.set(basis, ids);
+	}
+	const mappings = [...groups].map(
+		([basis, ids]) => `${basis}: ${ids.length <= 3 ? ids.join(", ") : `${ids.length} signatures`}`,
+	);
+	return [
+		c.reason,
+		c.published ? "Published CVE" : "Publication unverified",
+		...mappings,
+		...(mappings.length ? [] : [unavailable ? "F5 catalog unavailable" : "No F5 signature association found"]),
+		...(c.coverage
+			? [c.advisoryCoverage ? `Advisory-linked signatures: ${configuration(c.coverage)}` : configuration(c.coverage)]
+			: c.coverageUnknown
+				? ["CVE-specific configuration unknown"]
+				: []),
+	].join(" · ");
+}
+
+function additionalSignatures(report: SignatureReport, candidates: CandidateReport[]): Signature[] {
+	const grouped = new Set(candidates.flatMap(c => c.associations.map(a => a.signature.id)));
+	return report.signatures.filter(s => !grouped.has(s.id));
 }
 
 export function signatureView(report: SignatureReport, expanded: boolean, width: number): PluginView {
 	const sections: NonNullable<PluginView["sections"]>[number][] = [];
-	if (report.signatures.length) {
+	const visible = (expanded ? report.candidates : report.candidates?.slice(0, 3)) ?? [];
+	for (const candidate of visible) {
+		sections.push({
+			kind: "fields",
+			title: candidate.id,
+			previewFields: "all",
+			values: {
+				Finding: candidateFinding(candidate, report.catalogUnavailable),
+				Sources: (expanded ? candidate.links : candidate.links.slice(0, 2)).join("\n"),
+			},
+		});
+		if (expanded) {
+			for (const { signature, basis, url } of candidate.associations)
+				sections.push({
+					kind: "fields",
+					title: `${signature.id} · ${signature.name}`,
+					previewFields: "all",
+					values: {
+						Association: basis,
+						Accuracy: signature.accuracy,
+						Risk: signature.risk,
+						References: [url, ...signature.references].filter(Boolean).join("\n"),
+					},
+				});
+			for (const row of candidate.coverage?.rows ?? [])
+				sections.push({
+					kind: "fields",
+					title: `${candidate.id} · ${row.kind}/${row.name}`,
+					previewFields: "all",
+					values: { "Configured posture": row.status, Evidence: row.evidence.join("\n") },
+				});
+		}
+	}
+	const signatures = additionalSignatures(report, visible);
+	if (signatures.length) {
 		const columns = [
 			{ key: "id", label: "ID", minWidth: 9 },
 			{ key: "name", label: "Signature" },
@@ -62,12 +140,17 @@ export function signatureView(report: SignatureReport, expanded: boolean, width:
 		if (width >= 100) columns.push({ key: "systems", label: "Affected systems" });
 		sections.push({
 			kind: "table",
+			title: visible.length
+				? "Additional literal matches"
+				: report.candidates
+					? "Literal catalog matches"
+					: undefined,
 			columns,
-			rows: report.signatures.map(s => ({ ...s, systems: s.systems.join(", ") })),
-			previewRows: report.signatures.length,
+			rows: signatures.map(s => ({ ...s, systems: s.systems.join(", ") })),
+			previewRows: signatures.length,
 		});
 		if (!report.coverage && (expanded || report.show))
-			for (const s of report.signatures) {
+			for (const s of signatures) {
 				sections.push({
 					kind: "fields",
 					title: `${s.id} · ${s.name}`,
@@ -84,7 +167,7 @@ export function signatureView(report: SignatureReport, expanded: boolean, width:
 				});
 			}
 	}
-	if (report.coverage) {
+	if (report.coverage && (!report.candidates || expanded || report.show)) {
 		sections.push({
 			kind: "table",
 			columns: [
@@ -104,13 +187,72 @@ export function signatureView(report: SignatureReport, expanded: boolean, width:
 					previewFields: "all",
 				});
 	}
+	if (report.candidates && report.notes.length)
+		sections.push({
+			kind: "fields",
+			title: "Search evidence",
+			values: { Results: report.notes.join("\n") },
+			previewFields: "all",
+		});
+	if (report.clarification) sections.push({ kind: "markdown", text: report.clarification });
 	return {
 		summary: report.summary,
-		warnings: report.notes,
+		warnings: report.candidates ? undefined : report.notes,
 		sections,
 		expandedEvidence: "provided",
 		completeness: "provided",
 	};
+}
+
+async function addResearchCoverage(
+	report: SignatureReport,
+	candidates: CandidateReport[],
+	ns: string,
+	read: ReadApi,
+	application?: string,
+	version?: string,
+	signal?: AbortSignal,
+) {
+	const assess = await prepareApplicationAssessment(ns, read, signal, version);
+	const warnings = new Set<string>();
+	const assessed = new Map<string, CoverageReport>();
+	const evaluate = async (signatures: Signature[]) => {
+		const group = signatures.map(s => s.id).join(",");
+		let result = assessed.get(group);
+		if (!result) {
+			const full = await assess(signatures);
+			for (const warning of full.warnings) warnings.add(warning);
+			result = application
+				? { ...full, rows: full.rows.filter(r => r.name === application || `${r.kind}/${r.name}` === application) }
+				: full;
+			assessed.set(group, result);
+		}
+		return result;
+	};
+	for (const candidate of candidates) {
+		const explicit = candidate.associations.filter(a => a.basis === "Explicit CVE reference");
+		const linked = explicit.length ? explicit : candidate.associations.filter(a => a.basis === "F5 advisory");
+		if (candidate.published && linked.length) {
+			candidate.coverage = await evaluate(linked.map(a => a.signature));
+			candidate.advisoryCoverage = !explicit.length;
+		} else candidate.coverageUnknown = true;
+	}
+	if (!candidates.length || candidates.some(c => !c.coverage)) {
+		report.coverage = await evaluate([]);
+		report.notes.push(
+			`Namespace ${ns}: ${configuration(report.coverage)}. ${!candidates.length ? "CVE-specific enforcement unknown. " : ""}Expand for application evidence.`,
+		);
+	}
+	if (!report.coverage) report.notes.push(`Application configuration in namespace ${ns}.`);
+	if (application && ![...assessed.values()].some(r => r.rows.length))
+		report.notes.push("Application not found in the visible inventory.");
+	report.notes.push(...warnings);
+	const verified = [...assessed.values()].some(r => r.rows.some(row => row.verifiedSites?.length));
+	report.notes.push(
+		verified
+			? "Expand for verified serving sites per candidate and application."
+			: "Serving-site signature deployment unverified.",
+	);
 }
 
 export class WafSignaturesTool implements AgentTool<typeof schema, SignatureReport> {
@@ -137,7 +279,6 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 		const url = environment.XCSH_API_URL?.replace(/\/+$/, ""),
 			token = environment.XCSH_API_TOKEN,
 			ns = environment.XCSH_NAMESPACE ?? "";
-		if (!url || !token) throw Error("Select an F5 context with /context before looking up signatures.");
 		const key = createHash("sha256")
 			.update(
 				JSON.stringify([
@@ -151,8 +292,10 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 				]),
 			)
 			.digest("hex");
-		const transport = new SingleAttemptTransport(token, signal);
+		const transport = token && new SingleAttemptTransport(token, signal);
 		const read = async (path: string) => {
+			if (!url || !transport)
+				throw Error("Select an F5 context with /context before reading the catalog or application inventory.");
 			const response = await transport.request({ url: url + path, method: "GET" });
 			if (response.httpStatus < 200 || response.httpStatus >= 300)
 				throw Error(`F5 read failed for ${path} (HTTP ${response.httpStatus})`);
@@ -161,7 +304,8 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 		const revision = ++this.invocation;
 		const notes: string[] = [];
 		let query = args.query.trim();
-		let nickname = Boolean(args.nickname);
+		let nickname =
+			args.nickname ?? Boolean(query && !/^(?:name|risk|accuracy|attack[_ -]?type|systems?):/i.test(query));
 		if (args.previous && !query) {
 			if (this.previous?.key !== key)
 				throw Error("Which CVE, signature ID or vulnerability nickname should I look up?");
@@ -173,60 +317,96 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 		if (!Number.isSafeInteger(page) || page < 1 || ![10, 50, 100].includes(size))
 			throw Error("Invalid catalog page or page size.");
 		if (args.coverage && !query) throw Error("Supply a CVE or signature for coverage.");
-		const catalog = await this.catalog.refresh(key, read);
-		let matches = catalog.find(query);
-		let unresolved = false;
-		if (nickname && query && !exactCve.test(query) && !/^\d+$/.test(query)) {
-			const mapping = await resolveNickname(
-				query,
-				async alias => {
-					if (this.session.getToolDefinition && !this.session.getToolDefinition("web_search"))
-						throw Error("Web search unavailable in this session");
-					const { runSearchQuery } = await import("../web/search");
-					const result = await runSearchQuery(
-						{ query: `Vendor advisory or CVE Numbering Authority record explicitly naming ${alias}`, limit: 8 },
-						signal,
-						this.session,
-					);
-					if (result.isError) throw Error(result.details.error ?? "Web search unavailable");
-					return result.details.response?.sources ?? [];
+		const snapshot = this.catalog.refresh(key, read);
+		const exact = exactCve.test(query);
+		const description = nickname && !exact && !/^\d+$/.test(query) ? vulnerabilityDescription(query) : "";
+		const catalog = description
+			? undefined
+			: await snapshot.catch(error => {
+					if (!exact) throw error;
+					return undefined;
+				});
+		const matches = catalog?.find(query) ?? [];
+		if (revision === this.invocation && (description || exact || /^\d+$/.test(query)))
+			this.previous = { key, query: description || query, nickname: !!description };
+		if (description || (exact && !matches.length)) {
+			const term = description || query.toUpperCase();
+			const research = await researchSignatures(
+				term,
+				{
+					catalog: snapshot,
+					web: async alias => {
+						if (this.session.getToolDefinition && !this.session.getToolDefinition("web_search"))
+							throw Error("Web search unavailable in this session");
+						const { runSearchQuery } = await import("../web/search");
+						const result = await runSearchQuery({ query: alias, limit: 8 }, signal, this.session);
+						const response = result.details.response;
+						if (!response || (result.isError && !response.sources.length && !response.citations?.length))
+							throw Error(result.details.error ?? "Web search unavailable");
+						return { ...response, partial: result.isError };
+					},
+					keyword: alias => searchCveKeywords(alias, signal),
+					record: id => publishedRecord(id, signal),
 				},
-				id => publishedRecord(id, signal),
+				signal,
 			);
-			signal?.throwIfAborted();
-			notes.push(mapping.note);
-			if (mapping.cve) {
-				query = mapping.cve;
-				matches = catalog.find(query);
-			} else unresolved = true;
-		}
-		if (exactCve.test(query) && !matches.length) {
-			const id = query.toUpperCase();
-			try {
-				const record = publishedCna(await publishedRecord(id, signal), id);
-				notes.push(
-					record
-						? `Published CVE record: ${id}${record.title ? ` · ${String(record.title)}` : ""}`
-						: "Publication unverified in CVE Services.",
+			const candidates: CandidateReport[] = research.candidates;
+			const pages = Math.max(1, Math.ceil(research.literal.length / size));
+			if (page > pages) throw Error(`Page ${page} is outside the available range (1–${pages}).`);
+			const report: SignatureReport = {
+				summary: candidates.length
+					? `${term} · ${candidates.length} possible CVE ${candidates.length === 1 ? "match" : "matches"}`
+					: `${term} · CVE identity unverified`,
+				notes: research.notes,
+				signatures: research.literal.slice((page - 1) * size, page * size),
+				show: Boolean(args.show),
+				candidates,
+				catalogUnavailable: !research.catalog,
+				clarification: research.clarify
+					? "Which product, version or vendor advisory identifies the vulnerability?"
+					: undefined,
+			};
+			if (exact && research.catalog) report.summary = `No F5 signature explicitly references ${term}`;
+			if (pages > 1) report.notes.push(`Literal matches page ${page}/${pages} (--page N).`);
+			if (candidates.length > 3) report.notes.push(`Expand for ${candidates.length - 3} more candidates.`);
+			if (args.coverage && ns && transport && url) {
+				await addResearchCoverage(
+					report,
+					candidates,
+					ns,
+					read,
+					args.application,
+					research.catalog?.version,
+					signal,
 				);
-			} catch {
-				signal?.throwIfAborted();
-				notes.push("CVE Services unavailable; publication unverified.");
-			}
+			} else if (args.coverage)
+				report.notes.push("Select an F5 context and default namespace to check application configuration.");
+			return {
+				content: [
+					{
+						type: "text",
+						text: [
+							report.summary,
+							...candidates
+								.slice(0, 3)
+								.map(
+									c =>
+										`${c.id} · ${candidateFinding(c, report.catalogUnavailable)}\n${c.links.slice(0, 2).join(" ")}`,
+								),
+							...report.notes,
+							...additionalSignatures(report, candidates.slice(0, 3)).map(s => `${s.id} · ${s.name}`),
+							...(report.clarification ? [report.clarification] : []),
+						].join("\n"),
+					},
+				],
+				details: report,
+			};
 		}
-		if (revision === this.invocation && (nickname || exactCve.test(query) || /^\d+$/.test(query)))
-			this.previous = { key, query, nickname: unresolved };
+		if (!catalog) throw Error("F5 catalog unavailable.");
 		const pages = Math.max(1, Math.ceil(matches.length / size));
 		if (page > pages) throw Error(`Page ${page} is outside the available range (1–${pages}).`);
 		let summary = `${matches.length} matching signature${matches.length === 1 ? "" : "s"}${query ? ` for ${query}` : ""}`;
-		if (unresolved)
-			summary = matches.length
-				? `${matches.length} literal catalog matches for ${query}; CVE mapping unverified`
-				: `No literal catalog match for ${query}; nickname unresolved`;
-		else if (!matches.length && exactCve.test(query))
-			summary = `No F5 signature explicitly references ${query.toUpperCase()}`;
 		summary += ` · catalog ${catalog.version} · ${catalog.entries.length} total`;
-		if (environment.XCSH_CONTEXT_NAME) summary += ` · ${environment.XCSH_CONTEXT_NAME}`;
 		if (pages > 1) summary += ` · page ${page}/${pages} (--page N, --size 10|50|100)`;
 		const report: SignatureReport = {
 			summary,
@@ -237,9 +417,7 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 		if (args.coverage) {
 			if (!exactCve.test(query) && matches.length > 100)
 				throw Error("Narrow coverage to a CVE, signature ID or more specific query.");
-			report.coverage = await assessApplications(ns, unresolved ? [] : matches, read, signal, catalog.version);
-			const counts = new Map<string, number>();
-			for (const row of report.coverage.rows) counts.set(row.status, (counts.get(row.status) ?? 0) + 1);
+			report.coverage = await assessApplications(ns, matches, read, signal, catalog.version);
 			notes.push(
 				ns +
 					" · " +
@@ -247,7 +425,7 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 					" applications" +
 					(report.coverage.warnings.length ? " observed (incomplete inventory)" : "") +
 					" · " +
-					[...counts].map(([s, n]) => `${n} ${s}`).join(", "),
+					configuration(report.coverage),
 			);
 			notes.push(...report.coverage.warnings);
 			const verified = report.coverage.rows.filter(r => r.verifiedSites?.length);
