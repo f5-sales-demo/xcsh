@@ -1,8 +1,11 @@
 # Local signed Mac prototypes
 
 Use a signed xcsh prototype to reproduce an issue or test a fix while CI runs.
-Build, sign, notarize, and smoke-test the selected worktree on an ARM64 iMac.
-On the managed MacBook, verify the sealed artifact without launching it.
+Capture the selected worktree and build, sign, and notarize it on an ARM64 iMac.
+Verify the exact candidate before any runtime checks. When the managed MacBook
+permits the candidate under its normal device enforcement, you can test it
+there. The iMac can run the same verified candidate if the MacBook blocks it.
+You can start these checks before the change merges or CI publishes a build.
 
 Run its source-capture, failure-path, launcher and identity tests with
 `bun run test:prototype`. They use task-owned fixtures and clean them after each run.
@@ -35,9 +38,8 @@ credential pasted into an otherwise legitimate source file.
 `--capture-only` produces a retained source archive without signing or building.
 `--preflight` checks headless signing and notarization access without compiling.
 Packaging verifies the transferred DMG hash, signature, and notarization staple.
-It reports the build ID, Developer ID publisher, and DMG location. Use the
-verification command for artifact checks and the installation command on the
-iMac for smoke tests.
+It reports the build ID, Developer ID publisher, and DMG location. Use that
+build ID for verification, installation, and runtime checks.
 The capture identity records the base commit, included source digest, dirty
 status and unique build ID. An SSH source uses the same capture code as local
 source; each SSH host must have the matching `cross-host-cli` skill installed.
@@ -122,7 +124,7 @@ notarization and valid app/DMG staples are required. The distinct app is
 identity does not advance the release version. Its native extraction version
 includes the build ID to avoid replacing a release or another candidate's addon.
 
-## Verify the artifact on the managed MacBook
+## Verify the exact candidate
 
 ```sh
 bun run prototype:mac -- --verify BUILD_ID
@@ -131,14 +133,21 @@ bun run prototype:mac -- --verify BUILD_ID
 Verification checks the DMG checksum, Developer ID signature, notarization
 staple, and Gatekeeper assessment. It mounts the DMG read-only, verifies the
 app's sealed files, signature, entitlements, staple, and Gatekeeper assessment,
-then detaches it. Use this path on managed hosts where opening the prototype
-can prompt for device authorization.
+then detaches it without installing or executing the candidate. A successful
+assessment verifies the artifact. Device enforcement still applies at runtime.
 
-## Install and smoke-test the candidate on the iMac
+## Install and smoke-test the verified candidate
 
-Keep the verified `candidate.dmg`, `receipt.json`, and `retention.json` together
-in the iMac prototype store so the workflow can verify and later release the
-candidate. Run the installation command on the iMac:
+Run this command on the personal iMac, or on the managed MacBook when you need
+to test there and normal device enforcement permits the verified candidate.
+Installation includes execution. If a GRC prompt appears during installation
+or a later launch, stop the launch and record the build ID and Developer ID
+publisher from the receipt. Preserve MDM, Gatekeeper, quarantine, and signing
+enforcement. Never solicit F5 or GRC authorization.
+
+To test the same candidate on the iMac, transfer its `candidate.dmg`,
+`receipt.json`, and `retention.json` together under the same build ID in the
+iMac prototype store. Run `--verify BUILD_ID` there before installing it.
 
 ```sh
 bun run prototype:mac -- --install BUILD_ID
@@ -159,6 +168,7 @@ The installed executable reports its embedded identity with `--prototype-identit
 The launcher defaults to `~/.local/bin/xcsh-prototype`:
 
 ```sh
+~/.local/bin/xcsh-prototype --prototype-identity
 ~/.local/bin/xcsh-prototype --help
 ~/.local/bin/xcsh-prototype
 ```
@@ -173,13 +183,14 @@ passed smoke checks. For a single invocation, use
 `XCSH_PROTOTYPE_BUILD_ID=BUILD_ID xcsh-prototype` with an active selection.
 Installing or selecting a candidate refreshes the launcher for its store.
 
-If a GRC prompt appears, stop the launch and report the build ID and publisher
-from the receipt. Leave MDM, Gatekeeper, quarantine, and signing enforcement
-enabled. Never solicit F5 or GRC authorization.
+For isolated testing, pass a task-owned `--store` and `--bin-dir` to the workflow
+and invoke that store's launcher by explicit path. Keep ordinary `xcsh` on its
+installed channel.
 
-Artifact readiness, automated macOS smoke checks, and intended feature
-acceptance are separate receipt fields. After observing the intended feature
-with the normal profile, record the owner assertion:
+Record the build ID, artifact verification result, and automated smoke result
+with the host that ran it. Record any managed-device stop separately from the
+iMac result. After observing the intended feature with the normal profile,
+record the owner assertion:
 
 ```sh
 bun run prototype:mac -- --accept-feature BUILD_ID \
