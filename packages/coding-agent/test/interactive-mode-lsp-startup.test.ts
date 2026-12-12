@@ -142,14 +142,18 @@ describe("InteractiveMode welcome banner status checks", () => {
 		available.mockReturnValue([model]);
 		await settle();
 		expect(mode.editor.focused).toBe(true);
-		expect(render()).toContain("Choose a model to use AI features");
+		expect(
+			render()
+				.split("\n")
+				.map(line => line.trim()),
+		).toContain("Choose a model");
 		expect(render()).not.toContain("/context");
 		expect(render(5)).not.toContain("/mode");
 		expect(render(6).split("\n")).toContain("/model");
 
 		await session.setModelTemporary(model);
 		expect(render()).toContain("/context wizard  Create a connection");
-		expect(render()).not.toContain("Choose a model to use AI features");
+		expect(render()).not.toContain("Choose a model");
 	});
 
 	it.each([false, true])(
@@ -209,7 +213,11 @@ describe("InteractiveMode welcome banner status checks", () => {
 			if (reason === "editor interaction") mode.editor.handleInput("\x1b[D");
 			await settle();
 			expect(mode.editor.focused).toBe(true);
-			expect(render()).toContain("Connect a model provider to use AI features");
+			expect(
+				render()
+					.split("\n")
+					.map(line => line.trim()),
+			).toContain("Connect a model provider");
 			expect(render()).not.toContain("/context");
 		},
 	);
@@ -233,11 +241,23 @@ describe("InteractiveMode welcome banner status checks", () => {
 		vi.spyOn(registry, "getAvailable").mockReturnValue([model]);
 		session.settings.set("modelProviderAllowlist", ["openai"]);
 		await mode.init(contextGuidance());
-		expect(render()).toContain("Connect a model provider to use AI features");
+		expect(
+			render()
+				.split("\n")
+				.map(line => line.trim()),
+		).toContain("Connect a model provider");
 		scopedModels.push({ model });
-		expect(render()).toContain("Choose a model to use AI features");
+		expect(
+			render()
+				.split("\n")
+				.map(line => line.trim()),
+		).toContain("Choose a model");
 		scopedModels[0] = { model: { ...model, visibility: "hide" } };
-		expect(render()).toContain("Connect a model provider to use AI features");
+		expect(
+			render()
+				.split("\n")
+				.map(line => line.trim()),
+		).toContain("Connect a model provider");
 	});
 
 	it("suppresses startup hints in quiet mode", async () => {
@@ -246,7 +266,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		expect(render()).not.toContain("xcsh vtest");
 		expect(render()).not.toContain("/context");
 		Reflect.set(session.state, "model", undefined);
-		expect(render()).not.toContain("to use AI features");
+		expect(render()).not.toMatch(/Choose a model|Connect a model provider/);
 	});
 
 	for (const kind of ["fresh", "restore"] as const) {

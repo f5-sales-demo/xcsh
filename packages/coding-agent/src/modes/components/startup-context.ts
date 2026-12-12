@@ -28,9 +28,9 @@ function renderHint(width: number, { description, command }: StartupHint): strin
 export type StartupModelState = "ready" | "choose" | "discovering" | "connect";
 
 const MODEL_HINTS: Record<Exclude<StartupModelState, "ready">, StartupHint> = {
-	choose: { description: "Choose a model to use AI features", command: MODEL_COMMAND },
+	choose: { description: "Choose a model", command: MODEL_COMMAND },
 	discovering: { description: "Checking for available models…" },
-	connect: { description: "Connect a model provider to use AI features", command: LOGIN_COMMAND },
+	connect: { description: "Connect a model provider", command: LOGIN_COMMAND },
 };
 
 export class StartupGuidance implements Component {
