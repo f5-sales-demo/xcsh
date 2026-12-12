@@ -52,6 +52,7 @@ import { SetPresentationProfileTool } from "./set-presentation-profile";
 import { loadSshTool } from "./ssh";
 import { SubmitResultTool } from "./submit-result";
 import { type TodoPhase, TodoWriteTool } from "./todo-write";
+import { WafSignaturesTool } from "./waf-signatures";
 import { WriteTool } from "./write";
 import { XcshApiTool } from "./xcsh-api";
 import { XcshBlindfoldTool } from "./xcsh-blindfold";
@@ -233,6 +234,7 @@ type ToolFactory = (session: ToolSession) => Tool | null | Promise<Tool | null>;
 export const BUILTIN_TOOLS: Record<string, ToolFactory> = {
 	classify: s => new ClassifyTool(s),
 	person_profile: s => new PersonProfileTool(s),
+	waf_signatures: s => new WafSignaturesTool(s),
 	xcsh_context: s => new XcshContextTool(s),
 	machine_profile: s => new MachineProfileTool(s),
 	ast_grep: s => new AstGrepTool(s),

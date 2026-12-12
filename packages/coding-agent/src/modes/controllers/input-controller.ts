@@ -11,9 +11,11 @@ import { theme } from "../../modes/theme/theme";
 import type { InteractiveModeContext, SubmittedUserInput } from "../../modes/types";
 import { reviewClipboardAction } from "../../modes/utils/clipboard-action";
 import { appInterruptHint } from "../../modes/utils/keybinding-matchers";
+import { parseSignatureIntent } from "../../services/waf-signatures";
 import type { AgentSessionEvent } from "../../session/agent-session";
 import { SKILL_PROMPT_MESSAGE_TYPE, type SkillPromptDetails } from "../../session/messages";
 import { executeBuiltinSlashCommand } from "../../slash-commands/builtin-registry";
+import { runSignatureCommand } from "../../slash-commands/signatures";
 import { resolveToCwd } from "../../tools/path-utils";
 import { readImageFromClipboard } from "../../utils/clipboard";
 import { getEditorCommand, openInEditor } from "../../utils/external-editor";
@@ -359,6 +361,12 @@ export class InputController {
 				}
 
 				if (!text && !inputImages?.length) return;
+				const signatureRequest =
+					!inputImages?.length && !this.ctx.session.isStreaming && parseSignatureIntent(text);
+				if (signatureRequest) {
+					await runSignatureCommand(this.ctx, text, signatureRequest, historyCwd);
+					return;
+				}
 
 				if (prepared?.draft.attachments.length && /^(?:!|\$|\/skill:)/.test(text)) {
 					await this.restoreImageDraft(prepared.draft);
