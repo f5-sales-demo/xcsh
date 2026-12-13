@@ -147,6 +147,8 @@ export interface ContextStatus {
 	activeContextName: string | null;
 	activeContextSource?: "local" | "global";
 	activationGeneration?: number;
+	/** Advances when the active profile or runtime namespace is reapplied. */
+	contextRevision?: number;
 	activeContextUrl: string | null;
 	activeContextTenant: string | null;
 	activeContextNamespace: string | null;
@@ -239,6 +241,7 @@ export class ContextService {
 	 * this at fetch time and discard the result if it has advanced — prevents a stale
 	 * in-flight response from overwriting the cache after the active context changed. */
 	#activationEpoch = 0;
+	#contextRevision = 0;
 	#lastAuthLatencyMs: number | undefined;
 	#lastAuthCheckedAt: number | undefined;
 	#apiClient: XCSHApiClient | null = null;
@@ -281,6 +284,14 @@ export class ContextService {
 		return environment[XCSH_API_URL] && environment[XCSH_API_TOKEN]
 			? new XCSHApiClient({ apiUrl: environment[XCSH_API_URL], apiToken: environment[XCSH_API_TOKEN] })
 			: null;
+	}
+
+	/** Fresh client bound only to the current active profile, never an ambient execution override. */
+	getActiveApiClient(): XCSHApiClient | null {
+		const context = this.#activeContext;
+		if (!context) return null;
+		const token = contextEnvironment(context)[XCSH_API_TOKEN];
+		return token ? new XCSHApiClient({ apiUrl: context.apiUrl, apiToken: token, maxRetries: 0 }) : null;
 	}
 
 	startRevalidation(intervalMs = 300_000): void {
@@ -1520,6 +1531,7 @@ export class ContextService {
 			activeContextName: this.#activeContext?.name ?? null,
 			activeContextSource: this.#activeTarget?.source ?? "global",
 			activationGeneration: this.#activationEpoch,
+			contextRevision: this.#contextRevision,
 			activeContextUrl: url,
 			activeContextTenant: tenant,
 			activeContextNamespace: environment[XCSH_NAMESPACE] ?? null,
@@ -1813,6 +1825,7 @@ export class ContextService {
 	}
 
 	#applyToSettings(context: XCSHContext, reapplied = false): void {
+		this.#contextRevision += 1;
 		// Applied context owns F5 configuration; preserve unrelated runtime settings.
 		const existing = (Settings.instance.get("bash.environment") ?? {}) as Record<string, string>;
 		// Preserve runtime settings (HTTP_PROXY, PATH, locale, etc.) and clear

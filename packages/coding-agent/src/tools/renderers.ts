@@ -30,6 +30,7 @@ import { searchToolBm25Renderer } from "./search-tool-bm25";
 import { sshToolRenderer } from "./ssh";
 import { todoWriteToolRenderer } from "./todo-write";
 import { writeToolRenderer } from "./write";
+import { xcshAIAssistantRenderer } from "./xcsh-ai-assistant-renderer";
 import { xcshApiToolRenderer } from "./xcsh-api-renderer";
 
 type ToolRenderer = {
@@ -75,4 +76,5 @@ export const toolRenderers: Record<string, ToolRenderer> = {
 	web_search: webSearchToolRenderer as ToolRenderer,
 	write: writeToolRenderer as ToolRenderer,
 	xcsh_api: xcshApiToolRenderer as ToolRenderer,
+	xcsh_ai_assistant: xcshAIAssistantRenderer as ToolRenderer,
 };

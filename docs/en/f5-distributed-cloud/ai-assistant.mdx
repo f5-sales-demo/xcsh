@@ -1,0 +1,26 @@
+---
+title: "Ask the F5 XC AI Assistant"
+description: "Get read-only WAAP, MCN, and platform guidance from the active F5 Distributed Cloud context."
+sidebar:
+  order: 7
+  label: "AI Assistant"
+---
+
+Select a connected [context and namespace](/xcsh/en/f5-distributed-cloud/contexts-namespaces/) before asking. The AI Assistant uses that tenant's saved credential and the active namespace.
+
+## Ask a question
+
+```text
+/ai-assistant How do I investigate HTTP request logs?
+/ai-assistant Show blocked requests for example-lb in namespace example for the last 24 hours.
+```
+
+Enter `/ai-assistant` alone to start a question in the editor. In ordinary chat, you can also ask xcsh to use the F5 XC AI Assistant for a WAAP request or security event explanation, a security event filter, MCN site posture, or supported platform guidance. The `xcsh_ai_assistant` tool handles that request.
+
+The response shows the answer, query ID, available links, and suggested follow-ups. Use `/ai-assistant details` to inspect redacted structured detail or expand the tool result in the TUI. Suggested actions are information; xcsh does not perform them as part of an assistant query.
+
+## Follow up or start over
+
+The session keeps one bounded prior exchange to help interpret a follow-up. `/ai-assistant reset` clears it. Switching the active context or namespace also clears it. Conversation state stays in memory for this xcsh session; the platform API does not provide a documented conversation field.
+
+The platform can return an HTTP 200 response whose answer says it cannot find a request, site, or matching data. Read the answer and query ID before assuming a search succeeded. Use a specific load balancer, namespace, and time range for security event searches. The assistant answers questions; use explicit resource commands for tenant changes.

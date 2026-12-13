@@ -1646,6 +1646,41 @@
     },
     {
       "audience": "xcsh users",
+      "classification": "how-to",
+      "evidence": [
+        "source-authority"
+      ],
+      "headings": [
+        {
+          "evidence": [
+            "source-authority"
+          ],
+          "legacyConceptIds": [],
+          "purpose": "Explain how to send an assistant query and inspect its result.",
+          "readerQuestion": "How do I ask a question?",
+          "text": "Ask a question"
+        },
+        {
+          "evidence": [
+            "source-authority"
+          ],
+          "legacyConceptIds": [],
+          "purpose": "Explain bounded follow-ups and context isolation.",
+          "readerQuestion": "How do I follow up or start over?",
+          "text": "Follow up or start over"
+        }
+      ],
+      "path": "docs/en/f5-distributed-cloud/ai-assistant.mdx",
+      "purpose": "Explain the F5 XC AI Assistant command, tool, response, and conversation scope.",
+      "readerNeed": "Ask read-only WAAP, MCN, or platform questions in the active tenant and understand the result.",
+      "sourceAuthority": [
+        "packages/coding-agent/src/services/ai-assistant.ts",
+        "packages/coding-agent/src/tools/xcsh-ai-assistant.ts",
+        "packages/coding-agent/test/services/ai-assistant.test.ts"
+      ]
+    },
+    {
+      "audience": "xcsh users",
       "classification": "concept",
       "evidence": [
         "source-authority",

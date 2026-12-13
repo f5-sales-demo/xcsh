@@ -81,6 +81,45 @@ describe("ContextService", () => {
 	});
 
 	describe("loadActive", () => {
+		it("binds assistant POST clients to the currently active tenant", async () => {
+			writeContext(xcshContextsDir, TEST_CONTEXT);
+			writeContext(xcshContextsDir, TEST_CONTEXT_2);
+			const calls: Array<{ url: string; authorization: string }> = [];
+			const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation((async (
+				input: string | URL | Request,
+				init?: RequestInit,
+			) => {
+				if (String(input).includes("/api/gen-ai/")) {
+					calls.push({
+						url: String(input),
+						authorization: (init?.headers as Record<string, string> | undefined)?.Authorization ?? "",
+					});
+				}
+				return new Response("{}", { status: 200 });
+			}) as typeof globalThis.fetch);
+			try {
+				const service = ContextService.init(xcshConfigDir);
+				await service.activate(TEST_CONTEXT.name);
+				const firstRevision = service.getStatus().contextRevision;
+				await service.getActiveApiClient()!.postJsonOnce("/api/gen-ai/namespaces/first/query", {});
+				await service.activate(TEST_CONTEXT_2.name);
+				expect(service.getStatus().contextRevision).toBeGreaterThan(firstRevision!);
+				await service.getActiveApiClient()!.postJsonOnce("/api/gen-ai/namespaces/second/query", {});
+				expect(calls).toEqual([
+					{
+						url: `${TEST_CONTEXT.apiUrl}/api/gen-ai/namespaces/first/query`,
+						authorization: `APIToken ${TEST_CONTEXT.apiToken}`,
+					},
+					{
+						url: `${TEST_CONTEXT_2.apiUrl}/api/gen-ai/namespaces/second/query`,
+						authorization: `APIToken ${TEST_CONTEXT_2.apiToken}`,
+					},
+				]);
+			} finally {
+				fetchMock.mockRestore();
+			}
+		});
+
 		it("returns null when config dir does not exist", async () => {
 			const service = ContextService.init(xcshConfigDir);
 			const result = await service.loadActive();

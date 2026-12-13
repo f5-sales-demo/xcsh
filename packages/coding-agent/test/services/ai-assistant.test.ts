@@ -1,0 +1,200 @@
+import { describe, expect, test } from "bun:test";
+import {
+	AIAssistantConversation,
+	formatAIAssistantResult,
+	getAIAssistantConversation,
+} from "../../src/services/ai-assistant";
+
+function fixture() {
+	const calls: Array<{ path: string; body: unknown }> = [];
+	let namespace = "example-lab";
+	let generation = 1;
+	let revision = 1;
+	let response: unknown = {
+		query_id: "query-1",
+		generic_response: { summary: "<p>Check the <strong>request log</strong>.</p>", is_error: false },
+		follow_up_queries: ["Why was it blocked?"],
+	};
+	const client = {
+		postJsonOnce: async (path: string, body: unknown) => {
+			calls.push({ path, body });
+			return { status: 200, body: response };
+		},
+	};
+	const context = {
+		getStatus: () => ({
+			activeContextName: "f5-lab",
+			activeContextSource: "global",
+			activeContextUrl: "https://lab.example.test",
+			activeContextTenant: "example-lab",
+			activeContextNamespace: namespace,
+			activationGeneration: generation,
+			contextRevision: revision,
+		}),
+		getActiveApiClient: () => client,
+	};
+	return {
+		calls,
+		context,
+		client,
+		setNamespace: (value: string) => (namespace = value),
+		setGeneration: (value: number) => (generation = value),
+		setRevision: (value: number) => (revision = value),
+		setResponse: (value: unknown) => (response = value),
+	};
+}
+
+describe("F5 XC AI Assistant conversation", () => {
+	test("sends the exact question to the active namespace and renders useful content", async () => {
+		const f = fixture();
+		const conversation = new AIAssistantConversation();
+		const result = await conversation.ask(f.context, "How do I inspect a request?");
+		expect(f.calls).toEqual([
+			{
+				path: "/api/gen-ai/namespaces/example-lab/query",
+				body: { current_query: "How do I inspect a request?", namespace: "example-lab" },
+			},
+		]);
+		expect(result.answer).toContain("Check the request log.");
+		expect(formatAIAssistantResult(result)).toContain("query-1");
+		expect(formatAIAssistantResult(result)).toContain("Why was it blocked?");
+	});
+
+	test("includes one bounded prior exchange and clears it on context change or reset", async () => {
+		const f = fixture();
+		const conversation = new AIAssistantConversation();
+		await conversation.ask(f.context, "First question");
+		await conversation.ask(f.context, "Follow-up");
+		expect((f.calls[1]!.body as { current_query: string }).current_query).toContain("First question");
+		expect((f.calls[1]!.body as { current_query: string }).current_query).toContain("Follow-up");
+		f.setNamespace("example-other-lab");
+		await conversation.ask(f.context, "New context question");
+		expect(f.calls[2]).toEqual({
+			path: "/api/gen-ai/namespaces/example-other-lab/query",
+			body: { current_query: "New context question", namespace: "example-other-lab" },
+		});
+		conversation.reset();
+		await conversation.ask(f.context, "After reset");
+		expect((f.calls[3]!.body as { current_query: string }).current_query).toBe("After reset");
+	});
+
+	test("rejects absent or changing context before or after the POST", async () => {
+		const f = fixture();
+		const conversation = new AIAssistantConversation();
+		f.setNamespace("");
+		await expect(conversation.ask(f.context, "Question")).rejects.toThrow("active context");
+		expect(f.calls).toHaveLength(0);
+		f.setNamespace("example-lab");
+		f.client.postJsonOnce = async (path, body) => {
+			f.calls.push({ path, body });
+			f.setGeneration(2);
+			return { status: 200, body: { generic_response: { summary: "stale" } } };
+		};
+		await expect(conversation.ask(f.context, "Question")).rejects.toThrow("changed");
+		f.setNamespace("example-lab");
+		f.client.postJsonOnce = async (path, body) => {
+			f.calls.push({ path, body });
+			f.setNamespace("");
+			return { status: 200, body: { generic_response: { summary: "stale" } } };
+		};
+		await expect(conversation.ask(f.context, "Question")).rejects.toThrow("changed");
+		expect(conversation.lastResult).toBeNull();
+	});
+
+	test("accepts more than 1024 characters without truncation and rejects blank input", async () => {
+		const f = fixture();
+		const conversation = new AIAssistantConversation();
+		await expect(conversation.ask(f.context, " ")).rejects.toThrow("question");
+		const question = "x".repeat(2048);
+		await conversation.ask(f.context, question);
+		expect((f.calls[0]!.body as { current_query: string }).current_query).toBe(question);
+	});
+
+	test("recognizes semantic errors in HTTP 200 and redacts structured detail", async () => {
+		const f = fixture();
+		f.setResponse({
+			query_id: "query-2",
+			generic_response: { summary: "No matching request", is_error: true },
+			debug: { authorization: "APIToken private-value", password: "private-value" },
+		});
+		const result = await new AIAssistantConversation().ask(f.context, "Explain request unknown");
+		expect(result.isError).toBe(true);
+		expect(JSON.stringify(result.detail)).not.toContain("private-value");
+		expect(formatAIAssistantResult(result)).toContain("No matching request");
+	});
+
+	test("hides old detail after a context change and clears state on a new xcsh session", async () => {
+		const f = fixture();
+		const owner = {
+			id: "session-one",
+			getSessionId() {
+				return this.id;
+			},
+		};
+		const conversation = getAIAssistantConversation(owner);
+		await conversation.ask(f.context, "Question");
+		expect(conversation.lastResult).not.toBeNull();
+		f.setNamespace("example-other-lab");
+		conversation.syncContext(f.context.getStatus());
+		expect(conversation.lastResult).toBeNull();
+		await conversation.ask(f.context, "Question in other lab");
+		owner.id = "session-two";
+		expect(getAIAssistantConversation(owner).lastResult).toBeNull();
+	});
+
+	test("an edit of the active profile clears prior exchange even when its name and namespace stay the same", async () => {
+		const f = fixture();
+		const conversation = new AIAssistantConversation();
+		await conversation.ask(f.context, "Before edit");
+		f.setRevision(2);
+		await conversation.ask(f.context, "After edit");
+		expect((f.calls[1]!.body as { current_query: string }).current_query).toBe("After edit");
+	});
+
+	test("renders dashboard filters and keeps suggested actions as answer data", async () => {
+		const f = fixture();
+		f.setResponse({
+			query_id: "query-3",
+			gen_dashboard_filter: {
+				summary: "<p>Filtered blocked requests.</p>",
+				links: [{ url: "https://lab.example.test/dashboard?api_key=private-value" }],
+				actions: [{ title: "Inspect this policy" }],
+			},
+		});
+		const result = await new AIAssistantConversation().ask(f.context, "Show blocked requests");
+		expect(result.answer).toContain("Filtered blocked requests.");
+		expect(formatAIAssistantResult(result)).toContain("Links:");
+		expect(formatAIAssistantResult(result)).toContain("Inspect this policy");
+		expect(JSON.stringify(result.detail)).not.toContain("private-value");
+	});
+
+	test("reports cancellation and timeout without replaying a POST", async () => {
+		const f = fixture();
+		let attempts = 0;
+		f.client.postJsonOnce = async () => {
+			attempts++;
+			throw new DOMException("", "TimeoutError");
+		};
+		await expect(new AIAssistantConversation().ask(f.context, "Question")).rejects.toThrow("timed out");
+		expect(attempts).toBe(1);
+		const controller = new AbortController();
+		controller.abort();
+		await expect(new AIAssistantConversation().ask(f.context, "Question", controller.signal)).rejects.toThrow(
+			"cancelled",
+		);
+		expect(attempts).toBe(1);
+	});
+
+	test("recognizes a list response that says the requested site cannot be found", async () => {
+		const f = fixture();
+		f.setResponse({
+			query_id: "query-4",
+			list_response: {
+				summary: "<p>Sorry, I'm unable to perform this analysis. I was unable to find the site resources.</p>",
+			},
+		});
+		const result = await new AIAssistantConversation().ask(f.context, "Analyze a lab site");
+		expect(result.isError).toBe(true);
+		expect(result.answer).toContain("unable to find the site resources");
+	});
+});
