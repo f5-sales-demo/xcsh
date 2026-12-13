@@ -47,6 +47,59 @@ export function catalogCoversSetup(plugin: DashboardPlugin, plan: IntegrationSet
 	return true;
 }
 
+async function withLoginTerminal(
+	ctx: InteractiveModeContext,
+	signal: AbortSignal,
+	execute: (signal: AbortSignal, terminal?: Bun.Terminal) => Promise<number>,
+): Promise<number> {
+	const interrupt = new AbortController();
+	const abort = () => interrupt.abort();
+	const combined = AbortSignal.any([signal, interrupt.signal]);
+	ctx.ui.stop();
+	const input = process.stdin;
+	const output = process.stdout;
+	const wasRaw = input.isRaw ?? false;
+	const wasPaused = input.isPaused();
+	let terminal: Bun.Terminal | undefined;
+	const resize = () => terminal?.resize(output.columns || 80, output.rows || 24);
+	const forward = (chunk: Buffer | string) => {
+		const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+		if (bytes.includes(3) || (bytes.length === 1 && bytes[0] === 27)) abort();
+		else terminal?.write(bytes);
+	};
+	process.on("SIGINT", abort);
+	try {
+		// On POSIX, the login process must have its own controlling terminal. Delivering
+		// SIGINT to the outer foreground group also terminates shells and SSH launchers.
+		if (process.platform !== "win32" && input.isTTY && output.isTTY) {
+			terminal = new Bun.Terminal({
+				cols: output.columns || 80,
+				rows: output.rows || 24,
+				data: (_tty, data) => {
+					output.write(data);
+				},
+			});
+			input.setRawMode(true);
+			input.on("data", forward);
+			input.resume();
+			output.on("resize", resize);
+			output.write("Press Esc or Ctrl+C to return to plugins.\r\n");
+		}
+		return await execute(combined, terminal);
+	} finally {
+		process.off("SIGINT", abort);
+		if (terminal) {
+			output.off("resize", resize);
+			input.off("data", forward);
+			if (wasPaused) input.pause();
+			input.setRawMode(wasRaw);
+			terminal.close();
+		}
+		ctx.ui.start();
+		ctx.ui.requestRender(true);
+	}
+}
+
 export async function runDashboardPluginSetup(
 	ctx: InteractiveModeContext,
 	plugin: DashboardPlugin,
@@ -69,23 +122,16 @@ export async function runDashboardPluginSetup(
 			);
 		const plan = handle.prepareSetup ? await handle.prepareSetup(signal) : handle.setupPlan!;
 		const env = createContextEnv(ctx.settings);
-		const run =
+		const run = (terminal?: Bun.Terminal) =>
 			runner ??
-			createSetupStepRunner(name => env.get(name) ?? process.env[name], { nonInteractiveOutput: "ignore" });
+			createSetupStepRunner(name => env.get(name) ?? process.env[name], {
+				nonInteractiveOutput: "ignore",
+				terminal,
+			});
 		const foreground: SetupStepRunner = async (step, abort) => {
 			progress(`${handle.name} · ${step.kind === "login" ? "signing in" : "installing prerequisites"}…`);
-			if (step.kind !== "login" && !step.stdin) return run(step, abort);
-			const interrupt = new AbortController();
-			const cancel = () => interrupt.abort();
-			process.on("SIGINT", cancel);
-			ctx.ui.stop();
-			try {
-				return await run(step, AbortSignal.any([abort ?? signal, interrupt.signal]));
-			} finally {
-				process.off("SIGINT", cancel);
-				ctx.ui.start();
-				ctx.ui.requestRender(true);
-			}
+			if (step.kind !== "login" && !step.stdin) return run()(step, abort);
+			return withLoginTerminal(ctx, abort ?? signal, (combined, terminal) => run(terminal)(step, combined));
 		};
 		if (plan.guidedAction) {
 			await new ContextCommandController(ctx).handleGuidedSetup(true);
