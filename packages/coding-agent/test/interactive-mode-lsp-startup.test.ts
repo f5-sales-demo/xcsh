@@ -17,6 +17,7 @@ import { ContextService } from "../src/services/xcsh-context";
 import { AgentSession } from "../src/session/agent-session";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";
+import { executeBuiltinSlashCommand } from "../src/slash-commands/builtin-registry";
 import { EventBus } from "../src/utils/event-bus";
 
 describe("InteractiveMode welcome banner status checks", () => {
@@ -115,6 +116,43 @@ describe("InteractiveMode welcome banner status checks", () => {
 		const service = ContextService.init(path.join(tempDir.path(), "config"));
 		return StartupContextGuidance.create(service, tempDir.path(), { kind: "fresh" });
 	}
+
+	it("moves the startup profile table to the transcript without interrupting input", async () => {
+		const cwd = tempDir.path();
+		const service = ContextService.init(path.join(cwd, "config"));
+		await service.createContext({
+			name: "demo",
+			apiUrl: "https://demo.example.test",
+			apiToken: "fixture",
+			defaultNamespace: "team",
+		});
+		const inspect = vi.spyOn(service, "inspectChoices");
+		await mode.init(StartupContextGuidance.create(service, cwd, { kind: "fresh" }));
+		const start = render();
+		const tableLines = start.split("\n").filter(line => /Default namespace|━|https:\/\/demo\.example/.test(line));
+		expect(tableLines).toHaveLength(3);
+		expect(start).toContain("/context <context-name>");
+		render(90);
+		expect(inspect).toHaveBeenCalledTimes(1);
+
+		const listing = executeBuiltinSlashCommand("/context list", {
+			ctx: mode,
+			historyCwd: cwd,
+			handleBackgroundCommand: () => {},
+		});
+		mode.editor.handleInput("/");
+		await listing;
+		const after = render();
+		expect(after).not.toContain("/context <context-name>");
+		for (const line of tableLines) {
+			expect(after.split("\n").filter(row => row === line)).toHaveLength(1);
+		}
+		expect(mode.editor.focused).toBe(true);
+		for (const key of "help") mode.editor.handleInput(key);
+		expect(mode.editor.getText()).toBe("/help");
+		expect(render()).toContain("https://demo.example.test");
+		expect(inspect).toHaveBeenCalledTimes(2);
+	});
 
 	it("keeps the editor active while startup discovery is running", async () => {
 		Reflect.set(session.state, "model", undefined);

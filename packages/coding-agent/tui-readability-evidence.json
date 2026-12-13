@@ -431,16 +431,6 @@
       "2fefd04b",
       "826f8668"
     ],
-    "packages/coding-agent/src/modes/components/startup-context.ts": [
-      "bf06315d",
-      "3b51153c",
-      "ff62337a",
-      "1cca04ca",
-      "47d604d2",
-      "06047119",
-      "90044c40",
-      "4355827a"
-    ],
     "packages/coding-agent/src/modes/components/status-line.ts": [
       "e1e521c0",
       "657a1258",
@@ -1929,24 +1919,6 @@
       "file": "packages/coding-agent/src/modes/components/settings-selector.ts",
       "line": 258,
       "sink": "selectorRow",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/startup-context.ts",
-      "line": 68,
-      "sink": "truncateToWidth",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/startup-context.ts",
-      "line": 88,
-      "sink": "truncateToWidth",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/startup-context.ts",
-      "line": 89,
-      "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {

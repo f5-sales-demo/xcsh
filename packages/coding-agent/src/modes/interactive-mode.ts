@@ -33,6 +33,7 @@ import type { OpenHttpUrlResult } from "../utils/open";
 import { popTerminalTitle, pushTerminalTitle, setSessionTerminalTitle } from "../utils/title-generator";
 import type { AssistantMessageComponent } from "./components/assistant-message";
 import type { BashExecutionComponent } from "./components/bash-execution";
+import type { ContextProfileList } from "./components/context-profile-list";
 import { CustomEditor } from "./components/custom-editor";
 import { DisposableContainer, type GutterBlock } from "./components/gutter-block";
 import type { HookEditorComponent } from "./components/hook-editor";
@@ -1125,6 +1126,13 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	// UI helpers
+	showContextProfileList(list: ContextProfileList): void {
+		this.#startupGuidance?.retireContext();
+		this.chatContainer.addChild(new Spacer(1));
+		this.chatContainer.addChild(list);
+		this.ui.requestRender();
+	}
+
 	showStatus(message: string, options?: { dim?: boolean; plugin?: boolean }): void {
 		this.#uiHelpers.showStatus(message, options);
 	}
