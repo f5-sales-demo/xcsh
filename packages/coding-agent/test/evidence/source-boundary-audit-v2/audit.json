@@ -1,12 +1,12 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "252cff3fc86f5968904a6aa7572f8c1ec2f55161",
-  "fingerprint": "bd0f9d022630c59f0b8b33af5c2f35c7f559a783593b9287cd4076d18c44e27e",
+  "revision": "aa8464aa9b22df2473bdb08ad4427e565d93d23c",
+  "fingerprint": "e667c6216905fbd1479a1707e4026b2c84032b911c71eba7f330724ec2896994",
   "counts": {
-    "total": 258,
+    "total": 259,
     "components": 112,
-    "integrations": 146
+    "integrations": 147
   },
   "audits": [
     {
@@ -32,6 +32,7 @@
         "packages/coding-agent/test/extension-dashboard.test.ts",
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
         "packages/coding-agent/test/marketplace/recommended.test.ts",
+        "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts"
       ],
       "classification": "packages/coding-agent/src/autoresearch/dashboard.ts is individually classified as runtime-lifecycle in the extensions domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
@@ -1493,7 +1494,6 @@
         "packages/coding-agent/test/marketplace-presentation.test.ts",
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-reports.test.ts",
-        "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
         "packages/coding-agent/test/person-extension-contract.test.ts",
         "packages/coding-agent/test/person-profile-source-contract.test.ts",
         "packages/coding-agent/test/plugin-extensions-discovery.test.ts",
@@ -1524,7 +1524,7 @@
       "kind": "integration",
       "ownership": "public-extension-contract",
       "domain": "extensions",
-      "sha256": "00c6ac82b9a0a7418a3754d63699697bd1f332c70efb432c14a6f32e8defab38",
+      "sha256": "81df5e707e657915eff424204088ffbaaed3ea7cea3dc53950c133fcf63ce457",
       "exports": [
         "BranchHandler",
         "ExtensionErrorListener",
@@ -3936,14 +3936,15 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "connections",
-      "sha256": "f5cc11fde7c73ca95cbe947c9da4801ab402cfaf2ec266fbedf270992e3e06e0",
+      "sha256": "35a68986dd25c472e57a6aaf15d6506f4eaa0ecccc8e0afc0b5b8837996d1208",
       "exports": [
         "ContextAddWizard",
         "buildWizardContext",
         "normalizeWizardCredential",
         "normalizeWizardUrl",
         "validateWizardName",
-        "validateWizardUrl"
+        "validateWizardUrl",
+        "validationFailureMessage"
       ],
       "interactionSignals": [
         "render",
@@ -3956,6 +3957,7 @@
       ],
       "testCandidates": [
         "packages/coding-agent/test/context-add-wizard.test.ts",
+        "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
         "packages/coding-agent/test/slash-commands/plugin-setup.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/context-add-wizard.ts is individually classified as caller-owned-draft in the connections domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
@@ -3965,13 +3967,14 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "connections",
-      "sha256": "ccd0ce273b3618dc1f2224d0efa900f68164e7ccf08f948720f45c4a5546d36d",
+      "sha256": "a45b6be72300dfb556256c5068ab5124dfa7ac884e224623f1a9e9b2a8e7a828",
       "exports": [
         "ContextInput",
         "ContextMenu",
         "ContextPicker",
         "ContextPickerResult",
-        "ContextPickerState"
+        "ContextPickerState",
+        "contextActionsKey"
       ],
       "interactionSignals": [
         "render",
@@ -4151,6 +4154,7 @@
         "packages/coding-agent/test/modes/components/status-line/hex-ansi.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-compact.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-dump.test.ts",
+        "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
         "packages/coding-agent/test/plan-mode-thinking-level.test.ts",
         "packages/coding-agent/test/plugin-integration-loading.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
@@ -5991,7 +5995,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "settings",
-      "sha256": "9d1634fc2be560998d1862b0b9780de15b6d01c4178bd3e64e123205fafc7cd0",
+      "sha256": "c0dde1df9e84a49a5447337fb3411ae8eed68b08939f8d175edbffbf528756db",
       "exports": [
         "PluginDashboard"
       ],
@@ -5999,7 +6003,9 @@
         "render",
         "keyboard-input"
       ],
-      "persistenceSignals": [],
+      "persistenceSignals": [
+        "session-persistence"
+      ],
       "testCandidates": [
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
         "packages/coding-agent/test/marketplace/recommended.test.ts",
@@ -6012,7 +6018,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "settings",
-      "sha256": "8f9538f457c5785061b73ab18eb0fc7b2f0117c1af242742aa5f8497f0b1edd3",
+      "sha256": "e5ddb13d6b2be0bbf5eeb406ba3e03a3d7d72e92fe6c553132bfcb2899d1f00f",
       "exports": [
         "applySearch",
         "buildTabs",
@@ -6036,7 +6042,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "settings",
-      "sha256": "40761cebdc1e2593ad67c027988f0168900574bd8051df717906b195f93d9eb3",
+      "sha256": "812be0135ed7b8c96fec7c41588ea6e70d1ca7290820b4215d8c74ad9ffac930",
       "exports": [
         "DashboardPlugin",
         "PluginBulkResult",
@@ -6952,7 +6958,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "connections",
-      "sha256": "2fe4e08ab99801f4ee489e08b538667e271215c6aca6d732d633fa048fb2e891",
+      "sha256": "bf06315d3b51153cff62337a1cca04ca47d604d20604711990044c404355827a",
       "exports": [
         "StartupContextGuidance",
         "StartupGuidance",
@@ -7367,7 +7373,6 @@
         "packages/coding-agent/test/internal-urls/terraform-breadcrumb.test.ts",
         "packages/coding-agent/test/marketplace/parse-internal-url.test.ts",
         "packages/coding-agent/test/marketplace/registry.test.ts",
-        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/regression-guard.test.ts",
         "packages/coding-agent/test/remote-control/input-preparation.test.ts",
         "packages/coding-agent/test/remote-control/voice.test.ts",
@@ -8007,7 +8012,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "connections",
-      "sha256": "a3324e4263717f3c844f072d44de3f03b479c1d95daa809bd17abd1eeb8f67da",
+      "sha256": "11d46651583b2d0f4c74aa29a3770247931a1c56c1559250d500be84f29d5cbb",
       "exports": [
         "ContextCommandController"
       ],
@@ -8020,6 +8025,24 @@
         "packages/coding-agent/test/slash-command-parity-ledger.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/controllers/context-command-controller.ts is individually classified as reviewed-mutation-adapter in the connections domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
+      "source": "packages/coding-agent/src/modes/controllers/dashboard-plugin-setup.ts",
+      "kind": "integration",
+      "ownership": "reviewed-mutation-adapter",
+      "domain": "settings",
+      "sha256": "8440b609c36fb53984c7c63a2d2e34fbfe6a3ee833e1e56795182fd23944b5ff",
+      "exports": [
+        "catalogCoversSetup",
+        "dashboardPluginReady",
+        "runDashboardPluginSetup"
+      ],
+      "interactionSignals": [],
+      "persistenceSignals": [],
+      "testCandidates": [
+        "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts"
+      ],
+      "classification": "packages/coding-agent/src/modes/controllers/dashboard-plugin-setup.ts is individually classified as reviewed-mutation-adapter in the settings domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
       "source": "packages/coding-agent/src/modes/controllers/enterprise-oauth-login-flow.ts",
@@ -8320,15 +8343,11 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "2b930b9a4a3d1084b46808af076f58b500791f4f5d96e68e607eac09d1225c02",
+      "sha256": "9ebfd7dec26b042808c23392debdfab53f5070d901f78b7c3ba011828765d963",
       "exports": [
-        "SelectorController",
-        "runInstallAuthorizedPluginSetup",
-        "runInstallAuthorizedPluginSetupInForeground",
-        "submitPluginSetupFromDashboard"
+        "SelectorController"
       ],
       "interactionSignals": [
-        "keyboard-input",
         "cancellation-callback",
         "terminal-control"
       ],
@@ -8345,7 +8364,6 @@
         "packages/coding-agent/test/modes/controllers/selector-controller-copy.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-model-review.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-oauth-login.test.ts",
-        "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-resume.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-session-delete.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-tree.test.ts",
@@ -9652,7 +9670,6 @@
         "packages/coding-agent/test/modes/controllers/selector-controller-copy.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-model-review.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-oauth-login.test.ts",
-        "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-resume.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-session-delete.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-tree.test.ts",
@@ -10150,7 +10167,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "f053c1324d99d8df68b0ba3afc5e46a1fbf8414fb090e4f1a226788063ffba66",
+      "sha256": "9db9cb8736323ef653ec12bac3359d2874df873379211de4ac9a9e1323c0d988",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -10699,7 +10716,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "3312893237f5eac725b2d170aa03e9c29f102714668a4078d445a405beb545cc",
+      "sha256": "3b7b047ff9f31abdf29aa86dfbdc69d72fdfbbb27a3679236791414e0adcb0fa",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
@@ -12436,7 +12453,6 @@
         "packages/coding-agent/test/person-profile-source-contract.test.ts",
         "packages/coding-agent/test/person-profile.test.ts",
         "packages/coding-agent/test/placeholder-hygiene.test.ts",
-        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/plugin-lifecycle-presentation.test.ts",
         "packages/coding-agent/test/plugin-link-cli.test.ts",
@@ -13054,7 +13070,6 @@
         "packages/coding-agent/test/modes/controllers/selector-controller-copy.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-model-review.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-oauth-login.test.ts",
-        "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-resume.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-session-delete.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-tree.test.ts",
@@ -13405,7 +13420,6 @@
         "packages/coding-agent/test/modes/controllers/selector-controller-copy.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-model-review.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-oauth-login.test.ts",
-        "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-resume.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-tree.test.ts",
         "packages/coding-agent/test/modes/controllers/ssh-command-controller-review.test.ts",
@@ -15029,6 +15043,7 @@
         "packages/coding-agent/test/input-controller-background.test.ts",
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
         "packages/coding-agent/test/mcp-removal-contract.test.ts",
+        "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
         "packages/coding-agent/test/prompt-action-autocomplete.test.ts",
         "packages/coding-agent/test/prompt-templates.test.ts",
         "packages/coding-agent/test/session-manager/move-to.test.ts",
@@ -15326,7 +15341,6 @@
         "packages/coding-agent/test/modes/controllers/selector-controller-branch.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-model-review.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-oauth-login.test.ts",
-        "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-resume.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-session-delete.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-tree.test.ts",
@@ -15715,7 +15729,6 @@
         "packages/coding-agent/test/modes/controllers/selector-controller-copy.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-model-review.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-oauth-login.test.ts",
-        "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-resume.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-session-delete.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-tree.test.ts",
@@ -15974,7 +15987,6 @@
         "packages/coding-agent/test/marketplace-presentation.test.ts",
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-reports.test.ts",
-        "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
         "packages/coding-agent/test/person-extension-contract.test.ts",
         "packages/coding-agent/test/person-profile-source-contract.test.ts",
         "packages/coding-agent/test/plugin-extensions-discovery.test.ts",
@@ -18532,7 +18544,6 @@
         "packages/coding-agent/test/modes/controllers/selector-controller-copy.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-model-review.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-oauth-login.test.ts",
-        "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-resume.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-session-delete.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-tree.test.ts",

@@ -14,15 +14,21 @@ export function directoryContext(target: ContextTarget, context: XCSHContext): D
 export async function activateInteractiveStartupContext(
 	service: ContextService,
 	cwd: string,
-	options: { explicit?: ContextTarget; remembered?: DirectoryContext; restored?: SessionContext },
+	options: {
+		explicit?: ContextTarget;
+		remembered?: DirectoryContext;
+		restored?: SessionContext;
+		onUnavailable?: (name: string) => void;
+	},
 ): Promise<boolean> {
 	if (options.explicit) {
 		await service.activate(options.explicit, undefined, cwd);
 		return true;
 	}
 	const { restored, remembered } = options;
+	let name: string | null | undefined;
 	try {
-		const name = restored ? restored.activeContextName : (remembered?.name ?? service.readProjectActive(cwd));
+		name = restored ? restored.activeContextName : (remembered?.name ?? service.readProjectActive(cwd));
 		if (name == null) return true;
 		const source = restored ? (restored.activeContextSource ?? "global") : (remembered?.source ?? "local");
 		await service.activate(
@@ -35,6 +41,7 @@ export async function activateInteractiveStartupContext(
 		);
 		if (restored?.activeContextNamespace) service.setNamespace(restored.activeContextNamespace);
 	} catch {
+		if (name) options.onUnavailable?.(name);
 		return false;
 	}
 	return true;

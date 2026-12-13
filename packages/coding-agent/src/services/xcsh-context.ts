@@ -51,11 +51,27 @@ export interface ContextChoice {
 	target: ContextTarget;
 	context?: XCSHContext;
 	error?: string;
+	file?: string;
 }
 
 export interface ContextChoiceListing {
 	choices: ContextChoice[];
 	unreadable: ContextTarget["source"][];
+	unreadablePaths?: Partial<Record<ContextTarget["source"], string>>;
+}
+
+export function profileLocation(source: ContextTarget["source"]): string {
+	return source === "local" ? "Project" : "Global";
+}
+
+export function profileDirectoryWarnings(listing: ContextChoiceListing): string[] {
+	return listing.unreadable.map(source => {
+		const directory = listing.unreadablePaths?.[source];
+		const scope = profileLocation(source).toLowerCase();
+		return directory
+			? `Check read access to the ${scope} profile directory: ${directory}`
+			: `Check read access to the ${scope} profile directory.`;
+	});
 }
 
 export function contextDirectoryLabel(unreadable: readonly ContextTarget["source"][]): string {
@@ -549,13 +565,17 @@ export class ContextService {
 	): ContextChoiceListing {
 		const choices: ContextChoice[] = [];
 		const unreadable: ContextTarget["source"][] = [];
+		const unreadablePaths: Partial<Record<ContextTarget["source"], string>> = {};
 		for (const source of sources) {
 			const dir = source === "local" ? xcshContextPaths.getLocalContextsDir(cwd) : this.contextsDir;
 			let files: string[];
 			try {
 				files = fs.readdirSync(dir);
 			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code !== "ENOENT") unreadable.push(source);
+				if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+					unreadable.push(source);
+					unreadablePaths[source] = dir;
+				}
 				continue;
 			}
 			for (const file of files.filter(file => file.endsWith(".json")).sort()) {
@@ -566,12 +586,13 @@ export class ContextService {
 				} catch (error) {
 					choices.push({
 						target,
-						error: error instanceof ContextError ? error.message : "Unreadable context file",
+						error: error instanceof ContextError ? error.message : "Unreadable profile file",
+						file: path.join(dir, file),
 					});
 				}
 			}
 		}
-		return { choices, unreadable };
+		return { choices, unreadable, ...(unreadable.length ? { unreadablePaths } : {}) };
 	}
 
 	readProjectActive(cwd = getProjectDir()): string | null {

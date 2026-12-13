@@ -212,7 +212,10 @@ async function runInteractiveMode(
 	setExtensionUIContext: (uiContext: ExtensionUIContext, hasUI: boolean) => void,
 	lspServers: LspStartupServerInfo[] | undefined,
 	eventBus: EventBus | undefined,
-	startup: Pick<CreateAgentSessionResult, "startupContextUnavailable" | "startupContextValidation"> & {
+	startup: Pick<
+		CreateAgentSessionResult,
+		"startupContextUnavailable" | "startupUnavailableProfile" | "startupContextValidation"
+	> & {
 		kind: CreateAgentSessionOptions["interactiveStartup"];
 	},
 	initialMessage?: string,
@@ -230,6 +233,7 @@ async function runInteractiveMode(
 		: StartupContextGuidance.create(contextService, session.sessionManager.getCwd(), {
 				kind: startup.kind,
 				unavailable: startup.startupContextUnavailable,
+				unavailableProfile: startup.startupUnavailableProfile,
 			});
 	void startup.startupContextValidation?.then(() => {
 		if (session.isDisposing || contextService.getStatus().activationGeneration !== contextStatus.activationGeneration)
@@ -1077,6 +1081,7 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 		lspServers,
 		eventBus,
 		startupContextUnavailable,
+		startupUnavailableProfile,
 		startupContextValidation,
 	} = await logger.time("createAgentSession", createAgentSession, sessionOptions);
 	logger.time("main:afterCreateSession");
@@ -1178,7 +1183,12 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 			setToolUIContext,
 			lspServers,
 			eventBus,
-			{ kind: sessionOptions.interactiveStartup, startupContextUnavailable, startupContextValidation },
+			{
+				kind: sessionOptions.interactiveStartup,
+				startupContextUnavailable,
+				startupUnavailableProfile,
+				startupContextValidation,
+			},
 			initialMessage,
 			initialImages,
 			fileImageSources,

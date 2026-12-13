@@ -4,7 +4,8 @@ import {
 	type ContextService,
 	type ContextStatus,
 	type ContextTarget,
-	contextDirectoryLabel,
+	profileDirectoryWarnings,
+	profileLocation,
 } from "../../services/xcsh-context";
 import { sessionKeyFromUrl, XCSH_API_TOKEN, XCSH_API_URL } from "../../services/xcsh-env";
 import { padToWidth } from "../../tui/utils";
@@ -16,21 +17,22 @@ const MODEL_COMMAND = "/model";
 const CONTEXT_COMMAND = "/context";
 const WIZARD_COMMAND = "/context wizard";
 
-type StartupHint = { description: string; command?: string };
+type StartupHint = { description: string; compact: string; command?: string };
 
-function renderHint(width: number, { description, command }: StartupHint): string[] {
-	const indent = width > (command ? visibleWidth(command) : 1) ? " " : "";
-	const lines = [`${indent}${theme.fg("muted", truncateToWidth(description, width - indent.length))}`];
-	if (command) lines.push(`${indent}${theme.fg("contentAccent", command)}`);
+function renderHint(width: number, { description, compact, command }: StartupHint): string[] {
+	const indent = width > Math.max(visibleWidth(compact), command ? visibleWidth(command) : 0) ? " " : "";
+	const label = visibleWidth(description) <= width - indent.length ? description : compact;
+	const lines = [indent + theme.fg("muted", label)];
+	if (command) lines.push(indent + theme.fg("contentAccent", command));
 	return lines;
 }
 
 export type StartupModelState = "ready" | "choose" | "discovering" | "connect";
 
 const MODEL_HINTS: Record<Exclude<StartupModelState, "ready">, StartupHint> = {
-	choose: { description: "Choose a model", command: MODEL_COMMAND },
-	discovering: { description: "Checking for available models…" },
-	connect: { description: "Connect a model provider", command: LOGIN_COMMAND },
+	choose: { description: "Choose a model", compact: "Choose", command: MODEL_COMMAND },
+	discovering: { description: "Checking for available models…", compact: "Wait…" },
+	connect: { description: "Connect a model provider", compact: "Log in", command: LOGIN_COMMAND },
 };
 
 export class StartupGuidance implements Component {
@@ -51,25 +53,22 @@ export class StartupGuidance implements Component {
 
 type ContextGuidanceOptions = {
 	unavailable?: boolean;
-	environment?: "complete" | "partial";
+	unavailableProfile?: string;
+	environment?: "complete" | "url-only" | "token-only";
 };
 
 type SavedRow = { name: string; source: ContextTarget["source"]; tenant: string };
-
-function locationLabel(source: ContextTarget["source"]): string {
-	return source === "local" ? "Project" : "Global";
-}
 
 function savedTable(rows: SavedRow[], width: number): string[] {
 	const gap = "  ";
 	const columnsWidth = width - "Saved in".length - gap.length;
 	if (columnsWidth < 8) {
 		const count = `${rows.length} saved`;
-		const full = `${count} context${rows.length === 1 ? "" : "s"}`;
+		const full = `${count} profile${rows.length === 1 ? "" : "s"}`;
 		return [visibleWidth(full) <= width ? full : truncateToWidth(count, width)];
 	}
 
-	const nameLabel = columnsWidth >= "Saved context".length ? "Saved context" : "Context";
+	const nameLabel = columnsWidth >= "Saved profile".length ? "Saved profile" : "Profile";
 	// Keep the location intact and leave room for a useful slice of both variable columns.
 	const fullWidth = columnsWidth - gap.length;
 	const withTenant = fullWidth >= nameLabel.length + 12;
@@ -93,7 +92,9 @@ function savedTable(rows: SavedRow[], width: number): string[] {
 	};
 	return [
 		theme.fg("muted", format(nameLabel, "Tenant", "Saved in")),
-		...rows.map(row => theme.fg("text", format(sanitizeStatusText(row.name), row.tenant, locationLabel(row.source)))),
+		...rows.map(row =>
+			theme.fg("text", format(sanitizeStatusText(row.name), row.tenant, profileLocation(row.source))),
+		),
 	];
 }
 
@@ -105,25 +106,27 @@ function actionLines(width: number, command: string, compact: string, ...descrip
 
 export class StartupContextGuidance implements Component {
 	readonly #rows: SavedRow[];
-	readonly #unreadable: ContextChoiceListing["unreadable"];
+	readonly #directoryWarnings: string[];
+	readonly #invalid: ContextTarget[];
 
 	static create(
 		service: ContextService,
 		cwd: string,
-		options: { kind?: "fresh" | "restore"; unavailable?: boolean },
+		options: { kind?: "fresh" | "restore"; unavailable?: boolean; unavailableProfile?: string },
 	): StartupContextGuidance | undefined {
 		const status = service.getStatus();
 		if (status.activeContextName || !options.kind || (options.kind === "restore" && !options.unavailable))
 			return undefined;
 		const hasUrl = Boolean(process.env[XCSH_API_URL]);
 		const hasToken = Boolean(process.env[XCSH_API_TOKEN]);
-		const environment = hasUrl && hasToken ? "complete" : hasUrl || hasToken ? "partial" : undefined;
+		const environment = hasUrl && hasToken ? "complete" : hasUrl ? "url-only" : hasToken ? "token-only" : undefined;
 		return new StartupContextGuidance(
 			() => service.getStatus(),
 			status.activationGeneration,
 			service.inspectChoices(cwd),
 			{
 				unavailable: options.unavailable,
+				unavailableProfile: options.unavailableProfile,
 				environment,
 			},
 		);
@@ -135,9 +138,10 @@ export class StartupContextGuidance implements Component {
 		listing: ContextChoiceListing,
 		private readonly options: ContextGuidanceOptions,
 	) {
-		this.#unreadable = listing.unreadable;
+		this.#directoryWarnings = profileDirectoryWarnings(listing);
+		this.#invalid = listing.choices.filter(choice => choice.error || !choice.context).map(choice => choice.target);
 		this.#rows = listing.choices.flatMap(({ target, context, error }) =>
-			context && !error ? [{ ...target, tenant: sessionKeyFromUrl(context.apiUrl)?.tenant ?? "Unknown" }] : [],
+			context && !error ? [{ ...target, tenant: sessionKeyFromUrl(context.apiUrl)?.tenant ?? "—" }] : [],
 		);
 	}
 
@@ -156,32 +160,37 @@ export class StartupContextGuidance implements Component {
 		const available = width - indent.length;
 		const environment = this.options.environment;
 		const notices: string[] = [];
-		if (this.options.unavailable)
-			notices.push(...wrapTextWithAnsi(theme.fg("warning", "Saved selection unavailable"), available));
-		if (environment) {
-			const complete = environment === "complete";
-			const message = complete ? "Using environment credentials" : "Incomplete environment credentials";
-			notices.push(...wrapTextWithAnsi(complete ? message : theme.fg("warning", message), available));
+		const notice = (message: string) =>
+			notices.push(...wrapTextWithAnsi(theme.fg("warning", sanitizeStatusText(message)), available));
+		if (this.options.unavailable) {
+			const name = this.options.unavailableProfile;
+			notice(
+				name ? `Saved profile “${name}” is unavailable.` : "The saved profile selection could not be restored.",
+			);
 		}
+		if (environment === "url-only") notice("Set XCSH_API_TOKEN to use the configured tenant URL.");
+		if (environment === "token-only") notice("Set XCSH_API_URL to use the configured token.");
+		if (environment === "complete") notices.push(...wrapTextWithAnsi("Using environment credentials", available));
+		for (const message of this.#directoryWarnings) notice(message);
+		for (const target of this.#invalid)
+			notice(`Could not read ${profileLocation(target.source).toLowerCase()} profile “${target.name}”.`);
 
 		const lines: string[] = [];
-		if (this.#unreadable.length) {
-			const location =
-				this.#unreadable.length > 1 ? "project and global contexts" : contextDirectoryLabel(this.#unreadable);
-			lines.push(...wrapTextWithAnsi(theme.fg("error", `Check read access to ${location}.`), available));
-		} else if (this.#rows.length) {
+		if (this.#rows.length) {
 			lines.push(...savedTable(this.#rows, available), "");
 			const action =
 				environment === "complete"
-					? actionLines(available, CONTEXT_COMMAND, "Switch", "Switch connections")
-					: actionLines(available, CONTEXT_COMMAND, "Choose", "Choose a connection");
+					? actionLines(available, CONTEXT_COMMAND, "Switch", "Switch profiles")
+					: actionLines(available, CONTEXT_COMMAND, "Choose", "Choose a saved profile");
 			lines.push(...action);
-		} else if (environment !== "complete") {
+		} else if (this.#invalid.length) {
+			lines.push(...actionLines(available, CONTEXT_COMMAND, "Inspect", "Inspect saved profiles"));
+		} else if (!this.#directoryWarnings.length && environment !== "complete") {
 			lines.push(
 				...actionLines(
 					available,
-					WIZARD_COMMAND,
-					"Create",
+					available >= visibleWidth(WIZARD_COMMAND) ? WIZARD_COMMAND : CONTEXT_COMMAND,
+					available >= visibleWidth(WIZARD_COMMAND) ? "Create" : "Profiles",
 					"Create an XC tenant authentication profile",
 					"Create an XC auth profile",
 					"Create profile",
