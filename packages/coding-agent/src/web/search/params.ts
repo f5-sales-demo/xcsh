@@ -1,4 +1,7 @@
 export type WebSearchRecency = "day" | "week" | "month" | "year";
+export type AnthropicToolVersion = "20250305" | "20260209" | "20260318";
+export type AnthropicResponseInclusion = "full" | "excluded";
+export type OpenAISearchContentType = "text" | "image";
 
 export interface WebSearchUserLocation {
 	type: "approximate";
@@ -28,6 +31,14 @@ export interface WebSearchParams {
 	allowed_domains?: string[];
 	blocked_domains?: string[];
 	user_location?: WebSearchUserLocation;
+	search_context_size?: "low" | "medium" | "high";
+	return_token_budget?: "default" | "unlimited";
+	search_content_types?: OpenAISearchContentType[];
+	image_settings?: { max_results?: number; caption?: boolean };
+	no_location_default?: boolean;
+	anthropic_tool_version?: AnthropicToolVersion;
+	anthropic_dynamic_filtering?: boolean;
+	anthropic_response_inclusion?: AnthropicResponseInclusion;
 }
 
 export type WebSearchInputParams = Omit<WebSearchParams, "user_location"> & {
@@ -108,6 +119,7 @@ export function validateWebSearchParams(params: WebSearchInputParams): Validatio
 		["limit", params.limit],
 		["max_tokens", params.max_tokens],
 		["max_uses", params.max_uses],
+		["image_settings.max_results", params.image_settings?.max_results],
 	];
 	for (const [name, value] of positiveIntegerFields) {
 		const result = validatePositiveInteger(name, value);
@@ -132,6 +144,38 @@ export function validateWebSearchParams(params: WebSearchInputParams): Validatio
 		const result = validateDomainList(name, list);
 		if (result) return result;
 	}
+	if (params.search_context_size !== undefined && !["low", "medium", "high"].includes(params.search_context_size))
+		return fail("search_context_size must be low, medium, or high");
+	if (params.return_token_budget !== undefined && !["default", "unlimited"].includes(params.return_token_budget))
+		return fail("return_token_budget must be default or unlimited");
+	if (params.search_content_types !== undefined) {
+		const types = params.search_content_types;
+		if (!Array.isArray(types) || types.length === 0 || types.some(type => !["text", "image"].includes(type)))
+			return fail("search_content_types must contain text or image");
+		if (new Set(types).size !== types.length) return fail("search_content_types must not contain duplicates");
+	}
+	if (params.image_settings !== undefined) {
+		if (!params.image_settings || typeof params.image_settings !== "object" || Array.isArray(params.image_settings))
+			return fail("image_settings must be an object");
+		if (!params.search_content_types?.includes("image"))
+			return fail("image_settings requires image in search_content_types");
+		if (params.image_settings.caption !== undefined && typeof params.image_settings.caption !== "boolean")
+			return fail("image_settings.caption must be boolean");
+	}
+	if (params.no_location_default !== undefined && typeof params.no_location_default !== "boolean")
+		return fail("no_location_default must be boolean");
+	if (
+		params.anthropic_tool_version !== undefined &&
+		!["20250305", "20260209", "20260318"].includes(params.anthropic_tool_version)
+	)
+		return fail("anthropic_tool_version must be 20250305, 20260209, or 20260318");
+	if (params.anthropic_dynamic_filtering !== undefined && typeof params.anthropic_dynamic_filtering !== "boolean")
+		return fail("anthropic_dynamic_filtering must be boolean");
+	if (
+		params.anthropic_response_inclusion !== undefined &&
+		!["full", "excluded"].includes(params.anthropic_response_inclusion)
+	)
+		return fail("anthropic_response_inclusion must be full or excluded");
 
 	const locResult = validateUserLocation(params.user_location);
 	if (locResult) return locResult;

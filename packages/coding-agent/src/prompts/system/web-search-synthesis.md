@@ -12,7 +12,28 @@ Sources:
 [{{index}}] {{title}}
 {{url}}
 {{snippet}}
+{{#if lastUpdated}}
+Last updated: {{lastUpdated}}
+{{/if}}
 {{/each}}
+
+{{#if images}}
+Image results:
+{{#each images}}
+{{caption}}
+Image: {{imageUrl}}
+Source: {{sourceUrl}}
+{{#if thumbnailUrl}}
+Thumbnail: {{thumbnailUrl}}
+{{/if}}
+{{#if width}}
+Width: {{width}}
+{{/if}}
+{{#if height}}
+Height: {{height}}
+{{/if}}
+{{/each}}
+{{/if}}
 
 Citations:
 {{#each citations}}

@@ -57,9 +57,22 @@ export interface SearchSource {
 	snippet?: string;
 	/** ISO date string or relative ("2d ago") */
 	publishedDate?: string;
+	/** Anthropic page_age describes when a page was last updated. */
+	lastUpdated?: string;
 	/** Age in seconds for consistent formatting */
 	ageSeconds?: number;
 	author?: string;
+}
+
+export interface SearchImage {
+	imageUrl: string;
+	sourceUrl?: string;
+	thumbnailUrl?: string;
+	caption?: string;
+	width?: number;
+	height?: number;
+	thumbnailWidth?: number;
+	thumbnailHeight?: number;
 }
 
 /** Citation with text reference (anthropic, perplexity) */
@@ -93,6 +106,8 @@ export interface SearchResponse {
 	answer?: string;
 	/** Search result sources */
 	sources: SearchSource[];
+	/** Structured hosted image results, separate from text sources and citations. */
+	images?: SearchImage[];
 	/** Text citations with context */
 	citations?: SearchCitation[];
 	/** Intermediate search queries (anthropic) */
@@ -143,6 +158,8 @@ export interface AnthropicCitation {
 
 export interface AnthropicContentBlock {
 	type: string;
+	id?: string;
+	tool_use_id?: string;
 	/** Text content (for type="text") */
 	text?: string;
 	/** Citations in text block */
@@ -160,6 +177,7 @@ export interface AnthropicApiResponse {
 	id: string;
 	model: string;
 	content: AnthropicContentBlock[];
+	container?: { id: string };
 	usage: {
 		input_tokens: number;
 		output_tokens: number;

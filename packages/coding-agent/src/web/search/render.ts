@@ -20,6 +20,7 @@ import {
 	truncateToWidth,
 } from "../../tools/render-utils";
 import { renderStatusLine, renderTreeList } from "../../tui";
+import { safeRecoveryUrl, urlHyperlink } from "../../tui/hyperlink";
 import { CachedOutputBlock } from "../../tui/output-block";
 import { getSearchProvider } from "./provider";
 import type { SearchResponse } from "./types";
@@ -38,6 +39,16 @@ const MAX_EXPANDED_ANSWER_LINES = PREVIEW_LIMITS.EXPANDED_LINES;
 const MAX_SNIPPET_LINES = 2;
 const MAX_COLLAPSED_ITEMS = PREVIEW_LIMITS.COLLAPSED_ITEMS;
 const MAX_QUERY_PREVIEW = 2;
+
+function cleanInline(value: string): string {
+	return value.replace(/[\u0000-\u001f\u007f-\u009f]/gu, " ").trim();
+}
+
+function webLink(url: string, theme: Theme): string {
+	const display = theme.fg("mdLinkUrl", cleanInline(url));
+	const safe = safeRecoveryUrl(url);
+	return safe ? urlHyperlink(safe, display) : display;
+}
 
 function renderFallbackText(contentText: string, expanded: boolean, theme: Theme): Component {
 	return {
@@ -94,7 +105,11 @@ export function renderSearchResult(
 	// Handle error case
 	if (details?.error) {
 		const errorText = new Text(theme.fg("error", `Error: ${details.error}`), 0, 0);
-		if (!options.expanded || !details.response.sources.length) return errorText;
+		if (
+			!options.expanded ||
+			!(details.response.sources.length || details.response.images?.length || details.response.citations?.length)
+		)
+			return errorText;
 		const partial = renderSearchResult(
 			{
 				...result,
@@ -149,6 +164,8 @@ export function renderSearchResult(
 	const sourceCount = sources.length;
 	const citations = Array.isArray(response.citations) ? response.citations : [];
 	const citationCount = citations.length;
+	const images = Array.isArray(response.images) ? response.images : [];
+	const imageCount = images.length;
 	const provider = response.provider;
 
 	// Get answer text
@@ -167,7 +184,7 @@ export function renderSearchResult(
 		{
 			title: "Web Search",
 			description: `${providerLabel} · ${response.mode ?? "live"}`,
-			meta: [formatCount("source", sourceCount)],
+			meta: [formatCount("source", sourceCount), ...(imageCount ? [formatCount("image", imageCount)] : [])],
 		},
 		theme,
 	);
@@ -181,6 +198,7 @@ export function renderSearchResult(
 		);
 	if (response.model) metaLines.push(`${theme.fg("muted", "Model:")} ${theme.fg("text", response.model)}`);
 	metaLines.push(`${theme.fg("muted", "Sources:")} ${theme.fg("text", String(sourceCount))}`);
+	if (imageCount > 0) metaLines.push(`${theme.fg("muted", "Images:")} ${theme.fg("text", String(imageCount))}`);
 	if (citationCount > 0)
 		metaLines.push(`${theme.fg("muted", "Citations:")} ${theme.fg("text", String(citationCount))}`);
 	if (response.usage) {
@@ -245,8 +263,11 @@ export function renderSearchResult(
 						const title = titleText;
 						const url = typeof src.url === "string" ? src.url : "";
 						const domain = url ? getDomain(url) : "";
-						const age =
-							formatAge(src.ageSeconds) || (typeof src.publishedDate === "string" ? src.publishedDate : "");
+						const ageValue =
+							formatAge(src.ageSeconds) ||
+							src.lastUpdated ||
+							(typeof src.publishedDate === "string" ? src.publishedDate : "");
+						const age = src.lastUpdated ? `Updated ${ageValue}` : ageValue;
 						const metaParts: string[] = [];
 						if (domain) metaParts.push(theme.fg("dim", `(${domain})`));
 						if (typeof src.author === "string" && src.author.trim())
@@ -264,15 +285,65 @@ export function renderSearchResult(
 								srcLines.push(theme.fg("muted", `${theme.format.dash} ${snippetLine}`));
 							}
 						}
-						if (url) srcLines.push(theme.fg("mdLinkUrl", url));
+						if (url) srcLines.push(webLink(url, theme));
 						return srcLines;
 					},
 				},
 				theme,
 			);
+			const citationTree = expanded
+				? renderTreeList(
+						{
+							items: citations,
+							viewportWidth: Math.max(1, width - 3),
+							expanded: true,
+							maxCollapsed: citations.length,
+							itemType: "citation",
+							renderItem: citation => [
+								theme.fg("contentAccent", cleanInline(citation.title || citation.url)),
+								webLink(citation.url, theme),
+								...(citation.citedText ? [theme.fg("muted", cleanInline(citation.citedText))] : []),
+							],
+						},
+						theme,
+					)
+				: [];
+			const imageTree = expanded
+				? renderTreeList(
+						{
+							items: images,
+							viewportWidth: Math.max(1, width - 3),
+							expanded: true,
+							maxCollapsed: images.length,
+							itemType: "image",
+							renderItem: item => {
+								const dimensions =
+									item.width && item.height
+										? `${item.width} × ${item.height}`
+										: item.width
+											? `width ${item.width}`
+											: item.height
+												? `height ${item.height}`
+												: "";
+								return [
+									theme.fg("contentAccent", cleanInline(item.caption || "Image result")) +
+										(dimensions ? ` ${theme.fg("muted", dimensions)}` : ""),
+									webLink(item.imageUrl, theme),
+									...(item.sourceUrl
+										? [`${theme.fg("muted", "Source:")} ${webLink(item.sourceUrl, theme)}`]
+										: []),
+									...(item.thumbnailUrl
+										? [`${theme.fg("muted", "Thumbnail:")} ${webLink(item.thumbnailUrl, theme)}`]
+										: []),
+								];
+							},
+						},
+						theme,
+					)
+				: [];
 
 			// Build answer section
-			const answerState = sourceCount > 0 ? "success" : "warning";
+			const answerState = sourceCount > 0 || imageCount > 0 ? "success" : "warning";
 			const borderColor: "warning" | "dim" = answerState === "warning" ? "warning" : "dim";
 			const border = (t: string) => theme.fg(borderColor, t);
 			const contentPrefix = border(`${theme.boxSharp.vertical} `);
@@ -306,7 +377,7 @@ export function renderSearchResult(
 			return outputBlock.render(
 				{
 					header,
-					state: sourceCount > 0 ? "success" : "warning",
+					state: answerState,
 					sections: [
 						...(queryPreview
 							? [
@@ -325,6 +396,12 @@ export function renderSearchResult(
 							lines: sourceTree.length > 0 ? sourceTree : [theme.fg("muted", "No sources returned")],
 							structured: true,
 						},
+						...(imageCount
+							? [{ label: theme.fg("toolTitle", "Images"), lines: imageTree, structured: true }]
+							: []),
+						...(citationCount && expanded
+							? [{ label: theme.fg("toolTitle", "Citations"), lines: citationTree, structured: true }]
+							: []),
 						{ label: theme.fg("toolTitle", "Metadata"), lines: allMetaLines },
 					],
 					width,

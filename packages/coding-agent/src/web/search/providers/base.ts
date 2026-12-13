@@ -1,5 +1,10 @@
 import type { HostedSearchContext, SearchSessionContext } from "../context";
-import type { WebSearchUserLocation } from "../params";
+import type {
+	AnthropicResponseInclusion,
+	AnthropicToolVersion,
+	OpenAISearchContentType,
+	WebSearchUserLocation,
+} from "../params";
 import type { SearchMode, SearchProviderId, SearchResponse } from "../types";
 
 /** Shared web search parameters passed to providers. */
@@ -19,6 +24,14 @@ export interface SearchParams {
 	blockedDomains?: string[];
 	maxUses?: number;
 	userLocation?: WebSearchUserLocation;
+	noLocationDefault?: boolean;
+	searchContextSize?: "low" | "medium" | "high";
+	returnTokenBudget?: "default" | "unlimited";
+	searchContentTypes?: OpenAISearchContentType[];
+	imageSettings?: { max_results?: number; caption?: boolean };
+	anthropicToolVersion?: AnthropicToolVersion;
+	anthropicDynamicFiltering?: boolean;
+	anthropicResponseInclusion?: AnthropicResponseInclusion;
 	googleSearch?: Record<string, unknown>;
 	codeExecution?: Record<string, unknown>;
 	urlContext?: Record<string, unknown>;
