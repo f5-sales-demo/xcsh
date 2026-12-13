@@ -58,6 +58,7 @@ export interface InstallAuthorizedSetupOptions {
 export type SetupStepRunner = (step: IntegrationSetupStep, signal?: AbortSignal) => Promise<number>;
 export type SetupEnvironmentResolver = (name: string) => string | undefined;
 export interface SetupStepRunnerOptions {
+	readonly terminal?: Bun.Terminal;
 	readonly nonInteractiveOutput?: "inherit" | "ignore";
 }
 
@@ -153,9 +154,13 @@ export function createSetupStepRunner(
 		try {
 			const child = Bun.spawn([host.findExecutable(step.argv[0]) ?? step.argv[0], ...step.argv.slice(1)], {
 				env: environment,
-				stdin: interactiveInput ? "inherit" : "ignore",
-				stdout: output,
-				stderr: output,
+				...(options.terminal
+					? { terminal: options.terminal }
+					: {
+							stdin: interactiveInput ? ("inherit" as const) : ("ignore" as const),
+							stdout: output,
+							stderr: output,
+						}),
 				signal: combined,
 			});
 			return await child.exited;

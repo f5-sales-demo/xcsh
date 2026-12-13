@@ -95,3 +95,55 @@ it("resumes a cancelled sign-in on the same installed copy and verifies readines
 	expect(ctx.ui.start).toHaveBeenCalledTimes(2);
 	expect(ctx.showHookCustom).not.toHaveBeenCalled();
 });
+
+it.skipIf(process.platform === "win32").each([
+	["Escape", "\x1b"],
+	["Ctrl+C", "\x03"],
+])(
+	"returns the terminal to the dashboard after %s interrupts a live login",
+	async (_name, key) => {
+		const module = new URL("../../../src/modes/controllers/dashboard-plugin-setup.ts", import.meta.url).pathname;
+		const child = `
+			import { runDashboardPluginSetup } from ${JSON.stringify(module)};
+			const step = { kind: "login", argv: [process.execPath, "-e", "console.log('LOGIN_PROMPT'); setInterval(()=>{}, 1000)"], timeoutMs: 2500 };
+			const plan = { steps: [step], pluginDependencies: [], requiredEnvironment: [], profileFields: [], verification: [] };
+			const handle = {id: "fixture", name: "Fixture", setupPlan: plan, invalidate() {}, get: async () => ({state:"setup_required"})};
+			const plugin = ${JSON.stringify(plugin)};
+			plugin.lifecycle.setupEffects = [{ description: "Sign in", ...step }];
+			process.stdin.setRawMode(true);
+			const ui = { stop() { process.stdin.setRawMode(false); }, start() { process.stdin.setRawMode(true); }, requestRender() {} };
+			const ctx = { settings: {get() {}}, ui, refreshSlashCommandState: async () => {}, session: {extensionRunner: {getAllRegisteredIntegrations: () => [handle]}} };
+			try { await runDashboardPluginSetup(ctx, plugin, new AbortController().signal, () => {}); }
+			catch { if (process.stdin.isRaw) console.log("DASHBOARD_RESTORED"); }
+			process.exit(0);
+		`;
+		let output = "";
+		const prompt = Promise.withResolvers<void>();
+		const proc = Bun.spawn([process.execPath, "-e", child], {
+			signal: AbortSignal.timeout(8000),
+			terminal: {
+				data(_term, bytes) {
+					output += Buffer.from(bytes).toString();
+					if (output.includes("LOGIN_PROMPT")) prompt.resolve();
+				},
+			},
+		});
+		try {
+			await Promise.race([
+				prompt.promise,
+				proc.exited.then(() => {
+					throw new Error("Login exited before prompt");
+				}),
+			]);
+			const sent = performance.now();
+			proc.terminal!.write(key);
+			await proc.exited;
+			expect(output).toContain("DASHBOARD_RESTORED");
+			expect(performance.now() - sent).toBeLessThan(2000);
+		} finally {
+			proc.kill();
+			proc.terminal?.close();
+		}
+	},
+	12_000,
+);
