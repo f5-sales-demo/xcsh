@@ -129,8 +129,11 @@ describe("InteractiveMode welcome banner status checks", () => {
 		const inspect = vi.spyOn(service, "inspectChoices");
 		await mode.init(StartupContextGuidance.create(service, cwd, { kind: "fresh" }));
 		const start = render();
-		const tableLines = start.split("\n").filter(line => /Default namespace|━|https:\/\/demo\.example/.test(line));
-		expect(tableLines).toHaveLength(3);
+		const startupLines = start.split("\n");
+		const heading = startupLines.findIndex(line => line.includes("Default namespace"));
+		expect(heading).toBeGreaterThan(0);
+		const tableLines = startupLines.slice(heading - 1, heading + 4);
+		expect(tableLines[3]).toContain("https://demo.example.test");
 		expect(start).toContain("/context <context-name>");
 		render(90);
 		expect(inspect).toHaveBeenCalledTimes(1);

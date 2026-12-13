@@ -77,9 +77,9 @@ describe("/context list with local contexts", () => {
 		await handleContextCommand({ name: "context", args: "list", text: "/context list" }, ctx);
 
 		const combined = Bun.stripANSI(output.join("\n"));
-		expect(combined).toMatch(/demo \(Project\) +https:\/\/example\.test:12345 +other/);
-		expect(combined).toMatch(/demo \(Global\) +https:\/\/example\.test:12345 +default/);
-		expect(combined).toMatch(/linked +https:\/\/example\.test:12345 +project-default/);
+		expect(combined).toMatch(/demo \(Project\) +[│|] +https:\/\/example\.test:12345 +[│|] +other/);
+		expect(combined).toMatch(/demo \(Global\) +[│|] +https:\/\/example\.test:12345 +[│|] +default/);
+		expect(combined).toMatch(/linked +[│|] +https:\/\/example\.test:12345 +[│|] +project-default/);
 		expect(combined).toContain("Could not read project profile “broken”.");
 		expect(combined).not.toContain("secret-fixture");
 	});
