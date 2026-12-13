@@ -2,7 +2,7 @@
  * Responses source/citation adaptation follows oh-my-pi a5979c0, with strict completion and search-activity checks.
  */
 import { asRecord } from "@f5-sales-demo/pi-utils";
-import type { SearchCitation, SearchProviderId, SearchResponse, SearchSource, SearchUsage } from "./types";
+import type { SearchCitation, SearchImage, SearchProviderId, SearchResponse, SearchSource, SearchUsage } from "./types";
 import { SearchProviderError } from "./types";
 
 export function parseResponsesSearch(
@@ -46,6 +46,7 @@ export function parseResponsesSearch(
 		toolCalls.slice(0, maxToolCalls).every(item => item?.status === "completed") &&
 		toolCalls.slice(maxToolCalls).every(item => ["searching", "in_progress"].includes(String(item?.status)));
 	const sources: SearchSource[] = [];
+	const images: SearchImage[] = [];
 	const citations: SearchCitation[] = [];
 	const searchQueries: string[] = [];
 	const searchCallIds: string[] = [];
@@ -57,6 +58,17 @@ export function parseResponsesSearch(
 		if (!existing) sources.push({ url, title: safeTitle });
 		else if (existing.title === url) existing.title = safeTitle;
 	};
+	const safeWebUrl = (value: unknown): string | undefined => {
+		if (typeof value !== "string" || /[\u0000-\u001f]/u.test(value)) return undefined;
+		try {
+			const url = new URL(value);
+			return url.protocol === "https:" || url.protocol === "http:" ? url.href : undefined;
+		} catch {
+			return undefined;
+		}
+	};
+	const optionalDimension = (value: unknown): number | undefined =>
+		typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
 	let searchCalls = 0;
 	let failedCall = false;
 	let outputErrorCode: string | undefined;
@@ -68,12 +80,12 @@ export function parseResponsesSearch(
 			outputErrorCode = typeof itemError.code === "string" ? itemError.code : "search_error";
 		}
 		if (item.type === "web_search_call") {
-			if (item.status !== "completed" || typeof item.id !== "string") failedCall = true;
+			if (item.status !== "completed" || typeof item.id !== "string" || !item.id) failedCall = true;
 			else {
 				searchCalls++;
 				searchCallIds.push(item.id);
 			}
-			if (budgetReached && item.status !== "completed") continue;
+			if (item.status !== "completed" || typeof item.id !== "string" || !item.id) continue;
 			const action = asRecord(item.action);
 			if (!action || !["search", "open_page", "find_in_page"].includes(String(action.type))) failedCall = true;
 			if (action?.type === "search") {
@@ -85,6 +97,24 @@ export function parseResponsesSearch(
 				const source = asRecord(candidate);
 				addSource(source?.url ?? source?.source_website_url, source?.title ?? source?.caption);
 			}
+			if (item.status === "completed")
+				for (const candidate of Array.isArray(item.results) ? item.results : []) {
+					const result = asRecord(candidate);
+					if (result?.type === "text_result") addSource(result.url ?? result.source_website_url, result.title);
+					if (result?.type !== "image_result") continue;
+					const imageUrl = safeWebUrl(result.image_url);
+					if (!imageUrl) continue;
+					images.push({
+						imageUrl,
+						sourceUrl: safeWebUrl(result.source_website_url),
+						thumbnailUrl: safeWebUrl(result.thumbnail_url),
+						caption: typeof result.caption === "string" ? result.caption : undefined,
+						width: optionalDimension(result.image_width),
+						height: optionalDimension(result.image_height),
+						thumbnailWidth: optionalDimension(result.thumbnail_width),
+						thumbnailHeight: optionalDimension(result.thumbnail_height),
+					});
+				}
 		}
 		if (item.type !== "message") continue;
 		if (item.status !== "completed" || !Array.isArray(item.content)) failedCall = true;
@@ -134,6 +164,7 @@ export function parseResponsesSearch(
 		provider,
 		answer: answerParts.join("\n\n") || undefined,
 		sources,
+		images: images.length > 0 ? images : undefined,
 		citations,
 		searchQueries,
 		searchCallIds,
@@ -158,7 +189,7 @@ export function parseResponsesSearch(
 			502,
 			result,
 		);
-	if (!result.answer && sources.length === 0)
+	if (!result.answer && sources.length === 0 && images.length === 0)
 		throw new SearchProviderError(provider, "Hosted search returned no answer or sources.", 502, result);
 	return result;
 }

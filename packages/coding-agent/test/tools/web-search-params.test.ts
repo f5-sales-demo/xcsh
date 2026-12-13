@@ -16,6 +16,37 @@ function expectInvalid(params: WebSearchParams, errorSubstring: string): void {
 	expect(result.error.toLowerCase()).toContain(errorSubstring.toLowerCase());
 }
 
+describe("hosted web search options", () => {
+	it.each(["low", "medium", "high"] as const)("accepts OpenAI context size %s", search_context_size => {
+		expectValid({ query: "test", search_context_size });
+	});
+	it.each(["default", "unlimited"] as const)("accepts returned-token budget %s", return_token_budget => {
+		expectValid({ query: "test", return_token_budget });
+	});
+	it.each([{ types: ["text"] }, { types: ["image"] }, { types: ["text", "image"] }] as const)(
+		"accepts content types $types",
+		({ types }) => {
+			expectValid({ query: "test", search_content_types: [...types] });
+		},
+	);
+	it("requires an image request for image settings", () => {
+		expectInvalid({ query: "test", image_settings: { caption: true } }, "requires image");
+		expectInvalid(
+			{ query: "test", search_content_types: ["image"], image_settings: { max_results: 0 } },
+			"positive integer",
+		);
+	});
+	it.each(["20250305", "20260209", "20260318"] as const)(
+		"accepts Anthropic tool version %s",
+		anthropic_tool_version => {
+			expectValid({ query: "test", anthropic_tool_version });
+		},
+	);
+	it.each(["full", "excluded"] as const)("accepts Anthropic inclusion %s", anthropic_response_inclusion => {
+		expectValid({ query: "test", anthropic_response_inclusion });
+	});
+});
+
 describe("validateWebSearchParams — query", () => {
 	it("accepts a non-empty query", () => {
 		expectValid({ query: "hello" });

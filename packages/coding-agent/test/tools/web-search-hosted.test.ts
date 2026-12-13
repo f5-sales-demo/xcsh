@@ -78,6 +78,272 @@ describe("hosted search transports", () => {
 		expect(request.body.tools[0].max_uses).toBe(1);
 		expect(request.signal).toBeInstanceOf(AbortSignal);
 	});
+	it("continues paused Anthropic search with unchanged encrypted blocks and tool choices", async () => {
+		const pausedContent = [
+			useBlock,
+			{ ...resultBlock, content: [{ ...resultBlock.content[0], encrypted_content: "opaque-search" }] },
+		];
+		const requests: any[] = [];
+		using _hook = hookFetch((_url, init) => {
+			requests.push(JSON.parse(String(init?.body)));
+			return Response.json(
+				requests.length === 1
+					? anthropic(pausedContent, { stop_reason: "pause_turn", container: { id: "container_test" } })
+					: anthropic([
+							useBlock,
+							{ ...resultBlock, content: [{ ...resultBlock.content[0], url: "https://bun.sh/docs" }] },
+							textBlock,
+						]),
+			);
+		});
+		const result = await runSearchQuery(
+			{
+				query: "Bun docs",
+				anthropic_tool_version: "20260318",
+				anthropic_dynamic_filtering: false,
+				anthropic_response_inclusion: "full",
+			},
+			undefined,
+			context("anthropic"),
+		);
+		expect(result.isError).not.toBe(true);
+		expect(requests).toHaveLength(2);
+		expect(requests[0].tools[0]).toMatchObject({
+			type: "web_search_20260318",
+			allowed_callers: ["direct"],
+			response_inclusion: "full",
+		});
+		expect(requests[1].tools).toEqual(requests[0].tools);
+		expect(requests[1].messages[1]).toEqual({ role: "assistant", content: pausedContent });
+		expect(requests[1].container).toBe("container_test");
+		expect(result.details.response.sources.map(source => source.url)).toEqual([
+			"https://bun.sh",
+			"https://bun.sh/docs",
+		]);
+	});
+	for (const [version, dynamic, inclusion, caller] of [
+		["20250305", false, undefined, undefined],
+		["20260209", false, undefined, "direct"],
+		["20260209", true, undefined, "code_execution_20260120"],
+		["20260318", false, "full", "direct"],
+		["20260318", true, "excluded", "code_execution_20260120"],
+	] as const) {
+		it(`sends Anthropic ${version} ${dynamic ? "dynamic" : "direct"} controls`, async () => {
+			let tool: any;
+			using _hook = hookFetch((_url, init) => {
+				tool = JSON.parse(String(init?.body)).tools[0];
+				return Response.json(anthropic([useBlock, resultBlock, textBlock]));
+			});
+			const result = await runSearchQuery(
+				{
+					query: "Bun",
+					anthropic_tool_version: version,
+					anthropic_dynamic_filtering: dynamic,
+					anthropic_response_inclusion: inclusion,
+				},
+				undefined,
+				context("anthropic"),
+			);
+			expect(result.isError).not.toBe(true);
+			expect(tool.type).toBe(`web_search_${version}`);
+			expect(tool.allowed_callers).toEqual(caller ? [caller] : undefined);
+			expect(tool.response_inclusion).toBe(version === "20260318" ? inclusion : undefined);
+		});
+	}
+	it("keeps site: literal with a native Anthropic blocklist", async () => {
+		let body: any;
+		using _hook = hookFetch((_url, init) => {
+			body = JSON.parse(String(init?.body));
+			return Response.json(anthropic([useBlock, resultBlock, textBlock]));
+		});
+		const result = await runSearchQuery(
+			{ query: "site:docs.example Bun", blocked_domains: ["spam.example"] },
+			undefined,
+			context("anthropic"),
+		);
+		expect(result.isError).not.toBe(true);
+		expect(body.messages[0].content).toBe("site:docs.example Bun");
+		expect(body.tools[0].blocked_domains).toEqual(["spam.example"]);
+		expect(body.tools[0].allowed_domains).toBeUndefined();
+	});
+	it("resolves Anthropic settings on each invocation and honors an explicit override", async () => {
+		const selected = { version: "20260318", dynamic: true, inclusion: "excluded" };
+		const ctx = context("anthropic");
+		ctx.settings = {
+			get: (key: string) =>
+				(
+					({
+						"web_search.anthropic.tool_version": selected.version,
+						"web_search.anthropic.dynamic_filtering": selected.dynamic,
+						"web_search.anthropic.response_inclusion": selected.inclusion,
+					}) as Record<string, unknown>
+				)[key],
+		} as any;
+		const tools: any[] = [];
+		using _hook = hookFetch((_url, init) => {
+			tools.push(JSON.parse(String(init?.body)).tools[0]);
+			return Response.json(anthropic([useBlock, resultBlock, textBlock]));
+		});
+		expect((await runSearchQuery({ query: "Bun" }, undefined, ctx)).isError).not.toBe(true);
+		selected.dynamic = false;
+		expect(
+			(await runSearchQuery({ query: "Bun", anthropic_response_inclusion: "full" }, undefined, ctx)).isError,
+		).not.toBe(true);
+		expect(tools[0]).toMatchObject({
+			type: "web_search_20260318",
+			allowed_callers: ["code_execution_20260120"],
+			response_inclusion: "excluded",
+		});
+		expect(tools[1]).toMatchObject({
+			type: "web_search_20260318",
+			allowed_callers: ["direct"],
+			response_inclusion: "full",
+		});
+	});
+	it("rejects incompatible Anthropic tool controls before transport", async () => {
+		let calls = 0;
+		using _hook = hookFetch(() => {
+			calls++;
+			throw new Error("must not dispatch");
+		});
+		for (const params of [
+			{ anthropic_tool_version: "20250305", anthropic_dynamic_filtering: true },
+			{ anthropic_tool_version: "20260209", anthropic_response_inclusion: "excluded" },
+			{ allowed_domains: ["docs.example"], blocked_domains: ["spam.example"] },
+			{ search_content_types: ["image"] },
+		] as const) {
+			const result = await runSearchQuery({ query: "Bun", ...params } as any, undefined, context("anthropic"));
+			expect(result.isError).toBe(true);
+		}
+		expect(calls).toBe(0);
+	});
+	it("retains completed Anthropic evidence when a later continuation is rejected", async () => {
+		let calls = 0;
+		using _hook = hookFetch(() => {
+			calls++;
+			return calls === 1
+				? Response.json(anthropic([useBlock, resultBlock], { stop_reason: "pause_turn" }), {
+						headers: { "request-id": "req_first" },
+					})
+				: Response.json(
+						{ error: { type: "invalid_request_error" } },
+						{ status: 400, headers: { "request-id": "req_second" } },
+					);
+		});
+		const result = await runSearchQuery({ query: "Bun" }, undefined, context("anthropic"));
+		expect(result.isError).toBe(true);
+		expect(result.details.response.sources[0]?.url).toBe("https://bun.sh");
+		expect(result.details.response.httpRequestId).toBe("req_second");
+		expect(calls).toBe(2);
+	});
+	for (const [name, failure] of [
+		["transport", new Error("synthetic network failure")],
+		["timeout", new DOMException("synthetic deadline", "TimeoutError")],
+	] as const) {
+		it(`retains completed Anthropic evidence after a continuation ${name}`, async () => {
+			let calls = 0;
+			using _hook = hookFetch(() => {
+				calls++;
+				if (calls === 1) return Response.json(anthropic([useBlock, resultBlock], { stop_reason: "pause_turn" }));
+				throw failure;
+			});
+			const result = await runSearchQuery({ query: "Bun" }, undefined, context("anthropic"));
+			expect(result.isError).toBe(true);
+			expect(result.details.response.sources[0]?.url).toBe("https://bun.sh");
+			expect(result.details.error).toContain(name);
+			expect(result.details.error).not.toContain("synthetic");
+			expect(calls).toBe(2);
+		});
+	}
+	it("reports nested Anthropic code execution tool errors with completed evidence", async () => {
+		using _hook = hookFetch(() =>
+			Response.json(
+				anthropic([
+					useBlock,
+					resultBlock,
+					{
+						type: "code_execution_tool_result",
+						content: { type: "code_execution_tool_result_error", error_code: "execution_failed" },
+					},
+					textBlock,
+				]),
+			),
+		);
+		const result = await runSearchQuery(
+			{ query: "Bun", anthropic_tool_version: "20260209", anthropic_dynamic_filtering: true },
+			undefined,
+			context("anthropic"),
+		);
+		expect(result.isError).toBe(true);
+		expect(result.details.error).toContain("execution_failed");
+		expect(result.details.response.sources[0]?.url).toBe("https://bun.sh");
+	});
+	it("matches an Anthropic result to a search started before pause_turn", async () => {
+		let calls = 0;
+		using _hook = hookFetch(() => {
+			calls++;
+			return Response.json(
+				calls === 1
+					? anthropic([useBlock], {
+							stop_reason: "pause_turn",
+							usage: {
+								input_tokens: 10,
+								output_tokens: 5,
+								server_tool_use: { web_search_requests: 0 },
+							},
+						})
+					: anthropic([{ ...resultBlock, tool_use_id: "srv_test" }, textBlock]),
+			);
+		});
+		const result = await runSearchQuery({ query: "Bun" }, undefined, context("anthropic"));
+		expect(result.isError).not.toBe(true);
+		expect(result.details.response.sources.map(source => source.url)).toEqual(["https://bun.sh"]);
+		expect(result.details.response.usage?.searchRequests).toBe(1);
+		expect(calls).toBe(2);
+	});
+	it("rejects an unmatched Anthropic result without promoting its source", async () => {
+		using _hook = hookFetch(() =>
+			Response.json(anthropic([useBlock, { ...resultBlock, tool_use_id: "unknown_use" }, textBlock])),
+		);
+		const result = await runSearchQuery({ query: "Bun" }, undefined, context("anthropic"));
+		expect(result.isError).toBe(true);
+		expect(result.details.error).toContain("unmatched");
+		expect(result.details.response.sources).toEqual([]);
+	});
+	it("does not promote an Anthropic result whose server call has no identity", async () => {
+		using _hook = hookFetch(() =>
+			Response.json(
+				anthropic([
+					{ type: "server_tool_use", name: "web_search", input: { query: "Bun" } },
+					resultBlock,
+					textBlock,
+				]),
+			),
+		);
+		const result = await runSearchQuery({ query: "Bun" }, undefined, context("anthropic"));
+		expect(result.isError).toBe(true);
+		expect(result.details.error).toContain("identity");
+		expect(result.details.response.sources).toEqual([]);
+	});
+	it("does not count an incomplete Anthropic search attempt as completed", async () => {
+		using _hook = hookFetch(() => Response.json(anthropic([useBlock, textBlock], { stop_reason: "max_tokens" })));
+		const result = await runSearchQuery({ query: "Bun" }, undefined, context("anthropic"));
+		expect(result.isError).toBe(true);
+		expect(result.details.response.usage?.searchRequests).toBe(0);
+		expect(result.details.response.searchQueries).toBeUndefined();
+	});
+	it("stops Anthropic pause continuation after three resumptions", async () => {
+		let calls = 0;
+		using _hook = hookFetch(() => {
+			calls++;
+			return Response.json(anthropic([useBlock, resultBlock], { stop_reason: "pause_turn" }));
+		});
+		const result = await runSearchQuery({ query: "Bun" }, undefined, context("anthropic"));
+		expect(result.isError).toBe(true);
+		expect(result.details.error).toContain("three pause_turn continuations");
+		expect(result.details.response.sources.length).toBeGreaterThan(0);
+		expect(calls).toBe(4);
+	});
 	it("preserves partial results and reports max_uses_exceeded without retry", async () => {
 		let requests = 0;
 		using _hook = hookFetch(() => {

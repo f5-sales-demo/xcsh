@@ -13,7 +13,7 @@ import {
 	findAnthropicAuth,
 	mapEffortToAnthropicAdaptiveEffort,
 } from "@f5-sales-demo/pi-ai";
-import { $env } from "@f5-sales-demo/pi-utils";
+import { $env, asRecord } from "@f5-sales-demo/pi-utils";
 import type {
 	AnthropicApiResponse,
 	AnthropicCitation,
@@ -23,6 +23,7 @@ import type {
 } from "../../../web/search/types";
 import { SearchProviderError } from "../../../web/search/types";
 import type { HostedSearchContext } from "../context";
+import type { AnthropicResponseInclusion, AnthropicToolVersion } from "../params";
 import type { SearchParams } from "./base";
 import { SearchProvider } from "./base";
 
@@ -30,7 +31,7 @@ const DEFAULT_MODEL = "claude-haiku-5-5";
 const DEFAULT_MAX_TOKENS = 4096;
 const DEFAULT_MAX_USES = 8;
 const WEB_SEARCH_TOOL_NAME = "web_search";
-const WEB_SEARCH_TOOL_TYPE = "web_search_20250305";
+const DEFAULT_TOOL_VERSION: AnthropicToolVersion = "20250305";
 
 export interface AnthropicUserLocation {
 	type: "approximate";
@@ -54,6 +55,9 @@ export interface AnthropicSearchParams {
 	blocked_domains?: string[];
 	max_uses?: number;
 	user_location?: AnthropicUserLocation;
+	tool_version?: AnthropicToolVersion;
+	dynamic_filtering?: boolean;
+	response_inclusion?: AnthropicResponseInclusion;
 }
 
 interface WebSearchToolConfig {
@@ -61,7 +65,12 @@ interface WebSearchToolConfig {
 	blocked_domains?: string[];
 	max_uses?: number;
 	user_location?: AnthropicUserLocation;
+	tool_version?: AnthropicToolVersion;
+	dynamic_filtering?: boolean;
+	response_inclusion?: AnthropicResponseInclusion;
 }
+
+type AnthropicMessage = { role: "user" | "assistant"; content: string | AnthropicApiResponse["content"] };
 
 export function extractSiteOperators(query: string): { cleanQuery: string; domains: string[] } {
 	const sitePattern = /\bsite:(\S+)/gi;
@@ -104,6 +113,8 @@ async function callSearch(
 	toolConfig?: WebSearchToolConfig,
 	context?: HostedSearchContext,
 	signal?: AbortSignal,
+	messages?: AnthropicMessage[],
+	containerId?: string,
 ): Promise<{ payload: AnthropicApiResponse; httpRequestId?: string }> {
 	const url = buildAnthropicUrl(auth);
 	const headers = { ...buildAnthropicSearchHeaders(auth), ...context?.model.headers };
@@ -111,9 +122,12 @@ async function callSearch(
 	const systemBlocks = buildAnthropicSystemBlocks(systemPrompt, { cacheControl: { type: "ephemeral" } });
 
 	const tool: Record<string, unknown> = {
-		type: WEB_SEARCH_TOOL_TYPE,
+		type: `web_search_${toolConfig?.tool_version ?? DEFAULT_TOOL_VERSION}`,
 		name: WEB_SEARCH_TOOL_NAME,
 	};
+	if (toolConfig?.tool_version && toolConfig.tool_version !== "20250305")
+		tool.allowed_callers = [toolConfig.dynamic_filtering ? "code_execution_20260120" : "direct"];
+	if (toolConfig?.tool_version === "20260318") tool.response_inclusion = toolConfig.response_inclusion ?? "full";
 	if (toolConfig?.allowed_domains?.length) tool.allowed_domains = toolConfig.allowed_domains;
 	if (toolConfig?.blocked_domains?.length) tool.blocked_domains = toolConfig.blocked_domains;
 	tool.max_uses = toolConfig?.max_uses ?? DEFAULT_MAX_USES;
@@ -122,9 +136,10 @@ async function callSearch(
 	const body: Record<string, unknown> = {
 		model,
 		max_tokens: maxTokens ?? context?.model.maxTokens ?? DEFAULT_MAX_TOKENS,
-		messages: [{ role: "user", content: query }],
+		messages: messages ?? [{ role: "user", content: query }],
 		tools: [tool],
 	};
+	if (containerId) body.container = containerId;
 
 	if (context?.reasoning?.effort) {
 		const effort = context.reasoning.effort;
@@ -162,10 +177,25 @@ async function callSearch(
 
 	if (!response.ok) {
 		const errorText = await response.text();
+		let errorCode = "API error";
+		try {
+			const envelope = asRecord(JSON.parse(errorText));
+			const detail = asRecord(envelope?.error);
+			const code = detail?.code ?? detail?.type ?? envelope?.type;
+			if (typeof code === "string" && /^[A-Za-z0-9_.-]+$/u.test(code)) errorCode = code;
+		} catch {
+			// Keep transport body private; the status and code are enough for diagnostics.
+		}
 		throw new SearchProviderError(
 			"anthropic",
-			`Anthropic API error (${response.status}): ${errorText}`,
+			`Anthropic API error (${response.status}; ${errorCode}).`,
 			response.status,
+			{
+				provider: "anthropic",
+				sources: [],
+				model,
+				httpRequestId: response.headers.get("request-id") ?? response.headers.get("x-request-id") ?? undefined,
+			},
 		);
 	}
 
@@ -238,20 +268,38 @@ export function parseAnthropicSearchResponse(
 	const sources: SearchSource[] = [];
 	const citations: SearchCitation[] = [];
 	let failure: string | undefined;
-	let searches = 0;
+	let visibleUses = 0;
+	let completedSearches = 0;
+	const pending = new Map<string, string | undefined>();
 
-	for (const block of response.content) {
+	for (const [index, block] of response.content.entries()) {
 		if (block.type === "server_tool_use" && block.name && block.name === WEB_SEARCH_TOOL_NAME) {
-			searches++;
-			// Intermediate search query
-			if (block.input?.query) {
-				searchQueries.push(block.input.query);
-			}
-		} else if (block.type === "web_search_tool_result" && block.content) {
-			if (!Array.isArray(block.content)) {
-				failure = block.content.error_code;
+			visibleUses++;
+			if (provider === "anthropic" && !block.id) {
+				failure ??= "missing web search call identity";
 				continue;
 			}
+			pending.set(block.id ?? `anonymous-${index}`, block.input?.query);
+		} else if (block.type === "web_search_tool_result" && block.content) {
+			if (!Array.isArray(block.content)) {
+				failure ??= block.content.error_code;
+				continue;
+			}
+			const matchedId = block.tool_use_id ?? pending.keys().next().value;
+			if (block.tool_use_id && !pending.has(block.tool_use_id)) {
+				failure ??= `unmatched web search result for ${block.tool_use_id}`;
+				continue;
+			}
+			if (visibleUses > 0 && !matchedId) {
+				failure ??= "unmatched web search result";
+				continue;
+			}
+			if (matchedId) {
+				const query = pending.get(matchedId);
+				if (query) searchQueries.push(query);
+				pending.delete(matchedId);
+			}
+			completedSearches++;
 			// Search results
 			for (const result of block.content) {
 				if (result.type === "web_search_result") {
@@ -259,9 +307,21 @@ export function parseAnthropicSearchResponse(
 						title: result.title,
 						url: result.url,
 						snippet: undefined,
-						publishedDate: result.page_age ?? undefined,
+						lastUpdated: result.page_age ?? undefined,
 						ageSeconds: parsePageAge(result.page_age),
 					});
+				}
+			}
+		} else if (block.type === "code_execution_tool_result") {
+			const content = block.content;
+			if (!Array.isArray(content)) {
+				const detail = asRecord(content);
+				if (typeof detail?.error_code === "string") failure = detail.error_code;
+			} else {
+				for (const raw of content) {
+					const detail = asRecord(raw);
+					if (detail?.is_error === true || String(detail?.type).endsWith("_error"))
+						failure = typeof detail?.error_code === "string" ? detail.error_code : "code_execution_failed";
 				}
 			}
 		} else if (block.type === "text" && block.text) {
@@ -278,6 +338,7 @@ export function parseAnthropicSearchResponse(
 			}
 		}
 	}
+	if (response.stop_reason === "end_turn" && pending.size > 0) failure ??= "uncompleted web search call";
 
 	const result: SearchResponse = {
 		provider,
@@ -288,7 +349,10 @@ export function parseAnthropicSearchResponse(
 		usage: {
 			inputTokens: response.usage.input_tokens,
 			outputTokens: response.usage.output_tokens,
-			searchRequests: response.usage.server_tool_use?.web_search_requests,
+			searchRequests:
+				visibleUses > 0
+					? completedSearches
+					: (response.usage.server_tool_use?.web_search_requests ?? completedSearches),
 		},
 		model: response.model,
 		requestId: response.id,
@@ -301,7 +365,7 @@ export function parseAnthropicSearchResponse(
 			502,
 			result,
 		);
-	if (searches === 0 && !response.usage.server_tool_use?.web_search_requests)
+	if (completedSearches === 0 && !result.usage?.searchRequests)
 		throw new SearchProviderError(
 			provider,
 			`${label} returned a completion without hosted web search activity.`,
@@ -318,6 +382,18 @@ export function parseAnthropicSearchResponse(
  * @throws {Error} If no Anthropic credentials are configured
  */
 export async function searchAnthropic(params: AnthropicSearchParams): Promise<SearchResponse> {
+	const version = params.tool_version ?? DEFAULT_TOOL_VERSION;
+	if (!["20250305", "20260209", "20260318"].includes(version))
+		throw new SearchProviderError("anthropic", `Unsupported Anthropic web search tool version: ${version}`);
+	if (params.dynamic_filtering && version === "20250305")
+		throw new SearchProviderError("anthropic", "Anthropic dynamic filtering requires web_search_20260209 or later.");
+	if (params.response_inclusion !== undefined && version !== "20260318")
+		throw new SearchProviderError("anthropic", "Anthropic response_inclusion requires web_search_20260318.");
+	if (params.allowed_domains?.length && params.blocked_domains?.length)
+		throw new SearchProviderError(
+			"anthropic",
+			"Anthropic supports either allowed_domains or blocked_domains in one request.",
+		);
 	const auth = params.context
 		? {
 				apiKey: params.context.apiKey,
@@ -332,29 +408,125 @@ export async function searchAnthropic(params: AnthropicSearchParams): Promise<Se
 
 	const model = params.context?.model.id ?? getModel();
 
-	const { cleanQuery, domains: siteDomains } = extractSiteOperators(params.query);
+	const { cleanQuery, domains: siteDomains } = params.blocked_domains?.length
+		? { cleanQuery: params.query, domains: [] }
+		: extractSiteOperators(params.query);
 	const allAllowedDomains = Array.from(new Set([...(params.allowed_domains ?? []), ...siteDomains]));
-
-	const { payload: response, httpRequestId } = await callSearch(
-		auth,
-		model,
-		params.context ? params.query : cleanQuery,
-		params.system_prompt,
-		params.max_tokens,
-		params.temperature,
-		{
-			allowed_domains: allAllowedDomains.length > 0 ? allAllowedDomains : undefined,
-			blocked_domains: params.blocked_domains,
-			max_uses: params.max_uses,
-			user_location: params.user_location,
-		},
-		params.context,
-		params.signal,
-	);
+	const query = params.context ? params.query : cleanQuery;
+	const messages: AnthropicMessage[] = [{ role: "user", content: query }];
+	const toolConfig: WebSearchToolConfig = {
+		allowed_domains: allAllowedDomains.length > 0 ? allAllowedDomains : undefined,
+		blocked_domains: params.blocked_domains,
+		max_uses: params.max_uses,
+		user_location: params.user_location,
+		tool_version: version,
+		dynamic_filtering: params.dynamic_filtering,
+		response_inclusion: params.response_inclusion,
+	};
+	const responses: AnthropicApiResponse[] = [];
+	let containerId: string | undefined;
+	let httpRequestId: string | undefined;
+	const aggregate = (stop_reason: string): AnthropicApiResponse => {
+		const last = responses.at(-1)!;
+		return {
+			...last,
+			stop_reason,
+			content: responses.flatMap(response => response.content),
+			usage: {
+				input_tokens: responses.reduce((sum, response) => sum + response.usage.input_tokens, 0),
+				output_tokens: responses.reduce((sum, response) => sum + response.usage.output_tokens, 0),
+				server_tool_use: {
+					web_search_requests: responses.reduce(
+						(sum, response) => sum + (response.usage.server_tool_use?.web_search_requests ?? 0),
+						0,
+					),
+				},
+			},
+		};
+	};
+	const partialResponse = (): SearchResponse => {
+		if (!responses.length) return { provider: "anthropic", sources: [], model };
+		try {
+			return parseAnthropicSearchResponse(aggregate("end_turn"));
+		} catch (error) {
+			if (error instanceof SearchProviderError && error.partialResponse) return error.partialResponse;
+			return { provider: "anthropic", sources: [], model };
+		}
+	};
+	for (let continuation = 0; ; continuation++) {
+		let response: AnthropicApiResponse;
+		try {
+			const result = await callSearch(
+				auth,
+				model,
+				query,
+				params.system_prompt,
+				params.max_tokens,
+				params.temperature,
+				toolConfig,
+				params.context,
+				params.signal,
+				messages,
+				containerId,
+			);
+			response = result.payload;
+			httpRequestId = result.httpRequestId;
+		} catch (error) {
+			const callerAbort =
+				error instanceof Error &&
+				error.name === "AbortError" &&
+				!(params.signal?.reason instanceof Error && params.signal.reason.name === "TimeoutError");
+			if (responses.length && !callerAbort) {
+				const partial = partialResponse();
+				partial.httpRequestId =
+					error instanceof SearchProviderError
+						? (error.partialResponse?.httpRequestId ?? httpRequestId)
+						: httpRequestId;
+				partial.authMode = params.context?.authMode ?? "api-key";
+				const message =
+					error instanceof SearchProviderError
+						? error.message
+						: error instanceof Error && error.name === "TimeoutError"
+							? "Anthropic search continuation timeout."
+							: "Anthropic search continuation transport error.";
+				throw new SearchProviderError(
+					"anthropic",
+					message,
+					error instanceof SearchProviderError ? error.status : undefined,
+					partial,
+				);
+			}
+			throw error;
+		}
+		if (
+			!response ||
+			typeof response.id !== "string" ||
+			!response.id ||
+			!Array.isArray(response.content) ||
+			!response.usage
+		)
+			throw new SearchProviderError(
+				"anthropic",
+				"Anthropic search returned malformed output or no response identity.",
+				502,
+				partialResponse(),
+			);
+		responses.push(response);
+		if (response.stop_reason !== "pause_turn") break;
+		if (continuation >= 3)
+			throw new SearchProviderError(
+				"anthropic",
+				"Anthropic search exceeded three pause_turn continuations.",
+				502,
+				partialResponse(),
+			);
+		messages.push({ role: "assistant", content: response.content });
+		containerId = response.container?.id ?? containerId;
+	}
 
 	let result: SearchResponse;
 	try {
-		result = parseAnthropicSearchResponse(response);
+		result = parseAnthropicSearchResponse(aggregate(responses.at(-1)!.stop_reason ?? ""));
 	} catch (error) {
 		if (error instanceof SearchProviderError && error.partialResponse) {
 			error.partialResponse.httpRequestId = httpRequestId;
@@ -395,6 +567,9 @@ export class AnthropicProvider extends SearchProvider {
 			blocked_domains: params.blockedDomains,
 			max_uses: params.maxUses,
 			user_location: params.userLocation,
+			tool_version: params.anthropicToolVersion,
+			dynamic_filtering: params.anthropicDynamicFiltering,
+			response_inclusion: params.anthropicResponseInclusion,
 		});
 	}
 }

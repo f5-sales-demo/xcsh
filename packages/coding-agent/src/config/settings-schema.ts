@@ -1607,6 +1607,17 @@ export const SETTINGS_SCHEMA = {
 		default: "",
 		ui: { tab: "providers", label: "Search Model", description: "Optional registered provider/model override" },
 	},
+	"web_search.anthropic.tool_version": {
+		type: "enum",
+		values: ["20250305", "20260209", "20260318"] as const,
+		default: "20250305",
+	},
+	"web_search.anthropic.dynamic_filtering": { type: "boolean", default: false },
+	"web_search.anthropic.response_inclusion": {
+		type: "enum",
+		values: ["full", "excluded"] as const,
+		default: undefined,
+	},
 	"web_search.verbose": {
 		type: "boolean",
 		default: false,
