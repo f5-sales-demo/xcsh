@@ -19,6 +19,8 @@ export type PluginSection =
 	| { kind: "code"; title?: string; text: string; language?: string; argv?: readonly string[] };
 
 export interface PluginView {
+	/** Whether an adapter has more evidence to show when expanded. */
+	hasHiddenDetails?: boolean;
 	/** Append automatic expanded evidence by default; provided adapters include complete safe evidence. */
 	expandedEvidence?: "append" | "provided";
 	/** Automatic streaming/pagination warnings by default; provided adapters explain completion. */

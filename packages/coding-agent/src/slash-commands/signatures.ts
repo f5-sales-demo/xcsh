@@ -1,7 +1,7 @@
 import type { InteractiveModeContext } from "../modes/types";
 import { captureContextExecution, runWithContextExecution } from "../services/context-execution";
 import type { SignatureRequest } from "../services/waf-signatures";
-import type { SignatureReport } from "../tools/waf-signatures";
+import { type SignatureReport, WAF_SIGNATURE_TITLE, WAF_SIGNATURE_TOOL_NAME } from "../tools/waf-signatures";
 
 export async function runSignatureCommand(
 	ctx: InteractiveModeContext,
@@ -15,8 +15,8 @@ export async function runSignatureCommand(
 	ctx.editor.addToHistory(text, historyCwd);
 	ctx.editor.setText("");
 	try {
-		const tool = session.getToolByName("waf_signatures");
-		if (!tool || !session.getActiveToolNames().includes("waf_signatures"))
+		const tool = session.getToolByName(WAF_SIGNATURE_TOOL_NAME);
+		if (!tool || !session.getActiveToolNames().includes(WAF_SIGNATURE_TOOL_NAME))
 			throw Error("WAF signatures tool unavailable in this session.");
 		const result = await runWithContextExecution(binding, () =>
 			tool.execute(`signatures-${crypto.randomUUID()}`, request),
@@ -29,7 +29,7 @@ export async function runSignatureCommand(
 		const report = result.details as SignatureReport | undefined;
 		if (!report?.summary) throw Error(content || "Signature lookup failed");
 		await session.sendCustomMessage(
-			{ customType: "WAF signatures", content, display: true, details: report },
+			{ customType: WAF_SIGNATURE_TITLE, content, display: true, details: report },
 			{ deliverAs: "nextTurn" },
 		);
 		ctx.rebuildChatFromMessages();
