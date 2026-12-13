@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "9944e9ba05cc6a7b535309e59606c57017e11b3c",
-  "fingerprint": "263079e43cfad8f8585ef359d4258606fd70c4154dc08a46ea467f42674a3a76",
+  "revision": "45db18169ec17245402b3bb0e6fced24af62a30a",
+  "fingerprint": "21d49dfe43c930c21bb91123ff42248fd43a50c7129cec91a30581914f616a57",
   "counts": {
     "total": 259,
     "components": 112,
@@ -1240,6 +1240,7 @@
         "packages/coding-agent/test/tools/sqlite.test.ts",
         "packages/coding-agent/test/tools/vim.test.ts",
         "packages/coding-agent/test/tools/xcsh-api-renderer.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/tui/test/issue-2045-repro.test.ts",
         "packages/tui/test/latex.test.ts"
       ],
@@ -1446,6 +1447,7 @@
         "packages/coding-agent/test/tools/web-search-render.test.ts",
         "packages/coding-agent/test/tools/web-search-tavily.test.ts",
         "packages/coding-agent/test/utils/tool-choice.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/xcsh-api-replacement.test.ts",
         "packages/coding-agent/test/xcsh-api-tool.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
@@ -1991,6 +1993,7 @@
         "packages/coding-agent/test/tools/web-search-tavily.test.ts",
         "packages/coding-agent/test/utils/tool-choice.test.ts",
         "packages/coding-agent/test/waf-research.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/xcsh-api-replacement.test.ts",
         "packages/coding-agent/test/xcsh-api-tool.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
@@ -2258,6 +2261,7 @@
         "packages/coding-agent/test/tools/web-search-render.test.ts",
         "packages/coding-agent/test/tools/web-search-tavily.test.ts",
         "packages/coding-agent/test/utils/tool-choice.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/xcsh-api-replacement.test.ts",
         "packages/coding-agent/test/xcsh-api-tool.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
@@ -4844,6 +4848,7 @@
         "packages/coding-agent/test/tools/web-search-render.test.ts",
         "packages/coding-agent/test/tools/web-search-tavily.test.ts",
         "packages/coding-agent/test/utils/tool-choice.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/xcsh-api-replacement.test.ts",
         "packages/coding-agent/test/xcsh-api-tool.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
@@ -6226,6 +6231,7 @@
         "packages/coding-agent/test/tools/web-search-render.test.ts",
         "packages/coding-agent/test/tools/web-search-tavily.test.ts",
         "packages/coding-agent/test/utils/tool-choice.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/xcsh-api-replacement.test.ts",
         "packages/coding-agent/test/xcsh-api-tool.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
@@ -6494,6 +6500,7 @@
         "packages/coding-agent/test/utils/image-resize.test.ts",
         "packages/coding-agent/test/utils/open.test.ts",
         "packages/coding-agent/test/utils/tool-choice.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/web-search-cli.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/xcsh-api-client-integration.test.ts",
@@ -7618,6 +7625,7 @@
         "packages/coding-agent/test/tools/web-search-render.test.ts",
         "packages/coding-agent/test/tools/web-search-tavily.test.ts",
         "packages/coding-agent/test/utils/tool-choice.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/xcsh-api-replacement.test.ts",
         "packages/coding-agent/test/xcsh-api-tool.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
@@ -7687,7 +7695,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "7f593f07b998981cba4c70c00b5ac4084965a580b7f04235ca5bd8d0f84751ec",
+      "sha256": "ecffa07f46ed01e921e6b2d61099a63a224ba35d85269660621781c4c2dc846f",
       "exports": [
         "ToolExecutionComponent",
         "ToolExecutionHandle",
@@ -7710,7 +7718,8 @@
         "packages/coding-agent/test/shared-presentation-layout.test.ts",
         "packages/coding-agent/test/tool-image-previews.test.ts",
         "packages/coding-agent/test/tools/read-path-identity.test.ts",
-        "packages/coding-agent/test/tools/vim.test.ts"
+        "packages/coding-agent/test/tools/vim.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/tool-execution.ts is individually classified as read-only-renderer in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -8890,6 +8899,7 @@
         "packages/coding-agent/test/slash-commands/resource-commands-review.test.ts",
         "packages/coding-agent/test/slash-commands/route.test.ts",
         "packages/coding-agent/test/slash-commands/session.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/xcsh-context-command.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/interactive-mode.ts is individually classified as runtime-lifecycle in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
@@ -9985,6 +9995,7 @@
         "packages/coding-agent/test/tools/web-search-render.test.ts",
         "packages/coding-agent/test/tools/web-search-tavily.test.ts",
         "packages/coding-agent/test/utils/tool-choice.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/xcsh-api-replacement.test.ts",
         "packages/coding-agent/test/xcsh-api-tool.test.ts",
         "packages/coding-agent/test/xcsh-context-command.test.ts",
@@ -10148,7 +10159,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "259327c8e7eec7531e5fb103dca4d84675f39fe19fb90a72fd07d88f06795788",
+      "sha256": "45ab5fbc5273059d70f4a5c7f6fb7508b265a6ede741a5676c16f46b2ba0d329",
       "exports": [
         "UiHelpers"
       ],
@@ -10160,7 +10171,8 @@
         "packages/coding-agent/test/interactive-mode-status.test.ts",
         "packages/coding-agent/test/modes/utils/ui-helpers-rebuild-spacing.test.ts",
         "packages/coding-agent/test/question-transcript.test.ts",
-        "packages/coding-agent/test/read-group-outcome-aggregator.test.ts"
+        "packages/coding-agent/test/read-group-outcome-aggregator.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/utils/ui-helpers.ts is individually classified as runtime-lifecycle in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -10879,7 +10891,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "5b764fe6f91047471b7b4e0aa29389f2ec5dd8160a63e987440407367864a42a",
+      "sha256": "986bd2fa17386fa4ffc3ef847588e4809ab4233d3e05ad739892a2340cd2ccfa",
       "exports": [
         "runSignatureCommand"
       ],
@@ -13499,6 +13511,7 @@
         "packages/coding-agent/test/tools/vim.test.ts",
         "packages/coding-agent/test/transcript-prose-readability.test.ts",
         "packages/coding-agent/test/tui-tree-list-collapsed-lines.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/tui/test/image-preview.test.ts",
         "packages/tui/test/image-render.test.ts"
       ],
@@ -14042,7 +14055,8 @@
       "persistenceSignals": [],
       "testCandidates": [
         "packages/coding-agent/test/plugin-presentation.test.ts",
-        "packages/coding-agent/test/tools/xcsh-api-renderer.test.ts"
+        "packages/coding-agent/test/tools/xcsh-api-renderer.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts"
       ],
       "classification": "packages/coding-agent/src/tools/xcsh-api-renderer.ts is individually classified as tool-authority-boundary in the tools domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -14071,6 +14085,7 @@
         "packages/coding-agent/test/sanitize-error-message.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
         "packages/coding-agent/test/tui/hyperlink.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/tui/test/issue-2045-repro.test.ts",
         "packages/tui/test/markdown.test.ts",
         "packages/tui/test/terminal-hyperlinks.test.ts",
@@ -14393,6 +14408,7 @@
         "packages/coding-agent/test/utils/image-resize.test.ts",
         "packages/coding-agent/test/utils/open.test.ts",
         "packages/coding-agent/test/utils/tool-choice.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/web-search-cli.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/xcsh-api-client-integration.test.ts",
@@ -15248,6 +15264,7 @@
         "packages/coding-agent/test/tools/todo-write.test.ts",
         "packages/coding-agent/test/tools/web-search-render.test.ts",
         "packages/coding-agent/test/tools/xcsh-api-renderer.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/windows-drive-containment.uat.test.ts",
         "packages/coding-agent/test/xcsh-context-indicators.test.ts",
         "packages/coding-agent/test/xcsh-context-tool.test.ts",
@@ -18117,6 +18134,7 @@
         "packages/coding-agent/test/scripts/terminal-uat-profile.test.ts",
         "packages/coding-agent/test/terminal-capture.test.ts",
         "packages/coding-agent/test/tools/lsp-regressions.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/tui/test/code-presentation.test.ts",
         "packages/tui/test/editor.test.ts",
         "packages/tui/test/keys.test.ts",
@@ -18188,6 +18206,7 @@
         "packages/coding-agent/test/tools/bash-renderer.test.ts",
         "packages/coding-agent/test/tools/bash-sixel-render.test.ts",
         "packages/coding-agent/test/tui/hyperlink.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/tui/test/image-render.test.ts",
         "packages/tui/test/markdown-media.test.ts",
         "packages/tui/test/markdown.test.ts",
@@ -18384,6 +18403,7 @@
         "packages/coding-agent/test/user-message.test.ts",
         "packages/coding-agent/test/utils/clipboard-result.test.ts",
         "packages/coding-agent/test/vertex-login-flow.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/xcsh-context-indicators.test.ts",
@@ -18987,6 +19007,7 @@
         "packages/coding-agent/test/utils/open.test.ts",
         "packages/coding-agent/test/utils/tool-choice.test.ts",
         "packages/coding-agent/test/visual-truncate.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/web-search-cli.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
