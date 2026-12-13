@@ -566,10 +566,9 @@ export class InteractiveMode implements InteractiveModeContext {
 				shadowed: cmd.shadowedSources,
 			},
 		}));
-		const autocompleteProvider = this.#inputController.createAutocompleteProvider(
-			resolveSlashCommandDiscovery([...this.#pendingSlashCommands, ...fileSlashCommands]),
-			basePath,
-		);
+		const commands = resolveSlashCommandDiscovery([...this.#pendingSlashCommands, ...fileSlashCommands]);
+		this.historyStorage?.setCommandCatalog(commands);
+		const autocompleteProvider = this.#inputController.createAutocompleteProvider(commands, basePath);
 		this.editor.setAutocompleteProvider(autocompleteProvider);
 	}
 
@@ -790,6 +789,7 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	#syncEditorMaxHeight(): void {
 		this.editor.setMaxHeight(this.#computeEditorMaxHeight());
+		this.editor.setViewportRows(this.ui.terminal.rows);
 	}
 
 	updateEditorBorderColor(): void {

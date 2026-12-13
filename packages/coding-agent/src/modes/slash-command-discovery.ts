@@ -18,16 +18,9 @@ function describeIdentity(candidate: SlashCommandDiscoveryCandidate): string {
 	return `${candidate.discovery.provenance} (${candidate.discovery.scope} ${candidate.discovery.behavior})`;
 }
 
-function describeCandidate(candidate: SlashCommandDiscoveryCandidate, shadowed: readonly string[]): string {
-	const base = candidate.description?.trim();
-	const metadata = `${candidate.discovery.behavior === "execution" ? "Execution" : "Prompt expansion"} · ${candidate.discovery.scope} scope`;
-	const shadowing = shadowed.length > 0 ? ` · shadows ${shadowed.join(", ")}` : "";
-	return `${metadata}${shadowing} · ${candidate.discovery.provenance}${base ? ` · ${base}` : ""}`;
-}
-
 /**
- * Resolve the same precedence the runtime uses and retain the losing identities
- * in the visible winner. Autocomplete therefore has one unambiguous row per
+ * Resolve the same precedence the runtime uses and retain losing identities
+ * as metadata on the winner. Autocomplete therefore has one unambiguous row per
  * command name instead of several identical labels with different behavior.
  */
 export function resolveSlashCommandDiscovery(candidates: readonly SlashCommandDiscoveryCandidate[]): SlashCommand[] {
@@ -47,7 +40,14 @@ export function resolveSlashCommandDiscovery(candidates: readonly SlashCommandDi
 
 	return [...winners.values()].map(({ candidate, shadowed }) => ({
 		name: candidate.name,
-		description: describeCandidate(candidate, shadowed),
+		description: candidate.description?.trim() || undefined,
+		...(candidate.aliasFor ? { aliasFor: candidate.aliasFor } : {}),
+		...(candidate.name.startsWith("skill:")
+			? { detail: `${candidate.discovery.scope} skill · ${candidate.discovery.provenance}` }
+			: {}),
+		// Preserve provenance and collision data for diagnostics without placing
+		// it in every ordinary suggestion row.
+		discovery: { ...candidate.discovery, shadowed },
 		...(candidate.getArgumentCompletions ? { getArgumentCompletions: candidate.getArgumentCompletions } : {}),
 		...(candidate.getInlineHint ? { getInlineHint: candidate.getInlineHint } : {}),
 	}));

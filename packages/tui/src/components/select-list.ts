@@ -45,6 +45,7 @@ export interface SelectItem {
 	value: string;
 	label: string;
 	description?: string;
+	detail?: string;
 	/** Dim hint text shown inline after cursor when this item is selected */
 	hint?: string;
 }
@@ -68,7 +69,7 @@ export interface SelectListTruncatePrimaryContext {
 }
 
 export interface SelectListLayoutOptions {
-	presentation: "wrapped-prose" | "compact-with-selected-detail" | "file-suggestions";
+	presentation: "wrapped-prose" | "compact-with-selected-detail" | "file-suggestions" | "slash-commands";
 	minPrimaryColumnWidth?: number;
 	maxPrimaryColumnWidth?: number;
 	truncatePrimary?: (context: SelectListTruncatePrimaryContext) => string;
@@ -93,7 +94,8 @@ export class SelectList implements Component, MouseRoutable {
 		if (
 			layout.presentation !== "wrapped-prose" &&
 			layout.presentation !== "compact-with-selected-detail" &&
-			layout.presentation !== "file-suggestions"
+			layout.presentation !== "file-suggestions" &&
+			layout.presentation !== "slash-commands"
 		) {
 			throw new TypeError("SelectList requires an explicit presentation policy.");
 		}
@@ -144,7 +146,7 @@ export class SelectList implements Component, MouseRoutable {
 		// No cached state to invalidate currently
 	}
 
-	render(width: number): string[] {
+	render(width: number, maxRows = Number.POSITIVE_INFINITY): string[] {
 		const lines: string[] = [];
 		let selectedDetailLines: string[] = [];
 		this.#hitRows = [];
@@ -156,6 +158,7 @@ export class SelectList implements Component, MouseRoutable {
 		}
 
 		const { presentation } = this.layout;
+		if (presentation === "slash-commands") return this.#renderSlashCommands(width, maxRows);
 		const primaryColumnWidth = presentation === "compact-with-selected-detail" ? this.#getPrimaryColumnWidth() : 0;
 
 		// Calculate visible range with scrolling
@@ -216,6 +219,97 @@ export class SelectList implements Component, MouseRoutable {
 			lines.push(this.theme.scrollInfo(truncateToWidth(scrollText, width - 2, Ellipsis.Omit)));
 		}
 
+		return lines;
+	}
+
+	#renderSlashCommands(width: number, maxRows: number): string[] {
+		const prefixWidth = visibleWidth(this.theme.symbols.cursor) + 1;
+		const widestName = this.#filteredItems.reduce(
+			(widthSoFar, item) => Math.max(widthSoFar, visibleWidth(this.#getDisplayValue(item))),
+			0,
+		);
+		const nameColumnWidth = clamp(widestName + 2, 12, Math.max(12, Math.min(36, Math.floor(width * 0.48))));
+		const rendered = this.#filteredItems.map((item, index) =>
+			this.#renderSlashItem(item, index === this.#selectedIndex, width, prefixWidth, nameColumnWidth),
+		);
+		const rowBudget = Math.max(1, Math.floor(maxRows));
+		let start = Math.max(
+			0,
+			Math.min(this.#selectedIndex - Math.floor(this.maxVisible / 2), this.#filteredItems.length - this.maxVisible),
+		);
+		while (
+			start < this.#selectedIndex &&
+			rendered.slice(start, this.#selectedIndex + 1).reduce((sum, rows) => sum + rows.length, 0) > rowBudget
+		) {
+			start++;
+		}
+		const lines: string[] = [];
+		this.#hitRows = [];
+		for (let index = start; index < rendered.length && index < start + this.maxVisible; index++) {
+			const itemLines = rendered[index]!;
+			if (lines.length + itemLines.length > rowBudget && lines.length > 0) break;
+			for (const line of itemLines.slice(0, rowBudget - lines.length)) {
+				this.#hitRows[lines.length] = index;
+				lines.push(
+					index === this.#hoveredIndex && index !== this.#selectedIndex && this.theme.hovered
+						? this.theme.hovered(line)
+						: line,
+				);
+			}
+			if (lines.length >= rowBudget) break;
+		}
+		return lines;
+	}
+
+	#renderSlashItem(
+		item: SelectItem,
+		isSelected: boolean,
+		width: number,
+		prefixWidth: number,
+		nameColumnWidth: number,
+	): string[] {
+		const cursor = `${this.theme.symbols.cursor} `;
+		const prefix = isSelected ? cursor : padding(prefixWidth);
+		const name = this.#getDisplayValue(item);
+		const description = item.description ? sanitizeSingleLine(item.description) : "";
+		const inline =
+			description &&
+			visibleWidth(name) <= nameColumnWidth - 2 &&
+			width - prefixWidth - nameColumnWidth >= MIN_DESCRIPTION_WIDTH;
+		const descriptionIndent = prefixWidth + nameColumnWidth;
+		const descriptionWidth = Math.max(1, width - descriptionIndent - 1);
+		const lines: string[] = [];
+		if (inline) {
+			const nameSpacing = padding(nameColumnWidth - visibleWidth(name));
+			const wrapped = wrapTextWithAnsi(description, descriptionWidth);
+			const first = `${prefix}${name}${nameSpacing}${wrapped[0] ?? ""}`;
+			lines.push(
+				isSelected
+					? this.theme.selectedText(first)
+					: `${prefix}${name}${nameSpacing}${wrapped[0] ? this.theme.description(wrapped[0]) : ""}`,
+			);
+			for (const continuation of wrapped.slice(1)) {
+				const line = `${padding(descriptionIndent)}${continuation}`;
+				lines.push(isSelected ? this.theme.selectedText(line) : this.theme.description(line));
+			}
+		} else {
+			const nameLines = wrapTextWithAnsi(name, Math.max(1, width - prefixWidth - 1));
+			for (const [index, nameLine] of nameLines.entries()) {
+				const line = `${index === 0 ? prefix : padding(prefixWidth)}${nameLine}`;
+				lines.push(isSelected ? this.theme.selectedText(line) : line);
+			}
+		}
+		if (!inline && description) {
+			for (const continuation of wrapTextWithAnsi(description, Math.max(1, width - prefixWidth - 1))) {
+				const line = `${padding(prefixWidth)}${continuation}`;
+				lines.push(isSelected ? this.theme.selectedText(line) : this.theme.description(line));
+			}
+		}
+		if (isSelected && item.detail) {
+			for (const detail of wrapTextWithAnsi(sanitizeSingleLine(item.detail), Math.max(1, width - prefixWidth - 1))) {
+				lines.push(this.theme.description(`${padding(prefixWidth)}${detail}`));
+			}
+		}
 		return lines;
 	}
 

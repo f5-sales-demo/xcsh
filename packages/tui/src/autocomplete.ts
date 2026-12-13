@@ -149,38 +149,12 @@ function fuzzyMatch(query: string, target: string): boolean {
 	return qi === query.length;
 }
 
-/**
- * Score a fuzzy match. Higher = better match.
- * Prioritizes: exact match > starts-with > contains > subsequence
- */
-function fuzzyScore(query: string, target: string): number {
-	if (query.length === 0) return 1;
-	if (target === query) return 100;
-	if (target.startsWith(query)) return 80;
-	if (target.includes(query)) return 60;
-
-	// Subsequence match - score by how "tight" the match is
-	// (fewer gaps between matched characters = higher score)
-	let qi = 0;
-	let gaps = 0;
-	let lastMatchIdx = -1;
-	for (let ti = 0; ti < target.length && qi < query.length; ti++) {
-		if (query[qi] === target[ti]) {
-			if (lastMatchIdx >= 0 && ti - lastMatchIdx > 1) gaps++;
-			lastMatchIdx = ti;
-			qi++;
-		}
-	}
-	if (qi !== query.length) return 0;
-
-	// Base score 40 for subsequence, minus penalty for gaps
-	return Math.max(1, 40 - gaps * 5);
-}
-
 export interface AutocompleteItem {
 	value: string;
 	label: string;
 	description?: string;
+	/** Selected skill provenance, separate from the action description. */
+	detail?: string;
 	/** Dim hint text shown inline after cursor when this item is selected */
 	hint?: string;
 }
@@ -188,6 +162,10 @@ export interface AutocompleteItem {
 export interface SlashCommand {
 	name: string;
 	description?: string;
+	/** Canonical name for a discoverable alias. */
+	aliasFor?: string;
+	/** Extra context for selected skill rows. */
+	detail?: string;
 	// Function to get argument completions for this command
 	// Returns null if no argument completion is available
 	getArgumentCompletions?(argumentPrefix: string): AutocompleteItem[] | null;
@@ -229,15 +207,21 @@ export interface AutocompleteProvider {
 export class CombinedAutocompleteProvider implements AutocompleteProvider {
 	#commands: (SlashCommand | AutocompleteItem)[];
 	#basePath: string;
+	#getRecentCommandNames: () => readonly string[];
 	// Intentionally separate from pi-natives cache: this cache is a local,
 	// per-directory readdir fast-path for prefix completions. Global fuzzy
 	// discovery continues to use native fuzzyFind + shared scan cache.
 	#dirCache: Map<string, { entries: fs.Dirent[]; timestamp: number }> = new Map();
 	readonly #DIR_CACHE_TTL = 2000; // 2 seconds
 
-	constructor(commands: (SlashCommand | AutocompleteItem)[] = [], basePath: string = getProjectDir()) {
+	constructor(
+		commands: (SlashCommand | AutocompleteItem)[] = [],
+		basePath: string = getProjectDir(),
+		getRecentCommandNames: () => readonly string[] = () => [],
+	) {
 		this.#commands = commands;
 		this.#basePath = basePath;
+		this.#getRecentCommandNames = getRecentCommandNames;
 	}
 
 	async getSuggestions(
@@ -264,32 +248,38 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 				const prefix = textBeforeCursor.slice(1); // Remove the "/"
 				const lowerPrefix = prefix.toLowerCase();
 
-				// Filter commands using fuzzy matching (subsequence match)
+				const frequency = new Map<string, number>();
+				for (const name of this.#getRecentCommandNames()) {
+					frequency.set(name, (frequency.get(name) ?? 0) + 1);
+				}
+
+				// Keep runtime catalog order for equal use counts. Aliases are
+				// available when typed, but do not crowd the unfiltered menu.
 				const matches = this.#commands
-					.filter(cmd => {
+					.map((cmd, index) => ({ cmd, index }))
+					.filter(({ cmd }) => {
 						const name = "name" in cmd ? cmd.name : cmd.value;
-						if (!name) return false;
-						// Match name or description
-						if (fuzzyMatch(lowerPrefix, name.toLowerCase())) return true;
-						const desc = cmd.description?.toLowerCase();
-						return desc ? fuzzyMatch(lowerPrefix, desc) : false;
+						if (!name || (!lowerPrefix && "aliasFor" in cmd && cmd.aliasFor)) return false;
+						return name.toLowerCase().startsWith(lowerPrefix);
 					})
-					.map(cmd => {
+					.map(({ cmd, index }) => {
 						const name = "name" in cmd ? cmd.name : cmd.value;
-						const lowerName = name?.toLowerCase() ?? "";
-						const lowerDesc = cmd.description?.toLowerCase() ?? "";
-						// Score name matches higher than description matches
-						const nameScore = fuzzyMatch(lowerPrefix, lowerName) ? fuzzyScore(lowerPrefix, lowerName) : 0;
-						const descScore = fuzzyMatch(lowerPrefix, lowerDesc) ? fuzzyScore(lowerPrefix, lowerDesc) * 0.5 : 0;
 						return {
 							value: name,
-							label: "name" in cmd ? cmd.name : cmd.label,
-							score: Math.max(nameScore, descScore),
+							label: `/${name}`,
+							index,
+							count: frequency.get("aliasFor" in cmd ? (cmd.aliasFor ?? name) : name) ?? 0,
 							...(cmd.description && { description: cmd.description }),
+							...(cmd.detail && { detail: cmd.detail }),
 						};
 					})
-					.sort((a, b) => b.score - a.score)
-					.map(({ score: _, ...rest }) => rest);
+					.sort(
+						(a, b) =>
+							Number(b.value.toLowerCase() === lowerPrefix) - Number(a.value.toLowerCase() === lowerPrefix) ||
+							b.count - a.count ||
+							a.index - b.index,
+					)
+					.map(({ count: _, index: _index, ...rest }) => rest);
 
 				if (matches.length === 0) return null;
 

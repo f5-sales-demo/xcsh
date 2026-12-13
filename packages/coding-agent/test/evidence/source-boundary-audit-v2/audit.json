@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "d38dbaa10891cbda2aab4461f5a5f96f78bf788a",
-  "fingerprint": "615102b4231be37882e7721fbeaa29f4f1c9a66c81a2e6608f50ef54dc5687eb",
+  "revision": "cdeb77a50211199921e419b2151a610bfb9d2e55",
+  "fingerprint": "cf4de9315d26284e4b143566639fa1e46d5074bb638b71077f0e118538f56ed2",
   "counts": {
     "total": 260,
     "components": 113,
@@ -181,6 +181,7 @@
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/prompt-history-storage.test.ts",
         "packages/coding-agent/test/prompt-templates.test.ts",
         "packages/coding-agent/test/prompts/review-request.test.ts",
         "packages/coding-agent/test/public-citation-stream-integration.test.ts",
@@ -940,6 +941,7 @@
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/prompt-history-storage.test.ts",
         "packages/coding-agent/test/prompt-templates.test.ts",
         "packages/coding-agent/test/prompts/review-request.test.ts",
         "packages/coding-agent/test/public-citation-stream-integration.test.ts",
@@ -2286,7 +2288,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "extensions",
-      "sha256": "fcf1b81e2fce203000deaeaae7deb9def6fe99561a45d251cab6fdffe91eaa08",
+      "sha256": "ace0367a87147ca9f2a55a704c01140d8b31a14f7636cef1b873ef937cc2e47c",
       "exports": [
         "BUILTIN_SLASH_COMMANDS",
         "FileSlashCommand",
@@ -2335,7 +2337,8 @@
         "packages/coding-agent/test/slash-commands/reload-plugins.test.ts",
         "packages/coding-agent/test/slash-commands/resource-commands-review.test.ts",
         "packages/coding-agent/test/slash-commands/route.test.ts",
-        "packages/coding-agent/test/slash-commands/session.test.ts"
+        "packages/coding-agent/test/slash-commands/session.test.ts",
+        "packages/tui/test/select-list.test.ts"
       ],
       "classification": "packages/coding-agent/src/extensibility/slash-commands.ts is individually classified as runtime-lifecycle in the extensions domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -2729,6 +2732,7 @@
         "packages/coding-agent/test/profile-default-location.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
         "packages/coding-agent/test/prompt-format.test.ts",
+        "packages/coding-agent/test/prompt-history-storage.test.ts",
         "packages/coding-agent/test/prompt-templates.test.ts",
         "packages/coding-agent/test/prompts/review-request.test.ts",
         "packages/coding-agent/test/provider-connection-preservation.test.ts",
@@ -3606,6 +3610,7 @@
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/prompt-history-storage.test.ts",
         "packages/coding-agent/test/prompt-templates.test.ts",
         "packages/coding-agent/test/prompts/review-request.test.ts",
         "packages/coding-agent/test/public-citation-stream-integration.test.ts",
@@ -4456,6 +4461,7 @@
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/prompt-history-storage.test.ts",
         "packages/coding-agent/test/prompt-templates.test.ts",
         "packages/coding-agent/test/prompts/review-request.test.ts",
         "packages/coding-agent/test/public-citation-stream-integration.test.ts",
@@ -5307,6 +5313,7 @@
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/prompt-history-storage.test.ts",
         "packages/coding-agent/test/prompt-templates.test.ts",
         "packages/coding-agent/test/prompts/review-request.test.ts",
         "packages/coding-agent/test/public-citation-stream-integration.test.ts",
@@ -5907,6 +5914,7 @@
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/prompt-history-storage.test.ts",
         "packages/coding-agent/test/prompt-templates.test.ts",
         "packages/coding-agent/test/prompts/review-request.test.ts",
         "packages/coding-agent/test/public-citation-stream-integration.test.ts",
@@ -6897,7 +6905,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "settings",
-      "sha256": "867f2b4ca032789b78b2818c52ab70f6fd9309ea26ad340bef191b138a8d36a1",
+      "sha256": "d3003ea3d8b733b1cf63b26374ac4b5fe40e1d0a5a89a96876e403505a7ea0ed",
       "exports": [
         "BooleanSettingDef",
         "EnumSettingDef",
@@ -7254,6 +7262,7 @@
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/prompt-history-storage.test.ts",
         "packages/coding-agent/test/prompt-templates.test.ts",
         "packages/coding-agent/test/prompts/review-request.test.ts",
         "packages/coding-agent/test/public-citation-stream-integration.test.ts",
@@ -8201,7 +8210,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "609f8b252c26ec4435b08dec3db69284eaad9294536b730b33dede0ae4f7390d",
+      "sha256": "949a81e13832003cc8317a713c9077104d07c8c947167819b89fb900f774b7cc",
       "exports": [
         "InputController"
       ],
@@ -8712,6 +8721,7 @@
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/presentation-progress-cleanup.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/prompt-history-storage.test.ts",
         "packages/coding-agent/test/prompt-templates.test.ts",
         "packages/coding-agent/test/prompts/review-request.test.ts",
         "packages/coding-agent/test/public-citation-stream-integration.test.ts",
@@ -8862,7 +8872,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "2a85450d199479676bcadae7055d2d197f9be478d8be8424171a85bd933b173e",
+      "sha256": "3fd96a106bf5615f494df660a52a96718cb37213908e69590c98eab4f801cef5",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions",
@@ -8999,7 +9009,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "reports",
-      "sha256": "98e8d69f62a8056b97e83b7bf3a63cbbe37b7e835fa3d5e829e8287aee806221",
+      "sha256": "ad9e8d6cce60d5e183e19eeb2cfa111cfeaaf1cc216ed9f62a850f311d5b19ed",
       "exports": [
         "PromptActionAutocompleteProvider",
         "createPromptActionAutocompleteProvider"
@@ -9236,6 +9246,7 @@
         "packages/coding-agent/test/xcsh-context-service.test.ts",
         "packages/coding-agent/test/xcsh-env.test.ts",
         "packages/coding-agent/test/xcsh-table.test.ts",
+        "packages/tui/test/autocomplete.test.ts",
         "packages/tui/test/editor.test.ts",
         "packages/tui/test/plugin-table.test.ts"
       ],
@@ -9246,7 +9257,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "602aa8116d26a0940ca88a2420667497df4fa9059c46374444635ca48c7ac078",
+      "sha256": "be7e1af94dee34eb617b7799777f9820fae3e72bde5230ecac59ddcaa36fe075",
       "exports": [
         "SlashCommandBehavior",
         "SlashCommandDiscoveryCandidate",
@@ -9416,6 +9427,7 @@
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/prompt-history-storage.test.ts",
         "packages/coding-agent/test/prompt-templates.test.ts",
         "packages/coding-agent/test/prompts/review-request.test.ts",
         "packages/coding-agent/test/public-citation-stream-integration.test.ts",
@@ -12036,6 +12048,7 @@
         "packages/tui/test/editor.test.ts",
         "packages/tui/test/loader.test.ts",
         "packages/tui/test/markdown.test.ts",
+        "packages/tui/test/select-list.test.ts",
         "packages/tui/test/stdin-buffer.test.ts"
       ],
       "classification": "packages/coding-agent/src/tools/find.ts is individually classified as tool-authority-boundary in the tools domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
@@ -13503,6 +13516,7 @@
         "packages/coding-agent/test/plugin-presentation.test.ts",
         "packages/coding-agent/test/plugin-settings-drafts.test.ts",
         "packages/coding-agent/test/plugin-setup-presentation.test.ts",
+        "packages/coding-agent/test/prompt-history-storage.test.ts",
         "packages/coding-agent/test/prompts/review-request.test.ts",
         "packages/coding-agent/test/provider-connection-preservation.test.ts",
         "packages/coding-agent/test/public-citation-generator.test.ts",
@@ -13572,7 +13586,8 @@
         "packages/coding-agent/test/tui-tree-list-collapsed-lines.test.ts",
         "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/tui/test/image-preview.test.ts",
-        "packages/tui/test/image-render.test.ts"
+        "packages/tui/test/image-render.test.ts",
+        "packages/tui/test/select-list.test.ts"
       ],
       "classification": "packages/coding-agent/src/tools/review.ts is individually classified as tool-authority-boundary in the tools domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -15103,7 +15118,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "reports",
-      "sha256": "a2b9beee208b288be4ebffedf45e469b20683f6360b05cadbc4552b06b38913a",
+      "sha256": "31ec008beaac96187f7326455d7a662bb78f830543976e5e1a5765b65358b2c2",
       "exports": [
         "AutocompleteItem",
         "AutocompleteProvider",
@@ -15364,7 +15379,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "2d035e919aa34f72b6c293e6e0ee219a21595f7e51fddfc5bd3018487afbfbe8",
+      "sha256": "57899f6d84dcdccecc5bbbc26c3596506c5a57fe67cbb167a15d8a276e18945d",
       "exports": [
         "Editor",
         "EditorElement",
@@ -16221,7 +16236,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "c2e1171d66f3fda6c30412a948640dce1bad5ffcead095cbefda586546796df1",
+      "sha256": "5276c4bf6ff9d36dfeb9e8ddbd9153964ee9303b08ebd6222e45abbc098ee5d8",
       "exports": [
         "SelectItem",
         "SelectList",
@@ -16927,6 +16942,7 @@
         "packages/coding-agent/test/progressive-context-loading.test.ts",
         "packages/coding-agent/test/prompt-action-autocomplete.test.ts",
         "packages/coding-agent/test/prompt-format.test.ts",
+        "packages/coding-agent/test/prompt-history-storage.test.ts",
         "packages/coding-agent/test/prompt-templates.test.ts",
         "packages/coding-agent/test/prompts/review-request.test.ts",
         "packages/coding-agent/test/provider-context-isolation.test.ts",
@@ -17718,6 +17734,7 @@
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/prompt-history-storage.test.ts",
         "packages/coding-agent/test/prompt-templates.test.ts",
         "packages/coding-agent/test/prompts/review-request.test.ts",
         "packages/coding-agent/test/public-citation-stream-integration.test.ts",
@@ -19248,6 +19265,7 @@
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/prompt-history-storage.test.ts",
         "packages/coding-agent/test/prompt-templates.test.ts",
         "packages/coding-agent/test/prompts/review-request.test.ts",
         "packages/coding-agent/test/public-citation-stream-integration.test.ts",

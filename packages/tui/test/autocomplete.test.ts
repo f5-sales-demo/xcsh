@@ -5,6 +5,69 @@ import * as path from "node:path";
 import { CombinedAutocompleteProvider } from "@f5-sales-demo/pi-tui/autocomplete";
 
 describe("CombinedAutocompleteProvider", () => {
+	it("uses case-insensitive command-name prefixes and keeps exact matches ahead of recent use", async () => {
+		const provider = new CombinedAutocompleteProvider(
+			[
+				{ name: "status", description: "Show state" },
+				{ name: "start", description: "Scope and setup" },
+				{ name: "status-report", description: "Show detailed state" },
+				{ name: "restart", description: "Start again" },
+			],
+			"/tmp",
+			() => ["start", "start", "start", "status-report", "status-report"],
+		);
+		const suggest = async (text: string) =>
+			(await provider.getSuggestions([text], 0, text.length))?.items.map(item => item.value);
+		expect(await suggest("/ST")).toEqual(["start", "status-report", "status"]);
+		expect(await suggest("/status")).toEqual(["status", "status-report"]);
+		expect(await suggest("/scope")).toBeUndefined();
+		expect(await suggest("/art")).toBeUndefined();
+	});
+
+	it("keeps catalog order when recent-use counts tie", async () => {
+		const provider = new CombinedAutocompleteProvider(
+			[{ name: "share" }, { name: "show" }, { name: "shell" }],
+			"/tmp",
+			() => ["show", "share"],
+		);
+		const result = await provider.getSuggestions(["/sh"], 0, 3);
+		expect(result?.items.map(item => item.value)).toEqual(["share", "show", "shell"]);
+	});
+
+	it("hides aliases until typed and gives their canonical command the shared use count", async () => {
+		const provider = new CombinedAutocompleteProvider(
+			[
+				{ name: "extensions", description: "Manage extensions" },
+				{ name: "status", aliasFor: "extensions", description: "Manage extensions" },
+				{ name: "start", description: "Start session" },
+			],
+			"/tmp",
+			() => ["extensions", "extensions"],
+		);
+		const suggest = async (text: string) =>
+			(await provider.getSuggestions([text], 0, text.length))?.items.map(item => item.value);
+		expect(await suggest("/")).toEqual(["extensions", "start"]);
+		expect(await suggest("/st")).toEqual(["status", "start"]);
+		const completion = provider.applyCompletion(["/st"], 0, 3, { value: "status", label: "/status" }, "/st");
+		expect(completion.lines).toEqual(["/status "]);
+	});
+
+	it("retains command argument completions and inline hints", async () => {
+		const provider = new CombinedAutocompleteProvider(
+			[
+				{
+					name: "route",
+					getArgumentCompletions: prefix =>
+						prefix === "sta" ? [{ value: "status", label: "status", hint: "Show route" }] : null,
+					getInlineHint: () => "status",
+				},
+			],
+			"/tmp",
+		);
+		expect((await provider.getSuggestions(["/route sta"], 0, 10))?.items[0]?.hint).toBe("Show route");
+		expect(provider.getInlineHint?.(["/route "], 0, 7)).toBe("status");
+	});
+
 	describe("extractPathPrefix", () => {
 		it("extracts / from 'hey /' when forced", async () => {
 			const provider = new CombinedAutocompleteProvider([], "/tmp");

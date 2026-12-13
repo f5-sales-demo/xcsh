@@ -73,6 +73,74 @@ describe("SelectList", () => {
 		setKeybindings(new KeybindingsManager(TUI_KEYBINDINGS));
 	});
 
+	it.each([75, 150])("aligns and wraps slash descriptions at %i columns without a position counter", width => {
+		const items = [
+			{ value: "help", label: "/help", description: "Show available commands" },
+			{
+				value: "review",
+				label: "/review",
+				description:
+					"Review changes in the current branch with enough context to explain findings and recommendations",
+			},
+		];
+		const list = new SelectList(items, 8, testTheme, { presentation: "slash-commands" });
+		const rows = list.render(width);
+		expect(visibleIndexOf(rows[0], "Show available commands")).toBe(visibleIndexOf(rows[1], "Review changes"));
+		expect(rows.join("\n")).toContain("/help");
+		expect(rows.join("\n")).toContain("recommendations");
+		expect(rows.join("\n")).not.toMatch(/\(\d+\/\d+\)/);
+		expect(rows.every(row => visibleWidth(row) <= width)).toBe(true);
+		if (width === 75) expect(rows.length).toBeGreaterThan(2);
+	});
+
+	it("shows eight slash items, scrolls to selection, and fits a short viewport", () => {
+		const items = Array.from({ length: 12 }, (_, index) => ({
+			value: `command${index}`,
+			label: `/command${index}`,
+			description: `Action ${index}`,
+		}));
+		const list = new SelectList(items, 8, testTheme, { presentation: "slash-commands" });
+		expect(list.render(75)).toHaveLength(8);
+		list.setSelectedIndex(10);
+		expect(list.render(75)).toHaveLength(8);
+		const short = list.render(75, 3);
+		expect(short.length).toBeLessThanOrEqual(3);
+		expect(short.join("\n")).toContain("/command10");
+		expect(short.join("\n")).not.toMatch(/\(\d+\/\d+\)/);
+	});
+
+	it("keeps selected skill context separate from its action description", () => {
+		const list = new SelectList(
+			[
+				{
+					value: "skill:review",
+					label: "/skill:review",
+					description: "Review this branch",
+					detail: "project skill · path",
+				},
+			],
+			8,
+			testTheme,
+			{ presentation: "slash-commands" },
+		);
+		const rows = list.render(75);
+		expect(rows.join("\n")).toContain("Review this branch");
+		expect(rows.join("\n")).toContain("project skill · path");
+		expect(rows.join("\n")).not.toContain("Review this branch — Review this branch");
+	});
+
+	it("keeps a long command name readable instead of replacing it with an ellipsis", () => {
+		const name = "/skill:very-long-name-for-a-command-that-needs-more-than-one-line-to-show";
+		const list = new SelectList([{ value: name.slice(1), label: name, description: "Run the skill" }], 8, testTheme, {
+			presentation: "slash-commands",
+		});
+		const rows = list.render(50);
+		expect(rows.join("\n")).toContain("/skill:very-long-name");
+		expect(rows.join("\n")).toContain("to-show");
+		expect(rows.join("\n")).not.toContain("…");
+		expect(rows.join("\n")).toContain("Run the skill");
+	});
+
 	it("normalizes multiline descriptions to single line", () => {
 		const items = [
 			{

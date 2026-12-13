@@ -891,7 +891,7 @@ export const SETTINGS_SCHEMA = {
 
 	autocompleteMaxVisible: {
 		type: "number",
-		default: 5,
+		default: 8,
 		ui: {
 			tab: "interaction",
 			label: "Autocomplete Items",

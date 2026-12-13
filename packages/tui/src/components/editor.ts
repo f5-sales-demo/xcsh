@@ -25,9 +25,7 @@ import {
 import { SelectList, type SelectListLayoutOptions, type SelectListTheme } from "./select-list";
 
 const SLASH_COMMAND_SELECT_LIST_LAYOUT: SelectListLayoutOptions = {
-	presentation: "compact-with-selected-detail",
-	minPrimaryColumnWidth: 12,
-	maxPrimaryColumnWidth: 32,
+	presentation: "slash-commands",
 };
 const FILE_MENTION_SELECT_LIST_LAYOUT: SelectListLayoutOptions = { presentation: "file-suggestions" };
 const DEFAULT_AUTOCOMPLETE_LAYOUT: SelectListLayoutOptions = { presentation: "compact-with-selected-detail" };
@@ -391,7 +389,8 @@ export class Editor implements Component, Focusable {
 	#autocompletePrefix: string = "";
 	#autocompleteRequestId: number = 0;
 	#fileMention?: FileMentionCompletion;
-	#autocompleteMaxVisible: number = 5;
+	#autocompleteMaxVisible: number = 8;
+	#viewportRows?: number;
 	onAutocompleteUpdate?: () => void;
 
 	// Paste tracking for large pastes
@@ -506,10 +505,14 @@ export class Editor implements Component, Focusable {
 	}
 
 	setAutocompleteMaxVisible(maxVisible: number): void {
-		const newMaxVisible = Number.isFinite(maxVisible) ? Math.max(3, Math.min(20, Math.floor(maxVisible))) : 5;
+		const newMaxVisible = Number.isFinite(maxVisible) ? Math.max(3, Math.min(20, Math.floor(maxVisible))) : 8;
 		if (this.#autocompleteMaxVisible !== newMaxVisible) {
 			this.#autocompleteMaxVisible = newMaxVisible;
 		}
+	}
+
+	setViewportRows(rows: number): void {
+		this.#viewportRows = Number.isFinite(rows) && rows > 0 ? Math.floor(rows) : undefined;
 	}
 
 	setHistoryStorage(storage: HistoryStorage): void {
@@ -996,8 +999,14 @@ export class Editor implements Component, Focusable {
 
 		// Add autocomplete list if active
 		if (this.#autocompleteState && this.#autocompleteList) {
-			const autocompleteResult = this.#autocompleteList.render(effectiveWidth);
-			result.push(...autocompleteResult);
+			const isSlashMenu = this.#autocompletePrefix.startsWith("/") && !this.#autocompletePrefix.includes(" ");
+			const availableRows =
+				isSlashMenu && this.#viewportRows !== undefined
+					? Math.max(1, this.#viewportRows - result.length - 4)
+					: Number.POSITIVE_INFINITY;
+			const autocompleteResult = this.#autocompleteList.render(effectiveWidth, availableRows);
+			if (isSlashMenu) result.unshift(...autocompleteResult);
+			else result.push(...autocompleteResult);
 		} else if (this.#fileMention) {
 			const status = this.#fileMention.status === "pending" ? "Searching files…" : "No matching files";
 			const message = truncateToWidth(`  ${status}`, effectiveWidth);
