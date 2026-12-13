@@ -242,6 +242,20 @@ class Terminal:
         while time.monotonic() < deadline:
             self.pump()
 
+    def capture_selection(self, label: str, namespace: str, *notices: str) -> None:
+        """Verify the selected target in the ASCII prompt and record replay assertions."""
+        indicator = f"< 127:{namespace} "
+        self.wait(lambda: indicator in self.screen.text(), label)
+        self.settle()
+        viewport = self.screen.text()
+        self.capture(label, required=(indicator,), forbidden=notices)
+        if viewport.count(indicator) != 1 or not any(
+            row.startswith("+-") and indicator in row for row in viewport.splitlines()
+        ):
+            fail("expected one selected target in the prompt: " + label)
+        if any(notice in viewport for notice in notices):
+            fail("redundant selection notice: " + label)
+
     def capture(
         self,
         label: str,

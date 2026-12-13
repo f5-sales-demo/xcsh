@@ -14,6 +14,7 @@ from unittest.mock import Mock
 from scripts import installed_agent_acceptance as e2e
 from scripts.installed_agent_acceptance.fixtures import Fixture, FixtureState
 from scripts.installed_agent_acceptance.profiles import make_profile
+from scripts.installed_agent_acceptance.terminal import Terminal
 
 
 @contextmanager
@@ -140,6 +141,36 @@ def evidence():
         "inheritedFallbackUnused": True,
     }
     return [metadata, messages, requests, expected, observations]
+
+
+class SelectionPromptTests(unittest.TestCase):
+    def test_selection_capture_and_replay_expectations(self):
+        terminal = Mock(spec=Terminal, screen=Mock())
+        terminal.screen.text.return_value = "+- 0% >---< 127:default < idle --+"
+        Terminal.capture_selection(terminal, "selected", "default", "Namespace default")
+        terminal.capture.assert_called_once_with(
+            "selected", required=("< 127:default ",), forbidden=("Namespace default",)
+        )
+
+    def test_incorrect_targets_and_duplicate_notices_fail(self):
+        terminal = Mock(spec=Terminal, screen=Mock())
+        border = "+- 0% >---< 127:default < idle --+"
+        for viewport in (
+            border.replace("default", "default-other"),
+            "tool output < 127:default < idle",
+            border + "\n" + border,
+            "Namespace default · future turns\n" + border,
+            "Connected · context-b\n" + border,
+        ):
+            terminal.screen.text.return_value = viewport
+            with self.subTest(viewport=viewport), expected_rejection():
+                Terminal.capture_selection(
+                    terminal,
+                    "selected",
+                    "default",
+                    "Namespace default",
+                    "Connected · context-b",
+                )
 
 
 class ProfileFixtureTests(unittest.TestCase):
