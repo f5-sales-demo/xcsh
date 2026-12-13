@@ -68,12 +68,14 @@ flowchart TD
     Applied -->|No| Restore{Unbound restore with no recovery needed?}
     Restore -->|Yes| Editor
     Restore -->|No| Lookup{Available saved choices?}
-    Lookup -->|Only unreadable directories| Recover[Show directory paths]\n    Lookup -->|Only invalid profiles| Inspect[Identify profiles and offer /context]
+    Lookup -->|Only unreadable directories| Recover[Show directory paths]
+    Lookup -->|Only invalid profiles| Inspect[Identify profiles and offer /context]
     Lookup -->|Saved choices| Choices[Show table and /context]
     Lookup -->|No choices and credentials missing or incomplete| Wizard[Show /context wizard]
     Lookup -->|No choices and credentials complete| Env[Show credential source]
     Prompt --> Editor([Editor ready])
-    Inspect --> Editor\n    Recover --> Editor
+    Inspect --> Editor
+    Recover --> Editor
     Choices --> Editor
     Wizard --> Editor
     Env --> Editor
