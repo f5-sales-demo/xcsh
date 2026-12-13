@@ -180,6 +180,25 @@ export function parseMarketplaceCatalog(content: string, filePath: string): Mark
 			`plugins[${i}].lifecycle.setupRequired`,
 			filePath,
 		);
+		if (lifecycleRecord.setupEffects !== undefined) {
+			assertField(
+				Array.isArray(lifecycleRecord.setupEffects) &&
+					lifecycleRecord.setupEffects.every(
+						effect =>
+							effect &&
+							typeof effect.description === "string" &&
+							effect.description.trim() &&
+							(effect.kind === "install" || effect.kind === "login") &&
+							Array.isArray(effect.argv) &&
+							effect.argv.length > 0 &&
+							effect.argv.every((arg: unknown) => typeof arg === "string" && arg.length > 0) &&
+							(effect.platform === undefined || typeof effect.platform === "string") &&
+							(effect.persists === undefined || typeof effect.persists === "string"),
+					),
+				`plugins[${i}].lifecycle.setupEffects`,
+				filePath,
+			);
+		}
 		if (lifecycleRecord.setupAuthorization !== undefined) {
 			assertField(
 				lifecycleRecord.setupAuthorization === "separate" || lifecycleRecord.setupAuthorization === "install",

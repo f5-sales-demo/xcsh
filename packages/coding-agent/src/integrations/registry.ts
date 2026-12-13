@@ -96,6 +96,7 @@ function validatePlan(plan: IntegrationSetupPlan | undefined): void {
 		plan.steps.some(
 			step =>
 				!step ||
+				(step.isSatisfied !== undefined && typeof step.isSatisfied !== "function") ||
 				!(["install", "login", "archive-install"] as const).includes(step.kind) ||
 				(step.kind === "archive-install"
 					? !step.archive ||

@@ -484,13 +484,18 @@ export class MarketplaceManager {
 	async installPlugin(
 		name: string,
 		marketplace: string,
-		options?: { force?: boolean; scope?: "user" | "project" },
+		options?: {
+			force?: boolean;
+			scope?: "user" | "project";
+			validateCatalog?: (catalog: MarketplaceCatalog) => void;
+		},
 	): Promise<InstalledPluginEntry> {
 		const scope = options?.scope ?? "user";
 		const marketplaces = await this.#readMarketplacesRegistry();
 		const entry = getMarketplaceEntry(marketplaces, marketplace);
 		if (!entry) throw new Error(`Marketplace "${marketplace}" not found`);
 		const catalog = await this.#readCatalog(entry);
+		options?.validateCatalog?.(catalog);
 		const plan = resolvePluginDependencyNames(catalog, name);
 		for (const pluginName of plan)
 			assertRuntimeRequirement(catalog.plugins.find(plugin => plugin.name === pluginName)!);
@@ -502,7 +507,7 @@ export class MarketplaceManager {
 		try {
 			for (const pluginName of plan) {
 				// Dependencies are synchronized to the catalog before their dependent.
-				result = await this.#installPluginOne(pluginName, marketplace, {
+				result = await this.#installPluginOne(pluginName, entry, catalog, {
 					scope,
 					force: pluginName === name ? options?.force : true,
 					enable: pluginName !== name,
@@ -539,7 +544,8 @@ export class MarketplaceManager {
 
 	async #installPluginOne(
 		name: string,
-		marketplace: string,
+		mktEntry: MarketplaceRegistryEntry,
+		catalog: MarketplaceCatalog,
 		options?: {
 			force?: boolean;
 			scope?: "user" | "project";
@@ -551,18 +557,12 @@ export class MarketplaceManager {
 		const scope = options?.scope ?? "user";
 		const registryPath = this.#registryPath(scope);
 
-		// 1. Find marketplace entry
-		const mktReg = await this.#readMarketplacesRegistry();
-		const mktEntry = getMarketplaceEntry(mktReg, marketplace);
-		if (!mktEntry) {
-			throw new Error(`Marketplace "${marketplace}" not found`);
-		}
+		const marketplace = mktEntry.name;
 		if (!mktEntry.enabled) {
 			throw new Error(`Marketplace "${marketplace}" is disabled. Enable it before installing plugins.`);
 		}
 
 		// 2. Find plugin in catalog
-		const catalog = await this.#readCatalog(mktEntry);
 		const pluginEntry = catalog.plugins.find(p => p.name === name);
 		if (!pluginEntry) {
 			throw new Error(`Plugin "${name}" not found in marketplace "${marketplace}"`);

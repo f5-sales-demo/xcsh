@@ -27,14 +27,6 @@ import {
 import { DebugSelectorComponent } from "../../debug";
 import { disableProvider, enableProvider } from "../../discovery";
 import type { UserPromptKind } from "../../extensibility/extensions/types";
-import type { MarketplacePluginLifecycle } from "../../extensibility/plugins/marketplace/types";
-import {
-	createSetupStepRunner,
-	describeSetupPlan,
-	executeInstallAuthorizedSetup,
-	type SetupStepRunner,
-} from "../../integrations";
-import { describeInstallSetupOutcome } from "../../integrations/setup";
 import {
 	getAvailableThemes,
 	previewTheme,
@@ -44,7 +36,6 @@ import {
 	theme,
 } from "../../modes/theme/theme";
 import type { InteractiveModeContext } from "../../modes/types";
-import { createContextEnv } from "../../services/context-env";
 import { type SessionInfo, SessionManager } from "../../session/session-manager";
 import { FileSessionStorage } from "../../session/session-storage";
 import { setPreferredImageProvider } from "../../tools";
@@ -53,7 +44,6 @@ import { setSessionTerminalTitle } from "../../utils/title-generator";
 import { AgentDashboard } from "../components/agent-dashboard";
 import { AssistantMessageComponent } from "../components/assistant-message";
 import { presentAuthLink, presentDeviceCode } from "../components/auth-link-presenter";
-import { BorderedLoader } from "../components/bordered-loader";
 import { CopySelectorComponent } from "../components/copy-selector";
 import { ExtensionDashboard } from "../components/extensions";
 import { GutterBlock } from "../components/gutter-block";
@@ -75,6 +65,7 @@ import type { SessionObserverRegistry } from "../session-observer-registry";
 import { reviewClipboardAction } from "../utils/clipboard-action";
 import { buildCopyTargets } from "../utils/copy-targets";
 import { reviewExternalUrlAction } from "../utils/open-action";
+import { dashboardPluginReady, runDashboardPluginSetup } from "./dashboard-plugin-setup";
 import type { LoginRecoveryAction } from "./litellm-login-flow";
 import { commitLiteLLMLogin } from "./litellm-login-transaction";
 import { GOOGLE_VERTEX_LOGIN_MODEL_CHOICE, getLoginRecommendation, type ProviderConnectedResult } from "./login-model";
@@ -103,86 +94,6 @@ const MANUAL_LOGIN_TIP = "Tip: You can complete pairing with /login <redirect UR
 const VERTEX_MANUAL_LOGIN_TIP = "Tip: After browser sign-in, complete pairing with /login <authorization code>.";
 
 class LoginPromptCancelled extends Error {}
-
-export function submitPluginSetupFromDashboard(
-	ctx: Pick<InteractiveModeContext, "editor" | "ui">,
-	pluginName: string,
-): void {
-	ctx.editor.setText(`/plugin setup ${pluginName}`);
-	ctx.ui.setFocus(ctx.editor);
-	ctx.editor.handleInput("\r");
-	ctx.ui.requestRender();
-}
-
-export async function runInstallAuthorizedPluginSetup(
-	ctx: Pick<InteractiveModeContext, "settings" | "session"> & Partial<Pick<InteractiveModeContext, "showStatus">>,
-	pluginName: string,
-	lifecycle: Pick<MarketplacePluginLifecycle, "setupRequired" | "setupAuthorization">,
-	run?: SetupStepRunner,
-) {
-	const contextEnv = createContextEnv(ctx.settings);
-	return executeInstallAuthorizedSetup({
-		plugin: pluginName,
-		lifecycle,
-		trigger: "direct-install",
-		handles: ctx.session.extensionRunner?.getAllRegisteredIntegrations() ?? [],
-		run: run ?? createSetupStepRunner(name => contextEnv.get(name) ?? process.env[name]),
-		review: async handle => {
-			ctx.showStatus?.(describeSetupPlan(handle));
-		},
-	});
-}
-
-export async function runInstallAuthorizedPluginSetupInForeground(
-	ctx: Pick<
-		InteractiveModeContext,
-		"settings" | "session" | "ui" | "editorContainer" | "editor" | "showStatus" | "showError"
-	>,
-	pluginName: string,
-	lifecycle: Pick<MarketplacePluginLifecycle, "setupRequired" | "setupAuthorization">,
-	run?: SetupStepRunner,
-): Promise<void> {
-	const loader = new BorderedLoader(ctx.ui, theme, `Running reviewed setup for ${pluginName}`, false);
-	ctx.editorContainer.clear();
-	ctx.editorContainer.addChild(loader);
-	ctx.ui.setFocus(loader);
-	ctx.ui.requestRender();
-	try {
-		const contextEnv = createContextEnv(ctx.settings);
-		const handles = ctx.session.extensionRunner?.getAllRegisteredIntegrations() ?? [];
-		const result = await runInstallAuthorizedPluginSetup(
-			ctx,
-			pluginName,
-			lifecycle,
-			run ??
-				createSetupStepRunner(name => contextEnv.get(name) ?? process.env[name], {
-					nonInteractiveOutput: "ignore",
-				}),
-		);
-		ctx.showStatus(
-			result?.state === "ready"
-				? `Plugin setup completed: ${pluginName}.`
-				: result
-					? `Plugin setup did not complete.\n${describeInstallSetupOutcome(
-							pluginName,
-							result,
-							handles
-								.find(handle => handle.id === pluginName || handle.plugin?.split("@")[0] === pluginName)
-								?.setupPlan?.pluginDependencies.map(pluginId => ({ pluginId })) ?? [],
-							handles,
-						)}`
-					: `Plugin setup did not complete: ${pluginName}.`,
-		);
-	} catch (error) {
-		ctx.showError(`Plugin setup failed for ${pluginName}: ${error instanceof Error ? error.message : String(error)}`);
-	} finally {
-		loader.dispose();
-		ctx.editorContainer.clear();
-		ctx.editorContainer.addChild(ctx.editor);
-		ctx.ui.setFocus(ctx.editor);
-		ctx.ui.requestRender();
-	}
-}
 
 interface ProviderSetupOptions {
 	initialCatalog?: boolean;
@@ -688,38 +599,27 @@ export class SelectorController {
 		});
 	}
 
-	async showPluginDashboard(initialTab: "installed" | "discover" = "installed"): Promise<void> {
+	async showPluginDashboard(initialTab: "installed" | "discover" | "all" = "all"): Promise<void> {
 		const dashboard = await PluginDashboard.create(
 			getProjectDir(),
 			() => this.ctx.ui.terminal?.rows ?? 24,
 			initialTab,
+			plugin => dashboardPluginReady(this.ctx, plugin),
 		);
 		this.showSelector(done => {
-			const close = (setupPlugin?: string) => {
-				done();
-				void this.ctx.refreshSlashCommandState(undefined, { reloadExtensions: true }).finally(() => {
-					if (setupPlugin) {
-						submitPluginSetupFromDashboard(this.ctx, setupPlugin);
-						return;
-					}
-					this.ctx.ui.setFocus(this.ctx.editor);
-					this.ctx.ui.requestRender();
-				});
-			};
 			dashboard.onClose = () => {
-				close();
-			};
-			dashboard.onPrepareSetup = pluginName => close(pluginName);
-			dashboard.onInstallAuthorizedSetup = (pluginName, lifecycle) => {
 				done();
-				void this.ctx
-					.refreshSlashCommandState(undefined, { reloadExtensions: true })
-					.then(() => runInstallAuthorizedPluginSetupInForeground(this.ctx, pluginName, lifecycle))
-					.catch(error => {
-						this.ctx.showError(
-							`Plugin setup failed for ${pluginName}: ${error instanceof Error ? error.message : String(error)}`,
-						);
-					});
+				void this.ctx.refreshSlashCommandState(undefined, { reloadExtensions: true });
+			};
+			dashboard.onSetup = async (plugin, signal, progress) => {
+				try {
+					await runDashboardPluginSetup(this.ctx, plugin, signal, progress);
+				} finally {
+					this.ctx.editorContainer.clear();
+					this.ctx.editorContainer.addChild(dashboard);
+					this.ctx.ui.setFocus(dashboard);
+					this.ctx.ui.requestRender();
+				}
 			};
 			dashboard.onRequestRender = () => {
 				this.ctx.ui.requestRender();

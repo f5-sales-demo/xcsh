@@ -3583,7 +3583,7 @@
         "id": "/marketplace",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "alias",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -3641,7 +3641,7 @@
         "id": "/marketplace <arguments>",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "typed-arguments",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -3699,7 +3699,7 @@
         "id": "/marketplace disable",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -3757,7 +3757,7 @@
         "id": "/marketplace discover",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -3815,7 +3815,7 @@
         "id": "/marketplace doctor",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "required",
       "adapter": null,
@@ -3835,7 +3835,7 @@
         "id": "/marketplace enable",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -3893,7 +3893,7 @@
         "id": "/marketplace help",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -3951,7 +3951,7 @@
         "id": "/marketplace install",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -4009,7 +4009,7 @@
         "id": "/marketplace list",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -4067,7 +4067,7 @@
         "id": "/marketplace marketplace",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -4125,7 +4125,7 @@
         "id": "/marketplace setup",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -4183,7 +4183,7 @@
         "id": "/marketplace status",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "required",
       "adapter": null,
@@ -4203,7 +4203,7 @@
         "id": "/marketplace uninstall",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -4261,7 +4261,7 @@
         "id": "/marketplace upgrade",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -4319,7 +4319,7 @@
         "id": "/marketplace validate",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -5359,7 +5359,8 @@
       "surface": {
         "id": "/plugin",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "command"
+        "kind": "alias",
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -5417,7 +5418,7 @@
         "id": "/plugin <arguments>",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "typed-arguments",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -5475,7 +5476,7 @@
         "id": "/plugin disable",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -5533,7 +5534,7 @@
         "id": "/plugin discover",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -5591,7 +5592,7 @@
         "id": "/plugin doctor",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "required",
       "adapter": null,
@@ -5611,7 +5612,7 @@
         "id": "/plugin enable",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -5669,7 +5670,7 @@
         "id": "/plugin help",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -5727,7 +5728,7 @@
         "id": "/plugin install",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -5785,7 +5786,7 @@
         "id": "/plugin list",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -5843,7 +5844,7 @@
         "id": "/plugin marketplace",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -5901,7 +5902,7 @@
         "id": "/plugin setup",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -5959,7 +5960,7 @@
         "id": "/plugin status",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "required",
       "adapter": null,
@@ -5979,7 +5980,7 @@
         "id": "/plugin uninstall",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -6037,7 +6038,7 @@
         "id": "/plugin upgrade",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -6095,7 +6096,7 @@
         "id": "/plugin validate",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -6152,8 +6153,7 @@
       "surface": {
         "id": "/plugins",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "alias",
-        "parent": "/plugin"
+        "kind": "command"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -6211,7 +6211,7 @@
         "id": "/plugins <arguments>",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "typed-arguments",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -6269,7 +6269,7 @@
         "id": "/plugins disable",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -6327,7 +6327,7 @@
         "id": "/plugins discover",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -6385,7 +6385,7 @@
         "id": "/plugins doctor",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "required",
       "adapter": null,
@@ -6405,7 +6405,7 @@
         "id": "/plugins enable",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -6463,7 +6463,7 @@
         "id": "/plugins help",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -6521,7 +6521,7 @@
         "id": "/plugins install",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -6579,7 +6579,7 @@
         "id": "/plugins list",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -6637,7 +6637,7 @@
         "id": "/plugins marketplace",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -6695,7 +6695,7 @@
         "id": "/plugins setup",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -6753,7 +6753,7 @@
         "id": "/plugins status",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "required",
       "adapter": null,
@@ -6773,7 +6773,7 @@
         "id": "/plugins uninstall",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -6831,7 +6831,7 @@
         "id": "/plugins upgrade",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -6889,7 +6889,7 @@
         "id": "/plugins validate",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -15203,6 +15203,25 @@
       "fingerprint": null,
       "notes": [
         "Issue #4754 supersedes the prior navigation and wizard acceptance. Historical terminal captures do not qualify this implementation. See context-picker-4754.md for current evidence and open criteria."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/modes/controllers/dashboard-plugin-setup.ts",
+        "source": "packages/coding-agent/src/modes/controllers/dashboard-plugin-setup.ts",
+        "kind": "integration"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
       ]
     },
     {

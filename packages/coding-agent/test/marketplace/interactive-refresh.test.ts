@@ -195,17 +195,14 @@ describe("interactive marketplace refresh surfaces", () => {
 			const key = value => dashboard.handleInput(value);
 			await waitFor("Plugin information is up to date.");
 			key("hello-plugin");
+			await waitFor("Enter: Install");
 			key("\\r");
-			await waitFor("Review installation");
-			if (render().includes("Installed version:")) throw new Error("Catalog entry claims to be installed");
-			if (render().includes("Remove plugin") || render().includes("Upgrade plugin")) throw new Error("Uninstalled actions wrong");
-			key("\\r"); key("\\x1b[B"); key("\\r");
 			await waitFor("Installation completed.");
 			let installed = await manager.listInstalledPlugins();
 			if (installed[0]?.entries[0]?.version !== "1.0.0") throw new Error("Installation did not persist");
-			if (!render().includes("Shown in Installed")) throw new Error("Installed target was not retained");
+			if (!render().includes("Enter: Details")) throw new Error("Installed target was not retained");
 			key("\\r");
-			await waitFor("Remove plugin");
+			await waitFor("Uninstall from user scope");
 			if (render().includes("Review installation") || render().includes("Upgrade plugin")) throw new Error("Installed actions wrong");
 			key("\\r"); // disable
 			await waitFor("Review enabled state");
@@ -221,7 +218,7 @@ describe("interactive marketplace refresh surfaces", () => {
 			const catalog = await Bun.file(catalogPath).json();
 			catalog.plugins[0].version = "2.0.0";
 			await Bun.write(catalogPath, JSON.stringify(catalog));
-			key("\\x12"); await waitFor("Update 2.0.0");
+			key("\\x12"); await waitFor("Plugin information is up to date.");
 			key("\\r"); await waitFor("Upgrade plugin");
 			key("\\x1b[B"); key("\\x1b[B"); key("\\r");
 			await waitFor("Cancel update");
@@ -238,8 +235,7 @@ describe("interactive marketplace refresh surfaces", () => {
 			key("\\x1b[B"); key("\\x1b[B"); key("\\r"); key("\\x1b[B"); key("\\r");
 			await waitFor("Removal completed.");
 			if ((await manager.listInstalledPlugins()).length !== 0) throw new Error("Removal did not persist");
-			key("\\r");
-			await waitFor("Review installation");
+			await waitFor("Enter: Install");
 		`,
 			home,
 			source,
@@ -301,14 +297,11 @@ describe("interactive marketplace refresh surfaces", () => {
 			 };
 			 await waitFor("Plugin information is up to date.");
 			 dashboard.handleInput("hello-plugin");
-			 dashboard.handleInput("\\r");
-			 dashboard.handleInput("\\r");
-			 await waitFor("Cancel installation");
+			 await waitFor("Enter: Install");
 			 const catalogPath = process.env.TEST_MARKETPLACE_SOURCE + "/.xcsh-plugin/marketplace.json";
 			 const catalog = await Bun.file(catalogPath).json();
 			 catalog.plugins[0].version = "2.0.0";
 			 await Bun.write(catalogPath, JSON.stringify(catalog));
-			 dashboard.handleInput("\\x1b[B");
 			 dashboard.handleInput("\\r");
 			 await waitFor("target changed or is unavailable");
 			 if ((await manager.listInstalledPlugins()).length !== 0) throw new Error("changed catalog was installed without renewed review");`,
@@ -471,12 +464,14 @@ describe("interactive marketplace refresh surfaces", () => {
 			 import { executeBuiltinSlashCommand } from "./src/slash-commands/builtin-registry";
 			 registerLocales(locales);
 				 const opens = [];
-				 const ctx = { editor: { setText() {} }, showPluginDashboard(tab) { opens.push(tab ?? "installed"); } };
+				 const ctx = { editor: { setText() {} }, showPluginDashboard(tab) { opens.push(tab ?? "all"); } };
+				 await executeBuiltinSlashCommand("/plugins", { ctx, handleBackgroundCommand() {} });
+				 await executeBuiltinSlashCommand("/marketplace", { ctx, handleBackgroundCommand() {} });
 				 await executeBuiltinSlashCommand("/plugin", { ctx, handleBackgroundCommand() {} });
 				 await executeBuiltinSlashCommand("/plugin list", { ctx, handleBackgroundCommand() {} });
 				 await executeBuiltinSlashCommand("/plugin install", { ctx, handleBackgroundCommand() {} });
 				 await executeBuiltinSlashCommand("/plugin uninstall", { ctx, handleBackgroundCommand() {} });
-				 if (JSON.stringify(opens) !== JSON.stringify(["installed", "installed", "discover", "installed"]))
+				 if (JSON.stringify(opens) !== JSON.stringify(["all", "all", "all", "all", "all", "all"]))
 				   throw new Error("dashboard routes were not used: " + JSON.stringify(opens));`,
 			home,
 			source,

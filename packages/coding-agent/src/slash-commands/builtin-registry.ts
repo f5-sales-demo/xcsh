@@ -140,6 +140,7 @@ interface ParsedBuiltinSlashCommand {
 }
 
 interface BuiltinSlashCommandSpec extends BuiltinSlashCommand {
+	dispatchAliases?: string[];
 	allowArgs?: boolean;
 	/**
 	 * Handle the command. Return a string to pass remaining text through as prompt input.
@@ -1189,8 +1190,8 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		handle: shutdownHandler,
 	},
 	{
-		name: "plugin",
-		aliases: ["marketplace", "plugins"],
+		name: "plugins",
+		dispatchAliases: ["plugin", "marketplace"],
 		description: t("commands.plugin.description"),
 		subcommands: [
 			{
@@ -1253,32 +1254,32 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 			const sub = args[0] || "";
 			const rest = args.slice(1).join(" ").trim();
 
-			// /plugin (no args) → open interactive dashboard
+			// /plugins (no args) → open interactive dashboard
 			if (!sub) {
 				runtime.ctx.showPluginDashboard();
 				return;
 			}
 
-			// /plugin install (no args) → interactive browser
+			// /plugins install (no args) → interactive browser
 			if (sub === "install" && !rest) {
 				try {
-					runtime.ctx.showPluginDashboard("discover");
+					runtime.ctx.showPluginDashboard();
 				} catch (err) {
 					pluginStatus(t("commands.plugin.error", { message: String(err) }));
 				}
 				return;
 			}
 
-			// /plugin list (no args) → open interactive dashboard
+			// /plugins list (no args) → open interactive dashboard
 			if (sub === "list" && !rest) {
 				runtime.ctx.showPluginDashboard();
 				return;
 			}
 
-			// /plugin uninstall (no args) → interactive uninstall selector
+			// /plugins uninstall (no args) → interactive uninstall selector
 			if (sub === "uninstall" && !rest) {
 				try {
-					runtime.ctx.showPluginDashboard("installed");
+					runtime.ctx.showPluginDashboard();
 				} catch (err) {
 					pluginStatus(t("commands.plugin.error", { message: String(err) }));
 				}
@@ -1310,7 +1311,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 					pluginStatus(warning ? `${warning}\n\n${message}` : message);
 				};
 				switch (sub) {
-					// ── Marketplace management (/plugin marketplace add|remove|update|list) ──
+					// ── Marketplace management (/plugins marketplace add|remove|update|list) ──
 					case "marketplace": {
 						const mktArgs = rest.split(/\s+/);
 						const mktSub = mktArgs[0] || "";
@@ -1377,7 +1378,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 							case "enable":
 							case "disable": {
 								if (!mktRest) {
-									pluginStatus(`Usage: /plugin marketplace ${mktSub} <name>`);
+									pluginStatus(`Usage: /plugins marketplace ${mktSub} <name>`);
 									return;
 								}
 								const enabled = mktSub === "enable";
@@ -1422,7 +1423,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 						}
 						break;
 					}
-					// ── Legacy shorthand: /marketplace add|remove|update → /plugin marketplace ──
+					// ── Legacy shorthand: /marketplace add|remove|update → /plugins marketplace ──
 					case "add": {
 						if (!rest) {
 							pluginStatus(t("commands.plugin.marketplace.addUsage"));
@@ -1562,7 +1563,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 					case "uninstall": {
 						const uninstArgs = parsePluginScopeArgs(
 							rest,
-							"Usage: /plugin uninstall [--scope user|project] <name[@marketplace]>",
+							"Usage: /plugins uninstall [--scope user|project] <name[@marketplace]>",
 						);
 						if ("error" in uninstArgs) {
 							pluginStatus(uninstArgs.error);
@@ -1594,7 +1595,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 					case "disable": {
 						const parsed = parsePluginScopeArgs(
 							rest ?? "",
-							`Usage: /plugin ${sub} [--scope user|project] <name@marketplace>`,
+							`Usage: /plugins ${sub} [--scope user|project] <name@marketplace>`,
 						);
 						if ("error" in parsed) {
 							pluginStatus(parsed.error);
@@ -1633,7 +1634,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 						if (rest) {
 							const upArgs = parsePluginScopeArgs(
 								rest,
-								"Usage: /plugin upgrade [--scope user|project] <name@marketplace>",
+								"Usage: /plugins upgrade [--scope user|project] <name@marketplace>",
 							);
 							if ("error" in upArgs) {
 								pluginStatus(upArgs.error);
@@ -1693,7 +1694,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 										failure => `  ${failure.pluginId} [${failure.scope}]: ${failure.error}`,
 									);
 									pluginStatus(
-										`${result.completed.length} plugin scope(s) upgraded; ${result.failed.length} unresolved. Re-run /plugin upgrade to review only unresolved operations.\n${[
+										`${result.completed.length} plugin scope(s) upgraded; ${result.failed.length} unresolved. Re-run /plugins upgrade to review only unresolved operations.\n${[
 											...lines,
 											...failures,
 										].join("\n")}`,
@@ -1710,7 +1711,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 						const targets = rest.split(/\s+/).filter(Boolean);
 						if (targets.length > 1 || targets.some(target => target.startsWith("-"))) {
 							pluginError(
-								"Usage: /plugin status [plugin-or-integration]. Use /context to select the active context; status does not accept flags.",
+								"Usage: /plugins status [plugin-or-integration]. Use /context to select the active context; status does not accept flags.",
 							);
 							break;
 						}
@@ -1737,7 +1738,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 								const snapshot = await handle.get();
 								const summary = `${handle.plugin ?? handle.id}: ${snapshot.state}${snapshot.reason ? ` (${snapshot.reason})` : ""}`;
 								return snapshot.state === "setup_required"
-									? `${summary}\n  next: /plugin setup ${handle.id}`
+									? `${summary}\n  next: /plugins setup ${handle.id}`
 									: summary;
 							}),
 						);
@@ -1808,7 +1809,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 					// ── Setup (reviewed authentication/readiness plan) ──
 					case "setup": {
 						if (!rest) {
-							pluginStatus("Usage: /plugin setup <plugin>");
+							pluginStatus("Usage: /plugins setup <plugin>");
 							break;
 						}
 						const matches = (runtime.ctx.session.extensionRunner?.getAllRegisteredIntegrations() ?? []).filter(
@@ -1868,7 +1869,10 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 								before: "not run",
 								after: `${step.archive ? JSON.stringify(step.archive, null, 2) : formatSetupCommand(step.argv)} (timeout ${step.timeoutMs}ms)`,
 							})),
-							consequence: describeSetupPlan(handle),
+							consequence: [
+								...(plan.notes ?? []),
+								`Verification: ${plan.verification.map(step => formatSetupCommand(step.argv)).join(", ")}`,
+							].join("\n"),
 						};
 						const outcome = await runReviewedAction(runtime.ctx, `plugin setup ${rest}`, {
 							review,
@@ -1900,12 +1904,12 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 					// ── Help ──
 					case "help": {
 						pluginStatus(
-							`${t("commands.plugin.help")}\n\n/plugin status [plugin-or-integration]  Show readiness in the active context`,
+							`${t("commands.plugin.help")}\n\n/plugins status [plugin-or-integration]  Show readiness in the active context`,
 						);
 						break;
 					}
 					default: {
-						pluginError(`Unknown plugin subcommand: ${sub}. Run /plugin help for available commands.`);
+						pluginError(`Unknown plugin subcommand: ${sub}. Run /plugins help for available commands.`);
 						break;
 					}
 				}
@@ -2618,7 +2622,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 const BUILTIN_SLASH_COMMAND_LOOKUP = new Map<string, BuiltinSlashCommandSpec>();
 for (const command of BUILTIN_SLASH_COMMAND_REGISTRY) {
 	BUILTIN_SLASH_COMMAND_LOOKUP.set(command.name, command);
-	for (const alias of command.aliases ?? []) {
+	for (const alias of [...(command.aliases ?? []), ...(command.dispatchAliases ?? [])]) {
 		BUILTIN_SLASH_COMMAND_LOOKUP.set(alias, command);
 	}
 }
@@ -2627,7 +2631,7 @@ for (const command of BUILTIN_SLASH_COMMAND_REGISTRY) {
 export function getBuiltinSlashCommandInventory() {
 	return BUILTIN_SLASH_COMMAND_REGISTRY.map(command => ({
 		name: command.name,
-		aliases: [...(command.aliases ?? [])],
+		aliases: [...(command.aliases ?? []), ...(command.dispatchAliases ?? [])],
 		acceptsArguments: Boolean(command.allowArgs),
 		subcommands: command.subcommands?.map(subcommand => subcommand.name) ?? [],
 	}));

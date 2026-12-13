@@ -34,6 +34,7 @@ function installedToDashboard(summary: InstalledPluginSummary, updateMap: Map<st
 		source: "marketplace",
 		scope: summary.scope,
 		version: entry?.version,
+		installPath: entry?.installPath,
 		installed: true,
 		enabled: summary.effectiveEnabled ?? entry?.enabled !== false,
 		shadowedBy: summary.shadowedBy,
@@ -145,15 +146,12 @@ export async function loadAllPlugins(mgr: MarketplaceManager, npmMgr: PluginMana
 }
 
 export function buildTabs(plugins: DashboardPlugin[]): PluginTab[] {
-	const installedCount = plugins.filter(p => p.installed).length;
 	const recommendedCount = plugins.filter(p => !p.installed && p.recommended).length;
-	const discoverCount = plugins.filter(p => !p.installed).length;
 	const updatesCount = plugins.filter(p => p.hasUpdate).length;
 
 	return [
-		{ id: "installed", label: t("plugins.tabs.installed"), count: installedCount },
+		{ id: "all", label: t("plugins.tabs.all"), count: plugins.length },
 		{ id: "recommended", label: t("plugins.tabs.recommended"), count: recommendedCount },
-		{ id: "discover", label: t("plugins.tabs.discover"), count: discoverCount },
 		{ id: "updates", label: t("plugins.tabs.updates"), count: updatesCount },
 	];
 }
@@ -204,7 +202,7 @@ export async function createInitialState(
 ): Promise<PluginDashboardState> {
 	const allPlugins = await loadAllPlugins(mgr, npmMgr);
 	const tabs = buildTabs(allPlugins);
-	const activeTab = tabs[0] ?? { id: "installed" as const, label: "Installed", count: 0 };
+	const activeTab = tabs[0] ?? { id: "all" as const, label: "All", count: 0 };
 	const tabFiltered = filterByTab(allPlugins, activeTab.id);
 
 	return {
@@ -232,13 +230,13 @@ export async function refreshState(
 		: undefined;
 	const allPlugins = await loadAllPlugins(mgr, npmMgr);
 	const tabs = buildTabs(allPlugins);
-	const prevTabId = state.tabs[state.activeTabIndex]?.id ?? "installed";
+	const prevTabId = state.tabs[state.activeTabIndex]?.id ?? "all";
 	const nextTabIndex = Math.max(
 		0,
 		tabs.findIndex(t => t.id === prevTabId),
 	);
 	const activeTab = tabs[nextTabIndex] ?? tabs[0];
-	const tabFiltered = filterByTab(allPlugins, activeTab?.id ?? "installed");
+	const tabFiltered = filterByTab(allPlugins, activeTab?.id ?? "all");
 	const searchFiltered = applySearch(tabFiltered, state.searchQuery);
 
 	const nextState = {
