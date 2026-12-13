@@ -301,19 +301,27 @@ test("WAF and XC API use the same transcript frame across themes and terminal wi
 	const content = [{ type: "text", text: "Original model-facing text" }];
 	const source = `https://www.cve.org/CVERecord?id=${cve}`;
 	const other = "CVE-2025-55183";
+	const description = [
+		"This fixture contains a literal pipe | and **asterisks** in its description.",
+		"It is intentionally long enough to wrap across multiple terminal lines.",
+		"The final words must stay visible at each supported terminal width.",
+	].join(" ");
+	const longReference = "https://example.org/reference/long-advisory-url-for-the-fixture";
+	const literalReference = "Example advisory | archived";
+	const described = { ...first, description, references: [source, longReference, literalReference] };
 	const details: SignatureReport = {
 		summary: "Example Server · 2 possible CVE matches",
 		notes: ["Configured web search unavailable.", "http_loadbalancers inventory is incomplete"],
-		signatures: [first, second],
+		signatures: [described, second],
 		show: false,
 		clarification: "Which vendor advisory identifies the vulnerability?",
 		candidates: [
 			{
 				id: cve,
 				published: true,
-				reason: "CVE record names Example Server",
+				reason: "CVE names Example Server",
 				links: [source],
-				associations: [{ signature: first, basis: "Explicit CVE reference" }],
+				associations: [{ signature: described, basis: "Explicit CVE reference", url: source }],
 				coverage: {
 					warnings: [],
 					rows: [
@@ -355,6 +363,18 @@ test("WAF and XC API use the same transcript frame across themes and terminal wi
 				await initTheme(false, symbols, false, undefined, undefined, appearance);
 				const waf = new ToolExecutionComponent("waf_signatures", { query: "Example Server" }, {}, undefined, ui);
 				waf.updateResult({ content, details });
+				const show = new PluginViewComponent(
+					() =>
+						signatureView(
+							{ summary: "1 matching signature", notes: [], signatures: [described], show: true },
+							false,
+						),
+					false,
+				);
+				const defaultFields = new PluginViewComponent(
+					() => ({ sections: [{ kind: "fields", values: { Default: description } }] }),
+					false,
+				);
 				const api = xcshApiToolRenderer.renderResult(
 					{ content: [{ type: "text", text: '200 OK\n\n{"metadata":{"name":"demo"}}' }] },
 					{ expanded: false, isPartial: false },
@@ -362,6 +382,9 @@ test("WAF and XC API use the same transcript frame across themes and terminal wi
 					{ method: "GET", path: "/api/config/namespaces/demo" },
 				);
 				for (const width of [40, 76, 120, 153]) {
+					const margin = `${theme.boxSharp.vertical} `;
+					const tableTop = `${margin}${theme.boxSharp.topLeft}${theme.boxSharp.horizontal}`;
+					const innerText = (line: string) => line.slice(margin.length, -theme.boxSharp.vertical.length).trimEnd();
 					setTerminalHyperlinks(false);
 					waf.setExpanded(false);
 					const lines = waf.render(width);
@@ -381,6 +404,18 @@ test("WAF and XC API use the same transcript frame across themes and terminal wi
 					])
 						expect(text).toContain(value);
 					expect(text.match(/WAF signatures/g)).toHaveLength(1);
+					const previewRows = text.split("\n");
+					const heading = previewRows.findIndex(line => line.startsWith(`${margin}${cve} · Published`));
+					expect(heading).toBeGreaterThan(0);
+					expect(innerText(previewRows[heading + 1]!)).toBe("Match: CVE names Example Server");
+					expect(innerText(previewRows[heading + 2]!)).toBe(`Explicit CVE reference: ${first.id}`);
+					const nextCandidate = previewRows.findIndex(line => line.startsWith(`${margin}${other} · Published`));
+					expect(
+						previewRows
+							.slice(heading + 3, nextCandidate)
+							.map(innerText)
+							.join(" "),
+					).toBe("Configured posture: 1 Configured to block");
 					expect(text.match(/Additional literal matches/g)).toHaveLength(1);
 					expect(text.match(/for details/g)).toHaveLength(1);
 					expect(text).not.toContain(source);
@@ -390,7 +425,49 @@ test("WAF and XC API use the same transcript frame across themes and terminal wi
 					expect(waf.render(width).join("\n")).toContain(`\x1b]8;;${source}\x07`);
 					waf.setExpanded(true);
 					const expandedLines = waf.render(width);
+					expect(expandedLines.join("\n")).toContain(`\x1b]8;;${longReference}\x07`);
 					const expanded = Bun.stripANSI(expandedLines.join("\n"));
+					const expandedRows = expanded.split("\n");
+					const expandedDescription = expandedRows.findIndex(line => innerText(line) === "Description");
+					const expandedReferences = expandedRows.findIndex(line => innerText(line) === "References");
+					expect(expandedDescription).toBeGreaterThan(0);
+					expect(expandedReferences).toBeGreaterThan(expandedDescription);
+					expect(
+						expandedRows
+							.slice(expandedDescription + 1, expandedReferences)
+							.map(innerText)
+							.join(" "),
+					).toBe(description);
+					const tableHeadings = ["Application coverage", "Additional literal matches"];
+					const tableStarts = expandedRows
+						.map((line, index) => (tableHeadings.includes(innerText(line)) ? index + 1 : -1))
+						.filter(index => index > 0);
+					expect(tableStarts).toHaveLength(3);
+					for (const index of tableStarts) expect(expandedRows[index]!.startsWith(tableTop)).toBe(width >= 76);
+					const showRows = show.render(width).map(line => Bun.stripANSI(line));
+					const showDescription = showRows.indexOf("Description");
+					const showReferences = showRows.indexOf("References");
+					expect(showRows[showDescription - 1]).toBe("Last update: Unavailable");
+					expect(showRows.slice(showDescription + 1, showReferences).join(" ")).toBe(description);
+					expect(showRows.filter(line => line === "References")).toHaveLength(1);
+					const bullet = `${theme.md.bullet} `;
+					const referenceRows = showRows.slice(showReferences + 1);
+					expect(referenceRows.filter(line => line.startsWith(bullet))).toHaveLength(3);
+					expect(referenceRows.at(-1)).toBe(`${bullet}${literalReference}`);
+					const longReferenceStart = referenceRows.findIndex(line =>
+						line.startsWith(`${bullet}https://example.org/`),
+					);
+					expect(longReferenceStart).toBeGreaterThanOrEqual(0);
+					expect(
+						referenceRows
+							.slice(longReferenceStart, -1)
+							.map(line => line.slice(bullet.length))
+							.join(""),
+					).toBe(longReference);
+					if (width === 40) expect(referenceRows[longReferenceStart + 1]).toMatch(/^ {2}\S/);
+					expect(
+						defaultFields.render(width).every(line => Bun.stripANSI(line).startsWith(`${theme.tree.vertical} `)),
+					).toBe(true);
 					expect(expandedLines.every(line => visibleWidth(line) === width)).toBe(true);
 					for (const value of [
 						"Application",

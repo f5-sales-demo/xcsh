@@ -69,17 +69,18 @@ export class PluginViewComponent implements Component {
 											? Math.max(0, Math.floor(section.previewFields as number))
 											: 6) || /total|count|scope|warning|incomplete|done|hasMore|partial/i.test(key),
 							);
+				const prefix = section.layout === "plain" ? "" : `${theme.tree.vertical} `;
 				for (const [key, value] of shown)
-					lines.push(
-						...renderStructuredRow(
-							`${theme.bold(key)}: ${valueText(value)}`,
-							`${theme.tree.vertical} `,
-							`${theme.tree.vertical} `,
-							Math.max(1, width),
-						),
-					);
+					lines.push(...renderStructuredRow(`${theme.bold(key)}: ${valueText(value)}`, prefix, prefix, width));
 				if (shown.length < entries.length)
 					lines.push(...wrapped(theme.fg("dim", `${entries.length - shown.length} more fields`)));
+			} else if (section.kind === "list") {
+				const bullet = `${theme.md.bullet} `;
+				const bulletWidth = visibleWidth(bullet);
+				const prefix = width > bulletWidth ? theme.fg("mdListBullet", bullet) : "";
+				const continuation = " ".repeat(visibleWidth(prefix));
+				for (const item of section.items)
+					lines.push(...renderStructuredRow(theme.fg("toolOutput", item), prefix, continuation, width));
 			} else if (section.kind === "table") {
 				const limit = Number.isFinite(section.previewRows) ? Math.max(1, Math.floor(section.previewRows!)) : 3;
 				const rows = this.expanded || this.complete ? section.rows : section.rows.slice(0, limit);
