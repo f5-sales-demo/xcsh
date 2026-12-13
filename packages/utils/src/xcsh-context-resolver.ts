@@ -266,9 +266,10 @@ export class ContextResolver {
 				: isInlineContext(data)
 					? this.#finalize(data as unknown as XCSHContextData, target.source, file)
 					: null;
-		if (!result || typeof result.context.apiToken !== "string" || typeof result.context.defaultNamespace !== "string")
-			return null;
-		return { ...result, context: { ...result.context, name: target.name } };
+		if (!result || typeof result.context.apiToken !== "string") return null;
+		const { defaultNamespace = "default" } = result.context;
+		if (typeof defaultNamespace !== "string") return null;
+		return { ...result, context: { ...result.context, name: target.name, defaultNamespace } };
 	}
 
 	findLocalContextsDir(cwd: string): string | null {
