@@ -27,6 +27,7 @@ class ContainerWorkflowContractTests(unittest.TestCase):
         listed = [
             {"id": name, "entries": versions} for name, versions in entries.items()
         ]
+        first_id = next(iter(entries))
         with tempfile.TemporaryDirectory() as directory:
             catalog = Path(directory) / "catalog.json"
             registry = Path(directory) / "registry.json"
@@ -51,11 +52,11 @@ class ContainerWorkflowContractTests(unittest.TestCase):
                     entries,
                     [
                         *listed[1:],
-                        {"id": listed[0]["id"], "entries": [{"version": "2.0.0"}]},
+                        {"id": first_id, "entries": [{"version": "2.0.0"}]},
                     ],
                     False,
                 ),
-                ({**entries, listed[0]["id"]: [{"version": "2.0.0"}]}, listed, False),
+                ({**entries, first_id: [{"version": "2.0.0"}]}, listed, False),
             ):
                 registry.write_text(json.dumps({"version": 2, "plugins": installed}))
                 result = subprocess.run(  # noqa: S603 - resolved jq executable and fixture paths
