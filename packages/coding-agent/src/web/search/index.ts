@@ -19,6 +19,7 @@ import { Type } from "@sinclair/typebox";
 import type { CustomTool, CustomToolContext, RenderResultOptions } from "../../extensibility/custom-tools/types";
 import type { Theme } from "../../modes/theme/theme";
 import webSearchSystemPrompt from "../../prompts/system/web-search.md" with { type: "text" };
+import webSearchDateGuidance from "../../prompts/system/web-search-date-guidance.md" with { type: "text" };
 import webSearchDescription from "../../prompts/tools/web-search.md" with { type: "text" };
 import type { ToolSession } from "../../tools";
 import { formatAge } from "../../tools/render-utils";
@@ -28,12 +29,14 @@ import {
 	normalizeUserLocation,
 	validateWebSearchParams,
 	type WebSearchInputParams,
+	type WebSearchRecency,
 	type WebSearchUserLocation,
 } from "./params";
 import { getSearchProvider } from "./provider";
 import { renderSearchCall, renderSearchResult, type SearchRenderDetails } from "./render";
 import type { SearchMode, SearchProviderId, SearchResponse } from "./types";
 import { SearchProviderError } from "./types";
+import { formatDateGuidance } from "./utils";
 
 function optionalLocationString(description: string) {
 	return Type.Optional(
@@ -48,7 +51,8 @@ export const webSearchSchema = Type.Object({
 	query: Type.String({ description: "Search query (non-empty, whitespace-only is rejected)" }),
 	recency: Type.Optional(
 		StringEnum(["day", "week", "month", "year"], {
-			description: "Recency filter. Exhaustive enum — one of: day, week, month, year.",
+			description:
+				"Recency preference. OpenAI Responses uses best-effort date guidance. Other adapters may apply a native filter or reject unsupported recency.",
 		}),
 	),
 	limit: Type.Optional(
@@ -119,6 +123,7 @@ function formatCount(label: string, count: number): string {
 /** Format response for LLM consumption */
 function formatForLLM(response: SearchResponse): string {
 	const parts: string[] = [];
+	if (response.dateGuidance) parts.push(formatDateGuidance(response.dateGuidance));
 
 	if (response.answer) {
 		parts.push(response.answer);
@@ -169,7 +174,7 @@ function formatForLLM(response: SearchResponse): string {
 
 /** Execute web search using one session-selected adapter. */
 async function executeSearch(
-	_toolCallId: string,
+	origin: "tool" | "query",
 	params: SearchQueryParams,
 	signal?: AbortSignal,
 	session?: SearchSessionContext,
@@ -179,6 +184,7 @@ async function executeSearch(
 	const validation = validateWebSearchParams(params);
 	let execution: Awaited<ReturnType<typeof resolveSearchExecution>> | undefined;
 	let searchStart: number | undefined;
+	let dateGuidance: WebSearchRecency | undefined;
 	try {
 		if (!validation.valid) throw new Error(`web_search invalid parameter: ${validation.error}`);
 		execution = await resolveSearchExecution(session, params.provider, params.searchModel, params.mode);
@@ -188,13 +194,14 @@ async function executeSearch(
 				provider.id,
 				`${provider.label} is not configured. Configure this adapter or choose another explicitly.`,
 			);
+		dateGuidance = origin === "tool" && provider.id === "openai" ? params.recency : undefined;
 		if (execution.hosted) {
 			if (provider.id !== "anthropic" && provider.id !== "abliteration" && params.blocked_domains?.length)
 				throw new SearchProviderError(
 					provider.id,
 					`${provider.label} does not support blocked_domains. Use allowed_domains or include constraints in the query.`,
 				);
-			if (params.recency !== undefined)
+			if (params.recency !== undefined && dateGuidance === undefined)
 				throw new SearchProviderError(
 					provider.id,
 					`${provider.label} does not support the recency parameter. Include the desired dates in the literal query.`,
@@ -233,6 +240,12 @@ async function executeSearch(
 				`${provider.label} does not support these domain/location/budget constraints.`,
 			);
 		}
+		const systemPrompt = dateGuidance
+			? `${webSearchSystemPrompt.trimEnd()}\n\n${prompt.render(webSearchDateGuidance, {
+					period: dateGuidance,
+					today: new Date().toISOString().slice(0, 10),
+				})}`
+			: webSearchSystemPrompt;
 		const timeout = AbortSignal.timeout(120000);
 		const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
 		searchStart = performance.now();
@@ -240,8 +253,8 @@ async function executeSearch(
 			signal: requestSignal,
 			query: params.query,
 			limit: params.limit,
-			recency: params.recency,
-			systemPrompt: webSearchSystemPrompt,
+			recency: dateGuidance ? undefined : params.recency,
+			systemPrompt,
 			maxOutputTokens: params.max_tokens,
 			numSearchResults: params.num_search_results,
 			temperature: params.temperature,
@@ -256,6 +269,7 @@ async function executeSearch(
 		requestSignal.throwIfAborted();
 		response.durationMs = performance.now() - searchStart;
 		response.mode = execution.mode;
+		if (dateGuidance) response.dateGuidance = dateGuidance;
 		if (params.limit !== undefined) response.sources = response.sources.slice(0, params.limit);
 		return { content: [{ type: "text", text: formatForLLM(response) }], details: { response } };
 	} catch (error) {
@@ -277,6 +291,7 @@ async function executeSearch(
 			response.authMode ??= execution.hosted?.authMode;
 		}
 		if (searchStart !== undefined) response.durationMs = performance.now() - searchStart;
+		if (dateGuidance && response.sources.length) response.dateGuidance = dateGuidance;
 		return {
 			content: [
 				{
@@ -298,7 +313,7 @@ export async function runSearchQuery(
 	signal?: AbortSignal,
 	session?: SearchSessionContext,
 ): Promise<{ content: Array<{ type: "text"; text: string }>; details: SearchRenderDetails; isError?: boolean }> {
-	return executeSearch("cli-web-search", params, signal, session);
+	return executeSearch("query", params, signal, session);
 }
 
 /**
@@ -324,7 +339,7 @@ export class SearchTool implements AgentTool<typeof webSearchSchema, SearchRende
 		_onUpdate?: AgentToolUpdateCallback<SearchRenderDetails>,
 		_context?: AgentToolContext,
 	): Promise<AgentToolResult<SearchRenderDetails>> {
-		const result = await executeSearch(_toolCallId, params, _signal, this.session);
+		const result = await executeSearch("tool", params, _signal, this.session);
 		if (result.isError) throw new AgentToolError(result.details.error ?? "Web search failed", result);
 		return result;
 	}
@@ -338,13 +353,13 @@ export const webSearchCustomTool: CustomTool<typeof webSearchSchema, SearchRende
 	parameters: webSearchSchema,
 
 	async execute(
-		toolCallId: string,
+		_toolCallId: string,
 		params: SearchToolParams,
 		_onUpdate,
 		_ctx: CustomToolContext,
 		_signal?: AbortSignal,
 	) {
-		const result = await executeSearch(toolCallId, params, _signal, {
+		const result = await executeSearch("tool", params, _signal, {
 			getModel: () => _ctx.model,
 			getThinkingLevel: () => _ctx.thinkingLevel,
 			modelRegistry: _ctx.modelRegistry,

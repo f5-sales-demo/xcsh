@@ -23,6 +23,7 @@ import { renderStatusLine, renderTreeList } from "../../tui";
 import { CachedOutputBlock } from "../../tui/output-block";
 import { getSearchProvider } from "./provider";
 import type { SearchResponse } from "./types";
+import { formatDateGuidance } from "./utils";
 
 function getVerboseSetting(): boolean {
 	try {
@@ -209,6 +210,8 @@ export function renderSearchResult(
 
 			// Build metadata with width-aware query truncation
 			const allMetaLines = [...metaLines];
+			if (expanded && response.dateGuidance)
+				allMetaLines.push(theme.fg("text", formatDateGuidance(response.dateGuidance)));
 			if (searchQueries.length > 0) {
 				const queriesPreview = searchQueries.slice(0, MAX_QUERY_PREVIEW);
 				const queryList = queriesPreview.map(q => truncateToWidth(q, Math.max(20, width - 20)));

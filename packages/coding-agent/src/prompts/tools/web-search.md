@@ -3,6 +3,7 @@ Searches the web for up-to-date information using the current session model's pr
 <instruction>
 - You **SHOULD** prefer primary sources (papers, official docs) and corroborate key claims with multiple sources
 - Location fields are optional: omit unknown fields or use null. Empty or whitespace-only fields are ignored; usable fields are retained.
+- OpenAI Responses treats `recency` as best-effort date guidance. Explicit dates in the query take precedence.
 - You **MUST** include links for cited sources in the final response
 </instruction>
 
