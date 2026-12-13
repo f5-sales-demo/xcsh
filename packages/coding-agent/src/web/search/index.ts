@@ -23,7 +23,7 @@ import webSearchDateGuidance from "../../prompts/system/web-search-date-guidance
 import webSearchDescription from "../../prompts/tools/web-search.md" with { type: "text" };
 import type { ToolSession } from "../../tools";
 import { formatAge } from "../../tools/render-utils";
-import { resolveSearchExecution, type SearchSessionContext } from "./context";
+import { getSearchSelection, resolveSearchExecution, type SearchSessionContext } from "./context";
 import { parseWebSearchError } from "./errors";
 import {
 	normalizeUserLocation,
@@ -81,7 +81,10 @@ export const webSearchSchema = Type.Object({
 		}),
 	),
 	max_uses: Type.Optional(
-		Type.Number({ description: "Maximum number of web searches per request. Positive integer." }),
+		Type.Number({
+			description:
+				"Maximum provider tool actions per request. OpenAI counts searches, page opens, and find-in-page actions. Set only when a provider-level budget was requested.",
+		}),
 	),
 	user_location: Type.Optional(
 		Type.Union([
@@ -102,6 +105,23 @@ export const webSearchSchema = Type.Object({
 		]),
 	),
 });
+
+const openAIWebSearchSchema = Type.Omit(webSearchSchema, ["blocked_domains", "num_search_results"]);
+const openAIReasoningWebSearchSchema = Type.Omit(openAIWebSearchSchema, ["temperature"]);
+
+type SearchToolSchema = typeof webSearchSchema | typeof openAIWebSearchSchema | typeof openAIReasoningWebSearchSchema;
+
+function searchToolSchema(session: SearchSessionContext | undefined): SearchToolSchema {
+	try {
+		const selection = getSearchSelection(session);
+		if (selection.provider === "openai") {
+			return selection.model?.reasoning ? openAIReasoningWebSearchSchema : openAIWebSearchSchema;
+		}
+	} catch {
+		// The execution path reports unavailable or invalid search configuration.
+	}
+	return webSearchSchema;
+}
 
 export type SearchToolParams = WebSearchInputParams;
 
@@ -322,15 +342,19 @@ export async function runSearchQuery(
  *
  * Supports Anthropic, Perplexity, Exa, Brave, Jina, Kimi, Gemini, Codex, and Synthetic providers with selection from the current session model.
  */
-export class SearchTool implements AgentTool<typeof webSearchSchema, SearchRenderDetails> {
+export class SearchTool implements AgentTool<SearchToolSchema, SearchRenderDetails> {
 	readonly name = "web_search";
 	readonly label = "Web Search";
 	readonly description: string;
-	readonly parameters = webSearchSchema;
+	declare readonly parameters: SearchToolSchema;
 	readonly strict = true;
 
 	constructor(private readonly session: ToolSession) {
 		this.description = prompt.render(webSearchDescription);
+		Object.defineProperty(this, "parameters", {
+			enumerable: true,
+			get: () => searchToolSchema(this.session),
+		});
 	}
 
 	async execute(
@@ -382,8 +406,15 @@ export const webSearchCustomTool: CustomTool<typeof webSearchSchema, SearchRende
 	mergeCallAndResult: true as const,
 } as CustomTool<typeof webSearchSchema, SearchRenderDetails> & { mergeCallAndResult: true };
 
-export function getSearchTools(): CustomTool<any, any>[] {
-	return [webSearchCustomTool];
+export function getSearchTools(session?: SearchSessionContext): CustomTool<any, any>[] {
+	return [
+		{
+			...webSearchCustomTool,
+			get parameters() {
+				return searchToolSchema(session);
+			},
+		},
+	];
 }
 
 export { getSearchProvider } from "./provider";

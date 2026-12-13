@@ -43,12 +43,12 @@ export function searchAdapterForModel(model: Model): SearchProviderId {
 		`web_search has no hosted adapter for the active model ${model.provider}/${model.id} (${model.api}). Configure providers.webSearch and a compatible web_search.model or an explicit third-party adapter.`,
 	);
 }
-export async function resolveSearchExecution(
+export function getSearchSelection(
 	session: SearchSessionContext | undefined,
 	providerOverride?: SearchProviderId | "auto",
 	searchModelOverride?: string,
 	modeOverride?: SearchMode,
-): Promise<SearchExecution> {
+): { provider: SearchProviderId; mode: SearchExecution["mode"]; model?: Model; thinking?: string } {
 	const settings = session?.settings;
 	const configuredMode = settings?.get("web_search.mode") ?? "live";
 	if (settings?.get("web_search.enabled") === false || configuredMode === "disabled" || modeOverride === "disabled")
@@ -89,12 +89,28 @@ export async function resolveSearchExecution(
 		((adapter === "anthropic" || adapter === "abliteration") && mode !== "live")
 	)
 		throw new SearchProviderError(adapter, `${adapter} does not support web_search.mode=${mode}.`);
+	return { provider: adapter, mode: mode as SearchExecution["mode"], model, thinking };
+}
+
+export async function resolveSearchExecution(
+	session: SearchSessionContext | undefined,
+	providerOverride?: SearchProviderId | "auto",
+	searchModelOverride?: string,
+	modeOverride?: SearchMode,
+): Promise<SearchExecution> {
+	const {
+		provider: adapter,
+		mode,
+		model: selectedModel,
+		thinking,
+	} = getSearchSelection(session, providerOverride, searchModelOverride, modeOverride);
+	if (!selectedModel) return { provider: adapter, mode };
 	const registry = session?.modelRegistry;
 	if (!registry)
 		throw new Error(
 			"Hosted web_search requires the session model registry for endpoint and authentication resolution.",
 		);
-	model = { ...model, headers: model.headers ? { ...model.headers } : undefined };
+	const model = { ...selectedModel, headers: selectedModel.headers ? { ...selectedModel.headers } : undefined };
 	const budgetSnapshot = session?.settings?.getGroup?.("thinkingBudgets");
 	const sessionId = session?.getSessionId?.() ?? undefined;
 	const apiKey = await registry.getApiKey(model, sessionId);
@@ -132,5 +148,5 @@ export async function resolveSearchExecution(
 			summary: model.defaultReasoningSummary === "none" ? undefined : model.defaultReasoningSummary,
 		};
 	}
-	return { provider: adapter, mode: mode as SearchExecution["mode"], hosted };
+	return { provider: adapter, mode, hosted };
 }

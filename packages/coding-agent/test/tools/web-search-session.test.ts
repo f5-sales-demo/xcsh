@@ -3,7 +3,7 @@ import { adaptSchemaForStrict, type Model, validateToolArguments } from "@f5-sal
 import { hookFetch } from "@f5-sales-demo/pi-utils";
 import type { CustomToolContext } from "../../src/extensibility/custom-tools/types";
 import type { ToolSession } from "../../src/tools";
-import { runSearchQuery, SearchTool, webSearchCustomTool } from "../../src/web/search/index";
+import { getSearchTools, runSearchQuery, SearchTool, webSearchCustomTool } from "../../src/web/search/index";
 import { getSearchProvider } from "../../src/web/search/provider";
 
 function model(provider = "litellm", api = "openai-responses"): Model {
@@ -78,27 +78,31 @@ function response(overrides: Record<string, unknown> = {}) {
 afterEach(() => vi.restoreAllMocks());
 
 describe("session-aware web search", () => {
-	it("advertises omission of a native fetch count in OpenAI strict mode", () => {
-		const tool = new SearchTool(session());
-		const { schema, strict } = adaptSchemaForStrict(tool.parameters, true);
-		expect(strict).toBe(true);
-		expect(schema.required).toContain("num_search_results");
-		expect((schema.properties as Record<string, unknown>).num_search_results).toMatchObject({
-			anyOf: [
-				{ type: "number", description: expect.stringContaining("Omit this field for OpenAI Responses") },
-				{ type: "null" },
-			],
+	for (const entry of ["built-in", "SDK custom"] as const) {
+		it(`advertises only supported OpenAI controls on the ${entry} tool after model changes`, () => {
+			const ctx = session();
+			const tool = entry === "built-in" ? new SearchTool(ctx) : getSearchTools(ctx)[0];
+			const properties = () => adaptSchemaForStrict(tool.parameters, true).schema.properties;
+			expect(properties()).toHaveProperty("recency");
+			expect(properties()).toHaveProperty("max_uses");
+			expect(properties()).not.toHaveProperty("num_search_results");
+			expect(properties()).not.toHaveProperty("blocked_domains");
+			expect(properties()).not.toHaveProperty("temperature");
+			const argumentsWithNull = { query: "Bun releases", recency: "year", limit: null };
+			expect(
+				validateToolArguments(tool, {
+					type: "toolCall",
+					id: "fixture",
+					name: tool.name,
+					arguments: argumentsWithNull,
+				}),
+			).toEqual({ query: "Bun releases", recency: "year" });
+			(ctx as any).setModel({ ...model(), reasoning: false });
+			expect(properties()).toHaveProperty("temperature");
+			(ctx as any).setModel(model("anthropic", "anthropic-messages"));
+			expect(properties()).toHaveProperty("blocked_domains");
 		});
-		const argumentsWithNull = { query: "Bun releases", recency: "year", num_search_results: null };
-		expect(
-			validateToolArguments(tool, {
-				type: "toolCall",
-				id: "fixture",
-				name: tool.name,
-				arguments: argumentsWithNull,
-			}),
-		).toEqual({ query: "Bun releases", recency: "year" });
-	});
+	}
 	it("follows OpenAI with Anthropic credentials and domain/location/budget parameters", async () => {
 		const ctx = session({ ...model(), headers: { "X-Gateway": "selected" } });
 		let request: any;
