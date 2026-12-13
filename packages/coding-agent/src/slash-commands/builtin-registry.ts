@@ -2245,6 +2245,43 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		},
 	},
 	{
+		name: "ai-assistant",
+		description: "Ask the F5 XC AI Assistant in the active context",
+		inlineHint: "<question> | reset | details",
+		allowArgs: true,
+		handle: async (command, runtime) => {
+			const { formatAIAssistantResult, getAIAssistantConversation } = await import("../services/ai-assistant");
+			const conversation = getAIAssistantConversation(runtime.ctx.sessionManager);
+			const args = command.args;
+			if (!args) {
+				runtime.ctx.editor.setText("/ai-assistant ");
+				runtime.ctx.showStatus("Enter a question for the F5 XC AI Assistant.", { dim: true });
+				return;
+			}
+			runtime.ctx.editor.setText("");
+			if (args === "reset") {
+				conversation.reset();
+				runtime.ctx.showStatus("AI Assistant conversation cleared.");
+				return;
+			}
+			if (args === "details") {
+				const service = await ContextService.getOrInit(undefined, runtime.ctx.sessionManager.getCwd());
+				conversation.syncContext(service.getStatus());
+				if (!conversation.lastResult) runtime.ctx.showError("No AI Assistant response to expand.");
+				else runtime.ctx.showStatus(JSON.stringify(conversation.lastResult.detail, null, 2));
+				return;
+			}
+			try {
+				const service = await ContextService.getOrInit(undefined, runtime.ctx.sessionManager.getCwd());
+				const result = await conversation.ask(service, args);
+				if (result.isError) runtime.ctx.showError(formatAIAssistantResult(result));
+				else runtime.ctx.showStatus(formatAIAssistantResult(result));
+			} catch (error) {
+				runtime.ctx.showError(error instanceof Error ? error.message : "AI Assistant request failed.");
+			}
+		},
+	},
+	{
 		name: "route",
 		description: "Display or configure provider-agnostic dynamic model routing",
 		allowArgs: true,

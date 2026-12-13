@@ -23,6 +23,24 @@ describe("XCSHApiError", () => {
 });
 
 describe("XCSHApiClient", () => {
+	it("sends an assistant POST once even when the server returns 503", async () => {
+		const calls: Array<{ url: string; init?: RequestInit }> = [];
+		const client = new XCSHApiClient({
+			apiUrl: TEST_API_URL,
+			apiToken: TEST_API_TOKEN,
+			maxRetries: 3,
+			fetch: async (url, init) => {
+				calls.push({ url: String(url), init });
+				return new Response(JSON.stringify({ message: "unavailable" }), { status: 503 });
+			},
+		});
+		const result = await client.postJsonOnce("/api/gen-ai/namespaces/lab/query", { current_query: "hi" });
+		expect(result.status).toBe(503);
+		expect(calls).toHaveLength(1);
+		expect(calls[0]?.init?.method).toBe("POST");
+		expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ current_query: "hi" });
+	});
+
 	describe("URL normalization", () => {
 		it("strips trailing slashes from apiUrl", async () => {
 			let capturedUrl = "";

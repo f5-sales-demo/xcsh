@@ -68,6 +68,34 @@ export class XCSHApiClient {
 		this.#fetch = opts.fetch ?? ((input, init) => globalThis.fetch(input, init));
 	}
 
+	/** AI Assistant queries are POSTs with unknown replay safety. Send exactly once. */
+	async postJsonOnce(path: string, body: unknown, signal?: AbortSignal): Promise<{ status: number; body: unknown }> {
+		if (!path.startsWith("/api/gen-ai/namespaces/") || !path.endsWith("/query")) {
+			throw new Error("Unsupported AI Assistant query path");
+		}
+		const requestSignal = AbortSignal.any([
+			AbortSignal.timeout(Math.max(this.#timeoutMs, 30_000)),
+			...(signal ? [signal] : []),
+		]);
+		const response = await this.#fetch(`${this.#apiUrl}${path}`, {
+			method: "POST",
+			headers: {
+				Authorization: `APIToken ${this.#apiToken}`,
+				Accept: "application/json",
+				"Content-Type": "application/json",
+			},
+			body: JSON.stringify(body),
+			signal: requestSignal,
+		});
+		let value: unknown;
+		try {
+			value = await response.json();
+		} catch {
+			throw new XCSHApiError("AI Assistant returned invalid JSON", "server", response.status);
+		}
+		return { status: response.status, body: value };
+	}
+
 	#isRetryable(status: number): boolean {
 		return status >= 500 || status === 429 || status === 408;
 	}

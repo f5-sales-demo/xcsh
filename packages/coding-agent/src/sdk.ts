@@ -1109,6 +1109,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			requireSubmitResultTool: options.requireSubmitResultTool,
 			taskDepth: options.taskDepth ?? 0,
 			getSessionFile: () => sessionManager.getSessionFile() ?? null,
+			getSessionManager: () => sessionManager,
 			mediaBlobStore: sessionManager.getBlobStore(),
 			appendMediaMessage: message => {
 				agent.appendMessage(message);
@@ -1749,6 +1750,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			"edit",
 			"write",
 			"xcsh_api",
+			"xcsh_ai_assistant",
 			"xcsh_context",
 			"waf_signatures",
 			"search_tool_bm25",
