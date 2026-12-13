@@ -72,6 +72,47 @@ interface WebSearchToolConfig {
 
 type AnthropicMessage = { role: "user" | "assistant"; content: string | AnthropicApiResponse["content"] };
 
+/** Retain only a bounded, field-specific gateway explanation from an untrusted error body. */
+function safeGatewayErrorDetail(raw: unknown): { hint?: string; requestId?: string } {
+	if (typeof raw !== "string") return {};
+	let nested: Record<string, unknown> | undefined;
+	const start = raw.indexOf("{");
+	if (start >= 0) {
+		let depth = 0;
+		let quoted = false;
+		let escaped = false;
+		for (let index = start; index < raw.length; index++) {
+			const char = raw[index];
+			if (escaped) escaped = false;
+			else if (char === "\\" && quoted) escaped = true;
+			else if (char === '"') quoted = !quoted;
+			else if (!quoted && char === "{") depth++;
+			else if (!quoted && char === "}") {
+				depth--;
+				if (depth === 0) {
+					try {
+						nested = asRecord(JSON.parse(raw.slice(start, index + 1))) ?? undefined;
+					} catch {
+						/* Invalid nested body. */
+					}
+					break;
+				}
+			}
+		}
+	}
+	const nestedError = asRecord(nested?.error);
+	const candidate = typeof nestedError?.message === "string" ? nestedError.message : raw;
+	const safe =
+		candidate.length <= 240 &&
+		/^(?:web_search_\d{8}|tools\.\d+\.web_search_\d{8}|allowed_callers|response_inclusion)\b/u.test(candidate) &&
+		!/https?:|sk-|bearer|[\u0000-\u001f<>]/iu.test(candidate);
+	const requestId = nested?.request_id;
+	return {
+		hint: safe ? candidate : undefined,
+		requestId: typeof requestId === "string" && /^req_[A-Za-z0-9_-]+$/u.test(requestId) ? requestId : undefined,
+	};
+}
+
 export function extractSiteOperators(query: string): { cleanQuery: string; domains: string[] } {
 	const sitePattern = /\bsite:(\S+)/gi;
 	const domains: string[] = [];
@@ -178,23 +219,26 @@ async function callSearch(
 	if (!response.ok) {
 		const errorText = await response.text();
 		let errorCode = "API error";
+		let safeDetail: ReturnType<typeof safeGatewayErrorDetail> = {};
 		try {
 			const envelope = asRecord(JSON.parse(errorText));
 			const detail = asRecord(envelope?.error);
 			const code = detail?.code ?? detail?.type ?? envelope?.type;
 			if (typeof code === "string" && /^[A-Za-z0-9_.-]+$/u.test(code)) errorCode = code;
+			safeDetail = safeGatewayErrorDetail(detail?.message);
 		} catch {
-			// Keep transport body private; the status and code are enough for diagnostics.
+			// Keep malformed transport bodies private.
 		}
 		throw new SearchProviderError(
 			"anthropic",
-			`Anthropic API error (${response.status}; ${errorCode}).`,
+			`Anthropic API error (${response.status}; ${errorCode})${safeDetail.hint ? `: ${safeDetail.hint}` : "."}`,
 			response.status,
 			{
 				provider: "anthropic",
 				sources: [],
 				model,
-				httpRequestId: response.headers.get("request-id") ?? response.headers.get("x-request-id") ?? undefined,
+				httpRequestId:
+					response.headers.get("request-id") ?? response.headers.get("x-request-id") ?? safeDetail.requestId,
 			},
 		);
 	}
