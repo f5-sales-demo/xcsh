@@ -90,3 +90,18 @@ test("normal-work comparison independently pins the current Default policy and a
 	expect(source).toContain("AgentMessageDelivery::Async");
 	expect(source).toContain("accepted");
 });
+
+test("reconnection parity has a separate byte-exact immutable reference", () => {
+	expect(manifest.reconnectionParity.commit).toBe("ec746e0366ab26dae37f3a24d46fc081238e4c05");
+	expect(Object.keys(manifest.reconnectionParity.files)).toHaveLength(3);
+	for (const [file, digest] of Object.entries(manifest.reconnectionParity.files))
+		expect(
+			createHash("sha256")
+				.update(readFileSync(resolve(root, file)))
+				.digest("hex"),
+		).toBe(String(digest));
+	const recovery = readFileSync(resolve(root, "reconnection-parity/codex-rs/core/src/responses_retry.source"), "utf8");
+	expect(recovery).toContain("Reconnecting... waiting for network");
+	expect(recovery).toContain("!turn_context.session_source.is_internal()");
+	expect(recovery).toContain("!turn_context.provider.info().is_amazon_bedrock()");
+});

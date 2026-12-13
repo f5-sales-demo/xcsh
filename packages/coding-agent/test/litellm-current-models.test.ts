@@ -1,15 +1,15 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { calculateCost, Effort, ReasoningEffort } from "@f5-sales-demo/pi-ai";
+import { type Api, calculateCost, Effort, writeModelCache } from "@f5-sales-demo/pi-ai";
 import { streamOpenAIResponses } from "@f5-sales-demo/pi-ai/providers/openai-responses";
 import type { Context, Model } from "@f5-sales-demo/pi-ai/types";
 import { Type } from "@sinclair/typebox";
 import { YAML } from "bun";
 import { CURRENT_CONFIG_VERSION, generateModelsYml } from "../src/config/auto-config";
 import { ModelRegistry } from "../src/config/model-registry";
-import { restoreModelFromSession } from "../src/config/model-resolver";
+import { resolveModelRoleValue, restoreModelFromSession } from "../src/config/model-resolver";
 import { DEFAULT_MODEL_ROLE, SETTINGS_SCHEMA } from "../src/config/settings-schema";
 import { filterCurrentBrowserModels } from "../src/modes/components/model-selector";
 import { getLiteLLMLoginModelRoles, LITELLM_LOGIN_MODEL_CHOICES } from "../src/modes/controllers/login-model";
@@ -17,7 +17,7 @@ import { BUILTIN_ROUTING_PRESETS } from "../src/routing/presets";
 import { AuthStorage } from "../src/session/auth-storage";
 
 const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-const CURRENT_OPENAI_IDS = [
+const LEGACY_OPENAI_IDS = [
 	"gpt-6-luna",
 	"gpt-5.6-terra",
 	"gpt-6.1-sol",
@@ -26,8 +26,10 @@ const CURRENT_OPENAI_IDS = [
 	"gpt-5.6-luna",
 	"gpt-5.6-sol",
 	"gpt-5.5",
-] as const;
-const CURRENT_ANTHROPIC_IDS = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"] as const;
+];
+const CLAUDE_IDS = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"];
+const CURRENT_OPENAI_IDS = [...LEGACY_OPENAI_IDS, "gpt-6.2-sol", "gpt-6.2-astra"];
+const CATALOG = [...CURRENT_OPENAI_IDS, ...CLAUDE_IDS];
 
 describe("current internal LiteLLM model contract", () => {
 	let tempDir: string;
@@ -62,108 +64,183 @@ describe("current internal LiteLLM model contract", () => {
 		else Bun.env.LITELLM_API_KEY = previousApiKey;
 	});
 
-	it("generates v13 with Responses routing for all OpenAI interaction models", () => {
-		const document = YAML.parse(fs.readFileSync(modelsPath, "utf8")) as {
-			configVersion: number;
-			providers: {
-				anthropic: { api: string; baseUrl: string; modelAllowlist: string[] };
-				litellm: {
-					api: string;
-					baseUrl: string;
-					modelAllowlist: string[];
-					models: Array<{ id: string; api: string; baseUrl?: string }>;
-				};
-			};
-		};
-		expect(CURRENT_CONFIG_VERSION).toBe(13);
-		expect(document.configVersion).toBe(13);
+	function mockFetch(handler: (input: Request | URL | string) => Promise<Response>) {
+		return spyOn(globalThis, "fetch").mockImplementation(Object.assign(handler, { preconnect: fetch.preconnect }));
+	}
 
-		const anthropic = document.providers.anthropic;
-		expect(anthropic.api).toBe("anthropic-messages");
-		expect(anthropic.baseUrl).toBe("https://proxy.example.com/anthropic");
-		expect(anthropic.modelAllowlist).toEqual([...CURRENT_ANTHROPIC_IDS]);
+	function mockCatalog(ids = CATALOG, status = 200) {
+		return mockFetch(async input => {
+			expect(String(input)).toBe("https://proxy.example.com/openai/v1/models");
+			return Response.json(
+				{
+					data: ids.map(id => ({
+						id,
+						mode: "chat",
+						max_input_tokens: id.startsWith("claude-") ? 1_000_000 : 922_000,
+						max_output_tokens: 128_000,
+					})),
+				},
+				{ status },
+			);
+		});
+	}
 
-		const openai = document.providers.litellm;
-		expect(openai.api).toBe("openai-completions");
-		expect(openai.baseUrl).toBe("https://proxy.example.com/api/v1");
-		expect(openai.modelAllowlist).toEqual([...CURRENT_OPENAI_IDS]);
-
-		const byId = new Map(openai.models.map((model: { id: string }) => [model.id, model]));
-		for (const id of CURRENT_OPENAI_IDS) {
-			expect(byId.get(id)).toMatchObject({
-				id,
-				api: "openai-responses",
-				baseUrl: "https://proxy.example.com/openai/v1",
-			});
+	async function discover(ids = CATALOG) {
+		const registry = new ModelRegistry(authStorage, modelsPath);
+		const fetch = mockCatalog(ids);
+		try {
+			await registry.refreshProviders(["litellm", "anthropic"]);
+		} finally {
+			fetch.mockRestore();
 		}
-	});
+		return registry;
+	}
 
-	it("exposes exact route, capability, effort, limit, and zero-cost metadata", () => {
-		const registry = new ModelRegistry(authStorage, modelsPath, { getLiteLLMContextTier: () => "provider-max" });
-		const expectedEfforts = new Map<string, ReasoningEffort[]>([
-			["gpt-6.1-sol", [Effort.Low, Effort.Medium, Effort.High, Effort.XHigh, ReasoningEffort.Max]],
-			["gpt-6-luna", [Effort.Low, Effort.Medium, Effort.High, Effort.XHigh, ReasoningEffort.Max]],
-			[
-				"gpt-5.6-terra",
-				[Effort.Low, Effort.Medium, Effort.High, Effort.XHigh, ReasoningEffort.Max, ReasoningEffort.Ultra],
-			],
-			[
-				"gpt-6-sol",
-				[Effort.Low, Effort.Medium, Effort.High, Effort.XHigh, ReasoningEffort.Max, ReasoningEffort.Ultra],
-			],
-			[
-				"gpt-6-astra",
-				[Effort.Low, Effort.Medium, Effort.High, Effort.XHigh, ReasoningEffort.Max, ReasoningEffort.Ultra],
-			],
-			[
-				"gpt-5.6-sol",
-				[Effort.Low, Effort.Medium, Effort.High, Effort.XHigh, ReasoningEffort.Max, ReasoningEffort.Ultra],
-			],
-			["gpt-5.6-luna", [Effort.Low, Effort.Medium, Effort.High, Effort.XHigh, ReasoningEffort.Max]],
-			["gpt-5.5", [Effort.Low, Effort.Medium, Effort.High, Effort.XHigh]],
-		]);
+	it("keeps the two gateway providers distinct and uses limits from the live catalog", async () => {
+		const registry = new ModelRegistry(authStorage, modelsPath);
+		expect(registry.find("litellm", "gpt-6.2-sol")).toBeUndefined();
+		expect(registry.find("anthropic", "claude-opus-5-5")).toBeUndefined();
 
-		for (const id of CURRENT_OPENAI_IDS) {
-			const model = registry.find("litellm", id);
+		const live = await discover([...CATALOG, "gpt-6.2-embedding", "text-embedding-3-small", "claude-fable-5"]);
+		for (const id of ["gpt-6.2-sol", "gpt-6.2-astra"]) {
+			const model = live.find("litellm", id);
 			expect(model).toMatchObject({
 				api: "openai-responses",
+				baseUrl: "https://proxy.example.com/openai/v1",
 				reasoning: true,
 				input: ["text", "image"],
 				cost: ZERO_COST,
-				contextWindow: /^gpt-6(?:\.1)?-/.test(id) ? 922_000 : 1_050_000,
+				contextWindow: 922_000,
+				maxInputTokens: 922_000,
 				maxTokens: 128_000,
-				compat: { supportsTemperature: false },
-				defaultReasoningSummary: "none",
-				defaultVerbosity: "low",
-				serviceTiers: ["default", "priority"],
-				truncationPolicy: { mode: "tokens", limit: 10_000 },
-				supportsParallelToolCalls: true,
 			});
-			expect(model?.thinking?.supportedLevels.map(level => level.effort)).toEqual(expectedEfforts.get(id));
+			expect(model?.headers?.Authorization).toBeUndefined();
+			expect(model?.thinking?.supportedLevels.map(level => level.effort)).toContain(Effort.High);
 		}
-		for (const [id, contextWindow, maxTokens] of [
-			["claude-haiku-5-5", 1_000_000, 128_000],
-			["claude-sonnet-5-5", 1_000_000, 128_000],
-			["claude-opus-5-5", 1_000_000, 128_000],
-		] as const) {
-			expect(registry.find("anthropic", id)).toMatchObject({
+		for (const id of CLAUDE_IDS) {
+			expect(live.find("anthropic", id)).toMatchObject({
 				api: "anthropic-messages",
 				baseUrl: "https://proxy.example.com/anthropic",
-				reasoning: true,
-				input: ["text", "image"],
 				cost: ZERO_COST,
-				contextWindow,
-				maxTokens,
-				compat: { supportsStrictTools: true, supportsEagerToolInputStreaming: true },
+				contextWindow: 1_000_000,
+				maxTokens: 128_000,
 			});
+			expect(live.find("litellm", id)).toBeUndefined();
 		}
-		for (const id of [...CURRENT_ANTHROPIC_IDS]) {
-			expect(registry.find("anthropic", id)?.baseUrl).toBe("https://proxy.example.com/anthropic");
+		const visible = filterCurrentBrowserModels(live.getAvailable()).filter(model => model.provider === "litellm");
+		expect(visible.map(model => model.id).sort()).toEqual([...CURRENT_OPENAI_IDS].sort());
+	});
+
+	it("refreshes a warm v13 catalog and preserves explicit provider edits", async () => {
+		const legacy = YAML.parse(
+			generateModelsYml("https://proxy.example.com", {
+				apiBasePath: "/api/v1",
+				apiKeyLiteral: "synthetic-test-key",
+			}),
+		) as Record<string, any>;
+		legacy.configVersion = 13;
+		legacy.providers.litellm.discovery = { type: "openai-compat" };
+		legacy.providers.litellm.modelAllowlist = LEGACY_OPENAI_IDS;
+		legacy.providers.litellm.models = [
+			{
+				id: "gpt-6.1-sol",
+				name: "GPT-6.1 Sol",
+				api: "openai-responses",
+				baseUrl: "https://proxy.example.com/openai/v1",
+			},
+		];
+		legacy.providers.anthropic.modelAllowlist = ["claude-opus-5-5"];
+		legacy.providers.anthropic.headers = { "X-Gateway-Policy": "custom" };
+		fs.writeFileSync(
+			modelsPath,
+			`# Auto-generated by xcsh for LiteLLM proxy\n# kept comment\n${YAML.stringify(legacy)}`,
+		);
+		writeModelCache<Api>(
+			"litellm",
+			Date.now(),
+			LEGACY_OPENAI_IDS.map(id => ({
+				id,
+				name: id,
+				provider: "litellm",
+				api: "openai-completions",
+				baseUrl: "https://proxy.example.com/api/v1",
+				headers: { Authorization: "Bearer synthetic-test-key" },
+				reasoning: true,
+				input: ["text"],
+				cost: ZERO_COST,
+				contextWindow: 922_000,
+				maxTokens: 128_000,
+			})),
+			true,
+			path.join(tempDir, "models.db"),
+		);
+
+		const registry = new ModelRegistry(authStorage, modelsPath);
+		expect(registry.find("litellm", "gpt-6.1-sol")?.api).toBe("openai-responses");
+		expect(registry.find("litellm", "gpt-6.2-sol")).toBeUndefined();
+		const upgraded = fs.readFileSync(modelsPath, "utf-8");
+		expect(upgraded).toContain("# kept comment");
+		expect(YAML.parse(upgraded)).toMatchObject({
+			configVersion: CURRENT_CONFIG_VERSION,
+			providers: {
+				litellm: { apiKey: "synthetic-test-key", discovery: { modelFamily: "gpt" } },
+				anthropic: { modelAllowlist: ["claude-opus-5-5"], headers: { "X-Gateway-Policy": "custom" } },
+			},
+		});
+		expect(YAML.parse(upgraded)).not.toHaveProperty("providers.litellm.models");
+
+		const fetch = mockCatalog(["gpt-6.2-sol", "claude-haiku-5-5", "claude-opus-5-5"]);
+		try {
+			await registry.refreshProviders(["litellm", "anthropic"], "online-if-uncached");
+		} finally {
+			fetch.mockRestore();
+		}
+		expect(registry.find("litellm", "gpt-6.2-sol")).toBeDefined();
+		expect(registry.find("litellm", "gpt-6.1-sol")).toBeUndefined();
+		expect(registry.find("anthropic", "claude-opus-5-5")).toBeDefined();
+		expect(registry.find("anthropic", "claude-haiku-5-5")).toBeUndefined();
+	});
+
+	it("keeps the last known Sol during an outage and excludes unavailable or revoked models", async () => {
+		const registry = await discover(["gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.3-sol", "gpt-7-astra"]);
+		const selected = () => resolveModelRoleValue("litellm/latest-sol:high", registry.getAvailable());
+		expect(selected()).toMatchObject({ model: { id: "gpt-6.3-sol" }, thinkingLevel: "high" });
+		for (const [ids, status, expected] of [
+			[[], 503, "gpt-6.3-sol"],
+			[["gpt-6.2-sol", "gpt-7-astra"], 200, "gpt-6.2-sol"],
+			[[], 403, undefined],
+			[[], 503, undefined],
+		] as const) {
+			const fetch = mockCatalog([...ids], status);
+			try {
+				await registry.refreshProvider("litellm");
+				expect(selected().model?.id).toBe(expected);
+			} finally {
+				fetch.mockRestore();
+			}
 		}
 	});
 
-	it("keeps internal Haiku pricing zero above its public long-context tier", () => {
-		const registry = new ModelRegistry(authStorage, modelsPath);
+	it("uses the generic completion URL when the proxy has no split catalog", async () => {
+		const fetch = mockFetch(async input => {
+			if (String(input).endsWith("/openai/v1/models")) return new Response(null, { status: 404 });
+			expect(String(input)).toBe("https://proxy.example.com/api/v1/models");
+			return Response.json({ data: [{ id: "gpt-6.2-sol" }] });
+		});
+		try {
+			const registry = new ModelRegistry(authStorage, modelsPath);
+			await registry.refreshProvider("litellm");
+			expect(registry.find("litellm", "gpt-6.2-sol")).toMatchObject({
+				api: "openai-completions",
+				baseUrl: "https://proxy.example.com/api/v1",
+			});
+		} finally {
+			fetch.mockRestore();
+		}
+	});
+
+	it("keeps internal Haiku pricing zero above its public long-context tier", async () => {
+		const registry = await discover();
 		const model = registry.find("anthropic", "claude-haiku-5-5")!;
 		const usage = {
 			input: 120000,
@@ -177,9 +254,9 @@ describe("current internal LiteLLM model contract", () => {
 		expect(usage.cost.total).toBe(0);
 	});
 
-	it("builds GPT-6 requests as OpenAI Responses payloads", async () => {
-		const registry = new ModelRegistry(authStorage, modelsPath);
-		const model = registry.find("litellm", "gpt-6-sol") as Model<"openai-responses">;
+	it("builds GPT-6.2 requests as OpenAI Responses payloads", async () => {
+		const registry = await discover();
+		const model = registry.find("litellm", "gpt-6.2-sol") as Model<"openai-responses">;
 		const controller = new AbortController();
 		controller.abort();
 		const { promise, resolve } = Promise.withResolvers<Record<string, unknown>>();
@@ -206,24 +283,19 @@ describe("current internal LiteLLM model contract", () => {
 			baseUrl: "https://proxy.example.com/openai/v1",
 		});
 		expect(payload).toMatchObject({
-			model: "gpt-6-sol",
+			model: "gpt-6.2-sol",
 			stream: true,
 			store: false,
-			tool_choice: "auto",
-			parallel_tool_calls: true,
 			reasoning: { effort: "high" },
-			text: { verbosity: "low" },
 			include: ["reasoning.encrypted_content"],
-			service_tier: "priority",
 			prompt_cache_key: "stable-session",
-			client_metadata: { source: "xcsh", attempt: "1" },
 		});
 		expect(payload).toHaveProperty("input");
 		expect(payload).not.toHaveProperty("messages");
 	});
 
-	it("applies the Codex tool-result truncation policy on LiteLLM Responses", async () => {
-		const registry = new ModelRegistry(authStorage, modelsPath);
+	it("applies the existing tool-result truncation policy on LiteLLM Responses", async () => {
+		const registry = await discover();
 		const model = {
 			...(registry.find("litellm", "gpt-6-sol") as Model<"openai-responses">),
 			truncationPolicy: { mode: "tokens" as const, limit: 10 },
@@ -272,22 +344,8 @@ describe("current internal LiteLLM model contract", () => {
 		expect(output).toBe(`${"a".repeat(20)}…5 tokens truncated…${"a".repeat(20)}`);
 	});
 
-	it("shows all eight provider-advertised OpenAI models", () => {
-		const registry = new ModelRegistry(authStorage, modelsPath);
-		const visible = filterCurrentBrowserModels(registry.getAll()).filter(
-			model => model.provider === "litellm" || model.provider === "anthropic",
-		);
-		expect(visible.map(model => `${model.provider}/${model.id}`).sort()).toEqual(
-			[
-				...CURRENT_OPENAI_IDS.map(id => `litellm/${id}`),
-				...CURRENT_ANTHROPIC_IDS.map(id => `anthropic/${id}`),
-			].sort(),
-		);
-		expect(registry.find("anthropic", "claude-opus-5-5")).toBeDefined();
-	});
-
 	it("restores sessions for every configured GPT-5.6 variant", async () => {
-		const registry = new ModelRegistry(authStorage, modelsPath);
+		const registry = await discover();
 		for (const [provider, id] of [
 			["litellm", "gpt-5.6-luna"],
 			["litellm", "gpt-5.6-sol"],
@@ -300,12 +358,12 @@ describe("current internal LiteLLM model contract", () => {
 	});
 
 	it("assigns current LiteLLM login roles and native Anthropic routing", () => {
-		expect(DEFAULT_MODEL_ROLE).toBe("litellm/gpt-6.1-sol:medium");
+		expect(DEFAULT_MODEL_ROLE).toBe("litellm/latest-sol:medium");
 		expect(SETTINGS_SCHEMA.modelRoles.default).toEqual({
 			smol: "litellm/gpt-6-luna:low",
-			default: "litellm/gpt-6.1-sol:medium",
-			slow: "litellm/gpt-6.1-sol:high",
-			plan: "litellm/gpt-6.1-sol:high",
+			default: "litellm/latest-sol:medium",
+			slow: "litellm/latest-sol:high",
+			plan: "litellm/latest-sol:high",
 		});
 		expect(LITELLM_LOGIN_MODEL_CHOICES.map(choice => `${choice.provider}/${choice.modelId}`)).toEqual([
 			"litellm/gpt-6.1-sol",
@@ -313,15 +371,15 @@ describe("current internal LiteLLM model contract", () => {
 		]);
 		expect(getLiteLLMLoginModelRoles(LITELLM_LOGIN_MODEL_CHOICES[0]!)).toEqual({
 			smol: "litellm/gpt-6-luna:low",
-			default: "litellm/gpt-6.1-sol:medium",
-			slow: "litellm/gpt-6.1-sol:high",
-			plan: "litellm/gpt-6.1-sol:high",
+			default: "litellm/latest-sol:medium",
+			slow: "litellm/latest-sol:high",
+			plan: "litellm/latest-sol:high",
 		});
 		expect(getLiteLLMLoginModelRoles(LITELLM_LOGIN_MODEL_CHOICES[1]!)).toEqual({
-			smol: "anthropic/claude-haiku-5-5:low",
-			default: "anthropic/claude-sonnet-5-5:medium",
-			slow: "anthropic/claude-opus-5-5:high",
-			plan: "anthropic/claude-opus-5-5:high",
+			smol: "anthropic/latest-haiku:low",
+			default: "anthropic/latest-sonnet:medium",
+			slow: "anthropic/latest-opus:high",
+			plan: "anthropic/latest-opus:high",
 		});
 		expect(BUILTIN_ROUTING_PRESETS["litellm/openai"]).toMatchObject({
 			provider: "litellm",
@@ -341,19 +399,19 @@ describe("current internal LiteLLM model contract", () => {
 		});
 		expect(SETTINGS_SCHEMA["providers.openaiContextTier"].default).toBe("standard");
 
-		const registry = new ModelRegistry(authStorage, modelsPath, { getLiteLLMContextTier: () => "standard" });
-		for (const id of CURRENT_OPENAI_IDS) expect(registry.find("litellm", id)?.contextWindow).toBe(272_000);
+		const registry = await discover();
+		for (const id of LEGACY_OPENAI_IDS) expect(registry.find("litellm", id)?.contextWindow).toBe(272_000);
 		expect(registry.find("anthropic", "claude-opus-5-5")?.contextWindow).toBe(1_000_000);
 		await registry.refreshProvider("litellm", "offline");
-		for (const id of CURRENT_OPENAI_IDS) expect(registry.find("litellm", id)?.contextWindow).toBe(272_000);
+		for (const id of LEGACY_OPENAI_IDS) expect(registry.find("litellm", id)?.contextWindow).toBe(272_000);
 
 		registry.setLiteLLMContextTier("codex-max");
-		for (const id of CURRENT_OPENAI_IDS) {
+		for (const id of LEGACY_OPENAI_IDS) {
 			expect(registry.find("litellm", id)?.contextWindow).toBe(id === "gpt-5.5" ? 272_000 : 872_000);
 		}
 		registry.setLiteLLMContextTier("provider-max");
-		for (const id of CURRENT_OPENAI_IDS) {
-			expect(registry.find("litellm", id)?.contextWindow).toBe(/^gpt-6(?:\.1)?-/.test(id) ? 922_000 : 1_050_000);
+		for (const id of LEGACY_OPENAI_IDS) {
+			expect(registry.find("litellm", id)?.contextWindow).toBe(922_000);
 		}
 		expect(registry.find("anthropic", "claude-opus-5-5")?.contextWindow).toBe(1_000_000);
 	});

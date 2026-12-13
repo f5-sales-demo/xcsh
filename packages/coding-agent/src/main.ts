@@ -1,3 +1,4 @@
+import { imageDraftForInput } from "./modes/components/image-draft";
 /**
  * Main entry point for the coding agent CLI.
  *
@@ -9,7 +10,6 @@ import { realpathSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { createInterface } from "node:readline/promises";
 import type { ImageContent } from "@f5-sales-demo/pi-ai";
 import {
 	$env,
@@ -20,20 +20,23 @@ import {
 	logger,
 	postmortem,
 	setProjectDir,
+	setShellPwd,
 	VERSION,
 } from "@f5-sales-demo/pi-utils";
+import { CliUsageError } from "@f5-sales-demo/pi-utils/cli";
 import chalk from "chalk";
 import { LOCALIP_HOST, resolveBridgeTls } from "./browser/bridge-cert";
 import { ChatHandler } from "./browser/chat-handler";
 import { type BridgeServer, startBridgeServer } from "./browser/extension-bridge";
 import { setSharedBridgeServer } from "./browser/provider";
 import { invalidate as invalidateFsCache } from "./capability/fs";
-import { type Args, resolveLaunchArgs } from "./cli/args";
+import { type Args, parseArgs, resolveLaunchArgs } from "./cli/args";
 import { processFileArguments } from "./cli/file-processor";
 import { LAUNCH_FLAGS } from "./cli/flag-spec";
 import { buildInitialMessage } from "./cli/initial-message";
 import { listModels } from "./cli/list-models";
-import { selectSession } from "./cli/session-picker";
+import { prepareSessionResume, type StartupResume } from "./cli/session-resume";
+import { isInteractiveTerminal, shouldShowStartupFeedback } from "./cli/startup";
 import {
 	defaultInstallChannelDependencies,
 	getStartupUpdateNotice,
@@ -41,7 +44,13 @@ import {
 } from "./cli/update-recommendation";
 import { findConfigFile } from "./config";
 import { ModelRegistry, ModelsConfigFile } from "./config/model-registry";
-import { resolveCliModel, resolveModelRoleValue, resolveModelScope, type ScopedModel } from "./config/model-resolver";
+import {
+	getDefaultModelRefreshProvider,
+	resolveCliModel,
+	resolveModelRoleValue,
+	resolveModelScope,
+	type ScopedModel,
+} from "./config/model-resolver";
 import { getDefault, type SettingPath, Settings, settings } from "./config/settings";
 import { initializeWithSettings } from "./discovery";
 import {
@@ -61,13 +70,19 @@ import {
 	MarketplaceManager,
 } from "./extensibility/plugins/marketplace";
 import { InteractiveMode, runAcpMode, runPrintMode, runRpcMode } from "./modes";
+import { StartupContextGuidance } from "./modes/components/startup-context";
 import { initTheme, stopThemeWatcher } from "./modes/theme/theme";
 import type { SubmittedUserInput } from "./modes/types";
-import { type CreateAgentSessionOptions, createAgentSession, discoverAuthStorage } from "./sdk";
+import {
+	type CreateAgentSessionOptions,
+	type CreateAgentSessionResult,
+	createAgentSession,
+	discoverAuthStorage,
+} from "./sdk";
 import { ContextService } from "./services/xcsh-context";
 import { deriveTenantEnv } from "./services/xcsh-env";
 import type { AgentSession } from "./session/agent-session";
-import { resolveResumableSession, type SessionInfo, SessionManager } from "./session/session-manager";
+import { resolveResumableSession, SessionManager } from "./session/session-manager";
 import { profileDump, profileMark } from "./startup-profile";
 import { resolvePromptInput } from "./system-prompt";
 import type { LspStartupServerInfo } from "./tools";
@@ -133,7 +148,8 @@ export interface InteractiveModeNotify {
 }
 
 export async function submitInteractiveInput(
-	mode: Pick<InteractiveMode, "markPendingSubmissionStarted" | "finishPendingSubmission" | "showError">,
+	mode: Pick<InteractiveMode, "markPendingSubmissionStarted" | "finishPendingSubmission" | "showError"> &
+		Partial<Pick<InteractiveMode, "restoreFailedSubmission" | "saveSubmittedImageSources">>,
 	session: Pick<AgentSession, "prompt">,
 	input: SubmittedUserInput,
 ): Promise<void> {
@@ -148,10 +164,42 @@ export async function submitInteractiveInput(
 		}
 		await session.prompt(input.text, { images: input.images });
 	} catch (error: unknown) {
+		await mode.restoreFailedSubmission?.(input);
 		const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
 		mode.showError(errorMessage);
 	} finally {
-		mode.finishPendingSubmission(input);
+		try {
+			await mode.saveSubmittedImageSources?.(input);
+		} catch (error) {
+			mode.showError(error instanceof Error ? error.message : "Could not retain image sources");
+		} finally {
+			mode.finishPendingSubmission(input);
+		}
+	}
+}
+
+async function runMarketplaceMaintenance(): Promise<void> {
+	const policy = settings.get("marketplace.autoUpdate");
+	if (policy === "off") return;
+	try {
+		const startupMgr = new MarketplaceManager({
+			marketplacesRegistryPath: getMarketplacesRegistryPath(),
+			installedRegistryPath: getInstalledPluginsRegistryPath(),
+			projectInstalledRegistryPath: (await resolveActiveProjectRegistryPath(getProjectDir())) ?? undefined,
+			marketplacesCacheDir: getMarketplacesCacheDir(),
+			pluginsCacheDir: getPluginsCacheDir(),
+			clearPluginRootsCache: (extraPaths?: readonly string[]) => {
+				const h = os.homedir();
+				invalidateFsCache(path.join(h, getConfigDirName(), "plugins", "installed_plugins.json"));
+				for (const p of extraPaths ?? []) invalidateFsCache(p);
+				clearXcshPluginRootsCache();
+			},
+		});
+		await startupMgr.refreshStaleMarketplaces();
+		const updates = policy === "auto" ? await startupMgr.upgradeAllPlugins() : await startupMgr.checkForUpdates();
+		if (updates.length) logger.debug("Marketplace plugin updates", { policy, count: updates.length });
+	} catch (error) {
+		logger.debug("Marketplace maintenance failed", { error: String(error) });
 	}
 }
 
@@ -159,31 +207,42 @@ async function runInteractiveMode(
 	session: AgentSession,
 	version: string,
 	notifs: (InteractiveModeNotify | null)[],
-	versionCheckPromise: Promise<string | undefined>,
+	inputReady: ReturnType<typeof Promise.withResolvers<void>>,
 	initialMessages: string[],
 	setExtensionUIContext: (uiContext: ExtensionUIContext, hasUI: boolean) => void,
 	lspServers: LspStartupServerInfo[] | undefined,
-	eventBus?: EventBus,
+	eventBus: EventBus | undefined,
+	startup: Pick<
+		CreateAgentSessionResult,
+		"startupContextUnavailable" | "startupUnavailableProfile" | "startupContextValidation"
+	> & {
+		kind: CreateAgentSessionOptions["interactiveStartup"];
+	},
 	initialMessage?: string,
 	initialImages?: ImageContent[],
+	initialImageSources?: ImageContent[],
 ): Promise<void> {
 	profileMark("interactive: enter runInteractiveMode");
 
 	const mode = new InteractiveMode(session, version, setExtensionUIContext, lspServers, eventBus);
 
-	await mode.init();
+	const contextService = ContextService.instance;
+	const contextStatus = contextService.getStatus();
+	const guidance = settings.get("startup.quiet")
+		? undefined
+		: StartupContextGuidance.create(contextService, session.sessionManager.getCwd(), {
+				kind: startup.kind,
+				unavailable: startup.startupContextUnavailable,
+				unavailableProfile: startup.startupUnavailableProfile,
+			});
+	void startup.startupContextValidation?.then(() => {
+		if (session.isDisposing || contextService.getStatus().activationGeneration !== contextStatus.activationGeneration)
+			return;
+		mode.updateEditorTopBorder();
+		mode.ui.requestRender();
+	});
+	await mode.init(guidance, inputReady.promise);
 	profileMark("interactive: mode.init() done");
-
-	// Update notice: fully non-blocking. Startup never waits on the network version
-	// check; surface the notice whenever it resolves (typically after the prompt is
-	// already up). If it never resolves, the update is available on demand via /plugins.
-	if (settings.get("startup.checkUpdate")) {
-		void versionCheckPromise
-			.then(notice => {
-				if (notice) mode.showStatus(notice, { dim: true });
-			})
-			.catch(() => {});
-	}
 
 	mode.renderInitialMessages();
 	profileMark("interactive: initial render requested");
@@ -201,9 +260,40 @@ async function runInteractiveMode(
 		}
 	}
 
+	let nextInput = mode.getUserInput();
+	process.nextTick(() => {
+		inputReady.resolve();
+		if (session.isDisposing) return;
+		void runMarketplaceMaintenance();
+		if (settings.get("startup.checkUpdate") && !settings.get("startup.quiet")) {
+			void getStartupUpdateNotice(VERSION, {
+				getLatestVersion: checkForNewVersion,
+				resolveRecommendation: () => resolveInstallChannel(defaultInstallChannelDependencies(VERSION)),
+			})
+				.then(notice => {
+					if (notice && !session.isDisposing) mode.showStatus(notice, { dim: true });
+				})
+				.catch(() => {});
+		}
+	});
 	if (initialMessage !== undefined) {
 		try {
-			await session.prompt(initialMessage, { images: initialImages });
+			if (initialImageSources?.length && initialImages?.length) {
+				const draft = await imageDraftForInput(initialMessage, initialImageSources);
+				const imageModels: Record<string, string> = {};
+				draft.attachments.forEach((entry, index) => {
+					const image = initialImages[index];
+					if (image)
+						imageModels[entry.id] = new Bun.CryptoHasher("sha256")
+							.update(Buffer.from(image.data, "base64"))
+							.digest("hex");
+				});
+				await submitInteractiveInput(
+					mode,
+					session,
+					mode.startPendingSubmission({ text: initialMessage, images: initialImages, draft, imageModels }),
+				);
+			} else await session.prompt(initialMessage, { images: initialImages });
 		} catch (error: unknown) {
 			const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
 			mode.showError(errorMessage);
@@ -222,8 +312,8 @@ async function runInteractiveMode(
 	profileMark("interactive: READY — awaiting first input");
 	profileDump();
 	while (true) {
-		const input = await mode.getUserInput();
-		await submitInteractiveInput(mode, session, input);
+		await submitInteractiveInput(mode, session, await nextInput);
+		nextInput = mode.getUserInput();
 	}
 }
 
@@ -234,20 +324,6 @@ function normalizePathForComparison(value: string): string {
 		realPath = realpathSync(resolved);
 	} catch {}
 	return process.platform === "win32" ? realPath.toLowerCase() : realPath;
-}
-
-async function promptForkSession(session: SessionInfo): Promise<boolean> {
-	if (!process.stdin.isTTY) {
-		return false;
-	}
-	const message = `Session found in different project: ${session.cwd}. Fork into current directory? [y/N] `;
-	const rl = createInterface({ input: process.stdin, output: process.stdout });
-	try {
-		const answer = (await rl.question(message)).trim().toLowerCase();
-		return answer === "y" || answer === "yes";
-	} finally {
-		rl.close();
-	}
 }
 
 async function createSessionManager(parsed: Args, cwd: string): Promise<SessionManager | undefined> {
@@ -269,33 +345,10 @@ async function createSessionManager(parsed: Args, cwd: string): Promise<SessionM
 	if (parsed.noSession) {
 		return SessionManager.inMemory();
 	}
-	if (typeof parsed.resume === "string") {
-		const sessionArg = parsed.resume;
-		if (sessionArg.includes("/") || sessionArg.includes("\\") || sessionArg.endsWith(".jsonl")) {
-			return await SessionManager.open(sessionArg, parsed.sessionDir);
-		}
-		const match = await resolveResumableSession(sessionArg, cwd, parsed.sessionDir);
-		if (!match) {
-			throw new Error(`Session "${sessionArg}" not found.`);
-		}
-		if (match.scope === "global") {
-			const normalizedCwd = normalizePathForComparison(cwd);
-			const normalizedMatchCwd = normalizePathForComparison(match.session.cwd || cwd);
-			if (normalizedCwd !== normalizedMatchCwd) {
-				const shouldFork = await promptForkSession(match.session);
-				if (!shouldFork) {
-					throw new Error(`Session "${sessionArg}" is in another project (${match.session.cwd}).`);
-				}
-				return await SessionManager.forkFrom(match.session.path, cwd, parsed.sessionDir);
-			}
-		}
-		return await SessionManager.open(match.session.path, parsed.sessionDir);
-	}
 	if (parsed.continue) {
 		return await SessionManager.continueRecent(cwd, parsed.sessionDir);
 	}
-	// --resume without value is handled separately (needs picker UI)
-	// If --session-dir provided without --continue/--resume, create new session there
+	// An explicit storage directory also takes precedence over auto-resume.
 	if (parsed.sessionDir) {
 		return SessionManager.create(cwd, parsed.sessionDir);
 	}
@@ -315,7 +368,16 @@ async function createSessionManager(parsed: Args, cwd: string): Promise<SessionM
 }
 
 async function maybeAutoChdir(parsed: Pick<Args, "allowHome" | "cwd">): Promise<void> {
-	if (parsed.allowHome || parsed.cwd) {
+	if (parsed.cwd !== undefined) {
+		try {
+			setProjectDir(parsed.cwd);
+			setShellPwd(getProjectDir());
+		} catch {
+			throw new CliUsageError(`Cannot use working directory "${parsed.cwd}".`);
+		}
+		return;
+	}
+	if (parsed.allowHome) {
 		return;
 	}
 
@@ -400,7 +462,7 @@ async function buildSessionOptions(
 	modelRegistry: ModelRegistry,
 ): Promise<{ options: CreateAgentSessionOptions }> {
 	const options: CreateAgentSessionOptions = {
-		cwd: parsed.cwd ?? getProjectDir(),
+		cwd: getProjectDir(),
 		contextName: parsed.context,
 		contextSource: parsed.contextSource,
 	};
@@ -427,29 +489,27 @@ async function buildSessionOptions(
 	if (parsed.model) {
 		// Both branches below originate from --model, including the deferred modelPattern path.
 		options.modelResolutionSource = "launch-flag";
-		let resolved = resolveCliModel({
+		const resolved = resolveCliModel({
 			cliProvider: parsed.provider,
 			cliModel: parsed.model,
 			modelRegistry,
 			preferences: modelMatchPreferences,
 		});
-		if (resolved.error) {
-			await logger.time("awaitExplicitModelDiscovery", () => modelRegistry.awaitBackgroundRefresh());
-			resolved = resolveCliModel({
-				cliProvider: parsed.provider,
-				cliModel: parsed.model,
-				modelRegistry,
-				preferences: modelMatchPreferences,
-			});
-		}
 		if (resolved.warning) {
 			process.stderr.write(`${chalk.yellow(`Warning: ${resolved.warning}`)}\n`);
 		}
+		options.startupModelSelector =
+			parsed.provider && !parsed.model.startsWith(`${parsed.provider}/`)
+				? `${parsed.provider}/${parsed.model}`
+				: parsed.model;
 		if (resolved.error) {
-			if (resolved.deferToExtensions) {
+			if (
+				resolved.deferToExtensions ||
+				getDefaultModelRefreshProvider(options.startupModelSelector, modelRegistry)
+			) {
 				// Model not found in built-in registry — defer resolution to after extensions load
 				// (extensions may register additional providers/models via registerProvider)
-				options.modelPattern = parsed.model;
+				options.modelPattern = options.startupModelSelector;
 			} else {
 				process.stderr.write(`${chalk.red(resolved.error)}\n`);
 				process.exit(1);
@@ -476,6 +536,7 @@ async function buildSessionOptions(
 				},
 			);
 			const rememberedResolvedModel = rememberedSpec.model;
+			if (rememberedResolvedModel) options.startupModelSelector = remembered;
 			const rememberedModel = rememberedResolvedModel
 				? scopedModels.find(
 						scopedModel =>
@@ -610,7 +671,7 @@ function collectExtensionFlags(result: LoadExtensionsResult): {
 	return { flags, registeredNames };
 }
 
-export async function runRootCommand(rawArgs: string[]): Promise<void> {
+export async function runRootCommand(rawArgs: string[], resumeCommand = false): Promise<void> {
 	logger.startTiming();
 	profileMark("entry: runtime + module-graph loaded (pre-main)");
 
@@ -621,56 +682,98 @@ export async function runRootCommand(rawArgs: string[]): Promise<void> {
 	let preloadedExtensions: LoadExtensionsResult | undefined;
 	let extensionEventBus: EventBus | undefined;
 	let registeredFlagNames = new Map<string, string>();
-	const resolved = await resolveLaunchArgs(rawArgs, async bootstrap => {
-		await logger.time("maybeAutoChdir", maybeAutoChdir, bootstrap);
-		const cwd = getProjectDir();
-		const sandboxOverrides: Partial<Record<SettingPath, unknown>> = {};
-		if (bootstrap.noSandbox) sandboxOverrides["sandbox.enabled"] = false;
-		if (bootstrap.noMemories) sandboxOverrides["memories.enabled"] = false;
-		if (bootstrap.allowPath.length > 0) {
-			sandboxOverrides["sandbox.allowRead"] = bootstrap.allowPath;
-			sandboxOverrides["sandbox.allowWrite"] = bootstrap.allowPath;
-		}
-		await logger.time("settings:init", Settings.init, {
-			cwd,
-			overrides: Object.keys(sandboxOverrides).length > 0 ? sandboxOverrides : undefined,
-		});
-		initializeWithSettings(settings);
-
-		const home = os.homedir();
-		if (bootstrap.pluginDirs.length > 0) {
-			await logger.time("injectPluginDirRoots", injectPluginDirRoots, home, bootstrap.pluginDirs, cwd);
-		} else {
-			await logger.time("preloadPluginRoots", preloadPluginRoots, home, cwd);
-		}
-
-		const configuredPaths = [...bootstrap.extensions, ...bootstrap.hooks];
-		extensionEventBus = new EventBus();
-		preloadedExtensions = bootstrap.noExtensions
-			? await logger.time(
-					"loadExtensions",
-					loadExtensions,
-					configuredPaths,
-					cwd,
-					extensionEventBus,
-					bootstrap.bundledExtensions,
+	let startupResume: StartupResume | undefined;
+	let bootstrapArgs: Args | undefined;
+	const resolved = await resolveLaunchArgs(
+		rawArgs,
+		async bootstrap => {
+			bootstrapArgs = parseArgs(rawArgs, undefined, resumeCommand);
+			if (bootstrapArgs.all && !bootstrapArgs.resume) throw new CliUsageError("--all requires session resume");
+			// Resume scopes are relative to where the user invoked the command, including from home.
+			await logger.time("maybeAutoChdir", maybeAutoChdir, {
+				...bootstrap,
+				allowHome: bootstrap.allowHome || Boolean(bootstrapArgs.resume),
+			});
+			if (bootstrapArgs.resume && !bootstrapArgs.fork && !bootstrapArgs.noSession) {
+				startupResume = await prepareSessionResume(bootstrapArgs, getProjectDir());
+				if (startupResume.kind === "quit") return new Map();
+				if (startupResume.cwd !== getProjectDir()) {
+					await maybeAutoChdir({ cwd: startupResume.cwd });
+				}
+			}
+			const cwd = getProjectDir();
+			const sandboxOverrides: Partial<Record<SettingPath, unknown>> = {};
+			if (bootstrap.noSandbox) sandboxOverrides["sandbox.enabled"] = false;
+			if (bootstrap.noMemories) sandboxOverrides["memories.enabled"] = false;
+			if (bootstrap.allowPath.length > 0) {
+				sandboxOverrides["sandbox.allowRead"] = bootstrap.allowPath;
+				sandboxOverrides["sandbox.allowWrite"] = bootstrap.allowPath;
+			}
+			await logger.time("settings:init", Settings.init, {
+				cwd,
+				overrides: Object.keys(sandboxOverrides).length > 0 ? sandboxOverrides : undefined,
+			});
+			profileMark("startup: settings loaded");
+			if (bootstrapArgs.quietStartup) settings.override("startup.quiet", true);
+			if (
+				process.env.XCSH_BROWSER_PROVIDER?.toLowerCase() !== "extension" &&
+				shouldShowStartupFeedback(
+					bootstrapArgs,
+					process.stdin.isTTY,
+					process.stdout.isTTY,
+					settings.get("startup.quiet"),
 				)
-			: await logger.time(
-					"discoverAndLoadExtensions",
-					discoverAndLoadExtensions,
-					[...configuredPaths, ...(settings.get("extensions") ?? [])],
-					cwd,
-					extensionEventBus,
-					settings.get("disabledExtensions") ?? [],
-				);
-		for (const { path: extensionPath, error } of preloadedExtensions.errors) {
-			logger.error("Failed to load extension", { path: extensionPath, error });
-		}
-		const collected = collectExtensionFlags(preloadedExtensions);
-		registeredFlagNames = collected.registeredNames;
-		return collected.flags;
-	});
+			) {
+				process.stdout.write("Starting xcsh…\n");
+				profileMark("startup: visible feedback");
+			}
+			initializeWithSettings(settings);
+
+			const home = os.homedir();
+			if (bootstrap.pluginDirs.length > 0) {
+				await logger.time("injectPluginDirRoots", injectPluginDirRoots, home, bootstrap.pluginDirs, cwd);
+			} else {
+				await logger.time("preloadPluginRoots", preloadPluginRoots, home, cwd);
+			}
+
+			const configuredPaths = [...bootstrap.extensions, ...bootstrap.hooks];
+			extensionEventBus = new EventBus();
+			preloadedExtensions = bootstrap.noExtensions
+				? await logger.time(
+						"loadExtensions",
+						loadExtensions,
+						configuredPaths,
+						cwd,
+						extensionEventBus,
+						bootstrap.bundledExtensions,
+					)
+				: await logger.time(
+						"discoverAndLoadExtensions",
+						discoverAndLoadExtensions,
+						[...configuredPaths, ...(settings.get("extensions") ?? [])],
+						cwd,
+						extensionEventBus,
+						settings.get("disabledExtensions") ?? [],
+					);
+			for (const { path: extensionPath, error } of preloadedExtensions.errors) {
+				logger.error("Failed to load extension", { path: extensionPath, error });
+			}
+			const collected = collectExtensionFlags(preloadedExtensions);
+			registeredFlagNames = collected.registeredNames;
+			return collected.flags;
+		},
+		resumeCommand,
+	);
+	if (startupResume?.kind === "quit") return;
 	const parsedArgs = resolved.parsed;
+	if (bootstrapArgs && parsedArgs.resume !== bootstrapArgs.resume) {
+		throw new CliUsageError("Place the session ID or name before extension flags, or use --resume=SESSION.");
+	}
+	if (startupResume && parsedArgs.sessionDir) parsedArgs.sessionDir = startupResume.sessionDir;
+	if (startupResume?.kind === "fresh") {
+		parsedArgs.resume = undefined;
+		parsedArgs.continue = false;
+	}
 	if (resolved.bootstrap.preExtensionExit) {
 		await logger.time("maybeAutoChdir", maybeAutoChdir, parsedArgs);
 	} else {
@@ -695,6 +798,8 @@ export async function runRootCommand(rawArgs: string[]): Promise<void> {
 	for (const registration of preloadedExtensions?.runtime.pendingProviderRegistrations ?? []) {
 		modelRegistry.registerProvider(registration.name, registration.config, registration.sourceId);
 	}
+
+	profileMark("startup: local model registry ready");
 
 	// The three early exits below return before extensions load, so no extension flag could ever be
 	// legal on them: anything unrecognized on those paths is a typo and is reported now. Every other
@@ -738,21 +843,8 @@ export async function runRootCommand(rawArgs: string[]): Promise<void> {
 
 	const cwd = getProjectDir();
 
-	// F5 XC context is session-scoped: nothing loads at startup. We still init the
-	// ContextService singleton so /context commands and the session bootstrap work.
-	try {
-		const contextService = ContextService.init(getXCSHConfigDir());
-		if (parsedArgs.context) {
-			await contextService.activate(parsedArgs.context);
-		}
-	} catch (error) {
-		if (parsedArgs.context) {
-			const message = error instanceof Error ? error.message : String(error);
-			process.stderr.write(`${chalk.red(`Error: ${message}`)}\n`);
-			process.exit(1);
-		}
-		// ContextService remains optional for SDK consumers and tests.
-	}
+	// The SDK applies the session's selected context before constructing the prompt.
+	ContextService.init(getXCSHConfigDir());
 
 	if (parsedArgs.mode === "rpc") {
 		applyRpcDefaultSettingOverrides();
@@ -763,16 +855,25 @@ export async function runRootCommand(rawArgs: string[]): Promise<void> {
 	if (parsedArgs.noTitle || parsedArgs.mode === "rpc") {
 		Bun.env.PI_NO_TITLE = "1";
 	}
-	const { pipedInput, fileText, fileImages } = await logger.time("prepareInitialMessage", async () => {
-		const pipedInput = await readPipedInput();
-		if (parsedArgs.fileArgs.length === 0) {
-			return { pipedInput, fileText: undefined, fileImages: undefined };
-		}
-		const processed = await processFileArguments(parsedArgs.fileArgs, {
-			autoResizeImages: settings.get("images.autoResize"),
-		});
-		return { pipedInput, fileText: processed.text, fileImages: processed.images };
-	});
+	const { pipedInput, fileText, fileImages, fileImageSources } = await logger.time(
+		"prepareInitialMessage",
+		async () => {
+			const pipedInput = await readPipedInput();
+			if (parsedArgs.fileArgs.length === 0) {
+				return { pipedInput, fileText: undefined, fileImages: undefined, fileImageSources: undefined };
+			}
+			const processed = await processFileArguments(parsedArgs.fileArgs, {
+				autoResizeImages: settings.get("images.autoResize"),
+				preserveSources: !parsedArgs.print && !parsedArgs.mode && pipedInput === undefined,
+			});
+			return {
+				pipedInput,
+				fileText: processed.text,
+				fileImages: processed.images,
+				fileImageSources: processed.sourceImages,
+			};
+		},
+	);
 	const { initialMessage, initialImages } = buildInitialMessage({
 		parsed: parsedArgs,
 		fileText,
@@ -786,8 +887,6 @@ export async function runRootCommand(rawArgs: string[]): Promise<void> {
 	if (parsedArgs.requireToolCall && mode !== "text" && mode !== "json") {
 		throw new Error("--require-tool-call supports text and JSON output modes");
 	}
-
-	modelRegistry.refreshInBackground();
 
 	// Apply model role overrides from CLI args or env vars (ephemeral, not persisted)
 	const smolModel = parsedArgs.smol ?? $env.PI_SMOL_MODEL;
@@ -827,85 +926,12 @@ export async function runRootCommand(rawArgs: string[]): Promise<void> {
 		);
 	}
 
-	// Create session manager based on CLI flags
-	let sessionManager = await logger.time("createSessionManager", createSessionManager, parsedArgs, cwd);
+	// Prepare the target before project discovery, then revalidate it at the point of activation.
+	const sessionManager = startupResume
+		? await logger.time("openStartupSession", startupResume.open)
+		: await logger.time("createSessionManager", createSessionManager, parsedArgs, cwd);
 
-	// Handle --resume (no value): show session picker
-	if (parsedArgs.resume === true && !parsedArgs.fork) {
-		const sessions = await logger.time("SessionManager.list", SessionManager.list, cwd, parsedArgs.sessionDir);
-		if (sessions.length === 0) {
-			process.stdout.write(`${chalk.dim("No sessions found")}\n`);
-			return;
-		}
-		const selectedPath = await logger.time("selectSession", selectSession, sessions);
-		if (!selectedPath) {
-			process.stdout.write(`${chalk.dim("No session selected")}\n`);
-			return;
-		}
-		sessionManager = await SessionManager.open(selectedPath);
-	}
-
-	// Refresh stale marketplace clones in the background so startup never blocks on
-	// git/network. Upgraded plugin code applies on the next launch (same trade-off as
-	// the "notify" branch below). Offline/corrupt data is tolerated by the try/catch.
-	const autoUpdate = settings.get("marketplace.autoUpdate");
-	if (autoUpdate !== "off") {
-		void (async () => {
-			try {
-				const startupMgr = new MarketplaceManager({
-					marketplacesRegistryPath: getMarketplacesRegistryPath(),
-					installedRegistryPath: getInstalledPluginsRegistryPath(),
-					projectInstalledRegistryPath: (await resolveActiveProjectRegistryPath(getProjectDir())) ?? undefined,
-					marketplacesCacheDir: getMarketplacesCacheDir(),
-					pluginsCacheDir: getPluginsCacheDir(),
-					clearPluginRootsCache: (extraPaths?: readonly string[]) => {
-						const h = os.homedir();
-						invalidateFsCache(path.join(h, getConfigDirName(), "plugins", "installed_plugins.json"));
-						for (const p of extraPaths ?? []) invalidateFsCache(p);
-						clearXcshPluginRootsCache();
-					},
-				});
-				await startupMgr.refreshStaleMarketplaces();
-				if (autoUpdate === "auto") {
-					const updates = await startupMgr.checkForUpdates();
-					if (updates.length > 0) {
-						await startupMgr.upgradeAllPlugins();
-						logger.debug(`Auto-upgraded ${updates.length} marketplace plugin(s) at startup`);
-					}
-				}
-			} catch {
-				// Network failure, corrupt data, offline — proceed with cached plugins.
-			}
-		})();
-	}
-
-	// Background marketplace update notification (non-blocking).
-	if (autoUpdate === "notify") {
-		void (async () => {
-			try {
-				const mgr = new MarketplaceManager({
-					marketplacesRegistryPath: getMarketplacesRegistryPath(),
-					installedRegistryPath: getInstalledPluginsRegistryPath(),
-					projectInstalledRegistryPath: (await resolveActiveProjectRegistryPath(getProjectDir())) ?? undefined,
-					marketplacesCacheDir: getMarketplacesCacheDir(),
-					pluginsCacheDir: getPluginsCacheDir(),
-					clearPluginRootsCache: (extraPaths?: readonly string[]) => {
-						const h = os.homedir();
-						invalidateFsCache(path.join(h, getConfigDirName(), "plugins", "installed_plugins.json"));
-						for (const p of extraPaths ?? []) invalidateFsCache(p);
-						clearXcshPluginRootsCache();
-					},
-				});
-				const updates = await mgr.checkForUpdates();
-				if (updates.length > 0) {
-					logger.debug(`${updates.length} marketplace plugin update(s) available \u2014 /plugin upgrade`);
-				}
-			} catch {
-				// Silently ignore — network failure, corrupt data, offline.
-			}
-		})();
-	}
-
+	profileMark("startup: scope and target session resolved");
 	const { options: sessionOptions } = await logger.time(
 		"buildSessionOptions",
 		buildSessionOptions,
@@ -914,9 +940,29 @@ export async function runRootCommand(rawArgs: string[]): Promise<void> {
 		sessionManager,
 		modelRegistry,
 	);
+	if (
+		!parsedArgs.model &&
+		!scopedModels.length &&
+		modelPatterns?.length &&
+		!startupResume &&
+		!parsedArgs.continue &&
+		!parsedArgs.resume
+	) {
+		// An empty local scope must not silently select an unrelated default.
+		sessionOptions.startupScopePatterns = modelPatterns;
+		sessionOptions.modelPattern = modelPatterns[0];
+	}
 	sessionOptions.authStorage = authStorage;
 	sessionOptions.modelRegistry = modelRegistry;
 	sessionOptions.hasUI = isInteractive;
+	const inputReady = Promise.withResolvers<void>();
+	if (isInteractive) sessionOptions.inputReady = inputReady.promise;
+	if (isInteractive && isInteractiveTerminal(parsedArgs)) {
+		sessionOptions.interactiveStartup =
+			startupResume?.kind === "resume" || parsedArgs.fork || sessionManager?.hasPersistedSessionFile()
+				? "restore"
+				: "fresh";
+	}
 	if (preloadedExtensions && extensionEventBus) {
 		sessionOptions.preloadedExtensions = preloadedExtensions;
 		sessionOptions.eventBus = extensionEventBus;
@@ -930,8 +976,9 @@ export async function runRootCommand(rawArgs: string[]): Promise<void> {
 			);
 			process.exit(1);
 		}
-		if (sessionOptions.model) {
-			authStorage.setRuntimeApiKey(sessionOptions.model.provider, parsedArgs.apiKey);
+		const provider = sessionOptions.model?.provider ?? sessionOptions.modelPattern?.split("/")[0];
+		if (provider && (sessionOptions.model || sessionOptions.modelPattern?.includes("/"))) {
+			authStorage.setRuntimeApiKey(provider, parsedArgs.apiKey);
 		}
 	}
 
@@ -1027,11 +1074,16 @@ export async function runRootCommand(rawArgs: string[]): Promise<void> {
 	// Trusted process configuration can disable automatic discovery (for isolated CLI tests or embedding).
 	sessionOptions.profileDiscovery = process.env.XCSH_PROFILE_DISCOVERY !== "0";
 
-	const { session, setToolUIContext, modelFallbackMessage, lspServers, eventBus } = await logger.time(
-		"createAgentSession",
-		createAgentSession,
-		sessionOptions,
-	);
+	const {
+		session,
+		setToolUIContext,
+		modelFallbackMessage,
+		lspServers,
+		eventBus,
+		startupContextUnavailable,
+		startupUnavailableProfile,
+		startupContextValidation,
+	} = await logger.time("createAgentSession", createAgentSession, sessionOptions);
 	logger.time("main:afterCreateSession");
 	profileMark("createAgentSession done");
 	if (parsedArgs.apiKey && !sessionOptions.model && session.model) {
@@ -1103,11 +1155,6 @@ export async function runRootCommand(rawArgs: string[]): Promise<void> {
 	} else if (mode === "acp") {
 		await runAcpMode(session, createAcpSession);
 	} else if (isInteractive) {
-		const versionCheckPromise = getStartupUpdateNotice(VERSION, {
-			getLatestVersion: checkForNewVersion,
-			resolveRecommendation: () => resolveInstallChannel(defaultInstallChannelDependencies(VERSION)),
-		}).catch(() => undefined);
-
 		const scopedModelsForDisplay = sessionOptions.scopedModels ?? scopedModels;
 		if (scopedModelsForDisplay.length > 0) {
 			const modelList = scopedModelsForDisplay
@@ -1131,13 +1178,20 @@ export async function runRootCommand(rawArgs: string[]): Promise<void> {
 			session,
 			VERSION,
 			notifs,
-			versionCheckPromise,
+			inputReady,
 			parsedArgs.messages,
 			setToolUIContext,
 			lspServers,
 			eventBus,
+			{
+				kind: sessionOptions.interactiveStartup,
+				startupContextUnavailable,
+				startupUnavailableProfile,
+				startupContextValidation,
+			},
 			initialMessage,
 			initialImages,
+			fileImageSources,
 		);
 	} else {
 		// Non-interactive (--print, piped, --mode json): force temperature=0 for

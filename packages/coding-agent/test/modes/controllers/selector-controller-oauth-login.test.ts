@@ -3,10 +3,12 @@ import { beforeAll, describe, expect, it, spyOn, vi } from "bun:test";
 import { AuthCredentialStore, AuthStorage } from "@f5-sales-demo/pi-ai";
 import { setTerminalHyperlinks, TERMINAL } from "@f5-sales-demo/pi-tui";
 import { SelectorController } from "../../../src/modes/controllers/selector-controller";
+import { isHeadlessTerminal } from "../../../src/modes/controllers/vertex-login-flow";
 import { OAuthManualInputManager } from "../../../src/modes/oauth-manual-input";
 import { initTheme } from "../../../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../../../src/modes/types";
 import * as clipboardAction from "../../../src/modes/utils/clipboard-action";
+import { providerSelectorFixture } from "../../helpers/provider-selector-fixture";
 
 const LONG_AUTH_URL =
 	"https://login.example.test/authorize?client_id=synthetic-client&redirect_uri=https%3A%2F%2Flocalhost%2Fcallback&scope=openid%20profile&state=synthetic-state&code_challenge=synthetic-challenge";
@@ -138,6 +140,87 @@ describe("SelectorController native login lifecycle", () => {
 		expect(Bun.stripANSI(selector.render(80).join("\n"))).toContain("google-antigravity");
 		expect(emit).not.toHaveBeenCalledWith({ type: "user_prompt_end", kind: "select" });
 	});
+
+	it("opens the catalog from /model and restores both pickers after backing out", async () => {
+		const fixture = providerSelectorFixture();
+		const editorContainer = {
+			children: [] as Array<{ handleInput?(key: string): void; render(width: number): string[] }>,
+			clear() {
+				this.children = [];
+			},
+			addChild(child: (typeof this.children)[number]) {
+				this.children.push(child);
+			},
+		};
+		const login = vi.fn(async (_provider, callbacks) => {
+			callbacks.onAuth({ url: "https://abliteration.ai/console", kind: "api-key" });
+			const prompt = callbacks.onPrompt({ message: "Paste your project API key", secret: true });
+			const key = await prompt;
+			expect(key).toBe("synthetic-rejected");
+			throw Object.assign(new Error("upstream failure"), { status: 401 });
+		});
+		const accessState = fixture.registry.getProviderAccessState;
+		fixture.registry.getProviderAccessState = provider =>
+			provider === "abliteration"
+				? { ...accessState(provider), configured: false, status: "unconfigured", selectable: false }
+				: accessState(provider);
+		Object.assign(fixture.registry.authStorage, {
+			has: () => false,
+			hasAuth: () => false,
+			login,
+		});
+		const ctx = {
+			editorContainer,
+			editor: { render: () => [] },
+			settings: fixture.settings,
+			session: { model: fixture.active, modelRegistry: fixture.registry, scopedModels: [] },
+			ui: { terminal: { rows: 30 }, requestRender: vi.fn(), setFocus: vi.fn() },
+			oauthManualInput: new OAuthManualInputManager(),
+			showStatus: vi.fn(),
+			showHookCustom: confirmReviewedAction,
+		} as unknown as InteractiveModeContext;
+		const screen = () => renderVisible(editorContainer.children, 100);
+		const key = (data: string) => editorContainer.children[0]?.handleInput?.(data);
+		const type = (value: string) => {
+			for (const character of value) key(character);
+		};
+
+		new SelectorController(ctx).showModelSelector();
+		await Bun.sleep(0);
+		type("gpt");
+		key("\x1b[B");
+		const modelResults = screen();
+
+		key("\x0c");
+		expect(screen()).toContain("Connect a provider");
+		expect(screen()).toContain("Search providers (1/");
+		type("abli");
+		const catalog = editorContainer.children[0];
+		key("\r");
+		await Bun.sleep(0);
+		expect(screen()).toContain("Paste your project API key");
+		key("\x1b");
+		await Bun.sleep(0);
+		expect(editorContainer.children[0]).toBe(catalog);
+		expect(screen()).toContain("Search providers (1/1)");
+		expect(screen()).toContain("abli");
+
+		key("\r");
+		await Bun.sleep(0);
+		type("synthetic-rejected");
+		expect(screen()).not.toContain("synthetic-rejected");
+		key("\r");
+		await Bun.sleep(0);
+		expect(screen()).toContain("Abliteration API key rejected");
+		expect(screen()).toContain("Retry");
+		key("\x1b");
+		await Bun.sleep(0);
+		expect(editorContainer.children[0]).toBe(catalog);
+		key("\x1b");
+		key("\x1b");
+		await Bun.sleep(0);
+		expect(screen()).toBe(modelResults);
+	});
 });
 
 describe("SelectorController Google Antigravity login", () => {
@@ -247,10 +330,10 @@ describe("SelectorController Google Antigravity login", () => {
 		expect(setModel).not.toHaveBeenCalled();
 	});
 
-	for (const providerId of ["google-antigravity", "anthropic"] as const) {
+	for (const providerId of ["google-antigravity", "google-gemini-cli"] as const) {
 		it(`presents the shared exact link, copy action, and manual pairing for ${providerId}`, async () => {
 			const model = {
-				id: providerId === "anthropic" ? "claude-sonnet-synthetic" : "gemini-3.6-flash-high",
+				id: providerId === "google-gemini-cli" ? "gemini-synthetic" : "gemini-3.6-flash-high",
 				provider: providerId,
 			};
 			const addedComponents: Array<{ render(width: number): string[]; handleInput?(key: string): void }> = [];
@@ -322,11 +405,97 @@ describe("SelectorController Google Antigravity login", () => {
 			expect(visible).toContain("Finish the provider instructions.");
 			expect(visible).toContain("Tip: You can complete pairing with /login <redirect URL>.");
 			expect(visible).not.toContain(LONG_AUTH_URL);
-			expect(openInBrowser).toHaveBeenCalledTimes(1);
-			expect(openInBrowser).toHaveBeenCalledWith(LONG_AUTH_URL);
+			expect(openInBrowser.mock.calls).toEqual(isHeadlessTerminal(process.env) ? [] : [[LONG_AUTH_URL]]);
 			copy.mockRestore();
 		});
 	}
+});
+
+describe("SelectorController retired Claude subscription login", () => {
+	it("shows API-key guidance without requesting browser sign-in", async () => {
+		const login = vi.fn();
+		const openHttpUrl = vi.fn();
+		const openInBrowser = vi.fn();
+		const showStatus = vi.fn();
+		const returnToSetup = vi.fn();
+		const ctx = {
+			session: { modelRegistry: { authStorage: { login } } },
+			openHttpUrl,
+			openInBrowser,
+			showStatus,
+		} as unknown as InteractiveModeContext;
+
+		await new SelectorController(ctx).showOAuthSelector("login", "anthropic", returnToSetup);
+
+		expect(showStatus).toHaveBeenCalledWith(expect.stringContaining("ANTHROPIC_API_KEY"));
+		expect(login).not.toHaveBeenCalled();
+		expect(openHttpUrl).not.toHaveBeenCalled();
+		expect(openInBrowser).not.toHaveBeenCalled();
+		expect(returnToSetup).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("SelectorController browser launch policy", () => {
+	it.each([
+		{ provider: "abliteration", kind: "api-key", headless: true, opens: false },
+		{ provider: "abliteration", kind: "api-key", headless: false, opens: false },
+		{ provider: "google-gemini-cli", kind: "browser", headless: true, opens: false },
+		{ provider: "google-gemini-cli", kind: "browser", headless: false, opens: true },
+	] as const)("$provider $kind login (headless=$headless)", async ({ provider, kind, headless, opens }) => {
+		const environmentKeys = ["CLOUD_SHELL", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "DISPLAY", "WAYLAND_DISPLAY"];
+		const previousEnvironment = environmentKeys.map(key => [key, process.env[key]] as const);
+		for (const key of environmentKeys) delete process.env[key];
+		if (headless) process.env.SSH_CONNECTION = "synthetic-ssh";
+		else process.env.DISPLAY = ":0";
+		const previousHyperlinks = TERMINAL.hyperlinks;
+		setTerminalHyperlinks(true);
+
+		try {
+			const url = kind === "api-key" ? "https://abliteration.ai/console" : LONG_AUTH_URL;
+			const components: Array<{ render(width: number): string[]; handleInput?(key: string): void }> = [];
+			const openHttpUrl = vi.fn(async (_url: string) => ({ ok: true as const }));
+			const login = vi.fn(async (_provider, callbacks) => {
+				callbacks.onAuth({ url, kind });
+				const prompt = callbacks.onPrompt({ message: "Paste the credential", secret: true });
+				const frame = components.at(-1);
+				for (const key of "synthetic-secret") frame?.handleInput?.(key);
+				const rendered = renderVisible(components, 100);
+				expect(rendered).toContain("Paste the credential");
+				expect(rendered).not.toContain("synthetic-secret");
+				if (kind === "api-key") expect(rendered).toContain(url);
+				else expect(rendered).toContain("Open sign-in page");
+				frame?.handleInput?.("\x1b");
+				await prompt;
+			});
+			const showError = vi.fn();
+			const ctx = {
+				session: { modelRegistry: { authStorage: { login } } },
+				oauthManualInput: new OAuthManualInputManager(),
+				editor: { render: () => [] },
+				editorContainer: {
+					clear: vi.fn(),
+					addChild: (component: (typeof components)[number]) => components.push(component),
+				},
+				ui: { requestRender: vi.fn(), setFocus: vi.fn() },
+				showStatus: vi.fn(),
+				showError,
+				showHookCustom: confirmReviewedAction,
+				openHttpUrl,
+			} as unknown as InteractiveModeContext;
+
+			await new SelectorController(ctx).showOAuthSelector("login", provider);
+
+			expect(login).toHaveBeenCalledTimes(1);
+			expect(showError).not.toHaveBeenCalled();
+			expect(openHttpUrl.mock.calls).toEqual(opens ? [[url]] : []);
+		} finally {
+			setTerminalHyperlinks(previousHyperlinks);
+			for (const [key, value] of previousEnvironment) {
+				if (value === undefined) delete process.env[key];
+				else process.env[key] = value;
+			}
+		}
+	});
 });
 
 describe("SelectorController Corporate Vertex login", () => {
@@ -632,7 +801,7 @@ describe("SelectorController ChatGPT device login", () => {
 			editorContainer.children[0]?.handleInput?.("\n");
 			await loginPromise;
 			expect(login).toHaveBeenCalledTimes(1);
-			expect(openInBrowser).toHaveBeenCalledWith(LONG_AUTH_URL);
+			expect(openInBrowser).not.toHaveBeenCalled();
 		} finally {
 			setTerminalHyperlinks(previousHyperlinks);
 			if (previousSshConnection === undefined) delete process.env.SSH_CONNECTION;

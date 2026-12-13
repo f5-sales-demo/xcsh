@@ -12,7 +12,6 @@ import {
 	selectorFrame,
 	selectorFrameContentWidth,
 	selectorKeys,
-	selectorNavigationHint,
 	selectorProse,
 	selectorRow,
 } from "./selector-frame";
@@ -20,7 +19,7 @@ import {
  * Component that renders an OAuth provider selector.
  */
 export class OAuthSelectorComponent extends Container {
-	static readonly MAX_VISIBLE_PROVIDERS = 10;
+	#visibleProviderRows = 1;
 
 	#rows: () => number = () => process.stdout.rows || 24;
 	#actionIndex = 0;
@@ -79,20 +78,15 @@ export class OAuthSelectorComponent extends Container {
 		this.#validateAccess = options?.validateAccess;
 		this.#isExcluded = options?.isExcluded;
 		this.#requestRenderCallback = options?.requestRender;
-		// Load all OAuth providers
 		this.#loadProviders(options?.providers, options?.catalogProviders);
-		if (mode === "login" && !options?.providers) {
-			this.#catalogMode = true;
-			this.#directCatalog = true;
-			this.#allProviders = this.#catalogProviders;
-			this.#filteredProviders = this.#allProviders;
-		}
 		this.#searchInput = new Input();
 		this.#rows = options?.rows ?? this.#rows;
 		this.#onChooseModel = options?.onChooseModel;
 		if (
 			mode === "login" &&
-			(options?.initialCatalog || this.#allProviders.every(provider => provider.action === "add-provider"))
+			(options?.initialCatalog ||
+				!options?.providers ||
+				this.#allProviders.every(provider => provider.action === "add-provider"))
 		) {
 			this.#directCatalog = true;
 			this.#catalogMode = true;
@@ -106,6 +100,9 @@ export class OAuthSelectorComponent extends Container {
 	stopValidation(): void {
 		this.#validationGeneration += 1;
 		this.#stopSpinner();
+		for (const [id, state] of this.#authState) {
+			if (state === "checking") this.#authState.delete(id);
+		}
 	}
 	resumeValidation(): void {
 		this.#startValidation();
@@ -115,19 +112,15 @@ export class OAuthSelectorComponent extends Container {
 			this.#mode === "login"
 				? getLoginOptions()
 				: getLoginOptions().filter(provider => !provider.loginOnly && provider.id !== "google-vertex");
-		this.#managementProviders = providers ?? defaultProviders;
-		const categoryOrder = ["Subscriptions", "Cloud & API", "Local & proxies", "Other services"];
-		this.#catalogProviders = [...(catalogProviders ?? getLoginOptions())].sort(
+		this.#managementProviders = [...(providers ?? defaultProviders)].sort(
 			(a, b) =>
-				categoryOrder.indexOf(providerPresentation(a.id).category) -
-				categoryOrder.indexOf(providerPresentation(b.id).category),
+				Number(b.action === "add-provider") - Number(a.action === "add-provider") ||
+				(a.loginOrder ?? 0) - (b.loginOrder ?? 0),
+		);
+		this.#catalogProviders = [...(catalogProviders ?? getLoginOptions())].sort(
+			(a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }) || a.id.localeCompare(b.id),
 		);
 		this.#allProviders = this.#managementProviders;
-		// Keep the curated registry order stable except for explicit priorities.
-		this.#allProviders = this.#allProviders
-			.map((provider, index) => ({ provider, index }))
-			.sort((a, b) => (a.provider.loginOrder ?? 0) - (b.provider.loginOrder ?? 0) || a.index - b.index)
-			.map(({ provider }) => provider);
 		this.#filteredProviders = this.#allProviders;
 	}
 
@@ -135,15 +128,33 @@ export class OAuthSelectorComponent extends Container {
 		return provider.providerIds ?? [provider.id];
 	}
 
+	#canManage(provider: LoginOption): boolean {
+		return (
+			this.#mode === "login" &&
+			provider.action !== "add-provider" &&
+			(provider.action === "manage-only" ||
+				this.#providerIds(provider).some(
+					id => this.#authStorage.hasAuth(id) || this.#getAccessState?.(id)?.configured,
+				))
+		);
+	}
+
 	#filterProviders(query: string): void {
 		const normalizedQuery = query.trim().toLowerCase();
-		this.#filteredProviders = normalizedQuery
-			? this.#allProviders.filter(provider =>
-					`${provider.name} ${provider.id} ${provider.description ?? ""} ${providerPresentation(provider.id).access} ${providerPresentation(provider.id).description}`
-						.toLowerCase()
-						.includes(normalizedQuery),
-				)
-			: this.#allProviders;
+		this.#filteredProviders = this.#allProviders;
+		if (normalizedQuery) {
+			const ranked = this.#allProviders.flatMap(provider => {
+				if (provider.action === "add-provider") return [{ provider, rank: -1 }];
+				const names = [provider.name.toLowerCase(), provider.id.toLowerCase()];
+				if (names.includes(normalizedQuery)) return [{ provider, rank: 0 }];
+				if (names.some(name => name.startsWith(normalizedQuery))) return [{ provider, rank: 1 }];
+				const { access, description } = providerPresentation(provider.id);
+				const text = [...names, provider.description, access, description].join(" ").toLowerCase();
+				return text.includes(normalizedQuery) ? [{ provider, rank: 2 }] : [];
+			});
+			if (this.#catalogMode) ranked.sort((a, b) => a.rank - b.rank);
+			this.#filteredProviders = ranked.map(({ provider }) => provider);
+		}
 		this.#selectedIndex = 0;
 		this.#statusMessage = undefined;
 		this.#updateList();
@@ -283,6 +294,7 @@ export class OAuthSelectorComponent extends Container {
 		const rows = this.#rows();
 		const inner = selectorFrameContentWidth(width);
 		const wide = width >= 80;
+		const canAddProvider = this.#allProviders.some(provider => provider.action === "add-provider");
 		const selected = this.#detailsProvider ?? this.#filteredProviders[this.#selectedIndex];
 		const presentation = selected ? providerPresentation(selected.id) : undefined;
 		const title = this.#detailsProvider
@@ -324,25 +336,14 @@ export class OAuthSelectorComponent extends Container {
 				body.push(selectorRow(["Provider", "Access", "Status"], [inner - 42, 16, 20], false, "muted"));
 				stickyBodyRows = 1;
 			}
-			let category = "";
 			for (let i = 0; i < this.#filteredProviders.length; i++) {
 				const provider = this.#filteredProviders[i];
-				const meta = providerPresentation(provider.id);
-				if (this.#catalogMode && !this.#searchInput.getValue() && meta.category !== category) {
-					category = meta.category;
-					body.push(selectorProse(theme.fg("muted", category)));
-				}
+				const access = provider.action === "add-provider" ? "" : providerPresentation(provider.id).access;
 				if (i === this.#selectedIndex) selectedBodyIndex = body.length;
 				body.push(
 					selectorRow(
-						wide
-							? [
-									provider.name,
-									provider.action === "add-provider" ? "" : meta.access,
-									this.#getStatusText(provider),
-								]
-							: [provider.name],
-						wide ? [inner - 42, 16, 20] : [inner - 2],
+						wide ? [provider.name, access, this.#getStatusText(provider)] : [provider.name, access],
+						wide ? [inner - 42, 16, 20] : [inner - 20, 16],
 						i === this.#selectedIndex,
 					),
 				);
@@ -350,25 +351,42 @@ export class OAuthSelectorComponent extends Container {
 			if (!this.#filteredProviders.length) body.push(selectorProse("No matching providers"));
 		}
 		if (this.#statusMessage) details.push(this.#statusMessage);
+		const confirm = this.#detailsProvider
+			? "select"
+			: selected?.action === "add-provider"
+				? "open catalog"
+				: selected && this.#canManage(selected)
+					? "manage"
+					: this.#mode === "logout"
+						? "disconnect"
+						: "connect";
+		const cancel = !this.#detailsProvider && this.#searchInput.getValue() ? "clear search" : "back";
 		return selectorFrame(
 			width,
 			rows,
 			title,
 			this.#detailsProvider
 				? "Choose what to do with this connection."
-				: "Connect access, then choose a model when ready.",
+				: canAddProvider
+					? "Choose Add provider… to search the full catalog."
+					: "",
 			this.#detailsProvider
 				? []
 				: [
-						`Search providers (${this.#filteredProviders.length ? this.#selectedIndex + 1 : 0}/${this.#filteredProviders.length})`,
+						`Search providers (${this.#filteredProviders.length ? this.#selectedIndex + 1 : 0}/${this.#filteredProviders.length}) · type to search`,
 						...this.#searchInput.render(inner),
 					],
 			body,
 			details,
-			[selectorNavigationHint(), selectorCancelHint(this.#searchInput.getValue() ? "clear search" : "back")],
+			[
+				`${selectorKeys("up")}/${selectorKeys("down")}: move · ${selectorKeys("confirm")}: ${confirm} · ${selectorCancelHint(cancel)}`,
+			],
 			{
 				selectedBodyIndex,
 				stickyBodyRows,
+				onBodyViewport: count => {
+					if (!this.#detailsProvider) this.#visibleProviderRows = Math.max(1, count);
+				},
 				overflowHint: this.#detailsProvider
 					? undefined
 					: `${selectorKeys("pageUp")}/${selectorKeys("pageDown")}: page`,
@@ -382,7 +400,7 @@ export class OAuthSelectorComponent extends Container {
 			if (matchesSelectCancel(keyData) || matchesKey(keyData, "left")) {
 				this.#detailsProvider = undefined;
 				this.#actionIndex = 0;
-			} else if (matchesSelectorKey(keyData, "up") || matchesSelectorKey(keyData, "down")) {
+			} else if (actions.length && (matchesSelectorKey(keyData, "up") || matchesSelectorKey(keyData, "down"))) {
 				this.#actionIndex =
 					(this.#actionIndex + (matchesSelectorKey(keyData, "up") ? -1 : 1) + actions.length) % actions.length;
 			} else if (matchesSelectorKey(keyData, "confirm")) {
@@ -415,7 +433,7 @@ export class OAuthSelectorComponent extends Container {
 		}
 		// Page up
 		else if (matchesSelectorKey(keyData, "pageUp")) {
-			this.#selectedIndex = Math.max(0, this.#selectedIndex - OAuthSelectorComponent.MAX_VISIBLE_PROVIDERS);
+			this.#selectedIndex = Math.max(0, this.#selectedIndex - this.#visibleProviderRows);
 			this.#statusMessage = undefined;
 			this.#updateList();
 		}
@@ -423,7 +441,7 @@ export class OAuthSelectorComponent extends Container {
 		else if (matchesSelectorKey(keyData, "pageDown")) {
 			this.#selectedIndex = Math.min(
 				Math.max(0, this.#filteredProviders.length - 1),
-				this.#selectedIndex + OAuthSelectorComponent.MAX_VISIBLE_PROVIDERS,
+				this.#selectedIndex + this.#visibleProviderRows,
 			);
 			this.#statusMessage = undefined;
 			this.#updateList();
@@ -439,34 +457,30 @@ export class OAuthSelectorComponent extends Container {
 			this.#selectedIndex = Math.max(0, this.#filteredProviders.length - 1);
 			this.#statusMessage = undefined;
 			this.#updateList();
-		} else if (matchesKey(keyData, "right")) {
-			const selectedProvider = this.#filteredProviders[this.#selectedIndex];
-			if (selectedProvider && selectedProvider.action !== "add-provider") {
-				this.#detailsProvider = selectedProvider;
-				this.#updateList();
-			}
 		}
 		// Enter
-		else if (matchesSelectorKey(keyData, "confirm")) {
+		else if (matchesSelectorKey(keyData, "confirm") || matchesKey(keyData, "right")) {
 			const selectedProvider = this.#filteredProviders[this.#selectedIndex];
+			if (matchesKey(keyData, "right")) {
+				if (selectedProvider && this.#canManage(selectedProvider)) {
+					this.#detailsProvider = selectedProvider;
+					this.#updateList();
+				} else {
+					this.#searchInput.handleInput(keyData);
+				}
+				return;
+			}
 			if (selectedProvider?.action === "add-provider") {
 				this.stopValidation();
 				this.#catalogMode = true;
 				this.#allProviders = this.#catalogProviders;
-				this.#filteredProviders = this.#allProviders;
-				this.#selectedIndex = 0;
-				this.#searchInput.setValue("");
-				this.#updateList();
+				const query = this.#searchInput.getValue();
+				if (selectedProvider.name.toLowerCase().includes(query.trim().toLowerCase())) {
+					this.#searchInput.setValue("");
+				}
+				this.#filterProviders(this.#searchInput.getValue());
 				this.#startValidation();
-			} else if (
-				selectedProvider &&
-				(selectedProvider.action === "manage-only" ||
-					(this.#mode === "login" &&
-						(!this.#catalogMode ||
-							this.#providerIds(selectedProvider).some(
-								id => this.#authStorage.hasAuth(id) || this.#getAccessState?.(id)?.configured,
-							))))
-			) {
+			} else if (selectedProvider && this.#canManage(selectedProvider)) {
 				this.#detailsProvider = selectedProvider;
 				this.#updateList();
 			} else if (selectedProvider?.available) {
@@ -491,6 +505,7 @@ export class OAuthSelectorComponent extends Container {
 				this.#allProviders = this.#managementProviders;
 				this.#filteredProviders = this.#allProviders;
 				this.#selectedIndex = 0;
+				this.#startValidation();
 				this.#updateList();
 				return;
 			}

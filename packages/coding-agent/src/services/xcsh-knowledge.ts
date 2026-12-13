@@ -113,13 +113,14 @@ export function parseLlmsTxt(content: string, now?: Date): LlmsIndex {
 	};
 }
 
-const ROOT_LLMS_URL = "https://f5-sales-demo.github.io/llms.txt";
+export const ROOT_LLMS_URL = "https://f5-sales-demo.github.io/llms.txt";
 const DEFAULT_TTL_MS = 3_600_000;
 
 export class KnowledgeService {
 	static #instance: KnowledgeService | null = null;
 
 	#configDir: string;
+	#refreshing?: Promise<LlmsIndex | null>;
 	#index: LlmsIndex | null = null;
 
 	private constructor(configDir: string) {
@@ -181,7 +182,11 @@ export class KnowledgeService {
 		if (!response.ok) {
 			throw new Error(`Failed to fetch llms.txt: HTTP ${response.status}`);
 		}
-		const index = parseLlmsTxt(await response.text());
+		return this.indexDocument(await response.text());
+	}
+
+	indexDocument(content: string): LlmsIndex {
+		const index = parseLlmsTxt(content);
 		if (index.topics.length === 0) {
 			throw new Error("Failed to parse llms.txt: no federated documentation topics found");
 		}
@@ -195,12 +200,15 @@ export class KnowledgeService {
 			const age = Date.now() - new Date(this.#index.fetchedAt).getTime();
 			if (age < ttlMs) return this.#index;
 		}
-		try {
-			return await this.refreshIndex();
-		} catch (err) {
-			logger.debug("xcsh knowledge index refresh failed, using stale cache", { error: String(err) });
-			return this.#index;
-		}
+		this.#refreshing ??= this.refreshIndex()
+			.catch(err => {
+				logger.debug("xcsh knowledge index refresh failed, using stale cache", { error: String(err) });
+				return this.#index;
+			})
+			.finally(() => {
+				this.#refreshing = undefined;
+			});
+		return this.#refreshing;
 	}
 
 	getTopicNames(): string[] {

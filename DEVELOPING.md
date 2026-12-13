@@ -31,7 +31,7 @@ Fork: `@f5-sales-demo/xcsh` | Upstream: `can1357/oh-my-pi`
 | `bun` | 1.4.5 | `bun --version` |
 | `git` | 2.x | `git --version` |
 | `gh` | 2.x | `gh auth status` |
-| `cargo` | nightly | `cargo --version` |
+| `cargo` | selected stable | `cargo --version` |
 
 > **Package manager: bun only.** This monorepo uses Bun workspaces. Never use `npm`, `yarn`, or `pnpm` — they cannot resolve `workspace:` protocol references and produce broken `node_modules` in worktrees. Do not substitute a plain `bun install` for the worktree bootstrap below.
 
@@ -49,7 +49,7 @@ When developing features or refactoring codebase components using AI coding assi
 
 - **Governance alignment**: Follow rules defined in `AGENTS.md` and repository `.claude/governance.json`.
 - **Managed prompt isolation**: Do not build system prompts in code. Prompts live in static `.md` files under `packages/coding-agent/src/prompts/` and render using Handlebars (`prompt.render`).
-- **Codex rigor compliance**: All non-trivial PRs require systematic planning (`rigor-planner`), strict TDD verification, and completion auditing (`rigor-completion-auditor`).
+- **Engineering verification**: All non-trivial PRs require systematic planning, strict TDD verification, and completion auditing.
 
 ---
 
@@ -136,8 +136,16 @@ git fetch origin
 git worktree add --no-track ".worktrees/${BRANCH}" -b "${BRANCH}" origin/main
 cd ".worktrees/${BRANCH}"
 
-# Bootstrap this worktree before assessing or running the source
+# Bootstrap this worktree before assessing or running the source.
+# The bootstrap selects or reuses the stable Bun release.
 bash scripts/ci-bun-install.sh
+
+# Reuse the bootstrap selection throughout this development run.
+export XCSH_TOOLCHAIN_SELECTION="$PWD/node_modules/.cache/xcsh-toolchain-selection.json"
+python3 scripts/resolve_toolchains.py --output "$XCSH_TOOLCHAIN_SELECTION"
+export BUN_VERSION="$(python3 scripts/resolve_toolchains.py --output "$XCSH_TOOLCHAIN_SELECTION" --field bun)"
+export RUSTUP_TOOLCHAIN="$(python3 scripts/resolve_toolchains.py --output "$XCSH_TOOLCHAIN_SELECTION" --field rust)"
+rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt --component clippy --component rust-analyzer
 
 # Verify/build the source-matched native addon before a direct CLI invocation
 # (bun run dev, test:ts, and coding-agent tests already run this automatically)
@@ -147,7 +155,7 @@ bun scripts/ensure-dev-native.ts
 bun run test 2>&1 | tee .worktree-test-baseline.txt
 ```
 
-The bootstrap script enforces the repository's exact Bun version, installs from the frozen lockfile,
+The bootstrap script enforces the selected stable Bun version, installs from the frozen lockfile,
 creates the Bun workspace links, runs required package lifecycle setup, and rejects changes to the
 tracked tree. A successful exit is the prerequisite for trustworthy development or test evidence.
 
@@ -248,7 +256,7 @@ Refer to the [Office add-in development guide](packages/office-pane/DEVELOPING.m
 
 ## Commit conventions
 
-The local pre-commit hook requires ShellCheck and shfmt 3.13.1 for staged shell sources.
+The local pre-commit hook requires ShellCheck and shfmt 3.15.0 for staged shell sources.
 Run `python3 scripts/check_shell.py` for a full tracked-shell audit before pushing.
 Repair existing findings locally; missing linters and failed checks block commits.
 

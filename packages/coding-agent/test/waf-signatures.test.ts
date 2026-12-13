@@ -1,0 +1,547 @@
+import { expect, test } from "bun:test";
+import { Container, setTerminalHyperlinks, TERMINAL, type TUI, visibleWidth } from "@f5-sales-demo/pi-tui";
+import { PluginViewComponent } from "../src/modes/components/plugin-view";
+import { ToolExecutionComponent } from "../src/modes/components/tool-execution";
+import { initTheme, theme } from "../src/modes/theme/theme";
+import type { InteractiveModeContext } from "../src/modes/types";
+import { UiHelpers } from "../src/modes/utils/ui-helpers";
+import { assessApplications } from "../src/services/waf-coverage";
+import { researchSignatures } from "../src/services/waf-research";
+import { parseSignatureCommand, parseSignatureIntent, SignatureCatalog } from "../src/services/waf-signatures";
+import { type SignatureReport, signatureView } from "../src/tools/waf-signatures";
+import { xcshApiToolRenderer } from "../src/tools/xcsh-api-renderer";
+
+const cve = "CVE-2025-55182";
+const signature = (id: string, reference: string) => ({
+	id,
+	name: `React signature ${id}`,
+	accuracy: "High",
+	risk: "High",
+	attack_type: "Server Side Code Injection",
+	systems: ["Node.js"],
+	references: [reference],
+});
+const first = signature("200204048", `https://www.cve.org/CVERecord?id=${cve}`);
+const second = signature("200204050", cve);
+const catalog = { version: "v1", attack_signatures: [first, second, signature("200204051", `${cve}0`)] };
+
+test("index exact CVEs and all matching records; revalidate only this context", async () => {
+	const cache = new SignatureCatalog();
+	const snapshot = await cache.refresh("one", async () => catalog);
+	expect(snapshot.find(cve).map(s => s.id)).toEqual([first.id, second.id]);
+	expect(snapshot.find("system:node.js")).toHaveLength(3);
+	expect(snapshot.find(first.id)).toHaveLength(1);
+	expect(
+		await cache.refresh("one", async path => {
+			expect(path).toContain("known_version=v1");
+			return { not_modified: true, attack_signatures: [] };
+		}),
+	).toBe(snapshot);
+	await expect(
+		cache.refresh("two", async path => {
+			expect(path).not.toContain("known_version");
+			return { not_modified: true };
+		}),
+	).rejects.toThrow();
+	await expect(
+		cache.refresh("one", async () => {
+			throw Error("HTTP 403");
+		}),
+	).rejects.toThrow("403");
+});
+
+test("keep the scope and input of lookup and coverage questions", () => {
+	expect(parseSignatureIntent(`Am I protected against ${cve}?`)).toMatchObject({ coverage: true, query: cve });
+	expect(parseSignatureIntent("Is there a signature for php2shell?")).toMatchObject({
+		query: "php2shell",
+		nickname: true,
+	});
+	expect(parseSignatureIntent(`Explain how to change a WAF policy for ${cve}`)).toBeUndefined();
+	expect(parseSignatureCommand("search system:Node.js --page 2 --size 50")).toMatchObject({
+		query: "system:Node.js",
+		page: 2,
+		size: 50,
+	});
+	expect(() => parseSignatureCommand("list --size 20")).toThrow();
+});
+
+test("retain both published candidates for an ambiguous nickname", async () => {
+	const result = await researchSignatures("alias", {
+		catalog: new SignatureCatalog().refresh("test", async () => catalog),
+		web: async () => ({ sources: [{ title: `alias ${cve} and CVE-2025-66478`, url: "https://example.com/notice" }] }),
+		keyword: async () => ({ total: 0, records: [] }),
+		record: async id => ({
+			cveMetadata: { cveId: id, state: "PUBLISHED" },
+			containers: { cna: { title: "alias" } }, // codespell:ignore cna
+		}),
+	});
+	expect(result.candidates.map(c => c.id)).toEqual([cve, "CVE-2025-66478"]);
+	expect(result.clarify).toBe(true);
+});
+
+test("fold owned hosts and evaluate shared policy, overrides, exclusions, staging and partial reads", async () => {
+	const root = "/api/config/namespaces/demo/";
+	const policy = "/api/config/namespaces/shared/app_firewalls/protect";
+	const ref = { name: "protect", namespace: "shared" };
+	const seen: string[] = [];
+	const data: Record<string, unknown> = {
+		[`${root}http_loadbalancers`]: { items: [{ name: "shop" }, { name: "restricted" }, { name: "single" }] },
+		[`${root}cdn_loadbalancers`]: { items: [], errors: ["incomplete"] },
+		[`${root}virtual_hosts`]: {
+			items: [{ name: "generated", owner_view: { kind: "http_loadbalancer", name: "shop", namespace: "demo" } }],
+		},
+		[`${root}http_loadbalancers/shop`]: {
+			spec: { app_firewall: ref, routes: [{ simple_route: { advanced_options: { disable_waf: {} } } }] },
+		},
+		[`${root}http_loadbalancers/single`]: {
+			spec: {
+				app_firewall: ref,
+				waf_exclusion_rules: [
+					{
+						any_domain: {},
+						any_path: {},
+						app_firewall_detection_control: { exclude_signature_contexts: [{ signature_id: first.id }] },
+					},
+				],
+			},
+		},
+		[`${root}virtual_hosts/generated/active_staged_signatures`]: {
+			release_signatures: [{ added_signature_ids: [second.id] }],
+		},
+		[policy]: {
+			spec: {
+				blocking: {},
+				detection_settings: {
+					signature_selection_setting: { only_high_accuracy_signatures: {} },
+					stage_new_signatures: {},
+					disable_suppression: {},
+				},
+			},
+		},
+	};
+	const report = await assessApplications("demo", [first, second], async p => {
+		seen.push(p);
+		if (!(p in data)) throw Error("HTTP 403");
+		return data[p];
+	});
+	expect(report.rows).toHaveLength(3);
+	expect(report.warnings.length).toBeGreaterThan(0);
+	const shop = report.rows.find(r => r.name === "shop")!;
+	expect(shop.status).toBe("Mixed by route or signature");
+	expect(shop.evidence.join(" ")).toContain("staged");
+	expect(report.rows.find(r => r.name === "restricted")?.status).toBe("Unknown");
+	expect(report.rows.find(r => r.name === "single")?.evidence.join(" ")).toContain("exclu");
+	expect(seen.filter(p => p === policy)).toHaveLength(1);
+});
+
+test("route the transcript's vulnerability nickname and context-bound follow-up", () => {
+	expect(parseSignatureIntent("is there a signature available for the php2shell vulnerability")).toMatchObject({
+		query: "php2shell",
+		nickname: true,
+	});
+	expect(parseSignatureIntent("Am I protected?")).toMatchObject({ coverage: true, previous: true });
+	expect(parseSignatureIntent("show git signatures")).toBeUndefined();
+	expect(parseSignatureCommand("coverage CVE-2025-55182 --app store")).toMatchObject({ application: "store" });
+});
+
+test("distinguish an explicit alias from a search-only candidate or alias substring", async () => {
+	const reason = async (title: string) =>
+		(
+			await researchSignatures("Alias", {
+				catalog: new SignatureCatalog().refresh("test", async () => catalog),
+				web: async () => ({ sources: [{ url: "https://example.org/advisory", title: "Alias CVE-2025-55182" }] }),
+				keyword: async () => ({ total: 0, records: [] }),
+				record: async () => ({ cveMetadata: { cveId: cve, state: "PUBLISHED" }, containers: { cna: { title } } }), // codespell:ignore cna
+			})
+		).candidates[0]?.reason;
+	expect(await reason("Issue also called Alias")).toContain("names");
+	expect(await reason("Different vulnerability")).toContain("web search");
+	expect(await reason("AliasTwo vulnerability")).toContain("web search");
+});
+
+test("verify deployment only for a reporting application site at the exact successful catalog version", async () => {
+	const root = "/api/config/namespaces/demo/";
+	const status = "?response_format=GET_RSP_FORMAT_STATUS";
+	const cdn = `${root}cdn_loadbalancers/store`;
+	const fixtures: Record<string, unknown> = {
+		[`${root}cdn_loadbalancers`]: { items: [{ name: "store" }] },
+		[`${root}virtual_hosts`]: { items: [] },
+		[`${root}http_loadbalancers`]: { items: [] },
+		[cdn]: { spec: { app_firewall: { name: "shared", namespace: "shared" } } },
+		[cdn + status]: {
+			status: ["a", "b", "c"].map(site => ({ cdn_site_status: { site, status: "DEPLOYMENT_STATUS_DEPLOYED" } })),
+		},
+		"/api/config/namespaces/shared/app_firewalls/shared": {
+			spec: {
+				blocking: {},
+				detection_settings: {
+					signature_selection_setting: { signature_settings_by_accuracy: { high_accuracy_action: "SIG_REPORT" } },
+					disable_staging: {},
+					disable_suppression: {},
+				},
+			},
+		},
+	};
+	for (const [site, version, state] of [
+		["a", "v1", "SUCCESS"],
+		["b", "v0", "SUCCESS"],
+		["c", "v1", "IN_PROGRESS"],
+	]) {
+		fixtures[`/api/config/namespaces/system/sites/${site}${status}`] = {
+			status: [{ waf_signatures_status: { deployment_state: state, deployed_version: version } }],
+		};
+	}
+	const result = await assessApplications("demo", [first], async p => fixtures[p], undefined, "v1");
+	expect(result.rows[0]?.verifiedSites).toEqual(["a"]);
+	expect(result.rows[0]?.status).toBe("Monitoring or staged");
+});
+
+test("resolve standalone virtual-host routes, inherited settings and all-signature exclusions", async () => {
+	const root = "/api/config/namespaces/demo/";
+	const fixtures: Record<string, unknown> = {
+		[`${root}http_loadbalancers`]: { items: [] },
+		[`${root}cdn_loadbalancers`]: { items: [] },
+		[`${root}virtual_hosts`]: { items: [{ name: "plain" }, { name: "tcp" }] },
+		[`${root}virtual_hosts/plain`]: {
+			spec: {
+				type: "HTTP_LOAD_BALANCER",
+				routes: [{ name: "routes", namespace: "shared" }],
+				waf_type: { app_firewall: { app_firewall: [{ name: "policy" }] } },
+			},
+		},
+		[`${root}virtual_hosts/tcp`]: { spec: { type: "TCP_LOAD_BALANCER" } },
+		[`${root}virtual_hosts/plain/active_staged_signatures`]: { release_signatures: [] },
+		[`${root}app_firewalls/policy`]: {
+			spec: {
+				blocking: {},
+				detection_settings: {
+					signature_selection_setting: { default_signature_setting: {} },
+					disable_staging: {},
+					disable_suppression: {},
+				},
+			},
+		},
+		"/api/config/namespaces/shared/routes/routes": {
+			spec: {
+				routes: [{ waf_type: { inherit_waf: {} }, waf_exclusion_policy: { name: "skip", namespace: "shared" } }],
+			},
+		},
+		"/api/config/namespaces/shared/waf_exclusion_policys/skip": {
+			spec: {
+				waf_exclusion_rules: [
+					{
+						any_domain: {},
+						any_path: {},
+						app_firewall_detection_control: { exclude_signature_contexts: [{ signature_id: 0 }] },
+					},
+				],
+			},
+		},
+	};
+	const report = await assessApplications("demo", [first], async path => fixtures[path]);
+	expect(report.rows).toHaveLength(1);
+	expect(report.rows[0]?.status).toBe("Mixed by route or signature");
+	expect(report.rows[0]?.evidence.join(" ")).toContain("Configured to block");
+	expect(report.rows[0]?.evidence.join(" ")).toContain("excluded by WAF rule");
+});
+
+test("show full IDs at narrow widths and reveal details on expansion", async () => {
+	await initTheme();
+	const report = { summary: "2 matching signatures", notes: [], show: false, signatures: [first, second] };
+	const component = (expanded: boolean) => new PluginViewComponent(() => signatureView(report, expanded), expanded);
+	for (const width of [40, 72, 148]) {
+		const lines = component(false).render(width);
+		expect(lines.join("\n")).toContain(first.id);
+		expect(lines.join("\n")).toContain(second.id);
+		expect(lines.join("\n")).not.toContain("Last update");
+	}
+	expect(component(true).render(72).join("\n")).toContain("Last update");
+});
+
+test("restored WAF reports share the tool frame and expansion binding", async () => {
+	await initTheme(false, "ascii");
+	const chatContainer = new Container();
+	const helpers = new UiHelpers({
+		chatContainer,
+		ui: { requestRender() {} },
+		toolOutputExpanded: false,
+		sessionManager: { getCwd: () => "/tmp" },
+	} as unknown as InteractiveModeContext);
+	const content = "Saved WAF report text";
+	const details = { summary: "1 matching signature", notes: [], show: false, signatures: [first] };
+	helpers.addMessageToChat({
+		role: "custom",
+		customType: "WAF signatures",
+		content,
+		details,
+		display: true,
+		timestamp: 0,
+	});
+	const preview = chatContainer.render(40);
+	expect(preview.every(line => visibleWidth(line) <= 40)).toBe(true);
+	expect(Bun.stripANSI(preview.join("\n"))).toMatch(/\+-+ WAF signatures/);
+	expect(Bun.stripANSI(preview.join("\n"))).toContain(first.id);
+	expect(Bun.stripANSI(preview.join("\n")).match(/for details/g)).toHaveLength(1);
+	(chatContainer.children.at(-1) as { setExpanded(expanded: boolean): void } | undefined)?.setExpanded(true);
+	expect(Bun.stripANSI(chatContainer.render(40).join("\n"))).toContain("Last update");
+
+	chatContainer.clear();
+	helpers.addMessageToChat({
+		role: "custom",
+		customType: "WAF signatures",
+		content,
+		details: { summary: "Legacy report" },
+		display: true,
+		timestamp: 0,
+	});
+	expect(Bun.stripANSI(chatContainer.render(40).join("\n"))).toContain(content);
+});
+
+test("WAF and XC API use the same transcript frame across themes and terminal widths", async () => {
+	const content = [{ type: "text", text: "Original model-facing text" }];
+	const source = `https://www.cve.org/CVERecord?id=${cve}`;
+	const other = "CVE-2025-55183";
+	const description = [
+		"This fixture contains a literal pipe | and **asterisks** in its description.",
+		"It is intentionally long enough to wrap across multiple terminal lines.",
+		"The final words must stay visible at each supported terminal width.",
+	].join(" ");
+	const longReference = "https://example.org/reference/long-advisory-url-for-the-fixture";
+	const literalReference = "Example advisory | archived";
+	const described = { ...first, description, references: [source, longReference, literalReference] };
+	const details: SignatureReport = {
+		summary: "Example Server · 2 possible CVE matches",
+		notes: ["Configured web search unavailable.", "http_loadbalancers inventory is incomplete"],
+		signatures: [described, second],
+		show: false,
+		clarification: "Which vendor advisory identifies the vulnerability?",
+		candidates: [
+			{
+				id: cve,
+				published: true,
+				reason: "CVE names Example Server",
+				links: [source],
+				associations: [{ signature: described, basis: "Explicit CVE reference", url: source }],
+				coverage: {
+					warnings: [],
+					rows: [
+						{
+							name: "shop",
+							kind: "http_loadbalancer",
+							status: "Configured to block",
+							evidence: ["Policy waf", "Verified signature catalog current deployed at application site edge"],
+							verifiedSites: ["edge"],
+						},
+					],
+				},
+			},
+			{
+				id: other,
+				published: true,
+				reason: "Affected product Example Server",
+				links: [],
+				associations: [],
+				coverage: {
+					warnings: [],
+					rows: [
+						{
+							name: "shop",
+							kind: "http_loadbalancer",
+							status: "Monitoring or staged",
+							evidence: ["Policy waf in monitoring mode"],
+						},
+					],
+				},
+			},
+		],
+	};
+	const ui = { requestRender() {} } as TUI;
+	const savedLinks = TERMINAL.hyperlinks;
+	try {
+		for (const appearance of ["dark", "light"] as const) {
+			for (const symbols of ["unicode", "ascii", "nerd"] as const) {
+				await initTheme(false, symbols, false, undefined, undefined, appearance);
+				const waf = new ToolExecutionComponent("waf_signatures", { query: "Example Server" }, {}, undefined, ui);
+				waf.updateResult({ content, details });
+				const show = new PluginViewComponent(
+					() =>
+						signatureView(
+							{ summary: "1 matching signature", notes: [], signatures: [described], show: true },
+							false,
+						),
+					false,
+				);
+				const defaultFields = new PluginViewComponent(
+					() => ({ sections: [{ kind: "fields", values: { Default: description } }] }),
+					false,
+				);
+				const api = xcshApiToolRenderer.renderResult(
+					{ content: [{ type: "text", text: '200 OK\n\n{"metadata":{"name":"demo"}}' }] },
+					{ expanded: false, isPartial: false },
+					theme,
+					{ method: "GET", path: "/api/config/namespaces/demo" },
+				);
+				for (const width of [40, 76, 120, 153]) {
+					const margin = `${theme.boxSharp.vertical} `;
+					const tableTop = `${margin}${theme.boxSharp.topLeft}${theme.boxSharp.horizontal}`;
+					const innerText = (line: string) => line.slice(margin.length, -theme.boxSharp.vertical.length).trimEnd();
+					setTerminalHyperlinks(false);
+					waf.setExpanded(false);
+					const lines = waf.render(width);
+					const text = Bun.stripANSI(lines.join("\n"));
+					const top = theme.fg("border", theme.boxSharp.topLeft + theme.boxSharp.horizontal.repeat(3));
+					expect(lines[0]).toContain(top);
+					expect(api.render(width).some(line => line.includes(top))).toBe(true);
+					expect(lines.every(line => visibleWidth(line) === width)).toBe(true);
+					for (const value of [
+						cve,
+						other,
+						first.id,
+						second.id,
+						"incomplete",
+						"unavailable.",
+						"Which vendor advisory",
+					])
+						expect(text).toContain(value);
+					expect(text.match(/WAF signatures/g)).toHaveLength(1);
+					const previewRows = text.split("\n");
+					const heading = previewRows.findIndex(line => line.startsWith(`${margin}${cve} · Published`));
+					expect(heading).toBeGreaterThan(0);
+					expect(innerText(previewRows[heading + 1]!)).toBe("Match: CVE names Example Server");
+					expect(innerText(previewRows[heading + 2]!)).toBe(`Explicit CVE reference: ${first.id}`);
+					const nextCandidate = previewRows.findIndex(line => line.startsWith(`${margin}${other} · Published`));
+					expect(
+						previewRows
+							.slice(heading + 3, nextCandidate)
+							.map(innerText)
+							.join(" "),
+					).toBe("Configured posture: 1 Configured to block");
+					expect(text.match(/Additional literal matches/g)).toHaveLength(1);
+					expect(text.match(/for details/g)).toHaveLength(1);
+					expect(text).not.toContain(source);
+					expect(text).not.toContain("Policy evidence");
+					expect(text).not.toContain("Original model-facing text");
+					setTerminalHyperlinks(true);
+					expect(waf.render(width).join("\n")).toContain(`\x1b]8;;${source}\x07`);
+					waf.setExpanded(true);
+					const expandedLines = waf.render(width);
+					expect(expandedLines.join("\n")).toContain(`\x1b]8;;${longReference}\x07`);
+					const expanded = Bun.stripANSI(expandedLines.join("\n"));
+					const expandedRows = expanded.split("\n");
+					const expandedDescription = expandedRows.findIndex(line => innerText(line) === "Description");
+					const expandedReferences = expandedRows.findIndex(line => innerText(line) === "References");
+					expect(expandedDescription).toBeGreaterThan(0);
+					expect(expandedReferences).toBeGreaterThan(expandedDescription);
+					expect(
+						expandedRows
+							.slice(expandedDescription + 1, expandedReferences)
+							.map(innerText)
+							.join(" "),
+					).toBe(description);
+					const tableHeadings = ["Application coverage", "Additional literal matches"];
+					const tableStarts = expandedRows
+						.map((line, index) => (tableHeadings.includes(innerText(line)) ? index + 1 : -1))
+						.filter(index => index > 0);
+					expect(tableStarts).toHaveLength(3);
+					for (const index of tableStarts) expect(expandedRows[index]!.startsWith(tableTop)).toBe(width >= 76);
+					const showRows = show.render(width).map(line => Bun.stripANSI(line));
+					const showDescription = showRows.indexOf("Description");
+					const showReferences = showRows.indexOf("References");
+					expect(showRows[showDescription - 1]).toBe("Last update: Unavailable");
+					expect(showRows.slice(showDescription + 1, showReferences).join(" ")).toBe(description);
+					expect(showRows.filter(line => line === "References")).toHaveLength(1);
+					const bullet = `${theme.md.bullet} `;
+					const referenceRows = showRows.slice(showReferences + 1);
+					expect(referenceRows.filter(line => line.startsWith(bullet))).toHaveLength(3);
+					expect(referenceRows.at(-1)).toBe(`${bullet}${literalReference}`);
+					const longReferenceStart = referenceRows.findIndex(line =>
+						line.startsWith(`${bullet}https://example.org/`),
+					);
+					expect(longReferenceStart).toBeGreaterThanOrEqual(0);
+					expect(
+						referenceRows
+							.slice(longReferenceStart, -1)
+							.map(line => line.slice(bullet.length))
+							.join(""),
+					).toBe(longReference);
+					if (width === 40) expect(referenceRows[longReferenceStart + 1]).toMatch(/^ {2}\S/);
+					expect(
+						defaultFields.render(width).every(line => Bun.stripANSI(line).startsWith(`${theme.tree.vertical} `)),
+					).toBe(true);
+					expect(expandedLines.every(line => visibleWidth(line) === width)).toBe(true);
+					for (const value of [
+						"Application",
+						"Resource kind",
+						"Policy evidence",
+						"Verified serving sites",
+						"edge",
+					])
+						expect(expanded).toContain(value);
+					expect(expanded).not.toContain("for details");
+				}
+			}
+		}
+	} finally {
+		setTerminalHyperlinks(savedLinks);
+		await initTheme();
+	}
+});
+
+test("unresolved coverage leads with namespace posture while empty catalog results stay definitive", () => {
+	const empty = { summary: "0 matching signatures for unmatched name", notes: [], signatures: [], show: false };
+	expect(signatureView(empty, false)).toMatchObject({ summary: empty.summary, hasHiddenDetails: false });
+	const unresolved = signatureView(
+		{
+			...empty,
+			summary: "Unresolved vulnerability · CVE identity unverified",
+			candidates: [],
+			notes: [
+				"F5 catalog unavailable; signature counts unknown.",
+				"Namespace demo: No visible applications. CVE-specific enforcement unknown. Expand for application evidence.",
+			],
+			coverage: { rows: [], warnings: [] },
+			clarification: "Which product or version identifies the vulnerability?",
+		},
+		false,
+	);
+	expect(unresolved.summary).toStartWith("Namespace demo: No visible applications. CVE-specific enforcement unknown.");
+	expect(unresolved.warnings).toContain("F5 catalog unavailable; signature counts unknown.");
+	expect(unresolved.sections).toContainEqual({
+		kind: "code",
+		text: "Which product or version identifies the vulnerability?",
+	});
+	expect(unresolved.hasHiddenDetails).toBe(false);
+});
+
+test("inherited service policies and shared legacy rule reads preserve uncertainty", async () => {
+	const root = "/api/config/namespaces/demo/";
+	const fixtures: Record<string, unknown> = {
+		[`${root}http_loadbalancers`]: { items: [{ name: "store" }] },
+		[`${root}cdn_loadbalancers`]: { items: [] },
+		[`${root}virtual_hosts`]: { items: [] },
+		[`${root}http_loadbalancers/store`]: {
+			spec: { app_firewall: { name: "policy" }, service_policies_from_namespace: {} },
+		},
+		[`${root}service_policy_sets`]: { items: [{ name: "set" }] },
+		[`${root}service_policy_sets/set`]: { spec: { policies: [{ name: "policy", namespace: "shared" }] } },
+		"/api/config/namespaces/shared/service_policys/policy": {
+			spec: { legacy_rule_list: { rules: [{ name: "exception" }] } },
+		},
+		"/api/config/namespaces/shared/service_policy_rules/exception": {
+			spec: { waf_action: { waf_skip_processing: {} } },
+		},
+		[`${root}app_firewalls/policy`]: {
+			spec: {
+				blocking: {},
+				detection_settings: {
+					signature_selection_setting: { only_high_accuracy_signatures: {} },
+					disable_staging: {},
+					disable_suppression: {},
+				},
+			},
+		},
+	};
+	const result = await assessApplications("demo", [first], async path => fixtures[path]);
+	expect(result.rows[0]?.status).toBe("Unknown");
+	expect(result.rows[0]?.evidence.join(" ")).toContain("Service policy policy");
+});

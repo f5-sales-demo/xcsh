@@ -14,7 +14,7 @@ plus model response time for the automated and desktop user acceptance testing (
 | Bun from the root `packageManager` field | Installs workspaces, builds the pane, and runs tests | `bun --version` |
 | Git and GitHub command-line interface (CLI) | Uses the repository issue, worktree, and pull-request workflow | `git --version`; `gh auth status` |
 | macOS with desktop Excel, Word, or PowerPoint | Sideloads and verifies the real Office WebView and Office JavaScript (Office.js) runtime | Open the target app |
-| `office-addin-debugging` on `PATH` | Registers the unified manifest in desktop Office | `command -v office-addin-debugging` |
+| `office-addin-debugging` on `PATH` (non-macOS sideload) | Registers the unified manifest in desktop Office | `command -v office-addin-debugging` |
 | Homebrew | Installs and certifies the released binary that contains the pane | `brew --version` |
 | Rust and Zig toolchains | Build native modules and a local compiled xcsh binary | `cargo --version`; `zig version` |
 | An approved LiteLLM gateway root and token | Runs live-model certification | Inject the token through the approved credential manager |
@@ -22,7 +22,7 @@ plus model response time for the automated and desktop user acceptance testing (
 | `jq`, ripgrep, `curl`, and `lsof` | Validate manifests, evidence, assets, and port ownership | Run each command with `--version` where supported |
 
 Use Bun only in this monorepo. Do not run `npm install`, `yarn`, or `pnpm` in the checkout. Installing the
-global Microsoft sideload helper with npm is separate from installing repository dependencies:
+global Microsoft sideload helper with npm is separate from installing repository dependencies and only applies to the non-macOS path:
 
 ```bash
 npm install --global office-addin-debugging
@@ -113,6 +113,7 @@ The pane build must report a gzip size below 256 KB and create all of these path
 packages/office-pane/dist/taskpane.html
 packages/office-pane/dist/taskpane.js
 packages/office-pane/dist/manifest.json
+packages/office-pane/dist/manifest.xml
 packages/office-pane/dist/assets/
 packages/office-pane/dist/fonts/
 ```
@@ -145,9 +146,10 @@ cd /tmp/xcsh-office-example
 bun "$XCSH_OFFICE_REPO/packages/coding-agent/src/cli.ts" office sideload excel
 ```
 
-The command registers the add-in, starts the HTTPS asset server and chat bridge, and blocks until you press
-Control-C. Replace `excel` with `word` or `powerpoint` for another host. Use `office serve` only when the add-in
-is already registered.
+On macOS, the command starts the HTTPS asset server and secure chat bridge, then writes the add-in-only XML
+manifest into the selected app's `wef` folder. Replace `excel` with `word` or `powerpoint` for another host.
+After registration succeeds, quit and reopen the target app and open xcsh from its Home ribbon. Leave the service
+running until you finish using the pane, then press Control-C. Use `office serve` if the add-in is already registered.
 
 Confirm the source manifest without opening Office:
 
@@ -523,9 +525,9 @@ curl --fail --silent --show-error \
 file /tmp/xcsh-office-icon-32.png
 ```
 
-Rerun `xcsh office sideload <app>`. The command removes only this add-in's stale manifest link before
-registering the current bundle. Close and reopen the Office app if its ribbon cache still shows the prior
-manifest. Do not recursively delete Office container directories.
+Rerun `xcsh office sideload <app>` to replace xcsh's XML atomically in that app's `wef` folder. The command
+removes xcsh's legacy JSON link from that folder after publishing the XML. Quit and reopen the selected Office
+app to reload the registration.
 
 ### Port 8444 is occupied
 
@@ -536,9 +538,10 @@ lsof -nP -iTCP:8444 -sTCP:LISTEN
 xcsh office recycle
 ```
 
-xcsh supersedes or recycles only a process whose command line identifies it as `office serve`; it does not kill
-an unrelated listener. Stop a foreign process through its own lifecycle. The MEDDPICC harness refuses to adopt
-or supersede any pre-existing server because it must stop only the child it owns.
+xcsh checks both the listener's executable and its launch arguments before stopping a service started by
+`office serve` or `office sideload`. After a Homebrew upgrade, run `xcsh office recycle` if the old service is still
+running, then run `xcsh office serve` from the desired workspace. The MEDDPICC harness owns its child service
+and requires a free pane port before it starts.
 
 ### The WebView refuses the page or bridge
 

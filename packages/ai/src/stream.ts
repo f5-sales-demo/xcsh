@@ -11,6 +11,7 @@ import {
 	requireSupportedEffort,
 	requireSupportedReasoningEffort,
 } from "./model-thinking";
+import { assertAbliterationModel, isAbliterationRoute } from "./providers/abliteration";
 import { type BedrockOptions, streamBedrock } from "./providers/amazon-bedrock";
 import { type AnthropicOptions, streamAnthropic } from "./providers/anthropic";
 import { streamAzureOpenAIResponses } from "./providers/azure-openai-responses";
@@ -108,9 +109,7 @@ const serviceProviderMap: Record<string, KeyResolver> = {
 	"github-copilot": () => $pickenv("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"),
 	// Foundry mode optionally switches Anthropic auth to enterprise gateway credentials.
 	anthropic: () =>
-		isFoundryEnabled()
-			? $pickenv("ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_API_KEY")
-			: $pickenv("ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_API_KEY"),
+		isFoundryEnabled() ? $pickenv("ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_API_KEY") : $env.ANTHROPIC_API_KEY,
 	"gitlab-duo": "GITLAB_TOKEN",
 	// Amazon Bedrock supports multiple credential sources:
 	// 1. AWS_PROFILE - named profile from ~/.aws/credentials
@@ -158,6 +157,7 @@ const serviceProviderMap: Record<string, KeyResolver> = {
  * Checks Bun.env, then cwd/.env, then ~/.env.
  */
 export function getEnvApiKey(provider: string): string | undefined {
+	if (isAbliterationRoute(provider)) return $pickenv("ABLITERATION_API_KEY", "ABLIT_KEY");
 	const resolver = serviceProviderMap[provider];
 	if (typeof resolver === "string") {
 		return $env[resolver];
@@ -170,13 +170,14 @@ export function stream<TApi extends Api>(
 	context: Context,
 	options?: OptionsForApi<TApi>,
 ): AssistantMessageEventStream {
+	if (isAbliterationRoute(model.provider)) assertAbliterationModel(model);
 	options = withProviderSessionHeader(model, options);
 	if (model.type !== undefined && model.type !== "chat") throw new Error("stream requires a chat model");
 	if (model.api === "pi-messages") return streamPiMessages(model as Model<"pi-messages">, context, options ?? {});
 	if (model.api === "mistral-conversations")
 		return streamMistral(model as Model<"mistral-conversations">, context, options ?? {});
 	// Check custom API registry first (extension-provided APIs like "vertex-claude-api")
-	const customApiProvider = getCustomApi(model.api);
+	const customApiProvider = isAbliterationRoute(model.provider) ? undefined : getCustomApi(model.api);
 	if (customApiProvider) {
 		return customApiProvider.stream(model, context, options as StreamOptions);
 	}
@@ -263,7 +264,7 @@ export function streamSimple<TApi extends Api>(
 	options = withProviderSessionHeader(model, options);
 	if (model.type !== undefined && model.type !== "chat") throw new Error("streamSimple requires a chat model");
 	// Check custom API registry first (extension-provided APIs)
-	const customApiProvider = getCustomApi(model.api);
+	const customApiProvider = isAbliterationRoute(model.provider) ? undefined : getCustomApi(model.api);
 	if (customApiProvider) {
 		return customApiProvider.streamSimple(model, context, options);
 	}
@@ -463,6 +464,11 @@ export function mapOptionsForApi<TApi extends Api>(
 		liveSteering: options?.liveSteering,
 		promptCache: options?.promptCache,
 		maxRetries: options?.maxRetries,
+		recovery: options?.recovery,
+		recoveryOptions: options?.recoveryOptions,
+		onRecoveryStatus: options?.onRecoveryStatus,
+		streamFirstEventTimeoutMs: options?.streamFirstEventTimeoutMs,
+		timeoutMs: options?.timeoutMs,
 		onResponse: options?.onResponse,
 		temperature: options?.temperature,
 		topP: options?.topP,
@@ -483,6 +489,20 @@ export function mapOptionsForApi<TApi extends Api>(
 		onPayload: options?.onPayload,
 		execHandlers: options?.execHandlers,
 	};
+
+	if (isAbliterationRoute(model.provider)) {
+		const routeOptions = {
+			...base,
+			reasoning: options?.reasoning,
+			outputFormat: options?.outputFormat,
+			abliterationWebFetch: options?.abliterationWebFetch,
+			toolChoice:
+				model.api === "anthropic-messages"
+					? mapAnthropicToolChoice(options?.toolChoice)
+					: mapOpenAiToolChoice(options?.toolChoice),
+		};
+		return routeOptions as OptionsForApi<TApi>;
+	}
 
 	switch (model.api) {
 		case "kiro-api":

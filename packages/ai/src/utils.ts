@@ -175,3 +175,10 @@ export function resolveCacheRetention(cacheRetention?: CacheRetention): CacheRet
 export function isAnthropicOAuthToken(key: string): boolean {
 	return key.includes("sk-ant-oat");
 }
+
+export const ANTHROPIC_SUBSCRIPTION_RETIRED =
+	"Claude subscription login has been retired in xcsh. Set ANTHROPIC_API_KEY or use a supported cloud provider.";
+
+export function assertSupportedAnthropicApiKey(apiKey: string): void {
+	if (isAnthropicOAuthToken(apiKey)) throw new Error(ANTHROPIC_SUBSCRIPTION_RETIRED);
+}

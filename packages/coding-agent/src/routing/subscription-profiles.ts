@@ -1,3 +1,4 @@
+import { findAutomaticModel, parseAutomaticModelSelector } from "../config/model-catalog";
 import type { RoutingPoolConfig } from "./types";
 
 export type SubscriptionProfileId = "anthropic" | "google-antigravity" | "openai-codex";
@@ -42,10 +43,10 @@ export const SUBSCRIPTION_ROUTING_PROFILES: Readonly<Record<SubscriptionProfileI
 		id: "anthropic",
 		provider: "anthropic",
 		roles: {
-			smol: "anthropic/claude-haiku-5-5:low",
-			default: "anthropic/claude-sonnet-5-5:medium",
-			slow: "anthropic/claude-opus-5-5:high",
-			plan: "anthropic/claude-opus-5-5:high",
+			smol: "anthropic/latest-haiku:low",
+			default: "anthropic/latest-sonnet:medium",
+			slow: "anthropic/latest-opus:high",
+			plan: "anthropic/latest-opus:high",
 		},
 		pool: ANTHROPIC_POOL,
 	},
@@ -64,9 +65,9 @@ export const SUBSCRIPTION_ROUTING_PROFILES: Readonly<Record<SubscriptionProfileI
 		provider: "openai-codex",
 		roles: {
 			smol: "openai-codex/gpt-6-luna:low",
-			default: "openai-codex/gpt-6.1-sol:medium",
-			slow: "openai-codex/gpt-6.1-sol:high",
-			plan: "openai-codex/gpt-6.1-sol:high",
+			default: "openai-codex/latest-sol:medium",
+			slow: "openai-codex/latest-sol:high",
+			plan: "openai-codex/latest-sol:high",
 		},
 		pool: OPENAI_CODEX_POOL,
 	},
@@ -80,6 +81,7 @@ function modelSelector(roleSelector: string): string {
 export interface ApplySubscriptionProfileResult {
 	applied: boolean;
 	roles: Record<string, string>;
+	resolvedRoles: Record<string, string>;
 	missingModels: string[];
 }
 
@@ -91,29 +93,28 @@ export function applySubscriptionProfileRoles(
 ): ApplySubscriptionProfileResult {
 	const profile = SUBSCRIPTION_ROUTING_PROFILES[profileId];
 	const available = new Set(availableModels);
-	const roles = profileId === "anthropic" ? resolveAnthropicRoles(availableModels, profile.roles) : profile.roles;
-	const missingModels = [
-		...new Set(
-			Object.values(roles)
-				.map(modelSelector)
-				.filter(model => !available.has(model)),
-		),
-	];
-	if (missingModels.length > 0) {
-		return { applied: false, roles: { ...currentRoles }, missingModels };
+	const roles = profile.roles;
+	const describe = (selector: string) => {
+		const slash = selector.indexOf("/");
+		return { provider: selector.slice(0, slash), id: selector.slice(slash + 1) };
+	};
+	const resolvedRoles: Record<string, string> = {};
+	const missing = new Set<string>();
+	for (const [role, value] of Object.entries(roles)) {
+		const selector = modelSelector(value);
+		const matched = parseAutomaticModelSelector(selector)
+			? findAutomaticModel(selector, availableModels, describe)
+			: available.has(selector)
+				? selector
+				: undefined;
+		if (matched) resolvedRoles[role] = matched + value.slice(selector.length);
+		else missing.add(selector);
 	}
-	return { applied: true, roles: { ...currentRoles, ...roles }, missingModels: [] };
-}
-
-function resolveAnthropicRoles(
-	availableModels: readonly string[],
-	fallback: Readonly<Record<"smol" | "default" | "slow" | "plan", string>>,
-): Readonly<Record<"smol" | "default" | "slow" | "plan", string>> {
-	const haiku =
-		availableModels.find(selector => selector === "anthropic/claude-haiku-5-5") ??
-		availableModels.find(selector => /^anthropic\/claude-haiku-5-5-\d{8}$/.test(selector));
-	if (!haiku) return fallback;
-	return { ...fallback, smol: `${haiku}:low` };
+	const missingModels = [...missing];
+	if (missingModels.length > 0) {
+		return { applied: false, roles: { ...currentRoles }, resolvedRoles, missingModels };
+	}
+	return { applied: true, roles: { ...currentRoles, ...roles }, resolvedRoles, missingModels };
 }
 
 export const OPENAI_CODEX_ROUTING_POOL = OPENAI_CODEX_POOL;

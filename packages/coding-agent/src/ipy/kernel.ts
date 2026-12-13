@@ -1,5 +1,4 @@
 import { $env, $flag, isBunTestRuntime, logger, Snowflake } from "@f5-sales-demo/pi-utils";
-import { $ } from "bun";
 import { Settings } from "../config/settings";
 import { htmlToBasicMarkdown } from "../web/scrapers/types";
 import { createCancellationError, getAbortReason, getExecutionCancellationError } from "./cancellation";
@@ -198,14 +197,17 @@ export interface PythonKernelAvailability {
 	reason?: string;
 }
 
-export async function checkPythonKernelAvailability(cwd: string): Promise<PythonKernelAvailability> {
+export async function checkPythonKernelAvailability(
+	cwd: string,
+	signal?: AbortSignal,
+): Promise<PythonKernelAvailability> {
 	if (isBunTestRuntime() || $flag("PI_PYTHON_SKIP_CHECK")) {
 		return { ok: true };
 	}
 
 	const externalConfig = getExternalGatewayConfig();
 	if (externalConfig) {
-		return checkExternalGatewayAvailability(externalConfig);
+		return checkExternalGatewayAvailability(externalConfig, signal);
 	}
 
 	try {
@@ -215,8 +217,18 @@ export async function checkPythonKernelAvailability(cwd: string): Promise<Python
 		const runtime = resolvePythonRuntime(cwd, baseEnv);
 		const checkScript =
 			"import importlib.util,sys;sys.exit(0 if importlib.util.find_spec('kernel_gateway') and importlib.util.find_spec('ipykernel') else 1)";
-		const result = await $`${runtime.pythonPath} -c ${checkScript}`.quiet().nothrow().cwd(cwd).env(runtime.env);
-		if (result.exitCode === 0) {
+		signal?.throwIfAborted();
+		const child = Bun.spawn([runtime.pythonPath, "-c", checkScript], {
+			cwd,
+			env: runtime.env,
+			stdin: "ignore",
+			stdout: "ignore",
+			stderr: "ignore",
+			signal,
+		});
+		const code = await child.exited;
+		signal?.throwIfAborted();
+		if (code === 0) {
 			return { ok: true, pythonPath: runtime.pythonPath };
 		}
 		return {
@@ -230,18 +242,21 @@ export async function checkPythonKernelAvailability(cwd: string): Promise<Python
 	}
 }
 
-async function checkExternalGatewayAvailability(config: ExternalGatewayConfig): Promise<PythonKernelAvailability> {
+async function checkExternalGatewayAvailability(
+	config: ExternalGatewayConfig,
+	signal?: AbortSignal,
+): Promise<PythonKernelAvailability> {
 	try {
 		const headers: Record<string, string> = {};
 		if (config.token) {
 			headers.Authorization = `token ${config.token}`;
 		}
 
-		const controller = new AbortController();
+		const timeout = AbortSignal.timeout(5000);
 
 		const response = await fetch(`${config.url}/api/kernelspecs`, {
 			headers,
-			signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
+			signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
 		});
 
 		if (response.ok) {
@@ -430,6 +445,7 @@ export class PythonKernel {
 			"PythonKernel.start:availabilityCheck",
 			checkPythonKernelAvailability,
 			options.cwd,
+			options.signal,
 		);
 		if (!availability.ok) {
 			throw new Error(availability.reason ?? "Python kernel unavailable");

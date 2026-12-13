@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { createThinkingConfig, Effort, getBundledModel, type Model } from "@f5-sales-demo/pi-ai";
+import {
+	ABLITERATION_ROUTE_IDS,
+	ABLITERATION_ROUTES,
+	createThinkingConfig,
+	Effort,
+	getBundledModel,
+	type Model,
+} from "@f5-sales-demo/pi-ai";
 import {
 	expandFableAlias,
 	expandRoleAlias,
@@ -43,6 +50,59 @@ const mockModels: Model<"anthropic-messages">[] = [
 		maxTokens: 4096,
 	},
 ];
+
+test("rejects explicit and saved retired Abliteration selectors instead of fuzzy matching a current model", () => {
+	const available: Model[] = ABLITERATION_ROUTE_IDS.flatMap(provider =>
+		["abliterated-model-large-v2", "abliterated-model-large-flash"].map(id => ({
+			...mockModels[0],
+			...ABLITERATION_ROUTES[provider],
+			id,
+			name: id,
+			provider,
+		})),
+	);
+	const modelRegistry = { getAll: () => available };
+	for (const cliProvider of ABLITERATION_ROUTE_IDS) {
+		const cliModel = "abliterated-model-large:high";
+		expect(resolveCliModel({ cliProvider, cliModel, modelRegistry })).toMatchObject({
+			model: undefined,
+			error: expect.stringMatching(/retired/i),
+		});
+		expect(resolveCliModel({ cliModel: `${cliProvider}/${cliModel}`, modelRegistry })).toMatchObject({
+			model: undefined,
+			error: expect.stringMatching(/retired/i),
+		});
+		expect(resolveModelRoleValue(`${cliProvider}/${cliModel}`, available)).toMatchObject({
+			model: undefined,
+			warning: expect.stringMatching(/retired/i),
+		});
+	}
+	expect(resolveCliModel({ cliModel: "abliterated-model-large", modelRegistry })).toMatchObject({
+		model: undefined,
+		error: expect.stringMatching(/retired/i),
+	});
+	expect(resolveCliModel({ cliModel: "abliteration/abliterated-model-large-v2:high", modelRegistry })).toMatchObject({
+		model: available[0],
+		thinkingLevel: "high",
+	});
+});
+
+test("resolves the newest available Sol within the requested provider and preserves effort", () => {
+	const sol = (provider: string, id: string): Model => ({ ...mockModels[1], provider, id });
+	const candidates = [
+		sol("litellm", "gpt-6.2-sol"),
+		sol("litellm", "gpt-6.10-sol"),
+		sol("litellm", "gpt-7-astra"),
+		sol("openai-codex", "gpt-7-sol"),
+	];
+	expect(parseModelPattern("litellm/latest-sol:high", candidates)).toMatchObject({
+		model: { id: "gpt-6.10-sol", provider: "litellm" },
+		thinkingLevel: "high",
+		explicitThinkingLevel: true,
+	});
+	expect(parseModelPattern("openai/latest-sol:high", candidates).model).toBeUndefined();
+	expect(parseModelPattern("litellm/gpt-6.2-sol", candidates).model?.id).toBe("gpt-6.2-sol");
+});
 
 const fableModel = getBundledModel("anthropic", "claude-fable-5-1") as Model<"anthropic-messages">;
 
@@ -424,9 +484,9 @@ describe("resolveModelFromString", () => {
 });
 
 describe("restoreModelFromSession", () => {
-	test("falls back from a removed Vertex Gemini 3.7 session to the 3.8 provider default", async () => {
-		const vertexDefault = getBundledModel("google-vertex", "gemini-3.8-flash");
-		if (!vertexDefault) throw new Error("Expected bundled Gemini 3.8 Flash");
+	test("falls back from a removed Vertex Gemini 3.7 session to the Argon provider default", async () => {
+		const vertexDefault = getBundledModel("google-vertex", "gemini-4-argon");
+		if (!vertexDefault) throw new Error("Expected bundled Gemini 4 Argon");
 		const available = [vertexDefault];
 
 		const result = await restoreModelFromSession("google-vertex", "gemini-3.7-flash", undefined, false, {
@@ -438,7 +498,7 @@ describe("restoreModelFromSession", () => {
 
 		expect(result.model).toBe(vertexDefault);
 		expect(result.fallbackMessage).toContain(
-			"Could not restore model google-vertex/gemini-3.7-flash (model no longer exists). Using google-vertex/gemini-3.8-flash.",
+			"Could not restore model google-vertex/gemini-3.7-flash (model no longer exists). Using google-vertex/gemini-4-argon.",
 		);
 	});
 });

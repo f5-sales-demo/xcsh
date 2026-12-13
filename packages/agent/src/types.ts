@@ -24,6 +24,9 @@ export type StreamFn = (
  * Configuration for the agent loop.
  */
 export interface AgentLoopConfig extends SimpleStreamOptions {
+	getRecoveryOptions?: () => import("@f5-sales-demo/pi-ai/utils/recovery").RecoveryOptions;
+	beforeRecoveryRetry?: (message: AssistantMessage) => Promise<void>;
+	getRecoveryModel?: () => { model: Model; reasoning?: SimpleStreamOptions["reasoning"] };
 	model: Model;
 
 	/**
@@ -303,6 +306,8 @@ export interface AgentContext {
  * These events provide fine-grained lifecycle information for messages, turns, and tool executions.
  */
 export type AgentEvent =
+	| { type: "recovery_status"; status: import("@f5-sales-demo/pi-ai/utils/recovery").RecoveryStatus }
+	| { type: "message_recovery"; message: AssistantMessage }
 	// Agent lifecycle
 	| { type: "agent_start" }
 	| { type: "agent_end"; messages: AgentMessage[] }

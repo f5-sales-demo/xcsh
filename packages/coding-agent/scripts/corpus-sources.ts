@@ -25,6 +25,11 @@ interface Release {
 	assets: Array<{ name: string; size: number; digest: string }>;
 }
 type Fetch = (url: string, options?: RequestInit) => Promise<Response>;
+export interface CorpusSelectionOptions {
+	snapshot?: CorpusSources;
+	waitForDocumentation?: boolean;
+	maxPublicationChecks?: number;
+}
 const repositories = {
 	general: "f5-sales-demo/html-to-markdown",
 	provider: "f5-sales-demo/terraform-provider-xcsh",
@@ -40,6 +45,7 @@ function compareVersions(a: Release, b: Release): number {
 export async function resolveCorpusSources(
 	request: Fetch = fetch,
 	pause: (ms: number) => Promise<void> = ms => Bun.sleep(ms),
+	options: CorpusSelectionOptions = {},
 ): Promise<CorpusSources> {
 	const token = process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN;
 	const headers: Record<string, string> = { Accept: "application/vnd.github+json" };
@@ -69,6 +75,8 @@ export async function resolveCorpusSources(
 		throw new Error("corpus discovery pagination exceeded limit");
 	}
 	async function source(repository: string, release: Release | undefined): Promise<CorpusSource> {
+		if (release && (typeof release.tag_name !== "string" || release.draft !== false || release.prerelease !== false))
+			throw new Error("corpus discovery returned an unpublished or invalid release");
 		if (!release) throw new Error(`corpus discovery found no eligible release: ${repository}`);
 		const assets: CorpusSource["assets"] = {};
 		if (!Array.isArray(release.assets) || !release.assets.length) throw new Error("corpus discovery has no assets");
@@ -97,17 +105,82 @@ export async function resolveCorpusSources(
 			assets: Object.fromEntries(Object.entries(assets).sort(([a], [b]) => a.localeCompare(b))),
 		};
 	}
+	if (Object.hasOwn(options, "snapshot")) {
+		if (!options.snapshot || typeof options.snapshot !== "object" || Array.isArray(options.snapshot))
+			throw new Error("Invalid recorded corpus snapshot");
+		if (options.waitForDocumentation) throw new Error("Snapshot verification cannot select latest sources");
+		const pinned = options.snapshot;
+		const expectedRepositories = {
+			general: repositories.general,
+			provider: repositories.provider,
+			terraform: repositories.provider,
+			api: repositories.api,
+		};
+		for (const family of ["general", "provider", "terraform", "api"] as const) {
+			const item = pinned[family];
+			if (!item || item.repository !== expectedRepositories[family] || typeof item.tag !== "string")
+				throw new Error("Invalid recorded corpus source identity");
+			if (family !== "general" && item.acceptance !== "immutable")
+				throw new Error("Recorded provider, documentation and API sources must be immutable");
+		}
+		if (
+			!/^content-\d{8}T\d{6}Z$/.test(pinned.general.tag) ||
+			!stable.test(pinned.provider.tag) ||
+			!stable.test(pinned.api.tag) ||
+			pinned.terraform.tag !== `documentation-${pinned.provider.tag}`
+		)
+			throw new Error("Recorded corpus source families do not match");
+		async function recorded(item: CorpusSource): Promise<CorpusSource> {
+			const release = (await json(
+				`https://api.github.com/repos/${item.repository}/releases/tags/${encodeURIComponent(item.tag)}`,
+			)) as Release;
+			if (!release || release.tag_name !== item.tag) throw new Error("Recorded corpus release tag changed");
+			return source(item.repository, release);
+		}
+		const general = await recorded(pinned.general);
+		if (pinned.general.enrichment) {
+			if (
+				pinned.general.enrichment.repository !== repositories.general ||
+				pinned.general.enrichment.tag !== pinned.general.tag.replace(/^content-/, "enrichment-")
+			)
+				throw new Error("Recorded enrichment source does not match content");
+			general.enrichment = await recorded(pinned.general.enrichment);
+		}
+		const verified: CorpusSources = {
+			general,
+			provider: await recorded(pinned.provider),
+			terraform: await recorded(pinned.terraform),
+			api: await recorded(pinned.api),
+		};
+		if (canonical(pinned) !== canonical(verified))
+			throw new Error("Recorded corpus release bytes or identity changed");
+		return verified;
+	}
 	const generalInventory = await inventory(repositories.general);
 	const general = generalInventory
 		.filter(r => /^content-\d{8}T\d{6}Z$/.test(r.tag_name))
 		.sort((a, b) => a.tag_name.localeCompare(b.tag_name))
 		.at(-1);
-	const providers = await inventory(repositories.provider);
-	const provider = providers
+	let providers = await inventory(repositories.provider);
+	let provider = providers
 		.filter(r => stable.test(r.tag_name))
 		.sort(compareVersions)
 		.at(-1);
-	const documentation = providers.find(r => r.tag_name === `documentation-${provider?.tag_name}`);
+	let documentation = providers.find(r => r.tag_name === `documentation-${provider?.tag_name}`);
+	if (!documentation && options.waitForDocumentation) {
+		const checks = options.maxPublicationChecks ?? 18;
+		if (!Number.isInteger(checks) || checks < 1 || checks > 60)
+			throw new Error("Invalid documentation publication check limit");
+		for (let check = 1; !documentation && check < checks; check++) {
+			await pause(10_000);
+			providers = await inventory(repositories.provider);
+			provider = providers
+				.filter(r => stable.test(r.tag_name))
+				.sort(compareVersions)
+				.at(-1);
+			documentation = providers.find(r => r.tag_name === `documentation-${provider?.tag_name}`);
+		}
+	}
 	if (!documentation) throw new Error("latest provider has no matching documentation release");
 	const api = (await inventory(repositories.api))
 		.filter(r => stable.test(r.tag_name))
@@ -156,23 +229,41 @@ export function assertFreshPublicCitationSources(sources: CorpusSources, citatio
 			);
 	}
 }
-export async function requireFreshCorpusSources(): Promise<CorpusSources> {
-	const built = JSON.parse(
+async function readRecordedCorpusSources(): Promise<CorpusSources> {
+	return JSON.parse(
 		await readFile(path.join(import.meta.dir, "../../../tools/corpus-sources.json"), "utf8"),
 	) as CorpusSources;
-	const latest = await resolveCorpusSources();
-	assertFreshCorpusSources(built, latest);
+}
+async function requireSourceRecords(sources: CorpusSources): Promise<CorpusSources> {
 	for (const [family, file] of [
 		["general", "documentation-release.json"],
 		["terraform", "terraform-documentation-release.json"],
 		["api", "spec-release.json"],
 	] as const) {
 		assertSourceRecord(
-			latest[family],
+			sources[family],
 			JSON.parse(await readFile(path.join(import.meta.dir, "../../../tools", file), "utf8")),
 		);
 	}
-	return latest;
+	return sources;
+}
+/** Explicit live selection check; a newer release still makes the recorded snapshot stale. */
+export async function requireFreshCorpusSources(): Promise<CorpusSources> {
+	const built = await readRecordedCorpusSources();
+	const latest = await resolveCorpusSources();
+	assertFreshCorpusSources(built, latest);
+	return requireSourceRecords(latest);
+}
+/** Reproduce a reviewed snapshot without replacing it with newer releases mid-build. */
+export async function requireVerifiedCorpusSources(): Promise<CorpusSources> {
+	const built = await readRecordedCorpusSources();
+	const verified = await resolveCorpusSources(fetch, ms => Bun.sleep(ms), { snapshot: built });
+	return requireSourceRecords(verified);
+}
+export async function requireVerifiedPublicCitationSources(): Promise<CorpusSources> {
+	const sources = await requireVerifiedCorpusSources();
+	assertFreshPublicCitationSources(sources, PUBLIC_CITATION_SOURCES);
+	return sources;
 }
 /** Snapshot preparation stays available when derived citations need regeneration. */
 export async function requireFreshPublicCitationSources(): Promise<CorpusSources> {

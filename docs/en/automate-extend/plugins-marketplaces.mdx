@@ -16,6 +16,10 @@ Disabled marketplaces do not participate in discovery, installation, refresh, up
 
 The built-in marketplace cannot be removed because xcsh reconciles its canonical name and source on startup. Disable it instead. Custom marketplaces remain removable.
 
+Open `/plugins` and type a name to search installed and available plugins. Use ↑ or ↓ to focus the results. ← and → or Shift+Tab and Tab cycle through All, Recommended and Updates while preserving the query. In the search field, ← and → move the text cursor.
+
+The selected row shows its setup effects and dependencies. Enter installs the plugin in user scope and starts setup. For catalogs without setup effects, xcsh shows the installed plan for review. After an interruption, select **Finish setup**. F2 opens **Details** with commands, project installation when available, and scoped uninstall.
+
 ## How do I inspect before installing?
 
 Run `xcsh plugin discover` or the marketplace action shown by `xcsh plugin --help`. Review the package source, version, requested features, and install scope.

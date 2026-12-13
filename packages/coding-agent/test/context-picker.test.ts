@@ -22,9 +22,26 @@ describe("context picker", () => {
 		const picker = new ContextPicker(choices, { name: "demo", source: "global" }, value => {
 			result = value;
 		});
-		expect(picker.render(80).join("\n")).not.toContain("synthetic-private");
+		const frame = Bun.stripANSI(picker.render(100).join("\n"));
+		expect(frame).not.toContain("synthetic-private");
+		expect(frame.match(/https:\/\/global\.example\.test/g)).toHaveLength(1);
+		expect(frame).toContain("namespace global");
 		picker.handleInput("\r");
 		expect(result).toEqual({ target: { name: "demo", source: "global" }, action: "activate" });
+	});
+	it("marks the historical source without moving the current focus", () => {
+		let result: unknown;
+		const picker = new ContextPicker(choices, null, value => {
+			result = value;
+		});
+		const before = picker.state;
+		picker.setSuggestedTarget({ name: "demo", source: "global" });
+		const output = Bun.stripANSI(picker.render(120).join("\n"));
+		expect(output).toContain("demo · Global · From an earlier session");
+		expect(output).not.toContain("demo · Project · From an earlier session");
+		expect(picker.state).toEqual(before);
+		picker.handleInput("\r");
+		expect(result).toEqual({ target: { name: "demo", source: "local" }, action: "activate" });
 	});
 	it("filters endpoint, retains identity across refresh, and opens actions", () => {
 		let result: unknown;
@@ -51,6 +68,12 @@ describe("context picker", () => {
 		expect(lines.length).toBeLessThanOrEqual(height);
 		for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(width);
 	});
+	it("opens an empty picker on the create action", () => {
+		const picker = new ContextPicker([], null, () => {});
+		const lines = Bun.stripANSI(picker.render(80).join("\n")).split("\n");
+		expect(lines.some(line => line.includes("Create profile"))).toBe(true);
+		expect(lines.some(line => line.includes("No saved"))).toBe(false);
+	});
 	it("empty results offer creation and clearing; unavailable targets cannot activate", () => {
 		let result: unknown;
 		const picker = new ContextPicker(
@@ -65,7 +88,7 @@ describe("context picker", () => {
 		expect(Bun.stripANSI(picker.render(80).join("\n"))).toContain("Upgrade required");
 		picker.handleInput("missing");
 		const text = Bun.stripANSI(picker.render(80).join("\n"));
-		expect(text).toContain("Create context");
+		expect(text).toContain("Create profile");
 		expect(text).toContain("Clear search");
 	});
 });

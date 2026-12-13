@@ -25,6 +25,8 @@ import {
 	shortHash,
 } from "../utils/mistral-compat";
 import { headersToRecord, sanitizeSurrogates } from "../utils/operation-http";
+import { recoveryFetch } from "../utils/provider-retry";
+import { attachRecoveryFailure } from "../utils/recovery";
 import { transformMessages } from "./transform-messages";
 
 const MISTRAL_TOOL_CALL_ID_LENGTH = 9;
@@ -172,6 +174,7 @@ export const stream: StreamFunction<"mistral-conversations"> = (
 				// partialArgs is only a streaming scratch buffer; never persist it.
 				delete (block as { partialArgs?: string }).partialArgs;
 			}
+			attachRecoveryFailure(output, error);
 			output.stopReason = options?.signal?.aborted ? "aborted" : "error";
 			output.errorMessage = formatMistralError(error);
 			stream.push({ type: "error", reason: output.stopReason, error: output });
@@ -280,7 +283,7 @@ async function requestMistralStream(
 	const headers = buildMistralHeaders(model, apiKey, options);
 	const timeoutSignal = AbortSignal.timeout(options?.timeoutMs ?? 60_000);
 	const signal = options?.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
-	const response = await (options?.fetch ?? globalThis.fetch)(url, {
+	const response = await recoveryFetch(options)(url, {
 		method: "POST",
 		headers,
 		body: JSON.stringify(toMistralWirePayload(payload)),

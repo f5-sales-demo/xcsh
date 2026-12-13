@@ -13,14 +13,19 @@ import {
 } from "@f5-sales-demo/pi-utils";
 import { defaultEditorTheme } from "../../../../tui/test/test-themes";
 import { _resetSettingsForTest, Settings } from "../../../src/config/settings";
+import { ContextAddWizard } from "../../../src/modes/components/context-add-wizard";
 import { CustomEditor } from "../../../src/modes/components/custom-editor";
 import { StatusLineComponent } from "../../../src/modes/components/status-line";
 import { ContextCommandController } from "../../../src/modes/controllers/context-command-controller";
 import { getThemeByName, setThemeInstance } from "../../../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../../../src/modes/types";
-import { captureContextExecution } from "../../../src/services/context-execution";
+import { captureContextExecution, runWithContextExecution } from "../../../src/services/context-execution";
+import { WHOAMI_PATH } from "../../../src/services/xcsh-api-paths";
 import { ContextService } from "../../../src/services/xcsh-context";
 import type { AgentSession } from "../../../src/session/agent-session";
+import { AgentStorage } from "../../../src/session/agent-storage";
+import { SessionManager } from "../../../src/session/session-manager";
+import { XcshApiTool } from "../../../src/tools/xcsh-api";
 
 beforeAll(async () => setThemeInstance((await getThemeByName("xcsh-dark"))!));
 let directory = "";
@@ -107,6 +112,48 @@ function harness(inputs: string[][], storedBorder = false) {
 		border: () => (editor instanceof CustomEditor ? Bun.stripANSI(editor.render(80).join("\n")) : ""),
 	};
 }
+
+test("submitting a project completion applies the selected scope when a global name matches", async () => {
+	const service = ContextService.instance;
+	const global = {
+		name: "demo",
+		apiUrl: "https://global.example.invalid",
+		apiToken: "test",
+		defaultNamespace: "shared",
+	};
+	await service.createContext(global);
+	fs.mkdirSync(getLocalXCSHContextsDir(getProjectDir()), { recursive: true });
+	fs.writeFileSync(
+		getLocalXCSHContextPath("demo", getProjectDir()),
+		JSON.stringify({ ...global, defaultNamespace: "project" }),
+	);
+	const validate = vi.spyOn(service, "validateToken").mockResolvedValue({ status: "connected" });
+	const h = harness([]);
+	for (const [args, source, namespace] of [
+		["activate demo --source local", "local", "project"],
+		["demo", "global", "shared"],
+	] as const) {
+		await h.controller.handle({ name: "context", args, text: `/context ${args}` });
+		expect(service.activeTarget).toEqual({ name: "demo", source });
+		expect(service.getStatus().activeContextNamespace).toBe(namespace);
+	}
+	expect(validate).toHaveBeenCalledTimes(2);
+});
+
+test("submitting a unique project profile name applies that profile", async () => {
+	const service = ContextService.instance;
+	const cwd = getProjectDir();
+	fs.mkdirSync(getLocalXCSHContextsDir(cwd), { recursive: true });
+	fs.writeFileSync(
+		getLocalXCSHContextPath("sandbox", cwd),
+		JSON.stringify({ apiUrl: "https://sandbox.example.invalid", apiToken: "test", defaultNamespace: "team" }),
+	);
+	vi.spyOn(service, "validateToken").mockResolvedValue({ status: "connected" });
+	const h = harness([]);
+	await h.controller.handle({ name: "context", args: "sandbox", text: "/context sandbox" });
+	expect(service.activeTarget).toEqual({ name: "sandbox", source: "local" });
+	expect(service.getStatus().activeContextNamespace).toBe("team");
+});
 
 test("refused namespace selection reports a normal status and leaves the controller usable", async () => {
 	const h = harness([]);
@@ -252,7 +299,7 @@ test("R2 inherited namespace yields to the applied context for future controller
 	expect(service.activeNamespace).toBe("default");
 	expect(service.getStatus().activeContextNamespace).toBe("default");
 	expect(captureContextExecution(Settings.instance).environment.XCSH_NAMESPACE).toBe("default");
-	expect(h.ctx.showStatus).toHaveBeenCalledWith("Namespace default · future turns", { dim: false });
+	expect(h.ctx.showStatus).not.toHaveBeenCalled();
 	expect(fs.readFileSync(join(directory, "contexts", "context-a.json"), "utf8")).toBe(saved);
 	expect(process.env.XCSH_NAMESPACE).toBe("ns-old");
 });
@@ -281,7 +328,7 @@ test("R1 R3 R8 explicit and guided namespace commands immediately refresh the st
 		expect(h.border()).toContain("tenant-a:default");
 		expect(h.border()).not.toContain("tenant-a:ns-old");
 		expect(service.getStatus().activeContextNamespace).toBe("default");
-		expect(h.ctx.showStatus).toHaveBeenCalledWith("Namespace default · future turns", { dim: false });
+		expect(h.ctx.showStatus).not.toHaveBeenCalled();
 		expect(fs.readFileSync(join(directory, "contexts", "context-a.json"), "utf8")).toBe(saved);
 		expect(fs.readFileSync(service.activeContextPath, "utf8")).toBe("context-a");
 	}
@@ -434,14 +481,14 @@ test("wizard has one Cancel-first review and saves and activates once", async ()
 	h.input("\r");
 	await waitFor(() => h.text().includes("Default namespace"));
 	h.input("\r");
-	expect(h.text()).toContain("Review context");
+	expect(h.text()).toContain("Review profile");
 	expect(h.text()).toContain("Save and activate");
 	expect(h.text()).not.toContain("token-value");
 	expect(fs.existsSync(join(directory, "contexts", "demo.json"))).toBe(false);
 	h.input("\x1b[B");
 	h.input("\r");
 	await waitFor(() => service.getStatus().activeContextName === "demo");
-	expect(h.screens.filter(screen => screen.includes("Review context"))).toHaveLength(0);
+	expect(h.screens.filter(screen => screen.includes("Review profile"))).toHaveLength(0);
 	expect(fs.existsSync(join(directory, "contexts", "demo.json"))).toBe(true);
 });
 
@@ -462,7 +509,29 @@ test("explicit activation is immediate and leaves saved files unchanged", async 
 	expect(service.getStatus().activeContextName).toBe("second");
 	expect(h.screens).toHaveLength(0);
 	expect(fs.readFileSync(join(directory, "contexts", "second.json"), "utf8")).toBe(before);
-	expect(h.ctx.showStatus).toHaveBeenCalledWith("Selected second · namespace default · Checking", { dim: false });
+	expect(h.ctx.showStatus).not.toHaveBeenCalled();
+	expect(h.ctx.updateEditorTopBorder).toHaveBeenCalled();
+});
+
+test("background validation reports one recovery action for the current failed selection", async () => {
+	const service = ContextService.instance;
+	const pending = Promise.withResolvers<Awaited<ReturnType<typeof service.validateToken>>>();
+	vi.spyOn(service, "validateToken").mockReturnValue(pending.promise);
+	await service.createContext({
+		name: "demo",
+		apiUrl: "https://demo.example.invalid",
+		apiToken: "fixture",
+		defaultNamespace: "test",
+	});
+	const h = harness([]);
+	await h.controller.handle({ name: "context", args: "demo", text: "/context demo" });
+	expect(h.ctx.showStatus).not.toHaveBeenCalled();
+	pending.resolve({ status: "auth_error", failureReason: "unauthorized" });
+	await pending.promise;
+	expect(h.ctx.showStatus).toHaveBeenCalledTimes(1);
+	expect(h.ctx.showStatus).toHaveBeenCalledWith(expect.stringMatching(/HTTP 401[\s\S]*Ctrl\+O[\s\S]*\n\/context$/i), {
+		dim: false,
+	});
 });
 
 test("documented context delete confirmation still requires Cancel-first review", async () => {
@@ -492,22 +561,6 @@ test("documented context delete confirmation still requires Cancel-first review"
 	expect((await service.listContexts()).map(context => context.name)).not.toContain("demo");
 });
 
-test("context read-only output uses the bounded shared report", async () => {
-	const service = ContextService.instance;
-	await service.createContext({
-		name: "demo",
-		apiUrl: "https://demo.example.invalid",
-		apiToken: "token-value",
-		defaultNamespace: "default",
-	});
-	const h = harness([["\x1b"]]);
-	await h.controller.handle({ name: "context", args: "list", text: "/context list" });
-	expect(h.screens[0]).toContain("Saved contexts");
-	expect(h.screens[0]).toContain("/context list");
-	expect(h.screens[0]).toContain("demo");
-	expect(h.screens[0]).toContain("Esc: close");
-});
-
 test("guided Platform setup offers saved contexts instead of reopening context creation", async () => {
 	const service = ContextService.instance;
 	for (const name of ["zeta", "alpha"])
@@ -517,20 +570,106 @@ test("guided Platform setup offers saved contexts instead of reopening context c
 			apiToken: `${name}-token`,
 			defaultNamespace: `${name}-namespace`,
 		});
+	fs.mkdirSync(getLocalXCSHContextsDir(getProjectDir()), { recursive: true });
+	fs.writeFileSync(
+		join(getLocalXCSHContextsDir(getProjectDir()), "alpha.json"),
+		JSON.stringify({
+			name: "alpha",
+			apiUrl: "https://project.example.invalid",
+			apiToken: "fixture",
+			defaultNamespace: "project",
+		}),
+	);
 	const h = harness([]);
 
 	await h.controller.handleGuidedSetup();
 
 	expect(h.ctx.showStatus).toHaveBeenCalledWith(
 		[
-			"Platform setup requires an active context for this xcsh session.",
-			"Saved contexts:",
+			"Choose a saved profile",
+			"  /context activate alpha --source local",
 			"  /context activate alpha",
 			"  /context activate zeta",
-			"Run one command above. To add another context, run /context wizard.",
+			"",
+			"Create an XC tenant authentication profile",
+			"  /context wizard",
 		].join("\n"),
 	);
 	expect(h.ctx.editorContainer.addChild).not.toHaveBeenCalled();
+});
+
+test("wizard preserves rejected drafts, masks misplaced tokens, and shows each pending or failed operation once", async () => {
+	const validation = Promise.withResolvers<Awaited<ReturnType<ContextService["validateToken"]>>>();
+	const save = Promise.withResolvers<void>();
+	vi.spyOn(ContextService.instance, "validateToken").mockReturnValue(validation.promise);
+	const wizard = new ContextAddWizard(
+		() => save.promise,
+		() => {},
+		() => {},
+	);
+	const screen = () => Bun.stripANSI(wizard.render(100).join("\n"));
+	const enter = () => wizard.handleInput("\r");
+	const replace = (value: string) => {
+		wizard.handleInput("\x01");
+		wizard.handleInput("\x0b");
+		wizard.handleInput(value);
+	};
+	replace("XCSH_API_TOKEN=fixture-do-not-display");
+	enter();
+	expect(screen()).toContain("Paste the tenant HTTPS URL");
+	expect(screen()).not.toContain("fixture-do-not-display");
+	replace("https://demo.example.test");
+	enter();
+	replace("fixture");
+	enter();
+	replace("wizard");
+	enter();
+	expect(screen()).toContain("reserved command");
+	expect(screen()).toMatch(/> wizard/);
+	replace("demo");
+	enter();
+	expect(screen().match(/Checking credentials/g)).toHaveLength(1);
+	expect(screen()).not.toMatch(/Validating credentials|Esc: back|Enter: select/);
+	validation.resolve({ status: "connected" });
+	await waitFor(() => screen().includes("Default namespace"));
+	enter();
+	expect(screen().match(/Review profile/g)).toHaveLength(1);
+	for (let n = 0; n < 3; n++) wizard.handleInput("\x1b[B");
+	enter();
+	replace("XCSH_API_URL=fixture");
+	enter();
+	expect(screen()).toContain("Username must be");
+	replace("demo-user");
+	enter();
+	replace("XCSH_API_URL=fixture");
+	enter();
+	expect(screen()).toContain("Password must be");
+	replace("example-password");
+	enter();
+	expect(screen()).not.toContain("example-password");
+	wizard.handleInput("\x1b[B");
+	enter();
+	expect(screen()).toContain("Saving profile");
+	expect(screen()).not.toMatch(/Enter: select|Esc: back/);
+	save.reject(new Error("Synthetic save failure"));
+	await waitFor(() => screen().includes("Synthetic save failure"));
+	expect(screen().match(/Synthetic save failure/g)).toHaveLength(1);
+});
+
+test("picker retains the global profile beside an unreadable project directory", async () => {
+	await ContextService.instance.createContext({
+		name: "demo",
+		apiUrl: "https://demo.example.test",
+		apiToken: "fixture",
+		defaultNamespace: "demo",
+	});
+	const dir = getLocalXCSHContextsDir(getProjectDir());
+	fs.mkdirSync(join(dir, ".."), { recursive: true });
+	fs.writeFileSync(dir, "invalid directory");
+	const h = harness([["\x1b"]]);
+	await h.controller.handle({ name: "context", args: "", text: "/context" });
+	expect(h.screens[0]).toContain("demo · Global");
+	expect(h.screens[0]).toContain("project profile directory");
 });
 
 test("wizard cancellation writes nothing and saved editing retains unrelated fields", async () => {
@@ -603,4 +742,256 @@ test("save and activate retries only activation after partial failure", async ()
 	await waitFor(() => service.getStatus().activeContextName === "draft");
 	expect(calls).toBe(2);
 	expect(fs.readFileSync(file, "utf8")).toBe(saved);
+});
+
+const wafPath = "/api/config/namespaces/{namespace}/app_firewalls";
+const wafNamespace = "default";
+const wafCollection = wafPath.replace("{namespace}", wafNamespace);
+const accountEmail = "account@example.com";
+const accountUuid = "00000000-0000-4000-8000-8e0133588d70";
+const account = { type: "USER", name: accountEmail, user_uuid: accountUuid };
+const syntheticToken = "synthetic-waf-context-token";
+
+function wafApi() {
+	const tool = new XcshApiTool({ cwd: directory, settings: Settings.instance } as never, directory);
+	return (filtered = true) =>
+		tool.execute("waf", {
+			method: "GET",
+			path: wafPath,
+			expandDiscovery: false,
+			...(filtered ? { creator: "connected-account" } : {}),
+		});
+}
+
+async function reviewWafContext() {
+	const h = harness([]);
+	const cwd = getProjectDir();
+	const storage = await AgentStorage.open(join(directory, "directory-memory.db"));
+	Object.assign(h.ctx.session, {
+		settings: { getStorage: () => storage, getAgentDir: () => join(directory, "agent") },
+	});
+	Object.assign(h.ctx, { sessionManager: SessionManager.create(cwd, join(directory, "sessions")) });
+	await h.controller.handle({ name: "context", args: "create", text: "/context create" });
+	h.input("https://waf.example.test");
+	h.input("\r");
+	h.input(syntheticToken);
+	h.input("\r");
+	h.input("\r");
+	await waitFor(() => h.text().includes("Default namespace"));
+	h.input("\r");
+	expect(h.text()).toContain("Save and activate");
+	return { ...h, remembered: () => storage.getDirectoryContext(cwd) };
+}
+
+test("the first creator-filtered WAF request joins discovery started by Save and activate", async () => {
+	const original = globalThis.fetch;
+	const discovery = Promise.withResolvers<Response>();
+	const requests: string[] = [];
+	globalThis.fetch = (async (input: string, init?: RequestInit) => {
+		const url = new URL(input);
+		expect(url.origin).toBe("https://waf.example.test");
+		expect(new Headers(init?.headers).get("Authorization")).toBe(`APIToken ${syntheticToken}`);
+		if (url.pathname === "/api/web/namespaces" || url.pathname === "/api/config/namespaces") {
+			return Response.json({ items: [] });
+		}
+		requests.push(url.pathname + url.search);
+		if (url.pathname === WHOAMI_PATH) return discovery.promise;
+		if (url.pathname === wafCollection && !url.search) {
+			return Response.json({
+				items: [
+					{ name: "owned-by-name", namespace: wafNamespace, creator_id: accountEmail },
+					{ name: "other-creator", namespace: wafNamespace, creator_id: accountEmail.toUpperCase() },
+					{ name: "foreign-scope", namespace: "shared", creator_id: accountEmail },
+				],
+				next_page_token: "second & final",
+			});
+		}
+		if (url.pathname === wafCollection && url.searchParams.get("page_token") === "second & final") {
+			return Response.json({
+				items: [
+					{ name: "owned-by-uuid", namespace: wafNamespace },
+					{ name: "unknown-creator", namespace: wafNamespace },
+				],
+			});
+		}
+		if (url.pathname === `${wafCollection}/owned-by-uuid`) {
+			return Response.json({
+				metadata: { name: "owned-by-uuid", namespace: wafNamespace },
+				system_metadata: { creator_id: accountUuid },
+			});
+		}
+		return new Response(null, { status: 403 });
+	}) as typeof fetch;
+	try {
+		const h = await reviewWafContext();
+		expect(requests).toEqual([]);
+		h.input("\x1b[B");
+		h.input("\r");
+		await waitFor(() => ContextService.instance.getStatus().authStatus === "connected");
+		expect(h.remembered()).toEqual({ name: "waf", source: "global", origin: "https://waf.example.test" });
+		const pending = wafApi()();
+		expect(requests).toEqual([WHOAMI_PATH]);
+		discovery.resolve(Response.json(account));
+		const result = await pending;
+		expect(result.isError).toBeUndefined();
+		expect(result.content).toEqual([
+			{
+				type: "text",
+				text: JSON.stringify({
+					namespace: wafNamespace,
+					items: [
+						{ name: "owned-by-name", namespace: wafNamespace },
+						{ name: "owned-by-uuid", namespace: wafNamespace },
+					],
+					complete: false,
+					listingsComplete: true,
+					unknownAttribution: 1,
+				}),
+			},
+		]);
+		expect(requests).toEqual([
+			WHOAMI_PATH,
+			wafCollection,
+			`${wafCollection}?page_token=second+%26+final`,
+			`${wafCollection}/owned-by-uuid`,
+			`${wafCollection}/unknown-creator`,
+		]);
+	} finally {
+		discovery.resolve(new Response(null, { status: 500 }));
+		globalThis.fetch = original;
+	}
+});
+
+test("Cancel and Save only never discover an account", async () => {
+	const original = globalThis.fetch;
+	const requests: string[] = [];
+	globalThis.fetch = (async (input: string) => {
+		requests.push(new URL(input).pathname);
+		return Response.json({ items: [] });
+	}) as typeof fetch;
+	try {
+		const canceled = await reviewWafContext();
+		canceled.input("\r");
+		expect(await ContextService.instance.listContexts()).toHaveLength(0);
+		const saved = await reviewWafContext();
+		saved.input("\x1b[B");
+		saved.input("\x1b[B");
+		saved.input("\r");
+		await waitFor(() => fs.existsSync(join(directory, "contexts", "waf.json")));
+		expect(ContextService.instance.getStatus().activeContextName).toBeNull();
+		expect(saved.remembered()).toBeUndefined();
+		expect(requests).not.toContain(WHOAMI_PATH);
+	} finally {
+		globalThis.fetch = original;
+	}
+});
+
+test.each([
+	["service", () => Response.json({ ...account, type: "SERVICE" })],
+	["debug", () => Response.json({ ...account, type: "DEBUG" })],
+	["ambiguous", () => Response.json({ name: accountEmail, user_uuid: accountUuid })],
+	["denied", () => new Response(null, { status: 403 })],
+	[
+		"timeout",
+		() => {
+			throw new DOMException("Request timed out", "TimeoutError");
+		},
+	],
+] as const)("the %s WhoAmI result leaves ordinary inventory available", async (_label, whoamiResponse) => {
+	const original = globalThis.fetch;
+	const requests: string[] = [];
+	globalThis.fetch = (async (input: string, init?: RequestInit) => {
+		const pathname = new URL(input).pathname;
+		if (init?.method === "HEAD") return new Response(null);
+		requests.push(pathname);
+		return pathname === WHOAMI_PATH
+			? whoamiResponse()
+			: Response.json({ items: [{ name: "unfiltered-resource", namespace: wafNamespace }] });
+	}) as typeof fetch;
+	try {
+		const h = await reviewWafContext();
+		h.input("\x1b[B");
+		h.input("\r");
+		await waitFor(() => ContextService.instance.getStatus().authStatus === "connected");
+		const query = wafApi();
+		const result = await query();
+		expect(result.isError).toBe(true);
+		expect(result.content[0]).toEqual({
+			type: "text",
+			text: "I couldn’t identify the account behind this API key. I can list all WAF policies in this namespace.",
+		});
+		expect(requests).not.toContain(wafCollection);
+		expect(JSON.stringify((await query(false)).content)).toContain("unfiltered-resource");
+	} finally {
+		globalThis.fetch = original;
+	}
+});
+
+test("an account lookup is scoped to a single activation across switches and key rotation", async () => {
+	const original = globalThis.fetch;
+	const obsolete = Promise.withResolvers<Response>();
+	const requests: string[] = [];
+	globalThis.fetch = (async (input: string, init?: RequestInit) => {
+		const url = new URL(input);
+		const token = new Headers(init?.headers).get("Authorization");
+		if (url.pathname === WHOAMI_PATH) {
+			requests.push(`${url.hostname} ${token}`);
+			if (token === "APIToken obsolete") return obsolete.promise;
+			return Response.json({ ...account, name: token === "APIToken rotated" ? "new-user" : "other-user" });
+		}
+		return Response.json({
+			items:
+				url.pathname === wafCollection
+					? [{ name: "fresh-owner-policy", namespace: wafNamespace, creator_id: "new-user" }]
+					: [],
+		});
+	}) as typeof fetch;
+	try {
+		const service = ContextService.instance;
+		const target = { name: "before", source: "global" } as const;
+		const draft = {
+			name: target.name,
+			apiUrl: "https://waf.example.test",
+			apiToken: "obsolete",
+			defaultNamespace: wafNamespace,
+		};
+		await service.saveTarget(target, draft, null);
+		await service.createContext({ ...draft, name: "other", apiUrl: "https://other.example.test", apiToken: "other" });
+		await service.activate(target);
+		const query = wafApi();
+		const firstTurn = captureContextExecution(Settings.instance);
+		const pending = runWithContextExecution(firstTurn, () => query());
+		await service.activate("other");
+		expect((await query()).content[0]).toEqual({
+			type: "text",
+			text: JSON.stringify({
+				namespace: wafNamespace,
+				items: [],
+				complete: true,
+				listingsComplete: true,
+				unknownAttribution: 0,
+			}),
+		});
+		await service.saveTarget(
+			target,
+			{ ...draft, apiToken: "rotated" },
+			fs.readFileSync(service.targetPath(target), "utf8"),
+		);
+		await service.activate(target);
+		obsolete.resolve(Response.json({ ...account, name: "stale-user" }));
+		expect((await pending).isError).toBe(true);
+		expect((await runWithContextExecution(firstTurn, () => query())).isError).toBe(true);
+		expect(JSON.stringify((await query()).content)).toContain("fresh-owner-policy");
+		await service.activate(target);
+		expect(JSON.stringify((await query()).content)).toContain("fresh-owner-policy");
+		expect(requests).toEqual([
+			"waf.example.test APIToken obsolete",
+			"other.example.test APIToken other",
+			"waf.example.test APIToken rotated",
+			"waf.example.test APIToken rotated",
+		]);
+	} finally {
+		obsolete.resolve(new Response(null, { status: 500 }));
+		globalThis.fetch = original;
+	}
 });

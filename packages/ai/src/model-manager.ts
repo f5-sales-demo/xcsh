@@ -1,6 +1,7 @@
 import { readModelCache, writeModelCache } from "./model-cache";
 import { applyGeneratedModelPolicies, enrichModelThinking } from "./model-thinking";
 import { type GeneratedProvider, getBundledModels } from "./models";
+import { isRetiredAbliterationModel } from "./providers/abliteration";
 import type { Api, Model, Provider } from "./types";
 import { isRecord } from "./utils";
 
@@ -298,7 +299,7 @@ function normalizeModelList<TApi extends Api>(value: unknown): Model<TApi>[] {
 	}
 	const models: Model<TApi>[] = [];
 	for (const item of value) {
-		if (isModelLike(item)) {
+		if (isModelLike(item) && !isRetiredAbliterationModel(item)) {
 			const model = enrichModelThinking({ ...item } as Model<TApi>);
 			const normalized = [model];
 			applyGeneratedModelPolicies(normalized, { preserveDiscoveredThinking: true });

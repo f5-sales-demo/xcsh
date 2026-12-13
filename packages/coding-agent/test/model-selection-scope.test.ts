@@ -93,11 +93,12 @@ test("printable r begins a global search instead of applying a hidden role short
 
 test("provider navigation renders while startup discovery is still pending", async () => {
 	const pending = new Promise<void>(() => {});
+	const secondModel = getBundledModel("openai", "gpt-5")!;
 	const registry = {
-		getAll: () => [model],
-		getAvailable: () => [model],
+		getAll: () => [model, secondModel],
+		getAvailable: () => [model, secondModel],
 		getError: () => undefined,
-		getProviderInventory: () => ["anthropic"],
+		getProviderInventory: () => ["anthropic", "openai"],
 		getProviderDiscoveryState: () => undefined,
 		awaitBackgroundRefresh: () => pending,
 		refreshProvider: () => pending,

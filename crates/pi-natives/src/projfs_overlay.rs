@@ -685,7 +685,7 @@ mod imp {
 
 	fn to_basic_info(metadata: &fs::Metadata) -> PRJ_FILE_BASIC_INFO {
 		PRJ_FILE_BASIC_INFO {
-			IsDirectory: metadata.is_dir(),
+			IsDirectory: u8::from(metadata.is_dir()),
 			FileSize: metadata.file_size() as i64,
 			CreationTime: metadata.creation_time() as i64,
 			LastAccessTime: metadata.last_access_time() as i64,

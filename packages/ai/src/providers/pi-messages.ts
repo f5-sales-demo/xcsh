@@ -1,3 +1,5 @@
+import { recoveryFetch } from "../utils/provider-retry";
+import { attachRecoveryFailure } from "../utils/recovery";
 /**
  * pi-messages API implementation.
  *
@@ -384,7 +386,7 @@ export const stream: StreamFunction<"pi-messages"> = (
 				payload = nextPayload;
 			}
 
-			const response = await (options?.fetch ?? globalThis.fetch)(url, {
+			const response = await recoveryFetch(options)(url, {
 				method: "POST",
 				headers: {
 					authorization: `Bearer ${apiKey}`,
@@ -417,7 +419,9 @@ export const stream: StreamFunction<"pi-messages"> = (
 
 			throw new Error(`${model.provider} stream ended without a terminal event`);
 		} catch (error) {
-			eventStream.push(createErrorEvent(model, error, options?.signal?.aborted ?? false));
+			const failure = createErrorEvent(model, error, options?.signal?.aborted ?? false);
+			if (failure.type === "error") attachRecoveryFailure(failure.error, error);
+			eventStream.push(failure);
 		}
 	})();
 

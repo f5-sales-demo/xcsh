@@ -40,6 +40,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  toolchains:
+    name: Select stable build tools
+    uses: $/.github/workflows/resolve-toolchains.yml
+    permissions:
+      contents: read
+
   tag:
     environment: release
     name: Create immutable release tag
@@ -50,6 +56,7 @@ jobs:
       startsWith(github.event.head_commit.message, 'chore: bump version to v')
     runs-on: xcsh-socketless
     permissions: {}
+    needs: [toolchains]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -66,11 +73,15 @@ jobs:
       # could be repointed at new code is a privileged place to accept that risk.
       # The rest of the repo pins nothing (including `@nightly` and org workflows
       # at `@main`) — that wider gap is its own problem, not one to solve here.
-      - name: Setup Bun 1.4.5
+      - name: Bind the shared build toolchains
+        uses: $/.github/actions/setup-toolchains
+        with:
+          tools: "bun"
+      - name: Set up selected Bun
         uses: $/.github/actions/setup-bun
         with:
           no-cache: true
-          bun-version: "1.4.5"
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Resolve target commit SHA
         id: target
@@ -179,3 +190,7 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
           TAG: ${{ steps.v.outputs.tag }}
         run: bun scripts/ci-ensure-tag-release-run.ts "${TAG}"
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"

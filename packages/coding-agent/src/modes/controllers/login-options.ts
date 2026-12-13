@@ -108,7 +108,6 @@ export function buildProviderManagementOptions(options: ProviderManagementOption
 		});
 
 	return [
-		...relevant,
 		{
 			id: ADD_PROVIDER_ID,
 			kind: "local",
@@ -118,6 +117,7 @@ export function buildProviderManagementOptions(options: ProviderManagementOption
 			action: "add-provider",
 			providerIds: [],
 		},
+		...relevant,
 	];
 }
 
@@ -134,6 +134,13 @@ export function getLoginOptions(): LoginOption[] {
 			description: "Enterprise cloud access with browser sign-in",
 			available: true,
 			loginOrder: -100,
+		},
+		{
+			id: "anthropic",
+			kind: "local",
+			name: "Anthropic",
+			description: "Configure an Anthropic API key",
+			available: true,
 		},
 		...getOAuthProviders().map(provider => ({
 			...provider,

@@ -6,13 +6,12 @@ import { e2eApiKey, resolveApiKey } from "./oauth";
 
 // Resolve OAuth tokens at module level (async, runs before tests)
 const oauthTokens = await Promise.all([
-	resolveApiKey("anthropic"),
 	resolveApiKey("github-copilot"),
 	resolveApiKey("google-gemini-cli"),
 	resolveApiKey("google-antigravity"),
 	resolveApiKey("openai-codex"),
 ]);
-const [anthropicOAuthToken, githubCopilotToken, geminiCliToken, antigravityToken, openaiCodexToken] = oauthTokens;
+const [githubCopilotToken, geminiCliToken, antigravityToken, openaiCodexToken] = oauthTokens;
 
 async function testEmptyMessage<TApi extends Api>(llm: Model<TApi>, options: OptionsForApi<TApi> = {}) {
 	// Test with completely empty content array
@@ -460,42 +459,6 @@ describe("AI Providers Empty Message Tests", () => {
 			"should handle empty assistant message in conversation",
 			async () => {
 				await testEmptyAssistantMessage(llm);
-			},
-			{ retry: 3, timeout: 30000 },
-		);
-	});
-
-	describe("Anthropic OAuth Provider Empty Messages", () => {
-		const llm = getBundledModel("anthropic", "claude-haiku-4-5-20251001");
-
-		it.skipIf(!anthropicOAuthToken)(
-			"should handle empty content array",
-			async () => {
-				await testEmptyMessage(llm, { apiKey: anthropicOAuthToken });
-			},
-			{ retry: 3, timeout: 30000 },
-		);
-
-		it.skipIf(!anthropicOAuthToken)(
-			"should handle empty string content",
-			async () => {
-				await testEmptyStringMessage(llm, { apiKey: anthropicOAuthToken });
-			},
-			{ retry: 3, timeout: 30000 },
-		);
-
-		it.skipIf(!anthropicOAuthToken)(
-			"should handle whitespace-only content",
-			async () => {
-				await testWhitespaceOnlyMessage(llm, { apiKey: anthropicOAuthToken });
-			},
-			{ retry: 3, timeout: 30000 },
-		);
-
-		it.skipIf(!anthropicOAuthToken)(
-			"should handle empty assistant message in conversation",
-			async () => {
-				await testEmptyAssistantMessage(llm, { apiKey: anthropicOAuthToken });
 			},
 			{ retry: 3, timeout: 30000 },
 		);

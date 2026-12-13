@@ -196,9 +196,13 @@ export async function resolveInstallChannel(deps: InstallChannelDependencies): P
 	const diagnostics: string[] = [];
 	const normalizedResolved = resolvedExecPath.replaceAll("\\", "/");
 
+	const homebrewPath = normalizedResolved.match(
+		/^\/(?:opt\/homebrew|usr\/local)\/Caskroom\/xcsh\/([^/]+)\/(bin\/xcsh|xcsh\.app\/Contents\/MacOS\/xcsh-darwin-(arm64|x64))$/u,
+	);
 	if (
 		deps.platform === "darwin" &&
-		/^\/(?:opt\/homebrew|usr\/local)\/Caskroom\/xcsh\/[^/]+\/bin\/xcsh$/u.test(normalizedResolved)
+		homebrewPath &&
+		(homebrewPath[2] === "bin/xcsh" || (homebrewPath[1] === deps.version && homebrewPath[3] === deps.arch))
 	) {
 		signals.push({ channel: "homebrew-cask", evidence: `running executable resolves to ${resolvedExecPath}` });
 	}

@@ -63,6 +63,58 @@ describe("OAuthSelectorComponent provider search", () => {
 		});
 	}
 
+	it("opens the A–Z catalog on Abliteration and shows its action even in a narrow pane", () => {
+		const { selector, onSelect } = createSelector("login", false, { rows: () => 20 });
+		const screen = () => Bun.stripANSI(selector.render(60).join("\n"));
+		expect(screen()).toContain(`Search providers (1/${getLoginOptions().length})`);
+		expect(screen()).toMatch(/Abliteration +API key/);
+		expect(screen()).toContain("Enter: connect");
+		selector.handleInput("\x1b[C");
+		expect(screen()).toContain("Connect a provider");
+		selector.handleInput("\r");
+		expect(onSelect).toHaveBeenCalledWith("abliteration");
+	});
+
+	it("pages by the number of provider rows in the rendered viewport", () => {
+		const { selector } = createSelector("login", false, { rows: () => 20 });
+		const screen = Bun.stripANSI(selector.render(60).join("\n"));
+		const visibleProviders = screen
+			.split("\n")
+			.filter(line => / {2,}(API key|API \/ account|Subscription) +[│|]$/.test(line)).length;
+		expect(visibleProviders).toBeGreaterThan(0);
+		selector.handleInput("\x1b[6~");
+		expect(Bun.stripANSI(selector.render(60).join("\n"))).toContain(
+			`Search providers (${visibleProviders + 1}/${getLoginOptions().length})`,
+		);
+		selector.handleInput("\x1b[5~");
+		expect(Bun.stripANSI(selector.render(60).join("\n"))).toContain("Search providers (1/");
+	});
+
+	it("ranks exact display names and IDs ahead of prefixes and description matches", () => {
+		const { selector, onSelect } = createSelector("login", false, {
+			catalogProviders: [
+				{ id: "description", name: "A Description Match", description: "focus", kind: "oauth", available: true },
+				{ id: "focus-extra", name: "B Prefix Match", kind: "oauth", available: true },
+				{ id: "focus", name: "Z Exact Match", kind: "oauth", available: true },
+			],
+		});
+		for (const key of "focus") selector.handleInput(key);
+		selector.handleInput("\r");
+		expect(onSelect).toHaveBeenCalledWith("focus");
+		selector.handleInput("\x1b[B");
+		selector.handleInput("\r");
+		expect(onSelect).toHaveBeenLastCalledWith("focus-extra");
+	});
+
+	it("opens Manage for a configured catalog provider", () => {
+		const { selector, onSelect } = createSelector("login", true);
+		for (const key of "chatgpt") selector.handleInput(key);
+		expect(renderText(selector)).toContain("Enter: manage");
+		selector.handleInput("\r");
+		expect(renderText(selector)).toContain("Manage ChatGPT");
+		expect(onSelect).not.toHaveBeenCalled();
+	});
+
 	it("exposes exactly one canonical ChatGPT provider", () => {
 		expect(getOAuthProviders().filter(provider => provider.id.startsWith("openai-codex"))).toEqual([
 			expect.objectContaining({ id: "openai-codex", name: "ChatGPT Plus/Pro (Codex Subscription)" }),
@@ -197,10 +249,41 @@ describe("OAuthSelectorComponent provider search", () => {
 		expect(rendered).not.toContain("LM Studio");
 		expect(rendered).not.toContain("Ollama");
 
-		selector.handleInput("\x1b[B");
+		expect(providers[0]?.id).toBe(ADD_PROVIDER_ID);
 		selector.handleInput("\n");
 		for (const character of "lm-studio") selector.handleInput(character);
 		expect(renderText(selector)).toContain("LM Studio");
+	});
+
+	it("keeps Add provider available when a catalog provider is searched by name", () => {
+		const providers = buildProviderManagementOptions({
+			mode: "login",
+			providerInventory: ["anthropic"],
+			configuredProviderIds: ["anthropic"],
+			providerAllowlist: [],
+			getAccessState: () => undefined,
+			getPickerMetadata: () => undefined,
+			hasStoredCredential: provider => provider === "anthropic",
+		});
+		const { selector, onSelect } = createSelector("login", false, { providers, rows: () => 20 });
+
+		const management = renderText(selector);
+		for (const character of "abliteration") selector.handleInput(character);
+		const narrowRows = selector.render(48);
+		expect(narrowRows.every(line => visibleWidth(line) === 48)).toBe(true);
+		expect(Bun.stripANSI(narrowRows.join("\n"))).toContain("Add provider…");
+		expect(onSelect).not.toHaveBeenCalled();
+
+		selector.handleInput("\r");
+		const catalog = renderText(selector);
+		expect(catalog).toContain("Connect a provider");
+		expect(catalog).toContain("Abliteration");
+		expect(catalog).not.toContain("ChatGPT");
+		expect(onSelect).not.toHaveBeenCalled();
+
+		selector.handleInput("\r");
+		expect(onSelect).toHaveBeenCalledWith("abliteration");
+		expect(management).toContain("Choose Add provider… to search the full catalog.");
 	});
 
 	it("opens a searchable catalog when no connections exist", () => {
@@ -222,7 +305,7 @@ describe("OAuthSelectorComponent provider search", () => {
 		const { selector } = createSelector("login", false, { providers });
 		const rendered = renderText(selector);
 		expect(rendered).toContain("Connect a provider");
-		expect(rendered).toContain("Subscriptions");
+		expect(rendered).toContain("Abliteration");
 		expect(rendered).not.toContain("LM Studio");
 		expect(rendered).not.toContain("Ollama");
 	});
@@ -267,13 +350,14 @@ describe("OAuthSelectorComponent provider search", () => {
 			}),
 			isExcluded: provider => provider === "anthropic",
 		});
+		selector.handleInput("\x1b[B");
 		selector.handleInput("\x1b[C");
 		const details = renderText(selector);
 		expect(details).toContain("Manage LiteLLM");
 		expect(details).toContain("Local / proxy");
 		expect(details).toContain("Unreachable");
 		expect(details).toContain("401 Bearer [redacted]");
-		expect(providers[0]?.providerIds).toEqual(["litellm", "anthropic"]);
+		expect(providers[1]?.providerIds).toEqual(["litellm", "anthropic"]);
 	});
 
 	it("surfaces a failed route on a grouped management entry", () => {
@@ -331,7 +415,7 @@ describe("OAuthSelectorComponent provider search", () => {
 			getPickerMetadata: () => undefined,
 			hasStoredCredential: () => false,
 		});
-		expect(providers[0]).toMatchObject({ id: "private-gateway", action: "manage-only" });
+		expect(providers[1]).toMatchObject({ id: "private-gateway", action: "manage-only" });
 
 		const { selector, onSelect } = createSelector("login", false, {
 			providers,
@@ -344,6 +428,7 @@ describe("OAuthSelectorComponent provider search", () => {
 				selectable: true,
 			}),
 		});
+		selector.handleInput("\x1b[B");
 		selector.handleInput("\n");
 		expect(renderText(selector)).toContain("Manage private-gateway");
 		expect(onSelect).not.toHaveBeenCalled();
@@ -357,7 +442,7 @@ describe("OAuthSelectorComponent provider search", () => {
 		expect(rendered).toContain(`Search providers (1/${providerCount})`);
 		expect(rendered).toContain("Search providers");
 		expect(rendered).not.toContain("Enter: select");
-		expect(rendered).toContain("Subscriptions");
+		expect(rendered).toContain("Abliteration");
 	});
 
 	it("filters by provider name or ID and selects from only the visible matches", () => {
@@ -399,12 +484,12 @@ describe("OAuthSelectorComponent provider search", () => {
 
 	it("keeps the selected row visible when navigating beyond the first page", () => {
 		const { selector } = createSelector();
-		for (let index = 0; index < 11; index += 1) selector.handleInput("\x1b[B");
+		for (let index = 0; index < 20; index += 1) selector.handleInput("\x1b[B");
 
 		const rendered = renderText(selector);
 		expect(rendered).not.toContain("Enter: select");
 		expect(rendered).not.toContain("Anthropic");
-		expect(rendered).toContain(`Search providers (12/${getLoginOptions().length})`);
+		expect(rendered).toContain(`Search providers (21/${getLoginOptions().length})`);
 	});
 
 	it("keeps generic and Enterprise Antigravity credentials as distinct routes", () => {

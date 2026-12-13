@@ -14,6 +14,48 @@ describe("Editor component", () => {
 	});
 
 	describe("Prompt history navigation", () => {
+		it("refreshes shared history only when a browse begins", () => {
+			const editor = new Editor(defaultEditorTheme);
+			let shared = ["second", "first"];
+			editor.setHistoryScope("/a");
+			editor.setHistoryStorage({
+				add() {},
+				getRecent: cwd => (cwd === "/a" ? shared.map(prompt => ({ prompt })) : []),
+			});
+
+			editor.handleInput("\x1b[5~"); // Page Up
+			expect(editor.getText()).toBe("second");
+			shared = ["third", ...shared];
+			editor.handleInput("\x1b[A");
+			expect(editor.getText()).toBe("first");
+			editor.handleInput("\x1b[B");
+			expect(editor.getText()).toBe("second");
+			editor.handleInput("\x1b[6~"); // Page Down
+			expect(editor.getText()).toBe("");
+			editor.handleInput("\x1b[A");
+			expect(editor.getText()).toBe("third");
+		});
+
+		it("clears untouched recall on a folder change and preserves edited drafts", () => {
+			const editor = new Editor(defaultEditorTheme);
+			editor.setHistoryScope("/a");
+			editor.addToHistory("first folder");
+			editor.handleInput("\x1b[A");
+			editor.setHistoryScope("/b");
+			expect(editor.getText()).toBe("");
+			editor.addToHistory("delayed first folder", "/a");
+			editor.handleInput("\x1b[A");
+			expect(editor.getText()).toBe("");
+			editor.addToHistory("second folder");
+			editor.handleInput("\x1b[A");
+			editor.handleInput("!");
+			editor.setHistoryScope("/a");
+			expect(editor.getText()).toBe("second folder!");
+			editor.setText("");
+			editor.handleInput("\x1b[A");
+			expect(editor.getText()).toBe("delayed first folder");
+		});
+
 		it("does nothing on Up arrow when history is empty", () => {
 			const editor = new Editor(defaultEditorTheme);
 

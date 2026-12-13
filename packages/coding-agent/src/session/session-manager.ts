@@ -15,7 +15,6 @@ import type {
 import { getTerminalId } from "@f5-sales-demo/pi-tui";
 import {
 	getBlobsDir,
-	getAgentDir as getDefaultAgentDir,
 	getProjectDir,
 	getSessionsDir,
 	getTerminalSessionsDir,
@@ -28,6 +27,8 @@ import {
 	toError,
 } from "@f5-sales-demo/pi-utils";
 import type { MediaMessage } from "../media/types";
+import type { ImageDraftSnapshot } from "../modes/components/image-draft";
+import { MAX_IMAGE_SOURCE_BYTES, normalizeImageAttachment } from "../utils/image-loading";
 import { ArtifactManager } from "./artifacts";
 import {
 	type BlobPutResult,
@@ -51,7 +52,7 @@ import {
 	sanitizeRehydratedOpenAIResponsesAssistantMessage,
 } from "./messages";
 import type { SessionStorage, SessionStorageWriter } from "./session-storage";
-import { FileSessionStorage, MemorySessionStorage } from "./session-storage";
+import { FileSessionStorage, MemorySessionStorage, sessionArchivePath } from "./session-storage";
 
 export const CURRENT_SESSION_VERSION = 3;
 const DRAFT_ONLY_SESSION_MARKER = ".draft-only-session";
@@ -132,6 +133,8 @@ export interface ContextChangeEntry extends SessionEntryBase {
 	source?: "local" | "global";
 	/** Tenant derived from the active context's apiUrl. */
 	tenant: string;
+	/** Tenant endpoint origin. Older logs record only the tenant label. */
+	origin?: string;
 	/** Effective namespace from the applied context, or environment when no context is applied. */
 	namespace: string;
 }
@@ -292,6 +295,8 @@ export interface SessionContext {
 	activeContextSource?: "local" | "global";
 	/** Active context tenant from the last context_change entry, or undefined if none. */
 	activeContextTenant?: string;
+	activeContextOrigin?: string;
+	activeContextNamespace?: string;
 	/** Names of TTSR rules that have been injected this session */
 	injectedTtsrRules: string[];
 	/** Active tool names restored for generalized progressive loading. */
@@ -306,8 +311,17 @@ export interface SessionContext {
 	usedTokens: number;
 }
 
+export interface ResumeTranscriptMessage {
+	role: "user" | "assistant";
+	text: string;
+}
+
 export interface SessionInfo {
 	path: string;
+	archived?: boolean;
+	fileIdentity?: string;
+	/** The saved name, when present. The display title may also come from a compaction. */
+	name?: string;
 	id: string;
 	/** Working directory where the session was started. Empty string for old sessions. */
 	cwd: string;
@@ -636,6 +650,8 @@ export function buildSessionContext(
 	let activeContextName: string | undefined;
 	let activeContextSource: "local" | "global" | undefined;
 	let activeContextTenant: string | undefined;
+	let activeContextOrigin: string | undefined;
+	let activeContextNamespace: string | undefined;
 	let compaction: CompactionEntry | null = null;
 	const injectedTtsrRulesSet = new Set<string>();
 	let selectedToolNames: string[] = [];
@@ -659,6 +675,8 @@ export function buildSessionContext(
 			activeContextName = entry.contextName;
 			activeContextSource = entry.source ?? "global";
 			activeContextTenant = entry.tenant;
+			activeContextOrigin = entry.origin;
+			activeContextNamespace = entry.namespace;
 		} else if (entry.type === "service_tier_change") {
 			serviceTier = entry.serviceTier ?? undefined;
 		} else if (entry.type === "message" && entry.message.role === "assistant") {
@@ -798,6 +816,8 @@ export function buildSessionContext(
 		activeContextName,
 		activeContextSource,
 		activeContextTenant,
+		activeContextOrigin,
+		activeContextNamespace,
 		injectedTtsrRules,
 		selectedToolNames,
 		hasPersistedToolSelection,
@@ -852,6 +872,7 @@ function writeTerminalBreadcrumb(cwd: string, sessionFile: string): void {
 function sessionCwdMatches(headerCwd: unknown, cwd: string): boolean {
 	return (
 		typeof headerCwd === "string" &&
+		headerCwd !== "" &&
 		resolveEquivalentPath(path.resolve(headerCwd)) === resolveEquivalentPath(path.resolve(cwd))
 	);
 }
@@ -1414,6 +1435,7 @@ async function collectSessionsFromFiles(files: string[], storage: SessionStorage
 	await Promise.all(
 		files.map(async file => {
 			try {
+				const before = storage.statSync(file);
 				const content = await storage.readText(file);
 				const entries = parseJsonlLenient<Record<string, unknown>>(content);
 				if (entries.length === 0) return;
@@ -1460,8 +1482,15 @@ async function collectSessionsFromFiles(files: string[], storage: SessionStorage
 				}
 
 				const stats = storage.statSync(file);
+				if (before.fileIdentity !== stats.fileIdentity) return;
+				const marker = sessionArchivePath(file);
+				const archived =
+					storage.existsSync(marker) && (await storage.readTextPrefix(marker, 256).catch(() => "")) === header.id;
 				sessions.push({
 					path: file,
+					archived,
+					fileIdentity: stats.fileIdentity,
+					name: typeof header.title === "string" ? header.title : undefined,
 					id: header.id,
 					cwd: typeof header.cwd === "string" ? header.cwd : "",
 					title: header.title ?? shortSummary,
@@ -1476,7 +1505,7 @@ async function collectSessionsFromFiles(files: string[], storage: SessionStorage
 		}),
 	);
 
-	sessions.sort((a, b) => b.modified.getTime() - a.modified.getTime());
+	sessions.sort((a, b) => b.modified.getTime() - a.modified.getTime() || b.path.localeCompare(a.path));
 	return sessions;
 }
 
@@ -1512,24 +1541,28 @@ export async function resolveResumableSession(
 	sessionDir?: string,
 	storage: SessionStorage = new FileSessionStorage(),
 ): Promise<ResolvedSessionMatch | undefined> {
-	const localSessionDir = sessionDir ?? SessionManager.getDefaultSessionDir(cwd, undefined, storage);
-	const localSessions = await SessionManager.list(cwd, localSessionDir, storage);
-	const localMatch = localSessions.find(session => sessionMatchesResumeArg(session, sessionArg));
-	if (localMatch) {
-		return { session: localMatch, scope: "local" };
+	const localSessions = sessionDir
+		? await SessionManager.listForResume(cwd, true, sessionDir, storage)
+		: await SessionManager.list(cwd, undefined, storage);
+	const sessions = sessionDir ? localSessions : await SessionManager.listAll(storage);
+	const catalog = [...new Map([...sessions, ...localSessions].map(session => [session.path, session])).values()];
+	const normalized = sessionArg.toLowerCase();
+	const matches = [
+		(session: SessionInfo) => session.id.toLowerCase() === normalized,
+		(session: SessionInfo) => session.name?.toLowerCase() === normalized,
+		(session: SessionInfo) => sessionMatchesResumeArg(session, normalized),
+	];
+	for (const match of matches) {
+		const candidates = catalog.filter(match);
+		if (candidates.length > 1) {
+			throw new Error(`Session "${sessionArg}" is ambiguous. Specify a full session ID (or an exact file path).`);
+		}
+		if (candidates.length === 1) {
+			const session = candidates[0];
+			return { session, scope: localSessions.some(local => local.path === session.path) ? "local" : "global" };
+		}
 	}
-
-	if (sessionDir) {
-		return undefined;
-	}
-
-	const globalSessions = await SessionManager.listAll(storage);
-	const globalMatch = globalSessions.find(session => sessionMatchesResumeArg(session, sessionArg));
-	if (!globalMatch) {
-		return undefined;
-	}
-
-	return { session: globalMatch, scope: "global" };
+	return undefined;
 }
 interface SessionManagerStateSnapshot {
 	sessionId: string;
@@ -1575,12 +1608,14 @@ export class SessionManager {
 	#inMemoryArtifacts: Map<string, string> | null = null;
 	#inMemoryArtifactCounter = 0;
 	readonly #blobStore: BlobStore;
+	#imageSourcePersistTail: Promise<void> = Promise.resolve();
 
 	private constructor(
 		private cwd: string,
 		private sessionDir: string,
 		private readonly persist: boolean,
 		private readonly storage: SessionStorage,
+		private readonly explicitSessionDir = false,
 	) {
 		this.#blobStore = new BlobStore(getBlobsDir());
 		if (persist && sessionDir) {
@@ -1646,15 +1681,40 @@ export class SessionManager {
 	}
 
 	/** Switch to a different session file (used for resume and branching) */
-	async setSessionFile(sessionFile: string): Promise<void> {
+	async setSessionFile(sessionFile: string, expected?: Pick<SessionInfo, "id" | "fileIdentity">): Promise<void> {
+		await this.#setSessionFile(sessionFile, expected);
+	}
+
+	async #setSessionFile(
+		sessionFile: string,
+		expected?: Pick<SessionInfo, "id" | "fileIdentity">,
+		loadedEntries?: FileEntry[],
+	): Promise<void> {
 		this.#titleRevision++;
 		await this.#closePersistWriter();
+		const filePath = path.resolve(sessionFile);
+		const checkIdentity = () => {
+			if (!expected?.fileIdentity) return;
+			if (
+				!this.storage.existsSync(filePath) ||
+				this.storage.statSync(filePath).fileIdentity !== expected.fileIdentity
+			) {
+				throw new Error(`Session changed or is no longer available: ${filePath}`);
+			}
+		};
+		checkIdentity();
+		const entries = loadedEntries ?? (await loadEntriesFromFile(filePath, this.storage));
+		if (expected) {
+			if (entries[0]?.type !== "session" || entries[0].id !== expected.id) {
+				throw new Error(`Session changed or is no longer available: ${filePath}`);
+			}
+			checkIdentity();
+		}
 		this.#persistError = undefined;
 		this.#persistErrorReported = false;
-		this.#sessionFile = path.resolve(sessionFile);
-		writeTerminalBreadcrumb(this.cwd, this.#sessionFile);
-		this.#fileEntries = await loadEntriesFromFile(this.#sessionFile, this.storage);
-		if (this.#fileEntries.length > 0) {
+		this.#sessionFile = filePath;
+		this.#fileEntries = entries;
+		if (entries.length > 0) {
 			const header = this.#fileEntries.find(e => e.type === "session") as SessionHeader | undefined;
 			this.#titleRevision++;
 			this.#sessionId = header?.id ?? Snowflake.next();
@@ -1664,6 +1724,8 @@ export class SessionManager {
 			this.#needsFullRewriteOnNextPersist = migrateToCurrentVersion(this.#fileEntries);
 
 			await resolveBlobRefsInEntries(this.#fileEntries, this.#blobStore);
+			checkIdentity();
+			writeTerminalBreadcrumb(this.cwd, this.#sessionFile);
 			this.sanitizeLoadedOpenAIResponsesReplayMetadata();
 
 			this.#buildIndex();
@@ -1674,6 +1736,7 @@ export class SessionManager {
 			this.#newSessionSync();
 			this.#sessionFile = explicitPath; // preserve explicit path from --session flag
 			await this.#rewriteFile();
+			writeTerminalBreadcrumb(this.cwd, this.#sessionFile);
 			this.#flushed = true;
 			this.#ensuredOnDisk = true;
 			return;
@@ -2132,6 +2195,10 @@ export class SessionManager {
 		});
 	}
 
+	hasPersistedSessionFile(): boolean {
+		return this.#flushed;
+	}
+
 	isPersisted(): boolean {
 		return this.persist;
 	}
@@ -2193,6 +2260,7 @@ export class SessionManager {
 
 	/** Close the persistent writer after flushing all pending data. */
 	async close(): Promise<void> {
+		await this.#imageSourcePersistTail;
 		// Atomic rewrites use a temporary writer, so absence of an append writer
 		// does not mean persistence is idle. Always join the queue before closing.
 		await this.#queuePersistTask(async () => {
@@ -2218,6 +2286,10 @@ export class SessionManager {
 		return this.sessionDir;
 	}
 
+	getResumeSessionDir(): string | undefined {
+		return this.explicitSessionDir ? this.sessionDir : undefined;
+	}
+
 	getSessionId(): string {
 		return this.#sessionId;
 	}
@@ -2240,6 +2312,242 @@ export class SessionManager {
 		return artifactsDir ? path.join(artifactsDir, "draft.txt") : null;
 	}
 
+	#queueImageSourceTask<T>(task: () => Promise<T>): Promise<T> {
+		const operation = this.#imageSourcePersistTail.then(task);
+		this.#imageSourcePersistTail = operation.then(
+			() => {},
+			() => {},
+		);
+		return operation;
+	}
+
+	#validateImageSources(sources: Record<string, ImageContent>): void {
+		for (const [hash, image] of Object.entries(sources)) {
+			if (image?.type !== "image" || typeof image.data !== "string" || typeof image.mimeType !== "string")
+				throw new Error("Invalid recovered image source");
+			const bytes = Buffer.from(image.data, "base64");
+			if (
+				!bytes.length ||
+				bytes.length > MAX_IMAGE_SOURCE_BYTES ||
+				new Bun.CryptoHasher("sha256").update(bytes).digest("hex") !== hash
+			)
+				throw new Error("Invalid recovered image source integrity");
+		}
+	}
+
+	recordImageSources(
+		records: { id: string; label: string; index: number; modelHash: string; source: ImageContent }[],
+		sources: Record<string, ImageContent>,
+		timestamps: { messageTimestamp?: number; optimisticTimestamp?: number },
+	): Promise<void> {
+		this.#validateImageSources(sources);
+		const artifacts = this.getArtifactsDir();
+		const owner = this.#sessionId;
+		const storage = this.storage;
+		const store = this.#blobStore;
+		const images = records.map(record => ({
+			...record,
+			source: artifacts
+				? record.source
+				: (sources[record.source.data.slice("blob:sha256:".length)] ?? record.source),
+		}));
+		this.appendCustomEntry("image-sources", { images, ...timestamps });
+		if (!artifacts) return Promise.resolve();
+		return this.#queueImageSourceTask(async () => {
+			const recovery = path.join(artifacts, "pending-image-sources.json");
+			let previous: { owner?: string; sources?: Record<string, ImageContent> } | undefined;
+			try {
+				previous = JSON.parse(await storage.readText(recovery));
+			} catch (error) {
+				if (!isEnoent(error)) throw error;
+			}
+			if (previous && (previous.owner !== owner || !previous.sources))
+				throw new Error("Image source recovery owner mismatch");
+			const retained = { ...previous?.sources, ...sources };
+			this.#validateImageSources(retained);
+			try {
+				for (const image of Object.values(retained)) await store.put(Buffer.from(image.data, "base64"));
+				if (owner !== this.#sessionId) throw new Error("Image source session changed during persistence");
+				await this.ensureOnDisk();
+				await this.flush();
+				if (previous) await storage.unlink(recovery);
+			} catch (error) {
+				const temporary = `${recovery}.${crypto.randomUUID()}.tmp`;
+				try {
+					await storage.writeText(
+						temporary,
+						JSON.stringify({
+							owner,
+							purpose: "Accepted image sources awaiting blob persistence",
+							releaseCondition: "All referenced blobs persist or the session history is removed",
+							sources: retained,
+						}),
+					);
+					if (storage instanceof FileSessionStorage) await fs.promises.chmod(temporary, 0o600);
+					await storage.rename(temporary, recovery);
+				} finally {
+					await storage.unlink(temporary).catch(cleanupError => {
+						if (!isEnoent(cleanupError))
+							logger.warn("Image recovery temporary cleanup failed", { path: temporary });
+					});
+				}
+				throw error;
+			}
+		});
+	}
+
+	readImageSourceRecovery(hash: string): Promise<ImageContent | undefined> {
+		const directory = this.getArtifactsDir();
+		if (!directory) return Promise.resolve(undefined);
+		const owner = this.#sessionId;
+		return this.#queueImageSourceTask(async () => {
+			const filename = path.join(directory, "pending-image-sources.json");
+			let recovery: { owner: string; sources: Record<string, ImageContent> };
+			try {
+				recovery = JSON.parse(await this.storage.readText(filename));
+			} catch (error) {
+				if (isEnoent(error)) return undefined;
+				throw error;
+			}
+			if (recovery.owner !== owner || !recovery.sources) throw new Error("Image source recovery owner mismatch");
+			this.#validateImageSources(recovery.sources);
+			const image = recovery.sources[hash];
+			try {
+				for (const source of Object.values(recovery.sources))
+					await this.#blobStore.put(Buffer.from(source.data, "base64"));
+				if (owner !== this.#sessionId) throw new Error("Image source session changed during recovery");
+				await this.flush();
+				await this.storage.unlink(filename);
+			} catch (error) {
+				logger.warn("Image sources retained for recovery", { sessionId: owner, error: String(error) });
+			}
+			return image;
+		});
+	}
+
+	#draftSnapshotPath(): string | null {
+		const directory = this.getArtifactsDir();
+		return directory ? path.join(directory, "draft.json") : null;
+	}
+
+	async clearSavedDraft(): Promise<void> {
+		for (const draftPath of [this.#draftPath(), this.#draftSnapshotPath()]) {
+			if (!draftPath) continue;
+			try {
+				await this.storage.unlink(draftPath);
+			} catch (error) {
+				if (!isEnoent(error)) throw error;
+			}
+		}
+	}
+
+	async saveDraftSnapshot(snapshot: ImageDraftSnapshot): Promise<void> {
+		const draftPath = this.#draftSnapshotPath();
+		if (!draftPath || !this.persist) return;
+		if (!snapshot.editor.text && !snapshot.editor.elements.length) {
+			await this.clearSavedDraft();
+			return;
+		}
+		const sessionFile = this.#sessionFile;
+		const draftOnly =
+			sessionFile !== undefined && !this.storage.existsSync(sessionFile) && this.#fileEntries.length === 1;
+		await this.ensureOnDisk();
+		if (draftOnly) {
+			const marker = this.#draftOnlyMarkerPath();
+			if (marker) await this.storage.writeText(marker, "");
+			this.#draftOnlySessionCleanupArmed = true;
+		}
+		let cleanupError: unknown;
+		const temporary = `${draftPath}.${crypto.randomUUID()}.tmp`;
+		const serialized = JSON.stringify({
+			...snapshot,
+			retention: {
+				owner: this.#sessionId,
+				purpose: "Unsent editor draft",
+				releaseCondition: "Submitted or explicitly cleared",
+			},
+		});
+		try {
+			await this.storage.writeText(temporary, serialized);
+			if (this.storage instanceof FileSessionStorage) await fs.promises.chmod(temporary, 0o600);
+			await this.storage.rename(temporary, draftPath);
+			if ((await this.storage.readText(draftPath)) !== serialized)
+				throw new Error("Draft snapshot write was not retained");
+			const legacy = this.#draftPath();
+			if (legacy) {
+				try {
+					await this.storage.unlink(legacy);
+				} catch (error) {
+					if (!isEnoent(error)) throw error;
+				}
+			}
+		} finally {
+			try {
+				await this.storage.unlink(temporary);
+			} catch (error) {
+				if (!isEnoent(error)) {
+					cleanupError = error;
+					logger.warn("Draft temporary cleanup failed", { path: temporary });
+				}
+			}
+		}
+		if (cleanupError) throw cleanupError;
+	}
+
+	async readDraftSnapshot(): Promise<ImageDraftSnapshot | null> {
+		const draftPath = this.#draftSnapshotPath();
+		if (!draftPath) return null;
+		let serialized: string;
+		try {
+			serialized = await this.storage.readText(draftPath);
+		} catch (error) {
+			if (!isEnoent(error)) throw error;
+			const legacy = this.#draftPath();
+			if (!legacy) return null;
+			let text: string;
+			try {
+				text = await this.storage.readText(legacy);
+			} catch (legacyError) {
+				if (isEnoent(legacyError)) return null;
+				throw legacyError;
+			}
+			const lines = text.split("\n");
+			return {
+				version: 1,
+				editor: { text, cursor: { line: lines.length - 1, col: lines.at(-1)!.length }, elements: [] },
+				attachments: [],
+				sources: {},
+			};
+		}
+		const snapshot = JSON.parse(serialized) as ImageDraftSnapshot;
+		if (snapshot.version !== 1) throw new Error("Unsupported draft snapshot version");
+		if (
+			!snapshot.editor ||
+			typeof snapshot.editor.text !== "string" ||
+			!Array.isArray(snapshot.editor.elements) ||
+			!Array.isArray(snapshot.attachments) ||
+			!snapshot.sources ||
+			typeof snapshot.sources !== "object"
+		) {
+			throw new Error("Invalid draft snapshot");
+		}
+		for (const [hash, image] of Object.entries(snapshot.sources)) {
+			if (image.type !== "image" || typeof image.data !== "string" || typeof image.mimeType !== "string") {
+				throw new Error("Invalid draft image");
+			}
+			const bytes = Buffer.from(image.data, "base64");
+			if (
+				bytes.length > MAX_IMAGE_SOURCE_BYTES ||
+				new Bun.CryptoHasher("sha256").update(bytes).digest("hex") !== hash
+			) {
+				throw new Error("Invalid draft image integrity");
+			}
+			const normalized = await normalizeImageAttachment(image, MAX_IMAGE_SOURCE_BYTES);
+			if (normalized.mimeType !== image.mimeType) throw new Error("Invalid draft image encoding");
+		}
+		return snapshot;
+	}
+
 	#draftOnlyMarkerPath(): string | null {
 		const artifactsDir = this.getArtifactsDir();
 		return artifactsDir ? path.join(artifactsDir, DRAFT_ONLY_SESSION_MARKER) : null;
@@ -2249,7 +2557,13 @@ export class SessionManager {
 		if (!this.#draftOnlySessionCleanupArmed) return;
 		const sessionFile = this.#sessionFile;
 		const draftPath = this.#draftPath();
-		if (!sessionFile || (draftPath && this.storage.existsSync(draftPath))) return;
+		const snapshotPath = this.#draftSnapshotPath();
+		if (
+			!sessionFile ||
+			(draftPath && this.storage.existsSync(draftPath)) ||
+			(snapshotPath && this.storage.existsSync(snapshotPath))
+		)
+			return;
 		if (this.#fileEntries.length !== 1) {
 			const markerPath = this.#draftOnlyMarkerPath();
 			if (markerPath) {
@@ -2284,11 +2598,7 @@ export class SessionManager {
 		const draftPath = this.#draftPath();
 		if (!draftPath || !this.persist) return;
 		if (text.length === 0) {
-			try {
-				await this.storage.unlink(draftPath);
-			} catch (error) {
-				if (!isEnoent(error)) throw error;
-			}
+			await this.clearSavedDraft();
 			return;
 		}
 		const sessionFile = this.#sessionFile;
@@ -2301,9 +2611,23 @@ export class SessionManager {
 			this.#draftOnlySessionCleanupArmed = true;
 		}
 		await this.storage.writeText(draftPath, text);
+		const snapshotPath = this.#draftSnapshotPath();
+		if (snapshotPath) {
+			try {
+				await this.storage.unlink(snapshotPath);
+			} catch (error) {
+				if (!isEnoent(error)) throw error;
+			}
+		}
 	}
 
 	async consumeDraft(): Promise<string | null> {
+		const snapshotPath = this.#draftSnapshotPath();
+		if (snapshotPath && this.storage.existsSync(snapshotPath)) {
+			const snapshot = await this.readDraftSnapshot();
+			await this.clearSavedDraft();
+			return snapshot?.editor.text ?? null;
+		}
 		const draftPath = this.#draftPath();
 		if (!draftPath) return null;
 		let draft: string;
@@ -2625,6 +2949,7 @@ export class SessionManager {
 		tenant: string,
 		namespace: string,
 		source: "local" | "global" = "global",
+		origin?: string,
 	): string {
 		const entry: ContextChangeEntry = {
 			type: "context_change",
@@ -2634,6 +2959,7 @@ export class SessionManager {
 			contextName,
 			source,
 			tenant,
+			origin,
 			namespace,
 		};
 		this.#appendEntry(entry);
@@ -3182,9 +3508,14 @@ export class SessionManager {
 	 * @param cwd Working directory (stored in session header)
 	 * @param sessionDir Optional session directory. If omitted, uses default (~/.xcsh/agent/sessions/<encoded-cwd>/).
 	 */
-	static create(cwd: string, sessionDir?: string, storage: SessionStorage = new FileSessionStorage()): SessionManager {
-		const dir = sessionDir ?? SessionManager.getDefaultSessionDir(cwd, undefined, storage);
-		const manager = new SessionManager(cwd, dir, true, storage);
+	static create(
+		cwd: string,
+		sessionDir?: string,
+		storage: SessionStorage = new FileSessionStorage(),
+		agentDir?: string,
+	): SessionManager {
+		const dir = sessionDir ?? SessionManager.getDefaultSessionDir(cwd, agentDir, storage);
+		const manager = new SessionManager(cwd, dir, true, storage, sessionDir !== undefined);
 		manager.#initNewSession();
 		return manager;
 	}
@@ -3200,7 +3531,7 @@ export class SessionManager {
 		storage: SessionStorage = new FileSessionStorage(),
 	): Promise<SessionManager> {
 		const dir = sessionDir ?? SessionManager.getDefaultSessionDir(cwd, undefined, storage);
-		const manager = new SessionManager(cwd, dir, true, storage);
+		const manager = new SessionManager(cwd, dir, true, storage, sessionDir !== undefined);
 		const forkEntries = structuredClone(await loadEntriesFromFile(sourcePath, storage)) as FileEntry[];
 		migrateToCurrentVersion(forkEntries);
 		await resolveBlobRefsInEntries(forkEntries, manager.#blobStore);
@@ -3258,15 +3589,69 @@ export class SessionManager {
 		filePath: string,
 		sessionDir?: string,
 		storage: SessionStorage = new FileSessionStorage(),
+		runtimeCwd?: string,
 	): Promise<SessionManager> {
 		// Extract cwd from session header if possible, otherwise use getProjectDir()
 		const entries = await loadEntriesFromFile(filePath, storage);
 		const header = entries.find(e => e.type === "session") as SessionHeader | undefined;
-		const cwd = header?.cwd ?? getProjectDir();
+		const cwd = runtimeCwd ?? header?.cwd ?? getProjectDir();
 		// If no sessionDir provided, derive from file's parent directory
 		const dir = sessionDir ?? path.resolve(filePath, "..");
-		const manager = new SessionManager(cwd, dir, true, storage);
-		await manager.#initSessionFile(filePath);
+		const manager = new SessionManager(cwd, dir, true, storage, sessionDir !== undefined);
+		await manager.#setSessionFile(filePath, undefined, entries);
+		return manager;
+	}
+
+	/** Read the selected conversation without activating it or updating its terminal breadcrumb. */
+	static async readResumeTranscript(session: SessionInfo): Promise<ResumeTranscriptMessage[]> {
+		const [header, ...entries] = await loadEntriesFromFile(session.path);
+		if (header?.type !== "session" || header.id !== session.id) {
+			throw new Error("Session changed or is no longer available.");
+		}
+		const history = buildSessionContext(entries.filter((entry): entry is SessionEntry => entry.type !== "session"));
+		return history.messages.flatMap(message => {
+			if (message.role !== "user" && message.role !== "assistant") return [];
+			const text = extractTextFromContent(message.content);
+			return text ? [{ role: message.role, text }] : [];
+		});
+	}
+
+	/** Store the archive flag next to the session while preserving its identity and file location. */
+	static async archiveSession(session: SessionInfo, archived: boolean): Promise<void> {
+		const storage = new FileSessionStorage();
+		const check = async () => {
+			const [header] = await loadEntriesFromFile(session.path, storage);
+			const stat = storage.statSync(session.path);
+			if (header?.type !== "session" || header.id !== session.id || stat.fileIdentity !== session.fileIdentity)
+				throw new Error("Session changed or is no longer available.");
+		};
+		await check();
+		const marker = sessionArchivePath(session.path);
+		if (!archived) {
+			await fs.promises.rm(marker, { force: true });
+			return;
+		}
+		const temporary = `${marker}.${crypto.randomUUID()}.tmp`;
+		await fs.promises.mkdir(path.dirname(marker), { recursive: true, mode: 0o700 });
+		try {
+			await fs.promises.writeFile(temporary, session.id, { mode: 0o600, flag: "wx" });
+			await check();
+			await fs.promises.rename(temporary, marker);
+		} finally {
+			await fs.promises.rm(temporary, { force: true });
+		}
+	}
+
+	/** Reopen a catalog record without ever creating a replacement at its path. */
+	static async openExisting(
+		session: Pick<SessionInfo, "id" | "path" | "fileIdentity">,
+		cwd: string,
+		sessionDir?: string,
+		storage: SessionStorage = new FileSessionStorage(),
+	): Promise<SessionManager> {
+		const dir = sessionDir ?? SessionManager.getDefaultSessionDir(cwd, undefined, storage);
+		const manager = new SessionManager(cwd, dir, true, storage, sessionDir !== undefined);
+		await manager.setSessionFile(session.path, session);
 		return manager;
 	}
 
@@ -3284,7 +3669,7 @@ export class SessionManager {
 		// Prefer terminal-scoped breadcrumb (handles concurrent sessions correctly)
 		const terminalSession = await readTerminalBreadcrumb(cwd, dir);
 		const mostRecent = terminalSession ?? (await findMostRecentSession(dir, storage, cwd));
-		const manager = new SessionManager(cwd, dir, true, storage);
+		const manager = new SessionManager(cwd, dir, true, storage, sessionDir !== undefined);
 		if (mostRecent) {
 			await manager.#initSessionFile(mostRecent);
 		} else {
@@ -3325,11 +3710,53 @@ export class SessionManager {
 		}
 	}
 
+	/** Read context history without opening or rewriting other sessions. */
+	static async findLatestContextChange(
+		cwd: string,
+		sessionDirs: readonly string[],
+		excludeFile?: string,
+		storage: SessionStorage = new FileSessionStorage(),
+	): Promise<ContextChangeEntry | undefined> {
+		let latest: ContextChangeEntry | undefined;
+		let latestTimestamp = Number.NEGATIVE_INFINITY;
+		for (const dir of new Set(sessionDirs.map(resolveEquivalentPath))) {
+			for (const file of storage.listFilesSync(dir, "*.jsonl").sort()) {
+				if (excludeFile && resolveEquivalentPath(file) === resolveEquivalentPath(excludeFile)) continue;
+				const entries = await loadEntriesFromFile(file, storage).catch(() => []);
+				const header = entries[0];
+				if (header?.type !== "session" || !sessionCwdMatches(header.cwd, cwd)) continue;
+				for (const entry of entries) {
+					if (entry.type !== "context_change") continue;
+					const timestamp = Date.parse(entry.timestamp);
+					if (timestamp < latestTimestamp || !Number.isFinite(timestamp)) continue;
+					latest = entry;
+					latestTimestamp = timestamp;
+				}
+			}
+		}
+		return latest;
+	}
+
+	/** List one resume scope without looking outside an explicitly supplied store. */
+	static async listForResume(
+		cwd: string,
+		all: boolean,
+		sessionDir?: string,
+		storage: SessionStorage = new FileSessionStorage(),
+	): Promise<SessionInfo[]> {
+		if (!sessionDir) return all ? SessionManager.listAll(storage) : SessionManager.list(cwd, undefined, storage);
+		try {
+			const sessions = await collectSessionsFromFiles(storage.listFilesSync(sessionDir, "*.jsonl"), storage);
+			return all ? sessions : sessions.filter(session => !session.cwd || sessionCwdMatches(session.cwd, cwd));
+		} catch {
+			return [];
+		}
+	}
 	/**
 	 * List all sessions across all project directories.
 	 */
 	static async listAll(storage: SessionStorage = new FileSessionStorage()): Promise<SessionInfo[]> {
-		const sessionsRoot = path.join(getDefaultAgentDir(), "sessions");
+		const sessionsRoot = getSessionsDir();
 		try {
 			const files = Array.from(new Bun.Glob("**/*.jsonl").scanSync(sessionsRoot)).map(name =>
 				path.join(sessionsRoot, name),

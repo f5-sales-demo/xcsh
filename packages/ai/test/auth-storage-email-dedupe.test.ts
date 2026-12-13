@@ -402,48 +402,6 @@ describe("AuthStorage openai-codex email dedupe", () => {
 	});
 
 	describe("AuthStorage anthropic email identity", () => {
-		it("keeps both anthropic credentials when accountId matches but emails differ", async () => {
-			if (!authStorage || !store || !dbPath) throw new Error("test setup failed");
-
-			await authStorage.set("anthropic", [
-				createCredential({
-					suffix: "first",
-					accountId: syntheticId("shared", "org"),
-					email: "first.user@example.com",
-				}),
-				createCredential({
-					suffix: "second",
-					accountId: syntheticId("shared", "org"),
-					email: "second.user@example.com",
-				}),
-			]);
-
-			const credentials = store.listAuthCredentials("anthropic");
-			expect(credentials).toHaveLength(2);
-			expect(readDisabledCauses(dbPath, "anthropic")).toEqual([]);
-		});
-
-		it("dedupes anthropic credentials when email matches but accountId differs", async () => {
-			if (!authStorage || !store) throw new Error("test setup failed");
-
-			await authStorage.set("anthropic", [
-				createCredential({ suffix: "first", accountId: syntheticId("org", "a"), email: "shared.user@example.com" }),
-				createCredential({
-					suffix: "second",
-					accountId: syntheticId("org", "b"),
-					email: "shared.user@example.com",
-				}),
-			]);
-
-			const credentials = store.listAuthCredentials("anthropic");
-			expect(credentials).toHaveLength(1);
-			const [remaining] = credentials;
-			expect(remaining?.credential.type).toBe("oauth");
-			if (remaining?.credential.type !== "oauth") throw new Error("expected oauth credential");
-			expect(remaining.credential.accountId).toBe("org-b");
-			expect(remaining.credential.email).toBe("shared.user@example.com");
-		});
-
 		it("backfills anthropic identity_key from email when migrating v1 auth schema", async () => {
 			if (!tempDir) throw new Error("test setup failed");
 

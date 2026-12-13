@@ -4,8 +4,11 @@
  * Unified types for web search responses across supported providers.
  */
 
+import type { WebSearchRecency } from "./params";
+
 /** Supported web search providers */
 export type SearchProviderId =
+	| "abliteration"
 	| "exa"
 	| "brave"
 	| "jina"
@@ -14,6 +17,7 @@ export type SearchProviderId =
 	| "perplexity"
 	| "gemini"
 	| "codex"
+	| "openai"
 	| "tavily"
 	| "parallel"
 	| "kagi"
@@ -22,6 +26,7 @@ export type SearchProviderId =
 
 export function isSearchProviderId(value: string): value is SearchProviderId {
 	return [
+		"abliteration",
 		"exa",
 		"brave",
 		"jina",
@@ -30,6 +35,7 @@ export function isSearchProviderId(value: string): value is SearchProviderId {
 		"perplexity",
 		"gemini",
 		"codex",
+		"openai",
 		"tavily",
 		"parallel",
 		"kagi",
@@ -41,6 +47,8 @@ export function isSearchProviderId(value: string): value is SearchProviderId {
 export function isSearchProviderPreference(value: string): value is SearchProviderId | "auto" {
 	return value === "auto" || isSearchProviderId(value);
 }
+
+export type SearchMode = "disabled" | "cached" | "indexed" | "live";
 
 /** Source returned by search (all providers) */
 export interface SearchSource {
@@ -59,6 +67,8 @@ export interface SearchCitation {
 	url: string;
 	title: string;
 	citedText?: string;
+	startIndex?: number;
+	endIndex?: number;
 }
 
 /** Usage metrics */
@@ -74,6 +84,11 @@ export interface SearchUsage {
 /** Unified response across providers */
 export interface SearchResponse {
 	provider: SearchProviderId | "none";
+	mode?: SearchMode;
+	/** Best-effort date window used in the search instructions. */
+	dateGuidance?: WebSearchRecency;
+	searchCallIds?: string[];
+	httpRequestId?: string;
 	/** Synthesized answer text (anthropic, perplexity) */
 	answer?: string;
 	/** Search result sources */
@@ -102,6 +117,7 @@ export class SearchProviderError extends Error {
 		public readonly provider: SearchProviderId,
 		message: string,
 		public readonly status?: number,
+		public readonly partialResponse?: SearchResponse,
 	) {
 		super(message);
 		this.name = "SearchProviderError";
@@ -140,6 +156,7 @@ export interface AnthropicContentBlock {
 }
 
 export interface AnthropicApiResponse {
+	stop_reason?: string;
 	id: string;
 	model: string;
 	content: AnthropicContentBlock[];

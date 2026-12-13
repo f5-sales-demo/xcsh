@@ -40,7 +40,7 @@ function runtime(handles: IntegrationHandle<unknown>[] = []) {
 
 describe("/plugin status", () => {
 	it("advertises the supported status subcommand", () => {
-		expect(getBuiltinSlashCommandInventory().find(command => command.name === "plugin")?.subcommands).toContain(
+		expect(getBuiltinSlashCommandInventory().find(command => command.name === "plugins")?.subcommands).toContain(
 			"status",
 		);
 	});
@@ -68,7 +68,7 @@ describe("/plugin status", () => {
 		const text = r.showStatus.mock.calls.map(call => call[0]).join("\n");
 		expect(text).toContain("gcloud: ready");
 		expect(text).toContain("platform: setup_required (not_authenticated)");
-		expect(text).toContain("/plugin setup platform");
+		expect(text).toContain("/plugins setup platform");
 		expect(text).not.toContain("synthetic-private-status-value");
 	});
 
@@ -99,7 +99,7 @@ describe("/plugin status", () => {
 		const handle = integration("gcloud");
 		const r = runtime([handle]);
 		await executeBuiltinSlashCommand(`/plugin status ${args}`, r);
-		expect(r.showError.mock.calls[0]?.[0]).toContain("Usage: /plugin status");
+		expect(r.showError.mock.calls[0]?.[0]).toContain("Usage: /plugins status");
 		expect(handle.get).not.toHaveBeenCalled();
 		expect(r.showStatus).not.toHaveBeenCalled();
 	});

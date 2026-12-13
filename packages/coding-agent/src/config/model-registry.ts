@@ -1,16 +1,21 @@
 import * as path from "node:path";
 import {
+	ABLITERATION_ROUTE_IDS,
+	ABLITERATION_ROUTES,
 	type AnyModel,
 	type Api,
 	type AssistantMessageEventStream,
 	applyCodexInteractionMetadata,
 	applyGeneratedModelPolicies,
+	assertAbliterationModel,
 	type ClassifierModel,
 	type CodexContextTier,
 	type Context,
 	createModelManager,
 	createOperationCatalog,
+	createThinkingConfig,
 	DEFAULT_LOCAL_TOKEN,
+	Effort,
 	enrichModelThinking,
 	getBundledModels,
 	getBundledProviders,
@@ -18,6 +23,8 @@ import {
 	googleGeminiCliModelManagerOptions,
 	googleVertexModelManagerOptions,
 	type ImageModel,
+	isAbliterationRoute,
+	isRetiredAbliterationModel,
 	kiroModelManagerOptions,
 	type Model,
 	type ModelManagerOptions,
@@ -35,20 +42,22 @@ import {
 	type ThinkingConfig,
 	unregisterCustomApis,
 	unregisterOAuthProviders,
+	writeModelCache,
 } from "@f5-sales-demo/pi-ai";
 import { $env, $envExact, getModelDbPath, isRecord, logger } from "@f5-sales-demo/pi-utils";
 import { type Static, Type } from "@sinclair/typebox";
 import { type ConfigError, ConfigFile } from "../config";
 import { hasLiteLLMEnv, probeAndUpgradeLiteLLMConfig, startupHealthCheck } from "../config/auto-config";
+import { isGatewayChatModel } from "../config/model-catalog";
 import { parseModelString, resolveProviderModelReference } from "../config/model-resolver";
 import { parseVllmModelsPayload } from "../config/vllm-config";
 import { isValidThemeColor, type ThemeColor } from "../modes/theme/theme";
 import type { AuthStorage, OAuthCredential } from "../session/auth-storage";
 import {
-	buildCanonicalModelIndex,
 	type CanonicalModelIndex,
 	type CanonicalModelRecord,
 	type CanonicalModelVariant,
+	createCanonicalModelIndexBuilder,
 	formatCanonicalVariantSelector,
 	type ModelEquivalenceConfig,
 } from "./model-equivalence";
@@ -379,6 +388,8 @@ type ModelOverride = Static<typeof ModelOverrideSchema>;
 const ProviderDiscoverySchema = Type.Object({
 	/** Discovery may use a separately qualified route from inference. */
 	baseUrl: Type.Optional(Type.String()),
+	fallbackBaseUrl: Type.Optional(Type.String()),
+	modelFamily: Type.Optional(Type.Union([Type.Literal("gpt"), Type.Literal("claude")])),
 	type: Type.Union([
 		Type.Literal("ollama"),
 		Type.Literal("llama.cpp"),
@@ -977,6 +988,7 @@ function getDisabledProviderIdsFromSettings(): Set<string> {
 export class ModelRegistry {
 	#operationCatalog: ReturnType<typeof createOperationCatalog>;
 	#models: Model<Api>[] = [];
+	readonly #buildCanonicalIndex = createCanonicalModelIndexBuilder();
 	#canonicalIndex: CanonicalModelIndex = { records: [], byId: new Map(), bySelector: new Map() };
 	#customProviderApiKeys: Map<string, string> = new Map();
 	#keylessProviders: Set<string> = new Set();
@@ -994,18 +1006,34 @@ export class ModelRegistry {
 	#registeredProviderSources: Set<string> = new Set();
 	#providerDiscoveryStates: Map<string, ProviderDiscoveryState> = new Map();
 	#lastCredentialSources: Map<string, ProviderCredentialSource> = new Map();
+	#abliterationRejectedCatalogs = new Map<string, string>();
 	#cacheDbPath?: string;
 	#suppressedSelectors: Map<string, number> = new Map();
 	#backgroundRefresh?: Promise<void>;
 	#lastDiscoveryWarnings: Map<string, string> = new Map();
 	#hasProbed = false;
-	#refreshQueue: Promise<void> = Promise.resolve();
+	#fullRefresh: Promise<void> = Promise.resolve();
+	#providerRefreshes = new Map<string, Promise<void>>();
+	#automaticCatalogRefreshes = new Map<string, Promise<void>>();
 	#openAIContextTier: CodexContextTier = "standard";
 	#litellmContextTier: CodexContextTier = "standard";
 
-	#enqueueRefresh(operation: () => Promise<void>): Promise<void> {
-		const pending = this.#refreshQueue.then(operation);
-		this.#refreshQueue = pending.catch(() => {});
+	#enqueueRefresh(operation: () => Promise<void>, providers?: readonly string[]): Promise<void> {
+		const prior = providers
+			? providers.map(provider => this.#providerRefreshes.get(provider))
+			: this.#providerRefreshes.values();
+		const pending = Promise.all([this.#fullRefresh, ...prior]).then(operation);
+		const finished = pending.catch(() => {});
+		if (providers) {
+			for (const provider of providers) this.#providerRefreshes.set(provider, finished);
+			void finished.then(() => {
+				for (const provider of providers) {
+					if (this.#providerRefreshes.get(provider) === finished) this.#providerRefreshes.delete(provider);
+				}
+			});
+		} else {
+			this.#fullRefresh = finished;
+		}
 		return pending;
 	}
 	// Runtime extension model overlays — persist across refresh() cycles so that
@@ -1083,6 +1111,10 @@ export class ModelRegistry {
 		this.#backgroundRefresh = refreshPromise;
 	}
 
+	get backgroundRefreshPending(): boolean {
+		return this.#backgroundRefresh !== undefined;
+	}
+
 	/**
 	 * Await the in-flight background refresh if one is running.
 	 * Returns immediately if no background refresh is in progress.
@@ -1106,8 +1138,35 @@ export class ModelRegistry {
 		return false;
 	}
 
+	/** Codex can attach account-discovered tool and prompt metadata to a bundled model. */
+	getCachedCodexModel(id: string): Model | undefined {
+		return readModelCache<Api>("openai-codex", 24 * 60 * 60 * 1000, Date.now, this.#cacheDbPath)?.models.find(
+			model => model.id === id,
+		);
+	}
+
+	/** Bound how long startup waits for the selected provider, including queued work. */
+	refreshAutomaticModelCatalog(provider: string): Promise<void> {
+		const previous = this.#automaticCatalogRefreshes.get(provider);
+		if (previous) return previous;
+		if (!this.#keylessProviders.has(provider) && !this.authStorage.hasAuth(provider)) return Promise.resolve();
+		const waiting = new Promise<void>(resolve => {
+			const timer = setTimeout(resolve, 3500);
+			void this.refreshProvider(provider)
+				.catch(error => {
+					logger.warn("Automatic model catalog refresh failed", { provider, error: String(error) });
+				})
+				.finally(() => {
+					clearTimeout(timer);
+					resolve();
+				});
+		});
+		this.#automaticCatalogRefreshes.set(provider, waiting);
+		return waiting;
+	}
+
 	refreshProvider(providerId: string, strategy: ModelRefreshStrategy = "online"): Promise<void> {
-		return this.refreshProviders([providerId], strategy);
+		return this.refreshProviders(isAbliterationRoute(providerId) ? ABLITERATION_ROUTE_IDS : [providerId], strategy);
 	}
 
 	refreshProviders(providerIds: readonly string[], strategy: ModelRefreshStrategy = "online"): Promise<void> {
@@ -1148,7 +1207,7 @@ export class ModelRegistry {
 					else this.#providerDiscoveryStates.delete(providerId);
 				}
 			}
-		});
+		}, providerIds);
 	}
 
 	#reloadStaticModels(): void {
@@ -1255,6 +1314,10 @@ export class ModelRegistry {
 	 *  Per-model overrides are applied later by #applyModelOverrides. */
 	#loadBuiltInModels(overrides: Map<string, ProviderOverride>): Model<Api>[] {
 		return getBundledProviders().flatMap(provider => {
+			// Gateway catalogs are account-scoped. Bundled records only supply metadata.
+			if (this.#discoverableProviders.some(config => config.provider === provider && config.discovery.modelFamily)) {
+				return [];
+			}
 			const models = getBundledModels(provider as Parameters<typeof getBundledModels>[0]) as Model<Api>[];
 			const providerOverride = overrides.get(provider);
 
@@ -1323,6 +1386,13 @@ export class ModelRegistry {
 	#filterOverlaysBySuccessfulDiscovery(models: CustomModelOverlay[]): CustomModelOverlay[] {
 		return models.filter(model => {
 			const discovery = this.#providerDiscoveryStates.get(model.provider);
+			if (
+				discovery?.status === "unauthenticated" &&
+				this.#discoverableProviders.some(
+					config => config.provider === model.provider && config.discovery.modelFamily,
+				)
+			)
+				return false;
 			return discovery?.status !== "ok" || discovery.models.includes(model.id);
 		});
 	}
@@ -1330,7 +1400,7 @@ export class ModelRegistry {
 	#applyProviderModelAllowlists(models: Model<Api>[]): Model<Api>[] {
 		return models.filter(model => {
 			const allowlist = this.#modelAllowlists.get(model.provider);
-			return !allowlist || allowlist.has(model.id);
+			return !isRetiredAbliterationModel(model) && (!allowlist || allowlist.has(model.id));
 		});
 	}
 
@@ -1374,6 +1444,37 @@ export class ModelRegistry {
 	}
 
 	#normalizeDiscoverableModels(providerConfig: DiscoveryProviderConfig, models: Model<Api>[]): Model<Api>[] {
+		const { modelFamily, baseUrl: catalogBase } = providerConfig.discovery;
+		if (modelFamily) {
+			const allowlist = this.#modelAllowlists.get(providerConfig.provider);
+			return models.flatMap(model => {
+				if (!(allowlist?.has(model.id) ?? isGatewayChatModel(model.id, modelFamily))) return [];
+				// v13 cached the listing credential and applied the Responses route through
+				// separate overlays. Reconstruct it only for a cache from this gateway.
+				const primary = providerConfig.baseUrl?.replace(/\/+$/, "");
+				const split = catalogBase?.replace(/\/+$/, "");
+				const fromThisGateway = model.baseUrl === primary || model.baseUrl === split;
+				if (!fromThisGateway) return [];
+				const legacyGpt =
+					modelFamily === "gpt" &&
+					split &&
+					model.baseUrl === primary &&
+					new Headers(model.headers).has("Authorization");
+				return [
+					{
+						...model,
+						...(legacyGpt
+							? {
+									api: "openai-responses" as const,
+									baseUrl: split,
+									input: ["text", "image"] as const,
+								}
+							: {}),
+						headers: providerConfig.headers,
+					} as Model<Api>,
+				];
+			});
+		}
 		if (providerConfig.provider !== "ollama" || providerConfig.api !== "openai-responses") {
 			return models;
 		}
@@ -1472,6 +1573,8 @@ export class ModelRegistry {
 				modelAllowlists.set(providerName, new Set(providerConfig.modelAllowlist));
 			}
 			if (providerConfig.picker) pickerMetadata.set(providerName, providerConfig.picker);
+			// Built-in Abliteration routes only use the authenticated vendor catalog.
+			if (isAbliterationRoute(providerName)) continue;
 			// Always set overrides when baseUrl/headers/apiKey/compat are present
 			if (providerConfig.baseUrl || providerConfig.headers || providerConfig.apiKey || providerConfig.compat) {
 				overrides.set(providerName, {
@@ -1515,7 +1618,7 @@ export class ModelRegistry {
 		}
 
 		return {
-			models: this.#parseModels(value),
+			models: this.#parseModels(value).filter(model => !isAbliterationRoute(model.provider)),
 			overrides,
 			modelOverrides: allModelOverrides,
 			modelAllowlists,
@@ -1558,9 +1661,19 @@ export class ModelRegistry {
 			...selectedDiscoverableProviders.map(provider => provider.provider),
 			...discovered.map(model => model.provider),
 			...successfulDiscoveryProviders,
+			...ABLITERATION_ROUTE_IDS.filter(provider => !providerFilter || providerFilter.has(provider)),
 		]);
 		const discoveredModels = this.#applyHardcodedModelPolicies(
 			discovered.map(model => {
+				// The discovery route is authoritative for these generated providers.
+				if (
+					this.#discoverableProviders.some(
+						config => config.provider === model.provider && config.discovery.modelFamily,
+					)
+				) {
+					return model;
+				}
+				if (isAbliterationRoute(model.provider)) return model;
 				const existing = this.find(model.provider, model.id);
 				if (existing) {
 					return {
@@ -1583,9 +1696,20 @@ export class ModelRegistry {
 			}),
 			true,
 		);
-		this.#models = this.#models.filter(
-			model => !refreshed.has(model.provider) || this.#providerDiscoveryStates.get(model.provider)?.status !== "ok",
-		);
+		this.#models = this.#models.filter(model => {
+			if (!refreshed.has(model.provider)) return true;
+			if (isAbliterationRoute(model.provider)) return false;
+			const status = this.#providerDiscoveryStates.get(model.provider)?.status;
+			return (
+				status !== "ok" &&
+				!(
+					status === "unauthenticated" &&
+					selectedDiscoverableProviders.some(
+						config => config.provider === model.provider && config.discovery.modelFamily,
+					)
+				)
+			);
+		});
 		const resolved = this.#mergeResolvedModels(this.#models, discoveredModels);
 		const withConfigModels = this.#mergeCustomModels(
 			resolved,
@@ -1622,7 +1746,7 @@ export class ModelRegistry {
 					models: cached?.models.map(model => model.id) ?? [],
 				});
 				this.#lastDiscoveryWarnings.delete(providerConfig.provider);
-				return cached?.models ?? [];
+				return providerConfig.discovery.modelFamily ? [] : (cached?.models ?? []);
 			}
 		}
 
@@ -1646,7 +1770,9 @@ export class ModelRegistry {
 			cacheTtlMs: 24 * 60 * 60 * 1000,
 			fetchDynamicModels,
 		});
-		const result = await manager.refresh(strategy);
+		const gateway = providerConfig.discovery.modelFamily !== undefined;
+		// Refresh generated catalogs even with a warm v13 cache.
+		const result = await manager.refresh(gateway && strategy === "online-if-uncached" ? "online" : strategy);
 		const status = discoveryError
 			? isProviderAuthenticationFailure(discoveryError)
 				? "unauthenticated"
@@ -1670,6 +1796,10 @@ export class ModelRegistry {
 		});
 		if (discoveryError) {
 			this.#warnProviderDiscoveryFailure(providerConfig, discoveryError);
+		}
+		if (gateway && status === "unauthenticated") {
+			writeModelCache(providerId, Date.now(), [], false, this.#cacheDbPath);
+			return [];
 		}
 		return this.#applyProviderModelOverrides(
 			providerId,
@@ -1905,9 +2035,23 @@ export class ModelRegistry {
 					: {}),
 			});
 			const result = await manager.refresh(strategy);
-			const models = result.models.map(model =>
-				model.provider === options.providerId ? model : { ...model, provider: options.providerId },
-			);
+			const namespace = options.cacheNamespace ?? options.providerId;
+			if (isAbliterationRoute(options.providerId)) {
+				if (isProviderAuthenticationFailure(discoveryError)) {
+					this.#abliterationRejectedCatalogs.set(options.providerId, namespace);
+					writeModelCache(namespace, 0, [], false, this.#cacheDbPath);
+				} else if (this.#abliterationRejectedCatalogs.get(options.providerId) === namespace && result.stale) {
+					discoveryError = "Abliteration requires reauthentication. Run /login abliteration.";
+				} else {
+					this.#abliterationRejectedCatalogs.delete(options.providerId);
+				}
+			}
+			const rejected = isAbliterationRoute(options.providerId) && isProviderAuthenticationFailure(discoveryError);
+			const models = rejected
+				? []
+				: result.models.map(model =>
+						model.provider === options.providerId ? model : { ...model, provider: options.providerId },
+					);
 			const status: ProviderDiscoveryStatus = discoveryError
 				? isProviderAuthenticationFailure(discoveryError)
 					? "unauthenticated"
@@ -2185,48 +2329,63 @@ export class ModelRegistry {
 			headers.Authorization = `Bearer ${apiKey}`;
 		}
 
-		const discoveryBase = (providerConfig.discovery.baseUrl ?? baseUrl).replace(/\/+$/, "");
-		const modelsUrl = `${discoveryBase}/models`;
-		const response = await fetch(modelsUrl, {
-			headers: { Accept: "application/json", ...headers },
-			signal: AbortSignal.timeout(3000),
-		});
+		const { modelFamily, fallbackBaseUrl } = providerConfig.discovery;
+		let discoveryBase = (providerConfig.discovery.baseUrl ?? baseUrl).replace(/\/+$/, "");
+		const signal = AbortSignal.timeout(3000);
+		const fetchCatalog = (url: string) =>
+			fetch(`${url}/models`, { headers: { Accept: "application/json", ...headers }, signal });
+		let response = await fetchCatalog(discoveryBase);
+		const fallback = (fallbackBaseUrl ?? (modelFamily === "gpt" ? baseUrl : undefined))?.replace(/\/+$/, "");
+		if ((response.status === 404 || response.status === 405) && fallback && fallback !== discoveryBase) {
+			await response.body?.cancel();
+			discoveryBase = fallback;
+			response = await fetchCatalog(discoveryBase);
+		}
 		if (!response.ok) {
-			throw new Error(`HTTP ${response.status} from ${modelsUrl}`);
+			await response.body?.cancel();
+			throw new Error(`HTTP ${response.status} from ${discoveryBase}/models`);
 		}
 		const payload = await response.json();
+		const data = isRecord(payload) ? payload.data : undefined;
+		if (modelFamily && !Array.isArray(data)) throw new Error("Invalid LiteLLM model catalog");
 		const items: Array<{
 			id: string;
+			mode?: string;
 			contextWindow?: number;
-			maxInputTokens?: number;
 			context_window?: unknown;
 			max_input_tokens?: unknown;
 			max_output_tokens?: unknown;
-		}> =
-			providerConfig.provider === "vllm"
-				? parseVllmModelsPayload(payload)
-				: ((payload as { data?: Array<{ id: string }> }).data ?? []);
+		}> = providerConfig.provider === "vllm" ? parseVllmModelsPayload(payload) : Array.isArray(data) ? data : [];
+		const splitOpenAI = modelFamily === "gpt" && discoveryBase !== baseUrl;
+		const allowlist = this.#modelAllowlists.get(providerConfig.provider);
 		const discovered: Model<Api>[] = [];
 		for (const item of items) {
-			const id = item.id;
-			if (!id) continue;
+			const id = item?.id;
+			if (typeof id !== "string" || !id) continue;
+			if (modelFamily) {
+				if (!(allowlist?.has(id) ?? isGatewayChatModel(id, modelFamily))) continue;
+				if (item.mode && item.mode !== "chat" && !(modelFamily === "gpt" && item.mode === "responses")) continue;
+			}
 			const reference =
 				providerConfig.api === "anthropic-messages"
 					? getBundledModels("anthropic").find(model => model.id === id)
 					: undefined;
 			const advertisedContextWindow =
-				positiveInteger(item.context_window) ?? positiveInteger(item.max_input_tokens) ?? item.contextWindow;
+				positiveInteger(item.context_window) ??
+				positiveInteger(item.max_input_tokens) ??
+				positiveInteger(item.contextWindow);
+			const gatewayReasoning = splitOpenAI && isGatewayChatModel(id, "gpt");
 			const advertisedOutputLimit = positiveInteger(item.max_output_tokens);
 			const contextWindow = advertisedContextWindow ?? reference?.contextWindow ?? 128000;
 			discovered.push(
 				enrichModelThinking({
 					id,
 					name: reference?.name ?? id,
-					api: providerConfig.api,
+					api: splitOpenAI ? "openai-responses" : providerConfig.api,
 					provider: providerConfig.provider,
-					baseUrl,
-					reasoning: reference?.reasoning ?? false,
-					input: reference?.input ?? ["text"],
+					baseUrl: splitOpenAI ? discoveryBase : baseUrl,
+					reasoning: reference?.reasoning ?? gatewayReasoning,
+					input: reference?.input ?? (gatewayReasoning ? ["text", "image"] : ["text"]),
 					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 					contextWindow,
 					maxTokens:
@@ -2235,10 +2394,19 @@ export class ModelRegistry {
 						(advertisedContextWindow === undefined
 							? 8192
 							: Math.max(1, Math.min(8192, Math.floor(advertisedContextWindow / 4)))),
-					thinking: reference?.thinking,
-					compat: reference?.compat,
+					thinking:
+						reference?.thinking ??
+						(gatewayReasoning
+							? createThinkingConfig(
+									[Effort.Low, Effort.Medium, Effort.High, Effort.XHigh, Effort.Max],
+									"effort",
+									Effort.Medium,
+								)
+							: undefined),
+					compat: reference?.compat ?? (gatewayReasoning ? { supportsTemperature: false } : undefined),
 					providerContextWindow: advertisedContextWindow,
-					headers,
+					maxInputTokens: modelFamily ? positiveInteger(item.max_input_tokens) : undefined,
+					headers: modelFamily ? undefined : headers,
 				}),
 			);
 		}
@@ -2319,7 +2487,20 @@ export class ModelRegistry {
 		// replaces its bundled peer; explicit user overrides still run afterward.
 		applyGeneratedModelPolicies(models, { preserveDiscoveredThinking });
 		return models.map(rawModel => {
-			const model = applyCodexInteractionMetadata(rawModel);
+			const model =
+				rawModel.provider === "litellm" && rawModel.api !== "openai-responses"
+					? rawModel
+					: applyCodexInteractionMetadata(rawModel);
+			const gatewayClaude = this.#discoverableProviders.some(
+				config => config.provider === model.provider && config.discovery.modelFamily === "claude",
+			);
+			if (gatewayClaude) {
+				return {
+					...model,
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+					compat: { ...model.compat, requiresThinkingEnabled: false, supportsMessageThreads: false },
+				};
+			}
 			if (model.id !== "gpt-5.4" || model.provider === "github-copilot") {
 				return model;
 			}
@@ -2335,7 +2516,7 @@ export class ModelRegistry {
 	}
 
 	#rebuildCanonicalIndex(): void {
-		this.#canonicalIndex = buildCanonicalModelIndex(this.#models, this.#equivalenceConfig);
+		this.#canonicalIndex = this.#buildCanonicalIndex(this.#models, this.#equivalenceConfig);
 	}
 
 	#parseModels(config: ModelsConfig): CustomModelOverlay[] {
@@ -2409,10 +2590,12 @@ export class ModelRegistry {
 		});
 	}
 
-	#isModelAvailable(model: Model<Api>): boolean {
+	isModelAvailable(model: Model<Api>): boolean {
 		const disabledProviders = getDisabledProviderIdsFromSettings();
 		return (
 			!disabledProviders.has(model.provider) &&
+			(!isAbliterationRoute(model.provider) ||
+				this.#providerDiscoveryStates.get(model.provider)?.status !== "unauthenticated") &&
 			(this.#keylessProviders.has(model.provider) || this.authStorage.hasAuth(model.provider))
 		);
 	}
@@ -2428,7 +2611,7 @@ export class ModelRegistry {
 			if (candidateKeys && !candidateKeys.has(variant.selector)) {
 				return false;
 			}
-			if (options?.availableOnly && !this.#isModelAvailable(variant.model)) {
+			if (options?.availableOnly && !this.isModelAvailable(variant.model)) {
 				return false;
 			}
 			return true;
@@ -2541,7 +2724,7 @@ export class ModelRegistry {
 	 * This is a fast check that doesn't refresh OAuth tokens.
 	 */
 	getAvailable(): Model<Api>[] {
-		return this.#models.filter(model => this.#isModelAvailable(model));
+		return this.#models.filter(model => this.isModelAvailable(model));
 	}
 
 	/**
@@ -2561,9 +2744,12 @@ export class ModelRegistry {
 
 	getDiscoverableProviders(): string[] {
 		const disabledProviders = getDisabledProviderIdsFromSettings();
-		return this.#discoverableProviders
-			.filter(provider => !disabledProviders.has(provider.provider))
-			.map(provider => provider.provider);
+		return [
+			...new Set([
+				...this.#discoverableProviders.map(provider => provider.provider),
+				...ABLITERATION_ROUTE_IDS.filter(provider => this.authStorage.hasAuth(provider)),
+			]),
+		].filter(provider => !disabledProviders.has(provider));
 	}
 
 	/** Configured and authenticated providers remain browsable even with an empty catalog. */
@@ -2572,6 +2758,7 @@ export class ModelRegistry {
 		return [
 			...new Set([
 				...this.#configuredProviderIds,
+				...ABLITERATION_ROUTE_IDS.filter(provider => this.authStorage.hasAuth(provider)),
 				...this.#discoverableProviders
 					.filter(
 						provider =>
@@ -2588,11 +2775,16 @@ export class ModelRegistry {
 	}
 
 	getProviderPickerMetadata(provider: string): ProviderPickerMetadata | undefined {
-		return this.#pickerMetadata.get(provider);
+		return (
+			this.#pickerMetadata.get(provider) ??
+			(isAbliterationRoute(provider)
+				? { groupId: "abliteration", groupLabel: "Abliteration", sectionLabel: ABLITERATION_ROUTES[provider].label }
+				: undefined)
+		);
 	}
 
 	getProviderAccessState(provider: string): ProviderAccessState {
-		const groupId = this.#pickerMetadata.get(provider)?.groupId;
+		const groupId = this.getProviderPickerMetadata(provider)?.groupId;
 		const discovery =
 			this.#providerDiscoveryStates.get(provider) ??
 			(groupId
@@ -2655,6 +2847,7 @@ export class ModelRegistry {
 	 * Get API key for a model.
 	 */
 	async getApiKey(model: Model<Api>, sessionId?: string): Promise<string | undefined> {
+		if (isAbliterationRoute(model.provider)) assertAbliterationModel(model);
 		if (this.#keylessProviders.has(model.provider)) {
 			return kNoAuth;
 		}
@@ -2669,6 +2862,8 @@ export class ModelRegistry {
 	 * Get API key for a provider (e.g., "openai").
 	 */
 	async getApiKeyForProvider(provider: string, sessionId?: string, baseUrl?: string): Promise<string | undefined> {
+		if (isAbliterationRoute(provider) && baseUrl)
+			assertAbliterationModel({ provider, api: ABLITERATION_ROUTES[provider].api, baseUrl });
 		if (this.#keylessProviders.has(provider)) {
 			return kNoAuth;
 		}
@@ -2735,6 +2930,8 @@ export class ModelRegistry {
 	 * If provider has oauth: registers OAuth provider for /login support.
 	 */
 	registerProvider(providerName: string, config: ProviderConfigInput, sourceId?: string): void {
+		if (isAbliterationRoute(providerName))
+			throw new Error(`Provider ${providerName} is a built-in Abliteration route.`);
 		if (config.streamSimple && !config.api) {
 			throw new Error(`Provider ${providerName}: "api" is required when registering streamSimple.`);
 		}

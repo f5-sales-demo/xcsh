@@ -14,7 +14,13 @@ import {
 import { validateXcshApiCredentials, type XcshAuthValidationFailure } from "@f5-sales-demo/pi-utils/xcsh-auth";
 import { Settings } from "../config/settings";
 import { SECRET_ENV_PATTERNS } from "../secrets/index";
-import { captureNextContextExecution, currentContextExecution, runWithContextExecution } from "./context-execution";
+import {
+	captureNextContextExecution,
+	currentContextExecution,
+	refreshConnectedAccount,
+	runWithContextExecution,
+	setContextExecutionScimBinding,
+} from "./context-execution";
 import { contextEnvironment, isF5ContextEnvKey, resolveF5Environment } from "./effective-f5-config";
 import { XCSHApiClient } from "./xcsh-api-client";
 import {
@@ -27,6 +33,15 @@ import {
 	XCSH_NAMESPACE,
 	XCSH_TENANT,
 } from "./xcsh-env";
+import {
+	fetchScim,
+	httpsOrigin,
+	isScimToken,
+	SCIM_VALIDATION_PATH,
+	type ScimBinding,
+	ScimCredentialStore,
+	scimBinding,
+} from "./xcsh-scim";
 
 export interface ContextTarget {
 	name: string;
@@ -36,6 +51,32 @@ export interface ContextChoice {
 	target: ContextTarget;
 	context?: XCSHContext;
 	error?: string;
+	file?: string;
+}
+
+export interface ContextChoiceListing {
+	choices: ContextChoice[];
+	unreadable: ContextTarget["source"][];
+	unreadablePaths?: Partial<Record<ContextTarget["source"], string>>;
+}
+
+export function profileLocation(source: ContextTarget["source"]): string {
+	return source === "local" ? "Project" : "Global";
+}
+
+export function profileDirectoryWarnings(listing: ContextChoiceListing): string[] {
+	return listing.unreadable.map(source => {
+		const directory = listing.unreadablePaths?.[source];
+		const scope = profileLocation(source).toLowerCase();
+		return directory
+			? `Check read access to the ${scope} profile directory: ${directory}`
+			: `Check read access to the ${scope} profile directory.`;
+	});
+}
+
+export function contextDirectoryLabel(unreadable: readonly ContextTarget["source"][]): string {
+	if (unreadable.length > 1) return "saved contexts";
+	return unreadable[0] === "local" ? "project contexts" : "global contexts";
 }
 
 export const CURRENT_SCHEMA_VERSION = 1;
@@ -187,9 +228,12 @@ export class ContextService {
 	#configDir: string;
 	#activeContext: XCSHContext | null = null;
 	#activeTarget: ContextTarget | null = null;
+	#activeContextCwd?: string;
+	#activeScimBinding?: string;
 	#previousTarget: ContextTarget | null = null;
 	#authStatus: AuthStatus = "unknown";
 	#contextsCache: XCSHContext[] = [];
+	#contextsListed = false;
 	#namespacesCache: string[] = [];
 	/** Incremented on every `activate()`. Fire-and-forget namespace body-parses snapshot
 	 * this at fetch time and discard the result if it has advanced — prevents a stale
@@ -242,8 +286,10 @@ export class ContextService {
 	startRevalidation(intervalMs = 300_000): void {
 		this.stopRevalidation();
 		const tick = async () => {
+			const timer = this.#revalidationTimer;
 			const previousStatus = this.#authStatus;
 			await this.validateToken();
+			if (timer !== this.#revalidationTimer) return;
 			if (this.#authStatus !== previousStatus) {
 				for (const cb of ContextService.#onAuthStatusChangeListeners) {
 					try {
@@ -315,8 +361,7 @@ export class ContextService {
 	 * before returning.
 	 *
 	 * Primary patterns used in-tree:
-	 *   - main.ts: CLI startup calls `ContextService.init(dir).loadActive()`
-	 *     eagerly — deterministic, synchronous path for the CLI.
+	 *   - main.ts: CLI startup initializes the service before the SDK binds the session context.
 	 *   - SDK/embedder paths and slash-command handlers call
 	 *     `ContextService.getOrInit()` — returns existing or bootstraps.
 	 *   - Synchronous render paths (e.g. status-line segments) call `.instance`
@@ -401,7 +446,7 @@ export class ContextService {
 		});
 	}
 
-	resolveTarget(target: ContextTarget, cwd = getProjectDir()): XCSHContext {
+	#resolveSavedTarget(target: ContextTarget, cwd: string) {
 		this.#validateContextName(target.name);
 		const resolved = this.#resolver().resolveTarget(target, cwd);
 		if (!resolved)
@@ -417,31 +462,147 @@ export class ContextService {
 		const context = this.#validateContextShape(resolved.context, target.name);
 		if (!context) throw new ContextError(`Context '${target.name}' (${target.source}) has invalid configuration.`);
 		this.#assertCompatibleVersion(context);
-		return context;
+		return { context, file: resolved.credentialPath ?? resolved.sourcePath };
+	}
+
+	resolveTarget(target: ContextTarget, cwd = getProjectDir()): XCSHContext {
+		return this.#resolveSavedTarget(target, cwd).context;
+	}
+
+	#getScimBinding(target: ContextTarget, cwd: string, expected?: { apiUrl: string; apiToken: string }): ScimBinding {
+		const { context, file } = this.#resolveSavedTarget(target, cwd);
+		const origin = httpsOrigin(context.apiUrl);
+		const binding = origin && scimBinding(file, origin);
+		if (!binding || (expected && (origin !== httpsOrigin(expected.apiUrl) || context.apiToken !== expected.apiToken)))
+			throw new ContextError("SCIM requires the admitted saved context and its HTTPS tenant.");
+		return binding;
+	}
+
+	#inlineScimBinding(file: string, raw?: string): ScimBinding | undefined {
+		try {
+			const parsed = JSON.parse(raw ?? fs.readFileSync(file, "utf8"));
+			const origin = httpsOrigin(parsed.apiUrl);
+			return origin ? scimBinding(file, origin) : undefined;
+		} catch {
+			return undefined;
+		}
+	}
+
+	#retireScimBinding(binding: ScimBinding | undefined): void {
+		if (binding) new ScimCredentialStore(this.#configDir).remove(binding);
+	}
+
+	unlinkSavedTarget(target: ContextTarget, cwd = getProjectDir()): void {
+		const file = this.targetPath(target, cwd);
+		this.#retireScimBinding(this.#inlineScimBinding(file));
+		fs.unlinkSync(file);
+	}
+
+	getScimCredential(
+		target: ContextTarget,
+		cwd: string,
+		expected: { apiUrl: string; apiToken: string },
+	): { origin: string; token: string } {
+		const binding = this.#getScimBinding(target, cwd, expected);
+		const execution = currentContextExecution();
+		const admittedRevision = execution ? execution.scimBinding : this.#activeScimBinding;
+		if (binding.revision !== admittedRevision)
+			throw new ContextError("Saved context changed. Select it again before using SCIM.");
+		const token = new ScimCredentialStore(this.#configDir).read(binding);
+		if (!token)
+			throw new ContextError("No SCIM credential for this context. Use `xcsh context scim NAME set --token-stdin`.");
+		return { origin: binding.origin, token };
+	}
+
+	async manageScim(
+		target: ContextTarget,
+		action: "set" | "validate" | "remove",
+		cwd: string,
+		token?: string,
+	): Promise<unknown> {
+		const binding = this.#getScimBinding(target, cwd);
+		const store = new ScimCredentialStore(this.#configDir);
+		switch (action) {
+			case "set":
+				if (!isScimToken(token)) throw new ContextError("Token stdin must contain one valid SCIM Bearer token.");
+				store.write(binding, token);
+				return { target, saved: true };
+			case "remove":
+				store.remove(binding);
+				return { target, removed: true };
+			case "validate": {
+				const savedToken = store.read(binding);
+				if (!savedToken) throw new ContextError("No SCIM credential for this context. Set it with --token-stdin.");
+				try {
+					const response = await fetchScim(
+						new URL(SCIM_VALIDATION_PATH, binding.origin),
+						savedToken,
+						AbortSignal.timeout(5000),
+					);
+					await response.body?.cancel().catch(() => {});
+					return {
+						status: response.ok ? "connected" : "error",
+						httpStatus: response.status,
+					};
+				} catch {
+					return { status: "offline" };
+				}
+			}
+		}
 	}
 
 	async listChoices(cwd = getProjectDir()): Promise<ContextChoice[]> {
-		const result: ContextChoice[] = [];
-		for (const source of ["local", "global"] as const) {
+		const { choices, unreadable } = this.inspectChoices(cwd);
+		if (unreadable.length > 0) {
+			throw new ContextError(`Cannot read ${contextDirectoryLabel(unreadable)}.`);
+		}
+		return choices;
+	}
+
+	inspectChoices(
+		cwd = getProjectDir(),
+		sources: readonly ContextTarget["source"][] = ["local", "global"],
+	): ContextChoiceListing {
+		const choices: ContextChoice[] = [];
+		const unreadable: ContextTarget["source"][] = [];
+		const unreadablePaths: Partial<Record<ContextTarget["source"], string>> = {};
+		for (const source of sources) {
 			const dir = source === "local" ? xcshContextPaths.getLocalContextsDir(cwd) : this.contextsDir;
-			if (!fs.existsSync(dir)) continue;
-			for (const file of fs
-				.readdirSync(dir)
-				.filter(file => file.endsWith(".json"))
-				.sort()) {
+			let files: string[];
+			try {
+				files = fs.readdirSync(dir);
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+					unreadable.push(source);
+					unreadablePaths[source] = dir;
+				}
+				continue;
+			}
+			for (const file of files.filter(file => file.endsWith(".json")).sort()) {
 				const target = { name: file.slice(0, -5), source };
 				if (!isSafeContextName(target.name)) continue;
 				try {
-					result.push({ target, context: this.resolveTarget(target, cwd) });
+					choices.push({ target, context: this.resolveTarget(target, cwd) });
 				} catch (error) {
-					result.push({
+					choices.push({
 						target,
-						error: error instanceof ContextError ? error.message : "Unreadable context file",
+						error: error instanceof ContextError ? error.message : "Unreadable profile file",
+						file: path.join(dir, file),
 					});
 				}
 			}
 		}
-		return result;
+		return { choices, unreadable, ...(unreadable.length ? { unreadablePaths } : {}) };
+	}
+
+	readProjectActive(cwd = getProjectDir()): string | null {
+		try {
+			return fs.readFileSync(getLocalXCSHActiveContextPath(cwd), "utf8").trim();
+		} catch (error) {
+			const { code } = error as NodeJS.ErrnoException;
+			if (code === "ENOENT" || code === "ENOTDIR") return null;
+			throw error;
+		}
 	}
 
 	writeProjectActive(name: string, cwd = getProjectDir()): void {
@@ -504,6 +665,7 @@ export class ContextService {
 			throw new ContextError("Saved context changed. Reopen the editor to review the current values.");
 		if (!this.#validateContextShape(context, target.name)) throw new ContextError("Invalid context configuration.");
 		this.#assertCompatibleVersion(context);
+		const previousScimBinding = current === null ? undefined : this.#inlineScimBinding(file, current);
 		fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
 		const tmp = `${file}.${process.pid}.tmp`;
 		try {
@@ -523,6 +685,7 @@ export class ContextService {
 			);
 			fs.renameSync(tmp, file);
 			fs.chmodSync(file, 0o600);
+			this.#retireScimBinding(previousScimBinding);
 		} finally {
 			if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
 		}
@@ -562,7 +725,7 @@ export class ContextService {
 	 * no settings mutation — a pure lookup used by the session bootstrap. */
 	async resolveFolderContextName(cwd: string): Promise<string | null> {
 		try {
-			const resolver = new ContextResolver({ paths: xcshContextPaths });
+			const resolver = this.#resolver();
 			const local = await resolver.resolve(cwd);
 			if (local && local.source === "local") return path.basename(local.sourcePath, ".json");
 		} catch {
@@ -593,9 +756,10 @@ export class ContextService {
 				if (versionOk) {
 					this.#activeContext = localContext;
 					this.#activeTarget = { name: path.basename(localResult.sourcePath, ".json"), source: "local" };
+					this.#activeContextCwd = cwd;
 					localContext.name = this.#activeTarget.name;
 					this.#refreshApiClient(localContext);
-					this.#applyToSettings(localContext);
+					this.#applyToSettings(localContext, true);
 					logger.debug("xcsh: using project context", {
 						name: localContext.name,
 						source: localResult.sourcePath,
@@ -655,8 +819,9 @@ export class ContextService {
 
 		this.#activeContext = context;
 		this.#activeTarget = { name: context.name, source: "global" };
+		this.#activeContextCwd = undefined;
 		this.#refreshApiClient(context);
-		this.#applyToSettings(context);
+		this.#applyToSettings(context, true);
 		return context;
 	}
 
@@ -689,7 +854,7 @@ export class ContextService {
 
 	async activate(
 		nameOrTarget: string | ContextTarget,
-		options?: { revision: string; beforeCommit: () => void },
+		options?: { revision: string; beforeCommit: () => void } | { expectedOrigin?: string; expectedTenant?: string },
 		cwd = getProjectDir(),
 	): Promise<XCSHContext> {
 		const target: ContextTarget =
@@ -709,9 +874,16 @@ export class ContextService {
 		this.#assertCompatibleVersion(context);
 
 		// No await between this guard and the synchronous runtime-state commit.
-		options?.beforeCommit();
-		if (options && options.revision !== this.#activationRevision(context)) {
-			throw new ContextError("Context selection changed during approval. Inspect and retry the selection.");
+		if (options && "revision" in options) {
+			options.beforeCommit();
+			if (options.revision !== this.#activationRevision(context)) {
+				throw new ContextError("Context selection changed during approval. Inspect and retry the selection.");
+			}
+		} else if (options) {
+			const matches = options.expectedOrigin
+				? normalizeApiUrl(context.apiUrl) === options.expectedOrigin
+				: !options.expectedTenant || deriveTenantFromUrl(context.apiUrl) === options.expectedTenant;
+			if (!matches) throw new ContextError("Saved context now points to a different tenant.");
 		}
 
 		if (this.#activeContext && (this.#activeContext.name !== name || this.#activeTarget?.source !== target.source)) {
@@ -720,6 +892,7 @@ export class ContextService {
 		}
 		this.#activeContext = context;
 		this.#activeTarget = target;
+		this.#activeContextCwd = cwd;
 		this.#namespacesCache = [];
 		this.#activationEpoch += 1;
 
@@ -730,19 +903,24 @@ export class ContextService {
 		this.#lastAuthLatencyMs = undefined;
 		this.#lastAuthCheckedAt = undefined;
 		this.#refreshApiClient(context);
-		this.#applyToSettings(context);
+		this.#applyToSettings(context, true);
 
 		return context;
 	}
 
-	async activatePrevious(): Promise<XCSHContext> {
+	async activatePrevious(cwd = getProjectDir()): Promise<XCSHContext> {
 		if (!this.#previousContextName) {
 			throw new ContextError("No previous context. Switch contexts first with /context activate <name>.");
 		}
-		return this.activate(this.#previousTarget ?? this.#previousContextName);
+		return this.activate(this.#previousTarget ?? this.#previousContextName, undefined, cwd);
 	}
 
 	async listContexts(): Promise<XCSHContext[]> {
+		this.#refreshContextsCache();
+		return [...this.#contextsCache];
+	}
+
+	#refreshContextsCache(): void {
 		const files = this.#listContextFiles();
 		const contexts: XCSHContext[] = [];
 		for (const file of files) {
@@ -760,8 +938,8 @@ export class ContextService {
 				contexts.push(context);
 			}
 		}
-		this.#contextsCache = [...contexts].sort((a, b) => a.name.localeCompare(b.name));
-		return [...this.#contextsCache];
+		this.#contextsCache = contexts.sort((a, b) => a.name.localeCompare(b.name));
+		this.#contextsListed = true;
 	}
 
 	async createContext(context: Omit<XCSHContext, "metadata" | "version">): Promise<void> {
@@ -797,7 +975,7 @@ export class ContextService {
 		if (!fs.existsSync(contextPath)) {
 			throw new ContextError(`Context '${name}' not found.`, name);
 		}
-		fs.unlinkSync(contextPath);
+		this.unlinkSavedTarget({ name, source: "global" });
 		this.#contextsCache = this.#contextsCache.filter(p => p.name !== name);
 		if (this.#previousContextName === name) {
 			this.#previousContextName = null;
@@ -990,6 +1168,7 @@ export class ContextService {
 		const imported: string[] = [];
 		const overwritten: string[] = [];
 		const snapshots = new Map<string, string | undefined>();
+		const replacedScimBindings: ScimBinding[] = [];
 		for (const context of normalized) {
 			const filePath = path.join(this.contextsDir, `${context.name}.json`);
 			snapshots.set(
@@ -1001,12 +1180,14 @@ export class ContextService {
 			for (const context of normalized) {
 				const filePath = path.join(this.contextsDir, `${context.name}.json`);
 				const wasExisting = existingNames.has(context.name);
+				const oldBinding = wasExisting ? this.#inlineScimBinding(filePath) : undefined;
 				const payload: XCSHContext = {
 					...context,
 					version: context.version ?? CURRENT_SCHEMA_VERSION,
 					metadata: context.metadata ?? { createdAt: new Date().toISOString() },
 				};
 				this.#atomicWrite(filePath, JSON.stringify(payload, null, 2));
+				if (oldBinding) replacedScimBindings.push(oldBinding);
 				imported.push(context.name);
 				if (wasExisting) overwritten.push(context.name);
 			}
@@ -1036,6 +1217,7 @@ export class ContextService {
 		}
 
 		// 7. Cache refresh
+		for (const binding of replacedScimBindings) this.#retireScimBinding(binding);
 		await this.listContexts();
 
 		// 8. Refresh active-context state if its backing file was overwritten.
@@ -1088,6 +1270,7 @@ export class ContextService {
 		}
 
 		// Step 1: rename file (atomic rename(2) on the same filesystem)
+		this.#retireScimBinding(this.#inlineScimBinding(oldPath));
 		fs.renameSync(oldPath, newPath);
 
 		// Step 2: if renaming the active context, update the pointer. On failure
@@ -1181,7 +1364,9 @@ export class ContextService {
 			sensitiveKeys: sensitiveKeys.length > 0 ? sensitiveKeys : undefined,
 		};
 		const contextPath = path.join(this.contextsDir, `${name}.json`);
+		const previousScimBinding = this.#inlineScimBinding(contextPath);
 		this.#atomicWrite(contextPath, JSON.stringify(updated, null, 2));
+		this.#retireScimBinding(previousScimBinding);
 		this.#contextsCache = this.#contextsCache.map(p => (p.name === name ? updated : p));
 
 		if (this.#activeContext?.name === name) {
@@ -1219,7 +1404,9 @@ export class ContextService {
 			sensitiveKeys: sensitiveKeys.length > 0 ? sensitiveKeys : undefined,
 		};
 		const contextPath = path.join(this.contextsDir, `${name}.json`);
+		const previousScimBinding = this.#inlineScimBinding(contextPath);
 		this.#atomicWrite(contextPath, JSON.stringify(updated, null, 2));
+		this.#retireScimBinding(previousScimBinding);
 		this.#contextsCache = this.#contextsCache.map(p => (p.name === name ? updated : p));
 
 		if (this.#activeContext?.name === name) {
@@ -1358,6 +1545,12 @@ export class ContextService {
 	/** Sync list of known context names, sorted. [] before the first listContexts()/loadActive(). */
 	listContextNamesCached(): string[] {
 		return this.#contextsCache.map(p => p.name);
+	}
+
+	/** A contextless interactive launch can reach completion before any global profiles have been listed. */
+	listContextNamesForCompletion(): string[] {
+		if (!this.#contextsListed) this.#refreshContextsCache();
+		return this.listContextNamesCached();
 	}
 
 	/**
@@ -1619,7 +1812,7 @@ export class ContextService {
 		}
 	}
 
-	#applyToSettings(context: XCSHContext): void {
+	#applyToSettings(context: XCSHContext, reapplied = false): void {
 		// Applied context owns F5 configuration; preserve unrelated runtime settings.
 		const existing = (Settings.instance.get("bash.environment") ?? {}) as Record<string, string>;
 		// Preserve runtime settings (HTTP_PROXY, PATH, locale, etc.) and clear
@@ -1634,6 +1827,15 @@ export class ContextService {
 		Settings.instance.override("xcsh.sensitiveKeys", context.sensitiveKeys ?? []);
 		Settings.instance.override("xcsh.contextSource", this.#activeTarget?.source ?? "global");
 		Settings.instance.override("xcsh.contextAuthority", "context");
+		try {
+			this.#activeScimBinding = this.#activeTarget
+				? this.#getScimBinding(this.#activeTarget, this.#activeContextCwd ?? getProjectDir(), context).revision
+				: undefined;
+		} catch {
+			this.#activeScimBinding = undefined;
+		}
+		setContextExecutionScimBinding(Settings.instance, this.#activeScimBinding);
+		refreshConnectedAccount(Settings.instance, merged, this.#activeTarget?.source ?? "global", reapplied);
 
 		// Notify listeners (e.g. obfuscator refresh) about the context change.
 		const next = captureNextContextExecution(Settings.instance);

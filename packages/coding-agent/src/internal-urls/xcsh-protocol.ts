@@ -39,8 +39,6 @@ import { type PersonProfileService, personProfileService } from "../person-profi
 import type { ContainmentStatus } from "../sandbox/containment";
 import type { ContextStatus } from "../services/xcsh-context";
 import type { ActiveModelSnapshot } from "../session/active-model";
-import { primeQmdBm25CatalogDiscovery } from "./api-catalog-discovery";
-import { QMD_API_CATALOG_PREBUILT_INDEX } from "./api-catalog-qmd-index.generated";
 import { type ApiCatalogResolver, createApiCatalogResolver } from "./api-catalog-resolve";
 import type { ApiCatalogCategory, ApiCatalogCategorySummary, ApiCatalogIndex } from "./api-catalog-types";
 import { type ApiSpecResolver, createApiSpecResolver } from "./api-spec-resolve";
@@ -59,10 +57,7 @@ import { type ConsoleFieldMetadataData, EMPTY_CONSOLE_FIELD_METADATA } from "./c
 import { type ConsoleResolver, createConsoleResolver } from "./console-resolve";
 import { EMBEDDED_DOC_FILENAMES, EMBEDDED_DOCS } from "./docs-index.generated";
 import { EMBEDDED_DOCUMENTATION_ASSETS } from "./documentation-assets.generated";
-import {
-	createEmbeddedDocumentationRepository,
-	type EmbeddedDocumentationRepository,
-} from "./documentation-repository";
+import { createEmbeddedDocumentationRepository } from "./documentation-repository";
 import {
 	createDocumentationResolver,
 	type DocumentationRepository,
@@ -394,6 +389,8 @@ export class InternalDocsProtocolHandler implements ProtocolHandler {
 		this.#getContainment = options.getContainment;
 		this.#apiSpecResolver = options.apiSpecResolver ?? null;
 		this.#apiCatalogResolver = options.apiCatalogResolver ?? null;
+		// The first lookup opens and verifies the indexes. Materializing them here can
+		// run synchronous decompression and SQLite checks while the editor is active.
 		const documentationRepository =
 			options.documentationRepository ??
 			(EMBEDDED_DOCUMENTATION_ASSETS
@@ -404,9 +401,6 @@ export class InternalDocsProtocolHandler implements ProtocolHandler {
 		this.#documentationResolver = documentationRepository
 			? createDocumentationResolver(documentationRepository)
 			: null;
-		if (documentationRepository && "prime" in documentationRepository) {
-			void (documentationRepository as EmbeddedDocumentationRepository).prime().catch(() => undefined);
-		}
 		this.#terraformDocumentation = EMBEDDED_TERRAFORM_DOCUMENTATION
 			? new TerraformDocumentationRepository(
 					EMBEDDED_TERRAFORM_DOCUMENTATION,
@@ -416,11 +410,6 @@ export class InternalDocsProtocolHandler implements ProtocolHandler {
 		this.#terraformResolver = null;
 		this.#getPluginRoots = options.getPluginRoots;
 		this.#fleetDeps = options.fleetDeps;
-		void primeQmdBm25CatalogDiscovery({
-			cacheRoot: path.join(os.homedir(), ".xcsh", "cache", "qmd-api-catalog"),
-			prebuiltIndex: QMD_API_CATALOG_PREBUILT_INDEX,
-			limit: 5,
-		}).catch(() => undefined);
 
 		this.#registryDeps = options.registryDeps;
 	}

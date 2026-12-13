@@ -50,36 +50,35 @@ describe("buildTabs", () => {
 		expect(tabs.find(t => t.id === "recommended")?.count).toBe(0);
 	});
 
-	it("keeps all four navigation tabs stable when catalogs are empty", () => {
+	it("keeps all three navigation tabs stable when catalogs are empty", () => {
 		const plugins: DashboardPlugin[] = [
 			makePlugin({ id: "a@mkt", name: "a" }),
 			makePlugin({ id: "b@mkt", name: "b" }),
 		];
 		const tabs = buildTabs(plugins);
 		expect(tabs.map(tab => [tab.id, tab.count])).toEqual([
-			["installed", 0],
+			["all", 2],
 			["recommended", 0],
-			["discover", 2],
 			["updates", 0],
 		]);
 	});
 
-	it("positions Recommended after Installed", () => {
+	it("positions Recommended after All", () => {
 		const plugins: DashboardPlugin[] = [
 			makePlugin({ id: "a@mkt", name: "a", installed: true, enabled: true }),
 			makePlugin({ id: "b@mkt", name: "b", recommended: true }),
 		];
 		const tabs = buildTabs(plugins);
-		expect(tabs[0].id).toBe("installed");
+		expect(tabs[0].id).toBe("all");
 		expect(tabs[1].id).toBe("recommended");
 	});
 
-	it("uses Discover label instead of Available", () => {
+	it("uses All for the combined list", () => {
 		const plugins: DashboardPlugin[] = [makePlugin({ id: "a@mkt", name: "a" })];
 		const tabs = buildTabs(plugins);
-		const disc = tabs.find(t => t.id === "discover");
+		const disc = tabs.find(t => t.id === "all");
 		expect(disc).toBeDefined();
-		expect(disc!.label).toBe("Discover");
+		expect(disc!.label).toBe("All");
 		expect(tabs.find(t => t.label === "Available")).toBeUndefined();
 	});
 });
@@ -169,11 +168,8 @@ describe("refreshState", () => {
 		const alpha = makePlugin({ id: "alpha@mkt", name: "alpha", marketplace: "mkt", version: "1.0.0" });
 		const beta = makePlugin({ id: "beta@mkt", name: "beta", marketplace: "mkt", version: "1.0.0" });
 		const state: PluginDashboardState = {
-			tabs: [
-				{ id: "installed", label: "Installed", count: 0 },
-				{ id: "discover", label: "Discover", count: 2 },
-			],
-			activeTabIndex: 1,
+			tabs: [{ id: "all", label: "All", count: 2 }],
+			activeTabIndex: 0,
 			allPlugins: [alpha, beta],
 			tabFiltered: [alpha, beta],
 			searchFiltered: [alpha, beta],
@@ -197,7 +193,7 @@ describe("refreshState", () => {
 
 		const refreshed = await refreshState(state, mgr, npmMgr);
 
-		expect(refreshed.tabs[refreshed.activeTabIndex]?.id).toBe("discover");
+		expect(refreshed.tabs[refreshed.activeTabIndex]?.id).toBe("all");
 		expect(refreshed.searchQuery).toBe("a");
 		expect(refreshed.searchFiltered[refreshed.selectedIndex]?.id).toBe("beta@mkt");
 		expect(refreshed.searchFiltered[refreshed.selectedIndex]?.version).toBe("2.0.0");

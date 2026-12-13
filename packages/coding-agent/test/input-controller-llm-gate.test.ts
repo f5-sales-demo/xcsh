@@ -11,10 +11,12 @@ function createContext(opts: { hasProvider: boolean }) {
 	const hasActiveLlmProvider = vi.fn(() => opts.hasProvider);
 	const editor: {
 		onSubmit?: (text: string) => Promise<void>;
+		historyScope: { cwd: string };
 		setText(text: string): void;
 		getText(): string;
 		addToHistory: ReturnType<typeof vi.fn>;
 	} = {
+		historyScope: { cwd: "/a" },
 		setText(text: string) {
 			editorText = text;
 		},
@@ -83,6 +85,17 @@ describe("InputController LLM readiness gate", () => {
 
 		expect(spies.showWarning).not.toHaveBeenCalled();
 		expect(spies.onInputCallback).toHaveBeenCalledTimes(1);
+	});
+
+	it("captures the workspace before waiting on submission processing", async () => {
+		const { ctx, editor } = createContext({ hasProvider: true });
+		new InputController(ctx).setupEditorSubmitHandler();
+
+		const submitted = editor.onSubmit?.("folder A prompt");
+		editor.historyScope = { cwd: "/b" };
+		await submitted;
+
+		expect(editor.addToHistory).toHaveBeenCalledWith("folder A prompt", "/a");
 	});
 
 	it("does not gate bash commands even when no provider is configured", async () => {

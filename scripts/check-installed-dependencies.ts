@@ -69,7 +69,7 @@ if (import.meta.main) {
 	}
 }
 
-async function readLockFile(root: string): Promise<BunLockFile> {
+export async function readLockFile(root: string): Promise<BunLockFile> {
 	const text = await Bun.file(path.join(root, "bun.lock")).text();
 	return Bun.JSON5.parse(text) as BunLockFile;
 }
@@ -189,7 +189,7 @@ function lockRefreshTargets(
 		.map(([workspace, names]) => ({ workspace, names: [...names].sort() }));
 }
 
-function indexLockedVersions(packages: BunLockFile["packages"]): Map<string, string[]> {
+export function indexLockedVersions(packages: BunLockFile["packages"]): Map<string, string[]> {
 	const versions = new Map<string, string[]>();
 	for (const entry of Object.values(packages)) {
 		const parsed = parseRegistryLocator(entry[0]);

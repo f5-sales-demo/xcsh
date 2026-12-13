@@ -22,6 +22,8 @@ import { AssistantMessageEventStream } from "../utils/event-stream";
 import { appendRawHttpRequestDumpFor400, type RawHttpRequestDump, withHttpStatus } from "../utils/http-inspector";
 import { refreshAntigravityToken } from "../utils/oauth/google-antigravity";
 import { refreshGoogleCloudToken } from "../utils/oauth/google-gemini-cli";
+import { recoveryFetch } from "../utils/provider-retry";
+import { attachRecoveryFailure } from "../utils/recovery";
 import { extractHttpStatusFromError } from "../utils/retry";
 import { sanitizeSchemaForCCA } from "../utils/schema";
 import {
@@ -37,7 +39,7 @@ import {
  * Thinking level for Gemini 3 models.
  * Mirrors Google's ThinkingLevel enum values.
  */
-export type GoogleThinkingLevel = "THINKING_LEVEL_UNSPECIFIED" | "MINIMAL" | "LOW" | "MEDIUM" | "HIGH";
+export type GoogleThinkingLevel = "THINKING_LEVEL_UNSPECIFIED" | "MINIMAL" | "LOW" | "MEDIUM" | "HIGH" | "XHIGH";
 
 export interface GoogleGeminiCliOptions extends StreamOptions {
 	toolChoice?: "auto" | "none" | "any";
@@ -79,7 +81,7 @@ export function resolveAntigravityServingModelId(requestedModelId: string): stri
  * GeminiCLI/VERSION/MODEL (PLATFORM; ARCH; SURFACE)
  */
 export function getGeminiCliUserAgent(modelId = "gemini-3.1-pro-preview"): string {
-	const version = process.env.PI_AI_GEMINI_CLI_VERSION || "0.71.1";
+	const version = process.env.PI_AI_GEMINI_CLI_VERSION || "0.73.0";
 	const platform = process.platform === "win32" ? "win32" : process.platform;
 	const arch = process.arch === "x64" ? "x64" : process.arch;
 	return `GeminiCLI/${version}/${modelId} (${platform}; ${arch}; terminal)`;
@@ -566,7 +568,7 @@ export const streamGoogleGeminiCli: StreamFunction<"google-gemini-cli"> = (
 					requestUrl = vertexModelId
 						? `${endpoint}/v1/projects/${encodeURIComponent(projectId)}/locations/global/publishers/google/models/${encodeURIComponent(vertexModelId)}:streamGenerateContent?alt=sse`
 						: `${endpoint}/v1internal:streamGenerateContent?alt=sse`;
-					response = await fetch(requestUrl, {
+					response = await (options?.recovery ? recoveryFetch(options) : fetch)(requestUrl, {
 						method: "POST",
 						headers: requestHeaders,
 						body: requestBodyJson,
@@ -625,6 +627,7 @@ export const streamGoogleGeminiCli: StreamFunction<"google-gemini-cli"> = (
 						response.status,
 					);
 				} catch (error) {
+					if (options?.recovery) throw error;
 					// Check for abort - fetch throws AbortError, our code throws "Request was aborted"
 					if (error instanceof Error) {
 						if (error.name === "AbortError" || error.message === "Request was aborted") {
@@ -957,6 +960,7 @@ export const streamGoogleGeminiCli: StreamFunction<"google-gemini-cli"> = (
 					delete (block as { index?: number }).index;
 				}
 			}
+			attachRecoveryFailure(output, error);
 			output.stopReason = options?.signal?.aborted ? "aborted" : "error";
 			output.errorMessage = await appendRawHttpRequestDumpFor400(
 				error instanceof Error ? error.message : JSON.stringify(error),

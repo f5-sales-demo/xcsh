@@ -14,6 +14,7 @@ import { SearchProvider } from "./base";
 const JINA_SEARCH_URL = "https://s.jina.ai";
 
 export interface JinaSearchParams {
+	signal?: AbortSignal;
 	query: string;
 	num_results?: number;
 }
@@ -32,9 +33,10 @@ export function findApiKey(): string | null {
 }
 
 /** Call Jina Reader search API. */
-async function callJinaSearch(apiKey: string, query: string): Promise<JinaSearchResponse> {
+async function callJinaSearch(apiKey: string, query: string, signal?: AbortSignal): Promise<JinaSearchResponse> {
 	const requestUrl = `${JINA_SEARCH_URL}/${encodeURIComponent(query)}`;
 	const response = await fetch(requestUrl, {
+		signal,
 		headers: {
 			Accept: "application/json",
 			Authorization: `Bearer ${apiKey}`,
@@ -57,7 +59,7 @@ export async function searchJina(params: JinaSearchParams): Promise<SearchRespon
 		throw new Error("JINA_API_KEY not found. Set it in environment or .env file.");
 	}
 
-	const response = await callJinaSearch(apiKey, params.query);
+	const response = await callJinaSearch(apiKey, params.query, params.signal);
 	const sources: SearchSource[] = [];
 
 	for (const result of response) {
@@ -93,6 +95,7 @@ export class JinaProvider extends SearchProvider {
 	search(params: SearchParams): Promise<SearchResponse> {
 		return searchJina({
 			query: params.query,
+			signal: params.signal,
 			num_results: params.numSearchResults ?? params.limit,
 		});
 	}

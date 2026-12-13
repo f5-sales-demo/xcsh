@@ -1,5 +1,6 @@
 import * as path from "node:path";
 import type { MarkdownMediaOptions, ResolvedMarkdownMedia } from "@f5-sales-demo/pi-tui";
+import { settings } from "../config/settings";
 import type { SessionEntry, SessionManager } from "../session/session-manager";
 import { type DisplayMediaInput, MediaIngestor } from "./ingest";
 import type { MediaDescriptorV1, MediaMessage } from "./types";
@@ -53,6 +54,7 @@ async function resolveDescriptorAsset(
 export function createMarkdownMediaOptions(manager: SessionManager, onInvalidate: () => void): MarkdownMediaOptions {
 	return {
 		onInvalidate,
+		disabled: () => !settings.get("terminal.showImages"),
 		resolve: async request => {
 			const persisted = findPersistedDescriptor(manager.getEntries(), request.source, manager.getCwd());
 			if (persisted) {

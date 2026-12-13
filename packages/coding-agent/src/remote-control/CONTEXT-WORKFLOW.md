@@ -28,8 +28,9 @@ execute through the same attached agent session.
    retain their existing precedence; the context result reports effective state.
 5. Resolve resource type, namespace coverage, and any identity filter from current
    evidence. An explicitly supplied creator ID is usable in its stated tenant.
-   A credential principal, person-profile email, or accessible inventory alone does
-   not establish the human's creator ID. Request only missing information.
+   Otherwise, use the connected-account filter for "my" inventory. If the tool
+   cannot identify a regular account, relay its result and wait for the user to
+   request broader inventory.
 6. Retrieve the evidence needed for the question. For a scoped single-type query,
    use `expandDiscovery: false` to retain the endpoint's full response without
    automatically retrieving other resource types. Broad inventory continues to use

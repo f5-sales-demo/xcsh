@@ -3,10 +3,13 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
 import {
+	ANTHROPIC_SUBSCRIPTION_RETIRED,
+	abliterationError,
 	canonicalizeOAuthProviderId,
 	getOAuthProviders,
 	getOpenAICodexLoginMethods,
 	loginLiteLLM,
+	type OAuthAuthInfo,
 	type OAuthPrompt,
 	type OAuthProvider,
 } from "@f5-sales-demo/pi-ai";
@@ -24,14 +27,6 @@ import {
 import { DebugSelectorComponent } from "../../debug";
 import { disableProvider, enableProvider } from "../../discovery";
 import type { UserPromptKind } from "../../extensibility/extensions/types";
-import type { MarketplacePluginLifecycle } from "../../extensibility/plugins/marketplace/types";
-import {
-	createSetupStepRunner,
-	describeSetupPlan,
-	executeInstallAuthorizedSetup,
-	type SetupStepRunner,
-} from "../../integrations";
-import { describeInstallSetupOutcome } from "../../integrations/setup";
 import {
 	getAvailableThemes,
 	previewTheme,
@@ -41,16 +36,14 @@ import {
 	theme,
 } from "../../modes/theme/theme";
 import type { InteractiveModeContext } from "../../modes/types";
-import { createContextEnv } from "../../services/context-env";
 import { type SessionInfo, SessionManager } from "../../session/session-manager";
 import { FileSessionStorage } from "../../session/session-storage";
-import { isSearchProviderPreference, setPreferredImageProvider, setPreferredSearchProvider } from "../../tools";
+import { setPreferredImageProvider } from "../../tools";
 import { applyHyperlinkSetting, safeRecoveryUrl } from "../../tui/hyperlink";
 import { setSessionTerminalTitle } from "../../utils/title-generator";
 import { AgentDashboard } from "../components/agent-dashboard";
 import { AssistantMessageComponent } from "../components/assistant-message";
 import { presentAuthLink, presentDeviceCode } from "../components/auth-link-presenter";
-import { BorderedLoader } from "../components/bordered-loader";
 import { CopySelectorComponent } from "../components/copy-selector";
 import { ExtensionDashboard } from "../components/extensions";
 import { GutterBlock } from "../components/gutter-block";
@@ -72,9 +65,10 @@ import type { SessionObserverRegistry } from "../session-observer-registry";
 import { reviewClipboardAction } from "../utils/clipboard-action";
 import { buildCopyTargets } from "../utils/copy-targets";
 import { reviewExternalUrlAction } from "../utils/open-action";
-import type { LoginRecoveryAction, LoginRecoveryRequest } from "./litellm-login-flow";
+import { dashboardPluginReadiness, runDashboardPluginSetup } from "./dashboard-plugin-setup";
+import type { LoginRecoveryAction } from "./litellm-login-flow";
 import { commitLiteLLMLogin } from "./litellm-login-transaction";
-import { getLoginRecommendation, type ProviderConnectedResult } from "./login-model";
+import { GOOGLE_VERTEX_LOGIN_MODEL_CHOICE, getLoginRecommendation, type ProviderConnectedResult } from "./login-model";
 import { buildProviderManagementOptions, getLoginOptions } from "./login-options";
 import { applyModelSelection, prepareModelSelection } from "./model-selection";
 import { runProviderConnectionFlow } from "./provider-connection-flow";
@@ -101,88 +95,13 @@ const VERTEX_MANUAL_LOGIN_TIP = "Tip: After browser sign-in, complete pairing wi
 
 class LoginPromptCancelled extends Error {}
 
-export function submitPluginSetupFromDashboard(
-	ctx: Pick<InteractiveModeContext, "editor" | "ui">,
-	pluginName: string,
-): void {
-	ctx.editor.setText(`/plugin setup ${pluginName}`);
-	ctx.ui.setFocus(ctx.editor);
-	ctx.editor.handleInput("\r");
-	ctx.ui.requestRender();
-}
-
-export async function runInstallAuthorizedPluginSetup(
-	ctx: Pick<InteractiveModeContext, "settings" | "session"> & Partial<Pick<InteractiveModeContext, "showStatus">>,
-	pluginName: string,
-	lifecycle: Pick<MarketplacePluginLifecycle, "setupRequired" | "setupAuthorization">,
-	run?: SetupStepRunner,
-) {
-	const contextEnv = createContextEnv(ctx.settings);
-	return executeInstallAuthorizedSetup({
-		plugin: pluginName,
-		lifecycle,
-		trigger: "direct-install",
-		handles: ctx.session.extensionRunner?.getAllRegisteredIntegrations() ?? [],
-		run: run ?? createSetupStepRunner(name => contextEnv.get(name) ?? process.env[name]),
-		review: async handle => {
-			ctx.showStatus?.(describeSetupPlan(handle));
-		},
-	});
-}
-
-export async function runInstallAuthorizedPluginSetupInForeground(
-	ctx: Pick<
-		InteractiveModeContext,
-		"settings" | "session" | "ui" | "editorContainer" | "editor" | "showStatus" | "showError"
-	>,
-	pluginName: string,
-	lifecycle: Pick<MarketplacePluginLifecycle, "setupRequired" | "setupAuthorization">,
-	run?: SetupStepRunner,
-): Promise<void> {
-	const loader = new BorderedLoader(ctx.ui, theme, `Running reviewed setup for ${pluginName}`, false);
-	ctx.editorContainer.clear();
-	ctx.editorContainer.addChild(loader);
-	ctx.ui.setFocus(loader);
-	ctx.ui.requestRender();
-	try {
-		const contextEnv = createContextEnv(ctx.settings);
-		const handles = ctx.session.extensionRunner?.getAllRegisteredIntegrations() ?? [];
-		const result = await runInstallAuthorizedPluginSetup(
-			ctx,
-			pluginName,
-			lifecycle,
-			run ??
-				createSetupStepRunner(name => contextEnv.get(name) ?? process.env[name], {
-					nonInteractiveOutput: "ignore",
-				}),
-		);
-		ctx.showStatus(
-			result?.state === "ready"
-				? `Plugin setup completed: ${pluginName}.`
-				: result
-					? `Plugin setup did not complete.\n${describeInstallSetupOutcome(
-							pluginName,
-							result,
-							handles
-								.find(handle => handle.id === pluginName || handle.plugin?.split("@")[0] === pluginName)
-								?.setupPlan?.pluginDependencies.map(pluginId => ({ pluginId })) ?? [],
-							handles,
-						)}`
-					: `Plugin setup did not complete: ${pluginName}.`,
-		);
-	} catch (error) {
-		ctx.showError(`Plugin setup failed for ${pluginName}: ${error instanceof Error ? error.message : String(error)}`);
-	} finally {
-		loader.dispose();
-		ctx.editorContainer.clear();
-		ctx.editorContainer.addChild(ctx.editor);
-		ctx.ui.setFocus(ctx.editor);
-		ctx.ui.requestRender();
-	}
+interface ProviderSetupOptions {
+	initialCatalog?: boolean;
+	temporaryOnly?: boolean;
+	onReturn?: () => void;
 }
 
 export class SelectorController {
-	#returnFromProviderSetup?: () => void;
 	#pendingSessionDeletes = new Map<
 		string,
 		{ id: string; path: string; cwd: string; name: string; artifactPath: string }
@@ -524,14 +443,16 @@ export class SelectorController {
 
 	showHistorySearch(): void {
 		const historyStorage = this.ctx.historyStorage;
-		if (!historyStorage) return;
+		const scope = this.ctx.editor.historyScope;
+		if (!historyStorage || !scope) return;
 
 		this.showSelector(done => {
 			const component = new HistorySearchComponent(
 				historyStorage,
+				scope.cwd,
 				prompt => {
 					done();
-					this.ctx.editor.setText(prompt);
+					if (this.ctx.editor.historyScope === scope) this.ctx.editor.setText(prompt);
 					this.ctx.ui.requestRender();
 				},
 				() => {
@@ -678,38 +599,27 @@ export class SelectorController {
 		});
 	}
 
-	async showPluginDashboard(initialTab: "installed" | "discover" = "installed"): Promise<void> {
+	async showPluginDashboard(initialTab: "installed" | "discover" | "all" = "all"): Promise<void> {
 		const dashboard = await PluginDashboard.create(
 			getProjectDir(),
 			() => this.ctx.ui.terminal?.rows ?? 24,
 			initialTab,
+			plugin => dashboardPluginReadiness(this.ctx, plugin),
 		);
 		this.showSelector(done => {
-			const close = (setupPlugin?: string) => {
-				done();
-				void this.ctx.refreshSlashCommandState(undefined, { reloadExtensions: true }).finally(() => {
-					if (setupPlugin) {
-						submitPluginSetupFromDashboard(this.ctx, setupPlugin);
-						return;
-					}
-					this.ctx.ui.setFocus(this.ctx.editor);
+			dashboard.onClose = done;
+			dashboard.onReloadContributions = async () => {
+				await this.ctx.refreshSlashCommandState(undefined, { reloadExtensions: true });
+			};
+			dashboard.onSetup = async (plugin, signal, progress, probeOnly) => {
+				try {
+					return await runDashboardPluginSetup(this.ctx, plugin, signal, progress, undefined, probeOnly);
+				} finally {
+					this.ctx.editorContainer.clear();
+					this.ctx.editorContainer.addChild(dashboard);
+					this.ctx.ui.setFocus(dashboard);
 					this.ctx.ui.requestRender();
-				});
-			};
-			dashboard.onClose = () => {
-				close();
-			};
-			dashboard.onPrepareSetup = pluginName => close(pluginName);
-			dashboard.onInstallAuthorizedSetup = (pluginName, lifecycle) => {
-				done();
-				void this.ctx
-					.refreshSlashCommandState(undefined, { reloadExtensions: true })
-					.then(() => runInstallAuthorizedPluginSetupInForeground(this.ctx, pluginName, lifecycle))
-					.catch(error => {
-						this.ctx.showError(
-							`Plugin setup failed for ${pluginName}: ${error instanceof Error ? error.message : String(error)}`,
-						);
-					});
+				}
 			};
 			dashboard.onRequestRender = () => {
 				this.ctx.ui.requestRender();
@@ -884,11 +794,7 @@ export class SelectorController {
 			}
 
 			// Provider settings - update runtime preferences
-			case "providers.webSearch":
-				if (typeof value === "string" && isSearchProviderPreference(value)) {
-					setPreferredSearchProvider(value);
-				}
-				break;
+
 			case "providers.image":
 				if (value === "auto" || value === "gemini" || value === "openrouter") {
 					setPreferredImageProvider(value);
@@ -976,9 +882,11 @@ export class SelectorController {
 						const context = selector.getNavigationContext();
 						selector.dispose();
 						done();
-						void this.showOAuthSelector("login", undefined, () =>
-							this.showModelSelector({ ...options, ...context }),
-						);
+						void this.#showProviderSelector("login", {
+							initialCatalog: true,
+							temporaryOnly: options?.temporaryOnly,
+							onReturn: () => this.showModelSelector({ ...options, ...context, openInitialSelection: false }),
+						});
 					},
 				},
 			);
@@ -986,7 +894,12 @@ export class SelectorController {
 		});
 	}
 
-	async #showProviderConnected(provider: string, discoveryError?: string, reloadConnection = false): Promise<void> {
+	async #showProviderConnected(
+		provider: string,
+		options: ProviderSetupOptions,
+		discoveryError?: string,
+		reloadConnection = false,
+	): Promise<void> {
 		this.ctx.showStatus("Credentials saved. Checking connection…");
 		try {
 			// New proxy settings and grouped routes must be loaded from disk before discovery.
@@ -1000,8 +913,9 @@ export class SelectorController {
 			discoveryError ??=
 				discovery.error ?? (discovery.models.length === 0 ? "No models returned" : "Connection unavailable");
 		}
-		const discoverySummary =
-			discovery?.status === "ok" && discovery.models.length === 0 ? "no models returned" : "discovery unavailable";
+		if (provider === "abliteration" && !discovery) discoveryError ??= "Connection unavailable";
+		const noModels = discovery?.status === "ok" && !discovery.stale && discovery.models.length === 0;
+		const discoverySummary = noModels ? "no models returned" : "discovery unavailable";
 		const result: ProviderConnectedResult = {
 			provider,
 			recommendation: discoveryError ? undefined : getLoginRecommendation(this.ctx.session.modelRegistry, provider),
@@ -1024,46 +938,49 @@ export class SelectorController {
 						},
 					]
 				: []),
-			{ label: "Browse models", description: "Choose from this provider's model catalog." },
+			...(!discoveryError
+				? [{ label: "Browse models", description: "Choose from this provider's model catalog." }]
+				: []),
 			{ label: "Done", description: "Keep this connection and your current model settings." },
 		];
-		this.showSelector(done => {
-			const selector = new ConnectionChoiceComponent(
-				discoveryError ? "Connection saved" : "Provider connected",
-				`${getProviderDisplayName(provider)} · Credentials saved${discoveryError ? `; ${discoverySummary}` : ""}`,
-				actions,
-				index => {
-					done();
-					const action = actions[index]?.label;
-					if (action === "Retry connection") {
-						void this.#showProviderConnected(provider);
-						return;
-					}
-					if (action === "Done") {
-						this.#returnFromProviderSetup?.();
-						return;
-					}
-					this.showModelSelector({
-						initialProvider: provider,
-						...(action === "Use recommended model" && result.recommendation
-							? {
-									initialSelector: `${result.recommendation.provider}/${result.recommendation.modelId}`,
-									openInitialSelection: true,
-								}
-							: {}),
-						onCancel: () => {
-							void this.#showProviderConnected(provider);
-						},
-					});
-				},
-				() => {
-					done();
-					this.#returnFromProviderSetup?.();
-				},
-				() => this.ctx.ui.terminal?.rows ?? 24,
-			);
-			return { component: selector, focus: selector };
-		});
+		const showResult = () =>
+			this.showSelector(done => {
+				const selector = new ConnectionChoiceComponent(
+					discoveryError ? "Connection saved" : "Provider connected",
+					`${getProviderDisplayName(provider)} · Credentials saved${discoveryError ? `; ${discoverySummary}` : ""}`,
+					actions,
+					index => {
+						done();
+						const action = actions[index]?.label;
+						if (action === "Retry connection") {
+							void this.#showProviderConnected(provider, options, undefined, reloadConnection);
+							return;
+						}
+						if (action === "Done") {
+							options.onReturn?.();
+							return;
+						}
+						this.showModelSelector({
+							initialProvider: provider,
+							temporaryOnly: options.temporaryOnly,
+							...(action === "Use recommended model" && result.recommendation
+								? {
+										initialSelector: `${result.recommendation.provider}/${result.recommendation.modelId}`,
+										openInitialSelection: true,
+									}
+								: {}),
+							onCancel: showResult,
+						});
+					},
+					() => {
+						done();
+						options.onReturn?.();
+					},
+					() => this.ctx.ui.terminal?.rows ?? 24,
+				);
+				return { component: selector, focus: selector };
+			});
+		showResult();
 	}
 
 	async #promptLoginValue(prompt: OAuthPrompt): Promise<string> {
@@ -1102,7 +1019,7 @@ export class SelectorController {
 	}
 
 	async #showLoginRecovery(
-		request: LoginRecoveryRequest | { stage: string; error: string; canEdit: boolean },
+		request: { stage: string; error: string; canEdit: boolean; title?: string },
 		flowLabel = "LiteLLM",
 		editLabel = "Edit connection",
 	): Promise<LoginRecoveryAction> {
@@ -1110,7 +1027,7 @@ export class SelectorController {
 		const { promise, resolve } = Promise.withResolvers<LoginRecoveryAction>();
 		this.showSelector(done => {
 			const selector = new ConnectionChoiceComponent(
-				`${flowLabel}: ${request.stage} failed`,
+				request.title ?? `${flowLabel}: ${request.stage} failed`,
 				request.error,
 				options.map(label => ({ label })),
 				index => {
@@ -1478,10 +1395,14 @@ export class SelectorController {
 	}
 
 	async showSessionSelector(): Promise<void> {
-		const cwd = this.ctx.sessionManager.getCwd();
+		const manager = this.ctx.sessionManager;
+		const cwd = manager.getCwd();
+		const sessionDir = manager.getResumeSessionDir();
 		const [sessions, allSessions] = await Promise.all([
-			SessionManager.list(cwd, this.ctx.sessionManager.getSessionDir()),
-			SessionManager.listAll(),
+			sessionDir
+				? SessionManager.listForResume(cwd, false, sessionDir)
+				: SessionManager.list(cwd, manager.getSessionDir()),
+			SessionManager.listForResume(cwd, true, sessionDir),
 		]);
 		let hideOverlay = () => {};
 		const done = () => {
@@ -1497,14 +1418,11 @@ export class SelectorController {
 				if (this.ctx.sessionManager.getSessionFile() === sessionPath) done();
 			},
 			done,
-			() => {
-				done();
-				void this.ctx.shutdown();
-			},
+			done,
 			async (session: SessionInfo) => {
 				const pending = this.#pendingSessionDeletes.get(session.path);
 				if (!pending) {
-					const current = (await SessionManager.list(session.cwd, this.ctx.sessionManager.getSessionDir())).find(
+					const current = (await SessionManager.list(session.cwd, path.dirname(session.path))).find(
 						candidate => candidate.path === session.path,
 					);
 					if (!current || current.id !== session.id || current.modified.getTime() !== session.modified.getTime())
@@ -1542,7 +1460,12 @@ export class SelectorController {
 					});
 				}
 			},
-			{ getTerminalRows: () => this.ctx.ui.terminal.rows, allSessions, currentCwd: cwd },
+			{
+				getTerminalRows: () => this.ctx.ui.terminal.rows,
+				allSessions,
+				onArchive: (session, archived) => SessionManager.archiveSession(session, archived),
+				loadTranscript: session => SessionManager.readResumeTranscript(session),
+			},
 		);
 		selector.setOnRequestRender(() => this.ctx.ui.requestRender());
 		const overlay = this.ctx.ui.showOverlay(selector, {
@@ -1616,10 +1539,7 @@ export class SelectorController {
 			const sourceFile = this.#pendingResume?.sourceFile ?? manager.getSessionFile();
 			const candidates = selected
 				? [selected]
-				: [
-						...(await SessionManager.list(manager.getCwd(), manager.getSessionDir())),
-						...(await SessionManager.listAll()),
-					];
+				: await SessionManager.listForResume(manager.getCwd(), true, manager.getResumeSessionDir());
 			const target = this.#pendingResume?.target ?? candidates.find(candidate => candidate.path === sessionPath);
 			if (!target) throw new Error(`Session is no longer available: ${sessionPath}`);
 			if (manager.getSessionFile() === target.path && !this.#pendingResume) {
@@ -1687,7 +1607,7 @@ export class SelectorController {
 				execute: async targetState => {
 					if (!targetState.recovery) {
 						await manager.retryPersistence();
-						const switched = await session.switchSession(target.path);
+						const switched = await session.switchSession(target.path, target);
 						if (!switched) throw new Error("Session resume was declined; the current session is retained.");
 						this.#pendingResume = { target, sourceId, sourceFile };
 					}
@@ -1804,7 +1724,7 @@ export class SelectorController {
 		}
 	}
 
-	async #handleLiteLLMLogin(): Promise<void> {
+	async #handleLiteLLMLogin(options: ProviderSetupOptions): Promise<boolean> {
 		this.ctx.showStatus("Configuring LiteLLM proxy…");
 		const modelsPath = path.join(getAgentDir(), "models.yml");
 		const configPath = path.join(path.dirname(modelsPath), "config.yml");
@@ -1859,16 +1779,18 @@ export class SelectorController {
 
 			if (flowResult.status === "cancelled") {
 				this.ctx.showStatus("LiteLLM login cancelled. Existing configuration unchanged.");
-				return;
+				return false;
 			}
 
-			await this.#showProviderConnected("litellm", flowResult.discoveryError, true);
+			await this.#showProviderConnected("litellm", options, flowResult.discoveryError, true);
+			return true;
 		} catch (error: unknown) {
 			this.ctx.showError(`LiteLLM login failed: ${error instanceof Error ? error.message : String(error)}`);
+			return false;
 		}
 	}
 
-	async #handleVllmLogin(): Promise<void> {
+	async #handleVllmLogin(options: ProviderSetupOptions): Promise<boolean> {
 		this.ctx.showStatus("Configuring vLLM…");
 		const modelsPath = path.join(getAgentDir(), "models.yml");
 
@@ -1937,52 +1859,81 @@ export class SelectorController {
 
 			if (flowResult.status === "cancelled") {
 				this.ctx.showStatus("vLLM login cancelled. Existing configuration unchanged.");
-				return;
+				return false;
 			}
-			await this.#showProviderConnected("vllm", flowResult.discoveryError, true);
+			await this.#showProviderConnected("vllm", options, flowResult.discoveryError, true);
+			return true;
 		} catch (error) {
 			this.ctx.showError(`vLLM login failed: ${error instanceof Error ? error.message : String(error)}`);
+			return false;
 		}
 	}
 
-	async #handleOAuthLogin(providerId: string, reviewed = false): Promise<void> {
-		if (providerId === "google-vertex") {
-			await this.#handleVertexLogin();
-			return;
-		}
-		if (providerId === "openai") {
-			this.#showOpenAIApiKeyGuidance();
-			return;
-		}
-		// LiteLLM has its own flow with config persistence
-		if (providerId === "litellm") {
-			return this.#handleLiteLLMLogin();
-		}
-		if (providerId === "vllm") {
-			return this.#handleVllmLogin();
+	async #handleOAuthLogin(providerId: string, options: ProviderSetupOptions, reviewed = false): Promise<boolean> {
+		switch (providerId) {
+			case "anthropic":
+				this.ctx.showStatus(ANTHROPIC_SUBSCRIPTION_RETIRED);
+				return false;
+			case "google-vertex":
+				return this.#handleVertexLogin(options);
+			case "openai":
+				this.#showOpenAIApiKeyGuidance();
+				return false;
+			case "litellm":
+				return this.#handleLiteLLMLogin(options);
+			case "vllm":
+				return this.#handleVllmLogin(options);
 		}
 
-		let openAICodexMethod: "browser" | "device" | undefined;
-		if (providerId === "openai-codex") {
-			openAICodexMethod = await this.#selectOpenAICodexLoginMethod();
-			if (!openAICodexMethod) {
-				this.ctx.showStatus("ChatGPT login cancelled.");
-				this.#returnFromProviderSetup?.();
-				return;
+		const openAICodexMethod = providerId === "openai-codex" ? await this.#selectOpenAICodexLoginMethod() : undefined;
+		if (providerId === "openai-codex" && !openAICodexMethod) {
+			this.ctx.showStatus("ChatGPT login cancelled.");
+			return false;
+		}
+		if (!reviewed && !(await this.#reviewProviderLogin(providerId))) return false;
+		const provider = canonicalizeOAuthProviderId(providerId);
+		while (true) {
+			this.ctx.showStatus(`Logging in to ${providerId}…`);
+			try {
+				await this.#authorizeProvider(providerId, openAICodexMethod);
+				break;
+			} catch (error) {
+				if (error instanceof LoginPromptCancelled) {
+					this.ctx.showStatus("Login cancelled.");
+					return false;
+				}
+				if (provider !== "abliteration") {
+					this.ctx.showError(`Login failed: ${error instanceof Error ? error.message : String(error)}`);
+					return false;
+				}
+				const rejected = abliterationError(error).code === "invalid_api_key";
+				const action = await this.#showLoginRecovery(
+					{
+						stage: "validation",
+						title: rejected ? "Abliteration API key rejected" : undefined,
+						error: rejected
+							? "Check the project API key and try again. Any saved key is still in place."
+							: "Could not validate the project API key. Check the connection and try again.",
+						canEdit: false,
+					},
+					"Abliteration",
+				);
+				if (action !== "retry") return false;
 			}
 		}
-		if (!reviewed && !(await this.#reviewProviderLogin(providerId))) {
-			this.#returnFromProviderSetup?.();
-			return;
-		}
-		this.ctx.showStatus(`Logging in to ${providerId}…`);
+		await this.#showProviderConnected(provider, options);
+		return true;
+	}
+
+	async #authorizeProvider(providerId: string, openAICodexMethod?: "browser" | "device"): Promise<void> {
 		const manualInput = this.ctx.oauthManualInput;
 		const useManualInput =
 			CALLBACK_SERVER_PROVIDERS.has(providerId as OAuthProvider) || providerId === "openai-codex";
-		const shouldOpenBrowser = providerId !== "openai-codex" || openAICodexMethod === "browser";
+		const shouldOpenBrowser =
+			!isHeadlessTerminal(process.env) && (providerId !== "openai-codex" || openAICodexMethod === "browser");
 		let endAuthorizationWait: (() => void) | undefined;
 		let authorizationUrl: string | undefined;
-		let authorizationKind: "browser" | "device" = "browser";
+		let authorizationKind: OAuthAuthInfo["kind"] = "browser";
 
 		const abort = new AbortController();
 		let closeAuthFrame: (() => void) | undefined;
@@ -1997,8 +1948,10 @@ export class SelectorController {
 			const input = createLoginPromptInput({
 				message: "Paste the redirect URL or authorization code",
 				allowEmpty: true,
+				secret: authorizationKind === "api-key",
 			});
 			input.onEscape = cancel;
+			if (authorizationKind === "api-key") return input;
 			input.onSubmit = () => {
 				const typed = input.getValue().trim();
 				if (authorizationKind !== "device" && authorizationUrl && /^(?:c|copy)$/iu.test(typed)) {
@@ -2038,13 +1991,7 @@ export class SelectorController {
 		const loginCallbacks = {
 			signal: abort.signal,
 			method: openAICodexMethod,
-			onAuth: (info: {
-				url: string;
-				openUrl?: string;
-				instructions?: string;
-				kind?: "browser" | "device";
-				userCode?: string;
-			}) => {
+			onAuth: (info: OAuthAuthInfo) => {
 				authorizationUrl = safeRecoveryUrl(info.url);
 				authorizationKind = info.kind ?? "browser";
 				if (useManualInput) {
@@ -2054,17 +2001,29 @@ export class SelectorController {
 				const frame = showAuthFrame();
 				frame.content.clear();
 				if (info.kind === "device" && info.userCode) presentDeviceCode(frame.content, info.url, info.userCode);
-				else presentAuthLink(frame.content, info.url);
+				else presentAuthLink(frame.content, info.url, { showUrl: info.kind === "api-key" });
 				if (info.instructions) frame.content.addChild(new Text(theme.fg("muted", info.instructions), 0, 0));
 				if (info.kind !== "device" && authorizationUrl)
 					frame.content.addChild(
-						new Text(theme.fg("dim", "Type c at the prompt to copy the exact sign-in URL."), 0, 0),
+						new Text(
+							theme.fg(
+								"dim",
+								info.kind === "api-key"
+									? "Type c at the prompt to copy the Console URL."
+									: "Type c at the prompt to copy the exact sign-in URL.",
+							),
+							0,
+							0,
+						),
 					);
 				if (useManualInput) frame.content.addChild(new Text(theme.fg("dim", MANUAL_LOGIN_TIP), 0, 0));
 				this.ctx.ui.requestRender();
-				if (shouldOpenBrowser)
+				if (shouldOpenBrowser && info.kind !== "api-key")
 					void this.#launchHttpUrl(info.openUrl ?? info.url).then(result => {
-						if (!result.ok) this.ctx.showWarning(`Could not open the sign-in page: ${result.error}`);
+						if (!result.ok)
+							this.ctx.showWarning(
+								"Could not open the browser. Open the sign-in link above or type c to copy it.",
+							);
 					});
 				endAuthorizationWait ??= this.#beginPromptSignal("input");
 			},
@@ -2130,14 +2089,9 @@ export class SelectorController {
 		};
 		try {
 			await this.ctx.session.modelRegistry.authStorage.login(providerId as OAuthProvider, loginCallbacks);
-			closeAuthFrame?.();
-			closeAuthFrame = undefined;
-			await this.#showProviderConnected(canonicalizeOAuthProviderId(providerId));
-		} catch (error: unknown) {
-			if (abort.signal.aborted || error instanceof LoginPromptCancelled) {
-				this.ctx.showStatus("Login cancelled.");
-				this.#returnFromProviderSetup?.();
-			} else this.ctx.showError(`Login failed: ${error instanceof Error ? error.message : String(error)}`);
+		} catch (error) {
+			if (abort.signal.aborted) throw new LoginPromptCancelled();
+			throw error;
 		} finally {
 			closeAuthFrame?.();
 			manualInput.clearAuthorizationUrl(providerId);
@@ -2179,7 +2133,7 @@ export class SelectorController {
 	}
 
 	/** Corporate Vertex uses isolated standalone OAuth, never consumer Google credentials or ambient ADC. */
-	async #handleVertexLogin(): Promise<void> {
+	async #handleVertexLogin(options: ProviderSetupOptions): Promise<boolean> {
 		const runtime = defaultVertexLoginRuntime;
 		try {
 			const authStorage = this.ctx.session.modelRegistry.authStorage;
@@ -2187,7 +2141,7 @@ export class SelectorController {
 			if (!accessToken) {
 				if (!(await this.#reviewProviderLogin("google-vertex"))) {
 					this.ctx.showStatus("Vertex AI login cancelled. Existing configuration unchanged.");
-					return;
+					return false;
 				}
 				this.ctx.showStatus("Authenticating Corporate Vertex with the authorized Google enterprise flow…");
 				let endAuthorizationWait: (() => void) | undefined;
@@ -2207,7 +2161,10 @@ export class SelectorController {
 							if (!isHeadlessTerminal(runtime.environment)) {
 								const launch = this.#launchHttpUrl(info.url);
 								void launch.then(result => {
-									if (!result.ok) this.ctx.showWarning(`Could not open the sign-in page: ${result.error}`);
+									if (!result.ok)
+										this.ctx.showWarning(
+											"Could not open the browser. Open the sign-in link above or run /login copy.",
+										);
 								});
 							}
 							this.ctx.ui.requestRender();
@@ -2240,11 +2197,13 @@ export class SelectorController {
 			const project = proposed.trim() || detected?.id;
 			if (!project) {
 				this.ctx.showStatus("Vertex AI login cancelled. Existing configuration unchanged.");
-				return;
+				return false;
 			}
 
 			try {
-				this.ctx.showStatus("Validating Vertex AI OAuth credentials and Gemini 3.8 Flash access…");
+				this.ctx.showStatus(
+					`Validating Vertex AI OAuth credentials and ${GOOGLE_VERTEX_LOGIN_MODEL_CHOICE.label} access…`,
+				);
 				await validateVertexLogin(runtime, project, accessToken);
 			} catch (error) {
 				const action = await this.#showLoginRecovery(
@@ -2254,7 +2213,7 @@ export class SelectorController {
 				);
 				if (action === "cancel") {
 					this.ctx.showStatus("Vertex AI login cancelled. Existing configuration unchanged.");
-					return;
+					return false;
 				}
 				if (action === "edit") throw new Error("Retry `/login google-vertex` to authenticate again.");
 				await validateVertexLogin(runtime, project, accessToken);
@@ -2262,15 +2221,17 @@ export class SelectorController {
 
 			if (!(await this.#reviewVertexProject(project))) {
 				this.ctx.showStatus("Vertex AI project configuration cancelled. Existing settings unchanged.");
-				return;
+				return false;
 			}
-			await this.#showProviderConnected("google-vertex");
+			await this.#showProviderConnected("google-vertex", options);
+			return true;
 		} catch (error) {
 			if (error instanceof LoginPromptCancelled) {
 				this.ctx.showStatus("Vertex AI login cancelled. Existing configuration unchanged.");
-				return;
+				return false;
 			}
 			this.ctx.showError(`Vertex AI login failed: ${vertexFailureGuidance(error)}`);
+			return false;
 		}
 	}
 
@@ -2329,20 +2290,20 @@ export class SelectorController {
 	}
 
 	async showFirstRunLogin(): Promise<void> {
-		await this.showOAuthSelector("login");
+		await this.#showProviderSelector("login", { initialCatalog: true });
 	}
 
 	async showOAuthSelector(mode: "login" | "logout", providerId?: string, onReturn?: () => void): Promise<void> {
-		this.#returnFromProviderSetup = onReturn;
-		if (providerId) {
-			if (mode === "login") {
-				await this.#handleOAuthLogin(providerId);
-			} else {
-				await this.#handleOAuthLogout(providerId);
-			}
-			return;
+		if (!providerId) return this.#showProviderSelector(mode, { onReturn });
+		if (mode === "login") {
+			if (!(await this.#handleOAuthLogin(providerId, { onReturn }))) onReturn?.();
+		} else {
+			await this.#handleOAuthLogout(providerId);
 		}
+	}
 
+	async #showProviderSelector(mode: "login" | "logout", options: ProviderSetupOptions): Promise<void> {
+		const { onReturn } = options;
 		if (mode === "logout") {
 			await this.#refreshOAuthProviderAuthState();
 			const loggedInProviders = getLoginOptions().filter(
@@ -2367,77 +2328,87 @@ export class SelectorController {
 			hasStoredCredential: selectedProviderId => registry.authStorage.has(selectedProviderId),
 		});
 
-		this.showSelector(
-			done => {
-				let selector: OAuthSelectorComponent;
-				selector = new OAuthSelectorComponent(
-					mode,
-					this.ctx.session.modelRegistry.authStorage,
-					async (selectedProviderId: string) => {
-						if (mode === "login") {
-							const needsReview = this.#usesStandaloneCredentialReview(selectedProviderId);
-							if (needsReview && !(await this.#reviewProviderLogin(selectedProviderId))) {
-								selector.resumeValidation();
-								return;
+		let selector: OAuthSelectorComponent | undefined;
+		let closeSelector: () => void;
+		const showProviderSelector = () =>
+			this.showSelector(
+				done => {
+					closeSelector = done;
+					if (selector) {
+						selector.resumeValidation();
+						return { component: selector, focus: selector };
+					}
+					selector = new OAuthSelectorComponent(
+						mode,
+						this.ctx.session.modelRegistry.authStorage,
+						async (selectedProviderId: string) => {
+							if (mode === "login") {
+								const needsReview = this.#usesStandaloneCredentialReview(selectedProviderId);
+								if (needsReview && !(await this.#reviewProviderLogin(selectedProviderId))) {
+									selector?.resumeValidation();
+									return;
+								}
+								selector?.stopValidation();
+								closeSelector();
+								if (!(await this.#handleOAuthLogin(selectedProviderId, options, needsReview)))
+									showProviderSelector();
+							} else {
+								if (!(await this.#handleOAuthLogout(selectedProviderId))) {
+									selector?.resumeValidation();
+									return;
+								}
+								selector?.stopValidation();
+								closeSelector();
 							}
-							selector.stopValidation();
-							done();
-							await this.#handleOAuthLogin(selectedProviderId, needsReview);
-						} else {
-							if (!(await this.#handleOAuthLogout(selectedProviderId))) {
-								selector.resumeValidation();
-								return;
-							}
-							selector.stopValidation();
-							done();
-						}
-					},
-					() => {
-						selector.stopValidation();
-						done();
-						onReturn?.();
-						this.ctx.ui.requestRender();
-					},
-					{
-						rows: () => this.ctx.ui.terminal?.rows ?? 24,
-						onChooseModel: selectedProvider => {
-							done();
-							this.showModelSelector({
-								initialProvider: selectedProvider,
-								onCancel: () => {
-									void this.showOAuthSelector("login", undefined, onReturn);
-								},
-							});
 						},
-						initialCatalog:
-							mode === "login" &&
-							registry.getConfiguredProviderIds().size === 0 &&
-							providers.every(
-								option =>
-									option.action === "add-provider" ||
-									(registry.getProviderAccessState(option.id).credentialSource === "keyless" &&
-										!registry.authStorage.hasAuth(option.id)),
-							),
-						providers,
-						catalogProviders: getLoginOptions().map(option => ({ ...option, providerIds: [option.id] })),
-						getAccessState: provider => this.ctx.session.modelRegistry.getProviderAccessState?.(provider),
-						getDiscoveryState: provider => this.ctx.session.modelRegistry.getProviderDiscoveryState?.(provider),
-						validateAccess: async selectedProviderId => {
-							await this.ctx.session.modelRegistry.refreshProvider(selectedProviderId, "online");
-							return this.ctx.session.modelRegistry.getProviderAccessState?.(selectedProviderId);
-						},
-						isExcluded: provider => {
-							return providerAllowlist.length > 0 && !providerAllowlist.includes(provider);
-						},
-						requestRender: () => {
+						() => {
+							selector?.stopValidation();
+							closeSelector();
+							onReturn?.();
 							this.ctx.ui.requestRender();
 						},
-					},
-				);
-				return { component: selector, focus: selector };
-			},
-			mode === "login" ? "select" : undefined,
-		);
+						{
+							rows: () => this.ctx.ui.terminal?.rows ?? 24,
+							onChooseModel: selectedProvider => {
+								closeSelector();
+								this.showModelSelector({
+									initialProvider: selectedProvider,
+									temporaryOnly: options.temporaryOnly,
+									onCancel: showProviderSelector,
+								});
+							},
+							initialCatalog:
+								options.initialCatalog ||
+								(mode === "login" &&
+									registry.getConfiguredProviderIds().size === 0 &&
+									providers.every(
+										option =>
+											option.action === "add-provider" ||
+											(registry.getProviderAccessState(option.id).credentialSource === "keyless" &&
+												!registry.authStorage.hasAuth(option.id)),
+									)),
+							providers,
+							catalogProviders: getLoginOptions().map(option => ({ ...option, providerIds: [option.id] })),
+							getAccessState: provider => this.ctx.session.modelRegistry.getProviderAccessState?.(provider),
+							getDiscoveryState: provider =>
+								this.ctx.session.modelRegistry.getProviderDiscoveryState?.(provider),
+							validateAccess: async selectedProviderId => {
+								await this.ctx.session.modelRegistry.refreshProvider(selectedProviderId, "online");
+								return this.ctx.session.modelRegistry.getProviderAccessState?.(selectedProviderId);
+							},
+							isExcluded: provider => {
+								return providerAllowlist.length > 0 && !providerAllowlist.includes(provider);
+							},
+							requestRender: () => {
+								this.ctx.ui.requestRender();
+							},
+						},
+					);
+					return { component: selector, focus: selector };
+				},
+				mode === "login" ? "select" : undefined,
+			);
+		showProviderSelector();
 	}
 
 	showDebugSelector(): void {

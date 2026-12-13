@@ -45,5 +45,13 @@
       "question-parity/codex-rs/core/src/tools/handlers/request_user_input_spec.source": "86ef5b005211ea6cc14c5a99821357a4484cccbb4756c911bbeba3913315d16f",
       "question-parity/codex-rs/core/src/tools/handlers/request_user_input_async.source": "16be7e521e3f91aaede5bd233a52671e0cd5454ef4d8a4a67eeb71908ab06096"
     }
+  },
+  "reconnectionParity": {
+    "commit": "ec746e0366ab26dae37f3a24d46fc081238e4c05",
+    "files": {
+      "reconnection-parity/codex-rs/core/src/responses_retry.source": "e32b334f95c6ab8ba1609e6c94a673fd67df5df6c1a708d353d177365880c8a3",
+      "reconnection-parity/codex-rs/model-provider-info/src/lib.source": "2dc521d47fb4f7004f8c80dcfb69091ae2de8b38a0838024ce1f507b9da34aaa",
+      "reconnection-parity/codex-rs/tui/src/chatwidget/streaming.source": "bb09332f38e30eb2e0bc92c829459a61532100cdad39a24056386c95b75a74ef"
+    }
   }
 }

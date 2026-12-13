@@ -161,10 +161,10 @@ const DEFAULT_CYCLE_ORDER: string[] = ["smol", "default", "slow"];
 /**
  * Binary-baked default model role. Ships in the binary so a fresh install needs
  * NO `~/.xcsh/agent/config.yml` — `/login` only supplies the (PII) proxy URL + key.
- * GPT-6.1 Sol Medium is the default through the OpenAI Responses route on LiteLLM. Keep the effort explicit in the role so returning
- * from a lower-effort role cannot inherit that role's effort.
+ * The newest available Sol is the default on LiteLLM. Keep the role effort explicit
+ * so returning from a lower-effort role restores the configured effort.
  */
-export const DEFAULT_MODEL_ROLE = "litellm/gpt-6.1-sol:medium";
+export const DEFAULT_MODEL_ROLE = "litellm/latest-sol:medium";
 /** Fast role for lightweight work (commit messages, titles, memory summaries). */
 const SMOL_MODEL_ROLE = "litellm/gpt-6-luna:low";
 /**
@@ -174,8 +174,8 @@ const SMOL_MODEL_ROLE = "litellm/gpt-6-luna:low";
 export const DEFAULT_MODEL_ROLES: Record<string, string> = {
 	default: DEFAULT_MODEL_ROLE,
 	smol: SMOL_MODEL_ROLE,
-	slow: "litellm/gpt-6.1-sol:high",
-	plan: "litellm/gpt-6.1-sol:high",
+	slow: "litellm/latest-sol:high",
+	plan: "litellm/latest-sol:high",
 };
 const EMPTY_MODEL_TAGS_RECORD: ModelTagsSettings = {};
 export const DEFAULT_BASH_INTERCEPTOR_RULES: BashInterceptorRule[] = [
@@ -470,12 +470,12 @@ export const SETTINGS_SCHEMA = {
 
 	"images.pasteDir": {
 		type: "string",
-		default: ".",
+		default: "",
 		ui: {
 			tab: "tools",
 			label: "Clipboard Image Directory",
 			description:
-				"Directory to save clipboard-pasted images. Defaults to current working directory. Supports ~. Examples: ., ~/Screenshots, ./assets",
+				"Optional directory for saved clipboard images. Unset uses private draft storage. Supports ~. Examples: ., ~/Screenshots, ./assets",
 		},
 	},
 
@@ -803,7 +803,7 @@ export const SETTINGS_SCHEMA = {
 
 	"retry.maxRetries": {
 		type: "number",
-		default: 3,
+		default: 5,
 		ui: {
 			tab: "model",
 			label: "Retry Attempts",
@@ -812,7 +812,9 @@ export const SETTINGS_SCHEMA = {
 		},
 	},
 
-	"retry.baseDelayMs": { type: "number", default: 2000 },
+	"retry.baseDelayMs": { type: "number", default: 200 },
+	"retry.requestMaxRetries": { type: "number", default: 4 },
+	"retry.unboundedConnectionRetries": { type: "boolean", default: true },
 	"retry.fallbackChains": { type: "record", default: {} as Record<string, string[]> },
 	"retry.fallbackRevertPolicy": {
 		type: "enum",
@@ -1594,6 +1596,17 @@ export const SETTINGS_SCHEMA = {
 			description: "Enable the web_search tool for web searching.",
 		},
 	},
+	"web_search.mode": {
+		type: "enum",
+		values: ["disabled", "cached", "indexed", "live"] as const,
+		default: "live",
+		ui: { tab: "tools", label: "Search Mode", description: "Hosted web search access mode", submenu: true },
+	},
+	"web_search.model": {
+		type: "string",
+		default: "",
+		ui: { tab: "providers", label: "Search Model", description: "Optional registered provider/model override" },
+	},
 	"web_search.verbose": {
 		type: "boolean",
 		default: false,
@@ -2002,10 +2015,13 @@ export const SETTINGS_SCHEMA = {
 		type: "enum",
 		values: [
 			"auto",
+			"abliteration",
+			"openai",
 			"exa",
 			"brave",
 			"jina",
 			"kimi",
+			"firecrawl",
 			"zai",
 			"perplexity",
 			"anthropic",
@@ -2020,7 +2036,7 @@ export const SETTINGS_SCHEMA = {
 		ui: {
 			tab: "providers",
 			label: "Web Search Provider",
-			description: "Provider for web search tool",
+			description: "Follow the active model or select an explicit search adapter",
 			submenu: true,
 		},
 	},
@@ -2278,6 +2294,8 @@ export interface ContextPromotionSettings {
 	enabled: boolean;
 }
 export interface RetrySettings {
+	requestMaxRetries: number;
+	unboundedConnectionRetries: boolean;
 	enabled: boolean;
 	maxRetries: number;
 	baseDelayMs: number;

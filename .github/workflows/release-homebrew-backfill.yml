@@ -13,6 +13,10 @@ on:
         description: "Original CI tag run containing successful release artifacts"
         required: true
         type: string
+      published_tap_commit:
+        description: "Exact published tap commit to verify without updating the tap"
+        required: false
+        type: string
 
 permissions:
   actions: read # Required to download artifacts from the validated source run.
@@ -23,17 +27,28 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  toolchains:
+    name: Select stable build tools
+    uses: $/.github/workflows/resolve-toolchains.yml
+    permissions:
+      contents: read
+
   backfill:
     name: Backfill Homebrew cask
     environment: release
     runs-on: xcsh-socketless
     timeout-minutes: 20
+    needs: [toolchains]
     steps:
       - name: Checkout trusted backfill controller
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      - name: Bind the shared build toolchains
+        uses: $/.github/actions/setup-toolchains
+        with:
+          tools: "bun"
       - name: Checkout immutable release source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,11 +56,11 @@ jobs:
           ref: ${{ inputs.tag }}
           path: .release-source
 
-      - name: Setup Bun 1.4.5
+      - name: Set up selected Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           no-cache: true
-          bun-version: "1.4.5"
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Validate immutable tag, source run, and release
         env:
@@ -53,6 +68,7 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           SOURCE_RUN_ID: ${{ inputs.source_run_id }}
           TAG: ${{ inputs.tag }}
+          PUBLISHED_TAP_COMMIT: ${{ inputs.published_tap_commit }}
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
@@ -63,6 +79,11 @@ jobs:
             echo "::error::SOURCE_RUN_ID must be numeric"
             exit 1
           }
+
+          if [[ -n "$PUBLISHED_TAP_COMMIT" && ! "$PUBLISHED_TAP_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::PUBLISHED_TAP_COMMIT must be an exact Git commit SHA"
+            exit 1
+          fi
 
           tag_sha=$(git -C .release-source rev-parse 'HEAD^{commit}')
           run=$(gh api "repos/${REPOSITORY}/actions/runs/${SOURCE_RUN_ID}")
@@ -88,25 +109,37 @@ jobs:
           test "$(jq -r .version .release-source/packages/coding-agent/package.json)" = "$version"
 
       - name: Download immutable macOS Homebrew archives
+        if: inputs.published_tap_commit == ''
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
           REPOSITORY: ${{ github.repository }}
         run: |
+          set -euo pipefail
+          extension=zip
+          if [ "$(bun -e 'import {usesStapledHomebrew} from "./scripts/ci-release-homebrew.ts"; console.log(usesStapledHomebrew(process.argv[1]));' "${TAG#v}")" = true ]; then
+            extension=dmg
+          fi
           gh release download "$TAG" \
             --repo "$REPOSITORY" \
-            --pattern 'xcsh-*.zip' \
+            --pattern "xcsh-darwin-*.$extension" \
             --dir .release-source/packages/coding-agent/binaries
 
       - name: Overlay trusted Homebrew publisher
+        if: inputs.published_tap_commit == ''
         run: cp scripts/ci-release-homebrew.ts .release-source/scripts/ci-release-homebrew.ts
 
       - name: Reconcile Homebrew tap
+        if: inputs.published_tap_commit == ''
         working-directory: .release-source
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
           RELEASE_TAG: ${{ inputs.tag }}
         run: GITHUB_REF_NAME="$RELEASE_TAG" bun scripts/ci-release-homebrew.ts --update-tap
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
 
   verify-homebrew-install:
     name: Verify no-sudo Homebrew cask backfill (${{ matrix.arch }})
@@ -117,7 +150,7 @@ jobs:
         include:
           - os: macos-26-intel
             arch: x64
-          - os: macos-latest
+          - os: xcode-27
             arch: arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -143,6 +176,7 @@ jobs:
           brew_prefix=$(brew --prefix)
           sudo mkdir -p "$uat_home/tmp"
           sudo cp .controller/scripts/ci-verify-homebrew-cask.sh "$uat_home/ci-verify-homebrew-cask.sh"
+          sudo cp .controller/scripts/ci-verify-homebrew-dmg.sh .controller/scripts/verify_macos_app_payload.py "$uat_home/"
           sudo cp .controller/scripts/ci-homebrew-upgrade-fixture.sh "$uat_home/ci-homebrew-upgrade-fixture.sh"
           sudo cp -R .controller/scripts/installed_agent_acceptance "$uat_home/"
           sudo cp .controller/scripts/installed_agent_e2e.py .controller/scripts/ci-package-installed-agent-evidence.sh \
@@ -158,12 +192,14 @@ jobs:
         env:
           EXPECTED_VERSION: ${{ inputs.tag }}
           RELEASE_ARCH: ${{ matrix.arch }}
+          PUBLISHED_TAP_COMMIT: ${{ inputs.published_tap_commit }}
           HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
           set -euo pipefail
           sudo -H -u "$UAT_USER" env \
             EXPECTED_VERSION="$EXPECTED_VERSION" \
             RELEASE_ARCH="$RELEASE_ARCH" \
+            PUBLISHED_TAP_COMMIT="$PUBLISHED_TAP_COMMIT" \
             HOMEBREW_NO_AUTO_UPDATE="$HOMEBREW_NO_AUTO_UPDATE" \
             TMPDIR="$UAT_HOME/tmp" \
             PATH="$UAT_BREW_PREFIX/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
@@ -185,7 +221,7 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" "$public_root"
       - name: Upload sanitized installed-agent receipts and encrypted captures
         if: always() && env.UAT_HOME != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installed-agent-homebrew-backfill-${{ matrix.arch }}
           path: |

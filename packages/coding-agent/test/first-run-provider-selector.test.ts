@@ -54,7 +54,8 @@ describe("first-run provider onboarding", () => {
 
 		const rendered = Bun.stripANSI(children.flatMap(component => component.render?.(120) ?? []).join("\n"));
 		expect(rendered).toContain("Connect a provider");
-		expect(rendered).toContain("Subscriptions");
+		expect(rendered).toMatch(/Abliteration +API key/);
+		expect(rendered).toContain("Enter: connect");
 		expect(rendered).toContain("ChatGPT");
 		expect(rendered).not.toContain("Google Cloud Vertex AI (Corporate)");
 		expect(rendered).not.toContain("ChatGPT Plus/Pro (Codex Subscription)");

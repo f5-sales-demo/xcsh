@@ -140,6 +140,7 @@ interface ParsedBuiltinSlashCommand {
 }
 
 interface BuiltinSlashCommandSpec extends BuiltinSlashCommand {
+	dispatchAliases?: string[];
 	allowArgs?: boolean;
 	/**
 	 * Handle the command. Return a string to pass remaining text through as prompt input.
@@ -153,6 +154,8 @@ interface BuiltinSlashCommandSpec extends BuiltinSlashCommand {
 
 export interface BuiltinSlashCommandRuntime {
 	ctx: InteractiveModeContext;
+	historyCwd?: string;
+	submittedDraft?: import("../modes/components/image-draft").ImageDraftSnapshot;
 	handleBackgroundCommand: () => void;
 }
 
@@ -289,8 +292,15 @@ const shutdownHandler = async (
 ): Promise<void> => {
 	const ctx = runtime.ctx;
 	ctx.editor.setText("");
+	const restoreAttachments = async () => {
+		if (!runtime.submittedDraft?.attachments.length || !ctx.imageDraft) return;
+		await ctx.imageDraft.settled();
+		const { attachmentsOnlyDraft, mergeImageDrafts } = await import("../modes/components/image-draft");
+		ctx.imageDraft.restore(mergeImageDrafts(attachmentsOnlyDraft(runtime.submittedDraft), ctx.imageDraft.snapshot()));
+	};
 	const initial = inspectShutdown(ctx);
 	if (!hasOutstandingShutdownWork(initial)) {
+		await restoreAttachments();
 		await ctx.shutdown();
 		return;
 	}
@@ -308,8 +318,37 @@ const shutdownHandler = async (
 		execute: settleWorkBeforeShutdown,
 	});
 	if (outcome === "busy") ctx.showStatus("Another reviewed action is already open.");
-	else if (outcome === "succeeded") await ctx.shutdown();
+	else if (outcome === "succeeded") {
+		await restoreAttachments();
+		await ctx.shutdown();
+	}
 };
+
+function savedContextCompletions(service: ContextService, prefix: string, shorthand: boolean): AutocompleteItem[] {
+	const lower = prefix.toLowerCase();
+	const matches = (name: string) => name.toLowerCase().startsWith(lower);
+	const items: AutocompleteItem[] = [];
+	for (const { target, context } of service.inspectChoices(undefined, ["local"]).choices) {
+		if (!context || !matches(target.name)) continue;
+		const scoped = `${target.name} --source local`;
+		items.push({
+			value: shorthand ? `activate ${scoped} ` : scoped,
+			label: target.name,
+			description: `Project · ${context.apiUrl}`,
+		});
+	}
+	for (const name of service.listContextNamesForCompletion().filter(matches)) {
+		const hint = service.getContextHint(name);
+		const description = ["Global", hint?.apiUrl];
+		if (hint?.incompatible) description.push(`incompatible: v${hint.schemaVersion}`);
+		items.push({
+			value: shorthand ? (name === "-" ? "activate - " : `${name} `) : name,
+			label: name,
+			description: description.filter(Boolean).join(" · "),
+		});
+	}
+	return items;
+}
 
 const CONTEXT_SUBCOMMANDS: SubcommandDef[] = [
 	{ name: "edit", description: "Edit saved fields with masked credential replacement", usage: "[name]" },
@@ -317,29 +356,12 @@ const CONTEXT_SUBCOMMANDS: SubcommandDef[] = [
 	{
 		name: "activate",
 		description: t("commands.context.sub.activate.description"),
-		usage: "<name>",
+		usage: "<name> [--source local|global]",
 		getArgumentCompletions(prefix: string) {
 			if (prefix.includes(" ")) return null;
 			const svc = tryGetContextService();
-			if (!svc) return null;
-			const lower = prefix.toLowerCase();
-			const items = svc
-				.listContextNamesCached()
-				.filter(n => n.toLowerCase().startsWith(lower))
-				.map(n => {
-					const hint = svc.getContextHint(n);
-					const parts: string[] = [];
-					if (hint?.apiUrl) parts.push(hint.apiUrl);
-					if (hint?.incompatible && hint.schemaVersion !== undefined) {
-						parts.push(`incompatible: v${hint.schemaVersion}`);
-					}
-					return {
-						value: n,
-						label: n,
-						description: parts.length > 0 ? parts.join(" · ") : undefined,
-					};
-				});
-			return items.length > 0 ? items : null;
+			const items = svc && savedContextCompletions(svc, prefix, false);
+			return items?.length ? items : null;
 		},
 	},
 	{
@@ -352,7 +374,7 @@ const CONTEXT_SUBCOMMANDS: SubcommandDef[] = [
 			if (!svc) return null;
 			const lower = prefix.toLowerCase();
 			const items = svc
-				.listContextNamesCached()
+				.listContextNamesForCompletion()
 				.filter(n => n.toLowerCase().startsWith(lower))
 				.map(n => {
 					const hint = svc.getContextHint(n);
@@ -396,7 +418,7 @@ const CONTEXT_SUBCOMMANDS: SubcommandDef[] = [
 			if (!svc) return null;
 			const lower = prefix.toLowerCase();
 			const items = svc
-				.listContextNamesCached()
+				.listContextNamesForCompletion()
 				.filter(n => n.toLowerCase().startsWith(lower))
 				.map(n => ({ value: n, label: n }));
 			return items.length > 0 ? items : null;
@@ -442,7 +464,7 @@ const CONTEXT_SUBCOMMANDS: SubcommandDef[] = [
 			// there's no double-offer of the same token.
 			if (typedPositionalCount === 0) {
 				const lower = completingToken.toLowerCase();
-				for (const n of svc.listContextNamesCached()) {
+				for (const n of svc.listContextNamesForCompletion()) {
 					if (!n.toLowerCase().startsWith(lower)) continue;
 					const hint = svc.getContextHint(n);
 					items.push({
@@ -569,6 +591,29 @@ const CONTEXT_SUBCOMMANDS: SubcommandDef[] = [
 
 const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 	{
+		name: "attach",
+		description: "Attach image files to the current draft",
+		inlineHint: "<image paths>",
+		allowArgs: true,
+		handle: async (command, runtime) => {
+			const { imagePathsFromPaste } = await import("../modes/components/image-file-input");
+			const { loadImageInput } = await import("../utils/image-loading");
+			const cwd = runtime.ctx.sessionManager.getCwd();
+			const paths = imagePathsFromPaste(command.args, cwd);
+			if (!paths.length || !runtime.ctx.imageDraft) throw new Error("Attach requires available image files");
+			const draft = runtime.ctx.imageDraft;
+			const results = await Promise.all(
+				paths.map(filename =>
+					draft.attach(async () => {
+						const image = await loadImageInput({ path: filename, cwd, autoResize: false });
+						return image ? { type: "image", data: image.data, mimeType: image.mimeType } : null;
+					}),
+				),
+			);
+			if (!results.some(Boolean)) throw new Error("No image files could be attached");
+		},
+	},
+	{
 		name: "settings",
 		description: t("commands.settings.description"),
 		handle: (_command, runtime) => {
@@ -580,10 +625,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		name: "questions",
 		description: "Answer pending questions while work continues",
 		handle: (_command, runtime) => {
-			const pending = runtime.ctx.session.userInteractions.pendingAsyncLocal();
-			if (!pending.length) runtime.ctx.showStatus("No pending questions.");
-			for (const request of pending) runtime.ctx.session.userInteractions.presentAsync(request.id);
-			runtime.ctx.editor.setText("");
+			if (!runtime.ctx.editor.onOpenQuestion?.()) runtime.ctx.showStatus("No pending questions.");
 		},
 	},
 	{
@@ -592,8 +634,8 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		inlineHint: t("commands.plan.inlineHint"),
 		allowArgs: true,
 		handle: async (command, runtime) => {
-			await runtime.ctx.handlePlanModeCommand(command.args || undefined);
 			runtime.ctx.editor.setText("");
+			await runtime.ctx.handlePlanModeCommand(command.args || undefined);
 		},
 	},
 	{
@@ -984,7 +1026,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		],
 		allowArgs: true,
 		handle: async (command, runtime) => {
-			runtime.ctx.editor.addToHistory(command.text);
+			runtime.ctx.editor.addToHistory(command.text, runtime.historyCwd);
 			runtime.ctx.editor.setText("");
 			await runtime.ctx.handleSSHCommand(command.text);
 		},
@@ -1148,8 +1190,8 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		handle: shutdownHandler,
 	},
 	{
-		name: "plugin",
-		aliases: ["marketplace", "plugins"],
+		name: "plugins",
+		dispatchAliases: ["plugin", "marketplace"],
 		description: t("commands.plugin.description"),
 		subcommands: [
 			{
@@ -1212,32 +1254,32 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 			const sub = args[0] || "";
 			const rest = args.slice(1).join(" ").trim();
 
-			// /plugin (no args) → open interactive dashboard
+			// /plugins (no args) → open interactive dashboard
 			if (!sub) {
 				runtime.ctx.showPluginDashboard();
 				return;
 			}
 
-			// /plugin install (no args) → interactive browser
+			// /plugins install (no args) → interactive browser
 			if (sub === "install" && !rest) {
 				try {
-					runtime.ctx.showPluginDashboard("discover");
+					runtime.ctx.showPluginDashboard();
 				} catch (err) {
 					pluginStatus(t("commands.plugin.error", { message: String(err) }));
 				}
 				return;
 			}
 
-			// /plugin list (no args) → open interactive dashboard
+			// /plugins list (no args) → open interactive dashboard
 			if (sub === "list" && !rest) {
 				runtime.ctx.showPluginDashboard();
 				return;
 			}
 
-			// /plugin uninstall (no args) → interactive uninstall selector
+			// /plugins uninstall (no args) → interactive uninstall selector
 			if (sub === "uninstall" && !rest) {
 				try {
-					runtime.ctx.showPluginDashboard("installed");
+					runtime.ctx.showPluginDashboard();
 				} catch (err) {
 					pluginStatus(t("commands.plugin.error", { message: String(err) }));
 				}
@@ -1269,7 +1311,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 					pluginStatus(warning ? `${warning}\n\n${message}` : message);
 				};
 				switch (sub) {
-					// ── Marketplace management (/plugin marketplace add|remove|update|list) ──
+					// ── Marketplace management (/plugins marketplace add|remove|update|list) ──
 					case "marketplace": {
 						const mktArgs = rest.split(/\s+/);
 						const mktSub = mktArgs[0] || "";
@@ -1336,7 +1378,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 							case "enable":
 							case "disable": {
 								if (!mktRest) {
-									pluginStatus(`Usage: /plugin marketplace ${mktSub} <name>`);
+									pluginStatus(`Usage: /plugins marketplace ${mktSub} <name>`);
 									return;
 								}
 								const enabled = mktSub === "enable";
@@ -1381,7 +1423,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 						}
 						break;
 					}
-					// ── Legacy shorthand: /marketplace add|remove|update → /plugin marketplace ──
+					// ── Legacy shorthand: /marketplace add|remove|update → /plugins marketplace ──
 					case "add": {
 						if (!rest) {
 							pluginStatus(t("commands.plugin.marketplace.addUsage"));
@@ -1521,7 +1563,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 					case "uninstall": {
 						const uninstArgs = parsePluginScopeArgs(
 							rest,
-							"Usage: /plugin uninstall [--scope user|project] <name[@marketplace]>",
+							"Usage: /plugins uninstall [--scope user|project] <name[@marketplace]>",
 						);
 						if ("error" in uninstArgs) {
 							pluginStatus(uninstArgs.error);
@@ -1553,7 +1595,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 					case "disable": {
 						const parsed = parsePluginScopeArgs(
 							rest ?? "",
-							`Usage: /plugin ${sub} [--scope user|project] <name@marketplace>`,
+							`Usage: /plugins ${sub} [--scope user|project] <name@marketplace>`,
 						);
 						if ("error" in parsed) {
 							pluginStatus(parsed.error);
@@ -1592,7 +1634,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 						if (rest) {
 							const upArgs = parsePluginScopeArgs(
 								rest,
-								"Usage: /plugin upgrade [--scope user|project] <name@marketplace>",
+								"Usage: /plugins upgrade [--scope user|project] <name@marketplace>",
 							);
 							if ("error" in upArgs) {
 								pluginStatus(upArgs.error);
@@ -1652,7 +1694,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 										failure => `  ${failure.pluginId} [${failure.scope}]: ${failure.error}`,
 									);
 									pluginStatus(
-										`${result.completed.length} plugin scope(s) upgraded; ${result.failed.length} unresolved. Re-run /plugin upgrade to review only unresolved operations.\n${[
+										`${result.completed.length} plugin scope(s) upgraded; ${result.failed.length} unresolved. Re-run /plugins upgrade to review only unresolved operations.\n${[
 											...lines,
 											...failures,
 										].join("\n")}`,
@@ -1669,7 +1711,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 						const targets = rest.split(/\s+/).filter(Boolean);
 						if (targets.length > 1 || targets.some(target => target.startsWith("-"))) {
 							pluginError(
-								"Usage: /plugin status [plugin-or-integration]. Use /context to select the active context; status does not accept flags.",
+								"Usage: /plugins status [plugin-or-integration]. Use /context to select the active context; status does not accept flags.",
 							);
 							break;
 						}
@@ -1696,7 +1738,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 								const snapshot = await handle.get();
 								const summary = `${handle.plugin ?? handle.id}: ${snapshot.state}${snapshot.reason ? ` (${snapshot.reason})` : ""}`;
 								return snapshot.state === "setup_required"
-									? `${summary}\n  next: /plugin setup ${handle.id}`
+									? `${summary}\n  next: /plugins setup ${handle.id}`
 									: summary;
 							}),
 						);
@@ -1767,7 +1809,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 					// ── Setup (reviewed authentication/readiness plan) ──
 					case "setup": {
 						if (!rest) {
-							pluginStatus("Usage: /plugin setup <plugin>");
+							pluginStatus("Usage: /plugins setup <plugin>");
 							break;
 						}
 						const matches = (runtime.ctx.session.extensionRunner?.getAllRegisteredIntegrations() ?? []).filter(
@@ -1827,7 +1869,10 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 								before: "not run",
 								after: `${step.archive ? JSON.stringify(step.archive, null, 2) : formatSetupCommand(step.argv)} (timeout ${step.timeoutMs}ms)`,
 							})),
-							consequence: describeSetupPlan(handle),
+							consequence: [
+								...(plan.notes ?? []),
+								`Verification: ${plan.verification.map(step => formatSetupCommand(step.argv)).join(", ")}`,
+							].join("\n"),
 						};
 						const outcome = await runReviewedAction(runtime.ctx, `plugin setup ${rest}`, {
 							review,
@@ -1859,12 +1904,12 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 					// ── Help ──
 					case "help": {
 						pluginStatus(
-							`${t("commands.plugin.help")}\n\n/plugin status [plugin-or-integration]  Show readiness in the active context`,
+							`${t("commands.plugin.help")}\n\n/plugins status [plugin-or-integration]  Show readiness in the active context`,
 						);
 						break;
 					}
 					default: {
-						pluginError(`Unknown plugin subcommand: ${sub}. Run /plugin help for available commands.`);
+						pluginError(`Unknown plugin subcommand: ${sub}. Run /plugins help for available commands.`);
 						break;
 					}
 				}
@@ -1994,7 +2039,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		},
 		handle: async (command, runtime) => {
 			const { handleResourceCommand } = await import("./resource-commands");
-			await handleResourceCommand("apply", command, runtime.ctx);
+			await handleResourceCommand("apply", command, runtime.ctx, runtime.historyCwd);
 		},
 	},
 	{
@@ -2007,7 +2052,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		},
 		handle: async (command, runtime) => {
 			const { handleResourceCommand } = await import("./resource-commands");
-			await handleResourceCommand("create", command, runtime.ctx);
+			await handleResourceCommand("create", command, runtime.ctx, runtime.historyCwd);
 		},
 	},
 	{
@@ -2025,7 +2070,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		},
 		handle: async (command, runtime) => {
 			const { handleResourceCommand } = await import("./resource-commands");
-			await handleResourceCommand("delete", command, runtime.ctx);
+			await handleResourceCommand("delete", command, runtime.ctx, runtime.historyCwd);
 		},
 	},
 	{
@@ -2043,7 +2088,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		},
 		handle: async (command, runtime) => {
 			const { handleResourceCommand } = await import("./resource-commands");
-			await handleResourceCommand("describe", command, runtime.ctx);
+			await handleResourceCommand("describe", command, runtime.ctx, runtime.historyCwd);
 		},
 	},
 	{
@@ -2056,7 +2101,32 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		},
 		handle: async (command, runtime) => {
 			const { handleResourceCommand } = await import("./resource-commands");
-			await handleResourceCommand("diff", command, runtime.ctx);
+			await handleResourceCommand("diff", command, runtime.ctx, runtime.historyCwd);
+		},
+	},
+	{
+		name: "signatures",
+		description: "Browse F5 WAF signatures and check application coverage",
+		allowArgs: true,
+		subcommands: [
+			{ name: "list", description: "Browse the catalog", usage: "[--page N] [--size 10|50|100]" },
+			{ name: "search", description: "Search CVE, ID, name, risk, accuracy, attack_type or system" },
+			{ name: "show", description: "Inspect a signature ID" },
+			{ name: "coverage", description: "Check application configuration for a CVE or signature" },
+		],
+		handle: async (command, runtime) => {
+			const { parseSignatureCommand } = await import("../services/waf-signatures");
+			const { runSignatureCommand } = await import("./signatures");
+			try {
+				await runSignatureCommand(
+					runtime.ctx,
+					command.text,
+					parseSignatureCommand(command.args),
+					runtime.historyCwd,
+				);
+			} catch (error) {
+				runtime.ctx.showError(error instanceof Error ? error.message : "Invalid /signatures arguments");
+			}
 		},
 	},
 	{
@@ -2074,7 +2144,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		},
 		handle: async (command, runtime) => {
 			const { handleResourceCommand } = await import("./resource-commands");
-			await handleResourceCommand("get", command, runtime.ctx);
+			await handleResourceCommand("get", command, runtime.ctx, runtime.historyCwd);
 		},
 	},
 	{
@@ -2092,7 +2162,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		},
 		handle: async (command, runtime) => {
 			const { handleExportResourceCommand } = await import("./export-command");
-			await handleExportResourceCommand(command, runtime.ctx);
+			await handleExportResourceCommand(command, runtime.ctx, runtime.historyCwd);
 		},
 	},
 	{
@@ -2107,7 +2177,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 				const sub = CONTEXT_SUBCOMMANDS.find(s => s.name === subName);
 				if (!sub) return null;
 				if (!sub.getArgumentCompletions && ["show", "edit", "delete", "link"].includes(subName)) {
-					const names = tryGetContextService()?.listContextNamesCached() ?? [];
+					const names = tryGetContextService()?.listContextNamesForCompletion() ?? [];
 					const [name = "", ...tail] = subPrefix.split(/\s+/);
 					if (tail.length)
 						return subName === "delete" && "--confirm".startsWith(tail.join(" "))
@@ -2134,15 +2204,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 			}[] = [];
 			const svc = tryGetContextService();
 			if (svc) {
-				for (const n of svc.listContextNamesCached()) {
-					if (!n.toLowerCase().startsWith(lower)) continue;
-					const hint = svc.getContextHint(n);
-					items.push({
-						value: `${n} `,
-						label: n,
-						description: `Context · global · ${hint?.apiUrl ?? ""}`,
-					});
-				}
+				items.push(...savedContextCompletions(svc, argumentPrefix, true));
 				if (svc.previousContextName && "-".startsWith(lower)) {
 					items.push({
 						value: "- ",
@@ -2156,7 +2218,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 				items.push({
 					value: `${sub.name} `,
 					label: sub.name,
-					description: `Action · ${sub.description}`,
+					description: sub.description,
 					hint: sub.usage,
 				});
 			}
@@ -2172,7 +2234,10 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 				subcommand === "add" ||
 				(subcommand === "env" && /^(?:env\s+)?(?:set|add)\b/i.test(command.args.trim())) ||
 				/^[A-Za-z_][A-Za-z0-9_]*=/.test(command.args.trim());
-			runtime.ctx.editor.addToHistory(mayContainCredential ? `/context ${subcommand || "change"}` : command.text);
+			runtime.ctx.editor.addToHistory(
+				mayContainCredential ? `/context ${subcommand || "change"}` : command.text,
+				runtime.historyCwd,
+			);
 			runtime.ctx.editor.setText("");
 			const { ContextCommandController } = await import("../modes/controllers/context-command-controller");
 			const controller = new ContextCommandController(runtime.ctx);
@@ -2203,7 +2268,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 			},
 		],
 		handle: async (command, runtime) => {
-			runtime.ctx.editor.addToHistory(command.text);
+			runtime.ctx.editor.addToHistory(command.text, runtime.historyCwd);
 			runtime.ctx.editor.setText("");
 			const { handleRouteCommand } = await import("../routing/commands");
 			const args = command.args ? command.args.split(/\s+/) : ["status"];
@@ -2338,13 +2403,14 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 					const sessionId = manager.getSessionId();
 					const settings = ctx.settings;
 					const profile = res.newProfile;
-					const revision = (proposed: Record<string, string>) =>
+					const revision = (proposed: Record<string, string>, resolvedRoles?: Record<string, string>) =>
 						JSON.stringify({
 							roles: settings.inspectScopes("modelRoles"),
 							profileScopes: settings.inspectScopes("routing.profile"),
 							model: session.model ? `${session.model.provider}/${session.model.id}` : "none",
 							thinking: session.thinkingLevel,
 							proposed,
+							resolvedRoles,
 						});
 					const currentTarget = () =>
 						ctx.session === session &&
@@ -2365,7 +2431,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 						const pending = pendingProfileSaves.get(session);
 						const prepared =
 							pending && saveOnly(pending.roles)
-								? { applied: true, roles: pending.roles, missingModels: [] }
+								? { applied: true, roles: pending.roles, resolvedRoles: {}, missingModels: [] }
 								: await session.prepareRoutingProfile(profile);
 						if (!currentTarget()) return undefined;
 						if (!prepared.applied)
@@ -2374,6 +2440,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 						const profileScopes = settings.inspectScopes("routing.profile");
 						const effectiveRoles = {
 							...prepared.roles,
+							...prepared.resolvedRoles,
 							...roles.projectValue,
 							...roles.runtimeValue,
 						};
@@ -2381,7 +2448,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 						const review: ActionReview = {
 							identity: `routing-profile:${profile}:session:${sessionId}`,
 							scope: "User settings · Role assignments and profile; current session model switch",
-							revision: revision(prepared.roles),
+							revision: revision(prepared.roles, prepared.resolvedRoles),
 							changes: [
 								{
 									field: "User profile",
@@ -2407,7 +2474,10 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 									.map(role => ({
 										field: `User role ${role}`,
 										before: roles.userValue?.[role] ?? "unset",
-										after: prepared.roles[role],
+										after:
+											prepared.resolvedRoles[role] && prepared.resolvedRoles[role] !== prepared.roles[role]
+												? `${prepared.resolvedRoles[role]} (${prepared.roles[role]})`
+												: prepared.roles[role],
 									})),
 								{
 									field: "Active model / reasoning",
@@ -2417,11 +2487,15 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 							],
 							consequence: saveOnly(prepared.roles)
 								? "Retries only the unresolved settings save. Does not repeat the completed profile or model switch."
-								: "Saves exact role selectors, retaining project/runtime overrides. Switches the current model to the effective default role; later requests may have different costs. Routing mode is unchanged.",
+								: "Saves role selectors, retaining project/runtime overrides. Switches the current model to the effective default role; later requests may have different costs. Routing mode is unchanged.",
 						};
 						return {
 							review,
-							target: { roles: prepared.roles, revision: review.revision },
+							target: {
+								roles: prepared.roles,
+								resolvedRoles: prepared.resolvedRoles,
+								revision: review.revision,
+							},
 						};
 					};
 					const editorContainer = (
@@ -2459,6 +2533,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 					const expectedDefault = parseModelString(
 						{
 							...prepared.target.roles,
+							...prepared.target.resolvedRoles,
 							...roleScopes.projectValue,
 							...roleScopes.runtimeValue,
 						}.default ?? "",
@@ -2490,8 +2565,9 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 							if (!saveOnly(proposal.roles)) {
 								const applied = await session.applyRoutingProfile(
 									profile,
-									proposal.roles,
-									() => currentTarget() && revision(proposal.roles) === proposal.revision,
+									proposal,
+									() =>
+										currentTarget() && revision(proposal.roles, proposal.resolvedRoles) === proposal.revision,
 								);
 								if (!applied.applied)
 									throw new Error(`Profile unavailable: ${applied.missingModels.join(", ")}`);
@@ -2546,7 +2622,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 const BUILTIN_SLASH_COMMAND_LOOKUP = new Map<string, BuiltinSlashCommandSpec>();
 for (const command of BUILTIN_SLASH_COMMAND_REGISTRY) {
 	BUILTIN_SLASH_COMMAND_LOOKUP.set(command.name, command);
-	for (const alias of command.aliases ?? []) {
+	for (const alias of [...(command.aliases ?? []), ...(command.dispatchAliases ?? [])]) {
 		BUILTIN_SLASH_COMMAND_LOOKUP.set(alias, command);
 	}
 }
@@ -2555,7 +2631,7 @@ for (const command of BUILTIN_SLASH_COMMAND_REGISTRY) {
 export function getBuiltinSlashCommandInventory() {
 	return BUILTIN_SLASH_COMMAND_REGISTRY.map(command => ({
 		name: command.name,
-		aliases: [...(command.aliases ?? [])],
+		aliases: [...(command.aliases ?? []), ...(command.dispatchAliases ?? [])],
 		acceptsArguments: Boolean(command.allowArgs),
 		subcommands: command.subcommands?.map(subcommand => subcommand.name) ?? [],
 	}));

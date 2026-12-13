@@ -105,8 +105,9 @@ function getExportKindCompletions(prefix: string): AutocompleteItem[] | null {
 export async function handleExportResourceCommand(
 	command: ParsedBuiltinSlashCommand,
 	ctx: InteractiveModeContext,
+	historyCwd?: string,
 ): Promise<void> {
-	ctx.editor.addToHistory(command.text);
+	ctx.editor.addToHistory(command.text, historyCwd);
 	ctx.editor.setText("");
 
 	const {

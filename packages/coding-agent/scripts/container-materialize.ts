@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { cp, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import { getBuiltinMarketplaceSnapshot } from "../src/extensibility/plugins/marketplace/builtin";
 import provenance from "../src/extensibility/plugins/marketplace/builtin-marketplace.provenance.json";
-import snapshot from "../src/extensibility/plugins/marketplace/builtin-marketplace-snapshot";
 import { getCachedPluginPath } from "../src/extensibility/plugins/marketplace/cache";
 
 const seed = resolve(process.argv[2] ?? "/opt/xcsh/seed");
@@ -13,16 +13,18 @@ async function run(argv: string[], cwd?: string) {
 	const child = Bun.spawn(argv, { cwd, stdout: "inherit", stderr: "inherit" });
 	if ((await child.exited) !== 0) throw new Error(`Build command failed: ${argv[0]}`);
 }
-if (hash(snapshot) !== provenance.sha256) throw new Error("Embedded marketplace provenance mismatch");
+const { catalog, json: snapshot } = getBuiltinMarketplaceSnapshot();
+if (catalog.plugins.length === 0) throw new Error("Pinned marketplace catalog is empty");
+if (new Set(catalog.plugins.map(plugin => plugin.name)).size !== catalog.plugins.length)
+	throw new Error("Duplicate plugin name in pinned marketplace catalog");
 await run(["git", "clone", "--no-checkout", provenance.repository, repository]);
 await run(["git", "checkout", "--detach", provenance.commit], repository);
-const catalog = JSON.parse(snapshot);
-if (catalog.plugins.length !== 23) throw new Error("Expected the agreed 23-plugin marketplace suite");
 const sourceCatalog = await readFile(join(repository, provenance.sourcePath));
 if (hash(sourceCatalog) !== provenance.sha256) throw new Error("Marketplace source differs from embedded snapshot");
 const registry: Record<string, unknown[]> = {};
 const inventory: unknown[] = [];
 for (const plugin of catalog.plugins) {
+	if (!plugin.version) throw new Error(`Missing pinned version for ${plugin.name}`);
 	if (typeof plugin.source !== "string" || !plugin.source.startsWith("./plugins/")) {
 		throw new Error("Container materialization requires pinned marketplace-local plugin sources");
 	}

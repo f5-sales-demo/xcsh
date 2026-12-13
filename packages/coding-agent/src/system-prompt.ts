@@ -1,3 +1,4 @@
+import { loadGpuCache } from "./person-profile/gpu";
 import personAwarenessTemplate from "./prompts/system/person-awareness.md" with { type: "text" };
 /**
  * System prompt construction and project context loading
@@ -7,16 +8,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { AgentTool } from "@f5-sales-demo/pi-agent-core";
-import {
-	$env,
-	getGpuCachePath,
-	getProjectDir,
-	hasFsCode,
-	isEnoent,
-	logger,
-	prompt,
-	withTimeout,
-} from "@f5-sales-demo/pi-utils";
+import { $env, getProjectDir, hasFsCode, isEnoent, logger, prompt, withTimeout } from "@f5-sales-demo/pi-utils";
 import { contextFileCapability } from "./capability/context-file";
 import { systemPromptCapability } from "./capability/system-prompt";
 import type { SkillsSettings } from "./config/settings";
@@ -112,15 +104,6 @@ function firstNonEmpty(...values: (string | undefined | null)[]): string | null 
 		if (trimmed) return trimmed;
 	}
 	return null;
-}
-
-function parseWmicTable(output: string, header: string): string | null {
-	const lines = output
-		.split("\n")
-		.map(line => line.trim())
-		.filter(Boolean);
-	const filtered = lines.filter(line => line.toLowerCase() !== header.toLowerCase());
-	return filtered[0] ?? null;
 }
 
 const AGENTS_MD_MIN_DEPTH = 1;
@@ -350,69 +333,6 @@ export async function buildAgentsMdSearch(cwd: string, signal?: AbortSignal): Pr
 	};
 }
 
-async function runGpuProbe(command: string[], signal?: AbortSignal): Promise<string | null> {
-	signal?.throwIfAborted();
-	try {
-		const child = Bun.spawn(command, {
-			signal,
-			killSignal: "SIGKILL",
-			stdin: "ignore",
-			stdout: "pipe",
-			stderr: "ignore",
-		});
-		const [output, exitCode] = await Promise.all([new Response(child.stdout).text(), child.exited]);
-		signal?.throwIfAborted();
-		return exitCode === 0 ? output : null;
-	} catch (error) {
-		if (signal?.aborted) throw signal.reason ?? error;
-		return null;
-	}
-}
-
-async function getGpuModel(signal?: AbortSignal): Promise<string | null> {
-	switch (process.platform) {
-		case "win32": {
-			const output = await runGpuProbe(["wmic", "path", "win32_VideoController", "get", "name"], signal);
-			return output ? parseWmicTable(output, "Name") : null;
-		}
-		case "linux": {
-			const output = await runGpuProbe(["lspci"], signal);
-			if (!output) return null;
-			const gpus: Array<{ name: string; priority: number }> = [];
-			for (const line of output.split("\n")) {
-				if (!/(VGA|3D|Display)/i.test(line)) continue;
-				const parts = line.split(":");
-				const name = parts.length > 1 ? parts.slice(1).join(":").trim() : line.trim();
-				const nameLower = name.toLowerCase();
-				// Skip BMC/server management adapters
-				if (/aspeed|matrox g200|mgag200/i.test(name)) continue;
-				// Prioritize discrete GPUs
-				let priority = 0;
-				if (
-					nameLower.includes("nvidia") ||
-					nameLower.includes("geforce") ||
-					nameLower.includes("quadro") ||
-					nameLower.includes("rtx")
-				) {
-					priority = 3;
-				} else if (nameLower.includes("amd") || nameLower.includes("radeon") || nameLower.includes("rx ")) {
-					priority = 3;
-				} else if (nameLower.includes("intel")) {
-					priority = 1;
-				} else {
-					priority = 2;
-				}
-				gpus.push({ name, priority });
-			}
-			if (gpus.length === 0) return null;
-			gpus.sort((a, b) => b.priority - a.priority);
-			return gpus[0].name;
-		}
-		default:
-			return null;
-	}
-}
-
 function getTerminalName(): string | undefined {
 	const termProgram = Bun.env.TERM_PROGRAM;
 	const termProgramVersion = Bun.env.TERM_PROGRAM_VERSION;
@@ -426,47 +346,8 @@ function getTerminalName(): string | undefined {
 	return term ?? undefined;
 }
 
-/** Cached system info structure */
-interface GpuCache {
-	gpu: string;
-}
-
-function getSystemInfoCachePath(): string {
-	return getGpuCachePath();
-}
-
-async function loadGpuCache(signal?: AbortSignal): Promise<GpuCache | null> {
-	try {
-		const cachePath = getSystemInfoCachePath();
-		const content = await fs.promises.readFile(cachePath, { encoding: "utf8", signal });
-		return JSON.parse(content) as GpuCache;
-	} catch (error) {
-		if (signal?.aborted) throw signal.reason ?? error;
-		return null;
-	}
-}
-
-async function saveGpuCache(info: GpuCache, signal?: AbortSignal): Promise<void> {
-	try {
-		const cachePath = getSystemInfoCachePath();
-		await fs.promises.writeFile(cachePath, JSON.stringify(info, null, "\t"), { signal });
-	} catch (error) {
-		if (signal?.aborted) throw signal.reason ?? error;
-		// Silently ignore cache write failures
-	}
-}
-
-async function getCachedGpu(signal?: AbortSignal): Promise<string | undefined> {
-	const cached = await logger.time("getCachedGpu:loadGpuCache", loadGpuCache, signal);
-	if (cached) return cached.gpu;
-	const gpu = await logger.time("getCachedGpu:getGpuModel", getGpuModel, signal);
-	if (gpu) {
-		await logger.time("getCachedGpu:saveGpuCache", saveGpuCache, { gpu }, signal);
-	}
-	return gpu ?? undefined;
-}
 async function getEnvironmentInfo(signal?: AbortSignal): Promise<Array<{ label: string; value: string }>> {
-	const gpu = await getCachedGpu(signal);
+	const gpu = (await loadGpuCache(signal))?.gpu;
 	const cpus = os.cpus();
 	const build = getBuildMeta();
 	const entries: Array<{ label: string; value: string | undefined }> = [

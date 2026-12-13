@@ -79,6 +79,21 @@ describe("provider-independent turn phases", () => {
 		});
 	}
 
+	it("distinguishes dismissing a standalone prompt from settling a turn", () => {
+		const events = recordScenario(controller => {
+			controller.startUserPrompt();
+			controller.endUserPrompt();
+			controller.startTurn();
+			controller.settle("stop");
+		});
+		expect(events.map(event => [event.phase, event.outcome])).toEqual([
+			["awaiting_user", undefined],
+			["idle", undefined],
+			["submitting", undefined],
+			["idle", "succeeded"],
+		]);
+	});
+
 	it("assigns repeated submissions distinct turn IDs and exposes no prompt or tool data", () => {
 		const events = recordScenario(controller => {
 			controller.startTurn();

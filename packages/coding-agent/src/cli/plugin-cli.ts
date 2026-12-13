@@ -5,6 +5,7 @@
  */
 
 import * as os from "node:os";
+import * as path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { APP_NAME, getProjectDir } from "@f5-sales-demo/pi-utils";
 import { CliUsageError } from "@f5-sales-demo/pi-utils/cli";
@@ -22,6 +23,8 @@ import {
 	MarketplaceManager,
 	resolvePluginDependencyPlan,
 } from "../extensibility/plugins/marketplace/index.js";
+import { readInstalledLifecycle } from "../extensibility/plugins/marketplace/runtime";
+import type { MarketplacePluginLifecycle } from "../extensibility/plugins/marketplace/types";
 import type { ConfigurationReviewer } from "../integrations/setup";
 import {
 	describeIntegrationSetupNextAction,
@@ -230,14 +233,20 @@ export async function runPluginCommand(cmd: PluginCommandArgs): Promise<void> {
 export async function loadIntegrationHandles(
 	home: string = os.homedir(),
 	cwd: string = process.cwd(),
+	installPath?: string,
 ): Promise<IntegrationHandle<unknown>[]> {
 	await preloadPluginRoots(home, cwd);
 	const loaded = await discoverAndLoadExtensions([], cwd, undefined, [], home);
-	if (loaded.errors.length) {
-		const details = loaded.errors.map(({ path, error }) => `${path}: ${error}`).join("\n");
-		throw new Error(`Unable to load ${loaded.errors.length} plugin extension(s):\n${details}`);
+	const matchesPath = (candidate: string) =>
+		!installPath || path.resolve(candidate).startsWith(path.resolve(installPath) + path.sep);
+	const errors = loaded.errors.filter(error => matchesPath(error.path));
+	if (errors.length) {
+		const details = errors.map(({ path, error }) => `${path}: ${error}`).join("\n");
+		throw new Error(`Unable to load ${errors.length} plugin extension(s):\n${details}`);
 	}
-	return loaded.extensions.flatMap(extension => [...extension.integrations.values()]);
+	return loaded.extensions
+		.filter(extension => matchesPath(extension.resolvedPath))
+		.flatMap(extension => [...extension.integrations.values()]);
 }
 
 function matchesIntegration(handle: IntegrationHandle<unknown>, target: string): boolean {
@@ -291,9 +300,30 @@ export async function withPluginContext<T>(name: string | undefined, run: () => 
 	}
 }
 
-async function handleIntegrationStatus(args: string[], flags: { json?: boolean; context?: string }): Promise<void> {
-	if (args.length > 1) throw new Error(`Usage: ${APP_NAME} plugin status [plugin] [--context <name>] [--json]`);
-	const handles = await loadIntegrationHandles();
+/** A direct scope request must never fall through to the other installed copy. */
+async function resolveScopedIntegration(target: string, scope: "user" | "project") {
+	const manager = await makeMarketplaceManager();
+	const entries = (await manager.listInstalledPlugins()).filter(
+		entry =>
+			entry.scope === scope && (entry.id === target || (!target.includes("@") && entry.id.split("@")[0] === target)),
+	);
+	if (entries.length !== 1)
+		throw new CliUsageError(`Select one installed plugin in ${scope} scope by its full identifier.`);
+	const summary = entries[0];
+	if (summary.shadowedBy || summary.effectiveEnabled === false || !summary.entries[0])
+		throw new CliUsageError(`Plugin ${summary.id} in ${scope} scope is disabled or shadowed. Select an active copy.`);
+	const lifecycle = await readInstalledLifecycle(summary);
+	return { path: summary.entries[0].installPath, lifecycle };
+}
+
+async function handleIntegrationStatus(
+	args: string[],
+	flags: { json?: boolean; context?: string; scope?: "user" | "project" },
+): Promise<void> {
+	if (args.length > 1 || (flags.scope && !args[0]))
+		throw new Error(`Usage: ${APP_NAME} plugin status [plugin] [--context <name>] [--scope <scope>] [--json]`);
+	const scoped = flags.scope ? await resolveScopedIntegration(args[0], flags.scope) : undefined;
+	const handles = await loadIntegrationHandles(undefined, undefined, scoped?.path);
 	const selected = args[0] ? handles.filter(handle => matchesIntegration(handle, args[0])) : handles;
 	if (args[0] && !selected.length) throw new Error(`No enabled integration is registered for ${args[0]}`);
 	await withPluginContext(flags.context, async () => {
@@ -388,7 +418,7 @@ async function reviewIntegrationConfiguration(handle: IntegrationHandle<unknown>
 
 async function handleIntegrationSetup(
 	args: string[],
-	flags: { json?: boolean; context?: string; force?: boolean },
+	flags: { json?: boolean; context?: string; force?: boolean; scope?: "user" | "project" },
 ): Promise<void> {
 	if (flags.json) throw new CliUsageError("plugin setup is human-only and does not accept --json");
 	if (args.length !== 1)
@@ -396,9 +426,18 @@ async function handleIntegrationSetup(
 	if (!process.stdin.isTTY || !process.stdout.isTTY)
 		throw new CliUsageError("Plugin setup requires an interactive terminal");
 	try {
-		const handles = await loadIntegrationHandles();
+		const scoped = flags.scope ? await resolveScopedIntegration(args[0], flags.scope) : undefined;
+		const readiness = scoped?.lifecycle?.readiness;
+		const handles = await loadIntegrationHandles(undefined, undefined, scoped?.path);
 		await withPluginContext(flags.context, async () => {
-			const handle = selectSetupIntegration(handles, args[0]);
+			const handle = selectSetupIntegration(handles, readiness?.kind === "integration" ? readiness.id : args[0]);
+			if (readiness?.kind === "integration" && readiness.action === "verify") {
+				const result = await handle.get();
+				process.stdout.write(
+					`${handle.plugin ?? handle.id}: ${result.state}${result.reason ? ` (${result.reason})` : ""}\n`,
+				);
+				return;
+			}
 			const current = await handle.get();
 			if (shouldSkipIntegrationSetup(current.state, flags.force, Boolean(handle.prepareConfiguration))) {
 				process.stdout.write(`${handle.plugin ?? handle.id}: ready (setup is not required)\n`);
@@ -422,26 +461,44 @@ async function reportMarketplaceInstallation(
 		scope: string;
 		setupRequired: boolean;
 		setupAuthorization?: "separate" | "install";
+		installPath: string;
+		readiness?: MarketplacePluginLifecycle["readiness"];
 	},
 	flags: { json?: boolean },
 	dependencyPlan: ReturnType<typeof resolvePluginDependencyPlan>,
+	direct: boolean,
 ): Promise<void> {
 	let handles: IntegrationHandle<unknown>[] = [];
 	try {
-		handles = (await loadIntegrationHandles()).filter(handle => matchesIntegration(handle, plugin));
+		const active = (await (await makeMarketplaceManager()).listInstalledPlugins()).some(
+			item =>
+				item.id === `${plugin}@${marketplace}` &&
+				item.scope === entry.scope &&
+				!item.shadowedBy &&
+				item.effectiveEnabled !== false &&
+				item.entries[0]?.installPath === entry.installPath,
+		);
+		if (active)
+			handles = (await loadIntegrationHandles(undefined, undefined, entry.installPath)).filter(handle =>
+				matchesIntegration(handle, plugin),
+			);
 	} catch (error) {
 		// Installation remains successful even when extension loading cannot establish readiness.
 		if (entry.setupRequired && entry.setupAuthorization === "install") throw error;
 	}
-	const installSetup = await executeInstallAuthorizedSetup({
-		plugin,
-		lifecycle: entry,
-		trigger: "direct-install",
-		handles,
-		review: async handle => {
-			process.stdout.write(`${describeSetupPlan(handle)}\n`);
-		},
-	});
+	const interactive = direct && !flags.json && process.stdin.isTTY && process.stdout.isTTY;
+	const installSetup =
+		interactive && !entry.readiness && handles.length
+			? await executeInstallAuthorizedSetup({
+					plugin,
+					lifecycle: entry,
+					trigger: "direct-install",
+					handles,
+					review: async handle => {
+						process.stdout.write(`${describeSetupPlan(handle)}\n`);
+					},
+				})
+			: undefined;
 	if (installSetup) await personProfileService.reconcileFromCollectors(undefined, 0);
 	const statuses = await Promise.all(
 		handles.map(async handle => {
@@ -450,15 +507,25 @@ async function reportMarketplaceInstallation(
 		}),
 	);
 	const setupHandles = handles.filter(handle => handle.setupPlan !== undefined);
-	const setupHandle = setupHandles.length === 1 ? setupHandles[0] : undefined;
+	const setupHandle =
+		entry.readiness?.kind === "integration"
+			? setupHandles.find(handle => entry.readiness?.kind === "integration" && handle.id === entry.readiness.id)
+			: setupHandles.length === 1
+				? setupHandles[0]
+				: undefined;
 	const setupStatus = setupHandle ? statuses.find(status => status.id === setupHandle.id) : undefined;
+	const target = `${plugin}@${marketplace} --scope ${entry.scope}`;
+	const verifyOnly = entry.readiness?.kind === "integration" && entry.readiness.action === "verify";
+	const needsProbe = verifyOnly || setupStatus?.reason === "network" || setupStatus?.state === "rate_limited";
 	const nextAction =
 		entry.setupRequired && setupStatus?.state !== "ready"
-			? setupHandle
-				? describeIntegrationSetupNextAction(setupHandle)
-				: `${APP_NAME} plugin setup ${plugin}`
+			? needsProbe
+				? `${APP_NAME} plugin status ${target}`
+				: setupHandle?.setupPlan?.guidedAction
+					? describeIntegrationSetupNextAction(setupHandle)
+					: `${APP_NAME} plugin setup ${entry.readiness ? target : plugin}`
 			: undefined;
-	if (flags.json || !process.stdin.isTTY || !process.stdout.isTTY) {
+	if (!interactive) {
 		const result = {
 			installation: { state: "installed", plugin, marketplace, version: entry.version, scope: entry.scope },
 			dependencyPlan,
@@ -481,7 +548,15 @@ async function reportMarketplaceInstallation(
 	process.stdout.write(
 		`Dependency plan: ${dependencyPlan.map(item => `${item.pluginId}@${item.version}`).join(" -> ")}\n`,
 	);
-	if (!setupHandle || setupStatus?.state === "ready") return;
+	if (
+		!setupHandle ||
+		setupStatus?.state === "ready" ||
+		(entry.readiness?.kind === "integration" && entry.readiness.action === "verify") ||
+		setupStatus?.reason === "network" ||
+		setupStatus?.reason === "permission_denied" ||
+		setupStatus?.reason === "unsupported_host"
+	)
+		return;
 	try {
 		const result = await reviewAndExecuteIntegrationSetup(setupHandle);
 		process.stdout.write(`${plugin}: ${result.state}${result.reason ? ` (${result.reason})` : ""}\n`);
@@ -833,6 +908,17 @@ async function handleInstall(
 				const entry = await mktMgr.installPlugin(target.name, target.marketplace, {
 					force: flags.force,
 					scope: flags.scope,
+					validateCatalog: current => {
+						const next = current.plugins.find(item => item.name === target.name);
+						if (
+							JSON.stringify(next) !== JSON.stringify(catalogEntry) ||
+							JSON.stringify(resolvePluginDependencyPlan(current, target.name, scope)) !==
+								JSON.stringify(dependencyPlan)
+						)
+							throw new Error(
+								"The selected plugin or its dependency plan changed. Review the current catalog and retry.",
+							);
+					},
 				});
 				await reportMarketplaceInstallation(
 					target.name,
@@ -841,9 +927,11 @@ async function handleInstall(
 						...entry,
 						setupRequired: catalogEntry?.lifecycle.setupRequired ?? false,
 						setupAuthorization: catalogEntry?.lifecycle.setupAuthorization,
+						readiness: catalogEntry?.lifecycle.readiness,
 					},
 					flags,
 					dependencyPlan,
+					packages.length === 1,
 				);
 			} catch (err) {
 				console.error(chalk.red(`${theme.status.error} Failed to install ${spec}: ${err}`));

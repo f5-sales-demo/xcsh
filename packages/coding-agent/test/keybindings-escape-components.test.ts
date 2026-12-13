@@ -36,7 +36,7 @@ function createSession(id: string, title: string): SessionInfo {
 }
 
 describe("component escape bindings", () => {
-	it("honors the session back binding without treating Ctrl+C as menu exit", () => {
+	it("honors the session back binding and Ctrl+C exit", () => {
 		const keybindings = KeybindingsManager.inMemory({
 			"app.interrupt": "ctrl+c",
 			"tui.select.cancel": "alt+x",
@@ -59,7 +59,7 @@ describe("component escape bindings", () => {
 		expect(onCancel).toHaveBeenCalledTimes(1);
 
 		selector.handleInput("\x03");
-		expect(onExit).not.toHaveBeenCalled();
+		expect(onExit).toHaveBeenCalledTimes(1);
 		expect(onCancel).toHaveBeenCalledTimes(1);
 	});
 
@@ -88,10 +88,10 @@ describe("component escape bindings", () => {
 		);
 		const onCancel = vi.fn();
 		const storage = {
-			getRecent: () => [{ id: 1, prompt: "Alpha", created_at: 1 }],
-			search: () => [{ id: 1, prompt: "Alpha", created_at: 1 }],
+			getRecent: () => [{ id: 1, prompt: "Alpha", created_at: 1, cwd: "/test" }],
+			search: () => [{ id: 1, prompt: "Alpha", created_at: 1, cwd: "/test" }],
 		} as unknown as HistoryStorage;
-		const component = new HistorySearchComponent(storage, () => {}, onCancel);
+		const component = new HistorySearchComponent(storage, "/test", () => {}, onCancel);
 
 		component.handleInput("A");
 		component.handleInput("\x03");

@@ -1,11 +1,13 @@
 import { Container, getKeybindings, Input, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
 import { formatKeyHints } from "../../config/keybindings";
-import type { ContextChoice, ContextTarget } from "../../services/xcsh-context";
+import { type ContextChoice, type ContextTarget, profileLocation } from "../../services/xcsh-context";
+import { sessionKeyFromUrl } from "../../services/xcsh-env";
 import {
 	matchesSelectorKey,
 	selectorCancelHint,
 	selectorCompactRow,
 	selectorFrame,
+	selectorFrameContentWidth,
 	selectorKeys,
 	selectorProse,
 } from "./selector-frame";
@@ -15,6 +17,11 @@ export type ContextPickerResult =
 	| { action: "create" | "manage" };
 const identity = (target: ContextTarget) => `${target.source}:${target.name}`;
 const clean = (value: string) => value.replace(/[\x00-\x1f\x7f]/g, "");
+
+export function contextActionsKey(): string {
+	const keys = getKeybindings();
+	return keys.getDefinition("app.context.actions") ? formatKeyHints(keys.getKeys("app.context.actions")) : "Ctrl+O";
+}
 
 export interface ContextPickerState {
 	search: string;
@@ -28,13 +35,14 @@ export class ContextPicker extends Container {
 	#detailOffset = 0;
 	#detailLength = 0;
 	#detailCapacity = 2;
-	#error = "";
+	#suggestedTarget?: ContextTarget;
 	constructor(
 		private choices: ContextChoice[],
 		private active: ContextTarget | null,
 		private done: (value?: ContextPickerResult) => void,
 		private rows: () => number = () => process.stdout.rows || 24,
 		state?: ContextPickerState,
+		private readonly directoryWarnings: string[] = [],
 	) {
 		super();
 		if (state) this.#search.setValue(state.search);
@@ -49,6 +57,9 @@ export class ContextPicker extends Container {
 	get state(): ContextPickerState {
 		return { search: this.#search.getValue(), selected: this.#selected };
 	}
+	setSuggestedTarget(target: ContextTarget | undefined): void {
+		this.#suggestedTarget = target;
+	}
 	refresh(choices: ContextChoice[]): void {
 		this.choices = choices;
 		this.#ensureSelection();
@@ -59,6 +70,7 @@ export class ContextPicker extends Container {
 			[
 				choice.target.name,
 				choice.target.source,
+				profileLocation(choice.target.source),
 				choice.context?.apiUrl ?? "",
 				choice.context?.defaultNamespace ?? "",
 			].some(value => value.toLowerCase().includes(query)),
@@ -82,28 +94,29 @@ export class ContextPicker extends Container {
 		const selected = filtered.find(choice => identity(choice.target) === this.#selected);
 		this.#pageSize = Math.max(1, this.rows() - 14);
 		const body = [
-			selectorProse(`Search: ${clean(this.#search.getValue()) || "type to filter"}`),
+			selectorProse(`Search: ${clean(this.#search.getValue())}`),
+			...this.directoryWarnings.map(message => selectorProse(clean(message))),
 			...filtered.map(choice => {
 				const active = this.active && identity(this.active) === identity(choice.target);
-				const label = `${clean(choice.target.name)} · ${choice.target.source}${active ? " · active" : ""} · ${choice.error ? "unavailable" : "unchecked"} · ${clean(choice.context?.apiUrl ?? "")} · ${clean(choice.context?.defaultNamespace ?? "")}`;
+				const suggested = this.#suggestedTarget && identity(this.#suggestedTarget) === identity(choice.target);
+				const label = `${clean(choice.target.name)} · ${profileLocation(choice.target.source)}${active ? " · active" : ""}${suggested ? " · From an earlier session" : ""}${choice.error ? " · unavailable" : ""}`;
 				return selectorCompactRow(label, identity(choice.target) === this.#selected, label);
 			}),
-			...(!filtered.length ? [selectorProse(this.choices.length ? "No matches" : "No saved contexts")] : []),
-			...["Create context", "Manage contexts", ...(this.#search.getValue() ? ["Clear search"] : [])].map(
+			...(!filtered.length && this.#search.getValue() ? [selectorProse("No matches")] : []),
+			...["Create profile", "Manage profiles", ...(this.#search.getValue() ? ["Clear search"] : [])].map(
 				(label, index) => selectorCompactRow(label, ["create", "manage", "clear"][index] === this.#selected),
 			),
 		];
-		const keys = getKeybindings();
-		const actionHint = keys.getDefinition("app.context.actions")
-			? formatKeyHints(keys.getKeys("app.context.actions"))
-			: "Ctrl+O";
 		const details = wrapTextWithAnsi(
-			this.#error ||
-				selected?.error ||
+			(selected?.error
+				? [clean(selected.error), selected.file && `Check the profile file: ${clean(selected.file)}`]
+						.filter(Boolean)
+						.join("\n")
+				: "") ||
 				(selected?.context
-					? `${clean(selected.context.apiUrl)} · namespace ${clean(selected.context.defaultNamespace)} · ${selected.target.source} · authentication unchecked`
+					? `${clean(selected.context.apiUrl)} · namespace ${clean(selected.context.defaultNamespace)}${sessionKeyFromUrl(selected.context.apiUrl) ? "" : " · Tenant not identified from URL"}`
 					: ""),
-			Math.max(1, Math.min(width, 100) - 6),
+			selectorFrameContentWidth(width),
 		);
 		this.#detailCapacity = Math.max(2, Math.floor(this.rows() / 5));
 		this.#detailLength = details.length;
@@ -111,22 +124,22 @@ export class ContextPicker extends Container {
 		return selectorFrame(
 			width,
 			this.rows(),
-			"Choose context",
-			"Select the tenant for future turns",
+			"Choose a profile",
+			"",
 			[],
 			body,
 			details.slice(this.#detailOffset, this.#detailOffset + this.#detailCapacity),
 			[
-				`${selectorKeys("up")}/${selectorKeys("down")}: navigate · ${selectorKeys("confirm")}: select`,
-				`${actionHint}: context actions`,
+				`${selectorKeys("up")}/${selectorKeys("down")}: navigate` +
+					(selected?.error ? "" : ` · ${selectorKeys("confirm")}: select`),
+				...(selected && !selected.error ? [`${contextActionsKey()}: actions`] : []),
 				...(details.length > this.#detailCapacity ? ["Ctrl+N/Ctrl+P: endpoint details"] : []),
 				selectorCancelHint("close"),
 			],
 			{
-				stickyBodyRows: 1,
+				stickyBodyRows: 1 + this.directoryWarnings.length,
 				selectedBodyIndex: body.findIndex(row => row.kind === "compact-row" && row.selected),
 				minimumDetailRows: 2,
-				selectedDetail: "provided",
 			},
 		);
 	}
@@ -161,7 +174,6 @@ export class ContextPicker extends Container {
 						? -1
 						: 1;
 			this.#selected = ids[Math.max(0, Math.min(ids.length - 1, index + delta))];
-			this.#error = "";
 			this.#detailOffset = 0;
 			return;
 		}
@@ -172,12 +184,10 @@ export class ContextPicker extends Container {
 		if (matchesSelectorKey(data, "confirm") || actions) {
 			const choice = this.#filtered().find(choice => identity(choice.target) === this.#selected);
 			if (choice) {
-				if (!actions && choice.error) {
-					this.#error = choice.error;
-					return;
-				}
+				if (choice.error) return;
 				this.done({ target: choice.target, action: actions ? "actions" : "activate" });
-			} else if (this.#selected === "clear") {
+			} else if (actions) return;
+			else if (this.#selected === "clear") {
 				this.#search.setValue("");
 				this.#ensureSelection();
 			} else this.done({ action: this.#selected as "create" | "manage" });
@@ -185,7 +195,6 @@ export class ContextPicker extends Container {
 		}
 		this.#search.handleInput(data);
 		this.#ensureSelection();
-		this.#error = "";
 	}
 }
 

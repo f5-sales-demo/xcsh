@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
+           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+           xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0"
+           xsi:type="TaskPaneApp">
+  <Id>6d3b8a41-2f5c-4e7a-9b0d-1c2e3f4a5b6c</Id>
+  <Version>1.0.0.0</Version>
+  <ProviderName>F5 Sales Demo</ProviderName>
+  <DefaultLocale>en-US</DefaultLocale>
+  <DisplayName DefaultValue="xcsh"/>
+  <Description DefaultValue="Chat with the xcsh agent from Excel, PowerPoint, and Word."/>
+  <IconUrl DefaultValue="https://127-0-0-1.local-ip.sh:8444/assets/icon-32.png?v=0.1.2"/>
+  <HighResolutionIconUrl DefaultValue="https://127-0-0-1.local-ip.sh:8444/assets/icon-80.png?v=0.1.2"/>
+  <SupportUrl DefaultValue="https://github.com/f5-sales-demo/xcsh/issues"/>
+  <Hosts>
+    <Host Name="Workbook"/>
+    <Host Name="Presentation"/>
+    <Host Name="Document"/>
+  </Hosts>
+  <DefaultSettings>
+    <SourceLocation DefaultValue="https://127-0-0-1.local-ip.sh:8444/taskpane.html?v=0.1.2"/>
+  </DefaultSettings>
+  <Permissions>ReadWriteDocument</Permissions>
+  <VersionOverrides xmlns="http://schemas.microsoft.com/office/taskpaneappversionoverrides"
+                    xsi:type="VersionOverridesV1_0">
+    <Hosts>
+      <Host xsi:type="Workbook">
+        <DesktopFormFactor>
+          <FunctionFile resid="Taskpane.Url"/>
+          <ExtensionPoint xsi:type="PrimaryCommandSurface">
+            <OfficeTab id="TabHome">
+              <Group id="xcshGroup">
+                <Label resid="xcsh.Label"/>
+                <Icon>
+                  <bt:Image size="16" resid="Icon.16"/>
+                  <bt:Image size="32" resid="Icon.32"/>
+                  <bt:Image size="80" resid="Icon.80"/>
+                </Icon>
+                <Control xsi:type="Button" id="xcshTaskpaneButton">
+                  <Label resid="xcsh.Label"/>
+                  <Supertip>
+                    <Title resid="xcsh.Label"/>
+                    <Description resid="xcsh.Description"/>
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="Icon.16"/>
+                    <bt:Image size="32" resid="Icon.32"/>
+                    <bt:Image size="80" resid="Icon.80"/>
+                  </Icon>
+                  <Action xsi:type="ShowTaskpane">
+                    <TaskpaneId>xcshTaskpane</TaskpaneId>
+                    <SourceLocation resid="Taskpane.Url"/>
+                  </Action>
+                </Control>
+              </Group>
+            </OfficeTab>
+          </ExtensionPoint>
+        </DesktopFormFactor>
+      </Host>
+      <Host xsi:type="Presentation">
+        <DesktopFormFactor>
+          <FunctionFile resid="Taskpane.Url"/>
+          <ExtensionPoint xsi:type="PrimaryCommandSurface">
+            <OfficeTab id="TabHome">
+              <Group id="xcshGroup">
+                <Label resid="xcsh.Label"/>
+                <Icon>
+                  <bt:Image size="16" resid="Icon.16"/>
+                  <bt:Image size="32" resid="Icon.32"/>
+                  <bt:Image size="80" resid="Icon.80"/>
+                </Icon>
+                <Control xsi:type="Button" id="xcshTaskpaneButton">
+                  <Label resid="xcsh.Label"/>
+                  <Supertip>
+                    <Title resid="xcsh.Label"/>
+                    <Description resid="xcsh.Description"/>
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="Icon.16"/>
+                    <bt:Image size="32" resid="Icon.32"/>
+                    <bt:Image size="80" resid="Icon.80"/>
+                  </Icon>
+                  <Action xsi:type="ShowTaskpane">
+                    <TaskpaneId>xcshTaskpane</TaskpaneId>
+                    <SourceLocation resid="Taskpane.Url"/>
+                  </Action>
+                </Control>
+              </Group>
+            </OfficeTab>
+          </ExtensionPoint>
+        </DesktopFormFactor>
+      </Host>
+      <Host xsi:type="Document">
+        <DesktopFormFactor>
+          <FunctionFile resid="Taskpane.Url"/>
+          <ExtensionPoint xsi:type="PrimaryCommandSurface">
+            <OfficeTab id="TabHome">
+              <Group id="xcshGroup">
+                <Label resid="xcsh.Label"/>
+                <Icon>
+                  <bt:Image size="16" resid="Icon.16"/>
+                  <bt:Image size="32" resid="Icon.32"/>
+                  <bt:Image size="80" resid="Icon.80"/>
+                </Icon>
+                <Control xsi:type="Button" id="xcshTaskpaneButton">
+                  <Label resid="xcsh.Label"/>
+                  <Supertip>
+                    <Title resid="xcsh.Label"/>
+                    <Description resid="xcsh.Description"/>
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="Icon.16"/>
+                    <bt:Image size="32" resid="Icon.32"/>
+                    <bt:Image size="80" resid="Icon.80"/>
+                  </Icon>
+                  <Action xsi:type="ShowTaskpane">
+                    <TaskpaneId>xcshTaskpane</TaskpaneId>
+                    <SourceLocation resid="Taskpane.Url"/>
+                  </Action>
+                </Control>
+              </Group>
+            </OfficeTab>
+          </ExtensionPoint>
+        </DesktopFormFactor>
+      </Host>
+    </Hosts>
+    <Resources>
+      <bt:Images>
+        <bt:Image id="Icon.16" DefaultValue="https://127-0-0-1.local-ip.sh:8444/assets/icon-16.png?v=0.1.2"/>
+        <bt:Image id="Icon.32" DefaultValue="https://127-0-0-1.local-ip.sh:8444/assets/icon-32.png?v=0.1.2"/>
+        <bt:Image id="Icon.80" DefaultValue="https://127-0-0-1.local-ip.sh:8444/assets/icon-80.png?v=0.1.2"/>
+      </bt:Images>
+      <bt:Urls>
+        <bt:Url id="Taskpane.Url" DefaultValue="https://127-0-0-1.local-ip.sh:8444/taskpane.html?v=0.1.2"/>
+      </bt:Urls>
+      <bt:ShortStrings>
+        <bt:String id="xcsh.Label" DefaultValue="xcsh"/>
+      </bt:ShortStrings>
+      <bt:LongStrings>
+        <bt:String id="xcsh.Description" DefaultValue="Open the xcsh chat task pane."/>
+      </bt:LongStrings>
+    </Resources>
+  </VersionOverrides>
+</OfficeApp>

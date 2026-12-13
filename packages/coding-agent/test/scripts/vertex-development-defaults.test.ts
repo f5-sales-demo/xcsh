@@ -14,12 +14,12 @@ describe("Vertex development and UAT defaults", () => {
 			services: { "xcsh-dev": { environment: Record<string, string> } };
 		};
 		const environment = compose.services["xcsh-dev"].environment;
-		expect(environment.GEMINI_MODEL).toBe(`${dollar}{GEMINI_MODEL:-gemini-3.8-flash}`);
+		expect(environment.GEMINI_MODEL).toBe(`${dollar}{GEMINI_MODEL:-gemini-4-argon}`);
 		expect(environment.VERTEX_AI_LOCATION).toBe(`${dollar}{VERTEX_AI_LOCATION:-global}`);
 
 		for (const scriptPath of UAT_SCRIPTS) {
 			const script = await Bun.file(scriptPath).text();
-			expect(script).toContain(`MODEL=${dollar}{GEMINI_MODEL:-gemini-3.8-flash}`);
+			expect(script).toContain(`MODEL=${dollar}{GEMINI_MODEL:-gemini-4-argon}`);
 			expect(script).toContain(`LOCATION=${dollar}{VERTEX_AI_LOCATION:-global}`);
 		}
 	});
@@ -32,7 +32,7 @@ describe("Vertex development and UAT defaults", () => {
 			command,
 			"bash",
 			UAT_COMMON,
-			"gemini-3.8-flash",
+			"gemini-4-argon",
 			"project-a",
 			"global",
 		]);
@@ -42,25 +42,25 @@ describe("Vertex development and UAT defaults", () => {
 			command,
 			"bash",
 			UAT_COMMON,
-			"gemini-3.8-flash",
+			"gemini-4-argon",
 			"project-a",
 			"northamerica-northeast1",
 		]);
 
 		expect(global.exitCode).toBe(0);
 		expect(global.stdout.toString().trim()).toBe(
-			"https://aiplatform.googleapis.com/v1/projects/project-a/locations/global/publishers/google/models/gemini-3.8-flash:generateContent",
+			"https://aiplatform.googleapis.com/v1/projects/project-a/locations/global/publishers/google/models/gemini-4-argon:generateContent",
 		);
 		expect(regional.exitCode).toBe(0);
 		expect(regional.stdout.toString().trim()).toBe(
-			"https://northamerica-northeast1-aiplatform.googleapis.com/v1/projects/project-a/locations/northamerica-northeast1/publishers/google/models/gemini-3.8-flash:generateContent",
+			"https://northamerica-northeast1-aiplatform.googleapis.com/v1/projects/project-a/locations/northamerica-northeast1/publishers/google/models/gemini-4-argon:generateContent",
 		);
 	});
 
 	it("targets Gemini 3.8 Flash in the Vertex provider UAT without changing Antigravity routes", async () => {
 		const source = await Bun.file(path.join(ROOT, "packages/coding-agent/scripts/eager-todo-provider-uat.ts")).text();
 		const antigravity = await Bun.file(path.join(ROOT, "packages/coding-agent/bench/context.ts")).text();
-		expect(source).toContain('model: "google-vertex/gemini-3.8-flash"');
+		expect(source).toContain('model: "google-vertex/gemini-4-argon"');
 		expect(source).not.toContain('model: "google-vertex/gemini-3.7-flash"');
 		expect(antigravity).toContain('"google-antigravity/gemini-3.7-flash-tiered"');
 	});

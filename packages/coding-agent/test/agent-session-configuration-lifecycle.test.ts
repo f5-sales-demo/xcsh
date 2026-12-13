@@ -183,7 +183,7 @@ test.each(["new", "close", "selection", "abort"])(
 		const requests: string[] = [];
 		session.agent.streamFn = model => {
 			requests.push(model.id);
-			return replyStream(model, requests.length === 1, "rate limit exceeded retry-after-ms=60000");
+			return replyStream(model, requests.length === 1, "rate limit exceeded retry-after-ms=1");
 		};
 		await session.prompt("Trigger fallback");
 		await session.waitForIdle();

@@ -8,27 +8,32 @@ FROM ${ALPINE_IMAGE} AS tools
 SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
 
 ARG TARGETARCH
-ARG BUN_VERSION=1.4.5
-ARG BUN_AMD64_SHA256=dcb23a18a1c2fff12d57bcef696dbbb42eb67fde29f43816ecb595459a24c463
-ARG BUN_ARM64_SHA256=18656a3bf0ea5641f5796ae4213b75255579a70a0fded2f337933785568cdf84
+ARG BUN_VERSION
+ARG BUN_AMD64_SHA256
+ARG BUN_ARM64_SHA256
 ARG GCLOUD_VERSION=583.0.0
 ARG GCLOUD_AMD64_SHA256=84c5e4798836bda13aa82c3e84fa1acd0c4e4ca5318f7141052e3a5a26a7cc97
 ARG GCLOUD_ARM64_SHA256=8ce6287e01e54b53d2e9618d124b62ac85efe5a093904ae027b17f2057030662
-ARG ZIG_VERSION=0.16.0
-ARG ZIG_AMD64_SHA256=70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00
-ARG ZIG_ARM64_SHA256=ea4b09bfb22ec6f6c6ceac57ab63efb6b46e17ab08d21f69f3a48b38e1534f17
+ARG ZIG_VERSION
+ARG ZIG_AMD64_SHA256
+ARG ZIG_ARM64_SHA256
 
 # hadolint ignore=DL3018
-RUN apk add --no-cache ca-certificates curl jq tar unzip xz
+RUN apk add --no-cache ca-certificates curl jq python3 tar unzip xz
 
 COPY scripts/container/build-trust.sh /opt/build-trust.sh
+COPY scripts/resolve_toolchains.py /opt/resolve_toolchains.py
+RUN --mount=type=secret,id=corporate_ca --mount=type=secret,id=toolchain_selection \
+    . /opt/build-trust.sh && \
+    if [ -f /run/secrets/toolchain_selection ]; then cp /run/secrets/toolchain_selection /opt/toolchain-selection.json; fi && \
+    python3 /opt/resolve_toolchains.py --output /opt/toolchain-selection.json
 
 WORKDIR /tmp/downloads
 
 RUN --mount=type=secret,id=corporate_ca \
-    . /opt/build-trust.sh && case "${TARGETARCH}" in \
-      amd64) bun_arch=x64-baseline; bun_sha256="${BUN_AMD64_SHA256}" ;; \
-      arm64) bun_arch=aarch64; bun_sha256="${BUN_ARM64_SHA256}" ;; \
+    . /opt/build-trust.sh && BUN_VERSION=$(jq -er .bun /opt/toolchain-selection.json) && case "${TARGETARCH}" in \
+      amd64) bun_arch=x64-baseline; bun_sha256=$(jq -er ' .assets.bun["bun-linux-x64-baseline.zip"].sha256 ' /opt/toolchain-selection.json) ;; \
+      arm64) bun_arch=aarch64; bun_sha256=$(jq -er ' .assets.bun["bun-linux-aarch64.zip"].sha256 ' /opt/toolchain-selection.json) ;; \
       *) echo "Unsupported TARGETARCH for Bun: ${TARGETARCH}" >&2; exit 1 ;; \
     esac && \
     curl --fail --silent --show-error --location \
@@ -52,9 +57,9 @@ RUN --mount=type=secret,id=corporate_ca \
     tar -xzf gcloud.tar.gz -C /opt
 
 RUN --mount=type=secret,id=corporate_ca \
-    . /opt/build-trust.sh && case "${TARGETARCH}" in \
-      amd64) zig_arch=x86_64; zig_sha256="${ZIG_AMD64_SHA256}" ;; \
-      arm64) zig_arch=aarch64; zig_sha256="${ZIG_ARM64_SHA256}" ;; \
+    . /opt/build-trust.sh && ZIG_VERSION=$(jq -er .zig /opt/toolchain-selection.json) && case "${TARGETARCH}" in \
+      amd64) zig_arch=x86_64; zig_sha256=$(jq -er '.assets.zig["x86_64-linux"].sha256' /opt/toolchain-selection.json) ;; \
+      arm64) zig_arch=aarch64; zig_sha256=$(jq -er '.assets.zig["aarch64-linux"].sha256' /opt/toolchain-selection.json) ;; \
       *) echo "Unsupported TARGETARCH for Zig: ${TARGETARCH}" >&2; exit 1 ;; \
     esac && \
     curl --fail --silent --show-error --location \
@@ -74,22 +79,26 @@ FROM ${BUILDER_IMAGE} AS builder
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 ARG TARGETARCH
-ARG RUST_TOOLCHAIN=nightly-2026-09-03
-ARG RUSTUP_VERSION=1.28.2
-ARG RUSTUP_INIT_AMD64_SHA256=20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c
-ARG RUSTUP_INIT_ARM64_SHA256=e3853c5a252fca15252d07cb23a1bdd9377a8c6f3efa01531109281ae47f841c
+ARG RUST_TOOLCHAIN
+ARG RUSTUP_VERSION
+ARG RUSTUP_INIT_AMD64_SHA256
+ARG RUSTUP_INIT_ARM64_SHA256
 
 COPY scripts/container/build-trust.sh /opt/build-trust.sh
+COPY --from=tools /opt/toolchain-selection.json /opt/toolchain-selection.json
+COPY scripts/container/selected-rust.sh /opt/selected-rust.sh
 
 # hadolint ignore=DL3008
 RUN --mount=type=secret,id=corporate_ca \
     . /opt/build-trust.sh && apt-get update && \
     apt-get install -y --no-install-recommends \
-      build-essential ca-certificates curl git libstdc++6 python3 && \
+      build-essential ca-certificates curl git jq libstdc++6 libatomic1 python3 && \
     rm -rf /var/lib/apt/lists/* && \
+    RUST_TOOLCHAIN=$(jq -er .rust /opt/toolchain-selection.json) && \
+    RUSTUP_VERSION=$(jq -er .rustup /opt/toolchain-selection.json) && \
     case "${TARGETARCH}" in \
-      amd64) rust_host=x86_64-unknown-linux-gnu; rustup_sha256="${RUSTUP_INIT_AMD64_SHA256}" ;; \
-      arm64) rust_host=aarch64-unknown-linux-gnu; rustup_sha256="${RUSTUP_INIT_ARM64_SHA256}" ;; \
+      amd64) rust_host=x86_64-unknown-linux-gnu; rustup_sha256=$(jq -er '.assets.rustup["x86_64-unknown-linux-gnu"].sha256' /opt/toolchain-selection.json) ;; \
+      arm64) rust_host=aarch64-unknown-linux-gnu; rustup_sha256=$(jq -er '.assets.rustup["aarch64-unknown-linux-gnu"].sha256' /opt/toolchain-selection.json) ;; \
       *) echo "Unsupported TARGETARCH for Rust: ${TARGETARCH}" >&2; exit 1 ;; \
     esac && \
     curl --fail --silent --show-error --location \
@@ -101,15 +110,16 @@ RUN --mount=type=secret,id=corporate_ca \
       --profile minimal \
       --default-host "${rust_host}" \
       --default-toolchain "${RUST_TOOLCHAIN}" && \
-    rm /tmp/rustup-init
+    rm /tmp/rustup-init && \
+    mkdir -p /opt/selected-rust/bin && chmod 0755 /opt/selected-rust.sh && \
+    for tool in cargo rustc rustfmt; do ln -s /opt/selected-rust.sh "/opt/selected-rust/bin/$tool"; done
 
 COPY --from=tools /opt/bun /opt/bun
 COPY --from=tools /opt/zig /opt/zig
 
 ENV CARGO_HOME=/root/.cargo \
     RUSTUP_HOME=/root/.rustup \
-    RUSTUP_TOOLCHAIN=nightly-2026-09-03 \
-    PATH="/root/.cargo/bin:/opt/bun/bin:/opt/zig:${PATH}"
+    PATH="/opt/selected-rust/bin:/root/.cargo/bin:/opt/bun/bin:/opt/zig:${PATH}"
 WORKDIR /src
 COPY package.json bun.lock bunfig.toml Cargo.toml Cargo.lock rust-toolchain.toml tsconfig*.json biome.json ./
 COPY packages/ packages/
@@ -163,7 +173,7 @@ RUN --mount=type=secret,id=corporate_ca \
     install -D -m 0755 \
       "/lib/${gnu_triplet}/${loader}" \
       "/opt/glibc-root${loader_destination}" && \
-    for library in libc.so.6 libdl.so.2 libm.so.6 libpthread.so.0 librt.so.1 libutil.so.1 libgcc_s.so.1 libstdc++.so.6; do \
+    for library in libc.so.6 libdl.so.2 libm.so.6 libpthread.so.0 librt.so.1 libutil.so.1 libgcc_s.so.1 libstdc++.so.6 libatomic.so.1; do \
       install -D -m 0755 \
         "/lib/${gnu_triplet}/${library}" \
         "/opt/glibc-root/lib/${gnu_triplet}/${library}"; \
@@ -184,6 +194,7 @@ COPY scripts/container/build-trust.sh /opt/build-trust.sh
 RUN apk add --no-cache bash ca-certificates coreutils-env curl git github-cli jq ripgrep openssh-client chromium nss-tools \
     python3 py3-pip unzip xz libstdc++ && python3 -m venv /opt/cloud-cli
 COPY --from=builder /opt/glibc-root/ /
+COPY --from=tools /opt/toolchain-selection.json /opt/xcsh/toolchain-selection.json
 COPY scripts/container/download-tools.sh /tmp/download-tools.sh
 RUN --mount=type=secret,id=corporate_ca \
     . /opt/build-trust.sh && bash /tmp/download-tools.sh && rm /tmp/download-tools.sh

@@ -23,11 +23,16 @@ import { ReadGroupOutcomeAggregator } from "../../modes/utils/read-group-outcome
 import type { AgentSessionEvent } from "../../session/agent-session";
 import { calculatePromptTokens } from "../../session/compaction/compaction";
 import { unseenAnswerRecap } from "../../shared-interactions/answer-recap";
-import { PLAN_ACTIONS } from "../../shared-interactions/conversation-plan";
+import type { PlanAction } from "../../shared-interactions/conversation-plan";
 import { setSessionTerminalTitle, subscribeSessionTitle } from "../../utils/title-generator";
-import { HookSelectorComponent } from "../components/hook-selector";
+import { getPlanReviewContext, PlanReviewComponent } from "../components/plan-review";
 
 export class EventController {
+	#terminalRecoveryErrors = new Set<string>();
+	#recoveryId?: string;
+	#recoveryHeader?: string;
+	#fallbackId?: string;
+	#activeExecutions = new Set<string>();
 	#interactionFailures = new Set<string>();
 	#lastReadGroup: ReadToolGroupComponent | undefined = undefined;
 	#lastReadGroupGutter: GutterBlock<ReadToolGroupComponent> | undefined = undefined;
@@ -209,7 +214,14 @@ export class EventController {
 				this.ctx.ui.requestRender();
 				break;
 			case "plan_resolved":
-				if (!this.ctx.session.getPlanModeState()?.enabled) await this.ctx.setRemoteCollaborationMode("default");
+				this.ctx.syncPlanModeFromSession();
+				if (event.freshContext) {
+					this.ctx.resetObserverRegistry();
+					this.ctx.renderInitialMessages();
+				}
+				break;
+			case "interaction_snapshot":
+				this.ctx.syncPlanModeFromSession();
 				break;
 			case "async_user_input":
 				this.#asyncQuestionBatches.set(event.item.id, { item: event.item, questionIds: event.questionIds });
@@ -219,8 +231,10 @@ export class EventController {
 				this.ctx.ui.requestRender();
 				break;
 			case "plan_available": {
+				if (!this.ctx.session.isPlanReviewAvailable(event.plan.id) || !this.ctx.canShowPlanReview()) break;
 				void this.ctx
-					.showHookCustom<string | undefined>((tui, _theme, _keys, done) => {
+					.showHookCustom<PlanAction | undefined>((tui, _theme, _keys, done) => {
+						const context = getPlanReviewContext(this.ctx.session.messages, this.ctx.session.model);
 						const unsubscribe = this.ctx.session.subscribe(next => {
 							if (
 								(next.type === "plan_resolved" && next.planId === event.plan.id) ||
@@ -228,29 +242,11 @@ export class EventController {
 							)
 								done(undefined);
 						});
-						const component = new HookSelectorComponent(
-							"Implement this plan?",
-							PLAN_ACTIONS.map(action => action.label),
-							done,
-							() => done(undefined),
-							{ tui },
-						);
-						const dispose = component.dispose.bind(component);
-						component.dispose = () => {
-							unsubscribe();
-							dispose();
-						};
-						return component;
+						return new PlanReviewComponent(tui, context, done, unsubscribe);
 					})
-					.then(async label => {
-						const action = PLAN_ACTIONS.find(action => action.label === label);
-						if (!action) return;
-						await this.ctx.session.decidePlan(event.plan.id, action.id);
-						if (!this.ctx.session.getPlanModeState()?.enabled) {
-							this.ctx.planModeEnabled = false;
-							this.ctx.statusLine.setPlanModeStatus(undefined);
-							this.ctx.ui.requestRender();
-						}
+					.then(async action => {
+						if (action) await this.ctx.session.decidePlan(event.plan.id, action);
+						else this.ctx.session.dismissPlanReview(event.plan.id);
 					})
 					.catch(error => this.ctx.showError(String(error)));
 				break;
@@ -261,6 +257,7 @@ export class EventController {
 				break;
 
 			case "agent_start":
+				this.#terminalRecoveryErrors.clear();
 				this.#completedToolCallIds.clear();
 				this.#lastIntent = undefined;
 				this.#readToolCallArgs.clear();
@@ -304,6 +301,9 @@ export class EventController {
 					const signature = `${textContent}\u0000${imageCount}`;
 
 					this.#resetReadGroup();
+					this.ctx.acceptQueuedImageDrafts?.(event.message);
+					if (this.ctx.optimisticUserMessageSignature === signature)
+						this.ctx.markPendingSubmissionAccepted?.(event.message);
 					if (this.ctx.optimisticUserMessageSignature !== signature) {
 						if (resolved) {
 							const unseen = unseenAnswerRecap(resolved, this.#renderedAnswerIds);
@@ -336,7 +336,7 @@ export class EventController {
 						this.ctx.streamingComponent,
 					);
 					this.ctx.chatContainer.addChild(this.ctx.streamingAssistantGutter);
-					this.ctx.streamingComponent.updateContent(this.ctx.streamingMessage);
+					this.ctx.streamingComponent.updateContent(this.ctx.streamingMessage, true);
 					this.ctx.ui.requestRender();
 				}
 				break;
@@ -344,7 +344,7 @@ export class EventController {
 			case "message_update":
 				if (this.ctx.streamingComponent && event.message.role === "assistant") {
 					this.ctx.streamingMessage = event.message;
-					this.ctx.streamingComponent.updateContent(this.ctx.streamingMessage);
+					this.ctx.streamingComponent.updateContent(this.ctx.streamingMessage, true);
 					if (
 						event.assistantMessageEvent.type === "text_end" &&
 						event.assistantMessageEvent.phase === "commentary"
@@ -427,8 +427,71 @@ export class EventController {
 				}
 				break;
 
+			case "message_recovery": {
+				const confirmedTools = new Set(event.message.content.filter(c => c.type === "toolCall").map(c => c.id));
+				for (const [id] of this.ctx.pendingTools) {
+					if (confirmedTools.has(id) || this.#activeExecutions.has(id)) continue;
+					const gutter = this.#pendingGutters.get(id);
+					const component = this.ctx.pendingTools.get(id);
+					if (component instanceof ReadToolGroupComponent) component.removeCall(id);
+					const keepReadGroup = component instanceof ReadToolGroupComponent && !component.isEmpty;
+					if (!keepReadGroup) {
+						gutter?.setDone();
+						if (gutter) this.ctx.chatContainer.removeChild(gutter);
+					} else if (!component.hasPending && gutter && gutter.state !== "done")
+						this.#readGroupAggregator.finalize(gutter);
+					this.#clearReadToolCall(id);
+					this.#pendingGutters.delete(id);
+					this.ctx.pendingTools.delete(id);
+				}
+				if (this.ctx.streamingComponent) {
+					this.ctx.streamingComponent.updateContent(event.message);
+					this.ctx.streamingAssistantGutter?.setDone();
+					if (event.message.content.length === 0 && this.ctx.streamingAssistantGutter)
+						this.ctx.chatContainer.removeChild(this.ctx.streamingAssistantGutter);
+					this.ctx.streamingComponent = undefined;
+					this.ctx.streamingMessage = undefined;
+					this.ctx.streamingAssistantGutter = undefined;
+				}
+				this.ctx.ui.requestRender();
+				break;
+			}
+			case "recovery_status": {
+				const status = event.status;
+				if (status.phase === "fallback") {
+					if (this.#fallbackId !== status.id)
+						this.ctx.showWarning(status.reason ?? "Falling back from WebSockets to HTTPS transport.");
+					this.#fallbackId = status.id;
+				} else if (status.phase === "waiting") {
+					this.ctx.ensureLoadingAnimation();
+					if (this.#recoveryId !== status.id) this.#recoveryHeader = this.ctx.loadingAnimation?.getMessage();
+					this.#recoveryId = status.id;
+					const header =
+						status.layer === "connection"
+							? "Reconnecting... waiting for network"
+							: `Reconnecting... ${status.attempt}/${status.limit}`;
+					const detail = status.layer === "connection" || !status.reason ? "" : ` — ${status.reason}`;
+					this.ctx.setWorkingMessage(`${header}${detail}`);
+				} else if (this.#recoveryId === status.id) {
+					this.ctx.setWorkingMessage(this.#recoveryHeader);
+					this.#recoveryId = undefined;
+					this.#recoveryHeader = undefined;
+				}
+				this.ctx.ui.requestRender();
+				break;
+			}
 			case "message_end":
 				if (event.message.role === "user") break;
+				if (event.message.role === "assistant" && event.message.stopReason === "error") {
+					const identity = event.message.recoveryId ?? String(event.message.timestamp);
+					if (this.#terminalRecoveryErrors.has(identity)) break;
+					this.#terminalRecoveryErrors.add(identity);
+					if (!this.ctx.streamingComponent) {
+						this.ctx.addMessageToChat(event.message);
+						this.ctx.ui.requestRender();
+						break;
+					}
+				}
 				if (this.ctx.streamingComponent && event.message.role === "assistant") {
 					this.ctx.streamingMessage = event.message;
 					let errorMessage: string | undefined;
@@ -468,6 +531,7 @@ export class EventController {
 				break;
 
 			case "tool_execution_start": {
+				this.#activeExecutions.add(event.toolCallId);
 				this.#updateWorkingMessageFromIntent(event.intent);
 				if (!this.ctx.pendingTools.has(event.toolCallId)) {
 					if (event.toolName === "read") {
@@ -542,6 +606,7 @@ export class EventController {
 			}
 
 			case "tool_execution_end": {
+				this.#activeExecutions.delete(event.toolCallId);
 				const asyncState = (event.result.details as { async?: { state?: string } } | undefined)?.async?.state;
 				if (asyncState !== "running") this.#completedToolCallIds.add(event.toolCallId);
 				if (event.toolName === "read") {
@@ -642,7 +707,6 @@ export class EventController {
 					this.ctx.streamingComponent = undefined;
 					this.ctx.streamingMessage = undefined;
 				}
-				await this.ctx.flushPendingModelSwitch();
 				// Orphan pending tools at agent_end mean the turn aborted or
 				// errored before those tools completed. Mark the gutter as
 				// error so the live UI matches what a transcript rebuild
@@ -748,6 +812,7 @@ export class EventController {
 			}
 
 			case "auto_retry_start": {
+				if (event.recoveryId) break;
 				this.ctx.retryEscapeHandler = this.ctx.editor.onEscape;
 				this.ctx.editor.onEscape = () => {
 					this.ctx.session.abortRetry();
@@ -767,6 +832,7 @@ export class EventController {
 			}
 
 			case "auto_retry_end": {
+				if (event.recoveryId) break;
 				if (this.ctx.retryEscapeHandler) {
 					this.ctx.editor.onEscape = this.ctx.retryEscapeHandler;
 					this.ctx.retryEscapeHandler = undefined;

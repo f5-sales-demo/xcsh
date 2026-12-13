@@ -52,6 +52,7 @@ import { SetPresentationProfileTool } from "./set-presentation-profile";
 import { loadSshTool } from "./ssh";
 import { SubmitResultTool } from "./submit-result";
 import { type TodoPhase, TodoWriteTool } from "./todo-write";
+import { WafSignaturesTool } from "./waf-signatures";
 import { WriteTool } from "./write";
 import { XcshApiTool } from "./xcsh-api";
 import { XcshBlindfoldTool } from "./xcsh-blindfold";
@@ -109,6 +110,7 @@ export type { DiscoverableTool } from "./discoverable-tool-metadata";
 /** Session context for tool factories */
 export interface ToolSession {
 	getModel?: () => import("@f5-sales-demo/pi-ai").Model | undefined;
+	getThinkingLevel?: () => string | undefined;
 	getUserInteractions?: () => import("../session/user-interactions").UserInteractions;
 	getInteractionIdentity?: (itemId: string) => import("../session/user-interactions").InteractionIdentity;
 	publishAsyncQuestions?: (
@@ -118,6 +120,7 @@ export interface ToolSession {
 	) => void;
 	deliverAsyncAnswer?: (itemId: string, questionId: string, answer: string) => Promise<void>;
 	reportInteractionFailure?: (itemId: string, error: unknown) => void;
+	getConnectedAccount?: () => import("../services/xcsh-connected-account").ConnectedAccountLookup | undefined;
 	getContextService?: () => Promise<import("../services/xcsh-context").ContextService>;
 	personProfileService?: import("../person-profile/service").PersonProfileService;
 	machineProfileService?: import("../person-profile/machine-profile").MachineProfileService;
@@ -129,6 +132,7 @@ export interface ToolSession {
 	skipPythonPreflight?: boolean;
 	/** Force Python prelude warmup even when test env would normally skip it */
 	forcePythonWarmup?: boolean;
+	onPythonUnavailable?: () => Promise<void>;
 	/** Pre-loaded context files (XCSH.md, etc) */
 	contextFiles?: ContextFileEntry[];
 	/** Pre-loaded skills */
@@ -230,6 +234,7 @@ type ToolFactory = (session: ToolSession) => Tool | null | Promise<Tool | null>;
 export const BUILTIN_TOOLS: Record<string, ToolFactory> = {
 	classify: s => new ClassifyTool(s),
 	person_profile: s => new PersonProfileTool(s),
+	waf_signatures: s => new WafSignaturesTool(s),
 	xcsh_context: s => new XcshContextTool(s),
 	machine_profile: s => new MachineProfileTool(s),
 	ast_grep: s => new AstGrepTool(s),
@@ -319,6 +324,7 @@ export async function createTools(session: ToolSession, toolNames?: string[]): P
 	const skipPythonPreflight = session.skipPythonPreflight === true;
 	let pythonAvailable = true;
 	const shouldCheckPython =
+		session.forcePythonWarmup === true &&
 		!skipPythonPreflight &&
 		pythonMode !== "bash-only" &&
 		(requestedTools === undefined || requestedTools.includes("python"));
@@ -418,7 +424,8 @@ export async function createTools(session: ToolSession, toolNames?: string[]): P
 		if (name === "render_mermaid") return session.settings.get("renderMermaid.enabled");
 		if (name === "notebook") return session.settings.get("notebook.enabled");
 		if (name === "inspect_image") return session.settings.get("inspect_image.enabled");
-		if (name === "web_search") return session.settings.get("web_search.enabled");
+		if (name === "web_search")
+			return session.settings.get("web_search.enabled") && session.settings.get("web_search.mode") !== "disabled";
 		if (name === "search_tool_bm25") return session.settings.get("context.loadingMode") === "progressive";
 		if (name === "calc") return session.settings.get("calc.enabled");
 		if (name === "browser") return session.settings.get("browser.enabled");

@@ -83,7 +83,6 @@ export function GatewayGate({ store, buildTransport, initial }: GatewayGateProps
 	// (chat-first) still builds a transport (connect only, no provision). buildTransport
 	// is intentionally omitted from the deps: a new config is the only thing that
 	// should rebuild the transport.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: rebuild only on config change
 	const built = useMemo<BuiltTransport>(() => buildTransport(config), [config]);
 
 	// Tear down a superseded transport (on reconfigure) and on unmount.

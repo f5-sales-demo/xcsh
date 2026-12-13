@@ -1,14 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly BUN_VERSION=1.4.5
-readonly BUN_SHA256=94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb
-readonly ZIG_VERSION=0.16.0
-readonly ZIG_SHA256=70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00
-readonly RUST_TOOLCHAIN=nightly-2026-09-03
-readonly RUST_DIST_MANIFEST_SHA256=df7a2f1a117645520b1019cf2f23d75411be359d431a09e28c31ab97ff710094
-readonly CARGO_NEXTEST_VERSION=0.9.143
-readonly CARGO_NEXTEST_SHA256=66786b9abe23920d022a182d1416b1bbc8130dd4872a9553d76985a1708dcd1e
+: "${BUN_VERSION:?Shared Bun selection is required}"
+: "${ZIG_VERSION:?Shared Zig selection is required}"
+: "${RUSTUP_TOOLCHAIN:?Shared Rust selection is required}"
+: "${CARGO_NEXTEST_VERSION:?Shared nextest selection is required}"
+readonly RUST_TOOLCHAIN=$RUSTUP_TOOLCHAIN
 readonly LLVM_DEB_VERSION=18.1.3-1ubuntu1
 readonly LLVM_DEB_SHA256=139cb82e16e75fcdd4a56562804ff9bfb482b65d0929580d621d28088075a27e
 readonly UBUNTU_SNAPSHOT=20260810T000000Z
@@ -46,50 +43,26 @@ EOF
 verify_source_pins() {
   local source_toolchain
   source_toolchain=$(sed -nE 's/^channel[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' rust-toolchain.toml)
-  test "$source_toolchain" = "$RUST_TOOLCHAIN"
-  grep -Fq 'expected_bun=${XCSH_EXPECTED_BUN_VERSION:-1.4.5}' scripts/ci-bun-install.sh
+  [[ "$source_toolchain" == stable || "$source_toolchain" == "$RUST_TOOLCHAIN" ]]
+  test "$(bun --version)" = "$BUN_VERSION"
 }
 
 install_legacy_toolchain() {
   local verifier=$1 manifest=$2 tool_root=$3
   local download_dir="$tool_root/downloads"
   local bin_dir="$tool_root/bin"
-  rm -rf "$tool_root"
-  mkdir -p "$download_dir" "$bin_dir" "$tool_root/zig"
-
-  download \
-    "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/bun-linux-x64.zip" \
-    "$download_dir/bun.zip"
-  printf '%s  %s\n' "$BUN_SHA256" "$download_dir/bun.zip" | sha256sum --check --strict
-  unzip -q "$download_dir/bun.zip" -d "$tool_root"
-  ln -s "$tool_root/bun-linux-x64/bun" "$bin_dir/bun"
-
-  download \
-    "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz" \
-    "$download_dir/zig.tar.xz"
-  printf '%s  %s\n' "$ZIG_SHA256" "$download_dir/zig.tar.xz" | sha256sum --check --strict
-  tar --extract --xz --file "$download_dir/zig.tar.xz" --directory "$tool_root/zig" --strip-components=1
-  ln -s "$tool_root/zig/zig" "$bin_dir/zig"
-
-  download \
-    "https://static.rust-lang.org/dist/2026-09-03/channel-rust-nightly.toml" \
-    "$download_dir/channel-rust-nightly.toml"
-  printf '%s  %s\n' "$RUST_DIST_MANIFEST_SHA256" "$download_dir/channel-rust-nightly.toml" |
-    sha256sum --check --strict
+  mkdir -p "$download_dir" "$bin_dir"
+  for tool in bun zig nextest; do
+    executable=$(python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/install_selected_toolchain.py" "$tool" --selection "$XCSH_TOOLCHAIN_SELECTION" --root "$tool_root/installations")
+    command_name=$tool
+    [[ "$tool" != nextest ]] || command_name=cargo-nextest
+    ln -sfn "$executable" "$bin_dir/$command_name"
+  done
   rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update \
     --component rustfmt --component clippy --component rust-analyzer \
     --target x86_64-unknown-linux-gnu \
     --target x86_64-pc-windows-msvc \
     --target aarch64-unknown-linux-gnu
-
-  download \
-    "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-${CARGO_NEXTEST_VERSION}/cargo-nextest-${CARGO_NEXTEST_VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
-    "$download_dir/cargo-nextest.tar.gz"
-  printf '%s  %s\n' "$CARGO_NEXTEST_SHA256" "$download_dir/cargo-nextest.tar.gz" |
-    sha256sum --check --strict
-  tar --extract --gzip --file "$download_dir/cargo-nextest.tar.gz" \
-    --directory "$bin_dir" cargo-nextest
-  chmod 0555 "$bin_dir/cargo-nextest"
 
   download \
     "https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}/pool/universe/l/llvm-toolchain-18/llvm-18_${LLVM_DEB_VERSION}_amd64.deb" \

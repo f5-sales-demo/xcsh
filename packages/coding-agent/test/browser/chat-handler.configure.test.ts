@@ -74,6 +74,10 @@ class FakeModelRegistry {
 		this.registerProviderCalls.push({ providerName, config, sourceId });
 	}
 
+	getAll(): typeof this.models {
+		return this.models;
+	}
+
 	find(provider: string, modelId: string): { provider: string; id: string; api?: string } | undefined {
 		return this.models.find(m => m.provider === provider && m.id === modelId);
 	}
@@ -247,9 +251,13 @@ describe("ChatHandler configure frame (#2095)", () => {
 		expect(server.ofType("configure_ack")).toHaveLength(3);
 	});
 
-	it("(a2) fresh baseUrl configuration installs the runtime key before selecting the default model", async () => {
+	it("fresh baseUrl configuration installs the runtime key before selecting the newest Sol", async () => {
 		const { server, session } = makeHandler();
 		session.requireRuntimeApiKeyBeforeSetModel = true;
+		session.modelRegistry.models.push(
+			{ provider: "litellm", id: "gpt-6.2-sol", api: "openai-responses" },
+			{ provider: "litellm", id: "gpt-6.2-astra", api: "openai-responses" },
+		);
 		server.emit({
 			type: "configure",
 			baseUrl: "https://f5ai.pd.f5net.com",
@@ -258,12 +266,12 @@ describe("ChatHandler configure frame (#2095)", () => {
 		await flush();
 
 		expect(session.modelRegistry.runtimeApiKeys).toEqual([{ provider: "litellm", apiKey: "<XC_API_TOKEN>" }]);
-		expect(session.setModelCalls).toEqual([{ provider: "litellm", id: "gpt-6.1-sol" }]);
-		expect(server.ofType("configure_ack")[0].model).toBe("gpt-6.1-sol");
+		expect(session.setModelCalls).toEqual([{ provider: "litellm", id: "gpt-6.2-sol" }]);
+		expect(server.ofType("configure_ack")[0].model).toBe("gpt-6.2-sol");
 		expect(server.ofType("configure_error")).toHaveLength(0);
 	});
 
-	it("model omitted after Opus was active → restores the baked GPT-6.1 Sol default", async () => {
+	it("model omitted after Opus was active restores the available Sol default", async () => {
 		const { server, session } = makeHandler();
 		session.model = { provider: "anthropic", id: "claude-opus-5" };
 		server.emit({ type: "configure", token: "<XC_API_TOKEN>" });

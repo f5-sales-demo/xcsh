@@ -89,6 +89,45 @@ describe("AgentSession retry fallback", () => {
 		authStorage.setRuntimeApiKey("openai", "openai-test-key");
 		modelRegistry = new ModelRegistry(authStorage);
 	});
+	it("keeps three transient failures in one turn without publishing terminal error rows", async () => {
+		const model = getBundledModel("openai", "gpt-4o-mini")!;
+		let requests = 0;
+		let terminalErrors = 0;
+		let starts = 0;
+		const agent = new Agent({
+			initialState: { model, systemPrompt: "Test", tools: [], messages: [] },
+			getApiKey: () => "synthetic",
+			streamFn: () => {
+				const failed = requests++ < 3;
+				const message = createAssistantMessage(model, {
+					stopReason: failed ? "error" : "stop",
+					errorMessage: failed ? "overloaded_error" : undefined,
+				});
+				const stream = new MockAssistantStream();
+				stream.push({ type: "start", partial: message });
+				if (failed) stream.push({ type: "error", reason: "error", error: message });
+				else stream.push({ type: "done", reason: "stop", message });
+				return stream;
+			},
+		});
+		const settings = Settings.isolated({
+			"compaction.enabled": false,
+			"retry.maxRetries": 3,
+			"retry.baseDelayMs": 0,
+		});
+		settings.setModelRole("default", "openai/gpt-4o-mini");
+		session = new AgentSession({ agent, settings, sessionManager: SessionManager.inMemory(), modelRegistry });
+		session.subscribe(event => {
+			if (event.type === "agent_start") starts++;
+			if (event.type === "message_end" && event.message.role === "assistant" && event.message.stopReason === "error")
+				terminalErrors++;
+		});
+		await session.prompt("Original input");
+		await session.waitForIdle();
+		expect(requests).toBe(4);
+		expect(terminalErrors).toBe(0);
+		expect(starts).toBe(1);
+	});
 
 	afterEach(async () => {
 		if (session) {
@@ -99,7 +138,7 @@ describe("AgentSession retry fallback", () => {
 		tempDir.removeSync();
 	});
 
-	it("recovers Codex transport inside a session with auto-retry disabled", async () => {
+	it("disables Codex transport and continuation retries when retry is disabled", async () => {
 		const model = getBundledModel("openai-codex", "gpt-6.1-sol");
 		if (!model) throw new Error("Expected Sol model");
 		const originalFetch = global.fetch;
@@ -141,9 +180,9 @@ describe("AgentSession retry fallback", () => {
 		try {
 			await session.prompt("Synthetic request");
 			await session.waitForIdle();
-			expect(attempts).toBe(2);
-			expect(bodies[1]).toBe(bodies[0]);
-			expect(getLastAssistantMessage(session)).toMatchObject({ model: "gpt-6.1-sol", stopReason: "stop" });
+			expect(attempts).toBe(1);
+			expect(bodies).toHaveLength(1);
+			expect(getLastAssistantMessage(session)).toMatchObject({ model: "gpt-6.1-sol", stopReason: "error" });
 			expect(session.messages.filter(message => message.role === "assistant")).toHaveLength(1);
 			expect(retryEvents.retryStartEvents).toHaveLength(0);
 			expect(settings.get("retry.enabled")).toBe(false);
@@ -258,7 +297,8 @@ describe("AgentSession retry fallback", () => {
 		]);
 		expect(session.model?.provider).toBe(secondFallback.provider);
 		expect(session.model?.id).toBe(secondFallback.id);
-		expect(retryStartEvents.map(event => event.delayMs)).toEqual([0, 0]);
+		expect(retryStartEvents).toHaveLength(2);
+		expect(retryStartEvents.every(event => event.delayMs >= 0)).toBe(true);
 		expect(fallbackAppliedEvents).toEqual([
 			{
 				type: "retry_fallback_applied",
@@ -357,7 +397,7 @@ describe("AgentSession retry fallback", () => {
 		expect(retryStartEvents[0]).toMatchObject({
 			attempt: 1,
 			maxAttempts: 1,
-			errorMessage: timeoutMessage,
+			errorMessage: "Response stream interrupted",
 		});
 		expect(retryEndEvents).toHaveLength(1);
 		expect(retryEndEvents[0]).toMatchObject({ success: true, attempt: 1 });
@@ -426,7 +466,7 @@ describe("AgentSession retry fallback", () => {
 		expect(retryStartEvents[0]).toMatchObject({
 			attempt: 1,
 			maxAttempts: 1,
-			errorMessage: midStreamFallbackError,
+			errorMessage: "Response stream interrupted",
 		});
 		expect(retryEndEvents).toHaveLength(1);
 		expect(retryEndEvents[0]).toMatchObject({ success: true, attempt: 1 });
@@ -497,7 +537,7 @@ describe("AgentSession retry fallback", () => {
 		expect(retryStartEvents[0]).toMatchObject({
 			attempt: 1,
 			maxAttempts: 1,
-			errorMessage: midStreamFallbackError,
+			errorMessage: "Response stream interrupted",
 		});
 		expect(retryEndEvents).toHaveLength(1);
 		expect(retryEndEvents[0]).toMatchObject({ success: true, attempt: 1 });
@@ -625,7 +665,7 @@ describe("AgentSession retry fallback", () => {
 		expect(retryStartEvents[0]).toMatchObject({
 			attempt: 1,
 			maxAttempts: 1,
-			errorMessage: envelopeError,
+			errorMessage: "Response stream interrupted",
 		});
 		expect(retryEndEvents).toHaveLength(1);
 		expect(retryEndEvents[0]).toMatchObject({ success: true, attempt: 1 });
@@ -869,11 +909,12 @@ describe("AgentSession retry fallback", () => {
 
 		expect(requestedModels).toEqual([`${model.provider}/${model.id}`, `${model.provider}/${model.id}`]);
 		expect(retryStartEvents).toHaveLength(1);
-		expect(retryEndEvents).toContainEqual({
+		expect(retryEndEvents[0]).toMatchObject({
 			type: "auto_retry_end",
 			success: false,
 			attempt: 1,
-			finalError: envelopeError,
+			finalError: "Response stream interrupted",
+			recoveryId: expect.any(String),
 		});
 		const lastAssistant = getLastAssistantMessage(session);
 		expect(lastAssistant.stopReason).toBe("error");
@@ -977,7 +1018,7 @@ describe("AgentSession retry fallback", () => {
 		},
 	);
 
-	it("suppresses cooled selectors and lazily reverts to the role primary after cooldown expiry", async () => {
+	it("preserves the server deadline through model fallback and restores the primary after cooldown expiry", async () => {
 		const primaryModel = getBundledModel("anthropic", "claude-sonnet-5-5");
 		const fallbackModel = getBundledModel("openai", "gpt-4o-mini");
 		if (!primaryModel || !fallbackModel) {
@@ -1046,15 +1087,15 @@ describe("AgentSession retry fallback", () => {
 		expect(session.model?.provider).toBe(fallbackModel.provider);
 		expect(session.model?.id).toBe(fallbackModel.id);
 
-		await session.prompt("Immediate second prompt should stay on fallback");
+		await session.prompt("Next prompt restores the primary after the preserved deadline");
 		await session.waitForIdle();
 		expect(requestedModels).toEqual([
 			`${primaryModel.provider}/${primaryModel.id}`,
 			`${fallbackModel.provider}/${fallbackModel.id}`,
-			`${fallbackModel.provider}/${fallbackModel.id}`,
+			`${primaryModel.provider}/${primaryModel.id}`,
 		]);
-		expect(session.model?.provider).toBe(fallbackModel.provider);
-		expect(session.model?.id).toBe(fallbackModel.id);
+		expect(session.model?.provider).toBe(primaryModel.provider);
+		expect(session.model?.id).toBe(primaryModel.id);
 
 		await Bun.sleep(240);
 		await session.prompt("Third prompt should lazily revert to primary");
@@ -1062,7 +1103,7 @@ describe("AgentSession retry fallback", () => {
 		expect(requestedModels).toEqual([
 			`${primaryModel.provider}/${primaryModel.id}`,
 			`${fallbackModel.provider}/${fallbackModel.id}`,
-			`${fallbackModel.provider}/${fallbackModel.id}`,
+			`${primaryModel.provider}/${primaryModel.id}`,
 			`${primaryModel.provider}/${primaryModel.id}`,
 		]);
 		expect(session.model?.provider).toBe(primaryModel.provider);

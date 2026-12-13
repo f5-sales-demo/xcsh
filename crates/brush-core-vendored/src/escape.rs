@@ -436,20 +436,9 @@ fn ansi_c_quote(s: &str) -> String {
 // Returns whether or not the given character needs to be escaped (or quoted) if outside
 // quotes.
 const fn needs_escaping(c: char) -> bool {
-	matches!(
-		c,
-		'(' | ')'
-			| '[' | ']'
-			| '{' | '}'
-			| '$' | '*'
-			| '?' | '|'
-			| '&' | ';'
-			| '<' | '>'
-			| '`' | '\\'
-			| '"' | '!'
-			| '^' | ','
-			| ' ' | '\''
-	)
+	matches!(c, '(' | ')' | '[' | ']' | '{' | '}')
+		|| matches!(c, '$' | '*' | '?' | '|' | '&' | ';' | '<' | '>')
+		|| matches!(c, '`' | '\\' | '"' | '!' | '^' | ',' | ' ' | '\'')
 }
 
 const fn needs_ansi_c_quoting(c: char) -> bool {

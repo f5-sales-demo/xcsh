@@ -381,12 +381,18 @@ export class PersonProfileService {
 		signal?: AbortSignal,
 		freshForMs = 0,
 		canCommit?: () => boolean,
+		configuredOnly = false,
 	): Promise<PersonProfile> {
 		const profile = await this.get();
 		const configured =
 			profile.discoveryMode === "configured" ||
 			(profile.discoveryMode === undefined && profile.configuredSources.length > 0);
-		const sources = (configured ? profile.configuredSources : [...this.#collectors.keys()]).filter(
+		const selected = new Set(configured || configuredOnly ? profile.configuredSources : this.#collectors.keys());
+		// Set iteration also visits newly added transitive dependencies.
+		for (const id of selected) {
+			for (const dependency of this.#collectors.get(id)?.dependsOn ?? []) selected.add(dependency);
+		}
+		const sources = [...selected].filter(
 			id =>
 				this.#collectors.has(id) &&
 				Date.now() - Date.parse(profile.collectionState?.[id]?.attemptedAt ?? "1970-01-01") >= freshForMs,

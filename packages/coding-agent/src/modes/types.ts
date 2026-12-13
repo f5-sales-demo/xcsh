@@ -17,6 +17,7 @@ import type { LspStartupServerInfo } from "../tools";
 import type { OpenHttpUrlResult } from "../utils/open";
 import type { AssistantMessageComponent } from "./components/assistant-message";
 import type { BashExecutionComponent } from "./components/bash-execution";
+import type { ContextProfileList } from "./components/context-profile-list";
 import type { CustomEditor } from "./components/custom-editor";
 import type { GutterBlock } from "./components/gutter-block";
 import type { HookEditorComponent } from "./components/hook-editor";
@@ -36,6 +37,12 @@ export type CompactionQueuedMessage = {
 export type SubmittedUserInput = {
 	text: string;
 	images?: ImageContent[];
+	draft?: import("./components/image-draft").ImageDraftSnapshot;
+	imageModels?: Record<string, string>;
+	accepted?: boolean;
+	inspectionTimestamp?: number;
+	acceptedTimestamp?: number;
+	acceptedImageIndices?: number[];
 	cancelled: boolean;
 	started: boolean;
 };
@@ -85,9 +92,12 @@ export interface InteractiveModeContext {
 	toolOutputExpanded: boolean;
 	todoExpanded: boolean;
 	planModeEnabled: boolean;
+	syncPlanModeFromSession(): void;
+	canShowPlanReview(): boolean;
 	setRemoteCollaborationMode(mode: "plan" | "default"): Promise<void>;
 	hideThinkingBlock: boolean;
 	pendingImages: ImageContent[];
+	imageDraft?: import("./components/image-draft").ImageDraft;
 	compactionQueuedMessages: CompactionQueuedMessage[];
 	pendingTools: Map<string, ToolExecutionHandle>;
 	pendingBashComponents: BashExecutionComponent[];
@@ -135,6 +145,7 @@ export interface InteractiveModeContext {
 	beginBackgroundCompletionTracking(): void;
 
 	// UI helpers
+	showContextProfileList(list: ContextProfileList): void;
 	showStatus(message: string, options?: { dim?: boolean; plugin?: boolean }): void;
 	showError(message: string, options?: { plugin?: boolean }): void;
 	showWarning(message: string): void;
@@ -142,23 +153,30 @@ export interface InteractiveModeContext {
 	hasActiveLlmProvider(): boolean;
 	clearEditor(): void;
 	updatePendingMessagesDisplay(): void;
-	queueCompactionMessage(text: string, mode: "steer" | "followUp"): void;
+	queueCompactionMessage(text: string, mode: "steer" | "followUp", historyCwd?: string): void;
 	flushCompactionQueue(options?: { willRetry?: boolean }): Promise<void>;
 	flushPendingBashComponents(): void;
-	flushPendingModelSwitch(): Promise<void>;
 	setWorkingMessage(message?: string): void;
 	applyPendingWorkingMessage(): void;
 	ensureLoadingAnimation(): void;
-	startPendingSubmission(input: { text: string; images?: ImageContent[] }): SubmittedUserInput;
+	startPendingSubmission(input: {
+		text: string;
+		images?: ImageContent[];
+		draft?: import("./components/image-draft").ImageDraftSnapshot;
+		imageModels?: Record<string, string>;
+	}): SubmittedUserInput;
+	markPendingSubmissionAccepted?(message?: Message): void;
+	registerQueuedImageDraft?(input: SubmittedUserInput): void;
+	removeQueuedImageDraft?(input: SubmittedUserInput): void;
+	takeQueuedImageDrafts?(): import("./components/image-draft").ImageDraftSnapshot[];
+	acceptQueuedImageDrafts?(message: Message): void;
+	saveSubmittedImageSources?(input: SubmittedUserInput): Promise<void>;
 	cancelPendingSubmission(): boolean;
 	markPendingSubmissionStarted(input: SubmittedUserInput): boolean;
 	finishPendingSubmission(input: SubmittedUserInput): void;
 	isKnownSlashCommand(text: string): boolean;
-	addMessageToChat(message: AgentMessage, options?: { populateHistory?: boolean }): void;
-	renderSessionContext(
-		sessionContext: SessionContext,
-		options?: { updateFooter?: boolean; populateHistory?: boolean },
-	): void;
+	addMessageToChat(message: AgentMessage): void;
+	renderSessionContext(sessionContext: SessionContext, options?: { updateFooter?: boolean }): void;
 	renderInitialMessages(): void;
 	getUserMessageText(message: Message): string;
 	findLastAssistantMessage(): AssistantMessage | undefined;
@@ -243,6 +261,7 @@ export interface InteractiveModeContext {
 	openExternalEditor(): void;
 	registerExtensionShortcuts(): void;
 	handlePlanModeCommand(initialPrompt?: string): Promise<void>;
+	togglePlanMode(): Promise<void>;
 
 	// Hook UI methods
 	initHooksAndCustomTools(): Promise<void>;

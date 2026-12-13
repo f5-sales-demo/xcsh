@@ -80,3 +80,9 @@ xcsh --context project-demo --context-source local
 ```
 
 There is no persistent global switch command. For scripted resource operations, pass an explicit namespace rather than relying on ambient session state.
+
+For SCIM reads, pipe the dedicated Bearer token from your secret manager to `xcsh context scim NAME set --token-stdin`. For project contexts and pointers, add `--source local`. A pointer uses the credential of the global context it resolves to.
+
+Run `xcsh context scim NAME validate` to check the credential with a one-item Users request. The command reports the HTTP status without displaying the response body. Run `xcsh context scim NAME remove` to remove the credential.
+
+In an xcsh session, explicitly request a SCIM v2 read. The `xcsh_api` tool uses `auth: "scim"` for a single GET on the saved HTTPS tenant. Standard context validation and inventory use the standard API token. SCIM tokens are stored separately from context files and exports. Renaming, deleting, or replacing the saved context invalidates its SCIM binding.

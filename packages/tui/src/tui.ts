@@ -4,6 +4,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { $flag, getDebugLogPath } from "@f5-sales-demo/pi-utils";
+import { setImageLifecycleCallbacks } from "./components/image";
 import { isKeyRelease, matchesKey } from "./keys";
 import { type MouseRoutable, routeSgrMouseInput } from "./mouse";
 import { setAlternateScreenActive, type Terminal } from "./terminal";
@@ -90,7 +91,7 @@ type InputListener = (data: string) => InputListenerResult;
 /**
  * Component interface - all components must implement this
  */
-export interface Component {
+export interface Component extends Partial<MouseRoutable> {
 	/**
 	 * Render the component to lines for the given viewport width
 	 * @param width - Current viewport width
@@ -254,7 +255,7 @@ function isMultiplexer() {
 export interface OverlayOptions {
 	/** Borrow the alternate screen and render this overlay as a full viewport. */
 	fullscreen?: boolean;
-	/** Enable SGR mouse reporting while fullscreen. Defaults to true. */
+	/** Enable SGR mouse reporting while fullscreen. Defaults to whether the component handles mouse input. */
 	mouseTracking?: boolean;
 	// === Sizing ===
 	/** Width in columns, or percentage of terminal width (e.g., "50%") */
@@ -326,6 +327,10 @@ export class Container implements Component {
 		this.children = [];
 	}
 
+	unmount(): void {
+		for (const child of this.children) child.unmount?.();
+	}
+
 	invalidate(): void {
 		for (const child of this.children) {
 			child.invalidate?.();
@@ -356,6 +361,7 @@ export class TUI extends Container {
 	#previousHeight = 0;
 	#focusedComponent: Component | null = null;
 	#inputListeners = new Set<InputListener>();
+	#imageLifecycleRelease?: () => void;
 
 	/** Global callback for debug key (Shift+Ctrl+D). Called before input is forwarded to focused component. */
 	onDebug?: () => void;
@@ -500,6 +506,7 @@ export class TUI extends Container {
 				const index = this.overlayStack.indexOf(entry);
 				if (index !== -1) {
 					this.overlayStack.splice(index, 1);
+					component.unmount?.();
 					// Restore focus if this overlay had focus
 					if (this.#focusedComponent === component) {
 						const topVisible = this.#getTopmostVisibleOverlay();
@@ -535,6 +542,7 @@ export class TUI extends Container {
 	hideOverlay(): void {
 		const overlay = this.overlayStack.pop();
 		if (!overlay) return;
+		overlay.component.unmount?.();
 		// Find topmost visible overlay, or fall back to preFocus
 		const topVisible = this.#getTopmostVisibleOverlay();
 		this.setFocus(topVisible?.component ?? overlay.preFocus);
@@ -573,6 +581,12 @@ export class TUI extends Container {
 
 	start(clearScreen = true): void {
 		this.#stopped = false;
+		this.#imageLifecycleRelease?.();
+		this.#imageLifecycleRelease = setImageLifecycleCallbacks(
+			() => this.requestRender(),
+			sequence => this.terminal.write(sequence),
+		);
+		this.invalidate();
 		this.terminal.start(
 			data => {
 				// Guard: drop terminal capability responses that leaked through
@@ -746,6 +760,8 @@ export class TUI extends Container {
 	}
 
 	stop(): void {
+		this.#imageLifecycleRelease?.();
+		this.#imageLifecycleRelease = undefined;
 		this.#clearSixelProbeState();
 		this.#stopped = true;
 		this.#leaveFullscreen();
@@ -841,10 +857,10 @@ export class TUI extends Container {
 			}
 		}
 
-		const focusedComponent = this.#focusedComponent as (Component & Partial<MouseRoutable>) | null;
+		const focusedComponent = this.#focusedComponent;
 		const routeMouse = focusedComponent?.routeMouse;
 		if (
-			this.#fullscreenActive &&
+			this.#mouseTrackingActive &&
 			focusedComponent &&
 			typeof routeMouse === "function" &&
 			routeSgrMouseInput(data, event => {
@@ -1213,8 +1229,8 @@ export class TUI extends Container {
 		const height = this.terminal.rows;
 		const topOverlay = this.#getTopmostVisibleOverlay();
 		const wantFullscreen = topOverlay?.options?.fullscreen === true;
-		const wantMouse = wantFullscreen && topOverlay.options?.mouseTracking !== false;
 		if (wantFullscreen && topOverlay) {
+			const wantMouse = topOverlay.options?.mouseTracking ?? typeof topOverlay.component.routeMouse === "function";
 			if (!this.#fullscreenActive) {
 				this.terminal.write(`\x1b[?1049h${wantMouse ? MOUSE_TRACKING_ON : ""}`);
 				setAlternateScreenActive(true);

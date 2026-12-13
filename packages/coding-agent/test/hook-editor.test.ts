@@ -1,10 +1,12 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "bun:test";
 import { setKeybindings, type TUI, visibleWidth } from "@f5-sales-demo/pi-tui";
+import { setKittyProtocolActive } from "@f5-sales-demo/pi-tui/keys";
 import { KeybindingsManager } from "../src/config/keybindings";
+import { CustomEditor } from "../src/modes/components/custom-editor";
 import { HookEditorComponent } from "../src/modes/components/hook-editor";
 import { RequestUserInputComponent } from "../src/modes/components/request-user-input";
 import { ExtensionUiController } from "../src/modes/controllers/extension-ui-controller";
-import { getThemeByName, setThemeInstance } from "../src/modes/theme/theme";
+import { getEditorTheme, getThemeByName, setThemeInstance } from "../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../src/modes/types";
 import { UserInteractions } from "../src/session/user-interactions";
 
@@ -18,6 +20,7 @@ beforeAll(async () => {
 
 afterEach(() => {
 	setKeybindings(KeybindingsManager.inMemory());
+	setKittyProtocolActive(false);
 	vi.restoreAllMocks();
 });
 
@@ -50,7 +53,10 @@ type TestContext = InteractiveModeContext & {
 function createControllerContext() {
 	const notifyUserPrompt = vi.fn();
 	const events = new Set<(event: any) => void>();
-	const editor = { id: "core-editor", getText: () => "draft", setText: vi.fn() };
+	const editor = new CustomEditor(getEditorTheme());
+	editor.setText("draft");
+	editor.focused = true;
+	vi.spyOn(editor, "setText");
 	const editorContainer = {
 		children: [editor] as unknown[],
 		clear() {
@@ -97,7 +103,9 @@ function createControllerContext() {
 		editor,
 		editorContainer,
 		ui,
+		keybindings: KeybindingsManager.inMemory(),
 		statusLine: { setHookStatus: vi.fn() },
+		handleDequeue: vi.fn(),
 		hookEditor: undefined,
 	} as unknown as TestContext;
 
@@ -659,7 +667,105 @@ it("async editor recovers typed drafts at live turn end and keeps the composer d
 	expect(ctx.session.userInteractions.pendingAsyncLocal()).toEqual([]);
 	expect(ctx.session.userInteractions.respond(pending.id, "idle reply")).toBe(true);
 	expect(await answer).toBe("idle reply");
-	expect(editor.setText).toHaveBeenLastCalledWith("draft\n\n> Audience?\n\nMontréal 東京\n$(touch never)");
+	expect(editor.getText()).toBe("draft\n\n> Audience?\n\nMontréal 東京\n$(touch never)");
+});
+
+it("opens async questions from the composer and returns with its draft and cursor intact", async () => {
+	const { ctx, editor, editorContainer } = createControllerContext();
+	new ExtensionUiController(ctx).initializeInteractionPresenters();
+	const owner = ctx.session.userInteractions;
+	const first = owner.request({ kind: "input", delivery: "async", title: "First question?", options: ["One", "Two"] });
+	const second = owner.request({ kind: "input", delivery: "async", title: "Second question?" });
+	const largePaste = Array.from({ length: 12 }, (_, index) => `line ${index}`).join("\n");
+	editor.handleInput(`\x1b[200~${largePaste}\x1b[201~`);
+	editor.insertElement({ id: "attached-image", label: "[Image #1]", submissionText: "" });
+	editor.handleInput("\x1b[D");
+	const draft = editor.getSnapshot();
+
+	expect(Bun.stripANSI(editor.render(80).join("\n"))).toContain("2 pending questions · Shift+Left to answer");
+	editor.handleInput("\x1b[1;2D");
+	await Bun.sleep(0);
+	expect(Bun.stripANSI((editorContainer.children[0] as CustomEditor).render(80).join("\n"))).toContain(
+		"First question?",
+	);
+
+	editor.handleInput("\x1b[B");
+	editor.handleInput("\x1b[1;2D");
+	expect(Bun.stripANSI(editor.render(80).join("\n"))).toContain("Second question?");
+	editor.handleInput("\x1b[200~  Montréal\n東京  \x1b[201~");
+	editor.handleInput("\x1b[1;2C");
+	expect(Bun.stripANSI(editor.render(80).join("\n"))).toContain("First question?");
+	editor.handleInput("\x1b[1;2C");
+	expect(editor.getSnapshot()).toEqual(draft);
+	expect(editor.getExpandedText()).toBe(`draft${largePaste}[Image #1]`);
+
+	editor.handleInput("\x1b[1;3A");
+	editor.handleInput("\r");
+	expect(await first).toBe("Two");
+	editor.handleInput("\x1b[1;2D");
+	editor.handleInput("\t");
+	expect(await second).toBe("  Montréal\n東京  ");
+	expect(editor.getSnapshot()).toEqual(draft);
+});
+
+it("prioritizes questions over queued messages and reaches the queue from the last question", async () => {
+	const { ctx, editor } = createControllerContext();
+	new ExtensionUiController(ctx).initializeInteractionPresenters();
+	editor.onDequeue = ctx.handleDequeue;
+	const owner = ctx.session.userInteractions;
+	const answer = owner.request({ kind: "input", delivery: "async", title: "Question?", options: ["First", "Second"] });
+	editor.handleInput("\x1b[1;3A");
+	expect(editor.inlineQuestion).toBeDefined();
+	expect(ctx.handleDequeue).not.toHaveBeenCalled();
+	editor.handleInput("\x1b[1;2D");
+	expect(editor.inlineQuestion).toBeUndefined();
+	expect(ctx.handleDequeue).toHaveBeenCalledTimes(1);
+	expect(owner.pending()).toHaveLength(1);
+	owner.close();
+	expect(await answer).toBeUndefined();
+});
+
+it("retains a rejected answer and ignores repeated submission after acceptance", async () => {
+	setKittyProtocolActive(true);
+	const { ctx, editor } = createControllerContext();
+	new ExtensionUiController(ctx).initializeInteractionPresenters();
+	const owner = ctx.session.userInteractions;
+	const answer = owner.request({ kind: "input", delivery: "async", title: "Question?" });
+	const respond = vi.spyOn(owner, "respond").mockReturnValueOnce(false);
+	editor.onSubmit = vi.fn();
+	editor.handleInput("\x1b[1;2D");
+	editor.handleInput("draft survives");
+	editor.handleInput("\r");
+	expect(editor.inlineQuestion).toBeDefined();
+	expect(Bun.stripANSI(editor.render(110).join("\n"))).toContain("Answer was not accepted.");
+	editor.handleInput("\x1b[13;1:2u");
+	expect(respond).toHaveBeenCalledTimes(1);
+	editor.handleInput("\r");
+	editor.handleInput("\x1b[13;1:2u");
+	expect(await answer).toBe("draft survives");
+	expect(respond).toHaveBeenCalledTimes(2);
+	expect(editor.onSubmit).not.toHaveBeenCalled();
+});
+
+it("shows the resolved shortcut and keeps the blocking questionnaire in focus", async () => {
+	const { ctx, editor, editorContainer } = createControllerContext();
+	ctx.keybindings = KeybindingsManager.inMemory({ "app.question.next": ["alt+j"] });
+	editor.setActionKeys("app.question.next", ctx.keybindings.getKeys("app.question.next"));
+	new ExtensionUiController(ctx).initializeInteractionPresenters();
+	const owner = ctx.session.userInteractions;
+	const plan = owner.requestInput({
+		title: "Plan",
+		inputQuestions: [{ id: "plan", header: "Plan", question: "Which plan?" }],
+	});
+	const answer = owner.request({ kind: "input", delivery: "async", title: "Question?" });
+	await Bun.sleep(0);
+	expect(editor.questionHint).toBe("1 pending question · Alt+J to answer");
+	const dialog = editorContainer.children[0] as RequestUserInputComponent;
+	expect(dialog).toBeInstanceOf(RequestUserInputComponent);
+	dialog.handleInput("\x1bj");
+	expect(editor.inlineQuestion).toBeUndefined();
+	owner.close();
+	await Promise.all([plan, answer]);
 });
 
 it("async answers expand large paste markers before delivery", async () => {
@@ -789,13 +895,14 @@ it("external async acceptance discards the corresponding unsent local draft", as
 	await result;
 	emit({ type: "agent_end" });
 	await Bun.sleep(0);
-	expect(editor.setText).not.toHaveBeenCalledWith(expect.stringContaining("stale local draft"));
+	expect(editor.getText()).toBe("draft");
 });
 
-it("async option shortcuts cannot submit an option hidden by a small viewport", async () => {
+it("async numeric shortcuts select without submitting and long options can be reviewed and accepted", async () => {
 	const { ctx, editorContainer } = createControllerContext();
 	new ExtensionUiController(ctx).initializeInteractionPresenters();
 	const options = Array.from({ length: 20 }, (_, index) => `Choice ${index + 1}`);
+	options[8] += ` ${"Long option description ".repeat(10)}last words`;
 	const result = ctx.session.userInteractions.request({ kind: "input", delivery: "async", title: "Choice?", options });
 	const request = ctx.session.userInteractions.pending()[0];
 	ctx.session.userInteractions.presentAsync(request.id);
@@ -804,14 +911,18 @@ it("async option shortcuts cannot submit an option hidden by a small viewport", 
 	Object.assign(ctx.ui.terminal, { rows: 12 });
 	widget.render(50);
 	widget.handleInput("9");
-	await Bun.sleep(0);
 	expect(ctx.session.userInteractions.pending()).toHaveLength(1);
-	ctx.session.userInteractions.respond(request.id, "External");
-	await result;
+	const lines = widget.render(50);
+	expect(lines.length).toBeLessThanOrEqual(12);
+	expect(Bun.stripANSI(lines.join("\n"))).toContain("9. Choice 9");
+	for (let page = 0; page < 8; page++) widget.handleInput("\x1b[6~");
+	expect(Bun.stripANSI(widget.render(50).join("\n"))).toContain("last words");
+	widget.handleInput("\r");
+	expect(await result).toBe(options[8]);
 });
 
 it("async countdown status clears when the editor opens", async () => {
-	const { ctx } = createControllerContext();
+	const { ctx, editor } = createControllerContext();
 	let now = 1000;
 	vi.spyOn(Date, "now").mockImplementation(() => now);
 	new ExtensionUiController(ctx).initializeInteractionPresenters();
@@ -819,10 +930,10 @@ it("async countdown status clears when the editor opens", async () => {
 	const request = ctx.session.userInteractions.pending()[0];
 	now += 11000;
 	await Bun.sleep(1100);
-	expect(ctx.statusLine.setHookStatus).toHaveBeenLastCalledWith("async-questions", expect.stringContaining("19s"));
+	expect(Bun.stripANSI(editor.render(100).join("\n"))).toContain("19s");
 	ctx.session.userInteractions.presentAsync(request.id);
 	await Bun.sleep(0);
-	expect(ctx.statusLine.setHookStatus).toHaveBeenLastCalledWith("async-questions", undefined);
+	expect(Bun.stripANSI(editor.render(100).join("\n"))).not.toContain("19s");
 	ctx.session.userInteractions.close();
 	await result;
 });

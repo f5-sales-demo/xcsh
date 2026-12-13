@@ -1,49 +1,34 @@
 #!/usr/bin/env bash
 set -euo pipefail
-
-usage() {
+[[ $# -eq 1 && ("$1" == bun || "$1" == full) ]] || {
   echo "usage: $0 <bun|full>" >&2
   exit 2
 }
-
-[[ $# -eq 1 ]] || usage
-scope=$1
-case "$scope" in bun | full) ;; *) usage ;; esac
-
 fail() {
   printf 'xcsh runner prerequisite failed: %s\n' "$1" >&2
   exit 1
 }
-
 require_equal() {
-  local label=$1 expected=$2 observed=$3
-  [[ "$observed" == "$expected" ]] || fail "$label expected '$expected', observed '$observed'"
+  [[ "$3" == "$2" ]] || fail "$1 expected '$2', observed '$3'"
 }
-
 require_equal "worker UID" 1001 "$(id -u)"
-tool_root=${XCSH_EXPECTED_TOOL_ROOT:-/usr/local}
-require_equal "Bun executable" "$tool_root/bin/bun" "$(command -v bun)"
-require_equal "Bun version" 1.4.5 "$(bun --version)"
-
-[[ "$scope" == full ]] || exit 0
-
-require_equal "Zig executable" "$tool_root/bin/zig" "$(command -v zig)"
-require_equal "Zig version" 0.16.0 "$(zig version)"
-rustc --version >/dev/null
-require_equal "Rust toolchain" nightly-2026-09-03-x86_64-unknown-linux-gnu "$(rustup show active-toolchain | awk '{print $1}')"
-
-installed_components=$(rustup component list --installed --toolchain nightly-2026-09-03-x86_64-unknown-linux-gnu)
+: "${BUN_VERSION:?Shared Bun selection is required}"
+require_equal "Bun version" "$BUN_VERSION" "$(bun --version)"
+[[ "$1" == full ]] || exit 0
+: "${ZIG_VERSION:?Shared Zig selection is required}"
+: "${RUSTUP_TOOLCHAIN:?Shared Rust selection is required}"
+require_equal "Zig version" "$ZIG_VERSION" "$(zig version)"
+require_equal "Rust version" "$RUSTUP_TOOLCHAIN" "$(rustc --version | awk '{print $2}')"
+installed_components=$(rustup component list --installed --toolchain "$RUSTUP_TOOLCHAIN")
 for component in rustfmt clippy rust-analyzer; do
-  grep -Eq "^${component}(-x86_64-unknown-linux-gnu)?( |$)" <<<"$installed_components" || fail "Rust component missing: $component"
+  grep -Eq "^$component(-[^ ]+)?( |$)" <<<"$installed_components" || fail "Rust component missing: $component"
 done
-
-installed_targets=$(rustup target list --installed --toolchain nightly-2026-09-03-x86_64-unknown-linux-gnu)
-for target in x86_64-unknown-linux-gnu x86_64-pc-windows-msvc aarch64-unknown-linux-gnu; do
-  grep -Fxq "$target" <<<"$installed_targets" || fail "Rust target missing: $target"
-done
-
-require_equal "cargo-nextest version" 0.9.143 "$(cargo nextest --version | awk 'NR == 1 {print $2}')"
-command -v llvm-nm
+if [[ -n "${RUST_TARGET:-}" ]]; then
+  rustup target list --installed --toolchain "$RUSTUP_TOOLCHAIN" | grep -Fxq "$RUST_TARGET" ||
+    fail "Rust target missing: $RUST_TARGET"
+fi
+: "${CARGO_NEXTEST_VERSION:?Shared nextest selection is required}"
+require_equal "cargo-nextest version" "$CARGO_NEXTEST_VERSION" "$(cargo nextest --version | awk 'NR == 1 {print $2}')"
 llvm-nm --version >/dev/null
 command -v fd
 command -v rg

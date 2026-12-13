@@ -6,6 +6,7 @@ import { isEnoent, peekFile, toError } from "@f5-sales-demo/pi-utils";
 const utf8Decoder = new TextDecoder("utf-8");
 
 export interface SessionStorageStat {
+	fileIdentity?: string;
 	size: number;
 	mtimeMs: number;
 	mtime: Date;
@@ -121,6 +122,10 @@ class FileSessionStorageWriter implements SessionStorageWriter {
 	}
 }
 
+export function sessionArchivePath(sessionPath: string): string {
+	return path.join(sessionPath.slice(0, -6), ".archived");
+}
+
 export class FileSessionStorage implements SessionStorage {
 	ensureDirSync(dir: string): void {
 		if (!fs.existsSync(dir)) {
@@ -139,7 +144,12 @@ export class FileSessionStorage implements SessionStorage {
 
 	statSync(path: string): SessionStorageStat {
 		const stats = fs.statSync(path);
-		return { size: stats.size, mtimeMs: stats.mtimeMs, mtime: stats.mtime };
+		return {
+			fileIdentity: `${stats.dev}:${stats.ino}:${stats.birthtimeMs}`,
+			size: stats.size,
+			mtimeMs: stats.mtimeMs,
+			mtime: stats.mtime,
+		};
 	}
 
 	listFilesSync(dir: string, pattern: string): string[] {

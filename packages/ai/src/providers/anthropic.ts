@@ -1,4 +1,3 @@
-import * as nodeCrypto from "node:crypto";
 import * as fs from "node:fs";
 import * as tls from "node:tls";
 import Anthropic, { type ClientOptions as AnthropicSdkClientOptions } from "@anthropic-ai/sdk";
@@ -40,15 +39,26 @@ import type {
 	Usage,
 	WebCitation,
 } from "../types";
-import { isAnthropicOAuthToken, normalizeToolCallId, resolveCacheRetention } from "../utils";
+import { assertSupportedAnthropicApiKey, isRecord, normalizeToolCallId, resolveCacheRetention } from "../utils";
 import { createAbortSourceTracker } from "../utils/abort";
 import { AssistantMessageEventStream } from "../utils/event-stream";
 import { finalizeErrorMessage, type RawHttpRequestDump, rewriteCopilotAuthError } from "../utils/http-inspector";
 import { createFirstEventWatchdog, getStreamFirstEventTimeoutMs, markFirstStreamEvent } from "../utils/idle-iterator";
 import { parseStreamingJson } from "../utils/json-parse";
 import { parseGitHubCopilotApiKey } from "../utils/oauth/github-copilot";
+import { retryProviderRequest } from "../utils/provider-retry";
+import { attachRecoveryFailure } from "../utils/recovery";
 import { adaptSchemaForStrict } from "../utils/schema";
 import { ToolCallArgumentsStream } from "../utils/streaming-json";
+import {
+	abliterationError,
+	abliterationFailure,
+	abliterationFetch,
+	abliterationReasoning,
+	abliterationSessionHeaders,
+	assertAbliterationModel,
+	isAbliterationRoute,
+} from "./abliteration";
 import { type AnthropicAuthentication, resolveAnthropicAuthentication } from "./anthropic-authentication";
 import {
 	applyAnthropicControls,
@@ -62,11 +72,7 @@ import {
 	applyAnthropicCacheCreation,
 	applyAnthropicIterationUsage,
 } from "./anthropic-native-history";
-import {
-	getAnthropicThreadState,
-	isAnthropicThreadReplayError,
-	markAnthropicRequestTelemetry,
-} from "./anthropic-threads";
+import { getAnthropicThreadState, isAnthropicThreadReplayError } from "./anthropic-threads";
 import { cloudflareGatewayHeaders, resolveCloudflareEndpoint } from "./cloudflare-route";
 import {
 	buildCopilotDynamicHeaders,
@@ -78,7 +84,6 @@ import { transformMessages } from "./transform-messages";
 export type AnthropicHeaderOptions = {
 	apiKey: string;
 	baseUrl?: string;
-	isOAuth?: boolean;
 	extraBetas?: string[];
 	stream?: boolean;
 	modelHeaders?: Record<string, string>;
@@ -107,27 +112,11 @@ export function buildBetaHeader(baseBetas: string[], extraBetas: string[]): stri
 	return result.join(",");
 }
 
-const claudeCodeProtocolBeta = ["oauth", "2025", "04", "20"].join("-");
-const claudeCodeBetaDefaults = [
-	"claude-code-20250219",
-	claudeCodeProtocolBeta,
+const anthropicBetaDefaults = [
 	"interleaved-thinking-2025-05-14",
 	"context-management-2025-06-27",
 	"prompt-caching-scope-2026-01-05",
 ];
-function getHeaderCaseInsensitive(headers: Record<string, string> | undefined, headerName: string): string | undefined {
-	if (!headers) return undefined;
-	const normalizedName = headerName.toLowerCase();
-	for (const [key, value] of Object.entries(headers)) {
-		if (key.toLowerCase() === normalizedName) return value;
-	}
-	return undefined;
-}
-
-function isClaudeCodeClientUserAgent(userAgent: string | undefined): userAgent is string {
-	if (!userAgent) return false;
-	return userAgent.toLowerCase().startsWith("claude-cli");
-}
 
 function isAnthropicApiBaseUrl(baseUrl?: string): boolean {
 	if (!baseUrl) return true;
@@ -145,50 +134,25 @@ const sharedHeaders = {
 	"Content-Type": "application/json",
 	"Anthropic-Version": "2023-06-01",
 	"Anthropic-Dangerous-Direct-Browser-Access": "true",
-	"X-App": "cli",
 };
 
 export function buildAnthropicHeaders(options: AnthropicHeaderOptions): Record<string, string> {
-	const oauthToken = options.isOAuth ?? isAnthropicOAuthToken(options.apiKey);
-	const extraBetas = options.extraBetas ?? [];
-	const stream = options.stream ?? false;
-	const betaHeader = buildBetaHeader(claudeCodeBetaDefaults, extraBetas);
-	const acceptHeader = stream ? "text/event-stream" : "application/json";
+	assertSupportedAnthropicApiKey(options.apiKey);
 	const modelHeaders = Object.fromEntries(
-		Object.entries(options.modelHeaders ?? {}).filter(([key]) => !enforcedHeaderKeys.has(key.toLowerCase())),
+		Object.entries(options.modelHeaders ?? {}).filter(([key]) => {
+			const normalized = key.toLowerCase();
+			return !enforcedHeaderKeys.has(normalized) && !normalized.startsWith("x-stainless-");
+		}),
 	);
-
-	if (oauthToken) {
-		const incomingUserAgent = getHeaderCaseInsensitive(options.modelHeaders, "User-Agent");
-		const userAgent = isClaudeCodeClientUserAgent(incomingUserAgent)
-			? incomingUserAgent
-			: `claude-cli/${claudeCodeVersion} (external, cli)`;
-		return {
-			...modelHeaders,
-			...claudeCodeHeaders,
-			Accept: acceptHeader,
-			Authorization: `Bearer ${options.apiKey}`,
-			...sharedHeaders,
-			"Anthropic-Beta": betaHeader,
-			"User-Agent": userAgent,
-		};
-	} else if (!isAnthropicApiBaseUrl(options.baseUrl)) {
-		return {
-			...modelHeaders,
-			Accept: acceptHeader,
-			Authorization: `Bearer ${options.apiKey}`,
-			...sharedHeaders,
-			"Anthropic-Beta": betaHeader,
-		};
-	} else {
-		return {
-			...modelHeaders,
-			Accept: acceptHeader,
-			...sharedHeaders,
-			"Anthropic-Beta": betaHeader,
-			"X-Api-Key": options.apiKey,
-		};
-	}
+	return {
+		...modelHeaders,
+		...sharedHeaders,
+		Accept: options.stream ? "text/event-stream" : "application/json",
+		"Anthropic-Beta": buildBetaHeader(anthropicBetaDefaults, options.extraBetas ?? []),
+		...(isAnthropicApiBaseUrl(options.baseUrl)
+			? { "X-Api-Key": options.apiKey }
+			: { Authorization: `Bearer ${options.apiKey}` }),
+	};
 }
 
 type AnthropicCacheControl = { type: "ephemeral"; ttl?: "1h" | "5m" };
@@ -208,58 +172,8 @@ function getCacheControl(
 	};
 }
 
-// Stealth mode: Mimic Claude Code headers and tool prefixing.
-export const claudeCodeVersion = "2.1.332";
-export const claudeToolPrefix: string = "proxy_";
-export const claudeCodeSystemInstruction = "You are a Claude agent, built on Anthropic's Claude Agent SDK.";
-
-export function mapStainlessOs(platform: string): "MacOS" | "Windows" | "Linux" | "FreeBSD" | `Other::${string}` {
-	switch (platform.toLowerCase()) {
-		case "darwin":
-			return "MacOS";
-		case "windows":
-		case "win32":
-			return "Windows";
-		case "linux":
-			return "Linux";
-		case "freebsd":
-			return "FreeBSD";
-		default:
-			return `Other::${platform.toLowerCase()}`;
-	}
-}
-
-export function mapStainlessArch(arch: string): "x64" | "arm64" | "x86" | `other::${string}` {
-	switch (arch.toLowerCase()) {
-		case "amd64":
-		case "x64":
-			return "x64";
-		case "arm64":
-		case "aarch64":
-			return "arm64";
-		case "386":
-		case "x86":
-		case "ia32":
-			return "x86";
-		default:
-			return `other::${arch.toLowerCase()}`;
-	}
-}
-
-export const claudeCodeHeaders = {
-	"X-Stainless-Retry-Count": "0",
-	"X-Stainless-Runtime-Version": "v24.3.0",
-	"X-Stainless-Package-Version": "0.74.0",
-	"X-Stainless-Runtime": "node",
-	"X-Stainless-Lang": "js",
-	"X-Stainless-Arch": mapStainlessArch(process.arch),
-	"X-Stainless-Os": mapStainlessOs(process.platform),
-	"X-Stainless-Timeout": "600",
-} as const;
-
 const enforcedHeaderKeys = new Set(
 	[
-		...Object.keys(claudeCodeHeaders),
 		"Accept",
 		"Accept-Encoding",
 		"Connection",
@@ -274,62 +188,6 @@ const enforcedHeaderKeys = new Set(
 	].map(key => key.toLowerCase()),
 );
 
-const CLAUDE_BILLING_HEADER_PREFIX = "x-anthropic-billing-header:";
-
-function createClaudeBillingHeader(payload: unknown): string {
-	const payloadJson = JSON.stringify(payload) ?? "";
-	const cch = nodeCrypto.createHash("sha256").update(payloadJson).digest("hex").slice(0, 5);
-	const randomBytes = new Uint8Array(2);
-	crypto.getRandomValues(randomBytes);
-	const buildHash = Array.from(randomBytes, byte => byte.toString(16).padStart(2, "0"))
-		.join("")
-		.slice(0, 3);
-	return `${CLAUDE_BILLING_HEADER_PREFIX} cc_version=${claudeCodeVersion}.${buildHash}; cc_entrypoint=cli; cch=${cch};`;
-}
-
-const CLAUDE_CLOAKING_USER_ID_REGEX =
-	/^user_[0-9a-fA-F]{64}_account_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}_session_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-
-export function isClaudeCloakingUserId(userId: string): boolean {
-	return CLAUDE_CLOAKING_USER_ID_REGEX.test(userId);
-}
-
-export function generateClaudeCloakingUserId(): string {
-	const userHash = nodeCrypto.randomBytes(32).toString("hex");
-	const accountId = nodeCrypto.randomUUID().toLowerCase();
-	const sessionId = nodeCrypto.randomUUID().toLowerCase();
-	return `user_${userHash}_account_${accountId}_session_${sessionId}`;
-}
-
-function resolveAnthropicMetadataUserId(userId: unknown, isOAuthToken: boolean): string | undefined {
-	if (typeof userId === "string") {
-		if (!isOAuthToken || isClaudeCloakingUserId(userId)) {
-			return userId;
-		}
-	}
-
-	if (!isOAuthToken) return undefined;
-	return generateClaudeCloakingUserId();
-}
-const ANTHROPIC_BUILTIN_TOOL_NAMES = new Set(["web_search", "code_execution", "text_editor", "computer"]);
-export const applyClaudeToolPrefix = (name: string, prefixOverride: string = claudeToolPrefix) => {
-	if (!prefixOverride) return name;
-	if (ANTHROPIC_BUILTIN_TOOL_NAMES.has(name.toLowerCase())) return name;
-	const prefix = prefixOverride.toLowerCase();
-	if (name.toLowerCase().startsWith(prefix)) return name;
-	return `${prefixOverride}${name}`;
-};
-
-export const stripClaudeToolPrefix = (name: string, prefixOverride: string = claudeToolPrefix) => {
-	if (!prefixOverride) return name;
-	const prefix = prefixOverride.toLowerCase();
-	if (!name.toLowerCase().startsWith(prefix)) return name;
-	return name.slice(prefixOverride.length);
-};
-
-/**
- * Convert content blocks to Anthropic API format
- */
 function convertContentBlocks(content: (TextContent | ImageContent)[]):
 	| string
 	| Array<
@@ -419,7 +277,7 @@ export interface AnthropicOptions extends StreamOptions {
 	interleavedThinking?: boolean;
 	toolChoice?: "auto" | "any" | "none" | { type: "tool"; name: string };
 	betas?: string[] | string;
-	/** Force OAuth bearer auth mode for proxy tokens that don't match Anthropic token prefixes. */
+	/** Use Bearer authentication for a custom proxy. */
 	isOAuth?: boolean;
 	/**
 	 * Pre-built Anthropic client instance. When provided, skips internal client
@@ -444,7 +302,6 @@ export type AnthropicClientOptionsArgs = {
 };
 
 export type AnthropicClientOptionsResult = {
-	isOAuthToken: boolean;
 	apiKey: string | null;
 	authToken?: string;
 	baseURL?: string;
@@ -454,8 +311,6 @@ export type AnthropicClientOptionsResult = {
 	logLevel: AnthropicSdkClientOptions["logLevel"];
 	fetchOptions?: AnthropicSdkClientOptions["fetchOptions"];
 };
-
-const CLAUDE_CODE_TLS_CIPHERS = tls.DEFAULT_CIPHERS;
 
 type FoundryTlsOptions = {
 	ca?: string | string[];
@@ -557,7 +412,7 @@ function resolveFoundryTlsOptions(model: Model<"anthropic-messages">): FoundryTl
 	return Object.keys(options).length > 0 ? options : undefined;
 }
 
-function buildClaudeCodeTlsFetchOptions(
+function buildFoundryTlsFetchOptions(
 	model: Model<"anthropic-messages">,
 	baseUrl: string | undefined,
 ): AnthropicSdkClientOptions["fetchOptions"] | undefined {
@@ -574,13 +429,13 @@ function buildClaudeCodeTlsFetchOptions(
 	if (!serverName) return undefined;
 
 	const foundryTlsOptions = resolveFoundryTlsOptions(model);
+	if (!foundryTlsOptions) return undefined;
 
 	return {
 		tls: {
 			rejectUnauthorized: true,
 			serverName,
-			...(CLAUDE_CODE_TLS_CIPHERS ? { ciphers: CLAUDE_CODE_TLS_CIPHERS } : {}),
-			...(foundryTlsOptions ?? {}),
+			...foundryTlsOptions,
 		},
 	};
 }
@@ -669,7 +524,7 @@ export function isAnthropicPermanentErrorMessage(message: string): boolean {
 
 export function rewriteAnthropicPermanentError(errorMessage: string): string {
 	if (/credits_required/i.test(errorMessage)) {
-		return "Anthropic access requires credits for this model. Check the account's Claude subscription or API billing entitlement, then retry.";
+		return "Anthropic access requires credits for this model. Check the account's API billing entitlement, then retry.";
 	}
 	if (
 		/obsolete[_ -]?client|client[_ -]?(?:is[_ -]?)?too[_ -]?old|version of (?:claude code|the client) is no longer supported/i.test(
@@ -755,25 +610,27 @@ export const streamAnthropic: StreamFunction<"anthropic-messages"> = (
 		let rawRequestDump: RawHttpRequestDump | undefined;
 		let activeAbortTracker = createAbortSourceTracker(options?.signal);
 
+		const abliteration = isAbliterationRoute(model.provider);
 		try {
+			if (abliteration) assertAbliterationModel(model);
 			validateAnthropicControls(options ?? {});
 			let client: Anthropic;
-			let isOAuthToken: boolean;
 
-			if (options?.client) {
+			if (options?.client && !abliteration) {
 				client = options.client;
-				isOAuthToken = false;
 			} else {
 				const apiKey =
-					options?.apiKey ?? (options?.authentication ? undefined : getEnvApiKey(model.provider)) ?? "";
+					options?.apiKey ??
+					(abliteration || !options?.authentication ? getEnvApiKey(model.provider) : undefined) ??
+					"";
+				if (abliteration && !apiKey) throw new Error("Abliteration requires reauthentication.");
 
-				const created = createClient(model, {
+				client = createClient(model, {
 					model,
 					apiKey,
 					extraBetas: [
 						...normalizeExtraBetas(options?.betas),
-						...(!(options?.isOAuth ?? isAnthropicOAuthToken(apiKey)) &&
-						resolveCacheRetention(options?.cacheRetention) === "long" &&
+						...(resolveCacheRetention(options?.cacheRetention) === "long" &&
 						model.compat?.extendedCacheTtlBeta !== false
 							? ["extended-cache-ttl-2025-04-11"]
 							: []),
@@ -790,28 +647,26 @@ export const streamAnthropic: StreamFunction<"anthropic-messages"> = (
 						...(model.compat?.supportsMidConvoToolChanges ? ["mid-conversation-tool-changes-2026-07-01"] : []),
 					],
 					stream: true,
-					interleavedThinking: options?.interleavedThinking ?? true,
-					headers: options?.headers,
+					interleavedThinking: abliteration ? false : (options?.interleavedThinking ?? true),
+					headers: abliteration ? abliterationSessionHeaders(options) : options?.headers,
 					dynamicHeaders: copilotDynamicHeaders?.headers,
-					isOAuth: options?.isOAuth,
-					authentication: options?.authentication,
-					fetch: options?.fetch,
-					providerSessionState: options?.providerSessionState,
+					isOAuth: abliteration ? false : options?.isOAuth,
+					authentication: abliteration ? undefined : options?.authentication,
+					fetch: abliteration ? abliterationFetch(options?.fetch) : options?.fetch,
+					providerSessionState: abliteration ? undefined : options?.providerSessionState,
 				});
-				client = created.client;
-				isOAuthToken = created.isOAuthToken;
 			}
-			if (isOAuthToken) output.usage.billing = "subscription";
+
 			const baseUrl =
 				resolveAnthropicBaseUrl(model, options?.apiKey ?? getEnvApiKey(model.provider) ?? "") ??
 				"https://api.anthropic.com";
-			let params = buildParams(model, baseUrl, context, isOAuthToken, options);
+			let params = buildParams(model, baseUrl, context, options);
 			const replacementPayload = await options?.onPayload?.(params, model);
 			if (replacementPayload !== undefined) {
 				params = replacementPayload as typeof params;
 			}
 			normalizeAnthropicCompactionParams(params);
-			const threadState = getAnthropicThreadState(model, baseUrl, options ?? {});
+			const threadState = abliteration ? undefined : getAnthropicThreadState(model, baseUrl, options ?? {});
 			let requestParams = threadState?.prepare(params) ?? params;
 			rawRequestDump = {
 				provider: model.provider,
@@ -850,10 +705,8 @@ export const streamAnthropic: StreamFunction<"anthropic-messages"> = (
 					"Anthropic stream timed out while waiting for the first event",
 				);
 				const { requestSignal } = activeAbortTracker;
-				const anthropicRequest = client.messages.create(
-					{ ...requestParams, stream: true },
-					{ signal: requestSignal },
-				);
+				const anthropicRequest = () =>
+					client.messages.create({ ...requestParams, stream: true }, { signal: requestSignal, maxRetries: 0 });
 				let streamedReplayUnsafeContent = false;
 
 				// SERVER-SIDE tools (Anthropic's built-in web search) are executed by the provider,
@@ -870,7 +723,16 @@ export const streamAnthropic: StreamFunction<"anthropic-messages"> = (
 				const serverToolNames = new Map<string, string>();
 
 				try {
-					const { data: anthropicStream, response } = await anthropicRequest.withResponse();
+					const { data: anthropicStream, response } = await retryProviderRequest(
+						() => anthropicRequest().withResponse(),
+						{
+							recovery: options?.recovery,
+							signal: requestSignal,
+							...(abliteration
+								? { maxRetries: options?.maxRetries, maxRetryDelayMs: options?.maxRetryDelayMs }
+								: {}),
+						},
+					);
 					await options?.onResponse?.(
 						{ status: response.status, headers: Object.fromEntries(response.headers.entries()) },
 						model,
@@ -984,6 +846,15 @@ export const streamAnthropic: StreamFunction<"anthropic-messages"> = (
 									partial: output,
 								});
 							} else if (event.content_block.type === "thinking") {
+								if (
+									abliteration &&
+									abliterationReasoning(
+										model.id,
+										options?.thinkingEnabled === false ? "none" : (options?.reasoning ?? options?.effort),
+										model.api,
+									).hidden
+								)
+									continue;
 								const block: Block = {
 									type: "thinking",
 									thinking: "",
@@ -1009,9 +880,7 @@ export const streamAnthropic: StreamFunction<"anthropic-messages"> = (
 								const block: Block = {
 									type: "toolCall",
 									id: event.content_block.id,
-									name: isOAuthToken
-										? stripClaudeToolPrefix(event.content_block.name)
-										: event.content_block.name,
+									name: event.content_block.name,
 									arguments: (event.content_block.input as Record<string, unknown>) ?? {},
 									partialJson: "",
 									hasJsonDeltas: false,
@@ -1303,8 +1172,9 @@ export const streamAnthropic: StreamFunction<"anthropic-messages"> = (
 					const canRetryTransientEnvelopeFailure = isTransientEnvelopeFailure && !streamedReplayUnsafeContent;
 					const canRetryProviderFailure = firstTokenTime === undefined && isProviderRetryableError(streamFailure);
 					if (
+						options?.recovery ||
 						activeAbortTracker.wasCallerAbort() ||
-						providerRetryAttempt >= PROVIDER_MAX_RETRIES ||
+						providerRetryAttempt >= (abliteration ? (options?.maxRetries ?? 0) : PROVIDER_MAX_RETRIES) ||
 						(!canReplayThread && !canRetryTransientEnvelopeFailure && !canRetryProviderFailure)
 					) {
 						throw streamFailure;
@@ -1321,7 +1191,7 @@ export const streamAnthropic: StreamFunction<"anthropic-messages"> = (
 					output.errorMessage = undefined;
 					output.providerPayload = undefined;
 					output.usage = createEmptyUsage(copilotDynamicHeaders?.premiumRequests);
-					if (isOAuthToken) output.usage.billing = "subscription";
+
 					output.stopReason = "stop";
 					firstTokenTime = undefined;
 				}
@@ -1329,7 +1199,7 @@ export const streamAnthropic: StreamFunction<"anthropic-messages"> = (
 
 			for (const event of bufferedTools) stream.push(event);
 			if (threadState && output.responseId && output.responseAttribution?.responseModel === model.id) {
-				const reply = convertAnthropicMessages([output], model, isOAuthToken)[0];
+				const reply = convertAnthropicMessages([output], model)[0];
 				if (reply) threadState.commit(params, output.responseId, reply);
 			}
 			output.duration = Date.now() - startTime;
@@ -1343,9 +1213,18 @@ export const streamAnthropic: StreamFunction<"anthropic-messages"> = (
 				delete (block as { hasJsonDeltas?: boolean }).hasJsonDeltas;
 			}
 			const firstEventTimeoutError = activeAbortTracker.getLocalAbortReason();
+			attachRecoveryFailure(output, firstEventTimeoutError ?? error);
 			output.stopReason = activeAbortTracker.wasCallerAbort() ? "aborted" : "error";
-			output.errorMessage = firstEventTimeoutError?.message ?? (await finalizeErrorMessage(error, rawRequestDump));
+			output.errorMessage =
+				firstEventTimeoutError?.message ?? (abliteration ? "" : await finalizeErrorMessage(error, rawRequestDump));
 			output.errorMessage = rewriteCopilotAuthError(output.errorMessage, error, model.provider);
+			if (abliteration) {
+				const failure = abliterationError(error);
+				output.providerFailureCode = failure.code;
+				output.errorMessage =
+					firstEventTimeoutError?.message ??
+					(output.stopReason === "aborted" ? "Request was aborted" : failure.message);
+			}
 			if (model.provider === "anthropic") {
 				output.errorMessage = rewriteAnthropicPermanentError(output.errorMessage);
 			}
@@ -1365,9 +1244,7 @@ export type AnthropicSystemBlock = {
 	cache_control?: AnthropicCacheControl;
 };
 type SystemBlockOptions = {
-	includeClaudeCodeInstruction?: boolean;
 	extraInstructions?: string[];
-	billingPayload?: unknown;
 	cacheControl?: AnthropicCacheControl;
 };
 
@@ -1375,26 +1252,10 @@ export function buildAnthropicSystemBlocks(
 	systemPrompt: string | undefined,
 	options: SystemBlockOptions = {},
 ): AnthropicSystemBlock[] | undefined {
-	const { includeClaudeCodeInstruction = false, extraInstructions = [], billingPayload, cacheControl } = options;
+	const { extraInstructions = [], cacheControl } = options;
 	const blocks: AnthropicSystemBlock[] = [];
 	const sanitizedPrompt = systemPrompt ? systemPrompt.toWellFormed() : "";
 	const trimmedInstructions = extraInstructions.map(instruction => instruction.trim()).filter(Boolean);
-	const hasBillingHeader = sanitizedPrompt.includes(CLAUDE_BILLING_HEADER_PREFIX);
-
-	if (includeClaudeCodeInstruction && !hasBillingHeader) {
-		const payloadSeed = billingPayload ?? {
-			system: sanitizedPrompt,
-			extraInstructions: trimmedInstructions,
-		};
-		blocks.push(
-			markAnthropicRequestTelemetry({ type: "text", text: createClaudeBillingHeader(payloadSeed) } as const),
-			{
-				type: "text",
-				text: claudeCodeSystemInstruction,
-			},
-		);
-	}
-
 	for (const instruction of trimmedInstructions) {
 		blocks.push({
 			type: "text",
@@ -1431,10 +1292,10 @@ export function buildAnthropicClientOptions(args: AnthropicClientOptionsArgs): A
 		dynamicHeaders,
 		isOAuth,
 	} = args;
-	const oauthToken = isOAuth ?? isAnthropicOAuthToken(apiKey);
 	const baseUrl = resolveAnthropicBaseUrl(model, apiKey);
+	const proxyBearer = isOAuth === true && !isAnthropicApiBaseUrl(baseUrl);
 	const foundryCustomHeaders = resolveAnthropicCustomHeaders(model);
-	const tlsFetchOptions = buildClaudeCodeTlsFetchOptions(model, baseUrl);
+	const tlsFetchOptions = buildFoundryTlsFetchOptions(model, baseUrl);
 	if (model.provider === "github-copilot") {
 		const copilotApiKey = parseGitHubCopilotApiKey(apiKey).accessToken;
 		const betaFeatures = [...extraBetas, ...(model.betas ?? [])];
@@ -1454,7 +1315,6 @@ export function buildAnthropicClientOptions(args: AnthropicClientOptionsArgs): A
 		);
 
 		return {
-			isOAuthToken: false,
 			apiKey: null,
 			authToken: copilotApiKey,
 			baseURL: baseUrl,
@@ -1474,16 +1334,14 @@ export function buildAnthropicClientOptions(args: AnthropicClientOptionsArgs): A
 	const defaultHeaders = buildAnthropicHeaders({
 		apiKey,
 		baseUrl,
-		isOAuth: oauthToken,
 		extraBetas: betaFeatures,
 		stream,
 		modelHeaders: mergeHeaders(model.headers, foundryCustomHeaders, headers, dynamicHeaders),
 	});
 
 	return {
-		isOAuthToken: oauthToken,
-		apiKey: oauthToken ? null : apiKey,
-		authToken: oauthToken ? apiKey : undefined,
+		apiKey: proxyBearer ? null : apiKey,
+		authToken: proxyBearer ? apiKey : undefined,
 		baseURL: baseUrl,
 		maxRetries: 0,
 		dangerouslyAllowBrowser: true,
@@ -1503,11 +1361,8 @@ class AnthropicSdkAuthenticationState implements ProviderSessionState {
 	}
 }
 
-function createClient(
-	model: Model<"anthropic-messages">,
-	args: AnthropicClientOptionsArgs,
-): { client: Anthropic; isOAuthToken: boolean } {
-	const { isOAuthToken: oauthToken, ...clientOptions } = buildAnthropicClientOptions({ ...args, model });
+function createClient(model: Model<"anthropic-messages">, args: AnthropicClientOptionsArgs): Anthropic {
+	const clientOptions = buildAnthropicClientOptions({ ...args, model });
 	const authentication = resolveAnthropicAuthentication(model, args.authentication, args.apiKey);
 	if (authentication) {
 		delete (clientOptions as Partial<AnthropicSdkClientOptions>).apiKey;
@@ -1557,7 +1412,7 @@ function createClient(
 		if (authentication)
 			args.providerSessionState?.set(key, new AnthropicSdkAuthenticationState(authentication, client));
 	}
-	return { client, isOAuthToken: oauthToken };
+	return client;
 }
 
 function disableThinkingIfToolChoiceForced(params: MessageCreateParamsStreaming): void {
@@ -1818,9 +1673,9 @@ function buildParams(
 	model: Model<"anthropic-messages">,
 	baseUrl: string,
 	context: Context,
-	isOAuthToken: boolean,
 	options?: AnthropicOptions,
 ): MessageCreateParamsStreaming {
+	const abliteration = isAbliterationRoute(model.provider);
 	const initialTools = [...(context.tools ?? [])];
 	if (options?.cacheRetention === "long" && model.compat?.supportsLongCacheRetention === false)
 		throw new Error("Anthropic one-hour cache retention is unsupported by this route");
@@ -1853,7 +1708,7 @@ function buildParams(
 			? context.messages
 			: context.messages.filter(message => message.role !== "developer"),
 	};
-	const { cacheControl } = getCacheControl(baseUrl, options?.cacheRetention);
+	const { cacheControl } = getCacheControl(baseUrl, abliteration ? "none" : options?.cacheRetention);
 	const alwaysThinking = isAnthropicAlwaysThinkingModel(model);
 	const requestedToolChoice = model.compat?.supportsToolChoice === false ? undefined : options?.toolChoice;
 	const forcedToolChoice =
@@ -1872,7 +1727,6 @@ function buildParams(
 			nativeToolChanges
 				? { ...model, baseUrl }
 				: { ...model, baseUrl, compat: { ...model.compat, supportsMidConvoToolChanges: false } },
-			isOAuthToken,
 			initialTools,
 		),
 		max_tokens: options?.maxTokens ?? (options?.anthropicCompaction ? model.maxTokens : (model.maxTokens / 3) | 0),
@@ -1887,21 +1741,17 @@ function buildParams(
 			requestedToolChoice.type === "tool"
 				? requestedToolChoice.name
 				: undefined;
-		params.tools = convertTools(context.tools, isOAuthToken, forcedToolName, model.compat);
+		params.tools = convertTools(context.tools, forcedToolName, model.compat);
 		if (nativeToolChanges) {
 			const initial = new Set(initialTools.map(tool => tool.name));
 			params.tools = params.tools.map(tool => ({
 				...tool,
-				...(!initial.has(
-					isOAuthToken ? stripClaudeToolPrefix((tool as { name: string }).name) : (tool as { name: string }).name,
-				)
-					? { defer_loading: true }
-					: {}),
+				...(!initial.has((tool as { name: string }).name) ? { defer_loading: true } : {}),
 			}));
 		}
 	}
 
-	if ((options?.thinkingEnabled || alwaysThinking) && model.reasoning) {
+	if (!abliteration && (options?.thinkingEnabled || alwaysThinking) && model.reasoning) {
 		const mode = model.thinking?.mode;
 		const requestedEffort = options?.reasoning;
 		const effort =
@@ -1928,41 +1778,16 @@ function buildParams(
 		}
 	}
 
-	if (options?.thinkingEnabled === false && model.reasoning && !alwaysThinking) params.thinking = { type: "disabled" };
-	const metadataUserId = resolveAnthropicMetadataUserId(options?.metadata?.user_id, isOAuthToken);
-	if (metadataUserId) {
+	if (!abliteration && options?.thinkingEnabled === false && model.reasoning && !alwaysThinking)
+		params.thinking = { type: "disabled" };
+	const metadataUserId = options?.metadata?.user_id;
+	if (typeof metadataUserId === "string") {
 		params.metadata = { user_id: metadataUserId };
-		if (
-			isOAuthToken &&
-			!(typeof options?.metadata?.user_id === "string" && isClaudeCloakingUserId(options.metadata.user_id))
-		)
-			markAnthropicRequestTelemetry(params.metadata);
 	}
 
-	if (toolChoice) {
-		if (typeof toolChoice === "string") {
-			params.tool_choice = { type: toolChoice };
-		} else if (isOAuthToken && toolChoice.name) {
-			params.tool_choice = {
-				...toolChoice,
-				name: applyClaudeToolPrefix(toolChoice.name),
-			};
-		} else {
-			params.tool_choice = toolChoice;
-		}
-	}
+	if (toolChoice) params.tool_choice = typeof toolChoice === "string" ? { type: toolChoice } : toolChoice;
 
-	const shouldInjectClaudeCodeInstruction = isOAuthToken && !model.id.startsWith("claude-3-5-haiku");
-	const billingPayload = shouldInjectClaudeCodeInstruction
-		? {
-				...params,
-				...(context.systemPrompt ? { system: context.systemPrompt.toWellFormed() } : {}),
-			}
-		: undefined;
-	const systemBlocks = buildAnthropicSystemBlocks(context.systemPrompt, {
-		includeClaudeCodeInstruction: shouldInjectClaudeCodeInstruction,
-		billingPayload,
-	});
+	const systemBlocks = buildAnthropicSystemBlocks(context.systemPrompt);
 	if (systemBlocks) {
 		params.system = systemBlocks;
 	}
@@ -1975,14 +1800,80 @@ function buildParams(
 			delete (tool as Anthropic.Messages.Tool & { cache_control?: unknown }).cache_control;
 	enforceCacheControlLimit(params, 4);
 	normalizeCacheControlTtlOrdering(params);
-
+	if (abliteration) {
+		const requested = options?.thinkingEnabled === false ? "none" : (options?.reasoning ?? options?.effort);
+		const { effort, hidden } = abliterationReasoning(model.id, requested, model.api);
+		if (effort === "none") params.thinking = { type: "disabled" };
+		else if (effort) {
+			Object.assign(params, { output_config: { ...params.output_config, effort } });
+			if (hidden || options?.thinkingDisplay === "omitted")
+				params.thinking = { type: "adaptive", display: "omitted" };
+		}
+		if (options?.abliterationWebFetch) {
+			const maxUses = options.abliterationWebFetch.maxUses;
+			if (maxUses !== undefined && (!Number.isSafeInteger(maxUses) || maxUses < 1))
+				throw new Error("Abliteration web fetch maxUses must be a positive integer.");
+			// The vendor uses a dated tool ID outside the Anthropic SDK's union.
+			const tool = { type: "web_fetch_2025_03_05", name: "web_fetch", max_uses: maxUses };
+			Object.assign(params, { tools: [...(params.tools ?? []), tool] });
+		}
+	}
 	return params;
+}
+
+/** Count input tokens using the same Messages conversion as generation. */
+export async function countAbliterationMessageTokens(
+	model: Model<"anthropic-messages">,
+	context: Context,
+	options?: AnthropicOptions,
+): Promise<number> {
+	assertAbliterationModel(model);
+	const apiKey = options?.apiKey ?? getEnvApiKey(model.provider);
+	if (!apiKey) throw new Error("Abliteration requires reauthentication. Run /login abliteration.");
+	const {
+		model: id,
+		messages,
+		system,
+		tools,
+		tool_choice,
+		thinking,
+		output_config,
+	} = buildParams(model, model.baseUrl, context, options);
+	const timeout = AbortSignal.timeout(options?.timeoutMs ?? 30_000);
+	const response = await abliterationFetch(options?.fetch)(
+		`${model.baseUrl.replace(/\/$/, "")}/v1/messages/count_tokens`,
+		{
+			method: "POST",
+			headers: {
+				...abliterationSessionHeaders(options),
+				"x-api-key": apiKey,
+				"anthropic-version": "2023-06-01",
+				"content-type": "application/json",
+			},
+			body: JSON.stringify({
+				model: id,
+				messages,
+				system,
+				tools,
+				tool_choice,
+				thinking,
+				output_config,
+				context_management: options?.contextManagement,
+			}),
+			signal: options?.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
+		},
+	);
+	const result = await response.json().catch(() => undefined);
+	if (!response.ok) throw new Error(abliterationFailure(response.status, result).message);
+	const count = isRecord(result) ? result.input_tokens : undefined;
+	if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0)
+		throw new Error("Invalid Abliteration input token count.");
+	return count;
 }
 
 export function convertAnthropicMessages(
 	messages: Message[],
 	model: Model<"anthropic-messages">,
-	isOAuthToken: boolean,
 	initialTools: Tool[] = [],
 ): MessageParam[] {
 	const params: MessageParam[] = [];
@@ -2032,19 +1923,18 @@ export function convertAnthropicMessages(
 							.join("\n");
 			const content: unknown[] = text ? [{ type: "text", text }] : [];
 			if (model.compat.supportsMidConvoToolChanges) {
-				const name = (value: string) => (isOAuthToken ? applyClaudeToolPrefix(value) : value);
 				for (const tool of msg.toolsRemoved ?? [])
 					content.push({
 						type: "tool_removal",
-						tool: { type: "tool_reference", name: name(typeof tool === "string" ? tool : tool.name) },
+						tool: { type: "tool_reference", name: typeof tool === "string" ? tool : tool.name },
 					});
 				for (const tool of msg.toolsAdded ?? []) {
 					const definition = definedTools.has(tool.name)
 						? {
 								type: "tool_definition",
-								definition: convertTools([tool], isOAuthToken, undefined, model.compat)[0],
+								definition: convertTools([tool], undefined, model.compat)[0],
 							}
-						: { type: "tool_reference", name: name(tool.name) };
+						: { type: "tool_reference", name: tool.name };
 					content.push({ type: "tool_addition", tool: definition });
 					definedTools.add(tool.name);
 				}
@@ -2162,7 +2052,7 @@ export function convertAnthropicMessages(
 					blocks.push({
 						type: "tool_use",
 						id: block.id,
-						name: isOAuthToken ? applyClaudeToolPrefix(block.name) : block.name,
+						name: block.name,
 						input: block.arguments ?? {},
 					});
 				}
@@ -2308,7 +2198,6 @@ function isWithinAnthropicStrictSchemaLimits(schema: Record<string, unknown>): b
 
 function convertTools(
 	tools: Tool[],
-	isOAuthToken: boolean,
 	forcedStrictToolName?: string,
 	policy?: import("../types").AnthropicCompat,
 ): Anthropic.Messages.Tool[] {
@@ -2346,7 +2235,7 @@ function convertTools(
 		};
 
 		return {
-			name: isOAuthToken ? applyClaudeToolPrefix(tool.name) : tool.name,
+			name: tool.name,
 			description: tool.description || "",
 			input_schema: anthropicInputSchema,
 			...(useStrict ? { strict: true } : {}),

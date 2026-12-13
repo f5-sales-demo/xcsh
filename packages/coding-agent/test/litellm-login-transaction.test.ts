@@ -42,7 +42,7 @@ function createSession(options?: { failModelApply?: boolean; failRoleApply?: boo
 		}),
 	};
 	const setModel = vi.fn(async () => {
-		modelRoles = { ...modelRoles, default: "litellm/gpt-6.1-sol:high" };
+		modelRoles = { ...modelRoles, default: "litellm/latest-sol:high" };
 		if (options?.failModelApply) throw new Error("model apply failed");
 	});
 	const setModelTemporary = vi.fn(async () => {});
@@ -89,7 +89,7 @@ describe("commitLiteLLMLogin", () => {
 		expect(modelsYml).toContain('baseUrl: "https://litellm.example.test/anthropic"');
 		expect(modelsYml).toContain('baseUrl: "https://litellm.example.test/api/v1"');
 		expect(modelsYml).toContain('apiKey: "sk-test"');
-		expect(modelsYml).toContain("modelAllowlist:");
+		expect(modelsYml).toContain("modelFamily: gpt");
 		expect(modelsYml).toContain("groupId: litellm");
 		expect(fs.existsSync(paths.configPath)).toBe(true);
 		expect(state.refresh).toHaveBeenCalledWith("online");
@@ -99,9 +99,9 @@ describe("commitLiteLLMLogin", () => {
 		});
 		expect(state.getModelRoles()).toEqual({
 			smol: "litellm/gpt-6-luna:low",
-			default: "litellm/gpt-6.1-sol:medium",
-			slow: "litellm/gpt-6.1-sol:high",
-			plan: "litellm/gpt-6.1-sol:high",
+			default: "litellm/latest-sol:medium",
+			slow: "litellm/latest-sol:high",
+			plan: "litellm/latest-sol:high",
 		});
 	});
 
@@ -156,9 +156,9 @@ describe("commitLiteLLMLogin", () => {
 
 		expect(state.getModelRoles()).toEqual({
 			smol: "litellm/gpt-6-luna:low",
-			default: "litellm/gpt-6.1-sol:medium",
-			slow: "litellm/gpt-6.1-sol:high",
-			plan: "litellm/gpt-6.1-sol:high",
+			default: "litellm/latest-sol:medium",
+			slow: "litellm/latest-sol:high",
+			plan: "litellm/latest-sol:high",
 		});
 	});
 
@@ -175,10 +175,10 @@ describe("commitLiteLLMLogin", () => {
 		});
 
 		expect(state.getModelRoles()).toEqual({
-			smol: "anthropic/claude-haiku-5-5:low",
-			default: "anthropic/claude-sonnet-5-5:medium",
-			slow: "anthropic/claude-opus-5-5:high",
-			plan: "anthropic/claude-opus-5-5:high",
+			smol: "anthropic/latest-haiku:low",
+			default: "anthropic/latest-sonnet:medium",
+			slow: "anthropic/latest-opus:high",
+			plan: "anthropic/latest-opus:high",
 		});
 	});
 
@@ -200,10 +200,10 @@ describe("commitLiteLLMLogin", () => {
 		});
 
 		expect(state.getModelRoles()).toEqual({
-			smol: "anthropic/claude-haiku-5-5:low",
-			default: "anthropic/claude-sonnet-5-5:medium",
-			slow: "anthropic/claude-opus-5-5:high",
-			plan: "anthropic/claude-opus-5-5:high",
+			smol: "anthropic/latest-haiku:low",
+			default: "anthropic/latest-sonnet:medium",
+			slow: "anthropic/latest-opus:high",
+			plan: "anthropic/latest-opus:high",
 		});
 	});
 

@@ -290,5 +290,5 @@ fn extract_graphql_operation_chunk_name(node: Node<'_>, source: &str) -> String 
 }
 
 fn first_named_child(node: Node<'_>) -> Option<Node<'_>> {
-	(0..node.named_child_count()).find_map(|index| node.named_child(index))
+	(0..node.named_child_count()).find_map(|index| node.named_child(u32::try_from(index).ok()?))
 }

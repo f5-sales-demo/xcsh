@@ -43,10 +43,35 @@ impl FileIdentity {
 	/// to be created. The caller distinguishes the two, and must not read `None` as "unchanged".
 	#[must_use]
 	pub fn of_path(path: &Path) -> Option<Self> {
-		std::fs::metadata(path)
-			.ok()
-			.as_ref()
-			.map(Self::from_metadata)
+		#[cfg(unix)]
+		{
+			std::fs::metadata(path)
+				.ok()
+				.as_ref()
+				.map(Self::from_metadata)
+		}
+		#[cfg(windows)]
+		{
+			use std::os::windows::fs::OpenOptionsExt;
+			use windows_sys::Win32::Storage::FileSystem::{
+				FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+				FILE_SHARE_WRITE,
+			};
+
+			std::fs::OpenOptions::new()
+				.access_mode(FILE_READ_ATTRIBUTES)
+				.share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+				.custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+				.open(path)
+				.ok()
+				.as_ref()
+				.and_then(Self::from_windows_handle)
+		}
+		#[cfg(not(any(unix, windows)))]
+		{
+			let _ = path;
+			None
+		}
 	}
 
 	/// The identity of the object an open handle refers to.
@@ -55,7 +80,19 @@ impl FileIdentity {
 	/// redirected after the fact.
 	#[must_use]
 	pub fn of_handle(file: &std::fs::File) -> Option<Self> {
-		file.metadata().ok().as_ref().map(Self::from_metadata)
+		#[cfg(unix)]
+		{
+			file.metadata().ok().as_ref().map(Self::from_metadata)
+		}
+		#[cfg(windows)]
+		{
+			Self::from_windows_handle(file)
+		}
+		#[cfg(not(any(unix, windows)))]
+		{
+			let _ = file;
+			None
+		}
 	}
 
 	#[cfg(unix)]
@@ -64,17 +101,30 @@ impl FileIdentity {
 		Self { device: metadata.dev(), inode: metadata.ino() }
 	}
 
-	// Windows has no OS backend for containment at all, so this exists to keep the crate building
-	// rather than to enforce anything. `volume_serial_number`/`file_index` are only populated for
-	// handles opened with the right access, so `0` is the honest answer for a path — and two `0`s
-	// comparing equal is the permissive direction, consistent with a platform that does not confine.
-	#[cfg(not(unix))]
-	fn from_metadata(metadata: &std::fs::Metadata) -> Self {
-		use std::os::windows::fs::MetadataExt;
-		Self {
-			device: metadata.volume_serial_number().unwrap_or(0).into(),
-			inode: metadata.file_index().unwrap_or(0),
+	#[cfg(windows)]
+	fn from_windows_handle(file: &std::fs::File) -> Option<Self> {
+		use std::os::windows::io::AsRawHandle;
+		use windows_sys::Win32::Storage::FileSystem::{
+			BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+		};
+
+		let mut information = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
+		// SAFETY: File owns a valid handle; the output points to aligned, writable storage
+		// for the complete structure. The call does not retain either argument.
+		let success =
+			unsafe { GetFileInformationByHandle(file.as_raw_handle(), information.as_mut_ptr()) };
+		if success == 0 {
+			return None;
 		}
+		// SAFETY: a successful GetFileInformationByHandle initializes the complete structure.
+		let information = unsafe { information.assume_init() };
+		let inode =
+			(u64::from(information.nFileIndexHigh) << 32) | u64::from(information.nFileIndexLow);
+		// Devices or filesystems without an object identity must not compare as a fabricated zero.
+		if inode == 0 {
+			return None;
+		}
+		Some(Self { device: u64::from(information.dwVolumeSerialNumber), inode })
 	}
 }
 
@@ -707,5 +757,91 @@ impl ContainmentFence {
 			};
 		}
 		profile
+	}
+}
+
+#[cfg(test)]
+#[cfg(any(unix, windows))]
+mod tests {
+	use super::FileIdentity;
+
+	#[cfg(windows)]
+	use std::os::windows::fs::OpenOptionsExt;
+	#[cfg(windows)]
+	use windows_sys::Win32::Storage::FileSystem::{
+		FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+	};
+
+	#[test]
+	fn file_identity_matches_handle_and_distinguishes_equal_contents() -> anyhow::Result<()> {
+		let directory = tempfile::tempdir()?;
+		let first = directory.path().join("first");
+		let second = directory.path().join("second");
+		std::fs::write(&first, b"same contents")?;
+		std::fs::write(&second, b"same contents")?;
+		let file = std::fs::File::open(&first)?;
+		let identity = FileIdentity::of_path(&first);
+		anyhow::ensure!(identity.is_some(), "existing file identity is unavailable");
+		anyhow::ensure!(
+			identity == FileIdentity::of_handle(&file),
+			"path and handle identities differ"
+		);
+		let other = FileIdentity::of_path(&second);
+		anyhow::ensure!(other.is_some(), "second file identity is unavailable");
+		anyhow::ensure!(identity != other, "distinct objects with equal contents share an identity");
+		Ok(())
+	}
+
+	#[test]
+	fn file_identity_supports_directory_handles() -> anyhow::Result<()> {
+		let directory = tempfile::tempdir()?;
+		let mut options = std::fs::OpenOptions::new();
+		options.read(true);
+		#[cfg(windows)]
+		options.custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+		let handle = options.open(directory.path())?;
+		let identity = FileIdentity::of_path(directory.path());
+		anyhow::ensure!(identity.is_some(), "directory identity is unavailable");
+		anyhow::ensure!(identity == FileIdentity::of_handle(&handle), "directory identities differ");
+		Ok(())
+	}
+
+	#[test]
+	fn file_identity_retains_open_object_after_path_replacement() -> anyhow::Result<()> {
+		let directory = tempfile::tempdir()?;
+		let path = directory.path().join("current");
+		let retired = directory.path().join("retired");
+		std::fs::write(&path, b"original")?;
+		let mut options = std::fs::OpenOptions::new();
+		options.read(true);
+		#[cfg(windows)]
+		options.share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
+		let handle = options.open(&path)?;
+		let original = FileIdentity::of_handle(&handle);
+		anyhow::ensure!(original.is_some(), "open object identity is unavailable");
+		std::fs::rename(&path, &retired)?;
+		std::fs::write(&path, b"replacement")?;
+		anyhow::ensure!(
+			original == FileIdentity::of_handle(&handle),
+			"renaming changed open identity"
+		);
+		anyhow::ensure!(
+			original == FileIdentity::of_path(&retired),
+			"retired path lost original identity"
+		);
+		let replacement = FileIdentity::of_path(&path);
+		anyhow::ensure!(replacement.is_some(), "replacement identity is unavailable");
+		anyhow::ensure!(original != replacement, "replacement inherited the original identity");
+		Ok(())
+	}
+
+	#[test]
+	fn file_identity_missing_path_has_no_identity() -> anyhow::Result<()> {
+		let directory = tempfile::tempdir()?;
+		anyhow::ensure!(
+			FileIdentity::of_path(&directory.path().join("missing")).is_none(),
+			"missing path has an identity"
+		);
+		Ok(())
 	}
 }

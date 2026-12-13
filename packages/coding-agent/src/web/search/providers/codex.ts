@@ -1,402 +1,131 @@
 /**
- * OpenAI Codex Web Search Provider
- *
- * Uses Codex's built-in web_search tool via the Responses API.
- * Requires OAuth credentials stored in agent.db for provider "openai-codex".
- * Returns synthesized answers with web search sources.
+ * Codex OAuth transport adapted from oh-my-pi a5979c0.
+ * Mode fields follow Codex 9a8b299 core/tests/suite/web_search.rs.
  */
 import * as os from "node:os";
-import { $env, getAgentDbPath, readSseJson } from "@f5-sales-demo/pi-utils";
+import { getCodexAccountId } from "@f5-sales-demo/pi-ai/providers/openai-codex/constants";
+import { resolveCodexResponsesUrl } from "@f5-sales-demo/pi-ai/providers/openai-codex-responses";
+import { asRecord, readSseJson } from "@f5-sales-demo/pi-utils";
 import packageJson from "../../../../package.json" with { type: "json" };
-import { AgentStorage } from "../../../session/agent-storage";
-import type { SearchResponse, SearchSource } from "../../../web/search/types";
-import { SearchProviderError } from "../../../web/search/types";
-import type { SearchParams } from "./base";
-import { SearchProvider } from "./base";
+import { parseResponsesSearch } from "../responses";
+import { SearchProviderError, type SearchResponse } from "../types";
+import { type SearchParams, SearchProvider } from "./base";
 
-const CODEX_BASE_URL = "https://chatgpt.com/backend-api";
-const CODEX_RESPONSES_PATH = "/codex/responses";
-const DEFAULT_MODEL = "gpt-5.6-terra";
-const JWT_CLAIM_PATH = "https://api.openai.com/auth";
-const DEFAULT_INSTRUCTIONS =
-	"You are a helpful assistant with web search capabilities. Search the web to answer the user's question accurately and cite your sources.";
-
-function getModel(): string {
-	const configuredModel = $env.PI_CODEX_WEB_SEARCH_MODEL?.trim();
-	return configuredModel ? configuredModel : DEFAULT_MODEL;
-}
-
-export interface CodexSearchParams {
-	signal?: AbortSignal;
-	query: string;
-	system_prompt?: string;
-	num_results?: number;
-	/** Search context size: controls how much web content to include */
-	search_context_size?: "low" | "medium" | "high";
-}
-
-/** OAuth credential stored in agent.db */
-interface CodexOAuthCredential {
-	type: "oauth";
-	access: string;
-	refresh?: string;
-	expires: number;
-	accountId?: string;
-}
-
-/** JWT payload structure for extracting account ID */
-type JwtPayload = {
-	[key: string]: unknown;
-};
-
-/** Codex API response structure */
-interface CodexResponseItem {
-	type: string;
-	id?: string;
-	role?: string;
-	name?: string;
-	call_id?: string;
-	status?: string;
-	arguments?: string;
-	content?: CodexContentPart[];
-	summary?: Array<{ type: string; text: string }>;
-}
-
-interface CodexContentPart {
-	type: string;
-	text?: string;
-	annotations?: CodexAnnotation[];
-}
-
-interface CodexAnnotation {
-	type: string;
-	url?: string;
-	title?: string;
-	start_index?: number;
-	end_index?: number;
-}
-
-interface CodexUsage {
-	input_tokens?: number;
-	output_tokens?: number;
-	total_tokens?: number;
-	input_tokens_details?: { cached_tokens?: number };
-}
-
-interface CodexResponse {
-	id?: string;
-	model?: string;
-	status?: string;
-	usage?: CodexUsage;
-}
-
-function isImagePlaceholderAnswer(text: string): boolean {
-	return text.trim().toLowerCase() === "(see attached image)";
-}
-
-/**
- * Decodes a JWT token and extracts the payload.
- * @param token - JWT token string
- * @returns Decoded payload, or null if parsing fails
- */
-function decodeJwt(token: string): JwtPayload | null {
-	try {
-		const parts = token.split(".");
-		if (parts.length !== 3) return null;
-		const payload = parts[1] ?? "";
-		const decoded = Buffer.from(payload, "base64").toString("utf-8");
-		return JSON.parse(decoded) as JwtPayload;
-	} catch {
-		return null;
+export async function searchCodex(params: SearchParams): Promise<SearchResponse> {
+	const context = params.context;
+	if (!context)
+		throw new SearchProviderError("codex", "Codex search requires a registered session model and authentication.");
+	const model = context.model;
+	if (params.blockedDomains?.length) throw new SearchProviderError("codex", "Codex does not support blocked_domains.");
+	const url = resolveCodexResponsesUrl(model.baseUrl);
+	const headers = new Headers(model.headers);
+	headers.set("Authorization", `Bearer ${context.apiKey}`);
+	headers.set("Content-Type", "application/json");
+	headers.set("Accept", "text/event-stream");
+	if (context.authMode === "oauth") {
+		const accountId = context.accountId ?? getCodexAccountId(context.apiKey);
+		if (new URL(url).hostname === "chatgpt.com" && !accountId)
+			throw new SearchProviderError(
+				"codex",
+				"The selected Codex OAuth credential has no account identity. Sign in again.",
+			);
+		if (accountId) headers.set("chatgpt-account-id", accountId);
+		headers.set("OpenAI-Beta", "responses=experimental");
+		headers.set("originator", "pi");
+		headers.set("User-Agent", `pi/${packageJson.version} (${os.platform()} ${os.release()}; ${os.arch()})`);
 	}
-}
-
-/**
- * Extracts account ID from a Codex access token.
- * @param accessToken - JWT access token
- * @returns Account ID string, or null if not found
- */
-function getAccountId(accessToken: string): string | null {
-	const payload = decodeJwt(accessToken);
-	const auth = payload?.[JWT_CLAIM_PATH] as { chatgpt_account_id?: string } | undefined;
-	const accountId = auth?.chatgpt_account_id;
-	return typeof accountId === "string" && accountId.length > 0 ? accountId : null;
-}
-
-/**
- * Finds valid Codex OAuth credentials from agent.db.
- * Checks agent credentials and returns the first non-expired credential.
- * @returns OAuth credential with access token and account ID, or null if none found
- */
-async function findCodexAuth(): Promise<{ accessToken: string; accountId: string } | null> {
-	const expiryBuffer = 5 * 60 * 1000; // 5 minutes
-	const now = Date.now();
-
-	try {
-		const storage = await AgentStorage.open(getAgentDbPath());
-		const records = storage.listAuthCredentials("openai-codex");
-
-		for (const record of records) {
-			const credential = record.credential;
-			if (credential.type !== "oauth") continue;
-
-			const oauthCred = credential as CodexOAuthCredential;
-			if (!oauthCred.access) continue;
-			if (oauthCred.expires <= now + expiryBuffer) continue;
-
-			const accountId = oauthCred.accountId ?? getAccountId(oauthCred.access);
-			if (!accountId) continue;
-
-			return { accessToken: oauthCred.access, accountId };
-		}
-	} catch {
-		return null;
-	}
-
-	return null;
-}
-
-/**
- * Builds HTTP headers for Codex API requests.
- * @param accessToken - OAuth access token
- * @param accountId - ChatGPT account ID
- * @returns Headers object for fetch requests
- */
-function buildCodexHeaders(accessToken: string, accountId: string): Record<string, string> {
-	return {
-		Authorization: `Bearer ${accessToken}`,
-		"chatgpt-account-id": accountId,
-		"OpenAI-Beta": "responses=experimental",
-		originator: "pi",
-		"User-Agent": `pi/${packageJson.version} (${os.platform()} ${os.release()}; ${os.arch()})`,
-		Accept: "text/event-stream",
-		"Content-Type": "application/json",
-	};
-}
-
-/**
- * Calls the Codex Responses API with web search tool enabled.
- * Streams the response and collects all events.
- * @param auth - Authentication info (access token and account ID)
- * @param query - Search query from the user
- * @param options - Search options including system prompt and context size
- * @returns Parsed response with answer, sources, and usage
- * @throws {SearchProviderError} If the API request fails
- */
-async function callCodexSearch(
-	auth: { accessToken: string; accountId: string },
-	query: string,
-	options: { signal?: AbortSignal; systemPrompt?: string; searchContextSize?: "low" | "medium" | "high" },
-): Promise<{
-	answer: string;
-	sources: SearchSource[];
-	model: string;
-	requestId: string;
-	usage?: { inputTokens: number; outputTokens: number; totalTokens: number };
-}> {
-	const url = `${CODEX_BASE_URL}${CODEX_RESPONSES_PATH}`;
-	const headers = buildCodexHeaders(auth.accessToken, auth.accountId);
-
-	const requestedModel = getModel();
-
-	const body: Record<string, unknown> = {
-		model: requestedModel,
-		stream: true,
-		store: false,
-		input: [
-			{
-				type: "message",
-				role: "user",
-				content: [{ type: "input_text", text: query }],
-			},
-		],
-		tools: [
-			{
-				type: "web_search",
-				search_context_size: options.searchContextSize ?? "high",
-			},
-		],
-		instructions: options.systemPrompt ?? DEFAULT_INSTRUCTIONS,
-	};
-
+	const tool: Record<string, unknown> = { type: "web_search", external_web_access: params.mode !== "cached" };
+	if (params.mode === "indexed") tool.indexed_web_access = true;
+	if (params.allowedDomains?.length || params.blockedDomains?.length)
+		tool.filters = { allowed_domains: params.allowedDomains };
+	if (params.userLocation) tool.user_location = params.userLocation;
 	const response = await fetch(url, {
 		method: "POST",
 		headers,
-		body: JSON.stringify(body),
+		signal: params.signal,
+		body: JSON.stringify({
+			model: model.id,
+			stream: true,
+			store: false,
+			input: [{ type: "message", role: "user", content: [{ type: "input_text", text: params.query }] }],
+			instructions: params.systemPrompt,
+			tools: [tool],
+			tool_choice: { type: "web_search" },
+			include: ["web_search_call.action.sources"],
+			reasoning: context.reasoning,
+		}),
 	});
-
-	if (!response.ok) {
-		const errorText = await response.text();
-		throw new SearchProviderError("codex", `Codex API error (${response.status}): ${errorText}`, response.status);
-	}
-
-	if (!response.body) {
-		throw new SearchProviderError("codex", "Codex API returned no response body", 500);
-	}
-
-	// Parse SSE stream
-	const answerParts: string[] = [];
-	const streamedAnswerParts: string[] = [];
-	const sources: SearchSource[] = [];
-	let model = requestedModel;
-	let requestId = "";
-	let usage: { inputTokens: number; outputTokens: number; totalTokens: number } | undefined;
-
-	for await (const rawEvent of readSseJson<Record<string, unknown>>(response.body, options.signal)) {
-		const eventType = typeof rawEvent.type === "string" ? rawEvent.type : "";
-		if (!eventType) continue;
-
-		if (eventType === "response.output_text.delta") {
-			const delta = typeof rawEvent.delta === "string" ? rawEvent.delta : "";
-			if (delta) {
-				streamedAnswerParts.push(delta);
+	if (!response.ok)
+		throw new SearchProviderError(
+			"codex",
+			`Codex search rejected the request (${response.status}). Verify the selected model, endpoint and search capability.`,
+			response.status,
+		);
+	if (!response.body) throw new SearchProviderError("codex", "Codex search returned no stream.", 502);
+	if (!response.headers.get("content-type")?.includes("text/event-stream"))
+		throw new SearchProviderError("codex", "Codex search returned an unexpected response type.", 502);
+	const items = new Map<string, Record<string, unknown>>();
+	const withCollectedOutput = (payload: Record<string, unknown>): Record<string, unknown> => {
+		if (payload.output !== undefined && !Array.isArray(payload.output)) return payload;
+		const merged = new Map(items);
+		for (const raw of (payload.output as unknown[] | undefined) ?? []) {
+			const item = asRecord(raw);
+			if (!item) return { ...payload, output: [...items.values(), ...((payload.output as unknown[]) ?? [])] };
+			const id = typeof item.id === "string" ? item.id : `terminal-${merged.size}`;
+			merged.set(id, { ...merged.get(id), ...item });
+		}
+		return { ...payload, output: [...merged.values()] };
+	};
+	const parseTerminal = (payload: Record<string, unknown>): SearchResponse => {
+		try {
+			const result = parseResponsesSearch(withCollectedOutput(payload), "codex", model.id);
+			result.authMode = context.authMode;
+			result.httpRequestId = response.headers.get("x-request-id") ?? undefined;
+			return result;
+		} catch (error) {
+			if (error instanceof SearchProviderError) {
+				const partial: SearchResponse = error.partialResponse ?? {
+					provider: "codex" as const,
+					model: model.id,
+					sources: [],
+				};
+				partial.authMode = context.authMode;
+				partial.httpRequestId = response.headers.get("x-request-id") ?? undefined;
+				throw new SearchProviderError(error.provider, error.message, error.status, partial);
 			}
-		} else if (eventType === "response.output_item.done") {
-			const item = rawEvent.item as CodexResponseItem | undefined;
-			if (!item) continue;
-
-			// Handle text message content and extract sources from annotations
-			if (item.type === "message" && item.content) {
-				for (const part of item.content) {
-					if (part.type === "output_text" && part.text) {
-						answerParts.push(part.text);
-
-						// Extract sources from url_citation annotations
-						if (part.annotations) {
-							for (const annotation of part.annotations) {
-								if (annotation.type === "url_citation" && annotation.url) {
-									// Deduplicate by URL
-									if (!sources.some(s => s.url === annotation.url)) {
-										sources.push({
-											title: annotation.title ?? annotation.url,
-											url: annotation.url,
-										});
-									}
-								}
-							}
-						}
-					}
-				}
-			}
-
-			// Handle reasoning summary as part of answer
-			if (item.type === "reasoning" && item.summary) {
-				for (const part of item.summary) {
-					if (part.type === "summary_text" && part.text) {
-						answerParts.push(part.text);
-					}
-				}
-			}
-		} else if (eventType === "response.completed" || eventType === "response.done") {
-			const resp = (rawEvent as { response?: CodexResponse }).response;
-			if (resp) {
-				if (resp.model) model = resp.model;
-				if (resp.id) requestId = resp.id;
-				if (resp.usage) {
-					const cachedTokens = resp.usage.input_tokens_details?.cached_tokens ?? 0;
-					usage = {
-						inputTokens: (resp.usage.input_tokens ?? 0) - cachedTokens,
-						outputTokens: resp.usage.output_tokens ?? 0,
-						totalTokens: resp.usage.total_tokens ?? 0,
-					};
-				}
-			}
-		} else if (eventType === "error") {
-			const code = (rawEvent as { code?: string }).code ?? "";
-			const message = (rawEvent as { message?: string }).message ?? "Unknown error";
-			throw new SearchProviderError("codex", `Codex error (${code}): ${message}`, 500);
-		} else if (eventType === "response.failed") {
-			const resp = (rawEvent as { response?: { error?: { message?: string } } }).response;
-			const errorMessage = resp?.error?.message ?? "Request failed";
-			throw new SearchProviderError("codex", `Codex request failed: ${errorMessage}`, 500);
+			throw error;
+		}
+	};
+	let completed: Record<string, unknown> | undefined;
+	for await (const event of readSseJson<Record<string, unknown>>(response.body, params.signal)) {
+		if (event.type === "response.output_item.done") {
+			const item = asRecord(event.item);
+			if (item) items.set(typeof item.id === "string" ? item.id : `item-${items.size}`, item);
+		}
+		if (["error", "response.failed", "response.incomplete"].includes(String(event.type))) {
+			const failed = asRecord(event.response) ?? {};
+			parseTerminal({
+				...failed,
+				status: event.type === "response.incomplete" ? "incomplete" : "failed",
+				error: failed.error ?? asRecord(event.error) ?? event,
+			});
+			throw new SearchProviderError("codex", "Codex search stream failed.", 502);
+		}
+		if (event.type === "response.completed") {
+			completed = asRecord(event.response) ?? undefined;
+			if (!completed) throw new SearchProviderError("codex", "Malformed Codex completion event.", 502);
 		}
 	}
-
-	const finalAnswer = answerParts.join("\n\n").trim();
-	const streamedAnswer = streamedAnswerParts.join("").trim();
-	const answer =
-		finalAnswer.length > 0 && !isImagePlaceholderAnswer(finalAnswer)
-			? finalAnswer
-			: streamedAnswer.length > 0
-				? streamedAnswer
-				: finalAnswer;
-
-	return {
-		answer,
-		sources,
-		model,
-		requestId,
-		usage,
-	};
+	if (!completed) throw new SearchProviderError("codex", "Codex stream ended before response.completed.", 502);
+	return parseTerminal(completed);
 }
-
-/**
- * Executes a web search using OpenAI Codex's built-in web search tool.
- * Requires OAuth credentials stored in agent.db for provider "openai-codex".
- * @param params - Search parameters including query and optional settings
- * @returns Search response with synthesized answer, sources, and usage
- * @throws {Error} If no Codex OAuth credentials are configured
- */
-export async function searchCodex(params: CodexSearchParams): Promise<SearchResponse> {
-	const auth = await findCodexAuth();
-	if (!auth) {
-		throw new Error(
-			"No Codex OAuth credentials found. Login with 'xcsh /login openai-codex' to enable Codex web search.",
-		);
-	}
-
-	const result = await callCodexSearch(auth, params.query, {
-		systemPrompt: params.system_prompt,
-		searchContextSize: params.search_context_size ?? "high",
-	});
-
-	let sources = result.sources;
-
-	// Apply num_results limit if specified
-	if (params.num_results && sources.length > params.num_results) {
-		sources = sources.slice(0, params.num_results);
-	}
-
-	return {
-		provider: "codex",
-		answer: result.answer || undefined,
-		sources,
-		usage: result.usage
-			? {
-					inputTokens: result.usage.inputTokens,
-					outputTokens: result.usage.outputTokens,
-					totalTokens: result.usage.totalTokens,
-				}
-			: undefined,
-		model: result.model,
-		requestId: result.requestId,
-	};
-}
-
-/**
- * Checks if Codex web search is available.
- * @returns True if valid OAuth credentials exist for openai-codex
- */
-export async function hasCodexSearch(): Promise<boolean> {
-	const auth = await findCodexAuth();
-	return auth !== null;
-}
-
-/** Search provider for OpenAI Codex web search. */
 export class CodexProvider extends SearchProvider {
 	readonly id = "codex";
 	readonly label = "Codex";
-
-	isAvailable(): Promise<boolean> {
-		return Promise.resolve(hasCodexSearch());
+	isAvailable(): boolean {
+		return true;
 	}
-
 	search(params: SearchParams): Promise<SearchResponse> {
-		return searchCodex({
-			signal: params.signal,
-			query: params.query,
-			system_prompt: params.systemPrompt,
-			num_results: params.numSearchResults ?? params.limit,
-		});
+		return searchCodex(params);
 	}
 }

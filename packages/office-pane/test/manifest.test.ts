@@ -294,3 +294,41 @@ test("ribbon icon URLs are absolute https on the listener host and back real ass
 		expect(existsSync(join(MANIFEST_DIR, "assets", file))).toBe(true);
 	}
 });
+
+test("macOS XML manifest shares the unified identity, pane URL, and command icons", async () => {
+	const unified = await loadManifest();
+	const xml = await readFile(join(MANIFEST_DIR, "manifest.xml"), "utf8");
+	const document = new DOMParser().parseFromString(xml, "application/xml");
+	const root = document.documentElement;
+	expect(root.localName).toBe("OfficeApp");
+	expect(root.getAttribute("xsi:type")).toBe("TaskPaneApp");
+	expect(root.getElementsByTagName("Version")[0]?.textContent).toMatch(/^[1-9]\d*(?:\.\d+){3}$/);
+	expect(root.getElementsByTagName("Id")[0]?.textContent).toBe(unified.id);
+	expect(root.getElementsByTagName("Permissions")[0]?.textContent).toBe("ReadWriteDocument");
+
+	const extension = unified.extensions[0];
+	const paneUrl = extension.runtimes[0].code.page;
+	const iconUrls = extension.ribbons[0].tabs[0].groups[0].icons.map((icon: Manifest) => icon.url);
+	expect(root.getElementsByTagName("SourceLocation")[0]?.getAttribute("DefaultValue")).toBe(paneUrl);
+	expect(Array.from(root.getElementsByTagName("Host"), host => host.getAttribute("Name")).filter(Boolean)).toEqual([
+		"Workbook",
+		"Presentation",
+		"Document",
+	]);
+	const override = root.getElementsByTagName("VersionOverrides")[0];
+	for (const host of ["Workbook", "Presentation", "Document"]) {
+		expect(Array.from(override.getElementsByTagName("Host"), item => item.getAttribute("xsi:type"))).toContain(host);
+	}
+	const actions = Array.from(override.getElementsByTagName("Action"));
+	expect(actions).toHaveLength(3);
+	for (const action of actions) {
+		expect(action.getAttribute("xsi:type")).toBe("ShowTaskpane");
+		expect(action.getElementsByTagName("SourceLocation")[0]?.getAttribute("resid")).toBe("Taskpane.Url");
+	}
+	expect(
+		Array.from(override.getElementsByTagName("bt:Image"), image => image.getAttribute("DefaultValue")).filter(
+			Boolean,
+		),
+	).toEqual(iconUrls);
+	expect(override.getElementsByTagName("bt:Url")[0]?.getAttribute("DefaultValue")).toBe(paneUrl);
+});

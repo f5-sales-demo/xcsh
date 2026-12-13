@@ -1,6 +1,6 @@
 import { Container, Input, Spacer, Text } from "@f5-sales-demo/pi-tui";
 import { isSafeContextName } from "@f5-sales-demo/pi-utils";
-import { normalizeXcshApiUrlInput, normalizeXcshCredentialInput } from "@f5-sales-demo/pi-utils/xcsh-auth";
+import { normalizeXcshCredentialInput } from "@f5-sales-demo/pi-utils/xcsh-auth";
 import type { TokenValidationResult, XCSHContext } from "../../services/xcsh-context";
 import {
 	deriveTenantFromUrl,
@@ -20,7 +20,6 @@ import {
 	selectorFrame,
 	selectorFrameContentWidth,
 	selectorKeys,
-	selectorProse,
 } from "./selector-frame";
 
 const NAME_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
@@ -41,9 +40,9 @@ export function normalizeWizardCredential(value: string, expectedKey: WizardCred
 }
 
 export function normalizeWizardUrl(value: string): string | null {
-	const normalized = normalizeXcshApiUrlInput(value);
+	const normalized = normalizeWizardCredential(value, XCSH_API_URL);
 	if (normalized === null || validateWizardUrl(normalized)) return null;
-	return normalized;
+	return new URL(normalized).origin;
 }
 
 export function validateWizardUrl(url: string): string | null {
@@ -69,12 +68,12 @@ function prefill(input: Input, value: string): void {
 
 export function validateWizardName(name: string): string | null {
 	if (!name.trim()) return "Name is required";
-	if (!NAME_PATTERN.test(name) || !isSafeContextName(name))
-		return "Name must be 1-64 characters: letters, digits, hyphens, underscores";
+	if (!NAME_PATTERN.test(name)) return "Use 1–64 letters, digits, hyphens or underscores.";
+	if (!isSafeContextName(name)) return `“${name}” is a reserved command. Choose another profile name.`;
 	return null;
 }
 
-function validationFailureMessage(reason: TokenValidationResult["failureReason"]): string {
+export function validationFailureMessage(reason: TokenValidationResult["failureReason"]): string {
 	switch (reason) {
 		case "unauthorized":
 			return "Authentication failed (HTTP 401) — check your token";
@@ -90,16 +89,11 @@ function validationFailureMessage(reason: TokenValidationResult["failureReason"]
 			return "The tenant server failed validation — retry shortly";
 		case "timeout":
 			return "Validation timed out — check network access and the tenant URL";
+		case "network":
+			return "Could not reach the tenant. Check the URL and network.";
 		default:
-			return "Could not reach the tenant — check the URL and network";
+			return "Could not verify the credentials. Retry validation.";
 	}
-}
-
-function validationDetails(state: WizardState, httpStatus?: number, latencyMs?: number): string {
-	const maskedToken = "••••";
-	const status = httpStatus === undefined ? "n/a" : String(httpStatus);
-	const latency = latencyMs === undefined ? "n/a" : `${latencyMs}ms`;
-	return `Endpoint: ${state.url}/api/web/namespaces | HTTP: ${status} | Latency: ${latency} | Token: ${maskedToken} (${state.token.length} chars)`;
 }
 
 type WizardStep = "url" | "token" | "name" | "validating" | "namespace" | "username" | "password" | "confirm";
@@ -151,6 +145,8 @@ export class ContextAddWizard extends Container {
 	#validationFailed = false;
 	#validationInFlight = false;
 	#validationDetails: string | null = null;
+	#showDetails = false;
+	#drafts: Partial<Record<WizardStep, string>> = {};
 	#pageOffset = 0;
 	#pageCapacity = 1;
 	#bodyLength = 0;
@@ -198,9 +194,7 @@ export class ContextAddWizard extends Container {
 		const body: SelectorFrameLine[] = [];
 		for (const line of this.#contentContainer.render(inner)) {
 			const plain = Bun.stripANSI(line);
-			if (/^\s*(?:Esc: back|\(Press Esc to cancel\))\s*$/u.test(plain)) continue;
-			if (plain.includes(" · Esc: back")) body.push(selectorProse(plain.replace(" · Esc: back", ""), "muted"));
-			else body.push(selectorCompactRow(line, plain.trimStart().startsWith(theme.nav.cursor), plain));
+			body.push(selectorCompactRow(line, plain.trimStart().startsWith(theme.nav.cursor), plain));
 		}
 		const selected = body.findIndex(line => line.kind === "compact-row" && line.selected);
 		this.#pageCapacity = Math.max(1, rows - 10);
@@ -209,23 +203,26 @@ export class ContextAddWizard extends Container {
 			this.#pageOffset = Math.max(0, Math.min(selected, body.length - this.#pageCapacity));
 		this.#pageOffset = Math.max(0, Math.min(this.#pageOffset, Math.max(0, body.length - this.#pageCapacity)));
 		const visibleBody = body.slice(this.#pageOffset, this.#pageOffset + this.#pageCapacity);
+		const pending = this.#saving || (this.#currentStep === "validating" && !this.#validationFailed);
+		const footer = pending
+			? []
+			: [
+					this.#inputField
+						? `${selectorKeys("confirm")}: continue`
+						: `${selectorKeys("up")}/${selectorKeys("down")}: navigate · ${selectorKeys("confirm")}: select`,
+					selectorCancelHint(this.#currentStep === "url" ? "cancel wizard" : "back"),
+				];
+		if (!this.#saving && body.length > this.#pageCapacity)
+			footer.push(`${selectorKeys("pageUp")}/${selectorKeys("pageDown")}: wizard details`);
 		return selectorFrame(
 			width,
 			rows,
-			this.#currentStep === "confirm" ? "Review context" : this.#initial ? "Edit context" : "Create context",
-			`${this.#scope} · credentials stay masked`,
+			this.#currentStep === "confirm" ? "Review profile" : this.#initial ? "Edit profile" : "Create profile",
+			this.#scope,
 			[],
 			visibleBody,
-			[this.#saveError],
-			[
-				this.#inputField
-					? `${selectorKeys("confirm")}: continue`
-					: `${selectorKeys("up")}/${selectorKeys("down")}: navigate · ${selectorKeys("confirm")}: select`,
-				selectorCancelHint(this.#currentStep === "url" ? "cancel wizard" : "back"),
-				...(body.length > this.#pageCapacity
-					? [`${selectorKeys("pageUp")}/${selectorKeys("pageDown")}: wizard details`]
-					: []),
-			],
+			[this.#saveError || (this.#inputField ? (this.#validationError ?? "") : "")],
+			footer,
 			{ selectedBodyIndex: selected >= 0 ? selected - this.#pageOffset : undefined },
 		);
 	}
@@ -268,86 +265,53 @@ export class ContextAddWizard extends Container {
 		}
 	}
 
-	#renderUrlStep(): void {
-		this.#contentContainer.addChild(new Text(theme.fg("contentAccent", "Tenant URL")));
-		this.#contentContainer.addChild(new Spacer(1));
-		this.#contentContainer.addChild(new Text("HTTPS tenant endpoint", 0, 0));
-		this.#contentContainer.addChild(new Spacer(1));
-
+	#renderField(label: string, value: string, hint?: string, masked = false): void {
+		this.#contentContainer.addChild(new Text(theme.fg("contentAccent", label)));
+		if (hint) this.#contentContainer.addChild(new Text(hint, 0, 0));
 		this.#inputField = new Input();
-		prefill(this.#inputField, this.#state.url);
+		this.#inputField.setMasked(masked);
+		prefill(this.#inputField, this.#drafts[this.#currentStep] ?? value);
+		this.#protectCredentialPaste();
 		this.#contentContainer.addChild(this.#inputField);
-		this.#contentContainer.addChild(new Spacer(1));
+	}
 
-		if (this.#validationError) {
-			this.#contentContainer.addChild(new Text(theme.fg("error", `✗ ${this.#validationError}`), 0, 0));
-			this.#contentContainer.addChild(new Spacer(1));
+	#protectCredentialPaste(): void {
+		if (this.#inputField && (this.#currentStep === "url" || this.#currentStep === "username")) {
+			const value = this.#inputField.getValue();
+			this.#inputField.setMasked(/(?:XCSH_(?:API_TOKEN|CONSOLE_PASSWORD)\s*=|:\/\/[^/\s]*@)/i.test(value));
 		}
+	}
 
-		this.#contentContainer.addChild(new Text(theme.fg("muted", "Esc: back"), 0, 0));
+	#renderUrlStep(): void {
+		this.#renderField("Tenant HTTPS URL", this.#state.url);
 	}
 
 	#renderTokenStep(): void {
-		this.#contentContainer.addChild(new Text(theme.fg("contentAccent", "API token")));
-		this.#contentContainer.addChild(new Spacer(1));
-		this.#contentContainer.addChild(
-			new Text(
-				this.#initial
-					? "Leave blank to retain token; enter a replacement explicitly"
-					: "Paste the API token; input is masked",
-				0,
-				0,
-			),
+		this.#renderField(
+			"API token",
+			this.#initial && this.#state.token === this.#initial.apiToken ? "" : this.#state.token,
+			this.#initial ? "Leave blank to keep the saved token." : undefined,
+			true,
 		);
-		this.#contentContainer.addChild(new Spacer(1));
-
-		this.#inputField = new Input();
-		this.#inputField.setMasked(true);
-		prefill(this.#inputField, this.#initial && this.#state.token === this.#initial.apiToken ? "" : this.#state.token);
-		this.#contentContainer.addChild(this.#inputField);
-		this.#contentContainer.addChild(new Spacer(1));
-
-		if (this.#validationError) {
-			this.#contentContainer.addChild(new Text(theme.fg("error", `✗ ${this.#validationError}`), 0, 0));
-			this.#contentContainer.addChild(new Spacer(1));
-		}
-
-		this.#contentContainer.addChild(new Text(theme.fg("muted", "Esc: back"), 0, 0));
 	}
 
 	#renderNameStep(): void {
-		this.#contentContainer.addChild(new Text(theme.fg("contentAccent", "Context name")));
-		this.#contentContainer.addChild(new Spacer(1));
-		this.#contentContainer.addChild(new Text("Letters, digits, hyphens and underscores", 0, 0));
-		this.#contentContainer.addChild(new Spacer(1));
-
-		this.#inputField = new Input();
-		const initialValue = this.#state.name || deriveTenantFromUrl(this.#state.url) || "";
-		prefill(this.#inputField, initialValue);
-		this.#contentContainer.addChild(this.#inputField);
-		this.#contentContainer.addChild(new Spacer(1));
-
-		if (this.#validationError) {
-			this.#contentContainer.addChild(new Text(theme.fg("error", `✗ ${this.#validationError}`), 0, 0));
-			this.#contentContainer.addChild(new Spacer(1));
-		}
-
-		this.#contentContainer.addChild(new Text(theme.fg("muted", "Esc: back"), 0, 0));
+		this.#renderField(
+			"Profile name",
+			this.#state.name || deriveTenantFromUrl(this.#state.url) || "",
+			"Use letters, digits, hyphens or underscores.",
+		);
 	}
 
 	#renderValidatingStep(): void {
 		if (this.#validationFailed) {
-			this.#contentContainer.addChild(new Text(theme.fg("contentAccent", "Validation Failed")));
-			this.#contentContainer.addChild(new Spacer(1));
-			if (this.#validationDetails) {
-				this.#contentContainer.addChild(new Text(theme.fg("muted", this.#validationDetails), 0, 0));
-				this.#contentContainer.addChild(new Spacer(1));
-			}
 			this.#contentContainer.addChild(
 				new Text(theme.fg("error", `✗ ${this.#validationError ?? "Validation failed"}`), 0, 0),
 			);
 			this.#contentContainer.addChild(new Spacer(1));
-			const options = ["Retry", "Edit URL", "Edit token"];
+			if (this.#showDetails && this.#validationDetails)
+				this.#contentContainer.addChild(new Text(this.#validationDetails, 0, 0));
+			const options = ["Retry", "Edit URL", "Edit token", this.#showDetails ? "Hide details" : "Show details"];
 			for (let i = 0; i < options.length; i++) {
 				const isSelected = i === this.#selectedIndex;
 				const prefix = isSelected ? theme.fg("chromeAccent", `${theme.nav.cursor} `) : "  ";
@@ -355,12 +319,9 @@ export class ContextAddWizard extends Container {
 				this.#contentContainer.addChild(new Text(prefix + text, 0, 0));
 			}
 			this.#contentContainer.addChild(new Spacer(1));
-			this.#contentContainer.addChild(new Text(theme.fg("muted", "Esc: back"), 0, 0));
 			return;
 		}
 		this.#contentContainer.addChild(new Text(theme.fg("contentAccent", "Checking credentials")));
-		this.#contentContainer.addChild(new Spacer(1));
-		this.#contentContainer.addChild(new Text("Validating credentials...", 0, 0));
 		this.#contentContainer.addChild(new Spacer(1));
 
 		if (!this.#validationInFlight) void this.#runValidation();
@@ -395,14 +356,20 @@ export class ContextAddWizard extends Container {
 			this.#validationFailed = true;
 			this.#selectedIndex = 0;
 			this.#validationError = validationFailureMessage(result.failureReason);
-			this.#validationDetails = validationDetails(this.#state, result.httpStatus, result.latencyMs);
+			this.#validationDetails = [
+				`Endpoint: ${this.#state.url}/api/web/namespaces`,
+				result.httpStatus && `HTTP ${result.httpStatus}`,
+				result.latencyMs !== undefined && `${result.latencyMs} ms`,
+			]
+				.filter(Boolean)
+				.join(" · ");
 			this.#renderStep();
 			this.#requestRender();
 		} catch (error) {
 			this.#validationFailed = true;
 			this.#selectedIndex = 0;
 			this.#validationError = error instanceof Error ? error.message : "Validation request failed";
-			this.#validationDetails = validationDetails(this.#state);
+			this.#validationDetails = `Endpoint: ${this.#state.url}/api/web/namespaces`;
 			this.#renderStep();
 			this.#requestRender();
 		} finally {
@@ -411,58 +378,22 @@ export class ContextAddWizard extends Container {
 	}
 
 	#renderNamespaceStep(): void {
-		this.#contentContainer.addChild(new Text(theme.fg("contentAccent", "Default namespace")));
-		this.#contentContainer.addChild(new Spacer(1));
-		this.#contentContainer.addChild(new Text("Used for future turns", 0, 0));
-		this.#contentContainer.addChild(new Spacer(1));
-
-		this.#inputField = new Input();
-		prefill(this.#inputField, this.#state.namespace);
-		this.#contentContainer.addChild(this.#inputField);
-		this.#contentContainer.addChild(new Spacer(1));
-
-		if (this.#validationError) {
-			this.#contentContainer.addChild(new Text(theme.fg("error", `✗ ${this.#validationError}`), 0, 0));
-			this.#contentContainer.addChild(new Spacer(1));
-		}
-
-		this.#contentContainer.addChild(new Text(theme.fg("muted", "Esc: back"), 0, 0));
+		this.#renderField("Default namespace", this.#state.namespace);
 	}
 
 	#renderUsernameStep(): void {
-		this.#contentContainer.addChild(new Text(theme.fg("contentAccent", "Console username (optional)")));
-		this.#contentContainer.addChild(new Spacer(1));
-		this.#contentContainer.addChild(new Text("Enter the web-console login username (optional):", 0, 0));
-		this.#contentContainer.addChild(new Spacer(1));
-
-		this.#inputField = new Input();
-		prefill(this.#inputField, this.#state.username);
-		this.#contentContainer.addChild(this.#inputField);
-		this.#contentContainer.addChild(new Spacer(1));
-
-		this.#contentContainer.addChild(new Text(theme.fg("muted", "Leave empty to skip · Esc: back"), 0, 0));
+		this.#renderField("Console username", this.#state.username, "Leave blank to skip.");
 	}
 
 	#renderPasswordStep(): void {
-		this.#contentContainer.addChild(new Text(theme.fg("contentAccent", "Console password (optional)")));
-		this.#contentContainer.addChild(new Spacer(1));
-		this.#contentContainer.addChild(new Text("Enter the web-console login password (optional):", 0, 0));
-		this.#contentContainer.addChild(new Spacer(1));
-
-		this.#inputField = new Input();
-		this.#inputField.setMasked(true);
-		prefill(this.#inputField, this.#state.password);
-		this.#contentContainer.addChild(this.#inputField);
-		this.#contentContainer.addChild(new Spacer(1));
-
-		this.#contentContainer.addChild(new Text(theme.fg("muted", "Leave empty to skip · Esc: back"), 0, 0));
+		this.#renderField("Console password", this.#state.password, "Leave blank to skip.", true);
 	}
 
 	#renderConfirmStep(): void {
-		if (this.#saveError) this.#contentContainer.addChild(new Text(theme.fg("error", this.#saveError), 0, 0));
-		if (this.#saving) this.#contentContainer.addChild(new Text("Saving…", 0, 0));
-		this.#contentContainer.addChild(new Text(theme.fg("contentAccent", "Review context")));
-		this.#contentContainer.addChild(new Spacer(1));
+		if (this.#saving) {
+			this.#contentContainer.addChild(new Text("Saving profile…", 0, 0));
+			return;
+		}
 
 		// Summary table
 		this.#contentContainer.addChild(new Text(`Name: ${theme.fg("contentAccent", this.#state.name)}`, 0, 0));
@@ -478,9 +409,6 @@ export class ContextAddWizard extends Container {
 		}
 		this.#contentContainer.addChild(new Spacer(1));
 
-		this.#contentContainer.addChild(new Text("One review before saving", 0, 0));
-		this.#contentContainer.addChild(new Spacer(1));
-
 		const options = ["Cancel", "Save and activate", "Save only", "Optional console credentials"];
 		for (let i = 0; i < options.length; i++) {
 			const isSelected = i === this.#selectedIndex;
@@ -490,7 +418,6 @@ export class ContextAddWizard extends Container {
 		}
 
 		this.#contentContainer.addChild(new Spacer(1));
-		this.#contentContainer.addChild(new Text(theme.fg("muted", "Esc: back"), 0, 0));
 	}
 
 	handleInput(keyData: string): void {
@@ -534,9 +461,16 @@ export class ContextAddWizard extends Container {
 				this.#saveInputAndProceed();
 				return;
 			}
+			const before = this.#inputField.getValue();
 			this.#inputField.handleInput(keyData);
+			if (before !== this.#inputField.getValue()) {
+				this.#validationError = null;
+				this.#protectCredentialPaste();
+			}
 			return;
 		}
+
+		if (this.#currentStep === "validating" && !this.#validationFailed) return;
 
 		// Selector steps - handle Enter
 		if (matchesSelectorKey(keyData, "confirm")) {
@@ -560,21 +494,16 @@ export class ContextAddWizard extends Container {
 
 		const rawValue = this.#inputField.getValue();
 		const value = rawValue.trim();
+		delete this.#drafts[this.#currentStep];
 
 		switch (this.#currentStep) {
 			case "url": {
 				const normalizedUrl = normalizeWizardUrl(rawValue);
-				const urlError = normalizedUrl
-					? null
-					: validateWizardUrl(normalizeWizardCredential(rawValue, XCSH_API_URL) ?? "");
-				if (urlError) {
-					this.#validationError = urlError;
-					this.#renderStep();
-					return;
-				}
 				if (!normalizedUrl) {
-					this.#validationError = "Tenant URL must be a raw URL or XCSH_API_URL assignment";
-					this.#renderStep();
+					const url = normalizeWizardCredential(rawValue, XCSH_API_URL);
+					this.#validationError =
+						url === null ? "Paste the tenant HTTPS URL or its XCSH_API_URL assignment." : validateWizardUrl(url);
+					this.#requestRender();
 					return;
 				}
 				this.#validationError = null;
@@ -586,12 +515,12 @@ export class ContextAddWizard extends Container {
 				const normalizedToken = normalizeWizardCredential(rawValue, XCSH_API_TOKEN);
 				if (normalizedToken === null) {
 					this.#validationError = "Token must be a raw value or XCSH_API_TOKEN assignment";
-					this.#renderStep();
+					this.#requestRender();
 					return;
 				}
 				if (!normalizedToken && !this.#initial) {
 					this.#validationError = "API token is required";
-					this.#renderStep();
+					this.#requestRender();
 					return;
 				}
 				this.#validationError = null;
@@ -602,11 +531,11 @@ export class ContextAddWizard extends Container {
 			case "name": {
 				const nameError =
 					this.#initial && value !== this.#initial.name
-						? "Use Rename from context actions to change the name"
+						? "Choose Rename in profile actions to change the saved name."
 						: validateWizardName(value);
 				if (nameError) {
 					this.#validationError = nameError;
-					this.#renderStep();
+					this.#requestRender();
 					return;
 				}
 				this.#validationError = null;
@@ -625,7 +554,7 @@ export class ContextAddWizard extends Container {
 				const username = normalizeWizardCredential(rawValue, XCSH_USERNAME);
 				if (username === null) {
 					this.#validationError = "Username must be a raw value or XCSH_USERNAME assignment";
-					this.#renderStep();
+					this.#requestRender();
 					return;
 				}
 				this.#state.username = username;
@@ -636,7 +565,7 @@ export class ContextAddWizard extends Container {
 				const password = normalizeWizardCredential(rawValue, XCSH_CONSOLE_PASSWORD);
 				if (password === null) {
 					this.#validationError = "Password must be a raw value or XCSH_CONSOLE_PASSWORD assignment";
-					this.#renderStep();
+					this.#requestRender();
 					return;
 				}
 				this.#state.password = password;
@@ -653,6 +582,12 @@ export class ContextAddWizard extends Container {
 	#selectCurrentOption(): void {
 		switch (this.#currentStep) {
 			case "validating": {
+				if (this.#selectedIndex === 3) {
+					this.#showDetails = !this.#showDetails;
+					this.#renderStep();
+					return;
+				}
+				this.#showDetails = false;
 				this.#validationFailed = false;
 				if (this.#selectedIndex === 0) {
 					// Retry
@@ -687,6 +622,8 @@ export class ContextAddWizard extends Container {
 		if (this.#saving || this.#closed) return;
 		this.#saving = true;
 		this.#saveError = "";
+		this.#renderStep();
+		this.#requestRender();
 		const draft = buildWizardContext(this.#state);
 		const next: XCSHContext = this.#initial
 			? {
@@ -718,7 +655,7 @@ export class ContextAddWizard extends Container {
 	#getMaxIndexForCurrentStep(): number {
 		switch (this.#currentStep) {
 			case "validating":
-				return 2;
+				return 3;
 			case "confirm":
 				return 3;
 			default:
@@ -727,15 +664,7 @@ export class ContextAddWizard extends Container {
 	}
 
 	#goBack(): void {
-		if (this.#inputField) {
-			const value = this.#inputField.getValue();
-			if (this.#currentStep === "url") this.#state.url = value;
-			else if (this.#currentStep === "name") this.#state.name = value;
-			else if (this.#currentStep === "namespace") this.#state.namespace = value;
-			else if (this.#currentStep === "username") this.#state.username = value;
-			else if (this.#currentStep === "password") this.#state.password = value;
-			else if (this.#currentStep === "token" && value) this.#state.token = value;
-		}
+		if (this.#inputField) this.#drafts[this.#currentStep] = this.#inputField.getValue();
 		this.#validationError = null;
 		this.#selectedIndex = 0;
 
@@ -750,7 +679,7 @@ export class ContextAddWizard extends Container {
 				this.#currentStep = "name";
 				break;
 			case "username":
-				this.#currentStep = "namespace";
+				this.#currentStep = "confirm";
 				break;
 			case "password":
 				this.#currentStep = "username";

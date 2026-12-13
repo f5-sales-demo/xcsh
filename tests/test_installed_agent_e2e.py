@@ -9,8 +9,12 @@ import tempfile
 import time
 import unittest
 from contextlib import closing, contextmanager
+from unittest.mock import Mock
 
 from scripts import installed_agent_acceptance as e2e
+from scripts.installed_agent_acceptance.fixtures import Fixture, FixtureState
+from scripts.installed_agent_acceptance.profiles import make_profile
+from scripts.installed_agent_acceptance.terminal import Terminal
 
 
 @contextmanager
@@ -137,6 +141,63 @@ def evidence():
         "inheritedFallbackUnused": True,
     }
     return [metadata, messages, requests, expected, observations]
+
+
+class SelectionPromptTests(unittest.TestCase):
+    def test_selection_capture_and_replay_expectations(self):
+        terminal = Mock(spec=Terminal, screen=Mock())
+        terminal.screen.text.return_value = "+- 0% >---< 127:default < idle --+"
+        Terminal.capture_selection(terminal, "selected", "default", "Namespace default")
+        terminal.capture.assert_called_once_with(
+            "selected", required=("< 127:default ",), forbidden=("Namespace default",)
+        )
+
+    def test_incorrect_targets_and_duplicate_notices_fail(self):
+        terminal = Mock(spec=Terminal, screen=Mock())
+        border = "+- 0% >---< 127:default < idle --+"
+        for viewport in (
+            border.replace("default", "default-other"),
+            "tool output < 127:default < idle",
+            border + "\n" + border,
+            "Namespace default · future turns\n" + border,
+            "Connected · context-b\n" + border,
+        ):
+            terminal.screen.text.return_value = viewport
+            with self.subTest(viewport=viewport), expected_rejection():
+                Terminal.capture_selection(
+                    terminal,
+                    "selected",
+                    "default",
+                    "Namespace default",
+                    "Connected · context-b",
+                )
+
+
+class ProfileFixtureTests(unittest.TestCase):
+    def test_automatic_startup_links_saved_context_as_project_default(self):
+        fixture = Mock(
+            spec=Fixture,
+            scenario="automatic-startup",
+            urls={
+                "context-a": "https://tenant.example.test",
+                "inherited": "https://inherited.example.test",
+            },
+            state=FixtureState("automatic-startup"),
+            provider_url="https://provider.example.test",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            profile, cwd, _env, args = make_profile(
+                root, fixture, root / "xcsh", "deterministic", root, None
+            )
+
+            local = cwd / ".xcsh" / "contexts"
+            assert (local / "active_context").read_text() == "context-a"
+            assert json.loads((local / "context-a.json").read_text()) == {
+                "context": "context-a"
+            }
+            assert (profile / "xdg-config/xcsh/contexts/context-a.json").is_file()
+            assert "--context" not in args
 
 
 class EvidenceValidationTests(unittest.TestCase):

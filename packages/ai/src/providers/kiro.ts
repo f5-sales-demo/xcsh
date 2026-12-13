@@ -3,6 +3,8 @@
 import type { AssistantMessage, Context, Message, Model, StreamOptions, TextContent, ToolCall } from "../types";
 import { AssistantMessageEventStream } from "../utils/event-stream";
 import type { KiroCredentials } from "../utils/oauth/kiro-credentials";
+import { recoveryFetch } from "../utils/provider-retry";
+import { attachRecoveryFailure } from "../utils/recovery";
 import { kiroEndpoint } from "./kiro-service";
 export interface KiroOptions extends StreamOptions {}
 function text(message: Message): string {
@@ -228,7 +230,7 @@ export function streamKiro(
 				options.sessionId ?? crypto.randomUUID(),
 			);
 			options.onPayload?.(request);
-			const response = await (options.fetch ?? globalThis.fetch)(endpoint, {
+			const response = await recoveryFetch(options)(endpoint, {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
@@ -339,12 +341,21 @@ export function streamKiro(
 			output.stopReason = tools.size ? "toolUse" : "stop";
 			stream.push({ type: "done", reason: output.stopReason, message: output });
 		} catch (error) {
-			output.stopReason = signal.aborted ? "aborted" : "error";
-			output.errorMessage = signal.aborted
+			const callerInterrupted = options.signal?.aborted ?? false;
+			const localTimeout = signal.aborted && !callerInterrupted;
+			attachRecoveryFailure(
+				output,
+				localTimeout ? new Error("Kiro request timed out") : error,
+				reader ? "stream" : "request",
+			);
+			output.stopReason = callerInterrupted ? "aborted" : "error";
+			output.errorMessage = callerInterrupted
 				? "Kiro request cancelled"
-				: error instanceof Error
-					? error.message
-					: "Kiro inference failed";
+				: localTimeout
+					? "Kiro request timed out"
+					: error instanceof Error
+						? error.message
+						: "Kiro inference failed";
 			stream.push({ type: "error", reason: output.stopReason, error: output });
 		} finally {
 			signal.removeEventListener("abort", cancel);

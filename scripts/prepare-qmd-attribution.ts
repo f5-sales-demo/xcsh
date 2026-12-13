@@ -1,3 +1,4 @@
+import { indexLockedVersions, readLockFile } from "./check-installed-dependencies";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -13,8 +14,12 @@ export async function prepareQmdAttribution(packageRoot: string, check = false):
 		!/^\d+\.\d+\.\d+(?:[-+].+)?$/.test(metadata.version)
 	)
 		throw Error("Installed QMD metadata is invalid");
-	if (metadata.version !== manifest.devDependencies?.["@tobilu/qmd"])
+	const requested = manifest.devDependencies?.["@tobilu/qmd"];
+	if (typeof requested !== "string" || !Bun.semver.satisfies(metadata.version, requested))
 		throw Error("Installed QMD version differs from declared dependency");
+	const lock = await readLockFile(path.resolve(packageRoot, "../.."));
+	if (!(indexLockedVersions(lock.packages).get("@tobilu/qmd") ?? []).includes(metadata.version))
+		throw Error("Installed QMD version differs from the frozen lockfile");
 	const output =
 		JSON.stringify(
 			{

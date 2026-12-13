@@ -21,7 +21,7 @@ trap cleanup EXIT INT TERM
 
 echo "[1/5] Build and start the documented Compose service."
 XCSH_BUILD_COMMIT=$(git rev-parse HEAD) \
-XCSH_BUILD_BRANCH=$(git branch --show-current) \
+  XCSH_BUILD_BRANCH=$(git branch --show-current) \
   "${compose[@]}" up -d --build
 
 echo "[2/5] Verify the non-root runtime identity."
@@ -39,11 +39,12 @@ container_id=$("${compose[@]}" ps -q xcsh-dev)
   echo "ERROR: Compose did not return the xcsh container ID." >&2
   exit 1
 }
-docker inspect "$container_id" --format '{{json .HostConfig.CapDrop}}' | grep -Fq 'ALL'
-docker inspect "$container_id" --format '{{json .HostConfig.SecurityOpt}}' |
-  grep -Fq 'no-new-privileges:true'
-if docker inspect "$container_id" --format '{{range .Mounts}}{{println .Destination}}{{end}}' |
-  grep -Fxq /var/run/docker.sock; then
+container_cap_drop=$(docker inspect "$container_id" --format '{{json .HostConfig.CapDrop}}')
+grep -Fq 'ALL' <<<"$container_cap_drop"
+container_security_opts=$(docker inspect "$container_id" --format '{{json .HostConfig.SecurityOpt}}')
+grep -Fq 'no-new-privileges:true' <<<"$container_security_opts"
+container_mounts=$(docker inspect "$container_id" --format '{{range .Mounts}}{{println .Destination}}{{end}}')
+if grep -Fxq /var/run/docker.sock <<<"$container_mounts"; then
   echo "ERROR: The Docker socket must not be mounted." >&2
   exit 1
 fi

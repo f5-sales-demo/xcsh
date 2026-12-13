@@ -158,7 +158,12 @@ import type { RoutingMode, RoutingOutcome } from "../routing/types";
 import { deobfuscateAssistantContent, deobfuscateSessionContext, type SecretObfuscator } from "../secrets/obfuscator";
 import { createQuestionReply, parseQuestionReplies } from "../shared-interactions/async-answer";
 import { createAsyncQuestionItem } from "../shared-interactions/contract";
-import { type ConversationPlan, ConversationPlans, type PlanAction } from "../shared-interactions/conversation-plan";
+import {
+	type ConversationPlan,
+	ConversationPlans,
+	PLAN_ACTIONS,
+	type PlanAction,
+} from "../shared-interactions/conversation-plan";
 import { resolveThinkingLevelForModel, toReasoningEffort } from "../thinking";
 import type { ToolSession } from "../tools";
 import { wrapAsyncTool } from "../tools/async-tool";
@@ -216,6 +221,7 @@ import type {
 	SessionBranchPreview,
 	SessionContext,
 	SessionForkPreview,
+	SessionInfo,
 	SessionManager,
 	SessionNewPreview,
 } from "./session-manager";
@@ -229,7 +235,7 @@ import { UserInteractions } from "./user-interactions";
 export type AgentSessionEvent =
 	| AgentEvent
 	| { type: "plan_available"; plan: ConversationPlan }
-	| { type: "plan_resolved"; planId: string }
+	| { type: "plan_resolved"; planId: string; freshContext?: boolean }
 	| { type: "interaction"; event: import("./user-interactions").UserInteractionEvent }
 	| {
 			type: "interaction_snapshot";
@@ -267,8 +273,15 @@ export type AgentSessionEvent =
 			/** True when compaction was skipped for a benign reason (no model, no candidates, nothing to compact). */
 			skipped?: boolean;
 	  }
-	| { type: "auto_retry_start"; attempt: number; maxAttempts: number; delayMs: number; errorMessage: string }
-	| { type: "auto_retry_end"; success: boolean; attempt: number; finalError?: string }
+	| {
+			type: "auto_retry_start";
+			recoveryId?: string;
+			attempt: number;
+			maxAttempts: number;
+			delayMs: number;
+			errorMessage: string;
+	  }
+	| { type: "auto_retry_end"; recoveryId?: string; success: boolean; attempt: number; finalError?: string }
 	| { type: "retry_fallback_applied"; from: string; to: string; role: string }
 	| { type: "retry_fallback_succeeded"; model: string; role: string }
 	| { type: "ttsr_triggered"; rules: Rule[] }
@@ -612,9 +625,13 @@ export class AgentSession {
 	#blindfoldTaskIntent = new BlindfoldTaskIntent();
 	#herdrInteractions?: HerdrInteractionBridge;
 	readonly conversationPlans = new ConversationPlans();
-	#planMessageId = "";
 	#planDecisionInFlight = false;
+	#planWorkModel?: { model: Model; thinkingLevel?: ThinkingLevel };
+	#pendingPlanInputs = 0;
+	#planInputRevision = 0;
+	#settledPlan?: { turnId: number; inputRevision: number; messages: AgentMessage[] };
 	#publishedPlanId?: string;
+	#lastReviewedPlanTurnId?: number;
 	#turnPhase = new TurnPhaseController(event => this.#publishTurnPhase(event));
 	#terminalFocused = true;
 	#recaps: RecapService;
@@ -650,6 +667,8 @@ export class AgentSession {
 	// Retry state
 	#retryAbortController: AbortController | undefined = undefined;
 	#retryAttempt = 0;
+	#recoveryStatus?: import("@f5-sales-demo/pi-ai/utils/recovery").RecoveryStatus;
+	#boundedRecovery?: import("@f5-sales-demo/pi-ai/utils/recovery").RecoveryStatus;
 	#retryPromise: Promise<void> | undefined = undefined;
 	#retryResolve: (() => void) | undefined = undefined;
 	#activeRetryFallback: ActiveRetryFallbackState | undefined = undefined;
@@ -833,6 +852,18 @@ export class AgentSession {
 		this.#resolveToolPolicyForModel = config.resolveToolPolicyForModel;
 		this.#contextProfileCollector =
 			config.contextProfileCollector ?? new ContextProfileCollector(this.settings.get("context.loadingMode"));
+		this.agent.setRecoveryOptionsProvider?.(() => ({
+			...this.settings.getGroup("retry"),
+			scope: this.#taskDepth > 0 ? "internal" : "sampling",
+		}));
+		this.agent.setRecoveryRetryHandler?.(async message => {
+			if (!this.model || Object.keys(this.#getRetryFallbackChains()).length === 0) return;
+			const selector = formatRetryFallbackSelector(this.model, this.thinkingLevel);
+			if (message.recoveryFailure?.retryAt !== undefined)
+				this.#modelRegistry.suppressSelector(selector, message.recoveryFailure.retryAt);
+			else this.#noteRetryFallbackCooldown(selector, undefined, message.errorMessage ?? "");
+			await this.#tryRetryModelFallback(selector);
+		});
 		this.#validateRetryFallbackChains();
 		this.#toolRegistry = config.toolRegistry ?? new Map();
 		this.#transformContext = config.transformContext ?? (messages => messages);
@@ -883,9 +914,7 @@ export class AgentSession {
 			this.userInteractions.subscribe(event => {
 				this.sessionManager.appendCustomEntry("interaction-event", event);
 				void this.#emitSessionEvent({ type: "interaction", event });
-				this.#turnPhase.setOutstandingUserPrompts(
-					this.userInteractions.pending().filter(request => request.delivery !== "async").length,
-				);
+				if (event.interaction.delivery !== "async") this.#updateTurnAttention();
 			}),
 		);
 		const interactionEvents: import("./user-interactions").UserInteractionEvent[] = [];
@@ -965,15 +994,25 @@ export class AgentSession {
 	}
 	#restorePlanStateFromSession(): void {
 		this.conversationPlans.reset();
+		this.#planWorkModel = undefined;
 		for (const entry of this.sessionManager.getBranch()) {
+			if (entry.type === "mode_change" && entry.mode !== "plan") this.#planWorkModel = undefined;
 			if (entry.type !== "custom") continue;
+			if (entry.customType === "plan-work-model") {
+				const saved = entry.data as { provider: string; modelId: string; thinkingLevel?: ThinkingLevel };
+				const model = this.#modelRegistry.find(saved.provider, saved.modelId);
+				if (model) this.#planWorkModel = { model, thinkingLevel: saved.thinkingLevel };
+			}
 			if (entry.customType === "proposed-plan") this.conversationPlans.restore(entry.data as ConversationPlan);
 			if (entry.customType === "plan-decision") {
 				const decision = entry.data as { planId: string; action: PlanAction };
 				this.conversationPlans.decide(decision.planId, decision.action);
 			}
 		}
+		this.conversationPlans.invalidate();
 		this.#publishedPlanId = undefined;
+		this.#lastReviewedPlanTurnId = undefined;
+		this.#settledPlan = undefined;
 		this.#planModeState = this.sessionManager.buildSessionContext().mode === "plan" ? { enabled: true } : undefined;
 		this.#syncWaitingToolAvailability();
 	}
@@ -992,51 +1031,215 @@ export class AgentSession {
 			plan: this.conversationPlans.current,
 		});
 	}
+	isPlanReviewAvailable(planId: string): boolean {
+		return (
+			this.#publishedPlanId === planId &&
+			this.conversationPlans.current?.status === "pending" &&
+			!!this.#planModeState?.enabled &&
+			!this.isStreaming &&
+			!this.isSessionChanging &&
+			!this.isDisposing &&
+			!this.#planDecisionInFlight &&
+			this.#pendingPlanInputs === 0 &&
+			!this.agent.hasQueuedMessages()
+		);
+	}
+
+	#invalidatePlanReview(): void {
+		this.#planInputRevision++;
+		const superseded = this.#settledPlan;
+		this.#settledPlan = undefined;
+		if (superseded) this.#publishPlanReview(false, superseded.turnId, true);
+		const plan = this.#publishedPlanId;
+		this.#publishedPlanId = undefined;
+		if (!plan) return;
+		this.conversationPlans.invalidate();
+		void this.#emitSessionEvent({ type: "plan_resolved", planId: plan });
+	}
+
+	#publishSettledPlan(): void {
+		const settled = this.#settledPlan;
+		if (
+			!settled ||
+			this.isStreaming ||
+			this.isSessionChanging ||
+			this.isDisposing ||
+			this.#pendingPlanInputs > 0 ||
+			this.#postPromptTasksPromise
+		)
+			return;
+		this.#settledPlan = undefined;
+		if (
+			!this.#planModeState?.enabled ||
+			settled.turnId !== this.#turnPhase.current.turnId ||
+			settled.inputRevision !== this.#planInputRevision ||
+			this.#lastReviewedPlanTurnId === settled.turnId ||
+			this.agent.hasQueuedMessages()
+		) {
+			this.#publishPlanReview(false, settled.turnId, true);
+			return;
+		}
+
+		const previous = this.conversationPlans.current;
+		const reviewedMarkdown =
+			this.#lastReviewedPlanTurnId !== undefined && previous?.status === "resolved" ? previous.markdown : undefined;
+		for (let index = settled.messages.length - 1; index >= 0; index--) {
+			const message = settled.messages[index];
+			if (message.role === "user") break;
+			if (message.role !== "assistant" || message.stopReason === "error" || message.stopReason === "aborted")
+				continue;
+			const text = message.content
+				.filter(part => part.type === "text")
+				.map(part => part.text)
+				.join("\n");
+			const itemId = `${this.sessionId}:${crypto.randomUUID()}`;
+			const plan = this.conversationPlans.complete(itemId, text, reviewedMarkdown);
+			if (!plan) continue;
+			this.sessionManager.appendCustomEntry("proposed-plan", plan);
+			this.#publishedPlanId = plan.id;
+			this.#lastReviewedPlanTurnId = settled.turnId;
+			void this.#emitSessionEvent({ type: "plan_available", plan });
+			return;
+		}
+		this.#publishPlanReview(false, settled.turnId);
+	}
+
+	dismissPlanReview(planId: string): void {
+		if (this.isPlanReviewAvailable(planId)) this.#invalidatePlanReview();
+	}
+
 	async decidePlan(planId: string, action: PlanAction): Promise<{ accepted: boolean }> {
-		if (this.#planDecisionInFlight || !this.getPlanModeState()?.enabled || this.isSessionChanging)
+		if (!PLAN_ACTIONS.some(candidate => candidate.id === action) || !this.isPlanReviewAvailable(planId))
 			return { accepted: false };
-		const selected = this.conversationPlans.current;
-		const decision = this.conversationPlans.decide(planId, action);
-		if (!decision || !selected) return { accepted: false };
-		this.#planDecisionInFlight = true;
+		const selected = this.conversationPlans.current!;
+		const review = this.#publishedPlanId!;
 		const sourceSession = this.sessionId;
-		this.sessionManager.appendCustomEntry("plan-decision", { planId, action });
+		const sourceGeneration = this.#promptGeneration;
+		const planState = this.#planModeState;
+		const planModel = this.model;
+		const planEffort = this.thinkingLevel;
+		const workModel = this.#planWorkModel;
+		const assertCurrent = this.#sessionTransitions.checkpoint();
+		this.#planDecisionInFlight = true;
+		let admitted = false;
+		let freshDecisionJournaled = false;
 		try {
-			if (decision.freshContext) {
-				try {
-					if (!(await this.newSession())) {
-						this.conversationPlans.restore(selected);
-						this.sessionManager.appendCustomEntry("proposed-plan", selected);
-						void this.#emitSessionEvent({ type: "plan_available", plan: selected });
-						return { accepted: false };
-					}
-				} catch (error) {
-					if (this.sessionId === sourceSession) {
-						this.conversationPlans.restore(selected);
-						this.sessionManager.appendCustomEntry("proposed-plan", selected);
-						void this.#emitSessionEvent({ type: "plan_available", plan: selected });
-					}
-					throw error;
-				}
-			}
-			if (decision.mode === "plan") {
+			if (action === "stay") {
+				this.#consumePlanDecision(planId, action);
 				await this.#emitSessionEvent({ type: "plan_resolved", planId });
 				return { accepted: true };
 			}
-			await this.setPlanModeState(undefined);
-			this.sessionManager.appendModeChange("none");
-			await this.sendCustomMessage(
-				{ customType: "collaboration-mode", content: defaultModePrompt, display: false },
-				{ deliverAs: "nextTurn" },
+
+			await this.#restorePlanWorkModel();
+			assertCurrent();
+			const model = this.model;
+			if (!model || !(await this.#modelRegistry.getApiKey(model, this.sessionId)))
+				throw new Error("The work model needs valid credentials before plan implementation.");
+			assertCurrent();
+			if (sourceGeneration !== this.#promptGeneration) throw new Error("Plan implementation was interrupted.");
+
+			const approvedPlan: CustomMessage = {
+				role: "custom",
+				customType: "approved-plan",
+				content: `Approved plan:\n\n${selected.markdown}`,
+				contextOnly: true,
+				display: false,
+				attribution: "user",
+				timestamp: Date.now(),
+			};
+			const collaborationMode: CustomMessage = {
+				role: "custom",
+				customType: "collaboration-mode",
+				content: defaultModePrompt,
+				display: false,
+				attribution: "agent",
+				timestamp: Date.now(),
+			};
+
+			if (action === "fresh") {
+				const switched = await this.#newSession(
+					{ parentSession: this.sessionFile },
+					async () => {
+						// The transition invalidates pending actions before committing the switch.
+						this.conversationPlans.restore(selected);
+						this.#consumePlanDecision(planId, action);
+						freshDecisionJournaled = true;
+					},
+					undefined,
+					undefined,
+					[collaborationMode, approvedPlan],
+				);
+				if (!switched) throw new Error("The fresh session was cancelled.");
+				await this.#emitSessionEvent({ type: "plan_resolved", planId, freshContext: true });
+			} else {
+				await this.setPlanModeState(undefined);
+				assertCurrent();
+			}
+
+			const admission = Promise.withResolvers<boolean>();
+			const turn = this.#submitPrompt(
+				"Implement the plan.",
+				{ expandPromptTemplates: false },
+				{
+					messages: action === "fresh" ? [] : [approvedPlan],
+					admit: () => {
+						if (action === "implement") {
+							assertCurrent();
+							this.#consumePlanDecision(planId, action);
+							this.sessionManager.appendModeChange("none");
+							this.#planWorkModel = undefined;
+							void this.#emitSessionEvent({ type: "plan_resolved", planId });
+						}
+						admitted = true;
+						admission.resolve(true);
+					},
+				},
 			);
-			await this.#emitSessionEvent({ type: "plan_resolved", planId });
-			void this.prompt(decision.text!, { streamingBehavior: "followUp", expandPromptTemplates: false }).catch(
-				error => this.reportInteractionFailure(planId, error),
+			void turn.then(
+				() => admission.resolve(false),
+				error => {
+					if (admitted) this.reportInteractionFailure(planId, error);
+					else admission.reject(error);
+				},
 			);
+			if (!(await admission.promise)) throw new Error("Plan implementation was interrupted before submission.");
 			return { accepted: true };
+		} catch (error) {
+			// Keep a pre-admission failure retryable in the source session. The fresh
+			// destination already holds the approved plan if its first prompt fails.
+			if (
+				!admitted &&
+				this.sessionId === sourceSession &&
+				(sourceGeneration === this.#promptGeneration || freshDecisionJournaled) &&
+				!this.isSessionChanging &&
+				!this.isDisposing
+			) {
+				this.#planWorkModel = workModel;
+				try {
+					if (planModel && !modelsAreEqual(this.model, planModel))
+						await this.setModelTemporary(planModel, planEffort);
+					this.setThinkingLevel(planEffort);
+					await this.setPlanModeState(planState);
+				} catch (restoreError) {
+					this.reportInteractionFailure(planId, restoreError);
+				}
+				this.conversationPlans.restore(selected);
+				this.#publishedPlanId = review;
+				if (freshDecisionJournaled) this.sessionManager.appendCustomEntry("proposed-plan", selected);
+				this.#planDecisionInFlight = false;
+				void this.#emitSessionEvent({ type: "plan_available", plan: selected });
+			}
+			this.reportInteractionFailure(planId, error);
+			return { accepted: false };
 		} finally {
 			this.#planDecisionInFlight = false;
 		}
+	}
+
+	#consumePlanDecision(planId: string, action: PlanAction): void {
+		if (!this.conversationPlans.decide(planId, action)) throw new Error("The plan decision has been superseded.");
+		this.#publishedPlanId = undefined;
+		this.sessionManager.appendCustomEntry("plan-decision", { planId, action });
 	}
 	publishAsyncQuestions(
 		itemId: string,
@@ -1248,6 +1451,9 @@ export class AgentSession {
 	}
 
 	async #emitSessionEvent(event: AgentSessionEvent): Promise<Promise<unknown>[]> {
+		if (event.type === "plan_available" || event.type === "plan_resolved") {
+			this.#publishPlanReview(event.type === "plan_available", this.#turnPhase.current.turnId);
+		}
 		if (event.type === "message_update" || event.type === "turn_phase") {
 			this.#emit(event);
 			void this.#queueExtensionEvent(event);
@@ -1427,31 +1633,9 @@ export class AgentSession {
 			}
 			return;
 		}
-		if (event.type === "message_start" && event.message.role === "assistant")
-			this.#planMessageId = `${this.sessionId}:${crypto.randomUUID()}`;
-		if (
-			this.#planModeState?.enabled &&
-			event.type === "message_update" &&
-			event.assistantMessageEvent.type === "text_delta"
-		) {
-			const plan = this.conversationPlans.append(this.#planMessageId, event.assistantMessageEvent.delta);
-			if (plan) this.sessionManager.appendCustomEntry("proposed-plan", plan);
-		}
-		if (this.#planModeState?.enabled && event.type === "message_end" && event.message.role === "assistant") {
-			const text = event.message.content
-				.filter(part => part.type === "text")
-				.map(part => part.text)
-				.join("\n");
-			const plan = this.conversationPlans.complete(this.#planMessageId, text);
-			if (plan) this.sessionManager.appendCustomEntry("proposed-plan", plan);
-		}
-		if (event.type === "agent_end") {
-			const plan = this.conversationPlans.current;
-			if (this.#planModeState?.enabled && plan?.status === "pending" && plan.id !== this.#publishedPlanId) {
-				this.#publishedPlanId = plan.id;
-				void this.#emitSessionEvent({ type: "plan_available", plan });
-			}
-		}
+		const eventTurnId = this.#turnPhase.current.turnId;
+		const eventGeneration = this.#promptGeneration;
+		const planInputRevision = this.#planInputRevision;
 		// Capture synchronously before extension/subscriber awaits or a later reused call ID.
 		const toolExecution =
 			event.type === "message_end" && event.message.role === "toolResult"
@@ -1485,6 +1669,7 @@ export class AgentSession {
 			}
 		}
 		if (event.type === "agent_start") {
+			this.#invalidatePlanReview();
 			this.#turnPhase.startAgentLoop();
 		} else if (event.type === "turn_start") {
 			this.#turnPhase.startModelTurn();
@@ -1564,6 +1749,40 @@ export class AgentSession {
 		const pendingCitationDelta = this.#pendingCitationDelta;
 		this.#pendingCitationDelta = undefined;
 		if (pendingCitationDelta) await this.#emitSessionEvent(pendingCitationDelta);
+		if (event.type === "recovery_status") {
+			const status = event.status;
+			this.#recoveryStatus = status.phase === "waiting" ? status : undefined;
+			if (status.phase === "completed" && this.#activeRetryFallback && this.model)
+				await this.#emitSessionEvent({
+					type: "retry_fallback_succeeded",
+					model: formatRetryFallbackSelector(this.model, this.thinkingLevel),
+					role: this.#activeRetryFallback.role,
+				});
+			if (status.phase === "waiting" && status.limit !== undefined) {
+				this.#boundedRecovery = status;
+				await this.#emitSessionEvent({
+					type: "auto_retry_start",
+					recoveryId: status.id,
+					attempt: status.attempt,
+					maxAttempts: status.limit,
+					delayMs: Math.max(0, (status.retryAt ?? Date.now()) - Date.now()),
+					errorMessage: status.reason ?? "Response stream interrupted",
+				});
+			} else if (
+				["completed", "exhausted", "interrupted", "blocked"].includes(status.phase) &&
+				this.#boundedRecovery?.id === status.id
+			) {
+				const prior = this.#boundedRecovery;
+				this.#boundedRecovery = undefined;
+				await this.#emitSessionEvent({
+					type: "auto_retry_end",
+					recoveryId: status.id,
+					success: status.phase === "completed",
+					attempt: prior.attempt,
+					finalError: status.reason,
+				});
+			}
+		}
 		const turnSettlementListeners = await this.#emitSessionEvent(displayEvent);
 
 		// `agent_end` is the provider-neutral completion boundary. Settle only
@@ -1576,13 +1795,23 @@ export class AgentSession {
 				.reverse()
 				.find((message): message is AssistantMessage => message.role === "assistant");
 			const settle = () => {
+				if (eventTurnId !== this.#turnPhase.current.turnId) return;
+				if (
+					eventGeneration === this.#promptGeneration &&
+					this.#planModeState?.enabled &&
+					lastAssistant?.stopReason === "stop" &&
+					!this.#handoffAbortController
+				) {
+					this.#settledPlan = { turnId: eventTurnId, inputRevision: planInputRevision, messages: event.messages };
+				}
 				this.#turnPhase.settle(
 					lastAssistant?.stopReason === "aborted"
 						? "aborted"
-						: lastAssistant?.stopReason === "error"
-							? "error"
-							: "stop",
+						: lastAssistant?.stopReason === "stop"
+							? "stop"
+							: "error",
 				);
+				if (this.#settledPlan) void this.agent.waitForIdle().then(() => this.#publishSettledPlan());
 			};
 			if (turnSettlementListeners.length === 0) {
 				settle();
@@ -1900,7 +2129,7 @@ export class AgentSession {
 			}
 
 			// Check for retryable errors first (overloaded, rate limit, server errors)
-			if (this.#isRetryableError(msg)) {
+			if (!msg.recoveryId && this.#isRetryableError(msg)) {
 				const didRetry = await this.#handleRetryableError(msg);
 				if (didRetry) return; // Retry was initiated, don't proceed to compaction
 			}
@@ -1976,6 +2205,7 @@ export class AgentSession {
 				this.#postPromptTaskIds.delete(taskId);
 				if (this.#postPromptTaskIds.size === 0) {
 					this.#resolvePostPromptTasks();
+					this.#publishSettledPlan();
 				}
 			});
 	}
@@ -2091,7 +2321,12 @@ export class AgentSession {
 			),
 		);
 		if (!discovery || discovery.stale || discovery.status !== "ok") {
-			return { applied: false, roles: currentRoles, missingModels: [`${profileId}:authoritative-inventory`] };
+			return {
+				applied: false,
+				roles: currentRoles,
+				resolvedRoles: {},
+				missingModels: [`${profileId}:authoritative-inventory`],
+			};
 		}
 		return applySubscriptionProfileRoles(
 			profileId,
@@ -2102,7 +2337,10 @@ export class AgentSession {
 
 	public async applyRoutingProfile(
 		profileId: import("../routing/subscription-profiles").SubscriptionProfileId,
-		reviewedRoles?: Readonly<Record<string, string>>,
+		reviewed?: Pick<
+			import("../routing/subscription-profiles").ApplySubscriptionProfileResult,
+			"roles" | "resolvedRoles"
+		>,
 		isReviewedTargetCurrent?: () => boolean,
 	): Promise<{ applied: boolean; missingModels: string[] }> {
 		const resolved = await this.prepareRoutingProfile(profileId);
@@ -2111,9 +2349,12 @@ export class AgentSession {
 				"Routing profile reviewed target changed. Open the profile again to review its current state.",
 			);
 		if (!resolved.applied) return { applied: false, missingModels: resolved.missingModels };
-		if (reviewedRoles) {
-			if (!isDeepStrictEqual(reviewedRoles, resolved.roles))
-				throw new Error("Routing profile proposal changed. Review the current role assignments again.");
+		if (
+			reviewed &&
+			(!isDeepStrictEqual(reviewed.roles, resolved.roles) ||
+				!isDeepStrictEqual(reviewed.resolvedRoles, resolved.resolvedRoles))
+		) {
+			throw new Error("Routing profile proposal changed. Review the current role assignments again.");
 		}
 		const currentRoles = Object.fromEntries(
 			Object.entries(this.settings.inspectScopes("modelRoles").userValue ?? {}).filter(
@@ -2876,8 +3117,36 @@ export class AgentSession {
 		}
 	}
 
+	#publishPlanReview(open: boolean, turnId: number, superseded?: boolean): void {
+		const event = { type: "plan_review" as const, turnId, open, superseded };
+		const emit = async () => {
+			await this.#extensionRunner?.emit(event);
+		};
+		const queued = this.#queuedExtensionEvents.then(emit, emit);
+		this.#queuedExtensionEvents = queued.catch(() => {});
+	}
+
+	#updateTurnAttention(): void {
+		const previous = this.#turnPhase.current;
+		const pending = this.userInteractions.pending().filter(request => request.delivery !== "async");
+		this.#turnPhase.setOutstandingUserPrompts(pending.length);
+		if (previous.phase === this.#turnPhase.current.phase) this.#publishTurnPhase(previous);
+	}
+
 	#publishTurnPhase(event: TurnPhaseEvent): void {
-		void this.#emitSessionEvent(event);
+		const waiting = this.userInteractions.pending().filter(request => request.delivery !== "async");
+		void this.#emitSessionEvent({
+			...event,
+			mode: this.#planModeState?.enabled ? "plan" : "default",
+			...(waiting.length > 0
+				? {
+						attentionReason: waiting.some(request => request.attentionReason === "approval")
+							? "approval"
+							: "question",
+					}
+				: {}),
+			...(this.#settledPlan?.turnId === event.turnId ? { planReviewPending: true } : {}),
+		});
 	}
 
 	notifyUserPrompt(type: "start" | "end", kind: UserPromptKind): void {
@@ -3069,6 +3338,7 @@ export class AgentSession {
 		}
 		this.#beforeDisposeHooks.clear();
 		this.#recaps.dispose();
+		this.#cancelStartupModel?.();
 		this.#beforeUserInputHooks.clear();
 		await this.abort();
 		await this.#sessionTransitions.waitForIdle();
@@ -3192,7 +3462,7 @@ export class AgentSession {
 
 	/** Current retry attempt (0 if not retrying) */
 	get retryAttempt(): number {
-		return this.#retryAttempt;
+		return this.#recoveryStatus?.attempt ?? this.#retryAttempt;
 	}
 
 	#toolAllowed(name: string): boolean {
@@ -3377,6 +3647,14 @@ export class AgentSession {
 		if (this.settings.get("context.loadingMode") === "progressive") {
 			this.sessionManager.appendToolSelection(validToolNames);
 		}
+	}
+
+	/** Make Bash available for the next call when the session permits it. */
+	async enablePythonBashFallback(bash: AgentTool): Promise<void> {
+		if (this.isDisposing || !this.#toolAllowed("bash") || !this.#toolAllowed("python")) return;
+		if (!this.#toolRegistry.has("bash")) this.#toolRegistry.set("bash", bash);
+		this.#discoverableToolSearchIndex = null;
+		await this.#applyActiveToolsByName([...this.getActiveToolNames().filter(name => name !== "python"), "bash"]);
 	}
 
 	/**
@@ -3608,6 +3886,38 @@ export class AgentSession {
 		return this.#planModeState;
 	}
 
+	async applyPlanModeModel(): Promise<void> {
+		if (this.#planWorkModel || !this.model) return;
+		const resolved = this.resolveRoleModelWithThinking("plan");
+		if (!resolved.model) return;
+		const work = { model: this.model, thinkingLevel: this.thinkingLevel };
+		const effort = resolved.explicitThinkingLevel ? resolved.thinkingLevel : undefined;
+		if (!modelsAreEqual(work.model, resolved.model)) await this.setModelTemporary(resolved.model, effort);
+		else if (effort) this.setThinkingLevel(effort);
+		this.#planWorkModel = work;
+		this.sessionManager.appendCustomEntry("plan-work-model", {
+			provider: work.model.provider,
+			modelId: work.model.id,
+			thinkingLevel: work.thinkingLevel,
+		});
+	}
+
+	async #restorePlanWorkModel(): Promise<void> {
+		const work = this.#planWorkModel;
+		if (!work) return;
+		if (!modelsAreEqual(this.model, work.model)) await this.setModelTemporary(work.model, work.thinkingLevel);
+		this.setThinkingLevel(work.thinkingLevel);
+	}
+
+	async leavePlanMode(paused = false): Promise<void> {
+		if (this.#planDecisionInFlight) throw new AgentBusyError();
+		await this.#restorePlanWorkModel();
+		await this.setPlanModeState(undefined);
+		this.sessionManager.appendModeChange(paused ? "plan_paused" : "none");
+		this.#planWorkModel = undefined;
+		this.#invalidatePlanReview();
+	}
+
 	async setPlanModeState(state: PlanModeState | undefined): Promise<void> {
 		this.#planModeState = state;
 		this.#syncWaitingToolAvailability();
@@ -3728,6 +4038,23 @@ export class AgentSession {
 	 * @throws Error if no model selected or no API key available (when not streaming)
 	 */
 	async prompt(text: string, options?: PromptOptions): Promise<void> {
+		if (!this.#planModeState?.enabled) return this.#submitPrompt(text, options);
+		this.#pendingPlanInputs++;
+		try {
+			await this.#submitPrompt(text, options);
+		} finally {
+			this.#pendingPlanInputs--;
+			this.#publishSettledPlan();
+		}
+	}
+
+	async #submitPrompt(
+		text: string,
+		options?: PromptOptions,
+		reviewed?: { messages: CustomMessage[]; admit: () => void },
+	): Promise<void> {
+		if (this.#planDecisionInFlight && !reviewed) throw new AgentBusyError();
+		if (!reviewed) this.#invalidatePlanReview();
 		this.agent.anthropicControls = resolveAnthropicSessionControls(
 			{
 				thinkingDisplay: this.settings.get("anthropic.thinkingDisplay"),
@@ -3812,16 +4139,18 @@ export class AgentSession {
 						timestamp: Date.now(),
 					}
 				: { role: "user" as const, content: userContent, attribution: promptAttribution, timestamp: Date.now() };
+			if (this.#startupModel) await this.#startupModel;
+			if (!this.#isPromptCurrent(generation)) return;
 			if (message.role === "user") await this.#prepareUserInput(message, options?.userTaskText);
 
-			await this.#maybeRestoreRetryFallbackPrimary();
+			if (!reviewed) await this.#maybeRestoreRetryFallbackPrimary();
 			if (!this.#isPromptCurrent(generation)) return;
 
-			const delegationOutput = await this.#evaluateAndApplyRouting(
-				expandedText,
-				options?.images ? options.images.length > 0 : false,
-				{ signal: options?.signal },
-			);
+			const delegationOutput = reviewed
+				? undefined
+				: await this.#evaluateAndApplyRouting(expandedText, options?.images ? options.images.length > 0 : false, {
+						signal: options?.signal,
+					});
 			if (!this.#isPromptCurrent(generation)) return;
 			if (delegationOutput) {
 				expandedText += delegationOutput;
@@ -3836,7 +4165,11 @@ export class AgentSession {
 				}
 			}
 
-			await this.#promptWithMessage(message, expandedText, options);
+			await this.#promptWithMessage(
+				message,
+				expandedText,
+				reviewed ? { ...options, prependMessages: reviewed.messages, beforeAdmission: reviewed.admit } : options,
+			);
 		});
 	}
 
@@ -4152,7 +4485,43 @@ export class AgentSession {
 		return () => lifecycleCurrent() && this.sessionId === sessionId;
 	}
 
+	#startupModel?: Promise<void>;
+	#cancelStartupModel?: () => void;
+
+	get startupModelReady(): Promise<void> | undefined {
+		return this.#startupModel;
+	}
+
+	prepareStartupModel(
+		ready: Promise<void>,
+		resolveModel: (isCurrent: () => boolean) => Promise<Model | undefined>,
+		thinking?: ThinkingLevel,
+	): void {
+		const current = this.#modelChangeGuard();
+		const cancelled = Promise.withResolvers<void>();
+		this.#cancelStartupModel = cancelled.resolve;
+		const work = ready
+			.then(async () => {
+				if (!current()) return;
+				const model = await resolveModel(current);
+				if (!model || !current() || model === this.model) return;
+				await this.#setModelWithProviderSessionReset(model, this.modelResolutionSource, current);
+				if (!current()) return;
+				this.setThinkingLevel(resolveThinkingLevelForModel(model, thinking));
+				this.sessionManager.appendModelChange(`${model.provider}/${model.id}`);
+			})
+			.catch(error => logger.debug("Startup model discovery failed", { error: String(error) }));
+		const pending = Promise.race([work, cancelled.promise]).finally(() => {
+			if (this.#startupModel === pending) {
+				this.#startupModel = undefined;
+				this.#cancelStartupModel = undefined;
+			}
+		});
+		this.#startupModel = pending;
+	}
+
 	#modelChangeGuard(cancelOnAbort = false): () => boolean {
+		this.#cancelStartupModel?.();
 		const revision = ++this.#modelChangeRevision;
 		const configurationCurrent = this.#configurationGuard();
 		const generation = this.#promptGeneration;
@@ -4172,6 +4541,7 @@ export class AgentSession {
 		options?: Pick<PromptOptions, "toolChoice" | "images" | "skipCompactionCheck" | "serverTools"> & {
 			prependMessages?: AgentMessage[];
 			skipPostPromptRecoveryWait?: boolean;
+			beforeAdmission?: () => void;
 		},
 	): Promise<void> {
 		if (!currentContextExecution()) {
@@ -4181,6 +4551,7 @@ export class AgentSession {
 			);
 		}
 		this.#sessionTransitions.assertAvailable();
+		if (this.#planDecisionInFlight && !options?.beforeAdmission) throw new AgentBusyError();
 		this.#promptInFlightCount++;
 		this.#turnPhase.startTurn();
 		const phaseTurnId = this.#turnPhase.current.turnId;
@@ -4366,7 +4737,16 @@ export class AgentSession {
 					: undefined;
 			agentLoopStarted = true;
 			await logger.ttftAttr("ttft.agent-loop-total", () =>
-				this.#promptAgentWithIdleRetry(messages, agentPromptOptions),
+				this.#promptAgentWithIdleRetry(
+					messages,
+					agentPromptOptions,
+					options?.beforeAdmission
+						? () => {
+								if (!this.#isPromptCurrent(generation)) throw new Error("Plan implementation was superseded.");
+								options.beforeAdmission?.();
+							}
+						: undefined,
+				),
 			);
 			if (!options?.skipPostPromptRecoveryWait) {
 				await this.#waitForPostPromptRecovery();
@@ -4401,6 +4781,7 @@ export class AgentSession {
 				this.#turnPhase.settle("aborted");
 			if (generation === this.#promptGeneration) {
 				this.#promptInFlightCount = Math.max(0, this.#promptInFlightCount - 1);
+				this.#publishSettledPlan();
 			}
 			this.#recaps.refresh();
 		}
@@ -4603,40 +4984,33 @@ export class AgentSession {
 	 * Internal: Queue a steering message (already expanded, no extension command check).
 	 */
 	async #queueSteer(text: string, images?: ImageContent[]): Promise<void> {
-		const displayText = text || (images && images.length > 0 ? "[Image]" : "");
-		const content: (TextContent | ImageContent)[] = [{ type: "text", text }];
-		if (images && images.length > 0) {
-			content.push(...images);
-		}
-		const message = {
-			role: "user" as const,
-			content,
-			attribution: "user" as const,
-			timestamp: Date.now(),
-		};
-		await this.#prepareUserInput(message);
-		this.#steeringMessages.push(displayText);
-		this.agent.steer(message);
+		await this.#queueUserMessage("steer", text, images);
 	}
 
-	/**
-	 * Internal: Queue a follow-up message (already expanded, no extension command check).
-	 */
 	async #queueFollowUp(text: string, images?: ImageContent[]): Promise<void> {
-		const displayText = text || (images && images.length > 0 ? "[Image]" : "");
-		const content: (TextContent | ImageContent)[] = [{ type: "text", text }];
-		if (images && images.length > 0) {
-			content.push(...images);
+		await this.#queueUserMessage("followUp", text, images);
+	}
+
+	async #queueUserMessage(delivery: "steer" | "followUp", text: string, images?: ImageContent[]): Promise<void> {
+		if (this.#planDecisionInFlight) throw new AgentBusyError();
+		this.#invalidatePlanReview();
+		this.#pendingPlanInputs++;
+		try {
+			const displayText = text || (images && images.length > 0 ? "[Image]" : "");
+			const content: (TextContent | ImageContent)[] = [{ type: "text", text }, ...(images ?? [])];
+			const message = {
+				role: "user" as const,
+				content,
+				attribution: "user" as const,
+				timestamp: Date.now(),
+			};
+			await this.#prepareUserInput(message);
+			(delivery === "steer" ? this.#steeringMessages : this.#followUpMessages).push(displayText);
+			this.agent[delivery](message);
+		} finally {
+			this.#pendingPlanInputs--;
+			this.#publishSettledPlan();
 		}
-		const message = {
-			role: "user" as const,
-			content,
-			attribution: "user" as const,
-			timestamp: Date.now(),
-		};
-		await this.#prepareUserInput(message);
-		this.#followUpMessages.push(displayText);
-		this.agent.followUp(message);
 	}
 
 	queueDeferredMessage(message: CustomMessage): void {
@@ -4925,12 +5299,17 @@ export class AgentSession {
 	 * Clear queued messages and return them.
 	 * Useful for restoring to editor when user aborts.
 	 */
-	clearQueue(): { steering: string[]; followUp: string[] } {
-		const steering = [...this.#steeringMessages];
-		const followUp = [...this.#followUpMessages];
-		this.#steeringMessages = [];
-		this.#followUpMessages = [];
-		this.agent.clearAllQueues();
+	clearQueue(options?: { keepQuestionReplies?: boolean }): { steering: string[]; followUp: string[] } {
+		const keepReply = (text: string) => options?.keepQuestionReplies === true && Boolean(parseQuestionReplies(text));
+		const steering = this.#steeringMessages.filter(text => !keepReply(text));
+		const followUp = this.#followUpMessages.filter(text => !keepReply(text));
+		this.#steeringMessages = this.#steeringMessages.filter(keepReply);
+		this.#followUpMessages = this.#followUpMessages.filter(keepReply);
+		this.agent.clearAllQueues(
+			options?.keepQuestionReplies
+				? message => message.role === "user" && keepReply(this.#getUserMessageText(message))
+				: undefined,
+		);
 		return { steering, followUp };
 	}
 
@@ -5085,6 +5464,7 @@ export class AgentSession {
 	 * Abort current operation and wait for agent to become idle.
 	 */
 	async abort(): Promise<void> {
+		this.#invalidatePlanReview();
 		this.userInteractions.cancelAll("interrupted");
 		this.abortRetry();
 		this.#promptGeneration++;
@@ -5144,6 +5524,7 @@ export class AgentSession {
 		prepare?: () => Promise<void>,
 		preview?: SessionNewPreview,
 		scope?: SessionTransitionScope,
+		initialMessages: CustomMessage[] = [],
 	): Promise<boolean> {
 		if (preview) this.sessionManager.validateNewSessionPreview(preview, options);
 		const assertCurrent = this.#sessionTransitions.checkpoint(scope);
@@ -5184,6 +5565,19 @@ export class AgentSession {
 			if (this.model) this.sessionManager.appendModelChange(`${this.model.provider}/${this.model.id}`);
 			this.sessionManager.appendThinkingLevelChange(this.thinkingLevel);
 			this.sessionManager.appendServiceTierChange(this.serviceTier ?? null);
+			for (const message of initialMessages) {
+				this.sessionManager.appendCustomMessageEntry(
+					message.customType,
+					message.content,
+					message.display,
+					message.details,
+					message.attribution,
+					message.timestamp,
+					message.presentation,
+					message.contextOnly,
+				);
+			}
+			this.agent.replaceMessages(initialMessages);
 			this.#reconnectToAgent();
 
 			// Emit session_switch event with reason "new" to hooks
@@ -6990,6 +7384,8 @@ export class AgentSession {
 	 */
 	#isRetryableError(message: AssistantMessage): boolean {
 		if (message.interruption || message.stopReason !== "error" || !message.errorMessage) return false;
+		if (message.providerFailureCode === "policy_violation" || message.providerFailureCode === "insufficient_credits")
+			return false;
 
 		// Context overflow is handled by compaction, not retry
 		const contextWindow = this.model ? getModelEffectiveContextWindow(this.model) : 0;
@@ -7411,6 +7807,10 @@ export class AgentSession {
 	 * Cancel in-progress retry.
 	 */
 	abortRetry(): void {
+		if (this.#recoveryStatus) {
+			this.#promptGeneration++;
+			this.agent.abort();
+		}
 		this.#retryAbortController?.abort();
 		// Note: _retryAttempt is reset in the catch block of _autoRetry
 		this.#resolveRetry();
@@ -7419,6 +7819,7 @@ export class AgentSession {
 	async #promptAgentWithIdleRetry(
 		messages: AgentMessage[],
 		options?: { toolChoice?: ToolChoice; serverTools?: Record<string, unknown>[] },
+		beforeAdmission?: () => void,
 	): Promise<void> {
 		const deadline = Date.now() + 30_000;
 		for (;;) {
@@ -7428,7 +7829,10 @@ export class AgentSession {
 				}
 				// Agent.prompt acquires its streaming flag synchronously. A busy retry
 				// must leave the admitted turn's snapshot intact until it settles.
-				if (!this.agent.state.isStreaming) this.#realtimeContext.beginTurn(this.sessionId);
+				if (!this.agent.state.isStreaming) {
+					this.#realtimeContext.beginTurn(this.sessionId);
+					beforeAdmission?.();
+				}
 				await this.agent.prompt(messages, options);
 				return;
 			} catch (err) {
@@ -7445,7 +7849,7 @@ export class AgentSession {
 
 	/** Whether auto-retry is currently in progress */
 	get isRetrying(): boolean {
-		return this.#retryPromise !== undefined;
+		return this.#recoveryStatus !== undefined || this.#retryPromise !== undefined;
 	}
 
 	/** Whether auto-retry is enabled */
@@ -7458,6 +7862,7 @@ export class AgentSession {
 	 */
 	setAutoRetryEnabled(enabled: boolean): void {
 		this.settings.set("retry.enabled", enabled);
+		if (!enabled) this.abortRetry();
 	}
 
 	// =========================================================================
@@ -7767,7 +8172,7 @@ export class AgentSession {
 	 * Listeners are preserved and will continue receiving events.
 	 * @returns true if switch completed, false if cancelled by hook
 	 */
-	async switchSession(sessionPath: string): Promise<boolean> {
+	async switchSession(sessionPath: string, expected?: Pick<SessionInfo, "id" | "fileIdentity">): Promise<boolean> {
 		const assertCurrent = this.#sessionTransitions.checkpoint();
 		const previousSessionFile = this.sessionManager.getSessionFile();
 		const switchingToDifferentSession = previousSessionFile
@@ -7819,7 +8224,7 @@ export class AgentSession {
 			this.#scheduledHiddenNextTurnGeneration = undefined;
 
 			try {
-				await this.sessionManager.setSessionFile(sessionPath);
+				await this.sessionManager.setSessionFile(sessionPath, expected);
 				this.agent.sessionId = this.sessionManager.getSessionId();
 				this.#restorePlanStateFromSession();
 				this.#restoreInteractionStateFromSession();

@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 # ruff: noqa: PT009
+import json
+import shutil
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -14,22 +18,76 @@ def job_block(workflow: str, job: str, next_job: str | None) -> str:
 
 
 class ContainerWorkflowContractTests(unittest.TestCase):
+    def test_plugin_inventory_compares_pinned_names_and_versions(self) -> None:
+        jq = shutil.which("jq")
+        self.assertIsNotNone(jq)
+        assert jq is not None
+        plugins = [{"name": f"plugin-{n}", "version": "1.0.0"} for n in range(24)]
+        entries = {p["name"] + "@test": [{"version": p["version"]}] for p in plugins}
+        listed = [
+            {"id": name, "entries": versions} for name, versions in entries.items()
+        ]
+        first_id = next(iter(entries))
+        with tempfile.TemporaryDirectory() as directory:
+            catalog = Path(directory) / "catalog.json"
+            registry = Path(directory) / "registry.json"
+            catalog.write_text(json.dumps({"name": "test", "plugins": plugins}))
+            command = [
+                jq,
+                "-e",
+                "--slurpfile",
+                "catalog",
+                str(catalog),
+                "--slurpfile",
+                "registry",
+                str(registry),
+                "-f",
+                str(ROOT / "scripts/container/verify-plugin-inventory.jq"),
+            ]
+            for installed, visible, expected in (
+                (entries, listed[::-1], True),
+                (dict(list(entries.items())[1:]), listed, False),
+                (entries, [*listed[1:], listed[1]], False),
+                (
+                    entries,
+                    [
+                        *listed[1:],
+                        {"id": first_id, "entries": [{"version": "2.0.0"}]},
+                    ],
+                    False,
+                ),
+                ({**entries, first_id: [{"version": "2.0.0"}]}, listed, False),
+            ):
+                registry.write_text(json.dumps({"version": 2, "plugins": installed}))
+                result = subprocess.run(  # noqa: S603 - resolved jq executable and fixture paths
+                    command,
+                    input=json.dumps({"marketplace": visible}),
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode == 0, expected, result.stderr)
+
     def test_rustup_downloads_are_immutable_and_verified_before_execution(self) -> None:
         for name in ("Dockerfile.alpine", "Dockerfile.debian"):
             with self.subTest(dockerfile=name):
                 dockerfile = (ROOT / name).read_text(encoding="utf-8")
-                self.assertIn("ARG RUSTUP_VERSION=1.28.2", dockerfile)
+                self.assertIn("ARG RUSTUP_VERSION", dockerfile)
+                self.assertIn(
+                    "COPY --from=tools /opt/toolchain-selection.json", dockerfile
+                )
+                self.assertIn("RUSTUP_VERSION=$(jq -er .rustup", dockerfile)
                 self.assertIn(
                     "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/${rust_host}/rustup-init",
                     dockerfile,
                 )
                 self.assertNotIn("rustup/dist/", dockerfile)
                 self.assertIn(
-                    "ARG RUSTUP_INIT_AMD64_SHA256=20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c",
+                    '.assets.rustup["x86_64-unknown-linux-gnu"].sha256',
                     dockerfile,
                 )
                 self.assertIn(
-                    "ARG RUSTUP_INIT_ARM64_SHA256=e3853c5a252fca15252d07cb23a1bdd9377a8c6f3efa01531109281ae47f841c",
+                    '.assets.rustup["aarch64-unknown-linux-gnu"].sha256',
                     dockerfile,
                 )
                 download = dockerfile.index("--output /tmp/rustup-init")
@@ -40,7 +98,8 @@ class ContainerWorkflowContractTests(unittest.TestCase):
                 execute = dockerfile.index("/tmp/rustup-init -y", download)  # noqa: S108 - source text only
                 self.assertLess(verify, execute)
                 self.assertIn("Unsupported TARGETARCH for Rust", dockerfile)
-                self.assertIn("ARG RUST_TOOLCHAIN=nightly-2026-09-03", dockerfile)
+                self.assertIn("RUST_TOOLCHAIN=$(jq -er .rust", dockerfile)
+                self.assertNotIn("nightly-", dockerfile)
 
     def test_npm_prepack_discovery_receives_authenticated_github_input(self) -> None:
         for name, step in (
@@ -64,6 +123,26 @@ class ContainerWorkflowContractTests(unittest.TestCase):
         self.assertIn("GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}", workflow)
         self.assertEqual(workflow.count("github_token=${{ secrets.GITHUB_TOKEN }}"), 2)
 
+    def test_release_toolchain_selection_is_mounted_from_file(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        for job, next_job in (
+            ("publish-ghcr-amd64", "publish-ghcr-arm64"),
+            ("publish-ghcr-arm64", "publish-ghcr"),
+        ):
+            with self.subTest(job=job):
+                block = job_block(workflow, job, next_job)
+                self.assertIn(
+                    "          secret-files: |\n"
+                    "            toolchain_selection=${{ env.XCSH_TOOLCHAIN_SELECTION }}",
+                    block,
+                )
+                self.assertIn(
+                    "          secrets: |\n"
+                    "            github_token=${{ secrets.GITHUB_TOKEN }}\n"
+                    "          secret-files:",
+                    block,
+                )
+
     def test_native_builds_publish_digest_receipts_before_manifest_merge(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
         amd64 = job_block(workflow, "publish-ghcr-amd64", "publish-ghcr-arm64")
@@ -77,6 +156,11 @@ class ContainerWorkflowContractTests(unittest.TestCase):
         self.assertIn("platforms: linux/arm64", arm64)
         self.assertIn("EXPECTED_MACHINE: aarch64", arm64)
         for block in (amd64, arm64):
+            self.assertIn("needs: [toolchains, container-test]", block)
+            self.assertIn("uses: $/.github/actions/setup-toolchains", block)
+            self.assertIn(
+                "toolchain_selection=${{ env.XCSH_TOOLCHAIN_SELECTION }}", block
+            )
             self.assertIn("push-by-digest=true", block)
             self.assertIn("provenance: mode=max", block)
             self.assertIn("sbom: true", block)

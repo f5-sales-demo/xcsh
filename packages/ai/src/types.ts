@@ -146,6 +146,9 @@ export type KnownProvider =
 	| "synthetic"
 	| "cloudflare-ai-gateway"
 	| "huggingface"
+	| "abliteration"
+	| "abliteration-responses"
+	| "abliteration-messages"
 	| "litellm"
 	| "moonshot"
 	| "nvidia"
@@ -216,6 +219,8 @@ export interface DeferredHandle {
 export interface AnthropicRequestControls {
 	thinkingDisplay?: "summarized" | "omitted";
 	anthropicPrefixMismatchBehavior?: "drop_block" | "error";
+	/** Enable provider-side web fetch on the Abliteration Messages route. */
+	abliterationWebFetch?: { maxUses?: number };
 	outputFormat?: { type: "json_schema"; schema: Record<string, unknown> };
 	taskBudget?: { type: "tokens"; total: number; remaining?: number };
 	contextManagement?: { edits: Record<string, unknown>[] };
@@ -250,6 +255,10 @@ export interface StreamOptions extends AnthropicRequestControls {
 	liveSteering?: LiveSteering;
 	fetch?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 	maxRetries?: number;
+	/** Sampling-scoped state shared by request adapters and the agent continuation loop. */
+	recovery?: import("./utils/recovery").RecoveryState;
+	recoveryOptions?: import("./utils/recovery").RecoveryOptions;
+	onRecoveryStatus?: (status: import("./utils/recovery").RecoveryStatus) => void;
 	promptCache?: { mode: "implicit" | "explicit"; ttl?: "30m" };
 	temperature?: number;
 	topP?: number;
@@ -275,7 +284,8 @@ export interface StreamOptions extends AnthropicRequestControls {
 	 * If the server's requested delay exceeds this value, the request fails immediately
 	 * with an error containing the requested delay, allowing higher-level retry logic
 	 * to handle it with user visibility.
-	 * Default: 60000 (60 seconds). Set to 0 to disable the cap.
+	 * Unset and zero leave server deadlines uncapped. An explicit positive cap
+	 * terminates recovery when the requested delay exceeds it.
 	 */
 	maxRetryDelayMs?: number;
 	/**
@@ -493,6 +503,9 @@ export interface DeveloperMessage {
 }
 
 export interface AssistantMessage {
+	recoveryFailure?: import("./utils/recovery").RecoveryFailure;
+	/** Identifies a sampling whose recovery has already been handled. */
+	recoveryId?: string;
 	/** Completed content retained after a typed transport interruption. */
 	interruption?: {
 		transport: "sse" | "websocket";

@@ -24,11 +24,7 @@ describe("signed Anthropic compaction persistence", () => {
 			},
 		});
 		const messages = convertToLlm(manager.buildSessionContext().messages);
-		const params = convertAnthropicMessages(
-			messages,
-			getBundledModel("anthropic", "claude-sonnet-5-5") as any,
-			false,
-		);
+		const params = convertAnthropicMessages(messages, getBundledModel("anthropic", "claude-sonnet-5-5") as any);
 		expect(params[0].role).toBe("assistant");
 		expect(params[0].content as unknown).toEqual([block]);
 		expect(JSON.stringify(params.slice(1))).toContain("retained");

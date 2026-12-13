@@ -138,8 +138,7 @@ fn classify_directive_attribute<'t>(node: Node<'t>, source: &str) -> RawChunkCan
 		extract_directive_name(node, source).unwrap_or_else(|| "directive".to_string());
 	let modifier_suffix = extract_directive_modifiers(node, source)
 		.filter(|mods| !mods.is_empty())
-		.map(|mods| format!("_{mods}"))
-		.unwrap_or_default();
+		.map_or_default(|mods| format!("_{mods}"));
 	if raw.starts_with('@') {
 		make_named_leaf_chunk(
 			node,

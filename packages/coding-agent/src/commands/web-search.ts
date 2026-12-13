@@ -24,7 +24,9 @@ export default class Search extends Command {
 		limit: Flags.integer({ char: "l", description: "Max results to return" }),
 		compact: Flags.boolean({ description: "Render condensed output" }),
 		"no-synthesize": Flags.boolean({ description: "Skip synthesis step (raw search only)" }),
-		model: Flags.string({ description: "Model for synthesis (default: claude-haiku-4-5)" }),
+		mode: Flags.string({ description: "Search access mode", options: ["disabled", "cached", "indexed", "live"] }),
+		"search-model": Flags.string({ description: "Registered provider/model override for search" }),
+		model: Flags.string({ description: "Model for synthesis (default: active model configuration)" }),
 	};
 
 	async run(): Promise<void> {
@@ -34,6 +36,8 @@ export default class Search extends Command {
 		const cmd: SearchCommandArgs = {
 			query,
 			provider: flags.provider as SearchCommandArgs["provider"],
+			mode: flags.mode as SearchCommandArgs["mode"],
+			searchModel: flags["search-model"],
 			recency: flags.recency as SearchCommandArgs["recency"],
 			limit: flags.limit,
 			expanded: !flags.compact,

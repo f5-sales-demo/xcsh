@@ -30,8 +30,7 @@ fn command_name(node: Node<'_>, source: &str) -> Option<String> {
 
 fn argument_nodes(node: Node<'_>) -> Vec<Node<'_>> {
 	first_named_child_of_kind(node, "argument_list")
-		.map(named_children)
-		.unwrap_or_default()
+		.map_or_default(named_children)
 		.into_iter()
 		.filter(|child| child.kind() == "argument")
 		.collect()

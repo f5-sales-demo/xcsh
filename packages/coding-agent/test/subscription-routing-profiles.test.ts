@@ -15,9 +15,9 @@ describe("subscription routing profiles", () => {
 		const profile = SUBSCRIPTION_ROUTING_PROFILES["openai-codex"];
 		expect(profile?.roles).toEqual({
 			smol: "openai-codex/gpt-6-luna:low",
-			default: "openai-codex/gpt-6.1-sol:medium",
-			slow: "openai-codex/gpt-6.1-sol:high",
-			plan: "openai-codex/gpt-6.1-sol:high",
+			default: "openai-codex/latest-sol:medium",
+			slow: "openai-codex/latest-sol:high",
+			plan: "openai-codex/latest-sol:high",
 		});
 		expect(profile?.pool).toMatchObject({
 			id: "openai-codex/gpt-6",
@@ -29,10 +29,10 @@ describe("subscription routing profiles", () => {
 	it("defines the Claude subscription role profile and escalation pool", () => {
 		const profile = SUBSCRIPTION_ROUTING_PROFILES.anthropic;
 		expect(profile?.roles).toEqual({
-			smol: "anthropic/claude-haiku-5-5:low",
-			default: "anthropic/claude-sonnet-5-5:medium",
-			slow: "anthropic/claude-opus-5-5:high",
-			plan: "anthropic/claude-opus-5-5:high",
+			smol: "anthropic/latest-haiku:low",
+			default: "anthropic/latest-sonnet:medium",
+			slow: "anthropic/latest-opus:high",
+			plan: "anthropic/latest-opus:high",
 		});
 		expect(profile?.pool).toMatchObject({
 			id: "anthropic/claude",
@@ -44,7 +44,7 @@ describe("subscription routing profiles", () => {
 		});
 	});
 
-	it("persists an exact dated Haiku entitlement while requiring all Claude tiers", () => {
+	it("accepts a dated Haiku entitlement while requiring all Claude tiers", () => {
 		const result = applySubscriptionProfileRoles(
 			"anthropic",
 			{ vision: "google/vision", reviewer: "custom/reviewer" },
@@ -52,25 +52,24 @@ describe("subscription routing profiles", () => {
 		);
 		expect(result.applied).toBe(true);
 		expect(result.roles).toMatchObject({
-			smol: "anthropic/claude-haiku-5-5-20251001:low",
-			default: "anthropic/claude-sonnet-5-5:medium",
-			slow: "anthropic/claude-opus-5-5:high",
-			plan: "anthropic/claude-opus-5-5:high",
+			smol: "anthropic/latest-haiku:low",
+			default: "anthropic/latest-sonnet:medium",
+			slow: "anthropic/latest-opus:high",
+			plan: "anthropic/latest-opus:high",
 			vision: "google/vision",
 			reviewer: "custom/reviewer",
 		});
 	});
 
-	it("does not substitute an older Claude generation when Sonnet 5 is absent", () => {
+	it("does not apply a profile without any entitled Sonnet", () => {
 		const current = { default: "openai/gpt-5.6-sol:high" };
 		const result = applySubscriptionProfileRoles("anthropic", current, [
 			"anthropic/claude-haiku-5-5",
-			"anthropic/claude-sonnet-4-6",
 			"anthropic/claude-opus-5",
 		]);
 		expect(result.applied).toBe(false);
 		expect(result.roles).toEqual(current);
-		expect(result.missingModels).toContain("anthropic/claude-sonnet-5-5");
+		expect(result.missingModels).toContain("anthropic/latest-sonnet");
 	});
 
 	it("fails closed without changing roles when a required entitlement is absent", () => {
@@ -96,7 +95,7 @@ describe("subscription routing profiles", () => {
 		expect(result.roles).toMatchObject({
 			vision: "google/vision",
 			custom: "custom/model",
-			default: "openai-codex/gpt-6.1-sol:medium",
+			default: "openai-codex/latest-sol:medium",
 		});
 	});
 
@@ -109,18 +108,17 @@ describe("subscription routing profiles", () => {
 
 		expect(result.applied).toBe(false);
 		expect(result.roles).toEqual(current);
-		expect(result.missingModels).toEqual(["openai-codex/gpt-6.1-sol"]);
+		expect(result.missingModels).toEqual(["openai-codex/latest-sol"]);
 	});
 });
 
-it("does not downgrade a current Claude profile to an older Haiku entitlement", () => {
+it("does not apply a profile without any entitled Haiku", () => {
 	const previous = { default: "custom/retained", review: "custom/reviewer" };
 	const result = applySubscriptionProfileRoles("anthropic", previous, [
-		"anthropic/claude-haiku-4-5",
 		"anthropic/claude-sonnet-5-5",
 		"anthropic/claude-opus-5-5",
 	]);
 	expect(result.applied).toBe(false);
 	expect(result.roles).toEqual(previous);
-	expect(result.missingModels).toContain("anthropic/claude-haiku-5-5");
+	expect(result.missingModels).toContain("anthropic/latest-haiku");
 });

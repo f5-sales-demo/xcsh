@@ -25,7 +25,7 @@ services:
       - xcsh-private-state:/home/xcsh
     environment:
       HOME: /home/xcsh
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.8-flash}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-4-argon}
       VERTEX_AI_LOCATION: ${VERTEX_AI_LOCATION:-global}
       VERTEX_AI_PROJECT: ${VERTEX_AI_PROJECT:-}
 

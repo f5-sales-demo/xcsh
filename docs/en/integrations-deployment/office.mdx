@@ -18,7 +18,11 @@ The pane build and its local bridge server must match the xcsh version used for 
 
 ## Which host steps vary by platform?
 
-Ribbon placement, the sideload mechanism, and trust prompts differ across Office on Windows, Office on macOS, and Office on the web. Read the sideload action from `xcsh office --help`, then follow the Microsoft sideloading procedure for the specific host you are targeting.
+From the workspace you want xcsh to use, run `xcsh office sideload excel`. Use `word` or `powerpoint` for the other apps. xcsh starts the local HTTPS pane and chat bridge, then installs the XML manifest in the selected app's sideload folder. Leave the command running while you use the pane.
+
+Quit and reopen the selected Office app after registration so it can discover the xcsh ribbon command. Use `xcsh office serve` from the same workspace in later sessions. After a Homebrew upgrade, run `xcsh office recycle` to stop any previous xcsh Office service still running, then start `xcsh office serve` again from that workspace.
+
+On other platforms, `xcsh office sideload` uses Microsoft's unified-manifest helper. `xcsh office manifest` prints the unified JSON manifest for workflows that use it directly.
 
 | Goal | Recommended surface | Why |
 | --- | --- | --- |

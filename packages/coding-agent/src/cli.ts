@@ -60,6 +60,7 @@ const commands: CommandEntry[] = [
 	{ name: "remote-control", load: () => import("./commands/remote-control").then(m => m.default) },
 	{ name: "apply", load: () => import("./commands/apply").then(m => m.default) },
 	{ name: "launch", load: () => import("./commands/launch").then(m => m.default) },
+	{ name: "resume", load: () => import("./commands/launch").then(m => m.Resume) },
 	{ name: "agents", load: () => import("./commands/agents").then(m => m.default) },
 	{ name: "commit", load: () => import("./commands/commit").then(m => m.default) },
 	{ name: "create", load: () => import("./commands/create").then(m => m.default) },
@@ -157,6 +158,16 @@ export function runCli(argv: string[]): Promise<void> {
 		prefixedCommand !== undefined &&
 		!prefixedCommand.prefixFlags.some(flag => flag === "help" || flag === "version")
 	) {
+		if (prefixedCommand.command === "resume") {
+			const prefix = argv.slice(0, argv.length - prefixedCommand.commandArgs.length - 1);
+			return run({
+				bin: APP_NAME,
+				version: VERSION,
+				argv: ["resume", ...prefix, ...prefixedCommand.commandArgs],
+				commands,
+				help: showHelp,
+			});
+		}
 		if (requestsHelp(prefixedCommand.commandArgs)) {
 			return run({
 				bin: APP_NAME,

@@ -14,6 +14,7 @@ import {
 	type ToolCall,
 } from "@f5-sales-demo/pi-ai";
 import { parseStreamingJson } from "@f5-sales-demo/pi-ai/utils/json-parse";
+import { attachRecoveryFailure, type RecoveryStatus } from "@f5-sales-demo/pi-ai/utils/recovery";
 import { readSseJson } from "@f5-sales-demo/pi-utils";
 
 // Create stream class matching ProxyMessageEventStream
@@ -34,6 +35,7 @@ class ProxyMessageEventStream extends EventStream<AssistantMessageEvent, Assista
  * Proxy event types - server sends these with partial field stripped to reduce bandwidth.
  */
 export type ProxyAssistantMessageEvent =
+	| { type: "recovery_status"; status: RecoveryStatus }
 	| { type: "start" }
 	| { type: "text_start"; contentIndex: number; phase?: AssistantMessagePhase }
 	| { type: "text_delta"; contentIndex: number; delta: string }
@@ -55,6 +57,8 @@ export type ProxyAssistantMessageEvent =
 			usage: AssistantMessage["usage"];
 			providerPayload?: AssistantMessage["providerPayload"];
 			interruption?: AssistantMessage["interruption"];
+			recoveryFailure?: AssistantMessage["recoveryFailure"];
+			recoveryId?: string;
 	  }
 	| {
 			type: "error";
@@ -63,6 +67,8 @@ export type ProxyAssistantMessageEvent =
 			usage: AssistantMessage["usage"];
 			providerPayload?: AssistantMessage["providerPayload"];
 			interruption?: AssistantMessage["interruption"];
+			recoveryFailure?: AssistantMessage["recoveryFailure"];
+			recoveryId?: string;
 	  };
 
 export interface ProxyStreamOptions extends SimpleStreamOptions {
@@ -145,6 +151,9 @@ export function streamProxy(model: Model, context: Context, options: ProxyStream
 						maxTokens: options.maxTokens,
 						reasoning: options.reasoning,
 						maxRetries: options.maxRetries,
+						recoveryOptions: options.recoveryOptions,
+						recoveryId: options.recovery?.id,
+						retryAt: options.recovery?.retryAt,
 					},
 				}),
 				signal: options.signal,
@@ -160,7 +169,7 @@ export function streamProxy(model: Model, context: Context, options: ProxyStream
 				} catch {
 					// Couldn't parse error response
 				}
-				throw new Error(errorMessage);
+				throw Object.assign(new Error(errorMessage), { status: response.status, headers: response.headers });
 			}
 
 			let sawTerminalEvent = false;
@@ -168,6 +177,36 @@ export function streamProxy(model: Model, context: Context, options: ProxyStream
 				response.body as ReadableStream<Uint8Array>,
 				options.signal,
 			)) {
+				if (event.type === "recovery_status") {
+					if (options.recovery && event.status.id !== options.recovery.id) continue;
+					event.status.reason =
+						event.status.phase === "fallback"
+							? "Falling back from WebSockets to HTTPS transport."
+							: event.status.phase === "interrupted"
+								? "Request interrupted"
+								: event.status.layer === "connection"
+									? "Waiting for network"
+									: "Response stream interrupted";
+					options.recovery?.observe(event.status);
+					options.onRecoveryStatus?.(event.status);
+					continue;
+				}
+				if (
+					(event.type === "done" || event.type === "error") &&
+					event.recoveryId &&
+					options.recovery &&
+					event.recoveryId !== options.recovery.id
+				) {
+					partial.content = [];
+					partial.providerPayload = undefined;
+					throw Object.assign(new Error("Proxy recovery identity does not match this sampling"), {
+						recoveryFailure: {
+							kind: "blocked",
+							stage: "stream",
+							reason: "Recovery blocked: proxy sampling identity changed",
+						},
+					});
+				}
 				const parsedEvent = processProxyEvent(event, partial);
 				if (parsedEvent) {
 					if (parsedEvent.type === "done" || parsedEvent.type === "error") {
@@ -181,9 +220,14 @@ export function streamProxy(model: Model, context: Context, options: ProxyStream
 				const reason = options.signal.reason;
 				throw reason instanceof Error ? reason : new Error(String(reason ?? "Request aborted"));
 			}
+			if (!sawTerminalEvent)
+				throw Object.assign(new Error("Proxy stream ended before terminal completion"), {
+					code: "ERR_STREAM_PREMATURE_CLOSE",
+				});
 
 			stream.end();
 		} catch (error) {
+			attachRecoveryFailure(partial, error, response ? "stream" : "connection");
 			const errorMessage = error instanceof Error ? error.message : String(error);
 			const reason = options.signal?.aborted ? "aborted" : "error";
 			partial.stopReason = reason;
@@ -212,6 +256,8 @@ function processProxyEvent(
 	partial: AssistantMessage,
 ): AssistantMessageEvent | undefined {
 	switch (proxyEvent.type) {
+		case "recovery_status":
+			return undefined;
 		case "start":
 			return { type: "start", partial };
 
@@ -337,6 +383,8 @@ function processProxyEvent(
 			partial.usage = proxyEvent.usage;
 			partial.providerPayload = proxyEvent.providerPayload ?? partial.providerPayload;
 			partial.interruption = proxyEvent.interruption;
+			partial.recoveryFailure = proxyEvent.recoveryFailure;
+			partial.recoveryId = proxyEvent.recoveryId;
 			return { type: "done", reason: proxyEvent.reason, message: partial };
 
 		case "error":
@@ -345,6 +393,8 @@ function processProxyEvent(
 			partial.usage = proxyEvent.usage;
 			partial.providerPayload = proxyEvent.providerPayload ?? partial.providerPayload;
 			partial.interruption = proxyEvent.interruption;
+			partial.recoveryFailure = proxyEvent.recoveryFailure;
+			partial.recoveryId = proxyEvent.recoveryId;
 			return { type: "error", reason: proxyEvent.reason, error: partial };
 	}
 }

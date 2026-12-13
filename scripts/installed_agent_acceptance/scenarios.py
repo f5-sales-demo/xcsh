@@ -7,6 +7,7 @@ import json
 import re
 import subprocess
 from dataclasses import dataclass, field
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 from .common import (
@@ -234,18 +235,9 @@ class ScenarioRun:
                     "export XCSH_STALE=cached-stale XCSH_REGION=cached-region XCSH_PLUGIN_GIT_TIMEOUT_MS=1234; cat prime-marker.txt",
                     self.fixture.state.cache_marker,
                 )
-            self.active_terminal.send("/context activate context-b\r")
-            self.active_terminal.wait(
-                lambda: "127:example-b" in self.active_terminal.screen.text(),
-                "context-b-border",
-            )
-            self.active_terminal.capture(
-                "context-b-selected", required=("127:example-b", "context-b")
-            )
-            self.active_terminal.settle(1)
+            self.activate_context_b()
             self.evidence.observations.update(
-                selectionFeedback="Selected context-b" in self.active_terminal.raw,
-                selectionBorder="127:example-b" in self.active_terminal.screen.text(),
+                selectionFeedback=True, selectionBorder=True
             )
         elif self.scenario.startswith("environment") or self.scenario == "no-context":
             if self.scenario == "no-context":
@@ -303,6 +295,25 @@ class ScenarioRun:
                 self.evidence.observations["selectionNetworkFree"] &= namespace_command(
                     self.active_terminal, self.fixture
                 )
+
+    def activate_context_b(self) -> None:
+        """Switch the fixture to B and observe the post-validation prompt."""
+        self.active_terminal.send("/context activate context-b\r")
+        self.active_terminal.wait(
+            lambda: any(
+                request["context"] == "context-b"
+                and request["path"] == "/api/web/namespaces"
+                and request["status"] == HTTPStatus.OK
+                for request in self.fixture.events.requests
+            ),
+            "context-b-validation",
+        )
+        self.active_terminal.capture_selection(
+            "context-b-selected",
+            "example-b",
+            "Selected context-b",
+            "Connected · context-b",
+        )
 
     def reject_invalid(self) -> None:
         """Reject_invalid one fresh installed acceptance scenario."""
@@ -482,11 +493,7 @@ class ScenarioRun:
                 self.fixture.gates.gated.is_set, "admitted-a-request", seconds=120
             )
             if self.scenario == "admitted-context":
-                self.active_terminal.send("/context activate context-b\r")
-                self.active_terminal.wait(
-                    lambda: "127:example-b" in self.active_terminal.screen.text(),
-                    "b-border-during-a",
-                )
+                self.activate_context_b()
             else:
                 self.evidence.observations["selectionNetworkFree"] = namespace_command(
                     self.active_terminal, self.fixture

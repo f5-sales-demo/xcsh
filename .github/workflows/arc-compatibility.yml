@@ -17,10 +17,17 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  toolchains:
+    name: Select stable build tools
+    uses: $/.github/workflows/resolve-toolchains.yml
+    permissions:
+      contents: read
+
   compute:
     name: Compute toolchain and native builds
     runs-on: xcsh-compute
     timeout-minutes: 45
+    needs: [toolchains]
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -28,6 +35,10 @@ jobs:
           persist-credentials: false
           lfs: true
 
+      - name: Bind the shared build toolchains
+        uses: $/.github/actions/setup-toolchains
+        with:
+          tools: "bun,rust,zig"
       - name: Prove Docker is absent
         shell: bash
         run: |
@@ -40,16 +51,16 @@ jobs:
           fi
           test ! -S /run/docker.sock
 
-      - name: Verify baked Bun 1.4.5
+      - name: Verify selected Bun
         shell: bash
-        run: test "$(command -v bun)" = /usr/local/bin/bun && test "$(bun --version)" = 1.4.5
+        run: test "$(bun --version)" = "$BUN_VERSION"
 
       - name: Install Rust and ARM64 target
         uses: $/.github/actions/setup-rust
         with:
           target: aarch64-unknown-linux-gnu
 
-      - name: Set up Zig 0.16.0
+      - name: Set up selected Zig
         uses: $/.github/actions/setup-zig
 
       - name: Install workspace dependencies
@@ -72,17 +83,26 @@ jobs:
 
       - name: Cross-compile native Linux ARM64 addon
         run: CROSS_TARGET=aarch64-unknown-linux-gnu TARGET_PLATFORM=linux TARGET_ARCH=arm64 bun run ci:build:native
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
 
   container:
     name: Container toolchain and compatibility checks
     runs-on: xcsh-container-build
     timeout-minutes: 30
+    needs: [toolchains]
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      - name: Bind the shared build toolchains
+        uses: $/.github/actions/setup-toolchains
+        with:
+          tools: "bun,node"
       - name: Validate ARC DinD endpoint
         shell: bash
         run: |
@@ -103,7 +123,7 @@ jobs:
           docker compose version
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           driver: docker-container
           name: xcsh-arc-compatibility
@@ -134,3 +154,7 @@ jobs:
 
       - name: Run mocked Podman UAT harness
         run: bash scripts/test-uat-podman-arm64.sh
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
