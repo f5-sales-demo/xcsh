@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "aa8464aa9b22df2473bdb08ad4427e565d93d23c",
-  "fingerprint": "e667c6216905fbd1479a1707e4026b2c84032b911c71eba7f330724ec2896994",
+  "revision": "9944e9ba05cc6a7b535309e59606c57017e11b3c",
+  "fingerprint": "263079e43cfad8f8585ef359d4258606fd70c4154dc08a46ea467f42674a3a76",
   "counts": {
     "total": 259,
     "components": 112,
@@ -8031,13 +8031,15 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "settings",
-      "sha256": "8440b609c36fb53984c7c63a2d2e34fbfe6a3ee833e1e56795182fd23944b5ff",
+      "sha256": "88b68c297c543434e577e66e3d182fd411e9eac4eff0ea858919e482d0be9d7e",
       "exports": [
         "catalogCoversSetup",
         "dashboardPluginReady",
         "runDashboardPluginSetup"
       ],
-      "interactionSignals": [],
+      "interactionSignals": [
+        "terminal-control"
+      ],
       "persistenceSignals": [],
       "testCandidates": [
         "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts"
@@ -13070,6 +13072,7 @@
         "packages/coding-agent/test/modes/controllers/selector-controller-copy.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-model-review.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-oauth-login.test.ts",
+        "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-resume.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-session-delete.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-tree.test.ts",
@@ -13799,6 +13802,7 @@
         "packages/coding-agent/test/modes/controllers/command-controller-new.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-rename.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
+        "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
         "packages/coding-agent/test/modes/controllers/ssh-command-controller-review.test.ts",
         "packages/coding-agent/test/modes/print-mode-result.test.ts",
         "packages/coding-agent/test/native-host-launch.int.test.ts",
@@ -18299,6 +18303,7 @@
         "packages/coding-agent/test/modes/controllers/selector-controller-copy.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-model-review.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-oauth-login.test.ts",
+        "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-resume.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-session-delete.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-tree.test.ts",

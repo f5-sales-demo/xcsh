@@ -12,9 +12,11 @@ az extension show --name resource-graph --output none
 python3 -c 'import sys; assert sys.version_info >= (3, 11)'
 "$HOME/.xcsh/python-env/bin/python" -c 'import ipykernel, kernel_gateway'
 chromium --headless --no-sandbox --disable-dev-shm-usage --dump-dom 'data:text/html,<title>CONTAINER_BROWSER_OK</title>' 2>/dev/null | rg 'CONTAINER_BROWSER_OK' >/dev/null
-jq -e '.version == 2 and (.plugins | length == 23)' "$HOME/.xcsh/plugins/installed_plugins.json" >/dev/null
-jq -r '.plugins[][] | .installPath' "$HOME/.xcsh/plugins/installed_plugins.json" | while IFS= read -r path; do test -d "$path"; done
-xcsh plugin list --json >/tmp/container-plugin-list.json
-jq -e '([.marketplace[]?.id] | length) == 23' /tmp/container-plugin-list.json >/dev/null
+seed=/opt/xcsh/seed
+marketplace=$(jq -er '.marketplaces | map(select(.builtIn)) | select(length == 1) | .[0].name' "$seed/marketplaces.json")
+catalog="$seed/plugins/cache/marketplaces/$marketplace/marketplace.json"
+registry="$HOME/.xcsh/plugins/installed_plugins.json"
+xcsh plugin list --json | jq -e --slurpfile catalog "$catalog" --slurpfile registry "$registry" -f /opt/xcsh/verify-plugin-inventory.jq >/dev/null
+jq -r '.plugins[][] | .installPath' "$registry" | while IFS= read -r path; do test -d "$path"; done
 xcsh --version
-printf '%s\n' 'PASS: container runtime, native browser, Python dependencies, and 23 cached plugins'
+printf '%s\n' 'PASS: container runtime, native browser, Python dependencies, and pinned marketplace plugin inventory'
