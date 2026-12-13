@@ -579,7 +579,9 @@ test("guided Platform setup offers saved contexts instead of reopening context c
 			"Choose a connection",
 			"  /context activate alpha",
 			"  /context activate zeta",
-			"/context wizard  Create a connection",
+			"",
+			"Create an XC tenant authentication profile",
+			"  /context wizard",
 		].join("\n"),
 	);
 	expect(h.ctx.editorContainer.addChild).not.toHaveBeenCalled();

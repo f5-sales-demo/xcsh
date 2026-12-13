@@ -29,7 +29,7 @@ describe("interactive input status line", () => {
 		vi.spyOn(process.stdout, "write").mockReturnValue(true);
 		_resetSettingsForTest();
 		ContextService._resetForTest();
-		tempDir = TempDir.createSync("xcsh-status-resize-");
+		tempDir = TempDir.createSync("@xcsh-status-resize-");
 		const cwd = tempDir.path();
 		await Settings.init({ inMemory: true, cwd });
 		ContextService.init(cwd);
