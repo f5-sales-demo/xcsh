@@ -1,6 +1,14 @@
 /** Data-only presentation contract. Plugins do not import a renderer at runtime. */
 export type PluginSection =
-	| { kind: "fields"; title?: string; values: Readonly<Record<string, unknown>>; previewFields?: number | "all" }
+	| {
+			kind: "fields";
+			title?: string;
+			values: Readonly<Record<string, unknown>>;
+			previewFields?: number | "all";
+			/** Plain fields start at the section margin. The default adds a tree leader. */
+			layout?: "plain";
+	  }
+	| { kind: "list"; title?: string; items: readonly string[] }
 	| {
 			kind: "table";
 			title?: string;

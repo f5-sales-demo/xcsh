@@ -101,23 +101,37 @@ function additionalSignatures(report: SignatureReport, candidates: CandidateRepo
 type Section = NonNullable<PluginView["sections"]>[number];
 
 function fields(values: Record<string, string>, title?: string): Section {
-	return { kind: "fields", title, values, previewFields: "all" };
+	return { kind: "fields", title, values, previewFields: "all", layout: "plain" };
 }
 
-function signatureDetails(s: Signature, basis?: string, url?: string): Section {
-	return fields(
-		{
-			...(basis ? { Association: basis } : {}),
-			"Attack type": s.attack_type,
-			Risk: s.risk,
-			Accuracy: s.accuracy,
-			Systems: s.systems.join(", "),
-			"Last update": s.last_update ?? "Unavailable",
-			Description: s.description ?? "Unavailable",
-			References: [...new Set([url, ...s.references].filter(Boolean))].join("\n") || "None listed",
-		},
-		`${s.id} · ${s.name}`,
-	);
+function referenceList(title: string, references: readonly string[]): Section {
+	const items = [...new Set(references.filter(reference => typeof reference === "string" && reference.trim()))];
+	if (!items.length) return { kind: "code", title, text: "None listed" };
+	return {
+		kind: "list",
+		title,
+		items: items.map(reference =>
+			/^(?:https?:\/\/|www\.)/i.test(reference) ? urlHyperlink(reference, reference) : reference,
+		),
+	};
+}
+
+function signatureDetails(s: Signature, basis?: string, url?: string): Section[] {
+	return [
+		fields(
+			{
+				...(basis ? { Association: basis } : {}),
+				"Attack type": s.attack_type,
+				Risk: s.risk,
+				Accuracy: s.accuracy,
+				Systems: s.systems.join(", "),
+				"Last update": s.last_update ?? "Unavailable",
+			},
+			`${s.id} · ${s.name}`,
+		),
+		{ kind: "code", title: "Description", text: s.description || "Unavailable" },
+		referenceList("References", url ? [url, ...s.references] : s.references),
+	];
 }
 
 function coverageSections(report: CoverageReport, evidence: boolean, title?: string): Section[] {
@@ -206,7 +220,6 @@ export function signatureView(report: SignatureReport, expanded: boolean): Plugi
 		sections.push(
 			fields(
 				{
-					Publication: candidate.published ? "Published CVE" : "Publication unverified",
 					Match: candidate.reason,
 					...(mappings.length
 						? Object.fromEntries(mappings)
@@ -216,15 +229,15 @@ export function signatureView(report: SignatureReport, expanded: boolean): Plugi
 									: "No F5 signature association found",
 							}),
 					...(posture ? { "Configured posture": posture } : {}),
-					...(expanded && candidate.links.length ? { Sources: candidate.links.join("\n") } : {}),
 				},
-				id,
+				`${id} · ${candidate.published ? "Published" : "Publication unverified"}`,
 			),
 		);
 		if (expanded) {
+			if (candidate.links.length) sections.push(referenceList("Sources", candidate.links));
 			if (candidate.coverage) sections.push(...coverageSections(candidate.coverage, true, "Application coverage"));
 			for (const { signature, basis, url } of candidate.associations)
-				sections.push(signatureDetails(signature, basis, url));
+				sections.push(...signatureDetails(signature, basis, url));
 		}
 		hasHiddenDetails ||= Boolean(
 			candidate.links.length || candidate.associations.length || candidate.coverage?.rows.length,
@@ -249,7 +262,7 @@ export function signatureView(report: SignatureReport, expanded: boolean): Plugi
 			rows: signatures.map(s => ({ ...s, systems: s.systems.join(", ") || "—" })),
 			previewRows: signatures.length,
 		});
-		if (showSignatureDetails) sections.push(...signatures.map(s => signatureDetails(s)));
+		if (showSignatureDetails) sections.push(...signatures.flatMap(s => signatureDetails(s)));
 	}
 	if (expanded && searchEvidence.length)
 		sections.push({ kind: "code", title: "Search evidence", text: searchEvidence.join("\n") });

@@ -19,6 +19,10 @@ export function usablePluginView(input: unknown): input is PluginView {
 			if (section.kind === "fields") {
 				if (!section.values || typeof section.values !== "object" || Array.isArray(section.values)) return false;
 				nonempty ||= Object.keys(section.values).length > 0;
+			} else if (section.kind === "list") {
+				if (!Array.isArray(section.items) || section.items.some((item: unknown) => typeof item !== "string"))
+					return false;
+				nonempty ||= section.items.some((item: string) => item.trim());
 			} else if (section.kind === "table") {
 				if (
 					!Array.isArray(section.columns) ||
