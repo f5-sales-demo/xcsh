@@ -208,12 +208,7 @@ describe("interactive marketplace refresh surfaces", () => {
 			key("\\r");
 			await waitFor("Uninstall from user scope");
 			if (render().includes("Review installation") || render().includes("Upgrade plugin")) throw new Error("Installed actions wrong");
-			key("\\r"); // disable
-			await waitFor("Review enabled state");
-			if ((await manager.listInstalledPlugins())[0]?.entries[0]?.enabled === false) throw new Error("Disabled before review");
-			key("\\r"); // cancel is initially selected
-			if ((await manager.listInstalledPlugins())[0]?.entries[0]?.enabled === false) throw new Error("Cancel changed enabled state");
-			key("\\r"); key("\\x1b[B"); key("\\r");
+			key("\\r");
 			await waitFor("Disable completed.");
 			installed = await manager.listInstalledPlugins();
 			if (installed[0]?.entries[0]?.enabled !== false) throw new Error("Disable did not persist");
@@ -225,18 +220,13 @@ describe("interactive marketplace refresh surfaces", () => {
 			key("\\x12"); await waitFor("Plugin information is up to date.");
 			key("\\r"); await waitFor("Upgrade plugin");
 			key("\\x1b[B"); key("\\x1b[B"); key("\\r");
-			await waitFor("Cancel update");
-			if ((await manager.listInstalledPlugins())[0]?.entries[0]?.version !== "1.0.0") throw new Error("Update happened before review");
-			key("\\x1b[B"); key("\\r");
 			await waitFor("Upgrade completed.");
 			installed = await manager.listInstalledPlugins();
 			if (installed[0]?.entries[0]?.version !== "2.0.0") throw new Error("Upgrade did not persist");
+			if (installed[0]?.entries[0]?.enabled !== false) throw new Error("Upgrade changed the enabled state");
 			key("\\r");
 			if (render().includes("Upgrade plugin")) throw new Error("Upgrade action remained after upgrade");
 			key("\\x1b[B"); key("\\x1b[B"); key("\\r");
-			await waitFor("Cancel removal"); key("\\r");
-			if ((await manager.listInstalledPlugins()).length !== 1) throw new Error("Cancel removed plugin");
-			key("\\x1b[B"); key("\\x1b[B"); key("\\r"); key("\\x1b[B"); key("\\r");
 			await waitFor("Removal completed.");
 			if ((await manager.listInstalledPlugins()).length !== 0) throw new Error("Removal did not persist");
 			await waitFor("Enter: Install");

@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "45db18169ec17245402b3bb0e6fced24af62a30a",
-  "fingerprint": "21d49dfe43c930c21bb91123ff42248fd43a50c7129cec91a30581914f616a57",
+  "revision": "efd05e6a4177239e79a7e806df31a5c7db4298cb",
+  "fingerprint": "2cb36ec395973593b8906ab1f2f381ee36c9292432e547b9bfbab262eabeace9",
   "counts": {
-    "total": 259,
-    "components": 112,
+    "total": 260,
+    "components": 113,
     "integrations": 147
   },
   "audits": [
@@ -252,6 +252,7 @@
         "packages/coding-agent/test/slash-commands/login.test.ts",
         "packages/coding-agent/test/slash-commands/plugin-setup.test.ts",
         "packages/coding-agent/test/slash-commands/plugin-status.test.ts",
+        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/sweep/dependency-graph.test.ts",
         "packages/coding-agent/test/sweep/openapi-spec.test.ts",
         "packages/coding-agent/test/system-prompt-preparation.test.ts",
@@ -1008,6 +1009,7 @@
         "packages/coding-agent/test/slash-commands/login.test.ts",
         "packages/coding-agent/test/slash-commands/plugin-setup.test.ts",
         "packages/coding-agent/test/slash-commands/plugin-status.test.ts",
+        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/sweep/dependency-graph.test.ts",
         "packages/coding-agent/test/sweep/openapi-spec.test.ts",
         "packages/coding-agent/test/system-prompt-preparation.test.ts",
@@ -1463,7 +1465,7 @@
       "kind": "integration",
       "ownership": "public-extension-contract",
       "domain": "reports",
-      "sha256": "92406c80d3c38ae065dd2b04db31dbed5a668ba8f8f81da372774319ef9919d0",
+      "sha256": "9d570e31810cbcd82adad2ddfccd0e19ea4f77bd6bedc42e1b2a82d704871fc3",
       "exports": [
         "ExtensionRuntime",
         "ExtensionRuntimeNotInitializedError",
@@ -2302,6 +2304,7 @@
         "packages/coding-agent/test/chat-handler-slash-commands.test.ts",
         "packages/coding-agent/test/context-completion.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
+        "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
         "packages/coding-agent/test/marketplace/slash-install-parser.test.ts",
         "packages/coding-agent/test/mcp-removal-contract.test.ts",
@@ -2904,6 +2907,7 @@
         "packages/coding-agent/test/slash-commands/session.test.ts",
         "packages/coding-agent/test/ssh/connection-manager.test.ts",
         "packages/coding-agent/test/start-folder.test.ts",
+        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/status-line-chord-indicator.test.ts",
         "packages/coding-agent/test/status-line-cwd-watch.test.ts",
         "packages/coding-agent/test/status-line-git-utils.test.ts",
@@ -3665,6 +3669,7 @@
         "packages/coding-agent/test/slash-commands/login.test.ts",
         "packages/coding-agent/test/slash-commands/plugin-setup.test.ts",
         "packages/coding-agent/test/slash-commands/plugin-status.test.ts",
+        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/sweep/dependency-graph.test.ts",
         "packages/coding-agent/test/sweep/openapi-spec.test.ts",
         "packages/coding-agent/test/system-prompt-preparation.test.ts",
@@ -3989,6 +3994,25 @@
         "packages/coding-agent/test/context-picker.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/context-picker.ts is individually classified as caller-owned-draft in the connections domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
+      "source": "packages/coding-agent/src/modes/components/context-profile-list.ts",
+      "kind": "component",
+      "ownership": "read-only-renderer",
+      "domain": "connections",
+      "sha256": "bdb31e683db055931888ea7a0a5cea1d75cd65896af2bdcee2872b23fc06337f",
+      "exports": [
+        "ContextProfileList",
+        "listContextProfiles"
+      ],
+      "interactionSignals": [
+        "render"
+      ],
+      "persistenceSignals": [],
+      "testCandidates": [
+        "packages/coding-agent/test/startup-context.test.ts"
+      ],
+      "classification": "packages/coding-agent/src/modes/components/context-profile-list.ts is individually classified as read-only-renderer in the connections domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
       "source": "packages/coding-agent/src/modes/components/copy-selector.ts",
@@ -4494,6 +4518,7 @@
         "packages/coding-agent/test/slash-commands/login.test.ts",
         "packages/coding-agent/test/slash-commands/plugin-setup.test.ts",
         "packages/coding-agent/test/slash-commands/plugin-status.test.ts",
+        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/sweep/dependency-graph.test.ts",
         "packages/coding-agent/test/sweep/openapi-spec.test.ts",
         "packages/coding-agent/test/system-prompt-preparation.test.ts",
@@ -5342,6 +5367,7 @@
         "packages/coding-agent/test/slash-commands/login.test.ts",
         "packages/coding-agent/test/slash-commands/plugin-setup.test.ts",
         "packages/coding-agent/test/slash-commands/plugin-status.test.ts",
+        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/sweep/dependency-graph.test.ts",
         "packages/coding-agent/test/sweep/openapi-spec.test.ts",
         "packages/coding-agent/test/system-prompt-preparation.test.ts",
@@ -5940,6 +5966,7 @@
         "packages/coding-agent/test/slash-commands/login.test.ts",
         "packages/coding-agent/test/slash-commands/plugin-setup.test.ts",
         "packages/coding-agent/test/slash-commands/plugin-status.test.ts",
+        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/sweep/dependency-graph.test.ts",
         "packages/coding-agent/test/sweep/openapi-spec.test.ts",
         "packages/coding-agent/test/system-prompt-preparation.test.ts",
@@ -6000,7 +6027,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "settings",
-      "sha256": "c0dde1df9e84a49a5447337fb3411ae8eed68b08939f8d175edbffbf528756db",
+      "sha256": "ab54a9d9e5872fd099f763694526b723947b8d31fb05191894bae2b6aaa34a3b",
       "exports": [
         "PluginDashboard"
       ],
@@ -6023,7 +6050,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "settings",
-      "sha256": "e5ddb13d6b2be0bbf5eeb406ba3e03a3d7d72e92fe6c553132bfcb2899d1f00f",
+      "sha256": "6bbbb45029b4d08d35a4daeceb038d5b5539368a6a0cbe721b2cb3feb9b0f63a",
       "exports": [
         "applySearch",
         "buildTabs",
@@ -6047,12 +6074,13 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "settings",
-      "sha256": "812be0135ed7b8c96fec7c41588ea6e70d1ca7290820b4215d8c74ad9ffac930",
+      "sha256": "440696a1448140aab2b401f55aa94bf28d0bebb921c5898e25da32df55e274e9",
       "exports": [
         "DashboardPlugin",
         "PluginBulkResult",
         "PluginDashboardOperations",
         "PluginDashboardState",
+        "PluginReadinessStatus",
         "PluginTab",
         "PluginTabId"
       ],
@@ -6660,7 +6688,7 @@
       "kind": "component",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "1c3c89d7780826654c7854988d48cf0e2f8e6b2b3151d980f09e3e090ce42ab7",
+      "sha256": "02405756022b9ed628bccaf1a8548ef81f70a78dded2a5a075eaea95a56deca0",
       "exports": [
         "ActionInterruptedError",
         "ReviewedAction",
@@ -6965,7 +6993,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "connections",
-      "sha256": "bf06315d3b51153cff62337a1cca04ca47d604d20604711990044c404355827a",
+      "sha256": "d083dcfc9fbb57d088395ef149d444ef4cb06c12eac43ae46e09f533bdf0ed87",
       "exports": [
         "StartupContextGuidance",
         "StartupGuidance",
@@ -7283,6 +7311,7 @@
         "packages/coding-agent/test/slash-commands/login.test.ts",
         "packages/coding-agent/test/slash-commands/plugin-setup.test.ts",
         "packages/coding-agent/test/slash-commands/plugin-status.test.ts",
+        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/sweep/dependency-graph.test.ts",
         "packages/coding-agent/test/sweep/openapi-spec.test.ts",
         "packages/coding-agent/test/system-prompt-preparation.test.ts",
@@ -8021,7 +8050,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "connections",
-      "sha256": "11d46651583b2d0f4c74aa29a3770247931a1c56c1559250d500be84f29d5cbb",
+      "sha256": "e243055de85c85e5739ddb3021e21a3ef6fa607b4a462481ffca1a79f3e7e8a7",
       "exports": [
         "ContextCommandController"
       ],
@@ -8040,10 +8069,10 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "settings",
-      "sha256": "88b68c297c543434e577e66e3d182fd411e9eac4eff0ea858919e482d0be9d7e",
+      "sha256": "3ef37c4715fb1be7e2592fef97bc1c156b185402e10e060c991c3db22d1e76df",
       "exports": [
         "catalogCoversSetup",
-        "dashboardPluginReady",
+        "dashboardPluginReadiness",
         "runDashboardPluginSetup"
       ],
       "interactionSignals": [
@@ -8354,7 +8383,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "9ebfd7dec26b042808c23392debdfab53f5070d901f78b7c3ba011828765d963",
+      "sha256": "2604ecee07bdf3600f06089787df7bdef6965774b6d244b5da81ae7973980823",
       "exports": [
         "SelectorController"
       ],
@@ -8755,6 +8784,7 @@
         "packages/coding-agent/test/slash-commands/resource-commands-review.test.ts",
         "packages/coding-agent/test/slash-commands/route.test.ts",
         "packages/coding-agent/test/slash-commands/session.test.ts",
+        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/sweep/dependency-graph.test.ts",
         "packages/coding-agent/test/sweep/openapi-spec.test.ts",
         "packages/coding-agent/test/system-prompt-preparation.test.ts",
@@ -8815,7 +8845,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "07d2b450fd85b3cbc2146cd1aa679496936aee8eee256a5a42026ecf74597f75",
+      "sha256": "2a85450d199479676bcadae7055d2d197f9be478d8be8424171a85bd933b173e",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions",
@@ -9172,6 +9202,7 @@
         "packages/coding-agent/test/settings-draft-review.test.ts",
         "packages/coding-agent/test/settings-manager.test.ts",
         "packages/coding-agent/test/slash-command-parity-ledger.test.ts",
+        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/status-line-git-utils.test.ts",
         "packages/coding-agent/test/status-line-path.test.ts",
         "packages/coding-agent/test/system-prompt-dedup.test.ts",
@@ -9438,6 +9469,7 @@
         "packages/coding-agent/test/slash-commands/login.test.ts",
         "packages/coding-agent/test/slash-commands/plugin-setup.test.ts",
         "packages/coding-agent/test/slash-commands/plugin-status.test.ts",
+        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/sweep/dependency-graph.test.ts",
         "packages/coding-agent/test/sweep/openapi-spec.test.ts",
         "packages/coding-agent/test/system-prompt-preparation.test.ts",
@@ -9801,7 +9833,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "3312dde2b39f95c7c4c4856b9428ff204719f8bcc5b921719826c6d8d4c7ca7d",
+      "sha256": "d6864741caf542fb71d241bf08b2b6732ae6e7c5a3a24bb1d52a81748e9d1b0d",
       "exports": [
         "CompactionQueuedMessage",
         "InteractiveModeContext",
@@ -10748,6 +10780,7 @@
         "packages/coding-agent/test/agent-session-routing-profile.test.ts",
         "packages/coding-agent/test/context-completion.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
+        "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
         "packages/coding-agent/test/mcp-removal-contract.test.ts",
         "packages/coding-agent/test/remote-control/slash.test.ts",
@@ -11935,6 +11968,7 @@
         "packages/coding-agent/test/slash-command-parity-ledger.test.ts",
         "packages/coding-agent/test/slash-commands.test.ts",
         "packages/coding-agent/test/slash-commands/plugin-status.test.ts",
+        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/system-prompt-preparation.test.ts",
         "packages/coding-agent/test/system-prompt-start-folder.test.ts",
         "packages/coding-agent/test/system-prompt-templates.test.ts",
@@ -12467,6 +12501,7 @@
         "packages/coding-agent/test/person-profile-source-contract.test.ts",
         "packages/coding-agent/test/person-profile.test.ts",
         "packages/coding-agent/test/placeholder-hygiene.test.ts",
+        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/plugin-lifecycle-presentation.test.ts",
         "packages/coding-agent/test/plugin-link-cli.test.ts",
@@ -15061,6 +15096,7 @@
         "packages/coding-agent/test/custom-editor-keybindings.test.ts",
         "packages/coding-agent/test/file-mentions.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
+        "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
         "packages/coding-agent/test/mcp-removal-contract.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
@@ -15209,6 +15245,7 @@
         "packages/coding-agent/test/mermaid-matrix.test.ts",
         "packages/coding-agent/test/mermaid-renderer.test.ts",
         "packages/coding-agent/test/model-registry.test.ts",
+        "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
         "packages/coding-agent/test/modes/print-mode-required-tool.test.ts",
         "packages/coding-agent/test/native-api-masking.test.ts",
         "packages/coding-agent/test/output-block-clip.test.ts",
@@ -17723,6 +17760,7 @@
         "packages/coding-agent/test/slash-commands/login.test.ts",
         "packages/coding-agent/test/slash-commands/plugin-setup.test.ts",
         "packages/coding-agent/test/slash-commands/plugin-status.test.ts",
+        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/sweep/dependency-graph.test.ts",
         "packages/coding-agent/test/sweep/openapi-spec.test.ts",
         "packages/coding-agent/test/system-prompt-preparation.test.ts",
@@ -18370,7 +18408,6 @@
         "packages/coding-agent/test/slash-commands/resource-commands-review.test.ts",
         "packages/coding-agent/test/slash-commands/route.test.ts",
         "packages/coding-agent/test/sol-uat-launch.test.ts",
-        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/streaming-output.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
         "packages/coding-agent/test/terminal-capture.test.ts",
@@ -19252,6 +19289,7 @@
         "packages/coding-agent/test/slash-commands/login.test.ts",
         "packages/coding-agent/test/slash-commands/plugin-setup.test.ts",
         "packages/coding-agent/test/slash-commands/plugin-status.test.ts",
+        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/sweep/dependency-graph.test.ts",
         "packages/coding-agent/test/sweep/openapi-spec.test.ts",
         "packages/coding-agent/test/system-prompt-preparation.test.ts",
