@@ -1,10 +1,15 @@
 import { expect, test } from "bun:test";
+import { Container, setTerminalHyperlinks, TERMINAL, type TUI, visibleWidth } from "@f5-sales-demo/pi-tui";
 import { PluginViewComponent } from "../src/modes/components/plugin-view";
-import { initTheme } from "../src/modes/theme/theme";
+import { ToolExecutionComponent } from "../src/modes/components/tool-execution";
+import { initTheme, theme } from "../src/modes/theme/theme";
+import type { InteractiveModeContext } from "../src/modes/types";
+import { UiHelpers } from "../src/modes/utils/ui-helpers";
 import { assessApplications } from "../src/services/waf-coverage";
 import { researchSignatures } from "../src/services/waf-research";
 import { parseSignatureCommand, parseSignatureIntent, SignatureCatalog } from "../src/services/waf-signatures";
-import { signatureView } from "../src/tools/waf-signatures";
+import { type SignatureReport, signatureView } from "../src/tools/waf-signatures";
+import { xcshApiToolRenderer } from "../src/tools/xcsh-api-renderer";
 
 const cve = "CVE-2025-55182";
 const signature = (id: string, reference: string) => ({
@@ -243,8 +248,7 @@ test("resolve standalone virtual-host routes, inherited settings and all-signatu
 test("show full IDs at narrow widths and reveal details on expansion", async () => {
 	await initTheme();
 	const report = { summary: "2 matching signatures", notes: [], show: false, signatures: [first, second] };
-	const component = (expanded: boolean) =>
-		new PluginViewComponent(width => signatureView(report, expanded, width), expanded);
+	const component = (expanded: boolean) => new PluginViewComponent(() => signatureView(report, expanded), expanded);
 	for (const width of [40, 72, 148]) {
 		const lines = component(false).render(width);
 		expect(lines.join("\n")).toContain(first.id);
@@ -252,6 +256,184 @@ test("show full IDs at narrow widths and reveal details on expansion", async () 
 		expect(lines.join("\n")).not.toContain("Last update");
 	}
 	expect(component(true).render(72).join("\n")).toContain("Last update");
+});
+
+test("restored WAF reports share the tool frame and expansion binding", async () => {
+	await initTheme(false, "ascii");
+	const chatContainer = new Container();
+	const helpers = new UiHelpers({
+		chatContainer,
+		ui: { requestRender() {} },
+		toolOutputExpanded: false,
+		sessionManager: { getCwd: () => "/tmp" },
+	} as unknown as InteractiveModeContext);
+	const content = "Saved WAF report text";
+	const details = { summary: "1 matching signature", notes: [], show: false, signatures: [first] };
+	helpers.addMessageToChat({
+		role: "custom",
+		customType: "WAF signatures",
+		content,
+		details,
+		display: true,
+		timestamp: 0,
+	});
+	const preview = chatContainer.render(40);
+	expect(preview.every(line => visibleWidth(line) <= 40)).toBe(true);
+	expect(Bun.stripANSI(preview.join("\n"))).toMatch(/\+-+ WAF signatures/);
+	expect(Bun.stripANSI(preview.join("\n"))).toContain(first.id);
+	expect(Bun.stripANSI(preview.join("\n")).match(/for details/g)).toHaveLength(1);
+	(chatContainer.children.at(-1) as { setExpanded(expanded: boolean): void } | undefined)?.setExpanded(true);
+	expect(Bun.stripANSI(chatContainer.render(40).join("\n"))).toContain("Last update");
+
+	chatContainer.clear();
+	helpers.addMessageToChat({
+		role: "custom",
+		customType: "WAF signatures",
+		content,
+		details: { summary: "Legacy report" },
+		display: true,
+		timestamp: 0,
+	});
+	expect(Bun.stripANSI(chatContainer.render(40).join("\n"))).toContain(content);
+});
+
+test("WAF and XC API use the same transcript frame across themes and terminal widths", async () => {
+	const content = [{ type: "text", text: "Original model-facing text" }];
+	const source = `https://www.cve.org/CVERecord?id=${cve}`;
+	const other = "CVE-2025-55183";
+	const details: SignatureReport = {
+		summary: "Example Server · 2 possible CVE matches",
+		notes: ["Configured web search unavailable.", "http_loadbalancers inventory is incomplete"],
+		signatures: [first, second],
+		show: false,
+		clarification: "Which vendor advisory identifies the vulnerability?",
+		candidates: [
+			{
+				id: cve,
+				published: true,
+				reason: "CVE record names Example Server",
+				links: [source],
+				associations: [{ signature: first, basis: "Explicit CVE reference" }],
+				coverage: {
+					warnings: [],
+					rows: [
+						{
+							name: "shop",
+							kind: "http_loadbalancer",
+							status: "Configured to block",
+							evidence: ["Policy waf", "Verified signature catalog current deployed at application site edge"],
+							verifiedSites: ["edge"],
+						},
+					],
+				},
+			},
+			{
+				id: other,
+				published: true,
+				reason: "Affected product Example Server",
+				links: [],
+				associations: [],
+				coverage: {
+					warnings: [],
+					rows: [
+						{
+							name: "shop",
+							kind: "http_loadbalancer",
+							status: "Monitoring or staged",
+							evidence: ["Policy waf in monitoring mode"],
+						},
+					],
+				},
+			},
+		],
+	};
+	const ui = { requestRender() {} } as TUI;
+	const savedLinks = TERMINAL.hyperlinks;
+	try {
+		for (const appearance of ["dark", "light"] as const) {
+			for (const symbols of ["unicode", "ascii", "nerd"] as const) {
+				await initTheme(false, symbols, false, undefined, undefined, appearance);
+				const waf = new ToolExecutionComponent("waf_signatures", { query: "Example Server" }, {}, undefined, ui);
+				waf.updateResult({ content, details });
+				const api = xcshApiToolRenderer.renderResult(
+					{ content: [{ type: "text", text: '200 OK\n\n{"metadata":{"name":"demo"}}' }] },
+					{ expanded: false, isPartial: false },
+					theme,
+					{ method: "GET", path: "/api/config/namespaces/demo" },
+				);
+				for (const width of [40, 76, 120, 153]) {
+					setTerminalHyperlinks(false);
+					waf.setExpanded(false);
+					const lines = waf.render(width);
+					const text = Bun.stripANSI(lines.join("\n"));
+					const top = theme.fg("border", theme.boxSharp.topLeft + theme.boxSharp.horizontal.repeat(3));
+					expect(lines[0]).toContain(top);
+					expect(api.render(width).some(line => line.includes(top))).toBe(true);
+					expect(lines.every(line => visibleWidth(line) === width)).toBe(true);
+					for (const value of [
+						cve,
+						other,
+						first.id,
+						second.id,
+						"incomplete",
+						"unavailable.",
+						"Which vendor advisory",
+					])
+						expect(text).toContain(value);
+					expect(text.match(/WAF signatures/g)).toHaveLength(1);
+					expect(text.match(/Additional literal matches/g)).toHaveLength(1);
+					expect(text.match(/for details/g)).toHaveLength(1);
+					expect(text).not.toContain(source);
+					expect(text).not.toContain("Policy evidence");
+					expect(text).not.toContain("Original model-facing text");
+					setTerminalHyperlinks(true);
+					expect(waf.render(width).join("\n")).toContain(`\x1b]8;;${source}\x07`);
+					waf.setExpanded(true);
+					const expandedLines = waf.render(width);
+					const expanded = Bun.stripANSI(expandedLines.join("\n"));
+					expect(expandedLines.every(line => visibleWidth(line) === width)).toBe(true);
+					for (const value of [
+						"Application",
+						"Resource kind",
+						"Policy evidence",
+						"Verified serving sites",
+						"edge",
+					])
+						expect(expanded).toContain(value);
+					expect(expanded).not.toContain("for details");
+				}
+			}
+		}
+	} finally {
+		setTerminalHyperlinks(savedLinks);
+		await initTheme();
+	}
+});
+
+test("unresolved coverage leads with namespace posture while empty catalog results stay definitive", () => {
+	const empty = { summary: "0 matching signatures for unmatched name", notes: [], signatures: [], show: false };
+	expect(signatureView(empty, false)).toMatchObject({ summary: empty.summary, hasHiddenDetails: false });
+	const unresolved = signatureView(
+		{
+			...empty,
+			summary: "Unresolved vulnerability · CVE identity unverified",
+			candidates: [],
+			notes: [
+				"F5 catalog unavailable; signature counts unknown.",
+				"Namespace demo: No visible applications. CVE-specific enforcement unknown. Expand for application evidence.",
+			],
+			coverage: { rows: [], warnings: [] },
+			clarification: "Which product or version identifies the vulnerability?",
+		},
+		false,
+	);
+	expect(unresolved.summary).toStartWith("Namespace demo: No visible applications. CVE-specific enforcement unknown.");
+	expect(unresolved.warnings).toContain("F5 catalog unavailable; signature counts unknown.");
+	expect(unresolved.sections).toContainEqual({
+		kind: "code",
+		text: "Which product or version identifies the vulnerability?",
+	});
+	expect(unresolved.hasHiddenDetails).toBe(false);
 });
 
 test("inherited service policies and shared legacy rule reads preserve uncertainty", async () => {
