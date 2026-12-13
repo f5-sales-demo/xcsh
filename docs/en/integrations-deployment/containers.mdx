@@ -454,7 +454,7 @@ and shared Podman machines unless you explicitly intend to remove those too.
 ## How do I test a container installation?
 
 The runtime check verifies non-root execution, bundled CLIs, Python dependencies,
-headless Chromium, and the 23-plugin seed without requiring a model:
+headless Chromium, and the plugins and versions in the pinned marketplace catalog without requiring a model:
 
 ```bash
 python3 "$XCSH_LAUNCHER" --workspace "$XCSH_WORKSPACE" run container-test

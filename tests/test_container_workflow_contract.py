@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 # ruff: noqa: PT009
+import json
+import shutil
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -14,6 +18,56 @@ def job_block(workflow: str, job: str, next_job: str | None) -> str:
 
 
 class ContainerWorkflowContractTests(unittest.TestCase):
+    def test_plugin_inventory_compares_pinned_names_and_versions(self) -> None:
+        jq = shutil.which("jq")
+        self.assertIsNotNone(jq)
+        assert jq is not None
+        plugins = [{"name": f"plugin-{n}", "version": "1.0.0"} for n in range(24)]
+        entries = {p["name"] + "@test": [{"version": p["version"]}] for p in plugins}
+        listed = [
+            {"id": name, "entries": versions} for name, versions in entries.items()
+        ]
+        first_id = next(iter(entries))
+        with tempfile.TemporaryDirectory() as directory:
+            catalog = Path(directory) / "catalog.json"
+            registry = Path(directory) / "registry.json"
+            catalog.write_text(json.dumps({"name": "test", "plugins": plugins}))
+            command = [
+                jq,
+                "-e",
+                "--slurpfile",
+                "catalog",
+                str(catalog),
+                "--slurpfile",
+                "registry",
+                str(registry),
+                "-f",
+                str(ROOT / "scripts/container/verify-plugin-inventory.jq"),
+            ]
+            for installed, visible, expected in (
+                (entries, listed[::-1], True),
+                (dict(list(entries.items())[1:]), listed, False),
+                (entries, [*listed[1:], listed[1]], False),
+                (
+                    entries,
+                    [
+                        *listed[1:],
+                        {"id": first_id, "entries": [{"version": "2.0.0"}]},
+                    ],
+                    False,
+                ),
+                ({**entries, first_id: [{"version": "2.0.0"}]}, listed, False),
+            ):
+                registry.write_text(json.dumps({"version": 2, "plugins": installed}))
+                result = subprocess.run(  # noqa: S603 - resolved jq executable and fixture paths
+                    command,
+                    input=json.dumps({"marketplace": visible}),
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode == 0, expected, result.stderr)
+
     def test_rustup_downloads_are_immutable_and_verified_before_execution(self) -> None:
         for name in ("Dockerfile.alpine", "Dockerfile.debian"):
             with self.subTest(dockerfile=name):
