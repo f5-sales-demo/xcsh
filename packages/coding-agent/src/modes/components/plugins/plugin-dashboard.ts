@@ -35,7 +35,13 @@ import type {
 	PluginTabId,
 } from "./types";
 
-type View = "browse" | "details" | "update-review" | "remove-confirm" | "bulk-review" | "enabled-review";
+type View = "browse" | "details" | "bulk-review";
+
+interface InstalledAction {
+	label: string;
+	describe: (plugin: DashboardPlugin) => ActionReview;
+	execute: (plugin: DashboardPlugin) => Promise<void>;
+}
 type FeedbackKind = "progress" | "success" | "warning" | "failure";
 
 interface Feedback {
@@ -149,10 +155,6 @@ function primaryAction(plugin: DashboardPlugin): string {
 	return readinessAction(plugin) ?? "Details";
 }
 
-function reviewIdentity(identity: string): string {
-	return identity.split("\0").filter(Boolean).join(" · ");
-}
-
 function pluginScope(plugin: DashboardPlugin): string {
 	return plugin.scope ?? (plugin.installed ? "user" : "—");
 }
@@ -211,8 +213,6 @@ export class PluginDashboard extends Container {
 	#refreshGeneration = 0;
 	#closed = false;
 	#feedback?: Feedback;
-	#enabledReview?: ActionReview;
-	#proposedEnabled = false;
 	#projectScopeAvailable: boolean;
 
 	onClose?: () => void;
@@ -542,8 +542,8 @@ export class PluginDashboard extends Container {
 			...(plugin.enabled &&
 			!plugin.shadowedBy &&
 			plugin.readiness?.state === "ready" &&
-			plugin.lifecycle?.setupInput?.length
-				? ["Review setup"]
+			plugin.readiness.canConfigure
+				? ["Configure plugin"]
 				: []),
 			plugin.enabled ? "Disable plugin" : "Enable plugin",
 			"Refresh plugin status",
@@ -578,7 +578,6 @@ export class PluginDashboard extends Container {
 	async #runOperation(
 		label: string,
 		operation: () => Promise<void>,
-		mutate?: () => void,
 		afterSuccess?: (installed: DashboardPlugin) => Promise<void>,
 		destination?: "user" | "project",
 	): Promise<void> {
@@ -593,7 +592,6 @@ export class PluginDashboard extends Container {
 		this.#requestRender();
 		try {
 			await operation();
-			mutate?.();
 			this.#view = "browse";
 			let match: DashboardPlugin | undefined;
 			try {
@@ -686,28 +684,55 @@ export class PluginDashboard extends Container {
 		return `${parts.join(". ")}.`;
 	}
 
+	#installedAction(action: string | undefined): InstalledAction | undefined {
+		if (action === "Enable plugin" || action === "Disable plugin") {
+			const enabled = action === "Enable plugin";
+			return {
+				label: enabled ? "Enable" : "Disable",
+				describe: plugin => this.#reviewEnabled(plugin, enabled),
+				execute: plugin => this.#operations.setEnabled(plugin, enabled),
+			};
+		}
+		if (action === "Upgrade plugin")
+			return {
+				label: "Upgrade",
+				describe: plugin => this.#reviewUpgrade(plugin),
+				execute: plugin => this.#operations.upgrade(plugin),
+			};
+		if (action?.startsWith("Uninstall from "))
+			return {
+				label: "Removal",
+				describe: plugin => this.#reviewRemoval(plugin),
+				execute: plugin => this.#operations.remove(plugin),
+			};
+	}
+
 	#activateDetailAction(): void {
 		const plugin = this.#selectedPlugin();
 		if (!plugin) return;
 		const action = this.#detailsActions(plugin)[this.#actionIndex];
 		if (action === "Install in user scope" || action === "Install in project scope") {
 			this.#install(plugin, action === "Install in project scope" ? "project" : "user");
-		} else if (action === "Finish setup" || action === "Retry" || action === "Review setup") {
+		} else if (action === "Finish setup" || action === "Retry" || action === "Configure plugin") {
 			this.#resumeSetup(plugin, action === "Retry");
-		} else if (action?.startsWith("Uninstall from ")) {
-			this.#view = "remove-confirm";
-			this.#actionIndex = 0;
 		} else if (action === "Refresh plugin status") {
 			if (plugin.enabled && !plugin.shadowedBy && plugin.lifecycle?.setupRequired) this.#resumeSetup(plugin, true);
 			else void this.#reload(false);
-		} else if (action === "Upgrade plugin") {
-			this.#view = "update-review";
-			this.#actionIndex = 0;
-		} else if (action === "Enable plugin" || action === "Disable plugin") {
-			this.#proposedEnabled = action === "Enable plugin";
-			this.#enabledReview = this.#reviewEnabled(plugin, this.#proposedEnabled);
-			this.#view = "enabled-review";
-			this.#actionIndex = 0;
+		} else {
+			const installedAction = this.#installedAction(action);
+			if (!installedAction) return;
+			const review = installedAction.describe(plugin);
+			void this.#runOperation(installedAction.label, () =>
+				executeReviewedAction(
+					review,
+					async () => {
+						const plugins = await this.#operations.load();
+						const target = plugins.find(item => item.installed && pluginSelectionKey(item) === review.identity);
+						return target ? { target, review: installedAction.describe(target) } : undefined;
+					},
+					target => installedAction.execute(target),
+				),
+			);
 		}
 	}
 
@@ -758,7 +783,6 @@ export class PluginDashboard extends Container {
 				)
 					throw new StaleActionReviewError();
 			},
-			undefined,
 			async current => {
 				if (
 					current.installPath !== plugin.installPath ||
@@ -794,7 +818,6 @@ export class PluginDashboard extends Container {
 					},
 					target => this.#operations.install(target, scope),
 				),
-			undefined,
 			async installed => {
 				if (plugin.catalogVersion && installed.version !== plugin.catalogVersion)
 					throw new StaleActionReviewError();
@@ -810,7 +833,7 @@ export class PluginDashboard extends Container {
 		return {
 			identity: pluginSelectionKey(plugin),
 			scope: pluginScope(plugin),
-			revision: plugin.version ?? "unknown",
+			revision: JSON.stringify({ version: plugin.version, enabled: plugin.enabled, path: plugin.installPath }),
 			changes: [
 				{
 					field: "Enabled state",
@@ -871,7 +894,9 @@ export class PluginDashboard extends Container {
 					after: dependencyPlanText(plugin),
 				},
 			],
-			consequence: `${plugin.dependencyPlanError ? `Dependency plan error: ${plugin.dependencyPlanError}. ` : ""}Updates this scoped dependency graph in order and preserves enabled state.`,
+			consequence: plugin.dependencyPlanError
+				? `Dependency plan error: ${plugin.dependencyPlanError}.`
+				: `Upgrade order: ${dependencyPlanText(plugin)}. Preserves enabled state.`,
 		};
 	}
 
@@ -1130,14 +1155,14 @@ export class PluginDashboard extends Container {
 		if (this.#view === "bulk-review") {
 			const recommended = this.#state.allPlugins.filter(item => item.recommended && !item.installed);
 			const review = this.#reviewBulk(recommended);
-			const actions = ["Cancel setup", `Install ${recommended.length} plugins in user scope`];
+			const action = `Install ${recommended.length} plugins in user scope`;
 			return selectorFrame(
 				width,
 				rows,
-				"Review recommended setup",
+				"Recommended plugins",
 				"",
 				[],
-				actions.map((action, index) => selectorRow([action], [inner - 2], index === this.#actionIndex)),
+				[selectorRow([action], [inner - 2], true)],
 				[
 					`Target: ${review.identity}`,
 					...review.changes.map(change => `${change.field}: ${change.before} → ${change.after}`),
@@ -1145,7 +1170,7 @@ export class PluginDashboard extends Container {
 					...(feedback ? [feedback] : []),
 				],
 				["Esc: back"],
-				{ selectedBodyIndex: this.#actionIndex },
+				{ selectedBodyIndex: 0 },
 			);
 		}
 
@@ -1156,7 +1181,18 @@ export class PluginDashboard extends Container {
 		}
 		if (this.#view === "details") {
 			const actions = this.#detailsActions(plugin);
-			const metadata = this.#metadata(plugin).flatMap(value => wrapTextWithAnsi(value, inner));
+			const action = this.#installedAction(actions[this.#actionIndex]);
+			const effect = action?.describe(plugin);
+			const metadata = [
+				...(effect
+					? [
+							`Scope: ${effect.scope}`,
+							effect.consequence,
+							...effect.changes.map(change => `${change.field}: ${change.before} → ${change.after}`),
+						]
+					: []),
+				...this.#metadata(plugin),
+			].flatMap(value => wrapTextWithAnsi(value, inner));
 			const feedbackRows = feedback ? wrapTextWithAnsi(feedback, inner).length : 0;
 			const availableRows = Math.max(1, rows - actions.length - 9 - feedbackRows);
 			const scrolling = metadata.length > availableRows;
@@ -1175,73 +1211,6 @@ export class PluginDashboard extends Container {
 				[...visible, ...(feedback ? [feedback] : [])],
 				[...(scrolling ? ["PgUp/PgDn: more details"] : []), "Esc: back"],
 				{ selectedBodyIndex: this.#actionIndex, minimumDetailRows: 3 },
-			);
-		}
-
-		if (this.#view === "enabled-review" && this.#enabledReview) {
-			const review = this.#enabledReview;
-			return selectorFrame(
-				width,
-				rows,
-				"Review enabled state",
-				plugin.displayName || plugin.name,
-				[],
-				["Cancel change", this.#proposedEnabled ? "Enable plugin" : "Disable plugin"].map((action, index) =>
-					selectorRow([action], [inner - 2], index === this.#actionIndex),
-				),
-				[
-					`Identifier: ${plugin.id}`,
-					`Scope: ${review.scope}`,
-					`Installed version: ${review.revision}`,
-					...review.changes.map(change => `${change.field}: ${change.before} → ${change.after}`),
-					review.consequence,
-					...(feedback ? [feedback] : []),
-				],
-				["Esc: back"],
-				{ selectedBodyIndex: this.#actionIndex },
-			);
-		}
-		if (this.#view === "update-review") {
-			const review = this.#reviewUpgrade(plugin);
-			return selectorFrame(
-				width,
-				rows,
-				"Review update",
-				plugin.displayName || plugin.name,
-				[],
-				["Cancel update", `Update to ${plugin.updateVersion ?? "latest version"}`].map((action, index) =>
-					selectorRow([action], [inner - 2], index === this.#actionIndex),
-				),
-				[
-					`Target: ${reviewIdentity(review.identity)}`,
-					`Scope: ${review.scope}`,
-					...review.changes.map(change => `${change.field}: ${change.before} → ${change.after}`),
-					review.consequence,
-					...(feedback ? [feedback] : []),
-				],
-				["Esc: back"],
-				{ selectedBodyIndex: this.#actionIndex },
-			);
-		}
-		if (this.#view === "remove-confirm") {
-			const review = this.#reviewRemoval(plugin);
-			const actions = ["Cancel removal", `Remove from ${pluginScope(plugin)} scope`];
-			return selectorFrame(
-				width,
-				rows,
-				`Remove ${plugin.displayName || plugin.name}?`,
-				"Removal deletes this installed copy. Other scoped copies are unchanged.",
-				[],
-				actions.map((action, index) => selectorRow([action], [inner - 2], index === this.#actionIndex)),
-				[
-					`Target: ${reviewIdentity(review.identity)}`,
-					`Scope: ${review.scope}`,
-					...review.changes.map(change => `${change.field}: ${change.before} → ${change.after}`),
-					review.consequence,
-					...(feedback ? [feedback] : []),
-				],
-				["Esc: back"],
-				{ selectedBodyIndex: this.#actionIndex },
 			);
 		}
 
@@ -1314,21 +1283,19 @@ export class PluginDashboard extends Container {
 		}
 
 		if (matchesKey(data, "escape")) {
-			if (this.#view === "details") this.#view = "browse";
-			else if (this.#view === "update-review" || this.#view === "remove-confirm" || this.#view === "enabled-review")
-				this.#view = "details";
-			else this.#view = "browse";
+			this.#view = "browse";
 			this.#actionIndex = 0;
 			this.#requestRender();
 			return;
 		}
 
 		const plugin = this.#selectedPlugin();
-		const actionCount = this.#view === "details" ? (plugin ? this.#detailsActions(plugin).length : 0) : 2;
+		const actionCount = this.#view === "details" && plugin ? this.#detailsActions(plugin).length : 0;
 		if (matchesSelectorKey(data, "up") || matchesSelectorKey(data, "down")) {
 			if (actionCount)
 				this.#actionIndex =
 					(this.#actionIndex + (matchesSelectorKey(data, "up") ? -1 : 1) + actionCount) % actionCount;
+			this.#detailOffset = 0;
 			this.#requestRender();
 		} else if (this.#view === "details" && matchesSelectorKey(data, "pageUp")) {
 			this.#detailOffset = Math.max(0, this.#detailOffset - 3);
@@ -1339,68 +1306,6 @@ export class PluginDashboard extends Container {
 		} else if (matchesSelectorKey(data, "confirm")) {
 			if (this.#operationInFlight) return;
 			if (this.#view === "details") this.#activateDetailAction();
-			else if (this.#view === "enabled-review") {
-				if (this.#actionIndex === 0) this.#view = "details";
-				else if (this.#enabledReview) {
-					const review = this.#enabledReview;
-					const enabled = this.#proposedEnabled;
-					void this.#runOperation(enabled ? "Enable" : "Disable", () =>
-						executeReviewedAction(
-							review,
-							async () => {
-								const plugins = await this.#operations.load();
-								const target = plugins.find(
-									item => item.installed && pluginSelectionKey(item) === review.identity,
-								);
-								this.#replacePlugins(plugins, review.identity);
-								return target ? { target, review: this.#reviewEnabled(target, enabled) } : undefined;
-							},
-							target => this.#operations.setEnabled(target, enabled),
-						),
-					);
-				}
-			} else if (this.#view === "update-review") {
-				if (this.#actionIndex === 0) this.#view = "details";
-				else if (plugin) {
-					const review = this.#reviewUpgrade(plugin);
-					void this.#runOperation("Upgrade", () =>
-						executeReviewedAction(
-							review,
-							async () => {
-								const plugins = await this.#operations.load();
-								const target = plugins.find(
-									item => item.installed && pluginSelectionKey(item) === review.identity,
-								);
-								return target ? { target, review: this.#reviewUpgrade(target) } : undefined;
-							},
-							target => this.#operations.upgrade(target),
-						),
-					);
-				}
-			} else if (this.#view === "remove-confirm") {
-				if (this.#actionIndex === 0) this.#view = "details";
-				else if (plugin) {
-					const review = this.#reviewRemoval(plugin);
-					void this.#runOperation(
-						"Removal",
-						() =>
-							executeReviewedAction(
-								review,
-								async () => {
-									const plugins = await this.#operations.load();
-									const target = plugins.find(
-										item => item.installed && pluginSelectionKey(item) === review.identity,
-									);
-									return target ? { target, review: this.#reviewRemoval(target) } : undefined;
-								},
-								target => this.#operations.remove(target),
-							),
-						() => {
-							plugin.installed = false;
-						},
-					);
-				}
-			} else if (this.#actionIndex === 0) this.#view = "browse";
 			else void this.#runBulkInstall();
 			this.#requestRender();
 		}

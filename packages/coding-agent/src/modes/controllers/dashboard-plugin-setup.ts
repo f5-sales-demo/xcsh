@@ -32,9 +32,16 @@ export async function dashboardPluginReadiness(
 ): Promise<PluginReadinessStatus | undefined> {
 	if (!supportsHost(plugin)) return { state: "unavailable", reason: "unsupported_host" };
 	if (plugin.lifecycle?.readiness?.kind === "installation") return { state: "ready" };
-	const snapshot = await setupHandle(ctx, plugin)?.get();
-	if (!snapshot) return undefined;
-	return { state: snapshot.state, reason: snapshot.reason, retryAt: snapshot.retryAt };
+	const handle = setupHandle(ctx, plugin);
+	if (!handle) return undefined;
+	return readinessStatus(handle, await handle.get());
+}
+
+function readinessStatus(
+	handle: IntegrationHandle<unknown>,
+	{ state, reason, retryAt }: PluginReadinessStatus,
+): PluginReadinessStatus {
+	return { state, reason, retryAt, canConfigure: Boolean(handle.prepareConfiguration) };
 }
 
 /** A dynamically prepared plan may omit satisfied steps, but cannot expand the selected catalog action. */
@@ -146,7 +153,8 @@ export async function runDashboardPluginSetup(
 	handle.invalidate();
 	let current = await handle.get(signal);
 	const readiness = plugin.lifecycle?.readiness;
-	if (probeOnly || (readiness?.kind === "integration" && readiness.action === "verify")) return current;
+	if (probeOnly || (readiness?.kind === "integration" && readiness.action === "verify"))
+		return readinessStatus(handle, current);
 	if (current.state !== "ready") {
 		if (
 			!handle.setupPlan ||
@@ -155,7 +163,7 @@ export async function runDashboardPluginSetup(
 			current.reason === "permission_denied" ||
 			current.reason === "unsupported_host"
 		)
-			return current;
+			return readinessStatus(handle, current);
 		const plan = handle.prepareSetup ? await handle.prepareSetup(signal) : handle.setupPlan!;
 		const env = createContextEnv(ctx.settings);
 		const run = (terminal?: Bun.Terminal) =>
@@ -209,6 +217,7 @@ export async function runDashboardPluginSetup(
 			};
 			const outcome = await runReviewedAction(ctx, `Set up ${handle.name}`, {
 				review,
+				primaryAction: plugin.lifecycle?.readiness ? "Run setup" : undefined,
 				resolve: async () =>
 					setupHandle(ctx, plugin) === handle && handle.setupPlan === plan ? { review, target: plan } : undefined,
 				execute: (target, abort) => execute(target, AbortSignal.any([signal, abort])),
@@ -220,5 +229,5 @@ export async function runDashboardPluginSetup(
 		await reviewIntegrationConfiguration(ctx, handle);
 		current = await handle.get(signal);
 	}
-	return current;
+	return readinessStatus(handle, current);
 }
