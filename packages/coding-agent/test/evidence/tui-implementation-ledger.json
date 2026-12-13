@@ -50,6 +50,79 @@
     },
     {
       "surface": {
+        "id": "/ai-assistant",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "command"
+      },
+      "status": "in-progress",
+      "adapter": "Direct slash command invokes the same active-context AI Assistant conversation as the xcsh_ai_assistant tool.",
+      "reviewPolicy": "Read-only query; reject missing or changed tenant/namespace, never execute suggested actions, and never replay a cancelled or timed-out POST.",
+      "states": [
+        "question-entry",
+        "query",
+        "answer",
+        "semantic-error",
+        "reset",
+        "redacted-detail",
+        "context-change"
+      ],
+      "tests": [
+        "packages/coding-agent/test/tools/xcsh-ai-assistant.test.ts",
+        "packages/coding-agent/test/services/ai-assistant.test.ts",
+        "packages/coding-agent/test/slash-command-tui-inventory.test.ts"
+      ],
+      "persistence": [
+        "Bounded prior exchange stays in memory for one xcsh session; reset and context change clear it."
+      ],
+      "captures": [
+        "PR #5621 delivery evidence: signed iMac candidate 20261213T231736Z-ed82ed5f162d returned live guidance and query ID in the dedicated F5 lab context."
+      ],
+      "visualVerdicts": [],
+      "fingerprint": "72491ac71e3bc01c05db315fe1a416056873858a37cc191aeaaccb1006e67b85",
+      "notes": [
+        "Current-source Ubuntu TUI and signed iMac TUI showed the answer and query ID; raw tenant capture was not retained.",
+        "Managed Mac launch stopped at first executable identity smoke; visual acceptance remains open there."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/ai-assistant <arguments>",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "typed-arguments",
+        "parent": "/ai-assistant"
+      },
+      "status": "in-progress",
+      "adapter": "Direct slash command invokes the same active-context AI Assistant conversation as the xcsh_ai_assistant tool.",
+      "reviewPolicy": "Read-only query; reject missing or changed tenant/namespace, never execute suggested actions, and never replay a cancelled or timed-out POST.",
+      "states": [
+        "question-entry",
+        "query",
+        "answer",
+        "semantic-error",
+        "reset",
+        "redacted-detail",
+        "context-change"
+      ],
+      "tests": [
+        "packages/coding-agent/test/tools/xcsh-ai-assistant.test.ts",
+        "packages/coding-agent/test/services/ai-assistant.test.ts",
+        "packages/coding-agent/test/slash-command-tui-inventory.test.ts"
+      ],
+      "persistence": [
+        "Bounded prior exchange stays in memory for one xcsh session; reset and context change clear it."
+      ],
+      "captures": [
+        "PR #5621 delivery evidence: signed iMac candidate 20261213T231736Z-ed82ed5f162d returned live guidance and query ID in the dedicated F5 lab context."
+      ],
+      "visualVerdicts": [],
+      "fingerprint": "b9420fb2a6894a4cec6629ade9d7e686846151a7b4be374aa13f4670629ad37c",
+      "notes": [
+        "Current-source Ubuntu TUI and signed iMac TUI showed the answer and query ID; raw tenant capture was not retained.",
+        "Managed Mac launch stopped at first executable identity smoke; visual acceptance remains open there."
+      ]
+    },
+    {
+      "surface": {
         "id": "/apply",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "command"
@@ -19301,6 +19374,38 @@
         "Individually classified from current source SHA-256 8f33d2fdd51e15d0372fe38ad6a3688193df1f55ba30c6947be175baca77dbb5.",
         "Ownership: tool-authority-boundary; domain: tools; direct tests: 20.",
         "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/tools/xcsh-ai-assistant-renderer.ts",
+        "source": "packages/coding-agent/src/tools/xcsh-ai-assistant-renderer.ts",
+        "kind": "integration"
+      },
+      "status": "in-progress",
+      "adapter": "Read-only tool result renderer: answer and query ID by default, redacted structured detail on expansion.",
+      "reviewPolicy": "Rendering cannot execute suggested actions or mutate the tenant; the query service owns the network request.",
+      "states": [
+        "answer",
+        "semantic-error",
+        "expanded-detail"
+      ],
+      "tests": [
+        "packages/coding-agent/test/tools/xcsh-ai-assistant.test.ts",
+        "packages/coding-agent/test/services/ai-assistant.test.ts",
+        "packages/coding-agent/test/tui-source-boundary-audit.test.ts"
+      ],
+      "persistence": [
+        "No renderer-owned persistence; detail is held by the session conversation only."
+      ],
+      "captures": [
+        "packages/coding-agent/test/evidence/source-boundary-audit-v2/audit.json · packages/coding-agent/src/tools/xcsh-ai-assistant-renderer.ts · sha256 bf9338b7a62778f8799afced2e8b1fd88685232e9f22ba7ff57550a9b8e1250f"
+      ],
+      "visualVerdicts": [],
+      "fingerprint": "92403fc1f5ce3fed8059226d193e325b77c63742bd2a7950d5dac8339a90070a",
+      "notes": [
+        "Signed iMac candidate answered a live documentation question; no renderer-specific screenshot was retained.",
+        "Managed Mac launch stopped at first executable identity smoke; terminal visual acceptance remains open there."
       ]
     },
     {
