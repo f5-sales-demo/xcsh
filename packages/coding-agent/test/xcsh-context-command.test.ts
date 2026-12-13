@@ -219,13 +219,14 @@ describe("/context slash command handler", () => {
 		}
 	});
 
-	it("/context list shows contexts with active marker", async () => {
+	it("/context list shows saved defaults with a session namespace override", async () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		writeContext(xcshContextsDir, TEST_CONTEXT_2);
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
+		service.setNamespace("session-only");
 
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: "list", text: "/context list" }, ctx);
@@ -233,10 +234,17 @@ describe("/context slash command handler", () => {
 		expect(ctx.messages.length).toBe(1);
 		expect(ctx.messages[0].type).toBe("status");
 		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
-		expect(plain).toContain("contexts");
-		expect(plain).toContain("✅");
-		expect(plain).toContain("production");
-		expect(plain).toContain("staging");
+		expect(plain).toContain("Profile");
+		expect(plain).toContain("API URL");
+		expect(plain).toContain("Default namespace");
+		expect(plain).not.toContain("✅");
+		expect(plain).toMatch(
+			new RegExp(`production +[│|] +${RegExp.escape(TEST_CONTEXT.apiUrl)} +[│|] +${TEST_CONTEXT.defaultNamespace}`),
+		);
+		expect(plain).toMatch(
+			new RegExp(`staging +[│|] +${RegExp.escape(TEST_CONTEXT_2.apiUrl)} +[│|] +${TEST_CONTEXT_2.defaultNamespace}`),
+		);
+		expect(plain).not.toContain("session-only");
 	});
 
 	it("/context list shows helpful message when no contexts", async () => {
@@ -262,9 +270,7 @@ describe("/context slash command handler", () => {
 
 		expect(ctx.messages[0].type).toBe("status");
 		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
-		expect(plain).toContain("contexts");
-		expect(plain).toContain("example-corp");
-		expect(plain).toContain("via env vars");
+		expect(plain).toContain("Using environment credentials for https://example-corp.console.ves.volterra.io");
 	});
 
 	it("/context activate switches context", async () => {
@@ -278,11 +284,8 @@ describe("/context slash command handler", () => {
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: "activate staging", text: "/context activate staging" }, ctx);
 
-		expect(ctx.messages[0].type).toBe("status");
-		// Activation acknowledges selection without reporting configuration or authentication.
-		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
-		expect(plain).toContain("staging");
-		expect(plain).toContain("Selected staging");
+		expect(ctx.messages).toEqual([]);
+		expect(service.activeTarget?.name).toBe("staging");
 
 		const bashEnv = Settings.instance.get("bash.environment") as Record<string, string>;
 		expect(bashEnv.XCSH_API_URL).toBe(TEST_CONTEXT_2.apiUrl);
@@ -581,13 +584,13 @@ describe("/context slash command handler", () => {
 
 		expect(ctx.messages[0].type).toBe("status");
 		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
-		expect(plain).toContain("contexts");
+		expect(plain).toContain("Profile");
 		expect(plain).toContain("production");
 	});
 
 	// --- /context namespace ---
 
-	it("/context namespace switches namespace and shows confirmation", async () => {
+	it("/context namespace updates the prompt", async () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
@@ -600,10 +603,8 @@ describe("/context slash command handler", () => {
 			ctx,
 		);
 
-		expect(ctx.messages[0].type).toBe("status");
-		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
-		expect(plain).toContain("namespace");
-		expect(plain).toContain("other-ns");
+		expect(ctx.messages).toEqual([]);
+		expect(ctx.calls.invalidate).toBeGreaterThan(0);
 		expect(service.getStatus().activeContextNamespace).toBe("other-ns");
 	});
 
@@ -653,9 +654,8 @@ describe("/context slash command handler", () => {
 
 		expect(ctx.messages[0].type).toBe("status");
 		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
-		expect(plain).toContain("contexts");
-		expect(plain).toContain("future");
-		expect(plain).toContain("upgrade required");
+		expect(plain).toContain("Could not read global profile “future”.");
+		expect(plain).toContain("Upgrade xcsh");
 	});
 
 	describe("error message actionability", () => {
@@ -1184,8 +1184,7 @@ describe("/context slash command handler", () => {
 			ctx,
 		);
 
-		expect(ctx.messages.length).toBeGreaterThanOrEqual(1);
-		expect(ctx.messages[0].type).toBe("status");
+		expect(ctx.messages).toEqual([]);
 		expect(ctx.calls.invalidate).toBeGreaterThan(0);
 	});
 
@@ -1217,8 +1216,7 @@ describe("/context slash command handler", () => {
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: "-", text: "/context -" }, ctx);
 
-		expect(ctx.messages.length).toBeGreaterThanOrEqual(1);
-		expect(ctx.messages[0].type).toBe("status");
+		expect(ctx.messages).toEqual([]);
 		expect(service.getStatus().activeContextName).toBe(TEST_CONTEXT.name);
 		expect(ctx.calls.invalidate).toBeGreaterThan(0);
 	});
@@ -1251,7 +1249,7 @@ describe("/context slash command handler", () => {
 		expect(ctx.messages.length).toBe(1);
 		expect(ctx.messages[0].type).toBe("status");
 		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
-		expect(plain).toContain("contexts");
+		expect(plain).toContain("Profile");
 		expect(plain).toContain("production");
 	});
 
@@ -1268,7 +1266,7 @@ describe("/context slash command handler", () => {
 		expect(ctx.messages.length).toBe(1);
 		expect(ctx.messages[0].type).toBe("status");
 		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
-		expect(plain).toContain("contexts");
+		expect(plain).toContain("Profile");
 		expect(plain).toContain("production");
 	});
 

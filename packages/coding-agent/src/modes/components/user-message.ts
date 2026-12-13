@@ -1,5 +1,9 @@
-import { Container, Markdown, padding, Spacer, visibleWidth } from "@f5-sales-demo/pi-tui";
+import type { ImageContent } from "@f5-sales-demo/pi-ai";
+import { Container, Image, Markdown, padding, Spacer, visibleWidth } from "@f5-sales-demo/pi-tui";
+import type { InspectionImage } from "@f5-sales-demo/pi-tui/components/image";
+import { settings } from "../../config/settings";
 import { getMarkdownTheme, theme } from "../../modes/theme/theme";
+import { resolveImageOptions } from "../../tools/render-utils";
 
 // U+2503 BOX DRAWINGS HEAVY VERTICAL — continuation bar on wrapped lines.
 const CONTINUATION_BAR = "┃";
@@ -28,7 +32,13 @@ export class UserMessageComponent extends Container {
 	#text: string;
 	#synthetic: boolean;
 
-	constructor(text: string, synthetic = false) {
+	constructor(
+		text: string,
+		synthetic = false,
+		private images: ImageContent[] = [],
+		private timestamp?: number,
+		private resolveSource?: (image: InspectionImage) => Promise<InspectionImage>,
+	) {
 		super();
 		this.#text = text;
 		this.#synthetic = synthetic;
@@ -45,12 +55,28 @@ export class UserMessageComponent extends Container {
 	}
 
 	#rebuild(): void {
-		this.children = [];
+		this.clear();
 		const color = this.#synthetic
 			? (value: string) => theme.fg("dim", value)
 			: (value: string) => `\x1b[3m${theme.fg("userMessageText", value)}\x1b[23m`;
 		this.addChild(new Spacer(1));
-		this.addChild(new Markdown(this.#text, 0, 0, getMarkdownTheme(), { color }));
+		if (this.#text.trim()) this.addChild(new Markdown(this.#text, 0, 0, getMarkdownTheme(), { color }));
+		for (const [index, image] of this.images.entries()) {
+			this.addChild(
+				new Image(
+					image.data,
+					image.mimeType,
+					{ fallbackColor: value => theme.fg("muted", value) },
+					{
+						filename: `Image ${index + 1}`,
+						resolveSource: this.resolveSource,
+						disabled: () => !settings.get("terminal.showImages"),
+						...resolveImageOptions(),
+						inspectionKey: this.timestamp === undefined ? undefined : `user:${this.timestamp}:${index}`,
+					},
+				),
+			);
+		}
 	}
 
 	override render(width: number): string[] {

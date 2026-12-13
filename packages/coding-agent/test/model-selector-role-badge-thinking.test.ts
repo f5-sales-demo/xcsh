@@ -97,6 +97,7 @@ describe("ModelSelector role badge thinking display", () => {
 		expect(rendered).toContain("Thinking (Provider default)");
 		expect(rendered).toContain("Architect (High)");
 		expect(rendered).toContain("Commit (Medium)");
+		expect(rendered.match(/\bActive\b/g)).toHaveLength(1);
 		expect(rendered).not.toContain("Role Thinking:");
 
 		selector.handleInput("\r");
@@ -111,6 +112,21 @@ describe("ModelSelector role badge thinking display", () => {
 		expect(menuRendered).toContain("Set as SLOW (Thinking)");
 		expect(menuRendered).toContain("Set as PLAN (Architect)");
 		expect(menuRendered).toContain("Set as COMMIT (Commit)");
+	});
+
+	test("shows Active once and preserves role reasoning at both widths", async () => {
+		installTestTheme();
+		const model = getBundledModel("anthropic", "claude-sonnet-4-5")!;
+		const selector = createSelector(
+			model,
+			Settings.isolated({ modelRoles: { smol: `${model.provider}/${model.id}:minimal` } }),
+		);
+		await Bun.sleep(0);
+		for (const width of [60, 100]) {
+			const rendered = normalizeRenderedText(selector.render(width).join("\n"));
+			expect(rendered.match(/\bActive\b/g)).toHaveLength(1);
+			expect(rendered).toContain("Fast (Minimal)");
+		}
 	});
 
 	test("shows custom roles from cycleOrder/modelRoles and honors built-in metadata overrides", async () => {

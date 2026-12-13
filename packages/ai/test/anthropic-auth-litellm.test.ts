@@ -56,7 +56,7 @@ describe("findAnthropicAuth litellm passthrough", () => {
 				expect(auth).not.toBeNull();
 				expect(auth?.apiKey).toBe("sk-litellm-test-key");
 				expect(auth?.baseUrl).toBe("https://litellm.example.com/anthropic");
-				expect(auth?.isOAuth).toBe(false);
+
 				expect(buildAnthropicUrl(auth!)).toBe("https://litellm.example.com/anthropic/v1/messages?beta=true");
 			},
 		);

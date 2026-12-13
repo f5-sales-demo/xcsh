@@ -52,6 +52,10 @@ export class Loader extends Text {
 		}
 	}
 
+	getMessage(): string {
+		return this.message;
+	}
+
 	setMessage(message: string) {
 		this.message = message;
 		this.#updateDisplay();

@@ -2,7 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { generateFileMentionMessages } from "../src/utils/file-mentions";
+import { CombinedAutocompleteProvider } from "@f5-sales-demo/pi-tui/autocomplete";
+import { extractFileMentions, generateFileMentionMessages } from "../src/utils/file-mentions";
 
 const tempDirs: string[] = [];
 
@@ -19,6 +20,24 @@ async function createTempDir(): Promise<string> {
 }
 
 describe("generateFileMentionMessages path resolution", () => {
+	test("attaches the full quoted Markdown path produced by completion", async () => {
+		const cwd = await createTempDir();
+		const filename = "docs/field notes @ home.md";
+		await Bun.write(path.join(cwd, filename), "# Field notes\n");
+		const provider = new CombinedAutocompleteProvider([], cwd);
+		const draft = 'review @"docs/field n';
+		const suggestions = await provider.getSuggestions([draft], 0, draft.length);
+		expect(suggestions?.items).toHaveLength(1);
+		const completed = provider.applyCompletion([draft], 0, draft.length, suggestions!.items[0], suggestions!.prefix);
+		const mentions = extractFileMentions(`${completed.lines[0]}please`);
+		expect(mentions).toEqual([filename]);
+		const [message] = await generateFileMentionMessages(mentions, cwd);
+		expect(message).toMatchObject({
+			role: "fileMention",
+			files: [{ path: filename, content: expect.stringContaining("# Field notes") }],
+		});
+	});
+
 	test("prefers exact path over fuzzy candidates", async () => {
 		const cwd = await createTempDir();
 		await Bun.write(path.join(cwd, "httpserap"), "exact file");

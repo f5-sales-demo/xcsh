@@ -1,6 +1,6 @@
 {
 	"name": "@f5-sales-demo/pi-natives",
-	"version": "25.2.6",
+	"version": "26.4.0",
 	"description": "Native Rust bindings for grep, clipboard, image processing, syntax highlighting, PTY, and shell operations via N-API",
 	"homepage": "https://github.com/f5-sales-demo/xcsh",
 	"author": "Can Boluk",
@@ -39,8 +39,8 @@
 		"bench": "bun bench/grep.ts"
 	},
 	"devDependencies": {
-		"@napi-rs/cli": "3.10.12",
-		"@types/bun": "1.4.5"
+		"@napi-rs/cli": "latest",
+		"@types/bun": "latest"
 	},
 	"engines": {
 		"bun": ">=1.4.5"

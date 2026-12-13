@@ -100,12 +100,12 @@ test("profile command persists and reopens real settings while retrying a failed
 		expect(inference).not.toHaveBeenCalled();
 		expect(Bun.YAML.parse(await Bun.file(config).text())).toMatchObject({
 			routing: { profile: "anthropic" },
-			modelRoles: { default: "anthropic/claude-sonnet-5-5:medium", custom: "fixture/custom" },
+			modelRoles: { default: "anthropic/latest-sonnet:medium", custom: "fixture/custom" },
 		});
 		_resetSettingsForTest();
 		const reopened = await Settings.init({ agentDir, cwd: temp.path() });
 		expect(reopened.get("routing.profile")).toBe("anthropic");
-		expect(reopened.getModelRoles().default).toBe("anthropic/claude-sonnet-5-5:medium");
+		expect(reopened.getModelRoles().default).toBe("anthropic/latest-sonnet:medium");
 	} finally {
 		await settings.flush();
 		await session.dispose();
@@ -149,12 +149,12 @@ test("routing profile preparation is read-only and changed reviewed roles cannot
 		const modelBefore = session.model;
 		const prepared = await session.prepareRoutingProfile("anthropic");
 		expect(prepared.applied).toBe(true);
-		expect(prepared.roles.smol).toBe("anthropic/claude-haiku-5-5-20261007:low");
+		expect(prepared.roles.smol).toBe("anthropic/latest-haiku:low");
 		expect(prepared.roles.custom).toBe("fixture/custom");
 		expect(settings.inspectScopes("modelRoles")).toEqual(before);
 		expect(session.model).toBe(modelBefore);
 		models = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"];
-		await expect(session.applyRoutingProfile("anthropic", prepared.roles)).rejects.toThrow("changed");
+		await expect(session.applyRoutingProfile("anthropic", prepared)).rejects.toThrow("changed");
 		expect(settings.inspectScopes("modelRoles")).toEqual(before);
 		expect(session.model).toBe(modelBefore);
 		let sameTarget = true;
@@ -163,9 +163,7 @@ test("routing profile preparation is read-only and changed reviewed roles cannot
 			sameTarget = false;
 		});
 		const guard = vi.fn(() => sameTarget);
-		await expect(session.applyRoutingProfile("anthropic", guarded.roles, guard)).rejects.toThrow(
-			"reviewed target changed",
-		);
+		await expect(session.applyRoutingProfile("anthropic", guarded, guard)).rejects.toThrow("reviewed target changed");
 		expect(guard).toHaveBeenCalledTimes(1);
 		expect(settings.inspectScopes("modelRoles")).toEqual(before);
 		settings.set("routing.profile", "none");
@@ -175,13 +173,13 @@ test("routing profile preparation is read-only and changed reviewed roles cannot
 			.spyOn(session, "resolveRoleModelWithThinking")
 			.mockReturnValue({ model: undefined } as ReturnType<AgentSession["resolveRoleModelWithThinking"]>);
 		try {
-			await expect(session.applyRoutingProfile("anthropic", guarded.roles)).rejects.toThrow("Default model");
+			await expect(session.applyRoutingProfile("anthropic", guarded)).rejects.toThrow("Default model");
 			expect(settings.inspectScopes("routing.profile")).toEqual(profileBefore);
 			expect(settings.inspectScopes("modelRoles")).toEqual(before);
 			resolveModel.mockImplementation(() => {
 				throw new Error("Synthetic resolution failure");
 			});
-			await expect(session.applyRoutingProfile("anthropic", guarded.roles)).rejects.toThrow(
+			await expect(session.applyRoutingProfile("anthropic", guarded)).rejects.toThrow(
 				"Synthetic resolution failure",
 			);
 			expect(settings.inspectScopes("routing.profile")).toEqual(profileBefore);

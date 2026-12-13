@@ -2,7 +2,7 @@
 // High-level API
 // ============================================================================
 import { UPSTREAM_PROVIDER_ROUTES } from "../../provider-models/upstream-provider-routes";
-import { refreshAnthropicToken } from "./anthropic";
+import { ANTHROPIC_SUBSCRIPTION_RETIRED } from "../../utils";
 import { refreshCursorToken } from "./cursor";
 import { refreshGitHubCopilotToken } from "./github-copilot";
 import { refreshGitLabDuoToken } from "./gitlab-duo";
@@ -23,12 +23,13 @@ import type {
 } from "./types";
 import { xaiOAuth } from "./xai";
 
+// ZenMux (API key)
+export { loginAbliteration } from "./abliteration";
 /**
  * OAuth credential management for AI providers.
  *
  * This module handles login, token refresh, and credential storage
  * for OAuth-based providers:
- * - Anthropic (Claude Pro/Max)
  * - GitHub Copilot
  * - Google Cloud Code Assist (Gemini CLI)
  * - Antigravity (Gemini 3, Claude, GPT-OSS via Google Cloud)
@@ -49,7 +50,6 @@ import { xaiOAuth } from "./xai";
 // Alibaba Coding Plan
 export { loginAlibabaCodingPlan } from "./alibaba-coding-plan";
 // Anthropic
-export { loginAnthropic, refreshAnthropicToken } from "./anthropic";
 // Cerebras (API key)
 export { loginCerebras } from "./cerebras";
 // Cloudflare AI Gateway (API key)
@@ -145,7 +145,6 @@ export { loginVllm } from "./vllm";
 export { loginXiaomi } from "./xiaomi";
 // Z.AI (API key)
 export { loginZai } from "./zai";
-// ZenMux (API key)
 export { loginZenMux } from "./zenmux";
 
 const builtInOAuthProviders: OAuthProviderInfo[] = [
@@ -156,11 +155,6 @@ const builtInOAuthProviders: OAuthProviderInfo[] = [
 		available: true,
 	},
 	{ id: "xai", name: "xAI (Grok/X subscription)", available: true },
-	{
-		id: "anthropic",
-		name: "Anthropic (Claude Pro/Max)",
-		available: true,
-	},
 	{
 		id: "alibaba-coding-plan",
 		name: "Alibaba Coding Plan",
@@ -334,6 +328,12 @@ const builtInOAuthProviders: OAuthProviderInfo[] = [
 		available: true,
 	},
 	{
+		id: "abliteration",
+		name: "Abliteration",
+		available: true,
+		description: "Connect Chat Completions, Responses, and Messages with a single project API key.",
+	},
+	{
 		id: "zenmux",
 		name: "ZenMux",
 		available: true,
@@ -410,6 +410,7 @@ export async function refreshOAuthToken(
 	credentials: OAuthCredentials,
 	signal: AbortSignal,
 ): Promise<OAuthCredentials> {
+	if (provider === "anthropic") throw new Error(ANTHROPIC_SUBSCRIPTION_RETIRED);
 	if (!credentials) {
 		throw new Error(`No OAuth credentials found for ${provider}`);
 	}
@@ -418,9 +419,6 @@ export async function refreshOAuthToken(
 
 	let newCredentials: OAuthCredentials;
 	switch (provider) {
-		case "anthropic":
-			newCredentials = await refreshAnthropicToken(credentials.refresh, signal);
-			break;
 		case "github-copilot":
 			newCredentials = await refreshGitHubCopilotToken(credentials.refresh, credentials.enterpriseUrl, signal);
 			break;
@@ -480,6 +478,7 @@ export async function refreshOAuthToken(
 		case "cloudflare-ai-gateway":
 		case "vercel-ai-gateway":
 		case "qwen-portal":
+		case "abliteration":
 		case "zenmux":
 		case "vllm":
 			// API keys / static bearer tokens don't expire, return as-is
@@ -519,6 +518,7 @@ export async function getOAuthApiKey(
 	credentials: Record<string, OAuthCredentials>,
 	options: { refreshExpired?: boolean; signal?: AbortSignal } = {},
 ): Promise<{ newCredentials: OAuthCredentials; apiKey: string } | null> {
+	if (provider === "anthropic") return null;
 	let creds = credentials[provider];
 	if (!creds) {
 		return null;

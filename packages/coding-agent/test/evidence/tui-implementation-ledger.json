@@ -143,6 +143,85 @@
     },
     {
       "surface": {
+        "id": "/attach",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "command"
+      },
+      "status": "verified",
+      "adapter": "Managed draft elements and shared bounded image inspection",
+      "reviewPolicy": "Draft deletion changes unsent input; sent and tool images are read-only in inspection.",
+      "states": [
+        "loading",
+        "ready",
+        "unavailable",
+        "deleted",
+        "restored",
+        "inspection",
+        "external-viewer"
+      ],
+      "tests": [
+        "test/image-draft.test.ts",
+        "test/image-inspector.test.ts",
+        "test/input-controller-images.test.ts"
+      ],
+      "persistence": [
+        "Private versioned draft snapshots, accepted history blobs and original-source recovery; external viewer files have reader-aware retention."
+      ],
+      "captures": [
+        "test/evidence/image-parity-5365/receipt.json",
+        "test/evidence/image-parity-5365/final-narrow.png",
+        "test/evidence/image-parity-5365/final-fallback.png"
+      ],
+      "visualVerdicts": [
+        "Final signed candidate: fitted graphics and readable 20-column controls; fallback and overlay closure passed."
+      ],
+      "fingerprint": "1bb8c6508a3ee9dfb786272fa29e04a48a47318af894d45847619b871084d221",
+      "notes": [
+        "Issue #5365. Runtime code revision 53c060c44ff93c54e1b660060dd389e62b0a6b6b qualified with signed candidate 20261204T014259Z-d192638efc20. Evidence-only updates follow qualification."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/attach <arguments>",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "typed-arguments",
+        "parent": "/attach"
+      },
+      "status": "verified",
+      "adapter": "Managed draft elements and shared bounded image inspection",
+      "reviewPolicy": "Draft deletion changes unsent input; sent and tool images are read-only in inspection.",
+      "states": [
+        "loading",
+        "ready",
+        "unavailable",
+        "deleted",
+        "restored",
+        "inspection",
+        "external-viewer"
+      ],
+      "tests": [
+        "test/image-draft.test.ts",
+        "test/image-inspector.test.ts",
+        "test/input-controller-images.test.ts"
+      ],
+      "persistence": [
+        "Private versioned draft snapshots, accepted history blobs and original-source recovery; external viewer files have reader-aware retention."
+      ],
+      "captures": [
+        "test/evidence/image-parity-5365/receipt.json",
+        "test/evidence/image-parity-5365/final-narrow.png",
+        "test/evidence/image-parity-5365/final-fallback.png"
+      ],
+      "visualVerdicts": [
+        "Final signed candidate: fitted graphics and readable 20-column controls; fallback and overlay closure passed."
+      ],
+      "fingerprint": "1bb8c6508a3ee9dfb786272fa29e04a48a47318af894d45847619b871084d221",
+      "notes": [
+        "Issue #5365. Runtime code revision 53c060c44ff93c54e1b660060dd389e62b0a6b6b qualified with signed candidate 20261204T014259Z-d192638efc20. Evidence-only updates follow qualification."
+      ]
+    },
+    {
+      "surface": {
         "id": "/background",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "command"
@@ -3504,7 +3583,7 @@
         "id": "/marketplace",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "alias",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -3562,7 +3641,7 @@
         "id": "/marketplace <arguments>",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "typed-arguments",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -3620,7 +3699,7 @@
         "id": "/marketplace disable",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -3678,7 +3757,7 @@
         "id": "/marketplace discover",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -3736,7 +3815,7 @@
         "id": "/marketplace doctor",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "required",
       "adapter": null,
@@ -3756,7 +3835,7 @@
         "id": "/marketplace enable",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -3814,7 +3893,7 @@
         "id": "/marketplace help",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -3872,7 +3951,7 @@
         "id": "/marketplace install",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -3930,7 +4009,7 @@
         "id": "/marketplace list",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -3988,7 +4067,7 @@
         "id": "/marketplace marketplace",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -4046,7 +4125,7 @@
         "id": "/marketplace setup",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -4104,7 +4183,7 @@
         "id": "/marketplace status",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "required",
       "adapter": null,
@@ -4124,7 +4203,7 @@
         "id": "/marketplace uninstall",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -4182,7 +4261,7 @@
         "id": "/marketplace upgrade",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -4240,7 +4319,7 @@
         "id": "/marketplace validate",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -5280,7 +5359,8 @@
       "surface": {
         "id": "/plugin",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "command"
+        "kind": "alias",
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -5338,7 +5418,7 @@
         "id": "/plugin <arguments>",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "typed-arguments",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -5396,7 +5476,7 @@
         "id": "/plugin disable",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -5454,7 +5534,7 @@
         "id": "/plugin discover",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -5512,7 +5592,7 @@
         "id": "/plugin doctor",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "required",
       "adapter": null,
@@ -5532,7 +5612,7 @@
         "id": "/plugin enable",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -5590,7 +5670,7 @@
         "id": "/plugin help",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -5648,7 +5728,7 @@
         "id": "/plugin install",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -5706,7 +5786,7 @@
         "id": "/plugin list",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -5764,7 +5844,7 @@
         "id": "/plugin marketplace",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -5822,7 +5902,7 @@
         "id": "/plugin setup",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -5880,7 +5960,7 @@
         "id": "/plugin status",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "required",
       "adapter": null,
@@ -5900,7 +5980,7 @@
         "id": "/plugin uninstall",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -5958,7 +6038,7 @@
         "id": "/plugin upgrade",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -6016,7 +6096,7 @@
         "id": "/plugin validate",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -6073,8 +6153,7 @@
       "surface": {
         "id": "/plugins",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "alias",
-        "parent": "/plugin"
+        "kind": "command"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -6132,7 +6211,7 @@
         "id": "/plugins <arguments>",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "typed-arguments",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -6190,7 +6269,7 @@
         "id": "/plugins disable",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -6248,7 +6327,7 @@
         "id": "/plugins discover",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -6306,7 +6385,7 @@
         "id": "/plugins doctor",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "required",
       "adapter": null,
@@ -6326,7 +6405,7 @@
         "id": "/plugins enable",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -6384,7 +6463,7 @@
         "id": "/plugins help",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -6442,7 +6521,7 @@
         "id": "/plugins install",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -6500,7 +6579,7 @@
         "id": "/plugins list",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -6558,7 +6637,7 @@
         "id": "/plugins marketplace",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -6616,7 +6695,7 @@
         "id": "/plugins setup",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -6674,7 +6753,7 @@
         "id": "/plugins status",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "required",
       "adapter": null,
@@ -6694,7 +6773,7 @@
         "id": "/plugins uninstall",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -6752,7 +6831,7 @@
         "id": "/plugins upgrade",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -6810,7 +6889,7 @@
         "id": "/plugins validate",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
-        "parent": "/plugin"
+        "parent": "/plugins"
       },
       "status": "verified",
       "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
@@ -7857,6 +7936,173 @@
       "notes": [
         "The legacy nested share loader was removed after failure UAT proved that it stole retry focus; focused tests and the final 16-variant matrix pass. Full complete-candidate acceptance remains pending.",
         "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/signatures",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "command"
+      },
+      "status": "in-progress",
+      "adapter": "Bound waf_signatures tool and expandable transcript report",
+      "reviewPolicy": "Read-only lookup in the active context.",
+      "states": [
+        "catalog",
+        "detail",
+        "coverage",
+        "unresolved",
+        "partial"
+      ],
+      "tests": [
+        "test/waf-signatures.test.ts"
+      ],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Linux terminal acceptance covered catalog pagination, exact CVEs, nickname ambiguity, application rows and expansion. Private tenant captures are excluded."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/signatures <arguments>",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "typed-arguments",
+        "parent": "/signatures"
+      },
+      "status": "in-progress",
+      "adapter": "Bound waf_signatures tool and expandable transcript report",
+      "reviewPolicy": "Read-only lookup in the active context.",
+      "states": [
+        "catalog",
+        "detail",
+        "coverage",
+        "unresolved",
+        "partial"
+      ],
+      "tests": [
+        "test/waf-signatures.test.ts"
+      ],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Linux terminal acceptance covered catalog pagination, exact CVEs, nickname ambiguity, application rows and expansion. Private tenant captures are excluded."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/signatures coverage",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "subcommand",
+        "parent": "/signatures"
+      },
+      "status": "in-progress",
+      "adapter": "Bound waf_signatures tool and expandable transcript report",
+      "reviewPolicy": "Read-only lookup in the active context.",
+      "states": [
+        "catalog",
+        "detail",
+        "coverage",
+        "unresolved",
+        "partial"
+      ],
+      "tests": [
+        "test/waf-signatures.test.ts"
+      ],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Linux terminal acceptance covered catalog pagination, exact CVEs, nickname ambiguity, application rows and expansion. Private tenant captures are excluded."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/signatures list",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "subcommand",
+        "parent": "/signatures"
+      },
+      "status": "in-progress",
+      "adapter": "Bound waf_signatures tool and expandable transcript report",
+      "reviewPolicy": "Read-only lookup in the active context.",
+      "states": [
+        "catalog",
+        "detail",
+        "coverage",
+        "unresolved",
+        "partial"
+      ],
+      "tests": [
+        "test/waf-signatures.test.ts"
+      ],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Linux terminal acceptance covered catalog pagination, exact CVEs, nickname ambiguity, application rows and expansion. Private tenant captures are excluded."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/signatures search",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "subcommand",
+        "parent": "/signatures"
+      },
+      "status": "in-progress",
+      "adapter": "Bound waf_signatures tool and expandable transcript report",
+      "reviewPolicy": "Read-only lookup in the active context.",
+      "states": [
+        "catalog",
+        "detail",
+        "coverage",
+        "unresolved",
+        "partial"
+      ],
+      "tests": [
+        "test/waf-signatures.test.ts"
+      ],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Linux terminal acceptance covered catalog pagination, exact CVEs, nickname ambiguity, application rows and expansion. Private tenant captures are excluded."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/signatures show",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "subcommand",
+        "parent": "/signatures"
+      },
+      "status": "in-progress",
+      "adapter": "Bound waf_signatures tool and expandable transcript report",
+      "reviewPolicy": "Read-only lookup in the active context.",
+      "states": [
+        "catalog",
+        "detail",
+        "coverage",
+        "unresolved",
+        "partial"
+      ],
+      "tests": [
+        "test/waf-signatures.test.ts"
+      ],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Linux terminal acceptance covered catalog pagination, exact CVEs, nickname ambiguity, application rows and expansion. Private tenant captures are excluded."
       ]
     },
     {
@@ -10666,6 +10912,25 @@
     },
     {
       "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/context-profile-list.ts",
+        "source": "packages/coding-agent/src/modes/components/context-profile-list.ts",
+        "kind": "component"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
         "id": "source:packages/coding-agent/src/modes/components/copy-selector.ts",
         "source": "packages/coding-agent/src/modes/components/copy-selector.ts",
         "kind": "component"
@@ -11545,6 +11810,201 @@
     },
     {
       "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/image-draft.ts",
+        "source": "packages/coding-agent/src/modes/components/image-draft.ts",
+        "kind": "component"
+      },
+      "status": "verified",
+      "adapter": "Managed draft elements and shared bounded image inspection",
+      "reviewPolicy": "Draft deletion changes unsent input; sent and tool images are read-only in inspection.",
+      "states": [
+        "loading",
+        "ready",
+        "unavailable",
+        "deleted",
+        "restored",
+        "inspection",
+        "external-viewer"
+      ],
+      "tests": [
+        "test/image-draft.test.ts",
+        "test/image-inspector.test.ts",
+        "test/input-controller-images.test.ts"
+      ],
+      "persistence": [
+        "Private versioned draft snapshots, accepted history blobs and original-source recovery; external viewer files have reader-aware retention."
+      ],
+      "captures": [
+        "test/evidence/image-parity-5365/receipt.json",
+        "test/evidence/image-parity-5365/final-narrow.png",
+        "test/evidence/image-parity-5365/final-fallback.png"
+      ],
+      "visualVerdicts": [
+        "Final signed candidate: fitted graphics and readable 20-column controls; fallback and overlay closure passed."
+      ],
+      "fingerprint": "dce86547a7c2c756c73f3cfd639f69e771f3ec7f9b51c82ab11ddb8330fbf749",
+      "notes": [
+        "Issue #5365. Runtime code revision 53c060c44ff93c54e1b660060dd389e62b0a6b6b qualified with signed candidate 20261204T014259Z-d192638efc20. Evidence-only updates follow qualification."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/image-file-input.ts",
+        "source": "packages/coding-agent/src/modes/components/image-file-input.ts",
+        "kind": "component"
+      },
+      "status": "verified",
+      "adapter": "Managed draft elements and shared bounded image inspection",
+      "reviewPolicy": "Draft deletion changes unsent input; sent and tool images are read-only in inspection.",
+      "states": [
+        "loading",
+        "ready",
+        "unavailable",
+        "deleted",
+        "restored",
+        "inspection",
+        "external-viewer"
+      ],
+      "tests": [
+        "test/image-draft.test.ts",
+        "test/image-inspector.test.ts",
+        "test/input-controller-images.test.ts"
+      ],
+      "persistence": [
+        "Private versioned draft snapshots, accepted history blobs and original-source recovery; external viewer files have reader-aware retention."
+      ],
+      "captures": [
+        "test/evidence/image-parity-5365/receipt.json",
+        "test/evidence/image-parity-5365/final-narrow.png",
+        "test/evidence/image-parity-5365/final-fallback.png"
+      ],
+      "visualVerdicts": [
+        "Final signed candidate: fitted graphics and readable 20-column controls; fallback and overlay closure passed."
+      ],
+      "fingerprint": "230331f57cbb190c405eb3120f297b67056740175d04116e2fbd2455413d7393",
+      "notes": [
+        "Issue #5365. Runtime code revision 53c060c44ff93c54e1b660060dd389e62b0a6b6b qualified with signed candidate 20261204T014259Z-d192638efc20. Evidence-only updates follow qualification."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/image-inspector-files.ts",
+        "source": "packages/coding-agent/src/modes/components/image-inspector-files.ts",
+        "kind": "component"
+      },
+      "status": "verified",
+      "adapter": "Managed draft elements and shared bounded image inspection",
+      "reviewPolicy": "Draft deletion changes unsent input; sent and tool images are read-only in inspection.",
+      "states": [
+        "loading",
+        "ready",
+        "unavailable",
+        "deleted",
+        "restored",
+        "inspection",
+        "external-viewer"
+      ],
+      "tests": [
+        "test/image-draft.test.ts",
+        "test/image-inspector.test.ts",
+        "test/input-controller-images.test.ts"
+      ],
+      "persistence": [
+        "Private versioned draft snapshots, accepted history blobs and original-source recovery; external viewer files have reader-aware retention."
+      ],
+      "captures": [
+        "test/evidence/image-parity-5365/receipt.json",
+        "test/evidence/image-parity-5365/final-narrow.png",
+        "test/evidence/image-parity-5365/final-fallback.png"
+      ],
+      "visualVerdicts": [
+        "Final signed candidate: fitted graphics and readable 20-column controls; fallback and overlay closure passed."
+      ],
+      "fingerprint": "9cc6e02480ff862409bf209660116d07deb553120756b69856ee654491a9a4cb",
+      "notes": [
+        "Issue #5365. Runtime code revision 53c060c44ff93c54e1b660060dd389e62b0a6b6b qualified with signed candidate 20261204T014259Z-d192638efc20. Evidence-only updates follow qualification."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/image-inspector.ts",
+        "source": "packages/coding-agent/src/modes/components/image-inspector.ts",
+        "kind": "component"
+      },
+      "status": "verified",
+      "adapter": "Managed draft elements and shared bounded image inspection",
+      "reviewPolicy": "Draft deletion changes unsent input; sent and tool images are read-only in inspection.",
+      "states": [
+        "loading",
+        "ready",
+        "unavailable",
+        "deleted",
+        "restored",
+        "inspection",
+        "external-viewer"
+      ],
+      "tests": [
+        "test/image-draft.test.ts",
+        "test/image-inspector.test.ts",
+        "test/input-controller-images.test.ts"
+      ],
+      "persistence": [
+        "Private versioned draft snapshots, accepted history blobs and original-source recovery; external viewer files have reader-aware retention."
+      ],
+      "captures": [
+        "test/evidence/image-parity-5365/receipt.json",
+        "test/evidence/image-parity-5365/final-narrow.png",
+        "test/evidence/image-parity-5365/final-fallback.png"
+      ],
+      "visualVerdicts": [
+        "Final signed candidate: fitted graphics and readable 20-column controls; fallback and overlay closure passed."
+      ],
+      "fingerprint": "7f2e389a01ea288b749cc93f88047b79c27b24155329751e5d7bd9f56e414675",
+      "notes": [
+        "Issue #5365. Runtime code revision 53c060c44ff93c54e1b660060dd389e62b0a6b6b qualified with signed candidate 20261204T014259Z-d192638efc20. Evidence-only updates follow qualification."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/image-source-records.ts",
+        "source": "packages/coding-agent/src/modes/components/image-source-records.ts",
+        "kind": "component"
+      },
+      "status": "verified",
+      "adapter": "Managed draft elements and shared bounded image inspection",
+      "reviewPolicy": "Draft deletion changes unsent input; sent and tool images are read-only in inspection.",
+      "states": [
+        "loading",
+        "ready",
+        "unavailable",
+        "deleted",
+        "restored",
+        "inspection",
+        "external-viewer"
+      ],
+      "tests": [
+        "test/image-draft.test.ts",
+        "test/image-inspector.test.ts",
+        "test/input-controller-images.test.ts"
+      ],
+      "persistence": [
+        "Private versioned draft snapshots, accepted history blobs and original-source recovery; external viewer files have reader-aware retention."
+      ],
+      "captures": [
+        "test/evidence/image-parity-5365/receipt.json",
+        "test/evidence/image-parity-5365/final-narrow.png",
+        "test/evidence/image-parity-5365/final-fallback.png"
+      ],
+      "visualVerdicts": [
+        "Final signed candidate: fitted graphics and readable 20-column controls; fallback and overlay closure passed."
+      ],
+      "fingerprint": "81b038462d9d943a10b69ba2b2385f9a31dd7810861ede0d9bcb8aa1028ea5a7",
+      "notes": [
+        "Issue #5365. Runtime code revision 53c060c44ff93c54e1b660060dd389e62b0a6b6b qualified with signed candidate 20261204T014259Z-d192638efc20. Evidence-only updates follow qualification."
+      ]
+    },
+    {
+      "surface": {
         "id": "source:packages/coding-agent/src/modes/components/index.ts",
         "source": "packages/coding-agent/src/modes/components/index.ts",
         "kind": "component"
@@ -12030,6 +12490,25 @@
         "Individually classified from current source SHA-256 8b18a7a4f4753d1e184d941183721eb5352c53c12bc146d3a721ddb10f89b304.",
         "Ownership: read-only-renderer; domain: core; direct tests: 1.",
         "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/plan-review.ts",
+        "source": "packages/coding-agent/src/modes/components/plan-review.ts",
+        "kind": "component"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
       ]
     },
     {
@@ -13050,6 +13529,25 @@
     },
     {
       "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/session-transcript.ts",
+        "source": "packages/coding-agent/src/modes/components/session-transcript.ts",
+        "kind": "component"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
         "id": "source:packages/coding-agent/src/modes/components/settings-browser.ts",
         "source": "packages/coding-agent/src/modes/components/settings-browser.ts",
         "kind": "component"
@@ -13330,6 +13828,25 @@
         "Individually classified from current source SHA-256 1dc705861e0296eab54f670b0484caab3c80d95c6506f72cb343db3fe44700e1.",
         "Ownership: read-only-renderer; domain: core; direct tests: 1.",
         "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/startup-context.ts",
+        "source": "packages/coding-agent/src/modes/components/startup-context.ts",
+        "kind": "component"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
       ]
     },
     {
@@ -14705,6 +15222,25 @@
       "fingerprint": null,
       "notes": [
         "Issue #4754 supersedes the prior navigation and wizard acceptance. Historical terminal captures do not qualify this implementation. See context-picker-4754.md for current evidence and open criteria."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/modes/controllers/dashboard-plugin-setup.ts",
+        "source": "packages/coding-agent/src/modes/controllers/dashboard-plugin-setup.ts",
+        "kind": "integration"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
       ]
     },
     {
@@ -16762,6 +17298,25 @@
     },
     {
       "surface": {
+        "id": "source:packages/coding-agent/src/services/xcsh-context-display.ts",
+        "source": "packages/coding-agent/src/services/xcsh-context-display.ts",
+        "kind": "integration"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
         "id": "source:packages/coding-agent/src/session/session-manager.ts",
         "source": "packages/coding-agent/src/session/session-manager.ts",
         "kind": "integration"
@@ -17152,6 +17707,33 @@
         "Individually classified from current source SHA-256 82733fc771ddba61c2b7c8b9e30c0843edfaf948526bba94089e699566610b8c.",
         "Ownership: reviewed-mutation-adapter; domain: resources; direct tests: 1.",
         "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/slash-commands/signatures.ts",
+        "source": "packages/coding-agent/src/slash-commands/signatures.ts",
+        "kind": "integration"
+      },
+      "status": "in-progress",
+      "adapter": "Bound waf_signatures tool and expandable transcript report",
+      "reviewPolicy": "Read-only lookup in the active context.",
+      "states": [
+        "catalog",
+        "detail",
+        "coverage",
+        "unresolved",
+        "partial"
+      ],
+      "tests": [
+        "test/waf-signatures.test.ts"
+      ],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Linux terminal acceptance covered catalog pagination, exact CVEs, nickname ambiguity, application rows and expansion. Private tenant captures are excluded."
       ]
     },
     {
@@ -20260,6 +20842,45 @@
         "Individually classified from current source SHA-256 8340c359b27116a65afa37e4de6b0f3e7a12618573c6ef8b6f1f4887725010a4.",
         "Ownership: runtime-lifecycle; domain: core; direct tests: 3.",
         "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/tui/src/image-preview.ts",
+        "source": "packages/tui/src/image-preview.ts",
+        "kind": "integration"
+      },
+      "status": "verified",
+      "adapter": "Managed draft elements and shared bounded image inspection",
+      "reviewPolicy": "Draft deletion changes unsent input; sent and tool images are read-only in inspection.",
+      "states": [
+        "loading",
+        "ready",
+        "unavailable",
+        "deleted",
+        "restored",
+        "inspection",
+        "external-viewer"
+      ],
+      "tests": [
+        "test/image-draft.test.ts",
+        "test/image-inspector.test.ts",
+        "test/input-controller-images.test.ts"
+      ],
+      "persistence": [
+        "Private versioned draft snapshots, accepted history blobs and original-source recovery; external viewer files have reader-aware retention."
+      ],
+      "captures": [
+        "test/evidence/image-parity-5365/receipt.json",
+        "test/evidence/image-parity-5365/final-narrow.png",
+        "test/evidence/image-parity-5365/final-fallback.png"
+      ],
+      "visualVerdicts": [
+        "Final signed candidate: fitted graphics and readable 20-column controls; fallback and overlay closure passed."
+      ],
+      "fingerprint": "1b053e3b31aadcab0fa739832126b53103709330c64aa777e7302eb962ac8dc8",
+      "notes": [
+        "Issue #5365. Runtime code revision 53c060c44ff93c54e1b660060dd389e62b0a6b6b qualified with signed candidate 20261204T014259Z-d192638efc20. Evidence-only updates follow qualification."
       ]
     },
     {

@@ -37,5 +37,9 @@ test("search cancellation remains cancellation without provider fallback", async
 	providers(true);
 	const abort = Object.assign(new Error("cancelled"), { name: "AbortError" });
 	vi.spyOn(getSearchProvider("synthetic"), "search").mockRejectedValueOnce(abort);
-	await expect(new SearchTool({} as never).execute("fixture", { query: "fixture" })).rejects.toBe(abort);
+	await expect(
+		new SearchTool({
+			settings: { get: (key: string) => (key === "providers.webSearch" ? "synthetic" : undefined) },
+		} as never).execute("fixture", { query: "fixture" }),
+	).rejects.toBe(abort);
 });

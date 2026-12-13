@@ -5,6 +5,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { APP_NAME, isEnoent, VERSION } from "@f5-sales-demo/pi-utils";
 import chalk from "chalk";
+import { getPrototypeIdentity } from "../prototype-identity";
 import { type LinuxInstallerInput, updateLinuxStandalone } from "./linux-standalone-update";
 import {
 	createInstallReceipt,
@@ -219,6 +220,13 @@ export async function runUpdateCommand(
 	opts: { force: boolean; check: boolean },
 	deps: UpdateCommandDependencies = defaultUpdateCommandDependencies(),
 ): Promise<number> {
+	const prototype = getPrototypeIdentity();
+	if (prototype) {
+		deps.stderr(
+			`Prototype ${prototype.build_id} cannot self-update. Build and select a new candidate with prototype:mac.`,
+		);
+		return 1;
+	}
 	deps.stdout(chalk.dim(`Current version: ${deps.currentVersion}`));
 
 	let recommendation: UpdateRecommendation;

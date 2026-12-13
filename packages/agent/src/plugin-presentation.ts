@@ -1,6 +1,14 @@
 /** Data-only presentation contract. Plugins do not import a renderer at runtime. */
 export type PluginSection =
-	| { kind: "fields"; title?: string; values: Readonly<Record<string, unknown>>; previewFields?: number | "all" }
+	| {
+			kind: "fields";
+			title?: string;
+			values: Readonly<Record<string, unknown>>;
+			previewFields?: number | "all";
+			/** Plain fields start at the section margin. The default adds a tree leader. */
+			layout?: "plain";
+	  }
+	| { kind: "list"; title?: string; items: readonly string[] }
 	| {
 			kind: "table";
 			title?: string;
@@ -19,6 +27,8 @@ export type PluginSection =
 	| { kind: "code"; title?: string; text: string; language?: string; argv?: readonly string[] };
 
 export interface PluginView {
+	/** Whether an adapter has more evidence to show when expanded. */
+	hasHiddenDetails?: boolean;
 	/** Append automatic expanded evidence by default; provided adapters include complete safe evidence. */
 	expandedEvidence?: "append" | "provided";
 	/** Automatic streaming/pagination warnings by default; provided adapters explain completion. */

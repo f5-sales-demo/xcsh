@@ -1,4 +1,5 @@
 import { isDisallowedCliCommand, XCSH_NATIVE_API_GUIDANCE } from "../deprecations";
+import { LEGACY_WHOAMI_PATH, WHOAMI_PATH } from "../services/xcsh-api-paths";
 import type {
 	ApiSpecDomainEnrichments,
 	ApiSpecDomainEntry,
@@ -47,10 +48,31 @@ export function createApiSpecResolver(
 	validationData?: Readonly<Record<string, ApiSpecValidationResourceEntry>>,
 	networkAllowlist?: ApiSpecNetworkAllowlist,
 ): ApiSpecResolver {
+	const correctedSpecs = new Map<string, OpenAPISpec>();
 	function lookup(domain: string): OpenAPISpec {
+		const corrected = correctedSpecs.get(domain);
+		if (corrected) return corrected;
 		const spec = data[domain];
 		if (!spec) throw new Error(`No spec data for domain: ${domain}`);
-		return spec;
+		const whoami = spec.paths[LEGACY_WHOAMI_PATH];
+		if (!whoami?.get || spec.paths[WHOAMI_PATH]) return spec;
+		const paths = { ...spec.paths };
+		delete paths[LEGACY_WHOAMI_PATH];
+		const correctedSpec = {
+			...spec,
+			paths: {
+				...paths,
+				[WHOAMI_PATH]: {
+					...whoami,
+					get: {
+						...whoami.get,
+						parameters: whoami.get.parameters?.filter(p => p.in !== "path" || p.name !== "namespace"),
+					},
+				},
+			},
+		};
+		correctedSpecs.set(domain, correctedSpec);
+		return correctedSpec;
 	}
 
 	return {
@@ -1280,7 +1302,7 @@ function renderErrorDetail(key: string, index: ApiSpecIndex): string {
 		];
 		for (const ds of httpError.diagnostic_steps) {
 			sections.push(`${ds.step}. **${ds.action}** — ${ds.description}`);
-			if (ds.command) sections.push(`   \`${ds.command}\``);
+			if (ds.command) sections.push(`   \`${ds.command.replace(LEGACY_WHOAMI_PATH, WHOAMI_PATH)}\``);
 		}
 		sections.push("", "## Prevention", ...httpError.prevention.map(p => `- ${p}`));
 		if (httpError.related_errors?.length) {

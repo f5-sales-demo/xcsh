@@ -21,11 +21,7 @@ export function providerPresentation(id: string): { access: string; category: Pr
 			category: "Local & proxies",
 			description: "Connect to your model server or proxy endpoint.",
 		};
-	if (
-		["anthropic", "openai-codex", "github-copilot", "google-antigravity", "google-antigravity-enterprise"].includes(
-			id,
-		)
-	)
+	if (["openai-codex", "github-copilot", "google-antigravity", "google-antigravity-enterprise"].includes(id))
 		return {
 			access: "Subscription",
 			category: "Subscriptions",
@@ -39,7 +35,7 @@ export function providerPresentation(id: string): { access: string; category: Pr
 			description: "Enterprise Google Vertex AI sign-in with a project and region.",
 		};
 	return {
-		access: "API / account",
+		access: ["abliteration", "anthropic", "openai"].includes(id) ? "API key" : "API / account",
 		category: provider?.loginOnly ? "Other services" : "Cloud & API",
 		description: provider?.description ?? "Connect using the provider's API credentials.",
 	};

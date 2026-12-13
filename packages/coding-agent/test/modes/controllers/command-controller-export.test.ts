@@ -115,8 +115,8 @@ test("identical export review accurately discloses no file writes", async () => 
 	await initial;
 	const before = await fs.stat(destination);
 	const repeated = h.controller.handleExportCommand(`/export ${destination}`);
-	await waitFor(() => h.text().includes("unchanged; no write"));
-	expect(h.text()).toContain("All export files already match; no files or directories will be written.");
+	await waitFor(() => terminalValue(h.text()).includes(terminalValue("unchanged; no write")));
+	expectTerminalValue(h.text(), "All export files already match; no files or directories will be written.");
 	expect(h.text()).not.toContain("Existing files are replaced.");
 	h.input("\x1b[B");
 	h.input("\r");
@@ -268,8 +268,8 @@ test.each([false, true])(
 		await waitFor(() => h.text().includes("Review session publication"));
 		expectTerminalValue(h.text(), `custom handler ${join(agentDir, "share.mjs")}`);
 		expect(h.text()).toContain("Visibility");
-		expect(h.text()).toContain("may publish sensitive conversation");
-		expect(h.text()).toContain("content remotely");
+		expectTerminalValue(h.text(), "may publish sensitive conversation");
+		expectTerminalValue(h.text(), "content remotely");
 		expect(await Bun.file(marker).exists()).toBe(false);
 		if (confirm) h.input("\x1b[B");
 		h.input("\r");

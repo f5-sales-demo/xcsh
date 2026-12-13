@@ -1,6 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import { executionEnvironmentValue } from "../services/context-execution";
+import { LEGACY_WHOAMI_PATH, WHOAMI_PATH } from "../services/xcsh-api-paths";
 import {
 	matchesBaselineCatalogDiscoveryTerm,
 	normalizeApiCatalogDiscoveryTerm,
@@ -82,6 +83,28 @@ export function createApiCatalogResolver(
 	data: Readonly<Record<string, ApiCatalogCategory>>,
 	specIndex?: ApiSpecIndex,
 ): ApiCatalogResolver {
+	// Apply the tenant's fixed route while keeping the verified upstream corpus intact.
+	data = Object.fromEntries(
+		Object.entries(data).map(([name, category]) => {
+			const whoami = category.operations.find(op => op.method === "GET" && op.path === LEGACY_WHOAMI_PATH);
+			if (!whoami) return [name, category];
+			return [
+				name,
+				{
+					...category,
+					operations: category.operations.map(op =>
+						op === whoami
+							? {
+									...op,
+									path: WHOAMI_PATH,
+									parameters: op.parameters.filter(p => p.in !== "path" || p.name !== "namespace"),
+								}
+							: op,
+					),
+				},
+			];
+		}),
+	);
 	// This overlaps verified QMD-store opening with model reasoning. A failed
 	// prewarm is never a fallback: the eventual discovery lookup still surfaces
 	// its QMD error explicitly.

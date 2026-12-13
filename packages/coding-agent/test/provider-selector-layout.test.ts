@@ -20,9 +20,13 @@ test("provider paging hints appear only while the catalog overflows", () => {
 			catalogProviders,
 		});
 	const catalog = create(getLoginOptions());
-	expect(Bun.stripANSI(catalog.render(60).join("\n"))).toContain("Pageup/Pagedown: page");
+	const rendered = Bun.stripANSI(catalog.render(60).join("\n"));
+	expect(rendered).toContain("Pageup/Pagedown: page");
+	const visibleRows = rendered
+		.split("\n")
+		.filter(line => / {2,}(API key|API \/ account|Subscription) +│$/.test(line)).length;
 	catalog.handleInput("\x1b[6~");
-	expect(Bun.stripANSI(catalog.render(60).join("\n"))).toContain("(11/");
+	expect(Bun.stripANSI(catalog.render(60).join("\n"))).toContain(`(${visibleRows + 1}/`);
 	const small = create([{ id: "anthropic", name: "Anthropic", kind: "oauth", available: true }]);
 	expect(Bun.stripANSI(small.render(60).join("\n"))).not.toContain(": page");
 });
@@ -88,7 +92,6 @@ for (const themeName of ["xcsh-dark", "xcsh-light"])
 							.slice(1, -1)
 							.every(line => line.endsWith(expected.vertical) || line.endsWith(expected.teeRight)),
 					).toBe(true);
-					expect(Bun.stripANSI(lines.join("\n"))).not.toContain("Enter:");
 					return Bun.stripANSI(lines.join("\n"));
 				};
 				expect(check(selector)).toContain("litellm/gpt-5.6-sol");
@@ -107,6 +110,10 @@ for (const themeName of ["xcsh-dark", "xcsh-light"])
 					vi.fn(),
 					{ rows: () => rows, catalogProviders: getLoginOptions() },
 				);
+				const first = check(provider);
+				expect(first).toMatch(/Abliteration +API key/);
+				expect(first).toContain("Enter: connect");
+				expect(first).toContain("type to search");
 				for (let i = 0; i < 25; i++) {
 					provider.handleInput("\x1b[B");
 					check(provider);

@@ -112,18 +112,19 @@ describe("createTools", () => {
 		expect(names).not.toContain("python");
 	});
 
-	it("includes bash when python unavailable and python requested", async () => {
+	it("registers a requested Python tool without probing its runtime", async () => {
 		const session = createTestSession();
-		vi.spyOn(await import("../../src/ipy/kernel"), "checkPythonKernelAvailability").mockResolvedValue({
+		const probe = vi.spyOn(await import("../../src/ipy/kernel"), "checkPythonKernelAvailability").mockResolvedValue({
 			ok: false,
 			reason: "missing python",
 		});
 		const tools = await createTools(session, ["python"]);
 		const names = tools.map(t => t.name);
 
-		expect(names).toContain("bash");
+		expect(probe).not.toHaveBeenCalled();
+		expect(names).not.toContain("bash");
 		expect(names).not.toContain("exit_plan_mode");
-		expect(names).not.toContain("python");
+		expect(names).toContain("python");
 	});
 
 	it("includes lsp tool when LSP is explicitly enabled", async () => {

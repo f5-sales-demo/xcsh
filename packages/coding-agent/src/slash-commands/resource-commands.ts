@@ -106,8 +106,9 @@ export async function handleResourceCommand(
 	commandName: string,
 	command: ParsedBuiltinSlashCommand,
 	ctx: InteractiveModeContext,
+	historyCwd?: string,
 ): Promise<void> {
-	ctx.editor.addToHistory(command.text);
+	ctx.editor.addToHistory(command.text, historyCwd);
 	ctx.editor.setText("");
 
 	const {

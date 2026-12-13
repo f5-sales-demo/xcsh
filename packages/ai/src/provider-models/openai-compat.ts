@@ -8,7 +8,7 @@ import {
 	resolveCloudflareEndpoint,
 } from "../providers/cloudflare-route";
 import type { Api, Model } from "../types";
-import { isAnthropicOAuthToken, isRecord, toNumber, toPositiveNumber } from "../utils";
+import { assertSupportedAnthropicApiKey, isRecord, toNumber, toPositiveNumber } from "../utils";
 import {
 	fetchOpenAICompatibleModels,
 	type OpenAICompatibleModelMapperContext,
@@ -19,8 +19,6 @@ import { UPSTREAM_PROVIDER_ROUTES } from "./upstream-provider-routes";
 
 const MODELS_DEV_URL = "https://models.dev/api.json";
 const ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1";
-const ANTHROPIC_OAUTH_BETA =
-	"claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,context-management-2025-06-27,prompt-caching-scope-2026-01-05";
 
 export interface ModelsDevModel {
 	reasoning_options?: { type: "toggle" | "effort" | "budget_tokens"; values?: unknown[] }[];
@@ -126,18 +124,12 @@ function mapAnthropicModelsDev(payload: unknown, baseUrl: string): Model<"anthro
 }
 
 function buildAnthropicDiscoveryHeaders(apiKey: string): Record<string, string> {
-	const oauthToken = isAnthropicOAuthToken(apiKey);
-	const headers: Record<string, string> = {
+	assertSupportedAnthropicApiKey(apiKey);
+	return {
 		"anthropic-version": "2023-06-01",
 		"anthropic-dangerous-direct-browser-access": "true",
-		"anthropic-beta": ANTHROPIC_OAUTH_BETA,
+		"x-api-key": apiKey,
 	};
-	if (oauthToken) {
-		headers.Authorization = `Bearer ${apiKey}`;
-	} else {
-		headers["x-api-key"] = apiKey;
-	}
-	return headers;
 }
 
 function buildAnthropicReferenceMap(

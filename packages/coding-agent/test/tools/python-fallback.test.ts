@@ -23,12 +23,13 @@ function createSettingsWithOverrides(overrides: Partial<Record<SettingPath, unkn
 }
 
 describe("createTools python fallback", () => {
-	it("falls back to bash-only when kernel unavailable", async () => {
+	it("falls back to Bash when the caller explicitly requests preflight", async () => {
 		const availabilitySpy = vi
 			.spyOn(pythonKernelModule, "checkPythonKernelAvailability")
 			.mockResolvedValue({ ok: false, reason: "unavailable" });
 
 		const session = createTestSession({
+			forcePythonWarmup: true,
 			settings: createSettingsWithOverrides({
 				"python.toolMode": "ipy-only",
 				"python.kernelMode": "session",
@@ -43,7 +44,7 @@ describe("createTools python fallback", () => {
 		availabilitySpy.mockRestore();
 	});
 
-	it("keeps bash when python mode is both but unavailable", async () => {
+	it("registers both tools without preflight when both are configured", async () => {
 		const availabilitySpy = vi
 			.spyOn(pythonKernelModule, "checkPythonKernelAvailability")
 			.mockResolvedValue({ ok: false, reason: "unavailable" });
@@ -59,7 +60,8 @@ describe("createTools python fallback", () => {
 		const names = tools.map(tool => tool.name);
 
 		expect(names).toContain("bash");
-		expect(names).not.toContain("python");
+		expect(names).toContain("python");
+		expect(availabilitySpy).not.toHaveBeenCalled();
 
 		availabilitySpy.mockRestore();
 	});

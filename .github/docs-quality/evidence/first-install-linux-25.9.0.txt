@@ -1,0 +1,11 @@
+Ubuntu x86_64, xcsh 25.9.0
+Public standalone installer on main; script matches xcsh commit 31a9f8107d86de5e518254fa6d6cd3819d500770.
+Installer SHA-256: df1f14e2e01294b602fe43a4c3a1b065a3f7e3d26a49cebc73a1b327d861c316
+The installer ran with a temporary home, XDG directories, PI_CODING_AGENT_DIR, and PI_INSTALL_DIR.
+The install directory was first on PATH. The --no-recycle flag skipped Chrome and Office service recycling.
+
+Using version: v25.9.0
+Run 'xcsh' to get started!
+xcsh/25.9.0
+Standalone receipt, published checksum, and provenance present
+Linux smoke directory removed

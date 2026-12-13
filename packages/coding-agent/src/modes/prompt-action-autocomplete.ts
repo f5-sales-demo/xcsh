@@ -2,6 +2,7 @@ import {
 	type AutocompleteItem,
 	type AutocompleteProvider,
 	CombinedAutocompleteProvider,
+	getFileMentionAtCursor,
 	getKeybindings,
 	type SlashCommand,
 } from "@f5-sales-demo/pi-tui";
@@ -99,8 +100,12 @@ export class PromptActionAutocompleteProvider implements AutocompleteProvider {
 		lines: string[],
 		cursorLine: number,
 		cursorCol: number,
+		signal?: AbortSignal,
 	): Promise<{ items: AutocompleteItem[]; prefix: string } | null> {
 		const currentLine = lines[cursorLine] || "";
+		if (getFileMentionAtCursor(currentLine, cursorCol)) {
+			return this.#baseProvider.getSuggestions(lines, cursorLine, cursorCol, signal);
+		}
 		const textBeforeCursor = currentLine.slice(0, cursorCol);
 		const promptActionPrefix = getPromptActionPrefix(textBeforeCursor);
 		if (promptActionPrefix) {
@@ -126,7 +131,7 @@ export class PromptActionAutocompleteProvider implements AutocompleteProvider {
 			}
 		}
 
-		return this.#baseProvider.getSuggestions(lines, cursorLine, cursorCol);
+		return this.#baseProvider.getSuggestions(lines, cursorLine, cursorCol, signal);
 	}
 
 	applyCompletion(

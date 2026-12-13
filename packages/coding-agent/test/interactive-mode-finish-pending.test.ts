@@ -73,6 +73,42 @@ describe("InteractiveMode.finishPendingSubmission", () => {
 		expect(mode.loadingAnimation).toBeUndefined();
 	});
 
+	for (const newerText of ["", "newer draft"])
+		it(`persists the remaining draft after accepting attachments (${newerText || "empty"})`, async () => {
+			const image = {
+				type: "image" as const,
+				mimeType: "image/png",
+				data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+			};
+			await mode.imageDraft.attach(async () => image);
+			const prepared = await mode.imageDraft.prepare();
+			await mode.sessionManager.saveDraftSnapshot(prepared.draft);
+			const savedFile = path.join(mode.sessionManager.getArtifactsDir()!, "draft.json");
+			mode.editor.setText(newerText);
+			const input = mode.startPendingSubmission({
+				text: "",
+				images: prepared.images,
+				draft: prepared.draft,
+				imageModels: prepared.imageModels,
+			});
+			vi.spyOn(mode, "saveSubmittedImageSources").mockResolvedValue();
+			const save = mode.sessionManager.saveDraftSnapshot.bind(mode.sessionManager);
+			let complete!: () => void;
+			const written = new Promise<void>(resolve => {
+				complete = resolve;
+			});
+			vi.spyOn(mode.sessionManager, "saveDraftSnapshot").mockImplementation(async draft => {
+				await save(draft);
+				complete();
+			});
+			expect(await Bun.file(savedFile).exists()).toBe(true);
+			mode.markPendingSubmissionAccepted();
+			await written;
+			expect(await Bun.file(savedFile).exists()).toBe(Boolean(newerText));
+			if (newerText) expect((await mode.sessionManager.readDraftSnapshot())?.editor.text).toBe(newerText);
+			mode.finishPendingSubmission(input);
+		});
+
 	it("clears statusContainer when finishing a matching submission", () => {
 		const input = mode.startPendingSubmission({ text: "test command" });
 

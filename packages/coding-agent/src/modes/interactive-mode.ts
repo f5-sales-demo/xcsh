@@ -1,16 +1,9 @@
 import * as os from "node:os";
 import type { Agent, AgentMessage, ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
-import {
-	type AssistantMessage,
-	type ImageContent,
-	type Message,
-	type Model,
-	modelsAreEqual,
-	type UsageReport,
-} from "@f5-sales-demo/pi-ai";
+import type { AssistantMessage, ImageContent, Message, UsageReport } from "@f5-sales-demo/pi-ai";
 import type { Component } from "@f5-sales-demo/pi-tui";
 import { Container, Loader, ProcessTerminal, Spacer, Text, TUI, visibleWidth } from "@f5-sales-demo/pi-tui";
-import { getProjectDir, hsvToRgb, logger, postmortem } from "@f5-sales-demo/pi-utils";
+import { getProjectDir, hsvToRgb, logger, normalizePathForComparison, postmortem } from "@f5-sales-demo/pi-utils";
 import chalk from "chalk";
 import { KeybindingsManager } from "../config/keybindings";
 import { type Settings, settings } from "../config/settings";
@@ -22,7 +15,11 @@ import type {
 } from "../extensibility/extensions";
 import { discoverAndLoadExtensions } from "../extensibility/extensions";
 import type { CompactOptions } from "../extensibility/extensions/types";
-import { getBuiltinSlashCommandDiscoveryCandidates, loadSlashCommands } from "../extensibility/slash-commands";
+import {
+	type FileSlashCommand,
+	getBuiltinSlashCommandDiscoveryCandidates,
+	loadSlashCommands,
+} from "../extensibility/slash-commands";
 import { startSessionBridge } from "../remote-control/bridge";
 import type { ModelResolutionSource } from "../session/active-model";
 import type { AgentSession, AgentSessionEvent } from "../session/agent-session";
@@ -36,12 +33,21 @@ import type { OpenHttpUrlResult } from "../utils/open";
 import { popTerminalTitle, pushTerminalTitle, setSessionTerminalTitle } from "../utils/title-generator";
 import type { AssistantMessageComponent } from "./components/assistant-message";
 import type { BashExecutionComponent } from "./components/bash-execution";
+import type { ContextProfileList } from "./components/context-profile-list";
 import { CustomEditor } from "./components/custom-editor";
 import { DisposableContainer, type GutterBlock } from "./components/gutter-block";
 import type { HookEditorComponent } from "./components/hook-editor";
 import type { HookInputComponent } from "./components/hook-input";
 import type { HookSelectorComponent } from "./components/hook-selector";
+import { ImageDraft, type ImageDraftSnapshot, mergeImageDrafts } from "./components/image-draft";
+import {
+	imageHash,
+	submittedImageDisplaySources,
+	submittedImageSourceRecords,
+} from "./components/image-source-records";
+import { hasUsablePickerModel } from "./components/model-selector";
 import type { PythonExecutionComponent } from "./components/python-execution";
+import { type StartupContextGuidance, StartupGuidance, type StartupModelState } from "./components/startup-context";
 import { StatusLineComponent } from "./components/status-line";
 import type { ToolExecutionHandle } from "./components/tool-execution";
 import { WelcomeComponent } from "./components/welcome";
@@ -127,6 +133,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	todoPhases: TodoPhase[] = [];
 	hideThinkingBlock = false;
 	pendingImages: ImageContent[] = [];
+	imageDraft: ImageDraft;
 	compactionQueuedMessages: CompactionQueuedMessage[] = [];
 	pendingTools = new Map<string, ToolExecutionHandle>();
 	pendingBashComponents: BashExecutionComponent[] = [];
@@ -148,6 +155,11 @@ export class InteractiveMode implements InteractiveModeContext {
 	onInputCallback?: (input: SubmittedUserInput) => void;
 	optimisticUserMessageSignature: string | undefined = undefined;
 	#pendingSubmittedInput: SubmittedUserInput | undefined;
+	#queuedImageDrafts: SubmittedUserInput[] = [];
+	#imageOwners = new WeakMap<SubmittedUserInput, string>();
+	#imageSourceInputs = new WeakMap<SubmittedUserInput, Promise<void>>();
+	#imageSourceWrites = new Set<Promise<void>>();
+	#draftPersistence: Promise<void> = Promise.resolve();
 	lastSigintTime = 0;
 	lastEscapeTime = 0;
 	shutdownRequested = false;
@@ -165,8 +177,6 @@ export class InteractiveMode implements InteractiveModeContext {
 	#cleanupUnsubscribe?: () => void;
 	#signalTeardown?: SessionTeardown;
 	readonly #version: string;
-	#planModePreviousModelState: { model: Model; thinkingLevel?: ThinkingLevel } | undefined;
-	#pendingModelSwitch: { model: Model; thinkingLevel?: ThinkingLevel } | undefined;
 	#planModeHasEntered = false;
 	#planTransition: Promise<void> = Promise.resolve();
 	lspServers?: import("../tools").LspStartupServerInfo[];
@@ -190,6 +200,10 @@ export class InteractiveMode implements InteractiveModeContext {
 	#eventBus?: EventBus;
 	#eventBusUnsubscribers: Array<() => void> = [];
 	#welcomeComponent?: WelcomeComponent;
+	#acceptingInput = false;
+	#startupSubmitNotice?: Text;
+	#startupGuidance?: StartupGuidance;
+	readonly #editorGuidance = new Container();
 
 	constructor(
 		session: AgentSession,
@@ -225,6 +239,15 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.todoContainer = new Container();
 		this.btwContainer = new Container();
 		this.editor = new CustomEditor(getEditorTheme());
+		this.imageDraft = new ImageDraft(this.editor, {
+			autoResize: () => this.settings.get("images.autoResize"),
+			showImages: () => this.settings.get("terminal.showImages"),
+			changed: () => {
+				this.pendingImages = this.imageDraft?.getImages() ?? [];
+				this.ui.requestRender();
+			},
+			status: message => this.showStatus(message),
+		});
 		this.editor.setUseTerminalCursor(this.ui.getShowHardwareCursor());
 		this.editor.setAutocompleteMaxVisible(settings.get("autocompleteMaxVisible"));
 		this.editor.onAutocompleteCancel = () => {
@@ -234,10 +257,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.ui.requestRender();
 		};
 		this.#syncEditorMaxHeight();
-		this.#resizeHandler = () => {
-			this.#syncEditorMaxHeight();
-		};
-		process.stdout.on("resize", this.#resizeHandler);
+		this.editor.setHistoryScope(normalizePathForComparison(getProjectDir()));
 		try {
 			this.historyStorage = HistoryStorage.open();
 			this.editor.setHistoryStorage(this.historyStorage);
@@ -250,6 +270,11 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.editorContainer.addChild(this.editor);
 		this.statusLine = new StatusLineComponent(session);
 		this.statusLine.setAutoCompactEnabled(session.autoCompactionEnabled);
+		this.#resizeHandler = () => {
+			this.#syncEditorMaxHeight();
+			this.updateEditorTopBorder();
+		};
+		process.stdout.on("resize", this.#resizeHandler);
 
 		this.hideThinkingBlock = settings.get("hideThinkingBlock");
 
@@ -303,7 +328,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			}
 		}
 
-		// Store pending commands for init() where file commands are loaded async
+		// Add the session's discovered file commands when the editor is initialized.
 		this.#pendingSlashCommands = [...builtinCommands, ...extensionCommands, ...customCommands, ...skillCommandList];
 
 		this.#uiHelpers = new UiHelpers(this);
@@ -316,7 +341,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#observerRegistry = new SessionObserverRegistry();
 	}
 
-	async init(): Promise<void> {
+	async init(startupContext?: StartupContextGuidance, inputReady?: Promise<void>): Promise<void> {
 		if (this.isInitialized) return;
 
 		profileMark("init: start");
@@ -326,17 +351,21 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#signalTeardown = createSessionTeardown({
 			getDraftText: () => this.editor.getText(),
 			beginDispose: () => this.session.beginDispose(),
-			saveDraft: text => this.sessionManager.saveDraft(text),
+			saveDraft: async () => {
+				await this.#draftPersistence;
+				await this.imageDraft.settled();
+				await Promise.allSettled([...this.#imageSourceWrites]);
+				let draft = this.imageDraft.snapshot();
+				for (const input of [...this.#queuedImageDrafts].reverse())
+					if (input.draft) draft = mergeImageDrafts(input.draft, draft);
+				await this.sessionManager.saveDraftSnapshot(draft);
+			},
 			disposeSession: () => this.session.dispose(),
 		});
 		this.#cleanupUnsubscribe = postmortem.register("session-teardown", () => this.#signalTeardown!());
 
-		await logger.time(
-			"InteractiveMode.init:slashCommands",
-			this.refreshSlashCommandState.bind(this),
-			getProjectDir(),
-		);
-		profileMark("init: refreshSlashCommandState done");
+		this.#setSlashCommandState(this.session.slashCommands, this.sessionManager.getCwd());
+		profileMark("init: slash command state ready");
 
 		const startupQuiet = settings.get("startup.quiet");
 		this.#welcomeComponent = undefined;
@@ -347,40 +376,16 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.ui.addChild(new Spacer(1));
 		}
 
-		// LLM readiness gate: instant, local check (no network). When no provider is
-		// configured we still initialize immediately, but warn the user to /login —
-		// natural-language input is blocked until then (enforced in input-controller).
-		const needsLogin = !hasActiveLlmProvider(
-			this.session.model,
-			this.session.modelRegistry.authStorage,
-			this.session.modelRegistry,
-		);
-
 		if (!startupQuiet) {
 			this.#welcomeComponent = new WelcomeComponent(this.#version);
+			this.#startupGuidance = new StartupGuidance(
+				() => (this.editor.focused ? this.#startupModelState() : undefined),
+				startupContext,
+			);
 			this.ui.addChild(new Spacer(1));
 			this.ui.addChild(this.#welcomeComponent);
+			this.ui.addChild(this.#startupGuidance);
 			this.ui.addChild(new Spacer(1));
-			if (needsLogin) {
-				const guidance = new Text(
-					theme.fg("muted", "Checking providers… Connect access, then choose a model."),
-					1,
-					0,
-				);
-				this.ui.addChild(guidance);
-				void this.session.modelRegistry.awaitBackgroundRefresh().then(() => {
-					guidance.setText(
-						theme.fg(
-							"muted",
-							this.session.modelRegistry.getAvailable().length > 0
-								? "Models discovered. Use /model to choose one, or connect another provider."
-								: "Connect a provider with /login, then choose a model.",
-						),
-					);
-					this.ui.requestRender();
-				});
-				this.ui.addChild(new Spacer(1));
-			}
 		}
 
 		this.ui.addChild(this.chatContainer);
@@ -390,17 +395,26 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.ui.addChild(this.btwContainer);
 		this.ui.addChild(this.statusLine); // Only renders hook statuses (main status in editor border)
 		this.ui.addChild(this.hookWidgetContainerAbove);
+		this.ui.addChild(this.imageDraft);
+		this.ui.addChild(this.#editorGuidance);
 		this.ui.addChild(this.editorContainer);
 		this.ui.addChild(this.hookWidgetContainerBelow);
 		this.ui.setFocus(this.editor);
 
-		// Auto-launch login wizard when model provider is missing or unreachable
-		if (shouldAutoLaunchProviderLogin(needsLogin, this.session.modelResolutionSource)) {
-			queueMicrotask(() => void this.#selectorController.showFirstRunLogin());
-		}
-
 		this.#inputController.setupKeyHandlers();
 		this.#inputController.setupEditorSubmitHandler();
+		this.editor.onSubmitAttempt = () => {
+			if (!this.#startupSubmitNotice) {
+				this.#startupSubmitNotice = new Text(
+					theme.fg("muted", "Startup is in progress. Press Enter when ready."),
+					1,
+					0,
+				);
+				this.statusContainer.addChild(this.#startupSubmitNotice);
+				this.ui.requestRender();
+			}
+			return false;
+		};
 
 		// Wire observer registry to EventBus
 		if (this.#eventBus) {
@@ -418,14 +432,39 @@ export class InteractiveMode implements InteractiveModeContext {
 
 		if (this.editor.getText().length === 0) {
 			try {
-				const draft = await this.sessionManager.consumeDraft();
-				if (draft && this.editor.getText().length === 0) this.editor.setText(draft);
+				const draft = await this.sessionManager.readDraftSnapshot();
+				if (draft && this.editor.getText().length === 0) {
+					this.imageDraft.restore(draft);
+				}
 			} catch (error) {
 				logger.warn("Failed to restore session draft", {
 					error: String(error),
 				});
 			}
 		}
+
+		let editorTouched = false;
+		this.editor.onInput = () => {
+			editorTouched = true;
+		};
+		const registry = this.session.modelRegistry;
+		void Promise.all([inputReady, this.session.startupModelReady ?? registry.awaitBackgroundRefresh()]).then(() => {
+			this.editor.onInput = undefined;
+			if (!this.isInitialized || this.session.isDisposing) return;
+			this.ui.requestRender();
+			const state = this.#startupModelState();
+			if (
+				shouldAutoLaunchProviderLogin(state === "connect", this.session.modelResolutionSource) &&
+				this.editor.focused &&
+				!editorTouched &&
+				!this.editor.inlineQuestion &&
+				!this.editor.getText() &&
+				this.editor.getSnapshot().elements.length === 0
+			) {
+				this.#moveStartupGuidanceToEditor();
+				void this.#selectorController.showFirstRunLogin();
+			}
+		});
 
 		// Start the UI
 		const clearScreen = settings.get("startup.clearScreen");
@@ -481,6 +520,22 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.updateEditorTopBorder();
 	}
 
+	#startupModelState(): StartupModelState {
+		if (this.session.startupModelReady && !this.hasActiveLlmProvider()) return "discovering";
+		if (this.hasActiveLlmProvider()) return "ready";
+		const registry = this.session.modelRegistry;
+		if (hasUsablePickerModel(registry, this.settings.get("modelProviderAllowlist"), this.session.scopedModels)) {
+			return "choose";
+		}
+		return this.session.startupModelReady || registry.backgroundRefreshPending ? "discovering" : "connect";
+	}
+
+	#moveStartupGuidanceToEditor(): void {
+		if (!this.#startupGuidance || this.#editorGuidance.children.length > 0) return;
+		this.ui.removeChild(this.#startupGuidance);
+		this.#editorGuidance.addChild(this.#startupGuidance);
+	}
+
 	/** Reload slash commands and autocomplete for the provided working directory. */
 	async refreshSlashCommandState(cwd?: string, options?: { reloadExtensions?: boolean }): Promise<void> {
 		const basePath = cwd ?? this.sessionManager.getCwd();
@@ -493,6 +548,11 @@ export class InteractiveMode implements InteractiveModeContext {
 			}
 		}
 		const fileCommands = await loadSlashCommands({ cwd: basePath });
+		this.session.setSlashCommands(fileCommands);
+		this.#setSlashCommandState(fileCommands, basePath);
+	}
+
+	#setSlashCommandState(fileCommands: readonly FileSlashCommand[], basePath: string): void {
 		this.fileSlashCommands = new Set(fileCommands.map(cmd => cmd.name));
 		const fileSlashCommands: SlashCommandDiscoveryCandidate[] = fileCommands.map(cmd => ({
 			name: cmd.name,
@@ -511,7 +571,6 @@ export class InteractiveMode implements InteractiveModeContext {
 			basePath,
 		);
 		this.editor.setAutocompleteProvider(autocompleteProvider);
-		this.session.setSlashCommands(fileCommands);
 	}
 
 	async getUserInput(): Promise<SubmittedUserInput> {
@@ -520,25 +579,45 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.onInputCallback = undefined;
 			resolve(input);
 		};
+		if (!this.#acceptingInput) {
+			this.#acceptingInput = true;
+			this.editor.onSubmitAttempt = undefined;
+			if (this.#startupSubmitNotice) {
+				this.statusContainer.removeChild(this.#startupSubmitNotice);
+				this.#startupSubmitNotice = undefined;
+				this.ui.requestRender();
+			}
+			// Herdr announces idle from session_start. The input callback is already installed.
+			void this.session.extensionRunner?.emit({ type: "session_start" });
+		}
 		return promise;
 	}
 
-	startPendingSubmission(input: { text: string; images?: ImageContent[] }): SubmittedUserInput {
+	startPendingSubmission(input: {
+		text: string;
+		images?: ImageContent[];
+		draft?: ImageDraftSnapshot;
+		imageModels?: Record<string, string>;
+	}): SubmittedUserInput {
 		const submission: SubmittedUserInput = {
 			text: input.text,
 			images: input.images,
+			draft: input.draft,
+			imageModels: input.imageModels,
 			cancelled: false,
 			started: false,
+			inspectionTimestamp: Date.now(),
 		};
 		this.#pendingSubmittedInput = submission;
+		this.#imageOwners.set(submission, this.sessionManager.getSessionId());
 		this.optimisticUserMessageSignature = `${submission.text}\u0000${submission.images?.length ?? 0}`;
 		this.addMessageToChat({
 			role: "user",
-			content: [{ type: "text", text: submission.text }, ...(submission.images ?? [])],
+			content: [{ type: "text", text: submission.text }, ...submittedImageDisplaySources(submission)],
 			attribution: "user",
-			timestamp: Date.now(),
+			timestamp: submission.inspectionTimestamp!,
 		});
-		this.editor.setText("");
+		if (!input.draft) this.editor.setText("");
 		this.ensureLoadingAnimation();
 		this.ui.requestRender();
 		return submission;
@@ -561,7 +640,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		}
 		this.pendingImages = submission.images ? [...submission.images] : [];
 		this.rebuildChatFromMessages();
-		this.editor.setText(submission.text);
+		if (submission.draft) void this.restoreFailedSubmission(submission);
+		else this.editor.setText(submission.text);
 		this.updateEditorBorderColor();
 		this.ui.requestRender();
 		return true;
@@ -573,6 +653,120 @@ export class InteractiveMode implements InteractiveModeContext {
 		}
 		input.started = true;
 		return true;
+	}
+
+	#saveRemainingDraft(): void {
+		const manager = this.sessionManager;
+		const owner = manager.getSessionId();
+		const save = this.#draftPersistence.then(async () => {
+			await this.imageDraft.settled();
+			if (this.sessionManager !== manager || manager.getSessionId() !== owner) return;
+			let draft = this.imageDraft.snapshot();
+			for (const input of [...this.#queuedImageDrafts].reverse())
+				if (!input.accepted && input.draft) draft = mergeImageDrafts(input.draft, draft);
+			await manager.saveDraftSnapshot(draft);
+		});
+		this.#draftPersistence = save.catch(error => this.showError(String(error)));
+	}
+
+	markPendingSubmissionAccepted(message?: Message): void {
+		if (this.#pendingSubmittedInput) {
+			this.#pendingSubmittedInput.accepted = true;
+			this.#pendingSubmittedInput.acceptedTimestamp = message?.timestamp;
+			this.#saveRemainingDraft();
+			void this.saveSubmittedImageSources(this.#pendingSubmittedInput).catch(error => this.showError(String(error)));
+		}
+	}
+
+	async restoreFailedSubmission(input: SubmittedUserInput): Promise<void> {
+		if (!input.accepted && input.draft) {
+			await this.imageDraft.settled();
+			this.imageDraft.restore(mergeImageDrafts(input.draft, this.imageDraft.snapshot()));
+			this.optimisticUserMessageSignature = undefined;
+			this.rebuildChatFromMessages();
+			this.ui.requestRender();
+		}
+	}
+
+	registerQueuedImageDraft(input: SubmittedUserInput): void {
+		if (!input.draft?.attachments.length) return;
+		this.#imageOwners.set(input, this.sessionManager.getSessionId());
+		this.#queuedImageDrafts.push(input);
+	}
+
+	removeQueuedImageDraft(input: SubmittedUserInput): void {
+		this.#queuedImageDrafts = this.#queuedImageDrafts.filter(entry => entry !== input);
+	}
+
+	takeQueuedImageDrafts(): ImageDraftSnapshot[] {
+		const drafts = this.#queuedImageDrafts.filter(input => !input.accepted).map(input => input.draft!);
+		this.#queuedImageDrafts = [];
+		return drafts;
+	}
+
+	acceptQueuedImageDrafts(message: Message): void {
+		let accepted = false;
+		if (message.role !== "user" || typeof message.content === "string") return;
+		const remaining = message.content
+			.filter((part): part is ImageContent => part.type === "image")
+			.map((image, index) => ({ hash: imageHash(image), index }));
+		for (const input of [...this.#queuedImageDrafts]) {
+			if (this.#imageOwners.get(input) !== this.sessionManager.getSessionId()) continue;
+			const hashes = (input.images ?? []).map(imageHash);
+			const available = [...remaining];
+			const indices: number[] = [];
+			if (
+				!hashes.length ||
+				!hashes.every(hash => {
+					const index = available.findIndex(image => image.hash === hash);
+					if (index < 0) return false;
+					indices.push(available.splice(index, 1)[0]!.index);
+					return true;
+				})
+			)
+				continue;
+			input.accepted = true;
+			accepted = true;
+			input.acceptedTimestamp = message.timestamp;
+			input.acceptedImageIndices = indices;
+			this.removeQueuedImageDraft(input);
+			for (const index of indices)
+				remaining.splice(
+					remaining.findIndex(image => image.index === index),
+					1,
+				);
+			void this.saveSubmittedImageSources(input).catch(error => this.showError(String(error)));
+		}
+		if (accepted) this.#saveRemainingDraft();
+	}
+
+	async saveSubmittedImageSources(input: SubmittedUserInput): Promise<void> {
+		if (!input.accepted || !input.draft?.attachments.length) return;
+		const existing = this.#imageSourceInputs.get(input);
+		if (existing) return existing;
+		const owner = this.#imageOwners.get(input) ?? this.sessionManager.getSessionId();
+		if (owner !== this.sessionManager.getSessionId()) throw new Error("Image source session changed");
+		const draft = input.draft;
+		const records = submittedImageSourceRecords(input);
+		if (!records.length) return;
+		const sources: Record<string, ImageContent> = {};
+		for (const attachment of draft.attachments)
+			if (records.some(record => record.id === attachment.id))
+				sources[attachment.source] = draft.sources[attachment.source]!;
+		const write = this.sessionManager.recordImageSources(records, sources, {
+			messageTimestamp: input.acceptedTimestamp,
+			optimisticTimestamp: input.inspectionTimestamp,
+		});
+		this.#imageSourceInputs.set(input, write);
+		this.#imageSourceWrites.add(write);
+		void write.then(
+			() => this.#imageSourceWrites.delete(write),
+			() => {
+				this.#imageSourceWrites.delete(write);
+				this.#imageSourceInputs.delete(input);
+			},
+		);
+		await write;
 	}
 
 	finishPendingSubmission(input: SubmittedUserInput): void {
@@ -709,121 +903,61 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	async #applyPlanModeModel(): Promise<void> {
-		const resolved = this.session.resolveRoleModelWithThinking("plan");
-		if (!resolved.model) return;
-
-		const currentModel = this.session.model;
-		const sameModel = modelsAreEqual(currentModel, resolved.model);
-		const planThinkingLevel = resolved.explicitThinkingLevel ? resolved.thinkingLevel : undefined;
-
-		this.#planModePreviousModelState = currentModel
-			? { model: currentModel, thinkingLevel: this.session.thinkingLevel }
-			: undefined;
-
-		if (!sameModel) {
-			if (this.session.isStreaming) {
-				this.#pendingModelSwitch = {
-					model: resolved.model,
-					thinkingLevel: planThinkingLevel,
-				};
-				return;
-			}
-			try {
-				await this.session.setModelTemporary(resolved.model, planThinkingLevel);
-			} catch (error) {
-				this.showWarning(
-					`Failed to switch to plan model for plan mode: ${error instanceof Error ? error.message : String(error)}`,
-				);
-			}
-		} else if (planThinkingLevel) {
-			this.session.setThinkingLevel(planThinkingLevel);
-		}
-	}
-
-	/** Apply any deferred model switch after the current stream ends. */
-	async flushPendingModelSwitch(): Promise<void> {
-		const pending = this.#pendingModelSwitch;
-		if (!pending) return;
-		this.#pendingModelSwitch = undefined;
 		try {
-			await this.session.setModelTemporary(pending.model, pending.thinkingLevel);
+			await this.session.applyPlanModeModel();
 		} catch (error) {
-			this.showWarning(
-				`Failed to switch model after streaming: ${error instanceof Error ? error.message : String(error)}`,
-			);
+			this.showWarning(`Failed to switch to plan model: ${error instanceof Error ? error.message : String(error)}`);
 		}
 	}
 
-	/** Restore mode state from session entries on resume (e.g. plan mode). */
+	syncPlanModeFromSession(): void {
+		const mode = this.sessionManager.buildSessionContext().mode;
+		this.planModeEnabled = mode === "plan";
+		this.planModePaused = mode === "plan_paused";
+		this.#planModeHasEntered = this.sessionManager
+			.getBranch()
+			.some(entry => entry.type === "mode_change" && entry.mode === "plan");
+		this.#updatePlanModeStatus();
+	}
+
+	canShowPlanReview(): boolean {
+		return (
+			this.editorContainer.children.length === 1 &&
+			this.editorContainer.children[0] === this.editor &&
+			!this.editor.inlineQuestion &&
+			!this.ui.hasOverlay() &&
+			!this.editor.getText().trim() &&
+			!this.pendingImages.length &&
+			!this.compactionQueuedMessages.length &&
+			!(this.#pendingSubmittedInput && !this.#pendingSubmittedInput.accepted)
+		);
+	}
+
 	async #restoreModeFromSession(): Promise<void> {
-		const sessionContext = this.sessionManager.buildSessionContext();
-		if (sessionContext.mode === "plan") {
-			await this.#enterPlanMode();
-		} else if (sessionContext.mode === "plan_paused") {
-			this.planModePaused = true;
-			this.#planModeHasEntered = true;
-			this.#updatePlanModeStatus();
-		}
+		this.syncPlanModeFromSession();
+		if (this.planModeEnabled) await this.#applyPlanModeModel();
 	}
 
-	async #enterPlanMode(options?: {
-		workflow?: "parallel" | "iterative";
-		preserveModel?: boolean;
-		silent?: boolean;
-	}): Promise<void> {
-		if (this.planModeEnabled) {
-			return;
-		}
-
-		this.planModePaused = false;
-		this.planModeEnabled = true;
+	async #enterPlanMode(options?: { preserveModel?: boolean }): Promise<void> {
+		if (this.session.getPlanModeState()?.enabled) return;
 
 		await this.session.setPlanModeState({
 			enabled: true,
-			workflow: options?.workflow ?? "parallel",
+			workflow: "parallel",
 			reentry: this.#planModeHasEntered,
 		});
-		if (this.session.isStreaming) {
-			await this.session.sendPlanModeContext({ deliverAs: "steer" });
-		}
-		this.#planModeHasEntered = true;
+		if (this.session.isStreaming) await this.session.sendPlanModeContext({ deliverAs: "steer" });
 		if (!options?.preserveModel) await this.#applyPlanModeModel();
-		this.#updatePlanModeStatus();
 		this.sessionManager.appendModeChange("plan");
-		if (!options?.silent) this.showStatus("Plan mode enabled.");
+		this.syncPlanModeFromSession();
+		this.showStatus("Plan mode enabled.");
 	}
 
-	async #exitPlanMode(options?: { silent?: boolean; paused?: boolean }): Promise<void> {
-		if (!this.planModeEnabled) {
-			return;
-		}
-
-		if (this.#planModePreviousModelState) {
-			const prev = this.#planModePreviousModelState;
-			if (modelsAreEqual(this.session.model, prev.model)) {
-				// Same model — only thinking level may differ. Avoid setModelTemporary()
-				// which would reset provider-side sessions (openai-responses/Codex) and
-				// break conversation continuity.
-				this.session.setThinkingLevel(prev.thinkingLevel);
-			} else if (this.session.isStreaming) {
-				this.#pendingModelSwitch = {
-					model: prev.model,
-					thinkingLevel: prev.thinkingLevel,
-				};
-			} else {
-				await this.session.setModelTemporary(prev.model, prev.thinkingLevel);
-			}
-		}
-		await this.session.setPlanModeState(undefined);
-		this.planModeEnabled = false;
-		this.planModePaused = options?.paused ?? false;
-		this.#planModePreviousModelState = undefined;
-		this.#updatePlanModeStatus();
-		const paused = options?.paused ?? false;
-		this.sessionManager.appendModeChange(paused ? "plan_paused" : "none");
-		if (!options?.silent) {
-			this.showStatus(paused ? "Plan mode paused." : "Plan mode disabled.");
-		}
+	async #exitPlanMode(): Promise<void> {
+		if (!this.session.getPlanModeState()?.enabled && !this.planModePaused) return;
+		await this.session.leavePlanMode();
+		this.syncPlanModeFromSession();
+		this.showStatus("Plan mode disabled.");
 	}
 
 	#enqueuePlanTransition(operation: () => Promise<void>): Promise<void> {
@@ -833,10 +967,22 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	async handlePlanModeCommand(initialPrompt?: string): Promise<void> {
+		if (this.session.isStreaming || this.session.isSessionChanging) {
+			this.showWarning("Wait for the current turn to finish before using /plan.");
+			return;
+		}
 		await this.#enqueuePlanTransition(async () => {
-			if (this.planModeEnabled) await this.#exitPlanMode();
+			if (this.session.isStreaming || this.session.isSessionChanging) return;
+			await this.#enterPlanMode();
+			if (initialPrompt?.trim()) await this.session.prompt(initialPrompt);
+		});
+	}
+
+	async togglePlanMode(): Promise<void> {
+		await this.#enqueuePlanTransition(async () => {
+			if (this.session.isStreaming || this.session.isSessionChanging) return;
+			if (this.session.getPlanModeState()?.enabled) await this.#exitPlanMode();
 			else await this.#enterPlanMode();
-			if (initialPrompt?.trim()) await this.session.prompt(initialPrompt, { streamingBehavior: "followUp" });
 		});
 	}
 
@@ -845,18 +991,10 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	async setRemoteCollaborationMode(mode: "plan" | "default"): Promise<void> {
-		if (mode === "plan") {
-			await this.#enterPlanMode({ preserveModel: true });
-			return;
-		}
-		if (this.planModePaused && !this.planModeEnabled) {
-			this.planModePaused = false;
-			this.#updatePlanModeStatus();
-			this.sessionManager.appendModeChange("none");
-			this.showStatus("Plan mode disabled.");
-			return;
-		}
-		await this.#exitPlanMode();
+		await this.#enqueuePlanTransition(async () => {
+			if (mode === "plan") await this.#enterPlanMode({ preserveModel: true });
+			else await this.#exitPlanMode();
+		});
 	}
 
 	stop(): void {
@@ -880,6 +1018,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#observerRegistry.dispose();
 		this.#eventController.dispose();
 		this.statusLine.dispose();
+		this.historyStorage?.close();
+		this.historyStorage = undefined;
 		if (this.#resizeHandler) {
 			process.stdout.removeListener("resize", this.#resizeHandler);
 			this.#resizeHandler = undefined;
@@ -986,6 +1126,13 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	// UI helpers
+	showContextProfileList(list: ContextProfileList): void {
+		this.#startupGuidance?.retireContext();
+		this.chatContainer.addChild(new Spacer(1));
+		this.chatContainer.addChild(list);
+		this.ui.requestRender();
+	}
+
 	showStatus(message: string, options?: { dim?: boolean; plugin?: boolean }): void {
 		this.#uiHelpers.showStatus(message, options);
 	}
@@ -1065,8 +1212,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#uiHelpers.updatePendingMessagesDisplay();
 	}
 
-	queueCompactionMessage(text: string, mode: "steer" | "followUp"): void {
-		this.#uiHelpers.queueCompactionMessage(text, mode);
+	queueCompactionMessage(text: string, mode: "steer" | "followUp", historyCwd?: string): void {
+		this.#uiHelpers.queueCompactionMessage(text, mode, historyCwd);
 	}
 
 	flushCompactionQueue(options?: { willRetry?: boolean }): Promise<void> {
@@ -1081,14 +1228,11 @@ export class InteractiveMode implements InteractiveModeContext {
 		return this.#uiHelpers.isKnownSlashCommand(text);
 	}
 
-	addMessageToChat(message: AgentMessage, options?: { populateHistory?: boolean }): void {
-		this.#uiHelpers.addMessageToChat(message, options);
+	addMessageToChat(message: AgentMessage): void {
+		this.#uiHelpers.addMessageToChat(message);
 	}
 
-	renderSessionContext(
-		sessionContext: SessionContext,
-		options?: { updateFooter?: boolean; populateHistory?: boolean },
-	): void {
+	renderSessionContext(sessionContext: SessionContext, options?: { updateFooter?: boolean }): void {
 		this.#uiHelpers.renderSessionContext(sessionContext, options);
 	}
 
@@ -1375,6 +1519,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	showOAuthSelector(mode: "login" | "logout", providerId?: string): Promise<void> {
+		if (mode === "login") this.#moveStartupGuidanceToEditor();
 		return this.#selectorController.showOAuthSelector(mode, providerId);
 	}
 

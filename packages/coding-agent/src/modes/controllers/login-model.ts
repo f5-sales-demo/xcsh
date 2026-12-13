@@ -1,8 +1,10 @@
 import { ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
 import { canonicalizeOAuthProviderId, type Model, ReasoningEffort } from "@f5-sales-demo/pi-ai";
-import type { Settings } from "../../config/settings";
+import { findAutomaticModel } from "../../config/model-catalog";
+import { DEFAULT_MODEL_ROLES, type Settings } from "../../config/settings";
 import type { VllmDiscoveredModel } from "../../config/vllm-config";
 import { applySubscriptionProfileRoles, type SubscriptionProfileId } from "../../routing/subscription-profiles";
+import { VERTEX_LOGIN_MODEL } from "./vertex-login-flow";
 
 export interface LoginModelChoice {
 	label: string;
@@ -14,7 +16,6 @@ export interface LoginModelChoice {
 
 export interface LiteLLMLoginModelChoice extends LoginModelChoice {
 	provider: "anthropic" | "litellm";
-	modelId: "claude-opus-5-5" | "gpt-6.1-sol";
 }
 
 export const LITELLM_LOGIN_MODEL_CHOICES: readonly LiteLLMLoginModelChoice[] = [
@@ -43,11 +44,11 @@ export const GOOGLE_ANTIGRAVITY_LOGIN_MODEL_CHOICE: LoginModelChoice = {
 };
 
 export const GOOGLE_VERTEX_LOGIN_MODEL_CHOICE: LoginModelChoice = {
-	label: "Gemini 3.8 Flash High",
-	description: "Corporate Vertex AI model with high reasoning",
+	label: "Gemini 4 Argon",
+	description: "Corporate Vertex AI model with medium reasoning",
 	provider: "google-vertex",
-	modelId: "gemini-3.8-flash",
-	thinkingLevel: ThinkingLevel.High,
+	modelId: VERTEX_LOGIN_MODEL,
+	thinkingLevel: ThinkingLevel.Medium,
 };
 
 export const OPENAI_CODEX_LOGIN_MODEL_CHOICE: LoginModelChoice = {
@@ -60,15 +61,23 @@ export const OPENAI_CODEX_LOGIN_MODEL_CHOICE: LoginModelChoice = {
 
 export const ANTHROPIC_LOGIN_MODEL_CHOICE: LoginModelChoice = {
 	label: "Claude Sonnet 5.5",
-	description: "Claude subscription default with medium thinking",
+	description: "Anthropic API model with medium thinking",
 	provider: "anthropic",
 	modelId: "claude-sonnet-5-5",
 	thinkingLevel: ThinkingLevel.Medium,
 };
 
 export function getAvailableLiteLLMLoginModelChoices(availableModelIds: readonly string[]): LiteLLMLoginModelChoice[] {
-	const available = new Set(availableModelIds);
-	return LITELLM_LOGIN_MODEL_CHOICES.filter(choice => available.has(choice.modelId));
+	return LITELLM_LOGIN_MODEL_CHOICES.flatMap(choice => {
+		const family = choice.provider === "anthropic" ? "opus" : "sol";
+		const id = findAutomaticModel(`${choice.provider}/latest-${family}`, availableModelIds, id => ({
+			provider: choice.provider,
+			id,
+		}));
+		if (!id) return [];
+		const version = family === "sol" ? id.split("-")[1] : id.split("-").slice(2, 4).join(".");
+		return [{ ...choice, modelId: id, label: family === "sol" ? `GPT-${version} Sol` : `Claude Opus ${version}` }];
+	});
 }
 
 /**
@@ -79,20 +88,15 @@ export function getAvailableLiteLLMLoginModelChoices(availableModelIds: readonly
  * that policy onto the provider namespace used by the LiteLLM configuration.
  */
 export function getLiteLLMLoginModelRoles(choice: LiteLLMLoginModelChoice): Record<string, string> {
-	if (choice.modelId === "claude-opus-5-5") {
+	if (choice.provider === "anthropic") {
 		return {
-			smol: `${choice.provider}/claude-haiku-5-5:low`,
-			default: `${choice.provider}/claude-sonnet-5-5:medium`,
-			slow: `${choice.provider}/claude-opus-5-5:high`,
-			plan: `${choice.provider}/claude-opus-5-5:high`,
+			smol: `${choice.provider}/latest-haiku:low`,
+			default: `${choice.provider}/latest-sonnet:medium`,
+			slow: `${choice.provider}/latest-opus:high`,
+			plan: `${choice.provider}/latest-opus:high`,
 		};
 	}
-	return {
-		smol: `${choice.provider}/gpt-6-luna:low`,
-		default: `${choice.provider}/gpt-6.1-sol:medium`,
-		slow: `${choice.provider}/gpt-6.1-sol:high`,
-		plan: `${choice.provider}/gpt-6.1-sol:high`,
-	};
+	return { ...DEFAULT_MODEL_ROLES };
 }
 
 export function getVllmLoginModelChoices(models: readonly VllmDiscoveredModel[]): LoginModelChoice[] {
@@ -175,7 +179,7 @@ export async function applyOAuthLoginModel(
 	providerId: string,
 ): Promise<LoginModelChoice | undefined> {
 	const canonicalProvider = canonicalizeOAuthProviderId(providerId);
-	const choice =
+	const template =
 		canonicalProvider === ANTHROPIC_LOGIN_MODEL_CHOICE.provider
 			? ANTHROPIC_LOGIN_MODEL_CHOICE
 			: canonicalProvider === GOOGLE_ANTIGRAVITY_LOGIN_MODEL_CHOICE.provider
@@ -183,11 +187,14 @@ export async function applyOAuthLoginModel(
 				: canonicalProvider === OPENAI_CODEX_LOGIN_MODEL_CHOICE.provider
 					? OPENAI_CODEX_LOGIN_MODEL_CHOICE
 					: undefined;
-	if (!choice) return undefined;
+	if (!template) return undefined;
 	const discovery = session.modelRegistry.getProviderDiscoveryState?.(canonicalProvider);
 	if (session.modelRegistry.getProviderDiscoveryState && (discovery?.status !== "ok" || discovery.stale)) {
 		return undefined;
 	}
+
+	const choice = resolveAvailableLoginChoice(template, session.modelRegistry.getAll(), discovery?.models);
+	if (!choice) return undefined;
 
 	const settings = session.settings;
 	const storedProfile = settings?.get("routing.profile");
@@ -223,11 +230,11 @@ export async function applyOAuthLoginModel(
 
 	try {
 		if (settings && nextRoles) {
-			settings.set("modelRoles", nextRoles);
 			settings.set("routing.mode", "off");
 			settings.set("routing.profile", canonicalProvider as SubscriptionProfileId);
 		}
 		const applied = await applyModelAfterLogin(session, choice);
+		if (applied && settings && nextRoles) settings.set("modelRoles", nextRoles);
 		if (!applied && settings) {
 			settings.set("modelRoles", previousRoles);
 			settings.set("routing.mode", previousRoutingMode);
@@ -261,6 +268,29 @@ export async function applyOAuthLoginModel(
 	}
 }
 
+function resolveAvailableLoginChoice(
+	choice: LoginModelChoice,
+	models: readonly Model[],
+	advertised?: readonly string[],
+): LoginModelChoice | undefined {
+	const available = models.filter(
+		model => model.provider === choice.provider && (!advertised || advertised.includes(model.id)),
+	);
+	const family =
+		choice.provider === "anthropic"
+			? choice.modelId.startsWith("claude-sonnet-")
+				? "sonnet"
+				: "opus"
+			: ["litellm", "openai-codex"].includes(choice.provider)
+				? "sol"
+				: undefined;
+	const selected = family
+		? findAutomaticModel(`${choice.provider}/latest-${family}`, available, model => model)
+		: available.find(model => model.id === choice.modelId);
+	if (!selected) return undefined;
+	return selected.id === choice.modelId ? choice : { ...choice, modelId: selected.id, label: selected.name };
+}
+
 /** Read-only recommendation. Cached inventory never authorizes a recommendation. */
 export function getLoginRecommendation(
 	registry: {
@@ -272,12 +302,25 @@ export function getLoginRecommendation(
 	const provider = canonicalizeOAuthProviderId(providerId);
 	const discovery = registry.getProviderDiscoveryState?.(provider);
 	if (discovery?.status !== "ok" || discovery.stale) return undefined;
-	if (provider === "kiro") {
-		const model = registry
+	if (provider === "kiro" || provider === "abliteration") {
+		const models = registry
 			.getAll()
-			.find(model => model.provider === provider && model.providerDefault && discovery.models.includes(model.id));
+			.filter(model => model.provider === provider && discovery.models.includes(model.id));
+		const model =
+			models.find(model => model.providerDefault) ??
+			(provider === "abliteration" ? models.sort((a, b) => a.id.localeCompare(b.id))[0] : undefined);
 		return model
-			? { provider, modelId: model.id, label: model.name, description: "Kiro service default" }
+			? {
+					provider,
+					modelId: model.id,
+					label: model.name,
+					description:
+						provider === "kiro"
+							? "Kiro service default"
+							: model.providerDefault
+								? "Abliteration project default"
+								: "Available Abliteration model",
+				}
 			: undefined;
 	}
 	const choices = [
@@ -287,12 +330,12 @@ export function getLoginRecommendation(
 		GOOGLE_VERTEX_LOGIN_MODEL_CHOICE,
 		...LITELLM_LOGIN_MODEL_CHOICES,
 	];
-	return choices.find(
-		choice =>
-			choice.provider === provider &&
-			discovery.models.includes(choice.modelId) &&
-			registry.getAll().some(model => model.provider === provider && model.id === choice.modelId),
-	);
+	for (const choice of choices) {
+		if (choice.provider !== provider) continue;
+		const resolved = resolveAvailableLoginChoice(choice, registry.getAll(), discovery.models);
+		if (resolved) return resolved;
+	}
+	return undefined;
 }
 
 export interface ProviderConnectedResult {

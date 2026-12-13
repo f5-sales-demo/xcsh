@@ -65,7 +65,6 @@ describe("findAnthropicAuth tier 6 — models.yml contract", () => {
 		expect(auth).not.toBeNull();
 		expect(auth?.apiKey).toBe("sk-literal-test-123");
 		expect(auth?.baseUrl).toBe("https://proxy.example.com/anthropic");
-		expect(auth?.isOAuth).toBe(false);
 	});
 
 	it("resolves credentials via env-var reference when the referenced env var is set", async () => {
@@ -174,6 +173,5 @@ describe("findAnthropicAuth tier 6 — models.yml contract", () => {
 		expect(auth).not.toBeNull();
 		expect(auth?.apiKey).toBe("sk-only-models-yml");
 		expect(auth?.baseUrl).toBe("https://proxy.example.com/anthropic");
-		expect(auth?.isOAuth).toBe(false);
 	});
 });

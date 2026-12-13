@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+	isOfficeServiceCommand,
 	recycleOfficeServe,
 	type ServeLifecycleDeps,
 	supersedeStaleServe,
@@ -39,7 +40,7 @@ describe("supersedeStaleServe", () => {
 
 	test("a NON-office holder is reported and NEVER signalled", async () => {
 		const { deps, signalled } = fakeDeps([4321], false);
-		await expect(supersedeStaleServe(8444, deps)).rejects.toThrow(/isn't an xcsh office serve/);
+		await expect(supersedeStaleServe(8444, deps)).rejects.toThrow(/isn't a verified xcsh Office service/);
 		expect(signalled).toHaveLength(0);
 	});
 
@@ -54,21 +55,48 @@ describe("recycleOfficeServe", () => {
 	test("no serve running → clear no-op message, nothing signalled", async () => {
 		const { deps, signalled } = fakeDeps([0], true);
 		const msg = await recycleOfficeServe(8444, deps);
-		expect(msg).toMatch(/No xcsh office serve is running/i);
+		expect(msg).toMatch(/No xcsh Office service is running/i);
 		expect(signalled).toHaveLength(0);
 	});
 
 	test("a running office serve → SIGTERM + confirmation once the port frees", async () => {
 		const { deps, signalled } = fakeDeps([9739, 0], true);
 		const msg = await recycleOfficeServe(8444, deps);
-		expect(msg).toMatch(/Stopped the running office serve/i);
+		expect(msg).toMatch(/Stopped the xcsh Office service/i);
 		expect(signalled).toEqual([{ pid: 9739, sig: "SIGTERM" }]);
 	});
 
 	test("a foreign holder is left alone (not signalled)", async () => {
 		const { deps, signalled } = fakeDeps([4321], false);
 		const msg = await recycleOfficeServe(8444, deps);
-		expect(msg).toMatch(/isn't an xcsh office serve/i);
+		expect(msg).toMatch(/isn't a verified xcsh Office service/i);
 		expect(signalled).toHaveLength(0);
+	});
+});
+
+describe("Office service process identity", () => {
+	test("accepts the compiled serve and sideload launch paths", () => {
+		const executable = "/opt/homebrew/Caskroom/xcsh/25.10.0/xcsh";
+		expect(isOfficeServiceCommand(executable, "/opt/homebrew/bin/xcsh office serve")).toBe(true);
+		expect(isOfficeServiceCommand(executable, "xcsh office sideload powerpoint")).toBe(true);
+		expect(isOfficeServiceCommand(executable, "xcsh office sideload")).toBe(true);
+	});
+
+	test("accepts the xcsh source entry point under Bun", () => {
+		const executable = "/opt/homebrew/bin/bun";
+		expect(
+			isOfficeServiceCommand(
+				executable,
+				"bun --preload ./scripts/dev-vertex-credentials.ts packages/coding-agent/src/cli.ts office sideload word",
+			),
+		).toBe(true);
+	});
+
+	test("rejects incidental arguments, other binaries, and other xcsh commands", () => {
+		expect(isOfficeServiceCommand("/bin/sleep", "xcsh office serve")).toBe(false);
+		expect(isOfficeServiceCommand("/tmp/xcsh-helper", "xcsh-helper office sideload excel")).toBe(false);
+		expect(isOfficeServiceCommand("/opt/homebrew/bin/xcsh", 'xcsh -p "office serve"')).toBe(false);
+		expect(isOfficeServiceCommand("/opt/homebrew/bin/bun", "bun /tmp/other.ts office serve")).toBe(false);
+		expect(isOfficeServiceCommand("/opt/homebrew/bin/xcsh", "xcsh office recycle")).toBe(false);
 	});
 });

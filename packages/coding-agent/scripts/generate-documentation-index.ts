@@ -13,7 +13,8 @@ import {
 	verifyDocumentationRelease,
 	verifyPrebuiltDocumentationAssets,
 } from "../src/internal-urls/documentation-snapshot";
-import { assertSourceRecord, requireFreshCorpusSources } from "./corpus-sources";
+import { assertSourceRecord, requireVerifiedCorpusSources } from "./corpus-sources";
+import { fetchReleaseAsset } from "./release-asset-fetch";
 
 const repoRoot = path.join(import.meta.dir, "../../..");
 const pinPath = path.join(repoRoot, "tools", "documentation-release.json");
@@ -57,7 +58,7 @@ async function downloadRelease(root: string, repository: string, tag: string): P
 	await mkdir(root, { recursive: true });
 	for (const name of DOCUMENTATION_RELEASE_ASSETS) {
 		const url = `https://github.com/${repository}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`;
-		const response = await fetch(url, { redirect: "follow" });
+		const response = await fetchReleaseAsset(url);
 		if (!response.ok || !response.body) throw new Error(`failed to download ${name}: HTTP ${response.status}`);
 		await Bun.write(path.join(root, name), response.body);
 	}
@@ -124,7 +125,7 @@ async function generate(): Promise<void> {
 
 	const rawPin = JSON.parse(await readFile(pinPath, "utf8"));
 	const pin = parseDocumentationReleasePin(rawPin);
-	const sources = await requireFreshCorpusSources();
+	const sources = await requireVerifiedCorpusSources();
 	assertSourceRecord(sources.general, pin);
 	if (process.argv.includes("--use-existing")) {
 		if (process.argv.includes("--update-pin") || argument("--input-dir")) {

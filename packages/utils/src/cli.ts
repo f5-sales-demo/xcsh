@@ -429,7 +429,9 @@ export async function run(opts: RunOptions): Promise<void> {
 	}
 
 	// Per-command help
-	if (commandArgv.includes("--help") || commandArgv.includes("-h")) {
+	const delimiter = commandArgv.indexOf("--");
+	const options = delimiter < 0 ? commandArgv : commandArgv.slice(0, delimiter);
+	if (options.includes("--help") || options.includes("-h")) {
 		// Resolve aliases for help too
 		const entry = findEntry(opts.commands, commandId);
 		if (entry) {

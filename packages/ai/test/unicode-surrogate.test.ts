@@ -10,13 +10,12 @@ const emptySchema = Type.Object({});
 
 // Resolve OAuth tokens at module level (async, runs before tests)
 const oauthTokens = await Promise.all([
-	resolveApiKey("anthropic"),
 	resolveApiKey("github-copilot"),
 	resolveApiKey("google-gemini-cli"),
 	resolveApiKey("google-antigravity"),
 	resolveApiKey("openai-codex"),
 ]);
-const [anthropicOAuthToken, githubCopilotToken, geminiCliToken, antigravityToken, openaiCodexToken] = oauthTokens;
+const [githubCopilotToken, geminiCliToken, antigravityToken, openaiCodexToken] = oauthTokens;
 
 /**
  * Test for Unicode surrogate pair handling in tool results.
@@ -384,34 +383,6 @@ describe("AI Providers Unicode Surrogate Pair Tests", () => {
 			"should handle unpaired high surrogate (0xD83D) in tool results",
 			async () => {
 				await testUnpairedHighSurrogate(llm);
-			},
-			{ retry: 3, timeout: 30000 },
-		);
-	});
-
-	describe("Anthropic OAuth Provider Unicode Handling", () => {
-		const llm = getBundledModel("anthropic", "claude-haiku-4-5-20251001");
-
-		it.skipIf(!anthropicOAuthToken)(
-			"should handle emoji in tool results",
-			async () => {
-				await testEmojiInToolResults(llm, { apiKey: anthropicOAuthToken });
-			},
-			{ retry: 3, timeout: 30000 },
-		);
-
-		it.skipIf(!anthropicOAuthToken)(
-			"should handle real-world LinkedIn comment data with emoji",
-			async () => {
-				await testRealWorldLinkedInData(llm, { apiKey: anthropicOAuthToken });
-			},
-			{ retry: 3, timeout: 30000 },
-		);
-
-		it.skipIf(!anthropicOAuthToken)(
-			"should handle unpaired high surrogate (0xD83D) in tool results",
-			async () => {
-				await testUnpairedHighSurrogate(llm, { apiKey: anthropicOAuthToken });
 			},
 			{ retry: 3, timeout: 30000 },
 		);

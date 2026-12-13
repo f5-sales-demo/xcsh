@@ -38,19 +38,19 @@
 		"@f5-sales-demo/pi-agent-core": "workspace:*",
 		"@f5-sales-demo/xcsh": "workspace:*",
 		"@f5-sales-demo/xcsh-chat-ui": "workspace:*",
-		"react": "19.3.1",
-		"react-dom": "19.3.1"
+		"react": "latest",
+		"react-dom": "latest"
 	},
 	"devDependencies": {
-		"@happy-dom/global-registrator": "21.0.4",
-		"@testing-library/react": "16.3.3",
-		"@types/bun": "1.4.5",
-		"@types/office-js": "1.0.617",
-		"@types/react": "19.3.0",
-		"@types/react-dom": "19.3.0",
-		"ajv": "8.20.0",
-		"office-addin-mock": "4.0.1",
-		"puppeteer": "25.17.0"
+		"@happy-dom/global-registrator": "latest",
+		"@testing-library/react": "latest",
+		"@types/bun": "latest",
+		"@types/office-js": "latest",
+		"@types/react": "latest",
+		"@types/react-dom": "latest",
+		"ajv": "latest",
+		"office-addin-mock": "latest",
+		"puppeteer": "latest"
 	},
 	"engines": {
 		"bun": ">=1.4.5"

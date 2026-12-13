@@ -149,19 +149,6 @@ describe("Anthropic Copilot auth config", () => {
 		}
 	});
 
-	it("does not set isOAuthToken for Copilot models", () => {
-		const model = makeCopilotClaudeModel();
-		const result = buildAnthropicClientOptions({
-			model,
-			apiKey: "ghu_test",
-			extraBetas: [],
-			stream: true,
-			dynamicHeaders: {},
-		});
-
-		expect(result.isOAuthToken).toBe(false);
-	});
-
 	it("normalizes trailing /v1 in anthropic base URLs", () => {
 		const model = {
 			...makeCopilotClaudeModel(),
@@ -183,7 +170,6 @@ describe("Anthropic Copilot auth config", () => {
 		const url = buildAnthropicUrl({
 			apiKey: "test-key",
 			baseUrl: "http://127.0.0.1:8317/v1",
-			isOAuth: false,
 		});
 
 		expect(url).toBe("http://127.0.0.1:8317/v1/messages?beta=true");

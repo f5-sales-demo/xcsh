@@ -180,6 +180,69 @@ export function parseMarketplaceCatalog(content: string, filePath: string): Mark
 			`plugins[${i}].lifecycle.setupRequired`,
 			filePath,
 		);
+		for (const field of [
+			"hosts",
+			"platforms",
+			"setupInput",
+			"setupNotes",
+			"setupEnvironment",
+			"persistentChanges",
+		] as const) {
+			const values = lifecycleRecord[field];
+			assertField(
+				values === undefined ||
+					(Array.isArray(values) && values.every(value => typeof value === "string" && value.trim())),
+				`plugins[${i}].lifecycle.${field}`,
+				filePath,
+			);
+		}
+		assertField(
+			lifecycleRecord.guidedSetup === undefined || lifecycleRecord.guidedSetup === "context_wizard",
+			`plugins[${i}].lifecycle.guidedSetup`,
+			filePath,
+		);
+		if (lifecycleRecord.readiness !== undefined) {
+			const readiness = lifecycleRecord.readiness as Record<string, unknown> | null;
+			assertField(
+				readiness !== null &&
+					typeof readiness === "object" &&
+					(readiness.check === undefined ||
+						(typeof readiness.check === "string" && readiness.check.trim().length > 0)) &&
+					((readiness.kind === "installation" && lifecycleRecord.setupRequired === false) ||
+						(readiness.kind === "integration" &&
+							lifecycleRecord.mode === "integrated" &&
+							lifecycleRecord.setupRequired === true &&
+							(lifecycleRecord.integrations as string[]).includes(readiness.id as string) &&
+							(readiness.action === "setup" || readiness.action === "verify"))),
+				`plugins[${i}].lifecycle.readiness`,
+				filePath,
+			);
+		}
+		if (lifecycleRecord.setupEffects !== undefined) {
+			assertField(
+				Array.isArray(lifecycleRecord.setupEffects) &&
+					lifecycleRecord.setupEffects.every(
+						effect =>
+							effect &&
+							typeof effect.description === "string" &&
+							effect.description.trim() &&
+							(effect.kind === "install" || effect.kind === "login") &&
+							Array.isArray(effect.argv) &&
+							effect.argv.length > 0 &&
+							effect.argv.every((arg: unknown) => typeof arg === "string" && arg.length > 0) &&
+							(effect.platform === undefined || typeof effect.platform === "string") &&
+							(effect.persists === undefined || typeof effect.persists === "string") &&
+							(effect.stdin === undefined || effect.stdin === "inherit") &&
+							(effect.environment === undefined ||
+								(Array.isArray(effect.environment) &&
+									effect.environment.every(
+										(name: unknown) => typeof name === "string" && /^[A-Z_][A-Z0-9_]*$/.test(name),
+									))),
+					),
+				`plugins[${i}].lifecycle.setupEffects`,
+				filePath,
+			);
+		}
 		if (lifecycleRecord.setupAuthorization !== undefined) {
 			assertField(
 				lifecycleRecord.setupAuthorization === "separate" || lifecycleRecord.setupAuthorization === "install",

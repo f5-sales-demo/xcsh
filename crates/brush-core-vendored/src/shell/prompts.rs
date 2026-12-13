@@ -57,7 +57,8 @@ impl<SE: extensions::ShellExtensions> Shell<SE> {
 
 		// Expand it.
 		let params = self.default_exec_params();
-		let result = prompt::expand_prompt(self, &params, prompt_spec.into_owned()).await;
+		let prompt_spec = prompt_spec.into_owned();
+		let result = prompt::expand_prompt(self, &params, &prompt_spec).await;
 
 		// Restore the last exit status.
 		self.last_pipeline_statuses = prev_last_pipeline_statuses;

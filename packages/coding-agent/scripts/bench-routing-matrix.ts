@@ -292,8 +292,7 @@ export async function resolveLaneCredentials(): Promise<Record<string, LaneCrede
 	}
 	const key = async (provider: string, explicit?: string) => explicit ?? (await storage?.getApiKey(provider));
 	const openai = await key("openai", process.env.OPENAI_API_KEY);
-	const anthropic = await key("anthropic", process.env.ANTHROPIC_OAUTH_TOKEN ?? process.env.ANTHROPIC_API_KEY);
-	const anthropicUsesOAuth = Boolean(process.env.ANTHROPIC_OAUTH_TOKEN || storage?.getOAuthCredential?.("anthropic"));
+	const anthropic = await key("anthropic", process.env.ANTHROPIC_API_KEY);
 	const litellmOpenai = await key("litellm", process.env.LITELLM_OPENAI_API_KEY ?? process.env.LITELLM_API_KEY);
 	const litellmAnthropic = await key("litellm", process.env.LITELLM_ANTHROPIC_API_KEY ?? process.env.LITELLM_API_KEY);
 	const googleAntigravity = await key("google-antigravity", process.env.GOOGLE_ANTIGRAVITY_OAUTH_TOKEN);
@@ -310,7 +309,7 @@ export async function resolveLaneCredentials(): Promise<Record<string, LaneCrede
 		},
 		anthropic: {
 			apiKey: anthropic,
-			authMechanism: anthropic ? (anthropicUsesOAuth ? "oauth-bearer" : "api-key") : undefined,
+			authMechanism: anthropic ? "api-key" : undefined,
 			baseUrl: process.env.ANTHROPIC_BASE_URL ?? LANE_CAPABILITIES.anthropic.defaultBaseUrl,
 		},
 		"litellm-openai": {

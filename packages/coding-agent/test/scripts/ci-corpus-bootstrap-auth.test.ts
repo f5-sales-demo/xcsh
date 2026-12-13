@@ -10,13 +10,13 @@ interface Step {
 }
 interface Workflow {
 	env?: Environment;
-	jobs: Record<string, { env?: Environment; steps: Step[] }>;
+	jobs: Record<string, { env?: Environment; steps?: Step[] }>;
 }
 const root = path.resolve(import.meta.dir, "../../../..");
 const workflow = parse(await readFile(path.join(root, ".github/workflows/ci.yml"), "utf8")) as Workflow;
 let covered = 0;
 for (const [name, job] of Object.entries(workflow.jobs)) {
-	for (const [index, step] of job.steps.entries()) {
+	for (const [index, step] of (job.steps ?? []).entries()) {
 		if (!step.run?.includes("bash scripts/ci-bun-install.sh")) continue;
 		covered++;
 		test(`CI bootstrap ${name}/${index} provides the existing job-scoped identity to corpus discovery`, () => {

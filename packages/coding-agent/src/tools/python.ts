@@ -13,7 +13,7 @@ import { getProjectDir, prompt } from "@f5-sales-demo/pi-utils";
 import { type Static, Type } from "@sinclair/typebox";
 import type { RenderResultOptions } from "../extensibility/custom-tools/types";
 import { executePython, getPreludeDocs, type PythonExecutorOptions, warmPythonEnvironment } from "../ipy/executor";
-import type { PreludeHelper, PythonStatusEvent } from "../ipy/kernel";
+import { checkPythonKernelAvailability, type PreludeHelper, type PythonStatusEvent } from "../ipy/kernel";
 import { truncateToVisualLines } from "../modes/components/visual-truncate";
 import { getMarkdownTheme, type Theme } from "../modes/theme/theme";
 import pythonDescription from "../prompts/tools/python.md" with { type: "text" };
@@ -157,6 +157,7 @@ export class PythonTool implements AgentTool<typeof pythonSchema> {
 	readonly concurrency = "exclusive";
 	readonly strict = true;
 
+	#checkedRuntimeCwd?: string;
 	readonly #proxyExecutor?: PythonProxyExecutor;
 
 	constructor(
@@ -215,6 +216,19 @@ export class PythonTool implements AgentTool<typeof pythonSchema> {
 			}
 			if (!cwdStat.isDirectory()) {
 				throw new ToolError(`Working directory is not a directory: ${commandCwd}`);
+			}
+
+			if (!this.session.skipPythonPreflight && this.#checkedRuntimeCwd !== commandCwd) {
+				const availability = await checkPythonKernelAvailability(commandCwd, combinedSignal);
+				combinedSignal.throwIfAborted();
+				this.session.assertPythonExecutionAllowed?.();
+				if (!availability.ok) {
+					await this.session.onPythonUnavailable?.();
+					throw new ToolError(
+						availability.reason ?? "Python kernel unavailable. Check the configured Python runtime.",
+					);
+				}
+				this.#checkedRuntimeCwd = commandCwd;
 			}
 
 			const tailBuffer = new TailBuffer(DEFAULT_MAX_BYTES * 2);

@@ -1,5 +1,14 @@
-import { Editor, isKeyRepeat, type KeyId, matchesKey, parseKittySequence } from "@f5-sales-demo/pi-tui";
+import {
+	Editor,
+	isKeyRepeat,
+	type KeyId,
+	matchesKey,
+	parseKittySequence,
+	wrapTextWithAnsi,
+} from "@f5-sales-demo/pi-tui";
 import type { AppKeybinding } from "../../config/keybindings";
+import { theme } from "../theme/theme";
+import type { AsyncQuestionComponent } from "./async-question";
 
 type ConfigurableEditorAction = Extract<
 	AppKeybinding,
@@ -17,7 +26,9 @@ type ConfigurableEditorAction = Extract<
 	| "app.editor.external"
 	| "app.history.search"
 	| "app.message.dequeue"
+	| "app.question.next"
 	| "app.clipboard.pasteImage"
+	| "app.images.inspect"
 	| "app.clipboard.copyPrompt"
 >;
 
@@ -36,7 +47,9 @@ const DEFAULT_ACTION_KEYS: Record<ConfigurableEditorAction, KeyId[]> = {
 	"app.editor.external": ["ctrl+g"],
 	"app.history.search": ["ctrl+r"],
 	"app.message.dequeue": ["alt+up"],
+	"app.question.next": ["shift+left", "alt+up"],
 	"app.clipboard.pasteImage": ["ctrl+v"],
+	"app.images.inspect": ["alt+i"],
 	"app.clipboard.copyPrompt": ["alt+shift+c"],
 };
 
@@ -44,6 +57,7 @@ const DEFAULT_ACTION_KEYS: Record<ConfigurableEditorAction, KeyId[]> = {
  * Custom editor that handles configurable app-level shortcuts for coding-agent.
  */
 export class CustomEditor extends Editor {
+	onInput?: () => void;
 	onEscape?: () => void;
 	onNavigateBack?: () => void;
 	shouldBypassAutocompleteOnEscape?: () => boolean;
@@ -66,13 +80,18 @@ export class CustomEditor extends Editor {
 	onCopyPrompt?: () => void;
 	/** Called when the configured image-paste shortcut is pressed. */
 	onPasteImage?: () => Promise<boolean>;
+	onInspectImages?: () => void;
 	/** Called when the configured dequeue shortcut is pressed. */
 	onDequeue?: () => void;
+	onOpenQuestion?: () => boolean;
+	inlineQuestion?: AsyncQuestionComponent;
+	questionHint?: string;
 	/** Called when Caps Lock is pressed. */
 	onCapsLock?: () => void;
 
 	/** Custom key handlers from extensions and non-built-in app actions. */
 	#customKeyHandlers = new Map<KeyId, () => void>();
+	#lastInputWasQuestion = false;
 	#actionKeys = new Map<ConfigurableEditorAction, KeyId[]>(
 		Object.entries(DEFAULT_ACTION_KEYS).map(([action, keys]) => [action as ConfigurableEditorAction, [...keys]]),
 	);
@@ -111,7 +130,45 @@ export class CustomEditor extends Editor {
 		this.#customKeyHandlers.clear();
 	}
 
+	override render(width: number): string[] {
+		if (this.inlineQuestion) return this.inlineQuestion.render(width, this.focused);
+		const prompt = super.render(width);
+		if (!this.questionHint) return prompt;
+		return [...wrapTextWithAnsi(theme.fg("muted", this.questionHint), width), ...prompt];
+	}
+
+	override invalidate(): void {
+		super.invalidate();
+		this.inlineQuestion?.invalidate();
+	}
+
 	handleInput(data: string): void {
+		this.onInput?.();
+		if (this.inlineQuestion) {
+			this.#lastInputWasQuestion = true;
+			this.inlineQuestion.handleInput(data);
+			return;
+		}
+		// A held submission key must not submit the prompt revealed by the answer.
+		if (this.#lastInputWasQuestion && isKeyRepeat(data)) return;
+		this.#lastInputWasQuestion = false;
+		if (this.isHandlingPaste(data)) {
+			super.handleInput(data);
+			return;
+		}
+		const questionShortcut = this.#matchesAction(data, "app.question.next");
+		const dequeueShortcut = this.#matchesAction(data, "app.message.dequeue");
+		if (questionShortcut || dequeueShortcut) {
+			if (this.isShowingAutocomplete()) {
+				super.handleInput(data);
+				return;
+			}
+			if (isKeyRepeat(data) || (questionShortcut && this.onOpenQuestion?.())) return;
+		}
+		if (this.#matchesAction(data, "app.images.inspect") && this.onInspectImages) {
+			this.onInspectImages();
+			return;
+		}
 		// Fixed and handled before configurable editor actions. Ignore Kitty repeats.
 		if (
 			matchesKey(data, "shift+tab") &&
@@ -225,7 +282,7 @@ export class CustomEditor extends Editor {
 		}
 
 		// Intercept configured dequeue shortcut (restore queued message to editor)
-		if (this.#matchesAction(data, "app.message.dequeue") && this.onDequeue) {
+		if (dequeueShortcut && this.onDequeue) {
 			this.onDequeue();
 			return;
 		}

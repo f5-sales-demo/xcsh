@@ -38,7 +38,7 @@ function selector(onSelect: (path: string) => void, rows = 28): SessionSelectorC
 		() => {},
 		() => {},
 		undefined,
-		{ fillHeight: true, getTerminalRows: () => rows },
+		{ getTerminalRows: () => rows },
 	);
 }
 
@@ -49,18 +49,10 @@ describe("SessionSelectorComponent mouse", () => {
 		const lines = component.render(80).map(line => Bun.stripANSI(line));
 		const betaRow = lines.findIndex(line => line.includes("Beta session"));
 		component.routeMouse(mouseEvent(betaRow), betaRow, 3);
-		expect(
-			component
-				.render(80)
-				.map(line => Bun.stripANSI(line))
-				.join("\n"),
-		).toContain("Session details");
-		component.handleInput("\n");
 		expect(picked).toEqual(["/tmp/beta.jsonl"]);
 
 		const keyboardPicked: string[] = [];
 		const keyboard = selector(path => keyboardPicked.push(path));
-		keyboard.handleInput("\n");
 		keyboard.handleInput("\n");
 		expect(keyboardPicked).toEqual(["/tmp/alpha.jsonl"]);
 	});
@@ -69,10 +61,8 @@ describe("SessionSelectorComponent mouse", () => {
 		const picked: string[] = [];
 		const component = selector(path => picked.push(path));
 		const lines = component.render(80).map(line => Bun.stripANSI(line));
-		const alphaRow = lines.findIndex(line => line.includes("Alpha session"));
-		const betaRow = lines.findIndex(line => line.includes("Beta session"));
-		const separatorRow = lines.findIndex((line, index) => index > alphaRow && index < betaRow && line.trim() === "");
-		const footerRow = lines.findIndex(line => line.includes("Esc to cancel"));
+		const separatorRow = lines.length - 4;
+		const footerRow = lines.length - 3;
 		component.routeMouse(mouseEvent(separatorRow), separatorRow, 3);
 		component.routeMouse(mouseEvent(footerRow), footerRow, 3);
 		expect(picked).toEqual([]);
@@ -84,7 +74,6 @@ describe("SessionSelectorComponent mouse", () => {
 		component.render(80);
 		component.routeMouse(mouseEvent(0, { button: 65, wheel: 1, leftClick: false }), 0, 0);
 		component.handleInput("\n");
-		component.handleInput("\n");
 		expect(picked).toEqual(["/tmp/beta.jsonl"]);
 	});
 
@@ -95,7 +84,6 @@ describe("SessionSelectorComponent mouse", () => {
 			() => {},
 			() => {},
 			async () => false,
-			{ fillHeight: true, getTerminalRows: () => 24 },
 		);
 		component.handleInput("\x1b[3~");
 		const rendered = component

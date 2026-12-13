@@ -27,23 +27,21 @@ function plugin(overrides: Partial<DashboardPlugin> & { id: string; name: string
 	};
 }
 
-function state(items: DashboardPlugin[], activeTab: "installed" | "recommended" | "discover" | "updates" = "discover") {
+function state(items: DashboardPlugin[], activeTab: "all" | "recommended" | "updates" = "all") {
 	const tabs = [
-		{ id: "installed" as const, label: "Installed", count: items.filter(item => item.installed).length },
+		{ id: "all" as const, label: "All", count: items.length },
 		{
 			id: "recommended" as const,
 			label: "Recommended",
 			count: items.filter(item => item.recommended && !item.installed).length,
 		},
-		{ id: "discover" as const, label: "Discover", count: items.filter(item => !item.installed).length },
 		{ id: "updates" as const, label: "Updates", count: items.filter(item => item.hasUpdate).length },
 	];
 	const activeTabIndex = tabs.findIndex(tab => tab.id === activeTab);
 	const visible = items.filter(item => {
-		if (activeTab === "installed") return item.installed;
 		if (activeTab === "recommended") return item.recommended && !item.installed;
 		if (activeTab === "updates") return item.hasUpdate;
-		return !item.installed;
+		return true;
 	});
 	return {
 		tabs,
@@ -62,7 +60,7 @@ function state(items: DashboardPlugin[], activeTab: "installed" | "recommended" 
 
 function create(
 	items: DashboardPlugin[],
-	activeTab: "installed" | "recommended" | "discover" | "updates" = "discover",
+	activeTab: "all" | "recommended" | "updates" = "all",
 	operations: Partial<PluginDashboardOperations> = {},
 	rows = 24,
 ) {
@@ -82,7 +80,7 @@ describe("PluginDashboard interaction contract", () => {
 		);
 		const close = vi.fn();
 		dashboard.onClose = close;
-		dashboard.handleInput("\r");
+		dashboard.handleInput("\x1bOQ");
 		expect(text(dashboard)).not.toContain("PgUp/PgDn");
 		expect(text(dashboard)).not.toContain("Enter:");
 		expect(text(dashboard)).not.toContain("Up/Down:");
@@ -111,13 +109,13 @@ describe("PluginDashboard interaction contract", () => {
 		expect(text(dashboard)).toContain("cloud 具");
 	});
 
-	it("opens details on Enter without immediately mutating the plugin", () => {
+	it("opens details with F2 without immediately mutating the plugin", () => {
 		const install = vi.fn(async () => {});
-		const dashboard = create([plugin({ id: "alpha@catalog", name: "alpha" })], "discover", { install });
-		dashboard.handleInput("\r");
+		const dashboard = create([plugin({ id: "alpha@catalog", name: "alpha" })], "all", { install });
+		dashboard.handleInput("\x1bOQ");
 		expect(install).not.toHaveBeenCalled();
 		expect(text(dashboard)).toContain("Plugin details");
-		expect(text(dashboard)).toContain("Review installation");
+		expect(text(dashboard)).toContain("Install in project scope");
 	});
 
 	it("distinguishes duplicate catalog names by marketplace source", () => {
@@ -130,7 +128,7 @@ describe("PluginDashboard interaction contract", () => {
 		expect(rendered).toContain("kvm · second-catalog");
 	});
 
-	it("exposes setup-managed state and prepares setup from installed details", () => {
+	it("exposes setup-managed state and prepares setup from installed details", async () => {
 		const dashboard = create(
 			[
 				plugin({
@@ -149,27 +147,36 @@ describe("PluginDashboard interaction contract", () => {
 					},
 				}),
 			],
-			"installed",
+			"all",
 		);
 		const prepareSetup = vi.fn();
-		dashboard.onPrepareSetup = prepareSetup;
-		expect(text(dashboard)).toContain("Enabled · setup managed");
+		dashboard.onSetup = prepareSetup;
+		expect(text(dashboard)).toContain("Finish setup");
+		dashboard.handleInput("\x1bOQ");
+		expect(text(dashboard)).toContain("Finish setup");
+		expect(text(dashboard)).toContain("Status: Finish setup");
 		dashboard.handleInput("\r");
-		expect(text(dashboard)).toContain("Check readiness / setup");
-		expect(text(dashboard)).toContain("Status: Enabled · setup managed");
-		dashboard.handleInput("\r");
-		expect(prepareSetup).toHaveBeenCalledWith("kvm");
+		await Bun.sleep(0);
+		expect(prepareSetup).toHaveBeenCalledWith(
+			expect.objectContaining({ id: "kvm@catalog", scope: "user" }),
+			expect.any(AbortSignal),
+			expect.any(Function),
+			false,
+		);
 	});
 
-	it("omits empty catalog scope segments from installation targets", () => {
-		const dashboard = create([plugin({ id: "alpha@catalog", name: "alpha" })]);
+	it("offers project scope from Details and binds it to the installation", async () => {
+		const item = plugin({ id: "alpha@catalog", name: "alpha" });
+		const install = vi.fn(async () => {});
+		const dashboard = create([item], "all", { install });
+		dashboard.handleInput("\x1bOQ");
+		dashboard.handleInput("\x1b[B");
 		dashboard.handleInput("\r");
-		dashboard.handleInput("\r");
-		expect(text(dashboard)).toContain("Target: marketplace · alpha@catalog · user");
-		expect(text(dashboard)).not.toContain("alpha@catalog ·  ·");
+		await Bun.sleep(0);
+		expect(install).toHaveBeenCalledWith(item, "project");
 	});
 
-	it("shows the complete dependency plan in details and installation review", () => {
+	it("shows the complete dependency plan in the row and Details", () => {
 		const dashboard = create([
 			plugin({
 				id: "zoom@catalog",
@@ -180,10 +187,9 @@ describe("PluginDashboard interaction contract", () => {
 				],
 			}),
 		]);
-		dashboard.handleInput("\r");
+		expect(text(dashboard)).toContain("Dependencies: xorg");
+		dashboard.handleInput("\x1bOQ");
 		expect(text(dashboard)).toContain("Dependency install order: xorg@catalog@1.0.1 → zoom@catalog@1.0.1");
-		dashboard.handleInput("\r");
-		expect(text(dashboard)).toContain("Dependency install order: None → xorg@catalog@1.0.1 → zoom@catalog@1.0.1");
 	});
 
 	it("states when reviewed setup runs automatically during installation", () => {
@@ -202,11 +208,8 @@ describe("PluginDashboard interaction contract", () => {
 				},
 			}),
 		]);
-		dashboard.handleInput("\r");
-		dashboard.handleInput("\r");
-		expect(text(dashboard)).toContain("setup runs automatically");
-		expect(text(dashboard)).toContain("after installation confirmation");
-		expect(text(dashboard)).not.toContain("next: xcsh plugin setup kvm");
+		expect(text(dashboard)).toContain("Review setup after installation");
+		expect(text(dashboard)).toContain("Terraform CLI");
 	});
 
 	it("starts install-authorized setup after a successful interactive installation", async () => {
@@ -229,22 +232,25 @@ describe("PluginDashboard interaction contract", () => {
 			.fn<() => Promise<DashboardPlugin[]>>()
 			.mockResolvedValueOnce([available])
 			.mockResolvedValue([{ ...available, installed: true, enabled: true, scope: "user", version: "2.0.0" }]);
-		const dashboard = create([available], "discover", {
+		const dashboard = create([available], "all", {
 			install,
 			load,
 		});
 		const prepareSetup = vi.fn();
-		dashboard.onInstallAuthorizedSetup = prepareSetup;
+		dashboard.onSetup = prepareSetup;
 
 		dashboard.handleInput("\r");
-		dashboard.handleInput("\r");
-		dashboard.handleInput("\x1b[B");
 		dashboard.handleInput("\r");
 		await Bun.sleep(0);
 
 		expect(install).toHaveBeenCalledTimes(1);
 		expect(prepareSetup).toHaveBeenCalledTimes(1);
-		expect(prepareSetup).toHaveBeenCalledWith("kvm", available.lifecycle);
+		expect(prepareSetup).toHaveBeenCalledWith(
+			expect.objectContaining({ id: available.id, scope: "user" }),
+			expect.any(AbortSignal),
+			expect.any(Function),
+			false,
+		);
 	});
 
 	it("includes dependency plans in recommended bulk review", () => {
@@ -268,45 +274,87 @@ describe("PluginDashboard interaction contract", () => {
 		expect(text(dashboard)).toContain("xorg@catalog@1.0.1 → zoom@catalog@1.0.1");
 	});
 
-	it("starts destructive removal confirmation on Cancel", () => {
-		const remove = vi.fn(async () => {});
-		const dashboard = create(
-			[plugin({ id: "alpha@catalog", name: "alpha", installed: true, enabled: true, scope: "project" })],
-			"installed",
-			{ remove },
-		);
+	it("retries a Firecrawl outage without entering setup", async () => {
+		const firecrawl = plugin({
+			id: "firecrawl@catalog",
+			name: "firecrawl",
+			installed: true,
+			enabled: true,
+			scope: "user",
+			readiness: { state: "unavailable", reason: "network" },
+			lifecycle: {
+				mode: "integrated",
+				integrations: ["firecrawl"],
+				requirements: ["Reachable local service"],
+				setupRequired: true,
+				collectedData: [],
+				pluginDependencies: [],
+				readiness: { kind: "integration", id: "firecrawl", action: "verify" },
+			},
+		});
+		const dashboard = create([firecrawl]);
+		const check = vi.fn(async () => ({ state: "ready" as const }));
+		dashboard.onSetup = check;
+		expect(text(dashboard)).toContain("Enter: Retry");
+		expect(text(dashboard)).toContain("Check service availability");
 		dashboard.handleInput("\r");
-		for (let i = 0; i < 2; i++) dashboard.handleInput("\x1b[B");
-		dashboard.handleInput("\r");
-		expect(text(dashboard)).toContain("Remove alpha?");
-		expect(text(dashboard)).toContain("Cancel removal");
-		dashboard.handleInput("\r");
-		expect(remove).not.toHaveBeenCalled();
-		expect(text(dashboard)).toContain("Plugin details");
+		await Bun.sleep(0);
+		expect(check).toHaveBeenCalledWith(firecrawl, expect.any(AbortSignal), expect.any(Function), true);
+		expect(text(dashboard)).toContain("firecrawl is ready.");
 	});
 
-	it("offers only persistent state actions and invokes the matching manager operation", async () => {
+	it("shows persistent changes and removes the selected scope with one Enter", async () => {
+		const remove = vi.fn(async () => {});
+		const dashboard = create(
+			[
+				plugin({
+					id: "alpha@catalog",
+					name: "alpha",
+					installed: true,
+					enabled: true,
+					scope: "project",
+					lifecycle: {
+						mode: "on_demand",
+						integrations: [],
+						requirements: [],
+						setupRequired: false,
+						collectedData: [],
+						pluginDependencies: [],
+						persistentChanges: ["Shared CLI installation"],
+					},
+				}),
+			],
+			"all",
+			{ remove },
+			32,
+		);
+		dashboard.handleInput("\r");
+		dashboard.handleInput("\x1b[A");
+		expect(text(dashboard)).toContain("Uninstall from project scope");
+		expect(text(dashboard)).toContain("Remains: Shared CLI installation");
+		expect(remove).not.toHaveBeenCalled();
+		dashboard.handleInput("\r");
+		dashboard.handleInput("\r");
+		await Bun.sleep(0);
+		expect(remove).toHaveBeenCalledTimes(1);
+		expect(remove).toHaveBeenCalledWith(expect.objectContaining({ id: "alpha@catalog", scope: "project" }));
+	});
+
+	it("applies the selected enabled state with one Enter", async () => {
 		const setEnabled = vi.fn(async () => {});
 		const dashboard = create(
 			[plugin({ id: "alpha@catalog", name: "alpha", installed: true, enabled: true, scope: "user" })],
-			"installed",
+			"all",
 			{ setEnabled },
 		);
 		dashboard.handleInput("\r");
 		expect(text(dashboard)).toContain("Disable plugin");
-		dashboard.handleInput("\r");
-		expect(setEnabled).not.toHaveBeenCalled();
 		expect(text(dashboard)).toContain("Enabled → Disabled");
-		dashboard.handleInput("\r"); // Initially selected Cancel returns to details.
-		expect(setEnabled).not.toHaveBeenCalled();
-		dashboard.handleInput("\r");
-		dashboard.handleInput("\x1b[B");
 		dashboard.handleInput("\r");
 		await Bun.sleep(0);
 		expect(setEnabled).toHaveBeenCalledWith(expect.objectContaining({ id: "alpha@catalog", scope: "user" }), false);
 	});
-
-	it("rejects an enabled-state review when the installed version changes before confirmation", async () => {
+	it("rejects a stale installed version before toggling", async () => {
 		const item = plugin({
 			id: "alpha@catalog",
 			name: "alpha",
@@ -316,10 +364,8 @@ describe("PluginDashboard interaction contract", () => {
 			version: "1.0",
 		});
 		const setEnabled = vi.fn(async () => {});
-		const dashboard = create([item], "installed", { setEnabled, load: async () => [{ ...item, version: "2.0" }] });
+		const dashboard = create([item], "all", { setEnabled, load: async () => [{ ...item, version: "2.0" }] });
 		dashboard.handleInput("\r");
-		dashboard.handleInput("\r");
-		dashboard.handleInput("\x1b[B");
 		dashboard.handleInput("\r");
 		await Bun.sleep(0);
 		expect(setEnabled).not.toHaveBeenCalled();
@@ -330,7 +376,7 @@ describe("PluginDashboard interaction contract", () => {
 	it("revalidates installation, update, and removal reviews before mutation", async () => {
 		const available = plugin({ id: "alpha@catalog", name: "alpha", catalogVersion: "1.0.0" });
 		const install = vi.fn(async () => {});
-		const installer = create([available], "discover", {
+		const installer = create([available], "all", {
 			install,
 			load: async () => [{ ...available, catalogVersion: "2.0.0" }],
 		});
@@ -361,22 +407,18 @@ describe("PluginDashboard interaction contract", () => {
 		updater.handleInput("\x1b[B");
 		updater.handleInput("\x1b[B");
 		updater.handleInput("\r");
-		updater.handleInput("\x1b[B");
-		updater.handleInput("\r");
 		await Bun.sleep(0);
 		expect(upgrade).not.toHaveBeenCalled();
 		expect(text(updater)).toContain("changed");
 
 		const remove = vi.fn(async () => {});
-		const remover = create([installed], "installed", {
+		const remover = create([installed], "all", {
 			remove,
 			load: async () => [{ ...installed, version: "1.1.0" }],
 		});
 		remover.handleInput("\r");
 		remover.handleInput("\x1b[B");
 		remover.handleInput("\x1b[B");
-		remover.handleInput("\x1b[B");
-		remover.handleInput("\r");
 		remover.handleInput("\x1b[B");
 		remover.handleInput("\r");
 		await Bun.sleep(0);
@@ -407,19 +449,18 @@ describe("PluginDashboard interaction contract", () => {
 		expect(installRecommended).not.toHaveBeenCalled();
 		expect(text(dashboard)).toContain("changed");
 
-		const installer = PluginDashboard.createForTest(state([recommended], "discover"), {
+		const installer = PluginDashboard.createForTest(state([recommended], "all"), {
 			projectScopeAvailable: false,
 		});
-		installer.handleInput("\r");
-		installer.handleInput("\r");
-		expect(text(installer)).toContain("Project scope is unavailable");
+		installer.handleInput("\x1bOQ");
+		expect(text(installer)).toContain("Install in user scope");
 		expect(text(installer)).not.toContain("Install in project scope");
 	});
 
 	it("retains a source, identifier, and scope-qualified selection through refresh", async () => {
 		const user = plugin({ id: "alpha@catalog", name: "alpha", installed: true, enabled: true, scope: "user" });
 		const project = plugin({ id: "alpha@catalog", name: "alpha", installed: true, enabled: true, scope: "project" });
-		const dashboard = create([user, project], "installed", {
+		const dashboard = create([user, project], "all", {
 			refresh: async () => [plugin({ ...project, version: "2.0.0" }), plugin({ ...user, version: "2.0.0" })],
 		});
 		dashboard.handleInput("\x1b[B");
@@ -432,7 +473,7 @@ describe("PluginDashboard interaction contract", () => {
 	it("retains the selected scoped installation while the terminal resizes", () => {
 		const user = plugin({ id: "alpha@catalog", name: "alpha", installed: true, enabled: true, scope: "user" });
 		const project = plugin({ id: "alpha@catalog", name: "alpha", installed: true, enabled: true, scope: "project" });
-		const dashboard = create([user, project], "installed");
+		const dashboard = create([user, project], "all");
 		dashboard.handleInput("\x1b[B");
 		expect(text(dashboard, 60)).toContain("project scope");
 		expect(text(dashboard, 140)).toContain("project");
@@ -441,7 +482,7 @@ describe("PluginDashboard interaction contract", () => {
 	});
 
 	it("keeps navigation and Retry visible after refresh failure", async () => {
-		const dashboard = create([plugin({ id: "alpha@catalog", name: "alpha" })], "discover", {
+		const dashboard = create([plugin({ id: "alpha@catalog", name: "alpha" })], "all", {
 			refresh: async () => {
 				throw new Error("catalog unavailable");
 			},
@@ -451,13 +492,13 @@ describe("PluginDashboard interaction contract", () => {
 		const rendered = text(dashboard);
 		expect(rendered).toContain("catalog unavailable");
 		expect(rendered).toContain("Ctrl+R: retry");
-		expect(rendered).toContain("Installed (0)");
+		expect(rendered).toContain("All (1)");
 	});
 
 	it("prevents a duplicate operation while the first one is pending", async () => {
 		let finish!: () => void;
 		const install = vi.fn(() => new Promise<void>(resolve => (finish = resolve)));
-		const dashboard = create([plugin({ id: "alpha@catalog", name: "alpha" })], "discover", { install });
+		const dashboard = create([plugin({ id: "alpha@catalog", name: "alpha" })], "all", { install });
 		const close = vi.fn();
 		dashboard.onClose = close;
 		dashboard.handleInput("\r");
@@ -479,7 +520,7 @@ describe("PluginDashboard interaction contract", () => {
 		let finishFirst!: (items: DashboardPlugin[]) => void;
 		let finishSecond!: (items: DashboardPlugin[]) => void;
 		let calls = 0;
-		const dashboard = create([plugin({ id: "alpha@catalog", name: "alpha", displayName: "Initial" })], "discover", {
+		const dashboard = create([plugin({ id: "alpha@catalog", name: "alpha", displayName: "Initial" })], "all", {
 			refresh: () =>
 				new Promise(resolve => {
 					calls++;
@@ -497,7 +538,7 @@ describe("PluginDashboard interaction contract", () => {
 		expect(text(dashboard)).not.toContain("Stale");
 	});
 
-	it("keeps a failed update review available for retry and retains the updated target", async () => {
+	it("keeps a failed upgrade action available for retry and retains the updated target", async () => {
 		const item = plugin({
 			id: "alpha@catalog",
 			name: "alpha",
@@ -520,18 +561,16 @@ describe("PluginDashboard interaction contract", () => {
 		expect(text(dashboard)).toContain("Status: Disabled");
 		dashboard.handleInput("\x1b[B");
 		dashboard.handleInput("\x1b[B");
-		dashboard.handleInput("\r");
 		expect(attempts).toBe(0);
 		expect(text(dashboard)).toContain("Installed version: 1.0.0 → 2.0.0");
-		dashboard.handleInput("\x1b[B");
 		dashboard.handleInput("\r");
 		await Bun.sleep(0);
-		expect(text(dashboard)).toContain("Review update");
+		expect(text(dashboard)).toContain("Plugin details");
 		expect(text(dashboard)).toContain("offline");
 		dashboard.handleInput("\r");
 		await Bun.sleep(0);
 		expect(attempts).toBe(2);
-		expect(text(dashboard)).toContain("Shown in Installed");
+		expect(text(dashboard)).toContain("Upgrade completed.");
 		dashboard.handleInput("\r");
 		expect(text(dashboard)).toContain("Installed version: 2.0.0");
 		expect(text(dashboard)).not.toContain("Upgrade plugin");
@@ -569,7 +608,7 @@ describe("PluginDashboard interaction contract", () => {
 		dashboard.handleInput("\x1b[B");
 		dashboard.handleInput("\r");
 		expect(text(dashboard)).toContain("without launching authentication");
-		dashboard.handleInput("\x1b[B");
+		expect(text(dashboard)).not.toContain("Cancel setup");
 		dashboard.handleInput("\r");
 		await Bun.sleep(0);
 		const rendered = text(dashboard);
@@ -590,12 +629,12 @@ describe("PluginDashboard interaction contract", () => {
 					author: "Example Maintainers",
 				}),
 			],
-			"discover",
+			"all",
 			{},
 			20,
 		);
-		dashboard.handleInput("\r");
-		expect(text(dashboard, 60)).toContain("Review installation");
+		dashboard.handleInput("\x1bOQ");
+		expect(text(dashboard, 60)).toContain("Install in user scope");
 		dashboard.handleInput("\x1b[6~");
 		dashboard.handleInput("\x1b[6~");
 		expect(text(dashboard, 60)).toContain("Description:");
@@ -617,26 +656,48 @@ describe("PluginDashboard interaction contract", () => {
 							plugin({ id: "long@catalog", name: "a-very-long-plugin-name", recommended: true }),
 							plugin({
 								id: "installed@catalog",
-								name: "installed",
+								name: "all",
 								installed: true,
 								enabled: false,
 								scope: "project",
 							}),
 						],
-						"discover",
+						"all",
 						{},
 						rows,
 					);
-					for (const screen of ["browse", "details", "installation"] as const) {
+					for (const screen of ["browse", "details"] as const) {
 						const lines = dashboard.render(columns);
 						expect(lines.length).toBeLessThanOrEqual(rows);
 						expect(lines.every(line => visibleWidth(line) === Math.min(columns, 100))).toBe(true);
 						const rendered = Bun.stripANSI(lines.join("\n"));
 						if (screen === "browse") expect(rendered).toContain("Ctrl+R: refresh");
-						else if (screen === "details") expect(rendered).toContain("Review installation");
-						else expect(rendered).toContain("Cancel installation");
-						dashboard.handleInput("\r");
+						else expect(rendered).toContain("Install in project scope");
+						dashboard.handleInput("\x1bOQ");
 					}
 				}
 	});
+});
+
+it("cycles filters from the list, preserves the query and starts a single installation on Enter", async () => {
+	const available = plugin({ id: "azure@catalog", name: "Azure", recommended: true });
+	const install = vi.fn(async () => {});
+	const dashboard = create([available], "all", { install });
+	expect(text(dashboard, 60)).toContain("←/→ or Tab to switch filters");
+	dashboard.handleInput("azx");
+	dashboard.handleInput("\x1b[D");
+	dashboard.handleInput("u");
+	dashboard.handleInput("\x1b[3~");
+	dashboard.handleInput("\x1b[B");
+	for (const key of ["\x1b[D", "\x1b[Z", "\t", "\x1b[C"]) {
+		dashboard.handleInput(key);
+		expect(text(dashboard)).toContain("azu");
+	}
+	expect(install).not.toHaveBeenCalled();
+	expect(text(dashboard)).toContain("Install");
+	dashboard.handleInput("\r");
+	dashboard.handleInput("\r");
+	await Bun.sleep(0);
+	expect(install).toHaveBeenCalledTimes(1);
+	expect(install).toHaveBeenCalledWith(expect.objectContaining({ id: available.id }), "user");
 });

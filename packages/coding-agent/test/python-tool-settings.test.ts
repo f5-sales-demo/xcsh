@@ -49,15 +49,20 @@ describe("python tool settings", () => {
 		expect(tools.map(tool => tool.name).sort()).toEqual(["python"]);
 	});
 
-	it("falls back to bash when python is unavailable", async () => {
-		vi.spyOn(pythonKernel, "checkPythonKernelAvailability").mockResolvedValue({
+	it("checks availability on first use and signals Bash fallback without executing the input", async () => {
+		const check = vi.spyOn(pythonKernel, "checkPythonKernelAvailability").mockResolvedValue({
 			ok: false,
 			reason: "missing",
 		});
 		const sessionFile = path.join(testDir, "session.jsonl");
-		const tools = await createTools(createSession(testDir, sessionFile), ["python"]);
-
-		expect(tools.map(tool => tool.name).sort()).toEqual(["bash"]);
+		const session = createSession(testDir, sessionFile);
+		const fallback = vi.fn(async () => {});
+		session.onPythonUnavailable = fallback;
+		const [python] = await createTools(session, ["python"]);
+		expect(check).not.toHaveBeenCalled();
+		expect(python.name).toBe("python");
+		await expect(python.execute("call", { cells: [{ code: "pass" }] })).rejects.toThrow("missing");
+		expect(fallback).toHaveBeenCalledTimes(1);
 	});
 
 	it("passes kernel owner and kernel mode from settings to executor", async () => {

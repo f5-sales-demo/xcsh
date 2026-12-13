@@ -2,8 +2,9 @@ import { Database, type Statement } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { type AuthCredential, AuthCredentialStore, type StoredAuthCredential } from "@f5-sales-demo/pi-ai";
-import { getAgentDbPath, isRecord, logger } from "@f5-sales-demo/pi-utils";
+import { getAgentDbPath, isRecord, logger, normalizePathForComparison } from "@f5-sales-demo/pi-utils";
 import type { RawSettings as Settings } from "../config/settings";
+import type { DirectoryContext } from "../services/directory-context";
 
 /** Row shape for settings table queries */
 type SettingsRow = {
@@ -84,6 +85,13 @@ PRAGMA synchronous=NORMAL;
 CREATE TABLE IF NOT EXISTS model_usage (
 	model_key TEXT PRIMARY KEY,
 	last_used_at INTEGER NOT NULL DEFAULT (${SQLITE_NOW_EPOCH})
+);
+
+CREATE TABLE IF NOT EXISTS directory_context (
+	cwd TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	source TEXT NOT NULL CHECK (source IN ('local', 'global')),
+	origin TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY);
@@ -269,6 +277,23 @@ FROM model_usage_legacy
 		logger.warn("AgentStorage.saveSettings is deprecated - settings are now stored in config.yml", {
 			keys: Object.keys(settings),
 		});
+	}
+
+	getDirectoryContext(cwd: string): DirectoryContext | undefined {
+		return (
+			this.#db
+				.query<DirectoryContext, [string]>("SELECT name, source, origin FROM directory_context WHERE cwd = ?")
+				.get(normalizePathForComparison(cwd)) ?? undefined
+		);
+	}
+
+	recordDirectoryContext(cwd: string, context: DirectoryContext): void {
+		this.#db
+			.query(`
+			INSERT INTO directory_context (cwd, name, source, origin) VALUES (?, ?, ?, ?)
+			ON CONFLICT(cwd) DO UPDATE SET name = excluded.name, source = excluded.source, origin = excluded.origin
+		`)
+			.run(normalizePathForComparison(cwd), context.name, context.source, context.origin);
 	}
 
 	/**

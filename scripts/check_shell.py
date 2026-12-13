@@ -37,8 +37,8 @@ def main() -> int:
             )
             return 2
     version = subprocess.check_output(["shfmt", "--version"], text=True).strip()  # noqa: S607 - fixed linter version query.
-    if version.lstrip("v") != "3.13.1":
-        print("ERROR: shfmt 3.13.1 is required to match CI", file=sys.stderr)
+    if version.lstrip("v") != "3.15.0":
+        print("ERROR: shfmt 3.15.0 is required to match CI", file=sys.stderr)
         return 2
     failed = False
     for command in (["shellcheck", "-e", "SC2016", *files], ["shfmt", "-d", *files]):

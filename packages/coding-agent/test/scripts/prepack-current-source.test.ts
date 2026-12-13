@@ -12,7 +12,11 @@ test("normal prepack refreshes current source and citation bytes before packing"
 	try {
 		const rootScripts = path.join(fixtureRoot, "scripts");
 		await mkdir(rootScripts);
-		for (const name of ["prepare-qmd-attribution.ts", "prepare-shared-interactions.ts"]) {
+		for (const name of [
+			"prepare-qmd-attribution.ts",
+			"prepare-shared-interactions.ts",
+			"check-installed-dependencies.ts",
+		]) {
 			await copyFile(path.resolve(packageRoot, "../../scripts", name), path.join(rootScripts, name));
 		}
 		const sharedSource = path.join(fixtureRoot, "packages/chat-ui/src/interactions");
@@ -27,7 +31,14 @@ test("normal prepack refreshes current source and citation bytes before packing"
 			path.join(fixture, "node_modules/@tobilu/qmd/package.json"),
 			JSON.stringify({
 				name: "@tobilu/qmd",
-				version: production.devDependencies["@tobilu/qmd"],
+				version: "2.9.0",
+			}),
+		);
+		await writeFile(
+			path.join(fixtureRoot, "bun.lock"),
+			JSON.stringify({
+				workspaces: {},
+				packages: { "@tobilu/qmd": ["@tobilu/qmd@2.9.0"] },
 			}),
 		);
 		const output = path.join(fixture, "packages");

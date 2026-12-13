@@ -38,7 +38,7 @@ function makeFirecrawlResponse(overrides: Record<string, unknown> = {}) {
 // ---------------------------------------------------------------------------
 
 describe("Firecrawl search provider registration", () => {
-	it("is in the provider registry and fallback order", async () => {
+	it("is in the provider registry and adapter list", async () => {
 		expect(SEARCH_PROVIDER_ORDER).toContain("firecrawl");
 		expect(getSearchProvider("firecrawl").label).toBe("Firecrawl");
 	});

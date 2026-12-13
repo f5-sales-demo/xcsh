@@ -69,7 +69,7 @@ class PreCommitShellGateTests(unittest.TestCase):
             shfmt = tools / "shfmt"
             shfmt.write_text(
                 f"#!{sys.executable}\nimport sys\n"
-                "if '--version' in sys.argv: print('v3.13.1')\n"
+                "if '--version' in sys.argv: print('v3.15.0')\n"
             )
             shellcheck.chmod(0o755)
             shfmt.chmod(0o755)

@@ -1,3 +1,5 @@
+import { isAbliterationRoute } from "../../providers/abliteration";
+
 export type OAuthCredentials = {
 	refresh: string;
 	access: string;
@@ -16,6 +18,7 @@ export type OAuthProvider =
 	| "openrouter"
 	| "meta"
 	| "radius"
+	| "abliteration"
 	| "alibaba-coding-plan"
 	| "anthropic"
 	| "cerebras"
@@ -75,7 +78,8 @@ export type OAuthAuthInfo = {
 	/** Optional URL opened automatically when it differs from the displayed URL. */
 	openUrl?: string;
 	instructions?: string;
-	kind?: "browser" | "device";
+	/** API-key dashboards are shown as manual links. */
+	kind?: "browser" | "device" | "api-key";
 	userCode?: string;
 	expiresInSeconds?: number;
 };
@@ -96,7 +100,7 @@ export interface OAuthProviderInfo {
 
 /** Resolve login-only aliases to the provider ID used by credentials and models. */
 export function canonicalizeOAuthProviderId(provider: string): string {
-	return provider;
+	return isAbliterationRoute(provider) ? "abliteration" : provider;
 }
 
 export interface OAuthController {

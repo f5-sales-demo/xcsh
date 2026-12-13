@@ -6,7 +6,9 @@ import { pathToFileURL } from "node:url";
 import { $ } from "bun";
 import { markitNativeBundlePlugin } from "./markit-native-bundle";
 import { parseQmdSmokeOutput } from "./qmd-smoke-output";
+import { prototypeBuildDefines } from "./prototype-build-identity";
 import { vertexBuildDefines } from "./vertex-build-credentials";
+import { smokeOfficePane } from "./smoke-office-pane";
 
 interface BinaryTarget {
 	platform: string;
@@ -99,7 +101,7 @@ async function buildBinary(target: BinaryTarget): Promise<void> {
 		root: repoRoot,
 		plugins: [markitNativeBundlePlugin(target.platform, target.arch)],
 		external: ["mupdf", "node-llama-cpp", "@node-llama-cpp/*"],
-		define: { PI_COMPILED: "true", ...vertexBuildDefines(Bun.env, true) },
+		define: { PI_COMPILED: "true", ...vertexBuildDefines(Bun.env, true), ...(await prototypeBuildDefines()) },
 		throw: false,
 	});
 	if (!result.success) {
@@ -244,20 +246,7 @@ async function smokeTestHostBinary(): Promise<void> {
 		await fs.rm(qmdHome, { recursive: true, force: true });
 	}
 
-	// Guard the embedded office-pane bundle: `xcsh office manifest` reads the
-	// embedded pane assets, so a missing/empty embed (e.g. the release build
-	// forgetting the office-pane --generate step) fails here instead of shipping.
-	const officeResult = Bun.spawnSync([binaryPath, "office", "manifest"], {
-		stdout: "pipe",
-		stderr: "pipe",
-		env: { ...Bun.env, HOME: await fs.mkdtemp(path.join(repoRoot, ".tmp-smoke-office-")), PI_DEV: "1" },
-	});
-	if (officeResult.exitCode !== 0) {
-		console.error(`FAIL: compiled binary has no embedded office-pane bundle`);
-		console.error(officeResult.stderr.toString());
-		throw new Error("Compiled binary smoke test failed — office-pane bundle not embedded");
-	}
-	console.log("  office-pane bundle embedded OK");
+	await smokeOfficePane(binaryPath);
 	console.log(`Smoke test passed for ${hostTarget.outfile}`);
 }
 

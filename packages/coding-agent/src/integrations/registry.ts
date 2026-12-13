@@ -96,6 +96,7 @@ function validatePlan(plan: IntegrationSetupPlan | undefined): void {
 		plan.steps.some(
 			step =>
 				!step ||
+				(step.isSatisfied !== undefined && typeof step.isSatisfied !== "function") ||
 				!(["install", "login", "archive-install"] as const).includes(step.kind) ||
 				(step.kind === "archive-install"
 					? !step.archive ||
@@ -162,12 +163,13 @@ export class IntegrationRegistry {
 			setup: setupPlan,
 			probe: definition.probe.bind(definition),
 		});
+		const registry = this;
 		const handle: IntegrationHandle<T> = Object.freeze({
 			id: definition.id,
 			name: definition.name,
 			plugin: definition.plugin,
 			get setupPlan() {
-				return setupPlan;
+				return registry.#entries.get(definition.id)?.handle === handle ? setupPlan : undefined;
 			},
 			prepareSetup: async (signal?: AbortSignal) => {
 				const revision = ++preparationRevision;

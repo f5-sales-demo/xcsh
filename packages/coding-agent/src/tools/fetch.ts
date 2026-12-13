@@ -10,6 +10,7 @@ import type { Settings } from "../config/settings";
 import type { RenderResultOptions } from "../extensibility/custom-tools/types";
 import { type Theme, theme } from "../modes/theme/theme";
 import type { ToolSession } from "../sdk";
+import { KnowledgeService, ROOT_LLMS_URL } from "../services/xcsh-knowledge";
 import { DEFAULT_MAX_BYTES, truncateHead } from "../session/streaming-output";
 import { renderStatusLine } from "../tui";
 import { CachedOutputBlock } from "../tui/output-block";
@@ -734,6 +735,18 @@ async function renderUrl(
 	}
 
 	const { finalUrl, content: rawContent } = response;
+	if (KnowledgeService._hasInstance() && finalUrl.startsWith("https://f5-sales-demo.github.io/")) {
+		if (finalUrl === ROOT_LLMS_URL) {
+			// Reuse the root document that was just fetched.
+			try {
+				KnowledgeService.instance.indexDocument(rawContent);
+			} catch {
+				/* Preserve the original read result. */
+			}
+		} else {
+			void KnowledgeService.instance.getOrRefreshIndex();
+		}
+	}
 	const mime = normalizeMime(response.contentType);
 	const extHint = getExtensionHint(finalUrl);
 

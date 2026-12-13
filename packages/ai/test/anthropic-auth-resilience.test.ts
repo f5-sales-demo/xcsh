@@ -12,7 +12,7 @@ async function withEnv(
 }
 
 const brokenStore = {
-	listAuthCredentials: () => {
+	getApiKey: () => {
 		throw new Error("DB corrupted");
 	},
 	close: () => {},

@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { gzipSync } from "node:zlib";
-import { requireFreshCorpusSources } from "./corpus-sources";
+import { requireVerifiedCorpusSources } from "./corpus-sources";
 
 const OUTPUT_FILE = path.join(import.meta.dir, "..", "src", "internal-urls", "terraform-index.generated.ts");
 
@@ -178,7 +178,7 @@ export async function formatTerraformIndex(outputFile: string): Promise<void> {
 }
 
 async function main(): Promise<void> {
-	const sources = await requireFreshCorpusSources();
+	const sources = await requireVerifiedCorpusSources();
 	if (
 		(process.env.TERRAFORM_PROVIDER_TAG && process.env.TERRAFORM_PROVIDER_TAG !== sources.provider.tag) ||
 		(process.env.TERRAFORM_PROVIDER_COMMIT && process.env.TERRAFORM_PROVIDER_COMMIT !== sources.provider.commit)

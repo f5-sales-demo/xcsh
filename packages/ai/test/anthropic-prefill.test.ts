@@ -46,7 +46,7 @@ describe("Anthropic assistant-prefill fallback", () => {
 			timestamp: Date.now(),
 		};
 
-		const params = convertAnthropicMessages([user, assistantPrefill], model, false);
+		const params = convertAnthropicMessages([user, assistantPrefill], model);
 		expect(params.at(-1)?.role).toBe("user");
 		expect(params.at(-1)?.content).toBe("Continue.");
 	});
@@ -75,7 +75,6 @@ describe("Anthropic assistant-prefill fallback", () => {
 				{ role: "user", content: "what now?", timestamp: Date.now() },
 			],
 			model,
-			false,
 		);
 		expect(params.at(-1)?.role).toBe("user");
 		expect(params.at(-1)?.content).toBe("what now?");
@@ -122,7 +121,7 @@ it("preserves redacted thinking blocks in assistant replay payloads", () => {
 		timestamp: Date.now(),
 	};
 
-	const params = convertAnthropicMessages([user, assistant], model, false);
+	const params = convertAnthropicMessages([user, assistant], model);
 	const assistantParam = params.find(m => m.role === "assistant");
 	expect(assistantParam).toBeDefined();
 	expect(Array.isArray(assistantParam?.content)).toBe(true);

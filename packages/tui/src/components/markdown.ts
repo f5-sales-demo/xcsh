@@ -4,7 +4,7 @@ import { isCodeBlockComplete, presentCode, wrapCodeLine } from "@f5-sales-demo/p
 import { Marked, type Token, type TokenizerExtension, type Tokens } from "marked";
 import { renderLatex } from "../latex";
 import type { SymbolTheme } from "../symbols";
-import { getImageDimensions, imageFallback, renderImage, stableKittyImageId, TERMINAL } from "../terminal-capabilities";
+import { TERMINAL } from "../terminal-capabilities";
 import type { Component } from "../tui";
 import {
 	applyBackgroundToLine,
@@ -16,6 +16,7 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "../utils";
+import { Image } from "./image";
 import { renderTable } from "./table";
 
 interface LatexToken extends Tokens.Generic {
@@ -236,9 +237,12 @@ export type MarkdownMediaResolver = (request: { source: string; alt: string }) =
 export interface MarkdownMediaOptions {
 	resolve: MarkdownMediaResolver;
 	onInvalidate?: () => void;
+	disabled?: () => boolean;
 }
 
 export interface MarkdownOptions {
+	/** Use visible heading markers and unframed code and tables for transcript cells. */
+	blockStyle?: "compact";
 	/** Complete data-row preview; omitted means show every row. */
 	tablePreviewRows?: number;
 	/** Render supported LaTeX expressions as Unicode text (default: true). */
@@ -372,6 +376,7 @@ function formatHyperlink(text: string, target: string, linkBasePath?: string): s
 
 export class Markdown implements Component {
 	#text: string;
+	#compactBlocks: boolean;
 	#paddingX: number; // Left/right padding
 	#paddingY: number; // Top/bottom padding
 	#defaultTextStyle?: DefaultTextStyle;
@@ -387,6 +392,27 @@ export class Markdown implements Component {
 		string,
 		{ status: "pending" } | { status: "loaded"; media: ResolvedMarkdownMedia } | { status: "error"; message: string }
 	>();
+
+	#mediaImages = new Map<string, Image>();
+	#mediaGeneration = 0;
+	#mediaSeen = new Set<string>();
+
+	#pruneMedia(): void {
+		for (const [source, image] of this.#mediaImages)
+			if (!this.#mediaSeen.has(source)) {
+				image.dispose();
+				this.#mediaImages.delete(source);
+			}
+		for (const source of this.#mediaCache.keys()) if (!this.#mediaSeen.has(source)) this.#mediaCache.delete(source);
+	}
+
+	unmount(): void {
+		this.#mediaGeneration++;
+		for (const image of this.#mediaImages.values()) image.unmount();
+		this.#mediaImages.clear();
+		this.#mediaCache.clear();
+		this.#cachedLines = undefined;
+	}
 
 	// Cache for rendered output
 	#cachedText?: string;
@@ -427,6 +453,7 @@ export class Markdown implements Component {
 					}
 				: optionsOrCodeBlockIndent;
 		this.#text = text;
+		this.#compactBlocks = options.blockStyle === "compact";
 		this.#paddingX = paddingX;
 		this.#paddingY = paddingY;
 		this.#theme = theme;
@@ -460,6 +487,8 @@ export class Markdown implements Component {
 
 		// Don't render anything if there's no actual text
 		if (!this.#text || this.#text.trim() === "") {
+			this.#mediaSeen.clear();
+			this.#pruneMedia();
 			const result: string[] = [];
 			// Update cache
 			this.#cachedText = this.#text;
@@ -476,6 +505,7 @@ export class Markdown implements Component {
 
 		// Convert tokens to styled terminal output
 		const renderedLines: string[] = [];
+		this.#mediaSeen.clear();
 
 		for (let i = 0; i < tokens.length; i++) {
 			const token = tokens[i];
@@ -483,6 +513,7 @@ export class Markdown implements Component {
 			const tokenLines = this.#renderToken(token, contentWidth, nextToken?.type);
 			renderedLines.push(...tokenLines);
 		}
+		this.#pruneMedia();
 
 		// Wrap lines (NO padding, NO background yet)
 		const wrappedLines: string[] = [];
@@ -630,7 +661,9 @@ export class Markdown implements Component {
 				const headingLevel = token.depth;
 				const headingText = this.#renderInlineTokens(token.tokens || [], styleContext);
 				let styledHeading: string;
-				if (headingLevel === 1) {
+				if (this.#compactBlocks) {
+					styledHeading = this.#theme.heading(this.#theme.bold(`${"#".repeat(headingLevel)} ${headingText}`));
+				} else if (headingLevel === 1) {
 					styledHeading = this.#theme.heading(this.#theme.bold(this.#theme.underline(headingText)));
 				} else {
 					styledHeading = this.#theme.heading(this.#theme.bold(headingText));
@@ -708,7 +741,7 @@ export class Markdown implements Component {
 					isCodeBlockComplete(token.raw, token.codeBlockStyle === "indented"),
 				);
 				const indentWidth = Math.min(this.#codeBlockIndent, Math.max(0, width - 5));
-				const prefixWidth = Math.min(width - 1, indentWidth + 4);
+				const prefixWidth = this.#compactBlocks ? 0 : Math.min(width - 1, indentWidth + 4);
 				const available = Math.max(1, width - prefixWidth);
 				const codeLines = this.#theme.highlightCode
 					? this.#theme.highlightCode(view.display, view.language)
@@ -722,16 +755,18 @@ export class Markdown implements Component {
 					for (const part of wrapCodeLine(body, available - sourceIndent, visibleWidth)) {
 						const a = visibleWidth(plain.slice(0, sourceIndent + part.start));
 						const b = visibleWidth(plain.slice(0, sourceIndent + part.end));
+						const code = padding(sourceIndent) + sliceWithWidth(displayed, a, b - a, true).text;
+						if (this.#compactBlocks) {
+							lines.push(code);
+							continue;
+						}
 						const gutter =
 							this.#theme.symbols.boxSharp.vertical +
 							" " +
 							(part.continuation ? this.#theme.symbols.boxSharp.teeRight : " ") +
 							" ";
 						const prefix = padding(indentWidth) + this.#theme.codeBlockBorder(gutter);
-						const visual =
-							sliceWithWidth(prefix, 0, prefixWidth, true).text +
-							padding(sourceIndent) +
-							sliceWithWidth(displayed, a, b - a, true).text;
+						const visual = sliceWithWidth(prefix, 0, prefixWidth, true).text + code;
 						lines.push(
 							this.#theme.codeBlockBackground
 								? applyBackgroundToLine(visual, width, this.#theme.codeBlockBackground)
@@ -858,22 +893,31 @@ export class Markdown implements Component {
 
 	#renderMarkdownMedia(token: Tokens.Image, width: number): string[] {
 		const source = token.href;
+		this.#mediaSeen.add(source);
 		let state = this.#mediaCache.get(source);
 		if (!state) {
+			const generation = this.#mediaGeneration;
 			state = { status: "pending" };
+			const pending = state;
+			let accepted = false;
 			this.#mediaCache.set(source, state);
 			void this.#mediaOptions
 				?.resolve({ source, alt: token.text })
 				.then(media => {
+					if (generation !== this.#mediaGeneration || this.#mediaCache.get(source) !== pending) return;
+					accepted = true;
 					this.#mediaCache.set(source, { status: "loaded", media });
 				})
 				.catch(error => {
+					if (generation !== this.#mediaGeneration || this.#mediaCache.get(source) !== pending) return;
+					accepted = true;
 					this.#mediaCache.set(source, {
 						status: "error",
 						message: error instanceof Error ? error.message : String(error),
 					});
 				})
 				.finally(() => {
+					if (!accepted || generation !== this.#mediaGeneration) return;
 					this.invalidate();
 					this.#mediaOptions?.onInvalidate?.();
 				});
@@ -884,24 +928,25 @@ export class Markdown implements Component {
 		if (state.status === "error") {
 			return [this.#theme.linkUrl(`[Media unavailable: ${state.message}]`)];
 		}
-		const dimensions = getImageDimensions(state.media.data, state.media.mimeType) ?? undefined;
-		if (dimensions && TERMINAL.imageProtocol) {
-			const rendered = renderImage(state.media.data, dimensions, {
-				maxWidthCells: Math.max(1, width),
-				imageId: stableKittyImageId(state.media.id),
-			});
-			if (rendered) {
-				const result = Array.from({ length: Math.max(0, rendered.rows - 1) }, () => "");
-				const moveUp = rendered.rows > 1 ? `\x1b[${rendered.rows - 1}A` : "";
-				result.push(moveUp + rendered.sequence);
-				return result;
-			}
+		let image = this.#mediaImages.get(source);
+		if (!image) {
+			image = new Image(
+				state.media.data,
+				state.media.mimeType,
+				{ fallbackColor: text => this.#theme.linkUrl(text) },
+				{
+					filename: state.media.filename ?? token.text ?? "Image",
+					inspectionKey: `markdown:${state.media.id}`,
+					disabled: this.#mediaOptions?.disabled,
+					onReady: () => {
+						this.invalidate();
+						this.#mediaOptions?.onInvalidate?.();
+					},
+				},
+			);
+			this.#mediaImages.set(source, image);
 		}
-		return [
-			this.#theme.linkUrl(
-				imageFallback(state.media.mimeType, dimensions, state.media.filename ?? token.text ?? undefined),
-			),
-		];
+		return image.render(width + 2);
 	}
 
 	#renderInlineTokens(tokens: Token[], styleContext?: InlineStyleContext): string {
@@ -1034,7 +1079,7 @@ export class Markdown implements Component {
 				row.map(cell => this.#renderInlineTokens(cell.tokens || [], styleContext)),
 			),
 			availableWidth,
-			{ symbols: this.#theme.symbols.table, bold: text => this.#theme.bold(text) },
+			{ symbols: this.#theme.symbols.table, bold: text => this.#theme.bold(text), compact: this.#compactBlocks },
 			token.align,
 		);
 		if (this.#tablePreviewRows !== undefined && token.rows.length > this.#tablePreviewRows)

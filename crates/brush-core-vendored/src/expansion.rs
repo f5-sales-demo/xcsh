@@ -1851,8 +1851,9 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
 		if let Some(pattern) = pattern {
 			if !pattern.is_empty() {
 				let regex = pattern.to_regex(false, false)?;
-				let result = regex
-					.replace_all(s.as_ref(), |caps: &fancy_regex::Captures<'_>| caps[0].to_uppercase());
+				let result = regex.replace_all(s.as_ref(), |caps: &fancy_regex::Captures<'_, str>| {
+					caps[0].to_uppercase()
+				});
 				Ok(result.into_owned())
 			} else {
 				Ok(s.to_uppercase())
@@ -1869,8 +1870,9 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
 		if let Some(pattern) = pattern {
 			if !pattern.is_empty() {
 				let regex = pattern.to_regex(false, false)?;
-				let result = regex
-					.replace_all(s.as_ref(), |caps: &fancy_regex::Captures<'_>| caps[0].to_lowercase());
+				let result = regex.replace_all(s.as_ref(), |caps: &fancy_regex::Captures<'_, str>| {
+					caps[0].to_lowercase()
+				});
 				Ok(result.into_owned())
 			} else {
 				Ok(s.to_lowercase())
@@ -1907,7 +1909,7 @@ impl<'a, SE: extensions::ShellExtensions> WordExpander<'a, SE> {
 	) -> Result<String, error::Error> {
 		match op {
 			brush_parser::word::ParameterTransformOp::PromptExpand => {
-				prompt::expand_prompt(self.shell, self.params, s).await
+				prompt::expand_prompt(self.shell, self.params, &s).await
 			},
 			brush_parser::word::ParameterTransformOp::CapitalizeInitial => {
 				Ok(to_initial_capitals(s.as_str()))

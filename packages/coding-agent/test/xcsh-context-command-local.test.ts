@@ -62,27 +62,26 @@ describe("/context list with local contexts", () => {
 		fs.rmSync(tmpDir, { recursive: true, force: true });
 	});
 
-	it("shows local and global context groups in list output", async () => {
-		// Create a local context
-		const localCtx = { name: "local-staging", apiUrl: "https://l.com", apiToken: "tok", defaultNamespace: "ns" };
-		fs.writeFileSync(path.join(tmpDir, ".xcsh", "contexts", "local-staging.json"), JSON.stringify(localCtx), {
-			mode: 0o600,
-		});
+	it("lists project links by their own name and applies saved namespace overrides", async () => {
+		const localDir = path.join(tmpDir, ".xcsh", "contexts");
+		const globalDir = path.join(tmpDir, "global-config", "xcsh", "contexts");
+		const profile = { name: "demo", apiUrl: "https://example.test:12345", apiToken: "secret-fixture" };
+		const write = (dir: string, name: string, data: unknown) =>
+			fs.writeFileSync(path.join(dir, `${name}.json`), JSON.stringify(data), { mode: 0o600 });
+		write(globalDir, "demo", profile);
+		write(localDir, "linked", { context: "demo", overrides: { defaultNamespace: "project-default" } });
+		write(localDir, "demo", { ...profile, defaultNamespace: "other" });
+		write(localDir, "broken", { context: "missing" });
 
-		// Create a global context
-		const globalCtx = { name: "global-prod", apiUrl: "https://g.com", apiToken: "tok", defaultNamespace: "ns" };
-		fs.writeFileSync(
-			path.join(tmpDir, "global-config", "xcsh", "contexts", "global-prod.json"),
-			JSON.stringify(globalCtx),
-			{ mode: 0o600 },
-		);
-
-		ContextService.init(path.join(tmpDir, "global-config", "xcsh"));
+		ContextService.init(path.dirname(globalDir));
 		await handleContextCommand({ name: "context", args: "list", text: "/context list" }, ctx);
 
-		const combined = output.join("\n");
-		expect(combined).toContain("local-staging");
-		expect(combined).toContain("global-prod");
+		const combined = Bun.stripANSI(output.join("\n"));
+		expect(combined).toMatch(/demo \(Project\) +[│|] +https:\/\/example\.test:12345 +[│|] +other/);
+		expect(combined).toMatch(/demo \(Global\) +[│|] +https:\/\/example\.test:12345 +[│|] +default/);
+		expect(combined).toMatch(/linked +[│|] +https:\/\/example\.test:12345 +[│|] +project-default/);
+		expect(combined).toContain("Could not read project profile “broken”.");
+		expect(combined).not.toContain("secret-fixture");
 	});
 });
 

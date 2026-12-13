@@ -4,8 +4,10 @@
  * generation (generate-models.ts).
  */
 import type { ModelManagerOptions } from "../model-manager";
+import { ABLITERATION_DEFAULT_MODEL, ABLITERATION_ROUTE_IDS } from "../providers/abliteration";
 import type { Api, KnownProvider } from "../types";
 import type { OAuthProvider } from "../utils/oauth/types";
+import { abliterationModelManagerOptions } from "./abliteration";
 import { googleModelManagerOptions } from "./google";
 import {
 	alibabaCodingPlanModelManagerOptions,
@@ -124,6 +126,9 @@ function catalogDescriptor(
  */
 export const PROVIDER_DESCRIPTORS: readonly ProviderDescriptor[] = [
 	...upstreamProviderDescriptors(),
+	...ABLITERATION_ROUTE_IDS.map(route =>
+		descriptor(route, ABLITERATION_DEFAULT_MODEL, config => abliterationModelManagerOptions(route, config.apiKey)),
+	),
 	descriptor("anthropic", "claude-opus-5-5", config => anthropicModelManagerOptions(config)),
 	catalogDescriptor(
 		"alibaba-coding-plan",
@@ -278,7 +283,7 @@ export const DEFAULT_MODEL_PER_PROVIDER: Record<KnownProvider, string> = {
 	"amazon-bedrock": "us.anthropic.claude-opus-4-6-v1",
 	"google-antigravity": "gemini-3-pro-high",
 	"google-gemini-cli": "gemini-2.5-pro",
-	"google-vertex": "gemini-3.8-flash",
+	"google-vertex": "gemini-4-argon",
 	minimax: "MiniMax-M2.5",
 	"minimax-code": "MiniMax-M2.5",
 	"minimax-code-cn": "MiniMax-M2.5",

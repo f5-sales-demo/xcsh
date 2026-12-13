@@ -248,9 +248,55 @@ describe("SelectList", () => {
 		expect(list.hitTest(1)).toBe(0);
 	});
 
+	it("renders a long presentation filename once at wide and narrow widths", () => {
+		const label = "Quarterly Architecture Review for Synthetic Cloud Services and Traffic Management.pptx";
+		const description = "reports/quarterly";
+		const value = `@"${description}/${label}"`;
+		const list = new SelectList(
+			[
+				{ label: "draft.md", value: "@draft.md" },
+				{ label, value, description },
+			],
+			5,
+			testTheme,
+			{ presentation: "file-suggestions" },
+		);
+		list.setSelectedIndex(1);
+		expect(list.render(112)).toEqual(["  draft.md", `→ ${label}  ${description}`]);
+
+		const narrow = list.render(40);
+		expect(narrow).toEqual(["  draft.md", expect.stringMatching(/^→ Quarterly.+….*\.pptx$/), `  ${description}`]);
+		expect(narrow.every(line => visibleWidth(line) <= 40)).toBe(true);
+		expect(list.hitTest(2)).toBe(1);
+		let selected: string | undefined;
+		list.onSelect = item => {
+			selected = item.value;
+		};
+		list.routeMouse({ ...mouseEvent, leftClick: true }, 2, 0);
+		expect(selected).toBe(value);
+
+		list.setSelectedIndex(0);
+		const unselected = list.render(40);
+		expect(unselected).toHaveLength(2);
+		expect(unselected[1]).toMatch(/^ {2}Quarterly.+\.pptx {2}.+….*$/);
+		expect(visibleWidth(unselected[1])).toBeLessThanOrEqual(40);
+	});
+
+	it("keeps spaces and wide graphemes within file suggestion rows", () => {
+		const label = "東京  👩‍💻 release notes.pptx";
+		const list = new SelectList([{ label, value: `@"資料/${label}"`, description: "資料" }], 5, testTheme, {
+			presentation: "file-suggestions",
+		});
+		expect(list.render(50)).toEqual([`→ ${label}  資料`]);
+		const narrow = list.render(12);
+		expect(narrow).toEqual(["→ 東京….pptx", "  資料"]);
+		expect(narrow.every(line => visibleWidth(line) <= 12)).toBe(true);
+		expect(list.render(1)).toEqual(["→"]);
+	});
+
 	it("requires an explicit presentation policy", () => {
 		const invalidUsage = () => {
-			// @ts-expect-error SelectList callers must choose wrapped prose or compact rows with selected detail.
+			// @ts-expect-error SelectList callers must choose a presentation policy.
 			return new SelectList([], 5, testTheme);
 		};
 		expect(invalidUsage).toBeFunction();

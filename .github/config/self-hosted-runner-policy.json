@@ -503,10 +503,12 @@
         },
         "create-release": {
           "runs_on": "macos-15",
+          "runs_on_alternatives": ["macos-26", "xcode-27", "macos-26-intel"],
           "reason": "immutable release assembly verifies signed Apple assets on native macOS"
         },
         "update-homebrew": {
           "runs_on": "macos-15",
+          "runs_on_alternatives": ["macos-26", "xcode-27", "macos-26-intel"],
           "reason": "Homebrew cask publication verifies signed Apple release assets on macOS"
         },
         "verify-macos-pkg": {
@@ -990,6 +992,22 @@
       }
     },
     "f5-sales-demo/gitops": {
+      ".github/workflows/workflow-security-audit.yml": {
+        "workflow-security-audit": {
+          "runs_on": "ubuntu-latest",
+          "reason": "read-only pull request workflow security audit"
+        }
+      }
+    },
+    "f5-sales-demo/ansible": {
+      ".github/workflows/workflow-security-audit.yml": {
+        "workflow-security-audit": {
+          "runs_on": "ubuntu-latest",
+          "reason": "read-only pull request workflow security audit"
+        }
+      }
+    },
+    "f5-sales-demo/order-of-operations": {
       ".github/workflows/workflow-security-audit.yml": {
         "workflow-security-audit": {
           "runs_on": "ubuntu-latest",
@@ -1765,6 +1783,34 @@
           "terraform": {
             "label": "gitops-terraform",
             "attestation": "gitops-terraform"
+          }
+        }
+      }
+    },
+    "f5-sales-demo/ansible": {
+      "runner": {
+        "arc_scale_sets": {
+          "socketless": {
+            "label": "managed-socketless",
+            "profile": "ubuntu-24.04"
+          },
+          "container-build": {
+            "label": "managed-container-build",
+            "profile": "container-build"
+          }
+        }
+      }
+    },
+    "f5-sales-demo/order-of-operations": {
+      "runner": {
+        "arc_scale_sets": {
+          "socketless": {
+            "label": "managed-socketless",
+            "profile": "ubuntu-24.04"
+          },
+          "container-build": {
+            "label": "managed-container-build",
+            "profile": "container-build"
           }
         }
       }

@@ -155,29 +155,29 @@ bench = false
 version = "^0.5.0"
 
 [dependencies.brush-parser]
-version = "^0.4.0"
+version = "0.5.0"
 
 [dependencies.cfg-if]
-version = "1.0.4"
+version = "1.0.5"
 
 [dependencies.chrono]
-version = "0.4.44"
+version = "0.4.45"
 
 [dependencies.clap]
-version = "4.6.0"
+version = "4.6.10"
 features = [
     "derive",
     "wrap_help",
 ]
 
 [dependencies.fancy-regex]
-version = "0.17.0"
+version = "0.20.2"
 
 [dependencies.futures]
-version = "0.3.32"
+version = "0.3.34"
 
 [dependencies.itertools]
-version = "0.14.0"
+version = "0.15.0"
 
 [dependencies.strum]
 version = "0.28.0"
@@ -186,16 +186,16 @@ version = "0.28.0"
 version = "0.28.0"
 
 [dependencies.thiserror]
-version = "2.0.18"
+version = "2.0.21"
 
 [dependencies.tracing]
 version = "0.1.44"
 
 [dependencies.tokio-util]
-version = "0.7.16"
+version = "0.7.20"
 
 [dev-dependencies.anyhow]
-version = "1.0.102"
+version = "1.0.105"
 
 [dev-dependencies.pretty_assertions]
 version = "1.4.1"
@@ -205,7 +205,7 @@ features = ["unstable"]
 version = "0.18.0"
 
 [target."cfg(any(unix, windows))".dependencies.tokio]
-version = "1.50.0"
+version = "1.54.1"
 features = [
     "io-util",
     "macros",
@@ -222,7 +222,7 @@ features = ["format"]
 default-features = false
 
 [target.'cfg(target_family = "wasm")'.dependencies.tokio]
-version = "1.52.1"
+version = "1.54.1"
 features = [
     "io-util",
     "macros",
@@ -241,7 +241,7 @@ features = [
 ]
 
 [target."cfg(unix)".dependencies.rlimit]
-version = "0.11.0"
+version = "0.12.0"
 
 [lints.clippy]
 bool_to_int_with_if = "allow"

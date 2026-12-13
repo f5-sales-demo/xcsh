@@ -48,6 +48,8 @@ export interface ResolvedContext {
 	context: XCSHContextData;
 	source: ContextSource;
 	sourcePath: string;
+	/** For a project pointer, the saved context supplying its credentials. */
+	credentialPath?: string;
 }
 
 /**
@@ -264,9 +266,10 @@ export class ContextResolver {
 				: isInlineContext(data)
 					? this.#finalize(data as unknown as XCSHContextData, target.source, file)
 					: null;
-		if (!result || typeof result.context.apiToken !== "string" || typeof result.context.defaultNamespace !== "string")
-			return null;
-		return { ...result, context: { ...result.context, name: target.name } };
+		if (!result || typeof result.context.apiToken !== "string") return null;
+		const { defaultNamespace = "default" } = result.context;
+		if (typeof defaultNamespace !== "string") return null;
+		return { ...result, context: { ...result.context, name: target.name, defaultNamespace } };
 	}
 
 	findLocalContextsDir(cwd: string): string | null {
@@ -331,7 +334,7 @@ export class ContextResolver {
 		}
 
 		// A pointer always resolves through the local tier, so report "local".
-		return this.#finalize(resolved, "local", pointerPath);
+		return { ...this.#finalize(resolved, "local", pointerPath), credentialPath: globalPath };
 	}
 
 	/** Stamp source/path and normalize the resolved apiUrl uniformly across all sources. */

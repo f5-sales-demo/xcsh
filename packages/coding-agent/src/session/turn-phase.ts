@@ -11,10 +11,16 @@ export const NORMALIZED_TURN_PHASES = [
 export type NormalizedTurnPhase = (typeof NORMALIZED_TURN_PHASES)[number];
 
 /** Safe lifecycle event: deliberately contains no prompt, provider, tool, argument, or result data. */
+export type TurnOutcome = "succeeded" | "failed" | "interrupted";
+
 export interface TurnPhaseEvent {
 	type: "turn_phase";
 	phase: NormalizedTurnPhase;
 	turnId: number;
+	outcome?: TurnOutcome;
+	mode?: "plan" | "default";
+	attentionReason?: "question" | "approval";
+	planReviewPending?: boolean;
 }
 
 type TurnSettlement = "stop" | "aborted" | "error";
@@ -96,7 +102,11 @@ export class TurnPhaseController {
 		this.#activeTurn = false;
 		this.#activeToolCalls.clear();
 		this.#userPromptDepth = 0;
-		this.#transition(settlement === "aborted" ? "cancelled" : settlement === "error" ? "error" : "idle");
+		this.#phase = settlement === "aborted" ? "cancelled" : settlement === "error" ? "error" : "idle";
+		this.publish({
+			...this.current,
+			outcome: settlement === "stop" ? "succeeded" : settlement === "aborted" ? "interrupted" : "failed",
+		});
 	}
 
 	#transition(phase: NormalizedTurnPhase, force = false): void {

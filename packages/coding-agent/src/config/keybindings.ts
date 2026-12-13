@@ -31,7 +31,10 @@ interface AppKeybindings {
 	"app.editor.external": true;
 	"app.message.followUp": true;
 	"app.message.dequeue": true;
+	"app.question.next": true;
+	"app.question.previous": true;
 	"app.clipboard.pasteImage": true;
+	"app.images.inspect": true;
 	"app.clipboard.copyLine": true;
 	"app.clipboard.copyPrompt": true;
 	"app.session.new": true;
@@ -118,10 +121,19 @@ export const KEYBINDINGS = {
 		defaultKeys: "alt+up",
 		description: "Dequeue message",
 	},
+	"app.question.next": {
+		defaultKeys: ["shift+left", "alt+up"],
+		description: "Open or advance through pending questions",
+	},
+	"app.question.previous": {
+		defaultKeys: ["shift+right", "alt+down"],
+		description: "Go back through pending questions or return to the prompt",
+	},
 	"app.clipboard.pasteImage": {
 		defaultKeys: process.platform === "win32" ? "alt+v" : "ctrl+v",
 		description: "Paste image from clipboard",
 	},
+	"app.images.inspect": { defaultKeys: "alt+i", description: "Inspect draft and conversation images" },
 	"app.clipboard.copyLine": {
 		defaultKeys: "alt+shift+l",
 		description: "Copy current line",

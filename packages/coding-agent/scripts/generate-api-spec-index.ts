@@ -18,7 +18,8 @@ import {
 	normalizeApiPath,
 	type OpenApiDocumentLike,
 } from "./api-catalog-integrity";
-import { requireFreshCorpusSources } from "./corpus-sources";
+import { requireVerifiedCorpusSources } from "./corpus-sources";
+import { fetchReleaseAsset } from "./release-asset-fetch";
 import {
 	sanitizeAcmePlaceholders,
 	sanitizeAzureSubscriptionIds,
@@ -118,7 +119,7 @@ interface RawIndex {
 const REPO = "f5-sales-demo/api-specs-enriched";
 const outputPath = path.resolve(import.meta.dir, "../src/internal-urls/api-spec-index.generated.ts");
 const catalogOutputPath = path.resolve(import.meta.dir, "../src/internal-urls/api-catalog-index.generated.ts");
-const corpusSources = await requireFreshCorpusSources();
+const corpusSources = await requireVerifiedCorpusSources();
 const explicitIdentity = releaseIdentityFromEnvironment(process.env);
 if (explicitIdentity && explicitIdentity.releaseTag !== corpusSources.api.tag)
 	throw new Error("stale explicit API build input");
@@ -197,7 +198,7 @@ async function downloadFromRelease(exactTag?: string, expectedSha256?: string): 
 	const downloadUrl = `https://github.com/${REPO}/releases/download/${tag}/${zipName}`;
 
 	console.log(`Downloading API specs from ${downloadUrl}...`);
-	const response = await fetchWithRetry(downloadUrl, { redirect: "follow" });
+	const response = await fetchReleaseAsset(downloadUrl);
 	if (!response.ok) {
 		throw new Error(`Failed to download release: ${response.status} ${response.statusText}`);
 	}

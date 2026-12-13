@@ -1,6 +1,7 @@
 /**
  * Extension runner - executes extensions and manages their lifecycle.
  */
+import * as path from "node:path";
 import type { AgentMessage } from "@f5-sales-demo/pi-agent-core";
 import type { ImageContent, Model } from "@f5-sales-demo/pi-ai";
 import type { KeyId } from "@f5-sales-demo/pi-tui";
@@ -183,6 +184,7 @@ export class ExtensionRunner {
 	#getContextUsageFn: () => ContextUsage | undefined = () => undefined;
 	#compactFn: (instructionsOrOptions?: string | CompactOptions) => Promise<void> = async () => {};
 	#getSystemPromptFn: () => string = () => "";
+	#getThinkingLevelFn: () => ExtensionContext["thinkingLevel"] = () => undefined;
 	#newSessionHandler: NewSessionHandler = async () => ({ cancelled: false });
 	#branchHandler: BranchHandler = async () => ({ cancelled: false });
 	#navigateTreeHandler: NavigateTreeHandler = async () => ({ cancelled: false });
@@ -229,6 +231,7 @@ export class ExtensionRunner {
 		this.runtime.getCommands = actions.getCommands;
 		this.runtime.setModel = actions.setModel;
 		this.runtime.getThinkingLevel = actions.getThinkingLevel;
+		this.#getThinkingLevelFn = actions.getThinkingLevel;
 		this.runtime.setThinkingLevel = actions.setThinkingLevel;
 		this.runtime.getSessionName = actions.getSessionName;
 		this.runtime.setSessionName = actions.setSessionName;
@@ -298,9 +301,10 @@ export class ExtensionRunner {
 	}
 
 	/** Get all integration handles registered by the loaded extensions. */
-	getAllRegisteredIntegrations(): IntegrationHandle<unknown>[] {
+	getAllRegisteredIntegrations(installPath?: string): IntegrationHandle<unknown>[] {
 		const integrations: IntegrationHandle<unknown>[] = [];
 		for (const ext of this.extensions) {
+			if (installPath && !ext.resolvedPath.startsWith(path.resolve(installPath) + path.sep)) continue;
 			for (const handle of ext.integrations.values()) {
 				integrations.push(handle);
 			}
@@ -526,6 +530,7 @@ export class ExtensionRunner {
 
 	createContext(): ExtensionContext {
 		const getModel = this.#getModel;
+		const getThinkingLevel = () => this.#getThinkingLevelFn();
 		return {
 			ui: this.#uiContext,
 			getContextUsage: () => this.#getContextUsageFn(),
@@ -537,6 +542,9 @@ export class ExtensionRunner {
 			modelRegistry: this.modelRegistry,
 			get model() {
 				return getModel();
+			},
+			get thinkingLevel() {
+				return getThinkingLevel();
 			},
 			isIdle: () => this.#isIdleFn(),
 			abort: () => this.#abortFn(),

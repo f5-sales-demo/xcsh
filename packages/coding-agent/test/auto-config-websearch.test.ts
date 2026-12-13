@@ -3,15 +3,15 @@ import { YAML } from "bun";
 import { generateConfigYml } from "../src/config/auto-config";
 
 describe("generateConfigYml — web search provider contract", () => {
-	it("emits providers.webSearch: anthropic as a literal substring", () => {
+	it("emits providers.webSearch: auto as a literal substring", () => {
 		const yml = generateConfigYml();
-		expect(yml).toContain("webSearch: anthropic");
+		expect(yml).toContain("webSearch: auto");
 	});
 
-	it("parses back to an object with providers.webSearch === 'anthropic'", () => {
+	it("parses back to an object with providers.webSearch === 'auto'", () => {
 		const yml = generateConfigYml();
 		const parsed = YAML.parse(yml) as { providers?: { webSearch?: string } };
-		expect(parsed.providers?.webSearch).toBe("anthropic");
+		expect(parsed.providers?.webSearch).toBe("auto");
 	});
 
 	it("places webSearch under the providers section (not top-level, not under web_search)", () => {
@@ -19,7 +19,7 @@ describe("generateConfigYml — web search provider contract", () => {
 		const parsed = YAML.parse(yml) as Record<string, unknown>;
 		expect(parsed.webSearch).toBeUndefined();
 		expect(parsed.web_search).toBeUndefined();
-		expect((parsed.providers as { webSearch?: string } | undefined)?.webSearch).toBe("anthropic");
+		expect((parsed.providers as { webSearch?: string } | undefined)?.webSearch).toBe("auto");
 	});
 
 	it("does not emit the dead key pattern `web_search:\\n  provider:`", () => {

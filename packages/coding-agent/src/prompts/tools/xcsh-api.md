@@ -1,40 +1,24 @@
-Execute an F5 Distributed Cloud API call directly.
+Execute F5 Distributed Cloud API calls. Use catalog/schema evidence for examples and the shell for explicitly requested cURL execution. Example-only requests must not trigger resource operations.
 
-Prefer this tool for default execution. Example-only requests must not trigger resource operations. Use catalog/schema evidence for cURL examples and the shell for explicitly requested cURL execution under existing controls.
+Use the active saved context or the selected environment configuration. Pass path placeholders through `params`. The context supplies an omitted namespace and expands payload variables such as `$XCSH_NAMESPACE`. A payload is sent on non-GET methods, including DELETE.
+For a requested context switch, finish `xcsh_context` activation and confirm its target and connection first. Set `contextName` on subsequent calls to require that saved context.
 
-Handles authentication, URL construction, and HTTP execution.
-Credentials are resolved from the active context profile (`/context`). Environment variables
-`XCSH_API_URL` and `XCSH_API_TOKEN` override context values when set.
-Path parameters like `{namespace}` are auto-resolved from the active context when not
-explicitly provided in `params`. For example, `{namespace}` resolves to the context's
-default namespace (`XCSH_NAMESPACE`).
-Pass all path `{placeholder}` values via `params`, e.g. `{ namespace: "default", name: "example-lb", vh_name: "example-vh" }`.
-Body is sent for all methods except GET when `payload` is provided — including DELETE operations that require a body.
-Payload values like `$XCSH_NAMESPACE` are auto-expanded from the active context.
-Use this tool after reading the API catalog to get the endpoint path and payload structure.
-For a scoped question about one resource type, set `expandDiscovery: false` on single-path GETs. This retrieves the requested endpoint's full response, including available creator metadata and pagination, without automatically expanding to unrelated resource types. Use batch namespace discovery for broad inventory requests. Once returned metadata answers the question, do not repeat detail GETs just to reconfirm it.
-When the user also requests a context switch, first complete `xcsh_context` activation and check its effective target and connection result. Then issue the resource query. Do not query an old tenant after a failed or cancelled selection.
-Set `contextName` to the user's requested context on subsequent API calls. This precondition rejects calls targeting a different active context before they contact the tenant. It complements selection; it does not perform a switch.
+`GET /api/web/custom/namespaces/system/whoami` identifies the standard credential principal. For an explicit SCIM read, set `auth: "scim"` on one documented SCIM v2 GET. The active saved context needs a dedicated credential configured with `xcsh context scim NAME set --token-stdin`. Keep tokens out of chat and tool inputs. Use standard API authentication for identity and inventory.
 
-For a human creator filter, first use an explicitly supplied tenant-specific creator ID or retrieve `xcsh://user` for a confirmed, user-owned ID for this tenant. Otherwise correlate a known human identifier with an authoritative tenant identity response using catalog-documented operations. A token's principal, profile email alone, or accessible inventory does not establish the human's creator ID. If no human identifier is known, ask one concise question for the creator ID before searching identity catalogs. Stop discovery when identity remains unavailable; do not guess or search unrelated identity features. Filter returned `creator_id` or `system_metadata.creator_id`; fetch details only when that metadata is missing. Report unknown attribution, namespace/type coverage, pagination and access gaps honestly. Never label all accessible resources as the user's resources.
-The payload templates below are reference examples. When the API catalog is available,
-prefer `xcsh://api-catalog/?resource={resource_name}&compact=true` for the current minimum payload
-over these static templates.
-Response format:
-**List**: `{"items": […], "errors": []}` — each item has `name`, `namespace`, `uid`.
-**Single resource**: `{"metadata": {"name", "namespace"}, "system_metadata": {"uid", "creation_timestamp"}, "spec": {…}}` — noise-reduced in TUI (nulls/empties stripped).
-**Create/Update**: Returns the full resource object. TUI shows a Created/Updated summary with name, uid, timestamp.
-**Delete**: Returns `{}`. TUI shows contextual confirmation.
-**Error**: `{"code": <int>, "message": "…"}` — codes: 3=INVALID_ARGUMENT, 5=NOT_FOUND, 6=ALREADY_EXISTS, 7=PERMISSION_DENIED, 13=INTERNAL.
-LB conversion: PUT with `onImmutableSelectionChange: "recreate"`, no extra approval. HTTPS is `https_auto_cert`. Explain downtime/UID/VIP changes. Resume with the same `replacementId` and corrected payload; never DELETE again or restore. Diagnose; ask for missing input. Success requires `replacement_complete`; errors never authorize DELETE.
+For "my WAF policies", GET `/api/config/namespaces/{namespace}/app_firewalls` with `creator: "connected-account"`. Use this filter on the relevant collection for other "my" inventory. Default to the active namespace. Report matching names, scope and coverage. If WhoAmI is unavailable, relay the tool's explanation and wait for a broader request.
 
-GET requests auto-retry once on transient errors (429/503) after 1s backoff. POST/PUT/DELETE are never retried.
-API calls to the same F5 XC tenant reuse a single TLS connection — sequential calls are faster than parallel calls.
-**Namespace discovery**: For default execution requests, when asked about resources in a namespace, you **MUST** use `paths: ["*"]` to auto-discover and batch all namespace resource types in ONE call. Do NOT enumerate types individually.
-Preserve the exact confirmed-member total and the labels `External-visible results` and `Unknown-scope results` in the final answer. External-visible and unknown-scope items are not namespace members and must not be described as owned or mutation-valid.
+An explicit creator for this tenant takes precedence. Use `expandDiscovery: false` and exact creator matches. Follow documented pagination and fetch details for missing creator metadata. Report access, pagination and attribution gaps.
 
-**Relationship queries**: When the batch response includes a `Resource summary:` section, the specs and relationships for confirmed namespace members in that section are already fetched. Answer directly from that evidence. Do NOT make additional GET calls to read those individual resources again. External-visible and unknown-scope count summaries are not membership, ownership, or mutation-safety evidence.
-**Tenant-wide queries**: For default execution requests, when asked about resources across ALL namespaces (e.g. "show all LBs in the entire tenant"), use `paths: ["*"]` with `params: {namespace: "*"}` to batch every namespace in ONE call. Do NOT list namespaces first — the wildcard handles discovery automatically.
+Prefer the current minimum payload in `xcsh://api-catalog/?resource={resource_name}&compact=true`.
+**List**: `{"items": […], "errors": []}` with names, namespaces and UIDs.
+**Single resource**: `{"metadata": {…}, "system_metadata": {…}, "spec": {…}}`.
+**Mutation**: Create/update returns the resource. Delete returns `{}`.
+**Error**: `{"code": <int>, "message": "…"}` includes details.
+LB conversion: PUT with `onImmutableSelectionChange: "recreate"`, no extra approval. HTTPS is `https_auto_cert`. Explain downtime and UID/VIP changes. Resume with the same `replacementId` and corrected payload. Never DELETE again or restore. Require `replacement_complete` for success.
+
+Standard GETs retry once on 429/503. Mutations run once.
+For unfiltered inventory use `paths: ["*"]`, with `params: {namespace: "*"}` across all namespaces. For creator-filtered tenant inventory, list accessible namespaces, then read the relevant collections in each.
+Preserve the confirmed-member count and the labels `External-visible results` and `Unknown-scope results`. Treat those sections as visibility only. Use the batch `Resource summary:` for confirmed relationships.
 
 **Deleting resources** — For default execution requests, when asked to delete, remove, or destroy an F5 XC resource, you **MUST** call `xcsh_api`
 with `method: "DELETE"` and `path` set to the resource's API endpoint including the resource name, e.g. `DELETE

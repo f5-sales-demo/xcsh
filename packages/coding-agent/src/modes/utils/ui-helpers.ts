@@ -34,6 +34,8 @@ import type { SessionContext } from "../../session/session-manager";
 import { unseenAnswerRecap } from "../../shared-interactions/answer-recap";
 import type { AsyncQuestionItem } from "../../shared-interactions/contract";
 import { formatBytes, formatDuration } from "../../tools/render-utils";
+import { WAF_SIGNATURE_TITLE, WAF_SIGNATURE_TOOL_NAME } from "../../tools/waf-signatures";
+import { resolveRetainedImageSource } from "../components/image-source-records";
 
 type TextBlock = { type: "text"; text: string };
 
@@ -94,7 +96,7 @@ export class UiHelpers {
 		this.ctx.ui.requestRender();
 	}
 
-	addMessageToChat(message: AgentMessage, options?: { populateHistory?: boolean }): void {
+	addMessageToChat(message: AgentMessage): void {
 		switch (message.role) {
 			case "bashExecution": {
 				const component = new BashExecutionComponent(message.command, this.ctx.ui, message.excludeFromContext);
@@ -172,6 +174,29 @@ export class UiHelpers {
 						this.ctx.chatContainer.addChild(createTextGutter(this.ctx.ui, component));
 						break;
 					}
+					if (message.customType === WAF_SIGNATURE_TITLE) {
+						const component = new ToolExecutionComponent(
+							WAF_SIGNATURE_TOOL_NAME,
+							undefined,
+							{},
+							undefined,
+							this.ctx.ui,
+							this.ctx.sessionManager.getCwd(),
+						);
+						component.updateResult({
+							content:
+								typeof message.content === "string"
+									? [{ type: "text", text: message.content }]
+									: message.content,
+							details: message.details,
+						});
+						component.setExpanded(this.ctx.toolOutputExpanded);
+						const gutter = createToolGutter(this.ctx.ui, component);
+						gutter.setDone("success");
+						this.ctx.chatContainer.addChild(new Spacer(1));
+						this.ctx.chatContainer.addChild(gutter);
+						break;
+					}
 					const renderer = this.ctx.session.extensionRunner?.getMessageRenderer(message.customType);
 					// Both HookMessage and CustomMessage have the same structure, cast for compatibility
 					const component = new CustomMessageComponent(message as CustomMessage<unknown>, renderer);
@@ -219,7 +244,11 @@ export class UiHelpers {
 			case "user":
 			case "developer": {
 				const textContent = this.ctx.getUserMessageText(message);
-				if (textContent) {
+				const images =
+					message.role === "user" && Array.isArray(message.content)
+						? message.content.filter((content): content is ImageContent => content.type === "image")
+						: [];
+				if (textContent || images.length) {
 					const resolved =
 						message.role === "user" ? asyncBatchRecap(textContent, this.#asyncQuestionBatches) : undefined;
 					if (resolved) {
@@ -229,11 +258,16 @@ export class UiHelpers {
 						break;
 					}
 					const isSynthetic = message.role === "developer" ? true : (message.synthetic ?? false);
-					const userComponent = new UserMessageComponent(textContent, isSynthetic);
+					const userComponent = new UserMessageComponent(
+						textContent,
+						isSynthetic,
+						images,
+						message.timestamp,
+						this.ctx.sessionManager
+							? image => resolveRetainedImageSource(this.ctx.sessionManager, image)
+							: undefined,
+					);
 					this.ctx.chatContainer.addChild(userComponent);
-					if (options?.populateHistory && message.role === "user" && !isSynthetic) {
-						this.ctx.editor.addToHistory(textContent);
-					}
 				}
 				break;
 			}
@@ -269,12 +303,8 @@ export class UiHelpers {
 	 * Render session context to chat. Used for initial load and rebuild after compaction.
 	 * @param sessionContext Session context to render
 	 * @param options.updateFooter Update footer state
-	 * @param options.populateHistory Add user messages to editor history
 	 */
-	renderSessionContext(
-		sessionContext: SessionContext,
-		options: { updateFooter?: boolean; populateHistory?: boolean } = {},
-	): void {
+	renderSessionContext(sessionContext: SessionContext, options: { updateFooter?: boolean } = {}): void {
 		this.ctx.optimisticUserMessageSignature = undefined;
 		this.#asyncQuestionBatches.clear();
 		this.#renderedAnswerIds.clear();
@@ -526,13 +556,13 @@ export class UiHelpers {
 				}
 			} else {
 				// All other messages use standard rendering
-				this.ctx.addMessageToChat(message, options);
+				this.ctx.addMessageToChat(message);
 			}
 		}
 
 		// Render deferred messages (compaction summaries) at the bottom so they're visible
 		for (const message of deferredMessages) {
-			this.ctx.addMessageToChat(message, options);
+			this.ctx.addMessageToChat(message);
 		}
 
 		// Finalize any still-open read group at the tail of the transcript.
@@ -572,7 +602,6 @@ export class UiHelpers {
 		const context = this.ctx.session.buildDisplaySessionContext();
 		this.ctx.renderSessionContext(context, {
 			updateFooter: true,
-			populateHistory: true,
 		});
 
 		// Show compaction info if session was compacted
@@ -649,24 +678,30 @@ export class UiHelpers {
 		const allMessages = [...steeringMessages, ...followUpMessages];
 		if (allMessages.length > 0) {
 			this.ctx.pendingMessagesContainer.addChild(new Spacer(1));
+			let hasEditableMessage = false;
 			for (const entry of allMessages) {
 				const recap = asyncBatchRecap(entry.message, this.#asyncQuestionBatches, "queued");
 				if (recap) {
 					this.ctx.pendingMessagesContainer.addChild(new AnswerRecapComponent(recap));
 					continue;
 				}
+				hasEditableMessage = true;
 				const queuedText = theme.fg("dim", `${entry.label}: ${entry.message}`);
 				this.ctx.pendingMessagesContainer.addChild(new TruncatedText(queuedText, 1, 0));
 			}
-			const dequeueKey = this.ctx.keybindings.getDisplayString("app.message.dequeue") || "Alt+Up";
-			const hintText = theme.fg("dim", `${theme.tree.hook} ${dequeueKey} to edit`);
-			this.ctx.pendingMessagesContainer.addChild(new TruncatedText(hintText, 1, 0));
+			if (hasEditableMessage) {
+				const dequeueKey = this.ctx.keybindings.getDisplayString("app.message.dequeue");
+				if (dequeueKey) {
+					const hintText = theme.fg("dim", `${theme.tree.hook} ${dequeueKey} to edit`);
+					this.ctx.pendingMessagesContainer.addChild(new TruncatedText(hintText, 1, 0));
+				}
+			}
 		}
 	}
 
-	queueCompactionMessage(text: string, mode: "steer" | "followUp"): void {
+	queueCompactionMessage(text: string, mode: "steer" | "followUp", historyCwd?: string): void {
 		this.ctx.compactionQueuedMessages.push({ text, mode } as CompactionQueuedMessage);
-		this.ctx.editor.addToHistory(text);
+		this.ctx.editor.addToHistory(text, historyCwd);
 		this.ctx.editor.setText("");
 		this.ctx.updatePendingMessagesDisplay();
 		this.ctx.showStatus("Queued message for after compaction");

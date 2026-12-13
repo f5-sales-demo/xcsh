@@ -77,7 +77,31 @@ export interface MarketplacePluginAuthor {
 export type PluginLifecycleMode = "content" | "on_demand" | "integrated";
 export type PluginSetupAuthorization = "separate" | "install";
 
+export interface PluginSetupEffect {
+	description: string;
+	kind: "install" | "login";
+	argv: string[];
+	platform?: string;
+	persists?: string;
+	stdin?: "inherit";
+	environment?: string[];
+}
+
+export type PluginReadiness =
+	| { kind: "installation"; check?: string }
+	| { kind: "integration"; id: string; action: "setup" | "verify"; check?: string };
+
 export interface MarketplacePluginLifecycle {
+	/** Optional for catalogs published before the readiness contract. */
+	readiness?: PluginReadiness;
+	hosts?: string[];
+	platforms?: string[];
+	setupInput?: string[];
+	setupNotes?: string[];
+	setupEnvironment?: string[];
+	guidedSetup?: "context_wizard";
+	persistentChanges?: string[];
+	setupEffects?: PluginSetupEffect[];
 	mode: PluginLifecycleMode;
 	integrations: string[];
 	requirements: string[];

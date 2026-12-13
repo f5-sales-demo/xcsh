@@ -784,7 +784,7 @@ fn matches_key_inner(bytes: &[u8], key_id: &str, kitty_protocol_active: bool) ->
 
 	// Function keys (now allow modifiers via CSI forms too)
 	let f_code = match key.as_bytes() {
-		[b'f' | b'F', n @ b'1'..=b'9'] => Some(FUNC_F1 + (n - b'1') as i32),
+		[b'f' | b'F', n @ b'1'..=b'9'] => Some(FUNC_F1 - (n - b'1') as i32),
 		[b'f' | b'F', b'1', b'0'] => Some(FUNC_F10),
 		[b'f' | b'F', b'1', b'1'] => Some(FUNC_F11),
 		[b'f' | b'F', b'1', b'2'] => Some(FUNC_F12),
@@ -792,10 +792,7 @@ fn matches_key_inner(bytes: &[u8], key_id: &str, kitty_protocol_active: bool) ->
 	};
 
 	if let Some(cp) = f_code {
-		if modifier == 0 {
-			return matches_legacy_key(bytes, key);
-		}
-		return kitty_matches(cp, modifier);
+		return (modifier == 0 && matches_legacy_key(bytes, key)) || kitty_matches(cp, modifier);
 	}
 
 	// Single-character keys: accept any ASCII graphic char (0x21..=0x7E).
@@ -1395,6 +1392,14 @@ mod tests {
 		assert!(matches_key_inner(b"\x1b[127u", "backspace", true));
 		assert!(matches_key_inner(b"\x1b[127;1:2u", "backspace", true));
 		assert!(!matches_key_inner(b"\x1b[127;1:3u", "backspace", true));
+	}
+
+	#[test]
+	fn matches_function_key_press_in_kitty_protocol() {
+		assert!(matches_key_inner(b"\x1b[1;1:1Q", "f2", true));
+		assert!(matches_key_inner(b"\x1b[1;2:1Q", "shift+f2", true));
+		assert!(!matches_key_inner(b"\x1b[1;1:3Q", "f2", true));
+		assert!(!matches_key_inner(b"\x1b[1;1:1Q", "f1", true));
 	}
 
 	#[test]

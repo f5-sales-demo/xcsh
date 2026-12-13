@@ -1,19 +1,11 @@
 import type { AssistantMessage, ImageContent, Usage } from "@f5-sales-demo/pi-ai";
-import {
-	Container,
-	Image,
-	ImageProtocol,
-	Markdown,
-	type MarkdownMediaOptions,
-	Spacer,
-	TERMINAL,
-	Text,
-} from "@f5-sales-demo/pi-tui";
+import { Container, Image, Markdown, type MarkdownMediaOptions, Spacer, Text } from "@f5-sales-demo/pi-tui";
 import { formatNumber, getProjectDir, logger } from "@f5-sales-demo/pi-utils";
 import { settings } from "../../config/settings";
 import { hasPendingMermaid, mermaidThemeSignature, prerenderMermaid } from "../../modes/theme/mermaid-cache";
 import { getMarkdownTheme, theme } from "../../modes/theme/theme";
 import { resolveImageOptions } from "../../tools/render-utils";
+import { PlanPreviewComponent, splitProposedPlan } from "./plan-preview";
 
 /**
  * Component that renders a complete assistant message
@@ -21,6 +13,7 @@ import { resolveImageOptions } from "../../tools/render-utils";
 export class AssistantMessageComponent extends Container {
 	#contentContainer: Container;
 	#lastMessage?: AssistantMessage;
+	#streaming = false;
 	#prerenderInFlight = false;
 	#toolImagesByCallId = new Map<string, ImageContent[]>();
 	#usageInfo?: Usage;
@@ -44,7 +37,7 @@ export class AssistantMessageComponent extends Container {
 	override invalidate(): void {
 		super.invalidate();
 		if (this.#lastMessage) {
-			this.updateContent(this.#lastMessage);
+			this.updateContent(this.#lastMessage, this.#streaming);
 		}
 	}
 
@@ -61,39 +54,34 @@ export class AssistantMessageComponent extends Container {
 			this.#toolImagesByCallId.set(toolCallId, validImages);
 		}
 		if (this.#lastMessage) {
-			this.updateContent(this.#lastMessage);
+			this.updateContent(this.#lastMessage, this.#streaming);
 		}
 	}
 
 	setUsageInfo(usage: Usage): void {
 		this.#usageInfo = usage;
 		if (this.#lastMessage) {
-			this.updateContent(this.#lastMessage);
+			this.updateContent(this.#lastMessage, this.#streaming);
 		}
 	}
 
 	#renderToolImages(): void {
 		const images = Array.from(this.#toolImagesByCallId.values()).flat();
-		if (images.length === 0) return;
-
+		if (!images.length) return;
 		this.#contentContainer.addChild(new Spacer(1));
-		for (const image of images) {
-			if (
-				TERMINAL.imageProtocol &&
-				(TERMINAL.imageProtocol !== ImageProtocol.Kitty || image.mimeType === "image/png")
-			) {
-				this.#contentContainer.addChild(
-					new Image(
-						image.data,
-						image.mimeType,
-						{ fallbackColor: (text: string) => theme.fg("toolOutput", text) },
-						resolveImageOptions(),
-					),
-				);
-				continue;
-			}
-			this.#contentContainer.addChild(new Text(theme.fg("toolOutput", `[Image: ${image.mimeType}]`), 0, 0));
-		}
+		for (const [index, image] of images.entries())
+			this.#contentContainer.addChild(
+				new Image(
+					image.data,
+					image.mimeType,
+					{ fallbackColor: text => theme.fg("toolOutput", text) },
+					{
+						...resolveImageOptions(),
+						filename: `Tool image ${index + 1}`,
+						disabled: () => !settings.get("terminal.showImages"),
+					},
+				),
+			);
 	}
 	#triggerMermaidPrerender(message: AssistantMessage): void {
 		// ASCII/Unicode mermaid renders in any terminal — do NOT gate on image protocol.
@@ -128,8 +116,45 @@ export class AssistantMessageComponent extends Container {
 		})();
 	}
 
-	updateContent(message: AssistantMessage): void {
+	#addProse(text: string): void {
+		if (!text.trim()) return;
+		this.#contentContainer.addChild(
+			new Markdown(text.trim(), 0, 0, getMarkdownTheme(), undefined, {
+				codeBlockIndent: 2,
+				mediaOptions: this.markdownMediaOptions,
+				linkBasePath: getProjectDir(),
+			}),
+		);
+	}
+
+	renderWithGutter(width: number, innerWidth: number, applyGutter: (lines: string[]) => string[]): string[] {
+		return this.#renderBlocks(width, innerWidth, applyGutter);
+	}
+
+	override render(width: number): string[] {
+		return this.#renderBlocks(width, width, lines => lines);
+	}
+
+	#renderBlocks(width: number, innerWidth: number, applyGutter: (lines: string[]) => string[]): string[] {
+		const result: string[] = [];
+		let ordinaryLines: string[] = [];
+		for (const child of this.#contentContainer.children) {
+			if (child instanceof PlanPreviewComponent) {
+				if (ordinaryLines.some(line => Bun.stripANSI(line).trim())) ordinaryLines.push("");
+				result.push(...applyGutter(ordinaryLines), ...child.render(width), "");
+				ordinaryLines = [];
+			} else {
+				ordinaryLines.push(...child.render(innerWidth));
+			}
+		}
+		if (ordinaryLines.length) result.push(...applyGutter(ordinaryLines));
+		else if (result.length) result.pop();
+		return result;
+	}
+
+	updateContent(message: AssistantMessage, streaming = false): void {
 		this.#lastMessage = message;
+		this.#streaming = streaming;
 
 		// Clear content container
 		this.#contentContainer.clear();
@@ -148,16 +173,21 @@ export class AssistantMessageComponent extends Container {
 		// Render content in order
 		for (let i = 0; i < message.content.length; i++) {
 			const content = message.content[i];
-			if (content.type === "text" && content.text.trim()) {
-				// Assistant text messages with no background - trim the text
-				// Set paddingY=0 to avoid extra spacing before tool executions
-				this.#contentContainer.addChild(
-					new Markdown(content.text.trim(), 0, 0, getMarkdownTheme(), undefined, {
-						codeBlockIndent: 2,
-						mediaOptions: this.markdownMediaOptions,
-						linkBasePath: getProjectDir(),
-					}),
-				);
+			if (content.type === "text") {
+				const parts = [content.text];
+				while (message.content[i + 1]?.type === "text") {
+					const part = message.content[++i];
+					if (part.type === "text") parts.push(part.text);
+				}
+				const blocks = splitProposedPlan(parts.join("\n"), streaming);
+				if (!blocks) {
+					for (const part of parts) this.#addProse(part);
+				} else {
+					for (const block of blocks) {
+						if (block.kind === "plan") this.#contentContainer.addChild(new PlanPreviewComponent(block.markdown));
+						else this.#addProse(block.markdown);
+					}
+				}
 			} else if (content.type === "thinking" && content.thinking.trim()) {
 				// Add spacing only when another visible assistant content block follows.
 				// This avoids a superfluous blank line before separately-rendered tool execution blocks.
@@ -193,7 +223,7 @@ export class AssistantMessageComponent extends Container {
 		// Check if aborted - show after partial content
 		// But only if there are no tool calls (tool execution components will show the error)
 		const hasToolCalls = message.content.some(c => c.type === "toolCall");
-		if (!hasToolCalls) {
+		if (!hasToolCalls || (message.recoveryId && message.stopReason === "error")) {
 			if (message.stopReason === "aborted") {
 				const abortMessage =
 					message.errorMessage && message.errorMessage !== "Request was aborted"
@@ -206,7 +236,12 @@ export class AssistantMessageComponent extends Container {
 				}
 				this.#contentContainer.addChild(new Text(theme.fg("warning", abortMessage), 0, 0));
 			} else if (message.stopReason === "error") {
-				const errorMsg = message.errorMessage || "Unknown error";
+				const fullError = message.errorMessage || "Unknown error";
+				const errorMsg = message.recoveryId
+					? message.recoveryFailure?.kind === "blocked"
+						? message.recoveryFailure.reason
+						: fullError.split(/\r?\n/, 1)[0]
+					: fullError;
 				this.#contentContainer.addChild(new Spacer(1));
 				this.#contentContainer.addChild(new Text(theme.fg("error", `Error: ${errorMsg}`), 0, 0));
 			}

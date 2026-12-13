@@ -143,7 +143,7 @@ export async function executeContextOperation(
 		if (!original) throw new Error("Context does not exist.");
 		if (target.source === "global") await service.deleteContext(target.name);
 		else {
-			fs.unlinkSync(file);
+			service.unlinkSavedTarget(target, cwd);
 			service.clearProjectActive(target.name, cwd);
 		}
 		return { target, deleted: true };
@@ -159,7 +159,7 @@ export async function executeContextOperation(
 			const data = JSON.parse(original);
 			if (isPointerContext(data)) await service.writePointer({ ...target, name: op.newName }, data, null, cwd);
 			else await service.saveTarget({ ...target, name: op.newName }, { ...data, name: op.newName }, null, cwd);
-			fs.unlinkSync(file);
+			service.unlinkSavedTarget(target, cwd);
 			const active = getLocalXCSHActiveContextPath(cwd);
 			if (fs.existsSync(active) && fs.readFileSync(active, "utf8").trim() === target.name)
 				service.writeProjectActive(op.newName, cwd);

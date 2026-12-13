@@ -545,6 +545,10 @@ export async function processResponsesStream<TApi extends Api>(
 			}
 			slots.delete(event.output_index ?? fallbackOutputIndex);
 		} else if (event.type === "response.completed" || event.type === "response.incomplete") {
+			if (event.type === "response.incomplete" && event.response?.incomplete_details?.reason !== "max_output_tokens")
+				throw Object.assign(new Error("Provider response incomplete; review the response before continuing."), {
+					providerFailureCode: "response_incomplete",
+				});
 			sawTerminal = true;
 			const response = event.response;
 			for (const item of response.output ?? []) {
@@ -599,7 +603,9 @@ export async function processResponsesStream<TApi extends Api>(
 				output.stopReason = "toolUse";
 			}
 		} else if (event.type === "error") {
-			throw new Error(`Error Code ${event.code}: ${event.message}` || "Unknown error");
+			throw Object.assign(new Error(`Error Code ${event.code}: ${event.message}` || "Unknown error"), {
+				providerFailureCode: event.code,
+			});
 		} else if (event.type === "response.failed") {
 			const error = event.response?.error;
 			const details = event.response?.incomplete_details;
@@ -608,11 +614,14 @@ export async function processResponsesStream<TApi extends Api>(
 				: details?.reason
 					? `incomplete: ${details.reason}`
 					: "Unknown error (no error details in response)";
-			throw new Error(message);
+			throw Object.assign(new Error(message), { providerFailureCode: event.response?.error?.code });
 		}
 	}
 	if (options?.signal?.aborted) throw new DOMException("Request aborted", "AbortError");
-	if (!sawTerminal) throw new Error("OpenAI Responses stream ended before a terminal response event");
+	if (!sawTerminal)
+		throw Object.assign(new Error("OpenAI Responses stream ended before a terminal response event"), {
+			code: "ERR_STREAM_PREMATURE_CLOSE",
+		});
 	if (output.content.some(block => block.type === "toolCall" && "partialJson" in block)) {
 		throw new Error("OpenAI Responses completed with an unfinished tool call");
 	}
