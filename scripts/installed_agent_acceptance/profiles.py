@@ -282,17 +282,7 @@ def namespace_command(
             terminal.send("\x01\x0b" + namespace + "\r")
         else:
             terminal.send("\r")
-    terminal.wait(
-        lambda: (
-            "Namespace " + namespace in terminal.screen.text()
-            and "127:" + namespace in terminal.screen.text()
-        ),
-        "namespace-border-feedback",
-    )
-    terminal.capture(
-        "selected", required=("Namespace " + namespace, "127:" + namespace)
-    )
-    terminal.settle()
+    terminal.capture_selection("selected", namespace, "Namespace " + namespace)
     return (
         len(fixture.events.requests) == before
         and len(fixture.events.provider) == provider_before
