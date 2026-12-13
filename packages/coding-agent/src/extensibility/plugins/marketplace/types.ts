@@ -77,7 +77,16 @@ export interface MarketplacePluginAuthor {
 export type PluginLifecycleMode = "content" | "on_demand" | "integrated";
 export type PluginSetupAuthorization = "separate" | "install";
 
+export interface PluginSetupEffect {
+	description: string;
+	kind: "install" | "login";
+	argv: string[];
+	platform?: string;
+	persists?: string;
+}
+
 export interface MarketplacePluginLifecycle {
+	setupEffects?: PluginSetupEffect[];
 	mode: PluginLifecycleMode;
 	integrations: string[];
 	requirements: string[];

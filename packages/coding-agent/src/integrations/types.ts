@@ -32,6 +32,8 @@ export interface ArchiveInstall {
 }
 
 export interface IntegrationSetupStep {
+	/** Recheck a prerequisite after earlier steps may have changed the host. */
+	readonly isSatisfied?: (signal?: AbortSignal) => Promise<boolean>;
 	readonly archive?: ArchiveInstall;
 	readonly kind: "install" | "login" | "archive-install";
 	readonly argv: readonly string[];

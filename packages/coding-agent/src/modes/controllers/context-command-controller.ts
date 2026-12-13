@@ -81,10 +81,11 @@ export class ContextCommandController {
 		this.#ctx = ctx;
 	}
 
-	async handleGuidedSetup(): Promise<void> {
+	async handleGuidedSetup(returnToDashboard = false): Promise<void> {
 		const service = await ContextService.getOrInit(undefined, getProjectDir());
 		const savedNames = (await service.listContexts()).map(context => context.name).sort();
 		if (!service.getStatus().activeContextName && savedNames.length > 0) {
+			if (returnToDashboard) return this.#picker();
 			this.#ctx.showStatus(
 				[
 					"Choose a connection",
@@ -94,7 +95,8 @@ export class ContextCommandController {
 			);
 			return;
 		}
-		void this.#handleWizard();
+		if (returnToDashboard) await this.#handleWizard();
+		else void this.#handleWizard();
 	}
 
 	async handle(command: { name: string; args: string; text: string }): Promise<void> {

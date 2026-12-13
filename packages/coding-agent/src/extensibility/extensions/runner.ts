@@ -1,6 +1,7 @@
 /**
  * Extension runner - executes extensions and manages their lifecycle.
  */
+import * as path from "node:path";
 import type { AgentMessage } from "@f5-sales-demo/pi-agent-core";
 import type { ImageContent, Model } from "@f5-sales-demo/pi-ai";
 import type { KeyId } from "@f5-sales-demo/pi-tui";
@@ -300,9 +301,10 @@ export class ExtensionRunner {
 	}
 
 	/** Get all integration handles registered by the loaded extensions. */
-	getAllRegisteredIntegrations(): IntegrationHandle<unknown>[] {
+	getAllRegisteredIntegrations(installPath?: string): IntegrationHandle<unknown>[] {
 		const integrations: IntegrationHandle<unknown>[] = [];
 		for (const ext of this.extensions) {
+			if (installPath && !ext.resolvedPath.startsWith(path.resolve(installPath) + path.sep)) continue;
 			for (const handle of ext.integrations.values()) {
 				integrations.push(handle);
 			}

@@ -245,7 +245,7 @@ contract.
 
 Use focused improvement passes rather than a repository-wide redesign:
 
-1. Keep `/login`, `/model`, and `/plugin` as the reference implementations and regression baseline.
+1. Keep `/login`, `/model`, and `/plugins` as the reference implementations and regression baseline.
 2. Move settings and extension management to the shared frame and escape hierarchy.
 3. Align session, tree, and agent dashboards where they contain inspectable choices and actions.
 4. Review one-off confirmation and input dialogs for explicit labels, outcome feedback, and narrow
@@ -304,7 +304,7 @@ P2 improves discovery and presentation. “Next” means proposed work, not comp
 | `/rename` | Prefilled editor when omitted; typed/editor names share cancel-first review, session identity revalidation, unchanged no-write, persistence-before-success and retry tracking. Disposable session cancel/reopen tests pass. | P2 / full UAT pending |
 | `/move` | Required destination: offer destination review, collision feedback, and resulting session location. | P1 / next |
 | `/exit` | Clean sessions exit immediately. Outstanding work opens one session-qualified Cancel-first review; confirmation interrupts supported work, waits for settlement, flushes state, clears transient UI, and returns the shell. | Focused tests and the 16-variant terminal matrix pass. |
-| `/plugin` | Canonical commands and aliases share one framed dashboard. Mutations use exact-version Cancel-first review, fresh catalog/target validation, duplicate and stale guards, explicit partial/offline outcomes, and unresolved-only retry. `--force` is replacement, not consent. | Focused tests and the 16-variant terminal matrix pass. |
+| `/plugins` | All, Recommended and Updates share a searchable list. The highlighted row shows setup effects and dependencies. Enter installs in user scope. F2 opens Details for project scope and uninstall. | Verify navigation, exact selection, readiness and interrupted setup in the terminal. |
 | `/reload-plugins` | Clear capability and plugin-root caches, refresh command/skill/hook/tool/agent metadata in the current process, reject duplicates, and distinguish completion from restart. | Focused lifecycle tests and a directly judged 16-variant actual-terminal refreshed-command discovery matrix pass; complete-candidate gate pending |
 | `/force` | Argument-free use opens searchable active-tool actions with Cancel first. Typed colon/space syntax remains supported. Feedback describes one forced tool call followed by no tools, queued behind any earlier directives—not immediate execution. No persistent setting is changed; stale session choices, removed tools and duplicate selectors are rejected. | P1 / full UAT pending |
 | `/quit` | Exact alias of the `/exit` review, revalidation, settlement, persistence, and shell-return contract. | Shared focused and actual-terminal evidence passes; complete-candidate gate pending |
@@ -322,7 +322,7 @@ P2 improves discovery and presentation. “Next” means proposed work, not comp
 | `/route` | Strict paths distinguish saved, project, runtime, and effective policy. Mutations use stale-checked reviews, bounded preparation, exact no-op handling, unresolved-save retry, and unavailable-catalog recovery. | Focused tests and the 16-variant terminal matrix pass. |
 
 Aliases share their canonical command's review: `models` → `model`, `status` → `extensions`,
-`bg` → `background`, and `marketplace`/`plugins` → `plugin`. Keep explicit-argument paths efficient:
+`bg` → `background`, and `marketplace`/`plugin` → `plugins`. Keep explicit-argument paths efficient:
 the browse → inspect → act contract applies to menus, not an extra mandatory menu for every typed verb.
 
 The library is also extensible. `extensibility/slash-commands.ts`, `capability/slash-command.ts`,

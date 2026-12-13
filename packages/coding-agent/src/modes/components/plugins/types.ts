@@ -2,6 +2,8 @@ import type { PluginDependencyPlanItem } from "../../../extensibility/plugins/ma
 import type { MarketplacePluginLifecycle } from "../../../extensibility/plugins/marketplace/types";
 
 export interface DashboardPlugin {
+	installPath?: string;
+	ready?: boolean;
 	id: string;
 	name: string;
 	displayName?: string;
@@ -27,7 +29,7 @@ export interface DashboardPlugin {
 	dependencyPlanError?: string;
 }
 
-export type PluginTabId = "installed" | "recommended" | "discover" | "updates";
+export type PluginTabId = "all" | "installed" | "recommended" | "discover" | "updates";
 
 export interface PluginTab {
 	id: PluginTabId;
