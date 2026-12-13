@@ -55,7 +55,11 @@ flowchart TD
 
 ## Interactive context flow
 
-The flowchart shows what the editor displays. Startup prepares context guidance only when the session needs it and skips the saved-choice lookup for an applied context. Each setup hint places its explanation above the example command. Quiet startup omits the banner. For an unavailable saved selection or a missing environment variable, the banner identifies the affected profile or variable. Unreadable directories show their paths. Usable profiles from the other location remain selectable.
+The flowchart shows what the editor displays. Startup prepares context guidance only when the session needs it
+and skips the saved-choice lookup for an applied context. Each setup hint places its explanation above the
+example command. Quiet startup omits the banner. For an unavailable saved selection or a missing environment
+variable, the banner identifies the affected profile or variable. Unreadable directories show their paths.
+Usable profiles from the other location remain selectable.
 
 ```mermaid
 flowchart TD
