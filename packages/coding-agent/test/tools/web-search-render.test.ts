@@ -282,6 +282,7 @@ describe("web search provider and mode evidence", () => {
 			mode: "cached",
 			model: "active-model",
 			requestId: "request-evidence",
+			dateGuidance: "year",
 		});
 		const compact = sanitizeText(
 			renderSearchResult(makeResult(response), { expanded: false, isPartial: false }, theme!).render(120).join("\n"),
@@ -289,11 +290,13 @@ describe("web search provider and mode evidence", () => {
 		expect(compact).toContain("OpenAI");
 		expect(compact).toContain("cached");
 		expect(compact).not.toContain("request-evidence");
+		expect(compact).not.toContain("Date guidance");
 		const expanded = sanitizeText(
 			renderSearchResult(makeResult(response), { expanded: true, isPartial: false }, theme!).render(120).join("\n"),
 		);
 		expect(expanded).toContain("active-model");
 		expect(expanded).toContain("request-evidence");
+		expect(expanded).toContain("Date guidance · past year (best effort)");
 	});
 });
 

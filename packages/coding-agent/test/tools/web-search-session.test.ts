@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { Model } from "@f5-sales-demo/pi-ai";
+import { adaptSchemaForStrict, type Model, validateToolArguments } from "@f5-sales-demo/pi-ai";
 import { hookFetch } from "@f5-sales-demo/pi-utils";
+import type { CustomToolContext } from "../../src/extensibility/custom-tools/types";
 import type { ToolSession } from "../../src/tools";
-import { runSearchQuery, SearchTool } from "../../src/web/search/index";
+import { getSearchTools, runSearchQuery, SearchTool, webSearchCustomTool } from "../../src/web/search/index";
 import { getSearchProvider } from "../../src/web/search/provider";
 
 function model(provider = "litellm", api = "openai-responses"): Model {
@@ -77,6 +78,31 @@ function response(overrides: Record<string, unknown> = {}) {
 afterEach(() => vi.restoreAllMocks());
 
 describe("session-aware web search", () => {
+	for (const entry of ["built-in", "SDK custom"] as const) {
+		it(`advertises only supported OpenAI controls on the ${entry} tool after model changes`, () => {
+			const ctx = session();
+			const tool = entry === "built-in" ? new SearchTool(ctx) : getSearchTools(ctx)[0];
+			const properties = () => adaptSchemaForStrict(tool.parameters, true).schema.properties;
+			expect(properties()).toHaveProperty("recency");
+			expect(properties()).toHaveProperty("max_uses");
+			expect(properties()).not.toHaveProperty("num_search_results");
+			expect(properties()).not.toHaveProperty("blocked_domains");
+			expect(properties()).not.toHaveProperty("temperature");
+			const argumentsWithNull = { query: "Bun releases", recency: "year", limit: null };
+			expect(
+				validateToolArguments(tool, {
+					type: "toolCall",
+					id: "fixture",
+					name: tool.name,
+					arguments: argumentsWithNull,
+				}),
+			).toEqual({ query: "Bun releases", recency: "year" });
+			(ctx as any).setModel({ ...model(), reasoning: false });
+			expect(properties()).toHaveProperty("temperature");
+			(ctx as any).setModel(model("anthropic", "anthropic-messages"));
+			expect(properties()).toHaveProperty("blocked_domains");
+		});
+	}
 	it("follows OpenAI with Anthropic credentials and domain/location/budget parameters", async () => {
 		const ctx = session({ ...model(), headers: { "X-Gateway": "selected" } });
 		let request: any;
@@ -158,18 +184,81 @@ describe("session-aware web search", () => {
 		expect(body.tools[0].external_web_access).toBe(false);
 		expect(result.details.response.mode).toBe("cached");
 	});
-	it("rejects indexed public Responses and unsupported recency before dispatch", async () => {
+	for (const entry of ["built-in", "SDK custom"] as const) {
+		it.each([
+			["year", "  Official Bun releases  "],
+			["day", "Bun updates"],
+			["week", "Bun updates"],
+			["month", "Bun history in September 2023"],
+			["omitted", "Bun documentation"],
+		] as const)(`${entry} OpenAI search with recency %s preserves the literal query %s`, async (period, query) => {
+			const recency = period === "omitted" ? undefined : period;
+			const ctx = session(model(), { "web_search.mode": "cached" });
+			const customContext = {
+				model: ctx.getModel?.(),
+				modelRegistry: ctx.modelRegistry,
+				settings: ctx.settings,
+				sessionManager: { getSessionId: () => "test-session" },
+			} as unknown as CustomToolContext;
+			const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
+			using _hook = hookFetch((url, init) => {
+				requests.push({ url: String(url), body: JSON.parse(String(init?.body)) });
+				return Response.json(response(), { headers: { "x-request-id": "req_test" } });
+			});
+			const args = { query, recency, allowed_domains: ["bun.sh"] };
+			const pending =
+				entry === "built-in"
+					? new SearchTool(ctx).execute("search", args)
+					: webSearchCustomTool.execute("search", args, undefined, customContext);
+			const [outcome] = await Promise.allSettled([pending]);
+			expect(requests).toHaveLength(1);
+			if (outcome.status === "rejected") throw outcome.reason;
+			const result = outcome.value;
+			const { url, body } = requests[0];
+			expect(url).toBe("https://gateway.example/openai/v1/responses");
+			expect(body).toMatchObject({
+				model: "active-model",
+				input: query,
+				tools: [{ type: "web_search", external_web_access: false, filters: { allowed_domains: ["bun.sh"] } }],
+			});
+			expect(body).not.toHaveProperty("recency");
+			expect((body.tools as unknown[])[0]).not.toHaveProperty("recency");
+			expect(result.details?.response.citations?.[0].url).toBe("https://bun.sh/blog");
+			expect(result.details?.response.httpRequestId).toBe("req_test");
+			const resultText = result.content.map(block => (block.type === "text" ? block.text : "")).join("\n");
+			expect(resultText).toContain("## Citations");
+			if (recency) {
+				expect(body.instructions).toContain(`past ${recency}`);
+				expect(body.instructions).toContain("Explicit dates in the query take precedence");
+				expect(body.instructions).toContain("verifiable");
+				expect(body.instructions).toContain("older background");
+				expect(resultText).toContain(`Date guidance · past ${recency} (best effort)`);
+			} else {
+				expect(body.instructions).not.toContain("Explicit dates in the query take precedence");
+				expect(resultText).not.toContain("Date guidance");
+			}
+		});
+	}
+	it.each(["brave", "perplexity", "tavily"] as const)("forwards recency to the %s adapter", async provider => {
+		const adapter = getSearchProvider(provider);
+		vi.spyOn(adapter, "isAvailable").mockReturnValue(true);
+		const search = vi.spyOn(adapter, "search").mockResolvedValue({ provider, sources: [] });
+		const tool = new SearchTool(session(model(), { "providers.webSearch": provider }));
+		const result = await tool.execute("search", { query: "Bun announcements", recency: "week" });
+		expect(search).toHaveBeenCalledTimes(1);
+		expect(search).toHaveBeenCalledWith(expect.objectContaining({ recency: "week" }));
+		expect(result.details?.response.dateGuidance).toBeUndefined();
+	});
+	it("rejects indexed public Responses and strict query recency before dispatch", async () => {
 		let calls = 0;
 		using _hook = hookFetch(() => {
 			calls++;
 			throw new Error("must not dispatch");
 		});
-		for (const params of [
-			{ query: "test", mode: "indexed" as const },
-			{ query: "test", recency: "week" as const },
-		]) {
-			expect((await runSearchQuery(params, undefined, session())).isError).toBe(true);
-		}
+		const indexed = await runSearchQuery({ query: "test", mode: "indexed" }, undefined, session());
+		expect(indexed.details.error).toContain("indexed");
+		const query = await runSearchQuery({ query: "test", recency: "week" }, undefined, session());
+		expect(query.details.error).toContain("OpenAI does not support the recency parameter");
 		expect(calls).toBe(0);
 	});
 	it("rejects ordinary completions and incomplete search responses", async () => {

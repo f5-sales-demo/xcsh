@@ -481,7 +481,9 @@ function customToolToDefinition(tool: CustomTool): ToolDefinition {
 		name: tool.name,
 		label: tool.label,
 		description: tool.description,
-		parameters: tool.parameters,
+		get parameters() {
+			return tool.parameters;
+		},
 		async: tool.async,
 		constrainedSampling: tool.constrainedSampling,
 		hidden: tool.hidden,
@@ -1264,7 +1266,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			settings.get("web_search.enabled") &&
 			settings.get("web_search.mode") !== "disabled"
 		) {
-			customTools.push(...getSearchTools());
+			customTools.push(...getSearchTools(toolSession));
 		}
 
 		// Discover and load custom tools from .omp/tools/, .xcsh/tools/, etc.
