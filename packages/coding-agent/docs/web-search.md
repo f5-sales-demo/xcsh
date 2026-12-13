@@ -54,6 +54,11 @@ blocked domains, approximate location and `max_uses`. Unsupported constraints
 produce an explicit error. `limit` trims displayed sources; it does not increase
 a backend budget. Query text, including historical dates, is preserved.
 
+When a model calls `web_search` through OpenAI Responses, `recency` adds
+best-effort date guidance to the search instructions. Explicit dates in the query
+take precedence. The tool result and expanded TUI disclose the guidance.
+OpenAI Responses still reports an unsupported filter for `xcsh q --recency`.
+
 OpenAI maps `max_uses` to `max_tool_calls`, which counts searches, page opens and
 find-in-page calls together. If completed calls reach that cap and later tool
 attempts remain uncompleted, xcsh reports a partial budget error. It retains

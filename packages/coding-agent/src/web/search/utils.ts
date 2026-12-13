@@ -1,3 +1,9 @@
+import type { WebSearchRecency } from "./params";
+
+export function formatDateGuidance(recency: WebSearchRecency): string {
+	return `Date guidance · past ${recency} (best effort)`;
+}
+
 /** Calculate age in seconds from an ISO date string. Returns undefined on invalid input. */
 export function dateToAgeSeconds(dateStr: string | null | undefined): number | undefined {
 	if (!dateStr) return undefined;

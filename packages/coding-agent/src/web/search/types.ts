@@ -4,6 +4,8 @@
  * Unified types for web search responses across supported providers.
  */
 
+import type { WebSearchRecency } from "./params";
+
 /** Supported web search providers */
 export type SearchProviderId =
 	| "abliteration"
@@ -83,6 +85,8 @@ export interface SearchUsage {
 export interface SearchResponse {
 	provider: SearchProviderId | "none";
 	mode?: SearchMode;
+	/** Best-effort date window used in the search instructions. */
+	dateGuidance?: WebSearchRecency;
 	searchCallIds?: string[];
 	httpRequestId?: string;
 	/** Synthesized answer text (anthropic, perplexity) */
