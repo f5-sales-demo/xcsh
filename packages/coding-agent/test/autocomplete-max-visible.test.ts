@@ -29,24 +29,24 @@ describe("autocompleteMaxVisible setting", () => {
 		}
 	});
 
-	it("should have default value of 5", () => {
-		expect(getDefault("autocompleteMaxVisible")).toBe(5);
+	it("should have default value of 8", () => {
+		expect(getDefault("autocompleteMaxVisible")).toBe(8);
 	});
 
 	it("should return default when not configured", async () => {
 		const settings = await Settings.init({ cwd: projectDir, agentDir });
-		expect(settings.get("autocompleteMaxVisible")).toBe(5);
+		expect(settings.get("autocompleteMaxVisible")).toBe(8);
 	});
 
 	it("should persist and read back a configured value", async () => {
 		const settings = await Settings.init({ cwd: projectDir, agentDir });
-		settings.set("autocompleteMaxVisible", 10);
+		settings.set("autocompleteMaxVisible", 5);
 		await settings.flush();
 
 		// Re-init to verify persistence
 		_resetSettingsForTest();
 		const settings2 = await Settings.init({ cwd: projectDir, agentDir });
-		expect(settings2.get("autocompleteMaxVisible")).toBe(10);
+		expect(settings2.get("autocompleteMaxVisible")).toBe(5);
 	});
 
 	it("should read from config.yml", async () => {

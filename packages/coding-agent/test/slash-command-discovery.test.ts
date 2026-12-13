@@ -21,7 +21,7 @@ function candidate(
 }
 
 describe("slash command discovery", () => {
-	it("shows one runtime winner with behavior, provenance, scope, and every shadowed identity", () => {
+	it("shows action descriptions while retaining collision metadata", () => {
 		const resolved = resolveSlashCommandDiscovery([
 			candidate("deploy", "execution", "xcsh built-in", "native"),
 			candidate("deploy", "execution", "extension /project/deploy.ts", "project"),
@@ -34,13 +34,19 @@ describe("slash command discovery", () => {
 
 		expect(resolved).toHaveLength(2);
 		expect(resolved[0]?.name).toBe("deploy");
-		expect(resolved[0]?.description).toStartWith("Execution · native scope · shadows");
-		expect(resolved[0]?.description).toContain("· xcsh built-in · xcsh built-in description");
-		expect(resolved[0]?.description).toContain("extension /project/deploy.ts (project execution)");
-		expect(resolved[0]?.description).toContain("TypeScript /home/me/deploy.ts (user execution)");
-		expect(resolved[0]?.description).toContain("Codex prompt (/project/deploy.md) (project prompt expansion)");
-		expect(resolved[0]?.description).toContain("Claude (user prompt expansion)");
-		expect(resolved[1]?.description).toContain("Prompt expansion");
+		expect(resolved[0]?.description).toBe("xcsh built-in description");
+		const metadata = (resolved[0] as SlashCommandDiscoveryCandidate).discovery;
+		expect(metadata.scope).toBe("native");
+		expect(metadata.shadowed).toEqual(
+			expect.arrayContaining([
+				"extension /project/deploy.ts (project execution)",
+				"TypeScript /home/me/deploy.ts (user execution)",
+				"Codex prompt (/project/deploy.md) (project prompt expansion)",
+				"Claude (user prompt expansion)",
+			]),
+		);
+		expect(resolved[1]?.description).toBe("skill xcsh (/project/SKILL.md) description");
+		expect(resolved[1]?.detail).toContain("skill xcsh");
 	});
 
 	it("preserves argument completion and inline-hint behavior on the winning entry", () => {
@@ -65,14 +71,19 @@ describe("slash command discovery", () => {
 			provenance: "xcsh built-in",
 			scope: "native",
 		});
-		expect(status?.description).toContain("Alias for /extensions");
+		expect(status?.aliasFor).toBe("extensions");
+		expect(status?.description).toBe(
+			getBuiltinSlashCommandDiscoveryCandidates().find(command => command.name === "extensions")?.description,
+		);
 
 		const [winner] = resolveSlashCommandDiscovery([
 			status!,
 			candidate("status", "prompt expansion", "MEDDPICC extension", "project"),
 		]);
-		expect(winner?.description).toContain("Execution · native scope");
-		expect(winner?.description).toContain("MEDDPICC extension (project prompt expansion)");
+		expect(winner?.description).toBe(status?.description);
+		expect((winner as SlashCommandDiscoveryCandidate).discovery.shadowed).toContain(
+			"MEDDPICC extension (project prompt expansion)",
+		);
 	});
 
 	it("classifies native, project, user, and external paths deterministically", () => {

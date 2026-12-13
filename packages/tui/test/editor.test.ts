@@ -358,7 +358,7 @@ describe("Editor component", () => {
 			await expect(promise).resolves.toBe("/");
 		});
 
-		it("caps the slash-command name column so descriptions remain visible", async () => {
+		it("keeps long slash-command names and their descriptions visible", async () => {
 			const editor = new Editor(defaultEditorTheme);
 			editor.setAutocompleteProvider({
 				async getSuggestions() {
@@ -385,8 +385,39 @@ describe("Editor component", () => {
 			const short = rendered.find(line => line.includes("short description"));
 			const long = rendered.find(line => line.includes("long description"));
 
-			expect(short?.indexOf("short description")).toBe(34);
-			expect(long?.indexOf("long description")).toBe(34);
+			expect(short?.indexOf("short description")).toBeGreaterThan(0);
+			expect(long?.indexOf("long description")).toBe(2);
+			expect(rendered.join("\n")).toContain("/a-command-name-that-is-far-too-long-for-the-menu");
+			expect(rendered.findIndex(line => line.includes("/help"))).toBeLessThan(
+				rendered.findIndex(line => line.startsWith("+")),
+			);
+		});
+
+		it("places slash suggestions above the composer and budgets a short viewport", async () => {
+			const editor = new Editor(defaultEditorTheme);
+			editor.setViewportRows(10);
+			editor.setAutocompleteProvider({
+				async getSuggestions() {
+					return {
+						prefix: "/",
+						items: Array.from({ length: 12 }, (_, index) => ({
+							value: `command${index}`,
+							label: `/command${index}`,
+							description: `Action ${index}`,
+						})),
+					};
+				},
+				applyCompletion(lines, cursorLine, cursorCol) {
+					return { lines, cursorLine, cursorCol };
+				},
+			});
+			editor.handleInput("/");
+			await Bun.sleep(0);
+			const rows = editor.render(75).map(line => stripVTControlCharacters(line));
+			const border = rows.findIndex(line => line.startsWith("+"));
+			expect(border).toBeGreaterThan(0);
+			expect(rows[0]).toContain("/command0");
+			expect(border).toBeLessThanOrEqual(4);
 		});
 
 		it("triggers file-reference autocomplete when typing at-sign", async () => {

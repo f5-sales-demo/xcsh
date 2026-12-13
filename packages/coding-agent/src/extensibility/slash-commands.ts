@@ -149,7 +149,8 @@ export function getBuiltinSlashCommandDiscoveryCandidates(): SlashCommandDiscove
 		const aliases = (command.aliases ?? []).map(alias => ({
 			...command,
 			name: alias,
-			description: `Alias for /${command.name}: ${command.description}`,
+			aliasFor: command.name,
+			description: command.description,
 			discovery,
 		}));
 		return [canonical, ...aliases];

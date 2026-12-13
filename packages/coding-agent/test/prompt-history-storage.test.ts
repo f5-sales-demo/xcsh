@@ -73,3 +73,31 @@ it("reopens scoped history and leaves the legacy database untouched", () => {
 	expect(reopened.search(folderA, "legacy", 10)).toEqual([]);
 	expect(fs.readFileSync(legacyPath)).toEqual(original);
 });
+
+it("stores only the last 50 submitted canonical command names without arguments", () => {
+	const writer = open();
+	writer.setCommandCatalog([
+		{ name: "extensions" },
+		{ name: "status", aliasFor: "extensions" },
+		{ name: "skill:review" },
+	]);
+	writer.recordSubmittedCommand("ordinary prompt");
+	writer.recordSubmittedCommand("/unknown private argument");
+	writer.recordSubmittedCommand("/STATUS secret argument");
+	expect(writer.getRecentCommandNames()).toEqual(["extensions"]);
+	writer.recordSubmittedCommand("/skill:review private notes");
+	for (let index = 0; index < 49; index++) writer.recordSubmittedCommand(`/extensions private-${index}`);
+	writer.add("/extensions prompt history still stores its original text", folderA);
+	const reader = open();
+	const names = reader.getRecentCommandNames();
+	const db = new Database(getPromptHistoryDbPath(tempDir));
+	try {
+		expect(names).toHaveLength(50);
+		expect(names).toEqual(["extensions", ...Array(48).fill("extensions"), "skill:review"]);
+		expect(names.join(" ")).not.toContain("private");
+		expect(reader.getRecent(folderA, 1)[0]?.prompt).toBe("/extensions prompt history still stores its original text");
+		expect((db.query("SELECT COUNT(*) AS total FROM command_history").get() as { total: number }).total).toBe(50);
+	} finally {
+		db.close();
+	}
+});
