@@ -89,7 +89,11 @@ export class PluginViewComponent implements Component {
 						section.columns.map(c => c.label ?? c.key),
 						rows.map(row => section.columns.map(c => valueText(row[c.key]))),
 						width,
-						{ symbols: getSymbolTheme().table, bold: text => theme.bold(text) },
+						{
+							symbols: getSymbolTheme().table,
+							bold: text => theme.bold(text),
+							compact: section.layout === "frameless",
+						},
 						section.columns.map(
 							c =>
 								c.align ??

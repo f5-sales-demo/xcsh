@@ -2489,48 +2489,55 @@ export function highlightCode(code: string, lang?: string): string[] {
 	}
 }
 
-export function getSymbolTheme(): SymbolTheme {
-	const preset = theme.getSymbolPreset();
+export function getSymbolTheme(active = theme): SymbolTheme {
+	const preset = active.getSymbolPreset();
 
 	return {
-		cursor: theme.nav.cursor,
+		cursor: active.nav.cursor,
 		inputCursor: preset === "ascii" ? "|" : "▏",
-		boxRound: theme.boxRound,
-		boxSharp: theme.boxSharp,
-		table: theme.boxSharp,
-		quoteBorder: theme.md.quoteBorder,
-		hrChar: theme.md.hrChar,
-		spinnerFrames: theme.getSpinnerFrames("activity"),
+		boxRound: active.boxRound,
+		boxSharp: active.boxSharp,
+		table: active.boxSharp,
+		quoteBorder: active.md.quoteBorder,
+		hrChar: active.md.hrChar,
+		spinnerFrames: active.getSpinnerFrames("activity"),
 	};
 }
 
-export function getMarkdownTheme(): MarkdownTheme {
+export function getMarkdownTheme(active?: Theme): MarkdownTheme {
+	// Existing panels follow theme changes; an explicit theme stays bound to its renderer.
+	const current = () => active ?? theme;
 	return {
-		heading: (text: string) => theme.fg("mdHeading", text),
-		link: (text: string) => theme.fg("mdLink", text),
-		linkUrl: (text: string) => theme.fg("mdLinkUrl", text),
-		code: (text: string) => theme.fg("mdCode", text),
-		codeBlock: (text: string) => theme.fg("mdCodeBlock", text),
-		codeBlockBorder: (text: string) => theme.fg("mdCodeBlockBorder", text),
-		codeBlockBackground: (text: string) => theme.bg("toolPendingBg", text),
-		quote: (text: string) => theme.fg("mdQuote", text),
-		quoteBorder: (text: string) => theme.fg("mdQuoteBorder", text),
-		hr: (text: string) => theme.fg("mdHr", text),
-		listBullet: (text: string) => theme.fg("mdListBullet", text),
-		bold: (text: string) => theme.bold(text),
-		italic: (text: string) => theme.italic(text),
-		underline: (text: string) => theme.underline(text),
+		heading: (text: string) => current().fg("mdHeading", text),
+		link: (text: string) => current().fg("mdLink", text),
+		linkUrl: (text: string) => current().fg("mdLinkUrl", text),
+		code: (text: string) => current().fg("mdCode", text),
+		codeBlock: (text: string) => current().fg("mdCodeBlock", text),
+		codeBlockBorder: (text: string) => current().fg("mdCodeBlockBorder", text),
+		codeBlockBackground: (text: string) => current().bg("toolPendingBg", text),
+		quote: (text: string) => current().fg("mdQuote", text),
+		quoteBorder: (text: string) => current().fg("mdQuoteBorder", text),
+		hr: (text: string) => current().fg("mdHr", text),
+		listBullet: (text: string) => current().fg("mdListBullet", text),
+		bold: (text: string) => current().bold(text),
+		italic: (text: string) => current().italic(text),
+		underline: (text: string) => current().underline(text),
 		strikethrough: (text: string) => chalk.strikethrough(text),
 		get symbols() {
-			return getSymbolTheme();
+			return getSymbolTheme(current());
 		},
-		getMermaidAscii: (hash: bigint | number) => getMermaidAscii(hash, mermaidThemeSignature(theme)),
+		getMermaidAscii: (hash: bigint | number) => getMermaidAscii(hash, mermaidThemeSignature(current())),
 		renderMermaidBlock: (source: string, width: number): string[] | null => {
-			const diagram = renderMermaidThemed(source, theme, { targetWidth: Math.max(20, width - 4) });
+			const selected = current();
+			const diagram = renderMermaidThemed(source, selected, { targetWidth: Math.max(20, width - 4) });
 			if (!diagram) return null;
 			return renderOutputBlock(
-				buildMermaidBlockOptions(diagram, { width, theme, typeLabel: diagramTypeLabel(detectDiagramType(source)) }),
-				theme,
+				buildMermaidBlockOptions(diagram, {
+					width,
+					theme: selected,
+					typeLabel: diagramTypeLabel(detectDiagramType(source)),
+				}),
+				selected,
 			);
 		},
 		highlightCode,

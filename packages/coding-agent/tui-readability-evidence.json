@@ -682,14 +682,14 @@
       "66cbd678"
     ],
     "packages/coding-agent/src/web/search/render.ts": [
-      "c5e3a94d",
-      "0067fadf",
-      "f30d759b",
-      "2c8a4bdc",
-      "9f39385e",
-      "c77cef26",
-      "f38cd33e",
-      "9febf2a2"
+      "92b87a40",
+      "4adb3af5",
+      "8ba2bdb5",
+      "847cb6e3",
+      "4d5af22f",
+      "8b8d0d0b",
+      "76d5da04",
+      "d5c2c439"
     ],
     "packages/tui/src/components/editor.ts": [
       "57899f6d",
@@ -2553,43 +2553,37 @@
     },
     {
       "file": "packages/coding-agent/src/web/search/render.ts",
-      "line": 58,
+      "line": 199,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/web/search/render.ts",
-      "line": 150,
+      "line": 201,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/web/search/render.ts",
-      "line": 152,
+      "line": 265,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/web/search/render.ts",
-      "line": 224,
+      "line": 267,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/web/search/render.ts",
-      "line": 226,
+      "line": 276,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/web/search/render.ts",
-      "line": 235,
-      "sink": "truncateToWidth",
-      "entry": "coding-agent-previews"
-    },
-    {
-      "file": "packages/coding-agent/src/web/search/render.ts",
-      "line": 275,
+      "line": 307,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },

@@ -173,7 +173,7 @@ export function renderTable(
 	// Render separator
 	const separatorCells = columnWidths.map(w => h.repeat(w));
 	const separatorLine = border(`${t.teeRight}${h}${separatorCells.join(`${h}${t.cross}${h}`)}${h}${t.teeLeft}`);
-	lines.push(theme.compact ? border(columnWidths.map(width => "━".repeat(width + 2)).join("  ")) : separatorLine);
+	lines.push(theme.compact ? border(columnWidths.map(width => h.repeat(width + 2)).join("  ")) : separatorLine);
 
 	// Render rows with wrapping
 	for (let rowIndex = 0; rowIndex < rows.length; rowIndex++) {
