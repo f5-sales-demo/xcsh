@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "30268bdf5bac0831b208f54537777da579f7f683",
-  "fingerprint": "fc5b2ec174c29f57bf4611d6f056c39afeb5ecc14fd2198b36b5850888d69bc1",
+  "revision": "21c5a10a82846b133cee765a3e16c10ac55f9674",
+  "fingerprint": "615102b4231be37882e7721fbeaa29f4f1c9a66c81a2e6608f50ef54dc5687eb",
   "counts": {
     "total": 260,
     "components": 113,
@@ -5734,7 +5734,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "settings",
-      "sha256": "8d4bf41fb4aef20c99131c3681c6f08399d6c67c1496f84cb561d648880520aa",
+      "sha256": "b09cd3f4b20a9b163333c169eb063cbef6292d434452ff83ce5b1b988d04424e",
       "exports": [
         "PluginViewComponent",
         "dataSections",
@@ -16502,6 +16502,7 @@
         "packages/coding-agent/test/tui/hyperlink.test.ts",
         "packages/coding-agent/test/update-cli.test.ts",
         "packages/coding-agent/test/update-recommendation.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/windows-drive-containment.uat.test.ts",
         "packages/coding-agent/test/workflow-action-pins.test.ts",
         "packages/coding-agent/test/xcsh-api-replacement.test.ts",
