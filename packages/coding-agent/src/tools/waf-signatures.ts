@@ -147,6 +147,7 @@ function coverageSections(report: CoverageReport, evidence: boolean, title?: str
 			],
 			rows: report.rows.map(({ name, kind, status }) => ({ name, kind, status })),
 			previewRows: report.rows.length,
+			layout: "frameless",
 		},
 	];
 	if (evidence) {
@@ -173,6 +174,7 @@ export function signatureView(report: SignatureReport, expanded: boolean): Plugi
 	const sections: Section[] = [];
 	const warnings: string[] = [];
 	const searchEvidence: string[] = [];
+	const webSourceUrls: string[] = [];
 	const candidates = report.candidates ?? [];
 	const visible = expanded ? candidates : candidates.slice(0, 3);
 	const signatures = additionalSignatures(report, visible);
@@ -188,12 +190,11 @@ export function signatureView(report: SignatureReport, expanded: boolean): Plugi
 		const text = note.replace(/ Expand for application evidence\.$/, "");
 		if (!candidates.length && coverage && text.startsWith("Namespace ")) {
 			namespacePosture = text;
-		} else if (
-			/^(?:Namespace |Application configuration in namespace |Literal matches page )/.test(text) ||
-			/^F5 catalog .*: 0 literal matches$/.test(text)
-		) {
+		} else if (/^(?:Namespace |Application configuration in namespace |Literal matches page )/.test(text)) {
 			sections.push({ kind: "code", text });
-		} else if (/^(?:CVE Program:|Configured web search:|F5 catalog .*:|Web sources:)/.test(text)) {
+		} else if (text.startsWith("Web sources:")) {
+			webSourceUrls.push(...text.slice("Web sources:".length).trim().split(/\s+/).filter(Boolean));
+		} else if (/^(?:CVE Program:|Configured web search:|F5 catalog .*:)/.test(text)) {
 			searchEvidence.push(text);
 		} else {
 			warnings.push(text);
@@ -223,11 +224,9 @@ export function signatureView(report: SignatureReport, expanded: boolean): Plugi
 					Match: candidate.reason,
 					...(mappings.length
 						? Object.fromEntries(mappings)
-						: {
-								Signatures: report.catalogUnavailable
-									? "F5 catalog unavailable"
-									: "No F5 signature association found",
-							}),
+						: report.catalogUnavailable
+							? {}
+							: { Signatures: "No F5 signature association found" }),
 					...(posture ? { "Configured posture": posture } : {}),
 				},
 				`${id} · ${candidate.published ? "Published" : "Publication unverified"}`,
@@ -244,9 +243,10 @@ export function signatureView(report: SignatureReport, expanded: boolean): Plugi
 		);
 	}
 
-	if (signatures.length) {
+	if (signatures.length && !(signatures.length === 1 && showSignatureDetails)) {
 		sections.push({
 			kind: "table",
+			layout: "frameless",
 			title: visible.length
 				? "Additional literal matches"
 				: report.candidates
@@ -262,11 +262,24 @@ export function signatureView(report: SignatureReport, expanded: boolean): Plugi
 			rows: signatures.map(s => ({ ...s, systems: s.systems.join(", ") || "—" })),
 			previewRows: signatures.length,
 		});
-		if (showSignatureDetails) sections.push(...signatures.flatMap(s => signatureDetails(s)));
 	}
+	if (showSignatureDetails) sections.push(...signatures.flatMap(s => signatureDetails(s)));
 	if (expanded && searchEvidence.length)
-		sections.push({ kind: "code", title: "Search evidence", text: searchEvidence.join("\n") });
+		sections.push(
+			fields(
+				Object.fromEntries(
+					searchEvidence.map(line => {
+						const separator = line.indexOf(":");
+						return separator < 0 ? [line, ""] : [line.slice(0, separator), line.slice(separator + 1).trim()];
+					}),
+				),
+				"Search evidence",
+			),
+		);
+	if (expanded && webSourceUrls.length) sections.push(referenceList("Web sources", webSourceUrls));
 	if (report.clarification) sections.push({ kind: "code", text: report.clarification });
+	if (report.catalogUnavailable && !warnings.some(warning => /F5 catalog unavailable/i.test(warning)))
+		warnings.unshift("F5 catalog unavailable; signature counts unknown.");
 	return {
 		summary: namespacePosture ? `${namespacePosture}\n${report.summary}` : report.summary,
 		warnings: [...new Set(warnings)],
@@ -281,6 +294,14 @@ export const WAF_SIGNATURE_TOOL_NAME = "waf_signatures";
 export const WAF_SIGNATURE_TITLE = "WAF signatures";
 
 export const wafSignaturePresentation = {
+	call(args: Record<string, unknown>): PluginView {
+		const values: Record<string, string> = {};
+		for (const [key, value] of Object.entries(args ?? {})) {
+			if (value !== undefined)
+				values[key === "query" ? "Query" : key] = key === "query" && !value ? "Browse catalog" : String(value);
+		}
+		return { sections: [fields(values)] };
+	},
 	result(result: AgentToolResult<SignatureReport>, options: { expanded: boolean }): PluginView {
 		try {
 			const report = result.details;

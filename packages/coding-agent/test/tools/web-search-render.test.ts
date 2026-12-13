@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import { sanitizeText } from "@f5-sales-demo/pi-natives";
+import { visibleWidth } from "@f5-sales-demo/pi-tui";
 import { _resetSettingsForTest, Settings } from "../../src/config/settings";
 import { getThemeByName } from "../../src/modes/theme/theme";
 import { renderSearchCall, renderSearchResult, type SearchRenderDetails } from "../../src/web/search/render";
@@ -309,4 +310,63 @@ it("keeps partial search evidence visible on error expansion", async () => {
 	);
 	expect(text).toContain("max_uses_exceeded");
 	expect(text).toContain("https://example.com/1");
+});
+
+it("renders Markdown answers and groups repeated source URLs with distinct evidence", async () => {
+	const answer =
+		"Overview paragraph.\n\n| Signal | State |\n| --- | --- |\n| WAF | Active |\n\n- First item\n- Second item";
+	const response = makeSearchResponse({
+		answer,
+		sources: [
+			{ title: "https://example.com/advisory", url: "https://example.com/advisory", snippet: "First excerpt" },
+			{ title: "Advisory", url: "https://example.com/advisory", snippet: "Second excerpt" },
+		],
+		citations: [
+			{ title: "Advisory", url: "https://example.com/advisory", citedText: "Quoted point A" },
+			{ title: "Advisory", url: "https://example.com/advisory", citedText: "Quoted point B" },
+			{ title: "Other", url: "https://example.com/other", citedText: "Separate point" },
+		],
+	});
+	for (const appearance of ["xcsh-dark", "xcsh-light"] as const) {
+		const theme = await getThemeByName(appearance);
+		for (const width of [40, 76, 120, 153]) {
+			const lines = renderSearchResult(makeResult(response), { expanded: true, isPartial: false }, theme!).render(
+				width,
+			);
+			const text = sanitizeText(lines.join("\n"));
+			expect(lines.every(line => visibleWidth(line) <= width)).toBe(true);
+			expect(text).toContain("Overview paragraph.");
+			expect(text).toContain("Signal");
+			expect(text).toContain("Active");
+			expect(text).not.toContain("| --- | --- |");
+			expect(text).toContain("First item");
+			expect(text).toContain("Second item");
+			expect(text.match(/https:\/\/example.com\/advisory/g)).toHaveLength(1);
+			expect(text).not.toContain("example.com (example.com)");
+			for (const excerpt of [
+				"First excerpt",
+				"Second excerpt",
+				"Citation 1: Quoted point A",
+				"Citation 2: Quoted point B",
+				"Citation 3: Separate point",
+			])
+				expect(text).toContain(excerpt);
+			expect(text).toContain("https://example.com/other");
+			expect(text.match(/Citations:/g)).toBeNull();
+			expect(text.match(/Provider:/g)).toBeNull();
+		}
+	}
+});
+
+it("wraps older text-only search results without dropping words", async () => {
+	const theme = await getThemeByName("xcsh-dark");
+	const content =
+		"Legacy result with a long sentence whose last words must remain visible in the wrapped terminal output.";
+	const lines = renderSearchResult(
+		{ content: [{ type: "text", text: content }] },
+		{ expanded: true, isPartial: false },
+		theme!,
+	).render(40);
+	expect(lines.every(line => visibleWidth(line) <= 40)).toBe(true);
+	expect(sanitizeText(lines.join(" "))).toContain("wrapped terminal output.");
 });

@@ -22,6 +22,8 @@ export type PluginSection =
 			rows: readonly Readonly<Record<string, unknown>>[];
 			/** Complete rows in the collapsed preview; defaults to three. */
 			previewRows?: number;
+			/** Use the containing tool frame as the perimeter. Other tables retain their box. */
+			layout?: "frameless";
 	  }
 	| { kind: "markdown"; title?: string; text: string }
 	| { kind: "code"; title?: string; text: string; language?: string; argv?: readonly string[] };

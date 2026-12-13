@@ -5,10 +5,10 @@
  */
 
 import type { Component } from "@f5-sales-demo/pi-tui";
-import { Text, visibleWidth, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
+import { Markdown, Text, visibleWidth, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
 import { Settings } from "../../config/settings";
 import type { RenderResultOptions } from "../../extensibility/custom-tools/types";
-import type { Theme } from "../../modes/theme/theme";
+import { getMarkdownTheme, type Theme } from "../../modes/theme/theme";
 import {
 	formatAge,
 	formatCount,
@@ -20,9 +20,10 @@ import {
 	truncateToWidth,
 } from "../../tools/render-utils";
 import { renderStatusLine, renderTreeList } from "../../tui";
+import { urlHyperlink } from "../../tui/hyperlink";
 import { CachedOutputBlock } from "../../tui/output-block";
 import { getSearchProvider } from "./provider";
-import type { SearchResponse } from "./types";
+import type { SearchCitation, SearchResponse, SearchSource } from "./types";
 import { formatDateGuidance } from "./utils";
 
 function getVerboseSetting(): boolean {
@@ -33,18 +34,51 @@ function getVerboseSetting(): boolean {
 	}
 }
 
-const MAX_COLLAPSED_ANSWER_LINES = PREVIEW_LIMITS.COLLAPSED_LINES;
-const MAX_EXPANDED_ANSWER_LINES = PREVIEW_LIMITS.EXPANDED_LINES;
 const MAX_SNIPPET_LINES = 2;
 const MAX_COLLAPSED_ITEMS = PREVIEW_LIMITS.COLLAPSED_ITEMS;
 const MAX_QUERY_PREVIEW = 2;
+
+interface SourceGroup {
+	title: string;
+	url: string;
+	source?: SearchSource;
+	snippets: string[];
+	citations: Array<{ reference: number; text: string }>;
+}
+
+/** Keep every distinct excerpt while displaying a repeated HTTP(S) URL once. */
+function groupSources(sources: SearchSource[], citations: SearchCitation[]): SourceGroup[] {
+	const groups: SourceGroup[] = [];
+	const byUrl = new Map<string, SourceGroup>();
+	const getGroup = (title: string, url: string): SourceGroup => {
+		const key = /^https?:\/\//i.test(url) ? url : undefined;
+		let group = key ? byUrl.get(key) : undefined;
+		if (!group) {
+			group = { title: title || url || "Untitled", url, snippets: [], citations: [] };
+			groups.push(group);
+			if (key) byUrl.set(key, group);
+		}
+		return group;
+	};
+	for (const source of sources) {
+		const group = getGroup(source.title, source.url);
+		group.source ??= source;
+		if (source.snippet?.trim() && !group.snippets.includes(source.snippet.trim()))
+			group.snippets.push(source.snippet.trim());
+	}
+	for (const [index, citation] of citations.entries()) {
+		const group = getGroup(citation.title, citation.url);
+		group.citations.push({ reference: index + 1, text: citation.citedText?.trim() ?? "" });
+	}
+	return groups;
+}
 
 function renderFallbackText(contentText: string, expanded: boolean, theme: Theme): Component {
 	return {
 		render(width: number): string[] {
 			const allLines = contentText.split("\n").filter(line => line.trim());
 			const maxLines = expanded ? allLines.length : 6;
-			const displayLines = allLines.slice(0, maxLines).map(line => truncateToWidth(line.trim(), width));
+			const displayLines = allLines.slice(0, maxLines).map(line => line.trim());
 			const remaining = allLines.length - displayLines.length;
 
 			const expandHint = formatExpandHint(theme, expanded, remaining > 0);
@@ -58,7 +92,13 @@ function renderFallbackText(contentText: string, expanded: boolean, theme: Theme
 			for (let i = 0; i < displayLines.length; i++) {
 				const isLast = i === displayLines.length - 1 && remaining === 0;
 				const branch = isLast ? theme.tree.last : theme.tree.branch;
-				result.push(` ${theme.fg("dim", branch)} ${theme.fg("dim", displayLines[i])}`);
+				const prefix = ` ${branch} `;
+				const wrapped = wrapTextWithAnsi(
+					theme.fg("dim", displayLines[i]),
+					Math.max(1, width - visibleWidth(prefix)),
+				);
+				for (const [index, line] of wrapped.entries())
+					result.push(`${index ? " ".repeat(visibleWidth(prefix)) : theme.fg("dim", prefix)}${line}`);
 			}
 
 			if (!expanded && remaining > 0) {
@@ -94,7 +134,11 @@ export function renderSearchResult(
 	// Handle error case
 	if (details?.error) {
 		const errorText = new Text(theme.fg("error", `Error: ${details.error}`), 0, 0);
-		if (!options.expanded || !details.response.sources.length) return errorText;
+		if (
+			!options.expanded ||
+			!(details.response.sources.length || details.response.citations?.length || details.response.answer)
+		)
+			return errorText;
 		const partial = renderSearchResult(
 			{
 				...result,
@@ -146,43 +190,32 @@ export function renderSearchResult(
 	}
 
 	const sources = Array.isArray(response.sources) ? response.sources : [];
-	const sourceCount = sources.length;
 	const citations = Array.isArray(response.citations) ? response.citations : [];
+	const sourceGroups = groupSources(sources, citations);
+	const sourceCount = sourceGroups.length;
 	const citationCount = citations.length;
 	const provider = response.provider;
 
 	// Get answer text
 	const answerText = typeof response.answer === "string" ? response.answer.trim() : "";
 	const contentText = answerText || rawText;
-	const answerLines = contentText
-		? contentText
-				.split("\n")
-				.filter(l => l.trim())
-				.map(l => l.trim())
-		: [];
-	const totalAnswerLines = answerLines.length;
 
 	const providerLabel = provider !== "none" ? getSearchProvider(provider).label : "None";
 	const header = renderStatusLine(
 		{
 			title: "Web Search",
 			description: `${providerLabel} · ${response.mode ?? "live"}`,
-			meta: [formatCount("source", sourceCount)],
+			meta: [formatCount("source", sourceCount), ...(citationCount ? [formatCount("citation", citationCount)] : [])],
 		},
 		theme,
 	);
 
 	const metaLines: string[] = [];
-	metaLines.push(`${theme.fg("muted", "Provider:")} ${theme.fg("text", providerLabel)}`);
-	metaLines.push(`${theme.fg("muted", "Mode:")} ${theme.fg("text", response.mode ?? "live")}`);
 	if (response.authMode)
 		metaLines.push(
 			`${theme.fg("muted", "Auth:")} ${theme.fg("text", response.authMode === "oauth" ? "OAuth" : response.authMode === "api_key" || response.authMode === "api-key" ? "API key" : response.authMode)}`,
 		);
 	if (response.model) metaLines.push(`${theme.fg("muted", "Model:")} ${theme.fg("text", response.model)}`);
-	metaLines.push(`${theme.fg("muted", "Sources:")} ${theme.fg("text", String(sourceCount))}`);
-	if (citationCount > 0)
-		metaLines.push(`${theme.fg("muted", "Citations:")} ${theme.fg("text", String(citationCount))}`);
 	if (response.usage) {
 		const usageParts: string[] = [];
 		if (response.usage.inputTokens !== undefined) usageParts.push(`in ${response.usage.inputTokens}`);
@@ -219,37 +252,28 @@ export function renderSearchResult(
 				allMetaLines.push(`${theme.fg("muted", "Queries:")} ${theme.fg("text", queryList.join("; "))}${suffix}`);
 			}
 
-			// Expanded-dependent computations
-			const answerLimit = expanded ? MAX_EXPANDED_ANSWER_LINES : MAX_COLLAPSED_ANSWER_LINES;
-			const answerPreview = contentText
-				? args?.allowLongAnswer
-					? answerLines.slice(0, args.maxAnswerLines ?? answerLines.length)
-					: getPreviewLines(contentText, answerLimit, width)
-				: [];
-			const remainingAnswer = totalAnswerLines - answerPreview.length;
+			const answerLines = contentText.split("\n");
+			const answerLimit = !expanded && args?.maxAnswerLines ? args.maxAnswerLines : answerLines.length;
+			const answerPreview = answerLines.slice(0, answerLimit).join("\n");
+			const remainingAnswer = Math.max(0, answerLines.length - answerLimit);
 
 			const sourceTree = renderTreeList(
 				{
-					items: sources,
+					items: sourceGroups,
 					viewportWidth: Math.max(1, width - 3),
 					expanded,
 					maxCollapsed: MAX_COLLAPSED_ITEMS,
 					itemType: "source",
-					renderItem: src => {
-						const titleText =
-							typeof src.title === "string" && src.title.trim()
-								? src.title
-								: typeof src.url === "string" && src.url.trim()
-									? src.url
-									: "Untitled";
-						const title = titleText;
-						const url = typeof src.url === "string" ? src.url : "";
+					renderItem: group => {
+						const { url } = group;
+						const src = group.source;
 						const domain = url ? getDomain(url) : "";
+						const title = group.title.trim() === url ? domain || "Source" : group.title;
 						const age =
-							formatAge(src.ageSeconds) || (typeof src.publishedDate === "string" ? src.publishedDate : "");
+							formatAge(src?.ageSeconds) || (typeof src?.publishedDate === "string" ? src.publishedDate : "");
 						const metaParts: string[] = [];
-						if (domain) metaParts.push(theme.fg("dim", `(${domain})`));
-						if (typeof src.author === "string" && src.author.trim())
+						if (domain && title !== domain) metaParts.push(theme.fg("dim", `(${domain})`));
+						if (typeof src?.author === "string" && src.author.trim())
 							metaParts.push(
 								theme.fg("muted", truncateToWidth(src.author.trim(), Math.max(15, Math.floor(width * 0.25)))),
 							);
@@ -257,48 +281,35 @@ export function renderSearchResult(
 						const metaSep = theme.fg("dim", theme.sep.dot);
 						const metaSuffix = metaParts.length > 0 ? ` ${metaParts.join(metaSep)}` : "";
 						const srcLines: string[] = [`${theme.fg("contentAccent", title)}${metaSuffix}`];
-						const snippetText = typeof src.snippet === "string" ? src.snippet : "";
-						if (snippetText.trim()) {
-							const snippetLines = getPreviewLines(snippetText, MAX_SNIPPET_LINES, width);
+						for (const snippetText of group.snippets) {
+							const snippetLines = expanded
+								? [snippetText]
+								: getPreviewLines(snippetText, MAX_SNIPPET_LINES, width);
 							for (const snippetLine of snippetLines) {
 								srcLines.push(theme.fg("muted", `${theme.format.dash} ${snippetLine}`));
 							}
 						}
-						if (url) srcLines.push(theme.fg("mdLinkUrl", url));
+						for (const citation of group.citations)
+							srcLines.push(
+								theme.fg("muted", `Citation ${citation.reference}${citation.text ? `: ${citation.text}` : ""}`),
+							);
+						if (url) srcLines.push(theme.fg("mdLinkUrl", urlHyperlink(url, url)));
 						return srcLines;
 					},
 				},
 				theme,
 			);
 
-			// Build answer section
-			const answerState = sourceCount > 0 ? "success" : "warning";
-			const borderColor: "warning" | "dim" = answerState === "warning" ? "warning" : "dim";
-			const border = (t: string) => theme.fg(borderColor, t);
-			const contentPrefix = border(`${theme.boxSharp.vertical} `);
-			const contentSuffix = border(theme.boxSharp.vertical);
-			const contentWidth = Math.max(0, width - visibleWidth(contentPrefix) - visibleWidth(contentSuffix));
-			const answerTreeLines = answerPreview.length > 0 ? answerPreview : ["No answer text returned"];
-			const answerTree = renderTreeList(
+			const answerTree = new Markdown(
+				answerPreview || "No answer text returned",
+				0,
+				0,
+				getMarkdownTheme(theme),
+				undefined,
 				{
-					items: answerTreeLines,
-					viewportWidth: Math.max(1, contentWidth),
-					expanded: true,
-					maxCollapsed: answerTreeLines.length,
-					itemType: "line",
-					renderItem: (line, context) => {
-						const coloredLine =
-							line === "No answer text returned" ? theme.fg("muted", line) : theme.fg("dim", line);
-						if (!args?.allowLongAnswer) {
-							return coloredLine;
-						}
-						const prefixWidth = visibleWidth(context.continuePrefix);
-						const wrapWidth = Math.max(10, contentWidth - prefixWidth);
-						return wrapTextWithAnsi(coloredLine, wrapWidth);
-					},
+					blockStyle: "compact",
 				},
-				theme,
-			);
+			).render(Math.max(1, width - 3));
 			if (remainingAnswer > 0) {
 				answerTree.push(theme.fg("muted", formatMoreItems(remainingAnswer, "line")));
 			}
@@ -318,7 +329,7 @@ export function renderSearchResult(
 						{
 							label: theme.fg("toolTitle", "Answer"),
 							lines: answerTree,
-							structured: true,
+							structured: false,
 						},
 						{
 							label: theme.fg("toolTitle", "Sources"),
