@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "bdff0a38bebd80248a2d85aaa28292a3e3cfaf10",
-  "fingerprint": "2216a7cb3f2f8a0a3c1d73b899b17dabd8aa533d564d0fa2c502b3def3be9258",
+  "revision": "64d229bc572d2fa02f74cd10adabbd35e88012b4",
+  "fingerprint": "72bb4e80e3ea62eb3defb98cd2f967e0fb84526fba5e8c68786a45a40ff95041",
   "counts": {
     "total": 260,
     "components": 113,
@@ -6020,7 +6020,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "settings",
-      "sha256": "ff9d8795bb31e7adbb145e57f07d59ec88fb14adf6f28310a959e1450d82b6c2",
+      "sha256": "ab54a9d9e5872fd099f763694526b723947b8d31fb05191894bae2b6aaa34a3b",
       "exports": [
         "PluginDashboard"
       ],
@@ -6067,7 +6067,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "settings",
-      "sha256": "479fe2dc2fd3dcd901e2e88708c7603efdae5769b9c432c82cbdd2abbcbcf67f",
+      "sha256": "440696a1448140aab2b401f55aa94bf28d0bebb921c5898e25da32df55e274e9",
       "exports": [
         "DashboardPlugin",
         "PluginBulkResult",
@@ -6681,7 +6681,7 @@
       "kind": "component",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "1c3c89d7780826654c7854988d48cf0e2f8e6b2b3151d980f09e3e090ce42ab7",
+      "sha256": "02405756022b9ed628bccaf1a8548ef81f70a78dded2a5a075eaea95a56deca0",
       "exports": [
         "ActionInterruptedError",
         "ReviewedAction",
@@ -8061,7 +8061,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "settings",
-      "sha256": "e4608a0e746ddad6d42a4bbcac8d0ced5161c1dd3e94013563cee46dbc6aa5f9",
+      "sha256": "3ef37c4715fb1be7e2592fef97bc1c156b185402e10e060c991c3db22d1e76df",
       "exports": [
         "catalogCoversSetup",
         "dashboardPluginReadiness",
