@@ -2,8 +2,9 @@ import { beforeAll, describe, expect, it } from "bun:test";
 import { visibleWidth } from "@f5-sales-demo/pi-tui";
 import { ContextProfileList } from "../src/modes/components/context-profile-list";
 import { StartupContextGuidance } from "../src/modes/components/startup-context";
-import { initTheme } from "../src/modes/theme/theme";
+import { initTheme, theme } from "../src/modes/theme/theme";
 import type { ContextChoiceListing, ContextStatus, ContextTarget } from "../src/services/xcsh-context";
+import { F5_TOOL_BORDER_COLOR } from "../src/tui/output-block";
 
 const unselected: ContextStatus = {
 	activeContextName: null,
@@ -71,10 +72,29 @@ describe("startup context guidance", () => {
 				collision && target.name === demo.name
 					? `${target.name} (${target.source === "local" ? "Project" : "Global"})`
 					: target.name;
-			expect(output.some(line => line.split(/ {2,}/).join("|") === `${name}|https://example.test|system`)).toBe(
-				true,
-			);
+			expect(
+				output.some(
+					line =>
+						line
+							.split(theme.boxSharp.vertical)
+							.slice(1, -1)
+							.map(cell => cell.trim())
+							.join("|") === `${name}|https://example.test|system`,
+				),
+			).toBe(true);
 		}
+	});
+
+	it("uses the F5 tool border on the frame and rules while styling headings separately", () => {
+		const list = new ContextProfileList(listing([demo, staging]), unselected);
+		const rows = list.render(100);
+		const brand = theme.getFgAnsi(F5_TOOL_BORDER_COLOR);
+		const { topLeft, bottomLeft, teeRight, vertical } = theme.boxSharp;
+		expect(rows[0]).toContain(brand + topLeft);
+		expect(rows[2]).toContain(brand + teeRight);
+		expect(rows[3].match(new RegExp(RegExp.escape(brand + vertical), "g"))).toHaveLength(4);
+		expect(rows.at(-1)).toContain(brand + bottomLeft);
+		expect(rows[3]).toContain(" demo ");
 	});
 
 	it("displays full saved URLs and identifies unreadable profiles separately", () => {
@@ -171,14 +191,8 @@ describe("startup context guidance", () => {
 			expect(output.join(" ")).toMatch(/Default\s+namespace/);
 		}
 		const wide = list.render(75).map(line => Bun.stripANSI(line));
-		const urlStart = wide[0].indexOf("API URL");
-		const namespaceStart = wide[0].indexOf("Default");
-		expect(
-			wide
-				.slice(wide.findIndex(line => line.includes("━")) + 1)
-				.map(line => line.slice(urlStart, namespaceStart).trim())
-				.join(""),
-		).toBe(url);
+		const continuation = wide.filter(line => line.includes(theme.boxSharp.vertical)).slice(1);
+		expect(continuation.map(line => line.split(theme.boxSharp.vertical)[2].trim()).join("")).toBe(url);
 		expect(lines(unselected, listing([]), {}, 34)).toEqual(["Create an XC auth profile", "/context wizard"]);
 		expect(lines(unselected, listing([]), {}, 8)).toEqual(["Profiles", "/context"]);
 		expect(lines(unselected, listing([]), {}, 15)).toEqual(["Create profile", "/context wizard"]);

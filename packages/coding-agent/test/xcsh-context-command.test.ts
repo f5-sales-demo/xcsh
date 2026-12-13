@@ -239,10 +239,10 @@ describe("/context slash command handler", () => {
 		expect(plain).toContain("Default namespace");
 		expect(plain).not.toContain("✅");
 		expect(plain).toMatch(
-			new RegExp(`production +${RegExp.escape(TEST_CONTEXT.apiUrl)} +${TEST_CONTEXT.defaultNamespace}`),
+			new RegExp(`production +[│|] +${RegExp.escape(TEST_CONTEXT.apiUrl)} +[│|] +${TEST_CONTEXT.defaultNamespace}`),
 		);
 		expect(plain).toMatch(
-			new RegExp(`staging +${RegExp.escape(TEST_CONTEXT_2.apiUrl)} +${TEST_CONTEXT_2.defaultNamespace}`),
+			new RegExp(`staging +[│|] +${RegExp.escape(TEST_CONTEXT_2.apiUrl)} +[│|] +${TEST_CONTEXT_2.defaultNamespace}`),
 		);
 		expect(plain).not.toContain("session-only");
 	});

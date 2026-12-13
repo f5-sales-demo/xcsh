@@ -7,6 +7,7 @@ import {
 	profileDirectoryWarnings,
 	profileLocation,
 } from "../../services/xcsh-context";
+import { F5_TOOL_BORDER_COLOR } from "../../tui/output-block";
 import { sanitizeStatusText } from "../shared";
 import { theme } from "../theme/theme";
 
@@ -78,7 +79,11 @@ export class ContextProfileList implements Component {
 					HEADERS,
 					this.#rows,
 					available,
-					{ symbols: theme.boxSharp, bold: text => theme.bold(text), compact: true },
+					{
+						symbols: theme.boxSharp,
+						bold: text => theme.bold(text),
+						border: text => theme.fg(F5_TOOL_BORDER_COLOR, text),
+					},
 					["left", "left", "left"],
 					[{ minWidth: this.#profileColumnWidth }, { minWidth: 7 }, { minWidth: HEADERS[2].length }],
 				)

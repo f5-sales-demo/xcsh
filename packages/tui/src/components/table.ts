@@ -4,6 +4,7 @@ import { padding, visibleWidth, wrapTextWithAnsi } from "../utils";
 export interface TableTheme {
 	symbols: BoxSymbols;
 	bold(text: string): string;
+	border?(text: string): string;
 	compact?: boolean;
 }
 function longestWordWidth(text: string, maxWidth: number): number {
@@ -145,14 +146,16 @@ export function renderTable(
 
 	const t = theme.symbols;
 	const h = t.horizontal;
-	const v = t.vertical;
+	const border = theme.border ?? ((text: string) => text);
+	const v = border(t.vertical);
 
 	const renderRow = (cells: string[]) =>
 		theme.compact ? cells.map(cell => ` ${cell} `).join("  ") : `${v} ${cells.join(` ${v} `)} ${v}`;
 
 	// Render top border
 	const topBorderCells = columnWidths.map(w => h.repeat(w));
-	if (!theme.compact) lines.push(`${t.topLeft}${h}${topBorderCells.join(`${h}${t.teeDown}${h}`)}${h}${t.topRight}`);
+	if (!theme.compact)
+		lines.push(border(`${t.topLeft}${h}${topBorderCells.join(`${h}${t.teeDown}${h}`)}${h}${t.topRight}`));
 
 	// Render header with wrapping
 	const headerCellLines: string[][] = headers.map((text, i) => wrapTextWithAnsi(text, columnWidths[i]));
@@ -169,8 +172,8 @@ export function renderTable(
 
 	// Render separator
 	const separatorCells = columnWidths.map(w => h.repeat(w));
-	const separatorLine = `${t.teeRight}${h}${separatorCells.join(`${h}${t.cross}${h}`)}${h}${t.teeLeft}`;
-	lines.push(theme.compact ? columnWidths.map(width => "━".repeat(width + 2)).join("  ") : separatorLine);
+	const separatorLine = border(`${t.teeRight}${h}${separatorCells.join(`${h}${t.cross}${h}`)}${h}${t.teeLeft}`);
+	lines.push(theme.compact ? border(columnWidths.map(width => "━".repeat(width + 2)).join("  ")) : separatorLine);
 
 	// Render rows with wrapping
 	for (let rowIndex = 0; rowIndex < rows.length; rowIndex++) {
@@ -199,7 +202,7 @@ export function renderTable(
 	// Render bottom border
 	const bottomBorderCells = columnWidths.map(w => h.repeat(w));
 	if (!theme.compact)
-		lines.push(`${t.bottomLeft}${h}${bottomBorderCells.join(`${h}${t.teeUp}${h}`)}${h}${t.bottomRight}`);
+		lines.push(border(`${t.bottomLeft}${h}${bottomBorderCells.join(`${h}${t.teeUp}${h}`)}${h}${t.bottomRight}`));
 
 	return lines;
 }
