@@ -1,20 +1,14 @@
-import { type Component, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
-import {
-	type ContextChoiceListing,
-	type ContextService,
-	type ContextStatus,
-	type ContextTarget,
-	profileDirectoryWarnings,
-	profileLocation,
-} from "../../services/xcsh-context";
-import { sessionKeyFromUrl, XCSH_API_TOKEN, XCSH_API_URL } from "../../services/xcsh-env";
-import { padToWidth } from "../../tui/utils";
+import { type Component, visibleWidth, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
+import type { ContextService, ContextStatus } from "../../services/xcsh-context";
+import { XCSH_API_TOKEN, XCSH_API_URL } from "../../services/xcsh-env";
 import { sanitizeStatusText } from "../shared";
 import { theme } from "../theme/theme";
+import { type ContextProfileList, listContextProfiles } from "./context-profile-list";
 
 const LOGIN_COMMAND = "/login";
 const MODEL_COMMAND = "/model";
 const CONTEXT_COMMAND = "/context";
+const PROFILE_COMMAND = "/context <context-name>";
 const WIZARD_COMMAND = "/context wizard";
 
 type StartupHint = { description: string; compact: string; command?: string };
@@ -43,6 +37,10 @@ export class StartupGuidance implements Component {
 
 	invalidate(): void {}
 
+	retireContext(): void {
+		this.context?.retire();
+	}
+
 	render(width: number): string[] {
 		const state = this.modelState();
 		if (state === "ready") return this.context?.render(width) ?? [];
@@ -57,47 +55,6 @@ type ContextGuidanceOptions = {
 	environment?: "complete" | "url-only" | "token-only";
 };
 
-type SavedRow = { name: string; source: ContextTarget["source"]; tenant: string };
-
-function savedTable(rows: SavedRow[], width: number): string[] {
-	const gap = "  ";
-	const columnsWidth = width - "Saved in".length - gap.length;
-	if (columnsWidth < 8) {
-		const count = `${rows.length} saved`;
-		const full = `${count} profile${rows.length === 1 ? "" : "s"}`;
-		return [visibleWidth(full) <= width ? full : truncateToWidth(count, width)];
-	}
-
-	const nameLabel = columnsWidth >= "Saved profile".length ? "Saved profile" : "Profile";
-	// Keep the location intact and leave room for a useful slice of both variable columns.
-	const fullWidth = columnsWidth - gap.length;
-	const withTenant = fullWidth >= nameLabel.length + 12;
-	let nameWidth = nameLabel.length;
-	let tenantWidth = "Tenant".length;
-	for (const row of rows) {
-		nameWidth = Math.max(nameWidth, visibleWidth(row.name));
-		tenantWidth = Math.max(tenantWidth, visibleWidth(row.tenant));
-	}
-	if (withTenant) {
-		nameWidth = Math.min(nameWidth, Math.max(nameLabel.length, Math.floor(fullWidth / 2), fullWidth - tenantWidth));
-		tenantWidth = Math.min(tenantWidth, fullWidth - nameWidth);
-	} else {
-		nameWidth = Math.min(nameWidth, columnsWidth);
-	}
-	const format = (name: string, tenant: string, location: string) => {
-		const cells = [padToWidth(truncateToWidth(name, nameWidth), nameWidth)];
-		if (withTenant) cells.push(padToWidth(truncateToWidth(tenant, tenantWidth), tenantWidth));
-		cells.push(location);
-		return cells.join(gap);
-	};
-	return [
-		theme.fg("muted", format(nameLabel, "Tenant", "Saved in")),
-		...rows.map(row =>
-			theme.fg("text", format(sanitizeStatusText(row.name), row.tenant, profileLocation(row.source))),
-		),
-	];
-}
-
 function actionLines(width: number, command: string, compact: string, ...descriptions: string[]): string[] {
 	const description = descriptions.find(label => visibleWidth(label) <= width) ?? compact;
 	const hint = visibleWidth(command) <= width ? command : CONTEXT_COMMAND;
@@ -105,9 +62,7 @@ function actionLines(width: number, command: string, compact: string, ...descrip
 }
 
 export class StartupContextGuidance implements Component {
-	readonly #rows: SavedRow[];
-	readonly #directoryWarnings: string[];
-	readonly #invalid: ContextTarget[];
+	#retired = false;
 
 	static create(
 		service: ContextService,
@@ -123,7 +78,7 @@ export class StartupContextGuidance implements Component {
 		return new StartupContextGuidance(
 			() => service.getStatus(),
 			status.activationGeneration,
-			service.inspectChoices(cwd),
+			listContextProfiles(service, cwd),
 			{
 				unavailable: options.unavailable,
 				unavailableProfile: options.unavailableProfile,
@@ -135,21 +90,20 @@ export class StartupContextGuidance implements Component {
 	constructor(
 		private readonly getStatus: () => ContextStatus,
 		private readonly generation: number | undefined,
-		listing: ContextChoiceListing,
+		private readonly profiles: ContextProfileList,
 		private readonly options: ContextGuidanceOptions,
-	) {
-		this.#directoryWarnings = profileDirectoryWarnings(listing);
-		this.#invalid = listing.choices.filter(choice => choice.error || !choice.context).map(choice => choice.target);
-		this.#rows = listing.choices.flatMap(({ target, context, error }) =>
-			context && !error ? [{ ...target, tenant: sessionKeyFromUrl(context.apiUrl)?.tenant ?? "—" }] : [],
-		);
-	}
+	) {}
 
 	invalidate(): void {}
+
+	retire(): void {
+		this.#retired = true;
+	}
 
 	render(width: number): string[] {
 		const status = this.getStatus();
 		if (
+			this.#retired ||
 			status.activeContextName ||
 			status.activationGeneration !== this.generation ||
 			width < visibleWidth(CONTEXT_COMMAND)
@@ -171,21 +125,22 @@ export class StartupContextGuidance implements Component {
 		if (environment === "url-only") notice("Set XCSH_API_TOKEN to use the configured tenant URL.");
 		if (environment === "token-only") notice("Set XCSH_API_URL to use the configured token.");
 		if (environment === "complete") notices.push(...wrapTextWithAnsi("Using environment credentials", available));
-		for (const message of this.#directoryWarnings) notice(message);
-		for (const target of this.#invalid)
-			notice(`Could not read ${profileLocation(target.source).toLowerCase()} profile “${target.name}”.`);
+		const inset = (lines: string[]) => lines.map(line => (line ? indent + line : ""));
+		if (this.profiles.hasProfiles) {
+			const hint = actionLines(
+				available,
+				PROFILE_COMMAND,
+				"Choose",
+				"Apply or create a new authentication profile",
+				"Apply or create a profile",
+			);
+			return [...inset([...notices, ...(notices.length ? [""] : []), ...hint]), ...this.profiles.render(width)];
+		}
 
 		const lines: string[] = [];
-		if (this.#rows.length) {
-			lines.push(...savedTable(this.#rows, available), "");
-			const action =
-				environment === "complete"
-					? actionLines(available, CONTEXT_COMMAND, "Switch", "Switch profiles")
-					: actionLines(available, CONTEXT_COMMAND, "Choose", "Choose a saved profile");
-			lines.push(...action);
-		} else if (this.#invalid.length) {
+		if (this.profiles.hasInvalidProfiles) {
 			lines.push(...actionLines(available, CONTEXT_COMMAND, "Inspect", "Inspect saved profiles"));
-		} else if (!this.#directoryWarnings.length && environment !== "complete") {
+		} else if (!this.profiles.hasReadErrors && environment !== "complete") {
 			lines.push(
 				...actionLines(
 					available,
@@ -197,7 +152,7 @@ export class StartupContextGuidance implements Component {
 				),
 			);
 		}
-		if (notices.length && lines.length) notices.push("");
-		return [...notices, ...lines].map(line => (line ? indent + line : ""));
+		const diagnostics = [...inset(notices), ...(this.profiles.hasReadErrors ? this.profiles.render(width) : [])];
+		return [...diagnostics, ...(diagnostics.length && lines.length ? [""] : []), ...inset(lines)];
 	}
 }

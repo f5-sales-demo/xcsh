@@ -17,6 +17,7 @@ import type { LspStartupServerInfo } from "../tools";
 import type { OpenHttpUrlResult } from "../utils/open";
 import type { AssistantMessageComponent } from "./components/assistant-message";
 import type { BashExecutionComponent } from "./components/bash-execution";
+import type { ContextProfileList } from "./components/context-profile-list";
 import type { CustomEditor } from "./components/custom-editor";
 import type { GutterBlock } from "./components/gutter-block";
 import type { HookEditorComponent } from "./components/hook-editor";
@@ -144,6 +145,7 @@ export interface InteractiveModeContext {
 	beginBackgroundCompletionTracking(): void;
 
 	// UI helpers
+	showContextProfileList(list: ContextProfileList): void;
 	showStatus(message: string, options?: { dim?: boolean; plugin?: boolean }): void;
 	showError(message: string, options?: { plugin?: boolean }): void;
 	showWarning(message: string): void;

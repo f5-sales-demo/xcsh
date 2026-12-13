@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from "bun:test";
 import { visibleWidth } from "@f5-sales-demo/pi-tui";
+import { ContextProfileList } from "../src/modes/components/context-profile-list";
 import { StartupContextGuidance } from "../src/modes/components/startup-context";
 import { initTheme } from "../src/modes/theme/theme";
 import type { ContextChoiceListing, ContextStatus, ContextTarget } from "../src/services/xcsh-context";
@@ -38,49 +39,53 @@ beforeAll(async () => {
 });
 
 function lines(status: ContextStatus, choices: ContextChoiceListing, options = {}, width = 100): string[] {
-	return new StartupContextGuidance(() => status, status.activationGeneration, choices, options)
+	return new StartupContextGuidance(
+		() => status,
+		status.activationGeneration,
+		new ContextProfileList(choices, status),
+		options,
+	)
 		.render(width)
 		.map(line => Bun.stripANSI(line).trim());
 }
 
-const choose = ["Choose a saved profile", "/context"];
+const choose = ["Apply or create a new authentication profile", "/context <context-name>"];
 const setup = ["Create an XC tenant authentication profile", "/context wizard"];
-const switchConnection = ["Switch profiles", "/context"];
 
 describe("startup context guidance", () => {
-	it("shows five saved connections in picker order, with tenant and scope in aligned columns", () => {
-		const rows = listing([
-			{ name: "checkout-dev", source: "local" },
-			demo,
-			{ name: "checkout-prod", source: "global" },
-			{ ...demo, source: "global" },
-			{ name: "training", source: "global" },
-		]);
-		const tenants = ["northwind-sandbox", "northwind-sandbox", "northwind", "partner-demo", "training-lab"];
-		for (const [i, choice] of rows.choices.entries()) {
-			choice.context!.apiUrl = `https://${tenants[i]}.console.ves.volterra.io`;
-		}
+	it.each([
+		[[demo]],
+		[[staging]],
+		[[demo, staging]],
+		[[demo, { name: "sandbox", source: "local" }, { ...demo, source: "global" }, staging]],
+	] satisfies [ContextTarget[]][])("offers the shared profile list for %j", targets => {
+		const rows = listing(targets);
+		const list = new ContextProfileList(rows, unselected);
 		const output = lines(unselected, rows);
-		expect(output.slice(0, 6).map(row => row.split(/ {2,}/))).toEqual([
-			["Saved profile", "Tenant", "Saved in"],
-			...rows.choices.map(({ target }, i) => [
-				target.name,
-				tenants[i],
-				target.source === "local" ? "Project" : "Global",
-			]),
-		]);
-		expect(new Set(output.slice(0, 6).map(line => line.search(/Saved in|Project|Global/))).size).toBe(1);
-		expect(output.slice(-2)).toEqual(choose);
+		expect(output.slice(0, 2)).toEqual(choose);
+		expect(output.slice(2)).toEqual(list.render(100).map(line => Bun.stripANSI(line).trim()));
+		const collision = targets.filter(target => target.name === demo.name).length === 2;
+		expect(output.slice(2).filter(line => /\((Project|Global)\)/.test(line))).toHaveLength(collision ? 2 : 0);
+		for (const target of targets) {
+			const name =
+				collision && target.name === demo.name
+					? `${target.name} (${target.source === "local" ? "Project" : "Global"})`
+					: target.name;
+			expect(output.some(line => line.split(/ {2,}/).join("|") === `${name}|https://example.test|system`)).toBe(
+				true,
+			);
+		}
 	});
 
-	it("marks unrecognized tenants and identifies unreadable profiles separately", () => {
+	it("displays full saved URLs and identifies unreadable profiles separately", () => {
 		const rows = listing([demo, staging]);
 		rows.choices[1].context!.apiUrl = "https://192.0.2.1";
 		rows.choices.push({ target: { name: "broken", source: "local" }, error: "Unreadable" });
 		const output = lines(unselected, rows).join("\n");
-		expect(output.match(/—/g)).toHaveLength(2);
-		expect(output).toContain("Could not read project profile “broken”");
-		expect(output).not.toMatch(/example\.test|192\.0\.2|fixture/);
+		expect(output).toContain("Could not read project profile “broken”.");
+		expect(output).toContain("https://example.test");
+		expect(output).toContain("https://192.0.2.1");
+		expect(output).not.toContain("fixture");
 	});
 
 	it.each(["unknown", "connected", "auth_error", "offline"] as const)(
@@ -108,10 +113,8 @@ describe("startup context guidance", () => {
 					}
 					if (!hasChoices && !environment && !unavailable) expect(output).toEqual(setup);
 					if (!hasChoices && environment === "complete") expect(output.join("\n")).not.toContain("/context");
-					else
-						expect(output.slice(-2)).toEqual(
-							hasChoices ? (environment === "complete" ? switchConnection : choose) : setup,
-						);
+					else if (hasChoices) expect(output.join("\n")).toContain(choose.join("\n"));
+					else expect(output.slice(-2)).toEqual(setup);
 				}
 			});
 		}
@@ -120,9 +123,9 @@ describe("startup context guidance", () => {
 	it("shows the directory path and still offers profiles from the readable location", () => {
 		const rows = { ...listing([staging], ["local"]), unreadablePaths: { local: "/project/.xcsh/contexts" } };
 		const output = lines(unselected, rows);
-		expect(output[0]).toContain("/project/.xcsh/contexts");
+		expect(output.join("\n")).toContain("/project/.xcsh/contexts");
 		expect(output.join("\n")).toContain("staging");
-		expect(output.slice(-2)).toEqual(choose);
+		expect(output.slice(0, 2)).toEqual(choose);
 		expect(lines(unselected, listing([], ["local", "global"])).join("\n")).not.toContain("/context wizard");
 	});
 
@@ -131,18 +134,23 @@ describe("startup context guidance", () => {
 		for (const environment of [undefined, "complete"] as const) {
 			const output = lines(unselected, choices, { environment, unavailable: true, unavailableProfile: "staging" });
 			expect(output).toContain("Saved profile “staging” is unavailable.");
-			expect(output).toContain("Could not read project profile “demo”.");
+			expect(output).toContain("Could not read project profile “demo”. Invalid profile");
 			expect(output.slice(-2)).toEqual(["Inspect saved profiles", "/context"]);
 		}
 	});
 
 	it("retires the picker hint when a saved context is applied", () => {
 		let status = unselected;
-		const guidance = new StartupContextGuidance(() => status, status.activationGeneration, listing([demo]), {});
+		const guidance = new StartupContextGuidance(
+			() => status,
+			status.activationGeneration,
+			new ContextProfileList(listing([demo]), status),
+			{},
+		);
 		expect(
 			guidance
 				.render(100)
-				.slice(-2)
+				.slice(0, 2)
 				.map(line => Bun.stripANSI(line).trim()),
 		).toEqual(choose);
 		status = { ...selected, activationGeneration: 2 };
@@ -151,32 +159,34 @@ describe("startup context guidance", () => {
 		expect(guidance.render(100)).toEqual([]);
 	});
 
-	it("fits cells by terminal width and keeps the last command intact at every width", () => {
-		const rows = listing([{ name: "界".repeat(35), source: "global" }, demo]);
-		rows.choices[0].context!.apiUrl = `https://${"a".repeat(55)}.console.ves.volterra.io`;
-		const wide = lines(unselected, rows, {}, 58);
-		expect(wide.join("\n")).toMatch(/界+… +a+… +Global/);
-		const narrow = lines(unselected, rows, {}, 28);
-		expect(narrow.join("\n")).toMatch(/界+… +Global/);
-		expect(narrow.join("\n")).not.toContain("Tenant");
-		expect(lines(unselected, rows, {}, 18)[0]).toBe("2 saved profiles");
+	it("wraps long values at narrow widths and keeps the command intact", () => {
+		const rows = listing([demo]);
+		const url = `https://${"a".repeat(55)}.console.ves.volterra.io`;
+		rows.choices[0].context!.apiUrl = url;
+		const list = new ContextProfileList(rows, unselected);
+		for (const width of [30, 36, 58, 80]) {
+			const output = list.render(width).map(line => Bun.stripANSI(line).trim());
+			expect(output.join("\n")).not.toContain("…");
+			expect(output.length).toBeGreaterThan(3);
+			expect(output.join(" ")).toMatch(/Default\s+namespace/);
+		}
+		const wide = list.render(75).map(line => Bun.stripANSI(line));
+		const urlStart = wide[0].indexOf("API URL");
+		const namespaceStart = wide[0].indexOf("Default");
+		expect(
+			wide
+				.slice(wide.findIndex(line => line.includes("━")) + 1)
+				.map(line => line.slice(urlStart, namespaceStart).trim())
+				.join(""),
+		).toBe(url);
 		expect(lines(unselected, listing([]), {}, 34)).toEqual(["Create an XC auth profile", "/context wizard"]);
 		expect(lines(unselected, listing([]), {}, 8)).toEqual(["Profiles", "/context"]);
 		expect(lines(unselected, listing([]), {}, 15)).toEqual(["Create profile", "/context wizard"]);
 		for (let width = 8; width <= 110; width++) {
-			for (const [choices, command] of [
-				[rows, "/context"],
-				[listing([]), width < 15 ? "/context" : "/context wizard"],
-			] as const) {
-				const output = new StartupContextGuidance(() => unselected, 1, choices, {}).render(width);
-				expect(output.every(row => visibleWidth(row) <= width)).toBe(true);
-				expect(Bun.stripANSI(output.at(-1)!).trim()).toBe(command);
-				expect(Bun.stripANSI(output.at(-2)!).trim()).toMatch(
-					choices.choices.length
-						? /^Choose( a saved profile)?$/
-						: /^(?:Profiles|Create(?: an XC tenant authentication profile| an XC auth profile| profile)?)$/,
-				);
-			}
+			const output = new StartupContextGuidance(() => unselected, 1, list, {}).render(width);
+			expect(output.every(row => visibleWidth(row) <= width)).toBe(true);
+			expect(Bun.stripANSI(output[1]).trim()).toBe(width >= choose[1].length + 1 ? choose[1] : "/context");
+			expect(lines(unselected, listing([]), {}, width).at(-1)).toBe(width < 15 ? "/context" : "/context wizard");
 		}
 		expect(lines(unselected, rows, {}, 7)).toEqual([]);
 	});
