@@ -263,6 +263,35 @@ describe("hosted search transports", () => {
 		expect(result.details.error).not.toContain("LiteLLM");
 		expect(result.details.response.httpRequestId).toBe("req_fixture_nested");
 	});
+	it("surfaces a safe Anthropic dynamic-filtering capability rejection", async () => {
+		const nested = {
+			type: "error",
+			error: {
+				type: "invalid_request_error",
+				message: "code_execution, web_search_20260209 not supported in your workspace.",
+			},
+			request_id: "req_dynamic_fixture",
+		};
+		using _hook = hookFetch(() =>
+			Response.json(
+				{
+					error: {
+						type: "invalid_request_error",
+						message: `litellm.BadRequestError: Azure_aiException - ${JSON.stringify(nested)}`,
+					},
+				},
+				{ status: 400 },
+			),
+		);
+		const result = await runSearchQuery(
+			{ query: "Bun", anthropic_tool_version: "20260209", anthropic_dynamic_filtering: true },
+			undefined,
+			context("anthropic"),
+		);
+		expect(result.isError).toBe(true);
+		expect(result.details.error).toContain("code_execution, web_search_20260209 not supported in your workspace");
+		expect(result.details.response.httpRequestId).toBe("req_dynamic_fixture");
+	});
 	it("does not echo untrusted gateway URLs or credentials from a rejected option", async () => {
 		const nested = { error: { message: "web_search_20260209 rejected at https://private.example/key=sk-fixture" } };
 		using _hook = hookFetch(() =>

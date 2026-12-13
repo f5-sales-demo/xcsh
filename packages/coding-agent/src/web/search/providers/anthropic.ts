@@ -104,7 +104,9 @@ function safeGatewayErrorDetail(raw: unknown): { hint?: string; requestId?: stri
 	const candidate = typeof nestedError?.message === "string" ? nestedError.message : raw;
 	const safe =
 		candidate.length <= 240 &&
-		/^(?:web_search_\d{8}|tools\.\d+\.web_search_\d{8}|allowed_callers|response_inclusion)\b/u.test(candidate) &&
+		/^(?:(?:code_execution, )?web_search_\d{8}|tools\.\d+\.web_search_\d{8}|allowed_callers|response_inclusion)\b/u.test(
+			candidate,
+		) &&
 		!/https?:|sk-|bearer|[\u0000-\u001f<>]/iu.test(candidate);
 	const requestId = nested?.request_id;
 	return {
