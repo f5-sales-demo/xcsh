@@ -65,7 +65,7 @@ import type { SessionObserverRegistry } from "../session-observer-registry";
 import { reviewClipboardAction } from "../utils/clipboard-action";
 import { buildCopyTargets } from "../utils/copy-targets";
 import { reviewExternalUrlAction } from "../utils/open-action";
-import { dashboardPluginReady, runDashboardPluginSetup } from "./dashboard-plugin-setup";
+import { dashboardPluginReadiness, runDashboardPluginSetup } from "./dashboard-plugin-setup";
 import type { LoginRecoveryAction } from "./litellm-login-flow";
 import { commitLiteLLMLogin } from "./litellm-login-transaction";
 import { GOOGLE_VERTEX_LOGIN_MODEL_CHOICE, getLoginRecommendation, type ProviderConnectedResult } from "./login-model";
@@ -604,16 +604,16 @@ export class SelectorController {
 			getProjectDir(),
 			() => this.ctx.ui.terminal?.rows ?? 24,
 			initialTab,
-			plugin => dashboardPluginReady(this.ctx, plugin),
+			plugin => dashboardPluginReadiness(this.ctx, plugin),
 		);
 		this.showSelector(done => {
-			dashboard.onClose = () => {
-				done();
-				void this.ctx.refreshSlashCommandState(undefined, { reloadExtensions: true });
+			dashboard.onClose = done;
+			dashboard.onReloadContributions = async () => {
+				await this.ctx.refreshSlashCommandState(undefined, { reloadExtensions: true });
 			};
-			dashboard.onSetup = async (plugin, signal, progress) => {
+			dashboard.onSetup = async (plugin, signal, progress, probeOnly) => {
 				try {
-					await runDashboardPluginSetup(this.ctx, plugin, signal, progress);
+					return await runDashboardPluginSetup(this.ctx, plugin, signal, progress, undefined, probeOnly);
 				} finally {
 					this.ctx.editorContainer.clear();
 					this.ctx.editorContainer.addChild(dashboard);

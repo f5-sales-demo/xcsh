@@ -85,13 +85,53 @@ function emptyState(initialTab: PluginTabId): PluginDashboardState {
 	};
 }
 
+function readinessAction(plugin: DashboardPlugin): "Finish setup" | "Retry" | undefined {
+	if (!plugin.enabled || plugin.shadowedBy || !plugin.lifecycle?.setupRequired) return;
+	const status = plugin.readiness;
+	if (status?.reason === "unsupported_host" || status?.reason === "permission_denied") return;
+	if (status?.state === "ready") return;
+	if (plugin.lifecycle.readiness?.kind === "integration" && plugin.lifecycle.readiness.action === "verify")
+		return "Retry";
+	if (status?.state === "rate_limited" || status?.reason === "network") return "Retry";
+	if (!status || status.state === "setup_required" || status.state === "degraded") return "Finish setup";
+	return "Retry";
+}
+
+function readinessGuidance(plugin: DashboardPlugin): string | undefined {
+	switch (plugin.readiness?.reason) {
+		case "unsupported_host":
+			return `Use a supported host: ${plugin.lifecycle?.hosts?.join(", ") || "see Details"}.`;
+		case "permission_denied":
+			return "Confirm that the signed-in account has access to the required service.";
+		case "network":
+			return "Check service availability and connectivity, then retry.";
+		case "invalid_configuration":
+			return "Check the configuration shown in Details, then retry.";
+		case "dependency_missing":
+			return `Check prerequisites: ${plugin.lifecycle?.pluginDependencies.join(", ") || plugin.lifecycle?.requirements.join(", ") || "see Details"}.`;
+		case "rate_limited":
+			return plugin.readiness.retryAt
+				? `Retry after ${new Date(plugin.readiness.retryAt).toISOString()}.`
+				: "Wait for the service rate limit to reset, then retry.";
+	}
+}
+
 function pluginStatus(plugin: DashboardPlugin): string {
 	if (!plugin.installed) return "Available";
 	if (!plugin.enabled) return "Disabled";
 	if (plugin.shadowedBy) return "Shadowed";
-	if (plugin.hasUpdate) return "Update available";
-	if (plugin.lifecycle?.setupRequired && !plugin.ready) return "Finish setup";
-	return "Ready";
+	const state = plugin.readiness?.state;
+	if (state !== "ready" && (state || plugin.lifecycle?.setupRequired)) {
+		const label = {
+			setup_required: "Setup required",
+			unavailable: "Unavailable",
+			degraded: "Degraded",
+			rate_limited: "Rate limited",
+			error: "Error",
+		};
+		return state ? label[state] : "Finish setup";
+	}
+	return plugin.hasUpdate ? "Ready · update available" : "Ready";
 }
 
 function hostEffects(plugin: DashboardPlugin) {
@@ -101,10 +141,12 @@ function hostEffects(plugin: DashboardPlugin) {
 }
 
 function primaryAction(plugin: DashboardPlugin): string {
-	if (!plugin.installed)
+	if (!plugin.installed) {
+		if (plugin.lifecycle?.readiness?.kind === "integration" && plugin.lifecycle.readiness.action === "verify")
+			return "Install and check readiness (user scope)";
 		return plugin.lifecycle?.setupRequired ? "Install and set up (user scope)" : "Install (user scope)";
-	if (plugin.enabled && !plugin.shadowedBy && plugin.lifecycle?.setupRequired && !plugin.ready) return "Finish setup";
-	return "Details";
+	}
+	return readinessAction(plugin) ?? "Details";
 }
 
 function reviewIdentity(identity: string): string {
@@ -138,6 +180,7 @@ function validateInstallTarget(plugin: DashboardPlugin, scope: "user" | "project
 			{
 				...plugin,
 				catalogVersion: current.version,
+				catalogLifecycle: current.lifecycle,
 				version: current.version,
 				lifecycle: current.lifecycle,
 				dependencyPlan: resolvePluginDependencyPlan(catalog, name, scope),
@@ -173,7 +216,13 @@ export class PluginDashboard extends Container {
 	#projectScopeAvailable: boolean;
 
 	onClose?: () => void;
-	onSetup?: (plugin: DashboardPlugin, signal: AbortSignal, progress: (message: string) => void) => Promise<void>;
+	onSetup?: (
+		plugin: DashboardPlugin,
+		signal: AbortSignal,
+		progress: (message: string) => void,
+		probeOnly?: boolean,
+	) => Promise<DashboardPlugin["readiness"]>;
+	onReloadContributions?: () => Promise<void>;
 	onRequestRender?: () => void;
 
 	private constructor(
@@ -195,7 +244,7 @@ export class PluginDashboard extends Container {
 		cwd: string,
 		rows: number | (() => number) = () => process.stdout.rows || 24,
 		initialTab: PluginTabId = "all",
-		checkReady?: (plugin: DashboardPlugin) => Promise<boolean>,
+		checkReady?: (plugin: DashboardPlugin) => Promise<DashboardPlugin["readiness"]>,
 	): Promise<PluginDashboard> {
 		const rowProvider = typeof rows === "function" ? rows : () => rows;
 		const projectRegistryPath = (await resolveActiveProjectRegistryPath(cwd)) ?? undefined;
@@ -252,16 +301,22 @@ export class PluginDashboard extends Container {
 		manager: MarketplaceManager,
 		npmManager: PluginManager,
 		setWarning: (warning: string | null) => void,
-		checkReady?: (plugin: DashboardPlugin) => Promise<boolean>,
+		checkReady?: (plugin: DashboardPlugin) => Promise<DashboardPlugin["readiness"]>,
 	): PluginDashboardOperations {
 		const load = async () => {
 			const plugins = await loadAllPlugins(manager, npmManager);
 			if (checkReady)
 				await Promise.all(
 					plugins
-						.filter(p => p.installed && p.enabled && p.lifecycle?.setupRequired && !p.shadowedBy)
+						.filter(
+							p =>
+								p.installed &&
+								p.enabled &&
+								(p.lifecycle?.setupRequired || p.lifecycle?.readiness) &&
+								!p.shadowedBy,
+						)
 						.map(async p => {
-							p.ready = await checkReady(p).catch(() => false);
+							p.readiness = await checkReady(p).catch(() => ({ state: "error", reason: "invalid_response" }));
 						}),
 				);
 			return plugins;
@@ -316,7 +371,14 @@ export class PluginDashboard extends Container {
 				);
 				if (!update || update.from !== plugin.version || update.to !== plugin.updateVersion)
 					throw new StaleActionReviewError();
-				await manager.upgradePlugin(plugin.id, plugin.scope);
+				await manager.upgradePlugin(plugin.id, plugin.scope, {
+					validateCatalog: catalog =>
+						validateInstallTarget(
+							{ ...plugin, lifecycle: plugin.catalogLifecycle ?? plugin.lifecycle },
+							plugin.scope ?? "user",
+							catalog,
+						),
+				});
 			},
 			installRecommended: async plugins => {
 				let installed = 0;
@@ -476,11 +538,25 @@ export class PluginDashboard extends Container {
 		if (!plugin.installed)
 			return ["Install in user scope", ...(this.#projectScopeAvailable ? ["Install in project scope"] : [])];
 		return [
-			...(plugin.enabled && plugin.source === "marketplace" && plugin.lifecycle?.setupRequired
-				? ["Finish setup"]
+			...(readinessAction(plugin) ? [readinessAction(plugin)!] : []),
+			...(plugin.enabled &&
+			!plugin.shadowedBy &&
+			plugin.readiness?.state === "ready" &&
+			plugin.lifecycle?.setupInput?.length
+				? ["Review setup"]
 				: []),
 			plugin.enabled ? "Disable plugin" : "Enable plugin",
 			"Refresh plugin status",
+			...(plugin.catalogVersion &&
+			!this.#state.allPlugins.some(
+				entry => entry.id === plugin.id && entry.installed && entry.scope !== plugin.scope,
+			)
+				? plugin.scope === "project"
+					? ["Install in user scope"]
+					: this.#projectScopeAvailable
+						? ["Install in project scope"]
+						: []
+				: []),
 			...(plugin.hasUpdate && plugin.source === "marketplace" ? ["Upgrade plugin"] : []),
 			`Uninstall from ${pluginScope(plugin)} scope`,
 		];
@@ -521,6 +597,7 @@ export class PluginDashboard extends Container {
 			this.#view = "browse";
 			let match: DashboardPlugin | undefined;
 			try {
+				if (label !== "Setup" && label !== "Readiness check") await this.onReloadContributions?.();
 				const plugins = await this.#operations.load();
 				match = plugins.find(
 					item =>
@@ -586,6 +663,7 @@ export class PluginDashboard extends Container {
 			this.#feedback = { kind: result.failed ? "warning" : "success", message: this.#bulkOutcome(result) };
 			this.#view = "browse";
 			try {
+				await this.onReloadContributions?.();
 				this.#replacePlugins(await this.#operations.load());
 			} catch {
 				// Preserve the reported partial outcome if the follow-up read fails.
@@ -614,13 +692,14 @@ export class PluginDashboard extends Container {
 		const action = this.#detailsActions(plugin)[this.#actionIndex];
 		if (action === "Install in user scope" || action === "Install in project scope") {
 			this.#install(plugin, action === "Install in project scope" ? "project" : "user");
-		} else if (action === "Finish setup") {
-			this.#resumeSetup(plugin);
+		} else if (action === "Finish setup" || action === "Retry" || action === "Review setup") {
+			this.#resumeSetup(plugin, action === "Retry");
 		} else if (action?.startsWith("Uninstall from ")) {
 			this.#view = "remove-confirm";
 			this.#actionIndex = 0;
 		} else if (action === "Refresh plugin status") {
-			void this.#reload(false);
+			if (plugin.enabled && !plugin.shadowedBy && plugin.lifecycle?.setupRequired) this.#resumeSetup(plugin, true);
+			else void this.#reload(false);
 		} else if (action === "Upgrade plugin") {
 			this.#view = "update-review";
 			this.#actionIndex = 0;
@@ -632,7 +711,7 @@ export class PluginDashboard extends Container {
 		}
 	}
 
-	async #setup(plugin: DashboardPlugin): Promise<void> {
+	async #setup(plugin: DashboardPlugin, probeOnly = false): Promise<void> {
 		if (!this.onSetup || !plugin.lifecycle?.setupRequired || !plugin.enabled || plugin.shadowedBy) return;
 		this.#setupAbort = new AbortController();
 		const progress = (message: string) => {
@@ -641,24 +720,32 @@ export class PluginDashboard extends Container {
 		};
 		try {
 			progress(`Checking ${plugin.displayName ?? plugin.name} readiness…`);
-			await this.onSetup(plugin, this.#setupAbort.signal, progress);
-			plugin.ready = true;
-			this.#feedback = { kind: "success", message: `${plugin.displayName ?? plugin.name} is ready.` };
+			plugin.readiness = (await this.onSetup(plugin, this.#setupAbort.signal, progress, probeOnly)) ?? {
+				state: "ready",
+			};
+			this.#feedback =
+				plugin.readiness.state === "ready"
+					? { kind: "success", message: `${plugin.displayName ?? plugin.name} is ready.` }
+					: {
+							kind: "warning",
+							message: [pluginStatus(plugin), plugin.readiness.reason, readinessGuidance(plugin)]
+								.filter(Boolean)
+								.join(" · "),
+						};
 		} catch (error) {
-			plugin.ready = false;
 			this.#feedback = {
 				kind: "warning",
-				message: `Finish setup · ${error instanceof Error ? error.message : String(error)}`,
+				message: `${probeOnly ? "Readiness check" : "Finish setup"} · ${error instanceof Error ? error.message : String(error)}`,
 			};
 		} finally {
 			this.#setupAbort = undefined;
 		}
 	}
 
-	#resumeSetup(plugin: DashboardPlugin) {
+	#resumeSetup(plugin: DashboardPlugin, probeOnly = false) {
 		const key = pluginSelectionKey(plugin);
 		void this.#runOperation(
-			"Setup",
+			probeOnly ? "Readiness check" : "Setup",
 			async () => {
 				const plugins = await this.#operations.load();
 				const current = plugins.find(item => pluginSelectionKey(item) === key);
@@ -679,13 +766,18 @@ export class PluginDashboard extends Container {
 					catalogReviewRevision(current) !== catalogReviewRevision(plugin)
 				)
 					throw new StaleActionReviewError();
-				await this.#setup(current);
+				await this.#setup(current, probeOnly);
 			},
 		);
 	}
 
 	#install(plugin: DashboardPlugin, scope: "user" | "project") {
-		const review = this.#reviewInstall(plugin, scope);
+		const catalogTarget = (row: DashboardPlugin) =>
+			row.installed
+				? { ...row, lifecycle: row.catalogLifecycle ?? row.lifecycle, version: row.catalogVersion }
+				: row;
+		const requested = catalogTarget(plugin);
+		const review = this.#reviewInstall(requested, scope);
 		void this.#runOperation(
 			"Installation",
 			() =>
@@ -693,10 +785,12 @@ export class PluginDashboard extends Container {
 					review,
 					async () => {
 						const plugins = await this.#operations.load();
-						const target = plugins.find(
-							item => !item.installed && pluginSelectionKey(item) === pluginSelectionKey(plugin),
-						);
-						return target ? { target, review: this.#reviewInstall(target, scope) } : undefined;
+						if (plugins.some(item => item.id === plugin.id && item.installed && item.scope === scope))
+							return undefined;
+						const row = plugins.find(item => pluginSelectionKey(item) === pluginSelectionKey(plugin));
+						if (!row) return undefined;
+						const target = catalogTarget(row);
+						return { target, review: this.#reviewInstall(target, scope) };
 					},
 					target => this.#operations.install(target, scope),
 				),
@@ -704,7 +798,8 @@ export class PluginDashboard extends Container {
 			async installed => {
 				if (plugin.catalogVersion && installed.version !== plugin.catalogVersion)
 					throw new StaleActionReviewError();
-				if (catalogReviewRevision(installed) !== catalogReviewRevision(plugin)) throw new StaleActionReviewError();
+				if (catalogReviewRevision(installed) !== catalogReviewRevision(requested))
+					throw new StaleActionReviewError();
 				await this.#setup(installed);
 			},
 			scope,
@@ -732,6 +827,7 @@ export class PluginDashboard extends Container {
 			? "No setup required."
 			: hostEffects(plugin)
 					.map(effect => effect.description)
+					.concat(plugin.lifecycle.setupNotes ?? [])
 					.join(". ") || "Review the installed setup plan.";
 		return {
 			identity: `${pluginSelectionKey(plugin)}\0${scope}`,
@@ -757,6 +853,8 @@ export class PluginDashboard extends Container {
 			revision: JSON.stringify({
 				installed: plugin.version ?? null,
 				available: plugin.updateVersion ?? null,
+				lifecycle: plugin.catalogLifecycle ?? plugin.lifecycle,
+				path: plugin.installPath,
 				enabled: plugin.enabled,
 				dependencyPlan: plugin.dependencyPlan ?? null,
 				dependencyPlanError: plugin.dependencyPlanError ?? null,
@@ -781,14 +879,23 @@ export class PluginDashboard extends Container {
 		return {
 			identity: pluginSelectionKey(plugin),
 			scope: `${pluginScope(plugin)} plugin registry and unreferenced cache`,
-			revision: JSON.stringify({ version: plugin.version ?? null, enabled: plugin.enabled }),
+			revision: JSON.stringify({
+				version: plugin.version ?? null,
+				enabled: plugin.enabled,
+				path: plugin.installPath,
+				effects: hostEffects(plugin),
+				persistentChanges: plugin.lifecycle?.persistentChanges,
+			}),
 			changes: [
 				{ field: "Installed version", before: plugin.version ?? "unknown", after: "Removed" },
 				{ field: "Enabled state", before: plugin.enabled ? "Enabled" : "Disabled", after: "Absent" },
 			],
 			consequence: [
 				"Removes this scoped copy and its unreferenced cache.",
-				...hostEffects(plugin).flatMap(effect => (effect.persists ? [`Remains: ${effect.persists}.`] : [])),
+				...new Set([
+					...hostEffects(plugin).flatMap(effect => (effect.persists ? [`Remains: ${effect.persists}.`] : [])),
+					...(plugin.lifecycle?.persistentChanges ?? []).map(change => `Remains: ${change}.`),
+				]),
 			].join(" "),
 		};
 	}
@@ -831,6 +938,8 @@ export class PluginDashboard extends Container {
 			`Identifier: ${plugin.id}`,
 			`Source: ${plugin.source}${plugin.marketplace ? ` · ${plugin.marketplace}` : ""}`,
 			`Status: ${pluginStatus(plugin)}`,
+			...(plugin.readiness?.reason ? [`Reason: ${plugin.readiness.reason}`] : []),
+			...(readinessGuidance(plugin) ? [readinessGuidance(plugin)!] : []),
 			`Scope: ${pluginScope(plugin)}`,
 			...(plugin.installed && plugin.version ? [`Installed version: ${plugin.version}`] : []),
 			...(plugin.catalogVersion ? [`Catalog version: ${plugin.catalogVersion}`] : []),
@@ -848,8 +957,13 @@ export class PluginDashboard extends Container {
 			...(lifecycle
 				? [
 						`Lifecycle: ${lifecycle.mode}`,
-						`Setup: ${lifecycle.setupRequired ? `required · ${APP_NAME} plugin setup ${marketplacePluginName(plugin)}` : "not required"}`,
+						`Setup: ${lifecycle.setupRequired ? `required · ${APP_NAME} plugin setup ${plugin.id}${plugin.scope ? ` --scope ${plugin.scope}` : ""}` : "not required"}`,
+						`Supported hosts: ${lifecycle.hosts?.join(", ") || "see plugin requirements"}`,
+						...(lifecycle.readiness?.check ? [`Readiness check: ${lifecycle.readiness.check}`] : []),
+						...(lifecycle.setupNotes ?? []),
 						`Requirements: ${lifecycle.requirements.join(", ") || "none"}`,
+						`Required input: ${lifecycle.setupInput?.join(", ") || "none declared"}`,
+						`Persists after uninstall: ${[...(lifecycle.persistentChanges ?? []), ...hostEffects(plugin).flatMap(effect => (effect.persists ? [effect.persists] : []))].join(", ") || "none declared"}`,
 						`Plugin dependencies: ${lifecycle.pluginDependencies.join(", ") || "none"}`,
 						`Collected data: ${lifecycle.collectedData.join(", ") || "none"}`,
 					]
@@ -962,6 +1076,7 @@ export class PluginDashboard extends Container {
 					? [
 							`Enter: ${primaryAction(selected)} · ${selected.displayName || selected.name}${selected.installed ? ` · ${pluginScope(selected)} scope` : ""}`,
 							...hostEffects(selected).map(effect => effect.description),
+							...(readinessGuidance(selected) ? [readinessGuidance(selected)!] : []),
 							...(selected.dependencyPlan?.some(item => item.dependency)
 								? [
 										`Dependencies: ${selected.dependencyPlan
@@ -972,7 +1087,13 @@ export class PluginDashboard extends Container {
 								: []),
 							...(selected.lifecycle?.setupRequired && !hostEffects(selected).length
 								? [
-										selected.installed ? "Check installed setup plan." : "Review setup after installation.",
+										...(selected.lifecycle.setupNotes?.length
+											? selected.lifecycle.setupNotes
+											: [
+													selected.installed
+														? "Check installed setup plan."
+														: "Review setup after installation.",
+												]),
 										...selected.lifecycle.requirements,
 									]
 								: []),
@@ -1172,7 +1293,8 @@ export class PluginDashboard extends Container {
 				if (plugin && !plugin.installed) {
 					if (!this.#live || this.#shownInstall === JSON.stringify(this.#reviewInstall(plugin, "user")))
 						this.#install(plugin, "user");
-				} else if (plugin && primaryAction(plugin) === "Finish setup") this.#resumeSetup(plugin);
+				} else if (plugin && readinessAction(plugin))
+					this.#resumeSetup(plugin, readinessAction(plugin) === "Retry");
 				else this.#openDetails();
 				this.#requestRender();
 			} else if (matchesKey(data, "ctrl+r")) void this.#reload(true);

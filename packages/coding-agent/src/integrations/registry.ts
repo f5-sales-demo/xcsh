@@ -163,12 +163,13 @@ export class IntegrationRegistry {
 			setup: setupPlan,
 			probe: definition.probe.bind(definition),
 		});
+		const registry = this;
 		const handle: IntegrationHandle<T> = Object.freeze({
 			id: definition.id,
 			name: definition.name,
 			plugin: definition.plugin,
 			get setupPlan() {
-				return setupPlan;
+				return registry.#entries.get(definition.id)?.handle === handle ? setupPlan : undefined;
 			},
 			prepareSetup: async (signal?: AbortSignal) => {
 				const revision = ++preparationRevision;

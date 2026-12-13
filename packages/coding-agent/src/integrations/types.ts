@@ -10,7 +10,9 @@ export type IntegrationReason =
 	| "dependency_missing"
 	| "network"
 	| "rate_limited"
-	| "invalid_response";
+	| "invalid_response"
+	| "invalid_configuration"
+	| "unsupported_host";
 
 export interface IntegrationProbeResult<T> {
 	readonly state: IntegrationState;

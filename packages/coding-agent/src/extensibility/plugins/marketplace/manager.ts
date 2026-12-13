@@ -1047,7 +1047,7 @@ export class MarketplaceManager {
 	async upgradePlugin(
 		pluginId: string,
 		scope?: "user" | "project",
-		opts?: { refresh?: boolean },
+		opts?: { refresh?: boolean; validateCatalog?: (catalog: MarketplaceCatalog) => void },
 	): Promise<InstalledPluginEntry> {
 		if (opts?.refresh) await this.refreshMarketplaces();
 		const parsed = parsePluginId(pluginId);
@@ -1083,6 +1083,7 @@ export class MarketplaceManager {
 		return this.installPlugin(parsed.name, parsed.marketplace, {
 			force: true,
 			scope: resolvedScope,
+			validateCatalog: opts?.validateCatalog,
 		});
 	}
 

@@ -83,9 +83,24 @@ export interface PluginSetupEffect {
 	argv: string[];
 	platform?: string;
 	persists?: string;
+	stdin?: "inherit";
+	environment?: string[];
 }
 
+export type PluginReadiness =
+	| { kind: "installation"; check?: string }
+	| { kind: "integration"; id: string; action: "setup" | "verify"; check?: string };
+
 export interface MarketplacePluginLifecycle {
+	/** Optional for catalogs published before the readiness contract. */
+	readiness?: PluginReadiness;
+	hosts?: string[];
+	platforms?: string[];
+	setupInput?: string[];
+	setupNotes?: string[];
+	setupEnvironment?: string[];
+	guidedSetup?: "context_wizard";
+	persistentChanges?: string[];
 	setupEffects?: PluginSetupEffect[];
 	mode: PluginLifecycleMode;
 	integrations: string[];
