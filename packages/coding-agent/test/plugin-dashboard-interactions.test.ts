@@ -303,24 +303,44 @@ describe("PluginDashboard interaction contract", () => {
 		expect(text(dashboard)).toContain("firecrawl is ready.");
 	});
 
-	it("starts destructive removal confirmation on Cancel", () => {
+	it("shows persistent changes and removes the selected scope with one Enter", async () => {
 		const remove = vi.fn(async () => {});
 		const dashboard = create(
-			[plugin({ id: "alpha@catalog", name: "alpha", installed: true, enabled: true, scope: "project" })],
+			[
+				plugin({
+					id: "alpha@catalog",
+					name: "alpha",
+					installed: true,
+					enabled: true,
+					scope: "project",
+					lifecycle: {
+						mode: "on_demand",
+						integrations: [],
+						requirements: [],
+						setupRequired: false,
+						collectedData: [],
+						pluginDependencies: [],
+						persistentChanges: ["Shared CLI installation"],
+					},
+				}),
+			],
 			"all",
 			{ remove },
+			32,
 		);
 		dashboard.handleInput("\r");
-		for (let i = 0; i < 2; i++) dashboard.handleInput("\x1b[B");
-		dashboard.handleInput("\r");
-		expect(text(dashboard)).toContain("Remove alpha?");
-		expect(text(dashboard)).toContain("Cancel removal");
-		dashboard.handleInput("\r");
+		dashboard.handleInput("\x1b[A");
+		expect(text(dashboard)).toContain("Uninstall from project scope");
+		expect(text(dashboard)).toContain("Remains: Shared CLI installation");
 		expect(remove).not.toHaveBeenCalled();
-		expect(text(dashboard)).toContain("Plugin details");
+		dashboard.handleInput("\r");
+		dashboard.handleInput("\r");
+		await Bun.sleep(0);
+		expect(remove).toHaveBeenCalledTimes(1);
+		expect(remove).toHaveBeenCalledWith(expect.objectContaining({ id: "alpha@catalog", scope: "project" }));
 	});
 
-	it("offers only persistent state actions and invokes the matching manager operation", async () => {
+	it("applies the selected enabled state with one Enter", async () => {
 		const setEnabled = vi.fn(async () => {});
 		const dashboard = create(
 			[plugin({ id: "alpha@catalog", name: "alpha", installed: true, enabled: true, scope: "user" })],
@@ -329,19 +349,12 @@ describe("PluginDashboard interaction contract", () => {
 		);
 		dashboard.handleInput("\r");
 		expect(text(dashboard)).toContain("Disable plugin");
-		dashboard.handleInput("\r");
-		expect(setEnabled).not.toHaveBeenCalled();
 		expect(text(dashboard)).toContain("Enabled → Disabled");
-		dashboard.handleInput("\r"); // Initially selected Cancel returns to details.
-		expect(setEnabled).not.toHaveBeenCalled();
-		dashboard.handleInput("\r");
-		dashboard.handleInput("\x1b[B");
 		dashboard.handleInput("\r");
 		await Bun.sleep(0);
 		expect(setEnabled).toHaveBeenCalledWith(expect.objectContaining({ id: "alpha@catalog", scope: "user" }), false);
 	});
-
-	it("rejects an enabled-state review when the installed version changes before confirmation", async () => {
+	it("rejects a stale installed version before toggling", async () => {
 		const item = plugin({
 			id: "alpha@catalog",
 			name: "alpha",
@@ -353,8 +366,6 @@ describe("PluginDashboard interaction contract", () => {
 		const setEnabled = vi.fn(async () => {});
 		const dashboard = create([item], "all", { setEnabled, load: async () => [{ ...item, version: "2.0" }] });
 		dashboard.handleInput("\r");
-		dashboard.handleInput("\r");
-		dashboard.handleInput("\x1b[B");
 		dashboard.handleInput("\r");
 		await Bun.sleep(0);
 		expect(setEnabled).not.toHaveBeenCalled();
@@ -396,8 +407,6 @@ describe("PluginDashboard interaction contract", () => {
 		updater.handleInput("\x1b[B");
 		updater.handleInput("\x1b[B");
 		updater.handleInput("\r");
-		updater.handleInput("\x1b[B");
-		updater.handleInput("\r");
 		await Bun.sleep(0);
 		expect(upgrade).not.toHaveBeenCalled();
 		expect(text(updater)).toContain("changed");
@@ -410,8 +419,6 @@ describe("PluginDashboard interaction contract", () => {
 		remover.handleInput("\r");
 		remover.handleInput("\x1b[B");
 		remover.handleInput("\x1b[B");
-		remover.handleInput("\x1b[B");
-		remover.handleInput("\r");
 		remover.handleInput("\x1b[B");
 		remover.handleInput("\r");
 		await Bun.sleep(0);
@@ -531,7 +538,7 @@ describe("PluginDashboard interaction contract", () => {
 		expect(text(dashboard)).not.toContain("Stale");
 	});
 
-	it("keeps a failed update review available for retry and retains the updated target", async () => {
+	it("keeps a failed upgrade action available for retry and retains the updated target", async () => {
 		const item = plugin({
 			id: "alpha@catalog",
 			name: "alpha",
@@ -554,13 +561,11 @@ describe("PluginDashboard interaction contract", () => {
 		expect(text(dashboard)).toContain("Status: Disabled");
 		dashboard.handleInput("\x1b[B");
 		dashboard.handleInput("\x1b[B");
-		dashboard.handleInput("\r");
 		expect(attempts).toBe(0);
 		expect(text(dashboard)).toContain("Installed version: 1.0.0 → 2.0.0");
-		dashboard.handleInput("\x1b[B");
 		dashboard.handleInput("\r");
 		await Bun.sleep(0);
-		expect(text(dashboard)).toContain("Review update");
+		expect(text(dashboard)).toContain("Plugin details");
 		expect(text(dashboard)).toContain("offline");
 		dashboard.handleInput("\r");
 		await Bun.sleep(0);
@@ -603,7 +608,7 @@ describe("PluginDashboard interaction contract", () => {
 		dashboard.handleInput("\x1b[B");
 		dashboard.handleInput("\r");
 		expect(text(dashboard)).toContain("without launching authentication");
-		dashboard.handleInput("\x1b[B");
+		expect(text(dashboard)).not.toContain("Cancel setup");
 		dashboard.handleInput("\r");
 		await Bun.sleep(0);
 		const rendered = text(dashboard);

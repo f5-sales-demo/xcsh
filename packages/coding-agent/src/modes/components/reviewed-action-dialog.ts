@@ -20,6 +20,7 @@ export interface ReviewedAction<T> {
 	resolve(): Promise<{ review: ActionReview; target: T } | undefined>;
 	execute(target: T, signal: AbortSignal): Promise<void>;
 	cancellable?: boolean;
+	primaryAction?: string;
 }
 
 /** An adapter throws this only after it has stopped and accounted for its partial effects. */
@@ -58,6 +59,9 @@ export class ReviewedActionDialog<T> extends Container {
 			]),
 		].flatMap(line => (line ? wrapTextWithAnsi(line, inner) : []));
 		const capacity = Math.max(1, this.rows() - 12);
+		const actions = this.action.primaryAction
+			? [this.#executed ? "Retry setup" : this.action.primaryAction]
+			: [this.#executed ? "Close unresolved result" : "Cancel", this.#executed ? "Retry change" : "Confirm change"];
 		const keys = getKeybindings();
 		const interruptHint = keys.getDefinition("app.interrupt")
 			? formatKeyHints(keys.getKeys("app.interrupt"))
@@ -77,10 +81,7 @@ export class ReviewedActionDialog<T> extends Container {
 								: "Operation in progress…",
 						),
 					]
-				: [
-						this.#executed ? "Close unresolved result" : "Cancel",
-						this.#executed ? "Retry change" : "Confirm change",
-					].map((label, index) => selectorRow([label], [inner - 2], index === this.#selected)),
+				: actions.map((label, index) => selectorRow([label], [inner - 2], index === this.#selected)),
 			details.slice(this.#offset, this.#offset + capacity),
 			[
 				...(details.length > capacity
@@ -94,7 +95,9 @@ export class ReviewedActionDialog<T> extends Container {
 						]
 					: [
 							selectorNavigationHint("confirm"),
-							selectorCancelHint(this.#executed ? "close unresolved result" : "cancel"),
+							selectorCancelHint(
+								this.action.primaryAction ? "back" : this.#executed ? "close unresolved result" : "cancel",
+							),
 						]),
 			],
 			{ selectedBodyIndex: this.#selected },
@@ -163,10 +166,13 @@ export class ReviewedActionDialog<T> extends Container {
 			}
 			return;
 		}
-		if (matchesSelectorKey(data, "cancel") || (matchesSelectorKey(data, "confirm") && this.#selected === 0)) {
+		if (
+			matchesSelectorKey(data, "cancel") ||
+			(!this.action.primaryAction && matchesSelectorKey(data, "confirm") && this.#selected === 0)
+		) {
 			this.#closed = true;
 			this.done(this.#executed ? "unresolved" : "cancelled");
-		} else if (matchesSelectorKey(data, "up") || matchesSelectorKey(data, "down"))
+		} else if (!this.action.primaryAction && (matchesSelectorKey(data, "up") || matchesSelectorKey(data, "down")))
 			this.#selected = 1 - this.#selected;
 		else if (matchesSelectorKey(data, "confirm")) void this.#execute();
 	}
