@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AuthStorage } from "@f5-sales-demo/pi-ai";
 import { getAgentDbPath, getAgentDir, setAgentDir } from "@f5-sales-demo/pi-utils";
+import { parseCommandArgv } from "@f5-sales-demo/pi-utils/cli";
 import { parseSearchArgs, runSearchCommand } from "../src/cli/web-search-cli";
 import Search from "../src/commands/web-search";
 
@@ -30,6 +31,75 @@ describe("web search CLI selection", () => {
 		expect(Search.flags).toHaveProperty("mode");
 		expect(Search.flags).toHaveProperty("search-model");
 	});
+	it("parses repeatable hosted search controls on both command names", () => {
+		for (const command of ["q", "web-search"]) {
+			const args = parseSearchArgs([
+				command,
+				"--allow-domain",
+				"docs.example",
+				"--block-domain",
+				"spam.example",
+				"--search-content-type",
+				"image",
+				"--search-content-type",
+				"text",
+				"--image-max-results",
+				"3",
+				"--no-image-caption",
+				"--no-location-default",
+				"--anthropic-tool-version",
+				"20260318",
+				"--anthropic-response-inclusion",
+				"excluded",
+				"bridge images",
+			]);
+			expect(args).toMatchObject({
+				allowedDomains: ["docs.example"],
+				blockedDomains: ["spam.example"],
+				searchContentTypes: ["image", "text"],
+				imageMaxResults: 3,
+				imageCaption: false,
+				noLocationDefault: true,
+				anthropicToolVersion: "20260318",
+				anthropicResponseInclusion: "excluded",
+			});
+		}
+		for (const flag of [
+			"allow-domain",
+			"block-domain",
+			"search-content-type",
+			"image-max-results",
+			"anthropic-tool-version",
+			"anthropic-response-inclusion",
+			"no-location-default",
+		]) {
+			expect(Search.flags).toHaveProperty(flag);
+		}
+	});
+	it("parses the real command's repeatable flags without merging values into the query", () => {
+		const parsed = parseCommandArgv(
+			[
+				"--allow-domain",
+				"docs.example",
+				"--allow-domain",
+				"api.example",
+				"--search-content-type",
+				"image",
+				"--search-content-type",
+				"text",
+				"--image-caption",
+				"--location-country",
+				"CA",
+				"bridge photos",
+			],
+			Search,
+		);
+		expect(parsed.flags["allow-domain"]).toEqual(["docs.example", "api.example"]);
+		expect(parsed.flags["search-content-type"]).toEqual(["image", "text"]);
+		expect(parsed.flags["image-caption"]).toBe(true);
+		expect(parsed.flags["location-country"]).toBe("CA");
+		expect(parsed.args.query).toEqual(["bridge photos"]);
+	});
 });
 
 it("accepts every implemented search adapter through the real settings schema", async () => {
@@ -41,6 +111,14 @@ it("accepts every implemented search adapter through the real settings schema", 
 	}
 	const settings = Settings.isolated({ "providers.webSearch": "openai" });
 	expect(settings.get("providers.webSearch")).toBe("openai");
+	const anthroSettings = Settings.isolated({
+		"web_search.anthropic.tool_version": "20260318",
+		"web_search.anthropic.dynamic_filtering": true,
+		"web_search.anthropic.response_inclusion": "excluded",
+	});
+	expect(anthroSettings.get("web_search.anthropic.tool_version")).toBe("20260318");
+	expect(anthroSettings.get("web_search.anthropic.dynamic_filtering")).toBe(true);
+	expect(anthroSettings.get("web_search.anthropic.response_inclusion")).toBe("excluded");
 });
 
 it("loads saved Abliteration credentials and discovers the requested search route on a cold start", async () => {
