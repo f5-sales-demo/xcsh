@@ -255,19 +255,19 @@ describe("searchAnthropic headers", () => {
 		expect(capturedRequest?.body?.tools).toEqual([{ type: "web_search_20250305", name: "web_search", max_uses: 8 }]);
 	});
 
-	it("sends both allowed_domains and blocked_domains together", async () => {
+	it("rejects simultaneous allowed_domains and blocked_domains before dispatch", async () => {
 		process.env.ANTHROPIC_SEARCH_API_KEY = "sk-ant-api-test";
 		using _hook = mockFetch(makeAnthropicResponse());
 
-		await searchAnthropic({
-			query: "test query",
-			allowed_domains: ["docs.example.com"],
-			blocked_domains: ["spam.com"],
-		});
+		await expect(
+			searchAnthropic({
+				query: "test query",
+				allowed_domains: ["docs.example.com"],
+				blocked_domains: ["spam.com"],
+			}),
+		).rejects.toThrow("either allowed_domains or blocked_domains");
 
-		const tool = (capturedRequest?.body?.tools as any[])?.[0];
-		expect(tool?.allowed_domains).toEqual(["docs.example.com"]);
-		expect(tool?.blocked_domains).toEqual(["spam.com"]);
+		expect(capturedRequest).toBeNull();
 	});
 
 	it("does not send allowed_domains when array is empty", async () => {

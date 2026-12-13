@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import { sanitizeText } from "@f5-sales-demo/pi-natives";
-import { visibleWidth } from "@f5-sales-demo/pi-tui";
+import { setTerminalHyperlinks, TERMINAL, visibleWidth } from "@f5-sales-demo/pi-tui";
 import { _resetSettingsForTest, Settings } from "../../src/config/settings";
 import { getThemeByName } from "../../src/modes/theme/theme";
 import { renderSearchCall, renderSearchResult, type SearchRenderDetails } from "../../src/web/search/render";
@@ -299,6 +299,39 @@ describe("web search provider and mode evidence", () => {
 		expect(expanded).toContain("request-evidence");
 		expect(expanded).toContain("Date guidance · past year (best effort)");
 	});
+});
+
+it("expands image metadata and clickable web citations without fetching assets", async () => {
+	const originalHyperlinks = TERMINAL.hyperlinks;
+	setTerminalHyperlinks(true);
+	try {
+		const theme = await getThemeByName("xcsh-dark");
+		const response = makeSearchResponse({
+			provider: "openai",
+			images: [
+				{
+					imageUrl: "https://images.example/bridge.jpg",
+					sourceUrl: "https://example.com/gallery",
+					thumbnailUrl: "https://images.example/thumb.jpg",
+					caption: "Bridge at dusk",
+					width: 1200,
+					height: 800,
+				},
+			],
+			citations: [{ title: "Official", url: "https://example.com/citation", citedText: "Quoted detail" }],
+		});
+		const rendered = renderSearchResult(makeResult(response), { expanded: true, isPartial: false }, theme!)
+			.render(160)
+			.join("\n");
+		expect(rendered).toContain("Bridge at dusk");
+		expect(rendered).toContain("1200 × 800");
+		expect(rendered).toContain("https://images.example/bridge.jpg");
+		expect(rendered).toContain("https://example.com/citation");
+		expect(rendered).toContain("\x1b]8;;https://images.example/bridge.jpg");
+		expect(rendered).toContain("\x1b]8;;https://example.com/citation");
+	} finally {
+		setTerminalHyperlinks(originalHyperlinks);
+	}
 });
 
 it("keeps partial search evidence visible on error expansion", async () => {

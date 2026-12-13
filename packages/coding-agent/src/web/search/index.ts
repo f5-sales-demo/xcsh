@@ -86,6 +86,21 @@ export const webSearchSchema = Type.Object({
 				"Maximum provider tool actions per request. OpenAI counts searches, page opens, and find-in-page actions. Set only when a provider-level budget was requested.",
 		}),
 	),
+	search_context_size: Type.Optional(StringEnum(["low", "medium", "high"])),
+	return_token_budget: Type.Optional(StringEnum(["default", "unlimited"])),
+	search_content_types: Type.Optional(Type.Array(StringEnum(["text", "image"]), { minItems: 1 })),
+	image_settings: Type.Optional(
+		Type.Object({
+			max_results: Type.Optional(Type.Number({ description: "Positive image result cap" })),
+			caption: Type.Optional(Type.Boolean({ description: "Request image captions when available" })),
+		}),
+	),
+	no_location_default: Type.Optional(
+		Type.Boolean({ description: "Send an explicit empty OpenAI approximate location" }),
+	),
+	anthropic_tool_version: Type.Optional(StringEnum(["20250305", "20260209", "20260318"])),
+	anthropic_dynamic_filtering: Type.Optional(Type.Boolean()),
+	anthropic_response_inclusion: Type.Optional(StringEnum(["full", "excluded"])),
 	user_location: Type.Optional(
 		Type.Union([
 			Type.Object(
@@ -106,21 +121,51 @@ export const webSearchSchema = Type.Object({
 	),
 });
 
-const openAIWebSearchSchema = Type.Omit(webSearchSchema, ["blocked_domains", "num_search_results"]);
+const openAIWebSearchSchema = Type.Omit(webSearchSchema, [
+	"num_search_results",
+	"anthropic_tool_version",
+	"anthropic_dynamic_filtering",
+	"anthropic_response_inclusion",
+]);
 const openAIReasoningWebSearchSchema = Type.Omit(openAIWebSearchSchema, ["temperature"]);
+const openAINonReasoningWebSearchSchema = Type.Omit(openAIWebSearchSchema, ["return_token_budget"]);
+const anthropicWebSearchSchema = Type.Omit(webSearchSchema, [
+	"search_context_size",
+	"return_token_budget",
+	"search_content_types",
+	"image_settings",
+	"no_location_default",
+]);
+const genericWebSearchSchema = Type.Omit(webSearchSchema, [
+	"search_context_size",
+	"return_token_budget",
+	"search_content_types",
+	"image_settings",
+	"no_location_default",
+	"anthropic_tool_version",
+	"anthropic_dynamic_filtering",
+	"anthropic_response_inclusion",
+]);
 
-type SearchToolSchema = typeof webSearchSchema | typeof openAIWebSearchSchema | typeof openAIReasoningWebSearchSchema;
+type SearchToolSchema =
+	| typeof webSearchSchema
+	| typeof openAIWebSearchSchema
+	| typeof openAIReasoningWebSearchSchema
+	| typeof openAINonReasoningWebSearchSchema
+	| typeof anthropicWebSearchSchema
+	| typeof genericWebSearchSchema;
 
 function searchToolSchema(session: SearchSessionContext | undefined): SearchToolSchema {
 	try {
 		const selection = getSearchSelection(session);
 		if (selection.provider === "openai") {
-			return selection.model?.reasoning ? openAIReasoningWebSearchSchema : openAIWebSearchSchema;
+			return selection.model?.reasoning ? openAIReasoningWebSearchSchema : openAINonReasoningWebSearchSchema;
 		}
+		if (selection.provider === "anthropic") return anthropicWebSearchSchema;
 	} catch {
 		// The execution path reports unavailable or invalid search configuration.
 	}
-	return webSearchSchema;
+	return genericWebSearchSchema;
 }
 
 export type SearchToolParams = WebSearchInputParams;
@@ -155,11 +200,21 @@ function formatForLLM(response: SearchResponse): string {
 	}
 
 	for (const [i, src] of response.sources.entries()) {
-		const age = formatAge(src.ageSeconds) || src.publishedDate;
-		const agePart = age ? ` (${age})` : "";
+		const age = formatAge(src.ageSeconds) || src.lastUpdated || src.publishedDate;
+		const agePart = age ? ` (${src.lastUpdated ? `last updated ${age}` : age})` : "";
 		parts.push(`[${i + 1}] ${src.title}${agePart}\n    ${src.url}`);
 		if (src.snippet) {
 			parts.push(`    ${truncateText(src.snippet, 240)}`);
+		}
+	}
+	if (response.images?.length) {
+		parts.push("\n## Images");
+		parts.push(formatCount("image", response.images.length));
+		for (const [i, item] of response.images.entries()) {
+			parts.push(`[${i + 1}] ${item.caption || "Image"}\n    ${item.imageUrl}`);
+			if (item.sourceUrl) parts.push(`    Source: ${item.sourceUrl}`);
+			if (item.thumbnailUrl) parts.push(`    Thumbnail: ${item.thumbnailUrl}`);
+			if (item.width || item.height) parts.push(`    Dimensions: ${item.width ?? "?"} × ${item.height ?? "?"}`);
 		}
 	}
 
@@ -201,6 +256,11 @@ async function executeSearch(
 	session?: SearchSessionContext,
 ): Promise<{ content: Array<{ type: "text"; text: string }>; details: SearchRenderDetails; isError?: boolean }> {
 	signal?.throwIfAborted();
+	const explicitEmptyLocation =
+		params.user_location?.type === "approximate" &&
+		Object.values(params.user_location).every(
+			value => value === "approximate" || value === null || value === "" || value === undefined,
+		);
 	params = { ...params, user_location: normalizeUserLocation(params.user_location) };
 	const validation = validateWebSearchParams(params);
 	let execution: Awaited<ReturnType<typeof resolveSearchExecution>> | undefined;
@@ -216,8 +276,24 @@ async function executeSearch(
 				`${provider.label} is not configured. Configure this adapter or choose another explicitly.`,
 			);
 		dateGuidance = origin === "tool" && provider.id === "openai" ? params.recency : undefined;
+		const openAIOptions =
+			params.search_context_size !== undefined ||
+			params.return_token_budget !== undefined ||
+			params.search_content_types !== undefined ||
+			params.image_settings !== undefined ||
+			params.no_location_default === true ||
+			(provider.id === "openai" && explicitEmptyLocation);
+		const anthropicOptions =
+			params.anthropic_tool_version !== undefined ||
+			params.anthropic_dynamic_filtering !== undefined ||
+			params.anthropic_response_inclusion !== undefined;
 		if (execution.hosted) {
-			if (provider.id !== "anthropic" && provider.id !== "abliteration" && params.blocked_domains?.length)
+			if (
+				provider.id !== "anthropic" &&
+				provider.id !== "abliteration" &&
+				provider.id !== "openai" &&
+				params.blocked_domains?.length
+			)
 				throw new SearchProviderError(
 					provider.id,
 					`${provider.label} does not support blocked_domains. Use allowed_domains or include constraints in the query.`,
@@ -237,6 +313,31 @@ async function executeSearch(
 					provider.id,
 					"Anthropic supports either allowed_domains or blocked_domains in one request.",
 				);
+			if (provider.id === "openai" && params.allowed_domains?.length && params.blocked_domains?.length)
+				throw new SearchProviderError(
+					provider.id,
+					"OpenAI supports either allowed_domains or blocked_domains in one request.",
+				);
+			if (provider.id !== "openai" && openAIOptions)
+				throw new SearchProviderError(
+					provider.id,
+					`${provider.label} does not support OpenAI image, context, token-budget or location-default controls.`,
+				);
+			if (provider.id !== "anthropic" && anthropicOptions)
+				throw new SearchProviderError(
+					provider.id,
+					`${provider.label} does not support Anthropic tool-version controls.`,
+				);
+			if (provider.id === "openai" && params.return_token_budget !== undefined && !execution.hosted.model.reasoning)
+				throw new SearchProviderError(
+					provider.id,
+					"return_token_budget requires an OpenAI reasoning search model.",
+				);
+			if (provider.id === "openai" && params.no_location_default && params.user_location)
+				throw new SearchProviderError(
+					provider.id,
+					"no_location_default cannot be combined with a populated user_location.",
+				);
 			if (
 				provider.id === "codex" &&
 				(params.max_uses !== undefined || params.max_tokens !== undefined || params.temperature !== undefined)
@@ -254,7 +355,9 @@ async function executeSearch(
 			params.allowed_domains?.length ||
 			params.blocked_domains?.length ||
 			params.user_location ||
-			params.max_uses !== undefined
+			params.max_uses !== undefined ||
+			openAIOptions ||
+			anthropicOptions
 		) {
 			throw new SearchProviderError(
 				provider.id,
@@ -283,6 +386,17 @@ async function executeSearch(
 			blockedDomains: params.blocked_domains,
 			maxUses: params.max_uses,
 			userLocation: params.user_location as WebSearchUserLocation | undefined,
+			noLocationDefault: params.no_location_default || explicitEmptyLocation,
+			searchContextSize: params.search_context_size,
+			returnTokenBudget: params.return_token_budget,
+			searchContentTypes: params.search_content_types,
+			imageSettings: params.image_settings,
+			anthropicToolVersion:
+				params.anthropic_tool_version ?? session?.settings?.get("web_search.anthropic.tool_version"),
+			anthropicDynamicFiltering:
+				params.anthropic_dynamic_filtering ?? session?.settings?.get("web_search.anthropic.dynamic_filtering"),
+			anthropicResponseInclusion:
+				params.anthropic_response_inclusion ?? session?.settings?.get("web_search.anthropic.response_inclusion"),
 			context: execution.hosted,
 			session,
 			mode: execution.mode,
@@ -312,12 +426,13 @@ async function executeSearch(
 			response.authMode ??= execution.hosted?.authMode;
 		}
 		if (searchStart !== undefined) response.durationMs = performance.now() - searchStart;
-		if (dateGuidance && response.sources.length) response.dateGuidance = dateGuidance;
+		const hasPartial = response.sources.length > 0 || Boolean(response.images?.length || response.citations?.length);
+		if (dateGuidance && hasPartial) response.dateGuidance = dateGuidance;
 		return {
 			content: [
 				{
 					type: "text",
-					text: `Error: ${message}${response.sources.length ? `\n\nPartial results:\n${formatForLLM(response)}` : ""}`,
+					text: `Error: ${message}${hasPartial ? `\n\nPartial results:\n${formatForLLM(response)}` : ""}`,
 				},
 			],
 			isError: true,

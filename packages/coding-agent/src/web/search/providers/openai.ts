@@ -8,19 +8,31 @@ export async function searchOpenAIResponses(params: SearchParams): Promise<Searc
 	const context = params.context;
 	if (!context) throw new SearchProviderError("openai", "OpenAI search requires the session model registry.");
 	const model = context.model;
-	if (params.blockedDomains?.length)
-		throw new SearchProviderError("openai", "OpenAI does not support blocked_domains.");
+	if (params.allowedDomains?.length && params.blockedDomains?.length)
+		throw new SearchProviderError(
+			"openai",
+			"OpenAI supports either allowed_domains or blocked_domains in one request.",
+		);
 	const tool: WebSearchTool = { type: "web_search", external_web_access: params.mode !== "cached" };
-	if (params.allowedDomains?.length || params.blockedDomains?.length)
+	if (params.allowedDomains?.length || params.blockedDomains?.length) {
 		tool.filters = { allowed_domains: params.allowedDomains };
-	if (params.userLocation) tool.user_location = params.userLocation;
+		if (params.blockedDomains?.length) Object.assign(tool.filters, { blocked_domains: params.blockedDomains });
+	}
+	if (params.userLocation || params.noLocationDefault)
+		tool.user_location = params.userLocation ?? { type: "approximate" };
+	if (params.searchContextSize) tool.search_context_size = params.searchContextSize;
+	if (params.returnTokenBudget) Object.assign(tool, { return_token_budget: params.returnTokenBudget });
+	if (params.searchContentTypes) Object.assign(tool, { search_content_types: params.searchContentTypes });
+	if (params.imageSettings) Object.assign(tool, { image_settings: params.imageSettings });
 	const body: ResponseCreateParamsNonStreaming = {
 		model: model.id,
 		instructions: params.systemPrompt,
 		input: params.query,
 		tools: [tool],
 		tool_choice: "required",
-		include: ["web_search_call.action.sources"],
+		include: (params.searchContentTypes?.includes("image")
+			? ["web_search_call.action.sources", "web_search_call.results"]
+			: ["web_search_call.action.sources"]) as ResponseCreateParamsNonStreaming["include"],
 		store: false,
 		reasoning: context.reasoning,
 		max_output_tokens: params.maxOutputTokens,

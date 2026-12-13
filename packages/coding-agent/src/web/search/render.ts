@@ -20,7 +20,7 @@ import {
 	truncateToWidth,
 } from "../../tools/render-utils";
 import { renderStatusLine, renderTreeList } from "../../tui";
-import { urlHyperlink } from "../../tui/hyperlink";
+import { safeRecoveryUrl, urlHyperlink } from "../../tui/hyperlink";
 import { CachedOutputBlock } from "../../tui/output-block";
 import { getSearchProvider } from "./provider";
 import type { SearchCitation, SearchResponse, SearchSource } from "./types";
@@ -51,10 +51,12 @@ function groupSources(sources: SearchSource[], citations: SearchCitation[]): Sou
 	const groups: SourceGroup[] = [];
 	const byUrl = new Map<string, SourceGroup>();
 	const getGroup = (title: string, url: string): SourceGroup => {
-		const key = /^https?:\/\//i.test(url) ? url : undefined;
+		const displayUrl = typeof url === "string" ? cleanInline(url) : "";
+		const key = safeRecoveryUrl(displayUrl);
 		let group = key ? byUrl.get(key) : undefined;
 		if (!group) {
-			group = { title: title || url || "Untitled", url, snippets: [], citations: [] };
+			const displayTitle = typeof title === "string" && title.trim() ? title : displayUrl || "Untitled";
+			group = { title: cleanInline(displayTitle), url: displayUrl, snippets: [], citations: [] };
 			groups.push(group);
 			if (key) byUrl.set(key, group);
 		}
@@ -63,14 +65,27 @@ function groupSources(sources: SearchSource[], citations: SearchCitation[]): Sou
 	for (const source of sources) {
 		const group = getGroup(source.title, source.url);
 		group.source ??= source;
-		if (source.snippet?.trim() && !group.snippets.includes(source.snippet.trim()))
-			group.snippets.push(source.snippet.trim());
+		const snippet = typeof source.snippet === "string" ? cleanInline(source.snippet) : "";
+		if (snippet && !group.snippets.includes(snippet)) group.snippets.push(snippet);
 	}
 	for (const [index, citation] of citations.entries()) {
 		const group = getGroup(citation.title, citation.url);
-		group.citations.push({ reference: index + 1, text: citation.citedText?.trim() ?? "" });
+		group.citations.push({
+			reference: index + 1,
+			text: typeof citation.citedText === "string" ? cleanInline(citation.citedText) : "",
+		});
 	}
 	return groups;
+}
+
+function cleanInline(value: string): string {
+	return value.replace(/[\u0000-\u001f\u007f-\u009f]/gu, " ").trim();
+}
+
+function webLink(url: string, theme: Theme): string {
+	const display = theme.fg("mdLinkUrl", cleanInline(url));
+	const safe = safeRecoveryUrl(url);
+	return safe ? urlHyperlink(safe, display) : display;
 }
 
 function renderFallbackText(contentText: string, expanded: boolean, theme: Theme): Component {
@@ -136,7 +151,12 @@ export function renderSearchResult(
 		const errorText = new Text(theme.fg("error", `Error: ${details.error}`), 0, 0);
 		if (
 			!options.expanded ||
-			!(details.response.sources.length || details.response.citations?.length || details.response.answer)
+			!(
+				details.response.sources.length ||
+				details.response.images?.length ||
+				details.response.citations?.length ||
+				details.response.answer
+			)
 		)
 			return errorText;
 		const partial = renderSearchResult(
@@ -194,6 +214,8 @@ export function renderSearchResult(
 	const sourceGroups = groupSources(sources, citations);
 	const sourceCount = sourceGroups.length;
 	const citationCount = citations.length;
+	const images = Array.isArray(response.images) ? response.images : [];
+	const imageCount = images.length;
 	const provider = response.provider;
 
 	// Get answer text
@@ -205,7 +227,11 @@ export function renderSearchResult(
 		{
 			title: "Web Search",
 			description: `${providerLabel} · ${response.mode ?? "live"}`,
-			meta: [formatCount("source", sourceCount), ...(citationCount ? [formatCount("citation", citationCount)] : [])],
+			meta: [
+				formatCount("source", sourceCount),
+				...(citationCount ? [formatCount("citation", citationCount)] : []),
+				...(imageCount ? [formatCount("image", imageCount)] : []),
+			],
 		},
 		theme,
 	);
@@ -269,8 +295,11 @@ export function renderSearchResult(
 						const src = group.source;
 						const domain = url ? getDomain(url) : "";
 						const title = group.title.trim() === url ? domain || "Source" : group.title;
-						const age =
-							formatAge(src?.ageSeconds) || (typeof src?.publishedDate === "string" ? src.publishedDate : "");
+						const ageValue =
+							formatAge(src?.ageSeconds) ||
+							src?.lastUpdated ||
+							(typeof src?.publishedDate === "string" ? src.publishedDate : "");
+						const age = src?.lastUpdated ? `Updated ${ageValue}` : ageValue;
 						const metaParts: string[] = [];
 						if (domain && title !== domain) metaParts.push(theme.fg("dim", `(${domain})`));
 						if (typeof src?.author === "string" && src.author.trim())
@@ -293,13 +322,47 @@ export function renderSearchResult(
 							srcLines.push(
 								theme.fg("muted", `Citation ${citation.reference}${citation.text ? `: ${citation.text}` : ""}`),
 							);
-						if (url) srcLines.push(theme.fg("mdLinkUrl", urlHyperlink(url, url)));
+						if (url) srcLines.push(webLink(url, theme));
 						return srcLines;
 					},
 				},
 				theme,
 			);
+			const imageTree = expanded
+				? renderTreeList(
+						{
+							items: images,
+							viewportWidth: Math.max(1, width - 3),
+							expanded: true,
+							maxCollapsed: images.length,
+							itemType: "image",
+							renderItem: item => {
+								const dimensions =
+									item.width && item.height
+										? `${item.width} × ${item.height}`
+										: item.width
+											? `width ${item.width}`
+											: item.height
+												? `height ${item.height}`
+												: "";
+								return [
+									theme.fg("contentAccent", cleanInline(item.caption || "Image result")) +
+										(dimensions ? ` ${theme.fg("muted", dimensions)}` : ""),
+									webLink(item.imageUrl, theme),
+									...(item.sourceUrl
+										? [`${theme.fg("muted", "Source:")} ${webLink(item.sourceUrl, theme)}`]
+										: []),
+									...(item.thumbnailUrl
+										? [`${theme.fg("muted", "Thumbnail:")} ${webLink(item.thumbnailUrl, theme)}`]
+										: []),
+								];
+							},
+						},
+						theme,
+					)
+				: [];
 
+			const answerState = sourceCount > 0 || imageCount > 0 ? "success" : "warning";
 			const answerTree = new Markdown(
 				answerPreview || "No answer text returned",
 				0,
@@ -317,7 +380,7 @@ export function renderSearchResult(
 			return outputBlock.render(
 				{
 					header,
-					state: sourceCount > 0 ? "success" : "warning",
+					state: answerState,
 					sections: [
 						...(queryPreview
 							? [
@@ -336,6 +399,9 @@ export function renderSearchResult(
 							lines: sourceTree.length > 0 ? sourceTree : [theme.fg("muted", "No sources returned")],
 							structured: true,
 						},
+						...(imageCount
+							? [{ label: theme.fg("toolTitle", "Images"), lines: imageTree, structured: true }]
+							: []),
 						{ label: theme.fg("toolTitle", "Metadata"), lines: allMetaLines },
 					],
 					width,

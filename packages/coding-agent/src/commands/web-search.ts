@@ -1,7 +1,7 @@
 /**
  * Test web search providers.
  */
-import { Args, Command, Flags } from "@f5-sales-demo/pi-utils/cli";
+import { Args, CliUsageError, Command, Flags } from "@f5-sales-demo/pi-utils/cli";
 import { runSearchCommand, type SearchCommandArgs } from "../cli/web-search-cli";
 import { SEARCH_PROVIDER_ORDER } from "../web/search/provider";
 
@@ -26,12 +26,49 @@ export default class Search extends Command {
 		"no-synthesize": Flags.boolean({ description: "Skip synthesis step (raw search only)" }),
 		mode: Flags.string({ description: "Search access mode", options: ["disabled", "cached", "indexed", "live"] }),
 		"search-model": Flags.string({ description: "Registered provider/model override for search" }),
+		"allow-domain": Flags.string({ description: "Allow search results from a domain", multiple: true }),
+		"block-domain": Flags.string({ description: "Block search results from a domain", multiple: true }),
+		"max-uses": Flags.string({ description: "Maximum hosted search tool actions" }),
+		"location-city": Flags.string({ description: "Approximate search city" }),
+		"location-region": Flags.string({ description: "Approximate search region" }),
+		"location-country": Flags.string({ description: "Approximate search country (ISO alpha-2)" }),
+		"location-timezone": Flags.string({ description: "Approximate search timezone" }),
+		"no-location-default": Flags.boolean({ description: "Suppress OpenAI's default approximate location" }),
+		"search-context-size": Flags.string({
+			description: "OpenAI search context size",
+			options: ["low", "medium", "high"],
+		}),
+		"return-token-budget": Flags.string({
+			description: "OpenAI reasoning search returned-token budget",
+			options: ["default", "unlimited"],
+		}),
+		"search-content-type": Flags.string({
+			description: "OpenAI search content type",
+			options: ["text", "image"],
+			multiple: true,
+		}),
+		"image-max-results": Flags.string({ description: "Maximum OpenAI image results" }),
+		"image-caption": Flags.boolean({ description: "Request OpenAI image captions" }),
+		"no-image-caption": Flags.boolean({ description: "Do not request OpenAI image captions" }),
+		"anthropic-tool-version": Flags.string({
+			description: "Anthropic web search tool version",
+			options: ["20250305", "20260209", "20260318"],
+		}),
+		"anthropic-dynamic-filtering": Flags.boolean({
+			description: "Enable Anthropic code-execution dynamic filtering",
+		}),
+		"anthropic-response-inclusion": Flags.string({
+			description: "Anthropic 20260318 result inclusion",
+			options: ["full", "excluded"],
+		}),
 		model: Flags.string({ description: "Model for synthesis (default: active model configuration)" }),
 	};
 
 	async run(): Promise<void> {
 		const { args, flags } = await this.parse(Search);
 		const query = Array.isArray(args.query) ? args.query.join(" ") : (args.query ?? "");
+		if (flags["image-caption"] && flags["no-image-caption"])
+			throw new CliUsageError("Choose either --image-caption or --no-image-caption.");
 
 		const cmd: SearchCommandArgs = {
 			query,
@@ -40,6 +77,24 @@ export default class Search extends Command {
 			searchModel: flags["search-model"],
 			recency: flags.recency as SearchCommandArgs["recency"],
 			limit: flags.limit,
+			maxUses: flags["max-uses"] === undefined ? undefined : Number(flags["max-uses"]),
+			allowedDomains: flags["allow-domain"],
+			blockedDomains: flags["block-domain"],
+			locationCity: flags["location-city"],
+			locationRegion: flags["location-region"],
+			locationCountry: flags["location-country"],
+			locationTimezone: flags["location-timezone"],
+			noLocationDefault: flags["no-location-default"],
+			searchContextSize: flags["search-context-size"] as SearchCommandArgs["searchContextSize"],
+			returnTokenBudget: flags["return-token-budget"] as SearchCommandArgs["returnTokenBudget"],
+			searchContentTypes: flags["search-content-type"] as SearchCommandArgs["searchContentTypes"],
+			imageMaxResults: flags["image-max-results"] === undefined ? undefined : Number(flags["image-max-results"]),
+			imageCaption: flags["no-image-caption"] ? false : flags["image-caption"] ? true : undefined,
+			anthropicToolVersion: flags["anthropic-tool-version"] as SearchCommandArgs["anthropicToolVersion"],
+			anthropicDynamicFiltering: flags["anthropic-dynamic-filtering"],
+			anthropicResponseInclusion: flags[
+				"anthropic-response-inclusion"
+			] as SearchCommandArgs["anthropicResponseInclusion"],
 			expanded: !flags.compact,
 			synthesize: !flags["no-synthesize"],
 			synthesizeModel: flags.model,

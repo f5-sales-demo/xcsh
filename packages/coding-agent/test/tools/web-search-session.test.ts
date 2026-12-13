@@ -86,7 +86,9 @@ describe("session-aware web search", () => {
 			expect(properties()).toHaveProperty("recency");
 			expect(properties()).toHaveProperty("max_uses");
 			expect(properties()).not.toHaveProperty("num_search_results");
-			expect(properties()).not.toHaveProperty("blocked_domains");
+			expect(properties()).toHaveProperty("blocked_domains");
+			expect(properties()).toHaveProperty("search_content_types");
+			expect(properties()).toHaveProperty("return_token_budget");
 			expect(properties()).not.toHaveProperty("temperature");
 			const argumentsWithNull = { query: "Bun releases", recency: "year", limit: null };
 			expect(
@@ -101,6 +103,8 @@ describe("session-aware web search", () => {
 			expect(properties()).toHaveProperty("temperature");
 			(ctx as any).setModel(model("anthropic", "anthropic-messages"));
 			expect(properties()).toHaveProperty("blocked_domains");
+			expect(properties()).toHaveProperty("anthropic_tool_version");
+			expect(properties()).not.toHaveProperty("search_content_types");
 		});
 	}
 	it("follows OpenAI with Anthropic credentials and domain/location/budget parameters", async () => {
@@ -137,6 +141,171 @@ describe("session-aware web search", () => {
 		});
 		expect(result.details.response.citations?.[0].url).toBe("https://bun.sh/blog");
 		expect(result.details.response.requestId).toBe("resp_test");
+	});
+	it("sends documented OpenAI image controls and preserves structured image results", async () => {
+		let body: any;
+		using _hook = hookFetch((_url, init) => {
+			body = JSON.parse(String(init?.body));
+			const payload = response();
+			(payload.output[0] as any).results = [
+				{
+					type: "image_result",
+					image_url: "https://images.example/photo.jpg",
+					source_website_url: "https://example.com/gallery",
+					thumbnail_url: "https://images.example/thumb.jpg",
+					caption: "Bridge at dusk",
+					image_width: 1200,
+					image_height: 800,
+				},
+			];
+			return Response.json(payload);
+		});
+		const result = await runSearchQuery(
+			{
+				query: "bridge photo",
+				search_context_size: "high",
+				return_token_budget: "unlimited",
+				search_content_types: ["image", "text"],
+				image_settings: { max_results: 3, caption: true },
+				blocked_domains: ["spam.example"],
+				no_location_default: true,
+			},
+			undefined,
+			session(),
+		);
+		expect(result.isError).not.toBe(true);
+		expect(body.tools[0]).toMatchObject({
+			search_context_size: "high",
+			return_token_budget: "unlimited",
+			search_content_types: ["image", "text"],
+			image_settings: { max_results: 3, caption: true },
+			filters: { blocked_domains: ["spam.example"] },
+			user_location: { type: "approximate" },
+		});
+		expect(body.include).toContain("web_search_call.results");
+		expect(result.details.response.images?.[0]).toMatchObject({
+			imageUrl: "https://images.example/photo.jpg",
+			sourceUrl: "https://example.com/gallery",
+			caption: "Bridge at dusk",
+			width: 1200,
+			height: 800,
+		});
+	});
+	it("accepts image-only OpenAI results and keeps images outside the text-source limit", async () => {
+		using _hook = hookFetch(() =>
+			Response.json(
+				response({
+					output: [
+						{
+							type: "web_search_call",
+							id: "ws_images",
+							status: "completed",
+							action: { type: "search", query: "bridge" },
+							results: [
+								{ type: "image_result", image_url: "https://images.example/one.jpg", image_height: 800 },
+								{ type: "image_result", image_url: "https://images.example/two.jpg", caption: "Second" },
+							],
+						},
+					],
+				}),
+			),
+		);
+		const result = await runSearchQuery(
+			{ query: "bridge", search_content_types: ["image"], limit: 1 },
+			undefined,
+			session(),
+		);
+		expect(result.isError).not.toBe(true);
+		expect(result.details.response.sources).toEqual([]);
+		expect(result.details.response.images).toHaveLength(2);
+		expect(result.details.response.images?.[0]).toMatchObject({
+			imageUrl: "https://images.example/one.jpg",
+			height: 800,
+		});
+		expect(result.content[0].text).toContain("## Images");
+	});
+	it("does not promote an OpenAI image call without a call identity", async () => {
+		using _hook = hookFetch(() =>
+			Response.json(
+				response({
+					output: [
+						{
+							type: "web_search_call",
+							id: "",
+							status: "completed",
+							action: { type: "search" },
+							results: [{ type: "image_result", image_url: "https://images.example/unbound.jpg" }],
+						},
+					],
+				}),
+			),
+		);
+		const result = await runSearchQuery({ query: "bridge", search_content_types: ["image"] }, undefined, session());
+		expect(result.isError).toBe(true);
+		expect(result.details.response.images).toBeUndefined();
+	});
+	it("keeps completed OpenAI image evidence in a later partial failure", async () => {
+		using _hook = hookFetch(() =>
+			Response.json(
+				response({
+					status: "incomplete",
+					output: [
+						{
+							type: "web_search_call",
+							id: "ws_partial_image",
+							status: "completed",
+							action: { type: "search" },
+							results: [{ type: "image_result", image_url: "https://images.example/partial.jpg" }],
+						},
+					],
+				}),
+			),
+		);
+		const result = await runSearchQuery({ query: "bridge", search_content_types: ["image"] }, undefined, session());
+		expect(result.isError).toBe(true);
+		expect(result.details.response.images).toHaveLength(1);
+		expect(result.content[0].text).toContain("Partial results:");
+		expect(result.content[0].text).toContain("https://images.example/partial.jpg");
+	});
+	it("sends an explicit empty OpenAI location without changing a literal query", async () => {
+		let body: any;
+		using _hook = hookFetch((_url, init) => {
+			body = JSON.parse(String(init?.body));
+			return Response.json(response());
+		});
+		const result = await runSearchQuery(
+			{ query: "Bun 2021", user_location: { type: "approximate" } },
+			undefined,
+			session(),
+		);
+		expect(result.isError).not.toBe(true);
+		expect(body.tools[0].user_location).toEqual({ type: "approximate" });
+		expect(body.input).toBe("Bun 2021");
+	});
+	it("validates OpenAI image, location and reasoning options before dispatch", async () => {
+		let calls = 0;
+		using _hook = hookFetch(() => {
+			calls++;
+			throw new Error("must not dispatch");
+		});
+		for (const params of [
+			{ search_content_types: [] },
+			{ search_content_types: ["text"], image_settings: { max_results: 2 } },
+			{ search_content_types: ["image"], image_settings: { max_results: 0 } },
+			{ allowed_domains: ["docs.example"], blocked_domains: ["spam.example"] },
+			{ no_location_default: true, user_location: { type: "approximate", country: "CA" } },
+		] as const) {
+			const result = await runSearchQuery({ query: "Bun", ...params } as any, undefined, session());
+			expect(result.isError).toBe(true);
+		}
+		const result = await runSearchQuery(
+			{ query: "Bun", return_token_budget: "unlimited" },
+			undefined,
+			session({ ...model(), reasoning: false }),
+		);
+		expect(result.isError).toBe(true);
+		expect(result.details.error).toContain("reasoning");
+		expect(calls).toBe(0);
 	});
 	for (const config of [{ "web_search.enabled": false }, { "web_search.mode": "disabled" }]) {
 		it(`makes no backend request when disabled ${JSON.stringify(config)}`, async () => {
@@ -357,16 +526,18 @@ it("preserves the OpenAI HTTP request identity on provider errors without retry"
 	expect(requests).toBe(1);
 });
 
-it("rejects blocked domains unsupported by the public OpenAI tool before dispatch", async () => {
+it("sends documented OpenAI blocked domains without provider fallback", async () => {
 	let calls = 0;
-	using _hook = hookFetch(() => {
+	let body: any;
+	using _hook = hookFetch((_url, init) => {
 		calls++;
-		throw new Error("must not dispatch");
+		body = JSON.parse(String(init?.body));
+		return Response.json(response());
 	});
 	const result = await runSearchQuery({ query: "test", blocked_domains: ["example.com"] }, undefined, session());
-	expect(result.isError).toBe(true);
-	expect(result.details.error).toContain("blocked_domains");
-	expect(calls).toBe(0);
+	expect(result.isError).not.toBe(true);
+	expect(body.tools[0].filters).toEqual({ blocked_domains: ["example.com"] });
+	expect(calls).toBe(1);
 });
 
 it("keeps the HTTP identity on incomplete OpenAI search responses", async () => {
