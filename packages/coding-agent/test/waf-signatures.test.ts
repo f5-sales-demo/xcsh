@@ -442,8 +442,8 @@ test("WAF and XC API use the same transcript frame across themes and terminal wi
 					const tableStarts = expandedRows
 						.map((line, index) => (tableHeadings.includes(innerText(line)) ? index + 1 : -1))
 						.filter(index => index > 0);
-					expect(tableStarts).toHaveLength(3);
-					for (const index of tableStarts) expect(expandedRows[index]!.startsWith(tableTop)).toBe(width >= 76);
+					expect(tableStarts).toHaveLength(2);
+					for (const index of tableStarts) expect(expandedRows[index]!.startsWith(tableTop)).toBe(false);
 					const showRows = show.render(width).map(line => Bun.stripANSI(line));
 					const showDescription = showRows.indexOf("Description");
 					const showReferences = showRows.indexOf("References");
@@ -511,6 +511,59 @@ test("unresolved coverage leads with namespace posture while empty catalog resul
 		text: "Which product or version identifies the vulnerability?",
 	});
 	expect(unresolved.hasHiddenDetails).toBe(false);
+});
+
+test("WAF running arguments and unavailable catalog warning use plain fields once", () => {
+	const call = new ToolExecutionComponent("waf_signatures", { query: "Log4j", coverage: true }, {}, undefined, {
+		requestRender() {},
+	} as TUI);
+	const running = Bun.stripANSI(call.render(76).join("\n"));
+	expect(running).toContain("Query: Log4j");
+	expect(running).toContain("coverage: true");
+	expect(running).not.toContain(`${theme.boxSharp.vertical} ${theme.tree.vertical} Query:`);
+	const view = signatureView(
+		{
+			summary: "Log4j · 1 possible CVE match",
+			notes: ["F5 catalog unavailable; signature counts unknown."],
+			signatures: [],
+			show: false,
+			catalogUnavailable: true,
+			candidates: [{ id: cve, published: true, reason: "Named in advisory", associations: [], links: [] }],
+		},
+		false,
+	);
+	expect(view.warnings).toEqual(["F5 catalog unavailable; signature counts unknown."]);
+	expect(JSON.stringify(view.sections)).not.toContain("F5 catalog unavailable");
+});
+
+test("restored WAF research counts and source URLs remain distinct in expansion", () => {
+	const view = signatureView(
+		{
+			summary: "Log4j · CVE identity unverified",
+			notes: [
+				"F5 catalog v1: 3 literal matches",
+				"CVE Program: 2 keyword results",
+				"Web sources: https://example.com/a https://example.com/b",
+			],
+			signatures: [],
+			show: false,
+		},
+		true,
+	);
+	expect(view.sections).toContainEqual({
+		kind: "fields",
+		title: "Search evidence",
+		layout: "plain",
+		previewFields: "all",
+		values: { "F5 catalog v1": "3 literal matches", "CVE Program": "2 keyword results" },
+	});
+	const sources = view.sections?.find(section => section.kind === "list" && section.title === "Web sources");
+	expect(sources?.kind).toBe("list");
+	if (sources?.kind === "list") {
+		expect(sources.items).toHaveLength(2);
+		expect(sources.items[0]).toContain("https://example.com/a");
+		expect(sources.items[1]).toContain("https://example.com/b");
+	}
 });
 
 test("inherited service policies and shared legacy rule reads preserve uncertainty", async () => {
