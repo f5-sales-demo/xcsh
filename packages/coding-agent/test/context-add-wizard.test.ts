@@ -24,6 +24,7 @@ describe("validateWizardUrl", () => {
 
 	it("rejects HTTP URL", () => {
 		expect(validateWizardUrl("http://example-corp.console.ves.volterra.io")).not.toBeNull();
+		expect(normalizeWizardUrl("https://user:example@tenant.example.test")).toBeNull();
 	});
 
 	it("rejects non-URL string", () => {
@@ -88,6 +89,7 @@ describe("validateWizardName", () => {
 
 	it("rejects empty string", () => {
 		expect(validateWizardName("")).not.toBeNull();
+		expect(validateWizardName("wizard")).toContain("reserved command");
 	});
 
 	it("rejects strings over 64 characters", () => {

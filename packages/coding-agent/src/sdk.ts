@@ -291,6 +291,7 @@ export interface CreateAgentSessionResult {
 	modelFallbackMessage?: string;
 	/** A previously selected startup target could not be restored. */
 	startupContextUnavailable?: boolean;
+	startupUnavailableProfile?: string;
 	startupContextValidation?: Promise<import("./services/xcsh-context").TokenValidationResult>;
 	/** LSP servers detected for startup; warmup may continue in the background */
 	lspServers?: LspStartupServerInfo[];
@@ -677,6 +678,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 
 	let contextServiceRef: typeof import("./services/xcsh-context").ContextService | null = null;
 	let startupContextUnavailable = false;
+	let startupUnavailableProfile: string | undefined;
 	let startupContextValidation: CreateAgentSessionResult["startupContextValidation"];
 	try {
 		const { ContextService } = await import("./services/xcsh-context");
@@ -704,6 +706,9 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 					explicit,
 					restored,
 					remembered,
+					onUnavailable: name => {
+						startupUnavailableProfile = name;
+					},
 				}));
 				if (svc.activeTarget) {
 					const generation = svc.getStatus().activationGeneration;
@@ -2289,6 +2294,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			setToolUIContext,
 			modelFallbackMessage,
 			startupContextUnavailable,
+			startupUnavailableProfile,
 			startupContextValidation,
 			eventBus,
 		};

@@ -13,6 +13,7 @@ import {
 } from "@f5-sales-demo/pi-utils";
 import { defaultEditorTheme } from "../../../../tui/test/test-themes";
 import { _resetSettingsForTest, Settings } from "../../../src/config/settings";
+import { ContextAddWizard } from "../../../src/modes/components/context-add-wizard";
 import { CustomEditor } from "../../../src/modes/components/custom-editor";
 import { StatusLineComponent } from "../../../src/modes/components/status-line";
 import { ContextCommandController } from "../../../src/modes/controllers/context-command-controller";
@@ -465,14 +466,14 @@ test("wizard has one Cancel-first review and saves and activates once", async ()
 	h.input("\r");
 	await waitFor(() => h.text().includes("Default namespace"));
 	h.input("\r");
-	expect(h.text()).toContain("Review context");
+	expect(h.text()).toContain("Review profile");
 	expect(h.text()).toContain("Save and activate");
 	expect(h.text()).not.toContain("token-value");
 	expect(fs.existsSync(join(directory, "contexts", "demo.json"))).toBe(false);
 	h.input("\x1b[B");
 	h.input("\r");
 	await waitFor(() => service.getStatus().activeContextName === "demo");
-	expect(h.screens.filter(screen => screen.includes("Review context"))).toHaveLength(0);
+	expect(h.screens.filter(screen => screen.includes("Review profile"))).toHaveLength(0);
 	expect(fs.existsSync(join(directory, "contexts", "demo.json"))).toBe(true);
 });
 
@@ -513,7 +514,7 @@ test("background validation reports one recovery action for the current failed s
 	pending.resolve({ status: "auth_error", failureReason: "unauthorized" });
 	await pending.promise;
 	expect(h.ctx.showStatus).toHaveBeenCalledTimes(1);
-	expect(h.ctx.showStatus).toHaveBeenCalledWith(expect.stringMatching(/unauthorized.*context actions/i), {
+	expect(h.ctx.showStatus).toHaveBeenCalledWith(expect.stringMatching(/HTTP 401[\s\S]*Ctrl\+O[\s\S]*\n\/context$/i), {
 		dim: false,
 	});
 });
@@ -570,13 +571,24 @@ test("guided Platform setup offers saved contexts instead of reopening context c
 			apiToken: `${name}-token`,
 			defaultNamespace: `${name}-namespace`,
 		});
+	fs.mkdirSync(getLocalXCSHContextsDir(getProjectDir()), { recursive: true });
+	fs.writeFileSync(
+		join(getLocalXCSHContextsDir(getProjectDir()), "alpha.json"),
+		JSON.stringify({
+			name: "alpha",
+			apiUrl: "https://project.example.invalid",
+			apiToken: "fixture",
+			defaultNamespace: "project",
+		}),
+	);
 	const h = harness([]);
 
 	await h.controller.handleGuidedSetup();
 
 	expect(h.ctx.showStatus).toHaveBeenCalledWith(
 		[
-			"Choose a connection",
+			"Choose a saved profile",
+			"  /context activate alpha --source local",
 			"  /context activate alpha",
 			"  /context activate zeta",
 			"",
@@ -585,6 +597,80 @@ test("guided Platform setup offers saved contexts instead of reopening context c
 		].join("\n"),
 	);
 	expect(h.ctx.editorContainer.addChild).not.toHaveBeenCalled();
+});
+
+test("wizard preserves rejected drafts, masks misplaced tokens, and shows each pending or failed operation once", async () => {
+	const validation = Promise.withResolvers<Awaited<ReturnType<ContextService["validateToken"]>>>();
+	const save = Promise.withResolvers<void>();
+	vi.spyOn(ContextService.instance, "validateToken").mockReturnValue(validation.promise);
+	const wizard = new ContextAddWizard(
+		() => save.promise,
+		() => {},
+		() => {},
+	);
+	const screen = () => Bun.stripANSI(wizard.render(100).join("\n"));
+	const enter = () => wizard.handleInput("\r");
+	const replace = (value: string) => {
+		wizard.handleInput("\x01");
+		wizard.handleInput("\x0b");
+		wizard.handleInput(value);
+	};
+	replace("XCSH_API_TOKEN=fixture-do-not-display");
+	enter();
+	expect(screen()).toContain("Paste the tenant HTTPS URL");
+	expect(screen()).not.toContain("fixture-do-not-display");
+	replace("https://demo.example.test");
+	enter();
+	replace("fixture");
+	enter();
+	replace("wizard");
+	enter();
+	expect(screen()).toContain("reserved command");
+	expect(screen()).toMatch(/> wizard/);
+	replace("demo");
+	enter();
+	expect(screen().match(/Checking credentials/g)).toHaveLength(1);
+	expect(screen()).not.toMatch(/Validating credentials|Esc: back|Enter: select/);
+	validation.resolve({ status: "connected" });
+	await waitFor(() => screen().includes("Default namespace"));
+	enter();
+	expect(screen().match(/Review profile/g)).toHaveLength(1);
+	for (let n = 0; n < 3; n++) wizard.handleInput("\x1b[B");
+	enter();
+	replace("XCSH_API_URL=fixture");
+	enter();
+	expect(screen()).toContain("Username must be");
+	replace("demo-user");
+	enter();
+	replace("XCSH_API_URL=fixture");
+	enter();
+	expect(screen()).toContain("Password must be");
+	replace("example-password");
+	enter();
+	expect(screen()).not.toContain("example-password");
+	wizard.handleInput("\x1b[B");
+	enter();
+	expect(screen()).toContain("Saving profile");
+	expect(screen()).not.toMatch(/Enter: select|Esc: back/);
+	save.reject(new Error("Synthetic save failure"));
+	await waitFor(() => screen().includes("Synthetic save failure"));
+	expect(screen().match(/Synthetic save failure/g)).toHaveLength(1);
+});
+
+test("picker retains the global profile beside an unreadable project directory", async () => {
+	await ContextService.instance.createContext({
+		name: "demo",
+		apiUrl: "https://demo.example.test",
+		apiToken: "fixture",
+		defaultNamespace: "demo",
+	});
+	const dir = getLocalXCSHContextsDir(getProjectDir());
+	fs.mkdirSync(join(dir, ".."), { recursive: true });
+	fs.writeFileSync(dir, "invalid directory");
+	const h = harness([["\x1b"]]);
+	await h.controller.handle({ name: "context", args: "", text: "/context" });
+	expect(h.screens[0]).toContain("demo · Global");
+	expect(h.screens[0]).toContain("project profile directory");
 });
 
 test("wizard cancellation writes nothing and saved editing retains unrelated fields", async () => {

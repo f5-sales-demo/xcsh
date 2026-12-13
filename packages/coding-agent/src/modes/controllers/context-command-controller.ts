@@ -9,12 +9,12 @@ import {
 import { type ContextOperation, executeContextOperation } from "../../services/context-operations";
 import { directoryContext, suggestHistoricalContext } from "../../services/directory-context";
 import type { ContextTarget, XCSHContext } from "../../services/xcsh-context";
-import { ContextError, ContextService } from "../../services/xcsh-context";
+import { ContextError, ContextService, profileDirectoryWarnings, profileLocation } from "../../services/xcsh-context";
 import { isSensitiveEnvKey } from "../../services/xcsh-env";
 import { SessionManager } from "../../session/session-manager";
 import { expandTilde } from "../../tools/path-utils";
-import { ContextAddWizard } from "../components/context-add-wizard";
-import { ContextInput, ContextMenu, ContextPicker } from "../components/context-picker";
+import { ContextAddWizard, validationFailureMessage } from "../components/context-add-wizard";
+import { ContextInput, ContextMenu, ContextPicker, contextActionsKey } from "../components/context-picker";
 import type { ActionReview } from "../components/reviewed-action";
 import { runReviewedAction } from "../components/reviewed-action-dialog";
 import { ReportDetailsComponent } from "../components/selector-frame";
@@ -83,19 +83,25 @@ export class ContextCommandController {
 
 	async handleGuidedSetup(returnToDashboard = false): Promise<void> {
 		const service = await ContextService.getOrInit(undefined, getProjectDir());
-		const savedNames = (await service.listContexts()).map(context => context.name).sort();
-		if (!service.getStatus().activeContextName && savedNames.length > 0) {
-			if (returnToDashboard) return this.#picker();
-			this.#ctx.showStatus(
-				[
-					"Choose a connection",
-					...savedNames.map(name => `  /context activate ${name}`),
-					"",
-					"Create an XC tenant authentication profile",
-					"  /context wizard",
-				].join("\n"),
-			);
-			return;
+		if (!service.getStatus().activeContextName) {
+			const listing = service.inspectChoices(this.#ctx.sessionManager?.getCwd?.() ?? getProjectDir());
+			if (listing.choices.length || listing.unreadable.length) {
+				if (returnToDashboard || listing.unreadable.length || listing.choices.some(choice => choice.error))
+					return this.#picker();
+				this.#ctx.showStatus(
+					[
+						"Choose a saved profile",
+						...listing.choices.map(
+							({ target }) =>
+								`  /context activate ${target.name}${target.source === "local" ? " --source local" : ""}`,
+						),
+						"",
+						"Create an XC tenant authentication profile",
+						"  /context wizard",
+					].join("\n"),
+				);
+				return;
+			}
 		}
 		if (returnToDashboard) await this.#handleWizard();
 		else void this.#handleWizard();
@@ -222,10 +228,13 @@ export class ContextCommandController {
 	}
 	async #chooseTarget(): Promise<ContextTarget | undefined> {
 		const service = await ContextService.getOrInit();
-		const choices = await service.listChoices();
+		const listing = service.inspectChoices();
+		for (const message of profileDirectoryWarnings(listing)) this.#ctx.showStatus(message);
+		const choices = listing.choices;
+		if (!choices.length) return undefined;
 		const index = await this.#menu(
-			"Choose context",
-			choices.map(choice => `${choice.target.name} · ${choice.target.source}`),
+			"Choose a profile",
+			choices.map(choice => `${choice.target.name} · ${profileLocation(choice.target.source)}`),
 		);
 		return index === undefined ? undefined : choices[index]?.target;
 	}
@@ -247,7 +256,8 @@ export class ContextCommandController {
 					: undefined;
 			let state: import("../components/context-picker").ContextPickerState | undefined;
 			for (;;) {
-				const choices = await service.listChoices(cwd);
+				const listing = service.inspectChoices(cwd);
+				const choices = listing.choices;
 				const result = await this.#ctx.showHookCustom<
 					import("../components/context-picker").ContextPickerResult | undefined
 				>((ui, _theme, _keys, done) => {
@@ -262,6 +272,7 @@ export class ContextCommandController {
 						},
 						() => ui.terminal.rows,
 						state,
+						profileDirectoryWarnings(listing),
 					);
 					void history?.then(entry => {
 						if (!open || settings?.getStorage()?.getDirectoryContext(cwd)) return;
@@ -308,7 +319,7 @@ export class ContextCommandController {
 						?.getStorage()
 						?.recordDirectoryContext(cwd, directoryContext(active, context));
 				} catch {
-					this.#ctx.showStatus("Could not remember this context for the directory.");
+					this.#ctx.showStatus("Profile applied for this session. Could not remember it for this directory.");
 				}
 			}
 			const generation = service.getStatus().activationGeneration;
@@ -321,12 +332,9 @@ export class ContextCommandController {
 			void service.validateToken({ timeoutMs: 5000 }).then(result => {
 				if (service.getStatus().activationGeneration !== generation) return;
 				if (result.status !== "connected") {
-					const reason = result.failureReason?.replaceAll("_", " ") ?? "connection unavailable";
 					this.#ctx.showStatus(
-						`Validation failed (${reason}). Open context actions to validate or edit credentials.`,
-						{
-							dim: false,
-						},
+						`${validationFailureMessage(result.failureReason)}\nOpen the picker and press ${contextActionsKey()} for profile actions.\n/context`,
+						{ dim: false },
 					);
 				}
 				this.#ctx.statusLine?.invalidate();
@@ -339,7 +347,7 @@ export class ContextCommandController {
 		}
 	}
 	async #actions(target: ContextTarget): Promise<void> {
-		const index = await this.#menu(`${target.name} · ${target.source}`, [
+		const index = await this.#menu(`${target.name} · ${profileLocation(target.source)}`, [
 			"Details",
 			"Validate",
 			"Edit",
@@ -360,8 +368,8 @@ export class ContextCommandController {
 			await this.#ctx.showHookCustom<void>(
 				(ui, _theme, _keys, done) =>
 					new ReportDetailsComponent(
-						index === 0 ? "Context details" : "Connection result",
-						`${target.name} · ${target.source}`,
+						index === 0 ? "Profile details" : "Connection result",
+						`${target.name} · ${profileLocation(target.source)}`,
 						JSON.stringify(result, null, 2),
 						() => done(),
 						() => ui.terminal.rows,
@@ -382,7 +390,7 @@ export class ContextCommandController {
 			"Import bundle",
 			"Export bundle",
 		];
-		const index = await this.#menu("Manage contexts", labels);
+		const index = await this.#menu("Manage profiles", labels);
 		if (index === 0) return this.#handleWizard();
 		if (index === 1) return this.#edit();
 		if (index !== undefined)
@@ -522,7 +530,8 @@ export class ContextCommandController {
 			return;
 		}
 		if (sub === "rename") {
-			const newName = args[1] ?? (await this.#input("Rename context", `${target.name} · ${target.source}`));
+			const newName =
+				args[1] ?? (await this.#input("Rename context", `${target.name} · ${profileLocation(target.source)}`));
 			if (newName) await this.#reviewOperation({ action: "rename", target, newName });
 			return;
 		}
@@ -593,7 +602,7 @@ export class ContextCommandController {
 		let savedDraft: string | undefined;
 		await this.#openDraft(
 			context,
-			`${target.source} saved configuration · ${target.name}`,
+			`${profileLocation(target.source)} profile · ${target.name}`,
 			async (draft, activate) => {
 				if (savedDraft && savedDraft !== digest(draft)) throw new Error("Draft changed after saving. Reopen Edit.");
 				if (!savedDraft) {

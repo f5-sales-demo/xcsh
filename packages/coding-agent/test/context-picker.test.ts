@@ -37,8 +37,8 @@ describe("context picker", () => {
 		const before = picker.state;
 		picker.setSuggestedTarget({ name: "demo", source: "global" });
 		const output = Bun.stripANSI(picker.render(120).join("\n"));
-		expect(output).toContain("demo · global · From an earlier session");
-		expect(output).not.toContain("demo · local · From an earlier session");
+		expect(output).toContain("demo · Global · From an earlier session");
+		expect(output).not.toContain("demo · Project · From an earlier session");
 		expect(picker.state).toEqual(before);
 		picker.handleInput("\r");
 		expect(result).toEqual({ target: { name: "demo", source: "local" }, action: "activate" });
@@ -71,7 +71,7 @@ describe("context picker", () => {
 	it("opens an empty picker on the create action", () => {
 		const picker = new ContextPicker([], null, () => {});
 		const lines = Bun.stripANSI(picker.render(80).join("\n")).split("\n");
-		expect(lines.some(line => line.includes("Create context"))).toBe(true);
+		expect(lines.some(line => line.includes("Create profile"))).toBe(true);
 		expect(lines.some(line => line.includes("No saved"))).toBe(false);
 	});
 	it("empty results offer creation and clearing; unavailable targets cannot activate", () => {
@@ -88,7 +88,7 @@ describe("context picker", () => {
 		expect(Bun.stripANSI(picker.render(80).join("\n"))).toContain("Upgrade required");
 		picker.handleInput("missing");
 		const text = Bun.stripANSI(picker.render(80).join("\n"));
-		expect(text).toContain("Create context");
+		expect(text).toContain("Create profile");
 		expect(text).toContain("Clear search");
 	});
 });

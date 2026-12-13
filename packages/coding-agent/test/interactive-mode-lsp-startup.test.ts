@@ -317,8 +317,13 @@ describe("InteractiveMode welcome banner status checks", () => {
 		fs.mkdirSync(path.dirname(service.contextsDir), { recursive: true });
 		fs.writeFileSync(service.contextsDir, "fixture");
 		await mode.init(StartupContextGuidance.create(service, tempDir.path(), { kind: "fresh" }));
-		expect(render()).toContain("Check read access to global contexts.");
-		expect(render()).not.toContain("/context");
+		expect(render()).toContain("global profile directory");
+		expect(render(240)).toContain(service.contextsDir);
+		expect(
+			render()
+				.split("\n")
+				.map(row => row.trim()),
+		).not.toContain("/context");
 	});
 
 	it("retains typed and pasted input when Enter arrives during startup", async () => {

@@ -55,7 +55,7 @@ flowchart TD
 
 ## Interactive context flow
 
-The flowchart shows what the editor displays. Startup prepares context guidance only when the session needs it and skips the saved-choice lookup for an applied context. Each setup hint places its explanation above the example command. Quiet startup omits the banner. For an unavailable saved selection or incomplete environment credentials, xcsh adds a recovery notice to the applicable setup action.
+The flowchart shows what the editor displays. Startup prepares context guidance only when the session needs it and skips the saved-choice lookup for an applied context. Each setup hint places its explanation above the example command. Quiet startup omits the banner. For an unavailable saved selection or a missing environment variable, the banner identifies the affected profile or variable. Unreadable directories show their paths. Usable profiles from the other location remain selectable.
 
 ```mermaid
 flowchart TD
@@ -68,12 +68,12 @@ flowchart TD
     Applied -->|No| Restore{Unbound restore with no recovery needed?}
     Restore -->|Yes| Editor
     Restore -->|No| Lookup{Available saved choices?}
-    Lookup -->|Directory unreadable| Recover[Show directory recovery]
+    Lookup -->|Only unreadable directories| Recover[Show directory paths]\n    Lookup -->|Only invalid profiles| Inspect[Identify profiles and offer /context]
     Lookup -->|Saved choices| Choices[Show table and /context]
     Lookup -->|No choices and credentials missing or incomplete| Wizard[Show /context wizard]
     Lookup -->|No choices and credentials complete| Env[Show credential source]
     Prompt --> Editor([Editor ready])
-    Recover --> Editor
+    Inspect --> Editor\n    Recover --> Editor
     Choices --> Editor
     Wizard --> Editor
     Env --> Editor

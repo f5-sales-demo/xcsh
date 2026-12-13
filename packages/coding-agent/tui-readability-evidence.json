@@ -142,24 +142,24 @@
       "85a6a935"
     ],
     "packages/coding-agent/src/modes/components/context-add-wizard.ts": [
-      "f5cc11fd",
-      "e7c73ca9",
-      "5cbe947c",
-      "9da4801a",
-      "b402cfaf",
-      "2ec266fb",
-      "edf27099",
-      "2e3e06e0"
+      "35a68986",
+      "dd25c472",
+      "e57a6aaf",
+      "15d6506f",
+      "4eaa0ecc",
+      "cc8e0afc",
+      "0b5b8837",
+      "996d1208"
     ],
     "packages/coding-agent/src/modes/components/context-picker.ts": [
-      "ccd0ce27",
-      "3b3618dc",
-      "1f2224d0",
-      "efa900f6",
-      "8164e7cc",
-      "f08f9487",
-      "20f45c4a",
-      "5546d36d"
+      "a45b6be7",
+      "2300dfb5",
+      "56256c50",
+      "68ab5124",
+      "dfa7ac88",
+      "4e224623",
+      "f1a9e9b2",
+      "a8e7a828"
     ],
     "packages/coding-agent/src/modes/components/copy-selector.ts": [
       "a6db56bc",
@@ -432,14 +432,14 @@
       "826f8668"
     ],
     "packages/coding-agent/src/modes/components/startup-context.ts": [
-      "2fe4e08a",
-      "b99801f4",
-      "ee489e08",
-      "b538667e",
-      "271215c6",
-      "aca6d732",
-      "d633fa04",
-      "8fb2e891"
+      "bf06315d",
+      "3b51153c",
+      "ff62337a",
+      "1cca04ca",
+      "47d604d2",
+      "06047119",
+      "90044c40",
+      "4355827a"
     ],
     "packages/coding-agent/src/modes/components/status-line.ts": [
       "e1e521c0",
@@ -1165,33 +1165,15 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/context-add-wizard.ts",
-      "line": 202,
-      "sink": "selectorProse",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/context-add-wizard.ts",
-      "line": 203,
+      "line": 197,
       "sink": "selectorCompactRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/context-add-wizard.ts",
-      "line": 212,
+      "line": 217,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/context-picker.ts",
-      "line": 90,
-      "sink": "selectorProse",
-      "entry": "context-picker-4754"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/context-picker.ts",
-      "line": 95,
-      "sink": "selectorCompactRow",
-      "entry": "context-picker-4754"
     },
     {
       "file": "packages/coding-agent/src/modes/components/context-picker.ts",
@@ -1201,37 +1183,55 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/context-picker.ts",
-      "line": 99,
+      "line": 98,
+      "sink": "selectorProse",
+      "entry": "context-picker-4754"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/context-picker.ts",
+      "line": 103,
       "sink": "selectorCompactRow",
       "entry": "context-picker-4754"
     },
     {
       "file": "packages/coding-agent/src/modes/components/context-picker.ts",
-      "line": 117,
-      "sink": "selectorFrame",
+      "line": 105,
+      "sink": "selectorProse",
       "entry": "context-picker-4754"
     },
     {
       "file": "packages/coding-agent/src/modes/components/context-picker.ts",
-      "line": 213,
-      "sink": "selectorFrame",
-      "entry": "context-picker-4754"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/context-picker.ts",
-      "line": 219,
+      "line": 107,
       "sink": "selectorCompactRow",
       "entry": "context-picker-4754"
     },
     {
       "file": "packages/coding-agent/src/modes/components/context-picker.ts",
-      "line": 242,
+      "line": 124,
       "sink": "selectorFrame",
       "entry": "context-picker-4754"
     },
     {
       "file": "packages/coding-agent/src/modes/components/context-picker.ts",
-      "line": 248,
+      "line": 217,
+      "sink": "selectorFrame",
+      "entry": "context-picker-4754"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/context-picker.ts",
+      "line": 223,
+      "sink": "selectorCompactRow",
+      "entry": "context-picker-4754"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/context-picker.ts",
+      "line": 246,
+      "sink": "selectorFrame",
+      "entry": "context-picker-4754"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/context-picker.ts",
+      "line": 252,
       "sink": "selectorCompactRow",
       "entry": "context-picker-4754"
     },
@@ -1933,25 +1933,19 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/startup-context.ts",
-      "line": 23,
+      "line": 68,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/startup-context.ts",
-      "line": 69,
+      "line": 88,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/startup-context.ts",
       "line": 89,
-      "sink": "truncateToWidth",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/startup-context.ts",
-      "line": 90,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },

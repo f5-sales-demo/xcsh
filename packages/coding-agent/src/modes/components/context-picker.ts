@@ -1,6 +1,7 @@
 import { Container, getKeybindings, Input, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
 import { formatKeyHints } from "../../config/keybindings";
-import type { ContextChoice, ContextTarget } from "../../services/xcsh-context";
+import { type ContextChoice, type ContextTarget, profileLocation } from "../../services/xcsh-context";
+import { sessionKeyFromUrl } from "../../services/xcsh-env";
 import {
 	matchesSelectorKey,
 	selectorCancelHint,
@@ -17,6 +18,11 @@ export type ContextPickerResult =
 const identity = (target: ContextTarget) => `${target.source}:${target.name}`;
 const clean = (value: string) => value.replace(/[\x00-\x1f\x7f]/g, "");
 
+export function contextActionsKey(): string {
+	const keys = getKeybindings();
+	return keys.getDefinition("app.context.actions") ? formatKeyHints(keys.getKeys("app.context.actions")) : "Ctrl+O";
+}
+
 export interface ContextPickerState {
 	search: string;
 	selected: string;
@@ -29,7 +35,6 @@ export class ContextPicker extends Container {
 	#detailOffset = 0;
 	#detailLength = 0;
 	#detailCapacity = 2;
-	#error = "";
 	#suggestedTarget?: ContextTarget;
 	constructor(
 		private choices: ContextChoice[],
@@ -37,6 +42,7 @@ export class ContextPicker extends Container {
 		private done: (value?: ContextPickerResult) => void,
 		private rows: () => number = () => process.stdout.rows || 24,
 		state?: ContextPickerState,
+		private readonly directoryWarnings: string[] = [],
 	) {
 		super();
 		if (state) this.#search.setValue(state.search);
@@ -64,6 +70,7 @@ export class ContextPicker extends Container {
 			[
 				choice.target.name,
 				choice.target.source,
+				profileLocation(choice.target.source),
 				choice.context?.apiUrl ?? "",
 				choice.context?.defaultNamespace ?? "",
 			].some(value => value.toLowerCase().includes(query)),
@@ -88,26 +95,26 @@ export class ContextPicker extends Container {
 		this.#pageSize = Math.max(1, this.rows() - 14);
 		const body = [
 			selectorProse(`Search: ${clean(this.#search.getValue())}`),
+			...this.directoryWarnings.map(message => selectorProse(clean(message))),
 			...filtered.map(choice => {
 				const active = this.active && identity(this.active) === identity(choice.target);
 				const suggested = this.#suggestedTarget && identity(this.#suggestedTarget) === identity(choice.target);
-				const label = `${clean(choice.target.name)} · ${choice.target.source}${active ? " · active" : ""}${suggested ? " · From an earlier session" : ""}${choice.error ? " · unavailable" : ""}`;
+				const label = `${clean(choice.target.name)} · ${profileLocation(choice.target.source)}${active ? " · active" : ""}${suggested ? " · From an earlier session" : ""}${choice.error ? " · unavailable" : ""}`;
 				return selectorCompactRow(label, identity(choice.target) === this.#selected, label);
 			}),
 			...(!filtered.length && this.#search.getValue() ? [selectorProse("No matches")] : []),
-			...["Create context", "Manage contexts", ...(this.#search.getValue() ? ["Clear search"] : [])].map(
+			...["Create profile", "Manage profiles", ...(this.#search.getValue() ? ["Clear search"] : [])].map(
 				(label, index) => selectorCompactRow(label, ["create", "manage", "clear"][index] === this.#selected),
 			),
 		];
-		const keys = getKeybindings();
-		const actionHint = keys.getDefinition("app.context.actions")
-			? formatKeyHints(keys.getKeys("app.context.actions"))
-			: "Ctrl+O";
 		const details = wrapTextWithAnsi(
-			this.#error ||
-				selected?.error ||
+			(selected?.error
+				? [clean(selected.error), selected.file && `Check the profile file: ${clean(selected.file)}`]
+						.filter(Boolean)
+						.join("\n")
+				: "") ||
 				(selected?.context
-					? `${clean(selected.context.apiUrl)} · namespace ${clean(selected.context.defaultNamespace)}`
+					? `${clean(selected.context.apiUrl)} · namespace ${clean(selected.context.defaultNamespace)}${sessionKeyFromUrl(selected.context.apiUrl) ? "" : " · Tenant not identified from URL"}`
 					: ""),
 			selectorFrameContentWidth(width),
 		);
@@ -117,19 +124,20 @@ export class ContextPicker extends Container {
 		return selectorFrame(
 			width,
 			this.rows(),
-			"Choose context",
+			"Choose a profile",
 			"",
 			[],
 			body,
 			details.slice(this.#detailOffset, this.#detailOffset + this.#detailCapacity),
 			[
-				`${selectorKeys("up")}/${selectorKeys("down")}: navigate · ${selectorKeys("confirm")}: select`,
-				`${actionHint}: actions`,
+				`${selectorKeys("up")}/${selectorKeys("down")}: navigate` +
+					(selected?.error ? "" : ` · ${selectorKeys("confirm")}: select`),
+				...(selected && !selected.error ? [`${contextActionsKey()}: actions`] : []),
 				...(details.length > this.#detailCapacity ? ["Ctrl+N/Ctrl+P: endpoint details"] : []),
 				selectorCancelHint("close"),
 			],
 			{
-				stickyBodyRows: 1,
+				stickyBodyRows: 1 + this.directoryWarnings.length,
 				selectedBodyIndex: body.findIndex(row => row.kind === "compact-row" && row.selected),
 				minimumDetailRows: 2,
 			},
@@ -166,7 +174,6 @@ export class ContextPicker extends Container {
 						? -1
 						: 1;
 			this.#selected = ids[Math.max(0, Math.min(ids.length - 1, index + delta))];
-			this.#error = "";
 			this.#detailOffset = 0;
 			return;
 		}
@@ -177,12 +184,10 @@ export class ContextPicker extends Container {
 		if (matchesSelectorKey(data, "confirm") || actions) {
 			const choice = this.#filtered().find(choice => identity(choice.target) === this.#selected);
 			if (choice) {
-				if (!actions && choice.error) {
-					this.#error = choice.error;
-					return;
-				}
+				if (choice.error) return;
 				this.done({ target: choice.target, action: actions ? "actions" : "activate" });
-			} else if (this.#selected === "clear") {
+			} else if (actions) return;
+			else if (this.#selected === "clear") {
 				this.#search.setValue("");
 				this.#ensureSelection();
 			} else this.done({ action: this.#selected as "create" | "manage" });
@@ -190,7 +195,6 @@ export class ContextPicker extends Container {
 		}
 		this.#search.handleInput(data);
 		this.#ensureSelection();
-		this.#error = "";
 	}
 }
 

@@ -43,9 +43,9 @@ function lines(status: ContextStatus, choices: ContextChoiceListing, options = {
 		.map(line => Bun.stripANSI(line).trim());
 }
 
-const choose = ["Choose a connection", "/context"];
+const choose = ["Choose a saved profile", "/context"];
 const setup = ["Create an XC tenant authentication profile", "/context wizard"];
-const switchConnection = ["Switch connections", "/context"];
+const switchConnection = ["Switch profiles", "/context"];
 
 describe("startup context guidance", () => {
 	it("shows five saved connections in picker order, with tenant and scope in aligned columns", () => {
@@ -62,7 +62,7 @@ describe("startup context guidance", () => {
 		}
 		const output = lines(unselected, rows);
 		expect(output.slice(0, 6).map(row => row.split(/ {2,}/))).toEqual([
-			["Saved context", "Tenant", "Saved in"],
+			["Saved profile", "Tenant", "Saved in"],
 			...rows.choices.map(({ target }, i) => [
 				target.name,
 				tenants[i],
@@ -73,13 +73,14 @@ describe("startup context guidance", () => {
 		expect(output.slice(-2)).toEqual(choose);
 	});
 
-	it("shows an unknown tenant for an unrecognized URL and skips unreadable profiles", () => {
+	it("marks unrecognized tenants and identifies unreadable profiles separately", () => {
 		const rows = listing([demo, staging]);
 		rows.choices[1].context!.apiUrl = "https://192.0.2.1";
 		rows.choices.push({ target: { name: "broken", source: "local" }, error: "Unreadable" });
 		const output = lines(unselected, rows).join("\n");
-		expect(output.match(/Unknown/g)).toHaveLength(2);
-		expect(output).not.toMatch(/example\.test|192\.0\.2|fixture|broken/);
+		expect(output.match(/—/g)).toHaveLength(2);
+		expect(output).toContain("Could not read project profile “broken”");
+		expect(output).not.toMatch(/example\.test|192\.0\.2|fixture/);
 	});
 
 	it.each(["unknown", "connected", "auth_error", "offline"] as const)(
@@ -90,15 +91,19 @@ describe("startup context guidance", () => {
 		},
 	);
 
-	for (const environment of [undefined, "partial", "complete"] as const) {
+	for (const environment of [undefined, "url-only", "token-only", "complete"] as const) {
 		for (const unavailable of [false, true]) {
 			it(`describes credentials and saved choices (environment=${environment}, unavailable=${unavailable})`, () => {
 				for (const hasChoices of [true, false]) {
 					const output = lines(unselected, listing(hasChoices ? [demo] : []), { environment, unavailable });
-					expect(output.includes("Saved selection unavailable")).toBe(unavailable);
+					expect(output.includes("The saved profile selection could not be restored.")).toBe(unavailable);
 					if (environment) {
 						expect(output).toContain(
-							environment === "partial" ? "Incomplete environment credentials" : "Using environment credentials",
+							environment === "url-only"
+								? "Set XCSH_API_TOKEN to use the configured tenant URL."
+								: environment === "token-only"
+									? "Set XCSH_API_URL to use the configured token."
+									: "Using environment credentials",
 						);
 					}
 					if (!hasChoices && !environment && !unavailable) expect(output).toEqual(setup);
@@ -112,13 +117,23 @@ describe("startup context guidance", () => {
 		}
 	}
 
-	it.each([
-		[["local"], "project contexts"],
-		[["global"], "global contexts"],
-		[["local", "global"], "project and global contexts"],
-	] as const)("identifies unreadable directories %j before giving recovery guidance", (sources, location) => {
-		const output = lines(unselected, listing([staging], [...sources]));
-		expect(output).toEqual([`Check read access to ${location}.`]);
+	it("shows the directory path and still offers profiles from the readable location", () => {
+		const rows = { ...listing([staging], ["local"]), unreadablePaths: { local: "/project/.xcsh/contexts" } };
+		const output = lines(unselected, rows);
+		expect(output[0]).toContain("/project/.xcsh/contexts");
+		expect(output.join("\n")).toContain("staging");
+		expect(output.slice(-2)).toEqual(choose);
+		expect(lines(unselected, listing([], ["local", "global"])).join("\n")).not.toContain("/context wizard");
+	});
+
+	it("offers inspection for an invalid saved profile even when environment credentials are complete", () => {
+		const choices = { choices: [{ target: demo, error: "Invalid profile" }], unreadable: [] };
+		for (const environment of [undefined, "complete"] as const) {
+			const output = lines(unselected, choices, { environment, unavailable: true, unavailableProfile: "staging" });
+			expect(output).toContain("Saved profile “staging” is unavailable.");
+			expect(output).toContain("Could not read project profile “demo”.");
+			expect(output.slice(-2)).toEqual(["Inspect saved profiles", "/context"]);
+		}
 	});
 
 	it("retires the picker hint when a saved context is applied", () => {
@@ -144,8 +159,9 @@ describe("startup context guidance", () => {
 		const narrow = lines(unselected, rows, {}, 28);
 		expect(narrow.join("\n")).toMatch(/界+… +Global/);
 		expect(narrow.join("\n")).not.toContain("Tenant");
-		expect(lines(unselected, rows, {}, 18)[0]).toBe("2 saved contexts");
+		expect(lines(unselected, rows, {}, 18)[0]).toBe("2 saved profiles");
 		expect(lines(unselected, listing([]), {}, 34)).toEqual(["Create an XC auth profile", "/context wizard"]);
+		expect(lines(unselected, listing([]), {}, 8)).toEqual(["Profiles", "/context"]);
 		expect(lines(unselected, listing([]), {}, 15)).toEqual(["Create profile", "/context wizard"]);
 		for (let width = 8; width <= 110; width++) {
 			for (const [choices, command] of [
@@ -157,8 +173,8 @@ describe("startup context guidance", () => {
 				expect(Bun.stripANSI(output.at(-1)!).trim()).toBe(command);
 				expect(Bun.stripANSI(output.at(-2)!).trim()).toMatch(
 					choices.choices.length
-						? /^Choose( a connection)?$/
-						: /^Create(?: an XC tenant authentication profile| an XC auth profile| profile)?$/,
+						? /^Choose( a saved profile)?$/
+						: /^(?:Profiles|Create(?: an XC tenant authentication profile| an XC auth profile| profile)?)$/,
 				);
 			}
 		}
