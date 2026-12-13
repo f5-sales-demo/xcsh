@@ -110,6 +110,11 @@ export class ContextCommandController {
 	async handle(command: { name: string; args: string; text: string }): Promise<void> {
 		const tokens = command.args.trim().split(/\s+/);
 		const sub = tokens[0]?.toLowerCase();
+		const cwd = this.#ctx.sessionManager?.getCwd?.() ?? getProjectDir();
+		if (sub === "list") {
+			const { handleContextCommand } = await import("../../services/xcsh-context-command");
+			return handleContextCommand(command, this.#ctx, cwd);
+		}
 		const service = await ContextService.getOrInit(undefined, getProjectDir());
 		if (!sub || (sub === "activate" && !tokens[1])) return this.#picker();
 		if (sub === "edit") {
@@ -129,8 +134,14 @@ export class ContextCommandController {
 			return;
 		}
 		if (sub === "-") return this.#activate(undefined, true);
-		if (tokens.length === 1 && (await service.listContexts()).some(context => context.name === tokens[0]))
-			return this.#activate({ name: tokens[0], source: "global" });
+		if (tokens.length === 1 && isSafeContextName(tokens[0])) {
+			if ((await service.listContexts()).some(context => context.name === tokens[0]))
+				return this.#activate({ name: tokens[0], source: "global" });
+			const choice = service
+				.inspectChoices(cwd, ["local"])
+				.choices.find(({ target, context }) => target.name === tokens[0] && context);
+			if (choice) return this.#activate(choice.target);
+		}
 		if (
 			[
 				"rename",
@@ -624,7 +635,7 @@ export class ContextCommandController {
 
 	#isReportCommand(args: string): boolean {
 		const [sub = "", nested = ""] = args.trim().toLowerCase().split(/\s+/);
-		if (["", "list", "show", "status", "validate", "export"].includes(sub)) return true;
+		if (["", "show", "status", "validate", "export"].includes(sub)) return true;
 		if (sub === "env" && ["", "list"].includes(nested)) return true;
 		const knownMutation = [
 			"create",

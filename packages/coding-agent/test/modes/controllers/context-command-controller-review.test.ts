@@ -140,6 +140,21 @@ test("submitting a project completion applies the selected scope when a global n
 	expect(validate).toHaveBeenCalledTimes(2);
 });
 
+test("submitting a unique project profile name applies that profile", async () => {
+	const service = ContextService.instance;
+	const cwd = getProjectDir();
+	fs.mkdirSync(getLocalXCSHContextsDir(cwd), { recursive: true });
+	fs.writeFileSync(
+		getLocalXCSHContextPath("sandbox", cwd),
+		JSON.stringify({ apiUrl: "https://sandbox.example.invalid", apiToken: "test", defaultNamespace: "team" }),
+	);
+	vi.spyOn(service, "validateToken").mockResolvedValue({ status: "connected" });
+	const h = harness([]);
+	await h.controller.handle({ name: "context", args: "sandbox", text: "/context sandbox" });
+	expect(service.activeTarget).toEqual({ name: "sandbox", source: "local" });
+	expect(service.getStatus().activeContextNamespace).toBe("team");
+});
+
 test("refused namespace selection reports a normal status and leaves the controller usable", async () => {
 	const h = harness([]);
 	await expect(
@@ -544,22 +559,6 @@ test("documented context delete confirmation still requires Cancel-first review"
 		text: "/context delete demo --confirm",
 	});
 	expect((await service.listContexts()).map(context => context.name)).not.toContain("demo");
-});
-
-test("context read-only output uses the bounded shared report", async () => {
-	const service = ContextService.instance;
-	await service.createContext({
-		name: "demo",
-		apiUrl: "https://demo.example.invalid",
-		apiToken: "token-value",
-		defaultNamespace: "default",
-	});
-	const h = harness([["\x1b"]]);
-	await h.controller.handle({ name: "context", args: "list", text: "/context list" });
-	expect(h.screens[0]).toContain("Saved contexts");
-	expect(h.screens[0]).toContain("/context list");
-	expect(h.screens[0]).toContain("demo");
-	expect(h.screens[0]).toContain("Esc: close");
 });
 
 test("guided Platform setup offers saved contexts instead of reopening context creation", async () => {

@@ -1,5 +1,4 @@
 import * as fs from "node:fs";
-import * as path from "node:path";
 import {
 	getLocalXCSHActiveContextPath,
 	getLocalXCSHContextPath,
@@ -8,9 +7,10 @@ import {
 	isSafeContextName,
 	t,
 } from "@f5-sales-demo/pi-utils";
+import { type ContextProfileList, listContextProfiles } from "../modes/components/context-profile-list";
+import { initTheme, theme } from "../modes/theme/theme";
 import { expandTilde } from "../tools/path-utils";
-import { ContextError, ContextService, CURRENT_SCHEMA_VERSION } from "./xcsh-context";
-import { formatStatusIcon } from "./xcsh-context-indicators";
+import { ContextError, ContextService } from "./xcsh-context";
 import {
 	AUTH_ENV_KEYS,
 	deriveTenantFromUrl,
@@ -32,6 +32,7 @@ import {
 } from "./xcsh-table";
 
 interface CommandContext {
+	showContextProfileList?(list: ContextProfileList): void;
 	showStatus(msg: string, options?: { dim?: boolean }): void;
 	showError(msg: string): void;
 	editor: { setText(text: string): void };
@@ -43,18 +44,25 @@ interface CommandContext {
 export async function handleContextCommand(
 	command: { name: string; args: string; text: string },
 	ctx: CommandContext,
+	cwd = getProjectDir(),
 ): Promise<void> {
 	const [sub, ...rest] = command.args.trim().split(/\s+/);
 	const arg = rest.join(" ");
-	const service = await ContextService.getOrInit(undefined, getProjectDir());
+	const service = await ContextService.getOrInit(undefined, cwd);
+	const action = sub?.toLowerCase();
+	if (!action || action === "list") {
+		const list = listContextProfiles(service, cwd);
+		if (ctx.showContextProfileList) ctx.showContextProfileList(list);
+		else {
+			if (!theme) await initTheme();
+			ctx.showStatus(list.render(process.stdout.columns || 120).join("\n"), { dim: false });
+		}
+		return;
+	}
 
 	ctx.editor.setText("");
 
-	switch (sub?.toLowerCase()) {
-		case "list":
-		case undefined:
-		case "":
-			return handleList(ctx, service);
+	switch (action) {
 		case "activate":
 			return handleActivate(ctx, service, arg);
 		case "validate":
@@ -148,87 +156,6 @@ function splitArgs(args: string[], knownFlags: Set<string>): { positionals: stri
 		else positionals.push(a);
 	}
 	return { positionals, flags };
-}
-
-async function handleList(ctx: CommandContext, service: ContextService): Promise<void> {
-	const localContextsDir = getLocalXCSHContextsDir(getProjectDir());
-	const hasLocalDir = fs.existsSync(localContextsDir);
-
-	if (hasLocalDir) {
-		// Build local context rows by reading .xcsh/contexts/*.json directly
-		const localRows: TableRow[] = [];
-		try {
-			const files = fs.readdirSync(localContextsDir).filter(f => f.endsWith(".json"));
-			for (const file of files.sort()) {
-				const name = file.slice(0, -5); // strip .json
-				try {
-					const raw = fs.readFileSync(path.join(localContextsDir, file), "utf-8");
-					const parsed = JSON.parse(raw) as Record<string, unknown>;
-					const displayUrl =
-						typeof parsed.context === "string"
-							? `→ ${sanitize(parsed.context)} (pointer)`
-							: sanitize(typeof parsed.apiUrl === "string" ? parsed.apiUrl : "");
-					localRows.push({ key: `  ${sanitize(name)}`, value: displayUrl });
-				} catch {
-					localRows.push({ key: `  ${sanitize(name)}`, value: "(unreadable)" });
-				}
-			}
-		} catch {
-			// skip unreadable dir
-		}
-
-		// Build global context rows
-		const globalContexts = await service.listContexts();
-		const status = service.getStatus();
-		const globalRows: TableRow[] = globalContexts.map(p => {
-			const isActive = p.name === status.activeContextName;
-			const marker = isActive ? `${formatStatusIcon("connected")} ` : "  ";
-			const versionSuffix =
-				p.version !== undefined && p.version > CURRENT_SCHEMA_VERSION ? ` (v${p.version} — upgrade required)` : "";
-			return { key: `${marker}${sanitize(p.name)}`, value: `${sanitize(p.apiUrl)}${versionSuffix}` };
-		});
-
-		// Render combined table with group dividers
-		const rows: TableRow[] = [];
-		const dividers: Array<{ before: number; label: string }> = [];
-
-		dividers.push({ before: 0, label: "Local contexts (.xcsh/contexts/)" });
-		rows.push(...(localRows.length > 0 ? localRows : [{ key: "  (none)", value: "" }]));
-
-		dividers.push({ before: rows.length, label: "Global contexts (~/.config/xcsh/contexts/)" });
-		rows.push(...(globalRows.length > 0 ? globalRows : [{ key: "  (none)", value: "" }]));
-
-		ctx.showStatus(renderXCSHTable("contexts", rows, { dividers }), { dim: false });
-		return;
-	}
-
-	// No local dir — use original flat list behavior
-	const contexts = await service.listContexts();
-	if (contexts.length === 0) {
-		const status = service.getStatus();
-		if (status.credentialSource === "environment" && status.activeContextUrl) {
-			const label = deriveTenantFromUrl(status.activeContextUrl) ?? "(environment)";
-			ctx.showStatus(
-				renderContextMessage(
-					"contexts",
-					`  * ${sanitize(label)}  ${sanitize(status.activeContextUrl)}  (via env vars)`,
-				),
-				{ dim: false },
-			);
-			return;
-		}
-		ctx.showStatus(renderContextMessage("contexts", t("context.list.noneFound")), { dim: false });
-		return;
-	}
-	const status = service.getStatus();
-	const rows: TableRow[] = contexts.map(p => {
-		const isActive = p.name === status.activeContextName;
-		const marker = isActive ? `${formatStatusIcon("connected")} ` : "  ";
-		const versionSuffix =
-			p.version !== undefined && p.version > CURRENT_SCHEMA_VERSION ? ` (v${p.version} — upgrade required)` : "";
-		return { key: `${marker}${sanitize(p.name)}`, value: `${sanitize(p.apiUrl)}${versionSuffix}` };
-	});
-	ctx.showStatus(renderXCSHTable("contexts", rows), { dim: false });
 }
 
 async function handleLink(ctx: CommandContext, service: ContextService, name: string): Promise<void> {
