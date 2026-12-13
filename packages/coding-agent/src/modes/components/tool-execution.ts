@@ -5,6 +5,7 @@ import {
 	type Component,
 	Container,
 	getImageDimensions,
+	getKeybindings,
 	Image,
 	imageFallback,
 	Spacer,
@@ -21,10 +22,12 @@ import { stripInternalArgs } from "../../tools/json-tree";
 import { PYTHON_DEFAULT_PREVIEW_LINES } from "../../tools/python";
 import { formatExpandHint, replaceTabs, resolveImageOptions } from "../../tools/render-utils";
 import { toolRenderers } from "../../tools/renderers";
+import { WAF_SIGNATURE_TITLE, WAF_SIGNATURE_TOOL_NAME, wafSignaturePresentation } from "../../tools/waf-signatures";
 import { F5_TOOL_BORDER_COLOR, renderOutputBlock, renderStatusLine } from "../../tui";
 import { sanitizeWithImagePassthrough } from "../../utils/image-passthrough";
 import { AnswerRecapComponent } from "./answer-recap";
 import { renderDiff } from "./diff";
+import { editorKey } from "./keybinding-hints";
 import { dataSections, fallbackResultView, guardedComponent, PluginViewComponent } from "./plugin-view";
 
 function ensureInvalidate(component: unknown): Component {
@@ -123,7 +126,7 @@ export class ToolExecutionComponent extends Container {
 	) {
 		super();
 		this.#toolName = toolName;
-		this.#toolLabel = tool?.label ?? toolName;
+		this.#toolLabel = tool?.label ?? (toolName === WAF_SIGNATURE_TOOL_NAME ? WAF_SIGNATURE_TITLE : toolName);
 		this.#showImages = options.showImages ?? true;
 		this.#editFuzzyThreshold = options.editFuzzyThreshold;
 		this.#editAllowFuzzy = options.editAllowFuzzy;
@@ -137,7 +140,7 @@ export class ToolExecutionComponent extends Container {
 
 		// Use Box for custom tools or built-in tools that have renderers
 		const hasRenderer = toolName in toolRenderers;
-		const hasCustomRenderer = !!(tool?.renderCall || tool?.renderResult || tool?.presentation);
+		const hasCustomRenderer = !!(tool?.renderCall || tool?.renderResult || this.#presentation);
 		if (hasCustomRenderer || hasRenderer) {
 			this.addChild(this.#contentBox);
 		} else {
@@ -146,6 +149,13 @@ export class ToolExecutionComponent extends Container {
 		}
 
 		this.#updateDisplay();
+	}
+
+	get #presentation(): PluginPresentation | undefined {
+		return (this.#tool?.presentation ??
+			(this.#toolName === WAF_SIGNATURE_TOOL_NAME ? wafSignaturePresentation : undefined)) as
+			| PluginPresentation
+			| undefined;
 	}
 
 	updateArgs(args: any, _toolCallId?: string): void {
@@ -360,7 +370,7 @@ export class ToolExecutionComponent extends Container {
 		this.#renderState.spinnerFrame = this.#spinnerFrame;
 
 		// Explicit components, data-only presentation, then shared themed fallback.
-		if (this.#tool?.presentation && !this.#tool.renderCall && !this.#tool.renderResult) {
+		if (this.#presentation && !this.#tool?.renderCall && !this.#tool?.renderResult) {
 			// Data-only marketplace tools use the same thin frame and status chrome as XC-API.
 			this.#contentBox.setBgFn(undefined);
 			this.#contentBox.setPaddingX(0);
@@ -651,7 +661,7 @@ export class ToolExecutionComponent extends Container {
 			}),
 			this.#expanded,
 		);
-		const descriptor = this.#tool?.presentation as PluginPresentation | undefined;
+		const descriptor = this.#presentation;
 		return descriptor?.call
 			? guardedComponent(
 					() =>
@@ -676,6 +686,7 @@ export class ToolExecutionComponent extends Container {
 		const result = this.#result!;
 		const adapter: { view?: PluginView } = {};
 		const providedEvidence = () => adapter.view?.expandedEvidence === "provided";
+		const hasHiddenDetails = () => adapter.view?.hasHiddenDetails;
 		const fallbackView = new PluginViewComponent(
 			() => fallbackResultView(result),
 			this.#expanded,
@@ -688,7 +699,7 @@ export class ToolExecutionComponent extends Container {
 				return fallbackView.render(width);
 			},
 		};
-		const descriptor = this.#tool?.presentation as PluginPresentation | undefined;
+		const descriptor = this.#presentation;
 		const presented = descriptor?.result
 			? guardedComponent(
 					() =>
@@ -732,7 +743,12 @@ export class ToolExecutionComponent extends Container {
 						).render(width),
 					);
 				}
-				if (!this.#expanded) lines.push(formatExpandHint(theme, false, true, "(Ctrl+O for details)"));
+				const hidden = hasHiddenDetails();
+				if (!this.#expanded && hidden !== false) {
+					const action = "app.tools.expand";
+					const key = hidden && getKeybindings().getDefinition(action) ? editorKey(action) : "Ctrl+O";
+					if (key) lines.push(formatExpandHint(theme, false, true, `(${key} for details)`));
+				}
 				return lines;
 			},
 		};
@@ -744,10 +760,10 @@ export class ToolExecutionComponent extends Container {
 		const pending = !this.#result || this.#isPartial;
 		const isError = Boolean(this.#result?.isError);
 		const sections: Array<{ label?: string; lines: string[] }> = [];
-		if (!this.#result || this.#expanded) {
+		if (!this.#result || (this.#expanded && this.#args !== undefined)) {
 			const callLines = this.#callView().render(innerWidth);
 			// The shared header already carries the tool label. Keep domain summaries in the body.
-			if (!this.#tool?.presentation?.call || Bun.stripANSI(callLines[0] ?? "").trim() === this.#toolLabel)
+			if (!this.#presentation?.call || Bun.stripANSI(callLines[0] ?? "").trim() === this.#toolLabel)
 				callLines.shift();
 			if (callLines.length)
 				sections.push({ label: this.#result ? theme.fg("toolTitle", "Arguments") : undefined, lines: callLines });

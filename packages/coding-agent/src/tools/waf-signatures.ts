@@ -13,6 +13,7 @@ import {
 	SignatureCatalog,
 	vulnerabilityDescription,
 } from "../services/waf-signatures";
+import { urlHyperlink } from "../tui/hyperlink";
 import type { ToolSession } from "./index";
 
 const schema = Type.Object(
@@ -67,16 +68,18 @@ function configuration(report: CoverageReport): string {
 	return [...counts].map(([status, n]) => `${n} ${status}`).join(", ") || "No visible applications";
 }
 
-function candidateFinding(c: CandidateReport, unavailable?: boolean): string {
+function signatureAssociations(c: CandidateReport): Array<[string, string]> {
 	const groups = new Map<string, string[]>();
 	for (const { signature, basis } of c.associations) {
 		const ids = groups.get(basis) ?? [];
 		ids.push(signature.id);
 		groups.set(basis, ids);
 	}
-	const mappings = [...groups].map(
-		([basis, ids]) => `${basis}: ${ids.length <= 3 ? ids.join(", ") : `${ids.length} signatures`}`,
-	);
+	return [...groups].map(([basis, ids]) => [basis, ids.length <= 3 ? ids.join(", ") : `${ids.length} signatures`]);
+}
+
+function candidateFinding(c: CandidateReport, unavailable?: boolean): string {
+	const mappings = signatureAssociations(c).map(([basis, ids]) => `${basis}: ${ids}`);
 	return [
 		c.reason,
 		c.published ? "Published CVE" : "Publication unverified",
@@ -95,49 +98,140 @@ function additionalSignatures(report: SignatureReport, candidates: CandidateRepo
 	return report.signatures.filter(s => !grouped.has(s.id));
 }
 
-export function signatureView(report: SignatureReport, expanded: boolean, width: number): PluginView {
-	const sections: NonNullable<PluginView["sections"]>[number][] = [];
-	const visible = (expanded ? report.candidates : report.candidates?.slice(0, 3)) ?? [];
-	for (const candidate of visible) {
-		sections.push({
-			kind: "fields",
-			title: candidate.id,
-			previewFields: "all",
-			values: {
-				Finding: candidateFinding(candidate, report.catalogUnavailable),
-				Sources: (expanded ? candidate.links : candidate.links.slice(0, 2)).join("\n"),
-			},
-		});
-		if (expanded) {
-			for (const { signature, basis, url } of candidate.associations)
-				sections.push({
-					kind: "fields",
-					title: `${signature.id} · ${signature.name}`,
-					previewFields: "all",
-					values: {
-						Association: basis,
-						Accuracy: signature.accuracy,
-						Risk: signature.risk,
-						References: [url, ...signature.references].filter(Boolean).join("\n"),
-					},
-				});
-			for (const row of candidate.coverage?.rows ?? [])
-				sections.push({
-					kind: "fields",
-					title: `${candidate.id} · ${row.kind}/${row.name}`,
-					previewFields: "all",
-					values: { "Configured posture": row.status, Evidence: row.evidence.join("\n") },
-				});
+type Section = NonNullable<PluginView["sections"]>[number];
+
+function fields(values: Record<string, string>, title?: string): Section {
+	return { kind: "fields", title, values, previewFields: "all" };
+}
+
+function signatureDetails(s: Signature, basis?: string, url?: string): Section {
+	return fields(
+		{
+			...(basis ? { Association: basis } : {}),
+			"Attack type": s.attack_type,
+			Risk: s.risk,
+			Accuracy: s.accuracy,
+			Systems: s.systems.join(", "),
+			"Last update": s.last_update ?? "Unavailable",
+			Description: s.description ?? "Unavailable",
+			References: [...new Set([url, ...s.references].filter(Boolean))].join("\n") || "None listed",
+		},
+		`${s.id} · ${s.name}`,
+	);
+}
+
+function coverageSections(report: CoverageReport, evidence: boolean, title?: string): Section[] {
+	if (!report.rows.length) return [];
+	const sections: Section[] = [
+		{
+			kind: "table",
+			title,
+			columns: [
+				{ key: "name", label: "Application" },
+				{ key: "kind", label: "Resource kind", minWidth: 13 },
+				{ key: "status", label: "Configured posture", minWidth: 18 },
+			],
+			rows: report.rows.map(({ name, kind, status }) => ({ name, kind, status })),
+			previewRows: report.rows.length,
+		},
+	];
+	if (evidence) {
+		for (const { name, kind, evidence, verifiedSites } of report.rows) {
+			const deployment = evidence.filter(line => line.startsWith("Verified signature catalog "));
+			const policy = evidence.filter(line => !line.startsWith("Verified signature catalog "));
+			const sites = deployment.join("\n") || verifiedSites?.join(", ");
+			if (policy.length || sites)
+				sections.push(
+					fields(
+						{
+							...(policy.length ? { "Policy evidence": policy.join("\n") } : {}),
+							...(sites ? { "Verified serving sites": sites } : {}),
+						},
+						`${name} · ${kind}`,
+					),
+				);
 		}
 	}
+	return sections;
+}
+
+export function signatureView(report: SignatureReport, expanded: boolean): PluginView {
+	const sections: Section[] = [];
+	const warnings: string[] = [];
+	const searchEvidence: string[] = [];
+	const candidates = report.candidates ?? [];
+	const visible = expanded ? candidates : candidates.slice(0, 3);
 	const signatures = additionalSignatures(report, visible);
+	const coverage = report.coverage;
+	const showSignatureDetails = (expanded || report.show) && !coverage;
+	let namespacePosture: string | undefined;
+	let hasHiddenDetails =
+		candidates.length > visible.length || (!showSignatureDetails && !coverage && signatures.length > 0);
+
+	for (const note of report.notes) {
+		// Previously saved reports include literal expansion instructions in the model-facing text.
+		if (note.startsWith("Expand for ")) continue;
+		const text = note.replace(/ Expand for application evidence\.$/, "");
+		if (!candidates.length && coverage && text.startsWith("Namespace ")) {
+			namespacePosture = text;
+		} else if (
+			/^(?:Namespace |Application configuration in namespace |Literal matches page )/.test(text) ||
+			/^F5 catalog .*: 0 literal matches$/.test(text)
+		) {
+			sections.push({ kind: "code", text });
+		} else if (/^(?:CVE Program:|Configured web search:|F5 catalog .*:|Web sources:)/.test(text)) {
+			searchEvidence.push(text);
+		} else {
+			warnings.push(text);
+		}
+	}
+
+	if (coverage) {
+		const showTable = !report.candidates || expanded;
+		if (showTable) sections.push(...coverageSections(coverage, expanded, "Application coverage"));
+		hasHiddenDetails ||=
+			coverage.rows.length > 0 &&
+			(!showTable || coverage.rows.some(row => row.evidence.length || row.verifiedSites?.length));
+	}
+	for (const candidate of visible) {
+		const mappings = signatureAssociations(candidate);
+		const posture = candidate.coverage
+			? `${candidate.advisoryCoverage ? "Advisory-linked signatures: " : ""}${configuration(candidate.coverage)}`
+			: candidate.coverageUnknown
+				? "CVE-specific configuration unknown"
+				: undefined;
+		const id = exactCve.test(candidate.id)
+			? urlHyperlink(`https://www.cve.org/CVERecord?id=${candidate.id}`, candidate.id)
+			: candidate.id;
+		sections.push(
+			fields(
+				{
+					Publication: candidate.published ? "Published CVE" : "Publication unverified",
+					Match: candidate.reason,
+					...(mappings.length
+						? Object.fromEntries(mappings)
+						: {
+								Signatures: report.catalogUnavailable
+									? "F5 catalog unavailable"
+									: "No F5 signature association found",
+							}),
+					...(posture ? { "Configured posture": posture } : {}),
+					...(expanded && candidate.links.length ? { Sources: candidate.links.join("\n") } : {}),
+				},
+				id,
+			),
+		);
+		if (expanded) {
+			if (candidate.coverage) sections.push(...coverageSections(candidate.coverage, true, "Application coverage"));
+			for (const { signature, basis, url } of candidate.associations)
+				sections.push(signatureDetails(signature, basis, url));
+		}
+		hasHiddenDetails ||= Boolean(
+			candidate.links.length || candidate.associations.length || candidate.coverage?.rows.length,
+		);
+	}
+
 	if (signatures.length) {
-		const columns = [
-			{ key: "id", label: "ID", minWidth: 9 },
-			{ key: "name", label: "Signature" },
-		];
-		if (width >= 75) columns.push({ key: "risk", label: "Risk" }, { key: "accuracy", label: "Accuracy" });
-		if (width >= 100) columns.push({ key: "systems", label: "Affected systems" });
 		sections.push({
 			kind: "table",
 			title: visible.length
@@ -145,64 +239,54 @@ export function signatureView(report: SignatureReport, expanded: boolean, width:
 				: report.candidates
 					? "Literal catalog matches"
 					: undefined,
-			columns,
-			rows: signatures.map(s => ({ ...s, systems: s.systems.join(", ") })),
+			columns: [
+				{ key: "id", label: "ID", minWidth: Math.max(...signatures.map(s => s.id.length)) },
+				{ key: "name", label: "Signature", minWidth: 14 },
+				{ key: "risk", label: "Risk" },
+				{ key: "accuracy", label: "Accuracy" },
+				{ key: "systems", label: "Affected systems" },
+			],
+			rows: signatures.map(s => ({ ...s, systems: s.systems.join(", ") || "—" })),
 			previewRows: signatures.length,
 		});
-		if (!report.coverage && (expanded || report.show))
-			for (const s of signatures) {
-				sections.push({
-					kind: "fields",
-					title: `${s.id} · ${s.name}`,
-					previewFields: "all",
-					values: {
-						"Attack type": s.attack_type,
-						Risk: s.risk,
-						Accuracy: s.accuracy,
-						Systems: s.systems.join(", "),
-						"Last update": s.last_update ?? "Unavailable",
-						Description: s.description ?? "Unavailable",
-						References: s.references.join("\n") || "None listed",
-					},
-				});
-			}
+		if (showSignatureDetails) sections.push(...signatures.map(s => signatureDetails(s)));
 	}
-	if (report.coverage && (!report.candidates || expanded || report.show)) {
-		sections.push({
-			kind: "table",
-			columns: [
-				{ key: "name", label: "Application" },
-				{ key: "kind", label: "Kind" },
-				{ key: "status", label: "Configured posture" },
-			],
-			rows: report.coverage.rows.map(r => ({ ...r })),
-			previewRows: report.coverage.rows.length,
-		});
-		if (expanded || report.show)
-			for (const r of report.coverage.rows)
-				sections.push({
-					kind: "fields",
-					title: `${r.kind}/${r.name}`,
-					values: { Evidence: r.evidence.join("\n") },
-					previewFields: "all",
-				});
-	}
-	if (report.candidates && report.notes.length)
-		sections.push({
-			kind: "fields",
-			title: "Search evidence",
-			values: { Results: report.notes.join("\n") },
-			previewFields: "all",
-		});
-	if (report.clarification) sections.push({ kind: "markdown", text: report.clarification });
+	if (expanded && searchEvidence.length)
+		sections.push({ kind: "code", title: "Search evidence", text: searchEvidence.join("\n") });
+	if (report.clarification) sections.push({ kind: "code", text: report.clarification });
 	return {
-		summary: report.summary,
-		warnings: report.candidates ? undefined : report.notes,
+		summary: namespacePosture ? `${namespacePosture}\n${report.summary}` : report.summary,
+		warnings: [...new Set(warnings)],
 		sections,
+		hasHiddenDetails: !expanded && (hasHiddenDetails || searchEvidence.length > 0),
 		expandedEvidence: "provided",
 		completeness: "provided",
 	};
 }
+
+export const WAF_SIGNATURE_TOOL_NAME = "waf_signatures";
+export const WAF_SIGNATURE_TITLE = "WAF signatures";
+
+export const wafSignaturePresentation = {
+	result(result: AgentToolResult<SignatureReport>, options: { expanded: boolean }): PluginView {
+		try {
+			const report = result.details;
+			if (typeof report?.summary === "string" && Array.isArray(report.signatures) && Array.isArray(report.notes))
+				return signatureView(report, options.expanded);
+		} catch {
+			// The stored report may use a schema this renderer does not recognize.
+		}
+		const text = result.content
+			.filter(c => c.type === "text")
+			.map(c => c.text)
+			.join("\n");
+		return {
+			sections: [{ kind: "code", text }],
+			hasHiddenDetails: false,
+			expandedEvidence: "provided",
+		};
+	},
+};
 
 async function addResearchCoverage(
 	report: SignatureReport,
@@ -256,8 +340,8 @@ async function addResearchCoverage(
 }
 
 export class WafSignaturesTool implements AgentTool<typeof schema, SignatureReport> {
-	readonly name = "waf_signatures";
-	readonly label = "WAF signatures";
+	readonly name = WAF_SIGNATURE_TOOL_NAME;
+	readonly label = WAF_SIGNATURE_TITLE;
 	readonly parameters = schema;
 	readonly description =
 		"Look up the live F5 WAF signature catalog, exact CVEs, and application WAF coverage. Use for signature, vulnerability protection and catalog questions.";
@@ -265,10 +349,7 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 	private previous?: { key: string; query: string; nickname: boolean };
 	private invocation = 0;
 	constructor(private readonly session: ToolSession) {}
-	readonly presentation = {
-		result: (result: AgentToolResult<SignatureReport>, options: { expanded: boolean; width?: number }) =>
-			result.details ? signatureView(result.details, options.expanded, options.width ?? 80) : undefined,
-	};
+	readonly presentation = wafSignaturePresentation;
 
 	async execute(
 		_id: string,

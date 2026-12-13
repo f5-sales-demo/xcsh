@@ -167,8 +167,8 @@ test("the tool reuses one catalog and inventory while reporting distinct per-CVE
 				{ ...candidates[1]!, id: "CVE-2025-12004" },
 			],
 		};
-		expect(JSON.stringify(signatureView(report, false, 80))).not.toContain("CVE-2025-12004");
-		expect(JSON.stringify(signatureView(report, true, 80))).toContain("CVE-2025-12004");
+		expect(JSON.stringify(signatureView(report, false))).not.toContain("CVE-2025-12004");
+		expect(JSON.stringify(signatureView(report, true))).toContain("CVE-2025-12004");
 	} finally {
 		requests.mockRestore();
 	}
