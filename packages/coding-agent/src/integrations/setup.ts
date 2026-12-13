@@ -187,6 +187,7 @@ export async function executeReviewedSetup<T>(
 		if (signal?.aborted) throw new Error("Integration setup cancelled");
 		if (await step.isSatisfied?.(signal)) continue;
 		signal?.throwIfAborted();
+		if (reviewedPlan !== handle.setupPlan) throw new Error("Setup requires the current reviewed setup plan");
 		if ((await run(step, signal)) !== 0) throw new Error(`Integration ${step.kind} step failed`);
 	}
 	return handle.verifyAfterSetup(reviewedPlan, signal);

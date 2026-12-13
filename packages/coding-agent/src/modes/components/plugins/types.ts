@@ -1,9 +1,13 @@
 import type { PluginDependencyPlanItem } from "../../../extensibility/plugins/marketplace/manager";
 import type { MarketplacePluginLifecycle } from "../../../extensibility/plugins/marketplace/types";
 
+import type { IntegrationStatus } from "../../../integrations";
+
+export type PluginReadinessStatus = Pick<IntegrationStatus, "state" | "reason" | "retryAt">;
+
 export interface DashboardPlugin {
 	installPath?: string;
-	ready?: boolean;
+	readiness?: PluginReadinessStatus;
 	id: string;
 	name: string;
 	displayName?: string;
@@ -25,6 +29,7 @@ export interface DashboardPlugin {
 	updateVersion?: string;
 	recommended?: boolean;
 	lifecycle?: MarketplacePluginLifecycle;
+	catalogLifecycle?: MarketplacePluginLifecycle;
 	dependencyPlan?: PluginDependencyPlanItem[];
 	dependencyPlanError?: string;
 }

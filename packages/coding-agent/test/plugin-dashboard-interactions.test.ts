@@ -161,6 +161,7 @@ describe("PluginDashboard interaction contract", () => {
 			expect.objectContaining({ id: "kvm@catalog", scope: "user" }),
 			expect.any(AbortSignal),
 			expect.any(Function),
+			false,
 		);
 	});
 
@@ -248,6 +249,7 @@ describe("PluginDashboard interaction contract", () => {
 			expect.objectContaining({ id: available.id, scope: "user" }),
 			expect.any(AbortSignal),
 			expect.any(Function),
+			false,
 		);
 	});
 
@@ -270,6 +272,35 @@ describe("PluginDashboard interaction contract", () => {
 		dashboard.handleInput("\r");
 		expect(text(dashboard)).toContain("zoom@catalog dependency order");
 		expect(text(dashboard)).toContain("xorg@catalog@1.0.1 → zoom@catalog@1.0.1");
+	});
+
+	it("retries a Firecrawl outage without entering setup", async () => {
+		const firecrawl = plugin({
+			id: "firecrawl@catalog",
+			name: "firecrawl",
+			installed: true,
+			enabled: true,
+			scope: "user",
+			readiness: { state: "unavailable", reason: "network" },
+			lifecycle: {
+				mode: "integrated",
+				integrations: ["firecrawl"],
+				requirements: ["Reachable local service"],
+				setupRequired: true,
+				collectedData: [],
+				pluginDependencies: [],
+				readiness: { kind: "integration", id: "firecrawl", action: "verify" },
+			},
+		});
+		const dashboard = create([firecrawl]);
+		const check = vi.fn(async () => ({ state: "ready" as const }));
+		dashboard.onSetup = check;
+		expect(text(dashboard)).toContain("Enter: Retry");
+		expect(text(dashboard)).toContain("Check service availability");
+		dashboard.handleInput("\r");
+		await Bun.sleep(0);
+		expect(check).toHaveBeenCalledWith(firecrawl, expect.any(AbortSignal), expect.any(Function), true);
+		expect(text(dashboard)).toContain("firecrawl is ready.");
 	});
 
 	it("starts destructive removal confirmation on Cancel", () => {

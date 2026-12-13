@@ -174,13 +174,19 @@ class ConcreteExtensionAPI implements ExtensionAPI, IExtensionRuntime {
 							available: async () => true,
 							collect: async signal => {
 								const snapshot = await handle.get(signal);
+								const reason =
+									snapshot.reason === "unsupported_host"
+										? "dependency_missing"
+										: snapshot.reason === "invalid_configuration"
+											? "invalid_response"
+											: snapshot.reason;
 								if (snapshot.state !== "ready" || snapshot.value === undefined)
 									return {
 										facts: {},
 										observations: [],
 										sourceState: {
 											state: snapshot.state,
-											...(snapshot.reason ? { reason: snapshot.reason } : {}),
+											...(reason ? { reason } : {}),
 											...(snapshot.retryAt ? { retryAt: new Date(snapshot.retryAt).toISOString() } : {}),
 										},
 									};

@@ -1,5 +1,6 @@
 import type { PluginManager } from "../../../extensibility/plugins/manager";
 import { type MarketplaceManager, resolvePluginDependencyPlan } from "../../../extensibility/plugins/marketplace";
+import { readInstalledLifecycle } from "../../../extensibility/plugins/marketplace/runtime";
 import type { InstalledPluginSummary, MarketplacePluginEntry } from "../../../extensibility/plugins/marketplace/types";
 import type { DashboardPlugin, PluginDashboardState, PluginTab, PluginTabId } from "./types";
 
@@ -102,9 +103,15 @@ export async function loadAllPlugins(mgr: MarketplaceManager, npmMgr: PluginMana
 	}
 
 	const installedIds = new Set<string>();
-	for (const s of installedSummaries) {
-		installedIds.add(s.id);
-		plugins.push(installedToDashboard(s, updateMap));
+	for (const plugin of await Promise.all(
+		installedSummaries.map(async summary => {
+			const installed = installedToDashboard(summary, updateMap);
+			installed.lifecycle = await readInstalledLifecycle(summary);
+			return installed;
+		}),
+	)) {
+		installedIds.add(plugin.id);
+		plugins.push(plugin);
 	}
 
 	const marketplaces = await mgr.listMarketplaces().catch(() => []);
@@ -117,7 +124,8 @@ export async function loadAllPlugins(mgr: MarketplaceManager, npmMgr: PluginMana
 				for (const existing of plugins.filter(p => p.source === "marketplace" && p.id === pluginId)) {
 					existing.displayName = existing.displayName || entry.displayName;
 					existing.recommended = existing.recommended || entry.recommended;
-					existing.lifecycle = existing.lifecycle || entry.lifecycle;
+					existing.catalogLifecycle = entry.lifecycle;
+					if (!existing.lifecycle && existing.version === entry.version) existing.lifecycle = entry.lifecycle;
 					existing.description = existing.description || entry.description;
 					existing.category = existing.category || entry.category;
 					existing.tags = existing.tags || entry.tags;
