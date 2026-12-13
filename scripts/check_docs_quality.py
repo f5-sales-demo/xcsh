@@ -17,6 +17,18 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
+if __package__:
+    from . import docs_fidelity_authorities as _package_authorities
+
+    _authorities = _package_authorities
+else:
+    import docs_fidelity_authorities as _script_authorities
+
+    _authorities = _script_authorities
+
+REVIEWED_FIDELITY_SCOPES = _authorities.REVIEWED_FIDELITY_SCOPES
+reviewed_fidelity_authority = _authorities.reviewed_fidelity_authority
+
 BOILERPLATE = (
     "the command or interface reports completion in the selected scope",
     "a current xcsh release and a shell in the intended working directory",
@@ -489,6 +501,23 @@ def _check_fidelity(
             if evidence_id not in evidence_entries:
                 errors.append(
                     f"fidelity references unknown evidence: {concept_id} {evidence_id}"
+                )
+        for reviewed_scope in REVIEWED_FIDELITY_SCOPES.get(concept_id, ()):
+            try:
+                expected = reviewed_fidelity_authority(root, concept_id, reviewed_scope)
+            except (OSError, ValueError) as error:
+                errors.append(
+                    f"reviewed fidelity authority unavailable: {concept_id}: {error}"
+                )
+                continue
+            observed = [
+                locator
+                for locator in row.get("authorityLocators", [])
+                if str(locator.get("path", "")).startswith(reviewed_scope + "/")
+            ]
+            if observed != [expected]:
+                errors.append(
+                    f"reviewed fidelity authority mismatch: {concept_id} {reviewed_scope}"
                 )
         for locator in row.get("authorityLocators", []):
             authority = locator.get("path", "")
