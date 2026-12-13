@@ -57,7 +57,11 @@ async function runScript(
 	source: string,
 	timeoutMs = 10_000,
 ): Promise<{ stdout: string; stderr: string; code: number }> {
-	const script = `await (await import("./src/modes/theme/theme")).setTheme("xcsh-dark");\n${code}`;
+	const project = path.join(home, "..", "project");
+	fs.mkdirSync(project, { recursive: true });
+	const script = `await (await import("./src/modes/theme/theme")).setTheme("xcsh-dark");
+		(await import("@f5-sales-demo/pi-utils")).setProjectDir(${JSON.stringify(project)});
+		${code}`;
 	const proc = Bun.spawn([process.execPath, "-e", script], {
 		cwd: PACKAGE_ROOT,
 		env: {

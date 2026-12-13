@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "e990ec03886c41dcbd355f07cda9dbafac4abcad",
-  "fingerprint": "c5f9764ff5a68226b60f4f251716930b9d51cb2afce740120d922d58c8060d9c",
+  "revision": "5a93a69f14a5059f58cb7a42a2978ee101caebef",
+  "fingerprint": "ef599912a6ab6e06b8701fb21b9cd672a8e88a9f367753edba7fc48b815afad8",
   "counts": {
     "total": 260,
     "components": 113,
@@ -1466,7 +1466,7 @@
       "kind": "integration",
       "ownership": "public-extension-contract",
       "domain": "reports",
-      "sha256": "92406c80d3c38ae065dd2b04db31dbed5a668ba8f8f81da372774319ef9919d0",
+      "sha256": "9d570e31810cbcd82adad2ddfccd0e19ea4f77bd6bedc42e1b2a82d704871fc3",
       "exports": [
         "ExtensionRuntime",
         "ExtensionRuntimeNotInitializedError",
@@ -6031,7 +6031,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "settings",
-      "sha256": "c0dde1df9e84a49a5447337fb3411ae8eed68b08939f8d175edbffbf528756db",
+      "sha256": "ff9d8795bb31e7adbb145e57f07d59ec88fb14adf6f28310a959e1450d82b6c2",
       "exports": [
         "PluginDashboard"
       ],
@@ -6054,7 +6054,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "settings",
-      "sha256": "e5ddb13d6b2be0bbf5eeb406ba3e03a3d7d72e92fe6c553132bfcb2899d1f00f",
+      "sha256": "6bbbb45029b4d08d35a4daeceb038d5b5539368a6a0cbe721b2cb3feb9b0f63a",
       "exports": [
         "applySearch",
         "buildTabs",
@@ -6078,12 +6078,13 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "settings",
-      "sha256": "812be0135ed7b8c96fec7c41588ea6e70d1ca7290820b4215d8c74ad9ffac930",
+      "sha256": "479fe2dc2fd3dcd901e2e88708c7603efdae5769b9c432c82cbdd2abbcbcf67f",
       "exports": [
         "DashboardPlugin",
         "PluginBulkResult",
         "PluginDashboardOperations",
         "PluginDashboardState",
+        "PluginReadinessStatus",
         "PluginTab",
         "PluginTabId"
       ],
@@ -8074,10 +8075,10 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "settings",
-      "sha256": "88b68c297c543434e577e66e3d182fd411e9eac4eff0ea858919e482d0be9d7e",
+      "sha256": "e4608a0e746ddad6d42a4bbcac8d0ced5161c1dd3e94013563cee46dbc6aa5f9",
       "exports": [
         "catalogCoversSetup",
-        "dashboardPluginReady",
+        "dashboardPluginReadiness",
         "runDashboardPluginSetup"
       ],
       "interactionSignals": [
@@ -8388,7 +8389,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "9ebfd7dec26b042808c23392debdfab53f5070d901f78b7c3ba011828765d963",
+      "sha256": "2604ecee07bdf3600f06089787df7bdef6965774b6d244b5da81ae7973980823",
       "exports": [
         "SelectorController"
       ],
@@ -12507,6 +12508,7 @@
         "packages/coding-agent/test/person-profile-source-contract.test.ts",
         "packages/coding-agent/test/person-profile.test.ts",
         "packages/coding-agent/test/placeholder-hygiene.test.ts",
+        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/plugin-lifecycle-presentation.test.ts",
         "packages/coding-agent/test/plugin-link-cli.test.ts",

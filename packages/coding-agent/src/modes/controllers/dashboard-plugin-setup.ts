@@ -1,46 +1,76 @@
+import * as path from "node:path";
 import type { IntegrationHandle, IntegrationSetupPlan, SetupStepRunner } from "../../integrations";
 import { createSetupStepRunner, executeReviewedSetup } from "../../integrations";
 import { formatSetupCommand } from "../../integrations/setup";
 import { createContextEnv } from "../../services/context-env";
 import { reviewIntegrationConfiguration } from "../components/integration-configuration";
-import type { DashboardPlugin } from "../components/plugins/types";
+import type { DashboardPlugin, PluginReadinessStatus } from "../components/plugins/types";
 import { runReviewedAction } from "../components/reviewed-action-dialog";
 import type { InteractiveModeContext } from "../types";
 import { ContextCommandController } from "./context-command-controller";
 
 function setupHandle(ctx: InteractiveModeContext, plugin: DashboardPlugin): IntegrationHandle<unknown> | undefined {
 	if (!plugin.installPath || !plugin.enabled || plugin.shadowedBy) return undefined;
+	const readiness = plugin.lifecycle?.readiness;
 	const handles = ctx.session.extensionRunner
 		?.getAllRegisteredIntegrations(plugin.installPath)
-		.filter(handle => handle.setupPlan && plugin.lifecycle?.integrations.includes(handle.id));
+		.filter(handle =>
+			readiness?.kind === "integration"
+				? handle.id === readiness.id
+				: handle.setupPlan && plugin.lifecycle?.integrations.includes(handle.id),
+		);
 	return handles?.length === 1 ? handles[0] : undefined;
 }
 
-export async function dashboardPluginReady(ctx: InteractiveModeContext, plugin: DashboardPlugin): Promise<boolean> {
-	return (await setupHandle(ctx, plugin)?.get())?.state === "ready";
+function supportsHost(plugin: DashboardPlugin): boolean {
+	return plugin.lifecycle?.platforms?.includes(process.platform) ?? true;
+}
+
+export async function dashboardPluginReadiness(
+	ctx: InteractiveModeContext,
+	plugin: DashboardPlugin,
+): Promise<PluginReadinessStatus | undefined> {
+	if (!supportsHost(plugin)) return { state: "unavailable", reason: "unsupported_host" };
+	if (plugin.lifecycle?.readiness?.kind === "installation") return { state: "ready" };
+	const snapshot = await setupHandle(ctx, plugin)?.get();
+	if (!snapshot) return undefined;
+	return { state: snapshot.state, reason: snapshot.reason, retryAt: snapshot.retryAt };
 }
 
 /** A dynamically prepared plan may omit satisfied steps, but cannot expand the selected catalog action. */
 export function catalogCoversSetup(plugin: DashboardPlugin, plan: IntegrationSetupPlan): boolean {
-	const effects = plugin.lifecycle?.setupEffects?.filter(
-		effect => !effect.platform || effect.platform === process.platform,
-	);
+	const effects =
+		plugin.lifecycle?.setupEffects?.filter(effect => !effect.platform || effect.platform === process.platform) ?? [];
 	if (
-		!effects?.length ||
 		plugin.version !== plugin.catalogVersion ||
-		plan.guidedAction ||
-		plan.requiredEnvironment.length ||
+		(plugin.catalogLifecycle && JSON.stringify(plugin.catalogLifecycle) !== JSON.stringify(plugin.lifecycle)) ||
+		plan.guidedAction?.kind !== plugin.lifecycle?.guidedSetup ||
+		plan.requiredEnvironment.some(name => !plugin.lifecycle?.setupEnvironment?.includes(name)) ||
 		plan.pluginDependencies.some(id => !plugin.lifecycle?.pluginDependencies.includes(id)) ||
 		plan.profileFields.some(field => !plugin.lifecycle?.collectedData.includes(field))
 	)
 		return false;
+	if (!effects?.length && !plan.guidedAction) return false;
 	let next = 0;
 	for (const step of plan.steps) {
-		if (step.archive || step.environment?.length || step.stdin) return false;
-		const index = effects.findIndex(
-			(effect, i) =>
-				i >= next && effect.kind === step.kind && JSON.stringify(effect.argv) === JSON.stringify(step.argv),
-		);
+		if (step.archive) return false;
+		const index = effects.findIndex((effect, i) => {
+			if (
+				i < next ||
+				effect.kind !== step.kind ||
+				effect.argv.length !== step.argv.length ||
+				effect.stdin !== step.stdin ||
+				step.environment?.some(name => !effect.environment?.includes(name))
+			)
+				return false;
+			return effect.argv.every((arg, index) => {
+				if (!arg.startsWith("<plugin>/")) return arg === step.argv[index];
+				if (!plugin.installPath) return false;
+				const root = path.resolve(plugin.installPath);
+				const resolved = path.resolve(root, arg.slice("<plugin>/".length));
+				return resolved.startsWith(root + path.sep) && resolved === step.argv[index];
+			});
+		});
 		if (index < 0) return false;
 		next = index + 1;
 	}
@@ -106,20 +136,26 @@ export async function runDashboardPluginSetup(
 	signal: AbortSignal,
 	progress: (message: string) => void,
 	runner?: SetupStepRunner,
-): Promise<void> {
+	probeOnly = false,
+): Promise<PluginReadinessStatus> {
 	await ctx.refreshSlashCommandState(undefined, { reloadExtensions: true });
 	signal.throwIfAborted();
+	if (!supportsHost(plugin)) return { state: "unavailable", reason: "unsupported_host" };
 	const handle = setupHandle(ctx, plugin);
-	if (!handle) throw new Error("No unique setup plan is registered for this installed copy.");
+	if (!handle) return { state: "error", reason: "dependency_missing" };
 	handle.invalidate();
 	let current = await handle.get(signal);
+	const readiness = plugin.lifecycle?.readiness;
+	if (probeOnly || (readiness?.kind === "integration" && readiness.action === "verify")) return current;
 	if (current.state !== "ready") {
-		if (current.state !== "setup_required" && current.state !== "degraded")
-			throw new Error(
-				current.reason === "dependency_missing"
-					? `Check prerequisites: ${plugin.lifecycle?.pluginDependencies.join(", ") || "see Details"}`
-					: (current.reason ?? current.state),
-			);
+		if (
+			!handle.setupPlan ||
+			(current.state !== "setup_required" && current.state !== "degraded") ||
+			current.reason === "network" ||
+			current.reason === "permission_denied" ||
+			current.reason === "unsupported_host"
+		)
+			return current;
 		const plan = handle.prepareSetup ? await handle.prepareSetup(signal) : handle.setupPlan!;
 		const env = createContextEnv(ctx.settings);
 		const run = (terminal?: Bun.Terminal) =>
@@ -128,16 +164,29 @@ export async function runDashboardPluginSetup(
 				nonInteractiveOutput: "ignore",
 				terminal,
 			});
+		const assertCurrent = () => {
+			signal.throwIfAborted();
+			if (setupHandle(ctx, plugin) !== handle || handle.setupPlan !== plan)
+				throw new Error("The installed copy or setup plan changed. Open Details to review it.");
+		};
 		const foreground: SetupStepRunner = async (step, abort) => {
+			assertCurrent();
 			progress(`${handle.name} · ${step.kind === "login" ? "signing in" : "installing prerequisites"}…`);
 			if (step.kind !== "login" && !step.stdin) return run()(step, abort);
 			return withLoginTerminal(ctx, abort ?? signal, (combined, terminal) => run(terminal)(step, combined));
 		};
-		if (plan.guidedAction) {
-			await new ContextCommandController(ctx).handleGuidedSetup(true);
-			current = await handle.verifyAfterSetup(plan, signal);
-		} else if (catalogCoversSetup(plugin, plan)) {
-			current = await executeReviewedSetup(handle, plan, foreground, signal);
+		const execute = async (target: IntegrationSetupPlan, abort: AbortSignal) => {
+			assertCurrent();
+			abort.throwIfAborted();
+			if (target.guidedAction) {
+				await new ContextCommandController(ctx).handleGuidedSetup(true);
+				current = await handle.verifyAfterSetup(target, abort);
+			} else {
+				current = await executeReviewedSetup(handle, target, foreground, abort);
+			}
+		};
+		if (catalogCoversSetup(plugin, plan)) {
+			await execute(plan, signal);
 		} else {
 			const review = {
 				identity: plugin.id,
@@ -149,21 +198,27 @@ export async function runDashboardPluginSetup(
 					after: step.archive ? JSON.stringify(step.archive) : formatSetupCommand(step.argv),
 				})),
 				consequence: [
+					...(plan.guidedAction ? ["Open the native xcsh context wizard."] : []),
 					...(plan.notes ?? []),
+					`Step environment: ${[...new Set(plan.steps.flatMap(step => step.environment ?? []))].join(", ") || "none"}`,
+					`Plugin dependencies: ${plan.pluginDependencies.join(", ") || "none"}`,
+					`Profile categories: ${plan.profileFields.join(", ") || "none"}`,
 					`Required environment: ${plan.requiredEnvironment.join(", ") || "none"}`,
 					`Verification: ${plan.verification.map(step => formatSetupCommand(step.argv)).join(", ")}`,
 				].join("\n"),
 			};
 			const outcome = await runReviewedAction(ctx, `Set up ${handle.name}`, {
 				review,
-				resolve: async () => (handle.setupPlan === plan ? { review, target: plan } : undefined),
-				execute: async (target, abort) => {
-					current = await executeReviewedSetup(handle, target, foreground, AbortSignal.any([signal, abort]));
-				},
+				resolve: async () =>
+					setupHandle(ctx, plugin) === handle && handle.setupPlan === plan ? { review, target: plan } : undefined,
+				execute: (target, abort) => execute(target, AbortSignal.any([signal, abort])),
 			});
 			if (outcome !== "succeeded") throw new Error(`Setup ${outcome}.`);
 		}
 	}
-	if (current.state !== "ready") throw new Error(`Readiness check: ${current.reason ?? current.state}`);
-	await reviewIntegrationConfiguration(ctx, handle);
+	if (current.state === "ready" && handle.prepareConfiguration) {
+		await reviewIntegrationConfiguration(ctx, handle);
+		current = await handle.get(signal);
+	}
+	return current;
 }
