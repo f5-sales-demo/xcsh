@@ -57,16 +57,17 @@ export const webSearchSchema = Type.Object({
 	),
 	limit: Type.Optional(
 		Type.Number({
-			description:
-				"Post-processing cap on the number of sources surfaced in the tool result. Positive integer. Controls output verbosity; see num_search_results for backend fetch count.",
+			description: "Maximum number of sources displayed in the tool result. Positive integer.",
 		}),
 	),
 	max_tokens: Type.Optional(Type.Number({ description: "Maximum output tokens. Positive integer." })),
-	temperature: Type.Optional(Type.Number({ description: "Sampling temperature between 0 and 2." })),
+	temperature: Type.Optional(
+		Type.Number({ description: "Sampling temperature between 0 and 2. Omit for OpenAI Responses reasoning models." }),
+	),
 	num_search_results: Type.Optional(
 		Type.Number({
 			description:
-				"Number of sources the backend should fetch. Positive integer. Controls provider fetch count; see limit for output-side trimming.",
+				"Omit this field for OpenAI Responses or use null in a strict tool call. Use limit to cap displayed sources. For adapters with a native fetch count, supply a positive integer.",
 		}),
 	),
 	allowed_domains: Type.Optional(

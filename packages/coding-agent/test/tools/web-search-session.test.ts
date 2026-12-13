@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { Model } from "@f5-sales-demo/pi-ai";
+import { adaptSchemaForStrict, type Model, validateToolArguments } from "@f5-sales-demo/pi-ai";
 import { hookFetch } from "@f5-sales-demo/pi-utils";
 import type { CustomToolContext } from "../../src/extensibility/custom-tools/types";
 import type { ToolSession } from "../../src/tools";
@@ -78,6 +78,27 @@ function response(overrides: Record<string, unknown> = {}) {
 afterEach(() => vi.restoreAllMocks());
 
 describe("session-aware web search", () => {
+	it("advertises omission of a native fetch count in OpenAI strict mode", () => {
+		const tool = new SearchTool(session());
+		const { schema, strict } = adaptSchemaForStrict(tool.parameters, true);
+		expect(strict).toBe(true);
+		expect(schema.required).toContain("num_search_results");
+		expect((schema.properties as Record<string, unknown>).num_search_results).toMatchObject({
+			anyOf: [
+				{ type: "number", description: expect.stringContaining("Omit this field for OpenAI Responses") },
+				{ type: "null" },
+			],
+		});
+		const argumentsWithNull = { query: "Bun releases", recency: "year", num_search_results: null };
+		expect(
+			validateToolArguments(tool, {
+				type: "toolCall",
+				id: "fixture",
+				name: tool.name,
+				arguments: argumentsWithNull,
+			}),
+		).toEqual({ query: "Bun releases", recency: "year" });
+	});
 	it("follows OpenAI with Anthropic credentials and domain/location/budget parameters", async () => {
 		const ctx = session({ ...model(), headers: { "X-Gateway": "selected" } });
 		let request: any;
