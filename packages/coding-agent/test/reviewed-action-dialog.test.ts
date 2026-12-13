@@ -58,6 +58,25 @@ test("overflow reviews advertise and use configured paging keys only when needed
 	);
 	expect(Bun.stripANSI(short.render(80).join("\n"))).not.toContain("review details");
 });
+test("a named setup action shows the effect and runs once on Enter", async () => {
+	const execute = vi.fn(async () => {});
+	const done = vi.fn();
+	const dialog = new ReviewedActionDialog(
+		"plugin setup",
+		{ review, primaryAction: "Run setup", resolve: async () => ({ review, target: true }), execute },
+		done,
+	);
+	const rendered = Bun.stripANSI(dialog.render(80).join("\n"));
+	expect(rendered).toContain("Run setup");
+	expect(rendered).toContain(review.consequence);
+	expect(rendered).not.toContain("Confirm change");
+	expect(rendered).not.toContain("Cancel");
+	dialog.handleInput("\r");
+	dialog.handleInput("\r");
+	await Bun.sleep(0);
+	expect(execute).toHaveBeenCalledTimes(1);
+	expect(done).toHaveBeenCalledWith("succeeded");
+});
 test("custom dialog factory failures reject without changing the draft", async () => {
 	const ctx = {
 		ui: { requestRender: vi.fn(), setFocus: vi.fn() },

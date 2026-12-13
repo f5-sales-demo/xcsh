@@ -3,7 +3,9 @@ import type { MarketplacePluginLifecycle } from "../../../extensibility/plugins/
 
 import type { IntegrationStatus } from "../../../integrations";
 
-export type PluginReadinessStatus = Pick<IntegrationStatus, "state" | "reason" | "retryAt">;
+export interface PluginReadinessStatus extends Pick<IntegrationStatus, "state" | "reason" | "retryAt"> {
+	canConfigure?: boolean;
+}
 
 export interface DashboardPlugin {
 	installPath?: string;
