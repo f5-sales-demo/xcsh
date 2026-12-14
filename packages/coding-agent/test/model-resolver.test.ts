@@ -10,6 +10,7 @@ import {
 import {
 	expandFableAlias,
 	expandRoleAlias,
+	getDefaultModelRefreshProvider,
 	parseModelPattern,
 	parseModelString,
 	resolveAgentModelPatterns,
@@ -50,6 +51,17 @@ const mockModels: Model<"anthropic-messages">[] = [
 		maxTokens: 4096,
 	},
 ];
+
+test("refreshes a selected hosted provider when its cached catalog is not selectable", () => {
+	const cachedModel = { ...mockModels[1]!, provider: "litellm", id: "gpt-6.2-astra" };
+	const registry = {
+		find: () => cachedModel,
+		getDiscoverableProviders: () => ["litellm"],
+		getProviderInventory: () => ["litellm"],
+		getProviderAccessState: () => ({ status: "unreachable", selectable: false }),
+	} as unknown as Parameters<typeof getDefaultModelRefreshProvider>[1];
+	expect(getDefaultModelRefreshProvider("litellm/gpt-6.2-astra", registry)).toBe("litellm");
+});
 
 test("rejects explicit and saved retired Abliteration selectors instead of fuzzy matching a current model", () => {
 	const available: Model[] = ABLITERATION_ROUTE_IDS.flatMap(provider =>

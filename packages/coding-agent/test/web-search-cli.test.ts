@@ -30,6 +30,13 @@ describe("web search CLI selection", () => {
 	it("advertises the mode and search-model flags on the actual CLI command", () => {
 		expect(Search.flags).toHaveProperty("mode");
 		expect(Search.flags).toHaveProperty("search-model");
+		expect(Search.aliases).toContain("web-search");
+	});
+	it("routes the documented web-search alias through the root CLI", () => {
+		const result = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli.ts"), "web-search", "--help"]);
+		expect(result.exitCode).toBe(0);
+		expect(result.stdout.toString()).toContain("Test web search providers");
+		expect(result.stdout.toString()).toContain("--search-model");
 	});
 	it("parses repeatable hosted search controls on both command names", () => {
 		for (const command of ["q", "web-search"]) {

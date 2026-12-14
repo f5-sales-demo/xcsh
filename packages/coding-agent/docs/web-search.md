@@ -70,9 +70,13 @@ backend budget. Query text, including historical dates, is preserved.
 
 Image calls request `web_search_call.results` as well as action sources. xcsh
 preserves each returned image URL, source page, optional thumbnail, caption and
-independent dimensions. Zero structured images leaves image support unverified,
-even when the request succeeds. The expanded result renders safe clickable URLs
-and never fetches image assets. Citations remain separate from text sources and
+independent dimensions. xcsh displays at most `image_settings.max_results` images,
+even when the gateway returns more or the search is partial. This image count
+does not limit provider search or page-open actions; `max_uses` is a separate cap. Zero structured
+images leaves image support unverified, even when the request succeeds. For
+a text-only agent call, inactive `image_settings` are ignored with a visible
+note; the CLI still rejects that combination. The expanded result renders safe
+clickable URLs and never fetches image assets. Citations remain separate from text sources and
 images. Optional CLI synthesis receives all three collections.
 
 When a model calls `web_search` through OpenAI Responses, `recency` adds
@@ -84,6 +88,8 @@ OpenAI maps `max_uses` to `max_tool_calls`, which counts searches, page opens an
 find-in-page calls together. If completed calls reach that cap and later tool
 attempts remain uncompleted, xcsh reports a partial budget error. It retains
 completed evidence and does not count ignored attempts as searches or sources.
+An agent-supplied `max_uses: 0` is treated as no cap with a visible note; the CLI
+rejects zero.
 
 ### Anthropic Messages controls
 

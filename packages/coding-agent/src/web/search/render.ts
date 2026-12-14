@@ -237,6 +237,8 @@ export function renderSearchResult(
 	);
 
 	const metaLines: string[] = [];
+	if (response.parameterNotice)
+		metaLines.push(`${theme.fg("muted", "Note:")} ${theme.fg("text", response.parameterNotice)}`);
 	if (response.authMode)
 		metaLines.push(
 			`${theme.fg("muted", "Auth:")} ${theme.fg("text", response.authMode === "oauth" ? "OAuth" : response.authMode === "api_key" || response.authMode === "api-key" ? "API key" : response.authMode)}`,

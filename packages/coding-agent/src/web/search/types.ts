@@ -100,6 +100,8 @@ export interface SearchResponse {
 	mode?: SearchMode;
 	/** Best-effort date window used in the search instructions. */
 	dateGuidance?: WebSearchRecency;
+	/** Visible explanation when irrelevant model-supplied options were ignored. */
+	parameterNotice?: string;
 	searchCallIds?: string[];
 	httpRequestId?: string;
 	/** Synthesized answer text (anthropic, perplexity) */
