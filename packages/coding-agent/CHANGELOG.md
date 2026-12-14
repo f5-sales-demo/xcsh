@@ -52,6 +52,7 @@
 
 ### Changed
 
+- Show slash commands A-Z and stop recording command-use history while preserving existing records and ordinary prompt history ([#5635](https://github.com/f5-sales-demo/xcsh/issues/5635)).
 - Allowed explicit `xcsh plugin setup <plugin> --force` runs to refresh dynamic setup plans even
   when the current integration receipt is already ready ([#4516](https://github.com/f5-sales-demo/xcsh/issues/4516)).
 
