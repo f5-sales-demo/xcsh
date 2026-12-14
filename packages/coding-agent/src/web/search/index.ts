@@ -21,6 +21,7 @@ import type { Theme } from "../../modes/theme/theme";
 import webSearchSystemPrompt from "../../prompts/system/web-search.md" with { type: "text" };
 import webSearchDateGuidance from "../../prompts/system/web-search-date-guidance.md" with { type: "text" };
 import webSearchDescription from "../../prompts/tools/web-search.md" with { type: "text" };
+import type { ReadonlySessionManager } from "../../session/session-manager";
 import type { ToolSession } from "../../tools";
 import { formatAge } from "../../tools/render-utils";
 import { getSearchSelection, resolveSearchExecution, type SearchSessionContext } from "./context";
@@ -83,7 +84,7 @@ export const webSearchSchema = Type.Object({
 	max_uses: Type.Optional(
 		Type.Number({
 			description:
-				"Provider action cap, separate from image_settings.max_results. OpenAI counts searches, page opens, and find-in-page actions. Never copy an image result count here; omit or use null unless the user separately requests an action cap.",
+				"Provider action cap, separate from image_settings.max_results. OpenAI counts searches, page opens, and find-in-page actions. Never copy an image result count or answer length here; omit or use null unless the user separately requests an action cap.",
 		}),
 	),
 	search_context_size: Type.Optional(StringEnum(["low", "medium", "high"])),
@@ -259,12 +260,34 @@ function formatForLLM(response: SearchResponse): string {
 	return parts.join("\n");
 }
 
+/** Use only the active branch's latest user request; never infer a budget from answer length. */
+function latestUserRequest(manager?: Pick<ReadonlySessionManager, "getBranch">): string | undefined {
+	if (!manager || typeof manager.getBranch !== "function") return undefined;
+	for (const entry of manager.getBranch().reverse()) {
+		if (entry.type !== "message" || entry.message.role !== "user") continue;
+		const content = entry.message.content;
+		return typeof content === "string"
+			? content
+			: content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n");
+	}
+	return undefined;
+}
+
+function userRequestedActionCap(request: string): boolean {
+	if (/\bmax_uses\b/i.test(request)) return true;
+	return (
+		/\b(?:provider|web[_ -]?search|search|tool)\s+(?:actions?|calls?)\b/i.test(request) &&
+		/\b(?:cap|limit|budget|at most|no more than|only|[0-9]+)\b/i.test(request)
+	);
+}
+
 /** Execute web search using one session-selected adapter. */
 async function executeSearch(
 	origin: "tool" | "query",
 	params: SearchQueryParams,
 	signal?: AbortSignal,
 	session?: SearchSessionContext,
+	userRequestText?: string,
 ): Promise<{ content: Array<{ type: "text"; text: string }>; details: SearchRenderDetails; isError?: boolean }> {
 	signal?.throwIfAborted();
 	// A text-only tool call is authoritative when a model also fills inactive image options.
@@ -284,6 +307,18 @@ async function executeSearch(
 	if (origin === "tool" && params.max_uses === 0) {
 		parameterNotices.push(
 			"Ignored max_uses=0; no provider action cap was applied. Use a positive cap when requested.",
+		);
+		params = { ...params, max_uses: undefined };
+	}
+	if (
+		origin === "tool" &&
+		params.max_uses !== undefined &&
+		params.max_uses > 0 &&
+		userRequestText !== undefined &&
+		!userRequestedActionCap(userRequestText)
+	) {
+		parameterNotices.push(
+			`Ignored model-supplied max_uses=${params.max_uses}; the user did not request a provider action cap.`,
 		);
 		params = { ...params, max_uses: undefined };
 	}
@@ -521,7 +556,13 @@ export class SearchTool implements AgentTool<SearchToolSchema, SearchRenderDetai
 		_onUpdate?: AgentToolUpdateCallback<SearchRenderDetails>,
 		_context?: AgentToolContext,
 	): Promise<AgentToolResult<SearchRenderDetails>> {
-		const result = await executeSearch("tool", params, _signal, this.session);
+		const result = await executeSearch(
+			"tool",
+			params,
+			_signal,
+			this.session,
+			latestUserRequest(_context?.sessionManager ?? this.session.getSessionManager?.()),
+		);
 		if (result.isError) throw new AgentToolError(result.details.error ?? "Web search failed", result);
 		return result;
 	}
@@ -541,13 +582,19 @@ export const webSearchCustomTool: CustomTool<typeof webSearchSchema, SearchRende
 		_ctx: CustomToolContext,
 		_signal?: AbortSignal,
 	) {
-		const result = await executeSearch("tool", params, _signal, {
-			getModel: () => _ctx.model,
-			getThinkingLevel: () => _ctx.thinkingLevel,
-			modelRegistry: _ctx.modelRegistry,
-			settings: _ctx.settings,
-			getSessionId: () => _ctx.sessionManager.getSessionId(),
-		});
+		const result = await executeSearch(
+			"tool",
+			params,
+			_signal,
+			{
+				getModel: () => _ctx.model,
+				getThinkingLevel: () => _ctx.thinkingLevel,
+				modelRegistry: _ctx.modelRegistry,
+				settings: _ctx.settings,
+				getSessionId: () => _ctx.sessionManager.getSessionId(),
+			},
+			latestUserRequest(_ctx.sessionManager),
+		);
 		if (result.isError) throw new AgentToolError(result.details.error ?? "Web search failed", result);
 		return result;
 	},
