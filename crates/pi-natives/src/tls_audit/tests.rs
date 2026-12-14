@@ -31,7 +31,7 @@ fn certificate(
 	cert.set_serial_number(&serial).unwrap();
 	cert.set_subject_name(&dn).unwrap();
 	cert
-		.set_issuer_name(issuer.map_or(dn.as_ref(), |(issuer, _)| issuer.subject_name()))
+		.set_issuer_name(issuer.map_or_else(|| dn.as_ref(), |(issuer, _)| issuer.subject_name()))
 		.unwrap();
 	cert.set_pubkey(&key).unwrap();
 	let now = 1_700_000_000;

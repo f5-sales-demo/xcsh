@@ -2,6 +2,7 @@
 
 use std::{
 	ffi::{CStr, c_char},
+	fmt::Write as _,
 	io::{self, Read, Write},
 	net::{IpAddr, SocketAddr, TcpStream},
 	time::{Duration, Instant},
@@ -306,7 +307,7 @@ fn observe(offer: Offer, stream: &SslStream<TimedSocket<'_>>) -> TlsAuditHandsha
 fn set_messages(result: &mut TlsAuditHandshake, messages: &Messages, anonymous: bool) {
 	result.alert = (messages.fatal_alert != 0).then_some(messages.fatal_alert);
 	result.certificate_requested = messages.certificate_requested != 0;
-	result.client_certificate = if messages.fatal_alert == ALERT_CERTIFICATE_REQUIRED {
+	let client_certificate = if messages.fatal_alert == ALERT_CERTIFICATE_REQUIRED {
 		"required"
 	} else if anonymous {
 		"anonymous accepted"
@@ -316,17 +317,16 @@ fn set_messages(result: &mut TlsAuditHandshake, messages: &Messages, anonymous: 
 		"not requested during handshake"
 	} else {
 		"unknown"
-	}
-	.to_owned();
+	};
+	client_certificate.clone_into(&mut result.client_certificate);
 }
 
 fn summary(cert: &X509Ref) -> Option<TlsAuditCertificateEntry> {
-	let sha256 = cert
-		.digest(MessageDigest::sha256())
-		.ok()?
-		.iter()
-		.map(|byte| format!("{byte:02x}"))
-		.collect();
+	let fingerprint = cert.digest(MessageDigest::sha256()).ok()?;
+	let mut sha256 = String::with_capacity(fingerprint.len() * 2);
+	for byte in fingerprint.as_ref() {
+		let _ = write!(sha256, "{byte:02x}");
+	}
 	let public_key = cert.public_key().ok().map_or_else(
 		|| "Unknown".to_owned(),
 		|key| {
@@ -384,12 +384,12 @@ fn verify_chain(
 	for root in anchors {
 		store.add_cert(root.clone())?;
 	}
-	store.set_purpose(purpose)?;
 	if purpose == X509PurposeId::SSL_SERVER {
 		let mut params = X509VerifyParam::new()?;
 		params.set_auth_level(2);
 		store.set_param(&params)?;
 	}
+	store.set_purpose(purpose)?;
 	if !check_time {
 		store.set_flags(X509VerifyFlags::NO_CHECK_TIME)?;
 	}
@@ -552,7 +552,7 @@ fn check_headers(
 	if !certificate
 		.is_some_and(|cert| cert.validation == "verified" && cert.time_valid && !cert.chain_truncated)
 	{
-		result.status = "server authentication unavailable".to_owned();
+		"server authentication unavailable".clone_into(&mut result.status);
 		return result;
 	}
 	let authority = if target.address.port() == 443 {
@@ -563,13 +563,13 @@ fn check_headers(
 	let Some((status, hsts, _)) = headers(stream, &authority) else {
 		return result;
 	};
-	result.status = "observed".to_owned();
+	"observed".clone_into(&mut result.status);
 	result.https_status = Some(status);
 	result.hsts = hsts;
 	if target.address.port() == 443 {
 		let deadline = target.deadline.min(Instant::now() + HANDSHAKE_LIMIT);
 		let address = SocketAddr::new(target.address.ip(), 80);
-		result.redirect = TimedSocket::connect(address, target.cancel, deadline)
+		TimedSocket::connect(address, target.cancel, deadline)
 			.ok()
 			.and_then(|mut socket| headers(&mut socket, &authority))
 			.map_or("HTTP response unavailable", |(status, _, location)| {
@@ -597,7 +597,7 @@ fn check_headers(
 					"different destination"
 				}
 			})
-			.to_owned();
+			.clone_into(&mut result.redirect);
 	}
 	result
 }
@@ -663,7 +663,7 @@ fn probe(
 			};
 			drop(stream);
 			if messages.fatal_alert == ALERT_CERTIFICATE_REQUIRED {
-				result.status = "rejected".to_owned();
+				"rejected".clone_into(&mut result.status);
 			}
 			let anonymous = http_result
 				.as_ref()
