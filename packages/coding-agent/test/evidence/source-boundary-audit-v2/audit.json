@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "b0128d176fb3ae01e41bfe6d3d15a717d3fe34d9",
+  "revision": "2b17ad18e8979bef994536afa587bf1bc94fde84",
   "fingerprint": "058ed66a784c4ff3e58290f9c3a0a7e69877a178190e0281b85cd1098063054a",
   "counts": {
     "total": 261,
@@ -12553,6 +12553,7 @@
         "packages/coding-agent/test/placeholder-hygiene.test.ts",
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
+        "packages/coding-agent/test/plugin-install-setup-admission.test.ts",
         "packages/coding-agent/test/plugin-lifecycle-presentation.test.ts",
         "packages/coding-agent/test/plugin-link-cli.test.ts",
         "packages/coding-agent/test/plugin-presentation.test.ts",
@@ -15883,6 +15884,7 @@
         "packages/coding-agent/test/oauth-selector-search.test.ts",
         "packages/coding-agent/test/person-profile.test.ts",
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
+        "packages/coding-agent/test/plugin-install-setup-admission.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
         "packages/coding-agent/test/prompt-format.test.ts",
         "packages/coding-agent/test/prompt-templates.test.ts",
