@@ -408,6 +408,10 @@ function safeReal(input: string): string {
 	}
 }
 
+export function accountContainerPaths(fsRoot: string): string[] {
+	return ["Users", "home"].map(name => canonicalThroughExisting(path.join(fsRoot, name)));
+}
+
 /** The deepest root containing `candidate`, so a nested rule beats the broader one it sits inside. */
 function deepestMatch(roots: readonly string[], candidate: string): string | undefined {
 	let best: string | undefined;
@@ -513,7 +517,7 @@ export function buildContainmentFence(options: ContainmentOptions): ContainmentF
 	// The known roots are resolved through their existing ancestors rather than dropped when absent, so
 	// a `/data` created *after* the session starts already has its exact listing protected.
 	const known = DATA_ROOTS.map(name => canonicalThroughExisting(path.join(fsRoot, path.basename(name))));
-	const accountRoots = new Set(["Users", "home"].map(name => canonicalThroughExisting(path.join(fsRoot, name))));
+	const accountRoots = new Set(accountContainerPaths(fsRoot));
 	const found = dataRootEntries(fsRoot).map(entry => canonical(entry) ?? entry);
 	// Whole filesystem roots other than the workspace's own — the other Windows drives.
 	//
