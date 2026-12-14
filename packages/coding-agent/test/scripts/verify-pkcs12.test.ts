@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { readMacosSigningWorkflow } from "../helpers/macos-signing-workflow";
 
 const root = resolve(import.meta.dir, "../../../..");
 const helper = join(root, "scripts/verify-pkcs12.sh");
@@ -21,10 +22,12 @@ async function directory() {
 
 describe("signing PKCS12 validation", () => {
 	test("binds both certificate readers to the trusted workflow controller", async () => {
-		const workflow = Bun.YAML.parse(await Bun.file(join(root, ".github/workflows/ci.yml")).text()) as {
+		const ci = await Bun.file(join(root, ".github/workflows/ci.yml")).text();
+		const workflow = Bun.YAML.parse(readMacosSigningWorkflow(ci)) as {
 			jobs: Record<string, { steps: { name?: string; run?: string; with?: Record<string, string> }[] }>;
 		};
-		const steps = workflow.jobs["build-sign-macos"]!.steps;
+		const steps = workflow.jobs["sign-arm64"]!.steps;
+		expect(workflow.jobs["sign-intel"]!.steps).toEqual(steps);
 		expect(steps.find(step => step.name === "Checkout trusted signing controller")?.with).toMatchObject({
 			// biome-ignore lint/suspicious/noTemplateCurlyInString: GitHub Actions evaluates this expression.
 			ref: "${{ github.workflow_sha }}",
