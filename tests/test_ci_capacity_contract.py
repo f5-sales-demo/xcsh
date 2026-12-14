@@ -109,7 +109,8 @@ class CiCapacityContractTests(unittest.TestCase):
             + "b" * 64,
         }
         bash = shutil.which("bash")
-        self.assertIsNotNone(bash)
+        if bash is None:
+            self.fail("Bash is required for compute burst qualification tests")
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "outputs"
             for supplied, expected in (("", 4), ("4", 4), ("6", 6), ("5", 0)):
@@ -143,7 +144,8 @@ class CiCapacityContractTests(unittest.TestCase):
 
     def test_burst_slots_reach_both_frozen_harness_steps(self) -> None:
         bash = shutil.which("bash")
-        self.assertIsNotNone(bash)
+        if bash is None:
+            self.fail("Bash is required for compute burst qualification tests")
         scripts = ROOT / "scripts"
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "outputs"
