@@ -121,13 +121,28 @@ describe("exact-tag signed release recovery", () => {
 		);
 	});
 
-	it("requires successful trusted recovery and exact receipt before backfill", async () => {
-		const text = await fs.readFile(path.join(root, ".github/workflows/release-github-backfill.yml"), "utf8");
-		expect(text).toContain("release-recovery-binding.ts verify-run");
-		expect(text).toContain("recovery-jobs.json");
-		expect(text.indexOf("Verify exact recovery source and bytes")).toBeLessThan(
-			text.indexOf("Build deterministic archives twice"),
+	it("binds the signed cask disk image and provenance for current recovery tags", () => {
+		const qualified = { ...expected, tag: "v26.6.2" };
+		const b = { ...receipt(), tag: qualified.tag };
+		expect(() => validateRecoveryBinding(b, qualified)).toThrow("membership");
+		b.files["xcsh-darwin-x64.dmg"] = b.files[names[0]!]!;
+		b.files["xcsh-darwin-x64.homebrew.provenance.json"] = b.files[names[0]!]!;
+		expect(validateRecoveryBinding(b, qualified).tag).toBe(qualified.tag);
+	});
+
+	it("requires qualified recovery and the byte receipt in the pinned verifier before backfill", async () => {
+		const caller = await Bun.file(path.join(root, ".github/workflows/release-github-backfill.yml")).text();
+		expect(caller).toMatch(/macos-release-verification\.yml@[a-f0-9]{40}/);
+		expect(caller).toContain("needs: [toolchains, verify-macos-release]");
+		const verifier = await Bun.file(path.join(root, ".github/workflows/macos-release-verification.yml")).text();
+		expect(verifier).toContain("release-recovery-binding.ts verify-run");
+		expect(verifier).toContain("release-handoff/recovery/jobs.json");
+		expect(verifier.indexOf("Qualify optional Intel recovery")).toBeLessThan(
+			verifier.indexOf("Download signed Intel assets"),
 		);
-		expect(text).toContain("release-recovery-binding.ts verify");
+		expect(verifier.indexOf("Verify recovery workflow and its exact")).toBeLessThan(
+			verifier.indexOf("Assemble deterministic archives"),
+		);
+		expect(verifier).toContain("release-recovery-binding.ts verify");
 	});
 });
