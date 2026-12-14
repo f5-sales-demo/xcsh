@@ -453,6 +453,29 @@ async function handleIntegrationSetup(
 	}
 }
 
+/** Direct terminal installs may consume only the root plugin's declared setup authorization. */
+export function shouldContinueInstallAuthorizedSetup(options: {
+	direct: boolean;
+	json?: boolean;
+	inputTTY: boolean;
+	outputTTY: boolean;
+	lifecycle: Pick<MarketplacePluginLifecycle, "setupRequired" | "setupAuthorization" | "readiness">;
+	handleCount: number;
+}): boolean {
+	const verifyOnly =
+		options.lifecycle.readiness?.kind === "integration" && options.lifecycle.readiness.action === "verify";
+	return (
+		options.direct &&
+		!options.json &&
+		options.inputTTY &&
+		options.outputTTY &&
+		options.lifecycle.setupRequired &&
+		options.lifecycle.setupAuthorization === "install" &&
+		!verifyOnly &&
+		options.handleCount > 0
+	);
+}
+
 async function reportMarketplaceInstallation(
 	plugin: string,
 	marketplace: string,
@@ -468,7 +491,9 @@ async function reportMarketplaceInstallation(
 	dependencyPlan: ReturnType<typeof resolvePluginDependencyPlan>,
 	direct: boolean,
 ): Promise<void> {
+	const interactive = direct && !flags.json && process.stdin.isTTY && process.stdout.isTTY;
 	let handles: IntegrationHandle<unknown>[] = [];
+	let setupFailure: string | undefined;
 	try {
 		const active = (await (await makeMarketplaceManager()).listInstalledPlugins()).some(
 			item =>
@@ -483,22 +508,46 @@ async function reportMarketplaceInstallation(
 				matchesIntegration(handle, plugin),
 			);
 	} catch (error) {
-		// Installation remains successful even when extension loading cannot establish readiness.
-		if (entry.setupRequired && entry.setupAuthorization === "install") throw error;
+		// The registry write already succeeded; keep the setup failure separate.
+		if (!interactive && entry.setupRequired && entry.setupAuthorization === "install") throw error;
+		if (interactive && entry.setupRequired && entry.setupAuthorization === "install")
+			setupFailure = error instanceof Error ? error.message : "Integration loading failed";
 	}
-	const interactive = direct && !flags.json && process.stdin.isTTY && process.stdout.isTTY;
-	const installSetup =
-		interactive && !entry.readiness && handles.length
-			? await executeInstallAuthorizedSetup({
-					plugin,
-					lifecycle: entry,
-					trigger: "direct-install",
-					handles,
-					review: async handle => {
-						process.stdout.write(`${describeSetupPlan(handle)}\n`);
-					},
-				})
-			: undefined;
+	let installSetup: Awaited<ReturnType<typeof executeInstallAuthorizedSetup>>;
+	if (
+		!setupFailure &&
+		shouldContinueInstallAuthorizedSetup({
+			direct,
+			json: flags.json,
+			inputTTY: Boolean(process.stdin.isTTY),
+			outputTTY: Boolean(process.stdout.isTTY),
+			lifecycle: entry,
+			handleCount: handles.length,
+		})
+	) {
+		try {
+			installSetup = await executeInstallAuthorizedSetup({
+				plugin,
+				lifecycle: entry,
+				trigger: "direct-install",
+				handles,
+				review: async handle => {
+					process.stdout.write(`${describeSetupPlan(handle)}\n`);
+				},
+			});
+		} catch (error) {
+			setupFailure = error instanceof Error ? error.message : "Integration setup failed";
+		}
+	}
+	if (setupFailure) {
+		process.stdout.write(`${theme.status.success} Installed ${plugin} from ${marketplace} (${entry.version})\n`);
+		process.stdout.write(
+			`Dependency plan: ${dependencyPlan.map(item => `${item.pluginId}@${item.version}`).join(" -> ")}\n`,
+		);
+		process.stderr.write(`Setup incomplete: ${setupFailure}\n`);
+		process.stderr.write(`Next: ${APP_NAME} plugin setup ${plugin}@${marketplace} --scope ${entry.scope}\n`);
+		return;
+	}
 	if (installSetup) await personProfileService.reconcileFromCollectors(undefined, 0);
 	const statuses = await Promise.all(
 		handles.map(async handle => {
@@ -548,6 +597,13 @@ async function reportMarketplaceInstallation(
 	process.stdout.write(
 		`Dependency plan: ${dependencyPlan.map(item => `${item.pluginId}@${item.version}`).join(" -> ")}\n`,
 	);
+	if (installSetup) {
+		process.stdout.write(
+			`${plugin}: ${installSetup.state}${installSetup.reason ? ` (${installSetup.reason})` : ""}\n`,
+		);
+		if (nextAction) process.stdout.write(`  next: ${nextAction}\n`);
+		return;
+	}
 	if (
 		!setupHandle ||
 		setupStatus?.state === "ready" ||
