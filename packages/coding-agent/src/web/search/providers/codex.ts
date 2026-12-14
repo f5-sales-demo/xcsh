@@ -62,8 +62,6 @@ export async function searchCodex(params: SearchParams): Promise<SearchResponse>
 			response.status,
 		);
 	if (!response.body) throw new SearchProviderError("codex", "Codex search returned no stream.", 502);
-	if (!response.headers.get("content-type")?.includes("text/event-stream"))
-		throw new SearchProviderError("codex", "Codex search returned an unexpected response type.", 502);
 	const items = new Map<string, Record<string, unknown>>();
 	const withCollectedOutput = (payload: Record<string, unknown>): Record<string, unknown> => {
 		if (payload.output !== undefined && !Array.isArray(payload.output)) return payload;

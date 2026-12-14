@@ -142,6 +142,38 @@ describe("session-aware web search", () => {
 		expect(result.details.response.citations?.[0].url).toBe("https://bun.sh/blog");
 		expect(result.details.response.requestId).toBe("resp_test");
 	});
+	it("keeps an agent text search when the model adds inactive image settings", async () => {
+		let body: any;
+		using _hook = hookFetch((_url, init) => {
+			body = JSON.parse(String(init?.body));
+			return Response.json(response());
+		});
+		const tool = new SearchTool(session());
+		for (const max_results of [1, 0]) {
+			const result = await tool.execute("tool-call", {
+				query: "Log4Shell CVE-2021-44228",
+				search_content_types: ["text"],
+				image_settings: { max_results, caption: false },
+			});
+			expect(body.tools[0].search_content_types).toEqual(["text"]);
+			expect(body.tools[0].image_settings).toBeUndefined();
+			expect(result.details?.response.parameterNotice).toContain("image_settings");
+			expect(String((result.content[0] as any).text)).toContain("image_settings");
+		}
+	});
+	it("treats a model-supplied zero search cap as omitted while keeping CLI validation strict", async () => {
+		let body: any;
+		using _hook = hookFetch((_url, init) => {
+			body = JSON.parse(String(init?.body));
+			return Response.json(response());
+		});
+		const result = await new SearchTool(session()).execute("tool-call", { query: "Log4Shell", max_uses: 0 });
+		expect(body.max_tool_calls).toBeUndefined();
+		expect(result.details?.response.parameterNotice).toContain("max_uses=0");
+		expect(String((result.content[0] as any).text)).toContain("max_uses=0");
+		const cli = await runSearchQuery({ query: "Log4Shell", max_uses: 0 }, undefined, session());
+		expect(cli.isError).toBe(true);
+	});
 	it("sends documented OpenAI image controls and preserves structured image results", async () => {
 		let body: any;
 		using _hook = hookFetch((_url, init) => {
@@ -224,6 +256,41 @@ describe("session-aware web search", () => {
 		});
 		expect(result.content[0].text).toContain("## Images");
 	});
+	it("caps displayed images when the provider returns more than image_settings.max_results", async () => {
+		let body: any;
+		using _hook = hookFetch((_url, init) => {
+			body = JSON.parse(String(init?.body));
+			return Response.json(
+				response({
+					output: [
+						{
+							type: "web_search_call",
+							id: "ws_images",
+							status: "completed",
+							action: { type: "search" },
+							results: [
+								{ type: "image_result", image_url: "https://images.example/one.jpg" },
+								{ type: "image_result", image_url: "https://images.example/two.jpg" },
+								{ type: "image_result", image_url: "https://images.example/three.jpg" },
+							],
+						},
+					],
+				}),
+			);
+		});
+		const result = await runSearchQuery(
+			{ query: "eclipse", search_content_types: ["image"], image_settings: { max_results: 2 } },
+			undefined,
+			session(),
+		);
+		expect(result.isError).not.toBe(true);
+		expect(body.tools[0].image_settings).toEqual({ max_results: 2 });
+		expect(result.details.response.images?.map(image => image.imageUrl)).toEqual([
+			"https://images.example/one.jpg",
+			"https://images.example/two.jpg",
+		]);
+		expect(result.content[0].text).not.toContain("three.jpg");
+	});
 	it("does not promote an OpenAI image call without a call identity", async () => {
 		using _hook = hookFetch(() =>
 			Response.json(
@@ -255,15 +322,23 @@ describe("session-aware web search", () => {
 							id: "ws_partial_image",
 							status: "completed",
 							action: { type: "search" },
-							results: [{ type: "image_result", image_url: "https://images.example/partial.jpg" }],
+							results: [
+								{ type: "image_result", image_url: "https://images.example/partial.jpg" },
+								{ type: "image_result", image_url: "https://images.example/extra.jpg" },
+							],
 						},
 					],
 				}),
 			),
 		);
-		const result = await runSearchQuery({ query: "bridge", search_content_types: ["image"] }, undefined, session());
+		const result = await runSearchQuery(
+			{ query: "bridge", search_content_types: ["image"], image_settings: { max_results: 1 } },
+			undefined,
+			session(),
+		);
 		expect(result.isError).toBe(true);
 		expect(result.details.response.images).toHaveLength(1);
+		expect(result.content[0].text).not.toContain("extra.jpg");
 		expect(result.content[0].text).toContain("Partial results:");
 		expect(result.content[0].text).toContain("https://images.example/partial.jpg");
 	});
