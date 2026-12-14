@@ -567,7 +567,6 @@ export class InteractiveMode implements InteractiveModeContext {
 			},
 		}));
 		const commands = resolveSlashCommandDiscovery([...this.#pendingSlashCommands, ...fileSlashCommands]);
-		this.historyStorage?.setCommandCatalog(commands);
 		const autocompleteProvider = this.#inputController.createAutocompleteProvider(commands, basePath);
 		this.editor.setAutocompleteProvider(autocompleteProvider);
 	}

@@ -3,7 +3,7 @@ import * as path from "node:path";
 import { ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
 import { type AutocompleteProvider, ChordDispatcher, type SlashCommand } from "@f5-sales-demo/pi-tui";
 import { inspectionImages } from "@f5-sales-demo/pi-tui/components/image";
-import { logger, t } from "@f5-sales-demo/pi-utils";
+import { t } from "@f5-sales-demo/pi-utils";
 import { settings } from "../../config/settings";
 import { createStreamingAssistantGutter } from "../../modes/components/gutter-block";
 import { createPromptActionAutocompleteProvider } from "../../modes/prompt-action-autocomplete";
@@ -310,12 +310,6 @@ export class InputController {
 					}
 					return;
 				}
-				try {
-					this.ctx.historyStorage?.recordSubmittedCommand(text);
-				} catch (error) {
-					logger.warn("Command history unavailable", { error: String(error) });
-				}
-
 				// Handle built-in slash commands
 				const slashResult = await executeBuiltinSlashCommand(text, {
 					ctx: this.ctx,
@@ -968,7 +962,6 @@ export class InputController {
 		return createPromptActionAutocompleteProvider({
 			commands,
 			basePath,
-			getRecentCommandNames: () => this.ctx.historyStorage?.getRecentCommandNames() ?? [],
 			keybindings: this.ctx.keybindings,
 			copyCurrentLine: () => this.handleCopyCurrentLine(),
 			copyPrompt: () => this.handleCopyPrompt(),

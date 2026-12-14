@@ -207,21 +207,15 @@ export interface AutocompleteProvider {
 export class CombinedAutocompleteProvider implements AutocompleteProvider {
 	#commands: (SlashCommand | AutocompleteItem)[];
 	#basePath: string;
-	#getRecentCommandNames: () => readonly string[];
 	// Intentionally separate from pi-natives cache: this cache is a local,
 	// per-directory readdir fast-path for prefix completions. Global fuzzy
 	// discovery continues to use native fuzzyFind + shared scan cache.
 	#dirCache: Map<string, { entries: fs.Dirent[]; timestamp: number }> = new Map();
 	readonly #DIR_CACHE_TTL = 2000; // 2 seconds
 
-	constructor(
-		commands: (SlashCommand | AutocompleteItem)[] = [],
-		basePath: string = getProjectDir(),
-		getRecentCommandNames: () => readonly string[] = () => [],
-	) {
+	constructor(commands: (SlashCommand | AutocompleteItem)[] = [], basePath: string = getProjectDir()) {
 		this.#commands = commands;
 		this.#basePath = basePath;
-		this.#getRecentCommandNames = getRecentCommandNames;
 	}
 
 	async getSuggestions(
@@ -248,13 +242,7 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 				const prefix = textBeforeCursor.slice(1); // Remove the "/"
 				const lowerPrefix = prefix.toLowerCase();
 
-				const frequency = new Map<string, number>();
-				for (const name of this.#getRecentCommandNames()) {
-					frequency.set(name, (frequency.get(name) ?? 0) + 1);
-				}
-
-				// Keep runtime catalog order for equal use counts. Aliases are
-				// available when typed, but do not crowd the unfiltered menu.
+				// Aliases are available when typed, but do not crowd the unfiltered menu.
 				const matches = this.#commands
 					.map((cmd, index) => ({ cmd, index }))
 					.filter(({ cmd }) => {
@@ -268,18 +256,12 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 							value: name,
 							label: `/${name}`,
 							index,
-							count: frequency.get("aliasFor" in cmd ? (cmd.aliasFor ?? name) : name) ?? 0,
 							...(cmd.description && { description: cmd.description }),
 							...(cmd.detail && { detail: cmd.detail }),
 						};
 					})
-					.sort(
-						(a, b) =>
-							Number(b.value.toLowerCase() === lowerPrefix) - Number(a.value.toLowerCase() === lowerPrefix) ||
-							b.count - a.count ||
-							a.index - b.index,
-					)
-					.map(({ count: _, index: _index, ...rest }) => rest);
+					.sort((a, b) => a.value.toLowerCase().localeCompare(b.value.toLowerCase(), "en") || a.index - b.index)
+					.map(({ index: _index, ...rest }) => rest);
 
 				if (matches.length === 0) return null;
 

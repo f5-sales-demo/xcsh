@@ -6,6 +6,7 @@
 
 ### Fixed
 
+- Sort slash-command suggestions alphabetically by command name, with stable case-insensitive ties and typed-only aliases ([#5635](https://github.com/f5-sales-demo/xcsh/issues/5635)).
 - Render Markdown headings and code examples with theme styling and language labels, without
   displaying hash prefixes or fence delimiters. Literal backticks inside code remain unchanged
   ([#4940](https://github.com/f5-sales-demo/xcsh/issues/4940)).
