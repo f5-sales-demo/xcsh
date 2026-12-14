@@ -796,3 +796,46 @@ it("trims partial OpenAI text sources to the requested limit", async () => {
 	expect(result.content[0].text).toContain("https://example.com/one");
 	expect(result.content[0].text).not.toContain("https://example.com/two");
 });
+
+for (const path of ["built-in", "SDK custom"] as const) {
+	for (const explicit of [false, true]) {
+		it(`${path} ${explicit ? "honors explicit" : "ignores incidental model"} action caps for ordinary one-sentence requests`, async () => {
+			const userText = explicit
+				? "Use web_search with at most one provider action for Log4Shell."
+				: "Use web_search for Log4Shell sources from multiple sites; answer in one sentence.";
+			const manager = {
+				getSessionId: () => "test-session",
+				getBranch: () => [
+					{
+						type: "message",
+						message: { role: "user", content: [{ type: "text", text: "Earlier: max_uses=1." }] },
+					},
+					{ type: "message", message: { role: "assistant", content: [] } },
+					{ type: "message", message: { role: "user", content: [{ type: "text", text: userText }] } },
+					{ type: "message", message: { role: "assistant", content: [] } },
+				],
+			};
+			const ctx = session();
+			(ctx as any).getSessionManager = () => manager;
+			const customContext = {
+				model: ctx.getModel?.(),
+				modelRegistry: ctx.modelRegistry,
+				settings: ctx.settings,
+				sessionManager: manager,
+			} as unknown as CustomToolContext;
+			let body: any;
+			using _hook = hookFetch((_url, init) => {
+				body = JSON.parse(String(init?.body));
+				return Response.json(response());
+			});
+			const args = { query: "Log4Shell", max_uses: 1 };
+			const result =
+				path === "built-in"
+					? await new SearchTool(ctx).execute("search", args)
+					: await webSearchCustomTool.execute("search", args, undefined, customContext);
+			expect(body.max_tool_calls).toBe(explicit ? 1 : undefined);
+			if (explicit) expect(result.details?.response.parameterNotice ?? "").not.toContain("max_uses");
+			else expect(result.details?.response.parameterNotice).toContain("Ignored model-supplied max_uses=1");
+		});
+	}
+}

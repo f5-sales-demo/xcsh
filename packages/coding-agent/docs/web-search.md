@@ -89,7 +89,9 @@ find-in-page calls together. If completed calls reach that cap and later tool
 attempts remain uncompleted, xcsh reports a partial budget error. It retains
 completed evidence and does not count ignored attempts as searches or sources.
 An agent-supplied `max_uses: 0` is treated as no cap with a visible note; the CLI
-rejects zero.
+rejects zero. Agent-supplied positive caps are also ignored with a visible note
+when the current user request did not ask for a provider action cap. Explicit
+user-requested caps and CLI caps remain exact, including partial-budget errors.
 
 ### Anthropic Messages controls
 
