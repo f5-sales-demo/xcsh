@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import * as path from "node:path";
 import { parse } from "yaml";
+import { readMacosSigningWorkflow } from "../helpers/macos-signing-workflow";
 
 interface WorkflowStep {
 	name?: string;
@@ -10,6 +11,7 @@ interface WorkflowStep {
 
 interface WorkflowJob {
 	environment?: string;
+	secrets?: Record<string, string>;
 	steps?: WorkflowStep[];
 }
 
@@ -22,22 +24,32 @@ const expression = (secret: string): string => ["$", `{{ secrets.${secret} }}`].
 
 describe("Corporate Vertex release build credentials", () => {
 	it("injects licensed credentials only into protected release binary build steps", async () => {
-		const workflow = parse(await Bun.file(workflowPath).text()) as WorkflowDocument;
-		for (const jobName of ["build-release", "build-sign-macos"]) {
-			const job = workflow.jobs?.[jobName];
-			expect(job?.environment, jobName).toBe("release");
-			const build = job?.steps?.find(step => step.run?.includes("ci-release-build-binaries.ts"));
-			expect(build?.env?.XCSH_VERTEX_OAUTH_CLIENT_ID, jobName).toBe(expression("XCSH_VERTEX_OAUTH_CLIENT_ID"));
-			expect(build?.env?.XCSH_VERTEX_OAUTH_CLIENT_SECRET, jobName).toBe(
-				expression("XCSH_VERTEX_OAUTH_CLIENT_SECRET"),
-			);
-		}
+		const source = await Bun.file(workflowPath).text();
+		const workflow = parse(source) as WorkflowDocument;
+		const signing = parse(readMacosSigningWorkflow(source)) as WorkflowDocument;
+		const secretNames = ["XCSH_VERTEX_OAUTH_CLIENT_ID", "XCSH_VERTEX_OAUTH_CLIENT_SECRET"];
 
-		for (const [jobName, job] of Object.entries(workflow.jobs ?? {})) {
-			if (jobName === "build-release" || jobName === "build-sign-macos") continue;
-			for (const step of job.steps ?? []) {
-				expect(step.env?.XCSH_VERTEX_OAUTH_CLIENT_ID, `${jobName}: ${step.name ?? "unnamed"}`).toBeUndefined();
-				expect(step.env?.XCSH_VERTEX_OAUTH_CLIENT_SECRET, `${jobName}: ${step.name ?? "unnamed"}`).toBeUndefined();
+		for (const secret of secretNames) {
+			expect(workflow.jobs?.["build-sign-macos"]?.secrets?.[secret]).toBe(expression(secret));
+		}
+		for (const [document, protectedJobs] of [
+			[workflow, ["build-release"]],
+			[signing, ["sign-arm64", "sign-intel"]],
+		] as const) {
+			const protectedBuilds = new Set<WorkflowStep>();
+			for (const name of protectedJobs) {
+				const job = document.jobs?.[name];
+				expect(job?.environment, name).toBe("release");
+				const build = job?.steps?.find(step => step.run?.includes("ci-release-build-binaries.ts"));
+				if (!build) throw new Error(`Release binary build step missing from ${name}`);
+				for (const secret of secretNames) expect(build.env?.[secret], name).toBe(expression(secret));
+				protectedBuilds.add(build);
+			}
+			for (const [name, job] of Object.entries(document.jobs ?? {})) {
+				for (const step of job.steps ?? []) {
+					if (protectedBuilds.has(step)) continue;
+					for (const secret of secretNames) expect(step.env?.[secret], `${name}: ${step.name}`).toBeUndefined();
+				}
 			}
 		}
 	});
@@ -77,7 +89,12 @@ it("native-dependent source shard resets optional loader before CLI imports", as
 
 it("candidate Mac provenance uses the package version for branch dispatches", async () => {
 	const workflow = await Bun.file(workflowPath).text();
-	const job = workflow.split("  build-sign-macos:")[1]!.split(/\n {2}[a-z][a-z0-9-]*:/)[0]!;
-	expect(job).toContain("GITHUB_REF_TYPE");
-	expect(job).toContain("packages/coding-agent/package.json");
+	const signing = parse(readMacosSigningWorkflow(workflow)) as WorkflowDocument;
+	for (const name of ["sign-arm64", "sign-intel"]) {
+		const provenance = signing.jobs?.[name]?.steps?.find(
+			step => step.name === "Capture immutable macOS payload provenance",
+		);
+		expect(provenance?.run, name).toContain("GITHUB_REF_TYPE");
+		expect(provenance?.run, name).toContain("packages/coding-agent/package.json");
+	}
 });
