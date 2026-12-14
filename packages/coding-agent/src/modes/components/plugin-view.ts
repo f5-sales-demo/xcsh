@@ -1,6 +1,14 @@
 import type { PluginView } from "@f5-sales-demo/pi-agent-core";
 import { sanitizeText } from "@f5-sales-demo/pi-natives";
-import { type Component, Markdown, renderTable, visibleWidth, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
+import {
+	type Component,
+	Markdown,
+	renderTable,
+	renderTableWithSpans,
+	type TableTheme,
+	visibleWidth,
+	wrapTextWithAnsi,
+} from "@f5-sales-demo/pi-tui";
 import { presentation } from "../../extensibility/presentation";
 import { renderStructuredRow } from "../../tui/tree-list";
 import { getMarkdownTheme, getSymbolTheme, theme } from "../theme/theme";
@@ -56,7 +64,8 @@ export class PluginViewComponent implements Component {
 		if (view.summary) lines.push(...wrapped(theme.fg("toolTitle", theme.bold(view.summary))));
 		for (const warning of view.warnings ?? []) lines.push(...wrapped(theme.fg("warning", warning)));
 		for (const section of view.sections ?? []) {
-			if (section.title) lines.push(...wrapped(theme.fg("dim", section.title)));
+			if (section.title && !(section.kind === "table" && section.layout === "spans"))
+				lines.push(...wrapped(theme.fg("dim", section.title)));
 			if (section.kind === "fields") {
 				const entries = Object.entries(section.values);
 				const shown =
@@ -84,26 +93,37 @@ export class PluginViewComponent implements Component {
 			} else if (section.kind === "table") {
 				const limit = Number.isFinite(section.previewRows) ? Math.max(1, Math.floor(section.previewRows!)) : 3;
 				const rows = this.expanded || this.complete ? section.rows : section.rows.slice(0, limit);
+				const headers = section.columns.map(c => c.label ?? c.key);
+				const values = rows.map(row => section.columns.map(c => valueText(row[c.key])));
+				const tableTheme: TableTheme = {
+					symbols: getSymbolTheme().table,
+					bold: text => theme.bold(text),
+					compact: section.layout === "frameless",
+					...(section.layout === "spans"
+						? { border: (text: string) => theme.fg("border", text), bullet: theme.md.bullet }
+						: {}),
+				};
+				const alignment = section.columns.map(
+					c =>
+						c.align ??
+						(section.rows.some(row => typeof row[c.key] === "number") &&
+						section.rows.every(row => row[c.key] == null || typeof row[c.key] === "number")
+							? "right"
+							: "left"),
+				);
 				lines.push(
-					...renderTable(
-						section.columns.map(c => c.label ?? c.key),
-						rows.map(row => section.columns.map(c => valueText(row[c.key]))),
-						width,
-						{
-							symbols: getSymbolTheme().table,
-							bold: text => theme.bold(text),
-							compact: section.layout === "frameless",
-						},
-						section.columns.map(
-							c =>
-								c.align ??
-								(section.rows.some(row => typeof row[c.key] === "number") &&
-								section.rows.every(row => row[c.key] == null || typeof row[c.key] === "number")
-									? "right"
-									: "left"),
-						),
-						section.columns,
-					),
+					...(section.layout === "spans"
+						? renderTableWithSpans(
+								headers,
+								values,
+								width,
+								tableTheme,
+								section.title ?? "",
+								section.spanRows ?? [],
+								alignment,
+								section.columns,
+							)
+						: renderTable(headers, values, width, tableTheme, alignment, section.columns)),
 				);
 				if (rows.length < section.rows.length)
 					lines.push(...wrapped(theme.fg("dim", `${section.rows.length - rows.length} more rows`)));

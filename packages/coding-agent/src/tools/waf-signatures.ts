@@ -105,14 +105,64 @@ function fields(values: Record<string, string>, title?: string): Section {
 }
 
 function referenceList(title: string, references: readonly string[]): Section {
-	const items = [...new Set(references.filter(reference => typeof reference === "string" && reference.trim()))];
+	const items = referenceItems(references);
 	if (!items.length) return { kind: "code", title, text: "None listed" };
 	return {
 		kind: "list",
 		title,
-		items: items.map(reference =>
-			/^(?:https?:\/\/|www\.)/i.test(reference) ? urlHyperlink(reference, reference) : reference,
-		),
+		items,
+	};
+}
+
+function referenceItems(references: readonly string[]): string[] {
+	return [...new Set(references.filter(reference => typeof reference === "string" && reference.trim()))].map(
+		reference => (/^(?:https?:\/\/|www\.)/i.test(reference) ? urlHyperlink(reference, reference) : reference),
+	);
+}
+
+function singleSignatureShow(report: SignatureReport): PluginView {
+	const signature = report.signatures[0]!;
+	const references = referenceItems(signature.references);
+	return {
+		sections: [
+			{
+				kind: "table",
+				layout: "spans",
+				title: "WAF signatures",
+				columns: [
+					{ key: "signature", label: "Signature", minWidth: 12 },
+					{ key: "attack_type", label: "Attack type", minWidth: 7 },
+					{ key: "risk", label: "Risk", minWidth: 4 },
+					{ key: "accuracy", label: "Accuracy", minWidth: 6 },
+					{ key: "systems", label: "Systems", minWidth: 6 },
+					{ key: "updated", label: "Updated", minWidth: 6 },
+				],
+				rows: [
+					{
+						signature: `${signature.id} · ${signature.name}`,
+						attack_type: signature.attack_type,
+						risk: signature.risk,
+						accuracy: signature.accuracy,
+						systems: signature.systems.join(", ") || "Unavailable",
+						updated: signature.last_update ?? "Unavailable",
+					},
+				],
+				previewRows: 1,
+				spanRows: [
+					{ label: "Result", text: report.summary },
+					...(report.notes.length ? [{ label: "Notes", items: report.notes }] : []),
+					...(report.catalogUnavailable && !report.notes.some(note => /F5 catalog unavailable/i.test(note))
+						? [{ label: "Warning", text: "F5 catalog unavailable" }]
+						: []),
+					...(report.clarification ? [{ label: "Clarification", text: report.clarification }] : []),
+					{ label: "Description", text: signature.description || "Unavailable" },
+					{ label: "References", items: references.length ? references : ["None listed"] },
+				],
+			},
+		],
+		hasHiddenDetails: false,
+		expandedEvidence: "provided",
+		completeness: "provided",
 	};
 }
 
@@ -171,6 +221,8 @@ function coverageSections(report: CoverageReport, evidence: boolean, title?: str
 }
 
 export function signatureView(report: SignatureReport, expanded: boolean): PluginView {
+	if (report.show && report.signatures.length === 1 && !report.coverage && !report.candidates)
+		return singleSignatureShow(report);
 	const sections: Section[] = [];
 	const warnings: string[] = [];
 	const searchEvidence: string[] = [];

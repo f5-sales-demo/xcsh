@@ -756,6 +756,19 @@ export class ToolExecutionComponent extends Container {
 
 	/** Render tables at the frame's inner width so borders never wrap a preformatted row. */
 	#framedPluginView(width: number): string[] {
+		const report = this.#result?.details as
+			| { show?: unknown; signatures?: unknown; coverage?: unknown; candidates?: unknown }
+			| undefined;
+		if (
+			this.#toolName === WAF_SIGNATURE_TOOL_NAME &&
+			!this.#result?.isError &&
+			report?.show === true &&
+			Array.isArray(report.signatures) &&
+			report.signatures.length === 1 &&
+			!report.coverage &&
+			!report.candidates
+		)
+			return this.#resultView().render(width);
 		const innerWidth = Math.max(1, width - 3);
 		const pending = !this.#result || this.#isPartial;
 		const isError = Boolean(this.#result?.isError);
