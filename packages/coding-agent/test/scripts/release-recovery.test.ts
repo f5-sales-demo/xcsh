@@ -32,8 +32,10 @@ describe("exact-tag signed release recovery", () => {
 	});
 
 	it("writes an exact source SHA and rejects mismatched normal-build identity", async () => {
-		const ci = parse(await fs.readFile(path.join(root, ".github/workflows/ci.yml"), "utf8"));
-		const step = ci.jobs["build-sign-macos"].steps.find(
+		const controller = parse(
+			await fs.readFile(path.join(root, ".github/workflows/macos-release-signing.yml"), "utf8"),
+		);
+		const step = controller.jobs["sign-intel"].steps.find(
 			(s: any) => s.name === "Verify source and canonical artifact identity",
 		);
 		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "source-gate-"));
@@ -90,9 +92,21 @@ describe("exact-tag signed release recovery", () => {
 	it("uses the approved signing job with exact source and trusted retry helper", async () => {
 		const ci = parse(await fs.readFile(path.join(root, ".github/workflows/ci.yml"), "utf8"));
 		const job = ci.jobs["build-sign-macos"];
-		const steps = job.steps;
-		expect(job["runs-on"]).toBe("$" + "{{ matrix.os }}");
-		expect(steps[0].with.ref).toBe("$" + "{{ inputs.macos_recovery_tag || github.sha }}");
+		expect(job.uses).toMatch(/^f5-sales-demo\/xcsh\/\.github\/workflows\/macos-release-signing\.yml@[0-9a-f]{40}$/);
+		const controller = parse(
+			await fs.readFile(path.join(root, ".github/workflows/macos-release-signing.yml"), "utf8"),
+		);
+		const arm64 = controller.jobs["sign-arm64"];
+		const intel = controller.jobs["sign-intel"];
+		const steps = intel.steps;
+		expect(intel["runs-on"]).toBe("macos-26-intel");
+		expect(arm64["runs-on"]).toEqual({
+			group: "xcsh-imac-release",
+			labels: "xcsh-imac-release-arm64",
+		});
+		expect(arm64.steps).toEqual(steps);
+		const checkout = steps.find((s: any) => s.name === "Checkout exact release source");
+		expect(checkout.with.ref).toBe("$" + "{{ inputs.macos_recovery_tag || github.sha }}");
 		const verify = steps.find((s: any) => s.name === "Verify source and canonical artifact identity");
 		expect(steps.indexOf(verify)).toBeLessThan(
 			steps.findIndex((s: any) => s.name === "Import Code Signing Certificate"),
@@ -103,7 +117,7 @@ describe("exact-tag signed release recovery", () => {
 		expect(pkg.run).toContain("spctl --assess");
 		expect(pkg.run).toContain("--layout pkg");
 		expect(steps.find((s: any) => s.name === "Record recovery artifact binding").if).toBe(
-			"inputs.macos_recovery_tag != '' && matrix.arch == 'x64'",
+			"inputs.macos_recovery_tag != '' && inputs.release_arch == 'x64'",
 		);
 	});
 
