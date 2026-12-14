@@ -58,8 +58,13 @@ describe("hosted Zig archive priming", () => {
 		if (!restore || !save) throw new Error("Archive restore/save steps are required");
 		expect(restore?.uses).toStartWith("actions/cache/restore@");
 		expect(restore?.with?.key).toBe(
-			// biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
-			"selected-zig-noindex-${{ runner.os }}-${{ runner.arch }}-${{ env.ZIG_VERSION }}-${{ env.XCSH_TOOLCHAIN_IDENTITY }}-${{ runner.environment }}-${{ env.XCSH_TOOLCHAIN_CACHE_SCOPE || 'default' }}",
+			[
+				// biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
+				"selected-zig-noindex-${{ runner.os }}-${{ runner.arch }}-${{ env.ZIG_VERSION }}-${{ env.XCSH_TOOLCHAIN_IDENTITY }}",
+				// biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
+				"${{ env.XCSH_TOOLCHAIN_CACHE_SCOPE && format('-{0}-{1}', runner.environment, env.XCSH_TOOLCHAIN_CACHE_SCOPE) || ",
+				"(runner.os == 'macOS' && runner.arch == 'X64' && runner.environment == 'self-hosted' && '-rosetta' || '') }}",
+			].join(""),
 		);
 		expect(save?.with?.path).toBe(restore?.with?.path);
 		// biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
