@@ -37,6 +37,14 @@ Outputs must be new directories. Failed runs remain preserved. Diagnose and chan
 failed candidate or driver before another run. `--scenario` selects a diagnostic subset;
 its receipt does not claim complete-matrix acceptance.
 
+Use `--startup-matrix` with the deterministic backend to exercise the interactive
+startup banner at 36, 76, and 120 columns. The matrix opens `/login`, reviews a
+synthetic provider and model, applies a wizard profile, and relaunches the same
+profile. It also checks resume, quiet startup, environment credential diagnostics,
+and automatic versus explicit profile tables. Use `--startup-case` and `--columns`
+to select a diagnostic subset. Startup receipts include synthetic viewports and
+the exact executable fingerprint. Raw streams and fixtures remain private.
+
 Deterministic mode uses scripted Anthropic SSE transport with synthetic credentials.
 Live mode uses `openai-codex/gpt-6.1-sol` with high thinking and runs each supported case
 twice consecutively in fresh profiles with new markers. The store is opened read-only;

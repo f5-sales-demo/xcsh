@@ -11,7 +11,11 @@ import {
 	RESERVED_CONTEXT_NAMES,
 	xcshContextPaths,
 } from "@f5-sales-demo/pi-utils";
-import { validateXcshApiCredentials, type XcshAuthValidationFailure } from "@f5-sales-demo/pi-utils/xcsh-auth";
+import {
+	normalizeXcshCredentialInput,
+	validateXcshApiCredentials,
+	type XcshAuthValidationFailure,
+} from "@f5-sales-demo/pi-utils/xcsh-auth";
 import { Settings } from "../config/settings";
 import { SECRET_ENV_PATTERNS } from "../secrets/index";
 import {
@@ -127,6 +131,31 @@ export interface XCSHContext {
 
 export type AuthStatus = "connected" | "auth_error" | "offline" | "unknown";
 
+export type EnvironmentCredentialState =
+	| "none"
+	| "url-only"
+	| "token-only"
+	| "invalid-url"
+	| "invalid-token"
+	| "usable"
+	| "rejected";
+
+function isEnvironmentApiUrl(value: string): boolean {
+	if (!/^https?:\/\//i.test(value) || /\s|[\p{Cc}]/u.test(value)) return false;
+	const url = URL.parse(value);
+	return Boolean(url?.hostname && !url.username && !url.password);
+}
+
+function isEnvironmentApiToken(value: string): boolean {
+	return /^[!-~]+$/.test(value) && normalizeXcshCredentialInput(value, XCSH_API_TOKEN) === value;
+}
+
+function environmentCredentialFingerprint(url: string, token: string): string {
+	return createHash("sha256")
+		.update(JSON.stringify([url, token]))
+		.digest("hex");
+}
+
 /** Safe, actionable classification of a failed token validation request. */
 export type ValidationFailureReason = XcshAuthValidationFailure;
 
@@ -191,12 +220,12 @@ export class ContextError extends Error {
 
 export class ContextService {
 	static #instance: ContextService | null = null;
-	static #onContextChangeListeners: Array<(context: XCSHContext) => void> = [];
+	static #onContextChangeListeners: Array<(context: XCSHContext | undefined, restored?: boolean) => void> = [];
 	static #onAuthStatusChangeListeners: Array<(prev: AuthStatus, current: AuthStatus) => void> = [];
 	static #onTokenHealthChangeListeners: Array<(prev: TokenHealth, current: TokenHealth) => void> = [];
 
 	/** Register a callback invoked after a context is activated or its settings applied. */
-	static onContextChange(cb: (context: XCSHContext) => void): void {
+	static onContextChange(cb: (context: XCSHContext | undefined, restored?: boolean) => void): void {
 		ContextService.#onContextChangeListeners.push(cb);
 	}
 
@@ -204,7 +233,7 @@ export class ContextService {
 	 * Remove a previously-registered context-change callback. No-op if the callback isn't registered.
 	 * Call on session disposal to prevent leaked listeners from mutating dead session state.
 	 */
-	static offContextChange(cb: (context: XCSHContext) => void): void {
+	static offContextChange(cb: (context: XCSHContext | undefined, restored?: boolean) => void): void {
 		const idx = ContextService.#onContextChangeListeners.indexOf(cb);
 		if (idx >= 0) ContextService.#onContextChangeListeners.splice(idx, 1);
 	}
@@ -244,6 +273,7 @@ export class ContextService {
 	#contextRevision = 0;
 	#lastAuthLatencyMs: number | undefined;
 	#lastAuthCheckedAt: number | undefined;
+	#rejectedEnvironmentCredentials?: string;
 	#apiClient: XCSHApiClient | null = null;
 	#cacheClient: XCSHApiClient | null = null;
 	#revalidationTimer: NodeJS.Timeout | null = null;
@@ -419,6 +449,10 @@ export class ContextService {
 			throw new Error("ContextService not initialized. Call ContextService.init() first.");
 		}
 		return ContextService.#instance;
+	}
+
+	static get initialized(): boolean {
+		return ContextService.#instance !== null;
 	}
 
 	static _resetForTest(): void {
@@ -865,7 +899,9 @@ export class ContextService {
 
 	async activate(
 		nameOrTarget: string | ContextTarget,
-		options?: { revision: string; beforeCommit: () => void } | { expectedOrigin?: string; expectedTenant?: string },
+		options?:
+			| { revision: string; beforeCommit: () => void }
+			| { expectedOrigin?: string; expectedTenant?: string; restore?: { namespace?: string | null } },
 		cwd = getProjectDir(),
 	): Promise<XCSHContext> {
 		const target: ContextTarget =
@@ -877,7 +913,7 @@ export class ContextService {
 		}
 
 		this.#validateContextName(name);
-		const context = this.resolveTarget(target, cwd);
+		let context = this.resolveTarget(target, cwd);
 		if (!context) {
 			throw new ContextError(`Context '${name}' not found. Run \`/context list\` to see available contexts.`, name);
 		}
@@ -897,6 +933,8 @@ export class ContextService {
 			if (!matches) throw new ContextError("Saved context now points to a different tenant.");
 		}
 
+		const restore = options && "restore" in options ? options.restore : undefined;
+		if (restore?.namespace) context = { ...context, defaultNamespace: restore.namespace };
 		if (this.#activeContext && (this.#activeContext.name !== name || this.#activeTarget?.source !== target.source)) {
 			this.#previousContextName = this.#activeContext.name;
 			this.#previousTarget = this.#activeTarget;
@@ -904,19 +942,36 @@ export class ContextService {
 		this.#activeContext = context;
 		this.#activeTarget = target;
 		this.#activeContextCwd = cwd;
+		this.#resetActivation();
+		this.#refreshApiClient(context);
+		this.#applyToSettings(context, true, Boolean(restore));
+
+		return context;
+	}
+
+	/** A contextless resume releases the previous session's authority without changing any saved profile or link. */
+	clearRestoredContext(): void {
+		if (!this.#activeContext) return;
+		this.#previousContextName = this.#activeContext.name;
+		this.#previousTarget = this.#activeTarget;
+		this.#activeContext = null;
+		this.#activeTarget = null;
+		this.#activeContextCwd = undefined;
+		this.#apiClient = null;
+		this.#cacheClient = null;
+		this.#lastTokenHealth = "ok";
+		this.#resetActivation();
+		this.startRevalidation();
+		this.#applyToSettings(undefined, true, true);
+	}
+
+	#resetActivation(): void {
 		this.#namespacesCache = [];
 		this.#activationEpoch += 1;
-
-		// Invalidate auth-freshness cache on context switch — the previous context's latency
-		// and "checked N min ago" timestamp are stale now that a different tenant is active.
-		// Subsequent validateToken() (e.g., from /context status) repopulates these fields.
 		this.#authStatus = "unknown";
 		this.#lastAuthLatencyMs = undefined;
 		this.#lastAuthCheckedAt = undefined;
-		this.#refreshApiClient(context);
-		this.#applyToSettings(context, true);
-
-		return context;
+		this.#rejectedEnvironmentCredentials = undefined;
 	}
 
 	async activatePrevious(cwd = getProjectDir()): Promise<XCSHContext> {
@@ -1437,6 +1492,13 @@ export class ContextService {
 		const effectiveUrl = options?.apiUrl ?? environment[XCSH_API_URL];
 		const effectiveToken = options?.apiToken ?? environment[XCSH_API_TOKEN];
 		if (!effectiveUrl || !effectiveToken) return { status: "unknown" };
+		if (
+			!this.#activeContext &&
+			options?.apiUrl === undefined &&
+			options?.apiToken === undefined &&
+			(!isEnvironmentApiUrl(effectiveUrl) || !isEnvironmentApiToken(effectiveToken))
+		)
+			return { status: "unknown" };
 
 		// Ad-hoc mode: caller is validating credentials that DIFFER from the active/effective
 		// ones — e.g., `/context show <other>` passes a non-active context's apiUrl/apiToken.
@@ -1471,10 +1533,23 @@ export class ContextService {
 						? "network"
 						: undefined;
 		const result: TokenValidationResult = { ...shared, ...(errorClass ? { errorClass } : {}) };
-		if (!adHoc && epoch === this.#activationEpoch) {
+		const current = this.#effectiveEnvironment();
+		if (
+			!adHoc &&
+			epoch === this.#activationEpoch &&
+			current[XCSH_API_URL] === effectiveUrl &&
+			current[XCSH_API_TOKEN] === effectiveToken &&
+			(this.#lastAuthCheckedAt === undefined || checkedAt >= this.#lastAuthCheckedAt)
+		) {
 			this.#lastAuthLatencyMs = shared.latencyMs;
 			this.#lastAuthCheckedAt = checkedAt;
 			this.#authStatus = shared.status;
+			if (!this.#activeContext && shared.status !== "offline") {
+				this.#rejectedEnvironmentCredentials =
+					shared.status === "auth_error"
+						? environmentCredentialFingerprint(effectiveUrl, effectiveToken)
+						: undefined;
+			}
 		}
 		logger.debug("xcsh token validation", {
 			status: result.status,
@@ -1522,9 +1597,25 @@ export class ContextService {
 		return this.#activeContext ? contextEnvironment(this.#activeContext) : resolveF5Environment({}, "environment");
 	}
 
+	getEnvironmentCredentialState(): EnvironmentCredentialState {
+		if (this.#activeContext) return "none";
+		const environment = this.#effectiveEnvironment();
+		const url = environment[XCSH_API_URL];
+		const token = environment[XCSH_API_TOKEN];
+		if (url && !isEnvironmentApiUrl(url)) return "invalid-url";
+		if (token && !isEnvironmentApiToken(token)) return "invalid-token";
+		if (!url) return token ? "token-only" : "none";
+		if (!token) return "url-only";
+		return this.#rejectedEnvironmentCredentials &&
+			this.#rejectedEnvironmentCredentials === environmentCredentialFingerprint(url, token)
+			? "rejected"
+			: "usable";
+	}
+
 	getStatus(): ContextStatus {
 		const environment = this.#effectiveEnvironment();
-		const url = environment[XCSH_API_URL] || null;
+		const effectiveUrl = environment[XCSH_API_URL];
+		const url = effectiveUrl && (this.#activeContext || isEnvironmentApiUrl(effectiveUrl)) ? effectiveUrl : null;
 		const credentialSource = this.#activeContext ? "context" : url ? "environment" : "none";
 		const tenant = environment[XCSH_TENANT] || (url ? deriveTenantFromUrl(url) : null);
 		return {
@@ -1824,7 +1915,7 @@ export class ContextService {
 		}
 	}
 
-	#applyToSettings(context: XCSHContext, reapplied = false): void {
+	#applyToSettings(context: XCSHContext | undefined, reapplied = false, restored = false): void {
 		this.#contextRevision += 1;
 		// Applied context owns F5 configuration; preserve unrelated runtime settings.
 		const existing = (Settings.instance.get("bash.environment") ?? {}) as Record<string, string>;
@@ -1834,16 +1925,18 @@ export class ContextService {
 		for (const [key, value] of Object.entries(existing)) {
 			if (!isF5ContextEnvKey(key)) merged[key] = value;
 		}
-		Object.assign(merged, resolveF5Environment(contextEnvironment(context), "context"));
+		const authority = context ? "context" : "environment";
+		Object.assign(merged, resolveF5Environment(context ? contextEnvironment(context) : {}, "context"));
 
 		Settings.instance.override("bash.environment", merged);
-		Settings.instance.override("xcsh.sensitiveKeys", context.sensitiveKeys ?? []);
+		Settings.instance.override("xcsh.sensitiveKeys", context?.sensitiveKeys ?? []);
 		Settings.instance.override("xcsh.contextSource", this.#activeTarget?.source ?? "global");
-		Settings.instance.override("xcsh.contextAuthority", "context");
+		Settings.instance.override("xcsh.contextAuthority", authority);
 		try {
-			this.#activeScimBinding = this.#activeTarget
-				? this.#getScimBinding(this.#activeTarget, this.#activeContextCwd ?? getProjectDir(), context).revision
-				: undefined;
+			this.#activeScimBinding =
+				context && this.#activeTarget
+					? this.#getScimBinding(this.#activeTarget, this.#activeContextCwd ?? getProjectDir(), context).revision
+					: undefined;
 		} catch {
 			this.#activeScimBinding = undefined;
 		}
@@ -1853,7 +1946,7 @@ export class ContextService {
 		// Notify listeners (e.g. obfuscator refresh) about the context change.
 		const next = captureNextContextExecution(Settings.instance);
 		runWithContextExecution(next, () => {
-			for (const cb of ContextService.#onContextChangeListeners) cb(context);
+			for (const cb of ContextService.#onContextChangeListeners) cb(context, restored);
 		});
 	}
 }

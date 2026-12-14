@@ -1,5 +1,5 @@
 import type { ContextChangeEntry, SessionContext } from "../session/session-manager";
-import type { ContextChoice, ContextService, ContextTarget, XCSHContext } from "./xcsh-context";
+import type { ContextChoice, ContextService, ContextTarget, TokenValidationResult, XCSHContext } from "./xcsh-context";
 import { deriveTenantFromUrl, normalizeApiUrl } from "./xcsh-env";
 
 export interface DirectoryContext extends ContextTarget {
@@ -29,22 +29,44 @@ export async function activateInteractiveStartupContext(
 	let name: string | null | undefined;
 	try {
 		name = restored ? restored.activeContextName : (remembered?.name ?? service.readProjectActive(cwd));
-		if (name == null) return true;
+		if (name == null) {
+			if (restored) service.clearRestoredContext();
+			return true;
+		}
 		const source = restored ? (restored.activeContextSource ?? "global") : (remembered?.source ?? "local");
 		await service.activate(
 			{ name, source },
 			{
 				expectedOrigin: restored ? restored.activeContextOrigin : remembered?.origin,
 				expectedTenant: restored?.activeContextTenant,
+				restore: restored ? { namespace: restored.activeContextNamespace } : undefined,
 			},
 			cwd,
 		);
-		if (restored?.activeContextNamespace) service.setNamespace(restored.activeContextNamespace);
 	} catch {
+		if (restored) service.clearRestoredContext();
 		if (name) options.onUnavailable?.(name);
 		return false;
 	}
 	return true;
+}
+
+/** Probe only the credentials selected for this frame, after the editor can accept input. */
+export function validateInteractiveStartupContext(
+	service: ContextService,
+	inputReady: Promise<void> | undefined,
+	isDisposing: () => boolean,
+): Promise<TokenValidationResult> | undefined {
+	const environment = service.getEnvironmentCredentialState();
+	if (!service.activeTarget && environment !== "usable" && environment !== "rejected") return undefined;
+	const generation = service.getStatus().activationGeneration;
+	return Promise.resolve(inputReady)
+		.then(() => {
+			if (service.getStatus().activationGeneration !== generation || isDisposing())
+				return { status: "unknown" as const };
+			return service.validateToken();
+		})
+		.catch(() => ({ status: "offline" as const }));
 }
 
 export function suggestHistoricalContext(
