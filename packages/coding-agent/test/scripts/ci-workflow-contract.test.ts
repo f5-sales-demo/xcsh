@@ -4,7 +4,7 @@ import { parse } from "yaml";
 
 interface WorkflowJob {
 	name?: unknown;
-	strategy?: { matrix?: { os?: string[]; include?: Array<{ os: string; arch: string }> } };
+	strategy?: { matrix?: { os?: string[]; arch?: string[] } };
 }
 
 interface WorkflowDocument {
@@ -41,8 +41,10 @@ test("current macOS ARM qualification and signing use the explicit supported rou
 	const source = await Bun.file(CI_WORKFLOW).text();
 	const workflow = parse(source) as WorkflowDocument;
 	expect(workflow.jobs?.["image-runtime"]?.strategy?.matrix?.os).toContain("xcode-27");
-	const signer = workflow.jobs?.["build-sign-macos"]?.strategy?.matrix?.include?.find(row => row.arch === "arm64");
-	expect(signer?.os).toBe("xcode-27");
+	expect(workflow.jobs?.["build-sign-macos"]?.strategy?.matrix?.arch).toEqual(["x64", "arm64"]);
+	const signing = await Bun.file(path.join(path.dirname(CI_WORKFLOW), "macos-release-signing.yml")).text();
+	expect(signing).toContain("group: xcsh-imac-release");
+	expect(signing).toContain("runs-on: macos-26-intel");
 	expect(source).toContain("Verify native Apple runner architecture");
 	expect(source).toContain("arm64:arm64|x64:x86_64");
 });

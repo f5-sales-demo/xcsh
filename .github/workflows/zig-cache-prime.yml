@@ -33,6 +33,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-26-intel, xcode-27, windows-latest]
+        exclude:
+          - os: ${{ github.repository == 'f5-sales-demo/xcsh' && github.ref == 'refs/heads/main' && vars.XCSH_ROSETTA_X64_CI == 'true' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'macos-26-intel' || '' }}
     runs-on: >-
       ${{ matrix.os == 'xcode-27' &&
           github.repository == 'f5-sales-demo/xcsh' &&
@@ -62,3 +64,16 @@ jobs:
         if: always()
         shell: bash
         run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
+
+  prime-rosetta:
+    if: >-
+      ${{ github.repository == 'f5-sales-demo/xcsh' &&
+          github.ref == 'refs/heads/main' &&
+          vars.XCSH_ROSETTA_X64_CI == 'true' &&
+          (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    needs: [toolchains]
+    uses: f5-sales-demo/xcsh/.github/workflows/macos-x64-ci.yml@8a911e07d696522eceaff806c02d94ebbc2b5758
+    with:
+      suite: zig
+    permissions:
+      contents: read

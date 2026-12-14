@@ -29,6 +29,9 @@ codesign --verify --deep --strict --verbose=2 "$mount/xcsh.app"
 xcrun stapler validate "$mount/xcsh.app"
 spctl --assess --verbose=4 --type execute "$mount/xcsh.app"
 /usr/bin/python3 "$script_dir/verify_macos_app_payload.py" --root "$mount" --arch "$arch"
+if [ -n "${EXPECTED_HOMEBREW_PROVENANCE:-}" ]; then
+  cmp "$EXPECTED_HOMEBREW_PROVENANCE" "$mount/provenance/manifest.json"
+fi
 if [ "$#" -eq 4 ]; then
   destination=$4
   test -d "$destination"

@@ -1,0 +1,63 @@
+---
+name: Run trusted macOS x64 CI on the iMac
+
+on:
+  workflow_call:
+    inputs:
+      suite:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    name: Run x64 ${{ inputs.suite }} on the iMac
+    if: >-
+      ${{ github.repository == 'f5-sales-demo/xcsh' &&
+          github.ref == 'refs/heads/main' &&
+          vars.XCSH_ROSETTA_X64_CI == 'true' &&
+          ((inputs.suite == 'image' &&
+            github.workflow_ref == 'f5-sales-demo/xcsh/.github/workflows/ci.yml@refs/heads/main' &&
+            (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
+           (inputs.suite == 'zig' &&
+            github.workflow_ref == 'f5-sales-demo/xcsh/.github/workflows/zig-cache-prime.yml@refs/heads/main' &&
+            (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))) }}
+    runs-on:
+      group: xcsh-imac-x64
+      labels: xcsh-imac-x64
+    timeout-minutes: 45
+    steps:
+      - name: Verify runner translation identity
+        shell: bash
+        run: |
+          test "$RUNNER_ARCH" = X64
+          test "$(uname -m)" = x86_64
+          test "$(sysctl -in sysctl.proc_translated)" = 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Bind the shared build toolchains
+        uses: $/.github/actions/setup-toolchains
+        with:
+          tools: ${{ inputs.suite == 'image' && 'bun,rust' || 'bun,zig' }}
+      - name: Verify image and worker runtime
+        if: inputs.suite == 'image'
+        env:
+          RELEASE_TEST_BASH: /bin/bash
+        run: |
+          bun test --cwd packages/coding-agent test/utils/image-resize.test.ts test/utils/image-convert.test.ts
+          bun test --cwd packages/coding-agent test/helpers/worker-process.test.ts
+          bash tests/test-release-github-backfill.sh
+      - name: Prime verified selected Zig archive
+        if: inputs.suite == 'zig'
+        uses: $/.github/actions/setup-zig
+        with:
+          cache-build: 'false'
+      - name: Verify selected Zig
+        if: inputs.suite == 'zig'
+        run: test "$(zig version)" = "$ZIG_VERSION"
+      - name: Release task-owned toolchains
+        if: always() && env.XCSH_TOOLCHAIN_SCRIPTS_ROOT != ''
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
