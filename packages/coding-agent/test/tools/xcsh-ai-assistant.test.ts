@@ -5,6 +5,7 @@ import { XcshAIAssistantTool } from "../../src/tools/xcsh-ai-assistant";
 
 function setup() {
 	const calls: unknown[] = [];
+	let humanQuestion = "How do I investigate HTTP request logs?";
 	const owner = { getSessionId: () => "session-1", getCwd: () => "/tmp" };
 	const context = {
 		getStatus: () => ({
@@ -25,7 +26,13 @@ function setup() {
 			},
 		}),
 	};
-	return { calls, owner, context };
+	return {
+		calls,
+		owner,
+		context,
+		getHumanQuestion: () => humanQuestion,
+		setHumanQuestion: (value: string) => (humanQuestion = value),
+	};
 }
 
 describe("AI Assistant entry points", () => {
@@ -34,15 +41,33 @@ describe("AI Assistant entry points", () => {
 		const tool = new XcshAIAssistantTool({
 			getSessionManager: () => f.owner,
 			getContextService: async () => f.context,
+			getActiveHumanQuestion: f.getHumanQuestion,
 		} as never);
-		const result = await tool.execute("call-1", { question: "Lab question" });
+		const result = await tool.execute("call-1", { question: "Model paraphrase" });
 		expect(result.content[0]).toEqual({ type: "text", text: expect.stringContaining("Lab answer") });
 		const question = "Explain request 00000000-0000-4000-8000-f44fac7dd7bf.";
-		await tool.execute("call-2", { question: `Please ask the F5 XC AI Assistant: ${question}` });
+		f.setHumanQuestion(`Please ask the F5 XC AI Assistant: ${question}`);
+		await tool.execute("call-2", { question: "Explain a different event." });
+		const waap =
+			"Show blocked POST requests for the last 24 hours for load balancer example-lb in namespace example-lab.";
+		f.setHumanQuestion(waap);
+		await tool.execute("call-3", { question: "Show requests for the last 7 days for example-lb." });
 		expect(f.calls).toEqual([
-			{ current_query: "Lab question", namespace: "example-lab" },
+			{ current_query: "How do I investigate HTTP request logs?", namespace: "example-lab" },
 			{ current_query: question, namespace: "example-lab" },
+			{ current_query: waap, namespace: "example-lab" },
 		]);
+	});
+
+	test("refuses a model tool call without an active human question", async () => {
+		const f = setup();
+		const tool = new XcshAIAssistantTool({
+			getSessionManager: () => f.owner,
+			getContextService: async () => f.context,
+			getActiveHumanQuestion: () => null,
+		} as never);
+		await expect(tool.execute("call-1", { question: "Model-invented request" })).rejects.toThrow("human question");
+		expect(f.calls).toHaveLength(0);
 	});
 
 	test("the slash command asks directly and reset clears the same conversation", async () => {

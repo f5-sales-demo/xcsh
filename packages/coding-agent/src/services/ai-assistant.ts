@@ -163,6 +163,38 @@ function humanQuestion(input: string): string {
 	return prefix ? trimmed.slice(prefix[0].length).trim() : trimmed;
 }
 
+/** High-confidence natural-language route. Coding and schema tasks stay with the agent. */
+export function isAIAssistantQuestionIntent(input: string, hasPrior = false): boolean {
+	const trimmed = input.trim();
+	if (!trimmed || /^[!/$]/.test(trimmed)) return false;
+	const explicit = ASSISTANT_DELEGATION.test(trimmed) || TOOL_DELEGATION.test(trimmed);
+	const question = humanQuestion(trimmed);
+	if (!question) return false;
+	if (explicit) return true;
+	if (/\b(?:implement|code|parser|script|test|refactor|build)\b/i.test(question)) return false;
+	if (/\b(?:api schema|openapi|endpoint|manifest|resource inventory)\b/i.test(question)) return false;
+	if (
+		!/^(?:show|find|filter|summarize|explain|analy[sz]e|investigate|how|what|why|which|where|when|can|could|does|do|is|are|list|describe|tell)\b/i.test(
+			question,
+		) &&
+		!/[?]\s*$/.test(question)
+	)
+		return false;
+	if (
+		hasPrior &&
+		/\b(?:that|those|this|these)\s+(?:(?:security|http|waap|mcn)\s+)?(?:event|request|site|load balancer)\b/i.test(
+			question,
+		)
+	)
+		return true;
+	if (/\b(?:mcn|multi[- ]cloud networking|site posture|site health)\b/i.test(question)) return true;
+	if (/\b(?:blocked|denied|allowed)\b.*\brequests?\b/i.test(question)) return true;
+	if (/\b(?:requests?|attacks?|incidents?)\b.*\bload balancer\b/i.test(question)) return true;
+	if (/^explain\s+(?:request|incident)\s+\S+/i.test(question)) return true;
+	if (/\b(?:security events?|request logs?)\b/i.test(question)) return true;
+	return /\b(?:waap|waf)\b/i.test(question) && /\b(?:requests?|events?|attacks?|traffic|filters?)\b/i.test(question);
+}
+
 // The API has only current_query. Prior text can change how it classifies an independent question.
 const EXPLICIT_RESOURCE_ID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
 const REFERENTIAL_FOLLOW_UP = /\b(?:it|its|that|those|this|these|them|they|their|above)\b/i;

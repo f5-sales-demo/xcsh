@@ -3,6 +3,7 @@ import {
 	AIAssistantConversation,
 	formatAIAssistantResult,
 	getAIAssistantConversation,
+	isAIAssistantQuestionIntent,
 } from "../../src/services/ai-assistant";
 
 function fixture() {
@@ -43,6 +44,35 @@ function fixture() {
 		setResponse: (value: unknown) => (response = value),
 	};
 }
+
+describe("F5 XC AI Assistant natural-language routing", () => {
+	test("recognizes explicit requests and in-scope WAAP or MCN questions", () => {
+		expect(isAIAssistantQuestionIntent("Ask the F5 XC AI Assistant: How do I investigate request logs?")).toBe(true);
+		expect(
+			isAIAssistantQuestionIntent(
+				"Show blocked POST requests for the last 24 hours for load balancer example-lb in namespace example-lab.",
+			),
+		).toBe(true);
+		expect(isAIAssistantQuestionIntent("What is the MCN site posture of example-site?", false)).toBe(true);
+		expect(
+			isAIAssistantQuestionIntent(
+				"Show requests from Canada in the last 24 hours for load balancer example-lb in namespace example-lab.",
+			),
+		).toBe(true);
+		expect(isAIAssistantQuestionIntent("Explain incident 00000000-0000-4000-8000-f44fac7dd7bf.")).toBe(true);
+		expect(isAIAssistantQuestionIntent("What action was taken for that security event?", true)).toBe(true);
+	});
+
+	test("keeps coding, catalog, and local commands out of the assistant route", () => {
+		expect(isAIAssistantQuestionIntent("Fix the parser for security events.")).toBe(false);
+		expect(isAIAssistantQuestionIntent("How do I implement a security event parser?")).toBe(false);
+		expect(isAIAssistantQuestionIntent("Show the API schema for security events.")).toBe(false);
+		expect(isAIAssistantQuestionIntent("/ai-assistant reset")).toBe(false);
+		expect(isAIAssistantQuestionIntent("Ask the F5 XC AI Assistant:")).toBe(false);
+		expect(isAIAssistantQuestionIntent("What action was taken for that event?", false)).toBe(false);
+		expect(isAIAssistantQuestionIntent("What action was taken for that event?", true)).toBe(true);
+	});
+});
 
 describe("F5 XC AI Assistant conversation", () => {
 	test("sends the exact question to the active namespace and renders useful content", async () => {
