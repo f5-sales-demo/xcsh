@@ -80,6 +80,8 @@
 
 ### Fixed
 
+- Retry confirmed GitHub corpus API throttling within a bounded cooldown during installer builds, while keeping permission errors terminal ([#5687](https://github.com/f5-sales-demo/xcsh/issues/5687)).
+
 - Keep Read filenames and selectors visible before long directory paths, and wrap complete original and corrected path evidence ([#5047](https://github.com/f5-sales-demo/xcsh/issues/5047)).
 
 - Show bounded completed Bash output when collapsed, retain complete expanded evidence, and keep active calls compact ([#5039](https://github.com/f5-sales-demo/xcsh/issues/5039)).
