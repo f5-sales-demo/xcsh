@@ -350,7 +350,7 @@ export async function readAuditConfiguration(
 				path,
 				diff: computeResourceDiff({ [path]: { [obsolete.choice]: {} } }, { [path]: { default_security: {} } }),
 				guidance:
-					"Export the latest resource, change only this TLS profile, then review the update in the XC change workflow. It checks current resource state before applying the approved plan.",
+					"Export the latest resource and change only this TLS profile. Use xcsh update --dry-run client to review the diff, then re-read the resource before applying the reviewed update.",
 			};
 		} else {
 			report.gaps.push("The pinned schema or resource identity could not validate a High profile preview.");

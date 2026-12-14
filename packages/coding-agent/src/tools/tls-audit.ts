@@ -232,9 +232,10 @@ export const tlsAuditPresentation = {
 			["endpoint", "Listener"],
 			["originEndpoint", "Direct origin"],
 		] as const) {
-			if (typeof args[key] !== "string") continue;
+			const value = args[key];
+			if (typeof value !== "string" || !value.trim()) continue;
 			try {
-				values[label] = parseAuditEndpoint(args[key]).authority;
+				values[label] = parseAuditEndpoint(value.trim()).authority;
 			} catch {
 				values[label] = "Invalid HTTPS endpoint";
 			}
@@ -279,14 +280,16 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 		signal?: AbortSignal,
 	): Promise<AgentToolResult<TlsAuditReport>> {
 		const { environment } = captureContextExecution(this.session.settings);
-		const endpoint = args.endpoint !== undefined ? parseAuditEndpoint(args.endpoint) : undefined;
-		const origin = args.originEndpoint !== undefined ? parseAuditEndpoint(args.originEndpoint) : undefined;
-		if (!endpoint && !args.loadBalancer && !origin)
+		// Some providers fill omitted optional string arguments with an empty string.
+		const endpointValue = args.endpoint?.trim();
+		const originValue = args.originEndpoint?.trim();
+		const loadBalancer = args.loadBalancer?.trim() || undefined;
+		const requestedNamespace = args.namespace?.trim() || undefined;
+		const endpoint = endpointValue ? parseAuditEndpoint(endpointValue) : undefined;
+		const origin = originValue ? parseAuditEndpoint(originValue) : undefined;
+		if (!endpoint && !loadBalancer && !origin)
 			throw new Error("Supply an explicit HTTPS endpoint or an XC HTTP load balancer.");
-		if (
-			(args.namespace !== undefined && !args.loadBalancer) ||
-			(args.loadBalancer !== undefined && !resourceName(args.loadBalancer))
-		)
+		if ((requestedNamespace && !loadBalancer) || (loadBalancer && !resourceName(loadBalancer)))
 			throw new Error("Supply a valid XC load balancer name when using a namespace.");
 		if (args.headers && !endpoint && !origin)
 			throw new Error("The header check requires an explicit HTTPS endpoint.");
@@ -298,13 +301,13 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 			...(origin ? [auditEndpoint(origin, "Direct origin", !!args.headers, active)] : []),
 		];
 		const configTask = async () => {
-			if (!args.loadBalancer) return;
-			const namespace = args.namespace ?? environment.XCSH_NAMESPACE;
+			if (!loadBalancer) return;
+			const namespace = requestedNamespace ?? environment.XCSH_NAMESPACE;
 			const { XCSH_API_URL: apiUrl, XCSH_API_TOKEN: apiToken } = environment;
 			if (!apiUrl || !apiToken || !resourceName(namespace)) {
 				return {
 					scope: "XC configuration" as const,
-					target: args.loadBalancer,
+					target: loadBalancer,
 					coverage: "unavailable" as const,
 					listener: [],
 					pools: [],
@@ -318,7 +321,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 				namespace,
 				transport: new SingleAttemptTransport(apiToken, active),
 			});
-			return readAuditConfiguration(client, namespace, args.loadBalancer, active);
+			return readAuditConfiguration(client, namespace, loadBalancer, active);
 		};
 		const [lives, configuration] = await Promise.all([Promise.all(liveTasks), configTask()]);
 		report.live = lives;

@@ -11,6 +11,9 @@ import {
 	type TlsAuditReport,
 } from "../src/services/tls-audit";
 
+import type { ToolSession } from "../src/tools";
+import { TlsAuditTool, tlsAuditPresentation } from "../src/tools/tls-audit";
+
 describe("TLS audit input", () => {
 	test("keeps the authority and excludes request data from endpoint evidence", () => {
 		expect(parseAuditEndpoint("https://[::1]:444/path")).toEqual({
@@ -188,4 +191,15 @@ test("renders a compact saved audit and expands evidence across F5 Red themes an
 			expect(full).toContain("References");
 		}
 	}
+});
+
+test("treats provider-supplied blank optional arguments as omitted", async () => {
+	const session = {
+		settings: { get: (key: string) => (key === "xcsh.contextAuthority" ? "context" : undefined) },
+	} as unknown as ToolSession;
+	const args = { endpoint: "", originEndpoint: "", loadBalancer: "sample", namespace: " " };
+	const report = await new TlsAuditTool(session).execute("audit", args);
+	expect(report.details?.live).toEqual([]);
+	expect(report.details?.configuration?.target).toBe("sample");
+	expect(JSON.stringify(tlsAuditPresentation.call(args))).not.toContain("Invalid HTTPS endpoint");
 });
