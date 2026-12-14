@@ -51,4 +51,5 @@ pub mod pty;
 pub mod shell;
 pub mod task;
 pub mod text;
+pub mod tls_audit;
 pub(crate) mod utils;
