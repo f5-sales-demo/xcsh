@@ -2,7 +2,6 @@ import { beforeAll, describe, expect, it, vi } from "bun:test";
 import { getOAuthProviders } from "@f5-sales-demo/pi-ai";
 import { getLoginOptions } from "../src/modes/controllers/login-options";
 import { SelectorController } from "../src/modes/controllers/selector-controller";
-import { shouldAutoLaunchProviderLogin } from "../src/modes/interactive-mode";
 import { initTheme } from "../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../src/modes/types";
 
@@ -11,12 +10,6 @@ beforeAll(() => {
 });
 
 describe("first-run provider onboarding", () => {
-	it("does not replace an explicit failed --model selection with the login picker", () => {
-		expect(shouldAutoLaunchProviderLogin(true, "launch-flag")).toBe(false);
-		expect(shouldAutoLaunchProviderLogin(true, "config")).toBe(true);
-		expect(shouldAutoLaunchProviderLogin(false, "config")).toBe(false);
-	});
-
 	it("opens the catalog directly when no providers are configured", async () => {
 		const children: Array<{ render?(width: number): string[] }> = [];
 		const editor = { render: () => [] };
@@ -49,7 +42,7 @@ describe("first-run provider onboarding", () => {
 			},
 		} as unknown as InteractiveModeContext;
 
-		void new SelectorController(ctx).showFirstRunLogin();
+		void new SelectorController(ctx).showOAuthSelector("login");
 		await Bun.sleep(0);
 
 		const rendered = Bun.stripANSI(children.flatMap(component => component.render?.(120) ?? []).join("\n"));

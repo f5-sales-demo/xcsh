@@ -21,7 +21,8 @@ import {
 	loadSlashCommands,
 } from "../extensibility/slash-commands";
 import { startSessionBridge } from "../remote-control/bridge";
-import type { ModelResolutionSource } from "../session/active-model";
+import { activateInteractiveStartupContext, validateInteractiveStartupContext } from "../services/directory-context";
+import { ContextService, type TokenValidationResult } from "../services/xcsh-context";
 import type { AgentSession, AgentSessionEvent } from "../session/agent-session";
 import { HistoryStorage } from "../session/history-storage";
 import type { NewSessionOptions, SessionContext, SessionManager } from "../session/session-manager";
@@ -47,7 +48,7 @@ import {
 } from "./components/image-source-records";
 import { hasUsablePickerModel } from "./components/model-selector";
 import type { PythonExecutionComponent } from "./components/python-execution";
-import { type StartupContextGuidance, StartupGuidance, type StartupModelState } from "./components/startup-context";
+import { StartupContextGuidance, StartupGuidance, type StartupModelState } from "./components/startup-context";
 import { StatusLineComponent } from "./components/status-line";
 import type { ToolExecutionHandle } from "./components/tool-execution";
 import { WelcomeComponent } from "./components/welcome";
@@ -81,13 +82,6 @@ const EDITOR_MAX_HEIGHT_MAX = 18;
 const EDITOR_RESERVED_ROWS = 12;
 
 const EDITOR_FALLBACK_ROWS = 24;
-
-export function shouldAutoLaunchProviderLogin(
-	needsLogin: boolean,
-	modelResolutionSource: ModelResolutionSource,
-): boolean {
-	return needsLogin && modelResolutionSource !== "launch-flag";
-}
 
 /** Options for creating an InteractiveMode instance (for future API use) */
 export interface InteractiveModeOptions {
@@ -199,11 +193,9 @@ export class InteractiveMode implements InteractiveModeContext {
 	#observerRegistry: SessionObserverRegistry;
 	#eventBus?: EventBus;
 	#eventBusUnsubscribers: Array<() => void> = [];
-	#welcomeComponent?: WelcomeComponent;
 	#acceptingInput = false;
 	#startupSubmitNotice?: Text;
 	#startupGuidance?: StartupGuidance;
-	readonly #editorGuidance = new Container();
 
 	constructor(
 		session: AgentSession,
@@ -368,7 +360,6 @@ export class InteractiveMode implements InteractiveModeContext {
 		profileMark("init: slash command state ready");
 
 		const startupQuiet = settings.get("startup.quiet");
-		this.#welcomeComponent = undefined;
 
 		const allWarnings = [...this.session.configWarnings];
 		for (const warning of allWarnings) {
@@ -377,14 +368,12 @@ export class InteractiveMode implements InteractiveModeContext {
 		}
 
 		if (!startupQuiet) {
-			this.#welcomeComponent = new WelcomeComponent(this.#version);
 			this.#startupGuidance = new StartupGuidance(
 				() => (this.editor.focused ? this.#startupModelState() : undefined),
 				startupContext,
 			);
 			this.ui.addChild(new Spacer(1));
-			this.ui.addChild(this.#welcomeComponent);
-			this.ui.addChild(this.#startupGuidance);
+			this.ui.addChild(new WelcomeComponent(this.#version));
 			this.ui.addChild(new Spacer(1));
 		}
 
@@ -396,7 +385,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.ui.addChild(this.statusLine); // Only renders hook statuses (main status in editor border)
 		this.ui.addChild(this.hookWidgetContainerAbove);
 		this.ui.addChild(this.imageDraft);
-		this.ui.addChild(this.#editorGuidance);
+		if (this.#startupGuidance) this.ui.addChild(this.#startupGuidance);
 		this.ui.addChild(this.editorContainer);
 		this.ui.addChild(this.hookWidgetContainerBelow);
 		this.ui.setFocus(this.editor);
@@ -443,28 +432,19 @@ export class InteractiveMode implements InteractiveModeContext {
 			}
 		}
 
-		let editorTouched = false;
-		this.editor.onInput = () => {
-			editorTouched = true;
-		};
 		const registry = this.session.modelRegistry;
 		void Promise.all([inputReady, this.session.startupModelReady ?? registry.awaitBackgroundRefresh()]).then(() => {
-			this.editor.onInput = undefined;
 			if (!this.isInitialized || this.session.isDisposing) return;
 			this.ui.requestRender();
-			const state = this.#startupModelState();
-			if (
-				shouldAutoLaunchProviderLogin(state === "connect", this.session.modelResolutionSource) &&
-				this.editor.focused &&
-				!editorTouched &&
-				!this.editor.inlineQuestion &&
-				!this.editor.getText() &&
-				this.editor.getSnapshot().elements.length === 0
-			) {
-				this.#moveStartupGuidanceToEditor();
-				void this.#selectorController.showFirstRunLogin();
-			}
 		});
+		if (ContextService.initialized) {
+			const onAuthStatusChange = () => {
+				this.updateEditorTopBorder();
+				this.ui.requestRender();
+			};
+			ContextService.onAuthStatusChange(onAuthStatusChange);
+			this.session.addDisposeHook(() => ContextService.offAuthStatusChange(onAuthStatusChange));
+		}
 
 		// Start the UI
 		const clearScreen = settings.get("startup.clearScreen");
@@ -521,19 +501,46 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	#startupModelState(): StartupModelState {
-		if (this.session.startupModelReady && !this.hasActiveLlmProvider()) return "discovering";
-		if (this.hasActiveLlmProvider()) return "ready";
+		const model = this.session.model;
+		if (model && this.hasActiveLlmProvider()) return { state: "ready", model };
+		if (this.session.startupModelReady) return { state: "discovering" };
 		const registry = this.session.modelRegistry;
 		if (hasUsablePickerModel(registry, this.settings.get("modelProviderAllowlist"), this.session.scopedModels)) {
-			return "choose";
+			return { state: "choose" };
 		}
-		return this.session.startupModelReady || registry.backgroundRefreshPending ? "discovering" : "connect";
+		return { state: registry.backgroundRefreshPending ? "discovering" : "connect" };
 	}
 
-	#moveStartupGuidanceToEditor(): void {
-		if (!this.#startupGuidance || this.#editorGuidance.children.length > 0) return;
-		this.ui.removeChild(this.#startupGuidance);
-		this.#editorGuidance.addChild(this.#startupGuidance);
+	watchStartupContextValidation(validation: Promise<TokenValidationResult> | undefined): void {
+		if (!validation) return;
+		const service = ContextService.instance;
+		const generation = service.getStatus().activationGeneration;
+		void validation.then(() => {
+			if (this.session.isDisposing || service.getStatus().activationGeneration !== generation) return;
+			this.updateEditorTopBorder();
+			this.ui.requestRender();
+		});
+	}
+
+	async restoreStartupContext(): Promise<void> {
+		if (!ContextService.initialized) return;
+		const service = ContextService.instance;
+		const cwd = this.sessionManager.getCwd();
+		let unavailableProfile: string | undefined;
+		const restored = await activateInteractiveStartupContext(service, cwd, {
+			restored: this.sessionManager.buildSessionContext(),
+			onUnavailable: name => {
+				unavailableProfile = name;
+			},
+		});
+		this.#startupGuidance?.setContext(
+			StartupContextGuidance.create(service, cwd, { unavailable: !restored, unavailableProfile }),
+		);
+		this.watchStartupContextValidation(
+			validateInteractiveStartupContext(service, undefined, () => this.session.isDisposing),
+		);
+		this.updateEditorTopBorder();
+		await this.session.refreshBaseSystemPrompt();
 	}
 
 	/** Reload slash commands and autocomplete for the provided working directory. */
@@ -1153,11 +1160,10 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	hasActiveLlmProvider(): boolean {
-		return hasActiveLlmProvider(
-			this.session.model,
-			this.session.modelRegistry.authStorage,
-			this.session.modelRegistry,
-		);
+		const model = this.session.model;
+		if (model && this.session.modelRegistry.getProviderAccessState(model.provider).status === "reauth-required")
+			return false;
+		return hasActiveLlmProvider(model, this.session.modelRegistry.authStorage, this.session.modelRegistry);
 	}
 
 	ensureLoadingAnimation(): void {
@@ -1518,7 +1524,6 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	showOAuthSelector(mode: "login" | "logout", providerId?: string): Promise<void> {
-		if (mode === "login") this.#moveStartupGuidanceToEditor();
 		return this.#selectorController.showOAuthSelector(mode, providerId);
 	}
 
