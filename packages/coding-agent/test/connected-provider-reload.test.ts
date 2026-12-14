@@ -39,6 +39,7 @@ test("new LiteLLM connection loads its seven model routes before browsing withou
 		const setModel = vi.fn();
 		const showError = vi.fn();
 		const ctx = {
+			hasActiveLlmProvider: () => true,
 			editor: { render: () => [] },
 			settings: fixture.settings,
 			scopedModels: [],
@@ -87,7 +88,9 @@ test("new LiteLLM connection loads its seven model routes before browsing withou
 		expect(reviewScreens[0]).toContain("Proxy endpoint: Not configured → http://gateway.example.test");
 		expect(reviewScreens[0]).toContain("API credential: Not stored → Stored (masked)");
 		expect(reviewScreens[0]).not.toContain("synthetic-uat-key");
-		expect(Bun.stripANSI(active!.render(100).join("\n"))).toContain("Provider connected");
+		const connected = Bun.stripANSI(active!.render(100).join("\n"));
+		expect(connected).toContain("Provider connected");
+		expect(connected).toContain("Done");
 		expect(registry.getConfiguredProviderIds().has("litellm")).toBe(true);
 		for (const model of fixture.models) expect(registry.find(model.provider, model.id)).toBeDefined();
 		for (const id of ["gpt-5.6-terra", "gpt-5.6-luna"]) {

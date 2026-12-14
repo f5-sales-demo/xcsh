@@ -25,7 +25,11 @@ async function fixture() {
 	const registry = new ModelRegistry(auth, `${dir}/models.yml`);
 	// Persistence is local; catalog discovery is covered by its own suites.
 	const refresh = spyOn(registry, "refresh").mockResolvedValue(undefined);
-	cleanup.push(() => refresh.mockRestore());
+	const refreshProvider = spyOn(registry, "refreshProvider").mockResolvedValue(undefined);
+	cleanup.push(() => {
+		refreshProvider.mockRestore();
+		refresh.mockRestore();
+	});
 	registry.registerProvider("openai-codex", {
 		baseUrl: "https://fixture.example/v1",
 		api: "openai-completions",

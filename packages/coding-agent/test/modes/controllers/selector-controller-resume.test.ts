@@ -62,6 +62,7 @@ async function harness(options: { failUiOnce?: boolean } = {}) {
 		updateEditorTopBorder() {},
 		updateEditorBorderColor() {},
 		renderInitialMessages: vi.fn(),
+		restoreStartupContext: vi.fn(async () => {}),
 		reloadTodos,
 		showStatus: vi.fn(),
 		showError: vi.fn(),

@@ -54,6 +54,7 @@ describe("SelectorController native login lifecycle", () => {
 			},
 		};
 		const ctx = {
+			hasActiveLlmProvider: () => false,
 			editorContainer,
 			editor: {},
 			session: {
@@ -97,6 +98,7 @@ describe("SelectorController native login lifecycle", () => {
 		};
 		let review = "";
 		const ctx = {
+			hasActiveLlmProvider: () => false,
 			editorContainer,
 			editor: { render: () => [] },
 			session: {
@@ -136,9 +138,8 @@ describe("SelectorController native login lifecycle", () => {
 
 		expect(review).toContain("Review provider sign-in");
 		expect(login).not.toHaveBeenCalled();
-		expect(editorContainer.children[0]).toBe(selector);
-		expect(Bun.stripANSI(selector.render(80).join("\n"))).toContain("google-antigravity");
-		expect(emit).not.toHaveBeenCalledWith({ type: "user_prompt_end", kind: "select" });
+		expect(editorContainer.children[0]).toBe(ctx.editor);
+		expect(emit).toHaveBeenCalledWith({ type: "user_prompt_end", kind: "select" });
 	});
 
 	it("opens the catalog from /model and restores both pickers after backing out", async () => {
@@ -170,6 +171,7 @@ describe("SelectorController native login lifecycle", () => {
 			login,
 		});
 		const ctx = {
+			hasActiveLlmProvider: () => false,
 			editorContainer,
 			editor: { render: () => [] },
 			settings: fixture.settings,
@@ -229,6 +231,7 @@ describe("SelectorController Google Antigravity login", () => {
 		const showStatus = vi.fn();
 		let review = "";
 		const ctx = {
+			hasActiveLlmProvider: () => false,
 			session: {
 				modelRegistry: {
 					authStorage: {
@@ -270,7 +273,7 @@ describe("SelectorController Google Antigravity login", () => {
 		expect(showStatus).toHaveBeenCalledWith("Login cancelled. Existing credentials unchanged.");
 	});
 
-	it("saves authentication and offers a model handoff without applying a model", async () => {
+	it.each(["available", "empty", "unavailable"] as const)("offers a model handoff for a %s catalog", async catalog => {
 		const model = {
 			id: "gemini-3.6-flash-high",
 			provider: "google-antigravity",
@@ -285,11 +288,15 @@ describe("SelectorController Google Antigravity login", () => {
 		const updateEditorBorderColor = vi.fn();
 		const showError = vi.fn();
 		const ctx = {
+			hasActiveLlmProvider: () => catalog === "available",
 			session: {
 				modelRegistry: {
 					authStorage: { login },
 					refreshProvider: refresh,
-					getProviderDiscoveryState: () => ({ status: "ok", stale: false, models: [model.id] }),
+					getProviderDiscoveryState: () =>
+						refresh.mock.calls.length > 1 || catalog === "available"
+							? { status: "ok", stale: false, models: [model.id] }
+							: { status: catalog === "empty" ? "ok" : "unavailable", stale: false, models: [] },
 					getAll: () => [model],
 				},
 				setModel,
@@ -323,10 +330,29 @@ describe("SelectorController Google Antigravity login", () => {
 		expect(invalidate).not.toHaveBeenCalled();
 		expect(updateEditorBorderColor).not.toHaveBeenCalled();
 		expect(showError).not.toHaveBeenCalled();
+		if (catalog !== "available") {
+			const failure = renderVisible(selectorComponents, 100);
+			expect(failure).toContain(catalog === "empty" ? "no models returned" : "discovery unavailable");
+			expect(failure).toContain("Retry connection");
+			expect(failure).not.toContain("Browse models");
+			selectorComponents[0]?.handleInput?.("\r");
+			await Bun.sleep(0);
+			expect(refresh).toHaveBeenCalledTimes(2);
+			expect(login).toHaveBeenCalledTimes(1);
+		}
 		const rendered = renderVisible(selectorComponents, 100);
 		expect(rendered).toContain("Provider connected");
-		expect(rendered).toContain("Use recommended model");
-		selectorComponents[0]?.handleInput?.("\x1b");
+		expect(rendered.indexOf("Use recommended model")).toBeLessThan(rendered.indexOf("Browse models"));
+		if (catalog === "available") {
+			expect(rendered).toContain("Done");
+			selectorComponents[0]?.handleInput?.("\x1b[B");
+			selectorComponents[0]?.handleInput?.("\x1b[B");
+			selectorComponents[0]?.handleInput?.("\r");
+		} else {
+			expect(rendered).not.toContain("Done");
+			selectorComponents[0]?.handleInput?.("\x1b");
+		}
+		expect(selectorComponents[0]).toBe(ctx.editor);
 		expect(setModel).not.toHaveBeenCalled();
 	});
 
@@ -374,6 +400,7 @@ describe("SelectorController Google Antigravity login", () => {
 				await expect(redirect).resolves.toContain("code=synthetic");
 			});
 			const ctx = {
+				hasActiveLlmProvider: () => false,
 				session: {
 					modelRegistry: { authStorage: { login }, refresh: vi.fn(async () => undefined), getAll: () => [model] },
 					setModel: vi.fn(async () => undefined),
@@ -419,6 +446,7 @@ describe("SelectorController retired Claude subscription login", () => {
 		const showStatus = vi.fn();
 		const returnToSetup = vi.fn();
 		const ctx = {
+			hasActiveLlmProvider: () => false,
 			session: { modelRegistry: { authStorage: { login } } },
 			openHttpUrl,
 			openInBrowser,
@@ -469,6 +497,7 @@ describe("SelectorController browser launch policy", () => {
 			});
 			const showError = vi.fn();
 			const ctx = {
+				hasActiveLlmProvider: () => false,
 				session: { modelRegistry: { authStorage: { login } } },
 				oauthManualInput: new OAuthManualInputManager(),
 				editor: { render: () => [] },
@@ -519,6 +548,7 @@ describe("SelectorController Corporate Vertex login", () => {
 				});
 			});
 			const ctx = {
+				hasActiveLlmProvider: () => false,
 				session: {
 					modelRegistry: { authStorage: { getApiKey: vi.fn(async () => undefined), login } },
 					settings: { set: setSetting },
@@ -568,6 +598,7 @@ describe("SelectorController Corporate Vertex login", () => {
 				},
 			};
 			const ctx = {
+				hasActiveLlmProvider: () => false,
 				editorContainer,
 				editor: {},
 				session: {
@@ -621,6 +652,7 @@ describe("SelectorController Corporate Vertex login", () => {
 				throw new Error("stop after authorization wait");
 			});
 			const ctx = {
+				hasActiveLlmProvider: () => false,
 				session: {
 					extensionRunner: { emit },
 					modelRegistry: { authStorage: { getApiKey: vi.fn(async () => undefined), login } },
@@ -670,6 +702,7 @@ describe("SelectorController Corporate Vertex login", () => {
 				throw new Error("stop after presentation");
 			});
 			const ctx = {
+				hasActiveLlmProvider: () => false,
 				session: { modelRegistry: { authStorage: { getApiKey: vi.fn(async () => undefined), login } } },
 				oauthManualInput: new OAuthManualInputManager(),
 				chatContainer: {
@@ -718,6 +751,7 @@ describe("SelectorController Corporate Vertex login", () => {
 				throw new Error("stop after presentation");
 			});
 			const ctx = {
+				hasActiveLlmProvider: () => false,
 				session: { modelRegistry: { authStorage: { getApiKey: vi.fn(async () => undefined), login } } },
 				oauthManualInput: manualInput,
 				chatContainer: {
@@ -775,6 +809,7 @@ describe("SelectorController ChatGPT device login", () => {
 				await redirect;
 			});
 			const ctx = {
+				hasActiveLlmProvider: () => false,
 				editorContainer,
 				editor: {},
 				session: {
@@ -836,6 +871,7 @@ describe("SelectorController ChatGPT device login", () => {
 				await expect(redirect).resolves.toContain("code=manual");
 			});
 			const ctx = {
+				hasActiveLlmProvider: () => false,
 				editorContainer,
 				editor: {},
 				session: {
@@ -874,6 +910,7 @@ describe("SelectorController provider logout review", () => {
 		const showStatus = vi.fn();
 		let screen = "";
 		const ctx = {
+			hasActiveLlmProvider: () => false,
 			session: { modelRegistry: { authStorage: { hasAuth: () => true, logout } } },
 			ui: { requestRender: vi.fn() },
 			showStatus,
@@ -902,6 +939,7 @@ describe("SelectorController provider logout review", () => {
 		});
 		const showWarning = vi.fn();
 		const ctx = {
+			hasActiveLlmProvider: () => false,
 			session: {
 				modelRegistry: {
 					authStorage: { hasAuth: () => stored, logout },
@@ -938,6 +976,7 @@ it("cancels an in-flight browser wait through the provider abort signal", async 
 		);
 	});
 	const ctx = {
+		hasActiveLlmProvider: () => false,
 		editor: {},
 		editorContainer: {
 			clear: () => {

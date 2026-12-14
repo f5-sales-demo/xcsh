@@ -12,15 +12,23 @@ import subprocess
 from .common import NEGATIVE_SCENARIOS, SCENARIOS, digest, fail, write_json
 from .credentials import check_live_token, load_enabled_credential
 from .scenarios import RunOptions, ScenarioRun
+from .startup import STARTUP_CASES, WIDTHS, StartupJourney
 
 
-def main() -> int:
-    """Run selected scenarios against one fingerprinted executable."""
+def parse_arguments() -> tuple[argparse.ArgumentParser, argparse.Namespace]:
+    """Validate the requested acceptance mode and executable."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--executable", required=True, type=pathlib.Path)
     parser.add_argument("--output", required=True, type=pathlib.Path)
     parser.add_argument("--backend", required=True, choices=("deterministic", "live"))
     parser.add_argument("--scenario", action="append", choices=SCENARIOS)
+    parser.add_argument(
+        "--startup-matrix",
+        action="store_true",
+        help="verify startup and editor focus at 36, 76, and 120 columns",
+    )
+    parser.add_argument("--startup-case", action="append", choices=STARTUP_CASES)
+    parser.add_argument("--columns", action="append", type=int, choices=WIDTHS)
     parser.add_argument(
         "--credential-store",
         type=pathlib.Path,
@@ -32,6 +40,12 @@ def main() -> int:
         default="unverified",
     )
     args = parser.parse_args()
+    if args.startup_matrix and (args.backend != "deterministic" or args.scenario):
+        parser.error(
+            "the startup matrix uses the deterministic backend and its own scenario selection"
+        )
+    if not args.startup_matrix and (args.startup_case or args.columns):
+        parser.error("--startup-case and --columns require --startup-matrix")
     if not args.executable.is_absolute() or not os.access(args.executable, os.X_OK):
         parser.error("--executable must be an absolute executable path")
     if args.output.exists():
@@ -45,6 +59,12 @@ def main() -> int:
             b"\xbe\xba\xfe\xca",
         ):
             parser.error("--executable must be the actual ELF or Mach-O executable")
+    return parser, args
+
+
+def main() -> int:
+    """Run selected scenarios against one fingerprinted executable."""
+    parser, args = parse_arguments()
     os.umask(0o077)
     args.output.mkdir(parents=True, mode=0o700)
     (args.output / "receipts").mkdir()
@@ -113,6 +133,10 @@ def main() -> int:
     options = RunOptions(
         args.executable, args.output, args.backend, fingerprint, tls, token
     )
+    if args.startup_matrix:
+        return run_startup_matrix(
+            options, args.startup_case or STARTUP_CASES, args.columns or WIDTHS
+        )
     receipts = []
     for scenario in selected:
         if args.backend == "live" and scenario in NEGATIVE_SCENARIOS:
@@ -141,6 +165,30 @@ def main() -> int:
                 if args.backend == "deterministic"
                 else [s for s in SCENARIOS if s not in NEGATIVE_SCENARIOS]
             ),
+        },
+    )
+    return 0 if passed else 1
+
+
+def run_startup_matrix(
+    options: RunOptions,
+    cases: list[str] | tuple[str, ...],
+    columns: list[int] | tuple[int, ...],
+) -> int:
+    """Bind each independent viewport to its scenario, width, and installed artifact."""
+    results = []
+    for case in dict.fromkeys(cases):
+        for width in dict.fromkeys(columns):
+            receipt = StartupJourney(options, case, width).execute()
+            results.append({k: receipt[k] for k in ("scenario", "columns", "result")})
+            print(f"{case} {width}: {receipt['result']}", flush=True)
+    passed = all(item["result"] == "pass" for item in results)
+    write_json(
+        options.output / "receipts/summary.json",
+        {
+            "result": "pass" if passed else "fail",
+            "fingerprint": options.fingerprint,
+            "runs": results,
         },
     )
     return 0 if passed else 1
