@@ -20,37 +20,40 @@ test -f "$npm_workflow" || fail "npm backfill workflow is missing"
 test -x "$script" || fail "backfill script is not executable"
 test -f "$job_validator" || fail "source-run job validator is missing"
 
-grep -Eq '^[[:space:]]*runs-on: macos-(26|latest)([[:space:]]|$)' "$workflow" || fail "backfill must run on macOS for strict codesign verification"
-if grep -Fq 'runs-on: xcsh-socketless' "$workflow"; then
-  fail "backfill must not route strict macOS verification to Linux"
-fi
-create_release=$(sed -n '/^  create-release:/,/^  update-homebrew:/p' "$ci_workflow")
-grep -Eq '^[[:space:]]*runs-on: macos-26-intel([[:space:]]|$)' <<<"$create_release" || fail "immutable release publisher must run on macOS"
-grep -Fq "bash scripts/ci-release-github-backfill.sh \\" <<<"$create_release" ||
-  fail "primary release workflow must use the verified draft uploader"
-grep -Fq '"$GITHUB_REPOSITORY"' <<<"$create_release" || fail "primary release publisher repository is not wired"
-grep -Fq '"$REF_NAME"' <<<"$create_release" || fail "primary release publisher tag is not wired"
-grep -Fq '"packages/coding-agent/binaries"' <<<"$create_release" || fail "primary release asset directory is not wired"
-if grep -Fq 'gh release create "$REF_NAME" packages/coding-agent/binaries/*' <<<"$create_release"; then
-  fail "primary release workflow must not publish before verifying every asset"
-fi
-update_homebrew=$(sed -n '/^  update-homebrew:/,/^  verify-homebrew-install:/p' "$ci_workflow")
-grep -Eq '^[[:space:]]*runs-on: macos-26-intel([[:space:]]|$)' <<<"$update_homebrew" || fail "Homebrew publisher must run on macOS"
-grep -Fq 'environment: release' "$workflow" || fail "backfill must use the release environment"
-for release_workflow in "$workflow" "$ci_workflow"; do
-  grep -Fq 'name: Confirm immutable publication independently' "$release_workflow" ||
-    fail "release workflow must independently reject false successful draft uploads"
-  grep -Fq 'expected_count=28' "$release_workflow" || fail "legacy release inventory must remain 28 assets"
-  grep -Fq 'expected_count=32' "$release_workflow" || fail "stapled release inventory must require 32 assets"
-  grep -Fq '.immutable == true and (.assets | length) == $count' "$release_workflow" ||
-    fail "release workflow must require the complete version-bound immutable publication"
+verifier="$repo_root/.github/workflows/macos-release-verification.yml"
+assembler="$repo_root/scripts/ci-assemble-verified-macos-release.sh"
+handoff="$repo_root/scripts/ci-macos-release-handoff.py"
+test -x "$handoff" || fail "macOS release handoff verifier is missing"
+for caller in "$workflow" "$ci_workflow"; do
+  grep -Eq 'uses: f5-sales-demo/xcsh/\.github/workflows/macos-release-verification\.yml@[a-f0-9]{40}$' "$caller" ||
+    fail "the isolated verifier must be pinned by full commit SHA"
+  grep -Fq 'artifact-ids: ${{ needs.verify-macos-release.outputs.artifact_id }}' "$caller" ||
+    fail "verified macOS files must be downloaded by exact same-run artifact ID"
+  grep -Fq 'name: Confirm immutable publication independently' "$caller" ||
+    fail "the publisher must independently confirm immutable publication"
+  grep -Fq 'python3 scripts/ci-macos-release-handoff.py verify-release' "$caller" ||
+    fail "immutable publication must match the verified Mac payload"
 done
+for job in create-release update-homebrew; do
+  sed -n "/^  $job:/,/^  [a-z][a-z-]*:/p" "$ci_workflow" | grep -F 'runs-on: xcsh-socketless' >/dev/null ||
+    fail "$job must publish from the socketless route"
+done
+grep -Fq 'runs-on: xcsh-socketless' "$workflow" || fail "backfill must publish from the socketless route"
+grep -Fq 'environment: release' "$workflow" || fail "backfill must use the release environment"
+grep -Fq 'python3 scripts/ci-macos-release-handoff.py verify-homebrew' "$ci_workflow" ||
+  fail "Homebrew must independently hash the downloaded release archives"
 grep -Fq 'RELEASE_TEST_BASH: /bin/bash' "$ci_workflow" || fail "macOS system Bash regression is missing"
-
-grep -Fq 'SOURCE_RUN_ID: ${{ inputs.source_run_id }}' "$workflow" || fail "source run input is not wired"
-grep -Fq '.event == "push" and .head_branch == $tag and .head_sha == $tag_sha' "$workflow" || fail "tag/run identity validation is missing"
-grep -Fq '/attempts/1/jobs?per_page=100' "$workflow" || fail "original attempt validation is missing"
-grep -Fq 'jq -e -f scripts/ci-release-source-jobs.jq' "$workflow" || fail "GitHub backfill source-run gate is missing"
+grep -Fq 'group: xcsh-imac-release' "$verifier" || fail "verification must use the restricted iMac"
+if grep -Eq 'secrets:|environment:|secrets\.' "$verifier"; then
+  fail "static verification must not receive publication or signing credentials"
+fi
+grep -Fq '.event == "push" and .head_branch == $tag and .head_sha == $sha' "$verifier" ||
+  fail "tag and source-run identity validation is missing"
+grep -Fq 'ci-qualify-release-source.sh "$GITHUB_REPOSITORY" "$SOURCE_RUN_ID" 1' "$verifier" ||
+  fail "backfill must qualify the original release attempt"
+grep -Fq 'release-recovery-binding.ts verify ' "$verifier" || fail "recovery bytes are not bound to their receipt"
+grep -Fq 'shasum -a 256 -c "$work/first.sha256"' "$assembler" || fail "both deterministic archive passes are required"
+grep -Fq 'xcrun stapler validate' "$assembler" || fail "package notarization verification is missing"
 grep -Fq 'bash scripts/ci-qualify-release-source.sh "$REPOSITORY" "$SOURCE_RUN_ID" "$last_attempt"' "$npm_workflow" ||
   fail "npm backfill source-run gate is missing"
 qualifier="$repo_root/scripts/ci-qualify-release-source.sh"
@@ -61,13 +64,6 @@ grep -Fq 'timeout-minutes: 90' "$npm_workflow" || fail "npm backfill timeout can
 grep -Fq 'npm dist-tag add "@f5-sales-demo/xcsh@${VERSION}" backfill' "$npm_workflow" ||
   fail "npm backfill must mark the verified immutable version"
 grep -Fq 'release-binaries-linux-win' "$workflow" || fail "Linux/Windows artifacts are missing"
-grep -Fq 'release-binaries-macos-*-signed' "$workflow" || fail "signed macOS artifacts are missing"
-grep -Fq 'archives-first.sha256' "$workflow" || fail "first deterministic archive pass is missing"
-grep -Fq 'archives-second.sha256' "$workflow" || fail "second deterministic archive pass is missing"
-grep -Fq 'shasum -a 256' "$workflow" || fail "backfill must use macOS-compatible SHA-256 tooling"
-if grep -Fq 'packages/coding-agent/binaries/*.tar.gz' "$workflow"; then
-  fail "deterministic macOS archive check must not reference non-produced tarballs"
-fi
 grep -Fq 'ci-release-github-backfill.sh' "$workflow" || fail "backfill script is not invoked"
 
 expected_count=$(sed -n '/^expected_assets=(/,/^)/p' "$script" | grep -Ec '^  [A-Za-z0-9_.-]+$')

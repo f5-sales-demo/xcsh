@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 
 import * as fs from "node:fs/promises";
+import * as os from "node:os";
 import * as path from "node:path";
 import { $ } from "bun";
 import { type MacOsProvenanceManifest, verifyMacOsProvenance } from "./macos-release-provenance";
@@ -235,28 +236,31 @@ async function updateTap(version: string, tag: string, checksums: Map<string, st
 		return;
 	}
 
-	const tmpDir = "/tmp/homebrew-tap";
-	await fs.rm(tmpDir, { recursive: true, force: true });
+	const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "xcsh-homebrew-tap-"));
+	const tapDir = path.join(tmpDir, "tap");
+	try {
+		console.log(`Cloning ${tapRepo}...`);
+		await $`git clone https://x-access-token:${ghToken}@github.com/${tapRepo}.git ${tapDir}`;
 
-	console.log(`Cloning ${tapRepo}...`);
-	await $`git clone https://x-access-token:${ghToken}@github.com/${tapRepo}.git ${tmpDir}`;
+		await replaceTapDefinitions(tapDir, cask);
 
-	await replaceTapDefinitions(tmpDir, cask);
+		const changed = (await $`git -C ${tapDir} status --porcelain -- xcsh.rb Casks/xcsh.rb`.text()).trim();
+		if (!changed) {
+			console.log("No changes to tap cask — skipping push");
+			return;
+		}
 
-	const changed = (await $`git -C ${tmpDir} status --porcelain -- xcsh.rb Casks/xcsh.rb`.text()).trim();
-	if (!changed) {
-		console.log("No changes to tap cask — skipping push");
-		return;
+		await $`git -C ${tapDir} config user.name "github-actions[bot]"`;
+		await $`git -C ${tapDir} config user.email "41898282+github-actions[bot]@users.noreply.github.com"`;
+		// `xcsh.rb` is deliberately absent after the clean-break cask migration.
+		// Stage its tracked deletion and the cask without passing an absent pathspec.
+		await $`git -C ${tapDir} add --all`;
+		await $`git -C ${tapDir} commit -m ${"Update xcsh cask to " + tag}`;
+		await $`git -C ${tapDir} push`;
+		console.log(`Pushed updated cask to ${tapRepo}`);
+	} finally {
+		await fs.rm(tmpDir, { recursive: true, force: true });
 	}
-
-	await $`git -C ${tmpDir} config user.name "github-actions[bot]"`;
-	await $`git -C ${tmpDir} config user.email "41898282+github-actions[bot]@users.noreply.github.com"`;
-	// `xcsh.rb` is deliberately absent after the clean-break cask migration.
-	// Stage its tracked deletion and the cask without passing an absent pathspec.
-	await $`git -C ${tmpDir} add --all`;
-	await $`git -C ${tmpDir} commit -m ${"Update xcsh cask to " + tag}`;
-	await $`git -C ${tmpDir} push`;
-	console.log(`Pushed updated cask to ${tapRepo}`);
 }
 
 async function main(): Promise<void> {
