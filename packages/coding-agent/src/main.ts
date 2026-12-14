@@ -489,6 +489,12 @@ async function buildSessionOptions(
 	if (parsed.model) {
 		// Both branches below originate from --model, including the deferred modelPattern path.
 		options.modelResolutionSource = "launch-flag";
+		options.startupModelSelector =
+			parsed.provider && !parsed.model.startsWith(`${parsed.provider}/`)
+				? `${parsed.provider}/${parsed.model}`
+				: parsed.model;
+		const selectedProvider = getDefaultModelRefreshProvider(options.startupModelSelector, modelRegistry);
+		if (selectedProvider) await modelRegistry.refreshProvider(selectedProvider, "online-if-uncached");
 		const resolved = resolveCliModel({
 			cliProvider: parsed.provider,
 			cliModel: parsed.model,
@@ -498,10 +504,6 @@ async function buildSessionOptions(
 		if (resolved.warning) {
 			process.stderr.write(`${chalk.yellow(`Warning: ${resolved.warning}`)}\n`);
 		}
-		options.startupModelSelector =
-			parsed.provider && !parsed.model.startsWith(`${parsed.provider}/`)
-				? `${parsed.provider}/${parsed.model}`
-				: parsed.model;
 		if (resolved.error) {
 			if (
 				resolved.deferToExtensions ||

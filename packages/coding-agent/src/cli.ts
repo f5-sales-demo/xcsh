@@ -94,7 +94,7 @@ const commands: CommandEntry[] = [
 	{ name: "stats", load: () => import("./commands/stats").then(m => m.default) },
 	{ name: "update", load: () => import("./commands/update").then(m => m.default) },
 	{ name: "worker", load: () => import("./commands/worker").then(m => m.default) },
-	{ name: "search", load: () => import("./commands/web-search").then(m => m.default), aliases: ["q"] },
+	{ name: "search", load: () => import("./commands/web-search").then(m => m.default), aliases: ["q", "web-search"] },
 	{ name: "self-update", load: () => import("./commands/self-update").then(m => m.default) },
 	{ name: "validate", load: () => import("./commands/validate").then(m => m.default) },
 ];

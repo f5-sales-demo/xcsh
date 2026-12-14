@@ -83,17 +83,27 @@ export const webSearchSchema = Type.Object({
 	max_uses: Type.Optional(
 		Type.Number({
 			description:
-				"Maximum provider tool actions per request. OpenAI counts searches, page opens, and find-in-page actions. Set only when a provider-level budget was requested.",
+				"Provider action cap, separate from image_settings.max_results. OpenAI counts searches, page opens, and find-in-page actions. Never copy an image result count here; omit or use null unless the user separately requests an action cap.",
 		}),
 	),
 	search_context_size: Type.Optional(StringEnum(["low", "medium", "high"])),
 	return_token_budget: Type.Optional(StringEnum(["default", "unlimited"])),
-	search_content_types: Type.Optional(Type.Array(StringEnum(["text", "image"]), { minItems: 1 })),
-	image_settings: Type.Optional(
-		Type.Object({
-			max_results: Type.Optional(Type.Number({ description: "Positive image result cap" })),
-			caption: Type.Optional(Type.Boolean({ description: "Request image captions when available" })),
+	search_content_types: Type.Optional(
+		Type.Array(StringEnum(["text", "image"]), {
+			minItems: 1,
+			description: "Use text for text-only searches. Include image only when image results are requested.",
 		}),
+	),
+	image_settings: Type.Optional(
+		Type.Object(
+			{
+				max_results: Type.Optional(
+					Type.Number({ description: "Maximum displayed images, separate from max_uses; never use zero" }),
+				),
+				caption: Type.Optional(Type.Boolean({ description: "Request image captions when available" })),
+			},
+			{ description: "Only set when search_content_types includes image. Omit for text-only searches." },
+		),
 	),
 	no_location_default: Type.Optional(
 		Type.Boolean({ description: "Send an explicit empty OpenAI approximate location" }),
@@ -189,6 +199,7 @@ function formatCount(label: string, count: number): string {
 /** Format response for LLM consumption */
 function formatForLLM(response: SearchResponse): string {
 	const parts: string[] = [];
+	if (response.parameterNotice) parts.push(response.parameterNotice);
 	if (response.dateGuidance) parts.push(formatDateGuidance(response.dateGuidance));
 
 	if (response.answer) {
@@ -256,6 +267,27 @@ async function executeSearch(
 	session?: SearchSessionContext,
 ): Promise<{ content: Array<{ type: "text"; text: string }>; details: SearchRenderDetails; isError?: boolean }> {
 	signal?.throwIfAborted();
+	// A text-only tool call is authoritative when a model also fills inactive image options.
+	// Keep the CLI validation strict, and disclose the ignored options to the model and user.
+	const inactiveImageSettings =
+		origin === "tool" &&
+		params.search_content_types?.length === 1 &&
+		params.search_content_types[0] === "text" &&
+		params.image_settings !== undefined;
+	const parameterNotices: string[] = [];
+	if (inactiveImageSettings) {
+		parameterNotices.push(
+			"Ignored image_settings for a text-only search. Include image in search_content_types to request images.",
+		);
+		params = { ...params, image_settings: undefined };
+	}
+	if (origin === "tool" && params.max_uses === 0) {
+		parameterNotices.push(
+			"Ignored max_uses=0; no provider action cap was applied. Use a positive cap when requested.",
+		);
+		params = { ...params, max_uses: undefined };
+	}
+	const parameterNotice = parameterNotices.join(" ") || undefined;
 	const explicitEmptyLocation =
 		params.user_location?.type === "approximate" &&
 		Object.values(params.user_location).every(
@@ -404,9 +436,15 @@ async function executeSearch(
 		requestSignal.throwIfAborted();
 		response.durationMs = performance.now() - searchStart;
 		response.mode = execution.mode;
+		if (parameterNotice) response.parameterNotice = parameterNotice;
 		if (dateGuidance) response.dateGuidance = dateGuidance;
 		if (params.limit !== undefined) response.sources = response.sources.slice(0, params.limit);
-		return { content: [{ type: "text", text: formatForLLM(response) }], details: { response } };
+		if (params.image_settings?.max_results !== undefined && response.images)
+			response.images = response.images.slice(0, params.image_settings.max_results);
+		return {
+			content: [{ type: "text", text: formatForLLM(response) }],
+			details: { response, sourceLimit: params.limit },
+		};
 	} catch (error) {
 		if (signal?.aborted || (error instanceof Error && ["AbortError", "ToolAbortError"].includes(error.name)))
 			throw error;
@@ -426,6 +464,10 @@ async function executeSearch(
 			response.authMode ??= execution.hosted?.authMode;
 		}
 		if (searchStart !== undefined) response.durationMs = performance.now() - searchStart;
+		if (parameterNotice) response.parameterNotice = parameterNotice;
+		if (params.limit !== undefined) response.sources = response.sources.slice(0, params.limit);
+		if (params.image_settings?.max_results !== undefined && response.images)
+			response.images = response.images.slice(0, params.image_settings.max_results);
 		const hasPartial = response.sources.length > 0 || Boolean(response.images?.length || response.citations?.length);
 		if (dateGuidance && hasPartial) response.dateGuidance = dateGuidance;
 		return {
@@ -436,7 +478,7 @@ async function executeSearch(
 				},
 			],
 			isError: true,
-			details: { response, error: message },
+			details: { response, error: message, sourceLimit: params.limit },
 		};
 	}
 }

@@ -403,3 +403,28 @@ it("wraps older text-only search results without dropping words", async () => {
 	expect(lines.every(line => visibleWidth(line) <= 40)).toBe(true);
 	expect(sanitizeText(lines.join(" "))).toContain("wrapped terminal output.");
 });
+
+it("caps citation-derived source groups at the requested text-source limit", async () => {
+	const theme = await getThemeByName("xcsh-dark");
+	const response = makeSearchResponse({
+		provider: "openai",
+		citations: [
+			{ title: "Source 1", url: "https://example.com/1" },
+			{ title: "Citation only", url: "https://example.com/3" },
+		],
+	});
+	const result = makeResult(response);
+	result.details.sourceLimit = 2;
+	for (const error of [undefined, "provider incomplete"]) {
+		result.details.error = error;
+		const text = sanitizeText(
+			renderSearchResult(result, { expanded: true, isPartial: false }, theme!).render(120).join("\n"),
+		);
+		expect(text).toContain("2 sources");
+		expect(text).toContain("2 citations");
+		expect(text).toContain("https://example.com/1");
+		expect(text).toContain("https://example.com/2");
+		expect(text).not.toContain("https://example.com/3");
+		if (error) expect(text).toContain(error);
+	}
+});

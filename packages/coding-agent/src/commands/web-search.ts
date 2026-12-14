@@ -12,7 +12,7 @@ const RECENCY: NonNullable<SearchCommandArgs["recency"]>[] = ["day", "week", "mo
 export default class Search extends Command {
 	static description = "Test web search providers";
 
-	static aliases = ["q"];
+	static aliases = ["q", "web-search"];
 
 	static args = {
 		query: Args.string({ description: "Search query text", required: false, multiple: true }),

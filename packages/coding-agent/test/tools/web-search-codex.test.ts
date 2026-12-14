@@ -42,9 +42,9 @@ const output = [
 		],
 	},
 ];
-function sse(events: unknown[]): Response {
+function sse(events: unknown[], contentType = "text/event-stream"): Response {
 	return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(""), {
-		headers: { "Content-Type": "text/event-stream" },
+		headers: { "Content-Type": contentType },
 	});
 }
 describe("Codex selected transport", () => {
@@ -70,6 +70,20 @@ describe("Codex selected transport", () => {
 		]);
 		expect(result.requestId).toBe("resp_test");
 		expect(result.citations?.[0].citedText).toBe("Bun");
+		expect(result.sources).toEqual([{ title: "Bun", url: "https://bun.sh" }]);
+	});
+	it("parses a valid SSE body when a gateway labels it as JSON", async () => {
+		using _hook = hookFetch(() =>
+			sse(
+				[
+					...output.map(item => ({ type: "response.output_item.done", item })),
+					{ type: "response.completed", response: { id: "resp_mislabeled", status: "completed", output: [] } },
+				],
+				"application/json",
+			),
+		);
+		const result = await searchCodex({ query: "Bun", systemPrompt: "Search", context });
+		expect(result.requestId).toBe("resp_mislabeled");
 		expect(result.sources).toEqual([{ title: "Bun", url: "https://bun.sh" }]);
 	});
 	it("uses the configured API-key transport and headers", async () => {

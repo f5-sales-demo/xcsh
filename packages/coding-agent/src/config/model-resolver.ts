@@ -46,14 +46,15 @@ export function getAutomaticModelProvider(value: string | undefined): string | u
 export function getDefaultModelRefreshProvider(
 	value: string | undefined,
 	registry: Pick<ModelRegistry, "getDiscoverableProviders" | "find"> &
-		Partial<Pick<ModelRegistry, "getProviderInventory">>,
+		Partial<Pick<ModelRegistry, "getProviderInventory" | "getProviderAccessState">>,
 ): string | undefined {
 	const automatic = getAutomaticModelProvider(value);
 	if (automatic) return automatic;
 	const parsed = value && parseModelString(value.trim());
 	if (
 		parsed &&
-		!registry.find(parsed.provider, parsed.id) &&
+		(!registry.find(parsed.provider, parsed.id) ||
+			registry.getProviderAccessState?.(parsed.provider).status === "unreachable") &&
 		(registry.getDiscoverableProviders().includes(parsed.provider) ||
 			registry.getProviderInventory?.().includes(parsed.provider))
 	) {

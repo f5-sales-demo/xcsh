@@ -682,14 +682,14 @@
       "66cbd678"
     ],
     "packages/coding-agent/src/web/search/render.ts": [
-      "92b87a40",
-      "4adb3af5",
-      "8ba2bdb5",
-      "847cb6e3",
-      "4d5af22f",
-      "8b8d0d0b",
-      "76d5da04",
-      "d5c2c439"
+      "97952628",
+      "71a5a63a",
+      "b3c769bf",
+      "2a4afac4",
+      "8a5b688c",
+      "0fd13bad",
+      "f7838977",
+      "c60db620"
     ],
     "packages/tui/src/components/editor.ts": [
       "57899f6d",
@@ -2553,49 +2553,49 @@
     },
     {
       "file": "packages/coding-agent/src/web/search/render.ts",
-      "line": 199,
-      "sink": "truncateToWidth",
-      "entry": "coding-agent-previews"
-    },
-    {
-      "file": "packages/coding-agent/src/web/search/render.ts",
       "line": 201,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/web/search/render.ts",
-      "line": 265,
+      "line": 203,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/web/search/render.ts",
-      "line": 267,
+      "line": 269,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/web/search/render.ts",
-      "line": 276,
+      "line": 271,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/web/search/render.ts",
-      "line": 307,
+      "line": 280,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/web/search/render.ts",
-      "line": 426,
+      "line": 311,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/web/search/render.ts",
-      "line": 432,
+      "line": 430,
+      "sink": "truncateToWidth",
+      "entry": "coding-agent-previews"
+    },
+    {
+      "file": "packages/coding-agent/src/web/search/render.ts",
+      "line": 436,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
