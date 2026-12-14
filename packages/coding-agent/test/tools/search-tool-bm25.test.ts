@@ -97,6 +97,16 @@ describe("generic progressive tool discovery", () => {
 		expect(description).not.toContain("server");
 	});
 
+	it("keeps discovery guidance compact while preserving the tool contract", () => {
+		const description = renderSearchToolBm25Description(discoverableTools);
+		expect(description.length).toBeLessThanOrEqual(1_000);
+		for (const contract of ["query", "limit", "schema_keys", "activated_tools", "match_count", "total_tools"]) {
+			expect(description).toContain(contract);
+		}
+		expect(description).toContain("before the next model call");
+		expect(description).toContain("not repository search");
+	});
+
 	it("is available only for progressive sessions with activation support", () => {
 		expect(SearchToolBm25Tool.createIf(createSession())).toBeInstanceOf(SearchToolBm25Tool);
 		expect(SearchToolBm25Tool.createIf(createSession(discoverableTools, "eager"))).toBeNull();
