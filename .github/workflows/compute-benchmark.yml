@@ -5,9 +5,8 @@ on:
   workflow_dispatch:
     inputs:
       source_sha:
-        description: Frozen xcsh source commit
+        description: Frozen xcsh source and benchmark harness commit
         required: true
-        default: d8d2d2eba38a0c3964e4057eeaa78e2a4fd2449a
       experiment:
         description: One independently promoted experiment side
         required: true
@@ -31,6 +30,11 @@ on:
         description: File-level worker count for d16-parallel or f32-parallel (integer 1 through 40)
         required: true
         default: "1"
+      burst_slots:
+        description: Concurrent slots for d16-burst
+        type: choice
+        options: ["4", "6"]
+        default: "4"
       pair_id:
         description: Matched pair number, 1 through 5
         required: true
@@ -64,6 +68,7 @@ jobs:
         id: route
         shell: bash
         env:
+          BURST_SLOTS: ${{ inputs.burst_slots }}
           CACHE_STATE: ${{ inputs.cache_state }}
           CANDIDATE_IMAGE_DIGEST: ${{ vars.XCSH_COMPUTE_CANDIDATE_IMAGE_DIGEST }}
           EXPERIMENT: ${{ inputs.experiment }}
@@ -102,8 +107,10 @@ jobs:
               file_workers=$FILE_WORKERS
               ;;
             d16-burst)
-              max_parallel=4
-              matrix=$(jq -cn --arg pair "$PAIR_ID" '{include:[range(1;5) | {sample:($pair + "-slot-" + tostring)}]}')
+              max_parallel=${BURST_SLOTS:-4}
+              [[ "$max_parallel" =~ ^[46]$ ]]
+              matrix=$(jq -cn --arg pair "$PAIR_ID" --argjson slots "$max_parallel" \
+                '{include:[range(1; $slots + 1) | {sample:($pair + "-slot-" + tostring)}]}')
               ;;
           esac
           [[ "$expected_image_digest" =~ ^(ghcr\.io/f5-sales-demo|f5salesdemoarcca\.azurecr\.io|[0-9]{12}\.dkr\.ecr\.us-east-1\.amazonaws\.com)/self-hosted-runner@sha256:[0-9a-f]{64}$ ]]

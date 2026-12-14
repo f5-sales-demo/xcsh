@@ -24,7 +24,7 @@ if [[ ! "$file_workers" =~ ^(0|[1-9][0-9]*)$ ]] || ((file_workers > 40)); then
   usage
 fi
 case "$phase_set" in all | native | rust | typescript) ;; *) usage ;; esac
-[[ "$pair_id" =~ ^[1-5](-slot-[1-4])?$ ]] || usage
+[[ "$pair_id" =~ ^[1-5](-slot-[1-6])?$ ]] || usage
 [[ "$expected_source_sha" =~ ^[0-9a-f]{40}$ ]] || usage
 case "$experiment:$file_workers" in
 d16-parallel:* | f32-parallel:*) ((file_workers > 0)) || usage ;;

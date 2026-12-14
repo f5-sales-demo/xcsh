@@ -2,6 +2,12 @@
 # ruff: noqa: PT009
 from __future__ import annotations
 
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -86,6 +92,101 @@ class CiCapacityContractTests(unittest.TestCase):
         self.assertNotIn("rustc --version | grep", verifier)
         self.assertIn("(-x86_64-unknown-linux-gnu)?( |$)", verifier)
         self.assertIn("awk 'NR == 1 {print $2}'", verifier)
+
+    def test_manual_burst_selects_only_four_or_six_distinct_slots(self) -> None:
+        workflow = (WORKFLOWS / "compute-benchmark.yml").read_text(encoding="utf-8")
+        route = workflow.split("        id: route\n", 1)[1].split("\n  workload:", 1)[0]
+        self.assertIn("BURST_SLOTS: ${{ inputs.burst_slots }}", route)
+        script = textwrap.dedent(route.split("        run: |\n", 1)[1])
+        env = {
+            **os.environ,
+            "CACHE_STATE": "cold",
+            "EXPERIMENT": "d16-burst",
+            "FILE_WORKERS": "1",
+            "PAIR_ID": "2",
+            "SOURCE_SHA": "a" * 40,
+            "STABLE_IMAGE_DIGEST": "ghcr.io/f5-sales-demo/self-hosted-runner@sha256:"
+            + "b" * 64,
+        }
+        bash = shutil.which("bash")
+        if bash is None:
+            self.fail("Bash is required for compute burst qualification tests")
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "outputs"
+            for supplied, expected in (("", 4), ("4", 4), ("6", 6), ("5", 0)):
+                with self.subTest(slots=supplied):
+                    output.write_text("", encoding="utf-8")
+                    result = subprocess.run(  # noqa: S603 - executes the checked-in workflow step
+                        [bash, "-c", script],
+                        env={
+                            **env,
+                            "BURST_SLOTS": supplied,
+                            "GITHUB_OUTPUT": str(output),
+                        },
+                        check=False,
+                    )
+                    lines = output.read_text(encoding="utf-8").splitlines()
+                    if not expected:
+                        self.assertNotEqual(0, result.returncode)
+                        self.assertEqual([], lines)
+                        continue
+                    self.assertEqual(0, result.returncode)
+                    values = dict(line.split("=", 1) for line in lines)
+                    self.assertEqual("xcsh-compute", values["runner_label"])
+                    self.assertEqual(str(expected), values["max_parallel"])
+                    self.assertEqual(
+                        [
+                            {"sample": f"2-slot-{slot}"}
+                            for slot in range(1, expected + 1)
+                        ],
+                        json.loads(values["matrix"])["include"],
+                    )
+
+    def test_burst_slots_reach_both_frozen_harness_steps(self) -> None:
+        bash = shutil.which("bash")
+        if bash is None:
+            self.fail("Bash is required for compute burst qualification tests")
+        scripts = ROOT / "scripts"
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "outputs"
+            for filename, args in (
+                ("runner-optimization-profile.sh", ["0", str(output)]),
+                (
+                    "prepare-runner-optimization-toolchain.sh",
+                    [str(output), str(scripts / "verify-self-hosted-tools.sh")],
+                ),
+            ):
+                for slot, status in ((4, 1), (6, 1), (7, 2)):
+                    with self.subTest(script=filename, slot=slot):
+                        result = subprocess.run(  # noqa: S603 - invokes checked-in harnesses
+                            [
+                                bash,
+                                str(scripts / filename),
+                                "d16-burst",
+                                "cold",
+                                f"2-slot-{slot}",
+                                *args,
+                                "all",
+                                "a" * 40,
+                            ],
+                            cwd=ROOT,
+                            env={
+                                **os.environ,
+                                "BUN_VERSION": "1.0.0",
+                                "ZIG_VERSION": "0.0.0",
+                                "RUSTUP_TOOLCHAIN": "stable",
+                                "CARGO_NEXTEST_VERSION": "0.0.0",
+                            },
+                            capture_output=True,
+                            text=True,
+                            check=False,
+                        )
+                        self.assertEqual(status, result.returncode)
+                        if status == 1:
+                            self.assertIn(
+                                "does not match expected source SHA", result.stderr
+                            )
+                        self.assertFalse(output.exists())
 
     def test_manual_benchmark_is_frozen_and_bounded(self) -> None:
         benchmark = (WORKFLOWS / "compute-benchmark.yml").read_text(encoding="utf-8")
