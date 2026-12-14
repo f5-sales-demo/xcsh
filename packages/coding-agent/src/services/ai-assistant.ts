@@ -151,6 +151,21 @@ function semanticError(value: unknown): boolean {
 	return Object.values(object).some(semanticError);
 }
 
+// The API has only current_query. Prior text can change how it classifies an independent question.
+const EXPLICIT_RESOURCE_ID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
+const REFERENTIAL_FOLLOW_UP = /\b(?:it|its|that|those|this|these|them|they|their|above)\b/i;
+const REFERENTIAL_PHRASE =
+	/\b(?:same (?:request|event|site|load balancer|filter)|(?:previous|earlier) (?:question|answer|result))\b/i;
+
+function refersToPriorExchange(question: string): boolean {
+	if (EXPLICIT_RESOURCE_ID.test(question)) return false;
+	return (
+		REFERENTIAL_FOLLOW_UP.test(question) ||
+		REFERENTIAL_PHRASE.test(question) ||
+		/^(?:and|what about|how about)\b/i.test(question.trim())
+	);
+}
+
 function scopeKey(status: AIAssistantContextStatus): string {
 	if (
 		!status.activeContextName ||
@@ -222,7 +237,7 @@ export class AIAssistantConversation {
 		if (!client) throw new Error("The active context has no API credential.");
 		let submitted = question;
 		let priorExchangeIncluded = false;
-		if (this.#prior) {
+		if (this.#prior && refersToPriorExchange(question)) {
 			const candidate = `Previous question: ${this.#prior.question}\nPrevious answer excerpt: ${this.#prior.answer}\nCurrent question: ${question}`;
 			if (new TextEncoder().encode(candidate).length <= MAX_QUESTION_BYTES) {
 				submitted = candidate;
