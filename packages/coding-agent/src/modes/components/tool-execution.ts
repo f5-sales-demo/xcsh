@@ -22,6 +22,7 @@ import { stripInternalArgs } from "../../tools/json-tree";
 import { PYTHON_DEFAULT_PREVIEW_LINES } from "../../tools/python";
 import { formatExpandHint, replaceTabs, resolveImageOptions } from "../../tools/render-utils";
 import { toolRenderers } from "../../tools/renderers";
+import { TLS_AUDIT_NAME, TLS_AUDIT_TITLE, tlsAuditPresentation } from "../../tools/tls-audit";
 import { WAF_SIGNATURE_TITLE, WAF_SIGNATURE_TOOL_NAME, wafSignaturePresentation } from "../../tools/waf-signatures";
 import { F5_TOOL_BORDER_COLOR, renderOutputBlock, renderStatusLine } from "../../tui";
 import { sanitizeWithImagePassthrough } from "../../utils/image-passthrough";
@@ -126,7 +127,13 @@ export class ToolExecutionComponent extends Container {
 	) {
 		super();
 		this.#toolName = toolName;
-		this.#toolLabel = tool?.label ?? (toolName === WAF_SIGNATURE_TOOL_NAME ? WAF_SIGNATURE_TITLE : toolName);
+		this.#toolLabel =
+			tool?.label ??
+			(toolName === TLS_AUDIT_NAME
+				? TLS_AUDIT_TITLE
+				: toolName === WAF_SIGNATURE_TOOL_NAME
+					? WAF_SIGNATURE_TITLE
+					: toolName);
 		this.#showImages = options.showImages ?? true;
 		this.#editFuzzyThreshold = options.editFuzzyThreshold;
 		this.#editAllowFuzzy = options.editAllowFuzzy;
@@ -153,9 +160,11 @@ export class ToolExecutionComponent extends Container {
 
 	get #presentation(): PluginPresentation | undefined {
 		return (this.#tool?.presentation ??
-			(this.#toolName === WAF_SIGNATURE_TOOL_NAME ? wafSignaturePresentation : undefined)) as
-			| PluginPresentation
-			| undefined;
+			(this.#toolName === TLS_AUDIT_NAME
+				? tlsAuditPresentation
+				: this.#toolName === WAF_SIGNATURE_TOOL_NAME
+					? wafSignaturePresentation
+					: undefined)) as PluginPresentation | undefined;
 	}
 
 	updateArgs(args: any, _toolCallId?: string): void {

@@ -27,3 +27,11 @@ and shell tools can change the workspace; Python execution can retain kernel sta
 tools can cross a network boundary. Inspect every tool request before approval. Afterward, verify
 the affected file, process, or remote object directly and close retained kernels or background
 processes that the task created.
+
+## How do I audit TLS and post-quantum readiness?
+
+Ask xcsh to run `tls_audit` on an HTTPS URL you administer, an F5 Distributed Cloud HTTP load balancer in your active context, or both. For example, ask “Audit the TLS configuration of load balancer `storefront` in namespace `apps` and compare it with the live listener at `https://shop.example.com`.” Omit the namespace to use the active context default.
+
+Expand the result for the sampled addresses and cipher suites, certificate validation, and XC listener and origin pool field paths. The TLS key agreement and certificate authentication fields show which parts of a connection use post-quantum algorithms. Ask for the header check explicitly to measure HSTS on an authenticated HTTPS connection and, for port 443, HTTP redirection on the same address.
+
+A direct origin probe requires an explicit HTTPS origin URL. Verifying the connection from XC to that origin also requires correlated origin-side telemetry. Review any suggested profile change with the existing XC change workflow.
