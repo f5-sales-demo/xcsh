@@ -363,6 +363,7 @@ export class SelectorController {
 			this.ctx.editorContainer.addChild(this.ctx.editor);
 			this.ctx.ui.setFocus(this.ctx.editor);
 			endPrompt?.();
+			this.ctx.ui.requestRender();
 		};
 		const { component, focus } = create(done);
 		this.ctx.editorContainer.clear();
@@ -901,19 +902,30 @@ export class SelectorController {
 		reloadConnection = false,
 	): Promise<void> {
 		this.ctx.showStatus("Credentials saved. Checking connection…");
+		let refreshed = false;
 		try {
 			// New proxy settings and grouped routes must be loaded from disk before discovery.
 			if (reloadConnection) await this.ctx.session.modelRegistry.refresh("online");
 			else await this.ctx.session.modelRegistry.refreshProvider(provider, "online");
+			refreshed = true;
 		} catch (error) {
 			discoveryError = error instanceof Error ? error.message : String(error);
 		}
 		const discovery = this.ctx.session.modelRegistry.getProviderDiscoveryState?.(provider);
-		if (discovery && (discovery.status !== "ok" || discovery.stale || discovery.models.length === 0)) {
+		if (refreshed && discovery?.status === "ok" && !discovery.stale && discovery.models.length > 0) {
+			discoveryError = undefined;
+		} else if (discovery) {
 			discoveryError ??=
 				discovery.error ?? (discovery.models.length === 0 ? "No models returned" : "Connection unavailable");
 		}
-		if (provider === "abliteration" && !discovery) discoveryError ??= "Connection unavailable";
+		if (
+			!discovery &&
+			(provider === "abliteration" ||
+				!this.ctx.session.modelRegistry
+					.getAll()
+					.some(model => model.provider === provider && model.visibility !== "hide"))
+		)
+			discoveryError ??= "Connection unavailable";
 		const noModels = discovery?.status === "ok" && !discovery.stale && discovery.models.length === 0;
 		const discoverySummary = noModels ? "no models returned" : "discovery unavailable";
 		const result: ProviderConnectedResult = {
@@ -941,7 +953,9 @@ export class SelectorController {
 			...(!discoveryError
 				? [{ label: "Browse models", description: "Choose from this provider's model catalog." }]
 				: []),
-			{ label: "Done", description: "Keep this connection and your current model settings." },
+			...(this.ctx.hasActiveLlmProvider()
+				? [{ label: "Done", description: "Keep this connection and your current model settings." }]
+				: []),
 		];
 		const showResult = () =>
 			this.showSelector(done => {
@@ -1613,6 +1627,7 @@ export class SelectorController {
 					}
 					if (manager.getSessionId() !== target.id || manager.getSessionFile() !== target.path)
 						throw new Error("The active session does not match the reviewed resume target.");
+					await this.ctx.restoreStartupContext();
 					this.#clearTransientSessionUi();
 					this.#refreshSessionTerminalTitle();
 					this.ctx.updateEditorBorderColor();
@@ -2273,6 +2288,8 @@ export class SelectorController {
 		}
 		try {
 			await this.ctx.session.modelRegistry.refresh();
+			this.ctx.statusLine.invalidate();
+			this.ctx.updateEditorBorderColor();
 			this.ctx.chatContainer.addChild(new Spacer(1));
 			this.ctx.chatContainer.addChild(
 				new Text(theme.fg("success", `${theme.status.success} Successfully logged out of ${providerId}`), 1, 0),
@@ -2287,10 +2304,6 @@ export class SelectorController {
 			);
 		}
 		return true;
-	}
-
-	async showFirstRunLogin(): Promise<void> {
-		await this.#showProviderSelector("login", { initialCatalog: true });
 	}
 
 	async showOAuthSelector(mode: "login" | "logout", providerId?: string, onReturn?: () => void): Promise<void> {
@@ -2345,12 +2358,17 @@ export class SelectorController {
 							if (mode === "login") {
 								const needsReview = this.#usesStandaloneCredentialReview(selectedProviderId);
 								if (needsReview && !(await this.#reviewProviderLogin(selectedProviderId))) {
-									selector?.resumeValidation();
+									if (onReturn) {
+										selector?.resumeValidation();
+										return;
+									}
+									selector?.stopValidation();
+									closeSelector();
 									return;
 								}
 								selector?.stopValidation();
 								closeSelector();
-								if (!(await this.#handleOAuthLogin(selectedProviderId, options, needsReview)))
+								if (!(await this.#handleOAuthLogin(selectedProviderId, options, needsReview)) && onReturn)
 									showProviderSelector();
 							} else {
 								if (!(await this.#handleOAuthLogout(selectedProviderId))) {

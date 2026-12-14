@@ -698,7 +698,9 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				? { name: options.contextName, source: options.contextSource ?? "global" }
 				: undefined;
 			if (options.interactiveStartup && (explicit || !tenantKey)) {
-				const { activateInteractiveStartupContext } = await import("./services/directory-context");
+				const { activateInteractiveStartupContext, validateInteractiveStartupContext } = await import(
+					"./services/directory-context"
+				);
 				const restored = options.interactiveStartup === "restore" ? storedSessionContext : undefined;
 				const remembered =
 					!explicit && !restored && sessionManager.isPersisted()
@@ -712,19 +714,11 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 						startupUnavailableProfile = name;
 					},
 				}));
-				if (svc.activeTarget) {
-					const generation = svc.getStatus().activationGeneration;
-					startupContextValidation = Promise.resolve(options.inputReady)
-						.then(() => {
-							if (svc.getStatus().activationGeneration !== generation || session?.isDisposing)
-								return { status: "unknown" as const };
-							return svc.validateToken();
-						})
-						.catch(error => {
-							logger.debug("Startup context validation failed", { error: String(error) });
-							return { status: "offline" as const };
-						});
-				}
+				startupContextValidation = validateInteractiveStartupContext(
+					svc,
+					options.inputReady,
+					() => session?.isDisposing === true,
+				);
 			} else if (explicit) {
 				await svc.activate(explicit, undefined, cwd);
 				await svc.validateToken();
@@ -2053,10 +2047,10 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 						}
 					: undefined;
 
-			const listener: (ctx: import("./services/xcsh-context").XCSHContext) => void = ctx => {
+			const listener: Parameters<typeof service.onContextChange>[0] = (ctx, restored) => {
 				// Role 1: obfuscator refresh on credential change.
-				const newValues: string[] = [ctx.apiToken];
-				if (ctx.sensitiveKeys && ctx.env) {
+				const newValues: string[] = ctx ? [ctx.apiToken] : [];
+				if (ctx?.sensitiveKeys && ctx.env) {
 					for (const key of ctx.sensitiveKeys) {
 						const v = ctx.env[key];
 						if (v) newValues.push(v);
@@ -2086,6 +2080,18 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 					const currentStatus = service.instance?.getStatus();
 					const currentName = currentStatus?.activeContextName ?? undefined;
 					const currentTenant = currentStatus?.activeContextTenant ?? undefined;
+					if (restored) {
+						lastEmittedContext =
+							currentName && currentTenant
+								? {
+										name: currentName,
+										source: currentStatus.activeContextSource,
+										origin: currentStatus.activeContextUrl,
+										namespace: currentStatus.activeContextNamespace ?? "default",
+									}
+								: undefined;
+						return;
+					}
 					if (!currentName || !currentTenant) return;
 					const currentNamespace = currentStatus.activeContextNamespace ?? "default";
 
@@ -2181,7 +2187,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			service.onContextChange(listener);
 			session.addDisposeHook(() => service.offContextChange(listener));
 			const authListener = (prev: string, current: string) => {
-				if (prev === current) return;
+				if (prev === current || !service.instance.activeTarget) return;
 				const isDegradation = current === "auth_error" || current === "offline";
 				if (!isDegradation && prev === "unknown") return;
 				const content = isDegradation

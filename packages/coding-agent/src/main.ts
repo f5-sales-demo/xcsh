@@ -215,9 +215,7 @@ async function runInteractiveMode(
 	startup: Pick<
 		CreateAgentSessionResult,
 		"startupContextUnavailable" | "startupUnavailableProfile" | "startupContextValidation"
-	> & {
-		kind: CreateAgentSessionOptions["interactiveStartup"];
-	},
+	>,
 	initialMessage?: string,
 	initialImages?: ImageContent[],
 	initialImageSources?: ImageContent[],
@@ -227,21 +225,14 @@ async function runInteractiveMode(
 	const mode = new InteractiveMode(session, version, setExtensionUIContext, lspServers, eventBus);
 
 	const contextService = ContextService.instance;
-	const contextStatus = contextService.getStatus();
 	const guidance = settings.get("startup.quiet")
 		? undefined
 		: StartupContextGuidance.create(contextService, session.sessionManager.getCwd(), {
-				kind: startup.kind,
 				unavailable: startup.startupContextUnavailable,
 				unavailableProfile: startup.startupUnavailableProfile,
 			});
-	void startup.startupContextValidation?.then(() => {
-		if (session.isDisposing || contextService.getStatus().activationGeneration !== contextStatus.activationGeneration)
-			return;
-		mode.updateEditorTopBorder();
-		mode.ui.requestRender();
-	});
 	await mode.init(guidance, inputReady.promise);
+	mode.watchStartupContextValidation(startup.startupContextValidation);
 	profileMark("interactive: mode.init() done");
 
 	mode.renderInitialMessages();
@@ -1186,7 +1177,6 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 			lspServers,
 			eventBus,
 			{
-				kind: sessionOptions.interactiveStartup,
 				startupContextUnavailable,
 				startupUnavailableProfile,
 				startupContextValidation,

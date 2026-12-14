@@ -74,6 +74,10 @@ export class ContextProfileList implements Component {
 		if (width < 1) return [];
 		const indent = width > 8 ? " " : "";
 		const available = width - indent.length;
+		const columnWidths = [this.#profileColumnWidth, 7, HEADERS[2].length];
+		const cellWidth = available - 10; // Outer borders, two dividers and three cell paddings on each side.
+		const wrapColumns = cellWidth >= 23 && cellWidth < columnWidths.reduce((total, value) => total + value, 0);
+		const profileWidth = Math.min(this.#profileColumnWidth, cellWidth - 16);
 		const lines = this.hasProfiles
 			? renderTable(
 					HEADERS,
@@ -85,7 +89,9 @@ export class ContextProfileList implements Component {
 						border: text => theme.fg(F5_TOOL_BORDER_COLOR, text),
 					},
 					["left", "left", "left"],
-					[{ minWidth: this.#profileColumnWidth }, { minWidth: 7 }, { minWidth: HEADERS[2].length }],
+					wrapColumns
+						? [profileWidth, cellWidth - profileWidth - 9, 9].map(size => ({ minWidth: size, maxWidth: size }))
+						: columnWidths.map(size => ({ minWidth: size })),
 				)
 			: [];
 		if (this.hasReadErrors) {

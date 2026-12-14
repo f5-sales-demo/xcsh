@@ -1,12 +1,15 @@
 import { sliceByColumn, visibleWidth } from "@f5-sales-demo/pi-tui";
 import type { ContextStatus } from "./xcsh-context";
 
+function contextStatusSuffix(status: ContextStatus): string {
+	if (status.authStatus === "offline") return " · XC offline";
+	return status.tokenHealth === "expiring" || status.tokenHealth === "expired" ? " ⚠" : "";
+}
+
 export function formatContextLabel(status: ContextStatus): string {
 	const left = status.activeContextTenant ?? status.activeContextName ?? "env";
 	const right = status.activeContextNamespace ?? "default";
-	const base = `${left}:${right}`;
-	if (status.tokenHealth === "expiring" || status.tokenHealth === "expired") return `${base} ⚠`;
-	return base;
+	return `${left}:${right}${contextStatusSuffix(status)}`;
 }
 
 export function truncateContextLabel(status: ContextStatus, maxWidth: number): string | null {
@@ -14,11 +17,10 @@ export function truncateContextLabel(status: ContextStatus, maxWidth: number): s
 
 	const left = status.activeContextTenant ?? status.activeContextName ?? "env";
 	const right = status.activeContextNamespace ?? "default";
-	const hasWarning = status.tokenHealth === "expiring" || status.tokenHealth === "expired";
-	const warningSuffix = hasWarning ? " ⚠" : "";
+	const warningSuffix = contextStatusSuffix(status);
 	const available = maxWidth - visibleWidth(warningSuffix);
 
-	if (available < 4) return null;
+	if (available < 4) return status.authStatus === "offline" && maxWidth >= 10 ? "XC offline" : null;
 
 	const full = `${left}:${right}`;
 	if (visibleWidth(full) <= available) return `${full}${warningSuffix}`;

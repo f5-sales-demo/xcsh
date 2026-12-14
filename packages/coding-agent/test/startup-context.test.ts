@@ -1,9 +1,14 @@
 import { beforeAll, describe, expect, it } from "bun:test";
 import { visibleWidth } from "@f5-sales-demo/pi-tui";
 import { ContextProfileList } from "../src/modes/components/context-profile-list";
-import { StartupContextGuidance } from "../src/modes/components/startup-context";
+import { StartupContextGuidance, StartupGuidance } from "../src/modes/components/startup-context";
 import { initTheme, theme } from "../src/modes/theme/theme";
-import type { ContextChoiceListing, ContextStatus, ContextTarget } from "../src/services/xcsh-context";
+import type {
+	ContextChoiceListing,
+	ContextStatus,
+	ContextTarget,
+	EnvironmentCredentialState,
+} from "../src/services/xcsh-context";
 import { F5_TOOL_BORDER_COLOR } from "../src/tui/output-block";
 
 const unselected: ContextStatus = {
@@ -39,12 +44,18 @@ beforeAll(async () => {
 	await initTheme();
 });
 
-function lines(status: ContextStatus, choices: ContextChoiceListing, options = {}, width = 100): string[] {
+function lines(
+	status: ContextStatus,
+	choices: ContextChoiceListing,
+	options: { unavailable?: boolean; unavailableProfile?: string; environment?: EnvironmentCredentialState } = {},
+	width = 100,
+): string[] {
 	return new StartupContextGuidance(
 		() => status,
 		status.activationGeneration,
-		new ContextProfileList(choices, status),
+		() => new ContextProfileList(choices, status),
 		options,
+		() => options.environment ?? "none",
 	)
 		.render(width)
 		.map(line => Bun.stripANSI(line).trim());
@@ -116,47 +127,42 @@ describe("startup context guidance", () => {
 		},
 	);
 
-	for (const environment of [undefined, "url-only", "token-only", "complete"] as const) {
-		for (const unavailable of [false, true]) {
-			it(`describes credentials and saved choices (environment=${environment}, unavailable=${unavailable})`, () => {
-				for (const hasChoices of [true, false]) {
-					const output = lines(unselected, listing(hasChoices ? [demo] : []), { environment, unavailable });
-					expect(output.includes("The saved profile selection could not be restored.")).toBe(unavailable);
-					if (environment) {
-						expect(output).toContain(
-							environment === "url-only"
-								? "Set XCSH_API_TOKEN to use the configured tenant URL."
-								: environment === "token-only"
-									? "Set XCSH_API_URL to use the configured token."
-									: "Using environment credentials",
-						);
-					}
-					if (!hasChoices && !environment && !unavailable) expect(output).toEqual(setup);
-					if (!hasChoices && environment === "complete") expect(output.join("\n")).not.toContain("/context");
-					else if (hasChoices) expect(output.join("\n")).toContain(choose.join("\n"));
-					else expect(output.slice(-2)).toEqual(setup);
-				}
-			});
+	it.each([
+		["url-only", "Set XCSH_API_TOKEN to use the configured tenant URL."],
+		["token-only", "Set XCSH_API_URL to use the configured token."],
+		["invalid-url", "Set XCSH_API_URL to a valid tenant API URL."],
+		["invalid-token", "Set XCSH_API_TOKEN to a valid API token."],
+		["rejected", "The tenant rejected XCSH_API_TOKEN. Check the token and its permissions for XCSH_API_URL."],
+	] as const)("shows the %s diagnostic without credential values", (environment, diagnostic) => {
+		for (const targets of [[], [demo]]) {
+			const output = lines(unselected, listing(targets), { environment });
+			expect(output[0]).toBe(diagnostic);
+			expect(output.join("\n")).not.toContain("fixture");
+			expect(output).toContain(targets.length ? "/context <context-name>" : "/context wizard");
 		}
-	}
+	});
+
+	it("suppresses all XC hints for usable credentials even when profiles or restore errors exist", () => {
+		expect(lines(unselected, listing([demo], ["local"]), { environment: "usable", unavailable: true })).toEqual([]);
+		expect(lines(unselected, listing([]))).toEqual(setup);
+	});
 
 	it("shows the directory path and still offers profiles from the readable location", () => {
 		const rows = { ...listing([staging], ["local"]), unreadablePaths: { local: "/project/.xcsh/contexts" } };
 		const output = lines(unselected, rows);
 		expect(output.join("\n")).toContain("/project/.xcsh/contexts");
 		expect(output.join("\n")).toContain("staging");
-		expect(output.slice(0, 2)).toEqual(choose);
-		expect(lines(unselected, listing([], ["local", "global"])).join("\n")).not.toContain("/context wizard");
+		expect(output.slice(0, 2)).toEqual(["Inspect or choose a saved profile", "/context"]);
+		expect(lines(unselected, listing([], ["local", "global"]))).toContain("/context");
 	});
 
-	it("offers inspection for an invalid saved profile even when environment credentials are complete", () => {
+	it("names a missing restore and offers inspection for an invalid saved profile", () => {
 		const choices = { choices: [{ target: demo, error: "Invalid profile" }], unreadable: [] };
-		for (const environment of [undefined, "complete"] as const) {
-			const output = lines(unselected, choices, { environment, unavailable: true, unavailableProfile: "staging" });
-			expect(output).toContain("Saved profile “staging” is unavailable.");
-			expect(output).toContain("Could not read project profile “demo”. Invalid profile");
-			expect(output.slice(-2)).toEqual(["Inspect saved profiles", "/context"]);
-		}
+		const output = lines(unselected, choices, { unavailable: true, unavailableProfile: "staging" });
+		expect(output).toContain("Saved profile “staging” is unavailable.");
+		expect(output).toContain("Could not read project profile “demo”. Invalid profile");
+		expect(output).toContain("Inspect saved profiles");
+		expect(output).toContain("/context");
 	});
 
 	it("retires the picker hint when a saved context is applied", () => {
@@ -164,7 +170,7 @@ describe("startup context guidance", () => {
 		const guidance = new StartupContextGuidance(
 			() => status,
 			status.activationGeneration,
-			new ContextProfileList(listing([demo]), status),
+			() => new ContextProfileList(listing([demo]), status),
 			{},
 		);
 		expect(
@@ -188,7 +194,7 @@ describe("startup context guidance", () => {
 			const output = list.render(width).map(line => Bun.stripANSI(line).trim());
 			expect(output.join("\n")).not.toContain("…");
 			expect(output.length).toBeGreaterThan(3);
-			expect(output.join(" ")).toMatch(/Default\s+namespace/);
+			expect(output.join(" ")).toMatch(/Default[^a-z]*namespace/);
 		}
 		const wide = list.render(75).map(line => Bun.stripANSI(line));
 		const continuation = wide.filter(line => line.includes(theme.boxSharp.vertical)).slice(1);
@@ -197,11 +203,39 @@ describe("startup context guidance", () => {
 		expect(lines(unselected, listing([]), {}, 8)).toEqual(["Profiles", "/context"]);
 		expect(lines(unselected, listing([]), {}, 15)).toEqual(["Create profile", "/context wizard"]);
 		for (let width = 8; width <= 110; width++) {
-			const output = new StartupContextGuidance(() => unselected, 1, list, {}).render(width);
+			const output = new StartupContextGuidance(
+				() => unselected,
+				1,
+				() => list,
+				{},
+			).render(width);
 			expect(output.every(row => visibleWidth(row) <= width)).toBe(true);
-			expect(Bun.stripANSI(output[1]).trim()).toBe(width >= choose[1].length + 1 ? choose[1] : "/context");
+			expect(Bun.stripANSI(output[1]).trim()).toBe(width >= choose[1].length ? choose[1] : "/context");
 			expect(lines(unselected, listing([]), {}, width).at(-1)).toBe(width < 15 ? "/context" : "/context wizard");
 		}
 		expect(lines(unselected, rows, {}, 7)).toEqual([]);
+	});
+
+	it("preserves a qualified model ID and action at every supported terminal width", () => {
+		const model = { provider: "fixture", id: `long-${"model".repeat(24)}` };
+		const guidance = new StartupGuidance(() => ({ state: "ready", model }));
+		for (let width = 6; width <= 120; width++) {
+			const output = guidance.render(width);
+			expect(output.every(line => visibleWidth(line) <= width)).toBe(true);
+			const text = output.map(line => Bun.stripANSI(line).trim());
+			expect(text.at(-1)).toBe("/model");
+			expect(text.slice(0, -2).join("").replace(/\s/g, "")).toBe(`Activemodel·${model.provider}/${model.id}`);
+		}
+		expect(guidance.render(5)).toEqual([]);
+	});
+
+	it("renders the wrapped collision table with F5-red borders at 36 columns", () => {
+		const table = new ContextProfileList(listing([demo, { ...demo, source: "global" }, staging]), unselected);
+		const rows = table.render(36);
+		const { topLeft, bottomLeft } = theme.boxSharp;
+		const brand = theme.getFgAnsi(F5_TOOL_BORDER_COLOR);
+		expect(rows[0]).toContain(brand + topLeft);
+		expect(rows.at(-1)).toContain(brand + bottomLeft);
+		expect(rows.every(row => visibleWidth(row) <= 36)).toBe(true);
 	});
 });
