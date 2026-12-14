@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { lstat, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { usesStapledHomebrew } from "./ci-release-homebrew";
+
 export interface RecoveryBinding {
 	version: 1;
 	tag: string;
@@ -10,13 +12,20 @@ export interface RecoveryBinding {
 	arch: "x64";
 	files: Record<string, string>;
 }
-const names = [
+const legacyNames = [
 	"pi_natives.darwin-x64-baseline.node",
 	"pi_natives.darwin-x64-modern.node",
 	"xcsh-darwin-x64",
 	"xcsh-darwin-x64.pkg",
 	"xcsh-darwin-x64.provenance.json",
-].sort();
+];
+function expectedFiles(tag: string): string[] {
+	const names = [...legacyNames];
+	if (usesStapledHomebrew(tag.slice(1))) {
+		names.push("xcsh-darwin-x64.dmg", "xcsh-darwin-x64.homebrew.provenance.json");
+	}
+	return names.sort();
+}
 export function validateRecoveryBinding(
 	value: unknown,
 	expected: { tag: string; sourceSha: string; sourceRunId: string; controllerSha: string },
@@ -36,7 +45,7 @@ export function validateRecoveryBinding(
 		if (b[key as keyof RecoveryBinding] !== value) throw new Error(`Recovery receipt ${key} mismatch`);
 	if (
 		!b.files ||
-		JSON.stringify(Object.keys(b.files).sort()) !== JSON.stringify(names) ||
+		JSON.stringify(Object.keys(b.files).sort()) !== JSON.stringify(expectedFiles(b.tag)) ||
 		!Object.values(b.files).every(d => /^sha256:[a-f0-9]{64}$/.test(d))
 	)
 		throw new Error("Invalid recovery artifact membership or digest");
@@ -79,7 +88,7 @@ export function validateRecoveryRun(run: unknown, jobs: unknown): string {
 		throw new Error("Recovery signing job is not verified successful");
 	return record.head_sha;
 }
-async function fileDigests(root: string): Promise<Record<string, string>> {
+async function fileDigests(root: string, names: string[]): Promise<Record<string, string>> {
 	const files: Record<string, string> = {};
 	for (const name of names) {
 		const file = path.join(root, name);
@@ -91,7 +100,8 @@ async function fileDigests(root: string): Promise<Record<string, string>> {
 	return files;
 }
 export async function verifyRecoveryFiles(binding: RecoveryBinding, root: string): Promise<void> {
-	const files = await fileDigests(root);
+	const names = expectedFiles(binding.tag);
+	const files = await fileDigests(root, names);
 	for (const name of names)
 		if (files[name] !== binding.files[name]) throw new Error(`Recovery artifact digest mismatch: ${name}`);
 }
@@ -111,10 +121,11 @@ if (import.meta.main) {
 			controllerSha: process.env.CONTROLLER_SHA ?? "",
 		};
 		if (command === "create") {
+			const names = expectedFiles(expected.tag);
 			if (JSON.stringify((await readdir(root)).sort()) !== JSON.stringify(names))
 				throw new Error("Unexpected files in recovery artifact directory");
 			const b = validateRecoveryBinding(
-				{ version: 1, arch: "x64", ...expected, files: await fileDigests(root) },
+				{ version: 1, arch: "x64", ...expected, files: await fileDigests(root, names) },
 				expected,
 			);
 			await writeFile(file, `${JSON.stringify(b, null, 2)}\n`);

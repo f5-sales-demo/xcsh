@@ -38,7 +38,9 @@ for arch in arm64 x64; do
 
   if [ "$(bun -e 'import { usesStapledHomebrew } from "./scripts/ci-release-homebrew.ts";
     console.log(usesStapledHomebrew(process.argv[1]));' "${tag#v}")" = true ]; then
-    EXPECTED_HOMEBREW_PROVENANCE="$assets/$stem.homebrew.provenance.json" \
+    app_provenance="$assets/$stem.homebrew.provenance.json"
+    jq -e --arg arch "$arch" --arg version "${tag#v}" '.arch == $arch and .version == $version' "$app_provenance" >/dev/null
+    EXPECTED_HOMEBREW_PROVENANCE="$app_provenance" \
       bash scripts/ci-verify-homebrew-dmg.sh "$assets/$stem.dmg" "$arch" "$work/$stem-dmg"
   fi
 done

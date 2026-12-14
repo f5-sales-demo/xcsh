@@ -114,6 +114,21 @@ jobs:
           name: release-binaries-macos-arm64-signed
           path: release-handoff/assets
 
+      - name: Qualify optional Intel recovery before downloading its artifacts
+        if: inputs.recovery_run_id != ''
+        id: recovery
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_RUN_ID: ${{ inputs.recovery_run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-handoff/recovery
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RECOVERY_RUN_ID" > release-handoff/recovery/run.json
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RECOVERY_RUN_ID/jobs?per_page=100" --slurp |
+            jq '{jobs:[.[].jobs[]]}' > release-handoff/recovery/jobs.json
+          controller_sha=$(bun scripts/release-recovery-binding.ts verify-run release-handoff/recovery/run.json release-handoff/recovery/jobs.json)
+          printf 'controller_sha=%s\n' "$controller_sha" >> "$GITHUB_OUTPUT"
+
       - name: Download signed Intel assets from the selected run
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -134,18 +149,12 @@ jobs:
       - name: Verify recovery workflow and its exact tag, source run, commit and bytes
         if: inputs.recovery_run_id != ''
         env:
-          GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
           SOURCE_RUN_ID: ${{ inputs.source_run_id }}
           SOURCE_SHA: ${{ steps.source.outputs.sha }}
-          RECOVERY_RUN_ID: ${{ inputs.recovery_run_id }}
+          CONTROLLER_SHA: ${{ steps.recovery.outputs.controller_sha }}
         run: |
           set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RECOVERY_RUN_ID" > release-handoff/recovery/run.json
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RECOVERY_RUN_ID/jobs?per_page=100" --slurp |
-            jq '{jobs:[.[].jobs[]]}' > release-handoff/recovery/jobs.json
-          CONTROLLER_SHA=$(bun scripts/release-recovery-binding.ts verify-run release-handoff/recovery/run.json release-handoff/recovery/jobs.json)
-          export CONTROLLER_SHA
           bun scripts/release-recovery-binding.ts verify release-handoff/assets release-handoff/recovery/recovery-binding.json
 
       - name: Assemble deterministic archives and verify both Mac architectures
