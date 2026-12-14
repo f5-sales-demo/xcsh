@@ -10,12 +10,18 @@ on:
         options: [cold, warm]
         default: cold
         description: Cold or warm measurement on the same source revision
+      source_sha:
+        type: string
+        description: Full protected-main commit SHA measured in the cold run
+      toolchain_identity:
+        type: string
+        description: Exact toolchain selection identity recorded by the cold run
 
 permissions:
   contents: read
 
 env:
-  XCSH_TOOLCHAIN_CACHE_SCOPE: qualify-macos-x64-${{ github.sha }}
+  XCSH_TOOLCHAIN_CACHE_SCOPE: qualify-macos-x64-${{ inputs.source_sha || github.sha }}
 
 concurrency:
   group: xcsh-macos-x64-qualification
@@ -28,10 +34,44 @@ jobs:
     permissions:
       contents: read
 
+  source:
+    name: Bind exact comparison source and toolchains
+    needs: [toolchains]
+    runs-on: xcsh-socketless
+    outputs:
+      sha: ${{ steps.bind.outputs.sha }}
+    steps:
+      - name: Validate the requested comparison identity
+        id: bind
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ROUND: ${{ inputs.round }}
+          REQUESTED_SHA: ${{ inputs.source_sha }}
+          EXPECTED_IDENTITY: ${{ inputs.toolchain_identity }}
+          SELECTED_IDENTITY: ${{ needs.toolchains.outputs.identity }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$ROUND" = warm ]; then
+            [[ "$REQUESTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+            [[ "$EXPECTED_IDENTITY" =~ ^[0-9a-f]{64}$ ]]
+            test "$SELECTED_IDENTITY" = "$EXPECTED_IDENTITY"
+            gh api "repos/$GITHUB_REPOSITORY/compare/$REQUESTED_SHA...main" \
+              --jq '.merge_base_commit.sha' | grep -Fx "$REQUESTED_SHA" >/dev/null
+            source_sha=$REQUESTED_SHA
+          else
+            test "$ROUND" = cold
+            test -z "$REQUESTED_SHA"
+            test -z "$EXPECTED_IDENTITY"
+            source_sha=$GITHUB_SHA
+          fi
+          printf 'sha=%s\n' "$source_sha" >> "$GITHUB_OUTPUT"
+          printf 'Benchmark source: %s\nToolchain identity: %s\n' "$source_sha" "$SELECTED_IDENTITY"
+
   rosetta:
     name: Qualify x64 on the iMac
     if: github.repository == 'f5-sales-demo/xcsh' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    needs: [toolchains]
+    needs: [source]
     runs-on:
       group: xcsh-imac-x64
       labels: xcsh-imac-x64
@@ -40,6 +80,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ needs.source.outputs.sha }}
       - name: Bind the shared build toolchains
         uses: $/.github/actions/setup-toolchains
         with:
@@ -120,7 +161,7 @@ jobs:
 
   hosted:
     name: Qualify x64 on hosted Intel
-    needs: [toolchains]
+    needs: [source]
     runs-on: macos-26-intel
     timeout-minutes: 60
     steps: *qualify
