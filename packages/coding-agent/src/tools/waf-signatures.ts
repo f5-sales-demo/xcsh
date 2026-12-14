@@ -130,12 +130,12 @@ function singleSignatureShow(report: SignatureReport): PluginView {
 				layout: "spans",
 				title: "WAF signatures",
 				columns: [
-					{ key: "signature", label: "Signature", minWidth: 16 },
-					{ key: "attack_type", label: "Attack type", minWidth: 10 },
+					{ key: "signature", label: "Signature", minWidth: 12 },
+					{ key: "attack_type", label: "Attack type", minWidth: 7 },
 					{ key: "risk", label: "Risk", minWidth: 4 },
 					{ key: "accuracy", label: "Accuracy", minWidth: 6 },
-					{ key: "systems", label: "Systems", minWidth: 7 },
-					{ key: "updated", label: "Updated", minWidth: 7 },
+					{ key: "systems", label: "Systems", minWidth: 6 },
+					{ key: "updated", label: "Updated", minWidth: 6 },
 				],
 				rows: [
 					{

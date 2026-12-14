@@ -373,7 +373,7 @@ test("WAF and XC API use the same transcript frame across themes and terminal wi
 					theme,
 					{ method: "GET", path: "/api/config/namespaces/demo" },
 				);
-				for (const width of [40, 76, 120, 153]) {
+				for (const width of [40, 70, 76, 120, 153]) {
 					const margin = `${theme.boxSharp.vertical} `;
 					const tableTop = `${margin}${theme.boxSharp.topLeft}${theme.boxSharp.horizontal}`;
 					const innerText = (line: string) => line.slice(margin.length, -theme.boxSharp.vertical.length).trimEnd();
@@ -538,7 +538,7 @@ test("single signature show uses one red table with full-width description and r
 					expect(descriptionText).toBe(description);
 					for (const index of [descriptionRow, referencesRow])
 						expect(rows[index]!.split(theme.boxSharp.vertical).length - 1).toBe(2);
-					if (width >= 76)
+					if (width >= 70)
 						expect(
 							rows.some(row => row.includes("Signature") && row.split(theme.boxSharp.vertical).length > 4),
 						).toBe(true);
