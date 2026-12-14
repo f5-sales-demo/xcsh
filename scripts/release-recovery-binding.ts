@@ -65,7 +65,11 @@ export function validateRecoveryRun(run: unknown, jobs: unknown): string {
 		throw new Error("Invalid completed recovery controller run");
 	const rows = (jobs as { jobs?: Array<{ name: string; run_id: number; status: string; conclusion: string }> })?.jobs;
 	if (!Array.isArray(rows)) throw new Error("Missing recovery job evidence");
-	const signed = rows.filter(job => job.name === "Build and sign macOS (x64)");
+	const signed = rows.filter(
+		job =>
+			job.name === "Build and sign macOS (x64)" ||
+			job.name === "Build and sign macOS (x64) / Sign Intel release",
+	);
 	if (
 		signed.length !== 1 ||
 		signed[0]!.run_id !== record.id ||
