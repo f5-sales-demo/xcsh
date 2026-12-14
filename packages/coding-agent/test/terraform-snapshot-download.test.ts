@@ -58,63 +58,140 @@ test("snapshot transport returns the final transient HTTP failure for caller val
 	expect(response.status).toBe(500);
 });
 
-test("snapshot transport retries GitHub API rate limits but not ordinary permission denials", async () => {
-	const url = "https://api.github.com/repos/example/releases/latest";
+test("GitHub secondary 403 honors Retry-After before recovering", async () => {
 	const delays: number[] = [];
-	const responses = [
-		new Response('{"message":"secondary rate limit"}', { status: 403, headers: { "Retry-After": "1" } }),
-		new Response("metadata", { status: 200 }),
-	];
+	let calls = 0;
+	const response = await fetchTerraformSnapshot(
+		"https://api.github.com/repos/example/repo/releases/tags/v1",
+		undefined,
+		{
+			fetch: async () => {
+				calls++;
+				return calls === 1
+					? Response.json({ message: "secondary rate limit" }, { status: 403, headers: { "retry-after": "2" } })
+					: Response.json({ tag_name: "v1" });
+			},
+			sleep: async ms => {
+				delays.push(ms);
+			},
+		},
+	);
+	expect(response.status).toBe(200);
+	expect(await response.json()).toEqual({ tag_name: "v1" });
+	expect(calls).toBe(2);
+	expect(delays).toEqual([2000]);
+});
+
+test("GitHub secondary 403 without Retry-After uses bounded backoff", async () => {
+	const delays: number[] = [];
+	let calls = 0;
+	const response = await fetchTerraformSnapshot(
+		"https://api.github.com/repos/example/repo/releases/tags/v1",
+		undefined,
+		{
+			fetch: async () => {
+				calls++;
+				return calls === 1
+					? Response.json({ message: "You have exceeded a secondary rate limit." }, { status: 403 })
+					: Response.json({ tag_name: "v1" });
+			},
+			sleep: async ms => {
+				delays.push(ms);
+			},
+		},
+	);
+	expect(response.status).toBe(200);
+	expect(calls).toBe(2);
+	expect(delays).toEqual([60_000]);
+});
+
+test("GitHub primary 403 honors a nearby reset and rejects excessive cooldown", async () => {
+	const url = "https://api.github.com/repos/example/repo/releases/tags/v1";
+	let calls = 0;
+	const delays: number[] = [];
+	const throttled = (reset: string) =>
+		Response.json(
+			{ message: "API rate limit exceeded" },
+			{
+				status: 403,
+				headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": reset },
+			},
+		);
 	const response = await fetchTerraformSnapshot(url, undefined, {
-		fetch: async () => responses.shift()!,
+		fetch: async () => (++calls === 1 ? throttled("1010") : Response.json({ tag_name: "v1" })),
 		sleep: async ms => {
 			delays.push(ms);
 		},
+		now: () => 1_000_000,
 	});
-	expect(await response.text()).toBe("metadata");
-	expect(delays).toEqual([1000]);
+	expect(response.status).toBe(200);
+	expect(delays).toEqual([15_000]);
+	expect(calls).toBe(2);
+	let blockedCalls = 0;
+	await expect(
+		fetchTerraformSnapshot(url, undefined, {
+			fetch: async () => {
+				blockedCalls++;
+				return throttled("1500");
+			},
+			sleep: async () => {
+				throw new Error("unexpected wait");
+			},
+			now: () => 1_000_000,
+		}),
+	).rejects.toThrow(/cooldown exceeds.*budget/i);
+	expect(blockedCalls).toBe(1);
+});
+
+test("permission and non-GitHub 403 responses remain terminal", async () => {
+	for (const [url, message] of [
+		["https://api.github.com/repos/example/repo", "Resource not accessible by integration"],
+		["https://example.test/asset", "secondary rate limit"],
+	]) {
+		let calls = 0;
+		const response = await fetchTerraformSnapshot(url!, undefined, {
+			fetch: async () => {
+				calls++;
+				return Response.json({ message }, { status: 403 });
+			},
+			sleep: async () => {
+				throw new Error("unexpected retry");
+			},
+		});
+		expect(response.status).toBe(403);
+		expect(calls).toBe(1);
+	}
+});
+
+test("malformed GitHub 403 evidence does not become a retry", async () => {
 	let calls = 0;
-	const forbidden = await fetchTerraformSnapshot(url, undefined, {
+	const response = await fetchTerraformSnapshot("https://api.github.com/repos/example/repo", undefined, {
 		fetch: async () => {
 			calls++;
-			return new Response('{"message":"Resource not accessible by integration"}', { status: 403 });
+			return new Response("{", { status: 403, headers: { "content-type": "application/json" } });
 		},
 		sleep: async () => {
 			throw new Error("unexpected retry");
 		},
 	});
-	expect(forbidden.status).toBe(403);
+	expect(response.status).toBe(403);
 	expect(calls).toBe(1);
 });
 
-test("snapshot transport recognizes a GitHub secondary limit without retry headers", async () => {
-	const responses = [
-		new Response('{"message":"API rate limit exceeded for installation"}', { status: 403 }),
-		new Response("metadata", { status: 200 }),
-	];
+test("exhausts repeated GitHub throttling after a bounded total wait", async () => {
+	let calls = 0;
 	const delays: number[] = [];
-	const response = await fetchTerraformSnapshot("https://api.github.com/repos/example/releases/latest", undefined, {
-		fetch: async () => responses.shift()!,
-		sleep: async ms => {
-			delays.push(ms);
-		},
-	});
-	expect(await response.text()).toBe("metadata");
-	expect(delays).toEqual([60_000]);
-});
-
-test("snapshot transport caps a GitHub retry-after delay", async () => {
-	const responses = [
-		new Response('{"message":"secondary rate limit"}', { status: 403, headers: { "Retry-After": "600" } }),
-		new Response("metadata", { status: 200 }),
-	];
-	const delays: number[] = [];
-	const response = await fetchTerraformSnapshot("https://api.github.com/repos/example/releases/latest", undefined, {
-		fetch: async () => responses.shift()!,
-		sleep: async ms => {
-			delays.push(ms);
-		},
-	});
-	expect(await response.text()).toBe("metadata");
-	expect(delays).toEqual([300_000]);
+	await expect(
+		fetchTerraformSnapshot("https://api.github.com/repos/example/repo/releases/tags/v1", undefined, {
+			fetch: async () => {
+				calls++;
+				return Response.json({ message: "secondary rate limit" }, { status: 403 });
+			},
+			sleep: async ms => {
+				delays.push(ms);
+			},
+		}),
+	).rejects.toThrow(/throttling persisted after 4 attempts/i);
+	expect(calls).toBe(4);
+	expect(delays).toEqual([60_000, 60_000, 60_000]);
 });

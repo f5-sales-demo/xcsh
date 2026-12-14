@@ -1,38 +1,86 @@
-/** Only GitHub API rate-limit denials qualify for a bounded 403 retry. */
-async function githubRateLimitDelay(url: string, response: Response): Promise<number | null> {
-	if (!url.startsWith("https://api.github.com/") || response.status !== 403) return null;
-	const retryAfter = response.headers.get("retry-after");
-	const remaining = response.headers.get("x-ratelimit-remaining");
-	const message = (await response.clone().text()).slice(0, 2048);
-	if (!retryAfter && remaining !== "0" && !/rate limit|abuse detection/i.test(message)) return null;
-	const parsed = retryAfter === null ? Number.NaN : Number(retryAfter);
-	return Number.isFinite(parsed) ? Math.min(300_000, Math.max(1_000, parsed * 1_000)) : 60_000;
+/** Build-time transport only. Provenance and byte validation stay in the caller. */
+const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
+const MAX_ATTEMPTS = 4;
+const GITHUB_WAIT_BUDGET_MS = 180_000;
+const GITHUB_SECONDARY_WAIT_MS = 60_000;
+
+function isGitHubApi(url: string): boolean {
+	try {
+		return new URL(url).origin === "https://api.github.com";
+	} catch {
+		return false;
+	}
 }
 
-/** Build-time transport only. Provenance and byte validation stay in the caller. */
+function retryAfterMs(value: string | null, nowMs: number): number | undefined {
+	if (!value) return undefined;
+	if (/^\d+$/.test(value.trim())) {
+		const seconds = Number(value.trim());
+		return Number.isSafeInteger(seconds) ? seconds * 1000 : undefined;
+	}
+	const timestamp = Date.parse(value);
+	return Number.isFinite(timestamp) ? Math.max(0, timestamp - nowMs) : undefined;
+}
+
+async function githubThrottleWaitMs(response: Response, url: string, nowMs: number): Promise<number | undefined> {
+	if (response.status !== 403 || !isGitHubApi(url)) return undefined;
+	const retryAfter = retryAfterMs(response.headers.get("retry-after"), nowMs);
+	if (retryAfter !== undefined) return retryAfter;
+	if (response.headers.get("x-ratelimit-remaining") === "0") {
+		const reset = Number(response.headers.get("x-ratelimit-reset"));
+		return Number.isSafeInteger(reset) && reset > 0
+			? Math.max(0, reset * 1000 - nowMs) + 5000
+			: GITHUB_SECONDARY_WAIT_MS;
+	}
+	if (!response.headers.get("content-type")?.toLowerCase().includes("json")) return undefined;
+	try {
+		const body = (await response.clone().json()) as { message?: unknown };
+		if (
+			typeof body.message === "string" &&
+			/secondary rate limit|abuse detection|api rate limit exceeded|primary rate limit/i.test(body.message)
+		)
+			return GITHUB_SECONDARY_WAIT_MS;
+	} catch {
+		// An unreadable error body is not proof of throttling.
+	}
+	return undefined;
+}
+
 export async function fetchTerraformSnapshot(
 	url: string,
 	init?: RequestInit,
 	transport: {
 		fetch: (url: string, init?: RequestInit) => Promise<Response>;
 		sleep: (ms: number) => Promise<void>;
+		now?: () => number;
 	} = {
 		fetch: (url, init) => fetch(url, init),
 		sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
 	},
 ): Promise<Response> {
+	let waitedMs = 0;
 	for (let attempt = 0; ; attempt++) {
-		let delay = 500 * 2 ** attempt;
+		let delayMs: number;
 		try {
 			const response = await transport.fetch(url, init);
-			const rateLimitDelay = await githubRateLimitDelay(url, response);
-			if (attempt >= 3 || (rateLimitDelay === null && ![408, 429, 500, 502, 503, 504].includes(response.status)))
-				return response;
-			await response.body?.cancel();
-			if (rateLimitDelay !== null) delay = rateLimitDelay;
+			const throttleWait = await githubThrottleWaitMs(response, url, transport.now?.() ?? Date.now());
+			if (throttleWait !== undefined) {
+				await response.body?.cancel();
+				if (attempt >= MAX_ATTEMPTS - 1)
+					throw new Error(`GitHub corpus API throttling persisted after ${MAX_ATTEMPTS} attempts`);
+				if (!Number.isFinite(throttleWait) || waitedMs + throttleWait > GITHUB_WAIT_BUDGET_MS)
+					throw new Error("GitHub corpus API cooldown exceeds the 180s retry budget");
+				delayMs = throttleWait;
+			} else {
+				if (attempt >= MAX_ATTEMPTS - 1 || !RETRYABLE_STATUS.has(response.status)) return response;
+				await response.body?.cancel();
+				delayMs = 500 * 2 ** attempt;
+			}
 		} catch (error) {
-			if (attempt >= 3 || !(error instanceof TypeError)) throw error;
+			if (attempt >= MAX_ATTEMPTS - 1 || !(error instanceof TypeError)) throw error;
+			delayMs = 500 * 2 ** attempt;
 		}
-		await transport.sleep(delay);
+		await transport.sleep(delayMs);
+		waitedMs += delayMs;
 	}
 }
