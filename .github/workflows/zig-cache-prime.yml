@@ -33,7 +33,12 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-26-intel, xcode-27, windows-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: >-
+      ${{ matrix.os == 'xcode-27' &&
+          github.repository == 'f5-sales-demo/xcsh' &&
+          ((github.event_name == 'push' || github.event_name == 'schedule' ||
+            github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main') &&
+          'xcsh-imac-arm64' || matrix.os }}
     timeout-minutes: 45
     needs: [toolchains]
     steps:
