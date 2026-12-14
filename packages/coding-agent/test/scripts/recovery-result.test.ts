@@ -22,6 +22,11 @@ const jobs = () => ({
 describe("signing-specific recovery evidence", () => {
 	it("accepts completed verified signing despite unrelated coordinator failure", () =>
 		expect(validateRecoveryRun(run(), jobs())).toBe("a".repeat(40)));
+	it("accepts the Intel signing evidence from the reusable release workflow", () => {
+		const j = jobs();
+		j.jobs[0]!.name = "Build and sign macOS (x64) / Sign Intel release";
+		expect(validateRecoveryRun(run(), j)).toBe("a".repeat(40));
+	});
 	it("rejects an incomplete, failed, duplicate or absent signing job", () => {
 		for (const status of ["failure", "skipped", null]) {
 			const j: any = jobs();
