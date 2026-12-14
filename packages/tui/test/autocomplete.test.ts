@@ -5,49 +5,49 @@ import * as path from "node:path";
 import { CombinedAutocompleteProvider } from "@f5-sales-demo/pi-tui/autocomplete";
 
 describe("CombinedAutocompleteProvider", () => {
-	it("uses case-insensitive command-name prefixes and keeps exact matches ahead of recent use", async () => {
+	it("lists canonical commands A-Z regardless of catalog order", async () => {
 		const provider = new CombinedAutocompleteProvider(
 			[
-				{ name: "status", description: "Show state" },
-				{ name: "start", description: "Scope and setup" },
+				{ name: "Zeta", description: "Last action" },
 				{ name: "status-report", description: "Show detailed state" },
-				{ name: "restart", description: "Start again" },
+				{ name: "beta", description: "Second action" },
+				{ name: "Start", description: "Start session" },
+				{ name: "status", description: "Show state" },
+				{ name: "alpha", description: "First action" },
 			],
 			"/tmp",
-			() => ["start", "start", "start", "status-report", "status-report"],
 		);
 		const suggest = async (text: string) =>
 			(await provider.getSuggestions([text], 0, text.length))?.items.map(item => item.value);
-		expect(await suggest("/ST")).toEqual(["start", "status-report", "status"]);
+		expect(await suggest("/")).toEqual(["alpha", "beta", "Start", "status", "status-report", "Zeta"]);
+		expect(await suggest("/ST")).toEqual(["Start", "status", "status-report"]);
 		expect(await suggest("/status")).toEqual(["status", "status-report"]);
 		expect(await suggest("/scope")).toBeUndefined();
 		expect(await suggest("/art")).toBeUndefined();
 	});
 
-	it("keeps catalog order when recent-use counts tie", async () => {
+	it("keeps catalog precedence for command names equal ignoring case", async () => {
 		const provider = new CombinedAutocompleteProvider(
-			[{ name: "share" }, { name: "show" }, { name: "shell" }],
+			[{ name: "ZETA" }, { name: "alpha" }, { name: "ALPHA" }, { name: "beta" }],
 			"/tmp",
-			() => ["show", "share"],
 		);
-		const result = await provider.getSuggestions(["/sh"], 0, 3);
-		expect(result?.items.map(item => item.value)).toEqual(["share", "show", "shell"]);
+		const result = await provider.getSuggestions(["/"], 0, 1);
+		expect(result?.items.map(item => item.value)).toEqual(["alpha", "ALPHA", "beta", "ZETA"]);
 	});
 
-	it("hides aliases until typed and gives their canonical command the shared use count", async () => {
+	it("keeps aliases hidden until typed and sorts visible matches A-Z", async () => {
 		const provider = new CombinedAutocompleteProvider(
 			[
-				{ name: "extensions", description: "Manage extensions" },
 				{ name: "status", aliasFor: "extensions", description: "Manage extensions" },
 				{ name: "start", description: "Start session" },
+				{ name: "extensions", description: "Manage extensions" },
 			],
 			"/tmp",
-			() => ["extensions", "extensions"],
 		);
 		const suggest = async (text: string) =>
 			(await provider.getSuggestions([text], 0, text.length))?.items.map(item => item.value);
 		expect(await suggest("/")).toEqual(["extensions", "start"]);
-		expect(await suggest("/st")).toEqual(["status", "start"]);
+		expect(await suggest("/st")).toEqual(["start", "status"]);
 		const completion = provider.applyCompletion(["/st"], 0, 3, { value: "status", label: "/status" }, "/st");
 		expect(completion.lines).toEqual(["/status "]);
 	});
