@@ -143,6 +143,7 @@ jobs:
 
   verify-homebrew-install:
     name: Verify no-sudo Homebrew cask backfill (${{ matrix.arch }})
+    if: github.ref == 'refs/heads/main'
     needs: [backfill]
     strategy:
       fail-fast: false
@@ -152,7 +153,11 @@ jobs:
             arch: x64
           - os: xcode-27
             arch: arm64
-    runs-on: ${{ matrix.os }}
+    runs-on: >-
+      ${{ matrix.os == 'xcode-27' &&
+          github.repository == 'f5-sales-demo/xcsh' &&
+          (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') &&
+          'xcsh-imac-arm64' || matrix.os }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -165,7 +170,15 @@ jobs:
           persist-credentials: false
           path: .controller
 
+      - name: Verify the cask in an isolated Homebrew installation
+        if: runner.environment == 'self-hosted'
+        env:
+          EXPECTED_VERSION: ${{ inputs.tag }}
+          RELEASE_ARCH: ${{ matrix.arch }}
+          PUBLISHED_TAP_COMMIT: ${{ inputs.published_tap_commit }}
+        run: bash .controller/scripts/ci-verify-isolated-homebrew.sh
       - name: Prepare writable Homebrew for a standard account
+        if: runner.environment != 'self-hosted'
         env:
           UAT_USER: xcsh-uat
         run: |
@@ -189,6 +202,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Install, upgrade, and uninstall the published cask without sudo
+        if: runner.environment != 'self-hosted'
         env:
           EXPECTED_VERSION: ${{ inputs.tag }}
           RELEASE_ARCH: ${{ matrix.arch }}
@@ -220,7 +234,7 @@ jobs:
           done
           sudo chown -R "$(id -u):$(id -g)" "$public_root"
       - name: Upload sanitized installed-agent receipts and encrypted captures
-        if: always() && env.UAT_HOME != ''
+        if: always() && (env.UAT_HOME != '' || env.XCSH_UAT_HAS_EVIDENCE == '1')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installed-agent-homebrew-backfill-${{ matrix.arch }}
