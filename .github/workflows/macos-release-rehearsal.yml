@@ -14,8 +14,12 @@ on:
         type: string
 
 permissions:
-  actions: read
+  actions: read # Read the original tag run and its signed artifacts.
   contents: read
+
+concurrency:
+  group: rehearse-macos-release-${{ inputs.tag }}
+  cancel-in-progress: false
 
 jobs:
   toolchains:
@@ -25,12 +29,13 @@ jobs:
       contents: read
   verify-macos-release:
     needs: [toolchains]
-    uses: f5-sales-demo/xcsh/.github/workflows/macos-release-verification.yml@0346126a7c2f176c9c1b345b8f399b784830b3a5
+    uses: f5-sales-demo/xcsh/.github/workflows/macos-release-verification.yml@bc2c45bc2d2cd6c8f8d7a962e650d6eff247bb34
     with:
       tag: ${{ inputs.tag }}
       source_run_id: ${{ inputs.source_run_id }}
       rehearsal: true
   compare-immutable-release:
+    name: Compare with the immutable release
     needs: [verify-macos-release]
     runs-on: xcsh-socketless
     steps:

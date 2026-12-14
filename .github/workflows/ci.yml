@@ -888,12 +888,12 @@ jobs:
   verify-macos-release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [toolchains, build-sign-macos]
-    uses: f5-sales-demo/xcsh/.github/workflows/macos-release-verification.yml@0346126a7c2f176c9c1b345b8f399b784830b3a5
+    uses: f5-sales-demo/xcsh/.github/workflows/macos-release-verification.yml@bc2c45bc2d2cd6c8f8d7a962e650d6eff247bb34
     with:
       tag: ${{ github.ref_name }}
       source_run_id: ${{ github.run_id }}
     permissions:
-      actions: read
+      actions: read # Read verification receipts and release artifacts.
       contents: read
 
   create-release:
@@ -903,7 +903,7 @@ jobs:
     needs: [toolchains, build-release, verify-macos-release]
     runs-on: xcsh-socketless
     permissions:
-      actions: read
+      actions: read # Read verification receipts and release artifacts.
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -960,7 +960,7 @@ jobs:
     needs: [toolchains, create-release, verify-macos-release]
     runs-on: xcsh-socketless
     permissions:
-      actions: read
+      actions: read # Read verification receipts and release artifacts.
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
