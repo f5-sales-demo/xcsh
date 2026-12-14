@@ -27,7 +27,7 @@ preserve_evidence() {
     target="$public_root/$phase"
     mkdir -p "$target" || return
     cp -R "$source/receipts" "$source/private-evidence.cms" "$target/" || return
-    printf 'XCSH_UAT_HAS_EVIDENCE=1\n' >> "$GITHUB_ENV" || return
+    printf 'XCSH_UAT_HAS_EVIDENCE=1\n' >>"$GITHUB_ENV" || return
   done
 }
 
