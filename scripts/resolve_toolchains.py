@@ -96,21 +96,46 @@ def resolve_rust(fetch: Callable[[str], bytes]) -> tuple[str, str, str, dict[str
 
 
 def resolve_nextest(fetch: Callable[[str], bytes]) -> tuple[str, dict[str, Any]]:
-    """Select the stable nextest release and checksum-bearing archives."""
-    nextest_release = json.loads(
-        fetch("https://api.github.com/repos/nextest-rs/nextest/releases/latest")
-    )
-    nextest = nextest_release["tag_name"].removeprefix("cargo-nextest-")
-    stable_version(nextest)
+    """Select the stable Cargo Nextest CLI release and its verified archives."""
+    endpoint = "https://api.github.com/repos/nextest-rs/nextest/releases"
+    page_size = 30
+    selected = None
+    for page in range(1, 101):
+        releases = json.loads(fetch(f"{endpoint}?per_page={page_size}&page={page}"))
+        candidates = [
+            (match.group(1), release)
+            for release in releases
+            if not (release.get("draft") or release.get("prerelease"))
+            and (
+                match := re.fullmatch(
+                    r"cargo-nextest-(\d+\.\d+\.\d+)", release["tag_name"]
+                )
+            )
+        ]
+        if candidates:
+            selected = max(candidates, key=lambda item: stable_version(item[0]))
+            break
+        if len(releases) < page_size:
+            break
+    if selected is None:
+        msg = "No stable Cargo Nextest CLI release found"
+        raise ValueError(msg)
+
+    nextest, release = selected
     nextest_assets = {
         asset["name"]: {
             "url": asset["browser_download_url"],
             "sha256": asset["digest"][7:],
         }
-        for asset in nextest_release["assets"]
-        if asset.get("digest", "").startswith("sha256:")
+        for asset in release["assets"]
+        if asset["name"].startswith(f"cargo-nextest-{nextest}-")
         and asset["name"].endswith((".zip", ".tar.gz"))
+        and re.fullmatch(r"sha256:[0-9a-f]{64}", asset.get("digest") or "")
+        and asset.get("browser_download_url", "").startswith("https://")
     }
+    if not nextest_assets:
+        msg = f"No verified Cargo Nextest CLI archives for {nextest}"
+        raise ValueError(msg)
     return nextest, nextest_assets
 
 
