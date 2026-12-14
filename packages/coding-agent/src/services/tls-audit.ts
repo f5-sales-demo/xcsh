@@ -1,0 +1,507 @@
+import type { LookupAddress } from "node:dns";
+import { lookup } from "node:dns/promises";
+import { rootCertificates } from "node:tls";
+import type { TlsAddressAudit } from "@f5-sales-demo/pi-natives";
+import {
+	computeResourceDiff,
+	type ResourceClient,
+	type ResourceDiff,
+	toManifest,
+	validateManifest,
+} from "@f5-sales-demo/pi-resource-management";
+import { kindResolver, specificationReceipt } from "@f5-sales-demo/xcsh-f5-core";
+
+type ObjectData = Record<string, unknown>;
+type Evidence = { path: string; value: string };
+type Scope = "Client to listener" | "XC configuration" | "Direct origin" | "XC to origin";
+type Severity = "high" | "medium" | "info";
+export type TlsFinding = { id: string; severity: Severity; scope: Scope; evidence: string; guidance: string };
+type Coverage = "observed" | "partial" | "unavailable" | "unverified";
+type Endpoint = { host: string; authority: string; port: number };
+
+export interface LiveAudit {
+	scope: "Client to listener" | "Direct origin";
+	target: string;
+	coverage: Coverage;
+	resolved: number;
+	addresses: TlsAddressAudit[];
+	gaps: string[];
+}
+
+export interface ConfigurationAudit {
+	scope: "XC configuration";
+	target: string;
+	coverage: Coverage;
+	schemaVersion: string;
+	listener: Evidence[];
+	pools: { name: string; namespace: string; paths: string[]; evidence: Evidence[]; gap?: string }[];
+	gaps: string[];
+	remediation?: { diff: ResourceDiff; path: string; guidance: string };
+}
+
+export interface TlsAuditReport {
+	schemaVersion: 1;
+	live: LiveAudit[];
+	configuration?: ConfigurationAudit;
+	upstreamTelemetry?: { scope: "XC to origin"; coverage: "unverified"; reason: string };
+	findings: TlsFinding[];
+	references: string[];
+}
+
+const profileChoices = ["default_security", "medium_security", "low_security", "custom_security"] as const;
+const hybridGroups = new Set(["X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024"]);
+const maxAddressesPerFamily = 2;
+const maxPoolReads = 24;
+const maxCertificateReads = 8;
+const trustPem = rootCertificates.join("\n");
+
+function object(value: unknown): ObjectData {
+	return value && typeof value === "object" && !Array.isArray(value) ? (value as ObjectData) : {};
+}
+
+function array(value: unknown): unknown[] {
+	return Array.isArray(value) ? value : [];
+}
+
+export function resourceName(value: unknown): value is string {
+	return typeof value === "string" && /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/.test(value) && !value.includes("..");
+}
+
+export function parseAuditEndpoint(value: string): Endpoint {
+	try {
+		const url = new URL(value);
+		const host = url.hostname.replace(/^\[|\]$/g, "");
+		if (
+			url.protocol !== "https:" ||
+			!/^https:\/\//i.test(value) ||
+			/[?#@\u0000-\u0020\\]/.test(value) ||
+			url.username ||
+			url.password ||
+			!host ||
+			!Number(url.port || 443)
+		) {
+			throw new Error();
+		}
+		return { host, authority: url.host, port: Number(url.port || 443) };
+	} catch {
+		throw new Error("Enter an explicit HTTPS URL without credentials, query parameters or a fragment.");
+	}
+}
+
+function selection(
+	spec: ObjectData,
+	path: string,
+	choices: readonly string[],
+	evidence: Evidence[],
+): string | undefined {
+	const selected = choices.filter(choice => spec[choice] != null);
+	for (const choice of selected) evidence.push({ path: `${path}.${choice}`, value: "Configured" });
+	if (selected.length !== 1) {
+		evidence.push({ path, value: selected.length ? "Conflicting values" : "Choice not returned" });
+		return;
+	}
+	return selected[0];
+}
+
+function flag(spec: ObjectData, prefix: string, key: string, evidence: Evidence[]): void {
+	evidence.push({
+		path: `${prefix}.${key}`,
+		value: typeof spec[key] === "boolean" ? (spec[key] ? "Enabled" : "Disabled") : "Not returned",
+	});
+}
+
+function certificateCount(spec: ObjectData, prefix: string, key: string, type: string, evidence: Evidence[]): void {
+	if (key in spec)
+		evidence.push({ path: `${prefix}.${key}`, value: `${array(spec[key]).length} ${type} certificate(s)` });
+}
+
+function profile(spec: ObjectData, path: string, evidence: Evidence[]): string | undefined {
+	const choice = selection(spec, path, profileChoices, evidence);
+	if (choice === "custom_security") {
+		const custom = object(spec.custom_security);
+		for (const key of ["min_version", "max_version"]) {
+			const value = custom[key];
+			if (typeof value === "string" && /^TLS_(?:AUTO|1_[0-3])$/.test(value))
+				evidence.push({ path: `${path}.custom_security.${key}`, value });
+		}
+		evidence.push({
+			path: `${path}.custom_security.cipher_suites`,
+			value: `${array(custom.cipher_suites).length} entries`,
+		});
+	}
+	return choice;
+}
+
+function certificateEvidence(value: unknown): string {
+	if (typeof value !== "string" || !value) return "Certificate material not returned";
+	const pem =
+		value.startsWith("string:///") && value.length <= 175_000
+			? Buffer.from(value.slice("string:///".length), "base64").toString("utf8")
+			: value;
+	const count = pem.match(/-----BEGIN CERTIFICATE-----/g)?.length;
+	return count
+		? `${count} PEM certificate(s) · ${count - 1} additional chain entries`
+		: "Certificate source configured · PEM chain unavailable";
+}
+
+function namedReference(
+	input: unknown,
+	namespace: string,
+	tenant: unknown,
+): { name: string; namespace: string } | undefined {
+	const ref = object(input);
+	const ns = ref.namespace || namespace;
+	if (!resourceName(ref.name) || !resourceName(ns) || (ref.tenant && ref.tenant !== tenant)) return;
+	return { name: ref.name, namespace: ns };
+}
+
+type PoolReference = { name: string; namespace: string; paths: string[] };
+type ObsoleteProfile = { path: string[]; choice: string };
+
+export function auditListenerConfiguration(spec: ObjectData, namespace: string, tenant?: unknown) {
+	const evidence: Evidence[] = [];
+	const gaps: string[] = [];
+	const pools = new Map<string, PoolReference>();
+	const addPools = (list: unknown, path: string) => {
+		for (const [index, item] of array(list).entries()) {
+			const ref = namedReference(object(item).pool, namespace, tenant);
+			const field = `${path}[${index}].pool`;
+			if (!ref) {
+				gaps.push(`${field} has no same-tenant origin pool reference available to inspect.`);
+				continue;
+			}
+			const key = `${ref.namespace}/${ref.name}`;
+			const previous = pools.get(key);
+			if (previous) previous.paths.push(field);
+			else pools.set(key, { ...ref, paths: [field] });
+		}
+	};
+	addPools(spec.default_route_pools, "spec.default_route_pools");
+	for (const [index, route] of array(spec.routes).entries())
+		addPools(object(object(route).simple_route).origin_pools, `spec.routes[${index}].simple_route.origin_pools`);
+
+	const mode = selection(spec, "spec", ["http", "https", "https_auto_cert"], evidence);
+	let obsoleteProfile: ObsoleteProfile | undefined;
+	const certificates: PoolReference[] = [];
+	if (mode === "https" || mode === "https_auto_cert") {
+		const listener = object(spec[mode]);
+		const path = `spec.${mode}`;
+		flag(listener, path, "add_hsts", evidence);
+		flag(listener, path, "http_redirect", evidence);
+		const variant =
+			mode === "https" ? selection(listener, path, ["tls_cert_params", "tls_parameters"], evidence) : undefined;
+		const tls = variant ? object(listener[variant]) : listener;
+		const tlsPath = variant ? `${path}.${variant}` : path;
+		const choice = profile(object(tls.tls_config), `${tlsPath}.tls_config`, evidence);
+		if (choice === "low_security" || choice === "medium_security")
+			obsoleteProfile = { path: [...(variant ? [mode, variant] : [mode]), "tls_config"], choice };
+		certificateCount(tls, tlsPath, "certificates", "referenced", evidence);
+		certificateCount(tls, tlsPath, "tls_certificates", "inline", evidence);
+		for (const [index, certificate] of array(tls.tls_certificates).entries()) {
+			evidence.push({
+				path: `${tlsPath}.tls_certificates[${index}].certificate_url`,
+				value: certificateEvidence(object(certificate).certificate_url),
+			});
+		}
+		for (const [index, certificate] of array(tls.certificates).entries()) {
+			const path = `${tlsPath}.certificates[${index}]`;
+			const ref = namedReference(certificate, namespace, tenant);
+			if (ref) certificates.push({ ...ref, paths: [path] });
+			else gaps.push(`${path} has no same-tenant certificate reference available to inspect.`);
+		}
+		if (selection(tls, tlsPath, ["no_mtls", "use_mtls"], evidence) === "use_mtls") {
+			const mtls = object(tls.use_mtls);
+			flag(mtls, `${tlsPath}.use_mtls`, "client_certificate_optional", evidence);
+			selection(mtls, `${tlsPath}.use_mtls`, ["trusted_ca", "trusted_ca_url"], evidence);
+			selection(mtls, `${tlsPath}.use_mtls`, ["crl", "no_crl"], evidence);
+		}
+		if (mode === "https_auto_cert")
+			evidence.push({ path, value: "Automatic certificate · inspect the live listener for the served chain" });
+	}
+	return { evidence, gaps, pools: [...pools.values()], certificates, obsoleteProfile };
+}
+
+export function auditOriginConfiguration(spec: ObjectData): Evidence[] {
+	const evidence: Evidence[] = [];
+	if (selection(spec, "spec", ["no_tls", "use_tls"], evidence) !== "use_tls") return evidence;
+	const tls = object(spec.use_tls);
+	const path = "spec.use_tls";
+	selection(tls, path, ["sni", "disable_sni", "use_host_header_as_sni"], evidence);
+	if (typeof tls.sni === "string" && /^[a-zA-Z0-9.-]{1,253}$/.test(tls.sni))
+		evidence.push({ path: `${path}.sni`, value: tls.sni });
+	const serverVerification = selection(
+		tls,
+		path,
+		["skip_server_verification", "use_server_verification", "volterra_trusted_ca"],
+		evidence,
+	);
+	if (serverVerification === "use_server_verification")
+		selection(
+			object(tls.use_server_verification),
+			`${path}.use_server_verification`,
+			["trusted_ca", "trusted_ca_url"],
+			evidence,
+		);
+	const mtls = selection(tls, path, ["no_mtls", "use_mtls", "use_mtls_obj"], evidence);
+	if (mtls === "use_mtls")
+		certificateCount(object(tls.use_mtls), `${path}.use_mtls`, "tls_certificates", "inline", evidence);
+	profile(object(tls.tls_config), `${path}.tls_config`, evidence);
+	return evidence;
+}
+
+export async function readAuditConfiguration(
+	client: ResourceClient,
+	namespace: string,
+	name: string,
+	signal: AbortSignal,
+): Promise<ConfigurationAudit> {
+	const report: ConfigurationAudit = {
+		scope: "XC configuration",
+		target: `${namespace}/${name}`,
+		schemaVersion: specificationReceipt.version,
+		coverage: "unavailable",
+		listener: [],
+		pools: [],
+		gaps: [],
+	};
+	const lbKind = kindResolver.resolveKind("http_loadbalancer");
+	const poolKind = kindResolver.resolveKind("origin_pool");
+	const lb = await client.get(lbKind, name, namespace);
+	signal.throwIfAborted();
+	if (!lb.resource) {
+		report.gaps.push(`HTTP load balancer read failed (${lb.error?.kind ?? "unavailable"}).`);
+		return report;
+	}
+	const baseline = toManifest(lb.resource, "http_loadbalancer");
+	const tenant = object(lb.resource.system_metadata).tenant;
+	const parsed = auditListenerConfiguration(baseline.spec, namespace, tenant);
+	report.listener = parsed.evidence;
+	report.gaps.push(...parsed.gaps);
+	if (parsed.pools.length > maxPoolReads) report.gaps.push(`Origin inventory limited to ${maxPoolReads} pool reads.`);
+	const candidates = parsed.pools.slice(0, maxPoolReads);
+	for (let start = 0; start < candidates.length; start += 4) {
+		const batch = await Promise.all(
+			candidates.slice(start, start + 4).map(async ref => {
+				const pool = await client.get(poolKind, ref.name, ref.namespace);
+				if (!pool.resource)
+					return { ...ref, evidence: [], gap: `Origin pool read failed (${pool.error?.kind ?? "unavailable"}).` };
+				return { ...ref, evidence: auditOriginConfiguration(toManifest(pool.resource, "origin_pool").spec) };
+			}),
+		);
+		signal.throwIfAborted();
+		report.pools.push(...batch);
+	}
+	if (parsed.certificates.length > maxCertificateReads)
+		report.gaps.push(`Certificate inventory limited to ${maxCertificateReads} resource reads.`);
+	if (parsed.certificates.length) {
+		const kind = kindResolver.resolveKind("certificate");
+		const results = await Promise.all(
+			parsed.certificates.slice(0, maxCertificateReads).map(async ref => {
+				const result = await client.get(kind, ref.name, ref.namespace);
+				return { ref, result };
+			}),
+		);
+		signal.throwIfAborted();
+		for (const { ref, result } of results) {
+			const path = ref.paths[0]!;
+			if (!result.resource) {
+				report.gaps.push(`${path} · Certificate read failed (${result.error?.kind ?? "unavailable"}).`);
+				continue;
+			}
+			const cert = toManifest(result.resource, "certificate").spec;
+			report.listener.push({
+				path,
+				value: `${ref.namespace}/${ref.name} · ${certificateEvidence(cert.certificate_url)}`,
+			});
+			const chain = namedReference(cert.certificate_chain, ref.namespace, tenant);
+			if (chain)
+				report.listener.push({
+					path: `${path}.spec.certificate_chain`,
+					value: `Additional chain configured · ${chain.namespace}/${chain.name}`,
+				});
+		}
+	}
+	const obsolete = parsed.obsoleteProfile;
+	if (obsolete) {
+		const proposal = structuredClone(baseline);
+		const current = obsolete.path.reduce((node, key) => object(node[key]), baseline.spec);
+		const desired = obsolete.path.reduce((node, key) => object(node[key]), proposal.spec);
+		delete desired[obsolete.choice];
+		desired.default_security = {};
+		const validation = validateManifest(
+			{
+				kind: proposal.kind,
+				metadata: { name, namespace },
+				spec: proposal.spec,
+				rawObject: { ...proposal },
+			},
+			kindResolver,
+			namespace,
+			{ operation: "update" },
+		);
+		if (
+			validation.result.valid &&
+			baseline.metadata.name === name &&
+			baseline.metadata.namespace === namespace &&
+			Object.keys(object(current[obsolete.choice])).length === 0
+		) {
+			const path = `spec.${obsolete.path.join(".")}`;
+			report.remediation = {
+				path,
+				diff: computeResourceDiff({ [path]: { [obsolete.choice]: {} } }, { [path]: { default_security: {} } }),
+				guidance:
+					"Export the latest resource and change only this TLS profile. Use xcsh update --dry-run client to review the diff, then re-read the resource before applying the reviewed update.",
+			};
+		} else {
+			report.gaps.push("The pinned schema or resource identity could not validate a High profile preview.");
+		}
+	}
+	report.coverage = report.gaps.length || report.pools.some(pool => pool.gap) ? "partial" : "observed";
+	return report;
+}
+
+export function classifyLive(audit: LiveAudit, headersRequested: boolean): TlsFinding[] {
+	const findings: TlsFinding[] = [];
+	const add = (id: string, severity: Severity, evidence: string, guidance: string) =>
+		findings.push({ id, severity, scope: audit.scope, evidence, guidance });
+	for (const target of audit.addresses) {
+		const modern = target.handshakes.find(row => row.offer === "Modern");
+		const accepted = target.handshakes.filter(row => row.status === "negotiated");
+		const legacy = accepted.filter(row => row.protocol && ["TLSv1", "TLSv1.1"].includes(row.protocol));
+		if (legacy.length)
+			add(
+				"TLS_LEGACY_PROTOCOL",
+				"high",
+				`${target.address} accepted ${[...new Set(legacy.map(row => row.protocol))].join(", ")}.`,
+				"Disable TLS 1.0 and 1.1 after checking client requirements.",
+			);
+		const weak = accepted.filter(row => /(?:3DES|RC4|NULL|EXPORT|DES-CBC|_CBC_)/i.test(row.cipher ?? ""));
+		if (weak.length)
+			add(
+				"TLS_LEGACY_CIPHER",
+				"medium",
+				`${target.address} accepted ${[...new Set(weak.map(row => row.cipher))].join(", ")}.`,
+				"Prefer AEAD suites with forward secrecy.",
+			);
+		const hybrid = accepted.filter(row => row.group && hybridGroups.has(row.group));
+		add(
+			hybrid.length ? "TLS_HYBRID_NEGOTIATED" : "TLS_HYBRID_UNOBSERVED",
+			"info",
+			hybrid.length
+				? `${target.address} negotiated ${[...new Set(hybrid.map(row => row.group))].join(", ")}.`
+				: `${target.address} has no observed RFC 10024 negotiation in these offers.`,
+			"Evaluate TLS key agreement and certificate authentication separately.",
+		);
+		const trust = target.certificate;
+		if (trust && (!trust.trusted || !trust.hostnameMatches || !trust.timeValid || !trust.serverPurpose)) {
+			const missing =
+				!trust.trusted &&
+				audit.addresses.some(
+					other =>
+						other.certificate?.trusted &&
+						other.certificate.served[0]?.sha256 === trust.served[0]?.sha256 &&
+						other.certificate.verified
+							.slice(1, -1)
+							.some(cert => !trust.served.some(served => served.sha256 === cert.sha256)),
+				);
+			add(
+				missing ? "TLS_CHAIN_INTERMEDIATE_MISSING" : "TLS_CERTIFICATE_VALIDATION",
+				"high",
+				`${target.address} · ${missing ? "A verified path on another sampled address uses an intermediate this listener did not send." : trust.validation}`,
+				"Check the configured leaf, intermediate chain, trust anchors, server purpose, validity and service identity.",
+			);
+		}
+		if (trust && !trust.chainOrdered)
+			add(
+				"TLS_CHAIN_ORDER",
+				"medium",
+				`${target.address} served certificates out of issuer order.`,
+				"Configure the leaf followed by its issuing intermediates.",
+			);
+		if (modern?.clientCertificate === "required")
+			add(
+				"TLS_CLIENT_CERTIFICATE_REQUIRED",
+				"info",
+				`${target.address} explicitly rejected a connection without a client certificate.`,
+				"Use an approved client identity for authenticated acceptance.",
+			);
+		if (headersRequested && target.headers?.status === "observed" && !target.headers.hsts)
+			add(
+				"HTTPS_HSTS_ABSENT",
+				"medium",
+				`${target.address} returned no active HSTS policy on the authenticated HTTPS response.`,
+				"Evaluate HSTS for this HTTPS service and its domain policy.",
+			);
+	}
+	return findings;
+}
+
+export async function auditEndpoint(
+	endpoint: Endpoint,
+	scope: LiveAudit["scope"],
+	headers: boolean,
+	signal: AbortSignal,
+): Promise<LiveAudit> {
+	const report: LiveAudit = {
+		scope,
+		target: endpoint.authority,
+		coverage: "unavailable",
+		resolved: 0,
+		addresses: [],
+		gaps: [],
+	};
+	let addresses: LookupAddress[];
+	const dnsSignal = AbortSignal.any([signal, AbortSignal.timeout(5_000)]);
+	let rejectLookup: () => void = () => {};
+	try {
+		addresses = await Promise.race([
+			lookup(endpoint.host, { all: true }),
+			new Promise<never>((_, reject) => {
+				rejectLookup = () => reject(dnsSignal.reason);
+				dnsSignal.addEventListener("abort", rejectLookup, { once: true });
+				if (dnsSignal.aborted) rejectLookup();
+			}),
+		]);
+	} catch {
+		signal.throwIfAborted();
+		report.gaps.push(dnsSignal.aborted ? "DNS resolution timed out." : "No usable address was resolved.");
+		return report;
+	} finally {
+		dnsSignal.removeEventListener("abort", rejectLookup);
+	}
+	const unique = [...new Map(addresses.map(address => [address.address, address])).values()];
+	report.resolved = unique.length;
+	const sample = [4, 6].flatMap(family =>
+		unique.filter(address => address.family === family).slice(0, maxAddressesPerFamily),
+	);
+	if (sample.length < unique.length)
+		report.gaps.push(`Sampled ${sample.length} of ${unique.length} resolved addresses.`);
+	const { tlsAuditAddress } = await import("@f5-sales-demo/pi-natives");
+	if (typeof tlsAuditAddress !== "function") {
+		report.gaps.push("TLS audit requires the source-matched native addon.");
+		return report;
+	}
+	const results = await Promise.allSettled(
+		sample.map(({ address }) =>
+			tlsAuditAddress(
+				{ address, host: endpoint.host, port: endpoint.port, headers, trustPem },
+				AbortSignal.any([signal]),
+			),
+		),
+	);
+	signal.throwIfAborted();
+	for (const [index, result] of results.entries()) {
+		if (result.status === "fulfilled") report.addresses.push(result.value);
+		else report.gaps.push(`Native TLS probe unavailable for ${sample[index]?.address}.`);
+	}
+	const observed = report.addresses.some(address =>
+		address.handshakes.some(row => row.status === "negotiated" || row.status === "rejected"),
+	);
+	const partial = report.addresses.some(
+		address =>
+			address.handshakes.some(row => !["negotiated", "rejected"].includes(row.status)) ||
+			(headers && address.headers?.status !== "observed"),
+	);
+	report.coverage = observed ? (partial || report.gaps.length ? "partial" : "observed") : "unavailable";
+	return report;
+}
