@@ -24,7 +24,6 @@ interface PromptActionAutocompleteItem extends AutocompleteItem {
 interface PromptActionAutocompleteOptions {
 	commands: SlashCommand[];
 	basePath: string;
-	getRecentCommandNames?: () => readonly string[];
 	keybindings: KeybindingsManager;
 	copyCurrentLine: () => void;
 	copyPrompt: () => void;
@@ -92,13 +91,8 @@ export class PromptActionAutocompleteProvider implements AutocompleteProvider {
 	#baseProvider: CombinedAutocompleteProvider;
 	#actions: PromptActionDefinition[];
 
-	constructor(
-		commands: SlashCommand[],
-		basePath: string,
-		actions: PromptActionDefinition[],
-		getRecentCommandNames?: () => readonly string[],
-	) {
-		this.#baseProvider = new CombinedAutocompleteProvider(commands, basePath, getRecentCommandNames);
+	constructor(commands: SlashCommand[], basePath: string, actions: PromptActionDefinition[]) {
+		this.#baseProvider = new CombinedAutocompleteProvider(commands, basePath);
 		this.#actions = actions;
 	}
 
@@ -238,10 +232,5 @@ export function createPromptActionAutocompleteProvider(
 		},
 	];
 
-	return new PromptActionAutocompleteProvider(
-		options.commands,
-		options.basePath,
-		actions,
-		options.getRecentCommandNames,
-	);
+	return new PromptActionAutocompleteProvider(options.commands, options.basePath, actions);
 }

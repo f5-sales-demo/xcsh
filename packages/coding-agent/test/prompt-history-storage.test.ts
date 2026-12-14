@@ -74,30 +74,39 @@ it("reopens scoped history and leaves the legacy database untouched", () => {
 	expect(fs.readFileSync(legacyPath)).toEqual(original);
 });
 
-it("stores only the last 50 submitted canonical command names without arguments", () => {
-	const writer = open();
-	writer.setCommandCatalog([
-		{ name: "extensions" },
-		{ name: "status", aliasFor: "extensions" },
-		{ name: "skill:review" },
-	]);
-	writer.recordSubmittedCommand("ordinary prompt");
-	writer.recordSubmittedCommand("/unknown private argument");
-	writer.recordSubmittedCommand("/STATUS secret argument");
-	expect(writer.getRecentCommandNames()).toEqual(["extensions"]);
-	writer.recordSubmittedCommand("/skill:review private notes");
-	for (let index = 0; index < 49; index++) writer.recordSubmittedCommand(`/extensions private-${index}`);
-	writer.add("/extensions prompt history still stores its original text", folderA);
-	const reader = open();
-	const names = reader.getRecentCommandNames();
-	const db = new Database(getPromptHistoryDbPath(tempDir));
+it("preserves legacy command-use records and leaves new prompt-history databases free of that table", () => {
+	const dbPath = getPromptHistoryDbPath(tempDir);
+	fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+	const legacy = new Database(dbPath);
 	try {
-		expect(names).toHaveLength(50);
-		expect(names).toEqual(["extensions", ...Array(48).fill("extensions"), "skill:review"]);
-		expect(names.join(" ")).not.toContain("private");
-		expect(reader.getRecent(folderA, 1)[0]?.prompt).toBe("/extensions prompt history still stores its original text");
-		expect((db.query("SELECT COUNT(*) AS total FROM command_history").get() as { total: number }).total).toBe(50);
+		legacy.exec("CREATE TABLE command_history (id INTEGER PRIMARY KEY, name TEXT NOT NULL)");
+		legacy.exec("INSERT INTO command_history (name) VALUES ('extensions')");
 	} finally {
-		db.close();
+		legacy.close();
+	}
+
+	const writer = open();
+	writer.add("/extensions prompt history remains", folderA);
+	const reader = open();
+	expect(reader.getRecent(folderA, 1).map(row => row.prompt)).toEqual(["/extensions prompt history remains"]);
+	const originalDb = new Database(dbPath);
+	try {
+		expect(originalDb.query("SELECT name FROM command_history").all()).toEqual([{ name: "extensions" }]);
+	} finally {
+		originalDb.close();
+	}
+
+	const freshPath = getPromptHistoryDbPath(path.join(tempDir, "fresh"));
+	const fresh = HistoryStorage.open(freshPath);
+	connections.push(fresh);
+	fresh.add("new prompt history", folderA);
+	const freshDb = new Database(freshPath);
+	try {
+		expect(
+			freshDb.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'command_history'").get(),
+		).toBeNull();
+		expect(fresh.getRecent(folderA, 1).map(row => row.prompt)).toEqual(["new prompt history"]);
+	} finally {
+		freshDb.close();
 	}
 });
