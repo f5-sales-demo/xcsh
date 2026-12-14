@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "22e79a551e07eb44bf12a222aa27cdaa2af6d75c",
-  "fingerprint": "f28afad2647387dc2464c87a84a896e24b7d6ee94e4437175a4f4bd5dc64d97a",
+  "revision": "135d5e1a26fa36d9f52b594cac2d3285092537d1",
+  "fingerprint": "f6d96b2fe1de72bca9b3f32f3cca42bc68ffed16f4484de81b8c8893535eb682",
   "counts": {
     "total": 261,
     "components": 113,
@@ -5768,7 +5768,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "settings",
-      "sha256": "44c36ecc71652984740f7299f339d040eb131c7b43f467d7589e485170dc6a44",
+      "sha256": "216a06ce54571b42ac01ccb01e453a0584ddc2eb4338b01b1a9cb94dfd131829",
       "exports": [
         "PluginViewComponent",
         "dataSections",
@@ -7766,7 +7766,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "ecffa07f46ed01e921e6b2d61099a63a224ba35d85269660621781c4c2dc846f",
+      "sha256": "bf68c5450e27f28c6ee31dd0b5f98b026a7be4e8c35d6ef196ebd97367ebca9e",
       "exports": [
         "ToolExecutionComponent",
         "ToolExecutionHandle",
@@ -16387,10 +16387,12 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "e7d46d5191baa351d40934a9b232f30a986a38420ebd8174ba04d2f0037865dd",
+      "sha256": "f4a8be629c4f34f271471a0c86079571379cd3ef1059c6f55f167aad64a92b44",
       "exports": [
+        "SpanningTableRow",
         "TableTheme",
-        "renderTable"
+        "renderTable",
+        "renderTableWithSpans"
       ],
       "interactionSignals": [],
       "persistenceSignals": [],

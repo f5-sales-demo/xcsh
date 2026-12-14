@@ -6,6 +6,13 @@ export interface TableTheme {
 	bold(text: string): string;
 	border?(text: string): string;
 	compact?: boolean;
+	bullet?: string;
+}
+
+export interface SpanningTableRow {
+	label: string;
+	text?: string;
+	items?: readonly string[];
 }
 function longestWordWidth(text: string, maxWidth: number): number {
 	return Math.min(maxWidth, Math.max(1, ...text.split(/\s+/).map(visibleWidth)));
@@ -204,5 +211,62 @@ export function renderTable(
 	if (!theme.compact)
 		lines.push(border(`${t.bottomLeft}${h}${bottomBorderCells.join(`${h}${t.teeUp}${h}`)}${h}${t.bottomRight}`));
 
+	return lines;
+}
+
+/** One table perimeter around aligned columns and full-width detail rows. */
+export function renderTableWithSpans(
+	headers: readonly string[],
+	rows: readonly (readonly string[])[],
+	availableWidth: number,
+	theme: TableTheme,
+	title: string,
+	spans: readonly SpanningTableRow[],
+	alignment?: readonly ("left" | "right" | "center" | null)[],
+	columnSizing?: readonly { minWidth?: number; maxWidth?: number }[],
+): string[] {
+	const t = theme.symbols;
+	const border = theme.border ?? ((value: string) => value);
+	const columnLines = renderTable(
+		headers,
+		rows,
+		availableWidth,
+		{ ...theme, compact: false },
+		alignment,
+		columnSizing,
+	);
+	const hasColumns = columnLines[0]?.includes(t.topLeft) && columnLines.at(-1)?.includes(t.bottomLeft);
+	const tableWidth = hasColumns ? visibleWidth(columnLines[0]!) : Math.max(8, availableWidth);
+	const innerWidth = Math.max(1, tableWidth - 4);
+	const vertical = border(t.vertical);
+	const lines: string[] = [];
+	const label = ` ${title} `;
+	const topLabel = visibleWidth(label) <= tableWidth - 4 ? theme.bold(label) : "";
+	lines.push(
+		`${border(`${t.topLeft}${t.horizontal.repeat(2)}`)}${topLabel}${border(`${t.horizontal.repeat(Math.max(0, tableWidth - 4 - visibleWidth(topLabel)))}${t.topRight}`)}`,
+	);
+	const content = (value: string) => {
+		for (const part of wrapTextWithAnsi(value, innerWidth))
+			lines.push(`${vertical} ${part}${padding(Math.max(0, innerWidth - visibleWidth(part)))} ${vertical}`);
+	};
+	const separator = () => lines.push(border(`${t.teeRight}${t.horizontal.repeat(tableWidth - 2)}${t.teeLeft}`));
+	if (hasColumns) lines.push(...columnLines.slice(1, -1));
+	else {
+		for (const row of rows)
+			for (const [index, header] of headers.entries()) content(`${theme.bold(header)}: ${row[index] ?? ""}`);
+	}
+	for (const span of spans) {
+		separator();
+		content(theme.bold(span.label));
+		if (span.text !== undefined) content(span.text);
+		for (const item of span.items ?? []) {
+			const prefix = `${theme.bullet ?? "•"} `;
+			const prefixWidth = visibleWidth(prefix);
+			const wrapped = wrapTextWithAnsi(item, Math.max(1, innerWidth - prefixWidth));
+			for (const [index, part] of wrapped.entries())
+				content(`${index === 0 ? prefix : padding(prefixWidth)}${part}`);
+		}
+	}
+	lines.push(border(`${t.bottomLeft}${t.horizontal.repeat(tableWidth - 2)}${t.bottomRight}`));
 	return lines;
 }

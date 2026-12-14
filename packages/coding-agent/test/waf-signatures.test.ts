@@ -363,14 +363,6 @@ test("WAF and XC API use the same transcript frame across themes and terminal wi
 				await initTheme(false, symbols, false, undefined, undefined, appearance);
 				const waf = new ToolExecutionComponent("waf_signatures", { query: "Example Server" }, {}, undefined, ui);
 				waf.updateResult({ content, details });
-				const show = new PluginViewComponent(
-					() =>
-						signatureView(
-							{ summary: "1 matching signature", notes: [], signatures: [described], show: true },
-							false,
-						),
-					false,
-				);
 				const defaultFields = new PluginViewComponent(
 					() => ({ sections: [{ kind: "fields", values: { Default: description } }] }),
 					false,
@@ -444,27 +436,6 @@ test("WAF and XC API use the same transcript frame across themes and terminal wi
 						.filter(index => index > 0);
 					expect(tableStarts).toHaveLength(2);
 					for (const index of tableStarts) expect(expandedRows[index]!.startsWith(tableTop)).toBe(false);
-					const showRows = show.render(width).map(line => Bun.stripANSI(line));
-					const showDescription = showRows.indexOf("Description");
-					const showReferences = showRows.indexOf("References");
-					expect(showRows[showDescription - 1]).toBe("Last update: Unavailable");
-					expect(showRows.slice(showDescription + 1, showReferences).join(" ")).toBe(description);
-					expect(showRows.filter(line => line === "References")).toHaveLength(1);
-					const bullet = `${theme.md.bullet} `;
-					const referenceRows = showRows.slice(showReferences + 1);
-					expect(referenceRows.filter(line => line.startsWith(bullet))).toHaveLength(3);
-					expect(referenceRows.at(-1)).toBe(`${bullet}${literalReference}`);
-					const longReferenceStart = referenceRows.findIndex(line =>
-						line.startsWith(`${bullet}https://example.org/`),
-					);
-					expect(longReferenceStart).toBeGreaterThanOrEqual(0);
-					expect(
-						referenceRows
-							.slice(longReferenceStart, -1)
-							.map(line => line.slice(bullet.length))
-							.join(""),
-					).toBe(longReference);
-					if (width === 40) expect(referenceRows[longReferenceStart + 1]).toMatch(/^ {2}\S/);
 					expect(
 						defaultFields.render(width).every(line => Bun.stripANSI(line).startsWith(`${theme.tree.vertical} `)),
 					).toBe(true);
@@ -478,6 +449,102 @@ test("WAF and XC API use the same transcript frame across themes and terminal wi
 					])
 						expect(expanded).toContain(value);
 					expect(expanded).not.toContain("for details");
+				}
+			}
+		}
+	} finally {
+		setTerminalHyperlinks(savedLinks);
+		await initTheme();
+	}
+});
+
+test("single signature show uses one red table with full-width description and references", async () => {
+	const description =
+		"This fixture contains a literal pipe | and **asterisks** in its description. The final words remain visible.";
+	const reference = "https://example.org/reference/long-advisory-url-for-the-fixture";
+	const report: SignatureReport = {
+		summary: `1 matching signature for ${first.id} · catalog fixture-v1 · 1 total`,
+		notes: [],
+		show: true,
+		signatures: [
+			{
+				...first,
+				name: "Log4Shell fixture signature",
+				description,
+				systems: ["Java", "Apache Log4j"],
+				references: [reference, "Example advisory | archived"],
+			},
+		],
+	};
+	const section = signatureView(report, false).sections?.[0];
+	expect(section?.kind).toBe("table");
+	if (section?.kind === "table") {
+		expect(section.layout).toBe("spans");
+		expect(section.spanRows?.slice(-2).map(row => row.label)).toEqual(["Description", "References"]);
+	}
+	const ui = { requestRender() {} } as TUI;
+	const savedLinks = TERMINAL.hyperlinks;
+	try {
+		for (const appearance of ["dark", "light"] as const) {
+			for (const symbols of ["unicode", "ascii", "nerd"] as const) {
+				await initTheme(false, symbols, false, undefined, undefined, appearance);
+				const card = new ToolExecutionComponent(
+					"waf_signatures",
+					{ query: first.id, show: true },
+					{},
+					undefined,
+					ui,
+				);
+				card.updateResult({ content: [{ type: "text", text: "Stored model-facing result" }], details: report });
+				for (const width of [40, 76, 120, 153]) {
+					setTerminalHyperlinks(true);
+					const lines = card.render(width);
+					const raw = lines.join("\n");
+					const plain = Bun.stripANSI(raw);
+					const rows = plain.split("\n");
+					expect(lines.every(line => visibleWidth(line) <= width)).toBe(true);
+					expect(lines[0]).toContain(
+						theme.fg("border", `${theme.boxSharp.topLeft}${theme.boxSharp.horizontal.repeat(2)}`),
+					);
+					expect(plain.match(/WAF signatures/g)).toHaveLength(1);
+					expect(plain).not.toContain("Arguments");
+					for (const value of [
+						first.id,
+						"Log4Shell",
+						"signature",
+						"Attack",
+						"type",
+						"High",
+						"Java",
+						"Apache",
+						"Log4j",
+						"fixture-v1",
+						"Example advisory | archived",
+					])
+						expect(plain).toContain(value);
+					const descriptionRow = rows.findIndex(row => row.includes("Description"));
+					const referencesRow = rows.findIndex(row => row.includes("References"));
+					expect(descriptionRow).toBeGreaterThan(0);
+					expect(referencesRow).toBeGreaterThan(descriptionRow);
+					const descriptionText = rows
+						.slice(descriptionRow + 1, referencesRow)
+						.filter(row => row.includes(theme.boxSharp.vertical))
+						.map(row =>
+							row
+								.slice(row.indexOf(theme.boxSharp.vertical) + 1, row.lastIndexOf(theme.boxSharp.vertical))
+								.trim(),
+						)
+						.join(" ");
+					expect(descriptionText).toBe(description);
+					for (const index of [descriptionRow, referencesRow])
+						expect(rows[index]!.split(theme.boxSharp.vertical).length - 1).toBe(2);
+					if (width >= 76)
+						expect(
+							rows.some(row => row.includes("Signature") && row.split(theme.boxSharp.vertical).length > 4),
+						).toBe(true);
+					expect(raw).toContain(`\x1b]8;;${reference}\x07`);
+					card.setExpanded(true);
+					expect(Bun.stripANSI(card.render(width).join("\n")).match(/WAF signatures/g)).toHaveLength(1);
 				}
 			}
 		}
