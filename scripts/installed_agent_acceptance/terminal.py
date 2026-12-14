@@ -165,10 +165,13 @@ class Terminal:
         env: dict[str, str],
         cwd: pathlib.Path,
         private: pathlib.Path,
+        *,
+        columns: int = 120,
+        rows: int = 40,
     ) -> None:
         """Observe init for the acceptance fixture."""
         self.io = TerminalIO()
-        self.screen = Screen()
+        self.screen = Screen(rows=rows, cols=columns)
         self.io.master, slave = pty.openpty()
         fcntl.ioctl(
             slave,

@@ -60,6 +60,8 @@ class FixtureState:
             "inherited": "synthetic-inherited-" + uuid.uuid4().hex,
         }
         self.auth_status = 401 if scenario in ("auth-error", "offline") else 200
+        self.model_status = 200
+        self.model_ids = ["claude-sonnet-4-5"]
         self.resource_status = (
             int(scenario.split("-")[1]) if scenario.startswith("http-") else 200
         )
@@ -82,7 +84,11 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
     def get(self) -> None:
         """Observe do GET for the acceptance fixture."""
         if self.path in ("/v1/models", "/models"):
-            self.respond(200, {"data": [{"id": "claude-sonnet-4-5", "type": "model"}]})
+            state = self.server.owner.state
+            self.respond(
+                state.model_status,
+                {"data": [{"id": model, "type": "model"} for model in state.model_ids]},
+            )
             return
         token = self.headers.get("Authorization", "")
         context = next(

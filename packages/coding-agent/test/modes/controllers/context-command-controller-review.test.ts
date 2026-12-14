@@ -357,8 +357,8 @@ test("R4 R11 namespace selection preserves failed auth without network and liste
 			expect(status.authStatus).toBe(offline ? "offline" : "auth_error");
 			request.mockClear();
 			const observations: string[] = [];
-			const listener = (context: { defaultNamespace: string }) => {
-				observations.push(context.defaultNamespace);
+			const listener = (context?: { defaultNamespace: string }) => {
+				observations.push(context?.defaultNamespace ?? "unbound");
 				expect(service.getStatus().activeContextNamespace).toBe("default");
 				expect(service.getStatus().credentialSource).toBe("context");
 				expect(captureContextExecution(Settings.instance).environment.XCSH_NAMESPACE).toBe("default");

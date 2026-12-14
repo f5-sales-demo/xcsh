@@ -2064,7 +2064,9 @@ describe("ContextService", () => {
 			await service.loadActive();
 
 			const changes: XCSHContext[] = [];
-			const listener = (p: XCSHContext) => changes.push(p);
+			const listener = (p: XCSHContext | undefined) => {
+				if (p) changes.push(p);
+			};
 			ContextService.onContextChange(listener);
 			try {
 				await service.renameContext(TEST_CONTEXT.name, "prod-renamed");

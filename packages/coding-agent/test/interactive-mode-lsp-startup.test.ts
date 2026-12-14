@@ -12,7 +12,8 @@ import { ModelRegistry } from "../src/config/model-registry";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { StartupContextGuidance } from "../src/modes/components/startup-context";
 import { InteractiveMode } from "../src/modes/interactive-mode";
-import { initTheme } from "../src/modes/theme/theme";
+import { initTheme, theme } from "../src/modes/theme/theme";
+import { validateInteractiveStartupContext } from "../src/services/directory-context";
 import { ContextService } from "../src/services/xcsh-context";
 import { AgentSession } from "../src/session/agent-session";
 import { AuthStorage } from "../src/session/auth-storage";
@@ -84,6 +85,8 @@ describe("InteractiveMode welcome banner status checks", () => {
 		await mode.init();
 		const output = Bun.stripANSI(mode.ui.render(120).join("\n"));
 		expect(output).toContain("xcsh vtest");
+		expect(output).toContain("Active model · anthropic/claude-sonnet-5-5");
+		expect(output).toMatch(/Change model *\n +\/model/);
 		// The status panel is gone — provider/context status live in on-demand commands.
 		expect(output).not.toContain("Model Provider");
 		expect(output).not.toContain("F5 XC Context");
@@ -114,7 +117,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 
 	function contextGuidance() {
 		const service = ContextService.init(path.join(tempDir.path(), "config"));
-		return StartupContextGuidance.create(service, tempDir.path(), { kind: "fresh" });
+		return StartupContextGuidance.create(service, tempDir.path(), {});
 	}
 
 	it("moves the startup profile table to the transcript without interrupting input", async () => {
@@ -127,7 +130,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 			defaultNamespace: "team",
 		});
 		const inspect = vi.spyOn(service, "inspectChoices");
-		await mode.init(StartupContextGuidance.create(service, cwd, { kind: "fresh" }));
+		await mode.init(StartupContextGuidance.create(service, cwd, {}));
 		const start = render();
 		const startupLines = start.split("\n");
 		const heading = startupLines.findIndex(line => line.includes("Default namespace"));
@@ -165,6 +168,8 @@ describe("InteractiveMode welcome banner status checks", () => {
 			await mode.init();
 			expect(mode.editor.focused).toBe(true);
 			expect(render()).toContain("Checking for available models…");
+			mode.editor.handleInput("draft");
+			expect(mode.editor.getText()).toBe("draft");
 		} finally {
 			await settle();
 		}
@@ -195,6 +200,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		await session.setModelTemporary(model);
 		expect(render()).toMatch(/Create an XC tenant authentication profile *\n +\/context wizard *(?:\n|$)/);
 		expect(render()).not.toContain("Choose a model");
+		expect(render()).toContain(`Active model · ${model.provider}/${model.id}`);
 	});
 
 	it.each([false, true])(
@@ -218,6 +224,9 @@ describe("InteractiveMode welcome banner status checks", () => {
 			await mode.init(contextGuidance());
 			expect(mode.editor.focused).toBe(true);
 			await settle();
+			expect(mode.editor.focused).toBe(true);
+			expect(render()).toContain("Connect a model provider");
+			await mode.showOAuthSelector("login");
 			expect(mode.editor.focused).toBe(false);
 			expect(render()).toContain("Connect a provider");
 			expect(render()).not.toContain("/context");
@@ -236,7 +245,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 			).toContain(command);
 			expect(render(6).split("\n")).toContain(command);
 			expect(render()).not.toContain("/context");
-			expect(render()).not.toContain("Connect a provider");
+			expect(render()).not.toContain("Search providers");
 			await Bun.sleep(0);
 			expect(mode.editor.focused).toBe(true);
 		},
@@ -301,49 +310,97 @@ describe("InteractiveMode welcome banner status checks", () => {
 		).toContain("Connect a model provider");
 	});
 
+	it.each([false, true])(
+		"updates the editor after logging out of the active provider (alternative=%s)",
+		async alternate => {
+			const current = session.model!;
+			const other = { ...current, provider: "openai" };
+			let loggedOut = false;
+			vi.spyOn(authStorage, "hasAuth").mockImplementation(provider =>
+				provider === current.provider ? !loggedOut : alternate && provider === other.provider,
+			);
+			vi.spyOn(authStorage, "logout").mockImplementation(async () => {
+				loggedOut = true;
+			});
+			vi.spyOn(registry, "refresh").mockResolvedValue(undefined);
+			vi.spyOn(registry, "getProviderAccessState").mockImplementation(provider => ({
+				provider,
+				configured: true,
+				status: "connected",
+				catalogFreshness: "fresh",
+				selectable: true,
+			}));
+			vi.spyOn(registry, "getAvailable").mockReturnValue([current, other]);
+			await mode.init(contextGuidance());
+			expect(render()).toContain("Active model ·");
+			vi.spyOn(mode, "showHookCustom").mockImplementation(
+				factory =>
+					new Promise(resolve => {
+						void Promise.resolve(factory(mode.ui, theme, mode.keybindings, resolve)).then(component => {
+							component.handleInput?.("\x1b[B");
+							component.handleInput?.("\r");
+						});
+					}),
+			);
+			await mode.showOAuthSelector("logout", current.provider);
+			expect(loggedOut).toBe(true);
+			expect(render()).not.toContain("Active model ·");
+			expect(render()).toContain(alternate ? "Choose a model" : "Connect a model provider");
+			expect(mode.editor.focused).toBe(true);
+		},
+	);
+
 	it("suppresses startup hints in quiet mode", async () => {
 		Settings.instance.override("startup.quiet", true);
+		Reflect.set(session.state, "model", undefined);
+		vi.spyOn(registry, "getAvailable").mockReturnValue([]);
+		const settle = delayDiscovery();
 		await mode.init(contextGuidance());
+		await settle();
+		expect(mode.editor.focused).toBe(true);
+		expect(render()).not.toContain("Search providers");
 		expect(render()).not.toContain("xcsh vtest");
 		expect(render()).not.toContain("/context");
 		Reflect.set(session.state, "model", undefined);
 		expect(render()).not.toMatch(/Choose a model|Connect a model provider/);
 	});
 
-	for (const kind of ["fresh", "restore"] as const) {
-		it.each(["local", "global"] as const)(
-			`skips the saved-choice lookup on ${kind} startup with an applied %s context`,
-			async source => {
-				const service = ContextService.init(path.join(tempDir.path(), "config"));
-				vi.spyOn(service, "getStatus").mockReturnValue({
-					...service.getStatus(),
-					activeContextName: "demo",
-					activeContextSource: source,
-					activeContextTenant: "fixture",
-					activeContextNamespace: "system",
-					credentialSource: "context",
-					isConfigured: true,
-				});
-				const inspect = vi.spyOn(service, "inspectChoices");
-				const guidance = StartupContextGuidance.create(service, tempDir.path(), { kind });
-				expect(inspect).not.toHaveBeenCalled();
-				expect(guidance).toBeUndefined();
-				await mode.init(guidance);
-				expect(render()).toContain("xcsh vtest");
-			},
-		);
-	}
+	it.each(["local", "global"] as const)("skips the saved-choice lookup with an applied %s context", async source => {
+		const service = ContextService.init(path.join(tempDir.path(), "config"));
+		vi.spyOn(service, "getStatus").mockReturnValue({
+			...service.getStatus(),
+			activeContextName: "demo",
+			activeContextSource: source,
+			activeContextTenant: "fixture",
+			activeContextNamespace: "system",
+			credentialSource: "context",
+			isConfigured: true,
+		});
+		const inspect = vi.spyOn(service, "inspectChoices");
+		const guidance = StartupContextGuidance.create(service, tempDir.path(), {});
+		expect(inspect).not.toHaveBeenCalled();
+		expect(guidance).toBeUndefined();
+		await mode.init(guidance);
+		expect(render()).toContain("xcsh vtest");
+	});
 
-	it("reports environment-only configuration and omits context hints on unbound restores", async () => {
+	it("suppresses XC hints for usable environment credentials even with a saved profile", async () => {
 		const service = ContextService.init(path.join(tempDir.path(), "config"));
 		const originalUrl = process.env.XCSH_API_URL;
 		const originalToken = process.env.XCSH_API_TOKEN;
 		process.env.XCSH_API_URL = "https://fixture.example.test";
 		process.env.XCSH_API_TOKEN = "fixture";
 		try {
-			expect(StartupContextGuidance.create(service, tempDir.path(), { kind: "restore" })).toBeUndefined();
-			await mode.init(StartupContextGuidance.create(service, tempDir.path(), { kind: "fresh" }));
-			expect(render()).toContain("Using environment credentials");
+			await service.createContext({
+				name: "demo",
+				apiUrl: "https://demo.example.test",
+				apiToken: "fixture",
+				defaultNamespace: "system",
+			});
+			const inspect = vi.spyOn(service, "inspectChoices");
+			await mode.init(StartupContextGuidance.create(service, tempDir.path(), {}));
+			expect(render()).toContain("Active model · anthropic/claude-sonnet-5-5");
+			expect(inspect).not.toHaveBeenCalled();
 			expect(render()).not.toContain("/context");
 		} finally {
 			if (originalUrl === undefined) delete process.env.XCSH_API_URL;
@@ -357,15 +414,72 @@ describe("InteractiveMode welcome banner status checks", () => {
 		const service = ContextService.init(path.join(tempDir.path(), "config"));
 		fs.mkdirSync(path.dirname(service.contextsDir), { recursive: true });
 		fs.writeFileSync(service.contextsDir, "fixture");
-		await mode.init(StartupContextGuidance.create(service, tempDir.path(), { kind: "fresh" }));
+		await mode.init(StartupContextGuidance.create(service, tempDir.path(), {}));
 		expect(render()).toContain("global profile directory");
 		expect(render(240)).toContain(service.contextsDir);
 		expect(
 			render()
 				.split("\n")
 				.map(row => row.trim()),
-		).not.toContain("/context");
+		).toContain("/context");
 	});
+
+	it.each([401, 503, 200])("repaints the current environment credential state after HTTP %s", async httpStatus => {
+		const service = ContextService.init(path.join(tempDir.path(), "config"));
+		const originalUrl = process.env.XCSH_API_URL;
+		const originalToken = process.env.XCSH_API_TOKEN;
+		process.env.XCSH_API_URL = "https://fixture.example.test";
+		process.env.XCSH_API_TOKEN = "synthetic-credential";
+		const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json([], { status: httpStatus }));
+		const inputReady = Promise.withResolvers<void>();
+		try {
+			const validation = validateInteractiveStartupContext(service, inputReady.promise, () => false);
+			await mode.init(StartupContextGuidance.create(service, tempDir.path(), {}));
+			mode.watchStartupContextValidation(validation);
+			expect(request).not.toHaveBeenCalled();
+			expect(mode.editor.focused).toBe(true);
+			expect(render()).not.toContain("/context wizard");
+			inputReady.resolve();
+			await validation;
+			const view = render();
+			expect(view.includes("The tenant rejected XCSH_API_TOKEN")).toBe(httpStatus === 401);
+			expect(view.includes("/context wizard")).toBe(httpStatus === 401);
+			expect(view.includes("XC offline")).toBe(httpStatus === 503);
+			expect(view).not.toContain("synthetic-credential");
+			expect(mode.editor.focused).toBe(true);
+		} finally {
+			if (originalUrl === undefined) delete process.env.XCSH_API_URL;
+			else process.env.XCSH_API_URL = originalUrl;
+			if (originalToken === undefined) delete process.env.XCSH_API_TOKEN;
+			else process.env.XCSH_API_TOKEN = originalToken;
+		}
+	});
+
+	it.each([false, true])(
+		"rebuilds XC guidance when in-app resume cannot bind a context (missing=%s)",
+		async missing => {
+			const cwd = tempDir.path();
+			const service = ContextService.init(path.join(cwd, "config"));
+			vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json([]));
+			await service.createContext({
+				name: "demo",
+				apiUrl: "https://demo.example.test",
+				apiToken: "fixture",
+				defaultNamespace: "saved-team",
+			});
+			await service.activate("demo", undefined, cwd);
+			await mode.init(StartupContextGuidance.create(service, cwd, {}));
+			expect(render()).not.toContain("/context");
+			if (missing) session.sessionManager.appendContextChange("gone", "gone", "historical", "global");
+			await mode.restoreStartupContext();
+			expect(service.activeTarget).toBeNull();
+			expect(render()).toContain("/context <context-name>");
+			expect(render()).toContain("saved-team");
+			expect(render().includes("Saved profile “gone” is unavailable.")).toBe(missing);
+			mode.editor.handleInput("/help");
+			expect(mode.editor.getText()).toBe("/help");
+		},
+	);
 
 	it("retains typed and pasted input when Enter arrives during startup", async () => {
 		const reachedHooks = Promise.withResolvers<void>();
