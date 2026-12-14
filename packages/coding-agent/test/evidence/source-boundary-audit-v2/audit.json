@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "3363539eefa92188ba745cfac49f56df2cea79ef",
+  "revision": "5fcf2b71e6577bdea0ce260aad40666d61911ec0",
   "fingerprint": "dea8babae5e9b5ba58f7fccfe35104b6b96ecef41bd9a3a5e91423080746496a",
   "counts": {
     "total": 261,
@@ -7967,6 +7967,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/connected-provider-reload.test.ts",
         "packages/coding-agent/test/input-controller-escape.test.ts",
         "packages/coding-agent/test/input-controller-images.test.ts",
         "packages/coding-agent/test/input-controller-llm-gate.test.ts",
