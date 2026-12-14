@@ -8,7 +8,7 @@ import shutil
 import uuid
 from typing import TYPE_CHECKING
 
-from .common import AcceptanceError, require, write_json
+from .common import AcceptanceError, fail, require, write_json
 from .fixtures import Fixture
 from .profiles import make_profile
 from .terminal import Terminal
@@ -58,6 +58,14 @@ class StartupJourney:
         self.private = options.output / "private" / self.name
         self.private.mkdir(mode=0o700)
         self.captures: dict[str, str] = {}
+        self._terminal: Terminal | None = None
+
+    @property
+    def terminal(self) -> Terminal:
+        """Return the terminal while this journey owns a running instance."""
+        if self._terminal is None:
+            fail("startup terminal is inactive")
+        return self._terminal
 
     def execute(self) -> dict:
         """Return sanitized observations and preserve raw failures in the private directory."""
@@ -99,30 +107,22 @@ class StartupJourney:
                 shutil.rmtree(local)
                 local.write_text("not a profile directory")
                 (contexts / "broken.json").write_text("invalid JSON")
-            if env_case == "url-only":
-                env.pop("XCSH_API_TOKEN")
-            if env_case == "token-only":
-                env.pop("XCSH_API_URL")
-            if env_case == "invalid-url":
-                env["XCSH_API_URL"] = "invalid-synthetic-url"
-            if env_case == "invalid-token":
-                env["XCSH_API_TOKEN"] = fixture.state.tokens["environment"] + " invalid"
-            if env_case in ("rejected", "offline"):
-                fixture.state.auth_status = 401 if env_case == "rejected" else 503
+            self.set_environment_case(env, fixture, env_case)
             if self.case == "startup-quiet":
                 args.append("--quiet-startup")
             if self.case.startswith("startup-resume-"):
-                target = self.seed_session(profile, cwd, fixture, contexts, local)
+                target = self.seed_session(profile, cwd, fixture, local)
                 if self.case != "startup-resume-unbound":
                     args.extend(["--session", str(target)])
-            self.launch = (args, env, cwd)
-            self.terminal = Terminal(
+            self._terminal = Terminal(
                 args, env, cwd, self.private, columns=self.columns, rows=54
             )
             try:
-                self.exercise(fixture, profile, env_case)
+                self.exercise(fixture, profile, env_case, (args, env, cwd))
             finally:
-                self.terminal.close()
+                if self._terminal is not None:
+                    self._terminal.close()
+                    self._terminal = None
             captured = "\n".join(self.captures.values())
             require(
                 not any(token in captured for token in fixture.state.tokens.values()),
@@ -139,12 +139,27 @@ class StartupJourney:
         write_json(self.options.output / "receipts" / f"{self.name}.json", receipt)
         return receipt
 
+    @staticmethod
+    def set_environment_case(
+        env: dict[str, str], fixture: Fixture, env_case: str
+    ) -> None:
+        """Adjust only the environment fixture fields relevant to the case."""
+        if env_case == "url-only":
+            env.pop("XCSH_API_TOKEN")
+        elif env_case == "token-only":
+            env.pop("XCSH_API_URL")
+        elif env_case == "invalid-url":
+            env["XCSH_API_URL"] = "invalid-synthetic-url"
+        elif env_case == "invalid-token":
+            env["XCSH_API_TOKEN"] = fixture.state.tokens["environment"] + " invalid"
+        elif env_case in ("rejected", "offline"):
+            fixture.state.auth_status = 401 if env_case == "rejected" else 503
+
     def seed_session(
         self,
         profile: pathlib.Path,
         cwd: pathlib.Path,
         fixture: Fixture,
-        contexts: pathlib.Path,
         local: pathlib.Path,
     ) -> pathlib.Path:
         """Create a previous conversation using the public saved session format."""
@@ -212,11 +227,17 @@ class StartupJourney:
             r"/[^\s|]*startup-[a-z0-9-]+-\d+/profile", "<fixture>", view
         ).strip("\n")
 
-    def exercise(self, fixture: Fixture, profile: pathlib.Path, env_case: str) -> None:
+    def exercise(
+        self,
+        fixture: Fixture,
+        profile: pathlib.Path,
+        env_case: str,
+        launch: tuple[list[str], dict[str, str], pathlib.Path],
+    ) -> None:
         """Drive the command or journey relevant to this starting condition."""
         self.terminal.wait(lambda: "\x1b[?2004h" in self.terminal.raw, "input-handler")
         if self.case == "startup-first-run":
-            self.first_run(fixture, profile)
+            self.first_run(fixture, profile, launch)
             return
         if self.case.startswith("startup-login-"):
             self.login_recovery(fixture)
@@ -324,7 +345,12 @@ class StartupJourney:
             "F5-red frame or rule missing",
         )
 
-    def first_run(self, fixture: Fixture, profile: pathlib.Path) -> None:
+    def first_run(
+        self,
+        fixture: Fixture,
+        profile: pathlib.Path,
+        launch: tuple[list[str], dict[str, str], pathlib.Path],
+    ) -> None:
         """Connect a keyless fixture provider, save a model, and apply a wizard profile."""
         self.capture(
             "connect",
@@ -375,11 +401,14 @@ class StartupJourney:
         )
         self.terminal.send("/help")
         self.capture("next-editor-input", "/help")
-        args, env, cwd = self.launch
+        args, env, cwd = launch
         self.terminal.close()
+        self._terminal = None
         restart = self.private / "restart"
         restart.mkdir()
-        self.terminal = Terminal(args, env, cwd, restart, columns=self.columns, rows=54)
+        self._terminal = Terminal(
+            args, env, cwd, restart, columns=self.columns, rows=54
+        )
         self.capture(
             "restart",
             ACTIVE,
