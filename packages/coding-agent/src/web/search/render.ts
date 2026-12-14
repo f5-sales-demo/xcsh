@@ -131,6 +131,8 @@ function renderFallbackText(contentText: string, expanded: boolean, theme: Theme
 export interface SearchRenderDetails {
 	response: SearchResponse;
 	error?: string;
+	/** Requested cap for displayed text-source groups, including citation-derived groups. */
+	sourceLimit?: number;
 }
 
 /** Render web search result with tree-based layout */
@@ -163,7 +165,7 @@ export function renderSearchResult(
 			{
 				...result,
 				content: details.response.answer ? [{ type: "text", text: details.response.answer }] : [],
-				details: { response: details.response },
+				details: { response: details.response, sourceLimit: details.sourceLimit },
 			},
 			options,
 			theme,
@@ -211,7 +213,7 @@ export function renderSearchResult(
 
 	const sources = Array.isArray(response.sources) ? response.sources : [];
 	const citations = Array.isArray(response.citations) ? response.citations : [];
-	const sourceGroups = groupSources(sources, citations);
+	const sourceGroups = groupSources(sources, citations).slice(0, details?.sourceLimit);
 	const sourceCount = sourceGroups.length;
 	const citationCount = citations.length;
 	const images = Array.isArray(response.images) ? response.images : [];

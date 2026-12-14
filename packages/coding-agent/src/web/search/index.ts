@@ -441,7 +441,10 @@ async function executeSearch(
 		if (params.limit !== undefined) response.sources = response.sources.slice(0, params.limit);
 		if (params.image_settings?.max_results !== undefined && response.images)
 			response.images = response.images.slice(0, params.image_settings.max_results);
-		return { content: [{ type: "text", text: formatForLLM(response) }], details: { response } };
+		return {
+			content: [{ type: "text", text: formatForLLM(response) }],
+			details: { response, sourceLimit: params.limit },
+		};
 	} catch (error) {
 		if (signal?.aborted || (error instanceof Error && ["AbortError", "ToolAbortError"].includes(error.name)))
 			throw error;
@@ -462,6 +465,7 @@ async function executeSearch(
 		}
 		if (searchStart !== undefined) response.durationMs = performance.now() - searchStart;
 		if (parameterNotice) response.parameterNotice = parameterNotice;
+		if (params.limit !== undefined) response.sources = response.sources.slice(0, params.limit);
 		if (params.image_settings?.max_results !== undefined && response.images)
 			response.images = response.images.slice(0, params.image_settings.max_results);
 		const hasPartial = response.sources.length > 0 || Boolean(response.images?.length || response.citations?.length);
@@ -474,7 +478,7 @@ async function executeSearch(
 				},
 			],
 			isError: true,
-			details: { response, error: message },
+			details: { response, error: message, sourceLimit: params.limit },
 		};
 	}
 }

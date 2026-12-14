@@ -766,3 +766,33 @@ it("rejects a capped Responses envelope with no response identity", async () => 
 	expect(result.isError).toBe(true);
 	expect(result.details.error).not.toContain("max_uses=");
 });
+
+it("trims partial OpenAI text sources to the requested limit", async () => {
+	using _hook = hookFetch(() =>
+		Response.json(
+			response({
+				status: "incomplete",
+				output: [
+					{
+						type: "web_search_call",
+						id: "ws_partial_sources",
+						status: "completed",
+						action: {
+							type: "search",
+							sources: [
+								{ type: "url", url: "https://example.com/one", title: "One" },
+								{ type: "url", url: "https://example.com/two", title: "Two" },
+							],
+						},
+					},
+				],
+			}),
+		),
+	);
+	const result = await runSearchQuery({ query: "test", limit: 1 }, undefined, session());
+	expect(result.isError).toBe(true);
+	expect(result.details.sourceLimit).toBe(1);
+	expect(result.details.response.sources).toHaveLength(1);
+	expect(result.content[0].text).toContain("https://example.com/one");
+	expect(result.content[0].text).not.toContain("https://example.com/two");
+});
