@@ -3,10 +3,11 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { executeShell, fencePermits } from "@f5-sales-demo/pi-natives";
-import { isEnoent } from "@f5-sales-demo/pi-utils";
+import { isEnoent, pathIsWithin } from "@f5-sales-demo/pi-utils";
 import { Settings } from "../config/settings";
 import { fenceForNative } from "../exec/bash-executor";
 import {
+	accountContainerPaths,
 	buildContainmentFence,
 	type ContainmentFence,
 	containmentStatus,
@@ -250,7 +251,10 @@ export async function runSandboxCheck(options: SandboxCheckOptions = {}): Promis
 		const liveHome = inheritedHome ?? (await fs.realpath(homeInput));
 		const liveSystemTmp = await fs.realpath(os.tmpdir());
 		const liveSessionParent = path.dirname(liveWorkspace);
-		const liveAccountRoot = path.dirname(liveHome);
+		// A CI runner can place its home below the system account directory.
+		const liveAccountRoot =
+			accountContainerPaths(path.parse(liveHome).root).find(root => pathIsWithin(root, liveHome)) ??
+			path.dirname(liveHome);
 		redactions.push(
 			[liveWorkspace, "<workspace>"],
 			[liveHome, "<operator-home>"],
