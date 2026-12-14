@@ -1,0 +1,60 @@
+name: Qualify ARM64 MDM package runner
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/ci.yml
+      - .github/workflows/mdm-package-qualification.yml
+      - scripts/ci-verify-macos-pkg.sh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mdm-package-qualification-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  toolchains:
+    if: github.repository == 'f5-sales-demo/xcsh' && github.event.pull_request.head.repo.full_name == github.repository
+    uses: $/.github/workflows/resolve-toolchains.yml
+    permissions:
+      contents: read
+
+  verify-arm64-package:
+    name: Verify immutable ARM64 MDM package on macos-15
+    needs: [toolchains]
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify Apple silicon runner architecture
+        run: test "$(uname -m)" = arm64
+      - name: Bind the shared build toolchains
+        uses: $/.github/actions/setup-toolchains
+        with:
+          tools: bun
+      - name: Download pinned published MDM package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v26.6.2 --repo f5-sales-demo/xcsh \
+            --pattern xcsh-darwin-arm64.pkg \
+            --pattern xcsh-darwin-arm64.provenance.json \
+            --dir "$RUNNER_TEMP"
+          digest=$(shasum -a 256 "$RUNNER_TEMP/xcsh-darwin-arm64.pkg" | awk '{print $1}')
+          test "$digest" = 57e3e645b8cd0d979f4b781d2980035bbf6812e822c4ff3eb673cfbb367ce6b3
+      - name: Install signed MDM package and run as a clean standard user
+        env:
+          EXPECTED_VERSION: v26.6.2
+          RELEASE_ARCH: arm64
+          PKG_PATH: ${{ runner.temp }}/xcsh-darwin-arm64.pkg
+          PROVENANCE_PATH: ${{ runner.temp }}/xcsh-darwin-arm64.provenance.json
+        run: bash scripts/ci-verify-macos-pkg.sh
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"

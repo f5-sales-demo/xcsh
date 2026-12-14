@@ -1105,7 +1105,7 @@ jobs:
         include:
           - os: macos-26-intel
             arch: x64
-          - os: xcode-27
+          - os: macos-15
             arch: arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -1113,6 +1113,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Verify Apple silicon MDM runner architecture
+        if: matrix.arch == 'arm64'
+        run: test "$(uname -m)" = arm64
       - name: Bind the shared build toolchains
         uses: $/.github/actions/setup-toolchains
         with:
