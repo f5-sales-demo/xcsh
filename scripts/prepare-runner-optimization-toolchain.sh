@@ -122,7 +122,7 @@ image-control | image-candidate | d16-serial | d16-parallel | f32-parallel | d16
 esac
 case "$cache_state" in cold | warm) ;; *) usage ;; esac
 case "$phase_set" in all | native | rust | typescript) ;; *) usage ;; esac
-[[ "$pair_id" =~ ^[1-5](-slot-[1-4])?$ ]] || usage
+[[ "$pair_id" =~ ^[1-5](-slot-[1-6])?$ ]] || usage
 [[ "$expected_source_sha" =~ ^[0-9a-f]{40}$ ]] || usage
 test -f "$verifier"
 
