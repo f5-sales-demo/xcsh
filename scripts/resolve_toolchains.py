@@ -127,13 +127,46 @@ def resolve_rust(fetch: Callable[[str], bytes]) -> tuple[str, str, str, dict[str
     return rust, expected_digest, rustup, rustup_assets
 
 
+NEXTEST_RELEASE_PAGE_SIZE = 100
+MAX_NEXTEST_RELEASE_PAGES = 10
+
+
 def resolve_nextest(fetch: Callable[[str], bytes]) -> tuple[str, dict[str, Any]]:
-    """Select the stable nextest release and checksum-bearing archives."""
-    nextest_release = json.loads(
-        fetch("https://api.github.com/repos/nextest-rs/nextest/releases/latest")
-    )
+    """Select the latest stable cargo-nextest release from its mixed inventory."""
+    nextest_release: dict[str, Any] | None = None
+    for page in range(1, MAX_NEXTEST_RELEASE_PAGES + 1):
+        url = (
+            "https://api.github.com/repos/nextest-rs/nextest/releases"
+            f"?per_page={NEXTEST_RELEASE_PAGE_SIZE}&page={page}"
+        )
+        releases = json.loads(fetch(url))
+        if not isinstance(releases, list):
+            msg = "Nextest release inventory is invalid"
+            raise TypeError(msg)
+        candidates = [
+            release
+            for release in releases
+            if isinstance(release, dict)
+            and isinstance(release.get("tag_name"), str)
+            and release["tag_name"].startswith("cargo-nextest-")
+            and STABLE.fullmatch(release["tag_name"].removeprefix("cargo-nextest-"))
+            and release.get("draft") is False
+            and release.get("prerelease") is False
+        ]
+        if candidates:
+            nextest_release = max(
+                candidates,
+                key=lambda release: stable_version(
+                    release["tag_name"].removeprefix("cargo-nextest-")
+                ),
+            )
+            break
+        if len(releases) < NEXTEST_RELEASE_PAGE_SIZE:
+            break
+    if nextest_release is None:
+        msg = "No stable cargo-nextest release found in bounded inventory"
+        raise ValueError(msg)
     nextest = nextest_release["tag_name"].removeprefix("cargo-nextest-")
-    stable_version(nextest)
     nextest_assets = {
         asset["name"]: {
             "url": asset["browser_download_url"],
