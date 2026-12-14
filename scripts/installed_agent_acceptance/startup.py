@@ -253,7 +253,9 @@ class StartupJourney:
         if self.case == "startup-resume-unbound":
             self.capture("before-resume", ACTIVE, MODEL, PROFILE)
             self.terminal.send("/resume\r")
-            self.capture("resume-picker", "Fixture conversation")
+            self.capture(
+                "resume-picker", "Resume a previous session", "Fixture conversa"
+            )
             self.terminal.send("\r")
             self.capture("resume-review", "Review session resume")
             self.terminal.send(DOWN + "\r")

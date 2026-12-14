@@ -15,8 +15,8 @@ from .scenarios import RunOptions, ScenarioRun
 from .startup import STARTUP_CASES, WIDTHS, StartupJourney
 
 
-def main() -> int:
-    """Run selected scenarios against one fingerprinted executable."""
+def parse_arguments() -> tuple[argparse.ArgumentParser, argparse.Namespace]:
+    """Validate the requested acceptance mode and executable."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--executable", required=True, type=pathlib.Path)
     parser.add_argument("--output", required=True, type=pathlib.Path)
@@ -59,6 +59,12 @@ def main() -> int:
             b"\xbe\xba\xfe\xca",
         ):
             parser.error("--executable must be the actual ELF or Mach-O executable")
+    return parser, args
+
+
+def main() -> int:
+    """Run selected scenarios against one fingerprinted executable."""
+    parser, args = parse_arguments()
     os.umask(0o077)
     args.output.mkdir(parents=True, mode=0o700)
     (args.output / "receipts").mkdir()
