@@ -6,6 +6,8 @@ import hashlib
 import json
 import os
 import re
+import time
+import urllib.error
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
@@ -13,6 +15,9 @@ from typing import Any
 from urllib.parse import urlsplit
 
 STABLE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
+GITHUB_RATE_LIMIT_STATUS = 403
+MAX_REQUEST_ATTEMPTS = 4
+MAX_RATE_LIMIT_DELAY_SECONDS = 300.0
 
 
 def stable_version(value: str) -> tuple[int, ...]:
@@ -48,8 +53,30 @@ def fetch_bytes(url: str) -> bytes:
     if urlsplit(url).hostname == "api.github.com" and token:
         headers["Authorization"] = "Bearer " + token
     request = urllib.request.Request(url, headers=headers)  # noqa: S310 - validated HTTPS release URL.
-    with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310 - only verified HTTPS metadata is requested.
-        return response.read()
+    for attempt in range(MAX_REQUEST_ATTEMPTS):
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310 - only verified HTTPS metadata is requested.
+                return response.read()
+        except urllib.error.HTTPError as error:
+            if urlsplit(url).hostname != "api.github.com" or error.code != GITHUB_RATE_LIMIT_STATUS:
+                raise
+            retry_after = error.headers.get("Retry-After")
+            remaining = error.headers.get("X-RateLimit-Remaining")
+            message = error.read(2048).decode("utf-8", errors="replace").lower()
+            error.close()
+            limited = bool(
+                retry_after or remaining == "0"
+                or "rate limit" in message or "abuse detection" in message
+            )
+            if not limited or attempt + 1 == MAX_REQUEST_ATTEMPTS:
+                raise
+            try:
+                delay = float(retry_after) if retry_after else 60.0
+            except ValueError:
+                delay = 60.0
+            time.sleep(min(MAX_RATE_LIMIT_DELAY_SECONDS, max(1.0, delay)))
+    message = "bounded GitHub release request returned no result"
+    raise AssertionError(message)
 
 
 def resolve_rust(fetch: Callable[[str], bytes]) -> tuple[str, str, str, dict[str, Any]]:
