@@ -3190,6 +3190,13 @@
           "purpose": "Answer this question within Use built-in tools: Which tools require extra care?.",
           "readerQuestion": "Which tools require extra care?",
           "text": "Which tools require extra care?"
+        },
+        {
+          "evidence": ["source-authority"],
+          "legacyConceptIds": [],
+          "purpose": "Choose live and XC configuration targets, then interpret TLS, certificate, and origin coverage.",
+          "readerQuestion": "How do I audit TLS and post-quantum readiness?",
+          "text": "How do I audit TLS and post-quantum readiness?"
         }
       ],
       "path": "docs/en/use-xcsh/built-in-tools.mdx",

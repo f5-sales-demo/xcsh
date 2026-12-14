@@ -1405,6 +1405,66 @@ export declare function sliceWithWidth(line: string, startCol: number, length: n
  */
 export declare function supportsLanguage(lang: string): boolean
 
+export interface TlsAddressAudit {
+  address: string
+  sni?: string
+  client: string
+  handshakes: Array<TlsAuditHandshake>
+  certificate?: TlsAuditCertificate
+  headers?: TlsAuditHeaders
+}
+
+export declare function tlsAuditAddress(options: TlsAuditAddressOptions, signal?: AbortSignal): Promise<TlsAddressAudit>
+
+export interface TlsAuditAddressOptions {
+  address: string
+  host: string
+  port: number
+  headers: boolean
+  trustPem: string
+}
+
+export interface TlsAuditCertificate {
+  trustBundle: string
+  served: Array<TlsAuditCertificateEntry>
+  verified: Array<TlsAuditCertificateEntry>
+  validation: string
+  trusted: boolean
+  hostnameMatches: boolean
+  timeValid: boolean
+  serverPurpose: boolean
+  ocsp: string
+  chainTruncated: boolean
+  chainOrdered: boolean
+}
+
+export interface TlsAuditCertificateEntry {
+  sha256: string
+  publicKey: string
+  signature: string
+  notBefore: string
+  notAfter: string
+}
+
+export interface TlsAuditHandshake {
+  offer: string
+  status: string
+  protocol?: string
+  cipher?: string
+  group?: string
+  alpn?: string
+  clientCertificate: string
+  certificateRequested: boolean
+  alert?: number
+}
+
+export interface TlsAuditHeaders {
+  status: string
+  httpsStatus?: number
+  hsts: boolean
+  redirect: string
+}
+
 /**
  * Truncate text to a visible width, preserving ANSI codes.
  *
