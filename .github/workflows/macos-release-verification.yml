@@ -28,7 +28,7 @@ on:
         value: ${{ jobs.verify.outputs.source_sha }}
 
 permissions:
-  actions: read
+  actions: read # Read and verify signed source-run artifacts.
   contents: read
 
 jobs:
