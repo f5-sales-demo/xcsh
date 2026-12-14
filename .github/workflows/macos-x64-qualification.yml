@@ -79,6 +79,22 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           PUPPETEER_SKIP_DOWNLOAD: "true"
         run: bash scripts/ci-bun-install.sh
+      - name: Use native Apple make to drive the x64 compiler
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The Apple make shim requires the ARM64-only Clang tools library.
+          # The runner's compiler wrappers still target x86_64.
+          directory="$RUNNER_TEMP/xcsh-rosetta-build-tools"
+          mkdir -p "$directory"
+          cat > "$directory/make" <<'SCRIPT'
+          #!/bin/bash
+          exec /usr/bin/arch -arm64 /usr/bin/make "$@"
+          SCRIPT
+          chmod 755 "$directory/make"
+          "$directory/make" --version
+          printf '%s\n' "$directory" >> "$GITHUB_PATH"
       - name: Build and load x64 baseline and AVX2 addons
         env:
           TARGET_PLATFORM: darwin
@@ -96,6 +112,7 @@ jobs:
         if: always()
         shell: bash
         run: |
+          rm -rf -- "$RUNNER_TEMP/xcsh-rosetta-build-tools"
           if [ -n "${XCSH_TOOLCHAIN_SCRIPTS_ROOT:-}" ]; then
             python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
           fi
