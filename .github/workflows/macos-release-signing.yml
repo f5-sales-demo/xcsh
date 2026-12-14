@@ -1,0 +1,494 @@
+---
+name: Sign xcsh macOS release artifacts
+
+on:
+  workflow_call:
+    inputs:
+      release_arch:
+        type: string
+        required: true
+      macos_recovery_tag:
+        type: string
+        default: ""
+      macos_recovery_run_id:
+        type: string
+        default: ""
+    secrets:
+      APPLE_CERTIFICATE_BASE64:
+        required: false
+      APPLE_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_ID:
+        required: false
+      APPLE_INSTALLER_CERTIFICATE_BASE64:
+        required: false
+      APPLE_INSTALLER_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_NOTARY_ISSUER:
+        required: false
+      APPLE_NOTARY_KEY_BASE64:
+        required: false
+      APPLE_NOTARY_KEY_ID:
+        required: false
+      APPLE_PASSWORD:
+        required: false
+      APPLE_TEAM_ID:
+        required: false
+      RELEASE_TOKEN:
+        required: false
+      XCSH_VERTEX_OAUTH_CLIENT_ID:
+        required: false
+      XCSH_VERTEX_OAUTH_CLIENT_SECRET:
+        required: false
+
+permissions:
+  actions: read # Download and validate the exact source run artifacts.
+  contents: read
+
+jobs:
+  sign-arm64:
+    name: Sign ARM64 release
+    if: >-
+      ${{ inputs.release_arch == 'arm64' &&
+          github.repository == 'f5-sales-demo/xcsh' &&
+          ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+           (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}
+    environment: release
+    runs-on:
+      group: xcsh-imac-release
+      labels: xcsh-imac-release-arm64
+    timeout-minutes: 60
+    env:
+      RELEASE_ARCH: ${{ inputs.release_arch }}
+    steps: &signing
+      - name: Verify the ARM64 source is on protected main
+        if: inputs.release_arch == 'arm64'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_TAG: ${{ inputs.macos_recovery_tag }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$SOURCE_TAG" ]]; then
+            [[ "$SOURCE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            SOURCE_SHA=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_TAG" --jq .sha)
+          fi
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/compare/$SOURCE_SHA...main" \
+            --jq '.merge_base_commit.sha' | grep -Fx "$SOURCE_SHA" >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          token: ${{ secrets.RELEASE_TOKEN }}
+          lfs: true
+          ref: ${{ inputs.macos_recovery_tag || github.sha }}
+        name: Checkout exact release source
+      - name: Bind the shared build toolchains
+        uses: $/.github/actions/setup-toolchains
+        with:
+          tools: "bun,node"
+      - name: Checkout trusted signing controller
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.workflow_sha }}
+          path: .controller
+      - name: Verify source and canonical artifact identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ inputs.macos_recovery_run_id || github.run_id }}
+          SOURCE_REF: ${{ inputs.macos_recovery_tag || github.sha }}
+          RECOVERY: ${{ inputs.macos_recovery_tag != '' }}
+        run: |-
+          set -euo pipefail
+          source_sha=$(git rev-parse 'HEAD^{commit}')
+          if [ "$RECOVERY" = true ]; then
+            [[ "$SOURCE_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            [[ "$SOURCE_RUN_ID" =~ ^[0-9]+$ ]]
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID" > "$RUNNER_TEMP/source-run.json"
+            jq -e --arg tag "$SOURCE_REF" --arg sha "$source_sha" '.event == "push" and .head_branch == $tag and .head_sha == $sha and .path == ".github/workflows/ci.yml"' "$RUNNER_TEMP/source-run.json" >/dev/null
+            gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID/attempts/1/jobs?per_page=100" --slurp | jq '{jobs:[.[].jobs[]]}' > "$RUNNER_TEMP/source-jobs.json"
+            jq -e -f .controller/scripts/ci-release-source-jobs.jq "$RUNNER_TEMP/source-jobs.json" >/dev/null
+          else
+            test "$SOURCE_REF" = "$GITHUB_SHA"
+            test "$SOURCE_RUN_ID" = "$GITHUB_RUN_ID"
+          fi
+          printf 'SOURCE_SHA=%s\n' "$source_sha" >> "$GITHUB_ENV"
+      - name: Set up selected Bun
+        uses: $/.github/actions/setup-bun
+        id: setup-bun
+        continue-on-error: true
+        with:
+          no-cache: true
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: Retry Bun setup on failure
+        if: (runner.environment != 'self-hosted' || runner.os != 'Linux') && steps.setup-bun.outcome == 'failure'
+        shell: bash
+        run: |
+          python3 scripts/install_selected_toolchain.py bun --selection "$XCSH_TOOLCHAIN_SELECTION" --root "$RUNNER_TEMP/xcsh-tool-installations.noindex" --github-path "$GITHUB_PATH"
+      - name: Cache bun dependencies
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ env.BUN_VERSION }}-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
+      - name: Install dependencies
+        run: bash scripts/ci-bun-install.sh
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: "true"
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Download canonical documentation index
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: documentation-index-${{ env.SOURCE_SHA }}
+          path: packages/coding-agent/src/internal-urls/.documentation-generated
+          run-id: ${{ inputs.macos_recovery_run_id || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Download canonical Terraform documentation index
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: terraform-documentation-index-${{ env.SOURCE_SHA }}
+          path: packages/coding-agent/src/internal-urls/.documentation-generated/terraform
+          run-id: ${{ inputs.macos_recovery_run_id || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Download macOS native addons
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pi-natives-darwin-${{ inputs.release_arch }}*
+          path: packages/natives/native
+          merge-multiple: true
+          run-id: ${{ inputs.macos_recovery_run_id || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Import Code Signing Certificate
+        env:
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_INSTALLER_CERTIFICATE_BASE64: ${{ secrets.APPLE_INSTALLER_CERTIFICATE_BASE64 }}
+          APPLE_INSTALLER_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_INSTALLER_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          KEYCHAIN_PATH="$RUNNER_TEMP/signing.keychain-db"
+          security list-keychains -d user > "$RUNNER_TEMP/signing-previous-search-list"
+          security default-keychain -d user > "$RUNNER_TEMP/signing-previous-default" 2>/dev/null || true
+          KEYCHAIN_PASSWORD=$(openssl rand -base64 32)
+          echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+          echo "::add-mask::$KEYCHAIN_PASSWORD"
+          echo "KEYCHAIN_PASSWORD=$KEYCHAIN_PASSWORD" >> "$GITHUB_ENV"
+
+          echo "$APPLE_CERTIFICATE_BASE64" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+
+          sh .controller/scripts/verify-pkcs12.sh "$RUNNER_TEMP/certificate.p12" APPLE_CERTIFICATE_PASSWORD || {
+            echo "ERROR: Invalid p12 file or wrong password"
+            exit 1
+          }
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security default-keychain -s "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+
+          security import "$RUNNER_TEMP/certificate.p12" \
+            -k "$KEYCHAIN_PATH" \
+            -P "$APPLE_CERTIFICATE_PASSWORD" \
+            -T /usr/bin/codesign \
+            -T /usr/bin/security
+
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH"
+          rm "$RUNNER_TEMP/certificate.p12"
+
+          if [ -z "$APPLE_INSTALLER_CERTIFICATE_BASE64" ] || [ -z "$APPLE_INSTALLER_CERTIFICATE_PASSWORD" ]; then
+            echo "::error::A Developer ID Installer certificate is required for the stapled macOS package"
+            exit 1
+          fi
+          echo "$APPLE_INSTALLER_CERTIFICATE_BASE64" | base64 --decode > "$RUNNER_TEMP/installer-certificate.p12"
+          sh .controller/scripts/verify-pkcs12.sh "$RUNNER_TEMP/installer-certificate.p12" \
+            APPLE_INSTALLER_CERTIFICATE_PASSWORD >/dev/null
+          security import "$RUNNER_TEMP/installer-certificate.p12" \
+            -k "$KEYCHAIN_PATH" \
+            -P "$APPLE_INSTALLER_CERTIFICATE_PASSWORD" \
+            -T /usr/bin/pkgbuild \
+            -T /usr/bin/productsign \
+            -T /usr/bin/security
+          rm "$RUNNER_TEMP/installer-certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          INSTALLER_SIGNING_IDENTITY=$(security find-identity -v "$KEYCHAIN_PATH" \
+            | grep "Developer ID Installer" | head -1 | sed 's/.*"\(.*\)".*/\1/')
+          if [ -z "$INSTALLER_SIGNING_IDENTITY" ]; then
+            echo "::error::No Developer ID Installer identity found"
+            exit 1
+          fi
+          echo "INSTALLER_SIGNING_IDENTITY=$INSTALLER_SIGNING_IDENTITY" >> "$GITHUB_ENV"
+      - name: Validate job-local notarization credentials
+        env:
+          APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: bash .controller/scripts/ci-notary-auth.sh "$KEYCHAIN_PATH" xcsh-ci-notary
+      - name: Sign and notarize native addons
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          SIGNING_IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep "Developer ID" | head -1 | sed 's/.*"\(.*\)".*/\1/')
+          if [ -z "$SIGNING_IDENTITY" ]; then
+            echo "::error::No Developer ID signing identity found for native addons"
+            exit 1
+          fi
+          if [ "$APPLE_TEAM_ID" != "97ZYL78T5F" ] || [[ "$SIGNING_IDENTITY" != *"(97ZYL78T5F)"* ]]; then
+            echo "::error::Release signing identity must use team 97ZYL78T5F"
+            exit 1
+          fi
+          shopt -s nullglob
+          NODES=(packages/natives/native/*.node)
+          if [ ${#NODES[@]} -eq 0 ]; then
+            echo "::error::No native (.node) addons found to sign in packages/natives/native"
+            exit 1
+          fi
+          echo "Signing ${#NODES[@]} native addon(s) with: $SIGNING_IDENTITY"
+          for node in "${NODES[@]}"; do
+            codesign --force --options runtime --timestamp --sign "$SIGNING_IDENTITY" "$node"
+            codesign --verify --deep --strict --verbose=2 "$node"
+          done
+          # Notarize the addon(s). A bare .node cannot be stapled, so the load relies
+          # on Gatekeeper's online notarization check (cdhash registered with Apple).
+          ZIP="$RUNNER_TEMP/natives-${RELEASE_ARCH}.zip"
+          ditto -c -k packages/natives/native "$ZIP"
+          NOTARY_OUTPUT=$(xcrun notarytool submit "$ZIP" \
+            --keychain-profile xcsh-ci-notary \
+            --keychain "$KEYCHAIN_PATH" \
+            --wait --output-format json)
+          echo "$NOTARY_OUTPUT"
+          jq -e '.status == "Accepted"' <<<"$NOTARY_OUTPUT" >/dev/null
+      - name: Verify native addons are signed + notarized
+        run: bun run ci:release:verify-native-signing
+      - name: Build macOS binary
+        env:
+          XCSH_BUILD_BRANCH: main
+          XCSH_DOCUMENTATION_INDEX_MODE: prebuilt
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          XCSH_VERTEX_OAUTH_CLIENT_ID: ${{ secrets.XCSH_VERTEX_OAUTH_CLIENT_ID }}
+          XCSH_VERTEX_OAUTH_CLIENT_SECRET: ${{ secrets.XCSH_VERTEX_OAUTH_CLIENT_SECRET }}
+        run: bun scripts/ci-release-build-binaries.ts --platform darwin --arch "$RELEASE_ARCH"
+      - name: Stage macOS native addons for release
+        run: cp packages/natives/native/*.node packages/coding-agent/binaries/
+      - name: Sign macOS Binary
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+
+          SIGNING_IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep "Developer ID" | head -1 | sed 's/.*"\(.*\)".*/\1/')
+          if [ -z "$SIGNING_IDENTITY" ]; then
+            echo "ERROR: No Developer ID signing identity found"
+            exit 1
+          fi
+          if [ "$APPLE_TEAM_ID" != "97ZYL78T5F" ] || [[ "$SIGNING_IDENTITY" != *"(97ZYL78T5F)"* ]]; then
+            echo "::error::Release signing identity must use team 97ZYL78T5F"
+            exit 1
+          fi
+          echo "Using signing identity: $SIGNING_IDENTITY"
+
+          BINARY_PATH="packages/coding-agent/binaries/xcsh-darwin-${RELEASE_ARCH}"
+          if [ -f "$BINARY_PATH" ]; then
+            file "$BINARY_PATH"
+            lipo -info "$BINARY_PATH"
+            # Sign directly over Bun's linker signature exactly once. Failure is fatal.
+            codesign --force --options runtime \
+              --entitlements scripts/entitlements.plist \
+              --sign "$SIGNING_IDENTITY" \
+              --timestamp "$BINARY_PATH"
+            codesign --verify --deep --strict --verbose=2 "$BINARY_PATH"
+
+            echo "${RELEASE_ARCH} signed successfully"
+          else
+            echo "::error::Binary not found: $BINARY_PATH"
+            exit 1
+          fi
+      - name: Notarize macOS Binary
+        run: |
+          BINARY_PATH="packages/coding-agent/binaries/xcsh-darwin-${RELEASE_ARCH}"
+          ZIP_PATH="$RUNNER_TEMP/xcsh-darwin-${RELEASE_ARCH}.zip"
+
+          ditto -c -k --keepParent "$BINARY_PATH" "$ZIP_PATH"
+
+          echo "Submitting ${RELEASE_ARCH} for notarization..."
+          echo "Xcode path: $(xcode-select -p)"
+          xcrun notarytool --version
+
+          MAX_ATTEMPTS=3
+          BACKOFF=30
+          ATTEMPT=0
+          NOTARIZE_OK=false
+
+          while [ "$ATTEMPT" -lt "$MAX_ATTEMPTS" ]; do
+            ATTEMPT=$((ATTEMPT + 1))
+            echo "Notarization attempt $ATTEMPT/$MAX_ATTEMPTS..."
+            NOTARY_EXIT=0
+            NOTARY_OUTPUT=$(xcrun notarytool submit "$ZIP_PATH" \
+              --keychain-profile xcsh-ci-notary \
+              --keychain "$KEYCHAIN_PATH" \
+              --wait 2>&1) || NOTARY_EXIT=$?
+            echo "$NOTARY_OUTPUT"
+
+            if echo "$NOTARY_OUTPUT" | grep -q "status: Accepted"; then
+              echo "  Notarization accepted for ${RELEASE_ARCH} on attempt $ATTEMPT"
+              NOTARIZE_OK=true
+              break
+            fi
+
+            echo "::warning::Notarization attempt $ATTEMPT failed (exit $NOTARY_EXIT)"
+            if [ "$ATTEMPT" -lt "$MAX_ATTEMPTS" ]; then
+              echo "  Retrying in ${BACKOFF}s..."
+              sleep "$BACKOFF"
+              BACKOFF=$((BACKOFF * 2))
+            fi
+          done
+
+          if [ "$NOTARIZE_OK" != "true" ]; then
+            echo "::error::Notarization failed for ${RELEASE_ARCH} after $MAX_ATTEMPTS attempts"
+            exit 1
+          fi
+
+          echo "All checks passed for ${RELEASE_ARCH}"
+      - name: Capture immutable macOS payload provenance
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version=$(bun -p "require('./packages/coding-agent/package.json').version")
+          fi
+          bun scripts/macos-release-provenance.ts create \
+            --arch "$RELEASE_ARCH" \
+            --version "$version" \
+            --binary "packages/coding-agent/binaries/xcsh-darwin-${RELEASE_ARCH}" \
+            --native-dir packages/coding-agent/binaries \
+            --output "packages/coding-agent/binaries/xcsh-darwin-${RELEASE_ARCH}.provenance.json"
+          bun scripts/macos-release-provenance.ts verify \
+            --manifest "packages/coding-agent/binaries/xcsh-darwin-${RELEASE_ARCH}.provenance.json" \
+            --root packages/coding-agent/binaries \
+            --layout release
+      - name: Build, sign, notarize, and staple macOS package
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version=$(bun -p "require('./packages/coding-agent/package.json').version")
+          fi
+          binary="packages/coding-agent/binaries/xcsh-darwin-${RELEASE_ARCH}"
+          pkg="packages/coding-agent/binaries/xcsh-darwin-${RELEASE_ARCH}.pkg"
+          bun scripts/ci-release-macos-pkg.ts \
+            --arch "$RELEASE_ARCH" \
+            --version "$version" \
+            --binary "$binary" \
+            --native-dir packages/natives/native \
+            --provenance "packages/coding-agent/binaries/xcsh-darwin-${RELEASE_ARCH}.provenance.json" \
+            --output "$pkg"
+
+          notary_accepted=false
+          for attempt in 1 2 3; do
+            notary_exit=0
+            notary_output=$(xcrun notarytool submit "$pkg" \
+              --keychain-profile xcsh-ci-notary \
+              --keychain "$KEYCHAIN_PATH" \
+              --wait) || notary_exit=$?
+            echo "$notary_output"
+            if [ "$notary_exit" -eq 0 ] && echo "$notary_output" | grep -q "status: Accepted"; then
+              notary_accepted=true
+              break
+            fi
+            [ "$attempt" -eq 3 ] || sleep $((attempt * 30))
+          done
+          if [ "$notary_accepted" != true ]; then
+            echo "::error::Package notarization was not accepted after 3 attempts"
+            exit 1
+          fi
+          bash .controller/scripts/ci-staple-macos-pkg.sh "$pkg"
+          pkgutil --check-signature "$pkg" | grep -q "Developer ID Installer"
+          spctl --assess --verbose=4 --type install "$pkg"
+          expanded="$RUNNER_TEMP/xcsh-pkg-expanded-${RELEASE_ARCH}"
+          pkgutil --expand-full "$pkg" "$expanded"
+          bun scripts/macos-release-provenance.ts verify \
+            --manifest "packages/coding-agent/binaries/xcsh-darwin-${RELEASE_ARCH}.provenance.json" \
+            --root "$expanded/Payload" \
+            --layout pkg
+      - name: Verify Homebrew cask Ruby receiver scopes
+        if: inputs.macos_recovery_tag == ''
+        run: |
+          ruby --version
+          bun test packages/coding-agent/test/scripts/homebrew-postflight-dsl.test.ts --max-concurrency 2
+      - name: Build signed and stapled Homebrew app distribution
+        run: bash scripts/ci-build-macos-homebrew-app.sh
+      - name: Verify signed macOS sandbox check in a direct-home live profile
+        env:
+          XCSH_TEST_SANDBOX_CHECK_BINARY: ${{ github.workspace }}/packages/coding-agent/binaries/xcsh-darwin-${{ inputs.release_arch }}
+        run: bun test packages/coding-agent/test/sandbox-check.test.ts
+      - name: Record recovery artifact binding
+        if: inputs.macos_recovery_tag != '' && inputs.release_arch == 'x64'
+        env:
+          SOURCE_REF: ${{ inputs.macos_recovery_tag || github.sha }}
+          SOURCE_RUN_ID: ${{ inputs.macos_recovery_run_id || github.run_id }}
+          CONTROLLER_SHA: ${{ github.workflow_sha }}
+        run: bun .controller/scripts/release-recovery-binding.ts create packages/coding-agent/binaries "$RUNNER_TEMP/recovery-binding.json"
+      - name: Upload recovery source receipt
+        if: inputs.macos_recovery_tag != '' && inputs.release_arch == 'x64'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-recovery-source-${{ inputs.release_arch }}
+          path: ${{ runner.temp }}/recovery-binding.json
+          if-no-files-found: error
+      - name: Upload signed macOS binary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-binaries-macos-${{ inputs.release_arch }}-signed
+          path: packages/coding-agent/binaries/*
+          if-no-files-found: error
+      - name: Restore the signing account keychain settings
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP" <<'PYTHON'
+          from pathlib import Path
+          import shlex
+          import subprocess
+          import sys
+
+          scratch = Path(sys.argv[1])
+          keychain = scratch / "signing.keychain-db"
+          search_list = scratch / "signing-previous-search-list"
+          default_keychain = scratch / "signing-previous-default"
+          certificates = [scratch / "certificate.p12", scratch / "installer-certificate.p12"]
+          try:
+              if keychain.exists():
+                  subprocess.run(["security", "delete-keychain", str(keychain)], check=True)
+              if search_list.exists():
+                  entries = shlex.split(search_list.read_text())
+                  subprocess.run(["security", "list-keychains", "-d", "user", "-s", *entries], check=True)
+              if default_keychain.exists():
+                  entries = shlex.split(default_keychain.read_text())
+                  if entries:
+                      subprocess.run(["security", "default-keychain", "-d", "user", "-s", entries[0]], check=True)
+          finally:
+              for file in [search_list, default_keychain, *certificates]:
+                  file.unlink(missing_ok=True)
+          PYTHON
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
+  sign-intel:
+    name: Sign Intel release
+    if: inputs.release_arch == 'x64'
+    environment: release
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    env:
+      RELEASE_ARCH: ${{ inputs.release_arch }}
+    steps: *signing
