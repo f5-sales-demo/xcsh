@@ -2481,6 +2481,7 @@ dependencies = [
  "cc",
  "clap",
  "dashmap",
+ "foreign-types",
  "globset",
  "grep-matcher",
  "grep-regex",
