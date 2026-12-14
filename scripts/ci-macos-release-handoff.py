@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # ruff: noqa: N999
+# pylint: disable=invalid-name
 """Bind the statically verified macOS payload to an exact release and workflow run."""
 
 import argparse
@@ -143,7 +144,8 @@ def main() -> None:
         if (
             set(entry) != {"digest", "size"}
             or not re.fullmatch(r"sha256:[0-9a-f]{64}", entry["digest"])
-            or type(entry["size"]) is not int
+            or not isinstance(entry["size"], int)
+            or isinstance(entry["size"], bool)
             or entry["size"] <= 0
         ):
             _fail(f"{name} has an invalid manifest entry")

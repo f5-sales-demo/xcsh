@@ -10,11 +10,14 @@ from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "ci-macos-release-handoff.py"
 SPEC = importlib.util.spec_from_file_location("handoff", SCRIPT)
+assert SPEC is not None
+assert SPEC.loader is not None
 HANDOFF = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(HANDOFF)
 
 
 def run_handoff(operation, manifest, tag, *extra, run="10"):
+    """Run the CLI against only the synthetic fixture."""
     return subprocess.run(  # noqa: S603
         [
             sys.executable,
@@ -33,7 +36,10 @@ def run_handoff(operation, manifest, tag, *extra, run="10"):
 
 
 class MacOSReleaseHandoffTests(unittest.TestCase):
+    """Check legacy and stapled asset handoffs."""
+
     def test_release_counts_binding_and_independent_homebrew_bytes(self):
+        """Reject changed run identity, asset count, and published bytes."""
         for tag, count in (("v25.2.3", 28), ("v26.6.2", 32)):
             with self.subTest(tag=tag), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
@@ -46,12 +52,14 @@ class MacOSReleaseHandoffTests(unittest.TestCase):
                 for name in HANDOFF.expected_assets(tag):
                     (assets / name).write_text(name)
 
-                created = run_handoff("create", manifest, tag, "--assets", assets)
-                assert created.returncode == 0, created.stderr
-                verified = json.loads(manifest.read_text())["assets"]
+                run_handoff(
+                    "create", manifest, tag, "--assets", assets
+                ).check_returncode()
                 release_assets = [
                     {"name": name, "state": "uploaded", **asset}
-                    for name, asset in verified.items()
+                    for name, asset in json.loads(manifest.read_text())[
+                        "assets"
+                    ].items()
                 ]
                 release_assets.extend({"name": f"other-{index}"} for index in range(17))
                 assert len(release_assets) == count
@@ -69,8 +77,7 @@ class MacOSReleaseHandoffTests(unittest.TestCase):
                     (published / name).write_bytes((assets / name).read_bytes())
 
                 args = ("--assets", published, "--release", release)
-                verified_cask = run_handoff("verify-homebrew", manifest, tag, *args)
-                assert verified_cask.returncode == 0, verified_cask.stderr
+                run_handoff("verify-homebrew", manifest, tag, *args).check_returncode()
                 assert (
                     run_handoff(
                         "verify-homebrew", manifest, tag, *args, run="11"
@@ -78,12 +85,12 @@ class MacOSReleaseHandoffTests(unittest.TestCase):
                     != 0
                 )
 
-                receipt["assets"].pop()
+                release_assets.pop()
                 release.write_text(json.dumps(receipt))
                 assert (
                     run_handoff("verify-homebrew", manifest, tag, *args).returncode != 0
                 )
-                receipt["assets"].append({"name": "restored"})
+                release_assets.append({"name": "restored"})
                 release.write_text(json.dumps(receipt))
                 (published / name).write_text("tampered")
                 assert (
