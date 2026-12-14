@@ -1,12 +1,12 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "c73de5ab20760a756f58804cda0f3ad9f19434bd",
-  "fingerprint": "514954ca77fbd69cafdbcba0f4a8b195ec2add4b0be25a7eb8ee16b5de31c94b",
+  "revision": "22e79a551e07eb44bf12a222aa27cdaa2af6d75c",
+  "fingerprint": "f28afad2647387dc2464c87a84a896e24b7d6ee94e4437175a4f4bd5dc64d97a",
   "counts": {
-    "total": 260,
+    "total": 261,
     "components": 113,
-    "integrations": 147
+    "integrations": 148
   },
   "audits": [
     {
@@ -33,7 +33,8 @@
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
         "packages/coding-agent/test/marketplace/recommended.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
-        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts"
+        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
+        "packages/coding-agent/test/services/ai-assistant.test.ts"
       ],
       "classification": "packages/coding-agent/src/autoresearch/dashboard.ts is individually classified as runtime-lifecycle in the extensions domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -2344,6 +2345,7 @@
         "packages/coding-agent/test/slash-commands/resource-commands-review.test.ts",
         "packages/coding-agent/test/slash-commands/route.test.ts",
         "packages/coding-agent/test/slash-commands/session.test.ts",
+        "packages/coding-agent/test/tools/xcsh-ai-assistant.test.ts",
         "packages/tui/test/select-list.test.ts"
       ],
       "classification": "packages/coding-agent/src/extensibility/slash-commands.ts is individually classified as runtime-lifecycle in the extensions domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
@@ -3024,6 +3026,7 @@
         "packages/coding-agent/test/tools/web-search-result-status.test.ts",
         "packages/coding-agent/test/tools/web-search-session.test.ts",
         "packages/coding-agent/test/tools/write-renderer.test.ts",
+        "packages/coding-agent/test/tools/xcsh-ai-assistant.test.ts",
         "packages/coding-agent/test/tools/xcsh-api-renderer.test.ts",
         "packages/coding-agent/test/tui/hyperlink.test.ts",
         "packages/coding-agent/test/update-recommendation.test.ts",
@@ -3273,6 +3276,7 @@
         "packages/coding-agent/test/searchable-select-list.test.ts",
         "packages/coding-agent/test/selector-contextual-bindings.test.ts",
         "packages/coding-agent/test/selector-frame-layout.test.ts",
+        "packages/coding-agent/test/services/ai-assistant.test.ts",
         "packages/coding-agent/test/session-manager/move-to.test.ts",
         "packages/coding-agent/test/session-observer-overlay.test.ts",
         "packages/coding-agent/test/session-provider-section.test.ts",
@@ -9252,6 +9256,7 @@
         "packages/coding-agent/test/tools/bash-skill-urls.test.ts",
         "packages/coding-agent/test/tools/chunk-mode.test.ts",
         "packages/coding-agent/test/tools/search-path-lists.test.ts",
+        "packages/coding-agent/test/tools/xcsh-ai-assistant.test.ts",
         "packages/coding-agent/test/waf-research.test.ts",
         "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/xcsh-api-tool.test.ts",
@@ -10260,7 +10265,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "2ae84793e4f0eacdee57650cc2dcf939cc80198500267bb7c511a47e449b1e67",
+      "sha256": "47bb7d83b3c2411125ca29df9e7e0b9d73d1ef2194ad1b2010e9c5051225ebd2",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -10782,7 +10787,8 @@
         "packages/coding-agent/test/title-generator.test.ts",
         "packages/coding-agent/test/tools.test.ts",
         "packages/coding-agent/test/tools/gemini-image.test.ts",
-        "packages/coding-agent/test/tools/web-search-hosted.test.ts"
+        "packages/coding-agent/test/tools/web-search-hosted.test.ts",
+        "packages/coding-agent/test/tools/xcsh-ai-assistant.test.ts"
       ],
       "classification": "packages/coding-agent/src/session/session-manager.ts is individually classified as runtime-lifecycle in the sessions domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -10809,7 +10815,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "3b7b047ff9f31abdf29aa86dfbdc69d72fdfbbb27a3679236791414e0adcb0fa",
+      "sha256": "0957af43db310bf1a4ba85ef413320e07148d37633dcc9f319ed964bc29448e1",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
@@ -10844,7 +10850,8 @@
         "packages/coding-agent/test/slash-commands/plugin-status.test.ts",
         "packages/coding-agent/test/slash-commands/reload-plugins.test.ts",
         "packages/coding-agent/test/slash-commands/route.test.ts",
-        "packages/coding-agent/test/slash-commands/session.test.ts"
+        "packages/coding-agent/test/slash-commands/session.test.ts",
+        "packages/coding-agent/test/tools/xcsh-ai-assistant.test.ts"
       ],
       "classification": "packages/coding-agent/src/slash-commands/builtin-registry.ts is individually classified as reviewed-mutation-adapter in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -11173,6 +11180,7 @@
         "packages/coding-agent/test/searchable-select-list.test.ts",
         "packages/coding-agent/test/selector-contextual-bindings.test.ts",
         "packages/coding-agent/test/selector-frame-layout.test.ts",
+        "packages/coding-agent/test/services/ai-assistant.test.ts",
         "packages/coding-agent/test/session-manager/move-to.test.ts",
         "packages/coding-agent/test/session-observer-overlay.test.ts",
         "packages/coding-agent/test/session-provider-section.test.ts",
@@ -11617,6 +11625,7 @@
         "packages/coding-agent/test/progressive-context-loading.test.ts",
         "packages/coding-agent/test/sandbox-containment.test.ts",
         "packages/coding-agent/test/sandbox-enforce.test.ts",
+        "packages/coding-agent/test/services/ai-assistant.test.ts",
         "packages/coding-agent/test/slash-command-parity-ledger.test.ts",
         "packages/coding-agent/test/slash-commands/browser.test.ts",
         "packages/coding-agent/test/title-generator.test.ts"
@@ -11999,6 +12008,7 @@
         "packages/coding-agent/test/sdk-custom-search-context.test.ts",
         "packages/coding-agent/test/sdk-model-selection.test.ts",
         "packages/coding-agent/test/searchable-select-list.test.ts",
+        "packages/coding-agent/test/services/ai-assistant.test.ts",
         "packages/coding-agent/test/session-manager/context-change.test.ts",
         "packages/coding-agent/test/session-manager/file-operations.test.ts",
         "packages/coding-agent/test/session-manager/image-sources.test.ts",
@@ -12902,7 +12912,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "261b39a083c19f3e881c1e53793734c097cc122694ccba1dcb8b0d1d728c1074",
+      "sha256": "e41370543108f47bd1c063510b39a8b46fb4e3044815f9b8e7e2f65a8863f78a",
       "exports": [
         "toolRenderers"
       ],
@@ -14132,6 +14142,20 @@
       "classification": "packages/coding-agent/src/tools/write.ts is individually classified as tool-authority-boundary in the tools domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
+      "source": "packages/coding-agent/src/tools/xcsh-ai-assistant-renderer.ts",
+      "kind": "integration",
+      "ownership": "tool-authority-boundary",
+      "domain": "tools",
+      "sha256": "bf9338b7a62778f8799afced2e8b1fd88685232e9f22ba7ff57550a9b8e1250f",
+      "exports": [
+        "xcshAIAssistantRenderer"
+      ],
+      "interactionSignals": [],
+      "persistenceSignals": [],
+      "testCandidates": [],
+      "classification": "packages/coding-agent/src/tools/xcsh-ai-assistant-renderer.ts is individually classified as tool-authority-boundary in the tools domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
       "source": "packages/coding-agent/src/tools/xcsh-api-renderer.ts",
       "kind": "integration",
       "ownership": "tool-authority-boundary",
@@ -14716,6 +14740,7 @@
         "packages/coding-agent/test/searchable-select-list.test.ts",
         "packages/coding-agent/test/selector-contextual-bindings.test.ts",
         "packages/coding-agent/test/selector-frame-layout.test.ts",
+        "packages/coding-agent/test/services/ai-assistant.test.ts",
         "packages/coding-agent/test/session-manager/move-to.test.ts",
         "packages/coding-agent/test/session-observer-overlay.test.ts",
         "packages/coding-agent/test/session-provider-section.test.ts",
@@ -15016,6 +15041,7 @@
         "packages/coding-agent/test/searchable-select-list.test.ts",
         "packages/coding-agent/test/selector-contextual-bindings.test.ts",
         "packages/coding-agent/test/selector-frame-layout.test.ts",
+        "packages/coding-agent/test/services/ai-assistant.test.ts",
         "packages/coding-agent/test/session-manager/move-to.test.ts",
         "packages/coding-agent/test/session-observer-overlay.test.ts",
         "packages/coding-agent/test/session-provider-section.test.ts",
@@ -15175,6 +15201,7 @@
         "packages/coding-agent/test/slash-commands/reload-plugins.test.ts",
         "packages/coding-agent/test/slash-commands/route.test.ts",
         "packages/coding-agent/test/slash-commands/session.test.ts",
+        "packages/coding-agent/test/tools/xcsh-ai-assistant.test.ts",
         "packages/tui/test/autocomplete.test.ts",
         "packages/tui/test/editor-autocomplete-actions.test.ts",
         "packages/tui/test/editor.test.ts"
@@ -15494,6 +15521,7 @@
         "packages/coding-agent/test/theme-schema-url.test.ts",
         "packages/coding-agent/test/tool-user-interactions.test.ts",
         "packages/coding-agent/test/tools/web-scrapers/standards.test.ts",
+        "packages/coding-agent/test/tools/xcsh-ai-assistant.test.ts",
         "packages/coding-agent/test/user-message.test.ts",
         "packages/coding-agent/test/xcsh-context-command-local.test.ts",
         "packages/coding-agent/test/xcsh-context-command.test.ts",
@@ -15961,6 +15989,7 @@
         "packages/coding-agent/test/secrets-obfuscator.test.ts",
         "packages/coding-agent/test/selector-contextual-bindings.test.ts",
         "packages/coding-agent/test/selector-frame-layout.test.ts",
+        "packages/coding-agent/test/services/ai-assistant.test.ts",
         "packages/coding-agent/test/session-manager/build-context.test.ts",
         "packages/coding-agent/test/session-manager/ephemeral-fork.test.ts",
         "packages/coding-agent/test/session-manager/file-operations.test.ts",
@@ -16047,6 +16076,7 @@
         "packages/coding-agent/test/xcsh-api-client-integration.test.ts",
         "packages/coding-agent/test/xcsh-api-client.test.ts",
         "packages/coding-agent/test/xcsh-api-tool.test.ts",
+        "packages/coding-agent/test/xcsh-context-service.test.ts",
         "packages/coding-agent/test/xcsh-context-tool.test.ts",
         "packages/coding-agent/test/xcsh-knowledge.test.ts",
         "packages/tui/test/ansi-width-invariants.test.ts",
@@ -17128,6 +17158,7 @@
         "packages/coding-agent/test/secrets-obfuscator.test.ts",
         "packages/coding-agent/test/selector-contextual-bindings.test.ts",
         "packages/coding-agent/test/selector-frame-layout.test.ts",
+        "packages/coding-agent/test/services/ai-assistant.test.ts",
         "packages/coding-agent/test/services/context-env.test.ts",
         "packages/coding-agent/test/session-context-binding.test.ts",
         "packages/coding-agent/test/session-context-foundation.int.test.ts",
@@ -17302,6 +17333,7 @@
         "packages/coding-agent/test/tools/web-search-render.test.ts",
         "packages/coding-agent/test/tools/web-search-session.test.ts",
         "packages/coding-agent/test/tools/write-renderer.test.ts",
+        "packages/coding-agent/test/tools/xcsh-ai-assistant.test.ts",
         "packages/coding-agent/test/tools/xcsh-api-renderer.test.ts",
         "packages/coding-agent/test/transcript-mouse-pty.test.ts",
         "packages/coding-agent/test/transcript-prose-readability.test.ts",
