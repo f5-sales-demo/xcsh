@@ -12,7 +12,7 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/xcsh-tool-installations.noindex/zig-*
-        key: selected-zig-noindex-${{ runner.os }}-${{ runner.arch }}-${{ env.ZIG_VERSION }}-${{ env.XCSH_TOOLCHAIN_IDENTITY }}-${{ runner.environment }}-${{ env.XCSH_TOOLCHAIN_CACHE_SCOPE || 'default' }}
+        key: selected-zig-noindex-${{ runner.os }}-${{ runner.arch }}-${{ env.ZIG_VERSION }}-${{ env.XCSH_TOOLCHAIN_IDENTITY }}${{ env.XCSH_TOOLCHAIN_CACHE_SCOPE && format('-{0}-{1}', runner.environment, env.XCSH_TOOLCHAIN_CACHE_SCOPE) || (runner.os == 'macOS' && runner.arch == 'X64' && runner.environment == 'self-hosted' && '-rosetta' || '') }}
     - name: Install selected Zig archive
       shell: bash
       run: |

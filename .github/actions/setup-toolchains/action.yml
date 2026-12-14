@@ -27,7 +27,7 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/xcsh-tool-installations.noindex/bun-*
-        key: selected-bun-noindex-${{ runner.os }}-${{ runner.arch }}-${{ steps.selection.outputs.bun }}-${{ runner.environment }}-${{ env.XCSH_TOOLCHAIN_CACHE_SCOPE || 'default' }}
+        key: selected-bun-noindex-${{ runner.os }}-${{ runner.arch }}-${{ steps.selection.outputs.bun }}${{ env.XCSH_TOOLCHAIN_CACHE_SCOPE && format('-{0}-{1}', runner.environment, env.XCSH_TOOLCHAIN_CACHE_SCOPE) || (runner.os == 'macOS' && runner.arch == 'X64' && runner.environment == 'self-hosted' && '-rosetta' || '') }}
     - name: Install selected Bun
       if: contains(inputs.tools, 'bun')
       shell: bash
@@ -48,7 +48,7 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/xcsh-tool-installations.noindex/zig-*
-        key: selected-zig-noindex-${{ runner.os }}-${{ runner.arch }}-${{ steps.selection.outputs.zig }}-${{ runner.environment }}-${{ env.XCSH_TOOLCHAIN_CACHE_SCOPE || 'default' }}
+        key: selected-zig-noindex-${{ runner.os }}-${{ runner.arch }}-${{ steps.selection.outputs.zig }}${{ env.XCSH_TOOLCHAIN_CACHE_SCOPE && format('-{0}-{1}', runner.environment, env.XCSH_TOOLCHAIN_CACHE_SCOPE) || (runner.os == 'macOS' && runner.arch == 'X64' && runner.environment == 'self-hosted' && '-rosetta' || '') }}
     - name: Install selected Zig
       if: contains(inputs.tools, 'zig')
       shell: bash
@@ -58,13 +58,13 @@ runs:
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/xcsh-tool-installations.noindex/bun-*
-        key: selected-bun-noindex-${{ runner.os }}-${{ runner.arch }}-${{ steps.selection.outputs.bun }}-${{ runner.environment }}-${{ env.XCSH_TOOLCHAIN_CACHE_SCOPE || 'default' }}
+        key: selected-bun-noindex-${{ runner.os }}-${{ runner.arch }}-${{ steps.selection.outputs.bun }}${{ env.XCSH_TOOLCHAIN_CACHE_SCOPE && format('-{0}-{1}', runner.environment, env.XCSH_TOOLCHAIN_CACHE_SCOPE) || (runner.os == 'macOS' && runner.arch == 'X64' && runner.environment == 'self-hosted' && '-rosetta' || '') }}
     - name: Cache verified zig installation
       if: contains(inputs.tools, 'zig') && steps.cache-zig.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/xcsh-tool-installations.noindex/zig-*
-        key: selected-zig-noindex-${{ runner.os }}-${{ runner.arch }}-${{ steps.selection.outputs.zig }}-${{ runner.environment }}-${{ env.XCSH_TOOLCHAIN_CACHE_SCOPE || 'default' }}
+        key: selected-zig-noindex-${{ runner.os }}-${{ runner.arch }}-${{ steps.selection.outputs.zig }}${{ env.XCSH_TOOLCHAIN_CACHE_SCOPE && format('-{0}-{1}', runner.environment, env.XCSH_TOOLCHAIN_CACHE_SCOPE) || (runner.os == 'macOS' && runner.arch == 'X64' && runner.environment == 'self-hosted' && '-rosetta' || '') }}
     - name: Set up Node
       if: contains(inputs.tools, 'node')
       uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
