@@ -58,15 +58,20 @@ def fetch_bytes(url: str) -> bytes:
             with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310 - only verified HTTPS metadata is requested.
                 return response.read()
         except urllib.error.HTTPError as error:
-            if urlsplit(url).hostname != "api.github.com" or error.code != GITHUB_RATE_LIMIT_STATUS:
+            if (
+                urlsplit(url).hostname != "api.github.com"
+                or error.code != GITHUB_RATE_LIMIT_STATUS
+            ):
                 raise
             retry_after = error.headers.get("Retry-After")
             remaining = error.headers.get("X-RateLimit-Remaining")
             message = error.read(2048).decode("utf-8", errors="replace").lower()
             error.close()
             limited = bool(
-                retry_after or remaining == "0"
-                or "rate limit" in message or "abuse detection" in message
+                retry_after
+                or remaining == "0"
+                or "rate limit" in message
+                or "abuse detection" in message
             )
             if not limited or attempt + 1 == MAX_REQUEST_ATTEMPTS:
                 raise
