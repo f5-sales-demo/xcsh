@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "0a5703ceb599af7ce6cbbb2788230a68de5c3b29",
+  "revision": "1b74671c691ecbacccf2016b22debf40f5676792",
   "fingerprint": "0deeed7f8c6f09a5eaaebbb9e2f0f3c46590722f2fa270e23eca872d1025a33c",
   "counts": {
     "total": 261,
@@ -18550,6 +18550,7 @@
         "packages/coding-agent/test/task/task-renderer.test.ts",
         "packages/coding-agent/test/terminal-capture.test.ts",
         "packages/coding-agent/test/terminal-restart-pty.test.ts",
+        "packages/coding-agent/test/terraform-snapshot-download.test.ts",
         "packages/coding-agent/test/theme-auto-detection.test.ts",
         "packages/coding-agent/test/theme-force-slot.test.ts",
         "packages/coding-agent/test/tools/ast-edit.test.ts",

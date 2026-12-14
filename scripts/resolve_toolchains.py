@@ -127,55 +127,47 @@ def resolve_rust(fetch: Callable[[str], bytes]) -> tuple[str, str, str, dict[str
     return rust, expected_digest, rustup, rustup_assets
 
 
-NEXTEST_RELEASE_PAGE_SIZE = 100
-MAX_NEXTEST_RELEASE_PAGES = 10
-
-
 def resolve_nextest(fetch: Callable[[str], bytes]) -> tuple[str, dict[str, Any]]:
-    """Select the latest stable cargo-nextest release from its mixed inventory."""
-    nextest_release: dict[str, Any] | None = None
-    for page in range(1, MAX_NEXTEST_RELEASE_PAGES + 1):
-        url = (
-            "https://api.github.com/repos/nextest-rs/nextest/releases"
-            f"?per_page={NEXTEST_RELEASE_PAGE_SIZE}&page={page}"
-        )
-        releases = json.loads(fetch(url))
-        if not isinstance(releases, list):
-            msg = "Nextest release inventory is invalid"
-            raise TypeError(msg)
+    """Select the stable Cargo Nextest CLI release and its verified archives."""
+    endpoint = "https://api.github.com/repos/nextest-rs/nextest/releases"
+    page_size = 30
+    selected = None
+    for page in range(1, 101):
+        releases = json.loads(fetch(f"{endpoint}?per_page={page_size}&page={page}"))
         candidates = [
-            release
+            (match.group(1), release)
             for release in releases
-            if isinstance(release, dict)
-            and isinstance(release.get("tag_name"), str)
-            and release["tag_name"].startswith("cargo-nextest-")
-            and STABLE.fullmatch(release["tag_name"].removeprefix("cargo-nextest-"))
-            and release.get("draft") is False
-            and release.get("prerelease") is False
+            if not (release.get("draft") or release.get("prerelease"))
+            and (
+                match := re.fullmatch(
+                    r"cargo-nextest-(\d+\.\d+\.\d+)", release["tag_name"]
+                )
+            )
         ]
         if candidates:
-            nextest_release = max(
-                candidates,
-                key=lambda release: stable_version(
-                    release["tag_name"].removeprefix("cargo-nextest-")
-                ),
-            )
+            selected = max(candidates, key=lambda item: stable_version(item[0]))
             break
-        if len(releases) < NEXTEST_RELEASE_PAGE_SIZE:
+        if len(releases) < page_size:
             break
-    if nextest_release is None:
-        msg = "No stable cargo-nextest release found in bounded inventory"
+    if selected is None:
+        msg = "No stable Cargo Nextest CLI release found"
         raise ValueError(msg)
-    nextest = nextest_release["tag_name"].removeprefix("cargo-nextest-")
+
+    nextest, release = selected
     nextest_assets = {
         asset["name"]: {
             "url": asset["browser_download_url"],
             "sha256": asset["digest"][7:],
         }
-        for asset in nextest_release["assets"]
-        if asset.get("digest", "").startswith("sha256:")
+        for asset in release["assets"]
+        if asset["name"].startswith(f"cargo-nextest-{nextest}-")
         and asset["name"].endswith((".zip", ".tar.gz"))
+        and re.fullmatch(r"sha256:[0-9a-f]{64}", asset.get("digest") or "")
+        and asset.get("browser_download_url", "").startswith("https://")
     }
+    if not nextest_assets:
+        msg = f"No verified Cargo Nextest CLI archives for {nextest}"
+        raise ValueError(msg)
     return nextest, nextest_assets
 
 

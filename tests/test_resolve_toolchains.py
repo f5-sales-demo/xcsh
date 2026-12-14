@@ -125,56 +125,9 @@ class ToolchainSelectionTests(unittest.TestCase):
         self.assertEqual(opened.call_count, 1)
         slept.assert_not_called()
 
-    def test_nextest_selects_stable_cargo_release_from_mixed_inventory(self):
-        releases = [
-            {
-                "tag_name": "nextest-metadata-0.15.3",
-                "draft": False,
-                "prerelease": False,
-                "assets": [],
-            },
-            {
-                "tag_name": "cargo-nextest-0.9.153-b.1",
-                "draft": False,
-                "prerelease": True,
-                "assets": [],
-            },
-            {
-                "tag_name": "cargo-nextest-0.9.152",
-                "draft": False,
-                "prerelease": False,
-                "assets": [
-                    {
-                        "name": "cargo-nextest-linux.tar.gz",
-                        "digest": "sha256:" + "a" * 64,
-                        "browser_download_url": "https://example.test/cargo-nextest-linux.tar.gz",
-                    }
-                ],
-            },
-            {
-                "tag_name": "cargo-nextest-0.9.151",
-                "draft": False,
-                "prerelease": False,
-                "assets": [],
-            },
-        ]
-        calls = []
-
-        def fetch(url):
-            calls.append(url)
-            return json.dumps(releases).encode()
-
-        version, assets = MODULE.resolve_nextest(fetch)
-        self.assertEqual(version, "0.9.152")
-        self.assertIn("cargo-nextest-linux.tar.gz", assets)
-        self.assertEqual(
-            calls,
-            [
-                "https://api.github.com/repos/nextest-rs/nextest/releases?per_page=100&page=1"
-            ],
-        )
-
     def test_nextest_searches_a_second_page_when_metadata_fills_the_first(self):
+        tag = "cargo-nextest-0.9.152"
+        archive = tag + "-x86_64-unknown-linux-gnu.tar.gz"
         urls = []
 
         def fetch(url):
@@ -182,28 +135,29 @@ class ToolchainSelectionTests(unittest.TestCase):
             if url.endswith("page=1"):
                 return json.dumps(
                     [
-                        {
-                            "tag_name": f"nextest-metadata-0.15.{index}",
-                            "draft": False,
-                            "prerelease": False,
-                            "assets": [],
-                        }
-                        for index in range(100)
+                        {"tag_name": f"nextest-metadata-0.15.{index}", "assets": []}
+                        for index in range(30)
                     ]
                 ).encode()
             return json.dumps(
                 [
                     {
-                        "tag_name": "cargo-nextest-0.9.152",
-                        "draft": False,
-                        "prerelease": False,
-                        "assets": [],
+                        "tag_name": tag,
+                        "assets": [
+                            {
+                                "name": archive,
+                                "browser_download_url": "https://example.test/"
+                                + archive,
+                                "digest": "sha256:" + "a" * 64,
+                            }
+                        ],
                     }
                 ]
             ).encode()
 
-        version, _assets = MODULE.resolve_nextest(fetch)
+        version, assets = MODULE.resolve_nextest(fetch)
         self.assertEqual(version, "0.9.152")
+        self.assertIn(archive, assets)
         self.assertEqual(len(urls), 2)
 
     def test_latest_stable_excludes_prereleases(self):
@@ -222,6 +176,45 @@ class ToolchainSelectionTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             MODULE.stable_version("1.100.0-nightly")
+
+    def test_nextest_selects_the_latest_stable_cli_from_mixed_releases(self):
+        tag = "cargo-nextest-0.9.152"
+        archive = tag + "-x86_64-unknown-linux-gnu.tar.gz"
+        url = f"https://github.com/nextest-rs/nextest/releases/download/{tag}/{archive}"
+        releases = [
+            {"tag_name": "nextest-metadata-0.15.2", "assets": []},
+            {"tag_name": "nextest-runner-0.130.0", "assets": []},
+            {"tag_name": "cargo-nextest-0.9.153-b.1", "prerelease": True},
+            {"tag_name": "cargo-nextest-0.9.153", "draft": True},
+            {"tag_name": "cargo-nextest-0.9.151", "assets": []},
+            {
+                "tag_name": tag,
+                "assets": [
+                    {
+                        "name": archive,
+                        "browser_download_url": url,
+                        "digest": "sha256:" + "a" * 64,
+                    },
+                    {"name": archive + ".sha256", "digest": "sha256:" + "b" * 64},
+                    {"name": "other.tar.gz", "digest": "sha256:" + "c" * 64},
+                    {"name": tag + "-invalid.zip", "digest": "sha256:invalid"},
+                ],
+            },
+        ]
+
+        fetch = MagicMock(return_value=json.dumps(releases).encode())
+        self.assertEqual(
+            MODULE.resolve_nextest(fetch),
+            ("0.9.152", {archive: {"url": url, "sha256": "a" * 64}}),
+        )
+        fetch.assert_called_once_with(
+            "https://api.github.com/repos/nextest-rs/nextest/releases?per_page=30&page=1"
+        )
+
+    def test_nextest_rejects_an_inventory_without_a_stable_cli(self):
+        fetch = MagicMock(return_value=b'[{"tag_name":"nextest-metadata-0.15.2"}]')
+        with self.assertRaisesRegex(ValueError, "No stable Cargo Nextest CLI release"):
+            MODULE.resolve_nextest(fetch)
 
     def test_malformed_rustup_manifest_is_rejected(self):
         manifest = b'[pkg.rust]\nversion = "1.100.1 (stable)"\n'
