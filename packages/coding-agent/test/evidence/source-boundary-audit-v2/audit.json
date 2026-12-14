@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "22e79a551e07eb44bf12a222aa27cdaa2af6d75c",
-  "fingerprint": "f28afad2647387dc2464c87a84a896e24b7d6ee94e4437175a4f4bd5dc64d97a",
+  "revision": "8ebc936ffb3d55fd774f536ddfb9bfe22bce6e9b",
+  "fingerprint": "b10757144f22c1ec41d42f7ba2c07517811ef44b51cd0b556fb6de58007f12a9",
   "counts": {
     "total": 261,
     "components": 113,
@@ -713,6 +713,7 @@
         "packages/coding-agent/test/tools/submit-result.test.ts",
         "packages/coding-agent/test/tools/task-template.test.ts",
         "packages/coding-agent/test/tools/web-search-location.test.ts",
+        "packages/coding-agent/test/tools/web-search-session.test.ts",
         "packages/coding-agent/test/tools/web-search-tavily.test.ts",
         "packages/coding-agent/test/transcript-mouse-pty.test.ts",
         "packages/coding-agent/test/transcript-prose-readability.test.ts",
@@ -14861,7 +14862,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "tools",
-      "sha256": "92b87a404adb3af58ba2bdb5847cb6e34d5af22f8b8d0d0b76d5da04d5c2c439",
+      "sha256": "48f7bf864a8d1d65c649f5c798f45c9dc9563265cdf4819ee146561272685bbc",
       "exports": [
         "SearchRenderDetails",
         "renderSearchCall",
