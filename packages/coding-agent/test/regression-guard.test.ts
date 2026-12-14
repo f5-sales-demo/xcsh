@@ -18,6 +18,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { SETTINGS_SCHEMA } from "../src/config/settings-schema";
 import { STATUS_LINE_PRESETS } from "../src/modes/components/status-line/presets";
+import { readMacosSigningWorkflow } from "./helpers/macos-signing-workflow";
 
 // ─── Settings Schema Defaults ─────────────────────────────────────────────
 
@@ -483,10 +484,12 @@ describe("CI verifies the published no-sudo Homebrew cask end to end", () => {
 	it("runs on Apple silicon and Intel macOS after the Homebrew tap update", async () => {
 		const job = await loadVerifyHomebrewJob();
 		expect(job).toContain("needs: [update-homebrew]");
-		// biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
-		expect(job).toContain("runs-on: ${{ matrix.os }}");
 		expect(job).toMatch(/\bos: xcode-27\s*\n\s*arch: arm64\b/);
 		expect(job).toMatch(/\bos: macos-26-intel\s*\n\s*arch: x64\b/);
+		expect(job).toMatch(/runs-on:[\s\S]*matrix\.os == 'xcode-27'[\s\S]*'xcsh-imac-arm64' \|\| matrix\.os/);
+		expect(job).toContain("github.repository == 'f5-sales-demo/xcsh'");
+		expect(job).toContain("runner.environment == 'self-hosted'");
+		expect(job).toContain("bash scripts/ci-verify-isolated-homebrew.sh");
 	});
 
 	it("runs the cask UAT under a standard account", async () => {
@@ -564,7 +567,8 @@ describe("release artifacts run the sandbox matrix before and after publication"
 
 	it("checks the compiled Linux and signed macOS executables", async () => {
 		const linux = await loadJob("build-release");
-		const macos = await loadJob("build-sign-macos");
+		const ci = await fs.readFile(path.join(import.meta.dir, "../../../.github/workflows/ci.yml"), "utf8");
+		const macos = readMacosSigningWorkflow(ci);
 		expect(linux).toContain("Verify baked LLVM Mach-O inspection tools");
 		expect(linux).not.toContain("apt-get install --yes --no-install-recommends llvm");
 		expect(linux).not.toContain("archive.ubuntu.com/ubuntu/pool/universe/l/llvm-toolchain-18");
@@ -572,11 +576,11 @@ describe("release artifacts run the sandbox matrix before and after publication"
 		expect(linux).toContain("packages/coding-agent/binaries/xcsh-linux-x64");
 		expect(linux).toContain("bun test packages/coding-agent/test/sandbox-check.test.ts");
 		// biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
-		expect(macos).toContain("packages/coding-agent/binaries/xcsh-darwin-${{ matrix.arch }}");
+		expect(macos).toContain("packages/coding-agent/binaries/xcsh-darwin-${{ inputs.release_arch }}");
 		expect(macos).toContain("bun test packages/coding-agent/test/sandbox-check.test.ts");
-		expect(macos.indexOf("Notarize macOS Binary")).toBeLessThan(
-			macos.indexOf("Verify signed macOS sandbox check in a direct-home live profile"),
-		);
+		const notarize = macos.indexOf("Notarize macOS Binary");
+		expect(notarize).toBeGreaterThanOrEqual(0);
+		expect(notarize).toBeLessThan(macos.indexOf("Verify signed macOS sandbox check in a direct-home live profile"));
 	});
 
 	it("checks the globally installed npm executable", async () => {
@@ -597,9 +601,7 @@ describe("release artifacts run the sandbox matrix before and after publication"
 describe("macOS pkg release contract", () => {
 	it("signs, notarizes, staples, validates, and publishes each package", async () => {
 		const workflow = await fs.readFile(path.join(import.meta.dir, "../../../.github/workflows/ci.yml"), "utf8");
-		const match = workflow.match(/\n {2}build-sign-macos:\n[\s\S]*?(?=\n {2}create-release:\n)/);
-		expect(match).not.toBeNull();
-		const job = match?.[0] ?? "";
+		const job = readMacosSigningWorkflow(workflow);
 
 		expect(job).toContain("APPLE_INSTALLER_CERTIFICATE_BASE64");
 		expect(job).toContain("Developer ID Installer");
@@ -611,13 +613,16 @@ describe("macOS pkg release contract", () => {
 
 	it("forbids release signature repair and soft verification", async () => {
 		const workflow = await fs.readFile(path.join(import.meta.dir, "../../../.github/workflows/ci.yml"), "utf8");
+		const signing = readMacosSigningWorkflow(workflow);
 		const entitlements = await fs.readFile(path.join(import.meta.dir, "../../../scripts/entitlements.plist"), "utf8");
-		expect(workflow).not.toContain("codesign --remove-signature");
-		expect(workflow).not.toMatch(/codesign[^\n]*\|\| true/);
-		expect(workflow).not.toMatch(/codesign[^\n]*--sign\s+-/);
-		expect(workflow).not.toMatch(/stapler staple "$BINARY_PATH"/);
-		expect(workflow).toContain("macos-release-provenance.ts create");
-		expect(workflow).toContain("macos-release-provenance.ts verify");
+		for (const source of [workflow, signing]) {
+			expect(source).not.toContain("codesign --remove-signature");
+			expect(source).not.toMatch(/codesign[^\n]*\|\| true/);
+			expect(source).not.toMatch(/codesign[^\n]*--sign\s+-/);
+			expect(source).not.toContain('stapler staple "$BINARY_PATH"');
+		}
+		expect(signing).toContain("macos-release-provenance.ts create");
+		expect(signing).toContain("macos-release-provenance.ts verify");
 		expect(entitlements).not.toContain("disable-library-validation");
 		expect(entitlements.match(/<key>/g)?.length).toBe(2);
 	});
