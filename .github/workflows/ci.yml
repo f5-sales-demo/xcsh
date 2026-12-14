@@ -1059,13 +1059,25 @@ jobs:
             arch: x64
           - os: xcode-27
             arch: arm64
-    runs-on: ${{ matrix.os }}
+    runs-on: >-
+      ${{ matrix.os == 'xcode-27' &&
+          github.repository == 'f5-sales-demo/xcsh' &&
+          ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+           startsWith(github.ref, 'refs/tags/v')) &&
+          'xcsh-imac-arm64' || matrix.os }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Verify the cask in an isolated Homebrew installation
+        if: runner.environment == 'self-hosted'
+        env:
+          EXPECTED_VERSION: ${{ github.ref_name }}
+          RELEASE_ARCH: ${{ matrix.arch }}
+        run: bash scripts/ci-verify-isolated-homebrew.sh
       - name: Prepare writable Homebrew for a standard account
+        if: runner.environment != 'self-hosted'
         env:
           UAT_USER: xcsh-uat
         run: |
@@ -1088,6 +1100,7 @@ jobs:
             echo "UAT_BREW_PREFIX=$brew_prefix"
           } >> "$GITHUB_ENV"
       - name: Install, upgrade, and uninstall the published cask without sudo
+        if: runner.environment != 'self-hosted'
         env:
           EXPECTED_VERSION: ${{ github.ref_name }}
           RELEASE_ARCH: ${{ matrix.arch }}
@@ -1117,7 +1130,7 @@ jobs:
           done
           sudo chown -R "$(id -u):$(id -g)" "$public_root"
       - name: Upload sanitized installed-agent receipts and encrypted captures
-        if: always() && env.UAT_HOME != ''
+        if: always() && (env.UAT_HOME != '' || env.XCSH_UAT_HAS_EVIDENCE == '1')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installed-agent-homebrew-${{ matrix.arch }}
