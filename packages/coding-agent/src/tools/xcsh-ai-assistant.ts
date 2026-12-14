@@ -12,7 +12,7 @@ export class XcshAIAssistantTool implements AgentTool<typeof schema> {
 	readonly name = "xcsh_ai_assistant";
 	readonly label = "F5 XC AI Assistant";
 	readonly description =
-		"Ask the F5 Distributed Cloud AI Assistant about WAAP requests, security events, MCN site posture, or supported XC documentation. Use for explicit assistant requests and relevant XC questions. Uses the active /context tenant and namespace. Read-only: never executes suggested actions. Pass the user's question as written; do not guess an API limit.";
+		"Ask the F5 Distributed Cloud AI Assistant about WAAP requests, security events, MCN site posture, or supported XC documentation. Use for explicit assistant requests and relevant XC questions. Read-only: never executes suggested actions. Pass only the human's natural question with resource names, IDs, and time ranges as given. The harness supplies the active context and namespace, selects prior turn context, validates the request, and interprets the response. Do not compose API JSON or prior turns; do not guess an API limit.";
 	readonly parameters = schema;
 	readonly strict = false;
 	readonly concurrency = "exclusive";

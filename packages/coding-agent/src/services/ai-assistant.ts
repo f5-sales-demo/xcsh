@@ -151,6 +151,18 @@ function semanticError(value: unknown): boolean {
 	return Object.values(object).some(semanticError);
 }
 
+// Keep delegation wording out of the platform query even when a coding model passes it through.
+const ASSISTANT_DELEGATION =
+	/^(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?ask\s+(?:the\s+)?(?:f5\s+(?:xc|distributed cloud)\s+)?ai\s+assistant(?:\s+(?:to|about))?\s*[:,-]?\s*/i;
+const TOOL_DELEGATION =
+	/^(?:please\s+)?use\s+xcsh_ai_assistant\s+to\s+answer(?:\s+this\s+(?:f5\s+xc\s+)?question)?\s*[:,-]?\s*/i;
+
+function humanQuestion(input: string): string {
+	const trimmed = input.trim();
+	const prefix = trimmed.match(ASSISTANT_DELEGATION) ?? trimmed.match(TOOL_DELEGATION);
+	return prefix ? trimmed.slice(prefix[0].length).trim() : trimmed;
+}
+
 // The API has only current_query. Prior text can change how it classifies an independent question.
 const EXPLICIT_RESOURCE_ID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
 const REFERENTIAL_FOLLOW_UP = /\b(?:it|its|that|those|this|these|them|they|their|above)\b/i;
@@ -230,15 +242,17 @@ export class AIAssistantConversation {
 		if (new TextEncoder().encode(question).length > MAX_QUESTION_BYTES) {
 			throw new Error(`Question exceeds xcsh's ${MAX_QUESTION_BYTES}-byte safety limit; it was not sent.`);
 		}
+		const normalizedQuestion = humanQuestion(question);
+		if (!normalizedQuestion) throw new Error("Enter a question for the AI Assistant.");
 		const initial = context.getStatus();
 		const scope = scopeKey(initial);
 		this.syncContext(initial);
 		const client = context.getActiveApiClient();
 		if (!client) throw new Error("The active context has no API credential.");
-		let submitted = question;
+		let submitted = normalizedQuestion;
 		let priorExchangeIncluded = false;
-		if (this.#prior && refersToPriorExchange(question)) {
-			const candidate = `Previous question: ${this.#prior.question}\nPrevious answer excerpt: ${this.#prior.answer}\nCurrent question: ${question}`;
+		if (this.#prior && refersToPriorExchange(normalizedQuestion)) {
+			const candidate = `Previous question: ${this.#prior.question}\nPrevious answer excerpt: ${this.#prior.answer}\nCurrent question: ${normalizedQuestion}`;
 			if (new TextEncoder().encode(candidate).length <= MAX_QUESTION_BYTES) {
 				submitted = candidate;
 				priorExchangeIncluded = true;
@@ -292,7 +306,8 @@ export class AIAssistantConversation {
 			detail,
 		};
 		this.#lastResult = result;
-		if (!result.isError) this.#prior = { question, answer: answer.slice(0, MAX_PRIOR_ANSWER_CHARS) };
+		if (!result.isError)
+			this.#prior = { question: normalizedQuestion, answer: answer.slice(0, MAX_PRIOR_ANSWER_CHARS) };
 		return result;
 	}
 }

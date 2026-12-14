@@ -37,7 +37,12 @@ describe("AI Assistant entry points", () => {
 		} as never);
 		const result = await tool.execute("call-1", { question: "Lab question" });
 		expect(result.content[0]).toEqual({ type: "text", text: expect.stringContaining("Lab answer") });
-		expect(f.calls).toEqual([{ current_query: "Lab question", namespace: "example-lab" }]);
+		const question = "Explain request 00000000-0000-4000-8000-f44fac7dd7bf.";
+		await tool.execute("call-2", { question: `Please ask the F5 XC AI Assistant: ${question}` });
+		expect(f.calls).toEqual([
+			{ current_query: "Lab question", namespace: "example-lab" },
+			{ current_query: question, namespace: "example-lab" },
+		]);
 	});
 
 	test("the slash command asks directly and reset clears the same conversation", async () => {

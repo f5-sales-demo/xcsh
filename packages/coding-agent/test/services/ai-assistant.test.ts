@@ -98,6 +98,45 @@ describe("F5 XC AI Assistant conversation", () => {
 		}
 	});
 
+	test("turns a natural-language assistant request into an exact standalone question", async () => {
+		const f = fixture();
+		const conversation = new AIAssistantConversation();
+		await conversation.ask(f.context, "Show blocked requests for load balancer example-lb in namespace example-lab.");
+		const question = "Explain request 00000000-0000-4000-8000-f44fac7dd7bf.";
+		const result = await conversation.ask(f.context, `Please ask the F5 XC AI Assistant: ${question}`);
+		expect((f.calls.at(-1)!.body as { current_query: string }).current_query).toBe(question);
+		expect(result.priorExchangeIncluded).toBe(false);
+	});
+
+	test("qualifies a delegated follow-up and rejects a request without a question", async () => {
+		const f = fixture();
+		const conversation = new AIAssistantConversation();
+		await conversation.ask(f.context, "Explain security event 00000000-0000-4000-8000-f44fac7dd7bf.");
+		const result = await conversation.ask(
+			f.context,
+			"Please ask the F5 XC AI Assistant: What action was taken for that event?",
+		);
+		const submitted = (f.calls.at(-1)!.body as { current_query: string }).current_query;
+		expect(submitted).toContain("Current question: What action was taken for that event?");
+		expect(submitted).not.toContain("Please ask the F5 XC AI Assistant");
+		expect(result.priorExchangeIncluded).toBe(true);
+		await expect(conversation.ask(f.context, "Ask the F5 XC AI Assistant:")).rejects.toThrow("question");
+		expect(f.calls).toHaveLength(2);
+	});
+
+	test("removes tool delegation wording before deciding whether a question is a follow-up", async () => {
+		const f = fixture();
+		const conversation = new AIAssistantConversation();
+		await conversation.ask(f.context, "Show blocked requests for load balancer example-lb in namespace example-lab.");
+		const question = "How do I investigate HTTP request logs?";
+		const result = await conversation.ask(
+			f.context,
+			`Use xcsh_ai_assistant to answer this F5 XC question: ${question}`,
+		);
+		expect((f.calls.at(-1)!.body as { current_query: string }).current_query).toBe(question);
+		expect(result.priorExchangeIncluded).toBe(false);
+	});
+
 	test("rejects absent or changing context before or after the POST", async () => {
 		const f = fixture();
 		const conversation = new AIAssistantConversation();

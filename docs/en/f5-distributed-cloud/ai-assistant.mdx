@@ -6,18 +6,28 @@ sidebar:
   label: "AI Assistant"
 ---
 
-Select a connected [context and namespace](/xcsh/en/f5-distributed-cloud/contexts-namespaces/) before asking. The AI Assistant uses that tenant's saved credential and the active namespace.
+Start with a connected [context and namespace](/xcsh/en/f5-distributed-cloud/contexts-namespaces/). xcsh uses its saved credential and active namespace; you do not need to write an API request or repeat the namespace in every question.
 
 ## Ask a question
+
+Ask in your own words. For example:
+
+```text
+Ask the F5 XC AI Assistant: How do I investigate HTTP request logs?
+Show blocked POST requests for example-lb in namespace example for the last 24 hours.
+What is the MCN site posture of example-site in namespace example?
+```
+
+xcsh routes explicit assistant requests and relevant read-only WAAP or MCN questions to `xcsh_ai_assistant`. The harness checks the active context and question, removes delegation wording such as "Ask the F5 XC AI Assistant:", and sends one read-only query with the active namespace. It shows the answer, query ID, available links, and suggested follow-ups. Suggested actions are information; xcsh does not perform them as part of an assistant query.
+
+You can also ask directly with `/ai-assistant`:
 
 ```text
 /ai-assistant How do I investigate HTTP request logs?
 /ai-assistant Show blocked requests for example-lb in namespace example for the last 24 hours.
 ```
 
-Enter `/ai-assistant` alone to start a question in the editor. In ordinary chat, you can also ask xcsh to use the F5 XC AI Assistant for a WAAP request or security event explanation, a security event filter, MCN site posture, or supported platform guidance. The `xcsh_ai_assistant` tool handles that request.
-
-The response shows the answer, query ID, available links, and suggested follow-ups. Use `/ai-assistant details` to inspect redacted structured detail or expand the tool result in the TUI. Suggested actions are information; xcsh does not perform them as part of an assistant query.
+Enter `/ai-assistant` alone to start a question in the editor. Use `/ai-assistant details` to inspect redacted structured detail or expand the tool result in the TUI.
 
 ## Follow up or start over
 
