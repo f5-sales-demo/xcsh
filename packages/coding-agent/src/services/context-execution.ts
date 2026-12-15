@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { resolveF5Environment } from "./effective-f5-config";
 import { type ConnectedAccountLookup, discoverConnectedAccount } from "./xcsh-connected-account";
+import type { DelegatedTenant } from "./xcsh-delegated-access";
 import { XCSH_API_TOKEN, XCSH_API_URL, XCSH_CONTEXT_NAME } from "./xcsh-env";
 
 export interface ContextExecutionSnapshot {
@@ -9,10 +10,12 @@ export interface ContextExecutionSnapshot {
 	readonly source: "local" | "global";
 	readonly authority: "context" | "environment";
 	readonly scimBinding?: string;
+	readonly delegatedTenant?: DelegatedTenant;
 }
 
 const execution = new AsyncLocalStorage<ContextExecutionSnapshot>();
 const scimBindings = new WeakMap<object, string>();
+const delegatedTenants = new WeakMap<object, { tenant: DelegatedTenant; apiBase: string }>();
 const activeAccounts = new WeakMap<object, ConnectedAccountLookup>();
 const admittedAccounts = new WeakMap<ContextExecutionSnapshot, ConnectedAccountLookup>();
 
@@ -36,7 +39,7 @@ export function refreshConnectedAccount(
 		return;
 	previous?.controller.abort();
 	activeAccounts.delete(settings);
-	if (!apiBase || !apiToken || !contextName) return;
+	if (!apiBase || !apiToken || !contextName || delegatedTenants.has(settings)) return;
 	const controller = new AbortController();
 	activeAccounts.set(settings, {
 		apiBase,
@@ -56,6 +59,11 @@ export function connectedAccountForExecution(
 }
 
 let settingsProvider: (() => Parameters<typeof captureContextExecution>[0] | undefined) | undefined;
+
+export function setContextExecutionDelegatedTenant(settings: object, apiBase: string, tenant?: DelegatedTenant): void {
+	if (tenant) delegatedTenants.set(settings, { tenant: Object.freeze({ ...tenant }), apiBase });
+	else delegatedTenants.delete(settings);
+}
 
 export function setContextExecutionScimBinding(settings: object, revision: string | undefined): void {
 	if (revision) scimBindings.set(settings, revision);
@@ -87,8 +95,11 @@ export function captureContextExecution(settings: {
 		(settings.get("bash.environment") ?? {}) as Record<string, string>,
 		authority,
 	);
+	const delegated = authority === "context" ? delegatedTenants.get(settings) : undefined;
+	if (delegated) environment[XCSH_API_URL] = delegated.apiBase;
 	const snapshot: ContextExecutionSnapshot = Object.freeze({
 		authority,
+		...(delegated ? { delegatedTenant: delegated.tenant } : {}),
 		source: settings.get("xcsh.contextSource") === "local" ? "local" : "global",
 		environment: Object.freeze(environment),
 		sensitiveKeys: Object.freeze([...((settings.get("xcsh.sensitiveKeys") as string[]) ?? [])]),
@@ -110,11 +121,15 @@ export function runWithContextExecution<T>(snapshot: ContextExecutionSnapshot, a
 	return execution.run(snapshot, action);
 }
 
+export function resolveContextExecution(): ContextExecutionSnapshot | undefined {
+	const settings = settingsProvider?.();
+	return execution.getStore() ?? (settings ? captureContextExecution(settings) : undefined);
+}
+
 /** Credentials resolve from the admitted turn when present, including absent values. */
 export function executionEnvironmentValue(key: string): string | undefined {
-	if (execution.getStore()) return execution.getStore()!.environment[key];
-	const settings = settingsProvider?.();
-	return settings ? captureContextExecution(settings).environment[key] : process.env[key];
+	const snapshot = resolveContextExecution();
+	return snapshot ? snapshot.environment[key] : process.env[key];
 }
 
 export function captureNextContextExecution(

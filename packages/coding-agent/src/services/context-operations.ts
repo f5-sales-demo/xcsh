@@ -47,6 +47,7 @@ export function maskedContext(context: XCSHContext): Record<string, unknown> {
 	return {
 		name: context.name,
 		apiUrl: context.apiUrl,
+		...(context.delegatedTenant ? { delegatedTenant: context.delegatedTenant } : {}),
 		defaultNamespace: context.defaultNamespace,
 		version: context.version,
 		metadata: context.metadata,
@@ -96,7 +97,12 @@ export async function executeContextOperation(
 		const context = service.resolveTarget(target, cwd);
 		return {
 			target,
-			...(await service.validateToken({ apiUrl: context.apiUrl, apiToken: context.apiToken, timeoutMs: 5000 })),
+			...(await service.validateToken({
+				apiUrl: context.apiUrl,
+				apiToken: context.apiToken,
+				delegatedTenant: context.delegatedTenant,
+				timeoutMs: 5000,
+			})),
 		};
 	}
 	const file = service.targetPath(target, cwd);
@@ -197,6 +203,10 @@ export async function executeContextOperation(
 			defaultNamespace: op.namespace ?? context.defaultNamespace,
 		};
 		if (op.apiUrl || op.apiToken !== undefined) {
+			if (context.delegatedTenant)
+				throw new CliUsageError(
+					"Use /context Edit to rediscover the managed tenant after changing its URL or token.",
+				);
 			assertCredentialUrl(next.apiUrl);
 			const check = await service.validateToken({ apiUrl: next.apiUrl, apiToken: next.apiToken, timeoutMs: 5000 });
 			if (check.status !== "connected") return { target, ...check };
