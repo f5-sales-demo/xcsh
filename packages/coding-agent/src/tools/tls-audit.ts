@@ -36,7 +36,7 @@ const schema = Type.Object(
 		verifyListener: Type.Optional(
 			Type.Boolean({
 				description:
-					"Verify the sole concrete HTTPS hostname from the named XC load balancer configuration. Omit for configuration-only requests or when passing an explicit listener endpoint.",
+					"Verify the sole configured HTTPS hostname only for a requested live client-to-listener check. Omit if an explicit endpoint is supplied.",
 			}),
 		),
 		mtls: Type.Optional(
@@ -51,7 +51,7 @@ const schema = Type.Object(
 		headers: Type.Optional(
 			Type.Boolean({
 				description:
-					"Check HSTS using HEAD / on authenticated HTTPS. For port 443 also check the HTTP port 80 redirect on the same pinned address.",
+					"Set only for requested HSTS or plain HTTP redirect checks. Uses HEAD / on authenticated HTTPS and, for port 443, port 80 on the same address.",
 			}),
 		),
 	},
@@ -280,7 +280,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 	readonly name = TLS_AUDIT_NAME;
 	readonly label = TLS_AUDIT_TITLE;
 	readonly description =
-		"Read-only TLS, PQC (post-quantum key agreement / ML-KEM), certificate trust, HSTS, and mTLS audit. Use when the user asks about observed HTTPS behavior or named XC HTTP load balancer TLS configuration. A statement naming or comparing resources only establishes context. Use an explicit HTTPS URL or DNS name from the current user turn before conversational references. Reuse one user-established target on the active branch for a clear follow-up. Ask one focused question if the target is missing, multiple targets are possible, or the XC context changed and a prior load balancer reference is ambiguous. Use verifyListener for live questions about a named XC load balancer without an explicit listener. Omit it for configuration-only requests. Direct-origin probes require a separately supplied HTTPS URL. If the result asks for a hostname, relay the question and wait. Answer from the measured evidence and keep live listener, configuration, direct origin and actual XC-to-origin behavior distinct.";
+		"Read-only TLS, PQC (post-quantum key agreement / ML-KEM), certificate trust, HSTS, and mTLS audit. Use when the user asks about observed HTTPS behavior or named XC HTTP load balancer TLS configuration. A statement naming or comparing resources only establishes context. Use an explicit HTTPS URL or DNS name from the current user turn before conversational references. Reuse one user-established target on the active branch for a clear follow-up. Ask one focused question if the target is missing, multiple targets are possible, or the XC context changed and a prior load balancer reference is ambiguous. Use verifyListener for live questions about a named client-facing XC listener without an explicit endpoint. Direct-origin probes require a separately supplied HTTPS URL. If the result asks for a hostname, relay the question and wait. Answer from the measured evidence and keep live listener, configuration, direct origin and actual XC-to-origin behavior distinct.";
 	readonly parameters = schema;
 	readonly presentation = tlsAuditPresentation;
 
@@ -314,6 +314,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 				origin,
 				loadBalancer,
 				namespace: requestedNamespace,
+				activeNamespace: environment.XCSH_NAMESPACE,
 			});
 			if (report.clarification)
 				return {
