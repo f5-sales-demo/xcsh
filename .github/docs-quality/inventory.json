@@ -1449,6 +1449,12 @@
           "readerQuestion": "How long does xcsh wait for data from a Claude stream?",
           "purpose": "Configure stream idle detection and explain partial output.",
           "evidence": []
+        },
+        {
+          "text": "Audit a LiteLLM gateway",
+          "readerQuestion": "How do I qualify gateway models for chat or agent roles?",
+          "purpose": "Describe synthetic quality checks and lifecycle evidence.",
+          "evidence": []
         }
       ],
       "path": "docs/en/configure-secure/providers-routing.mdx",

@@ -624,7 +624,7 @@ describe("resolveCliModel", () => {
 		const result = resolveCliModel({ cliModel: "litellm/gpt-6.1-sol:medium", modelRegistry: registry });
 		expect(result.model).toBeUndefined();
 		expect(result.error).toBe(
-			'Model "litellm/gpt-6.1-sol" is unavailable. Configure or sign in to provider "litellm".',
+			'Run xcsh models audit --provider litellm --model "gpt-6.1-sol" to qualify the current gateway route.',
 		);
 	});
 

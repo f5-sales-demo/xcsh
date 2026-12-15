@@ -212,6 +212,7 @@ export function getModelSearchText(item: DefaultPickerModelPresentation): string
 }
 
 function getModelDisplayName(model: Model): string {
+	if (model.litellmAudit?.capability === "chat") return `${model.name} · Chat only`;
 	const tieredName = [model.family, model.tier].filter(Boolean).join(" ");
 	if (tieredName && compactSearchText(tieredName) === compactSearchText(model.name)) return tieredName;
 	return /^gpt-\d/i.test(model.name)
@@ -1821,6 +1822,12 @@ export class ModelSelectorComponent extends Container {
 
 	async #handleSelect(item: ModelItem | CanonicalModelItem, thinkingLevel: ThinkingLevel): Promise<void> {
 		if (this.#recoverUnavailableConnection(item)) return;
+		if (this.#menuScope !== "conversation" && item.model.litellmAudit?.capability === "chat") {
+			this.#errorMessage = "Chat only models can't be assigned to agent roles.";
+			this.#updateMenu();
+			this.#tui.requestRender();
+			return;
+		}
 		const selection: ModelSelection = {
 			scope: this.#menuScope === "role" && this.#menuSelectedRole === "default" ? "default" : this.#menuScope,
 			model: item.model,

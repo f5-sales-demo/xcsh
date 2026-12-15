@@ -184,6 +184,27 @@ identity prompt, and inspect the session metadata. Switching a model affects sub
 does not rewrite earlier entries. Remove temporary route overrides and start a new session to verify
 the default path independently.
 
+## Audit a LiteLLM gateway
+
+Run `xcsh models audit --provider litellm` after configuring the gateway.
+Use `--model EXACT_ID` to check one deployment and `--json` for structured
+results. The audit sends synthetic prompts for visible text, grounded
+question answering, and code reading. It also checks a synthetic tool call
+and the answer after the tool returns.
+
+Some gateways omit lifecycle metadata. Use `--lifecycle FILE` with a private
+JSON object keyed by exact model ID. Each value requires a `status` of
+`active` or `deprecated` and a `source` identifying the gateway owner or
+provider notice. The report shows lifecycle and quality separately. A model
+with unconfirmed lifecycle can qualify when it passes the quality checks.
+The audit skips known deprecated deployments and reports non-chat entries.
+
+The model picker and CLI require a current catalog entry and a successful
+audit for the same gateway and credential. A receipt lasts seven days.
+**Chat only** models support conversation turns with tools disabled. Agent
+defaults, specialist roles, and automatic selection require the tool round
+trip. Run the audit again when a saved selector needs qualification.
+
 ## Claude stream idle timeout
 
 Set `anthropic.streamIdleTimeoutMs` in your settings to control how long the

@@ -431,8 +431,10 @@ async function runLoop(
 				}
 
 				const hostedVideo = config.responseMedia?.some(({ file }) => file.type === "video/mp4");
-				if (hostedVideo) currentContext.tools = [];
-				const selectedToolChoice = hostedVideo
+				const chatOnly = config.model.litellmAudit?.capability === "chat";
+				const toolsDisabled = hostedVideo || chatOnly;
+				if (toolsDisabled) currentContext.tools = [];
+				const selectedToolChoice = toolsDisabled
 					? undefined
 					: recoveryToolChoice
 						? recoveryToolChoice.value
@@ -547,10 +549,12 @@ async function runLoop(
 							: { type: "message_end", message },
 					);
 				}
-				if (hostedVideo && message.content.some(block => block.type === "toolCall")) {
+				if (toolsDisabled && message.content.some(block => block.type === "toolCall")) {
 					message.content = message.content.filter(block => block.type === "text");
 					message.stopReason = "error";
-					message.errorMessage = "Hosted video turns cannot call client tools.";
+					message.errorMessage = hostedVideo
+						? "Hosted video turns cannot call client tools."
+						: "This Chat only route returned an unexpected tool call.";
 					message.providerPayload = undefined;
 					message.recoveryFailure = undefined;
 				}
@@ -777,16 +781,47 @@ async function streamAssistantResponse(
 
 	// Convert to LLM-compatible messages (AgentMessage[] → Message[])
 	const llmMessages = await logger.ttftAttr("ttft.convert-to-llm", () => config.convertToLlm(messages));
-	const normalizedMessages = normalizeMessagesForProvider(llmMessages, config.model);
+	const chatOnly = config.model.litellmAudit?.capability === "chat";
+	const normalizedMessages = normalizeMessagesForProvider(llmMessages, config.model).flatMap(
+		(message): Context["messages"] => {
+			if (!chatOnly) return [message];
+			if (message.role === "toolResult") return [];
+			if (message.role === "assistant") {
+				const content = message.content.filter(block => block.type === "text");
+				return content.length ? [{ ...message, content, providerPayload: undefined }] : [];
+			}
+			if (message.role === "developer")
+				return [{ ...message, toolsAdded: undefined, toolsRemoved: undefined, providerPayload: undefined }];
+			return [{ ...message, providerPayload: undefined }];
+		},
+	);
 
 	// Build LLM context
 	const llmContext: Context = {
 		systemPrompt: context.systemPrompt,
 		messages: normalizedMessages,
-		tools: logger.ttftAttr("ttft.normalize-tools", () => normalizeTools(context.tools, !!config.intentTracing)),
+		tools: chatOnly
+			? undefined
+			: logger.ttftAttr("ttft.normalize-tools", () => normalizeTools(context.tools, !!config.intentTracing)),
 	};
 
 	const streamFunction = streamFn || streamSimple;
+	if (chatOnly) {
+		const onPayload = config.onPayload;
+		config = {
+			...config,
+			onPayload: async (payload, model) => {
+				const prepared = (await onPayload?.(payload, model)) ?? payload;
+				if (prepared && typeof prepared === "object") {
+					const body = prepared as Record<string, unknown>;
+					delete body.tools;
+					delete body.tool_choice;
+					delete body.parallel_tool_calls;
+				}
+				return prepared;
+			},
+		};
+	}
 
 	// Resolve API key (important for expiring tokens)
 	signal?.throwIfAborted();
