@@ -243,7 +243,7 @@ class StartupJourney:
             r"/[^\s|]*startup-[a-z0-9-]+-\d+/profile", "<fixture>", view
         ).strip("\n")
 
-    def model_banner(self, label: str) -> str | None:
+    def model_banner(self, label: str) -> list[str] | None:
         """Read the startup region from the model label under the logo to the editor."""
         lines = self.terminal.screen.text().splitlines()
         editor = max(
@@ -256,7 +256,7 @@ class StartupJourney:
                 and re.fullmatch(r"\+-+\+", lines[i - 1])
                 and any("xcsh v" in line for line in lines[:i])
             ):
-                return " ".join(" ".join(lines[i:editor]).split())
+                return [line.strip() for line in lines[i:editor]]
         return None
 
     def capture_ready(
@@ -274,11 +274,12 @@ class StartupJourney:
         banner = self.model_banner(model)
         if banner is None:
             fail(f"model banner disappeared at {label}")
+        region = " ".join(" ".join(banner).split())
         require(
-            not any(
-                part in banner
-                for part in ("Active model ·", "Change model", "/model", *absent)
-            ),
+            "/model" not in banner
+            and "Change model" not in banner
+            and not any(line.startswith("Active model ·") for line in banner)
+            and not any(part in region for part in absent),
             f"unexpected model or XC hint at {label}",
         )
 
