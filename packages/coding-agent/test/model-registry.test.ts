@@ -14,6 +14,7 @@ import {
 } from "@f5-sales-demo/pi-ai";
 import { hookFetch, Snowflake } from "@f5-sales-demo/pi-utils";
 import { generateModelsYml } from "../src/config/auto-config";
+import { liteLLMGateway } from "../src/config/litellm-audit";
 import {
 	getProviderLocalCredentialFailure,
 	kNoAuth,
@@ -25,6 +26,7 @@ import {
 } from "../src/config/model-registry";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { AuthStorage } from "../src/session/auth-storage";
+import { seedLiteLLMQualifications } from "./helpers/litellm-qualification";
 
 describe("ModelRegistry", () => {
 	let tempDir: string;
@@ -2217,8 +2219,9 @@ describe("ModelRegistry", () => {
 			document.providers.litellm.discovery = { type: "openai-compat" };
 			fs.writeFileSync(modelsJsonPath, JSON.stringify(document));
 
+			seedLiteLLMQualifications(tempDir, liteLLMGateway("https://proxy.example.com/v1", "TEST_KEY"), ["gpt-6-sol"]);
 			using _hook = hookFetch(input => {
-				if (String(input) !== "https://proxy.example.com/v1/models") throw new Error("Unexpected URL");
+				if (String(input) !== "https://proxy.example.com/openai/v1/models") throw new Error("Unexpected URL");
 				return Response.json({
 					data: [{ id: "gpt-6-sol", context_window: 922_000, max_output_tokens: 128_000 }],
 				});
@@ -2249,7 +2252,11 @@ describe("ModelRegistry", () => {
 			document.providers.litellm.discovery = { type: "openai-compat" };
 			fs.writeFileSync(modelsJsonPath, JSON.stringify(document));
 
-			using _hook = mockOpenAiCompatibleModels("https://proxy.example.com/v1/models", ["advertised-model"]);
+			seedLiteLLMQualifications(tempDir, liteLLMGateway("https://proxy.example.com/v1", "TEST_KEY"), [
+				"advertised-model",
+				"unavailable-model",
+			]);
+			using _hook = mockOpenAiCompatibleModels("https://proxy.example.com/openai/v1/models", ["advertised-model"]);
 			const registry = new ModelRegistry(authStorage, modelsJsonPath);
 			await registry.refreshProvider("litellm", "online");
 
@@ -2271,7 +2278,7 @@ describe("ModelRegistry", () => {
 			document.providers.litellm.discovery = { type: "openai-compat" };
 			fs.writeFileSync(modelsJsonPath, JSON.stringify(document));
 
-			using _hook = mockOpenAiCompatibleModels("https://proxy.example.com/v1/models", []);
+			using _hook = mockOpenAiCompatibleModels("https://proxy.example.com/openai/v1/models", []);
 			const registry = new ModelRegistry(authStorage, modelsJsonPath);
 			await registry.refreshProvider("litellm", "online");
 
@@ -2354,7 +2361,7 @@ describe("ModelRegistry", () => {
 				},
 			});
 		});
-		test("a text-only discovery cache cannot erase bundled GPT-5.6 vision at startup", () => {
+		test("an unaudited cache cannot make a LiteLLM route selectable at startup", () => {
 			const cached = {
 				...getBundledModel("litellm", "gpt-5.6-sol"),
 				input: ["text"] as Array<"text" | "image">,
@@ -2372,10 +2379,10 @@ describe("ModelRegistry", () => {
 			const registry = new ModelRegistry(authStorage, modelsJsonPath);
 
 			expect(registry.getProviderDiscoveryState("litellm")?.status).toBe("cached");
-			expect(registry.find("litellm", "gpt-5.6-sol")?.input).toEqual(["text", "image"]);
+			expect(registry.find("litellm", "gpt-5.6-sol")).toBeUndefined();
 		});
 
-		test("generated config preserves GPT-5.6 Sol effort metadata after discovery", async () => {
+		test("generated config preserves GPT-5.6 Sol effort metadata after qualification", async () => {
 			const previousBaseUrl = Bun.env.LITELLM_BASE_URL;
 			const previousApiKey = Bun.env.LITELLM_API_KEY;
 			try {
@@ -2389,6 +2396,9 @@ describe("ModelRegistry", () => {
 						apiKeyLiteral: "test-key",
 					}),
 				);
+				seedLiteLLMQualifications(tempDir, liteLLMGateway("https://proxy.example.com/api/v1", "test-key"), [
+					"gpt-5.6-sol",
+				]);
 				using _hook = mockOpenAiCompatibleModels("https://proxy.example.com/openai/v1/models", [
 					"gpt-5.6-sol",
 					"unrelated-model",
@@ -2421,7 +2431,7 @@ describe("ModelRegistry", () => {
 			}
 		});
 
-		test("generated config retains cached Astra with exact LiteLLM capabilities", () => {
+		test("generated config requires live catalog membership even with an Astra receipt", async () => {
 			const previousBaseUrl = Bun.env.LITELLM_BASE_URL;
 			const previousApiKey = Bun.env.LITELLM_API_KEY;
 			try {
@@ -2445,26 +2455,19 @@ describe("ModelRegistry", () => {
 					}),
 				);
 
-				const registry = new ModelRegistry(authStorage, generatedModelsPath);
-				const astra = registry.find("litellm", "gpt-6-astra");
-
-				expect(registry.getProviderDiscoveryState("litellm")?.status).toBe("cached");
-				expect(astra).toMatchObject({
-					reasoning: true,
-					input: ["text", "image"],
-					contextWindow: 272_000,
-					maxTokens: 128_000,
-					compat: { supportsTemperature: false },
-				});
-				expect(astra?.thinking?.defaultLevel).toBe(Effort.Low);
-				expect(astra?.thinking?.supportedLevels.map(level => level.effort)).toEqual([
-					Effort.Low,
-					Effort.Medium,
-					Effort.High,
-					Effort.XHigh,
-					ReasoningEffort.Max,
-					ReasoningEffort.Ultra,
+				seedLiteLLMQualifications(tempDir, liteLLMGateway("https://proxy.example.com/api/v1", "test-key"), [
+					"gpt-6-astra",
 				]);
+				const registry = new ModelRegistry(authStorage, generatedModelsPath);
+				expect(registry.getProviderDiscoveryState("litellm")?.status).toBe("cached");
+				expect(registry.find("litellm", "gpt-6-astra")).toBeUndefined();
+
+				using _hook = mockOpenAiCompatibleModels("https://proxy.example.com/openai/v1/models", ["gpt-6-astra"]);
+				await registry.refreshProvider("litellm", "online");
+				expect(registry.find("litellm", "gpt-6-astra")).toMatchObject({
+					input: ["text", "image"],
+					litellmAudit: { capability: "agent" },
+				});
 			} finally {
 				if (previousBaseUrl === undefined) delete Bun.env.LITELLM_BASE_URL;
 				else Bun.env.LITELLM_BASE_URL = previousBaseUrl;
@@ -2498,16 +2501,25 @@ describe("ModelRegistry", () => {
 			}
 		});
 
-		test("an explicit user model override can restrict GPT-5.6 Sol to text", () => {
+		test("an explicit user model override can restrict a qualified GPT-5.6 Sol route to text", async () => {
 			writeRawModelsJson({
 				litellm: {
+					baseUrl: "https://proxy.example.com/v1",
+					apiKey: "test-key",
+					api: "openai-responses",
+					discovery: { type: "openai-compat" },
 					modelOverrides: {
 						"gpt-5.6-sol": { input: ["text"] },
 					},
 				},
 			});
 
+			seedLiteLLMQualifications(tempDir, liteLLMGateway("https://proxy.example.com/v1", "test-key"), [
+				"gpt-5.6-sol",
+			]);
+			using _hook = mockOpenAiCompatibleModels("https://proxy.example.com/openai/v1/models", ["gpt-5.6-sol"]);
 			const registry = new ModelRegistry(authStorage, modelsJsonPath);
+			await registry.refreshProvider("litellm", "online");
 			expect(registry.find("litellm", "gpt-5.6-sol")?.input).toEqual(["text"]);
 		});
 
@@ -2534,10 +2546,14 @@ describe("ModelRegistry", () => {
 					discovery: { type: "openai-compat" },
 				},
 			});
-			using _hook = mockOpenAiCompatibleModels("http://localhost:4000/models", ["claude-3.5-sonnet", "gpt-4o"]);
+			seedLiteLLMQualifications(tempDir, liteLLMGateway("http://localhost:4000", "test-key"), ["gpt-4o"]);
+			using _hook = mockOpenAiCompatibleModels("http://localhost:4000/openai/v1/models", [
+				"claude-3.5-sonnet",
+				"gpt-4o",
+			]);
 			const registry = new ModelRegistry(authStorage, modelsJsonPath);
 			await registry.refreshProvider("litellm", "online");
-			expect(registry.find("litellm", "claude-3.5-sonnet")).toBeDefined();
+			expect(registry.find("litellm", "claude-3.5-sonnet")).toBeUndefined();
 			expect(registry.find("litellm", "gpt-4o")).toBeDefined();
 		});
 	});
