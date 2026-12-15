@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "b02fade657ee5955593e3b14dd2b20595a47a482",
+  "revision": "422b601bfbd507cc3556f1d4e219a98d65161c9d",
   "fingerprint": "9219a81bf2762f8b485f34c038d2f134aa4138595f10751d92afbaa1b8c8c80a",
   "counts": {
     "total": 261,
@@ -1597,6 +1597,7 @@
         "packages/coding-agent/test/scripts/performance-qualification.test.ts",
         "packages/coding-agent/test/scripts/reconcile-releases.test.ts",
         "packages/coding-agent/test/scripts/release-npm-backfill.test.ts",
+        "packages/coding-agent/test/scripts/release-recovery.test.ts",
         "packages/coding-agent/test/scripts/run-ts-tests.test.ts",
         "packages/coding-agent/test/scripts/self-repository-harness.test.ts",
         "packages/coding-agent/test/scripts/zig-cache-prime.test.ts",
