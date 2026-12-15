@@ -10,6 +10,7 @@ type RequestedTargets = {
 	origin?: Endpoint;
 	loadBalancer?: string;
 	namespace?: string;
+	activeNamespace?: string;
 };
 
 function endpointsIn(text: string, urlsOnly = false): Set<string> {
@@ -57,6 +58,13 @@ function namedBalancersIn(text: string): Set<string> {
 	return names;
 }
 
+function explicitNamespace(text: string): string | undefined {
+	return text
+		.match(/\bin (?:the )?namespace\s+[`"'“‘]?([a-z0-9][a-z0-9.-]*)/i)?.[1]
+		?.toLowerCase()
+		.replace(/\.$/, "");
+}
+
 function sameContext(initial: ContextChangeEntry, later: ContextChangeEntry): boolean {
 	return (
 		initial.tenant === later.tenant &&
@@ -69,22 +77,25 @@ function sameContext(initial: ContextChangeEntry, later: ContextChangeEntry): bo
 export function clarifyTlsAuditTarget(
 	question: string,
 	branch: readonly SessionEntry[],
-	{ endpoint, origin, loadBalancer, namespace }: RequestedTargets,
+	{ endpoint, origin, loadBalancer, namespace, activeNamespace }: RequestedTargets,
 ): string | undefined {
 	const current = endpointsIn(question);
+	const effectiveNamespace = loadBalancer ? (namespace ?? activeNamespace) : undefined;
+	const statedNamespace = loadBalancer ? explicitNamespace(question) : undefined;
+	if (statedNamespace && statedNamespace !== effectiveNamespace) return confirmContext;
 	if (origin) {
 		if (!endpointsIn(question, true).has(origin.authority)) return "Which explicit HTTPS origin URL should I audit?";
 		current.delete(origin.authority);
 	}
 	if (loadBalancer && mentions(question, loadBalancer)) current.delete(loadBalancer);
-	if (namespace && mentions(question, namespace)) current.delete(namespace);
+	if (effectiveNamespace && mentions(question, effectiveNamespace)) current.delete(effectiveNamespace);
 	if (current.size > 1) return chooseTarget;
 	if (current.size === 1 && (!endpoint || !current.has(endpoint.authority))) return chooseTarget;
 	if (loadBalancer && mentionsAlternatives(question) && !origin) return chooseLoadBalancer;
 
 	const currentListener = !!endpoint && current.has(endpoint.authority);
 	const currentBalancer = !!loadBalancer && mentions(question, loadBalancer);
-	const currentNamespace = !namespace || mentions(question, namespace);
+	const currentNamespace = !namespace || namespace === activeNamespace || mentions(question, namespace);
 	if ((!endpoint || currentListener) && (!loadBalancer || currentBalancer) && currentNamespace)
 		return endpoint || loadBalancer || origin ? undefined : chooseTarget;
 	if (!/\b(?:it|its|my|this|that|same|again|the)\b/i.test(question) && !currentBalancer) return chooseTarget;
@@ -108,7 +119,7 @@ export function clarifyTlsAuditTarget(
 		if (mentionsAlternatives(prior.text)) return chooseLoadBalancer;
 		const previousEndpoints = endpointsIn(prior.text);
 		if (loadBalancer) previousEndpoints.delete(loadBalancer);
-		if (namespace) previousEndpoints.delete(namespace);
+		if (effectiveNamespace) previousEndpoints.delete(effectiveNamespace);
 		const previousBalancer = !!loadBalancer && mentions(prior.text, loadBalancer);
 		const namedBalancers = namedBalancersIn(prior.text);
 		if (namedBalancers.size && (!loadBalancer || !namedBalancers.has(loadBalancer))) return chooseLoadBalancer;
@@ -116,6 +127,10 @@ export function clarifyTlsAuditTarget(
 		if (!previousBalancer && !previousEndpoints.size) continue;
 		if (endpoint && !currentListener && !previousEndpoints.has(endpoint.authority)) return chooseTarget;
 		if (loadBalancer && !currentBalancer && !previousBalancer) return chooseLoadBalancer;
+		if (previousBalancer && !currentBalancer && !statedNamespace) {
+			const priorNamespace = explicitNamespace(prior.text);
+			if (priorNamespace && priorNamespace !== effectiveNamespace) return confirmContext;
+		}
 		if (loadBalancer && !currentNamespace && !mentions(prior.text, namespace!)) return confirmContext;
 		if (loadBalancer && (!currentBalancer || !currentNamespace)) {
 			const contextChanged = branch

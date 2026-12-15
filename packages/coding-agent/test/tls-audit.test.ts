@@ -297,6 +297,48 @@ describe("human TLS target binding", () => {
 	const record = (manager: SessionManager, text: string) =>
 		manager.appendMessage({ role: "user", content: text, attribution: "user", timestamp: 0 });
 
+	test("accepts a repeated active namespace and requires evidence for any other namespace", () => {
+		const question = "Just tell me what TLS policy shop is configured to use.";
+		const args = { loadBalancer: "shop", namespace: "apps", activeNamespace: "apps" };
+		expect(clarifyTlsAuditTarget(question, [], args)).toBeUndefined();
+		expect(clarifyTlsAuditTarget(question, [], { ...args, namespace: "other" })).toContain("Which XC load balancer");
+		expect(clarifyTlsAuditTarget("Check shop in namespace other.", [], args)).toContain("namespace");
+		const manager = SessionManager.inMemory();
+		record(manager, "I’m looking at shop in namespace other.");
+		expect(clarifyTlsAuditTarget("Is my load balancer PQC enabled?", manager.getBranch(), args)).toContain(
+			"namespace",
+		);
+		expect(clarifyTlsAuditTarget(question, [], { ...args, namespace: undefined })).toBeUndefined();
+	});
+
+	test("passes the active namespace from the admitted context to the target guard", async () => {
+		const session = {
+			settings: {
+				get(key: string) {
+					if (key === "xcsh.contextAuthority") return "context";
+					if (key === "bash.environment") return { XCSH_NAMESPACE: "apps" };
+				},
+			},
+			getActiveHumanQuestion: () => "Just tell me what TLS policy shop is configured to use.",
+		} as unknown as ToolSession;
+		const result = await new TlsAuditTool(session).execute("audit", { loadBalancer: "shop", namespace: "apps" });
+		expect(result.details?.clarification).toBeUndefined();
+		expect(result.details?.configuration).toMatchObject({ target: "shop", coverage: "unavailable" });
+		expect(result.details?.live).toEqual([]);
+	});
+
+	test("does not use a repeated active namespace to bypass context-change confirmation", () => {
+		const manager = SessionManager.inMemory();
+		manager.appendContextChange("first", "tenant-a", "apps");
+		record(manager, "I’m looking at shop in apps.");
+		manager.appendContextChange("second", "tenant-a", "next");
+		const args = { loadBalancer: "shop", namespace: "next", activeNamespace: "next" };
+		expect(clarifyTlsAuditTarget("Check that same load balancer again.", manager.getBranch(), args)).toContain(
+			"current XC context",
+		);
+		expect(clarifyTlsAuditTarget("Check shop.", manager.getBranch(), args)).toBeUndefined();
+	});
+
 	test("uses the latest explicit DNS name and leaves version numbers out of target selection", () => {
 		const manager = SessionManager.inMemory();
 		record(manager, "Check first.example.test");
