@@ -6,7 +6,11 @@ import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { ContextAddWizard } from "../src/modes/components/context-add-wizard";
 import { getThemeByName, setThemeInstance } from "../src/modes/theme/theme";
 import { captureContextExecution, runWithContextExecution } from "../src/services/context-execution";
-import { activateInteractiveStartupContext, directoryContext } from "../src/services/directory-context";
+import {
+	activateInteractiveStartupContext,
+	directoryContext,
+	validateInteractiveStartupContext,
+} from "../src/services/directory-context";
 import { ContextService, type XCSHContext } from "../src/services/xcsh-context";
 import { formatContextLabel, truncateContextLabel } from "../src/services/xcsh-context-display";
 import { delegatedApiBase, MANAGED_TENANTS_PATH } from "../src/services/xcsh-delegated-access";
@@ -397,4 +401,48 @@ test("binds single, batch, retry, and already admitted work to the managed API p
 	requests.length = 0;
 	await runWithContextExecution(snapshot, () => tool.execute("admitted", { method: "GET", path }));
 	expect(requests.map(request => request.url)).toEqual([`${scoped}${path}`]);
+});
+
+test("a changed saved managed identity requires reselection before inherited credentials can be used", async () => {
+	const inherited = {
+		XCSH_API_URL: "https://inherited.example.invalid",
+		XCSH_API_TOKEN: "synthetic-inherited-token",
+		XCSH_NAMESPACE: "inherited-ns",
+	};
+	const previous = Object.entries(inherited).map(([key, value]) => {
+		const original = process.env[key];
+		process.env[key] = value;
+		return [key, original] as const;
+	});
+	try {
+		useFetch(() => namespaceResponse());
+		await saveDelegated();
+		const context = service.resolveTarget(selection, temp);
+		const unavailable = vi.fn();
+		const remembered = directoryContext(selection, {
+			...context,
+			delegatedTenant: { ...tenant, tenantId: "previous-tenant-id" },
+		});
+		await expect(
+			activateInteractiveStartupContext(service, temp, { remembered, onUnavailable: unavailable }),
+		).resolves.toBe(false);
+		expect(unavailable).toHaveBeenCalledWith(selection.name);
+		expect(validateInteractiveStartupContext(service, Promise.resolve(), () => false)).toBeUndefined();
+		expect(service.getStatus().isConfigured).toBe(false);
+		expect(service.getApiClient()).toBeNull();
+		expect(captureContextExecution(settings).environment.XCSH_API_TOKEN).toBeUndefined();
+		expect(requests).toHaveLength(0);
+
+		await expect(activateInteractiveStartupContext(service, temp, { explicit: selection })).resolves.toBe(true);
+		expect(captureContextExecution(settings).environment.XCSH_API_TOKEN).toBe(token);
+		expect(requests.map(request => request.url)).toEqual([
+			`${scoped}/api/web/namespaces`,
+			`${scoped}/api/web/namespaces`,
+		]);
+	} finally {
+		for (const [key, value] of previous) {
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+	}
 });

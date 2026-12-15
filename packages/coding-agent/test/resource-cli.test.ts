@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import {
 	exitCodeForResourceReport,
 	formatResourceCliOutput,
@@ -8,6 +10,104 @@ import { contextlessCliFixture } from "./helpers/contextless-cli";
 
 const contextless = contextlessCliFixture();
 describe("resource CLI automation contract", () => {
+	test("uses a verified project selection for standalone reads and export", async () => {
+		const project = join(contextless.cwd, "delegated");
+		const local = join(project, ".xcsh", "contexts");
+		const global = join(project, "config", "xcsh", "contexts");
+		mkdirSync(local, { recursive: true });
+		mkdirSync(global, { recursive: true });
+		writeFileSync(join(local, "active_context"), "linked");
+		writeFileSync(
+			join(local, "linked.json"),
+			JSON.stringify({ context: "managed", overrides: { defaultNamespace: "shared" } }),
+		);
+		writeFileSync(
+			join(global, "managed.json"),
+			JSON.stringify({
+				name: "managed",
+				apiUrl: "https://operating.example.invalid",
+				apiToken: "synthetic-profile-token",
+				defaultNamespace: "managed-only",
+				version: 2,
+				delegatedTenant: { routeName: "managed", tenantId: "example-managed-id" },
+			}),
+		);
+		const resourceModule = new URL("../src/cli/resource-cli.ts", import.meta.url).pathname;
+		const readModule = new URL("../src/cli/read-cli.ts", import.meta.url).pathname;
+		const probe = `
+			import { runResourceCli } from ${JSON.stringify(resourceModule)};
+			const calls = [];
+			globalThis.fetch = async (input, init) => {
+				const { origin, pathname } = new URL(input);
+				calls.push({ origin, pathname, profileToken: new Headers(init?.headers).get("Authorization") === "APIToken synthetic-profile-token" });
+				if (pathname.endsWith("/api/web/namespaces")) {
+					const tenant = process.argv[2] === "invalid" ? "changed-id" : "example-managed-id";
+					return Response.json({ items: [{ name: "shared", tenant }] });
+				}
+				return Response.json({ items: [] });
+			};
+			if (process.argv[1] === "read") {
+				const { runReadCommand } = await import(${JSON.stringify(readModule)});
+				await runReadCommand({ path: "xcsh://api-catalog/namespace-inventory" });
+			} else {
+				await runResourceCli({
+					operation: process.argv[1],
+					kind: "app_firewall",
+					namespace: process.argv[2] === "override" ? "explicit-ns" : undefined,
+					outputFormat: "json",
+					outputFile: "report.json",
+				});
+			}
+			console.log(JSON.stringify(calls));
+		`;
+		const scoped = "/managed_tenant/managed";
+		for (const [operation, mode, namespace] of [
+			["get", "linked", "shared"],
+			["export", "override", "explicit-ns"],
+			["get", "invalid", undefined],
+			["read", "linked", "shared"],
+		] as const) {
+			const result = Bun.spawn({
+				cmd: [process.execPath, "--no-env-file", "--eval", probe, "--", operation, mode],
+				cwd: project,
+				env: {
+					...process.env,
+					XDG_CONFIG_HOME: join(project, "config"),
+					PI_CODING_AGENT_DIR: join(project, "agent"),
+					XCSH_API_URL: "https://inherited.example.invalid",
+					XCSH_API_TOKEN: "synthetic-inherited-token",
+					XCSH_NAMESPACE: "inherited-ns",
+				},
+				stdout: "pipe",
+				stderr: "pipe",
+			});
+			const [exit, stdout] = await Promise.all([result.exited, new Response(result.stdout).text()]);
+			expect(exit).toBe(namespace ? 0 : 2);
+			const calls = JSON.parse(stdout.trimEnd().split("\n").at(-1)!);
+			if (operation === "read") {
+				expect(calls.length).toBeGreaterThan(2);
+				expect(
+					calls.every(
+						(call: { origin: string; pathname: string; profileToken: boolean }) =>
+							call.origin === "https://operating.example.invalid" &&
+							call.profileToken &&
+							(call.pathname === `${scoped}/api/web/namespaces` ||
+								call.pathname.startsWith(`${scoped}/api/config/namespaces/shared/`)),
+					),
+				).toBe(true);
+				continue;
+			}
+			expect(calls).toEqual(
+				[
+					`${scoped}/api/web/namespaces`,
+					...(namespace
+						? [`${scoped}/api/web/namespaces`, `${scoped}/api/config/namespaces/${namespace}/app_firewalls`]
+						: []),
+				].map(pathname => ({ origin: "https://operating.example.invalid", pathname, profileToken: true })),
+			);
+		}
+	}, 40_000);
+
 	test("runs credential-free validation through the public CLI without starting an agent", () => {
 		const result = Bun.spawnSync(
 			[
