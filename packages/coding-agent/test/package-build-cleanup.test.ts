@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { type PackageBuildOperations, runPackageBuild } from "../scripts/build-package";
+import { readMacosSigningWorkflow } from "./helpers/macos-signing-workflow";
 
 describe("coding-agent package build", () => {
 	test("restores generated placeholders when preparation or compilation fails", async () => {
@@ -51,15 +52,17 @@ describe("release binary build", () => {
 		const prepare =
 			workflow.match(/\n {2}prepare-documentation-index:\n[\s\S]*?(?=\n {2}[a-z][a-z-]+:\n)/)?.[0] ?? "";
 		const linuxWindows = workflow.match(/\n {2}build-release:\n[\s\S]*?(?=\n {2}[a-z][a-z-]+:\n)/)?.[0] ?? "";
-		const macos = workflow.match(/\n {2}build-sign-macos:\n[\s\S]*?(?=\n {2}[a-z][a-z-]+:\n)/)?.[0] ?? "";
+		const macosCaller = workflow.match(/\n {2}build-sign-macos:\n[\s\S]*?(?=\n {2}[a-z][a-z-]+:\n)/)?.[0] ?? "";
+		const macos = readMacosSigningWorkflow(workflow);
 
 		expect(prepare).toContain("runs-on: xcsh-compute");
 		expect(prepare).toContain("bun --cwd=packages/coding-agent run generate-documentation-index");
 		// biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
 		expect(prepare).toContain("name: documentation-index-${{ github.sha }}");
 		expect(prepare).toContain("include-hidden-files: true");
+		expect(linuxWindows).toContain("prepare-documentation-index");
+		expect(macosCaller).toContain("prepare-documentation-index");
 		for (const job of [linuxWindows, macos]) {
-			expect(job).toContain("prepare-documentation-index");
 			expect(job).toContain("actions/download-artifact@");
 			expect(job).toContain(
 				job === linuxWindows

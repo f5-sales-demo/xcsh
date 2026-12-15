@@ -1746,6 +1746,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			"xcsh_api",
 			"xcsh_ai_assistant",
 			"xcsh_context",
+			"tls_audit",
 			"waf_signatures",
 			"search_tool_bm25",
 			"request_user_input_async",

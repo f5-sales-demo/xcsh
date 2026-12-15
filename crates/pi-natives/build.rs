@@ -343,8 +343,9 @@ const GRAMMARS: &[GrammarSpec] = &[
 
 fn main() {
 	println!("cargo:rerun-if-changed=src/blindfold_pkcs12.c");
+	println!("cargo:rerun-if-changed=src/tls_audit.c");
 	let mut blindfold = cc::Build::new();
-	blindfold.file("src/blindfold_pkcs12.c");
+	blindfold.files(["src/blindfold_pkcs12.c", "src/tls_audit.c"]);
 	for include in
 		env::split_paths(&env::var_os("DEP_OPENSSL_INCLUDE").expect("OpenSSL include directory"))
 	{

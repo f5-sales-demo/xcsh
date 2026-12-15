@@ -7,6 +7,7 @@ import { parse } from "yaml";
 interface WorkflowStep {
 	run?: unknown;
 	uses?: unknown;
+	with?: { ref?: unknown; path?: unknown };
 }
 
 interface WorkflowJob {
@@ -136,10 +137,32 @@ test("compute qualification is manual, frozen-source, and derives bounded numeri
 	const runnerSource = await Bun.file(path.join(REPOSITORY_ROOT, "scripts/run-ts-tests.ts")).text();
 
 	expect(source).toContain("workflow_dispatch:");
-	for (const input of ["source_sha:", "experiment:", "cache_state:", "file_workers:", "pair_id:"]) {
+	for (const input of ["source_sha:", "experiment:", "cache_state:", "file_workers:", "pair_id:", "burst_slots:"]) {
 		expect(source).toContain(input);
 	}
-	expect(source).toContain("d8d2d2eba38a0c3964e4057eeaa78e2a4fd2449a");
+	expect(source).toContain('[[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]');
+	const qualification = parse(source) as WorkflowDocument;
+	// biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
+	const frozenRef = "${{ inputs.source_sha }}";
+	for (const name of [
+		"workload",
+		"dag-control",
+		"dag-candidate-native",
+		"dag-candidate-rust",
+		"dag-candidate-typescript",
+	]) {
+		const checkouts = qualification.jobs?.[name]?.steps?.filter(
+			step => typeof step.uses === "string" && step.uses.startsWith("actions/checkout@"),
+		);
+		expect(
+			checkouts?.map(step => step.with?.ref),
+			name,
+		).toEqual([frozenRef, frozenRef]);
+		expect(
+			checkouts?.map(step => step.with?.path),
+			name,
+		).toEqual([undefined, ".qualification-harness"]);
+	}
 	expect(source).toContain("xcsh-compute-16-vcpu-candidate");
 	expect(source).toContain("xcsh-compute-32-vcpu-density-candidate");
 	expect(source).not.toContain("xcsh-compute-f32-candidate");
@@ -158,8 +181,9 @@ test("compute qualification is manual, frozen-source, and derives bounded numeri
 	expect(runnerSource).toContain("flags.push(`--parallel=${fileWorkers}`)");
 	expect(actionSource).toContain("EXPECTED_IMAGE_DIGEST");
 	expect(source).toContain("'{include:[{\"sample\":$pair}]}'");
-	expect(source).toContain("'{include:[range(1;5) | {sample:($pair + \"-slot-\" + tostring)}]}'");
-	expect(source).not.toContain("'{include:[range(1;3) | {sample:($pair + \"-slot-\" + tostring)}]}'");
+	expect(source).toContain('[[ "$max_parallel" =~ ^[46]$ ]]');
+	expect(source).toContain('--argjson slots "$max_parallel"');
+	expect(source).toContain("'{include:[range(1; $slots + 1) | {sample:($pair + \"-slot-\" + tostring)}]}'");
 });
 
 test("DAG qualification holds image and hardware constant while measuring the real dependency graph", async () => {

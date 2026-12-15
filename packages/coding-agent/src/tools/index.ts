@@ -51,6 +51,7 @@ import { SearchToolBm25Tool } from "./search-tool-bm25";
 import { SetPresentationProfileTool } from "./set-presentation-profile";
 import { loadSshTool } from "./ssh";
 import { SubmitResultTool } from "./submit-result";
+import { TlsAuditTool } from "./tls-audit";
 import { type TodoPhase, TodoWriteTool } from "./todo-write";
 import { WafSignaturesTool } from "./waf-signatures";
 import { WriteTool } from "./write";
@@ -237,6 +238,7 @@ type ToolFactory = (session: ToolSession) => Tool | null | Promise<Tool | null>;
 export const BUILTIN_TOOLS: Record<string, ToolFactory> = {
 	classify: s => new ClassifyTool(s),
 	person_profile: s => new PersonProfileTool(s),
+	tls_audit: s => new TlsAuditTool(s),
 	waf_signatures: s => new WafSignaturesTool(s),
 	xcsh_context: s => new XcshContextTool(s),
 	machine_profile: s => new MachineProfileTool(s),
