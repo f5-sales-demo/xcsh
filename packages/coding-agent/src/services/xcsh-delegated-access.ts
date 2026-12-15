@@ -6,6 +6,7 @@ export interface DelegatedTenant {
 	readonly tenantId: string;
 }
 
+export const DIRECT_PROFILE_VERSION = 1;
 export const DELEGATED_PROFILE_VERSION = 2;
 export const MANAGED_TENANTS_PATH = "/api/web/namespaces/system/managed_tenants_by_user";
 const NAMESPACES_PATH = "/api/web/namespaces";

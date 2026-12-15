@@ -7,14 +7,14 @@ import { ContextAddWizard } from "../src/modes/components/context-add-wizard";
 import { getThemeByName, setThemeInstance } from "../src/modes/theme/theme";
 import { captureContextExecution, runWithContextExecution } from "../src/services/context-execution";
 import { activateInteractiveStartupContext, directoryContext } from "../src/services/directory-context";
-import { ContextService } from "../src/services/xcsh-context";
+import { ContextService, type XCSHContext } from "../src/services/xcsh-context";
 import { formatContextLabel, truncateContextLabel } from "../src/services/xcsh-context-display";
 import { delegatedApiBase, MANAGED_TENANTS_PATH } from "../src/services/xcsh-delegated-access";
 import { XcshApiTool } from "../src/tools/xcsh-api";
 
 const origin = "https://operator.console.ves.volterra.io";
 const token = "synthetic-delegated-token";
-const tenant = { routeName: "managed-one", tenantId: "synthetic-tenant-1" };
+const tenant = { routeName: "managed-one", tenantId: "example-tenant-1" };
 const scoped = delegatedApiBase(origin, tenant);
 const path = "/api/web/namespaces/system/status";
 const originalFetch = globalThis.fetch;
@@ -64,10 +64,26 @@ async function saveDelegated() {
 	});
 }
 
-function openWizard() {
+async function expectSavedRead(draft: XCSHContext, version: number, apiBase: string): Promise<void> {
+	await service.saveTarget(selection, draft, null, temp);
+	expect(service.resolveTarget(selection, temp).version).toBe(version);
+	requests.length = 0;
+	await service.activate(selection, undefined, temp);
+	const tool = new XcshApiTool({ cwd: temp, settings } as never, join(temp, "cache"));
+	expect((await tool.execute("first-read", { method: "GET", path, expandDiscovery: false })).details?.status).toBe(
+		200,
+	);
+	const urls = requests.map(request => request.url);
+	expect(urls[0]).toBe(`${apiBase}/api/web/namespaces`);
+	expect(urls).toContain(`${apiBase}${path}`);
+	expect(urls.every(url => url.startsWith(`${apiBase}/api/`))).toBe(true);
+}
+
+function openWizard(initial?: XCSHContext) {
 	const complete = vi.fn();
 	const cancel = vi.fn();
 	const wizard = new ContextAddWizard(complete, cancel, () => {}, {
+		initial,
 		prefill: { name: "delegate", url: origin, token },
 	});
 	const send = (...keys: string[]) => {
@@ -92,6 +108,8 @@ test("pages through a large tenant list, verifies the selected identity, and off
 		return Response.json({ items: [{ name: "operator-only" }] });
 	});
 	const wizard = openWizard();
+	await waitFor(() => wizard.screen().includes("Choose managed tenant"));
+	wizard.send("\x1b[B", "\r");
 	await waitFor(() => wizard.screen().includes("fixture-0"));
 	wizard.send("\x1b[A");
 	expect(wizard.screen()).toContain("Next page");
@@ -112,6 +130,57 @@ test("pages through a large tenant list, verifies the selected identity, and off
 		`${origin}${MANAGED_TENANTS_PATH}?page_limit=50&page_start=next-cursor`,
 		`${scoped}/api/web/namespaces`,
 	]);
+	await expectSavedRead(wizard.complete.mock.calls[0]?.[0], 2, scoped);
+});
+
+test("defaults to the operating tenant and reuses discovery when switching scopes", async () => {
+	useFetch(url => {
+		if (url.pathname === MANAGED_TENANTS_PATH)
+			return Response.json({ access_config: [row(tenant.routeName, tenant.tenantId)] });
+		if (url.href === `${scoped}/api/web/namespaces`)
+			return Response.json({
+				items: [
+					{ name: "shared", tenant: tenant.tenantId },
+					{ name: "managed-ns", tenant: tenant.tenantId },
+				],
+			});
+		return Response.json({ items: [{ name: "operator-only" }, { name: "shared" }] });
+	});
+	const wizard = openWizard();
+	await waitFor(() => wizard.screen().includes("Use operating tenant"));
+	wizard.send("\r");
+	expect(wizard.screen()).toContain("operator-only");
+	expect(wizard.screen()).not.toContain("managed-ns");
+	wizard.send("\x1b[B", "\r");
+	expect(wizard.screen()).toContain("Namespace: shared");
+	wizard.send("\x1b", "\x1b", "\x1b[B", "\r", "\r");
+	await waitFor(() => wizard.screen().includes("managed-ns"));
+	expect(wizard.screen()).not.toContain("operator-only");
+	wizard.send("\r");
+	expect(wizard.screen()).toContain("Managed tenant: managed-one");
+	expect(wizard.screen()).toContain("Namespace: managed-ns");
+	wizard.send("\x1b", "\x1b");
+	expect(wizard.screen()).toContain("Use operating tenant");
+	wizard.send("\x1b[A", "\r", "\r");
+	expect(wizard.screen()).toContain(`Operating tenant: ${origin}`);
+	expect(wizard.screen()).toContain("Namespace: operator-only");
+	expect(wizard.screen()).not.toContain(tenant.routeName);
+	wizard.send("\x1b[A", "\x1b[A", "\r");
+	await waitFor(() => wizard.complete.mock.calls.length === 1);
+	const draft = wizard.complete.mock.calls[0]?.[0];
+	expect(draft).toEqual({
+		name: selection.name,
+		apiUrl: origin,
+		apiToken: token,
+		version: 1,
+		defaultNamespace: "operator-only",
+	});
+	expect(requests.map(request => request.url)).toEqual([
+		`${origin}/api/web/namespaces`,
+		`${origin}${MANAGED_TENANTS_PATH}?page_limit=50`,
+		`${scoped}/api/web/namespaces`,
+	]);
+	await expectSavedRead(draft, 1, origin);
 });
 
 test("cancels stale discovery, ignores its late response, and keeps a rejected tenant out of the draft", async () => {
@@ -119,11 +188,11 @@ test("cancels stale discovery, ignores its late response, and keeps a rejected t
 	let initialSignal: AbortSignal | null | undefined;
 	useFetch((url, init) => {
 		if (url.pathname === MANAGED_TENANTS_PATH) {
-			if (!url.searchParams.has("search_keyword")) {
+			if (url.searchParams.get("search_keyword") === "stale") {
 				initialSignal = init?.signal;
 				return initial.promise;
 			}
-			if (url.searchParams.get("search_keyword") === "missing")
+			if (url.searchParams.get("search_keyword") === "stale-missing")
 				return Response.json({ access_config: [], next_page: "" });
 			return Response.json({ access_config: [row(tenant.routeName, tenant.tenantId)] });
 		}
@@ -131,8 +200,10 @@ test("cancels stale discovery, ignores its late response, and keeps a rejected t
 		return Response.json({ items: [{ name: "operator-only" }] });
 	});
 	const wizard = openWizard();
+	await waitFor(() => wizard.screen().includes("Choose managed tenant"));
+	wizard.send("\x1b[B", "\r", "stale");
 	await waitFor(() => Boolean(initialSignal));
-	wizard.send("missing");
+	wizard.send("-missing");
 	expect(initialSignal?.aborted).toBe(true);
 	await waitFor(() => wizard.screen().includes("No managed tenants match"));
 	initial.resolve(Response.json({ access_config: [row("late-result", "stale")] }));
@@ -142,11 +213,11 @@ test("cancels stale discovery, ignores its late response, and keeps a rejected t
 	wizard.send("\r");
 	await waitFor(() => wizard.screen().includes("Access forbidden"));
 	expect(wizard.complete).not.toHaveBeenCalled();
-	wizard.send("\x1b", "\x1b", "\x1b", "\x1b");
+	wizard.send("\x1b", "\x1b", "\x1b", "\x1b", "\x1b");
 	expect(wizard.cancel).toHaveBeenCalledTimes(1);
 });
 
-test("requires an explicit direct continuation when discovery is unavailable", async () => {
+test.each([403, 404])("requires explicit direct continuation after discovery returns HTTP %i", async unavailable => {
 	let discoveryStatus = 503;
 	useFetch(url =>
 		url.pathname === MANAGED_TENANTS_PATH
@@ -156,7 +227,7 @@ test("requires an explicit direct continuation when discovery is unavailable", a
 	const wizard = openWizard();
 	await waitFor(() => wizard.screen().includes("HTTP 503"));
 	expect(wizard.screen()).not.toContain("Continue with operating tenant");
-	discoveryStatus = 403;
+	discoveryStatus = unavailable;
 	wizard.send("\r");
 	await waitFor(() => wizard.screen().includes("Continue with operating tenant"));
 	wizard.send("\x1b[B", "\r");
@@ -167,8 +238,71 @@ test("requires an explicit direct continuation when discovery is unavailable", a
 		name: "delegate",
 		apiUrl: origin,
 		apiToken: token,
+		version: 1,
 		defaultNamespace: "operator-only",
 	});
+});
+
+test("skips tenant scope when discovery confirms there are no managed tenants", async () => {
+	useFetch(url =>
+		url.pathname === MANAGED_TENANTS_PATH
+			? Response.json({ total_count: 0 })
+			: Response.json({ items: [{ name: "operator-only" }] }),
+	);
+	const wizard = openWizard();
+	await waitFor(() => wizard.screen().includes("operator-only"));
+	expect(wizard.screen()).not.toContain("Choose managed tenant");
+});
+
+test("defaults to the operating tenant when editing a direct profile", async () => {
+	useFetch(url =>
+		url.pathname === MANAGED_TENANTS_PATH
+			? Response.json({ access_config: [row(tenant.routeName, tenant.tenantId)] })
+			: Response.json({ items: [{ name: "default" }, { name: "saved-ns" }] }),
+	);
+	const wizard = openWizard({ name: "delegate", apiUrl: origin, apiToken: token, defaultNamespace: "saved-ns" });
+	await waitFor(() => wizard.screen().includes("Use operating tenant"));
+	wizard.send("\r", "\r");
+	expect(wizard.screen()).toContain("Namespace: saved-ns");
+});
+
+test("preserves a saved delegated profile during an unchanged or cancelled credential edit", async () => {
+	useFetch(url => {
+		if (url.href.startsWith(scoped)) return namespaceResponse();
+		if (url.pathname === MANAGED_TENANTS_PATH)
+			return Response.json({ access_config: [row(tenant.routeName, tenant.tenantId)] });
+		return Response.json({ items: [{ name: "operator-only" }] });
+	});
+	await saveDelegated();
+	const saved = service.resolveTarget(selection, temp);
+	const savedFile = Bun.file(service.targetPath(selection, temp));
+	const original = await savedFile.text();
+	const unchanged = openWizard(saved);
+	await waitFor(() => unchanged.screen().includes("managed-ns"));
+	expect(requests.map(request => request.url)).toEqual([`${scoped}/api/web/namespaces`]);
+	unchanged.send("\r", "\x1b[A", "\x1b[A", "\r");
+	expect(unchanged.complete).toHaveBeenCalledWith(
+		expect.objectContaining({ version: 2, delegatedTenant: tenant, defaultNamespace: "managed-ns" }),
+		false,
+	);
+	requests.length = 0;
+	const edited = openWizard(saved);
+	await waitFor(() => edited.screen().includes("managed-ns"));
+	edited.send("\x1b", "\x1b", "replacement-token", "\r", "\r");
+	await waitFor(() => edited.screen().includes("Select managed tenant"));
+	expect(edited.screen()).not.toContain("Use operating tenant");
+	edited.send("\r");
+	await waitFor(() => edited.screen().includes("managed-ns"));
+	edited.send("\r", "\r");
+	expect(edited.cancel).toHaveBeenCalledTimes(1);
+	expect(edited.complete).not.toHaveBeenCalled();
+	expect(requests.map(request => request.url)).toEqual([
+		`${scoped}/api/web/namespaces`,
+		`${origin}/api/web/namespaces`,
+		`${origin}${MANAGED_TENANTS_PATH}?page_limit=50`,
+		`${scoped}/api/web/namespaces`,
+	]);
+	expect(await savedFile.text()).toBe(original);
 });
 
 test("preserves delegated identity in profiles, exports, project links, and session restore", async () => {
@@ -191,7 +325,12 @@ test("preserves delegated identity in profiles, exports, project links, and sess
 	expect(truncateContextLabel(active, 22)).toBe("managed-one:managed-ns");
 	expect(truncateContextLabel(active, 8)).toBe("managed…");
 	const old = await Bun.file(service.targetPath(selection, temp)).text();
-	await service.saveTarget(selection, { ...context, delegatedTenant: { ...tenant, tenantId: "other-id" } }, old, temp);
+	await service.saveTarget(
+		selection,
+		{ ...context, delegatedTenant: { ...tenant, tenantId: "example-tenant-2" } },
+		old,
+		temp,
+	);
 	requests.length = 0;
 	await expect(
 		activateInteractiveStartupContext(service, temp, {

@@ -23,11 +23,38 @@ An explicit `/context activate NAME`, `/context NAME` or `/context -` switches i
 
 ## Create or edit a context
 
-Run `/context create` or choose Create context. Enter the HTTPS tenant URL, masked API token and context name. Validation happens before the default namespace and review. Failed validation offers retry or correction while retaining other draft values. Console credentials are optional and available from the review.
+Run `/context wizard` or choose Create context. Enter the operating tenant's HTTPS URL, masked API token and context name. Failed credential validation offers retry or correction while retaining other draft values.
+
+If Delegated Access discovery finds managed tenants, the wizard highlights **Use operating tenant**.
+Select **Choose managed tenant** to search and select a managed tenant.
+Each namespace picker uses its tenant's namespaces. Press Escape from either picker to choose the tenant scope again.
+The review shows the selected tenant and namespace. Console credentials are optional and available from the review.
+
+```mermaid
+flowchart TD
+    Verify["Verify operating tenant credentials"] --> Discover["Discover managed tenants"]
+    Discover -->|Managed tenants available| Scope{"Choose profile tenant"}
+    Discover -->|No managed tenants| Operating["Choose operating tenant namespace"]
+    Discover -->|HTTP 403 or 404| Continue["Continue with operating tenant"]
+    Discover -->|Discovery error| Retry["Retry discovery"]
+    Continue --> Operating
+    Retry --> Discover
+    Scope -->|Use operating tenant| Operating
+    Scope -->|Choose managed tenant| Managed["Search and select a managed tenant"]
+    Managed --> Check["Verify managed tenant and load namespaces"]
+    Check -->|Verification failed| Managed
+    Check -->|Verified| Namespace["Choose managed tenant namespace"]
+    Operating --> Review["Review and save"]
+    Namespace --> Review
+```
 
 The review starts on Cancel and offers Save and activate or Save only. No file is written when a draft or review is cancelled. Save only leaves the context inactive. If saving succeeds but activation fails, retry completes activation without rewriting the saved file.
 
-Run `/context edit NAME` or select Edit in context actions. Saved values are prefilled. Leave token input empty to keep the saved token; enter a replacement explicitly. Changed credentials validate before saving. Editing preserves metadata, environment, knowledge sources and skill configuration. Renaming has a separate action.
+Run `/context edit NAME` or select Edit in context actions. Saved values are prefilled.
+Leave token input empty to keep the saved token or enter a replacement.
+An existing managed profile keeps its tenant when the credentials stay the same.
+If you change the operating tenant URL or token, select and verify a managed tenant again before saving.
+Editing preserves metadata, environment, knowledge sources and skill configuration. Renaming has a separate action.
 
 ## Where is context data stored?
 
