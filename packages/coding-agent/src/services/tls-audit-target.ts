@@ -1,0 +1,129 @@
+import type { ContextChangeEntry, SessionEntry } from "../session/session-manager";
+import { type Endpoint, parseAuditEndpoint } from "./tls-audit";
+
+const chooseTarget = "Which HTTPS URL, DNS name, or XC load balancer should I audit?";
+const chooseLoadBalancer = "Which XC load balancer should I audit?";
+const confirmContext = "Which load balancer and namespace should I audit in the current XC context?";
+
+type RequestedTargets = {
+	endpoint?: Endpoint;
+	origin?: Endpoint;
+	loadBalancer?: string;
+	namespace?: string;
+};
+
+function endpointsIn(text: string, urlsOnly = false): Set<string> {
+	// Consume the complete URL first so its path, credentials and query never become separate targets.
+	const tokens = text.match(
+		/(?:[a-z][a-z0-9+.-]*:\/\/[^\s`"'“”‘’<>]+|\[[0-9a-f:]+\](?::\d+)?|\*?[a-z0-9.-]+(?::\d+)?)/gi,
+	);
+	const names = new Set<string>();
+	for (const token of tokens ?? []) {
+		if (urlsOnly && !/^https:\/\//i.test(token)) continue;
+		const value = token.replace(/[.,;!?)]*$/, "");
+		const endpoint =
+			value.endsWith("]") && !/^(?:https:\/\/)?\[[0-9a-f:]+\]$/i.test(value) ? value.slice(0, -1) : value;
+		try {
+			names.add(parseAuditEndpoint(endpoint).authority);
+		} catch {
+			// Most tokens in a natural-language prompt are ordinary words.
+		}
+	}
+	return names;
+}
+
+function mentions(text: string, name: string): boolean {
+	return (text.match(/[a-z0-9.-]+/gi) ?? []).some(token => token.replace(/\.$/, "").toLowerCase() === name);
+}
+
+function mentionsAlternatives(text: string): boolean {
+	return /\b(?:compar(?:e|ing)|between|load balancers)\s+[`"'“”‘’a-z0-9][`"'“”‘’a-z0-9.\s,/-]{0,240}\b(?:and|or)\s+[`"'“”‘’a-z0-9]/i.test(
+		text,
+	);
+}
+
+function namedBalancersIn(text: string): Set<string> {
+	const names = new Set<string>();
+	const patterns = [
+		/\bload balancer (?:named )?[`"'“”‘’]?([a-z0-9][a-z0-9.-]*)/gi,
+		/\b(?:looking at|switch to) [`"'“”‘’]?([a-z0-9][a-z0-9.-]*)\b(?=[`"'“”‘’]? (?:in|as)\b)/gi,
+	];
+	for (const pattern of patterns) {
+		for (const match of text.matchAll(pattern)) {
+			const name = match[1]!.toLowerCase().replace(/\.$/, "");
+			if (!["again", "is", "pqc", "supports", "uses", "should", "that"].includes(name)) names.add(name);
+		}
+	}
+	return names;
+}
+
+function sameContext(initial: ContextChangeEntry, later: ContextChangeEntry): boolean {
+	return (
+		initial.tenant === later.tenant &&
+		initial.namespace === later.namespace &&
+		(!initial.origin || !later.origin || initial.origin === later.origin)
+	);
+}
+
+/** Validate model-selected arguments against human-authored turns on the selected branch. */
+export function clarifyTlsAuditTarget(
+	question: string,
+	branch: readonly SessionEntry[],
+	{ endpoint, origin, loadBalancer, namespace }: RequestedTargets,
+): string | undefined {
+	const current = endpointsIn(question);
+	if (origin) {
+		if (!endpointsIn(question, true).has(origin.authority)) return "Which explicit HTTPS origin URL should I audit?";
+		current.delete(origin.authority);
+	}
+	if (loadBalancer && mentions(question, loadBalancer)) current.delete(loadBalancer);
+	if (namespace && mentions(question, namespace)) current.delete(namespace);
+	if (current.size > 1) return chooseTarget;
+	if (current.size === 1 && (!endpoint || !current.has(endpoint.authority))) return chooseTarget;
+	if (loadBalancer && mentionsAlternatives(question) && !origin) return chooseLoadBalancer;
+
+	const currentListener = !!endpoint && current.has(endpoint.authority);
+	const currentBalancer = !!loadBalancer && mentions(question, loadBalancer);
+	const currentNamespace = !namespace || mentions(question, namespace);
+	if ((!endpoint || currentListener) && (!loadBalancer || currentBalancer) && currentNamespace)
+		return endpoint || loadBalancer || origin ? undefined : chooseTarget;
+	if (!/\b(?:it|its|my|this|that|same|again|the)\b/i.test(question) && !currentBalancer) return chooseTarget;
+
+	const history: { text: string; context?: ContextChangeEntry; index: number }[] = [];
+	let context: ContextChangeEntry | undefined;
+	for (const [index, entry] of branch.entries()) {
+		if (entry.type === "context_change") context = entry;
+		if (entry.type !== "message" || entry.message.role !== "user") continue;
+		if (entry.message.attribution && entry.message.attribution !== "user") continue;
+		const content = entry.message.content;
+		const text =
+			typeof content === "string"
+				? content
+				: content.flatMap(item => (item.type === "text" ? [item.text] : [])).join("\n");
+		history.push({ text, context, index });
+	}
+	if (history.at(-1)?.text.trim() === question.trim()) history.pop();
+
+	for (const prior of history.reverse()) {
+		if (mentionsAlternatives(prior.text)) return chooseLoadBalancer;
+		const previousEndpoints = endpointsIn(prior.text);
+		if (loadBalancer) previousEndpoints.delete(loadBalancer);
+		if (namespace) previousEndpoints.delete(namespace);
+		const previousBalancer = !!loadBalancer && mentions(prior.text, loadBalancer);
+		const namedBalancers = namedBalancersIn(prior.text);
+		if (namedBalancers.size && (!loadBalancer || !namedBalancers.has(loadBalancer))) return chooseLoadBalancer;
+		if (previousEndpoints.size > 1) return chooseTarget;
+		if (!previousBalancer && !previousEndpoints.size) continue;
+		if (endpoint && !currentListener && !previousEndpoints.has(endpoint.authority)) return chooseTarget;
+		if (loadBalancer && !currentBalancer && !previousBalancer) return chooseLoadBalancer;
+		if (loadBalancer && !currentNamespace && !mentions(prior.text, namespace!)) return confirmContext;
+		if (loadBalancer && (!currentBalancer || !currentNamespace)) {
+			const contextChanged = branch
+				.slice(prior.index + 1)
+				.some(entry => entry.type === "context_change" && (!prior.context || !sameContext(prior.context, entry)));
+			if (contextChanged) return confirmContext;
+		}
+		return;
+	}
+	return loadBalancer ? chooseLoadBalancer : chooseTarget;
+}

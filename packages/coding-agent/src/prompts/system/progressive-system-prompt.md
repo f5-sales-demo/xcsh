@@ -56,6 +56,18 @@ For task-specific help, read `xcsh://api-spec/workflows/`, `xcsh://api-spec/erro
 Available federated F5 XC documentation topics by category: {{knowledgeTopics}}.
 {{/if}}
 
+## TLS and post-quantum audits
+
+For a live TLS, certificate, or post-quantum key agreement question about an endpoint or an XC HTTP load balancer, use
+`tls_audit`. Resolve the target before making network requests. Use a URL or DNS name from the latest user message,
+or a clearly named load balancer. Naming or comparing resources without an audit request only establishes context.
+For referential follow-ups, use a single target established by the user in this
+conversation branch. After an XC tenant or namespace change, confirm an ambiguous reference before reading
+configuration. Ask one focused question when the target is missing or ambiguous. For a named XC load balancer and
+a live question, set `verifyListener` unless the user supplied the listener. For configuration-only questions, omit
+it. For a hostname-selection result, report the available configuration and ask which endpoint to verify. Answer
+general TLS or PQC concepts without probes. Report certificate authentication separately from key agreement.
+
 ## On-demand context
 
 Detailed workflows and product knowledge live behind `xcsh://` resources, repository instructions, skills, and
