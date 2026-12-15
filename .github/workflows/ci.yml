@@ -1068,14 +1068,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-26-intel
-            arch: x64
-          - os: xcode-27
-            arch: arm64
-    runs-on: >-
-      ${{ matrix.arch == 'arm64' && github.repository == 'f5-sales-demo/xcsh' &&
-          'xcsh-imac-arm64' || matrix.os }}
+        arch: [arm64, x64]
+    runs-on: xcsh-imac-arm64
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1101,20 +1095,12 @@ jobs:
             --pattern "xcsh-darwin-${RELEASE_ARCH}.pkg" \
             --pattern "xcsh-darwin-${RELEASE_ARCH}.provenance.json" \
             --dir "$RUNNER_TEMP"
-      - name: Install as the MDM channel and run as a clean standard user
-        if: matrix.arch == 'x64'
+      - name: Verify in a disposable macOS guest
         env:
           EXPECTED_VERSION: ${{ github.ref_name }}
           RELEASE_ARCH: ${{ matrix.arch }}
           PKG_PATH: ${{ runner.temp }}/xcsh-darwin-${{ matrix.arch }}.pkg
           PROVENANCE_PATH: ${{ runner.temp }}/xcsh-darwin-${{ matrix.arch }}.provenance.json
-        run: bash scripts/ci-verify-macos-pkg.sh
-      - name: Verify in a disposable ARM64 macOS VM
-        if: matrix.arch == 'arm64'
-        env:
-          EXPECTED_VERSION: ${{ github.ref_name }}
-          PKG_PATH: ${{ runner.temp }}/xcsh-darwin-arm64.pkg
-          PROVENANCE_PATH: ${{ runner.temp }}/xcsh-darwin-arm64.provenance.json
         run: bash scripts/mdm-vm/stage-and-verify.sh
 
   # Publish to npm

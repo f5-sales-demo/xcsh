@@ -1,4 +1,4 @@
-name: Qualify ARM64 MDM package runner
+name: Qualify macOS MDM package runner
 
 on:
   pull_request:
@@ -24,12 +24,20 @@ jobs:
       contents: read
 
   verify-arm64-package:
-    name: Verify immutable ARM64 MDM package in a disposable VM
+    name: Verify immutable MDM package in a disposable VM (${{ matrix.arch }})
     if: >-
       github.repository == 'f5-sales-demo/xcsh' &&
       github.event.pull_request.head.repo.full_name == github.repository
     needs: [toolchains]
     runs-on: xcsh-imac-arm64
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            sha256: c1ab84758bad763c3eda9fa9400ae861dc0250167e9e333de9d25888aa6e6751
+          - arch: x64
+            sha256: c66e8fee9c52a6d38d11acc457e42b1e997433d70c2de349e95b8f1cf388999e
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,18 +52,21 @@ jobs:
       - name: Download pinned published MDM package
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_ARCH: ${{ matrix.arch }}
+          EXPECTED_SHA256: ${{ matrix.sha256 }}
         run: |
           gh release download v26.8.2 --repo f5-sales-demo/xcsh \
-            --pattern xcsh-darwin-arm64.pkg \
-            --pattern xcsh-darwin-arm64.provenance.json \
+            --pattern "xcsh-darwin-$RELEASE_ARCH.pkg" \
+            --pattern "xcsh-darwin-$RELEASE_ARCH.provenance.json" \
             --dir "$RUNNER_TEMP"
-          digest=$(shasum -a 256 "$RUNNER_TEMP/xcsh-darwin-arm64.pkg" | awk '{print $1}')
-          test "$digest" = c1ab84758bad763c3eda9fa9400ae861dc0250167e9e333de9d25888aa6e6751
+          digest=$(shasum -a 256 "$RUNNER_TEMP/xcsh-darwin-$RELEASE_ARCH.pkg" | awk '{print $1}')
+          test "$digest" = "$EXPECTED_SHA256"
       - name: Install signed MDM package in an isolated guest and run as a clean standard user
         env:
           EXPECTED_VERSION: v26.8.2
-          PKG_PATH: ${{ runner.temp }}/xcsh-darwin-arm64.pkg
-          PROVENANCE_PATH: ${{ runner.temp }}/xcsh-darwin-arm64.provenance.json
+          RELEASE_ARCH: ${{ matrix.arch }}
+          PKG_PATH: ${{ runner.temp }}/xcsh-darwin-${{ matrix.arch }}.pkg
+          PROVENANCE_PATH: ${{ runner.temp }}/xcsh-darwin-${{ matrix.arch }}.provenance.json
         run: bash scripts/mdm-vm/stage-and-verify.sh
       - name: Release task-owned toolchain installations
         if: always()
