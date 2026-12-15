@@ -134,7 +134,7 @@ test("submitting a project completion applies the selected scope when a global n
 	const h = harness([]);
 	for (const [args, source, namespace] of [
 		["activate demo --source local", "local", "project"],
-		["demo", "global", "shared"],
+		["activate demo --source global", "global", "shared"],
 	] as const) {
 		await h.controller.handle({ name: "context", args, text: `/context ${args}` });
 		expect(service.activeTarget).toEqual({ name: "demo", source });
@@ -143,7 +143,7 @@ test("submitting a project completion applies the selected scope when a global n
 	expect(validate).toHaveBeenCalledTimes(2);
 });
 
-test("submitting a unique project profile name applies that profile", async () => {
+test("submitting a scoped project profile name applies that profile", async () => {
 	const service = ContextService.instance;
 	const cwd = getProjectDir();
 	fs.mkdirSync(getLocalXCSHContextsDir(cwd), { recursive: true });
@@ -153,7 +153,11 @@ test("submitting a unique project profile name applies that profile", async () =
 	);
 	vi.spyOn(service, "validateToken").mockResolvedValue({ status: "connected" });
 	const h = harness([]);
-	await h.controller.handle({ name: "context", args: "sandbox", text: "/context sandbox" });
+	await h.controller.handle({
+		name: "context",
+		args: "activate sandbox --source local",
+		text: "/context activate sandbox --source local",
+	});
 	expect(service.activeTarget).toEqual({ name: "sandbox", source: "local" });
 	expect(service.getStatus().activeContextNamespace).toBe("team");
 });
@@ -243,6 +247,24 @@ test("context changes renew stale reviews before mutation", async () => {
 	expect(fs.existsSync(join(directory, "contexts", "demo.json"))).toBe(false);
 	h.input("\r");
 	await pending;
+});
+
+test("argument-free environment changes let users choose a profile before entering a key", async () => {
+	const service = ContextService.instance;
+	await service.createContext({
+		name: "demo",
+		apiUrl: "https://demo.example.invalid",
+		apiToken: "fixture",
+		defaultNamespace: "default",
+	});
+	await service.activate("demo");
+
+	for (const action of ["set", "unset"]) {
+		const h = harness([["\x1b"]]);
+		await h.controller.handle({ name: "context", args: `env ${action}`, text: `/context env ${action}` });
+		expect(h.screens[0]).toContain("Choose a profile");
+		expect(h.screens[0]).toContain("demo");
+	}
 });
 
 test("context environment reviews mask secrets and persist only after confirmation", async () => {
@@ -538,7 +560,7 @@ test("background validation reports one recovery action for the current failed s
 		defaultNamespace: "test",
 	});
 	const h = harness([]);
-	await h.controller.handle({ name: "context", args: "demo", text: "/context demo" });
+	await h.controller.handle({ name: "context", args: "activate demo", text: "/context activate demo" });
 	expect(h.ctx.showStatus).not.toHaveBeenCalled();
 	pending.resolve({ status: "auth_error", failureReason: "unauthorized" });
 	await pending.promise;

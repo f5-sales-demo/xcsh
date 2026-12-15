@@ -28,7 +28,7 @@ afterEach(() => {
 	rmSync(contextDirectory, { recursive: true, force: true });
 });
 
-describe("/plugin setup", () => {
+describe("/plugins setup", () => {
 	it("directs slash-command doctor users to the supported CLI instead of showing marketplace inventory", async () => {
 		const showStatus = vi.fn();
 		const showError = vi.fn();
@@ -39,7 +39,7 @@ describe("/plugin setup", () => {
 			showError,
 		} as unknown as InteractiveModeContext;
 
-		expect(await executeBuiltinSlashCommand("/plugin doctor kvm", { ctx, handleBackgroundCommand() {} })).toBe(true);
+		expect(await executeBuiltinSlashCommand("/plugins doctor kvm", { ctx, handleBackgroundCommand() {} })).toBe(true);
 		expect(showError).toHaveBeenCalledWith("Plugin health checks are CLI-only; run xcsh plugin doctor.", {
 			plugin: true,
 		});
@@ -98,7 +98,7 @@ describe("/plugin setup", () => {
 			showError: vi.fn(),
 		} as unknown as InteractiveModeContext;
 
-		expect(await executeBuiltinSlashCommand("/plugin setup platform", { ctx, handleBackgroundCommand() {} })).toBe(
+		expect(await executeBuiltinSlashCommand("/plugins setup platform", { ctx, handleBackgroundCommand() {} })).toBe(
 			true,
 		);
 		expect(verifyAfterSetup).toHaveBeenCalledWith(plan);
@@ -157,7 +157,7 @@ describe("/plugin setup", () => {
 			showError,
 		} as unknown as InteractiveModeContext;
 
-		expect(await executeBuiltinSlashCommand("/plugin setup platform", { ctx, handleBackgroundCommand() {} })).toBe(
+		expect(await executeBuiltinSlashCommand("/plugins setup platform", { ctx, handleBackgroundCommand() {} })).toBe(
 			true,
 		);
 		expect(showHookCustom).toHaveBeenCalledTimes(1);

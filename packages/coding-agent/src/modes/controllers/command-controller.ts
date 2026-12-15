@@ -159,11 +159,6 @@ export class CommandController {
 		}
 		const arg = text.replace(/^\S+\s*/, "").trim();
 
-		if (arg === "--copy" || arg === "clipboard" || arg === "copy") {
-			this.ctx.showWarning(t("controller.export.warnings.useDump"));
-			return;
-		}
-
 		this.#exportingSession = true;
 		try {
 			const session = this.ctx.session;
@@ -928,7 +923,7 @@ export class CommandController {
 			return;
 		}
 
-		if (action === "reset" || action === "clear") {
+		if (action === "clear") {
 			if (this.#clearingMemory) {
 				this.ctx.showStatus("A memory-clear operation is already open.");
 				return;
@@ -1014,7 +1009,7 @@ export class CommandController {
 			return;
 		}
 
-		if (action === "enqueue" || action === "rebuild") {
+		if (action === "enqueue") {
 			if (this.#clearingMemory) {
 				this.ctx.showStatus("A memory operation is already open.");
 				return;

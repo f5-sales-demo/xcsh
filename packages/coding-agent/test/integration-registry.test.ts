@@ -24,7 +24,7 @@ test("interactive install gives separate-setup plugins an exact slash-command ne
 			setupRequired: true,
 			setupAuthorization: "separate",
 		}),
-	).toBe("/plugin setup herdr");
+	).toBe("/plugins setup herdr");
 	expect(
 		describeInteractiveInstallSetupNextAction("herdr", {
 			setupRequired: false,
@@ -447,7 +447,7 @@ describe("IntegrationRegistry", () => {
 				invalidate() {},
 				verifyAfterSetup: vi.fn(),
 			}),
-		).rejects.toThrow("run /plugin setup platform in the xcsh TUI");
+		).rejects.toThrow("run /plugins setup platform in the xcsh TUI");
 	});
 
 	test("setup next actions distinguish native guided setup from executable CLI setup", () => {
@@ -477,7 +477,7 @@ describe("IntegrationRegistry", () => {
 					guidedAction: { kind: "context_wizard" },
 				},
 			}),
-		).toBe("Open xcsh interactively and run /plugin setup platform");
+		).toBe("Open xcsh interactively and run /plugins setup platform");
 		expect(
 			describeIntegrationSetupNextAction({
 				...base,
@@ -604,7 +604,7 @@ describe("IntegrationRegistry", () => {
 					},
 				],
 			),
-		).toBe("kvm: unavailable (dependency_missing)\nnext: /plugin setup platform");
+		).toBe("kvm: unavailable (dependency_missing)\nnext: /plugins setup platform");
 	});
 
 	test.each(["bulk-install", "upgrade", "cache-refresh", "dependency-install"] as const)(

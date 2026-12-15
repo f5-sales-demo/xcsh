@@ -38,7 +38,7 @@ function runtime(handles: IntegrationHandle<unknown>[] = []) {
 	return { ctx, handleBackgroundCommand() {}, showStatus, showError };
 }
 
-describe("/plugin status", () => {
+describe("/plugins status", () => {
 	it("advertises the supported status subcommand", () => {
 		expect(getBuiltinSlashCommandInventory().find(command => command.name === "plugins")?.subcommands).toContain(
 			"status",
@@ -49,7 +49,7 @@ describe("/plugin status", () => {
 		const selected = integration("gcloud");
 		const other = integration("terraform");
 		const r = runtime([selected, other]);
-		expect(await executeBuiltinSlashCommand("/plugin status gcloud", r)).toBe(true);
+		expect(await executeBuiltinSlashCommand("/plugins status gcloud", r)).toBe(true);
 		expect(selected.get).toHaveBeenCalledTimes(1);
 		expect(other.get).not.toHaveBeenCalled();
 		expect(r.showStatus).toHaveBeenCalledWith("gcloud: ready", { plugin: true });
@@ -62,7 +62,7 @@ describe("/plugin status", () => {
 		const ready = integration("gcloud");
 		const setup = integration("platform", "setup_required");
 		const r = runtime([ready, setup]);
-		await executeBuiltinSlashCommand("/plugin status", r);
+		await executeBuiltinSlashCommand("/plugins status", r);
 		expect(ready.get).toHaveBeenCalledTimes(1);
 		expect(setup.get).toHaveBeenCalledTimes(1);
 		const text = r.showStatus.mock.calls.map(call => call[0]).join("\n");
@@ -75,21 +75,21 @@ describe("/plugin status", () => {
 	it.each(["gcloud", "gcloud@staging", "gcp-cli"])("selects registered integration by %s", async target => {
 		const handle = integration("gcp-cli", "ready", "gcloud@staging");
 		const r = runtime([handle]);
-		await executeBuiltinSlashCommand(`/plugin status ${target}`, r);
+		await executeBuiltinSlashCommand(`/plugins status ${target}`, r);
 		expect(handle.get).toHaveBeenCalledTimes(1);
 		expect(r.showError).not.toHaveBeenCalled();
 	});
 
 	it("reports absent integrations explicitly", async () => {
 		const r = runtime();
-		await executeBuiltinSlashCommand("/plugin status", r);
+		await executeBuiltinSlashCommand("/plugins status", r);
 		expect(r.showStatus).toHaveBeenCalledWith("No enabled plugin integrations are registered.", { plugin: true });
 	});
 
 	it("refuses an unregistered target without returning marketplace inventory", async () => {
 		const handle = integration("gcloud");
 		const r = runtime([handle]);
-		await executeBuiltinSlashCommand("/plugin status missing", r);
+		await executeBuiltinSlashCommand("/plugins status missing", r);
 		expect(r.showError.mock.calls[0]?.[0]).toContain("No enabled integration is registered for missing");
 		expect(handle.get).not.toHaveBeenCalled();
 		expect(r.showStatus).not.toHaveBeenCalled();
@@ -98,7 +98,7 @@ describe("/plugin status", () => {
 	it.each(["gcloud terraform", "gcloud --json", "--json"])("refuses malformed status arguments: %s", async args => {
 		const handle = integration("gcloud");
 		const r = runtime([handle]);
-		await executeBuiltinSlashCommand(`/plugin status ${args}`, r);
+		await executeBuiltinSlashCommand(`/plugins status ${args}`, r);
 		expect(r.showError.mock.calls[0]?.[0]).toContain("Usage: /plugins status");
 		expect(handle.get).not.toHaveBeenCalled();
 		expect(r.showStatus).not.toHaveBeenCalled();
@@ -107,14 +107,14 @@ describe("/plugin status", () => {
 	it("refuses context flags with a concrete active-context path", async () => {
 		const handle = integration("gcloud");
 		const r = runtime([handle]);
-		await executeBuiltinSlashCommand("/plugin status gcloud --context example", r);
+		await executeBuiltinSlashCommand("/plugins status gcloud --context example", r);
 		expect(r.showError.mock.calls[0]?.[0]).toContain("/context");
 		expect(handle.get).not.toHaveBeenCalled();
 	});
 
 	it("refuses unknown plugin subcommands instead of silently showing summary", async () => {
 		const r = runtime();
-		await executeBuiltinSlashCommand("/plugin status-typo gcloud", r);
+		await executeBuiltinSlashCommand("/plugins status-typo gcloud", r);
 		expect(r.showError.mock.calls[0]?.[0]).toContain("Unknown plugin subcommand: status-typo");
 		expect(r.showStatus).not.toHaveBeenCalled();
 	});

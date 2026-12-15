@@ -67,7 +67,7 @@ export function describeIntegrationSetupNextAction(
 ): string {
 	const target = handle.plugin ?? handle.id;
 	return handle.setupPlan?.guidedAction?.kind === "context_wizard"
-		? `Open xcsh interactively and run /plugin setup ${target}`
+		? `Open xcsh interactively and run /plugins setup ${target}`
 		: `xcsh plugin setup ${target}`;
 }
 
@@ -76,7 +76,7 @@ export function describeInteractiveInstallSetupNextAction(
 	lifecycle: { readonly setupRequired: boolean; readonly setupAuthorization?: "separate" | "install" },
 ): string | undefined {
 	if (!lifecycle.setupRequired || (lifecycle.setupAuthorization ?? "separate") === "install") return undefined;
-	return `/plugin setup ${plugin}`;
+	return `/plugins setup ${plugin}`;
 }
 
 export function describeInstallSetupOutcome(
@@ -96,7 +96,7 @@ export function describeInstallSetupOutcome(
 		candidate => candidate.id === target || candidate.plugin === target || candidate.plugin?.split("@")[0] === target,
 	);
 	const nextTarget = handle?.plugin?.split("@")[0] ?? handle?.id ?? target;
-	const nextAction = `/plugin setup ${nextTarget}`;
+	const nextAction = `/plugins setup ${nextTarget}`;
 	return `${summary}\nnext: ${nextAction}`;
 }
 

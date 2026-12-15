@@ -2150,3 +2150,59 @@ describe("Editor component", () => {
 		});
 	});
 });
+
+it("requires intentional shutdown selection and preserves drafts across menu navigation", () => {
+	const editor = new Editor(defaultEditorTheme);
+	editor.setAutocompleteProvider(
+		new CombinedAutocompleteProvider(
+			[
+				{ name: "exit", requiresExplicitSelection: true, description: "Exit the application" },
+				{ name: "export", description: "Export the conversation" },
+				{ name: "extensions", description: "Open extensions" },
+				{ name: "logout", requiresExplicitSelection: true, description: "Sign out of the selected account" },
+				{ name: "plugins", description: "Open the plugin dashboard" },
+			],
+			"/tmp",
+			{ isRetiredName: name => name === "plugin" },
+		),
+	);
+	const submitted: string[] = [];
+	editor.onSubmit = text => {
+		submitted.push(text.trim());
+	};
+	const type = (text: string) => {
+		for (const char of text) editor.handleInput(char);
+	};
+
+	type("/ex");
+	editor.handleInput("\r");
+	expect(submitted).toEqual([]);
+	expect(editor.getText()).toBe("/ex");
+	expect(editor.render(36).join("\n")).toContain("\x1b[1m/ex\x1b[22m");
+	editor.handleInput("\x0e"); // Ctrl+N
+	editor.handleInput("\x10"); // Ctrl+P
+	editor.handleInput("\r");
+	expect(submitted).toEqual(["/exit"]);
+
+	type("/log");
+	editor.handleInput("\r");
+	expect(submitted).toHaveLength(1);
+	editor.handleInput("\t");
+	expect(editor.getText()).toBe("/logout ");
+	editor.handleInput("\r");
+	expect(submitted).toEqual(["/exit", "/logout"]);
+
+	type("/plugin");
+	editor.handleInput("\x1b");
+	expect(editor.isShowingAutocomplete()).toBe(false);
+	expect(editor.getText()).toBe("/plugin");
+	editor.handleInput("\r");
+	expect(submitted.at(-1)).toBe("/plugin");
+	type("/plugin");
+	editor.handleInput("\r");
+	expect(submitted.at(-1)).toBe("/plugin");
+	type("/plugin");
+	editor.handleInput("\t");
+	expect(editor.getText()).toBe("/plugins ");
+	expect(submitted).toHaveLength(4);
+});

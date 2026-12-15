@@ -192,8 +192,8 @@ test("browser without arguments presents explicit choices and defaults to Cancel
 	expect(h.write).not.toHaveBeenCalled();
 	expect(h.reset).not.toHaveBeenCalled();
 });
-test("typed mode aliases share review, persist before reset, and cancel without mutation", async () => {
-	for (const arg of ["visible", "show", "headful"]) {
+test("typed visible mode persists before reset and cancels without mutation", async () => {
+	for (const arg of ["visible"]) {
 		const cancelled = harness([["\r"]]);
 		await handleBrowserModeCommand(cancelled.ctx, arg);
 		expect(cancelled.write).not.toHaveBeenCalled();

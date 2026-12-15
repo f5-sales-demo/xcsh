@@ -156,6 +156,17 @@ export class CustomEditor extends Editor {
 			super.handleInput(data);
 			return;
 		}
+		if (
+			this.isShowingSlashCommandMenu() &&
+			(matchesKey(data, "ctrl+p") ||
+				matchesKey(data, "ctrl+n") ||
+				matchesKey(data, "up") ||
+				matchesKey(data, "down") ||
+				matchesKey(data, "escape"))
+		) {
+			super.handleInput(data);
+			return;
+		}
 		const questionShortcut = this.#matchesAction(data, "app.question.next");
 		const dequeueShortcut = this.#matchesAction(data, "app.message.dequeue");
 		if (questionShortcut || dequeueShortcut) {

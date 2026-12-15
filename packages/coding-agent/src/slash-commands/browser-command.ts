@@ -176,7 +176,7 @@ const unresolved = new WeakMap<InteractiveModeContext, { proposed: boolean; need
 const mode = (headless: boolean) => (headless ? "headless" : "visible");
 export async function handleBrowserModeCommand(ctx: InteractiveModeContext, argument: string): Promise<void> {
 	const arg = argument.trim().toLowerCase();
-	if (!["", "status", "headless", "hidden", "visible", "show", "headful"].includes(arg)) {
+	if (!["", "status", "headless", "visible"].includes(arg)) {
 		ctx.showError("Usage: /browser [status|headless|visible]");
 		return;
 	}
@@ -215,7 +215,7 @@ export async function handleBrowserModeCommand(ctx: InteractiveModeContext, argu
 			);
 			if (!choice) return;
 			proposed = choice === 1;
-		} else proposed = arg === "headless" || arg === "hidden";
+		} else proposed = arg === "headless";
 		const initial = state();
 		if (initial.userValue === proposed && unresolved.get(ctx)?.proposed !== proposed) {
 			ctx.showStatus(`Browser default is already ${mode(proposed)}; nothing saved or restarted.`);

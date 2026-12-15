@@ -10,10 +10,14 @@ export interface HistoryEntry {
 	cwd: string;
 }
 
+export const SLASH_COMMAND_HISTORY_LIMIT = 50;
+
 export class HistoryStorage {
 	#insert: Statement<unknown, [string, string]>;
 	#recent: Statement<HistoryEntry, [string, number]>;
 	#search: Statement<HistoryEntry, [string, string, number]>;
+	#recordSlashCommand: (name: string) => void;
+	#recentSlashCommands: Statement<{ name: string }, []>;
 
 	private constructor(private readonly db: Database) {
 		db.exec("PRAGMA busy_timeout=5000");
@@ -25,6 +29,10 @@ CREATE TABLE IF NOT EXISTS history (
 	prompt TEXT NOT NULL,
 	created_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s','now') AS INTEGER)),
 	cwd TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS slash_command_history (
+	id INTEGER PRIMARY KEY,
+	name TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_history_cwd_id ON history(cwd, id DESC);
 CREATE VIRTUAL TABLE IF NOT EXISTS history_fts USING fts5(prompt, content='history', content_rowid='id');
@@ -49,6 +57,18 @@ END;
 			WHERE history_fts MATCH ? AND h.cwd = ?
 			ORDER BY h.id DESC LIMIT ?
 		`);
+		const insertSlashCommand = db.prepare("INSERT INTO slash_command_history (name) VALUES (?)");
+		const pruneSlashCommands = db.prepare(`
+			DELETE FROM slash_command_history
+			WHERE id <= (SELECT id FROM slash_command_history ORDER BY id DESC LIMIT 1 OFFSET ${SLASH_COMMAND_HISTORY_LIMIT})
+		`);
+		this.#recordSlashCommand = db.transaction((name: string) => {
+			insertSlashCommand.run(name);
+			pruneSlashCommands.run();
+		}).immediate;
+		this.#recentSlashCommands = db.prepare(`
+			SELECT name FROM slash_command_history ORDER BY id DESC LIMIT ${SLASH_COMMAND_HISTORY_LIMIT}
+		`);
 	}
 
 	static open(dbPath: string = getPromptHistoryDbPath()): HistoryStorage {
@@ -69,6 +89,14 @@ END;
 	add(prompt: string, cwd: string): void {
 		const trimmed = prompt.trim();
 		if (trimmed) this.#insert.run(trimmed, cwd);
+	}
+
+	recordSlashCommand(name: string): void {
+		this.#recordSlashCommand(name);
+	}
+
+	getRecentSlashCommands(): string[] {
+		return this.#recentSlashCommands.all().map(row => row.name);
 	}
 
 	getRecent(cwd: string, limit: number): HistoryEntry[] {

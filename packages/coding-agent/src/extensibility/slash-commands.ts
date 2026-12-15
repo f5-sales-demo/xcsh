@@ -8,6 +8,7 @@ import type { SlashCommandDiscoveryCandidate } from "../modes/slash-command-disc
 import {
 	BUILTIN_SLASH_COMMAND_DEFS,
 	type BuiltinSlashCommand,
+	completeSubcommands,
 	type SubcommandDef,
 } from "../slash-commands/builtin-registry";
 import { EMBEDDED_COMMAND_TEMPLATES } from "../task/commands";
@@ -27,44 +28,9 @@ export interface SlashCommandInfo {
 
 export type { BuiltinSlashCommand, SubcommandDef } from "../slash-commands/builtin-registry";
 
-/**
- * Build getArgumentCompletions from declarative subcommand definitions.
- * Returns subcommand names filtered by prefix in the dropdown, or delegates
- * to the matched subcommand's provider when a space is present.
- */
-function buildArgumentCompletions(subcommands: SubcommandDef[]): (prefix: string) => AutocompleteItem[] | null {
-	return (argumentPrefix: string) => {
-		const firstSpace = argumentPrefix.indexOf(" ");
-		if (firstSpace === -1) {
-			// No space yet — filter subcommands by prefix (original behaviour).
-			const lower = argumentPrefix.toLowerCase();
-			const matches = subcommands
-				.filter(s => s.name.toLowerCase().startsWith(lower))
-				.map(s => ({
-					value: `${s.name} `,
-					label: s.name,
-					description: s.description,
-					hint: s.usage,
-				}));
-			return matches.length > 0 ? matches : null;
-		}
-		// Space present: delegate to the matched subcommand's provider. Strip
-		// leading whitespace so extra spaces between the subcommand name and its
-		// argument (e.g. `activate  pr`) don't break providers that guard on
-		// `prefix.includes(" ")` as a past-argument signal.
-		const subName = argumentPrefix.slice(0, firstSpace).toLowerCase();
-		const subPrefix = argumentPrefix.slice(firstSpace + 1).replace(/^ +/, "");
-		const sub = subcommands.find(s => s.name === subName);
-		if (!sub?.getArgumentCompletions) return null;
-		const items = sub.getArgumentCompletions(subPrefix);
-		if (!items || items.length === 0) return null;
-		// Prefix-rewrite values so applyCompletion replaces the full argumentText range.
-		return items.map(item => ({ ...item, value: `${subName} ${item.value}` }));
-	};
-}
-
 /** @internal Test-only named export. Do not import outside `test/`. */
-export const buildArgumentCompletionsForTest = buildArgumentCompletions;
+export const buildArgumentCompletionsForTest = (subcommands: SubcommandDef[]) => (prefix: string) =>
+	completeSubcommands(subcommands, prefix);
 
 /**
  * Build getInlineHint from declarative subcommand definitions.
@@ -89,6 +55,7 @@ function buildSubcommandInlineHint(subcommands: SubcommandDef[]): (argumentText:
 		const subName = trimmed.slice(0, spaceIndex).toLowerCase();
 		const afterSub = trimmed.slice(spaceIndex + 1);
 		const sub = subcommands.find(s => s.name === subName);
+		if (sub?.subcommands) return buildSubcommandInlineHint(sub.subcommands)(afterSub);
 		if (!sub?.usage) return null;
 
 		if (afterSub.length > 0) {
@@ -120,11 +87,12 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<
 		getInlineHint?: (argumentText: string) => string | null;
 	}
 > = BUILTIN_SLASH_COMMAND_DEFS.map(cmd => {
-	if (cmd.subcommands) {
+	const subcommands = cmd.subcommands;
+	if (subcommands) {
 		return {
 			...cmd,
-			getArgumentCompletions: cmd.getArgumentCompletions ?? buildArgumentCompletions(cmd.subcommands),
-			getInlineHint: buildSubcommandInlineHint(cmd.subcommands),
+			getArgumentCompletions: cmd.getArgumentCompletions ?? (prefix => completeSubcommands(subcommands, prefix)),
+			getInlineHint: buildSubcommandInlineHint(subcommands),
 		};
 	}
 	if (cmd.inlineHint) {
@@ -136,25 +104,14 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<
 	return cmd;
 });
 
-/**
- * Native slash-command candidates for the editor discovery menu.
- *
- * Aliases must appear here too: autocomplete can otherwise replace a typed
- * built-in alias with an extension command before submit-time dispatch sees it.
- */
+/** Native slash-command candidates for the editor discovery menu. */
 export function getBuiltinSlashCommandDiscoveryCandidates(): SlashCommandDiscoveryCandidate[] {
-	return BUILTIN_SLASH_COMMANDS.flatMap(command => {
-		const discovery = { behavior: "execution" as const, provenance: "xcsh built-in", scope: "native" as const };
-		const canonical: SlashCommandDiscoveryCandidate = { ...command, discovery };
-		const aliases = (command.aliases ?? []).map(alias => ({
-			...command,
-			name: alias,
-			aliasFor: command.name,
-			description: command.description,
-			discovery,
-		}));
-		return [canonical, ...aliases];
-	});
+	return BUILTIN_SLASH_COMMANDS.map(command => ({
+		...command,
+		caseInsensitive: true,
+		requiresExplicitSelection: command.name === "exit" || command.name === "logout",
+		discovery: { behavior: "execution", provenance: "xcsh built-in", scope: "native" },
+	}));
 }
 
 /**

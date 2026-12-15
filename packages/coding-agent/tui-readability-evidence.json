@@ -692,14 +692,14 @@
       "c60db620"
     ],
     "packages/tui/src/components/editor.ts": [
-      "57899f6d",
-      "84dcdcce",
-      "cc5bbbc2",
-      "6c359650",
-      "6c5a57fe",
-      "67cbb167",
-      "a15d8a27",
-      "6e18945d"
+      "919b4003",
+      "7d37319f",
+      "84838da3",
+      "4b0bc21f",
+      "372b4e77",
+      "0e3f78f5",
+      "e1e8786e",
+      "88b6c71d"
     ],
     "packages/tui/src/components/image.ts": [
       "199a0a7d",
@@ -722,14 +722,14 @@
       "1d0f1405"
     ],
     "packages/tui/src/components/select-list.ts": [
-      "5276c4bf",
-      "6ff9d36d",
-      "feb9e8dd",
-      "bd915396",
-      "4ee9303b",
-      "08ebd622",
-      "2e45abbc",
-      "098ee5d8"
+      "a8978abc",
+      "0863b724",
+      "4b877426",
+      "9c968e08",
+      "8f0270a6",
+      "2b2cab2c",
+      "7ce6522a",
+      "a7f79b10"
     ],
     "packages/tui/src/components/settings-list.ts": [
       "b4d22b65",
@@ -2631,7 +2631,7 @@
     },
     {
       "file": "packages/tui/src/components/editor.ts",
-      "line": 2915,
+      "line": 2943,
       "sink": "SelectList",
       "entry": "tui-core-compact"
     },
@@ -2655,31 +2655,31 @@
     },
     {
       "file": "packages/tui/src/components/select-list.ts",
-      "line": 219,
+      "line": 221,
       "sink": "truncateToWidth",
       "entry": "shared-select-list"
     },
     {
       "file": "packages/tui/src/components/select-list.ts",
-      "line": 376,
+      "line": 388,
       "sink": "truncateToWidth",
       "entry": "shared-select-list"
     },
     {
       "file": "packages/tui/src/components/select-list.ts",
-      "line": 408,
+      "line": 420,
       "sink": "truncateToWidth",
       "entry": "shared-select-list"
     },
     {
       "file": "packages/tui/src/components/select-list.ts",
-      "line": 478,
+      "line": 490,
       "sink": "truncateToWidth",
       "entry": "shared-select-list"
     },
     {
       "file": "packages/tui/src/components/select-list.ts",
-      "line": 480,
+      "line": 492,
       "sink": "truncateToWidth",
       "entry": "shared-select-list"
     },

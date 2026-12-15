@@ -64,26 +64,30 @@ describe("slash command discovery", () => {
 		expect(resolved?.getInlineHint).toBe(getInlineHint);
 	});
 
-	it("exposes builtin aliases as native discovery candidates before extension commands", () => {
-		const status = getBuiltinSlashCommandDiscoveryCandidates().find(command => command.name === "status");
-		expect(status?.discovery).toEqual({
-			behavior: "execution",
-			provenance: "xcsh built-in",
-			scope: "native",
-		});
-		expect(status?.aliasFor).toBe("extensions");
-		expect(status?.description).toBe(
-			getBuiltinSlashCommandDiscoveryCandidates().find(command => command.name === "extensions")?.description,
-		);
-
-		const [winner] = resolveSlashCommandDiscovery([
-			status!,
-			candidate("status", "prompt expansion", "MEDDPICC extension", "project"),
+	it("reserves retired names and keeps case-insensitive built-in precedence", () => {
+		const builtins = getBuiltinSlashCommandDiscoveryCandidates();
+		expect(builtins).toHaveLength(55);
+		const resolved = resolveSlashCommandDiscovery([
+			...builtins,
+			candidate("MODEL", "execution", "extension", "project"),
+			candidate("model", "prompt expansion", "template", "project"),
+			candidate("models", "execution", "extension", "project"),
+			candidate("plugin", "prompt expansion", "template", "project"),
 		]);
-		expect(winner?.description).toBe(status?.description);
-		expect((winner as SlashCommandDiscoveryCandidate).discovery.shadowed).toContain(
-			"MEDDPICC extension (project prompt expansion)",
+		expect(resolved).toHaveLength(55);
+		const model = resolved.find(command => command.name === "model") as SlashCommandDiscoveryCandidate;
+		expect(model.discovery).toMatchObject({
+			scope: "native",
+			shadowed: ["extension (project execution)", "template (project prompt expansion)"],
+		});
+	});
+
+	it("completes nested marketplace actions from the canonical registry", () => {
+		const plugins = getBuiltinSlashCommandDiscoveryCandidates().find(command => command.name === "plugins");
+		expect(plugins?.getArgumentCompletions?.("marketplace ")?.map(item => item.value)).toEqual(
+			["add", "remove", "update", "enable", "disable", "list"].map(action => `marketplace ${action} `),
 		);
+		expect(plugins?.getArgumentCompletions?.("marketplace rm")).toBeNull();
 	});
 
 	it("classifies native, project, user, and external paths deterministically", () => {

@@ -1,4 +1,4 @@
-const USAGE = "Usage: /plugin install [--force] [--scope user|project] <name[@marketplace]>";
+const USAGE = "Usage: /plugins install [--force] [--scope user|project] <name[@marketplace]>";
 
 export interface MarketplaceInstallArgs {
 	force: boolean;
@@ -7,7 +7,7 @@ export interface MarketplaceInstallArgs {
 }
 
 /**
- * Parse the argument string following `/marketplace install`.
+ * Parse the argument string following `/plugins install`.
  *
  * Returns either the parsed args or an `{ error }` object whose message is
  * suitable for direct display to the user via `ctx.showStatus`.

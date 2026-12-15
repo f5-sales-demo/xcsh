@@ -5,6 +5,7 @@ import {
 	getFileMentionAtCursor,
 	getKeybindings,
 	type SlashCommand,
+	type SlashCommandAutocompleteOptions,
 } from "@f5-sales-demo/pi-tui";
 import { formatKeyHints, type KeybindingsManager } from "../config/keybindings";
 
@@ -24,6 +25,7 @@ interface PromptActionAutocompleteItem extends AutocompleteItem {
 interface PromptActionAutocompleteOptions {
 	commands: SlashCommand[];
 	basePath: string;
+	slashOptions?: SlashCommandAutocompleteOptions;
 	keybindings: KeybindingsManager;
 	copyCurrentLine: () => void;
 	copyPrompt: () => void;
@@ -91,8 +93,13 @@ export class PromptActionAutocompleteProvider implements AutocompleteProvider {
 	#baseProvider: CombinedAutocompleteProvider;
 	#actions: PromptActionDefinition[];
 
-	constructor(commands: SlashCommand[], basePath: string, actions: PromptActionDefinition[]) {
-		this.#baseProvider = new CombinedAutocompleteProvider(commands, basePath);
+	constructor(
+		commands: SlashCommand[],
+		basePath: string,
+		actions: PromptActionDefinition[],
+		slashOptions?: PromptActionAutocompleteOptions["slashOptions"],
+	) {
+		this.#baseProvider = new CombinedAutocompleteProvider(commands, basePath, slashOptions);
 		this.#actions = actions;
 	}
 
@@ -132,6 +139,10 @@ export class PromptActionAutocompleteProvider implements AutocompleteProvider {
 		}
 
 		return this.#baseProvider.getSuggestions(lines, cursorLine, cursorCol, signal);
+	}
+
+	getSlashNameSuggestions(prefix: string) {
+		return this.#baseProvider.getSlashNameSuggestions(prefix);
 	}
 
 	applyCompletion(
@@ -232,5 +243,5 @@ export function createPromptActionAutocompleteProvider(
 		},
 	];
 
-	return new PromptActionAutocompleteProvider(options.commands, options.basePath, actions);
+	return new PromptActionAutocompleteProvider(options.commands, options.basePath, actions, options.slashOptions);
 }

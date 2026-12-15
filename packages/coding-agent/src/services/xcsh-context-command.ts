@@ -96,23 +96,8 @@ export async function handleContextCommand(
 			return handleUnlink(ctx, service);
 		case "env":
 			return handleEnvSubcommand(ctx, service, rest);
-		case "set":
-		case "add":
-			return handleEnvSet(ctx, service, arg);
-		case "unset":
-		case "remove":
-		case "clear":
-			return handleEnvUnset(ctx, service, arg);
-		default: {
-			ENV_SET_PATTERN.lastIndex = 0;
-			if (ENV_SET_PATTERN.test(command.args)) {
-				return handleEnvSet(ctx, service, command.args);
-			}
-			if (sub === "-") {
-				return handleActivatePrevious(ctx, service);
-			}
-			return handleDirectSwitch(ctx, service, sub!);
-		}
+		default:
+			ctx.showError("Use /context to choose a saved context or /context activate NAME to select it directly.");
 	}
 }
 
@@ -214,38 +199,17 @@ async function handleActivate(ctx: CommandContext, service: ContextService, name
 		return;
 	}
 	try {
-		await service.activate(name);
+		if (name === "-") await service.activatePrevious();
+		else await service.activate(name);
 		ctx.statusLine?.invalidate();
 		ctx.updateEditorTopBorder?.();
 		ctx.ui?.requestRender();
 	} catch (err) {
-		ctx.showError(err instanceof ContextError ? err.message : String(err));
-	}
-}
-
-async function handleDirectSwitch(ctx: CommandContext, service: ContextService, name: string): Promise<void> {
-	try {
-		await service.activate(name);
-		ctx.statusLine?.invalidate();
-		ctx.updateEditorTopBorder?.();
-		ctx.ui?.requestRender();
-	} catch (err) {
-		if (err instanceof ContextError && err.message.includes("not found")) {
+		if (err instanceof ContextError && name !== "-" && err.message.includes("not found")) {
 			ctx.showError(t("context.activate.notFound", { name }));
-			return;
+		} else {
+			ctx.showError(err instanceof ContextError ? err.message : String(err));
 		}
-		ctx.showError(err instanceof ContextError ? err.message : String(err));
-	}
-}
-
-async function handleActivatePrevious(ctx: CommandContext, service: ContextService): Promise<void> {
-	try {
-		await service.activatePrevious();
-		ctx.statusLine?.invalidate();
-		ctx.updateEditorTopBorder?.();
-		ctx.ui?.requestRender();
-	} catch (err) {
-		ctx.showError(err instanceof ContextError ? err.message : String(err));
 	}
 }
 
@@ -634,25 +598,13 @@ async function handleEnvSubcommand(ctx: CommandContext, service: ContextService,
 	const arg = rest.join(" ");
 	switch (action?.toLowerCase()) {
 		case "list":
-		case undefined:
-		case "":
 			return handleEnvList(ctx, service);
 		case "set":
-		case "add":
 			return handleEnvSet(ctx, service, arg);
 		case "unset":
-		case "remove":
-		case "delete":
-		case "clear":
 			return handleEnvUnset(ctx, service, arg);
-		default: {
-			// If the action itself contains KEY=VALUE, treat the whole thing as a set
-			const fullText = [action, ...rest].join(" ");
-			if (ENV_SET_PATTERN.test(fullText)) {
-				return handleEnvSet(ctx, service, fullText);
-			}
-			ctx.showError(t("context.env.unknownAction", { action: action! }));
-		}
+		default:
+			ctx.showError(t("context.env.unknownAction", { action: action ?? "" }));
 	}
 }
 

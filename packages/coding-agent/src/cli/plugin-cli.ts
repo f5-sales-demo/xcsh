@@ -375,7 +375,7 @@ export async function reviewAndExecuteIntegrationSetup(
 	const plan = handle.prepareSetup ? await handle.prepareSetup() : handle.setupPlan!;
 	if (plan.guidedAction?.kind === "context_wizard")
 		throw new Error(
-			`Plugin ${handle.plugin ?? handle.id} setup requires interactive xcsh; run /plugin setup ${handle.plugin ?? handle.id} in the xcsh TUI.`,
+			`Plugin ${handle.plugin ?? handle.id} setup requires interactive xcsh; run /plugins setup ${handle.plugin ?? handle.id} in the xcsh TUI.`,
 		);
 	process.stdout.write(`${describeSetupPlan(handle)}\n`);
 	const prompt = createInterface({ input: process.stdin, output: process.stdout });

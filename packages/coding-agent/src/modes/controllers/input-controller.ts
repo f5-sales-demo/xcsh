@@ -14,7 +14,9 @@ import { appInterruptHint } from "../../modes/utils/keybinding-matchers";
 import { parseSignatureIntent } from "../../services/waf-signatures";
 import type { AgentSessionEvent } from "../../session/agent-session";
 import { SKILL_PROMPT_MESSAGE_TYPE, type SkillPromptDetails } from "../../session/messages";
-import { executeBuiltinSlashCommand } from "../../slash-commands/builtin-registry";
+import { SlashCommandUsage } from "../../session/slash-command-usage";
+import { executeBuiltinSlashCommand, warnRetiredSlashCommand } from "../../slash-commands/builtin-registry";
+import { isRetiredSlashCommandName } from "../../slash-commands/retired-commands";
 import { runSignatureCommand } from "../../slash-commands/signatures";
 import { resolveToCwd } from "../../tools/path-utils";
 import { readImageFromClipboard } from "../../utils/clipboard";
@@ -50,6 +52,20 @@ async function fileExists(filePath: string): Promise<boolean> {
 
 export class InputController {
 	#dispatcher: ChordDispatcher | null = null;
+	#slashUsage = new SlashCommandUsage();
+	#ephemeralSlashUsage = new SlashCommandUsage();
+	#registeredSlashCommands = new Set<string>();
+
+	#slashCommandHistory() {
+		return this.ctx.sessionManager?.isPersisted?.() === false
+			? { usage: this.#ephemeralSlashUsage, storage: undefined }
+			: { usage: this.#slashUsage, storage: this.ctx.historyStorage };
+	}
+
+	#recordSlashCommand(name: string): void {
+		const { usage, storage } = this.#slashCommandHistory();
+		usage.record(name, storage);
+	}
 
 	constructor(private ctx: InteractiveModeContext) {}
 
@@ -313,6 +329,7 @@ export class InputController {
 				// Handle built-in slash commands
 				const slashResult = await executeBuiltinSlashCommand(text, {
 					ctx: this.ctx,
+					onAccepted: name => this.#recordSlashCommand(name),
 					submittedDraft: originalDraft,
 					historyCwd,
 					handleBackgroundCommand: () => this.handleBackgroundCommand(),
@@ -380,6 +397,7 @@ export class InputController {
 					const args = spaceIndex === -1 ? "" : text.slice(spaceIndex + 1).trim();
 					const skillPath = this.ctx.skillCommands?.get(commandName);
 					if (skillPath) {
+						this.#recordSlashCommand(commandName);
 						this.ctx.editor.addToHistory(text, historyCwd);
 						if (!originalDraft) this.ctx.editor.setText("");
 						try {
@@ -463,6 +481,9 @@ export class InputController {
 					return;
 				}
 
+				const slashName = slashResult === false && text.startsWith("/") ? text.slice(1).split(" ", 1)[0] : "";
+				const registeredSlash = this.#registeredSlashCommands.has(slashName) ? slashName : undefined;
+
 				// Queue input during compaction
 				if (this.ctx.session.isCompacting) {
 					if (inputImages?.length) {
@@ -470,6 +491,7 @@ export class InputController {
 						if (prepared) await this.restoreImageDraft(prepared.draft);
 						return;
 					}
+					if (registeredSlash) this.#recordSlashCommand(registeredSlash);
 					this.ctx.queueCompactionMessage(text, "steer", historyCwd);
 					return;
 				}
@@ -477,6 +499,7 @@ export class InputController {
 				// If streaming, use prompt() with steer behavior
 				// This handles extension commands (execute immediately), prompt template expansion, and queueing
 				if (this.ctx.session.isStreaming) {
+					if (registeredSlash) this.#recordSlashCommand(registeredSlash);
 					this.ctx.editor.addToHistory(text, historyCwd);
 					if (!originalDraft) this.ctx.editor.setText("");
 					const images = inputImages && inputImages.length > 0 ? [...inputImages] : undefined;
@@ -501,6 +524,7 @@ export class InputController {
 				this.ctx.flushPendingBashComponents();
 
 				if (this.ctx.onInputCallback) {
+					if (registeredSlash) this.#recordSlashCommand(registeredSlash);
 					// Include any pending images from clipboard paste
 					const images = inputImages && inputImages.length > 0 ? [...inputImages] : undefined;
 					this.ctx.pendingImages = [];
@@ -587,6 +611,7 @@ export class InputController {
 	/** Send editor text as a follow-up message (queued behind current stream). */
 	async handleFollowUp(): Promise<void> {
 		if (this.ctx.editor.disableSubmit) return;
+		if (warnRetiredSlashCommand(this.ctx.editor.getText().trim(), this.ctx)) return;
 		const historyCwd = this.ctx.editor.historyScope?.cwd;
 		if (!this.ctx.hasActiveLlmProvider() && !this.ctx.session.startupModelReady) {
 			this.ctx.showWarning(t("gate.noProviderBlock"));
@@ -959,9 +984,19 @@ export class InputController {
 	}
 
 	createAutocompleteProvider(commands: SlashCommand[], basePath: string): AutocompleteProvider {
+		this.#registeredSlashCommands = new Set(
+			commands.filter(command => !command.caseInsensitive).map(command => command.name),
+		);
 		return createPromptActionAutocompleteProvider({
 			commands,
 			basePath,
+			slashOptions: {
+				getUsage: () => {
+					const { usage, storage } = this.#slashCommandHistory();
+					return usage.counts(storage);
+				},
+				isRetiredName: isRetiredSlashCommandName,
+			},
 			keybindings: this.ctx.keybindings,
 			copyCurrentLine: () => this.handleCopyCurrentLine(),
 			copyPrompt: () => this.handleCopyPrompt(),
