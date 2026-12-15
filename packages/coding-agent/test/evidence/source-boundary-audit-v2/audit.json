@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "74117f98ee2a2b7b6b33edfa4b4b2f127b7438e2",
-  "fingerprint": "077b8d2bcf42550d53b132d78eebaacaba9d49ab25c06977fc0c694dd2754ff1",
+  "revision": "f987124670d39578b98f1101229bbcb2e3a0609d",
+  "fingerprint": "c7a5a5d2391da3da45323cb9d1886a2185de4a6ea939804037bee7fc972a2293",
   "counts": {
     "total": 261,
     "components": 113,
@@ -4278,6 +4278,7 @@
         "packages/coding-agent/test/tools/vim.test.ts",
         "packages/coding-agent/test/tools/web-scrapers/stackexchange.test.ts",
         "packages/coding-agent/test/tools/web-scrapers/wikipedia.test.ts",
+        "packages/coding-agent/test/tools/xcsh-ai-assistant.test.ts",
         "packages/coding-agent/test/truncate-to-width.test.ts",
         "packages/coding-agent/test/update-recommendation.test.ts",
         "packages/coding-agent/test/user-message-hotswap.test.ts",
@@ -9250,6 +9251,7 @@
         "packages/coding-agent/test/system-prompt-dedup.test.ts",
         "packages/coding-agent/test/system-prompt-preparation.test.ts",
         "packages/coding-agent/test/system-prompt-templates.test.ts",
+        "packages/coding-agent/test/tls-audit.test.ts",
         "packages/coding-agent/test/tools/bash-skill-urls.test.ts",
         "packages/coding-agent/test/tools/chunk-mode.test.ts",
         "packages/coding-agent/test/tools/search-path-lists.test.ts",
@@ -10261,7 +10263,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "167c6b85e5cfc8d17aea5d5f4114aae706a0e7586b373e5950d3f272f1928f0a",
+      "sha256": "87e8ce53702221655eaa27170ba6cb660a63ea07b3c27e4546d180a68991fa16",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -17558,6 +17560,7 @@
         "packages/coding-agent/test/scripts/prepare-public-citations.test.ts",
         "packages/coding-agent/test/scripts/prepare-verified-corpora.test.ts",
         "packages/coding-agent/test/scripts/publication-latest.test.ts",
+        "packages/coding-agent/test/services/ai-assistant.test.ts",
         "packages/coding-agent/test/settings-editors.test.ts",
         "packages/coding-agent/test/shared-presentation-layout.test.ts",
         "packages/coding-agent/test/shell-output-filter.test.ts",

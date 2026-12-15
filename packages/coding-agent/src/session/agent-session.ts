@@ -1,5 +1,6 @@
 import { HerdrClient } from "../herdr/client";
 import { HerdrInteractionBridge } from "../herdr/interactions";
+import { getAIAssistantConversation, isAIAssistantQuestionIntent } from "../services/ai-assistant";
 import {
 	type ContextExecutionSnapshot,
 	captureContextExecution,
@@ -746,6 +747,7 @@ export class AgentSession {
 	#checkpointState: CheckpointState | undefined = undefined;
 	#pendingRewindReport: string | undefined = undefined;
 	#promptGeneration = 0;
+	#activeHumanQuestion: string | null = null;
 	#modelChangeRevision = 0;
 	#toolChangeRevision = 0;
 	#promptBuildRevision = 0;
@@ -3435,6 +3437,11 @@ export class AgentSession {
 		return this.agent.state.isStreaming || this.#promptInFlightCount > 0;
 	}
 
+	/** Exact human input for tools in the active turn; never derived from model tool arguments. */
+	getActiveHumanQuestion(): string | null {
+		return this.isStreaming ? this.#activeHumanQuestion : null;
+	}
+
 	/** Public selection hint contains names only; snapshots stay private. */
 	get currentWorkContextName(): string | undefined {
 		return this.isStreaming || this.isRetrying ? this.#executionSnapshot?.environment.XCSH_CONTEXT_NAME : undefined;
@@ -4125,12 +4132,33 @@ export class AgentSession {
 				}
 			}
 
+			if (
+				!options?.synthetic &&
+				(options?.attribution ?? "user") === "user" &&
+				!options?.images?.length &&
+				options?.toolChoice == null &&
+				this.#toolChoiceQueue.inspect().length === 0 &&
+				this.getActiveToolNames().includes("xcsh_ai_assistant") &&
+				isAIAssistantQuestionIntent(
+					expandedText,
+					getAIAssistantConversation(this.sessionManager).lastResult !== null,
+				)
+			) {
+				const assistantChoice = buildNamedToolChoice("xcsh_ai_assistant", this.model);
+				if (assistantChoice && typeof assistantChoice !== "string") {
+					this.#toolChoiceQueue.pushSequence([assistantChoice, "none"], {
+						label: "xcsh-ai-assistant-intent",
+					});
+				}
+			}
+
 			const userContent: (TextContent | ImageContent)[] = [{ type: "text", text: expandedText }];
 			if (options?.images) {
 				userContent.push(...options.images);
 			}
 
 			const promptAttribution = options?.attribution ?? (options?.synthetic ? "agent" : "user");
+			if (options?.synthetic) this.#activeHumanQuestion = null;
 			const message = options?.synthetic
 				? {
 						role: "developer" as const,
@@ -4942,6 +4970,7 @@ export class AgentSession {
 						.filter(part => part.type === "text")
 						.map(part => part.text)
 						.join("\n");
+		this.#activeHumanQuestion = message.attribution === "user" ? (userTaskText ?? taskText) : null;
 		this.#blindfoldTaskIntent.admit(message, userTaskText ?? taskText, this.sessionId);
 		const assertCurrent = this.#sessionTransitions.checkpoint();
 		const generation = this.#promptGeneration;

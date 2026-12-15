@@ -39,15 +39,15 @@ describe("TLS audit configuration", () => {
 				https_auto_cert: { tls_config: { low_security: {} }, use_mtls: { trusted_ca_url: "SECRET" } },
 				default_route_pools: [{ pool: { name: "default" } }],
 				routes: [
-					{ simple_route: { origin_pools: [{ pool: { name: "api", namespace: "services" } }] } },
+					{ simple_route: { origin_pools: [{ pool: { name: "api", namespace: "shared" } }] } },
 					{ redirect_route: { url: "https://secret.invalid", pool: { name: "invalid" } } },
 				],
 			},
-			"apps",
+			"demo-app",
 		);
 		expect(configuration.pools.map(pool => [pool.namespace, pool.name])).toEqual([
-			["apps", "default"],
-			["services", "api"],
+			["demo-app", "default"],
+			["shared", "api"],
 		]);
 		expect(configuration.obsoleteProfile).toEqual({
 			path: ["https_auto_cert", "tls_config"],
@@ -80,7 +80,7 @@ test("reads same-tenant references and previews only the schema-validated profil
 	const client = new ResourceClient({
 		apiUrl: "https://tenant.example.test",
 		apiToken: "SECRET",
-		namespace: "apps",
+		namespace: "demo-app",
 		transport: {
 			async request(request) {
 				expect(request.method).toBe("GET");
@@ -90,15 +90,15 @@ test("reads same-tenant references and previews only the schema-validated profil
 					return {
 						httpStatus: 200,
 						body: {
-							metadata: { name: "shop", namespace: "apps" },
-							system_metadata: { tenant: "example-tenant" },
+							metadata: { name: "shop", namespace: "demo-app" },
+							system_metadata: { tenant: "example-corp" },
 							spec: {
 								domains: ["shop.example.test"],
 								https_auto_cert: { tls_config: { medium_security: {} }, no_mtls: {} },
 								advertise_on_public_default_vip: {},
 								default_route_pools: [
 									{
-										pool: { tenant: "example-tenant", namespace: "services", name: "backend" },
+										pool: { tenant: "example-corp", namespace: "shared", name: "backend" },
 										weight: 1,
 										priority: 1,
 									},
@@ -115,10 +115,10 @@ test("reads same-tenant references and previews only the schema-validated profil
 			},
 		},
 	});
-	const report = await readAuditConfiguration(client, "apps", "shop", new AbortController().signal);
+	const report = await readAuditConfiguration(client, "demo-app", "shop", new AbortController().signal);
 	expect(reads).toEqual([
-		"/api/config/namespaces/apps/http_loadbalancers/shop",
-		"/api/config/namespaces/services/origin_pools/backend",
+		"/api/config/namespaces/demo-app/http_loadbalancers/shop",
+		"/api/config/namespaces/shared/origin_pools/backend",
 	]);
 	expect(report.remediation?.diff.removed).toEqual([
 		{ path: "spec.https_auto_cert.tls_config.medium_security", oldValue: {} },

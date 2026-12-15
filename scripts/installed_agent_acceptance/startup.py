@@ -201,9 +201,9 @@ class StartupJourney:
                     "timestamp": timestamp,
                     "contextName": "context-a" if applied else "missing-profile",
                     "source": "local" if applied else "global",
-                    "tenant": "127",
+                    "tenant": "example-corp",
                     "origin": fixture.urls["context-a"],
-                    "namespace": "resumed-team",
+                    "namespace": "demo-app",
                 }
             )
         target.write_text("".join(json.dumps(entry) + "\n" for entry in entries))
@@ -273,7 +273,7 @@ class StartupJourney:
                 "applied-restore",
                 ACTIVE,
                 MODEL,
-                "127:resumed-team",
+                "example-corp:demo-app",
                 absent=(PROFILE, WIZARD),
             )
             self.list_profiles(expect_startup_table=False)
