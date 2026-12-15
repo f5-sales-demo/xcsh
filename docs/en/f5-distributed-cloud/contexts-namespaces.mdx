@@ -25,7 +25,10 @@ An explicit `/context activate NAME`, `/context NAME` or `/context -` switches i
 
 Run `/context wizard` or choose Create context. Enter the operating tenant's HTTPS URL, masked API token and context name. Failed credential validation offers retry or correction while retaining other draft values.
 
-If Delegated Access discovery finds managed tenants, the wizard highlights **Use operating tenant**. Choose **Choose managed tenant** to search and select a managed tenant. Each namespace picker uses its tenant's namespaces. Press Escape from either picker to choose the tenant scope again. The review shows the selected tenant and namespace. Console credentials are optional and available from the review.
+If Delegated Access discovery finds managed tenants, the wizard highlights **Use operating tenant**.
+Select **Choose managed tenant** to search and select a managed tenant.
+Each namespace picker uses its tenant's namespaces. Press Escape from either picker to choose the tenant scope again.
+The review shows the selected tenant and namespace. Console credentials are optional and available from the review.
 
 ```mermaid
 flowchart TD
@@ -47,7 +50,11 @@ flowchart TD
 
 The review starts on Cancel and offers Save and activate or Save only. No file is written when a draft or review is cancelled. Save only leaves the context inactive. If saving succeeds but activation fails, retry completes activation without rewriting the saved file.
 
-Run `/context edit NAME` or select Edit in context actions. Saved values are prefilled. Leave token input empty to keep the saved token or enter a replacement. An existing managed profile keeps its tenant when the credentials stay the same. If you change the operating tenant URL or token, select and verify a managed tenant again before saving. Editing preserves metadata, environment, knowledge sources and skill configuration. Renaming has a separate action.
+Run `/context edit NAME` or select Edit in context actions. Saved values are prefilled.
+Leave token input empty to keep the saved token or enter a replacement.
+An existing managed profile keeps its tenant when the credentials stay the same.
+If you change the operating tenant URL or token, select and verify a managed tenant again before saving.
+Editing preserves metadata, environment, knowledge sources and skill configuration. Renaming has a separate action.
 
 ## Where is context data stored?
 
