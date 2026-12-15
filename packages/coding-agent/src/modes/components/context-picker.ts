@@ -72,6 +72,7 @@ export class ContextPicker extends Container {
 				choice.target.source,
 				profileLocation(choice.target.source),
 				choice.context?.apiUrl ?? "",
+				choice.context?.delegatedTenant?.routeName ?? "",
 				choice.context?.defaultNamespace ?? "",
 			].some(value => value.toLowerCase().includes(query)),
 		);
@@ -114,7 +115,7 @@ export class ContextPicker extends Container {
 						.join("\n")
 				: "") ||
 				(selected?.context
-					? `${clean(selected.context.apiUrl)} · namespace ${clean(selected.context.defaultNamespace)}${sessionKeyFromUrl(selected.context.apiUrl) ? "" : " · Tenant not identified from URL"}`
+					? `${clean(selected.context.apiUrl)}${selected.context.delegatedTenant ? ` → ${selected.context.delegatedTenant.routeName}` : ""} · namespace ${clean(selected.context.defaultNamespace)}${sessionKeyFromUrl(selected.context.apiUrl) ? "" : " · Tenant not identified from URL"}`
 					: ""),
 			selectorFrameContentWidth(width),
 		);

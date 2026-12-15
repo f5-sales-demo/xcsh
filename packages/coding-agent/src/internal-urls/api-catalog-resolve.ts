@@ -1,7 +1,8 @@
 import os from "node:os";
 import path from "node:path";
-import { executionEnvironmentValue } from "../services/context-execution";
+import { executionEnvironmentValue, resolveContextExecution } from "../services/context-execution";
 import { LEGACY_WHOAMI_PATH, WHOAMI_PATH } from "../services/xcsh-api-paths";
+import { delegatedFetch } from "../services/xcsh-delegated-access";
 import {
 	matchesBaselineCatalogDiscoveryTerm,
 	normalizeApiCatalogDiscoveryTerm,
@@ -508,6 +509,7 @@ async function fetchNamespaceInventory(
 	data: Readonly<Record<string, ApiCatalogCategory>>,
 	url: InternalUrl,
 ): Promise<string> {
+	const managed = resolveContextExecution()?.delegatedTenant;
 	const apiBase = (executionEnvironmentValue("XCSH_API_URL") ?? "").replace(/\/+$/, "");
 	const apiToken = executionEnvironmentValue("XCSH_API_TOKEN") ?? "";
 	if (!apiBase || !apiToken) {
@@ -553,7 +555,9 @@ async function fetchNamespaceInventory(
 			chunk.map(async (p): Promise<Entry> => {
 				const resolved = p.replace("{namespace}", ns);
 				try {
-					const resp = await fetch(`${apiBase}${resolved}`, { method: "GET", headers });
+					const init = { method: "GET", headers };
+					const endpoint = `${apiBase}${resolved}`;
+					const resp = await (managed ? delegatedFetch(apiBase, endpoint, init) : fetch(endpoint, init));
 					if (!resp.ok) return { path: p, items: [], error: `${resp.status}` };
 					const body = (await resp.json()) as Record<string, unknown>;
 					const items = Array.isArray(body.items) ? (body.items as Array<Record<string, unknown>>) : [];

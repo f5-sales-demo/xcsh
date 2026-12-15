@@ -32,6 +32,8 @@ interface Stage {
 	certificateState?: string;
 }
 interface Options {
+	tenantId?: string;
+	fetch?: (url: string, init: RequestInit) => Promise<Response>;
 	contract: MutationContract;
 	apiBase: string;
 	contextName?: string;
@@ -137,7 +139,14 @@ export async function checkImmutableMutation(
 	const namespace = decodeURIComponent(resourcePath.split("/").at(-3)!);
 	const name = decodeURIComponent(resourcePath.split("/").at(-1)!);
 	const scope = createHash("sha256")
-		.update(JSON.stringify([options.apiBase, options.contextName ?? "", resourcePath]))
+		.update(
+			JSON.stringify([
+				options.apiBase,
+				options.contextName ?? "",
+				resourcePath,
+				...(options.tenantId ? [options.tenantId] : []),
+			]),
+		)
 		.digest("hex");
 	const root = options.stateDir ?? path.join(os.homedir(), ".xcsh", "state", "replacements");
 	let stage: Stage | undefined;
@@ -179,16 +188,19 @@ export async function checkImmutableMutation(
 			);
 		const timeout = AbortSignal.timeout(30_000);
 		const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
-		const response = await fetch(`${options.apiBase}${method === "POST" ? contract.collection : resourcePath}`, {
-			method,
-			headers: {
-				...options.headers,
-				"X-Request-ID": randomUUID(),
-				...(body ? { "Content-Type": "application/json" } : {}),
+		const response = await (options.fetch ?? fetch)(
+			`${options.apiBase}${method === "POST" ? contract.collection : resourcePath}`,
+			{
+				method,
+				headers: {
+					...options.headers,
+					"X-Request-ID": randomUUID(),
+					...(body ? { "Content-Type": "application/json" } : {}),
+				},
+				signal,
+				body: body ? JSON.stringify(body) : undefined,
 			},
-			signal,
-			body: body ? JSON.stringify(body) : undefined,
-		});
+		);
 		const raw = await response.text();
 		const safeRaw = maskSensitiveDiagnostic(raw, payload);
 		let object: ObjectValue | undefined;

@@ -7,6 +7,7 @@ export type XcshCredentialKey =
 	| typeof XCSH_CONSOLE_PASSWORD;
 
 export type XcshAuthValidationFailure =
+	| "tenant_mismatch"
 	| "unauthorized"
 	| "forbidden"
 	| "redirect"
@@ -29,6 +30,8 @@ export interface XcshAuthValidationResult {
 export interface XcshAuthValidationOptions {
 	apiUrl: string;
 	apiToken: string;
+	namespaceEndpoint?: URL;
+	expectedTenantId?: string;
 	fetch?: typeof globalThis.fetch;
 	timeoutMs?: number;
 	signal?: AbortSignal;
@@ -101,6 +104,15 @@ function extractNamespaceNames(payload: unknown): string[] {
 	].sort((a, b) => a.localeCompare(b));
 }
 
+export function namespaceItemsMatchTenant(payload: unknown, tenantId: string): boolean {
+	const items = (payload as { items?: unknown } | null)?.items;
+	return (
+		Array.isArray(items) &&
+		items.length > 0 &&
+		items.every(item => (item as { tenant?: unknown } | null)?.tenant === tenantId)
+	);
+}
+
 /** Validate API credentials without leaking credentials, response bodies, or tenant URLs in the result. */
 export async function validateXcshApiCredentials(
 	options: XcshAuthValidationOptions,
@@ -119,7 +131,7 @@ export async function validateXcshApiCredentials(
 
 	try {
 		const apiUrl = normalizeXcshApiUrlInput(options.apiUrl) ?? options.apiUrl.trim().replace(/\/+$/, "");
-		const response = await fetchImpl(`${apiUrl}/api/web/namespaces`, {
+		const response = await fetchImpl(options.namespaceEndpoint?.href ?? `${apiUrl}/api/web/namespaces`, {
 			method: "GET",
 			headers: buildXcshAuthHeaders(options.apiToken),
 			signal: controller.signal,
@@ -146,6 +158,8 @@ export async function validateXcshApiCredentials(
 		}
 		try {
 			const payload = await response.json();
+			if (options.expectedTenantId !== undefined && !namespaceItemsMatchTenant(payload, options.expectedTenantId))
+				return { status: "auth_error", ...base, failureReason: "tenant_mismatch" };
 			return { status: "connected", ...base, namespaces: extractNamespaceNames(payload) };
 		} catch {
 			return { status: "offline", ...base, failureReason: "non_json" };

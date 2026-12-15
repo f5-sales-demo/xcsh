@@ -9,7 +9,7 @@ function contextStatusSuffix(status: ContextStatus): string {
 export function formatContextLabel(status: ContextStatus): string {
 	const left = status.activeContextTenant ?? status.activeContextName ?? "env";
 	const right = status.activeContextNamespace ?? "default";
-	return `${left}:${right}${contextStatusSuffix(status)}`;
+	return `${left}${status.activeManagedTenant ? ` → ${status.activeManagedTenant}` : ""}:${right}${contextStatusSuffix(status)}`;
 }
 
 export function truncateContextLabel(status: ContextStatus, maxWidth: number): string | null {
@@ -22,8 +22,18 @@ export function truncateContextLabel(status: ContextStatus, maxWidth: number): s
 
 	if (available < 4) return status.authStatus === "offline" && maxWidth >= 10 ? "XC offline" : null;
 
-	const full = `${left}:${right}`;
-	if (visibleWidth(full) <= available) return `${full}${warningSuffix}`;
+	const full = formatContextLabel(status);
+	if (visibleWidth(full) <= maxWidth) return full;
+	const managed = status.activeManagedTenant;
+	if (managed) {
+		const scoped = `${managed}:${right}`;
+		if (visibleWidth(scoped) <= available) return `${scoped}${warningSuffix}`;
+		const tenantWidth = visibleWidth(managed);
+		if (tenantWidth + 2 <= available)
+			return `${managed}:${sliceByColumn(right, 0, available - tenantWidth - 2, true)}…${warningSuffix}`;
+		if (tenantWidth <= available) return `${managed}${warningSuffix}`;
+		return `${sliceByColumn(managed, 0, available - 1, true)}…${warningSuffix}`;
+	}
 
 	// Tier 1: Truncate right side, keep full left
 	const leftWidth = visibleWidth(left);

@@ -12,6 +12,7 @@ import {
 	type TlsAuditReport,
 	type TlsFinding,
 } from "../services/tls-audit";
+import { assertDelegatedRequest } from "../services/xcsh-delegated-access";
 import type { ToolSession } from "./index";
 
 export const TLS_AUDIT_NAME = "tls_audit";
@@ -279,7 +280,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 		args: Static<typeof schema>,
 		signal?: AbortSignal,
 	): Promise<AgentToolResult<TlsAuditReport>> {
-		const { environment } = captureContextExecution(this.session.settings);
+		const { environment, delegatedTenant } = captureContextExecution(this.session.settings);
 		// Some providers fill omitted optional string arguments with an empty string.
 		const endpointValue = args.endpoint?.trim();
 		const originValue = args.originEndpoint?.trim();
@@ -319,7 +320,11 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 				apiUrl,
 				apiToken,
 				namespace,
-				transport: new SingleAttemptTransport(apiToken, active),
+				transport: new SingleAttemptTransport(
+					apiToken,
+					active,
+					delegatedTenant ? url => assertDelegatedRequest(apiUrl, url) : undefined,
+				),
 			});
 			return readAuditConfiguration(client, namespace, loadBalancer, active);
 		};
