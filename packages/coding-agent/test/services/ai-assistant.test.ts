@@ -3,6 +3,7 @@ import {
 	AIAssistantConversation,
 	formatAIAssistantResult,
 	getAIAssistantConversation,
+	isAIAssistantQuestionIntent,
 } from "../../src/services/ai-assistant";
 
 function fixture() {
@@ -44,6 +45,35 @@ function fixture() {
 	};
 }
 
+describe("F5 XC AI Assistant natural-language routing", () => {
+	test("recognizes explicit requests and in-scope WAAP or MCN questions", () => {
+		expect(isAIAssistantQuestionIntent("Ask the F5 XC AI Assistant: How do I investigate request logs?")).toBe(true);
+		expect(
+			isAIAssistantQuestionIntent(
+				"Show blocked POST requests for the last 24 hours for load balancer example-lb in namespace example-lab.",
+			),
+		).toBe(true);
+		expect(isAIAssistantQuestionIntent("What is the MCN site posture of example-site?", false)).toBe(true);
+		expect(
+			isAIAssistantQuestionIntent(
+				"Show requests from Canada in the last 24 hours for load balancer example-lb in namespace example-lab.",
+			),
+		).toBe(true);
+		expect(isAIAssistantQuestionIntent("Explain incident 00000000-0000-4000-8000-f44fac7dd7bf.")).toBe(true);
+		expect(isAIAssistantQuestionIntent("What action was taken for that security event?", true)).toBe(true);
+	});
+
+	test("keeps coding, catalog, and local commands out of the assistant route", () => {
+		expect(isAIAssistantQuestionIntent("Fix the parser for security events.")).toBe(false);
+		expect(isAIAssistantQuestionIntent("How do I implement a security event parser?")).toBe(false);
+		expect(isAIAssistantQuestionIntent("Show the API schema for security events.")).toBe(false);
+		expect(isAIAssistantQuestionIntent("/ai-assistant reset")).toBe(false);
+		expect(isAIAssistantQuestionIntent("Ask the F5 XC AI Assistant:")).toBe(false);
+		expect(isAIAssistantQuestionIntent("What action was taken for that event?", false)).toBe(false);
+		expect(isAIAssistantQuestionIntent("What action was taken for that event?", true)).toBe(true);
+	});
+});
+
 describe("F5 XC AI Assistant conversation", () => {
 	test("sends the exact question to the active namespace and renders useful content", async () => {
 		const f = fixture();
@@ -63,10 +93,11 @@ describe("F5 XC AI Assistant conversation", () => {
 	test("includes one bounded prior exchange and clears it on context change or reset", async () => {
 		const f = fixture();
 		const conversation = new AIAssistantConversation();
-		await conversation.ask(f.context, "First question");
-		await conversation.ask(f.context, "Follow-up");
-		expect((f.calls[1]!.body as { current_query: string }).current_query).toContain("First question");
-		expect((f.calls[1]!.body as { current_query: string }).current_query).toContain("Follow-up");
+		await conversation.ask(f.context, "Show blocked requests for this load balancer");
+		const followUp = await conversation.ask(f.context, "Why was it blocked?");
+		expect((f.calls[1]!.body as { current_query: string }).current_query).toContain("Show blocked requests");
+		expect((f.calls[1]!.body as { current_query: string }).current_query).toContain("Why was it blocked?");
+		expect(followUp.priorExchangeIncluded).toBe(true);
 		f.setNamespace("example-other-lab");
 		await conversation.ask(f.context, "New context question");
 		expect(f.calls[2]).toEqual({
@@ -76,6 +107,64 @@ describe("F5 XC AI Assistant conversation", () => {
 		conversation.reset();
 		await conversation.ask(f.context, "After reset");
 		expect((f.calls[3]!.body as { current_query: string }).current_query).toBe("After reset");
+	});
+
+	test("sends unrelated self-contained questions without a prior exchange", async () => {
+		const f = fixture();
+		const conversation = new AIAssistantConversation();
+		await conversation.ask(
+			f.context,
+			"Show blocked POST requests for the last 24 hours for load balancer example-lb in namespace example-lab.",
+		);
+		for (const question of [
+			"Explain request 00000000-0000-4000-8000-f44fac7dd7bf.",
+			"Explain that security event 00000000-0000-4000-8000-f44fac7dd7bf.",
+			"How do I investigate HTTP request logs?",
+			"Show blocked requests for load balancer other-lb in namespace example-lab.",
+		]) {
+			const result = await conversation.ask(f.context, question);
+			expect((f.calls.at(-1)!.body as { current_query: string }).current_query).toBe(question);
+			expect(result.priorExchangeIncluded).toBe(false);
+		}
+	});
+
+	test("turns a natural-language assistant request into an exact standalone question", async () => {
+		const f = fixture();
+		const conversation = new AIAssistantConversation();
+		await conversation.ask(f.context, "Show blocked requests for load balancer example-lb in namespace example-lab.");
+		const question = "Explain request 00000000-0000-4000-8000-f44fac7dd7bf.";
+		const result = await conversation.ask(f.context, `Please ask the F5 XC AI Assistant: ${question}`);
+		expect((f.calls.at(-1)!.body as { current_query: string }).current_query).toBe(question);
+		expect(result.priorExchangeIncluded).toBe(false);
+	});
+
+	test("qualifies a delegated follow-up and rejects a request without a question", async () => {
+		const f = fixture();
+		const conversation = new AIAssistantConversation();
+		await conversation.ask(f.context, "Explain security event 00000000-0000-4000-8000-f44fac7dd7bf.");
+		const result = await conversation.ask(
+			f.context,
+			"Please ask the F5 XC AI Assistant: What action was taken for that event?",
+		);
+		const submitted = (f.calls.at(-1)!.body as { current_query: string }).current_query;
+		expect(submitted).toContain("Current question: What action was taken for that event?");
+		expect(submitted).not.toContain("Please ask the F5 XC AI Assistant");
+		expect(result.priorExchangeIncluded).toBe(true);
+		await expect(conversation.ask(f.context, "Ask the F5 XC AI Assistant:")).rejects.toThrow("question");
+		expect(f.calls).toHaveLength(2);
+	});
+
+	test("removes tool delegation wording before deciding whether a question is a follow-up", async () => {
+		const f = fixture();
+		const conversation = new AIAssistantConversation();
+		await conversation.ask(f.context, "Show blocked requests for load balancer example-lb in namespace example-lab.");
+		const question = "How do I investigate HTTP request logs?";
+		const result = await conversation.ask(
+			f.context,
+			`Use xcsh_ai_assistant to answer this F5 XC question: ${question}`,
+		);
+		expect((f.calls.at(-1)!.body as { current_query: string }).current_query).toBe(question);
+		expect(result.priorExchangeIncluded).toBe(false);
 	});
 
 	test("rejects absent or changing context before or after the POST", async () => {

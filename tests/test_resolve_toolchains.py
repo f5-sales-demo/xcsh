@@ -1,9 +1,12 @@
 # ruff: noqa: PT009, PT027 - these tests use the repository's standard-library unittest harness.
 import hashlib
 import importlib.util
+import io
 import json
 import tempfile
 import unittest
+import urllib.error
+from email.message import Message
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -35,6 +38,127 @@ class ToolchainSelectionTests(unittest.TestCase):
             )
             MODULE.fetch_bytes("https://nodejs.org/dist/index.json")
             self.assertIsNone(opened.call_args.args[0].get_header("Authorization"))
+
+    def test_github_rate_limit_retries_using_retry_after(self):
+        url = "https://api.github.com/repos/oven-sh/bun/releases/latest"
+        headers = Message()
+        headers["Retry-After"] = "1"
+        limited = urllib.error.HTTPError(
+            url,
+            403,
+            "Forbidden",
+            headers,
+            io.BytesIO(b'{"message":"secondary rate limit"}'),
+        )
+        response = MagicMock()
+        response.__enter__.return_value.read.return_value = b"metadata"
+        with (
+            patch.object(
+                MODULE.urllib.request, "urlopen", side_effect=[limited, response]
+            ) as opened,
+            patch("time.sleep") as slept,
+        ):
+            self.assertEqual(MODULE.fetch_bytes(url), b"metadata")
+        self.assertEqual(opened.call_count, 2)
+        slept.assert_called_once_with(1)
+
+    def test_github_retry_after_is_bounded(self):
+        url = "https://api.github.com/repos/oven-sh/bun/releases/latest"
+        headers = Message()
+        headers["Retry-After"] = "600"
+        limited = urllib.error.HTTPError(
+            url,
+            403,
+            "Forbidden",
+            headers,
+            io.BytesIO(b'{"message":"secondary rate limit"}'),
+        )
+        response = MagicMock()
+        response.__enter__.return_value.read.return_value = b"metadata"
+        with (
+            patch.object(
+                MODULE.urllib.request, "urlopen", side_effect=[limited, response]
+            ),
+            patch("time.sleep") as slept,
+        ):
+            self.assertEqual(MODULE.fetch_bytes(url), b"metadata")
+        slept.assert_called_once_with(300.0)
+
+    def test_github_secondary_limit_body_retries_without_header(self):
+        url = "https://api.github.com/repos/oven-sh/bun/releases/latest"
+        limited = urllib.error.HTTPError(
+            url,
+            403,
+            "Forbidden",
+            Message(),
+            io.BytesIO(b'{"message":"API rate limit exceeded for installation"}'),
+        )
+        response = MagicMock()
+        response.__enter__.return_value.read.return_value = b"metadata"
+        with (
+            patch.object(
+                MODULE.urllib.request, "urlopen", side_effect=[limited, response]
+            ) as opened,
+            patch("time.sleep") as slept,
+        ):
+            self.assertEqual(MODULE.fetch_bytes(url), b"metadata")
+        self.assertEqual(opened.call_count, 2)
+        slept.assert_called_once_with(60.0)
+
+    def test_github_permission_denial_does_not_retry(self):
+        url = "https://api.github.com/repos/oven-sh/bun/releases/latest"
+        forbidden = urllib.error.HTTPError(
+            url,
+            403,
+            "Forbidden",
+            Message(),
+            io.BytesIO(b'{"message":"Resource not accessible by integration"}'),
+        )
+        with (
+            patch.object(
+                MODULE.urllib.request, "urlopen", side_effect=forbidden
+            ) as opened,
+            patch("time.sleep") as slept,
+            self.assertRaises(urllib.error.HTTPError),
+        ):
+            MODULE.fetch_bytes(url)
+        self.assertEqual(opened.call_count, 1)
+        slept.assert_not_called()
+
+    def test_nextest_searches_a_second_page_when_metadata_fills_the_first(self):
+        tag = "cargo-nextest-0.9.152"
+        archive = tag + "-x86_64-unknown-linux-gnu.tar.gz"
+        urls = []
+
+        def fetch(url):
+            urls.append(url)
+            if url.endswith("page=1"):
+                return json.dumps(
+                    [
+                        {"tag_name": f"nextest-metadata-0.15.{index}", "assets": []}
+                        for index in range(30)
+                    ]
+                ).encode()
+            return json.dumps(
+                [
+                    {
+                        "tag_name": tag,
+                        "assets": [
+                            {
+                                "name": archive,
+                                "browser_download_url": "https://example.test/"
+                                + archive,
+                                "digest": "sha256:" + "a" * 64,
+                            }
+                        ],
+                    }
+                ]
+            ).encode()
+
+        version, assets = MODULE.resolve_nextest(fetch)
+        self.assertEqual(version, "0.9.152")
+        self.assertIn(archive, assets)
+        self.assertEqual(len(urls), 2)
 
     def test_latest_stable_excludes_prereleases(self):
         self.assertEqual(

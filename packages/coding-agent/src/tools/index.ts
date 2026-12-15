@@ -159,6 +159,8 @@ export interface ToolSession {
 	getSessionFile: () => string | null;
 	/** Shared session owner for state used by both tool and slash command. */
 	getSessionManager?: () => import("../session/session-manager").SessionManager;
+	/** Exact human input for the active turn; model tool arguments are not its authority. */
+	getActiveHumanQuestion?: () => string | null;
 	/** Get Python kernel owner ID for session-scoped retained-kernel cleanup */
 	getPythonKernelOwnerId?: () => string | null;
 	/** Reject new Python work once session disposal has started. */

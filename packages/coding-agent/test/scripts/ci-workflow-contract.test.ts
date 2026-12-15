@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import * as path from "node:path";
 import { parse } from "yaml";
-import { readMacosSigningWorkflow } from "../helpers/macos-signing-workflow";
+import { readMacosSigningWorkflow, readNativeBuildWorkflow } from "../helpers/ci-workflows";
 
 interface WorkflowJob {
 	name?: unknown;
@@ -24,14 +24,16 @@ test("protected CI jobs expose the exact required check-run names", async () => 
 
 test("CI installs cross targets into the repository-selected Rust toolchain", async () => {
 	const ciWorkflow = await Bun.file(CI_WORKFLOW).text();
+	const nativeWorkflow = readNativeBuildWorkflow(ciWorkflow);
 	const setupAction = await Bun.file(RUST_SETUP_ACTION).text();
 
-	expect(ciWorkflow).not.toMatch(/nightly-\d{4}-\d{2}-\d{2}/);
-	expect(ciWorkflow).toContain("uses: $/.github/actions/setup-rust");
-
-	expect(ciWorkflow.match(/uses: \$\/\.github\/actions\/setup-rust/g)).toHaveLength(2);
-	expect(ciWorkflow).toContain("run: bash scripts/verify-self-hosted-tools.sh full");
-	expect(ciWorkflow).toContain(`target: \${{ matrix.target }}`);
+	for (const source of [ciWorkflow, nativeWorkflow]) {
+		expect(source).not.toMatch(/nightly-\d{4}-\d{2}-\d{2}/);
+		expect(source.match(/uses: \$\/\.github\/actions\/setup-rust/g)).toHaveLength(1);
+		expect(source).toContain("run: bash scripts/verify-self-hosted-tools.sh full");
+	}
+	expect(ciWorkflow).toMatch(/target: \$\{\{ matrix\.target \|\| '' \}\}/);
+	expect(nativeWorkflow).toMatch(/target: \$\{\{ inputs\.target \}\}/);
 	expect(setupAction).toContain("Shared Rust selection is required");
 	expect(setupAction).toContain('rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update');
 	expect(setupAction).toContain('rustup target add "$TARGET_TO_ADD" --toolchain "$RUSTUP_TOOLCHAIN"');
@@ -46,6 +48,7 @@ test("current macOS ARM qualification and signing use the explicit supported rou
 	const signing = readMacosSigningWorkflow(source);
 	expect(signing).toContain("group: xcsh-imac-release");
 	expect(signing).toContain("runs-on: macos-26-intel");
-	expect(source).toContain("Verify native Apple runner architecture");
-	expect(source).toContain("arm64:arm64|x64:x86_64");
+	const native = readNativeBuildWorkflow(source);
+	expect(native).toContain("Verify native Apple runner architecture");
+	expect(native).toContain("arm64:arm64|x64:x86_64");
 });

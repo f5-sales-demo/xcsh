@@ -76,13 +76,15 @@ Run `xcsh --list-models <PROVIDER>`, then pass one returned name to `--model`. E
 
 Open `/model`. Tab and Shift+Tab browse providers; typing searches across them. The active conversation model and saved role badges are shown separately. Configured providers remain visible when discovery is empty, unavailable, or requires authentication. Use Ctrl+R to refresh the current provider or Ctrl+L to open login.
 
-Choose a model with Enter, then choose its scope:
+Choose a model with Enter, select a reasoning level supported by that model, and choose a context window if the picker offers one. **Inherit** uses the provider default. The picker preselects your current reasoning level when the model supports it.
+
+The final scope or role choice applies immediately.
 
 - **Use in this conversation** is preselected. It changes this session, including resume, without changing saved role assignments.
 - **Save as default** changes the current conversation and the default for future sessions.
-- **Assign to role** saves Default, Fast/SMOL, Thorough/SLOW, Plan, or another existing role. Roles other than Default leave the current conversation unchanged.
+- **Assign to role…** opens the role list. Choose Default, Fast/SMOL, Thorough/SLOW, Plan, or another existing role to save the assignment. Roles other than Default leave the current conversation unchanged.
 
-Choose a reasoning level supported by that exact model and press Enter to confirm. Inherit displays the provider default; an existing supported reasoning selection is preselected. Escape backs out without applying an unfinished choice. Failed writes are reported before badges show success.
+Press Escape to go back before making the final choice. If a save fails, the picker shows the error so you can retry or go back. Saved role badges update after the write succeeds.
 
 Claude Fable 5 and 5.1 use adaptive thinking on every request. Their default is `high`; supported
 choices are `low`, `medium`, `high`, `xhigh`, and `max`, with xcsh's `minimal` choice mapped to

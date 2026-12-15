@@ -63,10 +63,22 @@ jobs:
       matrix:
         os: [ubuntu-24.04, xcode-27, macos-26-intel, windows-latest]
         exclude:
-          - os: ${{ github.repository == 'f5-sales-demo/xcsh' && github.ref == 'refs/heads/main' && vars.XCSH_ROSETTA_X64_CI == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'macos-26-intel' || '' }}
+          - os: >-
+              ${{ github.repository == 'f5-sales-demo/xcsh' &&
+                  vars.XCSH_ROSETTA_X64_CI == 'true' &&
+                  (github.event_name == 'workflow_dispatch' ||
+                   (github.event_name == 'push' &&
+                    (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) ||
+                   (github.event_name == 'pull_request' &&
+                    github.event.pull_request.head.repo.full_name == github.repository)) &&
+                  'macos-26-intel' || '' }}
           - os: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'xcode-27' || '' }}
     runs-on: >-
-      ${{ matrix.os == 'xcode-27' &&
+      ${{ github.repository == 'f5-sales-demo/xcsh' &&
+          matrix.os == 'ubuntu-24.04' &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+          'xcsh-compute' ||
+          matrix.os == 'xcode-27' &&
           github.repository == 'f5-sales-demo/xcsh' &&
           (github.event_name == 'workflow_dispatch' ||
            (github.event_name == 'push' &&
@@ -109,11 +121,14 @@ jobs:
   image-runtime-rosetta:
     if: >-
       ${{ github.repository == 'f5-sales-demo/xcsh' &&
-          github.ref == 'refs/heads/main' &&
           vars.XCSH_ROSETTA_X64_CI == 'true' &&
-          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+          (github.event_name == 'workflow_dispatch' ||
+           (github.event_name == 'push' &&
+            (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) ||
+           (github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository)) }}
     needs: [toolchains]
-    uses: f5-sales-demo/xcsh/.github/workflows/macos-x64-ci.yml@8a911e07d696522eceaff806c02d94ebbc2b5758
+    uses: f5-sales-demo/xcsh/.github/workflows/macos-x64-ci.yml@121a4cacc639f9210d5399fce7c32e6c2619793b
     with:
       suite: image
     permissions:
@@ -318,103 +333,30 @@ jobs:
           ]') || fromJSON('[
           {"os":"xcode-27","platform":"darwin","arch":"arm64","sandbox_check":true}
           ]') }}
-    runs-on: >-
-      ${{ matrix.os == 'xcode-27' &&
-          github.repository == 'f5-sales-demo/xcsh' &&
-          (github.event_name == 'workflow_dispatch' ||
-           (github.event_name == 'push' &&
-            (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) ||
-             startsWith(github.ref, 'refs/tags/v'))) ||
-           (github.event_name == 'pull_request' &&
-            github.event.pull_request.head.repo.full_name == github.repository)) &&
-          'xcsh-imac-arm64' || matrix.runner || matrix.os }}
-    env:
-      RUST_TARGET: ${{ matrix.target }}
     needs: [toolchains]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          lfs: true
-      - name: Bind the shared build toolchains
-        uses: $/.github/actions/setup-toolchains
-        with:
-          tools: "bun,node,rust,zig"
-      - name: Preserve ARM64 macOS deployment compatibility
-        if: runner.os == 'macOS' && matrix.arch == 'arm64'
-        run: echo "MACOSX_DEPLOYMENT_TARGET=11.0" >> "$GITHUB_ENV"
-      - name: Verify baked Linux build toolchain
-        if: runner.environment == 'self-hosted' && runner.os == 'Linux'
-        run: bash scripts/verify-self-hosted-tools.sh full
-      - name: Set up hosted Rust
-        if: runner.environment != 'self-hosted' || runner.os != 'Linux'
-        uses: $/.github/actions/setup-rust
-        with:
-          target: ${{ matrix.target }}
-      - name: Set up selected hosted Bun
-        if: runner.environment != 'self-hosted' || runner.os != 'Linux'
-        uses: $/.github/actions/setup-bun
-        with:
-          no-cache: true
-          bun-version: ${{ env.BUN_VERSION }}
-      - name: Set up hosted selected Zig
-        if: runner.environment != 'self-hosted' || runner.os != 'Linux'
-        uses: $/.github/actions/setup-zig
-      - name: Restore exact Rust cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-      - run: bash scripts/ci-bun-install.sh
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-      - name: Verify native Apple runner architecture
-        if: matrix.platform == 'darwin'
-        env:
-          EXPECTED_NATIVE_ARCH: ${{ matrix.arch }}
-        run: |
-          actual_arch="$(uname -m)"
-          case "$EXPECTED_NATIVE_ARCH:$actual_arch" in
-            arm64:arm64|x64:x86_64) ;;
-            *) echo "Native runner architecture mismatch: expected $EXPECTED_NATIVE_ARCH, got $actual_arch" >&2; exit 1 ;;
-          esac
-      - name: "Build native addon(s): ${{ matrix.variants || 'default' }}"
-        env:
-          CROSS_TARGET: ${{ matrix.target }}
-          TARGET_PLATFORM: ${{ matrix.platform }}
-          TARGET_ARCH: ${{ matrix.arch }}
-          TARGET_VARIANTS: ${{ matrix.variants }}
-        run: bun run ci:build:native
-      - name: Reset optional documentation loaders for native-only source tests
-        run: |
-          bun --cwd=packages/coding-agent run generate-documentation-index --reset
-          bun --cwd=packages/coding-agent run generate-terraform-documentation-index --reset
-      - name: Sandbox self-test inside live bash profile
-        if: matrix.sandbox_check
-        run: bun test packages/coding-agent/test/sandbox-check.test.ts --max-concurrency=2
-      - name: Seatbelt sibling-customer enforcement
-        if: matrix.platform == 'darwin' && matrix.sandbox_check
-        run: bun test packages/coding-agent/test/sandbox-isolation.test.ts --max-concurrency=2
-      - name: Test selected-tool reader ownership and cleanup on macOS
-        if: matrix.platform == 'darwin'
-        run: python3 -m unittest tests.test_cleanup_selected_toolchains
-      - name: Verify stable Windows file identity
-        if: matrix.platform == 'win32'
-        run: cargo test --manifest-path crates/brush-core-vendored/Cargo.toml --lib containment::tests::file_identity
-      - name: Upload native addon(s)
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pi-natives-${{ matrix.platform }}-${{ matrix.arch }}${{ matrix.variants && format('-{0}', matrix.variants) || '' }}
-          path: packages/natives/native/pi_natives.${{ matrix.platform }}-${{ matrix.arch }}*.node
-          if-no-files-found: error
-      - name: Release task-owned toolchain installations
-        if: always()
-        shell: bash
-        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
+    uses: f5-sales-demo/xcsh/.github/workflows/native-build.yml@5a88fab90ffe804334d07ff564514c598d7b8b48
+    with:
+      runner_label: >-
+        ${{ matrix.os == 'macos-26-intel' &&
+            github.repository == 'f5-sales-demo/xcsh' &&
+            vars.XCSH_ROSETTA_X64_CI == 'true' &&
+            ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+             (github.event_name == 'workflow_dispatch' && inputs.full_native_matrix)) &&
+            'xcsh-imac-x64' ||
+            matrix.os == 'xcode-27' &&
+            github.repository == 'f5-sales-demo/xcsh' &&
+            (github.event_name == 'workflow_dispatch' ||
+             (github.event_name == 'push' &&
+              (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) ||
+               startsWith(github.ref, 'refs/tags/v'))) ||
+             (github.event_name == 'pull_request' &&
+              github.event.pull_request.head.repo.full_name == github.repository)) &&
+            'xcsh-imac-arm64' || matrix.runner || matrix.os }}
+      platform: ${{ matrix.platform }}
+      arch: ${{ matrix.arch }}
+      target: ${{ matrix.target || '' }}
+      variants: ${{ matrix.variants || '' }}
+      sandbox_check: ${{ matrix.sandbox_check == true }}
 
   test-rust:
     name: Rust tests

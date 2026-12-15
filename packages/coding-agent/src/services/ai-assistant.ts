@@ -151,6 +151,65 @@ function semanticError(value: unknown): boolean {
 	return Object.values(object).some(semanticError);
 }
 
+// Keep delegation wording out of the platform query even when a coding model passes it through.
+const ASSISTANT_DELEGATION =
+	/^(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?ask\s+(?:the\s+)?(?:f5\s+(?:xc|distributed cloud)\s+)?ai\s+assistant(?:\s+(?:to|about))?\s*[:,-]?\s*/i;
+const TOOL_DELEGATION =
+	/^(?:please\s+)?use\s+xcsh_ai_assistant\s+to\s+answer(?:\s+this\s+(?:f5\s+xc\s+)?question)?\s*[:,-]?\s*/i;
+
+function humanQuestion(input: string): string {
+	const trimmed = input.trim();
+	const prefix = trimmed.match(ASSISTANT_DELEGATION) ?? trimmed.match(TOOL_DELEGATION);
+	return prefix ? trimmed.slice(prefix[0].length).trim() : trimmed;
+}
+
+/** High-confidence natural-language route. Coding and schema tasks stay with the agent. */
+export function isAIAssistantQuestionIntent(input: string, hasPrior = false): boolean {
+	const trimmed = input.trim();
+	if (!trimmed || /^[!/$]/.test(trimmed)) return false;
+	const explicit = ASSISTANT_DELEGATION.test(trimmed) || TOOL_DELEGATION.test(trimmed);
+	const question = humanQuestion(trimmed);
+	if (!question) return false;
+	if (explicit) return true;
+	if (/\b(?:implement|code|parser|script|test|refactor|build)\b/i.test(question)) return false;
+	if (/\b(?:api schema|openapi|endpoint|manifest|resource inventory)\b/i.test(question)) return false;
+	if (
+		!/^(?:show|find|filter|summarize|explain|analy[sz]e|investigate|how|what|why|which|where|when|can|could|does|do|is|are|list|describe|tell)\b/i.test(
+			question,
+		) &&
+		!/[?]\s*$/.test(question)
+	)
+		return false;
+	if (
+		hasPrior &&
+		/\b(?:that|those|this|these)\s+(?:(?:security|http|waap|mcn)\s+)?(?:event|request|site|load balancer)\b/i.test(
+			question,
+		)
+	)
+		return true;
+	if (/\b(?:mcn|multi[- ]cloud networking|site posture|site health)\b/i.test(question)) return true;
+	if (/\b(?:blocked|denied|allowed)\b.*\brequests?\b/i.test(question)) return true;
+	if (/\b(?:requests?|attacks?|incidents?)\b.*\bload balancer\b/i.test(question)) return true;
+	if (/^explain\s+(?:request|incident)\s+\S+/i.test(question)) return true;
+	if (/\b(?:security events?|request logs?)\b/i.test(question)) return true;
+	return /\b(?:waap|waf)\b/i.test(question) && /\b(?:requests?|events?|attacks?|traffic|filters?)\b/i.test(question);
+}
+
+// The API has only current_query. Prior text can change how it classifies an independent question.
+const EXPLICIT_RESOURCE_ID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
+const REFERENTIAL_FOLLOW_UP = /\b(?:it|its|that|those|this|these|them|they|their|above)\b/i;
+const REFERENTIAL_PHRASE =
+	/\b(?:same (?:request|event|site|load balancer|filter)|(?:previous|earlier) (?:question|answer|result))\b/i;
+
+function refersToPriorExchange(question: string): boolean {
+	if (EXPLICIT_RESOURCE_ID.test(question)) return false;
+	return (
+		REFERENTIAL_FOLLOW_UP.test(question) ||
+		REFERENTIAL_PHRASE.test(question) ||
+		/^(?:and|what about|how about)\b/i.test(question.trim())
+	);
+}
+
 function scopeKey(status: AIAssistantContextStatus): string {
 	if (
 		!status.activeContextName ||
@@ -215,15 +274,17 @@ export class AIAssistantConversation {
 		if (new TextEncoder().encode(question).length > MAX_QUESTION_BYTES) {
 			throw new Error(`Question exceeds xcsh's ${MAX_QUESTION_BYTES}-byte safety limit; it was not sent.`);
 		}
+		const normalizedQuestion = humanQuestion(question);
+		if (!normalizedQuestion) throw new Error("Enter a question for the AI Assistant.");
 		const initial = context.getStatus();
 		const scope = scopeKey(initial);
 		this.syncContext(initial);
 		const client = context.getActiveApiClient();
 		if (!client) throw new Error("The active context has no API credential.");
-		let submitted = question;
+		let submitted = normalizedQuestion;
 		let priorExchangeIncluded = false;
-		if (this.#prior) {
-			const candidate = `Previous question: ${this.#prior.question}\nPrevious answer excerpt: ${this.#prior.answer}\nCurrent question: ${question}`;
+		if (this.#prior && refersToPriorExchange(normalizedQuestion)) {
+			const candidate = `Previous question: ${this.#prior.question}\nPrevious answer excerpt: ${this.#prior.answer}\nCurrent question: ${normalizedQuestion}`;
 			if (new TextEncoder().encode(candidate).length <= MAX_QUESTION_BYTES) {
 				submitted = candidate;
 				priorExchangeIncluded = true;
@@ -277,7 +338,8 @@ export class AIAssistantConversation {
 			detail,
 		};
 		this.#lastResult = result;
-		if (!result.isError) this.#prior = { question, answer: answer.slice(0, MAX_PRIOR_ANSWER_CHARS) };
+		if (!result.isError)
+			this.#prior = { question: normalizedQuestion, answer: answer.slice(0, MAX_PRIOR_ANSWER_CHARS) };
 		return result;
 	}
 }

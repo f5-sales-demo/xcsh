@@ -1104,6 +1104,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			taskDepth: options.taskDepth ?? 0,
 			getSessionFile: () => sessionManager.getSessionFile() ?? null,
 			getSessionManager: () => sessionManager,
+			getActiveHumanQuestion: () => session.getActiveHumanQuestion(),
 			mediaBlobStore: sessionManager.getBlobStore(),
 			appendMediaMessage: message => {
 				agent.appendMessage(message);
