@@ -113,9 +113,16 @@ test("workflow inventories reject retired labels and scope the iMac MDM runner",
 					expect(workflow.path).toBe(".github/workflows/compute-benchmark.yml");
 				}
 				if (route === "xcsh-imac-arm64") {
-					expect(workflow.path).toBe(".github/workflows/mdm-package-qualification.yml");
-					expect(jobId).toBe("verify-arm64-package");
-					expect(job.if).toContain("github.event.pull_request.head.repo.full_name == github.repository");
+					expect(job.if).toContain("github.repository == 'f5-sales-demo/xcsh'");
+					if (workflow.path === ".github/workflows/ci.yml") {
+						expect(jobId).toBe("verify-macos-pkg");
+						expect(job.if).toContain("github.event_name == 'push'");
+						expect(job.if).toContain("startsWith(github.ref, 'refs/tags/v')");
+					} else {
+						expect(workflow.path).toBe(".github/workflows/mdm-package-qualification.yml");
+						expect(jobId).toBe("verify-arm64-package");
+						expect(job.if).toContain("github.event.pull_request.head.repo.full_name == github.repository");
+					}
 				}
 				if (route === "xcsh-container-build-arm64") {
 					expect(workflow.path).toBe(".github/workflows/container.yml");
