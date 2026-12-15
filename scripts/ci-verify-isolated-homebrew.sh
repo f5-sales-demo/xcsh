@@ -5,6 +5,13 @@ set -euo pipefail
 : "${GITHUB_ENV:?GITHUB_ENV is required}"
 test "$(uname -m)" = arm64
 test "$(id -un)" = xcsh-ci
+case "${RELEASE_ARCH:?RELEASE_ARCH is required}" in
+arm64) ;;
+x64)
+  test "$(/usr/bin/arch -x86_64 /usr/sbin/sysctl -in sysctl.proc_translated)" = 1
+  ;;
+*) exit 64 ;;
+esac
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 system_brew=/opt/homebrew
@@ -84,5 +91,17 @@ git -C "$root/brew" fetch --quiet --depth 1 https://github.com/Homebrew/brew.git
 git -C "$root/brew" checkout --quiet --detach FETCH_HEAD
 test "$(git -C "$root/brew" rev-parse HEAD)" = "$brew_commit"
 export PATH="$root/brew/bin:$PATH" HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1
+if [[ "$RELEASE_ARCH" == x64 ]]; then
+  # Run Homebrew under Rosetta and keep the package verifier and Apple tools native.
+  export XCSH_UAT_BREW="$root/brew/bin/brew"
+  mkdir "$root/shims"
+  cat >"$root/shims/brew" <<'SHIM'
+#!/bin/bash
+exec /usr/bin/arch -x86_64 "$XCSH_UAT_BREW" "$@"
+SHIM
+  chmod 700 "$root/shims/brew"
+  export PATH="$root/shims:$PATH"
+  brew config | grep -Fx 'Rosetta 2: true'
+fi
 test "$(brew --prefix)" = "$root/brew"
 bash "$script_dir/ci-verify-homebrew-cask.sh"

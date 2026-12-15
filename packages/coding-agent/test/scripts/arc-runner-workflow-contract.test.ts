@@ -94,30 +94,42 @@ function jobUsesDocker(job: WorkflowJob): boolean {
 	);
 }
 
-test("all workflow inventories reject retired xcsh label arrays, including embedded matrices", async () => {
+test("workflow inventories reject retired labels and scope the iMac MDM runner", async () => {
 	const workflows = await loadWorkflowInventory();
 	const retiredRoutes = [
 		["self-hosted", "Linux", "X64", "xcsh", "ubuntu-24.04"],
 		["self-hosted", "Linux", "X64", "xcsh", "container-build"],
 	];
 	const candidateRoutes = new Set(["xcsh-compute-16-vcpu-candidate", "xcsh-compute-32-vcpu-density-candidate"]);
-	const observedArcRoutes = new Set<string>();
+	const observedRoutes = new Set<string>();
 
 	expect(workflows.length).toBeGreaterThan(0);
 	for (const workflow of workflows) {
-		for (const job of Object.values(workflow.document.jobs ?? {})) {
+		for (const [jobId, job] of Object.entries(workflow.document.jobs ?? {})) {
 			const route = job["runs-on"];
 			if (typeof route === "string" && route.startsWith("xcsh-")) {
-				observedArcRoutes.add(route);
+				observedRoutes.add(route);
 				if (candidateRoutes.has(route)) {
 					expect(workflow.path).toBe(".github/workflows/compute-benchmark.yml");
+				}
+				if (route === "xcsh-imac-arm64") {
+					expect(workflow.path).toBe(".github/workflows/mdm-package-qualification.yml");
+					expect(jobId).toBe("verify-arm64-package");
+					expect(job.if).toContain("github.event.pull_request.head.repo.full_name == github.repository");
+				}
+				if (route === "xcsh-container-build-arm64") {
+					expect(workflow.path).toBe(".github/workflows/container.yml");
+					expect(["container-build-arm64", "publish-ghcr-arm64"]).toContain(jobId);
 				}
 			}
 			for (const retiredRoute of retiredRoutes) expect(route, workflow.path).not.toEqual(retiredRoute);
 		}
 		for (const row of embeddedMatrixRows(workflow.source)) {
 			const route = row.runner;
-			if (typeof route === "string" && route.startsWith("xcsh-")) observedArcRoutes.add(route);
+			if (typeof route === "string" && route.startsWith("xcsh-")) observedRoutes.add(route);
+			if (route === "xcsh-imac-arm64") {
+				expect(workflow.path).toBe(".github/workflows/mdm-package-qualification.yml");
+			}
 			for (const retiredRoute of retiredRoutes) expect(route, workflow.path).not.toEqual(retiredRoute);
 			if (row.os === "ubuntu-24.04" && typeof route === "string") {
 				expect(["xcsh-socketless", "xcsh-compute"], workflow.path).toContain(route);
@@ -125,7 +137,15 @@ test("all workflow inventories reject retired xcsh label arrays, including embed
 		}
 	}
 
-	expect(observedArcRoutes).toEqual(new Set(["xcsh-compute", "xcsh-container-build", "xcsh-socketless"]));
+	expect(observedRoutes).toEqual(
+		new Set([
+			"xcsh-compute",
+			"xcsh-container-build",
+			"xcsh-container-build-arm64",
+			"xcsh-imac-arm64",
+			"xcsh-socketless",
+		]),
+	);
 });
 
 test("compute qualification is manual, frozen-source, and derives bounded numeric file workers", async () => {
@@ -237,7 +257,7 @@ test("Docker consumers use the container pool and every trust gate is socketless
 				].includes(location)
 			) {
 				dockerConsumers.push(location);
-				expect(job["runs-on"], location).toBe("ubuntu-24.04-arm");
+				expect(job["runs-on"], location).toBe("xcsh-container-build-arm64");
 				continue;
 			}
 			if (jobId === "trust-gate") {

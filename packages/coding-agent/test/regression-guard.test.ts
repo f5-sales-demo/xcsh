@@ -491,7 +491,8 @@ describe("CI verifies the published no-sudo Homebrew cask end to end", () => {
 		expect(job).toContain("needs: [update-homebrew]");
 		expect(job).toMatch(/\bos: xcode-27\s*\n\s*arch: arm64\b/);
 		expect(job).toMatch(/\bos: macos-26-intel\s*\n\s*arch: x64\b/);
-		expect(job).toMatch(/runs-on:[\s\S]*matrix\.os == 'xcode-27'[\s\S]*'xcsh-imac-arm64' \|\| matrix\.os/);
+		expect(job).toContain("'xcsh-imac-arm64' || matrix.os");
+		expect(job).not.toContain("matrix.os == 'xcode-27'");
 		expect(job).toContain("github.repository == 'f5-sales-demo/xcsh'");
 		expect(job).toContain("runner.environment == 'self-hosted'");
 		expect(job).toContain("bash scripts/ci-verify-isolated-homebrew.sh");
