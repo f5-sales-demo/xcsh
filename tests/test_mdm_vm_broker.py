@@ -66,6 +66,12 @@ class BrokerInputsTest(unittest.TestCase):
             ]
             metadata.write_text("\n".join(lines) + "\n")
             assert broker.read_metadata(metadata)["EXPECTED_VERSION"] == "v26.6.2"
+            assert broker.read_metadata(metadata)["RELEASE_ARCH"] == "arm64"
+            metadata.write_text("\n".join([*lines, "RELEASE_ARCH=x64"]) + "\n")
+            assert broker.read_metadata(metadata)["RELEASE_ARCH"] == "x64"
+            metadata.write_text("\n".join([*lines, "RELEASE_ARCH=other"]) + "\n")
+            with self.assertRaises(ValueError):
+                broker.read_metadata(metadata)
             metadata.write_text("\n".join([*lines, "BUN_VERSION=$(echo 1.4.5)"]) + "\n")
             with self.assertRaises(ValueError):
                 broker.read_metadata(metadata)

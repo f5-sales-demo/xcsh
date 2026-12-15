@@ -1,4 +1,4 @@
-# ARM64 MDM package verification
+# macOS MDM package verification
 
 The tag CI job runs on an unprivileged iMac runner. It stages the exact published
 package, provenance and verifier scripts on the external `XCSH-CI` APFS volume.
@@ -10,7 +10,7 @@ following symlinks, checks the package, provenance and Bun digests, and starts
 `qualify-clone.sh` under the VM owner's macOS security context. The verifier
 runs inside a disposable clone of the clean macOS seed with guest `sudo`. The
 clone is deleted, and the iMac package and account state is compared before and
-after. Intel package verification retains its hosted direct-install path.
+after. The Intel check installs Apple Rosetta inside the disposable guest and verifies translated execution before the package install.
 
 ## Host installation
 
@@ -35,8 +35,7 @@ shell or administrator access as `robin`. Never put the guest private key, the
 broker private key, runner credentials or release signing material in Git or
 the CI inbox.
 
-`mdm-package-qualification.yml` uses the pinned published v26.8.2 ARM64
-package and its SHA-256 to exercise the entire route from a PR runner. The
+`mdm-package-qualification.yml` uses the pinned published v26.8.2 Intel and ARM64 packages and their SHA-256 digests to exercise the entire route from a PR runner. The
 tag job uses the automatically published release asset and its expected tag.
 Both still enforce the signed Installer identity, Gatekeeper assessment,
 notarization staple, provenance, system installation, clean standard-user QMD,
@@ -48,5 +47,5 @@ qualification logs are emitted to CI and removed from the host. Failure
 evidence in `control/qualification.*` is marked for 30-day retention and is
 pruned on the next broker run. Investigate a failed host-state comparison
 before reusing the seed. Retain the installed broker, forced-command key, seed
-and guest key only while this iMac provides ARM64 MDM qualification; remove
+and guest key only while this iMac provides macOS MDM qualification; remove
 them when that runner is retired or the workflow is replaced.

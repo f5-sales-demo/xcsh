@@ -16,7 +16,19 @@ cd -- "$(dirname -- "$0")"
 ROOT=$PWD
 [[ -f release.env && ! -L release.env ]]
 # The host broker validates the exact keys and values before this file enters the VM.
+# shellcheck source=/dev/null
 source release.env
+RELEASE_ARCH=${RELEASE_ARCH:-arm64}
+case "$RELEASE_ARCH" in
+arm64) ;;
+x64)
+  if ! /usr/bin/arch -x86_64 /usr/bin/uname -m >/dev/null 2>&1; then
+    /usr/bin/sudo -n /usr/sbin/softwareupdate --install-rosetta --agree-to-license
+  fi
+  test "$(/usr/bin/arch -x86_64 /usr/sbin/sysctl -in sysctl.proc_translated)" = 1
+  ;;
+*) exit 64 ;;
+esac
 [[ "$EXPECTED_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
 [[ "$BUN_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 test ! -e /usr/local/bin/xcsh
@@ -44,8 +56,8 @@ if ! /usr/bin/xcrun --find stapler 2>/dev/null; then
 fi
 
 /usr/bin/printf '%s  %s\n' \
-  "$PKG_SHA256" xcsh-darwin-arm64.pkg \
-  "$PROVENANCE_SHA256" xcsh-darwin-arm64.provenance.json \
+  "$PKG_SHA256" "xcsh-darwin-$RELEASE_ARCH.pkg" \
+  "$PROVENANCE_SHA256" "xcsh-darwin-$RELEASE_ARCH.provenance.json" \
   "$BUN_SHA256" bun | /usr/bin/shasum -a 256 -c -
 
 RUNNER_TEMP=$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/xcsh-mdm-verify.XXXXXXXX")
@@ -59,7 +71,7 @@ trap '/bin/rm -rf -- "$RUNNER_TEMP"' EXIT
 export PATH="$ROOT:$ROOT/apple-developer/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 test "$(bun --version)" = "$BUN_VERSION"
 
-export EXPECTED_VERSION RELEASE_ARCH=arm64 RUNNER_TEMP
-export PKG_PATH="$ROOT/xcsh-darwin-arm64.pkg"
-export PROVENANCE_PATH="$ROOT/xcsh-darwin-arm64.provenance.json"
+export EXPECTED_VERSION RELEASE_ARCH RUNNER_TEMP
+export PKG_PATH="$ROOT/xcsh-darwin-$RELEASE_ARCH.pkg"
+export PROVENANCE_PATH="$ROOT/xcsh-darwin-$RELEASE_ARCH.provenance.json"
 /bin/bash scripts/ci-verify-macos-pkg.sh
