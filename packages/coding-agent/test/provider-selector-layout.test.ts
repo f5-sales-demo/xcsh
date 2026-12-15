@@ -102,7 +102,7 @@ for (const themeName of ["xcsh-dark", "xcsh-light"])
 				selector.handleInput("\x1b[B");
 				selector.handleInput("\x1b[B");
 				selector.handleInput("\r");
-				expect(check(selector)).toContain("Choose a specialist role");
+				expect(check(selector)).toContain("Choose a role");
 				const provider = new OAuthSelectorComponent(
 					"login",
 					{ hasAuth: () => false } as unknown as AuthStorage,
