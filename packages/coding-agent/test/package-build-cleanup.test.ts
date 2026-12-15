@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { type PackageBuildOperations, runPackageBuild } from "../scripts/build-package";
-import { readMacosSigningWorkflow } from "./helpers/macos-signing-workflow";
+import { readMacosSigningWorkflow } from "./helpers/ci-workflows";
 
 describe("coding-agent package build", () => {
 	test("restores generated placeholders when preparation or compilation fails", async () => {
