@@ -106,14 +106,20 @@ describe("background execution transfer", () => {
 		expect(idle.stop).not.toHaveBeenCalled();
 	});
 
-	it("routes /background and /bg through the same transfer entry point", async () => {
-		for (const command of ["/background", "/bg"]) {
-			const setText = vi.fn();
-			const handleBackgroundCommand = vi.fn();
-			const ctx = { editor: { setText } } as unknown as InteractiveModeContext;
-			expect(await executeBuiltinSlashCommand(command, { ctx, handleBackgroundCommand })).toBe(true);
-			expect(setText).toHaveBeenCalledWith("");
-			expect(handleBackgroundCommand).toHaveBeenCalledTimes(1);
-		}
+	it("dispatches /background and gives local guidance for /bg", async () => {
+		const setText = vi.fn();
+		const showWarning = vi.fn();
+		const handleBackgroundCommand = vi.fn();
+		const ctx = { editor: { setText }, showWarning } as unknown as InteractiveModeContext;
+		const runtime = { ctx, handleBackgroundCommand };
+
+		expect(await executeBuiltinSlashCommand("/bg", runtime)).toBe(true);
+		expect(showWarning).toHaveBeenCalledTimes(1);
+		expect(setText).not.toHaveBeenCalled();
+		expect(handleBackgroundCommand).not.toHaveBeenCalled();
+
+		expect(await executeBuiltinSlashCommand("/background", runtime)).toBe(true);
+		expect(setText).toHaveBeenCalledWith("");
+		expect(handleBackgroundCommand).toHaveBeenCalledTimes(1);
 	});
 });
