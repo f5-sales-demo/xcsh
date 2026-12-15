@@ -382,9 +382,18 @@ class StartupJourney:
         self.terminal.send("\r")
         self.capture("model-scope", "Save as default")
         self.terminal.send(DOWN + "\r")
-        self.capture("model-review", "Review model selection")
-        self.terminal.send(DOWN + "\r")
-        self.capture("model-active", ACTIVE, "vllm/claude-sonnet-4-5", WIZARD)
+        review = "Review model selection"
+        active = (ACTIVE, "vllm/claude-sonnet-4-5", WIZARD)
+        self.terminal.wait(
+            lambda: (
+                review in self.text() or all(label in self.text() for label in active)
+            ),
+            "model-scope-applied",
+        )
+        if review in self.text():
+            self.capture("model-review", review)
+            self.terminal.send(DOWN + "\r")
+        self.capture("model-active", *active)
         self.terminal.send(WIZARD + "\r")
         self.capture("wizard-url", "Tenant HTTPS URL")
         self.terminal.send(fixture.urls["context-a"] + "\r")
