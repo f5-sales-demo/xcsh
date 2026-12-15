@@ -93,7 +93,7 @@ export async function listModels(modelRegistry: ModelRegistry, searchPattern?: s
 
 	const providerRows = filteredModels.map(model => ({
 		provider: model.provider,
-		model: model.id,
+		model: model.litellmAudit?.capability === "chat" ? `${model.id} (Chat only)` : model.id,
 		context: formatNumber(model.contextWindow),
 		maxOut: formatNumber(model.maxTokens),
 		thinking: model.thinking ? getSupportedEfforts(model).join(",") : model.reasoning ? "yes" : "-",
