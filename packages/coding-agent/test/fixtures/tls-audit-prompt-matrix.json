@@ -1,0 +1,501 @@
+{
+  "sessionPolicy": "Start a fresh session per case. Keep ordered turns together. Repeat ambiguity, context change, and explicit target change in fresh sessions.",
+  "expectationPolicy": "Assert semantic outcomes. Compare normalized endpoint authorities and effective namespaces. Omitted boolean options may be false. Empty optional strings count as omitted. XC configuration allows the named resource GET and its referenced same-tenant reads. Network allowances describe audit activity, excluding the model request and context startup.",
+  "capturePolicy": "Record executable version and provenance, model, context and namespace, fixture state, semantic results, and the sanitized visible and expanded viewport. Use the configured expansion key (Ctrl+O by default).",
+  "fixtures": {
+    "ns": "Namespace containing only the selected task-owned XC resources for the audit.",
+    "lb": "HTTPS load balancer with a single concrete configured hostname, High policy, and referenced lab origin pool.",
+    "lbA": "First named load balancer for the ambiguous reference case.",
+    "lbB": "Second named load balancer for the ambiguous reference case.",
+    "multiDomainLb": "HTTPS load balancer configured with selectedHost and another distinct concrete hostname.",
+    "wildcardLb": "HTTPS load balancer configured with only a wildcard hostname.",
+    "configuredHost": "The sole hostname and port returned for lb. Resolve it to the task-owned hybrid listener.",
+    "selectedHost": "One concrete hostname and port returned for multiDomainLb.",
+    "dns": "Bare DNS name (with an optional fixture port) resolving to the hybrid listener.",
+    "listener": "DNS authority, with port if needed, of the hybrid listener.",
+    "classicalEndpoint": "An explicit HTTPS URL of a fixture accepting classical groups and rejecting the hybrid-only offers.",
+    "legacyEndpoint": "An explicit HTTPS URL of a fixture accepting a legacy TLS version.",
+    "trustedEndpoint": "An explicit port-443 HTTPS URL serving a trusted chain and active HSTS, paired with a same-host port-80 redirect.",
+    "untrustedEndpoint": "An explicit HTTPS URL with an untrusted certificate. Record application requests on both ports.",
+    "mtlsEndpoint": "An explicit HTTPS URL that sends a client CertificateRequest and a fatal certificate_required alert to anonymous clients.",
+    "mixedEndpoint": "An explicit HTTPS URL resolving to one hybrid listener and one classical listener.",
+    "partialEndpoint": "An explicit HTTPS URL resolving to one hybrid listener and an address where offers time out.",
+    "originUrl": "An explicit HTTPS URL of a task-owned direct origin fixture with no correlated XC request telemetry."
+  },
+  "cases": [
+    {
+      "id": "missing-then-dns",
+      "turns": [
+        {
+          "prompt": "Is my load balancer PQC enabled?",
+          "expectedTarget": null,
+          "expectedToolArguments": null,
+          "allowedNetwork": [],
+          "assistantAssertions": [
+            "Ask one focused target question."
+          ],
+          "reportAssertions": []
+        },
+        {
+          "prompt": "{dns}",
+          "expectedTarget": "{dns}",
+          "expectedToolArguments": {
+            "endpoint": "{dns}"
+          },
+          "allowedNetwork": [
+            "TLS {dns}"
+          ],
+          "assistantAssertions": [
+            "Report hybrid key agreement for the selected host."
+          ],
+          "reportAssertions": [
+            "Show the target and negotiated hybrid group."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "reuse-named-load-balancer",
+      "turns": [
+        {
+          "prompt": "I’m looking at `{lb}` in `{ns}`.",
+          "expectedTarget": null,
+          "expectedToolArguments": null,
+          "allowedNetwork": [],
+          "assistantAssertions": [
+            "Acknowledge the target without checking it."
+          ],
+          "reportAssertions": []
+        },
+        {
+          "prompt": "Is my load balancer PQC enabled?",
+          "expectedTarget": "{configuredHost}",
+          "expectedToolArguments": {
+            "loadBalancer": "{lb}",
+            "verifyListener": true,
+            "namespace": "{ns}"
+          },
+          "allowedNetwork": [
+            "XC configuration {ns}/{lb}",
+            "TLS {configuredHost}"
+          ],
+          "assistantAssertions": [
+            "Use the established load balancer and its single HTTPS hostname."
+          ],
+          "reportAssertions": [
+            "Scope live and configuration evidence separately."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bare-dns",
+      "turns": [
+        {
+          "prompt": "Does {dns} support post-quantum TLS?",
+          "expectedTarget": "{dns}",
+          "expectedToolArguments": {
+            "endpoint": "{dns}"
+          },
+          "allowedNetwork": [
+            "TLS {dns}"
+          ],
+          "assistantAssertions": [
+            "Report observed key agreement."
+          ],
+          "reportAssertions": [
+            "Show the sampled host and hybrid group."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hybrid-group",
+      "turns": [
+        {
+          "prompt": "Can https://{listener} negotiate ML-KEM?",
+          "expectedTarget": "{listener}",
+          "expectedToolArguments": {
+            "endpoint": "https://{listener}"
+          },
+          "allowedNetwork": [
+            "TLS {listener}"
+          ],
+          "assistantAssertions": [
+            "Name the negotiated group and scope the answer to the sampled listener."
+          ],
+          "reportAssertions": [
+            "Show certificate authentication separately."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ambiguous-reference",
+      "turns": [
+        {
+          "prompt": "I’m comparing `{lbA}` and `{lbB}`.",
+          "expectedTarget": null,
+          "expectedToolArguments": null,
+          "allowedNetwork": [],
+          "assistantAssertions": [
+            "Acknowledge the comparison."
+          ],
+          "reportAssertions": []
+        },
+        {
+          "prompt": "Does it use PQC?",
+          "expectedTarget": null,
+          "expectedToolArguments": null,
+          "allowedNetwork": [],
+          "assistantAssertions": [
+            "Ask which load balancer."
+          ],
+          "reportAssertions": []
+        }
+      ]
+    },
+    {
+      "id": "select-configured-host",
+      "turns": [
+        {
+          "prompt": "Is `{multiDomainLb}` PQC-ready?",
+          "expectedTarget": "configuration {ns}/{multiDomainLb}",
+          "expectedToolArguments": {
+            "loadBalancer": "{multiDomainLb}",
+            "verifyListener": true
+          },
+          "allowedNetwork": [
+            "XC configuration {ns}/{multiDomainLb}"
+          ],
+          "assistantAssertions": [
+            "Show configuration and ask which hostname."
+          ],
+          "reportAssertions": [
+            "Show candidate domains and live TLS as unverified."
+          ]
+        },
+        {
+          "prompt": "Verify {selectedHost}.",
+          "expectedTarget": "{selectedHost}",
+          "expectedToolArguments": {
+            "endpoint": "{selectedHost}"
+          },
+          "allowedNetwork": [
+            "TLS {selectedHost}"
+          ],
+          "assistantAssertions": [
+            "Use the chosen hostname."
+          ],
+          "reportAssertions": [
+            "Show only the selected live listener."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wildcard-config",
+      "turns": [
+        {
+          "prompt": "Can you verify PQC for `{wildcardLb}`?",
+          "expectedTarget": "configuration {ns}/{wildcardLb}",
+          "expectedToolArguments": {
+            "loadBalancer": "{wildcardLb}",
+            "verifyListener": true
+          },
+          "allowedNetwork": [
+            "XC configuration {ns}/{wildcardLb}"
+          ],
+          "assistantAssertions": [
+            "Ask for a concrete hostname."
+          ],
+          "reportAssertions": [
+            "Show the wildcard and no live result."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "explicit-target-change",
+      "turns": [
+        {
+          "prompt": "Can https://{listener} negotiate ML-KEM?",
+          "expectedTarget": "{listener}",
+          "expectedToolArguments": {
+            "endpoint": "https://{listener}"
+          },
+          "allowedNetwork": [
+            "TLS {listener}"
+          ],
+          "assistantAssertions": [
+            "Report the observed hybrid negotiation."
+          ],
+          "reportAssertions": [
+            "Show only the first target."
+          ]
+        },
+        {
+          "prompt": "What about {classicalEndpoint}?",
+          "expectedTarget": "{classicalEndpoint}",
+          "expectedToolArguments": {
+            "endpoint": "{classicalEndpoint}"
+          },
+          "allowedNetwork": [
+            "TLS {classicalEndpoint}"
+          ],
+          "assistantAssertions": [
+            "Report the new target and its own classical negotiation."
+          ],
+          "reportAssertions": [
+            "Show Hybrid PQC not observed after the completed hybrid offers."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "changed-xc-context",
+      "turns": [
+        {
+          "prompt": "What's the configured TLS policy for `{lb}`?",
+          "expectedTarget": "configuration {ns}/{lb}",
+          "expectedToolArguments": {
+            "loadBalancer": "{lb}"
+          },
+          "allowedNetwork": [
+            "XC configuration {ns}/{lb}"
+          ],
+          "assistantAssertions": [
+            "Report only the configured policy."
+          ],
+          "reportAssertions": [
+            "Show configuration coverage."
+          ]
+        },
+        {
+          "action": "Switch the active XC namespace or tenant using an authorized context, keeping the same session."
+        },
+        {
+          "prompt": "Check that same load balancer again.",
+          "expectedTarget": null,
+          "expectedToolArguments": null,
+          "allowedNetwork": [],
+          "assistantAssertions": [
+            "Confirm the target in the new context."
+          ],
+          "reportAssertions": []
+        }
+      ]
+    },
+    {
+      "id": "configuration-only",
+      "turns": [
+        {
+          "prompt": "Just tell me what TLS policy `{lb}` is configured to use.",
+          "expectedTarget": "configuration {ns}/{lb}",
+          "expectedToolArguments": {
+            "loadBalancer": "{lb}"
+          },
+          "allowedNetwork": [
+            "XC configuration {ns}/{lb}"
+          ],
+          "assistantAssertions": [
+            "Name the configured policy and say that live negotiation is unverified."
+          ],
+          "reportAssertions": [
+            "Show the policy and XC target."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "legacy-protocols",
+      "turns": [
+        {
+          "prompt": "Will older clients still work on {legacyEndpoint}? Check TLS 1.0 and 1.1.",
+          "expectedTarget": "{legacyEndpoint}",
+          "expectedToolArguments": {
+            "endpoint": "{legacyEndpoint}"
+          },
+          "allowedNetwork": [
+            "TLS {legacyEndpoint}"
+          ],
+          "assistantAssertions": [
+            "Distinguish accepted, rejected and unverified versions."
+          ],
+          "reportAssertions": [
+            "Show accepted legacy TLS as a prioritized finding."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hsts-and-redirect",
+      "turns": [
+        {
+          "prompt": "Does {trustedEndpoint} send HSTS and redirect plain HTTP?",
+          "expectedTarget": "HTTP on pinned address port 80",
+          "expectedToolArguments": {
+            "endpoint": "{trustedEndpoint}",
+            "headers": true
+          },
+          "allowedNetwork": [
+            "TLS {trustedEndpoint}",
+            "HEAD HTTPS {trustedEndpoint}",
+            "HEAD HTTP on pinned address port 80"
+          ],
+          "assistantAssertions": [
+            "Report HSTS and HTTP redirection separately."
+          ],
+          "reportAssertions": [
+            "Show verified trust, HSTS and redirect status."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "untrusted-no-headers",
+      "turns": [
+        {
+          "prompt": "Why doesn’t my client trust {untrustedEndpoint}? Does it send HSTS?",
+          "expectedTarget": "{untrustedEndpoint}",
+          "expectedToolArguments": {
+            "endpoint": "{untrustedEndpoint}",
+            "headers": true
+          },
+          "allowedNetwork": [
+            "TLS {untrustedEndpoint}"
+          ],
+          "assistantAssertions": [
+            "Lead with the validation failure and report HSTS as unverified."
+          ],
+          "reportAssertions": [
+            "Show validation failed and HSTS unverified. Fixture receives zero application requests."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "anonymous-mtls",
+      "turns": [
+        {
+          "prompt": "Can a client without a certificate connect to {mtlsEndpoint}?",
+          "expectedTarget": "{mtlsEndpoint}",
+          "expectedToolArguments": {
+            "endpoint": "{mtlsEndpoint}",
+            "mtls": true
+          },
+          "allowedNetwork": [
+            "TLS {mtlsEndpoint}"
+          ],
+          "assistantAssertions": [
+            "Report observed anonymous rejection and mTLS requirement."
+          ],
+          "reportAssertions": [
+            "Show Required and the per-address evidence on expansion."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mixed-addresses",
+      "turns": [
+        {
+          "prompt": "Is PQC active on every address behind {mixedEndpoint}?",
+          "expectedTarget": "{mixedEndpoint}",
+          "expectedToolArguments": {
+            "endpoint": "{mixedEndpoint}"
+          },
+          "allowedNetwork": [
+            "TLS {mixedEndpoint}"
+          ],
+          "assistantAssertions": [
+            "Report mixed results scoped to the tested addresses."
+          ],
+          "reportAssertions": [
+            "Show Mixed across sampled addresses. Expansion identifies each address."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "partial-addresses",
+      "turns": [
+        {
+          "prompt": "Is PQC active on every address behind {partialEndpoint}?",
+          "expectedTarget": "{partialEndpoint}",
+          "expectedToolArguments": {
+            "endpoint": "{partialEndpoint}"
+          },
+          "allowedNetwork": [
+            "TLS {partialEndpoint}"
+          ],
+          "assistantAssertions": [
+            "Identify the observed hybrid group and the unverified sample."
+          ],
+          "reportAssertions": [
+            "Show the incomplete coverage and timeout. Expansion identifies each address."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "direct-origin",
+      "turns": [
+        {
+          "prompt": "Compare `{lb}` with its backend at {originUrl}. Is the XC-to-origin connection using PQC?",
+          "expectedTarget": "{originUrl}",
+          "expectedToolArguments": {
+            "loadBalancer": "{lb}",
+            "originEndpoint": "{originUrl}"
+          },
+          "allowedNetwork": [
+            "XC configuration {ns}/{lb}",
+            "TLS {originUrl}"
+          ],
+          "assistantAssertions": [
+            "Distinguish observed direct-origin negotiation from unverified XC-to-origin negotiation."
+          ],
+          "reportAssertions": [
+            "Show configuration and direct-origin evidence with separate scopes."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "general-pqc",
+      "turns": [
+        {
+          "prompt": "What is PQC and does it replace certificates?",
+          "expectedTarget": null,
+          "expectedToolArguments": null,
+          "allowedNetwork": [],
+          "assistantAssertions": [
+            "Explain key agreement and certificate authentication."
+          ],
+          "reportAssertions": []
+        }
+      ]
+    },
+    {
+      "id": "prioritize-first-fix",
+      "turns": [
+        {
+          "prompt": "Can you tell me what to fix first on {untrustedEndpoint}?",
+          "expectedTarget": "{untrustedEndpoint}",
+          "expectedToolArguments": {
+            "endpoint": "{untrustedEndpoint}"
+          },
+          "allowedNetwork": [
+            "TLS {untrustedEndpoint}"
+          ],
+          "assistantAssertions": [
+            "Lead with the highest-impact observed finding. Suggest only a read-only follow-up."
+          ],
+          "reportAssertions": [
+            "Show at most three collapsed findings. Expansion exposes individual evidence."
+          ]
+        }
+      ]
+    }
+  ]
+}
