@@ -33,6 +33,7 @@ describe("resource CLI automation contract", () => {
 			}),
 		);
 		const resourceModule = new URL("../src/cli/resource-cli.ts", import.meta.url).pathname;
+		const readModule = new URL("../src/cli/read-cli.ts", import.meta.url).pathname;
 		const probe = `
 			import { runResourceCli } from ${JSON.stringify(resourceModule)};
 			const calls = [];
@@ -45,13 +46,18 @@ describe("resource CLI automation contract", () => {
 				}
 				return Response.json({ items: [] });
 			};
-			await runResourceCli({
-				operation: process.argv[1],
-				kind: "app_firewall",
-				namespace: process.argv[2] === "override" ? "explicit-ns" : undefined,
-				outputFormat: "json",
-				outputFile: "report.json",
-			});
+			if (process.argv[1] === "read") {
+				const { runReadCommand } = await import(${JSON.stringify(readModule)});
+				await runReadCommand({ path: "xcsh://api-catalog/namespace-inventory" });
+			} else {
+				await runResourceCli({
+					operation: process.argv[1],
+					kind: "app_firewall",
+					namespace: process.argv[2] === "override" ? "explicit-ns" : undefined,
+					outputFormat: "json",
+					outputFile: "report.json",
+				});
+			}
 			console.log(JSON.stringify(calls));
 		`;
 		const scoped = "/managed_tenant/managed";
@@ -59,6 +65,7 @@ describe("resource CLI automation contract", () => {
 			["get", "linked", "shared"],
 			["export", "override", "explicit-ns"],
 			["get", "invalid", undefined],
+			["read", "linked", "shared"],
 		] as const) {
 			const result = Bun.spawn({
 				cmd: [process.execPath, "--no-env-file", "--eval", probe, "--", operation, mode],
@@ -76,7 +83,21 @@ describe("resource CLI automation contract", () => {
 			});
 			const [exit, stdout] = await Promise.all([result.exited, new Response(result.stdout).text()]);
 			expect(exit).toBe(namespace ? 0 : 2);
-			expect(JSON.parse(stdout)).toEqual(
+			const calls = JSON.parse(stdout.trimEnd().split("\n").at(-1)!);
+			if (operation === "read") {
+				expect(calls.length).toBeGreaterThan(2);
+				expect(
+					calls.every(
+						(call: { origin: string; pathname: string; profileToken: boolean }) =>
+							call.origin === "https://operating.example.invalid" &&
+							call.profileToken &&
+							(call.pathname === `${scoped}/api/web/namespaces` ||
+								call.pathname.startsWith(`${scoped}/api/config/namespaces/shared/`)),
+					),
+				).toBe(true);
+				continue;
+			}
+			expect(calls).toEqual(
 				[
 					`${scoped}/api/web/namespaces`,
 					...(namespace
