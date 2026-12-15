@@ -23,6 +23,23 @@ test("release cross-compilation installs optional targets without changing the d
 	expect(steps[verify]?.env?.XCSH_VERIFY_CROSS_TARGET).toBe("1");
 });
 
+test("the iMac Intel signer installs locked macOS optional packages before cross-compiling", async () => {
+	const workflowPath = path.resolve(import.meta.dir, "../../../../.github/workflows/macos-release-signing.yml");
+	const workflow = parse(await Bun.file(workflowPath).text());
+	const steps = workflow.jobs["sign-intel"].steps as { if?: string; run?: string }[];
+	const bootstrap = steps.findIndex(step => step.run === "bash scripts/ci-bun-install.sh");
+	const targetInstall = steps.findIndex(step => step.run?.includes("--cpu '*' --os darwin"));
+	const compile = steps.findIndex(step => step.run?.includes("ci-release-build-binaries.ts"));
+	expect(bootstrap).toBeGreaterThanOrEqual(0);
+	expect(targetInstall).toBeGreaterThan(bootstrap);
+	expect(targetInstall).toBeLessThan(compile);
+	expect(steps[targetInstall]?.if).toBe(
+		"inputs.intel_on_imac && inputs.release_arch == 'x64' && runner.arch == 'ARM64'",
+	);
+	expect(steps[targetInstall]?.run).toContain("--frozen-lockfile --ignore-scripts");
+	expect(steps[targetInstall]?.run).toContain("git diff --exit-code -- package.json bun.lock");
+});
+
 // Host-only test jobs do not install other architectures. The release job
 // explicitly enables this real cross-build after its frozen target installation.
 test.skipIf(process.env.XCSH_VERIFY_CROSS_TARGET !== "1" || process.platform !== "linux" || process.arch !== "x64")(
