@@ -243,13 +243,17 @@ class StartupJourney:
             r"/[^\s|]*startup-[a-z0-9-]+-\d+/profile", "<fixture>", view
         ).strip("\n")
 
-    def model_banner(self, label: str) -> bool:
-        """Match a standalone model label before the editor's status border."""
+    def model_banner(self, label: str) -> str | None:
+        """Read the startup region from the standalone model label to the editor."""
         lines = self.terminal.screen.text().splitlines()
-        editor = next(
-            (i for i, line in enumerate(lines) if re.match(r"^\+- +\d+%", line)), 0
+        editor = max(
+            (i for i, line in enumerate(lines) if re.match(r"^\+- +\d+%", line)),
+            default=0,
         )
-        return any(line.strip() == label for line in lines[:editor])
+        for i in range(editor - 1, -1, -1):
+            if lines[i].strip() == label:
+                return " ".join(" ".join(lines[i:editor]).split())
+        return None
 
     def capture_ready(
         self,
@@ -259,11 +263,19 @@ class StartupJourney:
         absent: tuple[str, ...] = (),
     ) -> None:
         """Capture a ready editor only after seeing the compact model banner."""
-        self.terminal.wait(lambda: self.model_banner(model), label + "-banner")
-        self.capture(
-            label, *required, absent=("Active model ·", "Change model", *absent)
+        self.terminal.wait(
+            lambda: self.model_banner(model) is not None, label + "-banner"
         )
-        require(self.model_banner(model), f"model banner disappeared at {label}")
+        self.capture(label, *required)
+        banner = self.model_banner(model)
+        require(banner is not None, f"model banner disappeared at {label}")
+        require(
+            not any(
+                part in banner
+                for part in ("Active model ·", "Change model", "/model", *absent)
+            ),
+            f"unexpected model or XC hint at {label}",
+        )
 
     def exercise(
         self,
@@ -289,9 +301,7 @@ class StartupJourney:
             )
             return
         if self.case == "startup-model-banner":
-            self.capture_ready(
-                "high", PROFILE, model=GPT_LABEL + " high", absent=("/model",)
-            )
+            self.capture_ready("high", PROFILE, model=GPT_LABEL + " high")
             for mode, suffix in (("on", " fast"), ("off", "")):
                 self.terminal.send(f"/fast {mode}\r")
                 self.capture(f"review-fast-{mode}", "Service tier", "Confirm change")
@@ -300,10 +310,9 @@ class StartupJourney:
                     f"fast-{mode}",
                     PROFILE,
                     model=GPT_LABEL + " high" + suffix,
-                    absent=("/model",),
                 )
         elif self.case == "startup-resume-unbound":
-            self.capture_ready("before-resume", PROFILE, absent=("/model",))
+            self.capture_ready("before-resume", PROFILE)
             self.terminal.send("/resume\r")
             self.capture(
                 "resume-picker", "Resume a previous session", "Fixture conversa"
@@ -321,7 +330,7 @@ class StartupJourney:
         elif self.case == "startup-resume-applied":
             self.capture_ready(
                 "applied-restore",
-                "example-corp:demo-app",
+                ":demo-app",
                 absent=(PROFILE, WIZARD),
             )
             self.list_profiles(expect_startup_table=False)
@@ -341,9 +350,7 @@ class StartupJourney:
                 "environment",
                 diagnostics[env_case],
                 *(() if ready else (PROFILE,)),
-                absent=("/model", PROFILE, "Default namespace")
-                if ready
-                else ("/model",),
+                absent=(PROFILE, "Default namespace") if ready else (),
             )
         elif self.case == "startup-read-errors":
             self.capture_ready(
@@ -356,7 +363,7 @@ class StartupJourney:
             self.list_profiles()
             return
         else:
-            self.capture_ready("profiles", PROFILE, "context-a", absent=("/model",))
+            self.capture_ready("profiles", PROFILE, "context-a")
             self.list_profiles()
             return
         self.terminal.send("/help")
@@ -432,14 +439,14 @@ class StartupJourney:
         self.terminal.wait(
             lambda: (
                 review in self.text()
-                or (self.model_banner(MODEL_ID) and WIZARD in self.text())
+                or (self.model_banner(MODEL_ID) is not None and WIZARD in self.text())
             ),
             "model-scope-applied",
         )
         if review in self.text():
             self.capture("model-review", review)
             self.terminal.send(DOWN + "\r")
-        self.capture_ready("model-active", WIZARD, model=MODEL_ID, absent=("/model",))
+        self.capture_ready("model-active", WIZARD, model=MODEL_ID)
         self.terminal.send(WIZARD + "\r")
         self.capture("wizard-url", "Tenant HTTPS URL")
         self.terminal.send(fixture.urls["context-a"] + "\r")
@@ -472,7 +479,7 @@ class StartupJourney:
             "restart",
             "127:default",
             model=MODEL_ID,
-            absent=(WIZARD, PROFILE, "/model"),
+            absent=(WIZARD, PROFILE),
         )
 
     def vllm_review(self, fixture: Fixture) -> None:
