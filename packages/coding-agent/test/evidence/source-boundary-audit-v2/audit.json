@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "faf881d0574dd3ce33ddc94ce100173b567b2347",
-  "fingerprint": "350b27e71527e4e5a42b6859d3170eda6a99398194972fea0c92fbb22da0c632",
+  "revision": "91b11d29cb62d22d25a6e5116b725ab51f1e3d3a",
+  "fingerprint": "9219a81bf2762f8b485f34c038d2f134aa4138595f10751d92afbaa1b8c8c80a",
   "counts": {
     "total": 261,
     "components": 113,
@@ -3976,7 +3976,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "connections",
-      "sha256": "834d92fdb17b6430aad74f09c7ffd321994347a3b8cf636de187f4a828ae5206",
+      "sha256": "f062a6d1d2d9c62bf6ad3d9e98e6137bdfea71cc850543ba70d1a8da4aa3e66d",
       "exports": [
         "ContextAddWizard",
         "buildWizardContext",
@@ -9268,6 +9268,7 @@
         "packages/coding-agent/test/xcsh-api-tool.test.ts",
         "packages/coding-agent/test/xcsh-context-command-local.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
+        "packages/coding-agent/test/xcsh-delegated-access.test.ts",
         "packages/coding-agent/test/xcsh-env.test.ts",
         "packages/coding-agent/test/xcsh-table.test.ts",
         "packages/tui/test/editor.test.ts",

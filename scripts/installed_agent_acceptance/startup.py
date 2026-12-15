@@ -455,18 +455,14 @@ class StartupJourney:
         self.terminal.send(fixture.state.tokens["context-a"] + "\r")
         self.capture("wizard-name", "Profile name")
         self.terminal.send("\x15startup-demo\r")
-        managed_tenant = "Select managed tenant"
+        operating_tenant = "Continue with operating tenant"
         namespace = "Default namespace"
         self.terminal.wait(
-            lambda: managed_tenant in self.text() or namespace in self.text(),
+            lambda: operating_tenant in self.text() or namespace in self.text(),
             "wizard-tenant-or-namespace",
         )
-        if managed_tenant in self.text():
-            self.capture(
-                "wizard-operating-tenant",
-                "Retry discovery",
-                "Continue with operating tenant",
-            )
+        if operating_tenant in self.text():
+            self.capture("wizard-operating-tenant", "Retry discovery", operating_tenant)
             self.terminal.send(DOWN + "\r")
         self.capture("wizard-namespace", namespace)
         self.terminal.send("\r")
