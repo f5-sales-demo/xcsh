@@ -99,11 +99,14 @@ describe("exact-tag signed release recovery", () => {
 		const arm64 = controller.jobs["sign-arm64"];
 		const intel = controller.jobs["sign-intel"];
 		const steps = intel.steps;
-		expect(intel["runs-on"]).toBe("macos-26-intel");
 		expect(arm64["runs-on"]).toEqual({
 			group: "xcsh-imac-release",
 			labels: "xcsh-imac-release-arm64",
 		});
+		const runner = JSON.stringify(arm64["runs-on"]);
+		expect(intel["runs-on"].replace(/\s+/g, " ")).toBe(
+			"$" + `{{ inputs.intel_on_imac && fromJSON('${runner}') || 'macos-26-intel' }}`,
+		);
 		expect(arm64.steps).toEqual(steps);
 		const checkout = steps.find((s: any) => s.name === "Checkout exact release source");
 		expect(checkout.with.ref).toBe("$" + "{{ inputs.macos_recovery_tag || github.sha }}");
