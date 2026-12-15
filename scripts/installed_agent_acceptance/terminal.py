@@ -36,6 +36,9 @@ class Screen:
         self.row = self.col = 0
         self.saved = (0, 0)
         self.pending = ""
+        self._primary_screen: (
+            tuple[list[list[str]], int, int, tuple[int, int]] | None
+        ) = None
 
     def feed(self, text: str) -> None:
         """Observe feed for the acceptance fixture."""
@@ -55,7 +58,9 @@ class Screen:
                         if ":" not in n
                     ]
                     n = nums[0] if nums and nums[0] else 1
-                    if not private:
+                    if private and nums == [1049]:
+                        self.alternate_screen(command)
+                    elif not private:
                         self.control(command, nums, n)
                     i += len(match.group(0))
                     continue
@@ -96,6 +101,17 @@ class Screen:
     def text(self) -> str:
         """Observe text for the acceptance fixture."""
         return "\n".join("".join(row).rstrip() for row in self.cells)
+
+    def alternate_screen(self, command: str) -> None:
+        """Isolate full-screen selectors and restore the editor's cursor and buffer."""
+        if command == "h" and self._primary_screen is None:
+            self._primary_screen = self.cells, self.row, self.col, self.saved
+            self.cells = [[" "] * self.cols for _ in range(self.rows)]
+            self.row = self.col = 0
+            self.saved = (0, 0)
+        elif command == "l" and self._primary_screen is not None:
+            self.cells, self.row, self.col, self.saved = self._primary_screen
+            self._primary_screen = None
 
     def control(self, command: str, nums: list[int], n: int) -> None:
         """Apply a complete cursor control sequence."""

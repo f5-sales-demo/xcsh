@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "f987124670d39578b98f1101229bbcb2e3a0609d",
-  "fingerprint": "c7a5a5d2391da3da45323cb9d1886a2185de4a6ea939804037bee7fc972a2293",
+  "revision": "faf881d0574dd3ce33ddc94ce100173b567b2347",
+  "fingerprint": "350b27e71527e4e5a42b6859d3170eda6a99398194972fea0c92fbb22da0c632",
   "counts": {
     "total": 261,
     "components": 113,
@@ -680,6 +680,7 @@
         "packages/coding-agent/test/slash-commands/reload-plugins.test.ts",
         "packages/coding-agent/test/slash-commands/resource-commands-review.test.ts",
         "packages/coding-agent/test/slash-commands/route.test.ts",
+        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/status-line-chord-indicator.test.ts",
         "packages/coding-agent/test/status-line-cwd-watch.test.ts",
         "packages/coding-agent/test/status-line-path.test.ts",
@@ -726,6 +727,7 @@
         "packages/coding-agent/test/xcsh-context-resolver-integration.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
         "packages/coding-agent/test/xcsh-context-tool.test.ts",
+        "packages/coding-agent/test/xcsh-delegated-access.test.ts",
         "packages/coding-agent/test/xcsh-integration.test.ts",
         "packages/coding-agent/test/xcsh-security.test.ts",
         "packages/coding-agent/test/xcsh-settings-schema.test.ts",
@@ -2928,6 +2930,7 @@
         "packages/coding-agent/test/slash-commands/session.test.ts",
         "packages/coding-agent/test/ssh/connection-manager.test.ts",
         "packages/coding-agent/test/start-folder.test.ts",
+        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/status-line-chord-indicator.test.ts",
         "packages/coding-agent/test/status-line-cwd-watch.test.ts",
         "packages/coding-agent/test/status-line-git-utils.test.ts",
@@ -3057,6 +3060,7 @@
         "packages/coding-agent/test/xcsh-context-resolver-integration.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
         "packages/coding-agent/test/xcsh-context-tool.test.ts",
+        "packages/coding-agent/test/xcsh-delegated-access.test.ts",
         "packages/coding-agent/test/xcsh-env.test.ts",
         "packages/coding-agent/test/xcsh-integration.test.ts",
         "packages/coding-agent/test/xcsh-knowledge.test.ts",
@@ -3364,6 +3368,7 @@
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/xcsh-context-command.test.ts",
+        "packages/coding-agent/test/xcsh-delegated-access.test.ts",
         "packages/coding-agent/test/xcsh-status-segment.test.ts",
         "packages/coding-agent/test/xcsh-table.test.ts",
         "packages/tui/test/ansi-width-invariants.test.ts",
@@ -3971,7 +3976,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "connections",
-      "sha256": "35a68986dd25c472e57a6aaf15d6506f4eaa0ecccc8e0afc0b5b8837996d1208",
+      "sha256": "834d92fdb17b6430aad74f09c7ffd321994347a3b8cf636de187f4a828ae5206",
       "exports": [
         "ContextAddWizard",
         "buildWizardContext",
@@ -3985,6 +3990,7 @@
         "render",
         "keyboard-input",
         "cancellation-callback",
+        "async-progress",
         "terminal-control"
       ],
       "persistenceSignals": [
@@ -3993,7 +3999,8 @@
       "testCandidates": [
         "packages/coding-agent/test/context-add-wizard.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-setup.test.ts"
+        "packages/coding-agent/test/slash-commands/plugin-setup.test.ts",
+        "packages/coding-agent/test/xcsh-delegated-access.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/context-add-wizard.ts is individually classified as caller-owned-draft in the connections domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -4002,7 +4009,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "connections",
-      "sha256": "a45b6be72300dfb556256c5068ab5124dfa7ac884e224623f1a9e9b2a8e7a828",
+      "sha256": "abc0bb04624e898a6b9495a7af4f30642aeeb66e04bf33580c0cb3db6894a35e",
       "exports": [
         "ContextInput",
         "ContextMenu",
@@ -7028,7 +7035,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "connections",
-      "sha256": "89bc093b64f872d10b9586303754867416a1228501c08d9a1d85b770dd4d07fa",
+      "sha256": "20a400279d0b81a176f80f73ccdf0ab37bdb98da9937839c7edf5ea814b56af1",
       "exports": [
         "StartupContextGuidance",
         "StartupGuidance",
@@ -8092,7 +8099,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "connections",
-      "sha256": "e243055de85c85e5739ddb3021e21a3ef6fa607b4a462481ffca1a79f3e7e8a7",
+      "sha256": "3bda8d4637079f298983cc52dbd536affa8ae8a74c1bc7f6d4afe109c41a50dc",
       "exports": [
         "ContextCommandController"
       ],
@@ -8888,7 +8895,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "3c829e7b3e01f4caf1d646392ca0db4e16143e2dc5af2ec4643fcef950e67dda",
+      "sha256": "ac7b4ab9a1ecd2cdca960b5cd2d8a8e5c1af23eda8ff98b456ca9ea0d85b0587",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -9859,6 +9866,7 @@
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/xcsh-context-indicators.test.ts",
+        "packages/coding-agent/test/xcsh-delegated-access.test.ts",
         "packages/coding-agent/test/xcsh-table.test.ts",
         "packages/tui/test/code-presentation.test.ts",
         "packages/tui/test/editor-autocomplete-actions.test.ts",
@@ -10263,7 +10271,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "87e8ce53702221655eaa27170ba6cb660a63ea07b3c27e4546d180a68991fa16",
+      "sha256": "874b1709029dd3f60304abeaadad2e825111dea958eb6850f3bcaeedff8d9712",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -10548,6 +10556,7 @@
         "packages/coding-agent/test/xcsh-context-resolver-integration.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
         "packages/coding-agent/test/xcsh-context-tool.test.ts",
+        "packages/coding-agent/test/xcsh-delegated-access.test.ts",
         "packages/coding-agent/test/xcsh-integration.test.ts",
         "packages/coding-agent/test/xcsh-security.test.ts",
         "packages/coding-agent/test/xcsh-settings-schema.test.ts",
@@ -10562,7 +10571,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "connections",
-      "sha256": "933f3eee55a51d8e5a41d6c11db534f9a57dd2a9eb14d165b54410d380d98ed4",
+      "sha256": "078116d57cc8c20b03744ccd1e3ae1076b7ffff0ad0e5af6c65feb285e1c2a41",
       "exports": [
         "formatContextLabel",
         "truncateContextLabel"
@@ -10571,7 +10580,8 @@
       "persistenceSignals": [],
       "testCandidates": [
         "packages/coding-agent/test/status-line-truncation.test.ts",
-        "packages/coding-agent/test/xcsh-context-display.test.ts"
+        "packages/coding-agent/test/xcsh-context-display.test.ts",
+        "packages/coding-agent/test/xcsh-delegated-access.test.ts"
       ],
       "classification": "packages/coding-agent/src/services/xcsh-context-display.ts is individually classified as runtime-lifecycle in the connections domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -10580,7 +10590,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "sessions",
-      "sha256": "82903b3fa6a8ff20d7bcdf8def2003e22f74af4a15bac415dd6757d0286ee556",
+      "sha256": "f69b1d21fe90ab93229eaf05cb222cf1902903237d3ea4cf2be2f757f480287e",
       "exports": [
         "AssistantCheckpointEntry",
         "AutomaticTitleState",
@@ -10859,7 +10869,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "resources",
-      "sha256": "09116b9af0a52bd8696729c78da79344da6d328d1e134bfcbd3d1a6a797b05bd",
+      "sha256": "bc57cc0782b714499d87b7d56686569807e2c62ed82a179775264fddc5c9a222",
       "exports": [
         "getExportKindCompletions",
         "handleExportResourceCommand"
@@ -10959,7 +10969,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "resources",
-      "sha256": "eaa8a043562db973412c84b8de1d4a9d3faf6081cf6986af3fafa5b966c2d6d5",
+      "sha256": "87b8d6dd1f57b4e3dfd5bc89a82ce3318115bf33330f38a9f499043b6339c4c1",
       "exports": [
         "getKindCompletions",
         "handleResourceCommand"
@@ -11266,6 +11276,7 @@
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/xcsh-context-command.test.ts",
+        "packages/coding-agent/test/xcsh-delegated-access.test.ts",
         "packages/coding-agent/test/xcsh-status-segment.test.ts",
         "packages/coding-agent/test/xcsh-table.test.ts",
         "packages/tui/test/ansi-width-invariants.test.ts",
@@ -11788,6 +11799,7 @@
         "packages/coding-agent/test/xcsh-context-command.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
         "packages/coding-agent/test/xcsh-context-tool.test.ts",
+        "packages/coding-agent/test/xcsh-delegated-access.test.ts",
         "packages/coding-agent/test/xcsh-knowledge.test.ts"
       ],
       "classification": "packages/coding-agent/src/tools/fetch.ts is individually classified as tool-authority-boundary in the tools domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
@@ -12821,6 +12833,7 @@
         "packages/coding-agent/test/xcsh-context-knowledge.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
         "packages/coding-agent/test/xcsh-context-tool.test.ts",
+        "packages/coding-agent/test/xcsh-delegated-access.test.ts",
         "packages/coding-agent/test/xcsh-integration.test.ts",
         "packages/tui/test/ansi-width-invariants.test.ts",
         "packages/tui/test/horizontal-split.test.ts",
@@ -13450,6 +13463,7 @@
         "packages/coding-agent/test/xcsh-context-command.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
         "packages/coding-agent/test/xcsh-context-tool.test.ts",
+        "packages/coding-agent/test/xcsh-delegated-access.test.ts",
         "packages/tui/test/editor-autocomplete-actions.test.ts",
         "packages/tui/test/editor.test.ts",
         "packages/tui/test/image-render.test.ts",
@@ -14128,6 +14142,7 @@
         "packages/coding-agent/test/xcsh-context-resolver-integration.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
         "packages/coding-agent/test/xcsh-context-tool.test.ts",
+        "packages/coding-agent/test/xcsh-delegated-access.test.ts",
         "packages/coding-agent/test/xcsh-integration.test.ts",
         "packages/coding-agent/test/xcsh-knowledge.test.ts",
         "packages/coding-agent/test/xcsh-security.test.ts",
@@ -14834,6 +14849,7 @@
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/xcsh-context-command.test.ts",
+        "packages/coding-agent/test/xcsh-delegated-access.test.ts",
         "packages/coding-agent/test/xcsh-status-segment.test.ts",
         "packages/coding-agent/test/xcsh-table.test.ts",
         "packages/tui/test/ansi-width-invariants.test.ts",
@@ -15136,6 +15152,7 @@
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/xcsh-context-command.test.ts",
+        "packages/coding-agent/test/xcsh-delegated-access.test.ts",
         "packages/coding-agent/test/xcsh-status-segment.test.ts",
         "packages/coding-agent/test/xcsh-table.test.ts",
         "packages/tui/test/ansi-width-invariants.test.ts",
@@ -16092,6 +16109,7 @@
         "packages/coding-agent/test/xcsh-api-tool.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
         "packages/coding-agent/test/xcsh-context-tool.test.ts",
+        "packages/coding-agent/test/xcsh-delegated-access.test.ts",
         "packages/coding-agent/test/xcsh-knowledge.test.ts",
         "packages/tui/test/ansi-width-invariants.test.ts",
         "packages/tui/test/cancellable-loader.test.ts",
@@ -17391,6 +17409,7 @@
         "packages/coding-agent/test/xcsh-context-resolver-integration.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
         "packages/coding-agent/test/xcsh-context-tool.test.ts",
+        "packages/coding-agent/test/xcsh-delegated-access.test.ts",
         "packages/coding-agent/test/xcsh-env.test.ts",
         "packages/coding-agent/test/xcsh-integration.test.ts",
         "packages/coding-agent/test/xcsh-security.test.ts",
@@ -18141,6 +18160,7 @@
         "packages/coding-agent/test/xcsh-context-command.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
         "packages/coding-agent/test/xcsh-context-tool.test.ts",
+        "packages/coding-agent/test/xcsh-delegated-access.test.ts",
         "packages/coding-agent/test/xcsh-env.test.ts",
         "packages/coding-agent/test/xcsh-integration.test.ts",
         "packages/coding-agent/test/xcsh-security.test.ts",

@@ -1,7 +1,12 @@
 import { beforeAll, describe, expect, it } from "bun:test";
+import { ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
 import { visibleWidth } from "@f5-sales-demo/pi-tui";
 import { ContextProfileList } from "../src/modes/components/context-profile-list";
-import { StartupContextGuidance, StartupGuidance } from "../src/modes/components/startup-context";
+import {
+	StartupContextGuidance,
+	StartupGuidance,
+	type StartupModelState,
+} from "../src/modes/components/startup-context";
 import { initTheme, theme } from "../src/modes/theme/theme";
 import type {
 	ContextChoiceListing,
@@ -216,15 +221,56 @@ describe("startup context guidance", () => {
 		expect(lines(unselected, rows, {}, 7)).toEqual([]);
 	});
 
-	it("preserves a qualified model ID and action at every supported terminal width", () => {
-		const model = { provider: "fixture", id: `long-${"model".repeat(24)}` };
-		const guidance = new StartupGuidance(() => ({ state: "ready", model }));
+	it.each([
+		["GPT-6.2 Sol", "gpt-6.2-sol", "GPT-6.2-Sol"],
+		[undefined, "gpt-6.2-sol", "GPT-6.2-Sol"],
+		["gpt-6.2-TERRA", "alternate-id", "GPT-6.2-Terra"],
+		["GPT-6 Luna", "alternate-id", "GPT-6-Luna"],
+		["My GPT-6.2 Sol", "gpt-6.2-sol", "My GPT-6.2 Sol"],
+		["Custom\nmodel\x07", "alternate-id", "Custom model"],
+		["   ", "alternate-id", "alternate-id"],
+	])("renders model name %s or falls back to ID %s", (name, id, label) => {
+		const guidance = new StartupGuidance(() => ({ state: "ready", model: { name, id }, fastMode: false }));
+		expect(guidance.render(76)).toEqual([` ${theme.fg("text", label)}`]);
+	});
+
+	it("renders session settings in muted text and separates XC guidance by one blank line", () => {
+		let state: Extract<StartupModelState, { state: "ready" }> = {
+			state: "ready",
+			model: { name: "GPT-6.2 Sol", id: "gpt-6.2-sol" },
+			thinkingLevel: ThinkingLevel.High,
+			fastMode: true,
+		};
+		const context = new StartupContextGuidance(
+			() => unselected,
+			1,
+			() => new ContextProfileList(listing([]), unselected),
+			{},
+		);
+		const guidance = new StartupGuidance(() => state, context);
+		expect(guidance.render(76)[0]).toBe(` ${theme.fg("text", "GPT-6.2-Sol")}${theme.fg("muted", " high fast")}`);
+		const text = () => guidance.render(76).map(line => Bun.stripANSI(line).trim());
+		expect(text()).toEqual(["GPT-6.2-Sol high fast", "", ...setup]);
+		state = { ...state, thinkingLevel: ThinkingLevel.Off };
+		expect(text()[0]).toBe("GPT-6.2-Sol fast");
+		state = { ...state, thinkingLevel: ThinkingLevel.Inherit, fastMode: false };
+		expect(text()[0]).toBe("GPT-6.2-Sol");
+		state = { ...state, model: { name: "Other Model", id: "other" }, thinkingLevel: ThinkingLevel.Low };
+		expect(text()[0]).toBe("Other Model low");
+	});
+
+	it("wraps the full display name and suffixes within the terminal width", () => {
+		const model = { id: `long-${"model".repeat(24)}` };
+		const guidance = new StartupGuidance(() => ({
+			state: "ready",
+			model,
+			thinkingLevel: ThinkingLevel.High,
+			fastMode: true,
+		}));
 		for (let width = 6; width <= 120; width++) {
 			const output = guidance.render(width);
 			expect(output.every(line => visibleWidth(line) <= width)).toBe(true);
-			const text = output.map(line => Bun.stripANSI(line).trim());
-			expect(text.at(-1)).toBe("/model");
-			expect(text.slice(0, -2).join("").replace(/\s/g, "")).toBe(`Activemodel·${model.provider}/${model.id}`);
+			expect(Bun.stripANSI(output.join("")).replace(/\s/g, "")).toBe(`${model.id}highfast`);
 		}
 		expect(guidance.render(5)).toEqual([]);
 	});
