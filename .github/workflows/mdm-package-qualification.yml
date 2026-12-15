@@ -25,6 +25,9 @@ jobs:
 
   verify-arm64-package:
     name: Verify immutable ARM64 MDM package in a disposable VM
+    if: >-
+      github.repository == 'f5-sales-demo/xcsh' &&
+      github.event.pull_request.head.repo.full_name == github.repository
     needs: [toolchains]
     runs-on: xcsh-imac-arm64
     timeout-minutes: 45
