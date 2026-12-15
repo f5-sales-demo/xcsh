@@ -280,7 +280,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 	readonly name = TLS_AUDIT_NAME;
 	readonly label = TLS_AUDIT_TITLE;
 	readonly description =
-		"Read-only TLS, PQC (post-quantum key agreement / ML-KEM), certificate trust, HSTS, and mTLS audit. Use for observed HTTPS behavior or named XC HTTP load balancer TLS configuration. Use an explicit HTTPS URL or DNS name from the current user turn before conversational references. Reuse one user-established target on the active branch for a clear follow-up. Ask one focused question if the target is missing, multiple targets are possible, or the XC context changed and a prior load balancer reference is ambiguous. Use verifyListener for live questions about a named XC load balancer without an explicit listener. Omit it for configuration-only requests. Direct-origin probes require a separately supplied HTTPS URL. If the result asks for a hostname, relay the question and wait. Answer from the measured evidence and keep live listener, configuration, direct origin and actual XC-to-origin behavior distinct.";
+		"Read-only TLS, PQC (post-quantum key agreement / ML-KEM), certificate trust, HSTS, and mTLS audit. Use when the user asks about observed HTTPS behavior or named XC HTTP load balancer TLS configuration. A statement naming or comparing resources only establishes context. Use an explicit HTTPS URL or DNS name from the current user turn before conversational references. Reuse one user-established target on the active branch for a clear follow-up. Ask one focused question if the target is missing, multiple targets are possible, or the XC context changed and a prior load balancer reference is ambiguous. Use verifyListener for live questions about a named XC load balancer without an explicit listener. Omit it for configuration-only requests. Direct-origin probes require a separately supplied HTTPS URL. If the result asks for a hostname, relay the question and wait. Answer from the measured evidence and keep live listener, configuration, direct origin and actual XC-to-origin behavior distinct.";
 	readonly parameters = schema;
 	readonly presentation = tlsAuditPresentation;
 
@@ -296,7 +296,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 		const endpointValue = args.endpoint?.trim();
 		const originValue = args.originEndpoint?.trim();
 		const loadBalancer = args.loadBalancer?.trim() || undefined;
-		const requestedNamespace = args.namespace?.trim() || undefined;
+		const requestedNamespace = loadBalancer ? args.namespace?.trim() || undefined : undefined;
 		const endpoint = endpointValue ? parseAuditEndpoint(endpointValue) : undefined;
 		if (originValue && !/^https:\/\//i.test(originValue)) throw new Error("Supply an explicit HTTPS origin URL.");
 		const origin = originValue ? parseAuditEndpoint(originValue) : undefined;
@@ -323,8 +323,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 		}
 		if (!endpoint && !loadBalancer && !origin)
 			throw new Error("Supply an HTTPS URL, DNS name, or an XC HTTP load balancer.");
-		if ((requestedNamespace && !loadBalancer) || (loadBalancer && !resourceName(loadBalancer)))
-			throw new Error("Supply a valid XC load balancer name when using a namespace.");
+		if (loadBalancer && !resourceName(loadBalancer)) throw new Error("Supply a valid XC load balancer name.");
 		if (args.verifyListener && !loadBalancer)
 			throw new Error("Listener verification requires a named XC load balancer.");
 		if (args.headers && !endpoint && !origin && !args.verifyListener)
