@@ -5,6 +5,9 @@ import { readMacosSigningWorkflow, readNativeBuildWorkflow } from "../helpers/ci
 
 interface WorkflowJob {
 	name?: unknown;
+	if?: string;
+	uses?: string;
+	with?: { intel_on_imac?: boolean | string; release_arch?: string };
 	strategy?: { matrix?: { os?: string[]; arch?: string[] } };
 }
 
@@ -40,14 +43,20 @@ test("CI installs cross targets into the repository-selected Rust toolchain", as
 	expect(setupAction).not.toContain("rustup toolchain install --profile minimal --no-self-update");
 });
 
-test("current macOS ARM qualification and signing use the explicit supported route", async () => {
+test("macOS release signing uses the protected iMac qualification route", async () => {
 	const source = await Bun.file(CI_WORKFLOW).text();
 	const workflow = parse(source) as WorkflowDocument;
 	expect(workflow.jobs?.["image-runtime"]?.strategy?.matrix?.os).toContain("xcode-27");
-	expect(workflow.jobs?.["build-sign-macos"]?.strategy?.matrix?.arch).toEqual(["x64", "arm64"]);
+	const signingJob = workflow.jobs?.["build-sign-macos"];
+	expect(signingJob?.strategy?.matrix?.arch).toEqual(["x64", "arm64"]);
+	expect(signingJob?.with?.intel_on_imac).toBe("$" + "{{ vars.XCSH_IMAC_INTEL_SIGNING == 'true' }}");
+	const rehearsal = workflow.jobs?.["qualify-intel-signing"];
+	expect(rehearsal?.uses).toBe(signingJob?.uses);
+	expect(rehearsal?.if).toContain("github.event_name == 'workflow_dispatch'");
+	expect(rehearsal?.if).toContain("github.ref == 'refs/heads/main' && inputs.qualify_intel_signing");
+	expect(rehearsal?.with).toMatchObject({ release_arch: "x64", intel_on_imac: true });
 	const signing = readMacosSigningWorkflow(source);
 	expect(signing).toContain("group: xcsh-imac-release");
-	expect(signing).toContain("runs-on: macos-26-intel");
 	const native = readNativeBuildWorkflow(source);
 	expect(native).toContain("Verify native Apple runner architecture");
 	expect(native).toContain("arm64:arm64|x64:x86_64");
