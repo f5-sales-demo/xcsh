@@ -2,8 +2,12 @@ import * as fs from "node:fs";
 import { resolveReadPath } from "../../tools/path-utils";
 
 export function imagePathsFromPaste(text: string, cwd: string): string[] {
-	const isImage = (value: string): boolean => {
-		if (!/\.(?:png|jpe?g|webp|gif|bmp|tiff?|svg)$/i.test(value)) return false;
+	return filePathsFromPaste(text, cwd, /\.(?:png|jpe?g|webp|gif|bmp|tiff?|svg)$/i);
+}
+
+export function filePathsFromPaste(text: string, cwd: string, extension: RegExp): string[] {
+	const isFile = (value: string): boolean => {
+		if (!extension.test(value)) return false;
 		try {
 			return fs.statSync(resolveReadPath(value, cwd), { throwIfNoEntry: false })?.isFile() ?? false;
 		} catch {
@@ -14,7 +18,7 @@ export function imagePathsFromPaste(text: string, cwd: string): string[] {
 	if ((whole.startsWith('"') && whole.endsWith('"')) || (whole.startsWith("'") && whole.endsWith("'")))
 		whole = whole.slice(1, -1);
 	// The path resolver accepts shell escapes; return the decoded filename.
-	if (isImage(whole) && !whole.includes("\\")) return [whole];
+	if (isFile(whole) && !whole.includes("\\")) return [whole];
 	const parts: string[] = [];
 	let token = "",
 		quote = "";
@@ -37,5 +41,5 @@ export function imagePathsFromPaste(text: string, cwd: string): string[] {
 	}
 	if (quote) return [];
 	if (token) parts.push(token);
-	return parts.length && parts.every(isImage) ? parts : [];
+	return parts.length && parts.every(isFile) ? parts : [];
 }

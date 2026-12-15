@@ -519,6 +519,7 @@ export function mapOptionsForApi<TApi extends Api>(
 			const anthropicBase = {
 				...base,
 				thinkingDisplay: options?.thinkingDisplay,
+				streamIdleTimeoutMs: options?.streamIdleTimeoutMs,
 				anthropicPrefixMismatchBehavior: options?.anthropicPrefixMismatchBehavior,
 				outputFormat: options?.outputFormat,
 				taskBudget: options?.taskBudget,
@@ -644,6 +645,7 @@ export function mapOptionsForApi<TApi extends Api>(
 		case "openai-responses":
 			return castApi<"openai-responses">({
 				...base,
+				responseMedia: options?.responseMedia,
 				reasoning:
 					model.defaultReasoningSummary !== undefined || model.id === "gpt-6.1-sol"
 						? resolveCodexReasoningEffort(model, options)

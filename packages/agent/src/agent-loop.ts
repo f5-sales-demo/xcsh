@@ -430,9 +430,13 @@ async function runLoop(
 					await logger.ttftAttr("ttft.sync-context", () => config.syncContextBeforeModelCall!(currentContext));
 				}
 
-				const selectedToolChoice = recoveryToolChoice
-					? recoveryToolChoice.value
-					: (config.getToolChoice?.() ?? config.toolChoice);
+				const hostedVideo = config.responseMedia?.some(({ file }) => file.type === "video/mp4");
+				if (hostedVideo) currentContext.tools = [];
+				const selectedToolChoice = hostedVideo
+					? undefined
+					: recoveryToolChoice
+						? recoveryToolChoice.value
+						: (config.getToolChoice?.() ?? config.toolChoice);
 				const recoveryOptions = config.getRecoveryOptions?.() ?? config.recoveryOptions;
 				recovery ??= new RecoveryState({
 					...recoveryOptions,
@@ -542,6 +546,13 @@ async function runLoop(
 								}
 							: { type: "message_end", message },
 					);
+				}
+				if (hostedVideo && message.content.some(block => block.type === "toolCall")) {
+					message.content = message.content.filter(block => block.type === "text");
+					message.stopReason = "error";
+					message.errorMessage = "Hosted video turns cannot call client tools.";
+					message.providerPayload = undefined;
+					message.recoveryFailure = undefined;
 				}
 				newMessages.push(retainedAssistant(message));
 				if (message.stopReason !== "error" && message.stopReason !== "aborted") {
@@ -697,6 +708,7 @@ async function runLoop(
 				// Check for tool calls
 				const toolCalls = message.content.filter(c => c.type === "toolCall");
 				hasMoreToolCalls = toolCalls.length > 0 || Boolean(live?.accepted.length);
+				if (!hasMoreToolCalls) config.responseMedia = undefined;
 
 				const toolResults = dispatchedResults;
 

@@ -402,6 +402,7 @@ export interface PromptOptions {
 	expandPromptTemplates?: boolean;
 	/** Image attachments */
 	images?: ImageContent[];
+	responseMedia?: readonly import("@f5-sales-demo/pi-ai").OpenAIResponseMedia[];
 	/** When streaming, how to queue the message: "steer" (interrupt) or "followUp" (wait). */
 	streamingBehavior?: "steer" | "followUp";
 	/** Optional tool choice override for the next LLM call. */
@@ -4060,15 +4061,24 @@ export class AgentSession {
 		options?: PromptOptions,
 		reviewed?: { messages: CustomMessage[]; admit: () => void },
 	): Promise<void> {
+		if (options?.responseMedia?.length) {
+			if (this.isStreaming || this.isCompacting) throw new AgentBusyError();
+			const { supportsOpenAIResponseMedia } = await import("@f5-sales-demo/pi-ai/providers/openai-response-media");
+			if (!supportsOpenAIResponseMedia(this.model))
+				throw new Error("Switch to GPT-6.3 Astra on the OpenAI API to attach media.");
+		}
 		if (this.#planDecisionInFlight && !reviewed) throw new AgentBusyError();
 		if (!reviewed) this.#invalidatePlanReview();
-		this.agent.anthropicControls = resolveAnthropicSessionControls(
-			{
-				thinkingDisplay: this.settings.get("anthropic.thinkingDisplay"),
-				...this.settings.get("anthropic.controls"),
-			},
-			this.sessionManager.getBranch(),
-		);
+		this.agent.anthropicControls = {
+			...resolveAnthropicSessionControls(
+				{
+					thinkingDisplay: this.settings.get("anthropic.thinkingDisplay"),
+					...this.settings.get("anthropic.controls"),
+				},
+				this.sessionManager.getBranch(),
+			),
+			streamIdleTimeoutMs: this.settings.get("anthropic.streamIdleTimeoutMs"),
+		};
 		const questionReplies = parseQuestionReplies(text);
 		if (questionReplies)
 			this.userInteractions.acknowledgeAsyncReplies(questionReplies.map(reply => reply.questionItemId));
@@ -4174,11 +4184,16 @@ export class AgentSession {
 			if (!reviewed) await this.#maybeRestoreRetryFallbackPrimary();
 			if (!this.#isPromptCurrent(generation)) return;
 
-			const delegationOutput = reviewed
-				? undefined
-				: await this.#evaluateAndApplyRouting(expandedText, options?.images ? options.images.length > 0 : false, {
-						signal: options?.signal,
-					});
+			const delegationOutput =
+				reviewed || options?.responseMedia?.length
+					? undefined
+					: await this.#evaluateAndApplyRouting(
+							expandedText,
+							options?.images ? options.images.length > 0 : false,
+							{
+								signal: options?.signal,
+							},
+						);
 			if (!this.#isPromptCurrent(generation)) return;
 			if (delegationOutput) {
 				expandedText += delegationOutput;
@@ -4566,7 +4581,10 @@ export class AgentSession {
 	async #promptWithMessage(
 		message: AgentMessage,
 		expandedText: string,
-		options?: Pick<PromptOptions, "toolChoice" | "images" | "skipCompactionCheck" | "serverTools"> & {
+		options?: Pick<
+			PromptOptions,
+			"toolChoice" | "images" | "skipCompactionCheck" | "serverTools" | "responseMedia"
+		> & {
 			prependMessages?: AgentMessage[];
 			skipPostPromptRecoveryWait?: boolean;
 			beforeAdmission?: () => void;
@@ -4760,8 +4778,12 @@ export class AgentSession {
 			messages.push(message);
 
 			const agentPromptOptions =
-				options?.toolChoice || options?.serverTools
-					? { toolChoice: options?.toolChoice, serverTools: options?.serverTools }
+				options?.toolChoice || options?.serverTools || options?.responseMedia?.length
+					? {
+							toolChoice: options?.toolChoice,
+							serverTools: options?.serverTools,
+							responseMedia: options?.responseMedia,
+						}
 					: undefined;
 			agentLoopStarted = true;
 			await logger.ttftAttr("ttft.agent-loop-total", () =>
@@ -7847,7 +7869,7 @@ export class AgentSession {
 
 	async #promptAgentWithIdleRetry(
 		messages: AgentMessage[],
-		options?: { toolChoice?: ToolChoice; serverTools?: Record<string, unknown>[] },
+		options?: Pick<PromptOptions, "toolChoice" | "serverTools" | "responseMedia">,
 		beforeAdmission?: () => void,
 	): Promise<void> {
 		const deadline = Date.now() + 30_000;

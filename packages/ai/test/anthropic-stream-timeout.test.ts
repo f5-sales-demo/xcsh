@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import type Anthropic from "@anthropic-ai/sdk";
 import { streamAnthropic } from "../src/providers/anthropic";
+import { completeSimple } from "../src/stream";
 import type { Context, Model } from "../src/types";
 
 const model: Model<"anthropic-messages"> = {
@@ -216,4 +217,32 @@ describe("anthropic first-event timeout retries", () => {
 		expect(result.errorMessage).not.toBe("Anthropic stream timed out while waiting for the first event");
 		expect((result.errorMessage ?? "").toLowerCase()).toContain("abort");
 	});
+});
+
+it("reports a stalled SDK stream while retaining received text", async () => {
+	const encoder = new TextEncoder();
+	const partial = createSuccessfulAnthropicEvents("partial text").slice(0, 3);
+	let cancelled = false;
+	const result = await completeSimple(model, context, {
+		apiKey: "synthetic-anthropic-key",
+		streamIdleTimeoutMs: 30,
+		fetch: async () =>
+			new Response(
+				new ReadableStream({
+					start(controller) {
+						for (const event of partial) {
+							controller.enqueue(encoder.encode(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`));
+						}
+					},
+					cancel() {
+						cancelled = true;
+					},
+				}),
+				{ headers: { "content-type": "text/event-stream" } },
+			),
+	});
+	expect(result.stopReason).toBe("error");
+	expect(result.errorMessage).toContain("Anthropic stream stalled");
+	expect(result.content).toContainEqual({ type: "text", text: "partial text" });
+	expect(cancelled).toBe(true);
 });

@@ -200,6 +200,7 @@ export interface AgentOptions {
 }
 
 export interface AgentPromptOptions {
+	responseMedia?: readonly import("@f5-sales-demo/pi-ai").OpenAIResponseMedia[];
 	toolChoice?: ToolChoice;
 	/**
 	 * Raw provider "server tool" specs to append to THIS turn's request `tools`
@@ -867,6 +868,7 @@ export class Agent {
 
 			const config: AgentLoopConfig = {
 				...this.#anthropicControls,
+				responseMedia: options?.responseMedia,
 				model,
 				reasoning,
 				temperature: this.#temperature,

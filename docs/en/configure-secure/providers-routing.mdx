@@ -183,3 +183,11 @@ boundary. Use `/model` in the TUI or the explicit model flag shown by `xcsh --he
 identity prompt, and inspect the session metadata. Switching a model affects subsequent turns; it
 does not rewrite earlier entries. Remove temporary route overrides and start a new session to verify
 the default path independently.
+
+## Claude stream idle timeout
+
+Set `anthropic.streamIdleTimeoutMs` in your settings to control how long the
+Anthropic stream can go without receiving data. The default is `300000` (five
+minutes). Set it to `0` to disable the idle timeout. The separate first-event
+timeout still applies. xcsh reports a stalled stream and keeps the visible
+response received before the stall.

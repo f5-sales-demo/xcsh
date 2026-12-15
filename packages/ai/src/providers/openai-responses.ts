@@ -68,6 +68,11 @@ import {
 } from "./github-copilot-headers";
 import { normalizeClientMetadata, truncateFunctionCallOutputs } from "./openai-codex/request-transformer";
 import {
+	attachOpenAIResponseMedia,
+	deleteOpenAIResponseMedia,
+	supportsOpenAIResponseMedia,
+} from "./openai-response-media";
+import {
 	appendResponsesToolResultMessages,
 	collectKnownCallIds,
 	convertResponsesAssistantMessage,
@@ -204,6 +209,9 @@ export const streamOpenAIResponses: StreamFunction<"openai-responses"> = (
 			timestamp: Date.now(),
 		};
 		let rawRequestDump: RawHttpRequestDump | undefined;
+		const attachments = options?.responseMedia ?? [];
+		const uploads: string[] = [];
+		let uploadClient: OpenAI | undefined;
 		const abortTracker = createAbortSourceTracker(options?.signal);
 		const firstEventTimeoutAbortError = new Error(OPENAI_RESPONSES_FIRST_EVENT_TIMEOUT_MESSAGE);
 		const { requestAbortController, requestSignal } = abortTracker;
@@ -221,9 +229,13 @@ export const streamOpenAIResponses: StreamFunction<"openai-responses"> = (
 				options?.initiatorOverride,
 				abliteration ? abliterationFetch(options?.fetch) : options?.fetch,
 			);
-			const providerSessionState = abliteration
-				? undefined
-				: getOpenAIResponsesProviderSessionState(model, options?.providerSessionState);
+			if (attachments.length && !supportsOpenAIResponseMedia(model))
+				throw new Error("This OpenAI Responses route does not support audio or video attachments.");
+			uploadClient = client;
+			const providerSessionState =
+				abliteration || attachments.length
+					? undefined
+					: getOpenAIResponsesProviderSessionState(model, options?.providerSessionState);
 			let { params } = buildParams(model, context, options, providerSessionState, baseUrl);
 			const idleTimeoutMs = getOpenAIStreamIdleTimeoutMs();
 			const replacement = await options?.onPayload?.(params, model);
@@ -234,14 +246,23 @@ export const streamOpenAIResponses: StreamFunction<"openai-responses"> = (
 				delete params.conversation;
 			}
 			validateFinalResponsesRequest(model, params as unknown as Record<string, unknown>);
-			rawRequestDump = {
-				provider: model.provider,
-				api: output.api,
-				model: model.id,
-				method: "POST",
-				url: `${baseUrl ?? "https://api.openai.com/v1"}/responses`,
-				body: params,
-			};
+			if (attachments.length)
+				await attachOpenAIResponseMedia(
+					client,
+					params as ResponseCreateParamsStreaming,
+					attachments,
+					uploads,
+					requestSignal,
+				);
+			else
+				rawRequestDump = {
+					provider: model.provider,
+					api: output.api,
+					model: model.id,
+					method: "POST",
+					url: `${baseUrl ?? "https://api.openai.com/v1"}/responses`,
+					body: params,
+				};
 			// The pinned SDK schema predates the provider's `max` effort value.
 			const response = await retryProviderRequest(
 				() =>
@@ -282,7 +303,7 @@ export const streamOpenAIResponses: StreamFunction<"openai-responses"> = (
 				model,
 				{
 					signal: requestSignal,
-					onProviderStreamEvent: options?.onProviderStreamEvent,
+					onProviderStreamEvent: attachments.length ? undefined : options?.onProviderStreamEvent,
 					serviceTier: options?.serviceTier,
 					grammarToolInputProperties: new Map(
 						[...toolsForContext(context)].flatMap(tool => {
@@ -318,7 +339,7 @@ export const streamOpenAIResponses: StreamFunction<"openai-responses"> = (
 				throw new Error("An unknown error occurred");
 			}
 
-			if (!abliteration)
+			if (!abliteration && !attachments.length)
 				output.providerPayload = createOpenAIResponsesHistoryPayload(model.provider, nativeOutputItems);
 			if (providerSessionState) {
 				providerSessionState.nativeHistoryReplayWarmed = true;
@@ -342,15 +363,26 @@ export const streamOpenAIResponses: StreamFunction<"openai-responses"> = (
 
 			output.duration = Date.now() - startTime;
 			if (firstTokenTime) output.ttft = firstTokenTime - startTime;
-			stream.push({ type: "done", reason: output.stopReason, message: output });
-			stream.end();
 		} catch (error) {
 			for (const block of output.content) delete (block as { index?: number }).index;
 			const firstEventTimeoutError = abortTracker.getLocalAbortReason();
-			attachRecoveryFailure(output, firstEventTimeoutError ?? error);
+			if (attachments.length)
+				output.recoveryFailure = {
+					kind: "blocked",
+					stage: "stream",
+					reason: "Reattach the media to retry this turn.",
+				};
+			else attachRecoveryFailure(output, firstEventTimeoutError ?? error);
 			output.stopReason = abortTracker.wasCallerAbort() ? "aborted" : "error";
 			output.errorMessage =
-				firstEventTimeoutError?.message ?? (abliteration ? "" : await finalizeErrorMessage(error, rawRequestDump));
+				firstEventTimeoutError?.message ??
+				(abliteration
+					? ""
+					: attachments.length
+						? abortTracker.wasCallerAbort()
+							? "Request was aborted"
+							: "OpenAI Responses could not process the media turn."
+						: await finalizeErrorMessage(error, rawRequestDump));
 			output.errorMessage = rewriteCopilotAuthError(output.errorMessage, error, model.provider);
 			if (abliteration) {
 				const failure = abliterationError(error);
@@ -361,8 +393,15 @@ export const streamOpenAIResponses: StreamFunction<"openai-responses"> = (
 			}
 			output.duration = Date.now() - startTime;
 			if (firstTokenTime) output.ttft = firstTokenTime - startTime;
-			stream.push({ type: "error", reason: output.stopReason, error: output });
-			stream.end();
+		} finally {
+			try {
+				if (uploadClient && uploads.length) await deleteOpenAIResponseMedia(uploadClient, uploads);
+			} finally {
+				if (output.stopReason === "error" || output.stopReason === "aborted")
+					stream.push({ type: "error", reason: output.stopReason, error: output });
+				else stream.push({ type: "done", reason: output.stopReason, message: output });
+				stream.end();
+			}
 		}
 	})();
 

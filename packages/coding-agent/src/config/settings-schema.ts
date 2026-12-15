@@ -275,6 +275,15 @@ export const SETTINGS_SCHEMA = {
 	modelRoles: { type: "record", default: DEFAULT_MODEL_ROLES },
 
 	modelTags: { type: "record", default: EMPTY_MODEL_TAGS_RECORD },
+	"anthropic.streamIdleTimeoutMs": {
+		type: "number",
+		default: 300_000,
+		ui: {
+			tab: "model",
+			label: "Claude stream idle timeout (ms)",
+			description: "Maximum time without stream data. Use 0 to disable the idle timeout.",
+		},
+	},
 	"anthropic.controls": { type: "record", default: {} as Record<string, unknown> },
 	"anthropic.thinkingDisplay": {
 		type: "enum",
