@@ -7,6 +7,9 @@ on:
       release_arch:
         type: string
         required: true
+      intel_on_imac:
+        type: boolean
+        default: false
       macos_recovery_tag:
         type: string
         default: ""
@@ -61,8 +64,8 @@ jobs:
     env:
       RELEASE_ARCH: ${{ inputs.release_arch }}
     steps: &signing
-      - name: Verify the ARM64 source is on protected main
-        if: inputs.release_arch == 'arm64'
+      - name: Verify the source is on protected main
+        if: inputs.release_arch == 'arm64' || inputs.intel_on_imac
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_TAG: ${{ inputs.macos_recovery_tag }}
@@ -418,6 +421,17 @@ jobs:
             --manifest "packages/coding-agent/binaries/xcsh-darwin-${RELEASE_ARCH}.provenance.json" \
             --root "$expanded/Payload" \
             --layout pkg
+      - name: Verify the signed Intel binary under Rosetta
+        if: inputs.release_arch == 'x64' && inputs.intel_on_imac
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(/usr/bin/arch -x86_64 /usr/sbin/sysctl -in sysctl.proc_translated)" = 1
+          binary=packages/coding-agent/binaries/xcsh-darwin-x64
+          test "$(lipo -archs "$binary")" = x86_64
+          version=$(bun -p "require('./packages/coding-agent/package.json').version")
+          test "$(/usr/bin/arch -x86_64 "$binary" --version)" = "xcsh/$version"
+          echo "Signed x86_64 xcsh/$version passed the Rosetta smoke check"
       - name: Verify Homebrew cask Ruby receiver scopes
         if: inputs.macos_recovery_tag == ''
         run: |
@@ -485,9 +499,16 @@ jobs:
         run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
   sign-intel:
     name: Sign Intel release
-    if: inputs.release_arch == 'x64'
+    if: >-
+      ${{ inputs.release_arch == 'x64' &&
+          github.repository == 'f5-sales-demo/xcsh' &&
+          ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+           (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}
     environment: release
-    runs-on: macos-26-intel
+    runs-on: >-
+      ${{ inputs.intel_on_imac &&
+          fromJSON('{"group":"xcsh-imac-release","labels":"xcsh-imac-release-arm64"}') ||
+          'macos-26-intel' }}
     timeout-minutes: 60
     env:
       RELEASE_ARCH: ${{ inputs.release_arch }}
