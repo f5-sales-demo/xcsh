@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { parse } from "yaml";
 import { ensureTagReleaseRun } from "../../../../scripts/ci-ensure-tag-release-run";
 
 /**
@@ -108,6 +109,30 @@ describe("ensureTagReleaseRun waits on 'a run exists', not on 'push exited 0' (#
 describe("the tagging workflow is wired to the check (#2487)", () => {
 	const workflow = async () =>
 		await fs.readFile(path.join(import.meta.dir, "../../../../.github/workflows/tag-on-version-bump.yml"), "utf8");
+
+	it.each([
+		["ordinary main push", "push", "chore: retire the Intel benchmark", false],
+		["version-bump push", "push", "chore: bump version to v1.2.3 (#123)", true],
+		["manual dispatch", "workflow_dispatch", undefined, true],
+	] as const)("%s gates both toolchain selection and tagging", async (_, event, message, shouldRun) => {
+		const { on, jobs } = parse(await workflow()) as {
+			on: { push: { branches: string[] }; workflow_dispatch?: object };
+			jobs: Record<"toolchains" | "tag", { if?: string }>;
+		};
+		expect(on.push.branches).toEqual(["main"]);
+		expect(on).toHaveProperty("workflow_dispatch");
+
+		// Read the two operands from each job's actual Actions condition.
+		const guard =
+			/^github\.event_name == '(?<dispatch>[^']+)' \|\| startsWith\(github\.event\.head_commit\.message, '(?<prefix>[^']+)'\)$/;
+		for (const job of ["toolchains", "tag"] as const) {
+			const operands = jobs[job].if?.match(guard)?.groups;
+			if (!operands?.dispatch || !operands.prefix)
+				throw new Error(`Missing or unexpected scheduling condition for ${job}`);
+			const matchesBump = message?.toLowerCase().startsWith(operands.prefix.toLowerCase()) ?? false;
+			expect(event === operands.dispatch || matchesBump).toBe(shouldRun);
+		}
+	});
 
 	it("invokes the verification script", async () => {
 		expect(await workflow()).toContain("bun scripts/ci-ensure-tag-release-run.ts");

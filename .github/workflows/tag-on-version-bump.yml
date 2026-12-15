@@ -42,6 +42,10 @@ concurrency:
 jobs:
   toolchains:
     name: Select stable build tools
+    # Match the tag job guard so ordinary pushes skip the dependency too.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      startsWith(github.event.head_commit.message, 'chore: bump version to v')
     uses: $/.github/workflows/resolve-toolchains.yml
     permissions:
       contents: read
