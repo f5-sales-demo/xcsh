@@ -870,6 +870,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			);
 		if (!selector) return candidates.find(candidate => candidate.id === options.model?.id);
 		return resolveModelRoleValue(selector, candidates, {
+			allowChatOnly: hasExplicitModel || (hasExistingSession && !!defaultModelStr),
 			settings,
 			matchPreferences: modelMatchPreferences,
 			modelRegistry,
@@ -1411,7 +1412,12 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				(configuredProviders.has(automaticProvider) || modelRegistry.authStorage.hasAuth(automaticProvider));
 			const candidates = scopedAutomaticProvider
 				? []
-				: modelRegistry.getAll().filter(candidate => configuredProviders.has(candidate.provider));
+				: modelRegistry
+						.getAll()
+						.filter(
+							candidate =>
+								configuredProviders.has(candidate.provider) && candidate.litellmAudit?.capability !== "chat",
+						);
 			const defaults = new Set(
 				[...configuredProviders].map(provider => findProviderDefaultModel(provider, candidates)),
 			);
@@ -1431,7 +1437,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 					modelFallbackMessage += `. Using ${model.provider}/${model.id}`;
 				}
 			} else {
-				modelFallbackMessage =
+				modelFallbackMessage ??=
+					defaultRoleSpec.warning ??
 					"No models available. Use /login or set an API key environment variable. Then use /model to select a model.";
 			}
 		}

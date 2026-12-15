@@ -54,6 +54,14 @@ import { parseVllmModelsPayload } from "../config/vllm-config";
 import { isValidThemeColor, type ThemeColor } from "../modes/theme/theme";
 import type { AuthStorage, OAuthCredential } from "../session/auth-storage";
 import {
+	auditLiteLLM,
+	fetchLiteLLMCatalog,
+	liteLLMAuditRequired,
+	liteLLMGateway,
+	loadQualifiedLiteLLMModels,
+	matchesLiteLLMAuditCredential,
+} from "./litellm-audit";
+import {
 	type CanonicalModelIndex,
 	type CanonicalModelRecord,
 	type CanonicalModelVariant,
@@ -1445,6 +1453,8 @@ export class ModelRegistry {
 
 	#normalizeDiscoverableModels(providerConfig: DiscoveryProviderConfig, models: Model<Api>[]): Model<Api>[] {
 		const { modelFamily, baseUrl: catalogBase } = providerConfig.discovery;
+		if (providerConfig.provider === "litellm" || this.#isLegacyLiteLLMProvider(providerConfig.provider))
+			return models.filter(model => model.litellmAudit);
 		if (modelFamily) {
 			const allowlist = this.#modelAllowlists.get(providerConfig.provider);
 			return models.flatMap(model => {
@@ -1483,6 +1493,16 @@ export class ModelRegistry {
 	}
 
 	#addImplicitDiscoverableProviders(configuredProviders: Set<string>): void {
+		const liteLLMBase = this.#providerOverrides.get("litellm")?.baseUrl ?? $env.LITELLM_BASE_URL;
+		if (liteLLMBase && !this.#discoverableProviders.some(config => config.provider === "litellm")) {
+			this.#discoverableProviders.push({
+				provider: "litellm",
+				api: "openai-completions",
+				baseUrl: this.#providerOverrides.get("litellm")?.baseUrl ?? `${liteLLMBase.replace(/\/+$/, "")}/v1`,
+				discovery: { type: "openai-compat", modelFamily: "gpt" },
+			});
+		}
+
 		if (!configuredProviders.has("ollama")) {
 			this.#discoverableProviders.push({
 				provider: "ollama",
@@ -1669,7 +1689,8 @@ export class ModelRegistry {
 				if (
 					this.#discoverableProviders.some(
 						config => config.provider === model.provider && config.discovery.modelFamily,
-					)
+					) ||
+					this.#requiresLiteLLMAudit(model.provider)
 				) {
 					return model;
 				}
@@ -1700,6 +1721,7 @@ export class ModelRegistry {
 			if (!refreshed.has(model.provider)) return true;
 			if (isAbliterationRoute(model.provider)) return false;
 			const status = this.#providerDiscoveryStates.get(model.provider)?.status;
+			if (this.#requiresLiteLLMAudit(model.provider)) return false;
 			return (
 				status !== "ok" &&
 				!(
@@ -1770,7 +1792,7 @@ export class ModelRegistry {
 			cacheTtlMs: 24 * 60 * 60 * 1000,
 			fetchDynamicModels,
 		});
-		const gateway = providerConfig.discovery.modelFamily !== undefined;
+		const gateway = providerConfig.discovery.modelFamily !== undefined || this.#requiresLiteLLMAudit(providerId);
 		// Refresh generated catalogs even with a warm v13 cache.
 		const result = await manager.refresh(gateway && strategy === "online-if-uncached" ? "online" : strategy);
 		const status = discoveryError
@@ -2314,7 +2336,45 @@ export class ModelRegistry {
 		return this.#applyProviderModelOverrides(providerConfig.provider, discovered);
 	}
 
+	#isLegacyLiteLLMProvider(provider: string): boolean {
+		return (
+			provider === "anthropic" &&
+			this.#discoverableProviders.some(
+				config => config.provider === provider && config.discovery.modelFamily === "claude",
+			)
+		);
+	}
+
+	#requiresLiteLLMAudit(provider: string): boolean {
+		return provider === "litellm" || this.#isLegacyLiteLLMProvider(provider);
+	}
+
+	async #resolveLiteLLMGateway(provider = "litellm") {
+		const primary = this.#discoverableProviders.find(config => config.provider === "litellm");
+		const legacy = this.#discoverableProviders.find(config => this.#isLegacyLiteLLMProvider(config.provider));
+		const baseUrl = primary?.baseUrl ?? this.#providerOverrides.get("litellm")?.baseUrl;
+		const apiKey = await this.#peekApiKeyForProvider(provider);
+		if (!baseUrl || !isAuthenticated(apiKey))
+			throw new Error("Configure the LiteLLM gateway with xcsh login litellm first");
+		return liteLLMGateway(baseUrl, apiKey, { catalog: primary?.discovery.baseUrl, messages: legacy?.baseUrl });
+	}
+
+	async auditLiteLLM(options: Parameters<typeof auditLiteLLM>[2]) {
+		return auditLiteLLM(path.dirname(this.#modelsConfigFile.path()), await this.#resolveLiteLLMGateway(), options);
+	}
+
 	async #discoverOpenAICompatModels(providerConfig: DiscoveryProviderConfig): Promise<Model<Api>[]> {
+		if (providerConfig.provider === "litellm" || this.#isLegacyLiteLLMProvider(providerConfig.provider)) {
+			const gateway = await this.#resolveLiteLLMGateway(providerConfig.provider);
+			const catalog = await fetchLiteLLMCatalog(gateway);
+			const models = await loadQualifiedLiteLLMModels(path.dirname(this.#modelsConfigFile.path()), gateway, catalog);
+			return this.#isLegacyLiteLLMProvider(providerConfig.provider)
+				? models
+						.filter(model => model.api === "anthropic-messages")
+						.map(model => ({ ...model, provider: "anthropic" }))
+				: models;
+		}
+
 		const baseUrl = (providerConfig.baseUrl ?? "").replace(/\/+$/, "");
 		if (!baseUrl) {
 			throw new Error("openai-compat discovery requires a baseUrl");
@@ -2551,7 +2611,16 @@ export class ModelRegistry {
 	 * If models.json had errors, returns only built-in models.
 	 */
 	getAll(): Model<Api>[] {
-		return this.#models;
+		return this.#models.filter(model => this.#isQualifiedLiteLLMRoute(model));
+	}
+
+	#isQualifiedLiteLLMRoute(model: Model<Api>): boolean {
+		return (
+			!this.#requiresLiteLLMAudit(model.provider) ||
+			(!!model.litellmAudit &&
+				model.litellmAudit.expiresAt > Date.now() &&
+				this.#providerDiscoveryStates.get(model.provider)?.status === "ok")
+		);
 	}
 
 	getImageModels(provider: string): ImageModel[] {
@@ -2594,6 +2663,7 @@ export class ModelRegistry {
 		const disabledProviders = getDisabledProviderIdsFromSettings();
 		return (
 			!disabledProviders.has(model.provider) &&
+			this.#isQualifiedLiteLLMRoute(model) &&
 			(!isAbliterationRoute(model.provider) ||
 				this.#providerDiscoveryStates.get(model.provider)?.status !== "unauthenticated") &&
 			(this.#keylessProviders.has(model.provider) || this.authStorage.hasAuth(model.provider))
@@ -2833,7 +2903,7 @@ export class ModelRegistry {
 	 * Find a model by provider and ID.
 	 */
 	find(provider: string, modelId: string): Model<Api> | undefined {
-		return resolveProviderModelReference(provider, modelId, this.#models);
+		return resolveProviderModelReference(provider, modelId, this.getAll());
 	}
 
 	/**
@@ -2851,11 +2921,23 @@ export class ModelRegistry {
 		if (this.#keylessProviders.has(model.provider)) {
 			return kNoAuth;
 		}
-		return this.authStorage.getApiKey(model.provider, sessionId, {
+		const key = await this.authStorage.getApiKey(model.provider, sessionId, {
 			baseUrl: model.baseUrl,
 			modelId: model.id,
 			kiroConnection: model.kiroConnection,
 		});
+		if (this.#requiresLiteLLMAudit(model.provider)) {
+			const current = this.find(model.provider, model.id);
+			if (
+				!current ||
+				current.baseUrl !== model.baseUrl ||
+				current.api !== model.api ||
+				current.litellmAudit?.capability !== model.litellmAudit?.capability ||
+				!matchesLiteLLMAuditCredential(current, key)
+			)
+				throw new Error(liteLLMAuditRequired(model.id));
+		}
+		return key;
 	}
 
 	/**

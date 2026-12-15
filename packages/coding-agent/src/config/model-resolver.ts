@@ -1,3 +1,4 @@
+import { liteLLMAuditRequired } from "./litellm-audit";
 /**
  * Model resolution, scoping, and initial selection
  */
@@ -646,7 +647,12 @@ export interface ResolvedModelRoleValue {
 export function resolveModelRoleValue(
 	roleValue: string | undefined,
 	availableModels: Model<Api>[],
-	options?: { settings?: Settings; matchPreferences?: ModelMatchPreferences; modelRegistry?: CanonicalModelRegistry },
+	options?: {
+		settings?: Settings;
+		matchPreferences?: ModelMatchPreferences;
+		modelRegistry?: CanonicalModelRegistry;
+		allowChatOnly?: boolean;
+	},
 ): ResolvedModelRoleValue {
 	if (!roleValue) {
 		return { model: undefined, thinkingLevel: undefined, explicitThinkingLevel: false, warning: undefined };
@@ -666,7 +672,12 @@ export function resolveModelRoleValue(
 	}
 
 	let warning: string | undefined;
+	if (!options?.allowChatOnly)
+		availableModels = availableModels.filter(model => model.litellmAudit?.capability !== "chat");
 	for (const effectivePattern of effectivePatterns) {
+		const parsed = parseModelString(effectivePattern);
+		if (parsed?.provider === "litellm")
+			warning ??= liteLLMAuditRequired(getAutomaticModelProvider(effectivePattern) ? undefined : parsed.id);
 		const resolved = parseModelPattern(effectivePattern, availableModels, options?.matchPreferences, {
 			modelRegistry: options?.modelRegistry,
 		});
@@ -754,7 +765,8 @@ export function resolveModelFromSettings(options: {
 	roleOrder?: readonly ModelRole[];
 	modelRegistry?: CanonicalModelRegistry;
 }): Model<Api> | undefined {
-	const { settings, availableModels, matchPreferences, roleOrder, modelRegistry } = options;
+	const { settings, matchPreferences, roleOrder, modelRegistry } = options;
+	const availableModels = options.availableModels.filter(model => model.litellmAudit?.capability !== "chat");
 	const roles = roleOrder ?? MODEL_ROLE_IDS;
 	for (const role of roles) {
 		const configured = settings.getModelRole(role);
@@ -1018,8 +1030,23 @@ export function resolveCliModel(options: {
 		return {
 			...resolved,
 			selector: resolved.model ? formatModelString(resolved.model) : undefined,
-			error: resolved.model ? undefined : `No available model matches "${qualified}".`,
+			error: resolved.model
+				? undefined
+				: qualified.startsWith("litellm/")
+					? liteLLMAuditRequired()
+					: `No available model matches "${qualified}".`,
 		};
+	}
+
+	const exactLiteLLM = parseModelString(qualified);
+	if (exactLiteLLM?.provider === "litellm") {
+		const resolved = parseModelPattern(qualified, availableModels, preferences, {
+			allowInvalidThinkingSelectorFallback: false,
+			modelRegistry,
+		});
+		if (!resolved.model || resolved.model.id !== exactLiteLLM.id)
+			return { model: undefined, warning: resolved.warning, error: liteLLMAuditRequired(exactLiteLLM.id) };
+		return { ...resolved, selector: formatModelString(resolved.model), error: undefined };
 	}
 
 	const providerMap = new Map<string, string>();
@@ -1339,7 +1366,7 @@ export async function findInitialModel(options: {
 		const found = parseAutomaticModelSelector(selector)
 			? findAutomaticModel(selector, modelRegistry.getAvailable(), model => model)
 			: modelRegistry.find(defaultProvider, defaultModelId);
-		if (found) {
+		if (found && found.litellmAudit?.capability !== "chat") {
 			model = found;
 			thinkingLevel = clampThinkingLevelForModel(found, defaultThinkingSelector);
 			return { model, thinkingLevel, fallbackMessage: undefined };
@@ -1347,7 +1374,7 @@ export async function findInitialModel(options: {
 	}
 
 	// 4. Try first available model with valid API key
-	const availableModels = modelRegistry.getAvailable();
+	const availableModels = modelRegistry.getAvailable().filter(model => model.litellmAudit?.capability !== "chat");
 
 	if (availableModels.length > 0) {
 		// Try to find a default model from known providers
@@ -1407,7 +1434,7 @@ export async function restoreModelFromSession(
 	}
 
 	// Try to find any available model
-	const availableModels = modelRegistry.getAvailable();
+	const availableModels = modelRegistry.getAvailable().filter(model => model.litellmAudit?.capability !== "chat");
 
 	if (availableModels.length > 0) {
 		// Try to find a default model from known providers
@@ -1470,7 +1497,7 @@ export function resolvePriorityRoleCandidates(
 	savedModel?: string,
 	includeAllFallbacks = true,
 ): Model<Api>[] {
-	const availableModels = modelRegistry.getAvailable();
+	const availableModels = modelRegistry.getAvailable().filter(model => model.litellmAudit?.capability !== "chat");
 	if (availableModels.length === 0) return [];
 	const candidates: Model<Api>[] = [];
 	const add = (model: Model<Api> | undefined): void => {

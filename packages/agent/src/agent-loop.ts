@@ -430,9 +430,13 @@ async function runLoop(
 					await logger.ttftAttr("ttft.sync-context", () => config.syncContextBeforeModelCall!(currentContext));
 				}
 
-				const selectedToolChoice = recoveryToolChoice
-					? recoveryToolChoice.value
-					: (config.getToolChoice?.() ?? config.toolChoice);
+				const chatOnly = config.model.litellmAudit?.capability === "chat";
+				if (chatOnly) currentContext.tools = [];
+				const selectedToolChoice = chatOnly
+					? undefined
+					: recoveryToolChoice
+						? recoveryToolChoice.value
+						: (config.getToolChoice?.() ?? config.toolChoice);
 				const recoveryOptions = config.getRecoveryOptions?.() ?? config.recoveryOptions;
 				recovery ??= new RecoveryState({
 					...recoveryOptions,
@@ -542,6 +546,13 @@ async function runLoop(
 								}
 							: { type: "message_end", message },
 					);
+				}
+				if (chatOnly && message.content.some(block => block.type === "toolCall")) {
+					message.content = message.content.filter(block => block.type === "text");
+					message.stopReason = "error";
+					message.errorMessage = "This Chat only route returned an unexpected tool call.";
+					message.providerPayload = undefined;
+					message.recoveryFailure = undefined;
 				}
 				newMessages.push(retainedAssistant(message));
 				if (message.stopReason !== "error" && message.stopReason !== "aborted") {
@@ -765,16 +776,47 @@ async function streamAssistantResponse(
 
 	// Convert to LLM-compatible messages (AgentMessage[] → Message[])
 	const llmMessages = await logger.ttftAttr("ttft.convert-to-llm", () => config.convertToLlm(messages));
-	const normalizedMessages = normalizeMessagesForProvider(llmMessages, config.model);
+	const chatOnly = config.model.litellmAudit?.capability === "chat";
+	const normalizedMessages = normalizeMessagesForProvider(llmMessages, config.model).flatMap(
+		(message): Context["messages"] => {
+			if (!chatOnly) return [message];
+			if (message.role === "toolResult") return [];
+			if (message.role === "assistant") {
+				const content = message.content.filter(block => block.type === "text");
+				return content.length ? [{ ...message, content, providerPayload: undefined }] : [];
+			}
+			if (message.role === "developer")
+				return [{ ...message, toolsAdded: undefined, toolsRemoved: undefined, providerPayload: undefined }];
+			return [{ ...message, providerPayload: undefined }];
+		},
+	);
 
 	// Build LLM context
 	const llmContext: Context = {
 		systemPrompt: context.systemPrompt,
 		messages: normalizedMessages,
-		tools: logger.ttftAttr("ttft.normalize-tools", () => normalizeTools(context.tools, !!config.intentTracing)),
+		tools: chatOnly
+			? undefined
+			: logger.ttftAttr("ttft.normalize-tools", () => normalizeTools(context.tools, !!config.intentTracing)),
 	};
 
 	const streamFunction = streamFn || streamSimple;
+	if (chatOnly) {
+		const onPayload = config.onPayload;
+		config = {
+			...config,
+			onPayload: async (payload, model) => {
+				const prepared = (await onPayload?.(payload, model)) ?? payload;
+				if (prepared && typeof prepared === "object") {
+					const body = prepared as Record<string, unknown>;
+					delete body.tools;
+					delete body.tool_choice;
+					delete body.parallel_tool_calls;
+				}
+				return prepared;
+			},
+		};
+	}
 
 	// Resolve API key (important for expiring tokens)
 	signal?.throwIfAborted();

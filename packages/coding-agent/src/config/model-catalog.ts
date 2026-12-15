@@ -35,6 +35,7 @@ export function findAutomaticModel<T>(
 	describe: (candidate: T) => {
 		provider: string;
 		id: string;
+		litellmAudit?: Model["litellmAudit"];
 	},
 ): T | undefined {
 	const parsed = parseAutomaticModelSelector(selector);
@@ -43,7 +44,7 @@ export function findAutomaticModel<T>(
 	let selected: { candidate: T; version: string; date: string } | undefined;
 	for (const candidate of candidates) {
 		const model = describe(candidate);
-		if (model.provider !== provider) continue;
+		if (model.provider !== provider || model.litellmAudit?.capability === "chat") continue;
 		const match = (family === "sol" ? GPT_FAMILY : CLAUDE_FAMILY).exec(model.id);
 		if (!match) continue;
 		const [modelFamily, version] =
@@ -80,6 +81,7 @@ export function filterCurrentBrowserModels(models: readonly Model[]): Model[] {
 	}
 
 	return models.filter(model => {
+		if (model.litellmAudit) return true;
 		const gpt = model.id.match(/^gpt-(\d+(?:\.\d+)?)(?:-|$)/i);
 		if (gpt?.[1]) {
 			if (model.provider === "openai-codex" || model.provider === "litellm") {

@@ -1443,6 +1443,12 @@
           "purpose": "Explain private local build credentials, installed-binary recovery, and CI isolation.",
           "readerQuestion": "How do local UAT builds retain licensed Vertex configuration without committing credentials?",
           "text": "How do I test licensed Vertex locally?"
+        },
+        {
+          "text": "Audit a LiteLLM gateway",
+          "readerQuestion": "How do I qualify gateway models for chat or agent roles?",
+          "purpose": "Describe synthetic quality checks and lifecycle evidence.",
+          "evidence": []
         }
       ],
       "path": "docs/en/configure-secure/providers-routing.mdx",
@@ -3192,7 +3198,9 @@
           "text": "Which tools require extra care?"
         },
         {
-          "evidence": ["source-authority"],
+          "evidence": [
+            "source-authority"
+          ],
           "legacyConceptIds": [],
           "purpose": "Choose live and XC configuration targets, then interpret TLS, certificate, and origin coverage.",
           "readerQuestion": "How do I audit TLS and post-quantum readiness?",
