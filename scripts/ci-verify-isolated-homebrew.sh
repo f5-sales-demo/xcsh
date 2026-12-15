@@ -55,7 +55,8 @@ cleanup() {
     if [[ "$mounts" == *" on $directory/"* ]]; then
       printf '::error::A disk image is still mounted beneath %s\n' "$directory" >&2
       status=1
-    elif ! python3 -c 'import shutil, sys; shutil.rmtree(sys.argv[1])' "$directory"; then
+    elif ! /bin/rm -rf -- "$directory" || [[ -e "$directory" ]]; then
+      printf '::error::Could not remove temporary Homebrew directory %s\n' "$directory" >&2
       status=1
     fi
   done
