@@ -247,7 +247,7 @@ class StartupJourney:
         """Read the startup region from the standalone model label to the editor."""
         lines = self.terminal.screen.text().splitlines()
         editor = max(
-            (i for i, line in enumerate(lines) if re.match(r"^\+- +\d+%", line)),
+            (i for i, line in enumerate(lines) if re.match(r"^\+-(?: +\d+%|<)", line)),
             default=0,
         )
         for i in range(editor - 1, -1, -1):
@@ -268,7 +268,8 @@ class StartupJourney:
         )
         self.capture(label, *required)
         banner = self.model_banner(model)
-        require(banner is not None, f"model banner disappeared at {label}")
+        if banner is None:
+            fail(f"model banner disappeared at {label}")
         require(
             not any(
                 part in banner
