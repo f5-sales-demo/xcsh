@@ -1,12 +1,12 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "e8fe26422b808c9065c7ebf597e369951b4f5891",
-  "fingerprint": "9219a81bf2762f8b485f34c038d2f134aa4138595f10751d92afbaa1b8c8c80a",
+  "revision": "a9db32edf9607645620054de168356f1e9ab958f",
+  "fingerprint": "79ee5f92059694d176501dfe2b488b6292b407a16b08b7c769dc75920da6552f",
   "counts": {
-    "total": 261,
+    "total": 262,
     "components": 113,
-    "integrations": 148
+    "integrations": 149
   },
   "audits": [
     {
@@ -34,7 +34,8 @@
         "packages/coding-agent/test/marketplace/recommended.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
-        "packages/coding-agent/test/services/ai-assistant.test.ts"
+        "packages/coding-agent/test/services/ai-assistant.test.ts",
+        "packages/tui/test/editor.test.ts"
       ],
       "classification": "packages/coding-agent/src/autoresearch/dashboard.ts is individually classified as runtime-lifecycle in the extensions domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -79,7 +80,6 @@
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/config-spacing.test.ts",
-        "packages/coding-agent/test/context-completion.test.ts",
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
         "packages/coding-agent/test/core/apply-patch.test.ts",
         "packages/coding-agent/test/core/chunk-tree.test.ts",
@@ -838,7 +838,6 @@
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/config-spacing.test.ts",
-        "packages/coding-agent/test/context-completion.test.ts",
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
         "packages/coding-agent/test/core/apply-patch.test.ts",
         "packages/coding-agent/test/core/chunk-tree.test.ts",
@@ -1412,6 +1411,7 @@
         "packages/coding-agent/test/session-manager/move-to.test.ts",
         "packages/coding-agent/test/settings-editors.test.ts",
         "packages/coding-agent/test/slash-command-parity-ledger.test.ts",
+        "packages/coding-agent/test/slash-command-tui-inventory.test.ts",
         "packages/coding-agent/test/slash-commands.test.ts",
         "packages/coding-agent/test/slash-commands/branch.test.ts",
         "packages/coding-agent/test/slash-commands/browser.test.ts",
@@ -1962,6 +1962,7 @@
         "packages/coding-agent/test/session-manager/move-to.test.ts",
         "packages/coding-agent/test/settings-editors.test.ts",
         "packages/coding-agent/test/slash-command-parity-ledger.test.ts",
+        "packages/coding-agent/test/slash-command-tui-inventory.test.ts",
         "packages/coding-agent/test/slash-commands.test.ts",
         "packages/coding-agent/test/slash-commands/branch.test.ts",
         "packages/coding-agent/test/slash-commands/browser.test.ts",
@@ -2238,6 +2239,7 @@
         "packages/coding-agent/test/session-manager/move-to.test.ts",
         "packages/coding-agent/test/settings-editors.test.ts",
         "packages/coding-agent/test/slash-command-parity-ledger.test.ts",
+        "packages/coding-agent/test/slash-command-tui-inventory.test.ts",
         "packages/coding-agent/test/slash-commands.test.ts",
         "packages/coding-agent/test/slash-commands/branch.test.ts",
         "packages/coding-agent/test/slash-commands/browser.test.ts",
@@ -2300,7 +2302,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "extensions",
-      "sha256": "ace0367a87147ca9f2a55a704c01140d8b31a14f7636cef1b873ef937cc2e47c",
+      "sha256": "266d4e29aeaf342d3a39302d7d4c72d5e7c668feae283f1ed66ac4cb5f0919bf",
       "exports": [
         "BUILTIN_SLASH_COMMANDS",
         "FileSlashCommand",
@@ -3527,7 +3529,6 @@
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/config-spacing.test.ts",
-        "packages/coding-agent/test/context-completion.test.ts",
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
         "packages/coding-agent/test/core/apply-patch.test.ts",
         "packages/coding-agent/test/core/chunk-tree.test.ts",
@@ -4110,7 +4111,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "reports",
-      "sha256": "1092e292805f6cede6a32bab476b8af7b6a9c332e74894e24d3b3a937f022ffd",
+      "sha256": "744338aaa9f2c115f4a1e94518fcd8d9d346281d1aea540ab8760227a38a9d35",
       "exports": [
         "CustomEditor"
       ],
@@ -4382,7 +4383,6 @@
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/config-spacing.test.ts",
-        "packages/coding-agent/test/context-completion.test.ts",
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
         "packages/coding-agent/test/core/apply-patch.test.ts",
         "packages/coding-agent/test/core/chunk-tree.test.ts",
@@ -4866,6 +4866,7 @@
         "packages/coding-agent/test/session-manager/move-to.test.ts",
         "packages/coding-agent/test/settings-editors.test.ts",
         "packages/coding-agent/test/slash-command-parity-ledger.test.ts",
+        "packages/coding-agent/test/slash-command-tui-inventory.test.ts",
         "packages/coding-agent/test/slash-commands.test.ts",
         "packages/coding-agent/test/slash-commands/branch.test.ts",
         "packages/coding-agent/test/slash-commands/browser.test.ts",
@@ -5235,7 +5236,6 @@
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/config-spacing.test.ts",
-        "packages/coding-agent/test/context-completion.test.ts",
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
         "packages/coding-agent/test/core/apply-patch.test.ts",
         "packages/coding-agent/test/core/chunk-tree.test.ts",
@@ -5835,7 +5835,6 @@
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/config-spacing.test.ts",
-        "packages/coding-agent/test/context-completion.test.ts",
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
         "packages/coding-agent/test/core/apply-patch.test.ts",
         "packages/coding-agent/test/core/chunk-tree.test.ts",
@@ -6260,6 +6259,7 @@
         "packages/coding-agent/test/session-manager/move-to.test.ts",
         "packages/coding-agent/test/settings-editors.test.ts",
         "packages/coding-agent/test/slash-command-parity-ledger.test.ts",
+        "packages/coding-agent/test/slash-command-tui-inventory.test.ts",
         "packages/coding-agent/test/slash-commands.test.ts",
         "packages/coding-agent/test/slash-commands/branch.test.ts",
         "packages/coding-agent/test/slash-commands/browser.test.ts",
@@ -6418,6 +6418,7 @@
         "packages/coding-agent/test/image-input.test.ts",
         "packages/coding-agent/test/image-passthrough.test.ts",
         "packages/coding-agent/test/input-controller-clipboard-review.test.ts",
+        "packages/coding-agent/test/input-controller-llm-gate.test.ts",
         "packages/coding-agent/test/interactive-mode-extension-shutdown.test.ts",
         "packages/coding-agent/test/interactive-mode-finish-pending.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
@@ -7182,7 +7183,6 @@
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/config-spacing.test.ts",
-        "packages/coding-agent/test/context-completion.test.ts",
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
         "packages/coding-agent/test/core/apply-patch.test.ts",
         "packages/coding-agent/test/core/chunk-tree.test.ts",
@@ -7656,6 +7656,7 @@
         "packages/coding-agent/test/session-manager/move-to.test.ts",
         "packages/coding-agent/test/settings-editors.test.ts",
         "packages/coding-agent/test/slash-command-parity-ledger.test.ts",
+        "packages/coding-agent/test/slash-command-tui-inventory.test.ts",
         "packages/coding-agent/test/slash-commands.test.ts",
         "packages/coding-agent/test/slash-commands/branch.test.ts",
         "packages/coding-agent/test/slash-commands/browser.test.ts",
@@ -8056,7 +8057,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "133977691c7c7d105190f34e1d636b7f33f761b35abf1062db248621f4dd0575",
+      "sha256": "6a2558e723fd76bc3469504042818894540c049062b37131cab074f4c47afeac",
       "exports": [
         "CommandController",
         "renderProviderSection",
@@ -8102,7 +8103,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "connections",
-      "sha256": "3bda8d4637079f298983cc52dbd536affa8ae8a74c1bc7f6d4afe109c41a50dc",
+      "sha256": "d3db8296342ba134ec0fa55604250fde418397f7d303728c7d4405945d3c88eb",
       "exports": [
         "ContextCommandController"
       ],
@@ -8237,7 +8238,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "dff5796099a9c9515f822c57512ad36f93af69d93c3ea6caa232dd6ec8ad9f66",
+      "sha256": "21d0865115ef0ba532645e1c16b42d22d27d579f177ccab385d94f5488d1df28",
       "exports": [
         "InputController"
       ],
@@ -8469,7 +8470,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "connections",
-      "sha256": "9c934a21d2bd849235261ec944915053b250773d29440a90dd0d34d5f2bdeb1c",
+      "sha256": "543b55adf0951bc471bcbdfffc23a6dc073a85a39a26b57270472cca8aabbc2d",
       "exports": [
         "SSHCommandController",
         "SSHCommandDependencies"
@@ -8608,7 +8609,6 @@
         "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/config-spacing.test.ts",
         "packages/coding-agent/test/connected-provider-reload.test.ts",
-        "packages/coding-agent/test/context-completion.test.ts",
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
         "packages/coding-agent/test/core/apply-patch.test.ts",
         "packages/coding-agent/test/core/chunk-tree.test.ts",
@@ -8824,6 +8824,7 @@
         "packages/coding-agent/test/settings-draft-review.test.ts",
         "packages/coding-agent/test/settings-editors.test.ts",
         "packages/coding-agent/test/skill-source-defaults.test.ts",
+        "packages/coding-agent/test/slash-command-tui-inventory.test.ts",
         "packages/coding-agent/test/slash-commands/branch.test.ts",
         "packages/coding-agent/test/slash-commands/browser.test.ts",
         "packages/coding-agent/test/slash-commands/btw.test.ts",
@@ -8967,6 +8968,7 @@
         "packages/coding-agent/test/session-manager/move-to.test.ts",
         "packages/coding-agent/test/signal-teardown-wiring.test.ts",
         "packages/coding-agent/test/slash-command-parity-ledger.test.ts",
+        "packages/coding-agent/test/slash-command-tui-inventory.test.ts",
         "packages/coding-agent/test/slash-commands/branch.test.ts",
         "packages/coding-agent/test/slash-commands/browser.test.ts",
         "packages/coding-agent/test/slash-commands/btw.test.ts",
@@ -9034,7 +9036,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "reports",
-      "sha256": "98e8d69f62a8056b97e83b7bf3a63cbbe37b7e835fa3d5e829e8287aee806221",
+      "sha256": "f25daec1f70e47c24ddb8ea7dac5c6c8e81be4b19ab6c0ea859f059f90b0646a",
       "exports": [
         "PromptActionAutocompleteProvider",
         "createPromptActionAutocompleteProvider"
@@ -9285,7 +9287,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "be7e1af94dee34eb617b7799777f9820fae3e72bde5230ecac59ddcaa36fe075",
+      "sha256": "aff09f489bd73cb5f01a26f83e3b52a4b23a3f0aacf4d543a34e3adcce17962a",
       "exports": [
         "SlashCommandBehavior",
         "SlashCommandDiscoveryCandidate",
@@ -9352,7 +9354,6 @@
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/config-spacing.test.ts",
-        "packages/coding-agent/test/context-completion.test.ts",
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
         "packages/coding-agent/test/core/apply-patch.test.ts",
         "packages/coding-agent/test/core/chunk-tree.test.ts",
@@ -10042,6 +10043,7 @@
         "packages/coding-agent/test/session-manager/move-to.test.ts",
         "packages/coding-agent/test/settings-editors.test.ts",
         "packages/coding-agent/test/slash-command-parity-ledger.test.ts",
+        "packages/coding-agent/test/slash-command-tui-inventory.test.ts",
         "packages/coding-agent/test/slash-commands.test.ts",
         "packages/coding-agent/test/slash-commands/branch.test.ts",
         "packages/coding-agent/test/slash-commands/browser.test.ts",
@@ -10812,7 +10814,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "d5a23ea3e3142dd03223ddee3cfa163848e98c87edabb116040a9a5323f62153",
+      "sha256": "307c4eec4e18d7eb805cff0d4681c1ef42b27f0a636b63eab037c6d24779de43",
       "exports": [
         "ChromeReviewTarget",
         "handleBrowserModeCommand",
@@ -10830,14 +10832,16 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "0957af43db310bf1a4ba85ef413320e07148d37633dcc9f319ed964bc29448e1",
+      "sha256": "06c33397a3d7f0e0bfe57aa4474b66ebcb9dffa0c0e20c0c98532ff83317bee2",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
         "BuiltinSlashCommandRuntime",
         "SubcommandDef",
+        "completeSubcommands",
         "executeBuiltinSlashCommand",
-        "getBuiltinSlashCommandInventory"
+        "getBuiltinSlashCommandInventory",
+        "warnRetiredSlashCommand"
       ],
       "interactionSignals": [
         "terminal-control"
@@ -10914,7 +10918,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "bf9ea72e855243a2555bb7209c1801e60bc0c7ade432a3c481b63ba320232be1",
+      "sha256": "a8ab45a52e457407b4cdee8e30d57fb8165efa0f7873a09caba4ec30cea357be",
       "exports": [
         "MarketplaceInstallArgs",
         "MarketplaceInstallCandidate",
@@ -10987,6 +10991,21 @@
         "packages/coding-agent/test/slash-commands/resource-commands-review.test.ts"
       ],
       "classification": "packages/coding-agent/src/slash-commands/resource-commands.ts is individually classified as reviewed-mutation-adapter in the resources domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
+      "source": "packages/coding-agent/src/slash-commands/retired-commands.ts",
+      "kind": "integration",
+      "ownership": "runtime-lifecycle",
+      "domain": "core",
+      "sha256": "7a25bd923f1a1894a447f93f89bab2b3eebea50e9134edc2d084e37afeb633fa",
+      "exports": [
+        "isRetiredSlashCommandName",
+        "retiredSlashCommandReplacement"
+      ],
+      "interactionSignals": [],
+      "persistenceSignals": [],
+      "testCandidates": [],
+      "classification": "packages/coding-agent/src/slash-commands/retired-commands.ts is individually classified as runtime-lifecycle in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
       "source": "packages/coding-agent/src/slash-commands/signatures.ts",
@@ -13690,6 +13709,7 @@
         "packages/coding-agent/test/auto-config.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
         "packages/coding-agent/test/git-url.test.ts",
+        "packages/coding-agent/test/input-controller-llm-gate.test.ts",
         "packages/coding-agent/test/internal-urls/fleet-resolve.test.ts",
         "packages/coding-agent/test/marketplace/fetcher.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-oauth-login.test.ts",
@@ -14394,6 +14414,7 @@
         "packages/coding-agent/test/image-input.test.ts",
         "packages/coding-agent/test/image-passthrough.test.ts",
         "packages/coding-agent/test/input-controller-clipboard-review.test.ts",
+        "packages/coding-agent/test/input-controller-llm-gate.test.ts",
         "packages/coding-agent/test/interactive-mode-extension-shutdown.test.ts",
         "packages/coding-agent/test/interactive-mode-finish-pending.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
@@ -15197,12 +15218,14 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "reports",
-      "sha256": "267c7a1358e7b23b20f49b7c9c8d59df35a921748de794e14cf0d29a0e00da09",
+      "sha256": "7c2e5478e4891e602478052be632f8ba73f6550e2d6d092ae470db08517c33cb",
       "exports": [
         "AutocompleteItem",
         "AutocompleteProvider",
+        "AutocompleteSuggestions",
         "CombinedAutocompleteProvider",
         "SlashCommand",
+        "SlashCommandAutocompleteOptions",
         "getFileMentionAtCursor",
         "isDirectoryCompletionValue"
       ],
@@ -15216,14 +15239,17 @@
         "packages/coding-agent/test/custom-editor-keybindings.test.ts",
         "packages/coding-agent/test/file-mentions.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
+        "packages/coding-agent/test/input-controller-llm-gate.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
         "packages/coding-agent/test/mcp-removal-contract.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
         "packages/coding-agent/test/prompt-action-autocomplete.test.ts",
+        "packages/coding-agent/test/prompt-history-storage.test.ts",
         "packages/coding-agent/test/prompt-templates.test.ts",
         "packages/coding-agent/test/session-manager/move-to.test.ts",
         "packages/coding-agent/test/slash-command-discovery.test.ts",
+        "packages/coding-agent/test/slash-command-tui-inventory.test.ts",
         "packages/coding-agent/test/slash-commands.test.ts",
         "packages/coding-agent/test/slash-commands/branch.test.ts",
         "packages/coding-agent/test/slash-commands/btw.test.ts",
@@ -15459,7 +15485,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "57899f6d84dcdccecc5bbbc26c3596506c5a57fe67cbb167a15d8a276e18945d",
+      "sha256": "919b40037d37319f84838da34b0bc21f372b4e770e3f78f5e1e8786e88b6c71d",
       "exports": [
         "Editor",
         "EditorElement",
@@ -16333,7 +16359,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "5276c4bf6ff9d36dfeb9e8ddbd9153964ee9303b08ebd6222e45abbc098ee5d8",
+      "sha256": "a8978abc0863b7244b8774269c968e088f0270a62b2cab2c7ce6522aa7f79b10",
       "exports": [
         "SelectItem",
         "SelectList",
@@ -17045,6 +17071,7 @@
         "packages/coding-agent/test/progressive-context-loading.test.ts",
         "packages/coding-agent/test/prompt-action-autocomplete.test.ts",
         "packages/coding-agent/test/prompt-format.test.ts",
+        "packages/coding-agent/test/prompt-history-storage.test.ts",
         "packages/coding-agent/test/prompt-templates.test.ts",
         "packages/coding-agent/test/prompts/review-request.test.ts",
         "packages/coding-agent/test/provider-context-isolation.test.ts",
@@ -17739,7 +17766,6 @@
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/config-spacing.test.ts",
-        "packages/coding-agent/test/context-completion.test.ts",
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
         "packages/coding-agent/test/core/apply-patch.test.ts",
         "packages/coding-agent/test/core/chunk-tree.test.ts",
@@ -19018,6 +19044,7 @@
         "packages/coding-agent/test/image-inspector.test.ts",
         "packages/coding-agent/test/image-passthrough.test.ts",
         "packages/coding-agent/test/input-controller-clipboard-review.test.ts",
+        "packages/coding-agent/test/input-controller-llm-gate.test.ts",
         "packages/coding-agent/test/interactive-mode-extension-shutdown.test.ts",
         "packages/coding-agent/test/interactive-mode-finish-pending.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
@@ -19278,7 +19305,6 @@
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/config-spacing.test.ts",
-        "packages/coding-agent/test/context-completion.test.ts",
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
         "packages/coding-agent/test/core/apply-patch.test.ts",
         "packages/coding-agent/test/core/chunk-tree.test.ts",
