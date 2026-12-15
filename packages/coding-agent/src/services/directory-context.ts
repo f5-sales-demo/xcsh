@@ -51,7 +51,7 @@ export async function activateInteractiveStartupContext(
 			cwd,
 		);
 	} catch {
-		if (restored) service.clearRestoredContext();
+		service.clearRestoredContext(true);
 		if (name) options.onUnavailable?.(name);
 		return false;
 	}

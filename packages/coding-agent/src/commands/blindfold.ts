@@ -1,3 +1,4 @@
+import { getXCSHConfigDir } from "@f5-sales-demo/pi-utils";
 import { Args, Command } from "@f5-sales-demo/pi-utils/cli";
 import { writeCliOutput } from "@f5-sales-demo/pi-utils/cli-output";
 import { BlindfoldService } from "../services/blindfold";
@@ -16,8 +17,11 @@ export async function runBlindfold(argv: string[], compatibility = false): Promi
 			const { captureContextExecution } = await import("../services/context-execution");
 			const { ContextService } = await import("../services/xcsh-context");
 			await Settings.init({ cwd: process.cwd() });
-			context = await ContextService.getOrInit(undefined, process.cwd());
-			env = captureContextExecution(Settings.instance).environment;
+			context = ContextService.init(getXCSHConfigDir());
+			await context.activateSavedSelection(process.cwd());
+			const { environment, delegatedTenant } = captureContextExecution(Settings.instance);
+			if (delegatedTenant) throw new Error("Blindfold is unavailable in managed tenant contexts.");
+			env = environment;
 		}
 		const service = new BlindfoldService({
 			env,
