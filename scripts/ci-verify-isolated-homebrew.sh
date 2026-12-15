@@ -12,12 +12,15 @@ test "$("$system_brew/bin/brew" --repository)" = "$system_brew"
 brew_commit=$(git -c safe.directory="$system_brew" -C "$system_brew" rev-parse 'HEAD^{commit}')
 
 umask 077
-# Homebrew refuses a prefix on the runner's external /Volumes work disk or
-# inside its /private/tmp build area. Use the internal /private/var/tmp volume;
-# the private mode and cleanup trap keep each installation task-owned.
-root=$(mktemp -d /private/var/tmp/xcsh-homebrew.XXXXXXXX)
-export HOME="$root/home" TMPDIR="$root/tmp" HOMEBREW_CACHE="$root/cache"
-private_evidence="$HOME/xcsh-installed-agent-evidence"
+temp_parent=$(cd "$RUNNER_TEMP" && pwd -P)
+if [[ "$temp_parent" != /Volumes/* ]]; then
+  temp_parent=/private/var/tmp
+fi
+scratch=$(mktemp -d "$temp_parent/xcsh-homebrew.XXXXXXXX")
+root="$scratch"
+brew_volume=
+brew_sandbox_temp=
+private_evidence=
 
 preserve_evidence() {
   bash "$script_dir/ci-package-installed-agent-evidence.sh" \
@@ -40,13 +43,40 @@ cleanup() {
   if [[ -d "$private_evidence" ]] && ! preserve_evidence; then
     status=1
   fi
-  if ! python3 -c 'import shutil, sys; shutil.rmtree(sys.argv[1])' "$root"; then
-    status=1
+  local mounts
+  mounts=$(/sbin/mount)
+  if [[ -n "$brew_volume" && "$mounts" == *" on $brew_volume ("* ]]; then
+    /usr/sbin/diskutil eject "$brew_volume" >/dev/null || status=1
+    mounts=$(/sbin/mount)
   fi
+  local directory
+  for directory in "$scratch" "$brew_sandbox_temp"; do
+    [[ -n "$directory" ]] || continue
+    if [[ "$mounts" == *" on $directory/"* ]]; then
+      printf '::error::A disk image is still mounted beneath %s\n' "$directory" >&2
+      status=1
+    elif ! python3 -c 'import shutil, sys; shutil.rmtree(sys.argv[1])' "$directory"; then
+      status=1
+    fi
+  done
   exit "$status"
 }
 trap cleanup EXIT
 
+if [[ "$scratch" == /Volumes/* ]]; then
+  # Homebrew's sandbox needs a readable prefix. The sparse image keeps it on
+  # the SSD. Homebrew mounts its DMGs from a separate internal temporary path.
+  brew_volume="$scratch/volume"
+  mkdir "$brew_volume"
+  /usr/bin/hdiutil create -quiet -size 8g -type SPARSE -fs APFS -volname xcsh-homebrew "$scratch/brew"
+  /usr/bin/hdiutil attach -quiet -nobrowse -mountpoint "$brew_volume" "$scratch/brew.sparseimage"
+  root="$brew_volume"
+  brew_sandbox_temp=$(mktemp -d /private/tmp/xcsh-homebrew-sandbox.XXXXXXXX)
+  export HOMEBREW_TEMP="$brew_sandbox_temp"
+fi
+
+export HOME="$root/home" TMPDIR="$scratch/tmp" HOMEBREW_CACHE="$root/cache"
+private_evidence="$HOME/xcsh-installed-agent-evidence"
 mkdir -p "$HOME" "$TMPDIR"
 git init --quiet "$root/brew"
 git -C "$root/brew" fetch --quiet --depth 1 https://github.com/Homebrew/brew.git "$brew_commit"
