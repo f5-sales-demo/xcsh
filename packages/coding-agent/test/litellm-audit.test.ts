@@ -13,7 +13,7 @@ it("reports unknown lifecycle and distinguishes text-only routes from agent rout
 	const dir = await mkdtemp(path.join(os.tmpdir(), "xcsh-gateway-audit-"));
 	const gateway = liteLLMGateway("https://example.test/v1", "synthetic-key");
 	let entries = [
-		{ id: "deepseek-agent", mode: "chat", status: "active" },
+		{ id: "deepseek-agent", mode: "chat", status: "active", owned_by: "openai" },
 		{ id: "deepseek-text", mode: "chat", status: "active" },
 		{ id: "kimi-pending", mode: "chat" },
 		{ id: "retired", mode: "chat", deprecated: true },

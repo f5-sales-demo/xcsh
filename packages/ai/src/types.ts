@@ -217,6 +217,8 @@ export interface DeferredHandle {
 }
 
 export interface AnthropicRequestControls {
+	/** Maximum time between stream reads. Zero disables the SDK idle timeout. */
+	streamIdleTimeoutMs?: number;
 	thinkingDisplay?: "summarized" | "omitted";
 	anthropicPrefixMismatchBehavior?: "drop_block" | "error";
 	/** Enable provider-side web fetch on the Abliteration Messages route. */
@@ -241,7 +243,14 @@ export interface AnthropicRequestControls {
 	messageThreads?: boolean;
 }
 
+export interface OpenAIResponseMedia {
+	label: string;
+	file: File;
+}
+
 export interface StreamOptions extends AnthropicRequestControls {
+	/** Request-only attachments. Only their labels belong in conversation history. */
+	responseMedia?: readonly OpenAIResponseMedia[];
 	/** Processing priority. Anthropic maps priority to explicit fast mode. */
 	serviceTier?: ServiceTier;
 	/** Request-only authentication. Credentials are never session settings. */

@@ -59,3 +59,20 @@ relying on a remembered shortcut. Prefix a local path only when you intend its c
 model context. Review every proposed tool call; pressing Enter sends the prompt, while an approved
 tool can write files, start processes, or call a service. Use `/exit` after the final response and
 inspect `git diff` or the relevant external system for actual changes.
+
+## Attach audio or video
+
+Select GPT-6.3 Astra on the direct OpenAI Responses API. Paste the path to a
+WAV, MP3, or MP4 file into the terminal composer. The composer replaces the
+path with an attachment label. Add your question and send the message. Remove
+the label before sending to omit that file.
+
+Audio goes inline with the request. xcsh uploads video on Send so OpenAI can
+read it with its hosted video tool. The composer shows the upload and the
+client tool limitation before you send. Hosted video turns disable client
+tools. xcsh deletes the upload after the turn and retries deletion if needed.
+The upload expires after one hour.
+
+Each message supports up to four media files, with up to 12 MiB of audio and
+48 MiB of video in total. Resumed sessions keep the label and response text.
+Paste the file path again to send the media in a later turn.

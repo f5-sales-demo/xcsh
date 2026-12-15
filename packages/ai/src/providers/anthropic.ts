@@ -706,7 +706,14 @@ export const streamAnthropic: StreamFunction<"anthropic-messages"> = (
 				);
 				const { requestSignal } = activeAbortTracker;
 				const anthropicRequest = () =>
-					client.messages.create({ ...requestParams, stream: true }, { signal: requestSignal, maxRetries: 0 });
+					client.messages.create(
+						{ ...requestParams, stream: true },
+						{
+							signal: requestSignal,
+							maxRetries: 0,
+							streamIdleTimeout: options?.streamIdleTimeoutMs === 0 ? null : options?.streamIdleTimeoutMs,
+						},
+					);
 				let streamedReplayUnsafeContent = false;
 
 				// SERVER-SIDE tools (Anthropic's built-in web search) are executed by the provider,
@@ -1161,6 +1168,13 @@ export const streamAnthropic: StreamFunction<"anthropic-messages"> = (
 					break;
 				} catch (streamError) {
 					const streamFailure = activeAbortTracker.getLocalAbortReason() ?? streamError;
+					if (
+						streamFailure instanceof Anthropic.APIConnectionTimeoutError &&
+						streamFailure.message.endsWith("(streamIdleTimeout)")
+					) {
+						activeAbortTracker.abortLocally(new Error("Anthropic stream stalled while waiting for data"));
+						throw streamFailure;
+					}
 					const canReplayThread =
 						threadState &&
 						!threadReplayAttempted &&

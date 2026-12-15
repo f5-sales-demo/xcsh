@@ -37,6 +37,7 @@ export type CompactionQueuedMessage = {
 export type SubmittedUserInput = {
 	text: string;
 	images?: ImageContent[];
+	responseMedia?: readonly import("@f5-sales-demo/pi-ai").OpenAIResponseMedia[];
 	draft?: import("./components/image-draft").ImageDraftSnapshot;
 	imageModels?: Record<string, string>;
 	accepted?: boolean;
@@ -162,6 +163,7 @@ export interface InteractiveModeContext {
 	startPendingSubmission(input: {
 		text: string;
 		images?: ImageContent[];
+		responseMedia?: readonly import("@f5-sales-demo/pi-ai").OpenAIResponseMedia[];
 		draft?: import("./components/image-draft").ImageDraftSnapshot;
 		imageModels?: Record<string, string>;
 	}): SubmittedUserInput;

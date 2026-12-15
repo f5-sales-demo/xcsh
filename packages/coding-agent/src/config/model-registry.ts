@@ -1025,6 +1025,12 @@ export class ModelRegistry {
 	#automaticCatalogRefreshes = new Map<string, Promise<void>>();
 	#openAIContextTier: CodexContextTier = "standard";
 	#litellmContextTier: CodexContextTier = "standard";
+	#liteLLMCatalogCount = 0;
+
+	/** Catalog candidates are visible to setup before qualification makes them selectable. */
+	getLiteLLMCatalogCount(): number {
+		return this.#providerDiscoveryStates.get("litellm")?.status === "ok" ? this.#liteLLMCatalogCount : 0;
+	}
 
 	#enqueueRefresh(operation: () => Promise<void>, providers?: readonly string[]): Promise<void> {
 		const prior = providers
@@ -1363,6 +1369,9 @@ export class ModelRegistry {
 			const existingIndex = merged.findIndex(m => m.provider === customModel.provider && m.id === customModel.id);
 			if (existingIndex >= 0) {
 				const existingModel = merged[existingIndex];
+				// A qualification applies to the discovered route, even when an older
+				// configuration retains an inline definition for the same model ID.
+				if (existingModel.litellmAudit) continue;
 				merged[existingIndex] = enrichModelThinking({
 					...existingModel,
 					id: customModel.id,
@@ -2356,7 +2365,10 @@ export class ModelRegistry {
 		const apiKey = await this.#peekApiKeyForProvider(provider);
 		if (!baseUrl || !isAuthenticated(apiKey))
 			throw new Error("Configure the LiteLLM gateway with xcsh login litellm first");
-		return liteLLMGateway(baseUrl, apiKey, { catalog: primary?.discovery.baseUrl, messages: legacy?.baseUrl });
+		return liteLLMGateway(baseUrl, apiKey, {
+			catalog: primary?.discovery.baseUrl ?? (primary?.discovery.modelFamily ? undefined : baseUrl),
+			messages: legacy?.baseUrl,
+		});
 	}
 
 	async auditLiteLLM(options: Parameters<typeof auditLiteLLM>[2]) {
@@ -2367,6 +2379,10 @@ export class ModelRegistry {
 		if (providerConfig.provider === "litellm" || this.#isLegacyLiteLLMProvider(providerConfig.provider)) {
 			const gateway = await this.#resolveLiteLLMGateway(providerConfig.provider);
 			const catalog = await fetchLiteLLMCatalog(gateway);
+			if (providerConfig.provider === "litellm")
+				this.#liteLLMCatalogCount = [...catalog.entries.values()].filter(
+					row => row.mode === "chat" || row.mode === "responses" || row.mode === undefined,
+				).length;
 			const models = await loadQualifiedLiteLLMModels(path.dirname(this.#modelsConfigFile.path()), gateway, catalog);
 			return this.#isLegacyLiteLLMProvider(providerConfig.provider)
 				? models

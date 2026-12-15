@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "30dd9d7a0cf893e570fd51ac010ca7965ff498f7",
-  "fingerprint": "56a280977382890eb3f4d1c269195b9f3985620ce0e6d9cfda3826a947f451de",
+  "revision": "a5455cf4c93b0c1a540224fbe52d76ef9151416b",
+  "fingerprint": "6189afb15f6594a85235f5a882e76657113593f3663b7a5215bfa1457e0d7b00",
   "counts": {
     "total": 262,
     "components": 113,
@@ -550,7 +550,6 @@
         "packages/coding-agent/test/mcp-removal-contract.test.ts",
         "packages/coding-agent/test/memories-runtime.test.ts",
         "packages/coding-agent/test/memories/instructions.test.ts",
-        "packages/coding-agent/test/model-registry.test.ts",
         "packages/coding-agent/test/model-resolver.test.ts",
         "packages/coding-agent/test/model-selection-session.test.ts",
         "packages/coding-agent/test/model-selector-provider-tabs.test.ts",
@@ -5135,8 +5134,9 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "230331f57cbb190c405eb3120f297b67056740175d04116e2fbd2455413d7393",
+      "sha256": "e55b1050a75b82893cf0cdefd471503373f0abab94933278e7088ffebeaba841",
       "exports": [
+        "filePathsFromPaste",
         "imagePathsFromPaste"
       ],
       "interactionSignals": [],
@@ -8249,7 +8249,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "21d0865115ef0ba532645e1c16b42d22d27d579f177ccab385d94f5488d1df28",
+      "sha256": "f58e7e05da47a4621061446c9ea9629db41729eb332b30851e4ba36cac1f1a2c",
       "exports": [
         "InputController"
       ],
@@ -8447,7 +8447,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "c774d13d1913141bcb984b36b46d8a8a7c68a81c23eca1a98d1c62dada33dfa1",
+      "sha256": "78ee6f60dd6b45d950c88fd4ec3b232e441bdfa283e8f5df9e3e6a10555b6013",
       "exports": [
         "SelectorController"
       ],
@@ -8911,7 +8911,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "3f0b4deb2ee4d71cd65841b45960b24934bfd8c5c5efaefd2bb2978c2cbeb78c",
+      "sha256": "09b62fc0fc8ec92933e6e3ee9501d2a12e1137cc8ed2bf59f199a87c3cb59235",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -9907,7 +9907,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "f2a2cbb3da732946f64b39e906fc9eba458846d224fdf261f535564dee327c17",
+      "sha256": "643763618496f5b26d16e5e14eb79d35a6e8ba3c5e4fa527633d462f83c0659e",
       "exports": [
         "CompactionQueuedMessage",
         "InteractiveModeContext",

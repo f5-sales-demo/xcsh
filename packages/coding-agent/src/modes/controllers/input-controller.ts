@@ -1,6 +1,11 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
+import type { OpenAIResponseMedia } from "@f5-sales-demo/pi-ai";
+import {
+	supportsOpenAIResponseMedia,
+	validateOpenAIResponseMedia,
+} from "@f5-sales-demo/pi-ai/providers/openai-response-media";
 import { type AutocompleteProvider, ChordDispatcher, type SlashCommand } from "@f5-sales-demo/pi-tui";
 import { inspectionImages } from "@f5-sales-demo/pi-tui/components/image";
 import { t } from "@f5-sales-demo/pi-utils";
@@ -18,7 +23,7 @@ import { SlashCommandUsage } from "../../session/slash-command-usage";
 import { executeBuiltinSlashCommand, warnRetiredSlashCommand } from "../../slash-commands/builtin-registry";
 import { isRetiredSlashCommandName } from "../../slash-commands/retired-commands";
 import { runSignatureCommand } from "../../slash-commands/signatures";
-import { resolveToCwd } from "../../tools/path-utils";
+import { resolveReadPath, resolveToCwd } from "../../tools/path-utils";
 import { readImageFromClipboard } from "../../utils/clipboard";
 import { getEditorCommand, openInEditor } from "../../utils/external-editor";
 import { ensureSupportedImageInput, loadImageInput } from "../../utils/image-loading";
@@ -26,7 +31,7 @@ import { resizeImage } from "../../utils/image-resize";
 import { detachStandardStreamsForBackground } from "../background-terminal";
 import type { PreparedImageDraft } from "../components/image-draft";
 import { attachmentsOnlyDraft, type ImageDraftSnapshot, mergeImageDrafts } from "../components/image-draft";
-import { imagePathsFromPaste } from "../components/image-file-input";
+import { filePathsFromPaste, imagePathsFromPaste } from "../components/image-file-input";
 import { ImageInspector, type InspectableImage } from "../components/image-inspector";
 import { InspectorFiles } from "../components/image-inspector-files";
 import { resolveRetainedImageSource } from "../components/image-source-records";
@@ -55,6 +60,8 @@ export class InputController {
 	#slashUsage = new SlashCommandUsage();
 	#ephemeralSlashUsage = new SlashCommandUsage();
 	#registeredSlashCommands = new Set<string>();
+	#mediaDraft = new Map<string, { filename: string; owner: string }>();
+	#nextMedia = 0;
 
 	#slashCommandHistory() {
 		return this.ctx.sessionManager?.isPersisted?.() === false
@@ -233,7 +240,7 @@ export class InputController {
 			this.ctx.keybindings.getKeys("app.clipboard.pasteImage"),
 		);
 		this.ctx.editor.onPasteImage = () => this.handleImagePaste();
-		this.ctx.editor.onPaste = text => this.handleImagePathPaste(text);
+		this.ctx.editor.onPaste = text => this.#handleMediaPathPaste(text) || this.handleImagePathPaste(text);
 		this.ctx.editor.setActionKeys("app.images.inspect", this.ctx.keybindings.getKeys("app.images.inspect"));
 		this.ctx.editor.onInspectImages = () => this.showImageInspector();
 		this.ctx.editor.setActionKeys(
@@ -302,6 +309,11 @@ export class InputController {
 			try {
 				if (snapshot && this.ctx.imageDraft) originalDraft = this.ctx.imageDraft.snapshot(snapshot);
 				text = text.trim();
+				const media = [...this.#mediaDraft].filter(
+					([label, draft]) => draft.owner === submittedSession && text.includes(label),
+				);
+				if (media.length && (this.ctx.session.isStreaming || this.ctx.session.isCompacting || /^[!/$]/.test(text)))
+					throw new Error("Send media attachments in a model message when the session is idle.");
 
 				// Empty submit while streaming with queued messages: flush queues immediately
 				if (
@@ -530,14 +542,17 @@ export class InputController {
 					this.ctx.pendingImages = [];
 
 					// Render user message immediately, then let session events catch up
+					const responseMedia = media.length ? await this.#readMediaDraft(media) : undefined;
+					if (this.ctx.sessionManager?.getSessionId?.() !== submittedSession) return;
 					const submission = this.ctx.startPendingSubmission({
 						text,
 						images,
-						draft: prepared?.draft,
-						imageModels: prepared?.imageModels,
+						...(responseMedia ? { responseMedia } : {}),
+						...(prepared ? { draft: prepared.draft, imageModels: prepared.imageModels } : {}),
 					});
 
-					this.ctx.onInputCallback(submission);
+					this.ctx.onInputCallback?.(submission);
+					for (const [label] of media) this.#mediaDraft.delete(label);
 				}
 				this.ctx.editor.addToHistory(text, historyCwd);
 			} catch (error) {
@@ -868,6 +883,66 @@ export class InputController {
 				return loaded ? { type: "image", data: loaded.data, mimeType: loaded.mimeType } : null;
 			});
 		return true;
+	}
+
+	#handleMediaPathPaste(text: string): boolean {
+		const cwd = this.ctx.sessionManager.getCwd();
+		const paths = filePathsFromPaste(text, cwd, /\.(?:wav|mp3|mp4)$/i);
+		if (!paths.length) return false;
+		if (!supportsOpenAIResponseMedia(this.ctx.session.model)) {
+			this.ctx.showStatus("Switch to GPT-6.3 Astra on the OpenAI API to attach WAV, MP3, or MP4.");
+			return true;
+		}
+		const owner = this.ctx.sessionManager.getSessionId();
+		const existing = this.ctx.editor.getText();
+		for (const [label, draft] of this.#mediaDraft)
+			if (draft.owner !== owner || !existing.includes(label)) this.#mediaDraft.delete(label);
+		if (paths.length + this.#mediaDraft.size > 4) {
+			this.ctx.showStatus("Attach up to four media files per message.");
+			return true;
+		}
+		for (const filename of paths) {
+			const basename = path
+				.basename(filename)
+				.replace(/[^\p{L}\p{N}. _-]/gu, "_")
+				.slice(0, 80);
+			const video = path.extname(filename).toLowerCase() === ".mp4";
+			const label = `[${video ? "Video" : "Audio"} #${++this.#nextMedia}: ${basename}]`;
+			this.#mediaDraft.set(label, { filename: resolveReadPath(filename, cwd), owner });
+			this.ctx.editor.insertText(video ? `${label} [Uploads on Send. Client tools disabled.] ` : `${label} `);
+		}
+		this.ctx.ui.requestRender();
+		return true;
+	}
+
+	async #readMediaDraft(media: Array<[string, { filename: string }]>): Promise<OpenAIResponseMedia[]> {
+		if (media.length && !supportsOpenAIResponseMedia(this.ctx.session.model))
+			throw new Error("Switch to GPT-6.3 Astra on the OpenAI API to send these attachments.");
+		const attachments: OpenAIResponseMedia[] = [];
+		for (const [label, { filename }] of media) {
+			const suffix = path.extname(filename).toLowerCase();
+			const type = suffix === ".mp4" ? "video/mp4" : suffix === ".wav" ? "audio/wav" : "audio/mpeg";
+			const limit = (suffix === ".mp4" ? 48 : 12) * 1024 * 1024;
+			const input = await fs.open(filename, "r").catch(() => {
+				throw new Error(`${label} is unavailable`);
+			});
+			try {
+				const stat = await input.stat();
+				if (!stat.isFile() || stat.size <= 0 || stat.size > limit)
+					throw new Error(`${label} has an unsupported file size`);
+				const bytes = Buffer.alloc(stat.size + 1);
+				const { bytesRead } = await input.read({ buffer: bytes, position: 0 });
+				if (bytesRead !== stat.size) throw new Error(`${label} changed while reading`);
+				attachments.push({
+					label,
+					file: new File([bytes.subarray(0, bytesRead)], `attachment${suffix}`, { type }),
+				});
+			} finally {
+				await input.close();
+			}
+		}
+		validateOpenAIResponseMedia(attachments);
+		return attachments;
 	}
 
 	async handleImagePaste(): Promise<boolean> {

@@ -27,6 +27,9 @@ export function getAnthropicContextBetas(context: Context, model: Model<"anthrop
 export function validateAnthropicControls(
 	options: AnthropicRequestControls & { effort?: string; maxTokens?: number },
 ): void {
+	const idle = options.streamIdleTimeoutMs;
+	if (idle !== undefined && (!Number.isInteger(idle) || idle < 0 || idle > 2_147_483_647))
+		throw new Error("anthropic.streamIdleTimeoutMs must be an integer from 0 to 2147483647");
 	if (options.thinkingDisplay !== undefined && !["summarized", "omitted"].includes(options.thinkingDisplay))
 		throw new Error("Anthropic thinkingDisplay must be summarized or omitted");
 	if (

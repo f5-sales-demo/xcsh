@@ -106,7 +106,11 @@ function catalogLifecycle(row: Record<string, unknown>): Lifecycle {
 function entryModel(gateway: Gateway, catalog: LiteLLMCatalog, id: string, transport: Transport): Model<Transport> {
 	const entry = catalog.entries.get(id);
 	const reference =
-		transport === "anthropic-messages" ? getBundledModels("anthropic").find(model => model.id === id) : undefined;
+		transport === "anthropic-messages"
+			? getBundledModels("anthropic").find(model => model.id === id)
+			: transport === "openai-responses"
+				? getBundledModels("litellm").find(model => model.id === id)
+				: undefined;
 	const reasoning = transport === "openai-responses" && isGatewayChatModel(id, "gpt");
 	const providerContextWindow = entry?.context_window ?? entry?.max_input_tokens;
 	const count = (value: unknown, fallback: number) =>
@@ -135,7 +139,10 @@ function entryModel(gateway: Gateway, catalog: LiteLLMCatalog, id: string, trans
 					)
 				: undefined),
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-		contextWindow: count(providerContextWindow, reference?.contextWindow ?? 128_000),
+		contextWindow: count(
+			providerContextWindow,
+			transport === "anthropic-messages" ? (reference?.contextWindow ?? 128_000) : 128_000,
+		),
 		providerContextWindow: count(providerContextWindow, 0) || undefined,
 		maxInputTokens: count(entry?.max_input_tokens, 0) || undefined,
 		maxTokens: count(entry?.max_output_tokens, reference?.maxTokens ?? 8192),
@@ -216,9 +223,10 @@ function user(content: string): UserMessage {
 }
 
 function transports(id: string, entry: Record<string, unknown>): Transport[] {
-	if (/^claude-/i.test(id) || entry.owned_by === "anthropic") return ["anthropic-messages"];
+	// LiteLLM's OpenAI-shaped catalog can label every owner as "openai".
+	if (/^claude-/i.test(id)) return ["anthropic-messages"];
 	if (entry.mode === "responses") return ["openai-responses"];
-	return entry.owned_by === "openai" || /^(?:gpt-|o[1-9](?:-|$))/i.test(id)
+	return /^(?:gpt-|chatgpt-|o[1-9](?:-|$))/i.test(id)
 		? ["openai-responses", "openai-completions"]
 		: ["openai-completions"];
 }

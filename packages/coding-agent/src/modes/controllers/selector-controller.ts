@@ -904,7 +904,11 @@ export class SelectorController {
 			discoveryError = error instanceof Error ? error.message : String(error);
 		}
 		const discovery = this.ctx.session.modelRegistry.getProviderDiscoveryState?.(provider);
-		if (refreshed && discovery?.status === "ok" && !discovery.stale && discovery.models.length > 0) {
+		const needsAudit =
+			provider === "litellm" &&
+			discovery?.models.length === 0 &&
+			(this.ctx.session.modelRegistry.getLiteLLMCatalogCount?.() ?? 0) > 0;
+		if (refreshed && discovery?.status === "ok" && !discovery.stale && (discovery.models.length > 0 || needsAudit)) {
 			discoveryError = undefined;
 		} else if (discovery) {
 			discoveryError ??=
@@ -942,10 +946,10 @@ export class SelectorController {
 						},
 					]
 				: []),
-			...(!discoveryError
+			...(!discoveryError && !needsAudit
 				? [{ label: "Browse models", description: "Choose from this provider's model catalog." }]
 				: []),
-			...(this.ctx.hasActiveLlmProvider()
+			...(needsAudit || this.ctx.hasActiveLlmProvider()
 				? [{ label: "Done", description: "Keep this connection and your current model settings." }]
 				: []),
 		];
@@ -953,7 +957,9 @@ export class SelectorController {
 			this.showSelector(done => {
 				const selector = new ConnectionChoiceComponent(
 					discoveryError ? "Connection saved" : "Provider connected",
-					`${getProviderDisplayName(provider)} · Credentials saved${discoveryError ? `; ${discoverySummary}` : ""}`,
+					needsAudit
+						? "LiteLLM · Run xcsh models audit --provider litellm to qualify models."
+						: `${getProviderDisplayName(provider)} · Credentials saved${discoveryError ? `; ${discoverySummary}` : ""}`,
 					actions,
 					index => {
 						done();
@@ -1762,7 +1768,7 @@ export class SelectorController {
 					if (probe.reachable) {
 						this.ctx.chatContainer.addChild(
 							new Text(
-								theme.fg("success", `${theme.status.success} OK — ${probe.models.length} models available`),
+								theme.fg("success", `${theme.status.success} OK — ${probe.models.length} models listed`),
 								1,
 								0,
 							),

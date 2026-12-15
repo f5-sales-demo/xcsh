@@ -1445,6 +1445,12 @@
           "text": "How do I test licensed Vertex locally?"
         },
         {
+          "text": "Claude stream idle timeout",
+          "readerQuestion": "How long does xcsh wait for data from a Claude stream?",
+          "purpose": "Configure stream idle detection and explain partial output.",
+          "evidence": []
+        },
+        {
           "text": "Audit a LiteLLM gateway",
           "readerQuestion": "How do I qualify gateway models for chat or agent roles?",
           "purpose": "Describe synthetic quality checks and lifecycle evidence.",
@@ -3304,6 +3310,12 @@
           "purpose": "Answer this question within Use the interactive TUI: How do I discover controls?.",
           "readerQuestion": "How do I discover controls?",
           "text": "How do I discover controls?"
+        },
+        {
+          "text": "Attach audio or video",
+          "readerQuestion": "How do I send an audio or video file from the terminal?",
+          "purpose": "Describe supported media and the hosted upload lifecycle.",
+          "evidence": []
         }
       ],
       "path": "docs/en/use-xcsh/interactive-tui.mdx",

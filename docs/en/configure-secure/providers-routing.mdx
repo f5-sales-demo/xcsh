@@ -204,3 +204,11 @@ audit for the same gateway and credential. A receipt lasts seven days.
 **Chat only** models support conversation turns with tools disabled. Agent
 defaults, specialist roles, and automatic selection require the tool round
 trip. Run the audit again when a saved selector needs qualification.
+
+## Claude stream idle timeout
+
+Set `anthropic.streamIdleTimeoutMs` in your settings to control how long the
+Anthropic stream can go without receiving data. The default is `300000` (five
+minutes). Set it to `0` to disable the idle timeout. The separate first-event
+timeout still applies. xcsh reports a stalled stream and keeps the visible
+response received before the stall.

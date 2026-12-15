@@ -2,7 +2,6 @@ import { expect, test, vi } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getSupportedReasoningEfforts, ReasoningEffort } from "@f5-sales-demo/pi-ai";
 import { getAgentDir, hookFetch, setAgentDir } from "@f5-sales-demo/pi-utils";
 import { liteLLMGateway } from "../src/config/litellm-audit";
 import { ModelRegistry } from "../src/config/model-registry";
@@ -13,7 +12,7 @@ import { AuthStorage } from "../src/session/auth-storage";
 import { seedLiteLLMQualifications } from "./helpers/litellm-qualification";
 import { providerSelectorFixture } from "./helpers/provider-selector-fixture";
 
-test("new LiteLLM connection loads its seven model routes before browsing without changing assignments", async () => {
+test.each([false, true])("a saved LiteLLM connection honors model qualification (audited: %s)", async audited => {
 	initTheme();
 	const previousBaseUrl = Bun.env.LITELLM_BASE_URL;
 	const previousApiKey = Bun.env.LITELLM_API_KEY;
@@ -24,11 +23,13 @@ test("new LiteLLM connection loads its seven model routes before browsing withou
 	setAgentDir(dir);
 	const auth = await AuthStorage.create(join(dir, "auth.db"));
 	const fixture = providerSelectorFixture();
-	seedLiteLLMQualifications(
-		dir,
-		liteLLMGateway("http://gateway.example.test/v1", "synthetic-uat-key"),
-		fixture.models.map(model => model.id),
-	);
+	if (audited) {
+		seedLiteLLMQualifications(
+			dir,
+			liteLLMGateway("http://gateway.example.test/v1", "synthetic-uat-key"),
+			fixture.models.map(model => model.id),
+		);
+	}
 	const configPath = join(dir, "config.yml");
 	const config = "modelRoles:\n  default: litellm/gpt-5.6-terra:medium\n  smol: litellm/gpt-5.6-luna:low\n";
 	writeFileSync(configPath, config);
@@ -99,20 +100,24 @@ test("new LiteLLM connection loads its seven model routes before browsing withou
 		expect(connected).toContain("Provider connected");
 		expect(connected).toContain("Done");
 		expect(registry.getConfiguredProviderIds().has("litellm")).toBe(true);
-		for (const model of fixture.models) expect(registry.find(model.provider, model.id)).toBeDefined();
-		for (const id of ["gpt-5.6-terra", "gpt-5.6-luna"]) {
-			expect(getSupportedReasoningEfforts(registry.find("litellm", id)!)).toContain(ReasoningEffort.Low);
-			expect(getSupportedReasoningEfforts(registry.find("litellm", id)!)).toContain(ReasoningEffort.Medium);
+		expect(registry.getLiteLLMCatalogCount()).toBe(fixture.models.length);
+		if (audited) {
+			expect(connected).toContain("Browse models");
+			for (const model of fixture.models) expect(registry.find(model.provider, model.id)).toBeDefined();
+			if (connected.includes("Use recommended model")) active!.handleInput?.("\x1b[B");
+			active!.handleInput?.("\r");
+			await Bun.sleep(0);
+			const rendered = Bun.stripANSI(active!.render(100).join("\n"));
+			expect(rendered).toContain("LiteLLM");
+			expect(rendered).toContain("Opus");
+			expect(rendered).toContain("gpt-5.6");
+			active!.handleInput?.("\x1b");
+		} else {
+			expect(connected).toContain("xcsh models audit --provider litellm");
+			expect(connected).not.toContain("Browse models");
+			for (const model of fixture.models) expect(registry.find(model.provider, model.id)).toBeUndefined();
+			active!.handleInput?.("\r");
 		}
-		if (Bun.stripANSI(active!.render(100).join("\n")).includes("Use recommended model"))
-			active!.handleInput?.("\x1b[B");
-		active!.handleInput?.("\r");
-		await Bun.sleep(0);
-		const rendered = Bun.stripANSI(active!.render(100).join("\n"));
-		expect(rendered).toContain("LiteLLM");
-		expect(rendered).toContain("Opus");
-		expect(rendered).toContain("gpt-5.6");
-		active!.handleInput?.("\x1b");
 		await Bun.sleep(0);
 		expect(readFileSync(configPath, "utf8")).toBe(config);
 		expect(setModel).not.toHaveBeenCalled();

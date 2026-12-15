@@ -430,9 +430,11 @@ async function runLoop(
 					await logger.ttftAttr("ttft.sync-context", () => config.syncContextBeforeModelCall!(currentContext));
 				}
 
+				const hostedVideo = config.responseMedia?.some(({ file }) => file.type === "video/mp4");
 				const chatOnly = config.model.litellmAudit?.capability === "chat";
-				if (chatOnly) currentContext.tools = [];
-				const selectedToolChoice = chatOnly
+				const toolsDisabled = hostedVideo || chatOnly;
+				if (toolsDisabled) currentContext.tools = [];
+				const selectedToolChoice = toolsDisabled
 					? undefined
 					: recoveryToolChoice
 						? recoveryToolChoice.value
@@ -547,10 +549,12 @@ async function runLoop(
 							: { type: "message_end", message },
 					);
 				}
-				if (chatOnly && message.content.some(block => block.type === "toolCall")) {
+				if (toolsDisabled && message.content.some(block => block.type === "toolCall")) {
 					message.content = message.content.filter(block => block.type === "text");
 					message.stopReason = "error";
-					message.errorMessage = "This Chat only route returned an unexpected tool call.";
+					message.errorMessage = hostedVideo
+						? "Hosted video turns cannot call client tools."
+						: "This Chat only route returned an unexpected tool call.";
 					message.providerPayload = undefined;
 					message.recoveryFailure = undefined;
 				}
@@ -708,6 +712,7 @@ async function runLoop(
 				// Check for tool calls
 				const toolCalls = message.content.filter(c => c.type === "toolCall");
 				hasMoreToolCalls = toolCalls.length > 0 || Boolean(live?.accepted.length);
+				if (!hasMoreToolCalls) config.responseMedia = undefined;
 
 				const toolResults = dispatchedResults;
 
