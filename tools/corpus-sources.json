@@ -33,68 +33,68 @@
 	},
 	"provider": {
 		"repository": "f5-sales-demo/terraform-provider-xcsh",
-		"tag": "v15.17.20",
-		"commit": "8394daeca2f47ccfd86df786aae68918b47c2ebc",
+		"tag": "v15.17.21",
+		"commit": "d4874db521d2c0483f05213a5e1bb4a48f91ed7b",
 		"acceptance": "immutable",
 		"assets": {
-			"terraform-provider-xcsh_15.17.20_darwin_amd64.zip": {
-				"sha256": "40c6dabe95c21b86d243b4491d30f04c761025c181456198e680bd74475b0f5a",
-				"size_bytes": 25539089
+			"terraform-provider-xcsh_15.17.21_darwin_amd64.zip": {
+				"sha256": "7716de2eb2c862ac339584a2b8a3882685f70e75d6405df22107e2ebc2b4600f",
+				"size_bytes": 25539092
 			},
-			"terraform-provider-xcsh_15.17.20_darwin_arm64.zip": {
-				"sha256": "c9765e765239079ea85d61f52cdc6e3716ffd1a50d49ef115d3c89319a9b43ac",
-				"size_bytes": 23529612
+			"terraform-provider-xcsh_15.17.21_darwin_arm64.zip": {
+				"sha256": "2b54105eee222d7cef534dd59543c79c39a375af57492b35ad61ff3870f03dc6",
+				"size_bytes": 23529607
 			},
-			"terraform-provider-xcsh_15.17.20_freebsd_386.zip": {
-				"sha256": "702159b3692b3c940650a215270fab56695e525a210b41ae93a4bc7448ccc439",
-				"size_bytes": 21619144
+			"terraform-provider-xcsh_15.17.21_freebsd_386.zip": {
+				"sha256": "9568cf8910ee923373cb52fe8281e14d8d5fdb766b6b38f365f623c8661462af",
+				"size_bytes": 21619140
 			},
-			"terraform-provider-xcsh_15.17.20_freebsd_amd64.zip": {
-				"sha256": "8ef41342d1656b1f72896186c28d2b175323c1ad4074b2b05061079bf6eee164",
-				"size_bytes": 25188075
+			"terraform-provider-xcsh_15.17.21_freebsd_amd64.zip": {
+				"sha256": "b92ff09ddbce8000292d17c3ee833ca4f6f67c580f2572e5aa32f1df888a8f9f",
+				"size_bytes": 25188090
 			},
-			"terraform-provider-xcsh_15.17.20_linux_386.zip": {
-				"sha256": "3f6ad3d9dfcb4dcd52391f78a70d179140082169633616334e4289ff51a4a395",
-				"size_bytes": 21665498
+			"terraform-provider-xcsh_15.17.21_linux_386.zip": {
+				"sha256": "5265a5025d9cfbcd7d219757ffec8dba86eec93c9ac789f9b9b27167bd7ada98",
+				"size_bytes": 21665493
 			},
-			"terraform-provider-xcsh_15.17.20_linux_amd64.zip": {
-				"sha256": "a77de2f87521156b6237730ea4951d1f5f845d8bd69543371e119ac19d8a89e6",
+			"terraform-provider-xcsh_15.17.21_linux_amd64.zip": {
+				"sha256": "16301f8cd33b9dc797ac6b90e267d11cee9a4d082417ce36332c85db236ea896",
 				"size_bytes": 25223569
 			},
-			"terraform-provider-xcsh_15.17.20_linux_arm.zip": {
-				"sha256": "2dc550b3a7e39d6f917fe2fb4da8e7fbdbda4e259957a3ab2638c75e5db5b791",
-				"size_bytes": 24366106
+			"terraform-provider-xcsh_15.17.21_linux_arm.zip": {
+				"sha256": "d46dc984d9a9b157d15f5a93486a5813aa4963037e606572fc111efda5418901",
+				"size_bytes": 24366104
 			},
-			"terraform-provider-xcsh_15.17.20_linux_arm64.zip": {
-				"sha256": "58e8544a5aac6d81a113e98dfed0f610f5d55ada0ccd6a39f8960ef6463aa6c2",
-				"size_bytes": 21964789
+			"terraform-provider-xcsh_15.17.21_linux_arm64.zip": {
+				"sha256": "c066fc955c13c08f227647f230c0f9df99ee5eea11c37551434a7f2a19d63ec3",
+				"size_bytes": 21964786
 			},
-			"terraform-provider-xcsh_15.17.20_manifest.json": {
+			"terraform-provider-xcsh_15.17.21_manifest.json": {
 				"sha256": "95513584b227b9c7923e641aae986935821077b1eb4116845b5312ac412bbc72",
 				"size_bytes": 101
 			},
-			"terraform-provider-xcsh_15.17.20_SHA256SUMS": {
-				"sha256": "ea1a14bef42f72de9b7333ef5a95b7406a893f29836858c6407737a9987ae905",
+			"terraform-provider-xcsh_15.17.21_SHA256SUMS": {
+				"sha256": "4c05393a148dc1daf83707cc93225044b0846328211d89269a79cc5c849dd410",
 				"size_bytes": 1265
 			},
-			"terraform-provider-xcsh_15.17.20_SHA256SUMS.sig": {
-				"sha256": "228dd2da2747627b4acbbcccd8346c63da2001c489b28ca578f27193701e7ae3",
+			"terraform-provider-xcsh_15.17.21_SHA256SUMS.sig": {
+				"sha256": "c5ba4917835f8e10ebdf651d8247c6b185a9116e31bc1c444b6a4edc85e5ee88",
 				"size_bytes": 566
 			},
-			"terraform-provider-xcsh_15.17.20_windows_386.zip": {
-				"sha256": "921fb95232bc78f85ec5dc8510064e5d5d60c9731c3e2c60a143a42b41acaa97",
-				"size_bytes": 23245723
+			"terraform-provider-xcsh_15.17.21_windows_386.zip": {
+				"sha256": "65c769ceba48b845e71840610dff79459e352910e5ee97847f9ade0a5596a376",
+				"size_bytes": 23245721
 			},
-			"terraform-provider-xcsh_15.17.20_windows_amd64.zip": {
-				"sha256": "47905304439a0a618909a67849d78d15378d65bcc4878e4d0b9b4b1b7967d00e",
-				"size_bytes": 25592760
+			"terraform-provider-xcsh_15.17.21_windows_amd64.zip": {
+				"sha256": "36d703039548d07e0b24bb536ec261d173b43cc35800129d2eb21cc0adca2805",
+				"size_bytes": 25592756
 			}
 		}
 	},
 	"terraform": {
 		"repository": "f5-sales-demo/terraform-provider-xcsh",
-		"tag": "documentation-v15.17.20",
-		"commit": "8394daeca2f47ccfd86df786aae68918b47c2ebc",
+		"tag": "documentation-v15.17.21",
+		"commit": "d4874db521d2c0483f05213a5e1bb4a48f91ed7b",
 		"acceptance": "immutable",
 		"assets": {
 			"canonical-documentation.tar.gz": {
@@ -102,15 +102,15 @@
 				"size_bytes": 46322493
 			},
 			"canonical-manifest.json": {
-				"sha256": "793a95513840d5a2e630abb58fb4152e2371eaf2e69abce58915acf14391b44d",
+				"sha256": "89bfe5a0614911dcb51bf4d829f3e5bc0e979b528bc65885248ddbf036926eb1",
 				"size_bytes": 7565729
 			},
 			"manifest.json": {
-				"sha256": "be1b12db61d7ba94958e320c685f6eba16498281b6846188105872c731f02d68",
+				"sha256": "ca9cae2809700056ab21b01194be12c76b7033b3259cf1fb6daca08676aeac92",
 				"size_bytes": 70478861
 			},
 			"publication.json": {
-				"sha256": "9351b660615c724335929ca9f143551a1b8e30a8aa01ac081aeadcc015118c51",
+				"sha256": "9ddd4b550688ac8373771eebf842121d294b4aa52a4f5dd7ebbbaec296257063",
 				"size_bytes": 1382
 			},
 			"registry-documentation.tar.gz": {
@@ -118,7 +118,7 @@
 				"size_bytes": 9982254
 			},
 			"registry-manifest.json": {
-				"sha256": "aecb70ba64a15c3c465ec85db0207b55c6c24fcbdd8a3dcea4b609b312befb59",
+				"sha256": "0c7a462848cbfd88b9e5c13c80988ddebf302d95a65ee5002f99250edbfb7ee7",
 				"size_bytes": 237499
 			},
 			"registry-projection-manifest.json": {
@@ -126,7 +126,7 @@
 				"size_bytes": 276722
 			},
 			"SHA256SUMS": {
-				"sha256": "cb5d50c4e1f02ba8671db491b57c40e9267f9c2fa0570d6358dbc8d9b60e6408",
+				"sha256": "be33ac2242a9e183e305bbd8f40a82a0a00022be14de6d013abc404ee02275c7",
 				"size_bytes": 723
 			},
 			"terraform-docs.tar.gz": {
