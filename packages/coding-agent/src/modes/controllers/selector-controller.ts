@@ -826,34 +826,26 @@ export class SelectorController {
 		onCancel?: () => void;
 	}): void {
 		this.showSelector(done => {
+			const session = this.ctx.session;
+			const sessionId = session.sessionId;
+			const isSelectedSession = () => this.ctx.session === session && session.sessionId === sessionId;
 			const selector = new ModelSelectorComponent(
 				this.ctx.ui,
-				this.ctx.session.model,
+				session.model,
 				this.ctx.settings,
-				this.ctx.session.modelRegistry,
-				this.ctx.session.scopedModels,
+				session.modelRegistry,
+				session.scopedModels,
 				async selection => {
-					const sessionId = this.ctx.sessionManager?.getSessionId?.() ?? this.ctx.session.sessionId ?? "current";
-					const proposal = prepareModelSelection(this.ctx.session, selection, sessionId);
-					if (!proposal) throw new Error(`Model is no longer available: ${selection.selector}`);
-					if (proposal.review.changes.length === 0) {
+					if (this.ctx.session !== session) {
+						throw new Error("The conversation changed. Reopen the model picker to apply a selection.");
+					}
+					const prepared = prepareModelSelection(session, selection, sessionId);
+					if (!prepared) throw new Error(`Model is no longer available: ${selection.selector}`);
+					if (!prepared.hasChanges) {
 						this.ctx.showStatus(`${selection.selector} is already applied at this scope. Nothing changed.`);
 						return false;
 					}
-					const outcome = await runReviewedAction(this.ctx, "model selection", {
-						review: proposal.review,
-						resolve: async () => prepareModelSelection(this.ctx.session, selection, sessionId),
-						execute: target => applyModelSelection(this.ctx.session, target),
-					});
-					if (outcome === "busy") {
-						this.ctx.showWarning("Another reviewed action is already active.");
-						return false;
-					}
-					if (outcome !== "succeeded") {
-						if (outcome === "unresolved")
-							this.ctx.showError("Model selection is unresolved. Review the action again to retry.");
-						return false;
-					}
+					await applyModelSelection(session, prepared.target, isSelectedSession);
 					this.ctx.statusLine.invalidate();
 					this.ctx.updateEditorBorderColor();
 					const scope =
@@ -878,7 +870,7 @@ export class SelectorController {
 				},
 				{
 					...options,
-					currentThinkingLevel: this.ctx.session.thinkingLevel,
+					currentThinkingLevel: session.thinkingLevel,
 					onLogin: () => {
 						const context = selector.getNavigationContext();
 						selector.dispose();
