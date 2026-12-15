@@ -31,6 +31,7 @@ import { XCSHApiClient } from "./xcsh-api-client";
 import {
 	DELEGATED_PROFILE_VERSION,
 	type DelegatedTenant,
+	DIRECT_PROFILE_VERSION,
 	delegatedApiBase,
 	delegatedRestoreIdentity,
 	isDelegatedTenant,
@@ -92,7 +93,6 @@ export function contextDirectoryLabel(unreadable: readonly ContextTarget["source
 	return unreadable[0] === "local" ? "project contexts" : "global contexts";
 }
 
-const DIRECT_SCHEMA_VERSION = 1;
 export const CURRENT_SCHEMA_VERSION = DELEGATED_PROFILE_VERSION;
 
 export const CURRENT_EXPORT_VERSION = 1;
@@ -1082,7 +1082,7 @@ export class ContextService {
 			...context,
 			// Store the endpoint as origin only; callers append `/api/...` paths.
 			apiUrl: normalizeApiUrl(context.apiUrl),
-			version: context.delegatedTenant ? CURRENT_SCHEMA_VERSION : DIRECT_SCHEMA_VERSION,
+			version: context.delegatedTenant ? CURRENT_SCHEMA_VERSION : DIRECT_PROFILE_VERSION,
 			metadata: { createdAt: new Date().toISOString() },
 		};
 		if (data.delegatedTenant && !this.#validateContextShape(data, data.name))
@@ -1312,7 +1312,7 @@ export class ContextService {
 				const oldBinding = wasExisting ? this.#inlineScimBinding(filePath) : undefined;
 				const payload: XCSHContext = {
 					...context,
-					version: context.version ?? DIRECT_SCHEMA_VERSION,
+					version: context.version ?? DIRECT_PROFILE_VERSION,
 					metadata: context.metadata ?? { createdAt: new Date().toISOString() },
 				};
 				this.#atomicWrite(filePath, JSON.stringify(payload, null, 2));

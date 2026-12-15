@@ -5,6 +5,7 @@ import type { TokenValidationResult, XCSHContext } from "../../services/xcsh-con
 import {
 	DELEGATED_PROFILE_VERSION,
 	type DelegatedTenant,
+	DIRECT_PROFILE_VERSION,
 	discoverManagedTenants,
 	type ManagedTenantPage,
 	validateDelegatedNamespaces,
@@ -110,6 +111,8 @@ type WizardStep =
 	| "token"
 	| "name"
 	| "validating"
+	| "discovering"
+	| "tenantScope"
 	| "managedTenant"
 	| "namespace"
 	| "username"
@@ -142,7 +145,8 @@ export function buildWizardContext(state: WizardState): XCSHContext {
 		apiUrl: state.url,
 		apiToken: state.token,
 		defaultNamespace: state.namespace,
-		...(state.delegatedTenant ? { delegatedTenant: state.delegatedTenant, version: DELEGATED_PROFILE_VERSION } : {}),
+		version: state.delegatedTenant ? DELEGATED_PROFILE_VERSION : DIRECT_PROFILE_VERSION,
+		...(state.delegatedTenant ? { delegatedTenant: state.delegatedTenant } : {}),
 	};
 	const env: Record<string, string> = {};
 	if (state.username) env[XCSH_USERNAME] = state.username;
@@ -171,6 +175,7 @@ export class ContextAddWizard extends Container {
 	#managedLoad?: AbortController;
 	#managedTimer?: ReturnType<typeof setTimeout>;
 	#managedPage?: ManagedTenantPage;
+	#firstManagedPage?: Extract<ManagedTenantPage, { kind: "available" }>;
 	#managedCursors: (string | undefined)[] = [undefined];
 	#managedError = "";
 	#verifyingManaged = false;
@@ -234,7 +239,10 @@ export class ContextAddWizard extends Container {
 		this.#pageOffset = Math.max(0, Math.min(this.#pageOffset, Math.max(0, body.length - this.#pageCapacity)));
 		const visibleBody = body.slice(this.#pageOffset, this.#pageOffset + this.#pageCapacity);
 		const managed = this.#currentStep === "managedTenant";
-		const pending = this.#saving || (this.#currentStep === "validating" && !this.#validationFailed);
+		const pending =
+			this.#saving ||
+			(this.#currentStep === "validating" && !this.#validationFailed) ||
+			(this.#currentStep === "discovering" && !this.#managedPage);
 		const footer = pending
 			? []
 			: [
@@ -287,8 +295,13 @@ export class ContextAddWizard extends Container {
 			case "validating":
 				this.#renderValidatingStep();
 				break;
+			case "discovering":
 			case "managedTenant":
 				this.#renderManagedStep();
+				break;
+			case "tenantScope":
+				this.#contentContainer.addChild(new Text("Choose profile tenant", 0, 0));
+				this.#renderOptions(["Use operating tenant", "Choose managed tenant"]);
 				break;
 			case "namespace":
 				this.#renderNamespaceStep();
@@ -370,6 +383,8 @@ export class ContextAddWizard extends Container {
 	async #runValidation(): Promise<void> {
 		if (this.#validationInFlight || this.#closed) return;
 		this.#validationInFlight = true;
+		this.#managedPage = undefined;
+		this.#firstManagedPage = undefined;
 		try {
 			const { ContextService } = await import("../../services/xcsh-context");
 			const service = await ContextService.getOrInit();
@@ -389,7 +404,10 @@ export class ContextAddWizard extends Container {
 					this.#showNamespaces(result.namespaces ?? [], retained);
 				} else {
 					this.#directNamespaces = result.namespaces ?? [];
-					this.#openManagedPicker();
+					this.#managedSearch.setValue("");
+					this.#managedCursors = [undefined];
+					this.#currentStep = "discovering";
+					void this.#loadManagedPage();
 				}
 				return;
 			}
@@ -438,33 +456,41 @@ export class ContextAddWizard extends Container {
 
 	async #loadManagedPage(): Promise<void> {
 		this.#stopManagedRequest();
+		const search = this.#managedSearch.getValue().trim();
+		const cursor = this.#managedCursors.at(-1);
+		this.#managedError = "";
+		this.#selectedIndex = 0;
+		if (!search && !cursor && this.#firstManagedPage) {
+			this.#managedPage = this.#firstManagedPage;
+			this.#renderStep();
+			this.#requestRender();
+			return;
+		}
+
 		const controller = new AbortController();
 		this.#managedLoad = controller;
 		this.#managedPage = undefined;
-		this.#managedError = "";
-		this.#selectedIndex = 0;
 		this.#renderStep();
 		this.#requestRender();
-		const search = this.#managedSearch.getValue().trim();
 		const result = await discoverManagedTenants(
 			this.#state.url,
 			this.#state.token,
 			search,
-			this.#managedCursors.at(-1),
+			cursor,
 			controller.signal,
 		);
 		if (this.#managedLoad !== controller || this.#closed) return;
 		this.#managedPage = result;
-		if (
-			result.kind === "available" &&
-			!result.tenants.length &&
-			!result.next &&
-			!search &&
-			this.#managedCursors.length === 1 &&
-			!this.#initial?.delegatedTenant
-		) {
-			this.#showNamespaces(this.#directNamespaces);
-			return;
+		if (this.#currentStep === "discovering" && result.kind === "available") {
+			if (result.tenants.length || result.next) this.#firstManagedPage = result;
+			if (this.#initial?.delegatedTenant) {
+				this.#currentStep = "managedTenant";
+			} else if (this.#firstManagedPage) {
+				this.#currentStep = "tenantScope";
+			} else {
+				this.#showNamespaces(this.#directNamespaces);
+				return;
+			}
 		}
 		this.#renderStep();
 		this.#requestRender();
@@ -566,6 +592,14 @@ export class ContextAddWizard extends Container {
 	#showNamespaces(namespaces: string[], tenant?: DelegatedTenant): void {
 		this.#stopManagedRequest();
 		this.#managedError = "";
+		const initial = this.#initial;
+		this.#state.namespace =
+			initial?.apiUrl === this.#state.url &&
+			initial.delegatedTenant?.routeName === tenant?.routeName &&
+			initial.delegatedTenant?.tenantId === tenant?.tenantId
+				? initial.defaultNamespace
+				: "default";
+		delete this.#drafts.namespace;
 		this.#state.delegatedTenant = tenant;
 		this.#namespaces = namespaces.filter(name => !/[\p{Cc}]/u.test(name));
 		this.#selectedIndex = Math.max(0, this.#namespaces.indexOf(this.#state.namespace));
@@ -600,7 +634,7 @@ export class ContextAddWizard extends Container {
 
 		// Summary table
 		this.#contentContainer.addChild(new Text(`Name: ${theme.fg("contentAccent", this.#state.name)}`, 0, 0));
-		this.#contentContainer.addChild(new Text(`URL: ${this.#state.url}`, 0, 0));
+		this.#contentContainer.addChild(new Text(`Operating tenant: ${this.#state.url}`, 0, 0));
 		if (this.#state.delegatedTenant)
 			this.#contentContainer.addChild(new Text(`Managed tenant: ${this.#state.delegatedTenant.routeName}`, 0, 0));
 		const masked = "••••";
@@ -830,6 +864,11 @@ export class ContextAddWizard extends Container {
 				}
 				return;
 			}
+			case "tenantScope":
+				if (this.#selectedIndex === 0) this.#showNamespaces(this.#directNamespaces);
+				else this.#openManagedPicker();
+				return;
+			case "discovering":
 			case "managedTenant":
 				this.#managedOptions()[this.#selectedIndex]?.select();
 				return;
@@ -888,6 +927,9 @@ export class ContextAddWizard extends Container {
 
 	#getMaxIndexForCurrentStep(): number {
 		switch (this.#currentStep) {
+			case "tenantScope":
+				return 1;
+			case "discovering":
 			case "managedTenant":
 				return Math.max(0, this.#managedOptions().length - 1);
 			case "namespace":
@@ -913,17 +955,32 @@ export class ContextAddWizard extends Container {
 			case "name":
 				this.#currentStep = "token";
 				break;
+			case "discovering":
+			case "tenantScope":
+				this.#stopManagedRequest();
+				this.#currentStep = "name";
+				break;
 			case "managedTenant":
 				this.#stopManagedRequest();
 				this.#managedError = "";
-				this.#currentStep = "name";
+				if (this.#firstManagedPage && !this.#initial?.delegatedTenant) {
+					this.#currentStep = "tenantScope";
+					this.#selectedIndex = 1;
+				} else {
+					this.#currentStep = "name";
+				}
 				break;
 			case "namespace":
-				if (this.#managedPage?.kind === "available" && this.#state.delegatedTenant) {
+				if (this.#firstManagedPage && !this.#initial?.delegatedTenant) {
+					this.#currentStep = "tenantScope";
+					this.#selectedIndex = this.#state.delegatedTenant ? 1 : 0;
+				} else if (this.#managedPage?.kind === "available" && this.#state.delegatedTenant) {
 					this.#currentStep = "managedTenant";
-					break;
+				} else if (this.#managedPage?.kind === "unavailable" && !this.#initial?.delegatedTenant) {
+					this.#currentStep = "discovering";
+				} else {
+					this.#currentStep = "name";
 				}
-				this.#currentStep = "name";
 				break;
 			case "username":
 				this.#currentStep = "confirm";
@@ -933,6 +990,7 @@ export class ContextAddWizard extends Container {
 				break;
 			case "confirm":
 				this.#currentStep = "namespace";
+				this.#selectedIndex = Math.max(0, this.#namespaces.indexOf(this.#state.namespace));
 				break;
 		}
 
