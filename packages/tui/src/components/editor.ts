@@ -1,6 +1,8 @@
 import { $flag, logger } from "@f5-sales-demo/pi-utils";
 import {
+	type AutocompleteItem,
 	type AutocompleteProvider,
+	type AutocompleteSuggestions,
 	type CombinedAutocompleteProvider,
 	getFileMentionAtCursor,
 	isDirectoryCompletionValue,
@@ -24,9 +26,6 @@ import {
 } from "../utils";
 import { SelectList, type SelectListLayoutOptions, type SelectListTheme } from "./select-list";
 
-const SLASH_COMMAND_SELECT_LIST_LAYOUT: SelectListLayoutOptions = {
-	presentation: "slash-commands",
-};
 const FILE_MENTION_SELECT_LIST_LAYOUT: SelectListLayoutOptions = { presentation: "file-suggestions" };
 const DEFAULT_AUTOCOMPLETE_LAYOUT: SelectListLayoutOptions = { presentation: "compact-with-selected-detail" };
 
@@ -387,6 +386,7 @@ export class Editor implements Component, Focusable {
 	#autocompleteList?: SelectList;
 	#autocompleteState: "regular" | "force" | null = null;
 	#autocompletePrefix: string = "";
+	#explicitAutocompleteSelection = false;
 	#autocompleteRequestId: number = 0;
 	#fileMention?: FileMentionCompletion;
 	#autocompleteMaxVisible: number = 8;
@@ -1137,7 +1137,12 @@ export class Editor implements Component, Focusable {
 			return;
 		}
 
+		const slashMenu = this.isShowingSlashCommandMenu();
+		const emacsUp = slashMenu && matchesKey(data, "ctrl+p");
+		const emacsDown = slashMenu && matchesKey(data, "ctrl+n");
 		const autocompleteNavigation =
+			emacsUp ||
+			emacsDown ||
 			kb.matches(data, "tui.select.up") ||
 			kb.matches(data, "tui.select.down") ||
 			kb.matches(data, "tui.select.pageUp") ||
@@ -1161,13 +1166,23 @@ export class Editor implements Component, Focusable {
 		if (this.#autocompleteState && this.#autocompleteList) {
 			if (autocompleteNavigation || autocompleteSubmit || autocompleteTab) {
 				if (autocompleteNavigation) {
-					this.#autocompleteList.handleInput(data);
+					if (emacsUp || emacsDown) this.#autocompleteList.moveSelectionWrapped(emacsUp ? -1 : 1);
+					else this.#autocompleteList.handleInput(data);
+					this.#explicitAutocompleteSelection = true;
 					this.onAutocompleteUpdate?.();
 					return;
 				}
 
 				// If Tab was pressed, always apply the selection
 				if (autocompleteTab) {
+					const line = this.#state.lines[this.#state.cursorLine] ?? "";
+					if (
+						this.#autocompletePrefix.startsWith("/") &&
+						line.slice(0, this.#state.cursorCol) !== this.#autocompletePrefix
+					) {
+						void this.#updateAutocomplete();
+						return;
+					}
 					const selected = this.#autocompleteList.getSelectedItem();
 					if (selected && this.#autocompleteProvider) {
 						const shouldChainAutocomplete =
@@ -1209,7 +1224,9 @@ export class Editor implements Component, Focusable {
 						this.#cancelAutocomplete();
 					} else {
 						const selected = this.#autocompleteList.getSelectedItem();
-						if (selected && this.#autocompleteProvider) {
+						const defaultEnter = this.#explicitAutocompleteSelection ? undefined : selected?.unselectedEnter;
+						if (defaultEnter === "wait") return;
+						if (defaultEnter !== "submit-typed" && selected && this.#autocompleteProvider) {
 							const result = this.#autocompleteProvider.applyCompletion(
 								this.#state.lines,
 								this.#state.cursorLine,
@@ -2866,8 +2883,28 @@ export class Editor implements Component, Focusable {
 	}
 
 	// Autocomplete methods
+	#refreshSlashNameSuggestions(): boolean {
+		const provider = this.#autocompleteProvider;
+		if (!provider?.getSlashNameSuggestions || this.#state.cursorLine !== 0) return false;
+		const line = this.#state.lines[0] ?? "";
+		const prefix = line.slice(0, this.#state.cursorCol);
+		if (!prefix.startsWith("/") || /\s/.test(prefix)) return false;
+		++this.#autocompleteRequestId;
+		this.#setRegularSuggestions(provider.getSlashNameSuggestions(prefix));
+		return true;
+	}
+
+	#setRegularSuggestions(suggestions: AutocompleteSuggestions | null): void {
+		if (suggestions?.items.length) {
+			this.#autocompletePrefix = suggestions.prefix;
+			this.#autocompleteList = this.#createAutocompleteList(suggestions.prefix, suggestions.items);
+			this.#autocompleteState = "regular";
+		} else this.#cancelAutocomplete();
+		this.onAutocompleteUpdate?.();
+	}
+
 	async #tryTriggerAutocomplete(explicitTab: boolean = false): Promise<void> {
-		if (!this.#autocompleteProvider) return;
+		if (!this.#autocompleteProvider || this.#refreshSlashNameSuggestions()) return;
 		const { lines, cursorLine, cursorCol } = this.#state;
 		if (getFileMentionAtCursor(lines[cursorLine] ?? "", cursorCol)) {
 			this.#refreshFileMention(explicitTab);
@@ -2893,24 +2930,15 @@ export class Editor implements Component, Focusable {
 		);
 		if (requestId !== this.#autocompleteRequestId) return;
 
-		if (suggestions && suggestions.items.length > 0) {
-			this.#autocompletePrefix = suggestions.prefix;
-			this.#autocompleteList = this.#createAutocompleteList(suggestions.prefix, suggestions.items);
-			this.#autocompleteState = "regular";
-			this.onAutocompleteUpdate?.();
-		} else {
-			this.#cancelAutocomplete();
-			this.onAutocompleteUpdate?.();
-		}
+		this.#setRegularSuggestions(suggestions);
 	}
-	#createAutocompleteList(
-		prefix: string,
-		items: Array<{ value: string; label: string; description?: string }>,
-	): SelectList {
-		const layout = prefix.startsWith("@")
+
+	#createAutocompleteList(prefix: string, items: AutocompleteItem[]): SelectList {
+		this.#explicitAutocompleteSelection = false;
+		const layout: SelectListLayoutOptions = prefix.startsWith("@")
 			? FILE_MENTION_SELECT_LIST_LAYOUT
 			: prefix.startsWith("/")
-				? SLASH_COMMAND_SELECT_LIST_LAYOUT
+				? { presentation: "slash-commands", matchPrefix: prefix }
 				: DEFAULT_AUTOCOMPLETE_LAYOUT;
 		return new SelectList(items, this.#autocompleteMaxVisible, this.#theme.selectList, layout);
 	}
@@ -3017,8 +3045,16 @@ https://github.com/EsotericSoftware/spine-runtimes/actions/runs/19536643416/job/
 		return this.#autocompleteState !== null;
 	}
 
+	isShowingSlashCommandMenu(): boolean {
+		return Boolean(
+			this.#autocompleteList &&
+				this.#autocompletePrefix.startsWith("/") &&
+				this.#isSlashCommandNameAutocompleteSelection(),
+		);
+	}
+
 	async #updateAutocomplete(): Promise<void> {
-		if (!this.#autocompleteState || !this.#autocompleteProvider) return;
+		if (!this.#autocompleteState || !this.#autocompleteProvider || this.#refreshSlashNameSuggestions()) return;
 
 		// In force mode, use forceFileAutocomplete to get suggestions
 		if (this.#autocompleteState === "force") {
@@ -3035,19 +3071,16 @@ https://github.com/EsotericSoftware/spine-runtimes/actions/runs/19536643416/job/
 		);
 		if (requestId !== this.#autocompleteRequestId) return;
 
-		if (suggestions && suggestions.items.length > 0) {
-			this.#autocompletePrefix = suggestions.prefix;
-			// Always create new SelectList to ensure update
-			this.#autocompleteList = this.#createAutocompleteList(suggestions.prefix, suggestions.items);
-			this.onAutocompleteUpdate?.();
-		} else {
-			this.#cancelAutocomplete();
-			this.onAutocompleteUpdate?.();
-		}
+		this.#setRegularSuggestions(suggestions);
 	}
 
 	#debouncedUpdateAutocomplete(): void {
 		if (this.#fileMention) return;
+		if (this.#autocompletePrefix.startsWith("/") || this.#isSlashCommandNameAutocompleteSelection()) {
+			this.#clearAutocompleteTimeout();
+			void this.#updateAutocomplete();
+			return;
+		}
 		if (this.#autocompleteTimeout) {
 			clearTimeout(this.#autocompleteTimeout);
 		}

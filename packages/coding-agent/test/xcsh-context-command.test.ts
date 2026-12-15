@@ -618,11 +618,11 @@ describe("/context slash command handler", () => {
 		expect(ctx.messages[0].text).toContain("Usage");
 	});
 
-	it("/context unknown shows not-found error with create suggestion (dispatch refactor)", async () => {
+	it("/context activate unknown shows a create suggestion", async () => {
 		ContextService.init(xcshConfigDir);
 
 		const ctx = createMockCtx();
-		await handleContextCommand({ name: "context", args: "banana", text: "/context banana" }, ctx);
+		await handleContextCommand({ name: "context", args: "activate banana", text: "/context activate banana" }, ctx);
 
 		expect(ctx.messages[0].type).toBe("error");
 		expect(ctx.messages[0].text).toContain("not found");
@@ -1170,7 +1170,7 @@ describe("/context slash command handler", () => {
 		expect(plain).toMatch(/overwrote/i);
 	});
 
-	it("/context <name> directly switches to a named context", async () => {
+	it("/context activate <name> switches to a named context", async () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		writeContext(xcshContextsDir, TEST_CONTEXT_2);
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
@@ -1180,7 +1180,7 @@ describe("/context slash command handler", () => {
 
 		const ctx = createMockCtx();
 		await handleContextCommand(
-			{ name: "context", args: TEST_CONTEXT_2.name, text: `/context ${TEST_CONTEXT_2.name}` },
+			{ name: "context", args: `activate ${TEST_CONTEXT_2.name}`, text: `/context activate ${TEST_CONTEXT_2.name}` },
 			ctx,
 		);
 
@@ -1188,7 +1188,7 @@ describe("/context slash command handler", () => {
 		expect(ctx.calls.invalidate).toBeGreaterThan(0);
 	});
 
-	it("/context <nonexistent> shows error with create suggestion", async () => {
+	it("/context activate <nonexistent> reports a missing profile", async () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
@@ -1196,15 +1196,17 @@ describe("/context slash command handler", () => {
 		await service.loadActive();
 
 		const ctx = createMockCtx();
-		await handleContextCommand({ name: "context", args: "nonexistent", text: "/context nonexistent" }, ctx);
+		await handleContextCommand(
+			{ name: "context", args: "activate nonexistent", text: "/context activate nonexistent" },
+			ctx,
+		);
 
 		expect(ctx.messages.length).toBe(1);
 		expect(ctx.messages[0].type).toBe("error");
 		expect(ctx.messages[0].text).toContain("not found");
-		expect(ctx.messages[0].text).toContain("/context create nonexistent");
 	});
 
-	it("/context - switches to previous context", async () => {
+	it("/context activate - switches to previous context", async () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		writeContext(xcshContextsDir, TEST_CONTEXT_2);
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
@@ -1214,14 +1216,14 @@ describe("/context slash command handler", () => {
 		await service.activate(TEST_CONTEXT_2.name);
 
 		const ctx = createMockCtx();
-		await handleContextCommand({ name: "context", args: "-", text: "/context -" }, ctx);
+		await handleContextCommand({ name: "context", args: "activate -", text: "/context activate -" }, ctx);
 
 		expect(ctx.messages).toEqual([]);
 		expect(service.getStatus().activeContextName).toBe(TEST_CONTEXT.name);
 		expect(ctx.calls.invalidate).toBeGreaterThan(0);
 	});
 
-	it("/context - with no previous shows error", async () => {
+	it("/context activate - with no previous shows error", async () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
@@ -1229,7 +1231,7 @@ describe("/context slash command handler", () => {
 		await service.loadActive();
 
 		const ctx = createMockCtx();
-		await handleContextCommand({ name: "context", args: "-", text: "/context -" }, ctx);
+		await handleContextCommand({ name: "context", args: "activate -", text: "/context activate -" }, ctx);
 
 		expect(ctx.messages.length).toBe(1);
 		expect(ctx.messages[0].type).toBe("error");
@@ -1270,7 +1272,7 @@ describe("/context slash command handler", () => {
 		expect(plain).toContain("production");
 	});
 
-	it("/context KEY=VALUE still sets env vars (regression)", async () => {
+	it("/context env set KEY=VALUE saves env vars", async () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
@@ -1278,7 +1280,10 @@ describe("/context slash command handler", () => {
 		await service.loadActive();
 
 		const ctx = createMockCtx();
-		await handleContextCommand({ name: "context", args: "MY_VAR=hello", text: "/context MY_VAR=hello" }, ctx);
+		await handleContextCommand(
+			{ name: "context", args: "env set MY_VAR=hello", text: "/context env set MY_VAR=hello" },
+			ctx,
+		);
 
 		expect(ctx.messages.length).toBe(1);
 		expect(ctx.messages[0].type).toBe("status");
@@ -1313,8 +1318,8 @@ describe("/context slash command handler", () => {
 		});
 	});
 
-	describe("/context set reserved key enforcement", () => {
-		it("/context set XCSH_NAMESPACE=x shows rejection message", async () => {
+	describe("/context env set reserved key enforcement", () => {
+		it("/context env set XCSH_NAMESPACE=x shows rejection message", async () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT);
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
@@ -1323,7 +1328,7 @@ describe("/context slash command handler", () => {
 
 			const ctx = createMockCtx();
 			await handleContextCommand(
-				{ name: "context", args: "set XCSH_NAMESPACE=my-ns", text: "/context set XCSH_NAMESPACE=my-ns" },
+				{ name: "context", args: "env set XCSH_NAMESPACE=my-ns", text: "/context env set XCSH_NAMESPACE=my-ns" },
 				ctx,
 			);
 			expect(ctx.messages[0].type).toBe("error");
@@ -1331,7 +1336,7 @@ describe("/context slash command handler", () => {
 			expect(ctx.messages[0].text).toContain("/context namespace");
 		});
 
-		it("/context set with multiple reserved keys shows all violations in one error", async () => {
+		it("/context env set with multiple reserved keys shows all violations in one error", async () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT);
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
@@ -1342,8 +1347,8 @@ describe("/context slash command handler", () => {
 			await handleContextCommand(
 				{
 					name: "context",
-					args: "set XCSH_NAMESPACE=x XCSH_API_URL=y",
-					text: "/context set XCSH_NAMESPACE=x XCSH_API_URL=y",
+					args: "env set XCSH_NAMESPACE=x XCSH_API_URL=y",
+					text: "/context env set XCSH_NAMESPACE=x XCSH_API_URL=y",
 				},
 				ctx,
 			);

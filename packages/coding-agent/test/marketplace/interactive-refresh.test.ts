@@ -368,7 +368,7 @@ describe("interactive marketplace refresh surfaces", () => {
 					       });
 					     },
 					   };
-					   await executeBuiltinSlashCommand("/plugin install ${command === "slash-bare" ? "hello-plugin" : "hello-plugin@test-marketplace"}", { ctx, handleBackgroundCommand() {} });
+					   await executeBuiltinSlashCommand("/plugins install ${command === "slash-bare" ? "hello-plugin" : "hello-plugin@test-marketplace"}", { ctx, handleBackgroundCommand() {} });
 					   console.log(JSON.stringify(statuses));`;
 			const result = await runScript(code, home, source);
 			if (result.code !== 0) throw new Error(result.stderr || result.stdout);
@@ -394,7 +394,7 @@ describe("interactive marketplace refresh surfaces", () => {
 				   registerLocales(locales);
 				   const statuses = [];
 				   const ctx = { editor: { setText() {} }, sessionManager: { getCwd: () => process.cwd() }, showStatus: value => statuses.push(value) };
-				   await executeBuiltinSlashCommand("/plugin discover test-marketplace", { ctx, handleBackgroundCommand() {} });
+				   await executeBuiltinSlashCommand("/plugins discover test-marketplace", { ctx, handleBackgroundCommand() {} });
 				   if (!statuses.some(value => value.includes("hello-plugin@2.0.0"))) throw new Error(JSON.stringify(statuses));`
 					: `import { PluginDashboard } from "./src/modes/components/plugins/plugin-dashboard";
 				   const dashboard = await PluginDashboard.create(process.cwd(), 24, "discover");
@@ -450,7 +450,7 @@ describe("interactive marketplace refresh surfaces", () => {
 		expect(result.stderr).not.toContain("npm uninstall failed");
 	}, 60_000);
 
-	it("argument-free plugin commands route through the dashboard at the intended tab", async () => {
+	it("opens the dashboard and reports installed plugins through distinct commands", async () => {
 		const { home, source } = makeEnvironment();
 		const result = await runScript(
 			`import { registerLocales } from "@f5-sales-demo/pi-utils";
@@ -458,14 +458,14 @@ describe("interactive marketplace refresh surfaces", () => {
 			 import { executeBuiltinSlashCommand } from "./src/slash-commands/builtin-registry";
 			 registerLocales(locales);
 				 const opens = [];
-				 const ctx = { editor: { setText() {} }, showPluginDashboard(tab) { opens.push(tab ?? "all"); } };
+				 const reports = [];
+				 const ctx = { sessionManager: { getCwd: () => process.cwd() }, editor: { setText() {} },
+				   showPluginDashboard(tab) { opens.push(tab ?? "all"); }, showStatus(message) { reports.push(message); } };
 				 await executeBuiltinSlashCommand("/plugins", { ctx, handleBackgroundCommand() {} });
-				 await executeBuiltinSlashCommand("/marketplace", { ctx, handleBackgroundCommand() {} });
-				 await executeBuiltinSlashCommand("/plugin", { ctx, handleBackgroundCommand() {} });
-				 await executeBuiltinSlashCommand("/plugin list", { ctx, handleBackgroundCommand() {} });
-				 await executeBuiltinSlashCommand("/plugin install", { ctx, handleBackgroundCommand() {} });
-				 await executeBuiltinSlashCommand("/plugin uninstall", { ctx, handleBackgroundCommand() {} });
-				 if (JSON.stringify(opens) !== JSON.stringify(["all", "all", "all", "all", "all", "all"]))
+				 await executeBuiltinSlashCommand("/plugins list", { ctx, handleBackgroundCommand() {} });
+				 await executeBuiltinSlashCommand("/plugins install", { ctx, handleBackgroundCommand() {} });
+				 await executeBuiltinSlashCommand("/plugins uninstall", { ctx, handleBackgroundCommand() {} });
+				 if (JSON.stringify(opens) !== JSON.stringify(["all", "all", "all"]) || reports.length !== 1)
 				   throw new Error("dashboard routes were not used: " + JSON.stringify(opens));`,
 			home,
 			source,

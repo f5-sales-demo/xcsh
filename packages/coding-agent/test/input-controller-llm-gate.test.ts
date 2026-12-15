@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "bun:test";
+import { registerLocales } from "@f5-sales-demo/pi-utils";
+import { locales } from "../src/locales";
 import { InputController } from "../src/modes/controllers/input-controller";
 import type { InteractiveModeContext } from "../src/modes/types";
+
+registerLocales(locales);
 
 function createContext(opts: { hasProvider: boolean }) {
 	let editorText = "";
@@ -120,4 +124,87 @@ describe("InputController LLM readiness gate", () => {
 		expect(spies.showWarning).toHaveBeenCalledTimes(1);
 		expect(spies.prompt).not.toHaveBeenCalled();
 	});
+});
+
+const marketplaceRetirements = ["marketplace", "plugins"].flatMap(command =>
+	["add", "remove", "rm", "update"].map(
+		action => [`/${command} ${action} demo`, `/plugins marketplace ${action === "rm" ? "remove" : action}`] as const,
+	),
+);
+const environmentRetirements = [
+	...["set", "add"].map(action => [`/context ${action} PASSWORD=synthetic`, "/context env set KEY=VALUE"] as const),
+	...["unset", "remove", "clear"].map(action => [`/context ${action} PASSWORD`, "/context env unset KEY"] as const),
+	...["remove", "delete", "clear"].map(
+		action => [`/context env ${action} PASSWORD`, "/context env unset KEY"] as const,
+	),
+];
+
+it.each([
+	["/models", "/model"],
+	["/STATUS", "/extensions"],
+	["/bg", "/background"],
+	["/quit", "/exit"],
+	["/plugin", "/plugins"],
+	["/plugin setup demo", "/plugins setup"],
+	["/marketplace", "/plugins"],
+	...marketplaceRetirements,
+	["/plugins marketplace rm demo", "/plugins marketplace remove"],
+	["/plugins installed", "/plugins list"],
+	["/browser hidden", "/browser headless"],
+	["/browser show", "/browser visible"],
+	["/browser headful", "/browser visible"],
+	["/memory reset", "/memory clear"],
+	["/memory rebuild", "/memory enqueue"],
+	["/ssh rm demo", "/ssh remove"],
+	...environmentRetirements,
+	["/context env add PASSWORD=synthetic", "/context env set KEY=VALUE"],
+	["/context PASSWORD=synthetic", "/context env set KEY=VALUE"],
+	["/context env PASSWORD=synthetic", "/context env set KEY=VALUE"],
+	["/context demo", "/context activate NAME [--source local|global]"],
+	["/context -", "/context activate -"],
+	["/export --copy", "/dump"],
+	["/export clipboard", "/dump"],
+	["/export copy", "/dump"],
+])("routes retired syntax %s to local guidance for %s", async (input, replacement) => {
+	const { ctx, editor, spies } = createContext({ hasProvider: true });
+	const emitInput = vi.fn();
+	const recordSlashCommand = vi.fn();
+	Object.assign(ctx.session, { extensionRunner: { hasHandlers: () => true, emitInput } });
+	Object.assign(ctx, { historyStorage: { recordSlashCommand } });
+	const controller = new InputController(ctx);
+	controller.setupEditorSubmitHandler();
+	await editor.onSubmit?.(input);
+	expect(spies.showWarning).toHaveBeenLastCalledWith(`Use ${replacement}.`);
+	editor.setText(input);
+	await controller.handleFollowUp();
+	expect(spies.showWarning).toHaveBeenCalledTimes(2);
+	expect(spies.showWarning).toHaveBeenLastCalledWith(`Use ${replacement}.`);
+	expect(emitInput).not.toHaveBeenCalled();
+	expect(spies.onInputCallback).not.toHaveBeenCalled();
+	expect(spies.prompt).not.toHaveBeenCalled();
+	expect(recordSlashCommand).not.toHaveBeenCalled();
+	expect(editor.addToHistory).not.toHaveBeenCalled();
+});
+
+it("records the canonical command name once when opening a picker", async () => {
+	const { ctx, editor } = createContext({ hasProvider: true });
+	const recordSlashCommand = vi.fn();
+	const showModelSelector = vi.fn();
+	Object.assign(ctx, { historyStorage: { recordSlashCommand }, showModelSelector });
+	new InputController(ctx).setupEditorSubmitHandler();
+	await editor.onSubmit?.("/MODEL");
+	expect(showModelSelector).toHaveBeenCalledTimes(1);
+	expect(recordSlashCommand.mock.calls).toEqual([["model"]]);
+});
+
+it("keeps a built-in name reserved when an extension or template shares it", async () => {
+	const { ctx, editor, spies } = createContext({ hasProvider: true });
+	const emitInput = vi.fn();
+	Object.assign(ctx.session, { extensionRunner: { hasHandlers: () => true, emitInput } });
+	const controller = new InputController(ctx);
+	controller.setupEditorSubmitHandler();
+	await editor.onSubmit?.("/MODEL extra");
+	expect(spies.showWarning).toHaveBeenCalledWith("Use /model.");
+	expect(emitInput).not.toHaveBeenCalled();
+	expect(spies.onInputCallback).not.toHaveBeenCalled();
 });

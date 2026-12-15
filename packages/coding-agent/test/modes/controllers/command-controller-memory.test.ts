@@ -162,7 +162,7 @@ test("memory clear/reset review discloses global records and leaves data intact 
 				}),
 		} as unknown as InteractiveModeContext;
 		const controller = new CommandController(ctx);
-		for (const command of ["/memory clear", "/memory reset"]) {
+		for (const command of ["/memory clear"]) {
 			await controller.handleMemoryCommand(command);
 			expect((await inspectMemoryClear(root, cwd)).revision).toBe(before.revision);
 		}
@@ -265,10 +265,10 @@ test("enqueue/rebuild cancellation creates no database; confirmed request persis
 		} as unknown as InteractiveModeContext;
 		const controller = new CommandController(ctx);
 		await controller.handleMemoryCommand("/memory enqueue");
-		await controller.handleMemoryCommand("/memory rebuild");
+		await controller.handleMemoryCommand("/memory enqueue");
 		expect(await Bun.file(getAgentDbPath(root)).exists()).toBe(false);
 		confirm = true;
-		await controller.handleMemoryCommand("/memory rebuild");
+		await controller.handleMemoryCommand("/memory enqueue");
 		expect(ctx.showError).not.toHaveBeenCalled();
 		expect(inspectMemoryConsolidation(root, cwd).state).toContain("pending");
 		expect(inspectMemoryConsolidation(root, "/synthetic/other").state).toBe("No consolidation request");

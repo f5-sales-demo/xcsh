@@ -92,7 +92,7 @@ class Terminal {
 	}
 	async close(): Promise<void> {
 		if (this.closed) return;
-		if (!this.settled) this.pty.write("/quit\r");
+		if (!this.settled) this.pty.write("/exit\r");
 		const result = await this.finished;
 		assert.equal(result.exitCode, 0, "TUI exited unsuccessfully; inspect its terminal log");
 		assert.equal(result.timedOut, false);

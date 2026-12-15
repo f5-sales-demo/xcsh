@@ -108,7 +108,6 @@ export class SSHCommandController {
 				await this.#handleList();
 				break;
 			case "remove":
-			case "rm":
 				await this.#handleRemove(text);
 				break;
 			default:

@@ -42,6 +42,7 @@ function truncatePath(text: string, maxWidth: number, extensionWidth = 0): strin
 const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(value, max));
 
 export interface SelectItem {
+	unselectedEnter?: "wait" | "submit-typed";
 	value: string;
 	label: string;
 	description?: string;
@@ -70,6 +71,7 @@ export interface SelectListTruncatePrimaryContext {
 
 export interface SelectListLayoutOptions {
 	presentation: "wrapped-prose" | "compact-with-selected-detail" | "file-suggestions" | "slash-commands";
+	matchPrefix?: string;
 	minPrimaryColumnWidth?: number;
 	maxPrimaryColumnWidth?: number;
 	truncatePrimary?: (context: SelectListTruncatePrimaryContext) => string;
@@ -271,6 +273,11 @@ export class SelectList implements Component, MouseRoutable {
 		const cursor = `${this.theme.symbols.cursor} `;
 		const prefix = isSelected ? cursor : padding(prefixWidth);
 		const name = this.#getDisplayValue(item);
+		const matched = this.layout.matchPrefix;
+		const styledName =
+			matched && name.toLowerCase().startsWith(matched.toLowerCase())
+				? `\x1b[1m${name.slice(0, matched.length)}\x1b[22m${name.slice(matched.length)}`
+				: name;
 		const description = item.description ? sanitizeSingleLine(item.description) : "";
 		const inline =
 			description &&
@@ -282,18 +289,18 @@ export class SelectList implements Component, MouseRoutable {
 		if (inline) {
 			const nameSpacing = padding(nameColumnWidth - visibleWidth(name));
 			const wrapped = wrapTextWithAnsi(description, descriptionWidth);
-			const first = `${prefix}${name}${nameSpacing}${wrapped[0] ?? ""}`;
+			const first = `${prefix}${styledName}${nameSpacing}${wrapped[0] ?? ""}`;
 			lines.push(
 				isSelected
 					? this.theme.selectedText(first)
-					: `${prefix}${name}${nameSpacing}${wrapped[0] ? this.theme.description(wrapped[0]) : ""}`,
+					: `${prefix}${styledName}${nameSpacing}${wrapped[0] ? this.theme.description(wrapped[0]) : ""}`,
 			);
 			for (const continuation of wrapped.slice(1)) {
 				const line = `${padding(descriptionIndent)}${continuation}`;
 				lines.push(isSelected ? this.theme.selectedText(line) : this.theme.description(line));
 			}
 		} else {
-			const nameLines = wrapTextWithAnsi(name, Math.max(1, width - prefixWidth - 1));
+			const nameLines = wrapTextWithAnsi(styledName, Math.max(1, width - prefixWidth - 1));
 			for (const [index, nameLine] of nameLines.entries()) {
 				const line = `${index === 0 ? prefix : padding(prefixWidth)}${nameLine}`;
 				lines.push(isSelected ? this.theme.selectedText(line) : line);
@@ -313,18 +320,23 @@ export class SelectList implements Component, MouseRoutable {
 		return lines;
 	}
 
+	moveSelectionWrapped(delta: -1 | 1): void {
+		const count = this.#filteredItems.length;
+		if (count === 0) return;
+		this.#selectedIndex = (this.#selectedIndex + delta + count) % count;
+		this.#notifySelectionChange();
+	}
+
 	handleInput(keyData: string): void {
 		if (this.#filteredItems.length === 0) return;
 		const kb = getKeybindings();
 		// Up arrow - wrap to bottom when at top
 		if (kb.matches(keyData, "tui.select.up")) {
-			this.#selectedIndex = this.#selectedIndex === 0 ? this.#filteredItems.length - 1 : this.#selectedIndex - 1;
-			this.#notifySelectionChange();
+			this.moveSelectionWrapped(-1);
 		}
 		// Down arrow - wrap to top when at bottom
 		else if (kb.matches(keyData, "tui.select.down")) {
-			this.#selectedIndex = this.#selectedIndex === this.#filteredItems.length - 1 ? 0 : this.#selectedIndex + 1;
-			this.#notifySelectionChange();
+			this.moveSelectionWrapped(1);
 		}
 		// PageUp - jump up by one visible page
 		else if (kb.matches(keyData, "tui.select.pageUp")) {

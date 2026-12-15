@@ -10,7 +10,9 @@ Slash commands are interactive terminal user interface (TUI) controls, not shell
 
 ## How do I find a command or keybinding?
 
-Type `/` in the prompt to list the registry active in the current session, and `/hotkeys` to read the resolved terminal key map. Autocomplete narrows the list as you type, so it reports the current release, mode, and extension set rather than a published snapshot.
+Type `/` in the prompt to open the current command menu. An exact match comes first, followed by prefix matches. Within each group, commands used more often in the last 50 accepted invocations appear first, with alphabetical order breaking ties.
+
+Use Up, Down, Ctrl+P, or Ctrl+N to move through the menu. Tab completes the highlighted name and keeps the draft. Enter runs the highlighted command. Escape closes the menu and keeps the draft. To run `/exit` or `/logout` from a partial name, move the highlight with a navigation key or complete the name with Tab before pressing Enter. Run `/hotkeys` to see the active terminal key map.
 
 ## Which subsystems have their own commands?
 
@@ -18,14 +20,10 @@ Type `/` in the prompt to list the registry active in the current session, and `
 | --- | --- |
 | Models and routing | `/model` |
 | Sessions and history | `/session`, `/resume`, `/tree`, `/branch`, `/fork`, `/compact`, `/export` |
-| F5 Distributed Cloud | `/context`, `/namespace`, `/manifest`, `/validate`, `/diff`, `/apply`, `/get`, `/create`, `/delete` |
-| Capabilities | `/tools`, `/agents`, `/plugin`, `/extensions` |
+| F5 Distributed Cloud | `/context`, `/manifest`, `/diff`, `/apply`, `/get`, `/create`, `/delete` |
+| Capabilities | `/tools`, `/agents`, `/plugins`, `/extensions` |
 | Session state | `/settings`, `/hotkeys`, `/memory`, `/usage`, `/plan` |
 
-`/context status` and `/plugin list` report the current state of those subsystems without changing anything.
+Open the plugin dashboard with `/plugins`. Use `/plugins list` to see the installed-plugin report and `/plugins marketplace list` to see configured marketplace sources.
 
-Slash commands are resolved from the active built-in, extension, plugin, and project capability set,
-so `/help` is the complete lookup surface for the running session. Keybindings depend on the active
-component: a modal selector consumes keys before the prompt editor, and global actions apply only
-when no focused surface overrides them. If a shortcut differs from this page, record the xcsh
-version, active modal, and `/help` entry before filing a defect.
+Use `/context activate NAME [--source local|global]` to select a profile and `/context activate -` to return to the previous one. Use `/context env list`, `/context env set KEY=VALUE`, and `/context env unset KEY` to work with the active profile’s environment.

@@ -5,6 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { getPromptHistoryDbPath } from "@f5-sales-demo/pi-utils";
 import { HistoryStorage } from "../src/session/history-storage";
+import { SlashCommandUsage } from "../src/session/slash-command-usage";
 
 let tempDir: string;
 const connections: HistoryStorage[] = [];
@@ -109,4 +110,59 @@ it("preserves legacy command-use records and leaves new prompt-history databases
 	} finally {
 		freshDb.close();
 	}
+});
+
+it("records invocations atomically across independent processes, keeping exactly 50 names", async () => {
+	const dbPath = getPromptHistoryDbPath(tempDir);
+	const initial = open();
+	initial.add("Prompt history stays separate", folderA);
+	initial.recordSlashCommand("old");
+	const moduleUrl = new URL("../src/session/history-storage.ts", import.meta.url);
+	const children = ["model", "plugins"].map(name =>
+		Bun.spawn(
+			[
+				process.execPath,
+				"-e",
+				`
+		import { HistoryStorage } from ${JSON.stringify(moduleUrl.href)};
+		const storage = HistoryStorage.open(${JSON.stringify(dbPath)});
+		for (let i = 0; i < 25; i++) storage.recordSlashCommand(${JSON.stringify(name)});
+		storage.close();
+	`,
+			],
+			{ stderr: "inherit" },
+		),
+	);
+	expect(await Promise.all(children.map(child => child.exited))).toEqual([0, 0]);
+	const reopened = open();
+	expect(new SlashCommandUsage().counts(reopened)).toEqual(
+		new Map([
+			["model", 25],
+			["plugins", 25],
+		]),
+	);
+	expect(reopened.search(folderA, "separate", 1)[0]?.prompt).toBe("Prompt history stays separate");
+	const raw = new Database(dbPath, { readonly: true });
+	try {
+		expect(raw.query("SELECT count(*) AS size FROM slash_command_history").get()).toEqual({ size: 50 });
+	} finally {
+		raw.close();
+	}
+});
+
+it("limits in-memory usage and falls back when a previously available store fails", () => {
+	const writer = open();
+	const usage = new SlashCommandUsage();
+	writer.recordSlashCommand("model");
+	expect(usage.counts(writer).get("model")).toBe(1);
+	connections.pop()?.close();
+	usage.record("plugins", writer);
+	expect(usage.counts(writer)).toEqual(
+		new Map([
+			["plugins", 1],
+			["model", 1],
+		]),
+	);
+	for (let i = 0; i < 50; i++) usage.record("context");
+	expect(usage.counts()).toEqual(new Map([["context", 50]]));
 });

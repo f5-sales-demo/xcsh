@@ -1973,7 +1973,7 @@ try {
 			}
 		};
 
-		send("/plugin\r", "Open the actual plugin manager against the disposable local marketplace");
+		send("/plugins\r", "Open the actual plugin manager against the disposable local marketplace");
 		await wait(
 			() => screen().includes("Plugin manager") && screen().includes("Discover (1)"),
 			"loaded local plugin catalog",
@@ -2024,7 +2024,7 @@ try {
 		await wait(() => !screen().includes("Plugin manager"), "plugin editor return");
 
 		const beforeInstall = await registryBytes();
-		send("/plugin install hello-plugin@test-marketplace\r", "Resolve a typed install and open its shared review");
+		send("/plugins install hello-plugin@test-marketplace\r", "Resolve a typed install and open its shared review");
 		await wait(() => screen().includes("Review plugin installation"), "typed plugin installation review");
 		await capture("plugin-install-review", true);
 		await pageReview("plugin-install-review", "required.");
@@ -2035,7 +2035,7 @@ try {
 		if ((await registryBytes()) !== beforeInstall || (await installed()).length)
 			throw new Error("Cancelled plugin install changed persistent state");
 
-		send("/plugin install hello-plugin@test-marketplace\r", "Reopen the typed plugin installation review");
+		send("/plugins install hello-plugin@test-marketplace\r", "Reopen the typed plugin installation review");
 		await wait(() => screen().includes("Review plugin installation"), "second plugin installation review");
 		send("\x1b[B\r", "Confirm the reviewed user-scoped installation");
 		await wait(
@@ -2049,7 +2049,7 @@ try {
 
 		const installedBytes = await registryBytes();
 		send(
-			"/plugin install --force hello-plugin@test-marketplace\r",
+			"/plugins install --force hello-plugin@test-marketplace\r",
 			"Open a force-reinstall review without treating --force as consent",
 		);
 		await wait(() => screen().includes("Review plugin installation"), "force reinstall review");
@@ -2060,14 +2060,14 @@ try {
 		await wait(() => !screen().includes("Review plugin installation"), "cancelled force reinstall");
 		if ((await registryBytes()) !== installedBytes) throw new Error("--force bypassed review or cancellation");
 
-		send("/plugin disable hello-plugin@test-marketplace\r", "Review disabling the exact user-scoped plugin");
+		send("/plugins disable hello-plugin@test-marketplace\r", "Review disabling the exact user-scoped plugin");
 		await wait(() => screen().includes("Review plugin disable"), "plugin disable review");
 		await capture("plugin-disable-review", true);
 		if ((await installed())[0]?.entries[0]?.enabled === false) throw new Error("Plugin disabled before review");
 		send("\r", "Cancel plugin disable first");
 		await wait(() => !screen().includes("Review plugin disable"), "cancelled plugin disable");
 		if ((await installed())[0]?.entries[0]?.enabled === false) throw new Error("Cancelled disable changed state");
-		send("/plugin disable hello-plugin@test-marketplace\r", "Reopen plugin disable review");
+		send("/plugins disable hello-plugin@test-marketplace\r", "Reopen plugin disable review");
 		await wait(() => screen().includes("Review plugin disable"), "second plugin disable review");
 		send("\x1b[B\r", "Confirm disabling the reviewed scoped plugin");
 		await wait(() => screen().includes("Disabled hello-plugin@test-marketplace"), "plugin disable completion");
@@ -2075,7 +2075,7 @@ try {
 		if ((await installed())[0]?.entries[0]?.enabled !== false) throw new Error("Disabled state did not persist");
 
 		const disabledBytes = await registryBytes();
-		send("/plugin disable hello-plugin@test-marketplace\r", "Exercise exact disable no-op without another write");
+		send("/plugins disable hello-plugin@test-marketplace\r", "Exercise exact disable no-op without another write");
 		await wait(
 			() => screen().includes("Nothing changed") && screen().includes("already disabled"),
 			"plugin disable no-op",
@@ -2084,7 +2084,10 @@ try {
 		if ((await registryBytes()) !== disabledBytes) throw new Error("Disable no-op changed registry bytes");
 
 		await setSourceVersion("2.0.0");
-		send("/plugin upgrade hello-plugin@test-marketplace\r", "Resolve the newly published catalog version for review");
+		send(
+			"/plugins upgrade hello-plugin@test-marketplace\r",
+			"Resolve the newly published catalog version for review",
+		);
 		await wait(
 			() => screen().includes("Review plugin upgrade") && screen().includes("1.0.0") && screen().includes("2.0.0"),
 			"plugin upgrade review",
@@ -2101,7 +2104,7 @@ try {
 		if (state[0]?.entries[0]?.version !== "2.0.0" || state[0].entries[0]?.enabled !== false)
 			throw new Error("Reopened registry did not retain upgraded version and disabled state");
 
-		send("/plugins list\r", "Open the canonical dashboard through the /plugins alias");
+		send("/plugins\r", "Reopen the plugin dashboard");
 		await wait(
 			() => screen().includes("Plugin manager") && screen().includes("Disabled"),
 			"reopened installed plugin manager",
@@ -2122,21 +2125,21 @@ try {
 		await wait(() => !screen().includes("Plugin manager"), "closed aliased plugin manager");
 
 		const beforeRemoval = await registryBytes();
-		send("/plugin uninstall hello-plugin@test-marketplace\r", "Review removal of the exact installed copy");
+		send("/plugins uninstall hello-plugin@test-marketplace\r", "Review removal of the exact installed copy");
 		await wait(() => screen().includes("Review plugin removal"), "plugin removal review");
 		await capture("plugin-removal-review", true);
 		send("\r", "Cancel plugin removal from the initially selected action");
 		await wait(() => !screen().includes("Review plugin removal"), "cancelled plugin removal");
 		if ((await registryBytes()) !== beforeRemoval || (await installed()).length !== 1)
 			throw new Error("Cancelled plugin removal changed persistent state");
-		send("/plugin uninstall hello-plugin@test-marketplace\r", "Reopen plugin removal review");
+		send("/plugins uninstall hello-plugin@test-marketplace\r", "Reopen plugin removal review");
 		await wait(() => screen().includes("Review plugin removal"), "second plugin removal review");
 		send("\x1b[B\r", "Confirm removal of the reviewed user-scoped copy");
 		await wait(() => screen().includes("Uninstalled hello-plugin@test-marketplace"), "plugin removal completion");
 		await capture("plugin-removal-success", true);
 		if ((await installed()).length) throw new Error("Reopened registry still contains the removed plugin");
 
-		send("/plugin\r", "Reopen the plugin manager after removal");
+		send("/plugins\r", "Reopen the plugin manager after removal");
 		await wait(
 			() => screen().includes("Plugin manager") && screen().includes("No plugins are installed"),
 			"empty installed tab",
@@ -2152,17 +2155,14 @@ try {
 		await wait(() => !screen().includes("Plugin manager"), "closed plugin manager after removal");
 
 		const marketplaceBytes = await Bun.file(pluginManagerOptions.marketplacesRegistryPath).text();
-		send(
-			"/marketplace remove test-marketplace\r",
-			"Use the legacy alias while sharing the same marketplace-removal review",
-		);
+		send("/plugins marketplace remove test-marketplace\r", "Open the marketplace-removal review");
 		await wait(() => screen().includes("Review marketplace removal"), "marketplace removal review");
 		await capture("marketplace-removal-review", true);
 		send("\r", "Cancel marketplace removal first");
 		await wait(() => !screen().includes("Review marketplace removal"), "cancelled marketplace removal");
 		if ((await Bun.file(pluginManagerOptions.marketplacesRegistryPath).text()) !== marketplaceBytes)
 			throw new Error("Cancelled marketplace removal changed registry bytes");
-		send("/plugin marketplace remove test-marketplace\r", "Reopen marketplace removal through canonical syntax");
+		send("/plugins marketplace remove test-marketplace\r", "Reopen marketplace removal through canonical syntax");
 		await wait(() => screen().includes("Review marketplace removal"), "second marketplace removal review");
 		send("\x1b[B\r", "Confirm reviewed marketplace removal");
 		await wait(() => screen().includes("Removed marketplace: test-marketplace"), "marketplace removal completion");
@@ -2538,11 +2538,7 @@ try {
 			"Close the provider-connected handoff without selecting a model",
 		);
 
-		const openModelReview = async (
-			command: "/model" | "/models",
-			query: string,
-			scope: "conversation" | "default" | "smol",
-		) => {
+		const openModelReview = async (command: "/model", query: string, scope: "conversation" | "default" | "smol") => {
 			const requestsBeforeOpen = providerRequests.length;
 			send(`${command}\r`, `Open model browser through ${command}`);
 			await wait(
@@ -2661,7 +2657,7 @@ try {
 
 		const defaultConfigBefore = await configFile.text();
 		const defaultSessionBefore = await sessionBytes();
-		await openModelReview("/models", "opus-5", "default");
+		await openModelReview("/model", "opus-5", "default");
 		await capture("model-default-review");
 		await pageReview("model-default-review", "model-role:default");
 		send("\r", "Cancel the initially selected saved-default change");
@@ -3825,10 +3821,10 @@ try {
 			throw new Error("Cancelled exit review changed session state");
 		await capture("exit-cancelled", false, 0);
 
-		send("/quit", "Type /quit while the response is active");
-		await wait(() => screen().includes("/quit"), "/quit text in editor");
-		send("\r", "Open the same outstanding-work review through /quit");
-		await wait(() => screen().includes("Review exit session"), "/quit review");
+		send("/exit", "Type /exit while the response is active");
+		await wait(() => screen().includes("/exit"), "/exit text in editor");
+		send("\r", "Reopen the outstanding-work review with /exit");
+		await wait(() => screen().includes("Review exit session"), "/exit review");
 		await capture("quit-review");
 		if ((await Bun.file(sessionFile).text()) !== activeBytes)
 			throw new Error("Quit alias review changed session before confirmation");
@@ -4480,7 +4476,7 @@ try {
 		};
 	}
 	if (shellFixture) send("exit\r", "Exit the isolated job-control shell");
-	else send("/quit\r", "/quit Enter");
+	else send("/exit\r", "/exit Enter");
 	const result = await done;
 	if (result.exitCode !== 0 || result.cancelled || result.timedOut)
 		throw new Error(`Unclean exit: ${JSON.stringify(result)}`);

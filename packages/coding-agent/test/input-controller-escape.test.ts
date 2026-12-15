@@ -234,7 +234,7 @@ describe("InputController escape behavior", () => {
 		expect(editor.getText()).toBe("");
 	});
 
-	it("reserves the /status builtin alias before extension input handlers", async () => {
+	it("reserves the /extensions built-in before extension input handlers", async () => {
 		const { ctx, editor } = createContext();
 		const emitInput = vi.fn(async () => ({ handled: true }));
 		const showExtensionsDashboard = vi.fn();
@@ -246,7 +246,7 @@ describe("InputController escape behavior", () => {
 		const controller = new InputController(ctx);
 
 		controller.setupEditorSubmitHandler();
-		await editor.onSubmit?.("/status");
+		await editor.onSubmit?.("/EXTENSIONS");
 
 		expect(showExtensionsDashboard).toHaveBeenCalledTimes(1);
 		expect(emitInput).not.toHaveBeenCalled();

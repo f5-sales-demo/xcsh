@@ -35,21 +35,33 @@ describe("CombinedAutocompleteProvider", () => {
 		expect(result?.items.map(item => item.value)).toEqual(["alpha", "ALPHA", "beta", "ZETA"]);
 	});
 
-	it("keeps aliases hidden until typed and sorts visible matches A-Z", async () => {
+	it("prioritizes exact matches before live usage and keeps alphabetical ties", async () => {
+		const usage = new Map([
+			["settings", 3],
+			["session", 3],
+			["start", 2],
+		]);
 		const provider = new CombinedAutocompleteProvider(
-			[
-				{ name: "status", aliasFor: "extensions", description: "Manage extensions" },
-				{ name: "start", description: "Start session" },
-				{ name: "extensions", description: "Manage extensions" },
-			],
+			["settings", "start", "session", "set", "plugins"].map(name => ({ name })),
 			"/tmp",
+			{ getUsage: () => usage, isRetiredName: name => name.toLowerCase() === "plugin" },
 		);
 		const suggest = async (text: string) =>
 			(await provider.getSuggestions([text], 0, text.length))?.items.map(item => item.value);
-		expect(await suggest("/")).toEqual(["extensions", "start"]);
-		expect(await suggest("/st")).toEqual(["start", "status"]);
-		const completion = provider.applyCompletion(["/st"], 0, 3, { value: "status", label: "/status" }, "/st");
-		expect(completion.lines).toEqual(["/status "]);
+		expect(await suggest("/")).toEqual(["session", "settings", "start", "plugins", "set"]);
+		expect(await suggest("/SET")).toEqual(["set", "settings"]);
+		usage.set("set", 4);
+		expect(await suggest("/")).toEqual(["set", "session", "settings", "start", "plugins"]);
+		expect(provider.getSlashNameSuggestions("/PLUGIN")?.items).toEqual([
+			{ label: "/plugins", value: "plugins", unselectedEnter: "submit-typed" },
+		]);
+	});
+
+	it("replaces the complete token and preserves arguments surrounding the cursor", () => {
+		const provider = new CombinedAutocompleteProvider([], "/tmp");
+		const item = { value: "plugins", label: "/plugins" };
+		const completion = provider.applyCompletion(["/plugZZ  marketplace list", "draft"], 0, 5, item, "/plug");
+		expect(completion.lines).toEqual(["/plugins  marketplace list", "draft"]);
 	});
 
 	it("retains command argument completions and inline hints", async () => {

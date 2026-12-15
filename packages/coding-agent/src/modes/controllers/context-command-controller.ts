@@ -115,7 +115,7 @@ export class ContextCommandController {
 			const { handleContextCommand } = await import("../../services/xcsh-context-command");
 			return handleContextCommand(command, this.#ctx, cwd);
 		}
-		const service = await ContextService.getOrInit(undefined, getProjectDir());
+		const service = await ContextService.getOrInit(undefined, cwd);
 		if (!sub || (sub === "activate" && !tokens[1])) return this.#picker();
 		if (sub === "edit") {
 			void this.#edit(tokens[1] ? { name: tokens[1], source: "global" } : undefined);
@@ -127,37 +127,17 @@ export class ContextCommandController {
 		}
 		if (sub === "activate") {
 			const [, name, flag, source] = tokens;
-			if (tokens.length === 2) return this.#activate({ name, source: "global" });
+			if (tokens.length === 2) {
+				if (name === "-") return this.#activate(undefined, true);
+				return this.#activate({ name, source: "global" });
+			}
 			if (tokens.length === 4 && flag === "--source" && (source === "local" || source === "global"))
 				return this.#activate({ name, source });
 			this.#ctx.showError("Usage: /context activate <name> [--source local|global]");
 			return;
 		}
-		if (sub === "-") return this.#activate(undefined, true);
-		if (tokens.length === 1 && isSafeContextName(tokens[0])) {
-			if ((await service.listContexts()).some(context => context.name === tokens[0]))
-				return this.#activate({ name: tokens[0], source: "global" });
-			const choice = service
-				.inspectChoices(cwd, ["local"])
-				.choices.find(({ target, context }) => target.name === tokens[0] && context);
-			if (choice) return this.#activate(choice.target);
-		}
 		if (
-			[
-				"rename",
-				"delete",
-				"link",
-				"namespace",
-				"validate",
-				"import",
-				"export",
-				"env",
-				"set",
-				"unset",
-				"add",
-				"remove",
-				"clear",
-			].includes(sub) &&
+			["rename", "delete", "link", "namespace", "validate", "import", "export", "env"].includes(sub) &&
 			(tokens.length === 1 ||
 				(sub === "rename" && tokens.length < 3) ||
 				(sub === "delete" && !tokens.includes("--confirm")))
@@ -167,37 +147,25 @@ export class ContextCommandController {
 			this.#selectNamespace(service, tokens.slice(1).join(" "));
 			return;
 		}
-		if (sub === "env" && ["set", "unset", "add", "remove"].includes(tokens[1]) && tokens.length < 3)
-			return this.#guided(tokens[1]);
-		const activeTarget = service.activeTarget;
-		if (activeTarget?.source === "local") {
-			const nested = sub === "env" ? tokens[1] : sub;
-			if (["set", "add", "unset", "remove", "clear"].includes(nested)) {
-				const values = tokens.slice(sub === "env" ? 2 : 1);
-				if (!values.length) return this.#guided(nested, [], activeTarget);
-				if (["set", "add"].includes(nested))
+		if (sub === "env") {
+			const action = tokens[1]?.toLowerCase();
+			const activeTarget = service.activeTarget;
+			if (action === "set" || action === "unset") {
+				const values = tokens.slice(2);
+				if (!values.length) return this.#guided(action, [], activeTarget ?? undefined);
+				if (activeTarget?.source === "local") {
 					return this.#reviewOperation({
 						action: "env",
 						target: activeTarget,
-						env: parseEnvAssignments(values.join(" ")),
+						...(action === "set" ? { env: parseEnvAssignments(values.join(" ")) } : { unset: values }),
 					});
-				return this.#reviewOperation({ action: "env", target: activeTarget, unset: values });
+				}
 			}
-			if (sub === "env" && (!tokens[1] || tokens[1] === "list")) {
-				const result = await executeContextOperation(
-					service,
-					{ action: "env", target: activeTarget },
-					getProjectDir(),
-				);
+			if (action === "list" && activeTarget?.source === "local") {
+				const result = await executeContextOperation(service, { action: "env", target: activeTarget }, cwd);
 				this.#ctx.showStatus(JSON.stringify(result, null, 2));
 				return;
 			}
-			if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(command.args))
-				return this.#reviewOperation({
-					action: "env",
-					target: activeTarget,
-					env: parseEnvAssignments(command.args),
-				});
 		}
 		if (sub === "wizard") {
 			void this.#handleWizard();
@@ -566,11 +534,12 @@ export class ContextCommandController {
 			return;
 		}
 		if (sub === "unlink") return this.#reviewOperation({ action: "unlink", target: { ...target, source: "local" } });
-		const action = ["unset", "remove", "clear"].includes(sub)
-			? 1
-			: ["set", "add"].includes(sub)
-				? 0
-				: await this.#menu("Environment", ["Set variable", "Remove variable", "View variables"]);
+		const action =
+			sub === "unset"
+				? 1
+				: sub === "set"
+					? 0
+					: await this.#menu("Environment", ["Set variable", "Remove variable", "View variables"]);
 		if (action === undefined) return;
 		if (action === 2) {
 			const result = await executeContextOperation(service, { action: "env", target }, getProjectDir());
@@ -840,9 +809,9 @@ export class ContextCommandController {
 			};
 		}
 
-		const envAction = sub === "env" ? rest[0]?.toLowerCase() : sub;
-		const envTail = sub === "env" ? rest.slice(1).join(" ") : raw;
-		if (["set", "add"].includes(envAction) || Object.keys(parseEnvAssignments(raw)).length > 0) {
+		const envAction = sub === "env" ? rest[0]?.toLowerCase() : undefined;
+		const envTail = rest.slice(1).join(" ");
+		if (envAction === "set") {
 			const vars = parseEnvAssignments(envTail);
 			if (!Object.keys(vars).length || !status.activeContextName) return undefined;
 			const current = byName.get(status.activeContextName);
@@ -863,7 +832,7 @@ export class ContextCommandController {
 				},
 			};
 		}
-		if (["unset", "remove", "clear", "delete"].includes(envAction) && sub !== "delete") {
+		if (envAction === "unset") {
 			const keys = parseEnvNames(envTail);
 			if (!keys.length || !status.activeContextName) return undefined;
 			const current = byName.get(status.activeContextName);

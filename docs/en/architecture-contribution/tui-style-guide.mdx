@@ -29,7 +29,7 @@ briefly, and show contextual keyboard hints.
 Put long descriptions and secondary metadata in a detail view rather than beside the list.
 
 The `/login` provider list follows this pattern by opening connection management before changing a
-saved connection. `/model` separates model selection from scope and reasoning choices. `/plugin`
+saved connection. `/model` separates model selection from scope and reasoning choices. `/plugins`
 uses the same pattern for install, update, enable, disable, and removal actions.
 
 ## How should a selector look?
@@ -307,7 +307,6 @@ P2 improves discovery and presentation. “Next” means proposed work, not comp
 | `/plugins` | All, Recommended and Updates share a searchable list. The highlighted row shows setup effects and dependencies. Enter installs in user scope. F2 opens Details for project scope and uninstall. | Verify navigation, exact selection, readiness and interrupted setup in the terminal. |
 | `/reload-plugins` | Clear capability and plugin-root caches, refresh command/skill/hook/tool/agent metadata in the current process, reject duplicates, and distinguish completion from restart. | Focused lifecycle tests and a directly judged 16-variant actual-terminal refreshed-command discovery matrix pass; complete-candidate gate pending |
 | `/force` | Argument-free use opens searchable active-tool actions with Cancel first. Typed colon/space syntax remains supported. Feedback describes one forced tool call followed by no tools, queued behind any earlier directives—not immediate execution. No persistent setting is changed; stale session choices, removed tools and duplicate selectors are rejected. | P1 / full UAT pending |
-| `/quit` | Exact alias of the `/exit` review, revalidation, settlement, persistence, and shell-return contract. | Shared focused and actual-terminal evidence passes; complete-candidate gate pending |
 | `/recap` | Generate a session recap on request, including when automatic recaps are disabled. Show the result in the transcript and report a clear failure. | Focused tests and task-owned terminal exercise pass. |
 | `/attach` | Image paths reserve editor elements, preserve loading position, and keep bytes tied to marker deletion and undo. Preview tiles and inspection share the image lifecycle. | Focused lifecycle tests and synthetic signed-prototype checks pass; final candidate qualification is in progress. |
 | `/apply` | Resource mutation: review tenant, namespace, target, and diff; separate dry-run from applied results. | P0 / next |

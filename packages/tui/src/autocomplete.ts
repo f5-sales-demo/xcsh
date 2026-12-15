@@ -150,6 +150,8 @@ function fuzzyMatch(query: string, target: string): boolean {
 }
 
 export interface AutocompleteItem {
+	/** Enter on the default row either waits for explicit navigation or submits the typed text. */
+	unselectedEnter?: import("./components/select-list").SelectItem["unselectedEnter"];
 	value: string;
 	label: string;
 	description?: string;
@@ -162,8 +164,8 @@ export interface AutocompleteItem {
 export interface SlashCommand {
 	name: string;
 	description?: string;
-	/** Canonical name for a discoverable alias. */
-	aliasFor?: string;
+	caseInsensitive?: boolean;
+	requiresExplicitSelection?: boolean;
 	/** Extra context for selected skill rows. */
 	detail?: string;
 	// Function to get argument completions for this command
@@ -173,6 +175,11 @@ export interface SlashCommand {
 	getInlineHint?(argumentText: string): string | null;
 }
 
+export interface AutocompleteSuggestions {
+	items: AutocompleteItem[];
+	prefix: string;
+}
+
 export interface AutocompleteProvider {
 	/** Get autocomplete suggestions for current text/cursor position */
 	getSuggestions(
@@ -180,10 +187,10 @@ export interface AutocompleteProvider {
 		cursorLine: number,
 		cursorCol: number,
 		signal?: AbortSignal,
-	): Promise<{
-		items: AutocompleteItem[];
-		prefix: string; // What we're matching against (e.g., "/" or "src/")
-	} | null>;
+	): Promise<AutocompleteSuggestions | null>;
+
+	/** Synchronous command-name lookup for input that can arrive in one terminal read. */
+	getSlashNameSuggestions?(prefix: string): AutocompleteSuggestions | null;
 
 	/** Apply the selected item and return new text + cursor position */
 	applyCompletion(
@@ -203,6 +210,11 @@ export interface AutocompleteProvider {
 	getInlineHint?(lines: string[], cursorLine: number, cursorCol: number): string | null;
 }
 
+export interface SlashCommandAutocompleteOptions {
+	getUsage?: () => ReadonlyMap<string, number>;
+	isRetiredName?: (name: string) => boolean;
+}
+
 // Combined provider that handles both slash commands and file paths.
 export class CombinedAutocompleteProvider implements AutocompleteProvider {
 	#commands: (SlashCommand | AutocompleteItem)[];
@@ -213,9 +225,67 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 	#dirCache: Map<string, { entries: fs.Dirent[]; timestamp: number }> = new Map();
 	readonly #DIR_CACHE_TTL = 2000; // 2 seconds
 
-	constructor(commands: (SlashCommand | AutocompleteItem)[] = [], basePath: string = getProjectDir()) {
-		this.#commands = commands;
+	constructor(
+		commands: (SlashCommand | AutocompleteItem)[] = [],
+		basePath: string = getProjectDir(),
+		private readonly slashOptions: SlashCommandAutocompleteOptions = {},
+	) {
+		this.#commands = commands.toSorted((a, b) =>
+			this.#commandName(a).toLowerCase().localeCompare(this.#commandName(b).toLowerCase(), "en"),
+		);
 		this.#basePath = basePath;
+	}
+
+	#commandName(command: SlashCommand | AutocompleteItem): string {
+		return "name" in command ? command.name : command.value;
+	}
+
+	#findCommand(name: string): SlashCommand | AutocompleteItem | undefined {
+		return this.#commands.find(
+			command =>
+				this.#commandName(command) === name ||
+				("caseInsensitive" in command && command.caseInsensitive && command.name === name.toLowerCase()),
+		);
+	}
+
+	getSlashNameSuggestions(text: string): AutocompleteSuggestions | null {
+		if (!text.startsWith("/") || /\s/.test(text)) return null;
+		const prefix = text.slice(1); // Remove the "/"
+		const lowerPrefix = prefix.toLowerCase();
+
+		const typedRetiredName = this.slashOptions.isRetiredName?.(prefix);
+		const usage = this.slashOptions.getUsage?.();
+		const matches = this.#commands
+			.filter(command => this.#commandName(command).toLowerCase().startsWith(lowerPrefix))
+			.map(command => {
+				const name = this.#commandName(command);
+				const exact = name.toLowerCase() === lowerPrefix;
+				const unselectedEnter = typedRetiredName
+					? "submit-typed"
+					: !exact && "requiresExplicitSelection" in command && command.requiresExplicitSelection
+						? "wait"
+						: undefined;
+				return {
+					exact,
+					count: usage?.get(name) ?? 0,
+					item: {
+						value: name,
+						label: `/${name}`,
+						...(command.description ? { description: command.description } : {}),
+						...(command.detail ? { detail: command.detail } : {}),
+						...(unselectedEnter ? { unselectedEnter } : {}),
+					} satisfies AutocompleteItem,
+				};
+			})
+			.sort((a, b) => Number(b.exact) - Number(a.exact) || b.count - a.count)
+			.map(match => match.item);
+
+		if (matches.length === 0) return null;
+
+		return {
+			items: matches,
+			prefix: text,
+		};
 	}
 
 	async getSuggestions(
@@ -239,45 +309,13 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 
 			if (spaceIndex === -1) {
 				// No space yet - complete command names
-				const prefix = textBeforeCursor.slice(1); // Remove the "/"
-				const lowerPrefix = prefix.toLowerCase();
-
-				// Aliases are available when typed, but do not crowd the unfiltered menu.
-				const matches = this.#commands
-					.map((cmd, index) => ({ cmd, index }))
-					.filter(({ cmd }) => {
-						const name = "name" in cmd ? cmd.name : cmd.value;
-						if (!name || (!lowerPrefix && "aliasFor" in cmd && cmd.aliasFor)) return false;
-						return name.toLowerCase().startsWith(lowerPrefix);
-					})
-					.map(({ cmd, index }) => {
-						const name = "name" in cmd ? cmd.name : cmd.value;
-						return {
-							value: name,
-							label: `/${name}`,
-							index,
-							...(cmd.description && { description: cmd.description }),
-							...(cmd.detail && { detail: cmd.detail }),
-						};
-					})
-					.sort((a, b) => a.value.toLowerCase().localeCompare(b.value.toLowerCase(), "en") || a.index - b.index)
-					.map(({ index: _index, ...rest }) => rest);
-
-				if (matches.length === 0) return null;
-
-				return {
-					items: matches,
-					prefix: textBeforeCursor,
-				};
+				return this.getSlashNameSuggestions(textBeforeCursor);
 			} else {
 				// Space found - complete command arguments
 				const commandName = textBeforeCursor.slice(1, spaceIndex); // Command without "/"
 				const argumentText = textBeforeCursor.slice(spaceIndex + 1); // Text after space
 
-				const command = this.#commands.find(cmd => {
-					const name = "name" in cmd ? cmd.name : cmd.value;
-					return name === commandName;
-				});
+				const command = this.#findCommand(commandName);
 				if (!command || !("getArgumentCompletions" in command) || !command.getArgumentCompletions) {
 					return null; // No argument completion for this command
 				}
@@ -338,7 +376,9 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 		const isSlashCommand = prefix.startsWith("/") && beforePrefix.trim() === "" && !prefix.slice(1).includes("/");
 		if (isSlashCommand) {
 			// This is a command name completion
-			const newLine = `${beforePrefix}/${item.value} ${afterCursor}`;
+			const suffix = afterCursor.replace(/^\S*/, "");
+			const separator = /^\s/.test(suffix) ? "" : " ";
+			const newLine = `${beforePrefix}/${item.value}${separator}${suffix}`;
 			const newLines = [...lines];
 			newLines[cursorLine] = newLine;
 
@@ -739,10 +779,7 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 		const commandName = textBeforeCursor.slice(1, spaceIndex);
 		const argumentText = textBeforeCursor.slice(spaceIndex + 1);
 
-		const command = this.#commands.find(cmd => {
-			const name = "name" in cmd ? cmd.name : cmd.value;
-			return name === commandName;
-		});
+		const command = this.#findCommand(commandName);
 
 		if (!command || !("getInlineHint" in command) || !command.getInlineHint) {
 			return null;

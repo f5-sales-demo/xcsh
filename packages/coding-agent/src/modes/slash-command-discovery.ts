@@ -1,5 +1,6 @@
 import * as path from "node:path";
 import type { SlashCommand } from "@f5-sales-demo/pi-tui";
+import { isRetiredSlashCommandName } from "../slash-commands/retired-commands";
 
 export type SlashCommandBehavior = "execution" | "prompt expansion";
 export type SlashCommandScope = "native" | "session" | "project" | "user" | "path";
@@ -27,7 +28,9 @@ export function resolveSlashCommandDiscovery(candidates: readonly SlashCommandDi
 	const winners = new Map<string, { candidate: SlashCommandDiscoveryCandidate; shadowed: string[] }>();
 
 	for (const candidate of candidates) {
-		const winner = winners.get(candidate.name);
+		if (isRetiredSlashCommandName(candidate.name)) continue;
+		const canonical = winners.get(candidate.name.toLowerCase());
+		const winner = (canonical?.candidate.caseInsensitive ? canonical : undefined) ?? winners.get(candidate.name);
 		if (!winner) {
 			winners.set(candidate.name, {
 				candidate,
@@ -41,7 +44,8 @@ export function resolveSlashCommandDiscovery(candidates: readonly SlashCommandDi
 	return [...winners.values()].map(({ candidate, shadowed }) => ({
 		name: candidate.name,
 		description: candidate.description?.trim() || undefined,
-		...(candidate.aliasFor ? { aliasFor: candidate.aliasFor } : {}),
+		...(candidate.caseInsensitive ? { caseInsensitive: true } : {}),
+		...(candidate.requiresExplicitSelection ? { requiresExplicitSelection: true } : {}),
 		...(candidate.name.startsWith("skill:")
 			? { detail: `${candidate.discovery.scope} skill · ${candidate.discovery.provenance}` }
 			: {}),

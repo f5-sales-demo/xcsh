@@ -26,7 +26,9 @@ function writeActiveContext(configDir: string, name: string): void {
 function getContextSubcommand(name: string) {
 	const contextCmd = BUILTIN_SLASH_COMMAND_DEFS.find(c => c.name === "context");
 	if (!contextCmd?.subcommands) throw new Error("context command not found in registry");
-	const sub = contextCmd.subcommands.find(s => s.name === name);
+	const [parent, child] = name.split(" ");
+	const top = contextCmd.subcommands.find(s => s.name === parent);
+	const sub = child ? top?.subcommands?.find(s => s.name === child) : top;
 	if (!sub) throw new Error(`subcommand '${name}' not found under /context`);
 	return sub;
 }
@@ -130,7 +132,7 @@ describe("/context activate completion", () => {
 	});
 });
 
-describe("/context unset completion", () => {
+describe("/context env unset completion", () => {
 	let testDir: string;
 	let xcshConfigDir: string;
 	let xcshContextsDir: string;
@@ -172,13 +174,13 @@ describe("/context unset completion", () => {
 
 	it("returns null when there is no active context", () => {
 		ContextService.init(xcshConfigDir); // no loadActive()
-		const unset = getContextSubcommand("unset");
+		const unset = getContextSubcommand("env unset");
 		expect(unset.getArgumentCompletions!("")).toBeNull();
 	});
 
 	it("returns all env keys sorted when prefix is empty", async () => {
 		await setupWithEnvContext();
-		const unset = getContextSubcommand("unset");
+		const unset = getContextSubcommand("env unset");
 		const items = unset.getArgumentCompletions!("");
 		expect(items).not.toBeNull();
 		const keys = [...Object.keys(TEST_CONTEXT_WITH_ENV.env)].sort();
@@ -187,14 +189,14 @@ describe("/context unset completion", () => {
 
 	it("filters case-insensitively by prefix on the last word", async () => {
 		await setupWithEnvContext();
-		const unset = getContextSubcommand("unset");
+		const unset = getContextSubcommand("env unset");
 		const items = unset.getArgumentCompletions!("xcsh_em");
 		expect(items?.map(i => i.label)).toEqual(["XCSH_EMAIL"]);
 	});
 
 	it("excludes already-typed keys from the dropdown (multi-key flow)", async () => {
 		await setupWithEnvContext();
-		const unset = getContextSubcommand("unset");
+		const unset = getContextSubcommand("env unset");
 		const items = unset.getArgumentCompletions!("XCSH_EMAIL ");
 		const labels = items?.map(i => i.label) ?? [];
 		expect(labels).not.toContain("XCSH_EMAIL");
@@ -203,7 +205,7 @@ describe("/context unset completion", () => {
 
 	it("mixed-case already-typed keys still excluded from the dropdown (case-insensitive dedup)", async () => {
 		await setupWithEnvContext();
-		const unset = getContextSubcommand("unset");
+		const unset = getContextSubcommand("env unset");
 		// User typed a key in lowercase before hitting tab — the dedup must still
 		// recognise it against the uppercase keys returned by getActiveEnvKeys().
 		const items = unset.getArgumentCompletions!("xcsh_email ");
@@ -213,7 +215,7 @@ describe("/context unset completion", () => {
 
 	it("value for multi-key mode preserves head so infra prepending produces the correct full argument", async () => {
 		await setupWithEnvContext();
-		const unset = getContextSubcommand("unset");
+		const unset = getContextSubcommand("env unset");
 		const items = unset.getArgumentCompletions!("XCSH_EMAIL XCSH_USER");
 		const pick = items?.find(i => i.label === "XCSH_USERNAME");
 		expect(pick).toBeDefined();
@@ -223,7 +225,7 @@ describe("/context unset completion", () => {
 
 	it("normalizes mixed-case already-typed tokens to canonical env-key case", async () => {
 		await setupWithEnvContext();
-		const unset = getContextSubcommand("unset");
+		const unset = getContextSubcommand("env unset");
 		// User typed XCSH_EMAIL in lowercase. unsetEnvVars matches case-sensitively
 		// (`key in env`), so a lowercase token would silently be skipped. The provider
 		// must rewrite the head to the canonical case before infra prepends.
@@ -235,7 +237,7 @@ describe("/context unset completion", () => {
 
 	it("unknown already-typed tokens are preserved as-typed (user mistyped, handler reports no-op)", async () => {
 		await setupWithEnvContext();
-		const unset = getContextSubcommand("unset");
+		const unset = getContextSubcommand("env unset");
 		// NOPE_KEY isn't in the active context's env. The provider has nothing to
 		// normalize it to, so it leaves the token exactly as the user typed. The
 		// handler will report "No matching variables found" rather than silently
@@ -248,14 +250,14 @@ describe("/context unset completion", () => {
 
 	it("returns null when every known env key has been typed already", async () => {
 		await setupWithEnvContext();
-		const unset = getContextSubcommand("unset");
+		const unset = getContextSubcommand("env unset");
 		const allKeys = Object.keys(TEST_CONTEXT_WITH_ENV.env).join(" ");
 		expect(unset.getArgumentCompletions!(`${allKeys} `)).toBeNull();
 	});
 
 	it("returns null when ContextService is not initialized (no throw)", () => {
 		// Do NOT call ContextService.init. tryGetContextService sees .instance throw.
-		const unset = getContextSubcommand("unset");
+		const unset = getContextSubcommand("env unset");
 		expect(() => unset.getArgumentCompletions!("")).not.toThrow();
 		expect(unset.getArgumentCompletions!("")).toBeNull();
 	});
@@ -278,7 +280,7 @@ describe("/context unset completion", () => {
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
 
-		const unset = getContextSubcommand("unset");
+		const unset = getContextSubcommand("env unset");
 		const items = unset.getArgumentCompletions!("foo B");
 		// No second key starts with B in this tiny fixture, so no dropdown —
 		// but the important check is that if it were to produce items, the
@@ -319,7 +321,7 @@ describe("/context unset completion", () => {
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
 
-		const unset = getContextSubcommand("unset");
+		const unset = getContextSubcommand("env unset");
 		// User typed exact-case Foo. Head must preserve it verbatim, FOO must
 		// remain available in the dropdown.
 		const items = unset.getArgumentCompletions!("Foo F");
@@ -747,14 +749,13 @@ describe("/context mixed completions", () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT);
 			writeContext(getLocalXCSHContextsDir(projectDir), TEST_CONTEXT);
 			ContextService.init(xcshConfigDir);
-			for (const prefix of ["", "PRO", "activate ", "activate PRO"]) {
+			expect(getContextTopLevelCompletions("PRO")).toBeNull();
+			for (const prefix of ["activate ", "activate PRO"]) {
 				const items = getContextTopLevelCompletions(prefix)?.filter(item => item.label === TEST_CONTEXT.name);
 				expect(items).toHaveLength(2);
 				const values = items!.map(item => item.value.trim());
 				expect(values).toContain(`activate ${TEST_CONTEXT.name} --source local`);
-				expect(values).toContain(
-					prefix.startsWith("activate") ? `activate ${TEST_CONTEXT.name}` : TEST_CONTEXT.name,
-				);
+				expect(values).toContain(`activate ${TEST_CONTEXT.name}`);
 				expect(items![0].description).toContain("Project");
 				expect(items![1].description).toContain("Global");
 			}
@@ -763,7 +764,7 @@ describe("/context mixed completions", () => {
 		}
 	});
 
-	it("shows context names first, then dash-previous, then subcommands", async () => {
+	it("offers the previous context only under activate", async () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		writeContext(xcshContextsDir, TEST_CONTEXT_STAGING);
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
@@ -771,17 +772,9 @@ describe("/context mixed completions", () => {
 		await service.loadActive();
 		await service.activate(TEST_CONTEXT_STAGING.name);
 
-		const items = getContextTopLevelCompletions("");
-		expect(items).not.toBeNull();
-		const labels = items!.map(i => i.label);
-		const prodIdx = labels.indexOf("production");
-		const stagingIdx = labels.indexOf("staging");
-		const dashIdx = labels.indexOf("-");
-		const listIdx = labels.indexOf("list");
-		expect(prodIdx).toBeGreaterThanOrEqual(0);
-		expect(stagingIdx).toBeGreaterThanOrEqual(0);
-		expect(dashIdx).toBeGreaterThan(stagingIdx);
-		expect(listIdx).toBeGreaterThan(dashIdx);
+		expect(getContextTopLevelCompletions("-")).toBeNull();
+		const items = getContextTopLevelCompletions("activate -");
+		expect(items?.map(item => item.value)).toEqual(["activate -"]);
 	});
 
 	it("omits dash-previous when no previous context exists", async () => {
@@ -790,15 +783,11 @@ describe("/context mixed completions", () => {
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
 
-		const items = getContextTopLevelCompletions("");
-		expect(items).not.toBeNull();
-		const labels = items!.map(i => i.label);
-		expect(labels).not.toContain("-");
-		expect(labels).toContain("production");
-		expect(labels).toContain("list");
+		expect(getContextTopLevelCompletions("activate -")).toBeNull();
+		expect(getContextTopLevelCompletions("")?.map(item => item.label)).toContain("list");
 	});
 
-	it("filters by prefix across both context names and subcommands", async () => {
+	it("offers canonical subcommands and nested environment actions", async () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		writeContext(xcshContextsDir, TEST_CONTEXT_STAGING);
 		const service = ContextService.init(xcshConfigDir);
@@ -807,10 +796,11 @@ describe("/context mixed completions", () => {
 		const items = getContextTopLevelCompletions("s");
 		expect(items).not.toBeNull();
 		const labels = items!.map(i => i.label);
-		expect(labels).toContain("staging");
+		expect(labels).not.toContain("staging");
 		expect(labels).toContain("show");
 		expect(labels).toContain("status");
-		expect(labels).toContain("set");
+		expect(labels).not.toContain("set");
+		expect(getContextTopLevelCompletions("env ")?.map(item => item.label)).toEqual(["list", "set", "unset"]);
 		expect(labels).not.toContain("production");
 		expect(labels).not.toContain("list");
 	});

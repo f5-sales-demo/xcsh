@@ -110,14 +110,12 @@ function harness(initial: Partial<MutableWork> = {}, inputs: string[] = []) {
 	};
 }
 
-describe("/exit and /quit", () => {
+describe("/exit", () => {
 	it("exit immediately when no work would be abandoned", async () => {
-		for (const command of ["/exit", "/quit"]) {
-			const h = harness();
-			expect(await executeBuiltinSlashCommand(command, { ctx: h.ctx, handleBackgroundCommand() {} })).toBe(true);
-			expect(h.shutdown).toHaveBeenCalledTimes(1);
-			expect(h.screens).toHaveLength(0);
-		}
+		const h = harness();
+		expect(await executeBuiltinSlashCommand("/EXIT", { ctx: h.ctx, handleBackgroundCommand() {} })).toBe(true);
+		expect(h.shutdown).toHaveBeenCalledTimes(1);
+		expect(h.screens).toHaveLength(0);
 	});
 
 	it("defaults outstanding-work review to Cancel without changing execution", async () => {
@@ -142,7 +140,7 @@ describe("/exit and /quit", () => {
 			{ streaming: true, compacting: true, handoff: true, bash: true, python: true, queued: 2, jobs: ["job-a"] },
 			["\x1b[B", "\r"],
 		);
-		const completion = executeBuiltinSlashCommand("/quit", { ctx: h.ctx, handleBackgroundCommand() {} });
+		const completion = executeBuiltinSlashCommand("/exit", { ctx: h.ctx, handleBackgroundCommand() {} });
 		await Bun.sleep(5);
 		expect(h.shutdown).not.toHaveBeenCalled();
 		h.work.jobs = [];

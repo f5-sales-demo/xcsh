@@ -2,13 +2,18 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BUILTIN_SLASH_COMMAND_DEFS } from "../src/slash-commands/builtin-registry";
+import type { InteractiveModeContext } from "../src/modes/types";
+import {
+	BUILTIN_SLASH_COMMAND_DEFS,
+	executeBuiltinSlashCommand,
+	getBuiltinSlashCommandInventory,
+} from "../src/slash-commands/builtin-registry";
 import { discoverTuiSurfaces, incompleteEvidence, type TuiLedgerEntry } from "./helpers/tui-surface-inventory";
 
 const root = new URL("../../../", import.meta.url).pathname;
 const ledgerFile = new URL("./evidence/tui-implementation-ledger.json", import.meta.url);
 
-test("source-derived commands, aliases, subpaths and terminal integration boundaries are classified", async () => {
+test("source-derived commands, subpaths and terminal integration boundaries are classified", async () => {
 	const ledger = (await Bun.file(ledgerFile).json()) as { entries: TuiLedgerEntry[] };
 	const surfaces = await discoverTuiSurfaces(root);
 	expect(ledger.entries.map(entry => entry.surface)).toEqual(surfaces);
@@ -64,4 +69,22 @@ test("every built-in slash command is listed in the style-guide inventory", asyn
 	).text();
 	const reviewed = [...guide.matchAll(/^\| `\/([^`]+)` \|/gm)].map(match => match[1]);
 	expect(reviewed.toSorted()).toEqual(BUILTIN_SLASH_COMMAND_DEFS.map(command => command.name).toSorted());
+});
+
+test("each of the 55 canonical commands reaches its registry handler boundary", async () => {
+	const inventory = getBuiltinSlashCommandInventory();
+	expect(inventory).toHaveLength(55);
+	for (const command of inventory) {
+		const reachedHandler = new Error(command.name);
+		await expect(
+			executeBuiltinSlashCommand(`/${command.name.toUpperCase()}`, {
+				ctx: {} as InteractiveModeContext,
+				onAccepted: name => {
+					expect(name).toBe(command.name);
+					throw reachedHandler;
+				},
+				handleBackgroundCommand() {},
+			}),
+		).rejects.toBe(reachedHandler);
+	}
 });

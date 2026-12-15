@@ -62,6 +62,7 @@ import {
 	preparePluginUpgrade,
 	preparePluginUpgradeAll,
 } from "./plugin-reviewed-actions";
+import { retiredSlashCommandReplacement } from "./retired-commands";
 
 const forceSelectors = new WeakSet<InteractiveModeContext>();
 const routeReviews = new WeakSet<InteractiveModeContext>();
@@ -106,11 +107,12 @@ export interface SubcommandDef {
 	description: string;
 	/** Usage hint shown as dim ghost text, e.g. "<name> [--scope project|user]". */
 	usage?: string;
+	subcommands?: SubcommandDef[];
 	/**
 	 * Optional sync provider for dynamic completions of this subcommand's arguments.
 	 *
 	 * `argumentPrefix` is the text after the subcommand name and its trailing space.
-	 * For multi-token arguments (e.g. `/context unset KEY1 KEY2`), the provider
+	 * For multi-token arguments (e.g. `/context env unset KEY1 KEY2`), the provider
 	 * receives the full tail (`"KEY1 KEY2"`) and must return items whose `value`
 	 * contains the complete replacement for that tail — including any already-typed
 	 * tokens the user should keep. The infrastructure prepends `<subcommand> ` to
@@ -124,7 +126,6 @@ export interface SubcommandDef {
 /** Declarative builtin slash command definition used by autocomplete and help UI. */
 export interface BuiltinSlashCommand {
 	name: string;
-	aliases?: string[];
 	description: string;
 	/** Subcommands for dropdown completion. */
 	subcommands?: SubcommandDef[];
@@ -140,7 +141,6 @@ interface ParsedBuiltinSlashCommand {
 }
 
 interface BuiltinSlashCommandSpec extends BuiltinSlashCommand {
-	dispatchAliases?: string[];
 	allowArgs?: boolean;
 	/**
 	 * Handle the command. Return a string to pass remaining text through as prompt input.
@@ -154,6 +154,7 @@ interface BuiltinSlashCommandSpec extends BuiltinSlashCommand {
 
 export interface BuiltinSlashCommandRuntime {
 	ctx: InteractiveModeContext;
+	onAccepted?: (name: string) => void;
 	historyCwd?: string;
 	submittedDraft?: import("../modes/components/image-draft").ImageDraftSnapshot;
 	handleBackgroundCommand: () => void;
@@ -324,7 +325,7 @@ const shutdownHandler = async (
 	}
 };
 
-function savedContextCompletions(service: ContextService, prefix: string, shorthand: boolean): AutocompleteItem[] {
+function savedContextCompletions(service: ContextService, prefix: string): AutocompleteItem[] {
 	const lower = prefix.toLowerCase();
 	const matches = (name: string) => name.toLowerCase().startsWith(lower);
 	const items: AutocompleteItem[] = [];
@@ -332,7 +333,7 @@ function savedContextCompletions(service: ContextService, prefix: string, shorth
 		if (!context || !matches(target.name)) continue;
 		const scoped = `${target.name} --source local`;
 		items.push({
-			value: shorthand ? `activate ${scoped} ` : scoped,
+			value: scoped,
 			label: target.name,
 			description: `Project · ${context.apiUrl}`,
 		});
@@ -342,10 +343,13 @@ function savedContextCompletions(service: ContextService, prefix: string, shorth
 		const description = ["Global", hint?.apiUrl];
 		if (hint?.incompatible) description.push(`incompatible: v${hint.schemaVersion}`);
 		items.push({
-			value: shorthand ? (name === "-" ? "activate - " : `${name} `) : name,
+			value: name,
 			label: name,
 			description: description.filter(Boolean).join(" · "),
 		});
+	}
+	if (service.previousContextName && matches("-") && !items.some(item => item.value === "-")) {
+		items.push({ value: "-", label: "-", description: "Switch to the previous context" });
 	}
 	return items;
 }
@@ -360,7 +364,7 @@ const CONTEXT_SUBCOMMANDS: SubcommandDef[] = [
 		getArgumentCompletions(prefix: string) {
 			if (prefix.includes(" ")) return null;
 			const svc = tryGetContextService();
-			const items = svc && savedContextCompletions(svc, prefix, false);
+			const items = svc && savedContextCompletions(svc, prefix);
 			return items?.length ? items : null;
 		},
 	},
@@ -529,62 +533,60 @@ const CONTEXT_SUBCOMMANDS: SubcommandDef[] = [
 	{
 		name: "env",
 		description: t("commands.context.sub.env.description"),
-		usage: "set|unset|list [KEY=VALUE ...]",
-	},
-	{
-		name: "set",
-		description: t("commands.context.sub.set.description"),
-		usage: "KEY=VALUE [KEY2=VALUE2 ...]",
-	},
-	{
-		name: "unset",
-		description: t("commands.context.sub.unset.description"),
-		usage: "KEY [KEY2 ...]",
-		getArgumentCompletions(prefix: string) {
-			const lastSpace = prefix.lastIndexOf(" ");
-			const headRaw = lastSpace === -1 ? "" : prefix.slice(0, lastSpace + 1);
-			const tail = lastSpace === -1 ? prefix : prefix.slice(lastSpace + 1);
-			const svc = tryGetContextService();
-			if (!svc) return null;
-			const knownKeys = svc.getActiveEnvKeys();
-			const knownExact = new Set(knownKeys);
-			// Group known keys by their lowercased form so we can detect
-			// case-distinct collisions (e.g. both `Foo` and `FOO` present).
-			const variantsByLower = new Map<string, string[]>();
-			for (const k of knownKeys) {
-				const lower = k.toLowerCase();
-				const existing = variantsByLower.get(lower);
-				if (existing) existing.push(k);
-				else variantsByLower.set(lower, [k]);
-			}
-			// Normalization priority:
-			//   1. Exact-case match → preserve user's token verbatim
-			//   2. Lowercase maps to exactly one canonical → rewrite (the common
-			//      "user typed lowercase, context has uppercase" path)
-			//   3. Lowercase maps to multiple canonicals (ambiguous) → preserve
-			//      as-typed. Auto-picking one would silently target the wrong
-			//      variable. The handler will match nothing and report a no-op,
-			//      letting the user retype the exact case they meant.
-			//   4. No match → preserve as-typed so typos surface via handler.
-			const typedTokens = headRaw.trim().split(/\s+/).filter(Boolean);
-			const normalizedTokens = typedTokens.map(t => {
-				if (knownExact.has(t)) return t;
-				const variants = variantsByLower.get(t.toLowerCase());
-				if (variants && variants.length === 1) return variants[0];
-				return t;
-			});
-			const head = normalizedTokens.length > 0 ? `${normalizedTokens.join(" ")} ` : "";
-			const alreadyExact = new Set(normalizedTokens);
-			const items = knownKeys
-				.filter(k => !alreadyExact.has(k))
-				.filter(k => k.toLowerCase().startsWith(tail.toLowerCase()))
-				.map(k => ({
-					value: `${head}${k} `,
-					label: k,
-					description: "env var on active context",
-				}));
-			return items.length > 0 ? items : null;
-		},
+		subcommands: [
+			{ name: "list", description: "List saved environment variables" },
+			{ name: "set", description: t("commands.context.sub.set.description"), usage: "KEY=VALUE [KEY2=VALUE2 ...]" },
+			{
+				name: "unset",
+				description: t("commands.context.sub.unset.description"),
+				usage: "KEY [KEY2 ...]",
+				getArgumentCompletions(prefix: string) {
+					const lastSpace = prefix.lastIndexOf(" ");
+					const headRaw = lastSpace === -1 ? "" : prefix.slice(0, lastSpace + 1);
+					const tail = lastSpace === -1 ? prefix : prefix.slice(lastSpace + 1);
+					const svc = tryGetContextService();
+					if (!svc) return null;
+					const knownKeys = svc.getActiveEnvKeys();
+					const knownExact = new Set(knownKeys);
+					// Group known keys by their lowercased form so we can detect
+					// case-distinct collisions (e.g. both `Foo` and `FOO` present).
+					const variantsByLower = new Map<string, string[]>();
+					for (const k of knownKeys) {
+						const lower = k.toLowerCase();
+						const existing = variantsByLower.get(lower);
+						if (existing) existing.push(k);
+						else variantsByLower.set(lower, [k]);
+					}
+					// Normalization priority:
+					//   1. Exact-case match → preserve user's token verbatim
+					//   2. Lowercase maps to exactly one canonical → rewrite (the common
+					//      "user typed lowercase, context has uppercase" path)
+					//   3. Lowercase maps to multiple canonicals (ambiguous) → preserve
+					//      as-typed. Auto-picking one would silently target the wrong
+					//      variable. The handler will match nothing and report a no-op,
+					//      letting the user retype the exact case they meant.
+					//   4. No match → preserve as-typed so typos surface via handler.
+					const typedTokens = headRaw.trim().split(/\s+/).filter(Boolean);
+					const normalizedTokens = typedTokens.map(t => {
+						if (knownExact.has(t)) return t;
+						const variants = variantsByLower.get(t.toLowerCase());
+						if (variants && variants.length === 1) return variants[0];
+						return t;
+					});
+					const head = normalizedTokens.length > 0 ? `${normalizedTokens.join(" ")} ` : "";
+					const alreadyExact = new Set(normalizedTokens);
+					const items = knownKeys
+						.filter(k => !alreadyExact.has(k))
+						.filter(k => k.toLowerCase().startsWith(tail.toLowerCase()))
+						.map(k => ({
+							value: `${head}${k} `,
+							label: k,
+							description: "env var on active context",
+						}));
+					return items.length > 0 ? items : null;
+				},
+			},
+		],
 	},
 	{ name: "wizard", description: t("commands.context.sub.wizard.description") },
 ];
@@ -640,7 +642,6 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 	},
 	{
 		name: "model",
-		aliases: ["models"],
 		description: t("commands.model.description"),
 		handle: (_command, runtime) => {
 			runtime.ctx.showModelSelector();
@@ -894,7 +895,6 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 	},
 	{
 		name: "extensions",
-		aliases: ["status"],
 		description: t("commands.extensions.description"),
 		handle: (_command, runtime) => {
 			runtime.ctx.showExtensionsDashboard();
@@ -1118,7 +1118,6 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 	},
 	{
 		name: "background",
-		aliases: ["bg"],
 		description: t("commands.background.description"),
 		handle: (_command, runtime) => {
 			runtime.ctx.editor.setText("");
@@ -1143,16 +1142,8 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 				description: t("commands.memory.sub.clear.description"),
 			},
 			{
-				name: "reset",
-				description: t("commands.memory.sub.reset.description"),
-			},
-			{
 				name: "enqueue",
 				description: t("commands.memory.sub.enqueue.description"),
-			},
-			{
-				name: "rebuild",
-				description: t("commands.memory.sub.rebuild.description"),
 			},
 		],
 		allowArgs: true,
@@ -1191,12 +1182,19 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 	},
 	{
 		name: "plugins",
-		dispatchAliases: ["plugin", "marketplace"],
 		description: t("commands.plugin.description"),
 		subcommands: [
 			{
 				name: "marketplace",
 				description: t("commands.plugin.sub.marketplace.description"),
+				subcommands: [
+					{ name: "add", description: "Add a marketplace source", usage: "<source>" },
+					{ name: "remove", description: "Remove a marketplace source", usage: "<name>" },
+					{ name: "update", description: "Refresh marketplace catalogs", usage: "[name]" },
+					{ name: "enable", description: "Enable a marketplace source", usage: "<name>" },
+					{ name: "disable", description: "Disable a marketplace source", usage: "<name>" },
+					{ name: "list", description: "List marketplace sources" },
+				],
 			},
 			{
 				name: "install",
@@ -1251,7 +1249,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 			const pluginError = (message: string) => runtime.ctx.showError(message, { plugin: true });
 			runtime.ctx.editor.setText("");
 			const args = command.args.trim().split(/\s+/);
-			const sub = args[0] || "";
+			const sub = args[0].toLowerCase();
 			const rest = args.slice(1).join(" ").trim();
 
 			// /plugins (no args) → open interactive dashboard
@@ -1267,12 +1265,6 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 				} catch (err) {
 					pluginStatus(t("commands.plugin.error", { message: String(err) }));
 				}
-				return;
-			}
-
-			// /plugins list (no args) → open interactive dashboard
-			if (sub === "list" && !rest) {
-				runtime.ctx.showPluginDashboard();
 				return;
 			}
 
@@ -1314,7 +1306,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 					// ── Marketplace management (/plugins marketplace add|remove|update|list) ──
 					case "marketplace": {
 						const mktArgs = rest.split(/\s+/);
-						const mktSub = mktArgs[0] || "";
+						const mktSub = mktArgs[0].toLowerCase();
 						const mktRest = mktArgs.slice(1).join(" ").trim();
 						switch (mktSub) {
 							case "add": {
@@ -1338,8 +1330,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 									pluginError("Marketplace addition remains unresolved; retry from a fresh review.");
 								break;
 							}
-							case "remove":
-							case "rm": {
+							case "remove": {
 								if (!mktRest) {
 									pluginStatus(t("commands.plugin.marketplace.removeUsage"));
 									return;
@@ -1405,7 +1396,8 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 									pluginError(`Marketplace ${mktSub} remains unresolved; retry from a fresh review.`);
 								break;
 							}
-							default: {
+							case "":
+							case "list": {
 								const marketplaces = await mgr.listMarketplaces();
 								if (marketplaces.length === 0) {
 									pluginStatus(t("commands.plugin.marketplace.noneConfiguredGetStarted"));
@@ -1420,65 +1412,8 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 								}
 								break;
 							}
-						}
-						break;
-					}
-					// ── Legacy shorthand: /marketplace add|remove|update → /plugins marketplace ──
-					case "add": {
-						if (!rest) {
-							pluginStatus(t("commands.plugin.marketplace.addUsage"));
-							return;
-						}
-						const prepared = await prepareMarketplaceAddition(mgr, rest);
-						const outcome = await runReviewedAction(runtime.ctx, "marketplace addition", {
-							review: prepared.review,
-							resolve: async () => {
-								const current = await prepareMarketplaceAddition(mgr, rest);
-								return { review: current.review, target: current.target };
-							},
-							execute: target => executeMarketplaceAddition(mgr, target),
-						});
-						if (outcome === "busy") pluginStatus("Another reviewed action is already open.");
-						else if (outcome === "succeeded")
-							pluginStatus(t("commands.plugin.marketplace.added", { name: prepared.target.name }));
-						else if (outcome === "unresolved")
-							pluginError("Marketplace addition remains unresolved; retry from a fresh review.");
-						break;
-					}
-					case "remove":
-					case "rm": {
-						if (!rest) {
-							pluginStatus(t("commands.plugin.marketplace.removeUsage"));
-							return;
-						}
-						const prepared = await prepareMarketplaceRemoval(mgr, rest);
-						const outcome = await runReviewedAction(runtime.ctx, "marketplace removal", {
-							review: prepared.review,
-							resolve: async () => {
-								const current = await prepareMarketplaceRemoval(mgr, rest);
-								return { review: current.review, target: current.target };
-							},
-							execute: target => mgr.removeMarketplace(target.name),
-						});
-						if (outcome === "busy") pluginStatus("Another reviewed action is already open.");
-						else if (outcome === "succeeded")
-							pluginStatus(t("commands.plugin.marketplace.removed", { name: rest }));
-						else if (outcome === "unresolved")
-							pluginError("Marketplace removal remains unresolved; retry from a fresh review.");
-						break;
-					}
-					case "update": {
-						if (rest) {
-							await mgr.updateMarketplace(rest);
-							pluginStatus(t("commands.plugin.marketplace.updated", { name: rest }));
-						} else {
-							const refresh = await mgr.refreshMarketplaces();
-							showPluginStatus(
-								t("commands.plugin.marketplace.updatedAll", {
-									count: refresh.successful.length,
-								}),
-								refresh,
-							);
+							default:
+								pluginStatus("Usage: /plugins marketplace [add|remove|update|enable|disable|list]");
 						}
 						break;
 					}
@@ -1746,7 +1681,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 						break;
 					}
 					// ── Installed list ──
-					case "installed": {
+					case "list": {
 						const lines: string[] = [];
 						const npm = new PluginManager();
 						const npmPlugins = await npm.list();
@@ -2025,11 +1960,6 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		},
 	},
 	{
-		name: "quit",
-		description: t("commands.quit.description"),
-		handle: shutdownHandler,
-	},
-	{
 		name: "apply",
 		description: "Apply a configuration to a resource from a file (create or update)",
 		inlineHint: "-f <file.json|file.yaml> [-n namespace] [--dry-run=client|server]",
@@ -2170,10 +2100,11 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		description: t("commands.context.description"),
 		allowArgs: true,
 		getArgumentCompletions(argumentPrefix: string) {
-			const firstSpace = argumentPrefix.indexOf(" ");
+			const prefix = argumentPrefix.trimStart();
+			const firstSpace = prefix.search(/\s/);
 			if (firstSpace !== -1) {
-				const subName = argumentPrefix.slice(0, firstSpace).toLowerCase();
-				const subPrefix = argumentPrefix.slice(firstSpace + 1).replace(/^ +/, "");
+				const subName = prefix.slice(0, firstSpace).toLowerCase();
+				const subPrefix = prefix.slice(firstSpace + 1).trimStart();
 				const sub = CONTEXT_SUBCOMMANDS.find(s => s.name === subName);
 				if (!sub) return null;
 				if (!sub.getArgumentCompletions && ["show", "edit", "delete", "link"].includes(subName)) {
@@ -2187,55 +2118,22 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 						.filter(value => value.toLowerCase().startsWith(name.toLowerCase()))
 						.map(value => ({ value: `${subName} ${value}`, label: value, description: "Context · global" }));
 				}
-				if (!sub.getArgumentCompletions) return null;
-				const items = sub.getArgumentCompletions(subPrefix);
+				const items = completeSubcommandArguments(sub, subPrefix) ?? null;
 				if (!items || items.length === 0) return null;
 				return items.map(item => ({
 					...item,
 					value: `${subName} ${item.value}`,
 				}));
 			}
-			const lower = argumentPrefix.toLowerCase();
-			const items: {
-				value: string;
-				label: string;
-				description?: string;
-				hint?: string;
-			}[] = [];
-			const svc = tryGetContextService();
-			if (svc) {
-				items.push(...savedContextCompletions(svc, argumentPrefix, true));
-				if (svc.previousContextName && "-".startsWith(lower)) {
-					items.push({
-						value: "- ",
-						label: "-",
-						description: `Switch to ${svc.previousContextName}`,
-					});
-				}
-			}
-			for (const sub of CONTEXT_SUBCOMMANDS) {
-				if (!sub.name.toLowerCase().startsWith(lower)) continue;
-				items.push({
-					value: `${sub.name} `,
-					label: sub.name,
-					description: sub.description,
-					hint: sub.usage,
-				});
-			}
-			return items.length > 0 ? items : null;
+			return completeSubcommands(CONTEXT_SUBCOMMANDS, argumentPrefix);
 		},
 		subcommands: CONTEXT_SUBCOMMANDS,
 		handle: async (command, runtime) => {
 			const subcommand = command.args.trim().split(/\s+/)[0]?.toLowerCase();
 			const mayContainCredential =
-				subcommand === "create" ||
-				subcommand === "import" ||
-				subcommand === "set" ||
-				subcommand === "add" ||
-				(subcommand === "env" && /^(?:env\s+)?(?:set|add)\b/i.test(command.args.trim())) ||
-				/^[A-Za-z_][A-Za-z0-9_]*=/.test(command.args.trim());
+				subcommand === "create" || subcommand === "import" || /^env\s+set\b/i.test(command.args);
 			runtime.ctx.editor.addToHistory(
-				mayContainCredential ? `/context ${subcommand || "change"}` : command.text,
+				mayContainCredential ? `/context ${subcommand === "env" ? "env set" : subcommand}` : command.text,
 				runtime.historyCwd,
 			);
 			runtime.ctx.editor.setText("");
@@ -2656,21 +2554,48 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 	},
 ];
 
-const BUILTIN_SLASH_COMMAND_LOOKUP = new Map<string, BuiltinSlashCommandSpec>();
-for (const command of BUILTIN_SLASH_COMMAND_REGISTRY) {
-	BUILTIN_SLASH_COMMAND_LOOKUP.set(command.name, command);
-	for (const alias of [...(command.aliases ?? []), ...(command.dispatchAliases ?? [])]) {
-		BUILTIN_SLASH_COMMAND_LOOKUP.set(alias, command);
+const BUILTIN_SLASH_COMMAND_LOOKUP = new Map(BUILTIN_SLASH_COMMAND_REGISTRY.map(command => [command.name, command]));
+
+/** Complete one level of a command tree and preserve the parent path in replacement values. */
+export function completeSubcommands(subcommands: readonly SubcommandDef[], prefix: string): AutocompleteItem[] | null {
+	const argumentPrefix = prefix.trimStart();
+	const separator = argumentPrefix.search(/\s/);
+	if (separator === -1) {
+		const lower = argumentPrefix.toLowerCase();
+		const matches = subcommands
+			.filter(sub => sub.name.startsWith(lower))
+			.map(sub => ({
+				value: `${sub.name} `,
+				label: sub.name,
+				description: sub.description,
+				hint: sub.usage,
+			}));
+		return matches.length ? matches : null;
 	}
+	const name = argumentPrefix.slice(0, separator).toLowerCase();
+	const sub = subcommands.find(sub => sub.name === name);
+	if (!sub) return null;
+	const items = completeSubcommandArguments(sub, argumentPrefix.slice(separator + 1).trimStart());
+	return items?.length ? items.map(item => ({ ...item, value: `${name} ${item.value}` })) : null;
+}
+
+function completeSubcommandArguments(sub: SubcommandDef, prefix: string): AutocompleteItem[] | null | undefined {
+	return sub.subcommands ? completeSubcommands(sub.subcommands, prefix) : sub.getArgumentCompletions?.(prefix);
+}
+
+function subcommandPaths(subcommands: readonly SubcommandDef[] = [], parent = ""): string[] {
+	return subcommands.flatMap(sub => {
+		const name = parent + sub.name;
+		return [name, ...subcommandPaths(sub.subcommands, `${name} `)];
+	});
 }
 
 /** Internal acceptance inventory; never exposes executable callbacks or changes command dispatch. */
 export function getBuiltinSlashCommandInventory() {
 	return BUILTIN_SLASH_COMMAND_REGISTRY.map(command => ({
 		name: command.name,
-		aliases: [...(command.aliases ?? []), ...(command.dispatchAliases ?? [])],
 		acceptsArguments: Boolean(command.allowArgs),
-		subcommands: command.subcommands?.map(subcommand => subcommand.name) ?? [],
+		subcommands: subcommandPaths(command.subcommands),
 	}));
 }
 
@@ -2678,13 +2603,27 @@ export function getBuiltinSlashCommandInventory() {
 export const BUILTIN_SLASH_COMMAND_DEFS: ReadonlyArray<BuiltinSlashCommand> = BUILTIN_SLASH_COMMAND_REGISTRY.map(
 	command => ({
 		name: command.name,
-		aliases: command.aliases,
 		description: command.description,
 		subcommands: command.subcommands,
 		inlineHint: command.inlineHint,
 		getArgumentCompletions: command.getArgumentCompletions,
 	}),
 );
+
+/** Report retired interactive syntax before command dispatch or prompt processing. */
+export function warnRetiredSlashCommand(text: string, ctx: InteractiveModeContext): boolean {
+	const parsed = parseBuiltinSlashCommand(text);
+	return parsed ? warnRetiredCommand(parsed, ctx) : false;
+}
+
+function warnRetiredCommand(parsed: ParsedBuiltinSlashCommand, ctx: InteractiveModeContext): boolean {
+	const name = parsed.name.toLowerCase();
+	const command = BUILTIN_SLASH_COMMAND_LOOKUP.get(name === "plugin" ? "plugins" : name);
+	const replacement = retiredSlashCommandReplacement(name, parsed.args, command?.subcommands);
+	if (!replacement) return false;
+	ctx.showWarning(t("commands.retired.use", { replacement }));
+	return true;
+}
 
 /**
  * Execute a builtin slash command when it matches known command syntax.
@@ -2700,12 +2639,17 @@ export async function executeBuiltinSlashCommand(
 	const parsed = parseBuiltinSlashCommand(text);
 	if (!parsed) return false;
 
+	parsed.text = `/${parsed.name.toLowerCase()}${parsed.text.slice(parsed.name.length + 1)}`;
+	parsed.name = parsed.name.toLowerCase();
 	const command = BUILTIN_SLASH_COMMAND_LOOKUP.get(parsed.name);
+	if (warnRetiredCommand(parsed, runtime.ctx)) return true;
 	if (!command) return false;
 	if (parsed.args.length > 0 && !command.allowArgs) {
-		return false;
+		runtime.ctx.showWarning(t("commands.retired.use", { replacement: `/${command.name}` }));
+		return true;
 	}
 
+	runtime.onAccepted?.(command.name);
 	const remaining = await command.handle(parsed, runtime);
 	return remaining ?? true;
 }

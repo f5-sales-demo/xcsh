@@ -337,42 +337,6 @@
     },
     {
       "surface": {
-        "id": "/bg",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "alias",
-        "parent": "/background"
-      },
-      "status": "verified",
-      "adapter": "background-execution-transfer alias",
-      "reviewPolicy": "Identical to /background; no independent mutation or divergent confirmation path.",
-      "states": [
-        "routing-parity",
-        "active-response",
-        "headless-continuation",
-        "completed"
-      ],
-      "tests": [
-        "packages/coding-agent/test/background-terminal.test.ts",
-        "packages/coding-agent/test/input-controller-background.test.ts",
-        "packages/coding-agent/test/modes/controllers/event-controller-background.test.ts"
-      ],
-      "persistence": [
-        "Alias routes to the same stable-session transfer adapter verified by the /background matrix."
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-background-transfer-final-v1"
-      ],
-      "visualVerdicts": [
-        "pass-by-shared-adapter-and-actual-terminal"
-      ],
-      "fingerprint": "387c4eff904a88b32a3604e7a03938afb4e3c2491e342d52b78fa89d9a5e1a32",
-      "notes": [
-        "Alias parity is deterministic; complete-candidate convergence and release remain pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
         "id": "/branch",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "command"
@@ -1362,6 +1326,66 @@
     },
     {
       "surface": {
+        "id": "/context env list",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "subcommand",
+        "parent": "/context"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/context env set",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "subcommand",
+        "parent": "/context"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/context env unset",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "subcommand",
+        "parent": "/context"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
         "id": "/context export",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
@@ -1626,50 +1650,6 @@
     },
     {
       "surface": {
-        "id": "/context set",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/context"
-      },
-      "status": "in-progress",
-      "adapter": "Source-aware ContextPicker and single-review ContextAddWizard; shared context operations and per-turn execution snapshots",
-      "reviewPolicy": "Selection and runtime namespace are immediate. Saved mutations require one Cancel-first review; draft cancellation writes nothing.",
-      "states": [
-        "list",
-        "details",
-        "validation",
-        "wizard",
-        "review",
-        "cancelled",
-        "stale-review",
-        "saving",
-        "partial-failure",
-        "unresolved-only-retry",
-        "success",
-        "failure",
-        "empty",
-        "reopen"
-      ],
-      "tests": [
-        "test/context-add-wizard.test.ts",
-        "test/modes/controllers/context-command-controller-review.test.ts",
-        "test/xcsh-context-command.test.ts",
-        "test/xcsh-context-service.test.ts",
-        "scripts/terminal-uat-walkthrough.ts --connections-fixture",
-        "scripts/terminal-uat-matrix.ts --connections-fixture"
-      ],
-      "persistence": [
-        "test/evidence/terminal-connections-final-v1/matrix.json · 16/16 isolated storage/process/loopback receipts prove cancellation, successful writes, stale-target preservation, saved-vs-runtime boundaries, and independent reopen"
-      ],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
-      "notes": [
-        "Issue #4754 supersedes the prior navigation and wizard acceptance. Historical terminal captures do not qualify this implementation. See context-picker-4754.md for current evidence and open criteria."
-      ]
-    },
-    {
-      "surface": {
         "id": "/context show",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
@@ -1759,50 +1739,6 @@
     {
       "surface": {
         "id": "/context unlink",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/context"
-      },
-      "status": "in-progress",
-      "adapter": "Source-aware ContextPicker and single-review ContextAddWizard; shared context operations and per-turn execution snapshots",
-      "reviewPolicy": "Selection and runtime namespace are immediate. Saved mutations require one Cancel-first review; draft cancellation writes nothing.",
-      "states": [
-        "list",
-        "details",
-        "validation",
-        "wizard",
-        "review",
-        "cancelled",
-        "stale-review",
-        "saving",
-        "partial-failure",
-        "unresolved-only-retry",
-        "success",
-        "failure",
-        "empty",
-        "reopen"
-      ],
-      "tests": [
-        "test/context-add-wizard.test.ts",
-        "test/modes/controllers/context-command-controller-review.test.ts",
-        "test/xcsh-context-command.test.ts",
-        "test/xcsh-context-service.test.ts",
-        "scripts/terminal-uat-walkthrough.ts --connections-fixture",
-        "scripts/terminal-uat-matrix.ts --connections-fixture"
-      ],
-      "persistence": [
-        "test/evidence/terminal-connections-final-v1/matrix.json · 16/16 isolated storage/process/loopback receipts prove cancellation, successful writes, stale-target preservation, saved-vs-runtime boundaries, and independent reopen"
-      ],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
-      "notes": [
-        "Issue #4754 supersedes the prior navigation and wizard acceptance. Historical terminal captures do not qualify this implementation. See context-picker-4754.md for current evidence and open criteria."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/context unset",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
         "parent": "/context"
@@ -3653,800 +3589,6 @@
     },
     {
       "surface": {
-        "id": "/marketplace",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "alias",
-        "parent": "/plugins"
-      },
-      "status": "verified",
-      "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
-      "reviewPolicy": "Browse, list, discover, validate, help, details, search, and catalog refresh are read-only. Installation, replacement, upgrade, setup prerequisites, enable/disable, uninstall, and marketplace registry/cache changes use scope-qualified stable identities, exact reviewed versions, old→new consequences, Cancel-first review, immediate revalidation, and success only after durable commit. --force means replacement, never consent.",
-      "states": [
-        "loading",
-        "progress",
-        "success",
-        "warning",
-        "failure",
-        "empty",
-        "unavailable",
-        "search",
-        "no-match",
-        "details",
-        "review",
-        "cancelled",
-        "no-op",
-        "partial",
-        "stale",
-        "busy",
-        "retry"
-      ],
-      "tests": [
-        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
-        "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
-        "packages/coding-agent/test/marketplace/project-scope.test.ts",
-        "packages/coding-agent/test/marketplace/recommended.test.ts",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts",
-        "packages/coding-agent/test/marketplace/slash-install-parser.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --plugin-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --plugin-fixture"
-      ],
-      "persistence": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/matrix.json",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts"
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1",
-        "packages/coding-agent/test/evidence/plugin-manager"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/visual-review.md"
-      ],
-      "fingerprint": "5f38f701ccdbe49f4a4be88d97823ff644a18911f46c4a1c12b0d6368875af3c",
-      "notes": [
-        "The actual-terminal matrix passed 16/16 variants; all 384 PNGs were directly inspected. It covers aliases, scoped identity, editable search/paste, Escape hierarchy, Ctrl+C separation, install→disable→upgrade→uninstall with reopen persistence, Cancel/no-write, --force replacement review, marketplace removal, empty/no-match states, themes, symbols, and responsive widths. Tests additionally prove stale-version/source rejection, atomic catalog validation, duplicate suppression, prerequisite failures, partial/offline catalogs, failed-source isolation, and retry-only-unresolved. Opening the manager never persists a default marketplace. Obsolete split-pane and immediate-mutation paths were removed. Complete-candidate convergence remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/marketplace <arguments>",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "typed-arguments",
-        "parent": "/plugins"
-      },
-      "status": "verified",
-      "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
-      "reviewPolicy": "Browse, list, discover, validate, help, details, search, and catalog refresh are read-only. Installation, replacement, upgrade, setup prerequisites, enable/disable, uninstall, and marketplace registry/cache changes use scope-qualified stable identities, exact reviewed versions, old→new consequences, Cancel-first review, immediate revalidation, and success only after durable commit. --force means replacement, never consent.",
-      "states": [
-        "loading",
-        "progress",
-        "success",
-        "warning",
-        "failure",
-        "empty",
-        "unavailable",
-        "search",
-        "no-match",
-        "details",
-        "review",
-        "cancelled",
-        "no-op",
-        "partial",
-        "stale",
-        "busy",
-        "retry"
-      ],
-      "tests": [
-        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
-        "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
-        "packages/coding-agent/test/marketplace/project-scope.test.ts",
-        "packages/coding-agent/test/marketplace/recommended.test.ts",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts",
-        "packages/coding-agent/test/marketplace/slash-install-parser.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --plugin-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --plugin-fixture"
-      ],
-      "persistence": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/matrix.json",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts"
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1",
-        "packages/coding-agent/test/evidence/plugin-manager"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/visual-review.md"
-      ],
-      "fingerprint": "5f38f701ccdbe49f4a4be88d97823ff644a18911f46c4a1c12b0d6368875af3c",
-      "notes": [
-        "The actual-terminal matrix passed 16/16 variants; all 384 PNGs were directly inspected. It covers aliases, scoped identity, editable search/paste, Escape hierarchy, Ctrl+C separation, install→disable→upgrade→uninstall with reopen persistence, Cancel/no-write, --force replacement review, marketplace removal, empty/no-match states, themes, symbols, and responsive widths. Tests additionally prove stale-version/source rejection, atomic catalog validation, duplicate suppression, prerequisite failures, partial/offline catalogs, failed-source isolation, and retry-only-unresolved. Opening the manager never persists a default marketplace. Obsolete split-pane and immediate-mutation paths were removed. Complete-candidate convergence remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/marketplace disable",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/plugins"
-      },
-      "status": "verified",
-      "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
-      "reviewPolicy": "Browse, list, discover, validate, help, details, search, and catalog refresh are read-only. Installation, replacement, upgrade, setup prerequisites, enable/disable, uninstall, and marketplace registry/cache changes use scope-qualified stable identities, exact reviewed versions, old→new consequences, Cancel-first review, immediate revalidation, and success only after durable commit. --force means replacement, never consent.",
-      "states": [
-        "loading",
-        "progress",
-        "success",
-        "warning",
-        "failure",
-        "empty",
-        "unavailable",
-        "search",
-        "no-match",
-        "details",
-        "review",
-        "cancelled",
-        "no-op",
-        "partial",
-        "stale",
-        "busy",
-        "retry"
-      ],
-      "tests": [
-        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
-        "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
-        "packages/coding-agent/test/marketplace/project-scope.test.ts",
-        "packages/coding-agent/test/marketplace/recommended.test.ts",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts",
-        "packages/coding-agent/test/marketplace/slash-install-parser.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --plugin-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --plugin-fixture"
-      ],
-      "persistence": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/matrix.json",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts"
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1",
-        "packages/coding-agent/test/evidence/plugin-manager"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/visual-review.md"
-      ],
-      "fingerprint": "5f38f701ccdbe49f4a4be88d97823ff644a18911f46c4a1c12b0d6368875af3c",
-      "notes": [
-        "The actual-terminal matrix passed 16/16 variants; all 384 PNGs were directly inspected. It covers aliases, scoped identity, editable search/paste, Escape hierarchy, Ctrl+C separation, install→disable→upgrade→uninstall with reopen persistence, Cancel/no-write, --force replacement review, marketplace removal, empty/no-match states, themes, symbols, and responsive widths. Tests additionally prove stale-version/source rejection, atomic catalog validation, duplicate suppression, prerequisite failures, partial/offline catalogs, failed-source isolation, and retry-only-unresolved. Opening the manager never persists a default marketplace. Obsolete split-pane and immediate-mutation paths were removed. Complete-candidate convergence remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/marketplace discover",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/plugins"
-      },
-      "status": "verified",
-      "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
-      "reviewPolicy": "Browse, list, discover, validate, help, details, search, and catalog refresh are read-only. Installation, replacement, upgrade, setup prerequisites, enable/disable, uninstall, and marketplace registry/cache changes use scope-qualified stable identities, exact reviewed versions, old→new consequences, Cancel-first review, immediate revalidation, and success only after durable commit. --force means replacement, never consent.",
-      "states": [
-        "loading",
-        "progress",
-        "success",
-        "warning",
-        "failure",
-        "empty",
-        "unavailable",
-        "search",
-        "no-match",
-        "details",
-        "review",
-        "cancelled",
-        "no-op",
-        "partial",
-        "stale",
-        "busy",
-        "retry"
-      ],
-      "tests": [
-        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
-        "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
-        "packages/coding-agent/test/marketplace/project-scope.test.ts",
-        "packages/coding-agent/test/marketplace/recommended.test.ts",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts",
-        "packages/coding-agent/test/marketplace/slash-install-parser.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --plugin-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --plugin-fixture"
-      ],
-      "persistence": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/matrix.json",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts"
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1",
-        "packages/coding-agent/test/evidence/plugin-manager"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/visual-review.md"
-      ],
-      "fingerprint": "5f38f701ccdbe49f4a4be88d97823ff644a18911f46c4a1c12b0d6368875af3c",
-      "notes": [
-        "The actual-terminal matrix passed 16/16 variants; all 384 PNGs were directly inspected. It covers aliases, scoped identity, editable search/paste, Escape hierarchy, Ctrl+C separation, install→disable→upgrade→uninstall with reopen persistence, Cancel/no-write, --force replacement review, marketplace removal, empty/no-match states, themes, symbols, and responsive widths. Tests additionally prove stale-version/source rejection, atomic catalog validation, duplicate suppression, prerequisite failures, partial/offline catalogs, failed-source isolation, and retry-only-unresolved. Opening the manager never persists a default marketplace. Obsolete split-pane and immediate-mutation paths were removed. Complete-candidate convergence remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/marketplace doctor",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/plugins"
-      },
-      "status": "required",
-      "adapter": null,
-      "reviewPolicy": null,
-      "states": [],
-      "tests": [],
-      "persistence": [],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
-      "notes": [
-        "Unverified. Source discovery is not implementation or acceptance evidence."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/marketplace enable",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/plugins"
-      },
-      "status": "verified",
-      "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
-      "reviewPolicy": "Browse, list, discover, validate, help, details, search, and catalog refresh are read-only. Installation, replacement, upgrade, setup prerequisites, enable/disable, uninstall, and marketplace registry/cache changes use scope-qualified stable identities, exact reviewed versions, old→new consequences, Cancel-first review, immediate revalidation, and success only after durable commit. --force means replacement, never consent.",
-      "states": [
-        "loading",
-        "progress",
-        "success",
-        "warning",
-        "failure",
-        "empty",
-        "unavailable",
-        "search",
-        "no-match",
-        "details",
-        "review",
-        "cancelled",
-        "no-op",
-        "partial",
-        "stale",
-        "busy",
-        "retry"
-      ],
-      "tests": [
-        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
-        "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
-        "packages/coding-agent/test/marketplace/project-scope.test.ts",
-        "packages/coding-agent/test/marketplace/recommended.test.ts",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts",
-        "packages/coding-agent/test/marketplace/slash-install-parser.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --plugin-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --plugin-fixture"
-      ],
-      "persistence": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/matrix.json",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts"
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1",
-        "packages/coding-agent/test/evidence/plugin-manager"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/visual-review.md"
-      ],
-      "fingerprint": "5f38f701ccdbe49f4a4be88d97823ff644a18911f46c4a1c12b0d6368875af3c",
-      "notes": [
-        "The actual-terminal matrix passed 16/16 variants; all 384 PNGs were directly inspected. It covers aliases, scoped identity, editable search/paste, Escape hierarchy, Ctrl+C separation, install→disable→upgrade→uninstall with reopen persistence, Cancel/no-write, --force replacement review, marketplace removal, empty/no-match states, themes, symbols, and responsive widths. Tests additionally prove stale-version/source rejection, atomic catalog validation, duplicate suppression, prerequisite failures, partial/offline catalogs, failed-source isolation, and retry-only-unresolved. Opening the manager never persists a default marketplace. Obsolete split-pane and immediate-mutation paths were removed. Complete-candidate convergence remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/marketplace help",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/plugins"
-      },
-      "status": "verified",
-      "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
-      "reviewPolicy": "Browse, list, discover, validate, help, details, search, and catalog refresh are read-only. Installation, replacement, upgrade, setup prerequisites, enable/disable, uninstall, and marketplace registry/cache changes use scope-qualified stable identities, exact reviewed versions, old→new consequences, Cancel-first review, immediate revalidation, and success only after durable commit. --force means replacement, never consent.",
-      "states": [
-        "loading",
-        "progress",
-        "success",
-        "warning",
-        "failure",
-        "empty",
-        "unavailable",
-        "search",
-        "no-match",
-        "details",
-        "review",
-        "cancelled",
-        "no-op",
-        "partial",
-        "stale",
-        "busy",
-        "retry"
-      ],
-      "tests": [
-        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
-        "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
-        "packages/coding-agent/test/marketplace/project-scope.test.ts",
-        "packages/coding-agent/test/marketplace/recommended.test.ts",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts",
-        "packages/coding-agent/test/marketplace/slash-install-parser.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --plugin-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --plugin-fixture"
-      ],
-      "persistence": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/matrix.json",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts"
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1",
-        "packages/coding-agent/test/evidence/plugin-manager"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/visual-review.md"
-      ],
-      "fingerprint": "5f38f701ccdbe49f4a4be88d97823ff644a18911f46c4a1c12b0d6368875af3c",
-      "notes": [
-        "The actual-terminal matrix passed 16/16 variants; all 384 PNGs were directly inspected. It covers aliases, scoped identity, editable search/paste, Escape hierarchy, Ctrl+C separation, install→disable→upgrade→uninstall with reopen persistence, Cancel/no-write, --force replacement review, marketplace removal, empty/no-match states, themes, symbols, and responsive widths. Tests additionally prove stale-version/source rejection, atomic catalog validation, duplicate suppression, prerequisite failures, partial/offline catalogs, failed-source isolation, and retry-only-unresolved. Opening the manager never persists a default marketplace. Obsolete split-pane and immediate-mutation paths were removed. Complete-candidate convergence remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/marketplace install",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/plugins"
-      },
-      "status": "verified",
-      "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
-      "reviewPolicy": "Browse, list, discover, validate, help, details, search, and catalog refresh are read-only. Installation, replacement, upgrade, setup prerequisites, enable/disable, uninstall, and marketplace registry/cache changes use scope-qualified stable identities, exact reviewed versions, old→new consequences, Cancel-first review, immediate revalidation, and success only after durable commit. --force means replacement, never consent.",
-      "states": [
-        "loading",
-        "progress",
-        "success",
-        "warning",
-        "failure",
-        "empty",
-        "unavailable",
-        "search",
-        "no-match",
-        "details",
-        "review",
-        "cancelled",
-        "no-op",
-        "partial",
-        "stale",
-        "busy",
-        "retry"
-      ],
-      "tests": [
-        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
-        "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
-        "packages/coding-agent/test/marketplace/project-scope.test.ts",
-        "packages/coding-agent/test/marketplace/recommended.test.ts",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts",
-        "packages/coding-agent/test/marketplace/slash-install-parser.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --plugin-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --plugin-fixture"
-      ],
-      "persistence": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/matrix.json",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts"
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1",
-        "packages/coding-agent/test/evidence/plugin-manager"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/visual-review.md"
-      ],
-      "fingerprint": "5f38f701ccdbe49f4a4be88d97823ff644a18911f46c4a1c12b0d6368875af3c",
-      "notes": [
-        "The actual-terminal matrix passed 16/16 variants; all 384 PNGs were directly inspected. It covers aliases, scoped identity, editable search/paste, Escape hierarchy, Ctrl+C separation, install→disable→upgrade→uninstall with reopen persistence, Cancel/no-write, --force replacement review, marketplace removal, empty/no-match states, themes, symbols, and responsive widths. Tests additionally prove stale-version/source rejection, atomic catalog validation, duplicate suppression, prerequisite failures, partial/offline catalogs, failed-source isolation, and retry-only-unresolved. Opening the manager never persists a default marketplace. Obsolete split-pane and immediate-mutation paths were removed. Complete-candidate convergence remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/marketplace list",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/plugins"
-      },
-      "status": "verified",
-      "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
-      "reviewPolicy": "Browse, list, discover, validate, help, details, search, and catalog refresh are read-only. Installation, replacement, upgrade, setup prerequisites, enable/disable, uninstall, and marketplace registry/cache changes use scope-qualified stable identities, exact reviewed versions, old→new consequences, Cancel-first review, immediate revalidation, and success only after durable commit. --force means replacement, never consent.",
-      "states": [
-        "loading",
-        "progress",
-        "success",
-        "warning",
-        "failure",
-        "empty",
-        "unavailable",
-        "search",
-        "no-match",
-        "details",
-        "review",
-        "cancelled",
-        "no-op",
-        "partial",
-        "stale",
-        "busy",
-        "retry"
-      ],
-      "tests": [
-        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
-        "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
-        "packages/coding-agent/test/marketplace/project-scope.test.ts",
-        "packages/coding-agent/test/marketplace/recommended.test.ts",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts",
-        "packages/coding-agent/test/marketplace/slash-install-parser.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --plugin-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --plugin-fixture"
-      ],
-      "persistence": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/matrix.json",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts"
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1",
-        "packages/coding-agent/test/evidence/plugin-manager"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/visual-review.md"
-      ],
-      "fingerprint": "5f38f701ccdbe49f4a4be88d97823ff644a18911f46c4a1c12b0d6368875af3c",
-      "notes": [
-        "The actual-terminal matrix passed 16/16 variants; all 384 PNGs were directly inspected. It covers aliases, scoped identity, editable search/paste, Escape hierarchy, Ctrl+C separation, install→disable→upgrade→uninstall with reopen persistence, Cancel/no-write, --force replacement review, marketplace removal, empty/no-match states, themes, symbols, and responsive widths. Tests additionally prove stale-version/source rejection, atomic catalog validation, duplicate suppression, prerequisite failures, partial/offline catalogs, failed-source isolation, and retry-only-unresolved. Opening the manager never persists a default marketplace. Obsolete split-pane and immediate-mutation paths were removed. Complete-candidate convergence remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/marketplace marketplace",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/plugins"
-      },
-      "status": "verified",
-      "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
-      "reviewPolicy": "Browse, list, discover, validate, help, details, search, and catalog refresh are read-only. Installation, replacement, upgrade, setup prerequisites, enable/disable, uninstall, and marketplace registry/cache changes use scope-qualified stable identities, exact reviewed versions, old→new consequences, Cancel-first review, immediate revalidation, and success only after durable commit. --force means replacement, never consent.",
-      "states": [
-        "loading",
-        "progress",
-        "success",
-        "warning",
-        "failure",
-        "empty",
-        "unavailable",
-        "search",
-        "no-match",
-        "details",
-        "review",
-        "cancelled",
-        "no-op",
-        "partial",
-        "stale",
-        "busy",
-        "retry"
-      ],
-      "tests": [
-        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
-        "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
-        "packages/coding-agent/test/marketplace/project-scope.test.ts",
-        "packages/coding-agent/test/marketplace/recommended.test.ts",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts",
-        "packages/coding-agent/test/marketplace/slash-install-parser.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --plugin-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --plugin-fixture"
-      ],
-      "persistence": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/matrix.json",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts"
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1",
-        "packages/coding-agent/test/evidence/plugin-manager"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/visual-review.md"
-      ],
-      "fingerprint": "5f38f701ccdbe49f4a4be88d97823ff644a18911f46c4a1c12b0d6368875af3c",
-      "notes": [
-        "The actual-terminal matrix passed 16/16 variants; all 384 PNGs were directly inspected. It covers aliases, scoped identity, editable search/paste, Escape hierarchy, Ctrl+C separation, install→disable→upgrade→uninstall with reopen persistence, Cancel/no-write, --force replacement review, marketplace removal, empty/no-match states, themes, symbols, and responsive widths. Tests additionally prove stale-version/source rejection, atomic catalog validation, duplicate suppression, prerequisite failures, partial/offline catalogs, failed-source isolation, and retry-only-unresolved. Opening the manager never persists a default marketplace. Obsolete split-pane and immediate-mutation paths were removed. Complete-candidate convergence remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/marketplace setup",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/plugins"
-      },
-      "status": "verified",
-      "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
-      "reviewPolicy": "Browse, list, discover, validate, help, details, search, and catalog refresh are read-only. Installation, replacement, upgrade, setup prerequisites, enable/disable, uninstall, and marketplace registry/cache changes use scope-qualified stable identities, exact reviewed versions, old→new consequences, Cancel-first review, immediate revalidation, and success only after durable commit. --force means replacement, never consent.",
-      "states": [
-        "loading",
-        "progress",
-        "success",
-        "warning",
-        "failure",
-        "empty",
-        "unavailable",
-        "search",
-        "no-match",
-        "details",
-        "review",
-        "cancelled",
-        "no-op",
-        "partial",
-        "stale",
-        "busy",
-        "retry"
-      ],
-      "tests": [
-        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
-        "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
-        "packages/coding-agent/test/marketplace/project-scope.test.ts",
-        "packages/coding-agent/test/marketplace/recommended.test.ts",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts",
-        "packages/coding-agent/test/marketplace/slash-install-parser.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --plugin-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --plugin-fixture"
-      ],
-      "persistence": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/matrix.json",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts"
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1",
-        "packages/coding-agent/test/evidence/plugin-manager"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/visual-review.md"
-      ],
-      "fingerprint": "5f38f701ccdbe49f4a4be88d97823ff644a18911f46c4a1c12b0d6368875af3c",
-      "notes": [
-        "The actual-terminal matrix passed 16/16 variants; all 384 PNGs were directly inspected. It covers aliases, scoped identity, editable search/paste, Escape hierarchy, Ctrl+C separation, install→disable→upgrade→uninstall with reopen persistence, Cancel/no-write, --force replacement review, marketplace removal, empty/no-match states, themes, symbols, and responsive widths. Tests additionally prove stale-version/source rejection, atomic catalog validation, duplicate suppression, prerequisite failures, partial/offline catalogs, failed-source isolation, and retry-only-unresolved. Opening the manager never persists a default marketplace. Obsolete split-pane and immediate-mutation paths were removed. Complete-candidate convergence remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/marketplace status",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/plugins"
-      },
-      "status": "required",
-      "adapter": null,
-      "reviewPolicy": null,
-      "states": [],
-      "tests": [],
-      "persistence": [],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
-      "notes": [
-        "Unverified. Source discovery is not implementation or acceptance evidence."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/marketplace uninstall",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/plugins"
-      },
-      "status": "verified",
-      "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
-      "reviewPolicy": "Browse, list, discover, validate, help, details, search, and catalog refresh are read-only. Installation, replacement, upgrade, setup prerequisites, enable/disable, uninstall, and marketplace registry/cache changes use scope-qualified stable identities, exact reviewed versions, old→new consequences, Cancel-first review, immediate revalidation, and success only after durable commit. --force means replacement, never consent.",
-      "states": [
-        "loading",
-        "progress",
-        "success",
-        "warning",
-        "failure",
-        "empty",
-        "unavailable",
-        "search",
-        "no-match",
-        "details",
-        "review",
-        "cancelled",
-        "no-op",
-        "partial",
-        "stale",
-        "busy",
-        "retry"
-      ],
-      "tests": [
-        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
-        "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
-        "packages/coding-agent/test/marketplace/project-scope.test.ts",
-        "packages/coding-agent/test/marketplace/recommended.test.ts",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts",
-        "packages/coding-agent/test/marketplace/slash-install-parser.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --plugin-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --plugin-fixture"
-      ],
-      "persistence": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/matrix.json",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts"
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1",
-        "packages/coding-agent/test/evidence/plugin-manager"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/visual-review.md"
-      ],
-      "fingerprint": "5f38f701ccdbe49f4a4be88d97823ff644a18911f46c4a1c12b0d6368875af3c",
-      "notes": [
-        "The actual-terminal matrix passed 16/16 variants; all 384 PNGs were directly inspected. It covers aliases, scoped identity, editable search/paste, Escape hierarchy, Ctrl+C separation, install→disable→upgrade→uninstall with reopen persistence, Cancel/no-write, --force replacement review, marketplace removal, empty/no-match states, themes, symbols, and responsive widths. Tests additionally prove stale-version/source rejection, atomic catalog validation, duplicate suppression, prerequisite failures, partial/offline catalogs, failed-source isolation, and retry-only-unresolved. Opening the manager never persists a default marketplace. Obsolete split-pane and immediate-mutation paths were removed. Complete-candidate convergence remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/marketplace upgrade",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/plugins"
-      },
-      "status": "verified",
-      "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
-      "reviewPolicy": "Browse, list, discover, validate, help, details, search, and catalog refresh are read-only. Installation, replacement, upgrade, setup prerequisites, enable/disable, uninstall, and marketplace registry/cache changes use scope-qualified stable identities, exact reviewed versions, old→new consequences, Cancel-first review, immediate revalidation, and success only after durable commit. --force means replacement, never consent.",
-      "states": [
-        "loading",
-        "progress",
-        "success",
-        "warning",
-        "failure",
-        "empty",
-        "unavailable",
-        "search",
-        "no-match",
-        "details",
-        "review",
-        "cancelled",
-        "no-op",
-        "partial",
-        "stale",
-        "busy",
-        "retry"
-      ],
-      "tests": [
-        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
-        "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
-        "packages/coding-agent/test/marketplace/project-scope.test.ts",
-        "packages/coding-agent/test/marketplace/recommended.test.ts",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts",
-        "packages/coding-agent/test/marketplace/slash-install-parser.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --plugin-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --plugin-fixture"
-      ],
-      "persistence": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/matrix.json",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts"
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1",
-        "packages/coding-agent/test/evidence/plugin-manager"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/visual-review.md"
-      ],
-      "fingerprint": "5f38f701ccdbe49f4a4be88d97823ff644a18911f46c4a1c12b0d6368875af3c",
-      "notes": [
-        "The actual-terminal matrix passed 16/16 variants; all 384 PNGs were directly inspected. It covers aliases, scoped identity, editable search/paste, Escape hierarchy, Ctrl+C separation, install→disable→upgrade→uninstall with reopen persistence, Cancel/no-write, --force replacement review, marketplace removal, empty/no-match states, themes, symbols, and responsive widths. Tests additionally prove stale-version/source rejection, atomic catalog validation, duplicate suppression, prerequisite failures, partial/offline catalogs, failed-source isolation, and retry-only-unresolved. Opening the manager never persists a default marketplace. Obsolete split-pane and immediate-mutation paths were removed. Complete-candidate convergence remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/marketplace validate",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/plugins"
-      },
-      "status": "verified",
-      "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
-      "reviewPolicy": "Browse, list, discover, validate, help, details, search, and catalog refresh are read-only. Installation, replacement, upgrade, setup prerequisites, enable/disable, uninstall, and marketplace registry/cache changes use scope-qualified stable identities, exact reviewed versions, old→new consequences, Cancel-first review, immediate revalidation, and success only after durable commit. --force means replacement, never consent.",
-      "states": [
-        "loading",
-        "progress",
-        "success",
-        "warning",
-        "failure",
-        "empty",
-        "unavailable",
-        "search",
-        "no-match",
-        "details",
-        "review",
-        "cancelled",
-        "no-op",
-        "partial",
-        "stale",
-        "busy",
-        "retry"
-      ],
-      "tests": [
-        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
-        "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
-        "packages/coding-agent/test/marketplace/project-scope.test.ts",
-        "packages/coding-agent/test/marketplace/recommended.test.ts",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts",
-        "packages/coding-agent/test/marketplace/slash-install-parser.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --plugin-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --plugin-fixture"
-      ],
-      "persistence": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/matrix.json",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts"
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1",
-        "packages/coding-agent/test/evidence/plugin-manager"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/visual-review.md"
-      ],
-      "fingerprint": "5f38f701ccdbe49f4a4be88d97823ff644a18911f46c4a1c12b0d6368875af3c",
-      "notes": [
-        "The actual-terminal matrix passed 16/16 variants; all 384 PNGs were directly inspected. It covers aliases, scoped identity, editable search/paste, Escape hierarchy, Ctrl+C separation, install→disable→upgrade→uninstall with reopen persistence, Cancel/no-write, --force replacement review, marketplace removal, empty/no-match states, themes, symbols, and responsive widths. Tests additionally prove stale-version/source rejection, atomic catalog validation, duplicate suppression, prerequisite failures, partial/offline catalogs, failed-source isolation, and retry-only-unresolved. Opening the manager never persists a default marketplace. Obsolete split-pane and immediate-mutation paths were removed. Complete-candidate convergence remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
         "id": "/media",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "command"
@@ -4897,81 +4039,6 @@
     },
     {
       "surface": {
-        "id": "/memory rebuild",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/memory"
-      },
-      "status": "verified",
-      "adapter": "CommandController.handleMemoryCommand / enqueueReviewedMemoryConsolidation",
-      "reviewPolicy": "Cancel-first queue review with project/database identity, prior job state, deferred model/file consequences; atomic queue snapshot revalidation.",
-      "states": [
-        "review",
-        "success",
-        "unresolved",
-        "stale-review"
-      ],
-      "tests": [
-        "packages/coding-agent/test/modes/controllers/command-controller-memory.test.ts",
-        "packages/coding-agent/test/memories-storage.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts"
-      ],
-      "persistence": [
-        "packages/coding-agent/test/evidence/terminal-memory-actions-final-v1/matrix.json",
-        "The compatibility alias persists the same project-qualified pending request and is independently inspected before reset."
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-memory-actions-final-v1"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-memory-actions-final-v1/visual-review.md"
-      ],
-      "fingerprint": "e461ea5099da9a516770a712f32d35e4424af59b4dba7c3d7bc3b2689ab75948",
-      "notes": [
-        "Rebuild is intentionally a queue alias and never claims immediate rebuild completion. Complete-candidate UAT remains required.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/memory reset",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/memory"
-      },
-      "status": "verified",
-      "adapter": "CommandController.handleMemoryCommand → inspectMemoryClear → runReviewedAction → clearReviewedMemoryData",
-      "reviewPolicy": "Compatibility alias uses the identical cancel-first clear review and revalidation; no unrelated flag is treated as consent.",
-      "states": [
-        "review",
-        "cancelled",
-        "queued-record",
-        "concurrent-artifact",
-        "success",
-        "unresolved-refresh"
-      ],
-      "tests": [
-        "packages/coding-agent/test/modes/controllers/command-controller-memory.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts"
-      ],
-      "persistence": [
-        "packages/coding-agent/test/evidence/terminal-memory-actions-final-v1/matrix.json",
-        "Actual reset removes the reviewed pending queue record plus current-project artifact and is independently inspected at zero."
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-memory-actions-final-v1"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-memory-actions-final-v1/visual-review.md"
-      ],
-      "fingerprint": "e461ea5099da9a516770a712f32d35e4424af59b4dba7c3d7bc3b2689ab75948",
-      "notes": [
-        "All applicable reset images were directly judged; complete-candidate UAT remains required.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
         "id": "/memory view",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
@@ -5058,50 +4125,6 @@
       "fingerprint": "cab2030cff07244c81c82dbc146ec40ec63b2e21ce7d3a396c871c5e8589fb89",
       "notes": [
         "Fresh-session selection is materialized before success, rollback is persisted, saved role writes merge one role under the file lock, and exact no-ops do not write. The actual-terminal matrix passed 16/16 variants with reopened conversation pin, default, sibling role, Cancel/no-write and no-op byte proof. Complete-candidate convergence remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/models",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "alias",
-        "parent": "/model"
-      },
-      "status": "verified",
-      "adapter": "Exact alias of /model through SelectorController.showModelSelector and the shared prepare/review/apply model-selection lifecycle",
-      "reviewPolicy": "Identical to /model; the alias cannot bypass scope-specific Cancel-first review or persistence revalidation.",
-      "states": [
-        "browse",
-        "search",
-        "scope",
-        "role",
-        "reasoning",
-        "review",
-        "paged-review",
-        "cancelled",
-        "success",
-        "no-change"
-      ],
-      "tests": [
-        "packages/coding-agent/test/model-selection-scope.test.ts",
-        "packages/coding-agent/test/model-selection-session.test.ts",
-        "packages/coding-agent/test/model-selector-provider-tabs.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --foundation-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --foundation-fixture"
-      ],
-      "persistence": [
-        "packages/coding-agent/test/evidence/terminal-foundation-login-model-final-v1/matrix.json"
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-foundation-login-model-final-v1"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-foundation-login-model-final-v1/visual-review.md"
-      ],
-      "fingerprint": "cab2030cff07244c81c82dbc146ec40ec63b2e21ce7d3a396c871c5e8589fb89",
-      "notes": [
-        "The actual-terminal walkthrough invokes /models for the saved-default path and independently reopens the resulting default and active session model. Complete-candidate convergence remains pending.",
         "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
       ]
     },
@@ -5425,800 +4448,6 @@
       "fingerprint": "709372e636af97359d9b9bfe9b6682f9a58afdf41dc42f69a3765bf5a00cfd98",
       "notes": [
         "Focused tests cover initial enable-and-submit ordering, already-active mode preservation, pending prompt replacement, and unresolved-pause recovery before re-enablement. The v3 live-terminal matrix proves Cancel is byte/provider inert, Confirm produces queued and completed states, Escape does not interrupt, and reopened JSONL retains active plan mode and fake completion. Remaining global failure-state and complete-candidate gates keep this row in progress.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/plugin",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "alias",
-        "parent": "/plugins"
-      },
-      "status": "verified",
-      "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
-      "reviewPolicy": "Browse, list, discover, validate, help, details, search, and catalog refresh are read-only. Installation, replacement, upgrade, setup prerequisites, enable/disable, uninstall, and marketplace registry/cache changes use scope-qualified stable identities, exact reviewed versions, old→new consequences, Cancel-first review, immediate revalidation, and success only after durable commit. --force means replacement, never consent.",
-      "states": [
-        "loading",
-        "progress",
-        "success",
-        "warning",
-        "failure",
-        "empty",
-        "unavailable",
-        "search",
-        "no-match",
-        "details",
-        "review",
-        "cancelled",
-        "no-op",
-        "partial",
-        "stale",
-        "busy",
-        "retry"
-      ],
-      "tests": [
-        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
-        "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
-        "packages/coding-agent/test/marketplace/project-scope.test.ts",
-        "packages/coding-agent/test/marketplace/recommended.test.ts",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts",
-        "packages/coding-agent/test/marketplace/slash-install-parser.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --plugin-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --plugin-fixture"
-      ],
-      "persistence": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/matrix.json",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts"
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1",
-        "packages/coding-agent/test/evidence/plugin-manager"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/visual-review.md"
-      ],
-      "fingerprint": "5f38f701ccdbe49f4a4be88d97823ff644a18911f46c4a1c12b0d6368875af3c",
-      "notes": [
-        "The actual-terminal matrix passed 16/16 variants; all 384 PNGs were directly inspected. It covers aliases, scoped identity, editable search/paste, Escape hierarchy, Ctrl+C separation, install→disable→upgrade→uninstall with reopen persistence, Cancel/no-write, --force replacement review, marketplace removal, empty/no-match states, themes, symbols, and responsive widths. Tests additionally prove stale-version/source rejection, atomic catalog validation, duplicate suppression, prerequisite failures, partial/offline catalogs, failed-source isolation, and retry-only-unresolved. Opening the manager never persists a default marketplace. Obsolete split-pane and immediate-mutation paths were removed. Complete-candidate convergence remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/plugin <arguments>",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "typed-arguments",
-        "parent": "/plugins"
-      },
-      "status": "verified",
-      "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
-      "reviewPolicy": "Browse, list, discover, validate, help, details, search, and catalog refresh are read-only. Installation, replacement, upgrade, setup prerequisites, enable/disable, uninstall, and marketplace registry/cache changes use scope-qualified stable identities, exact reviewed versions, old→new consequences, Cancel-first review, immediate revalidation, and success only after durable commit. --force means replacement, never consent.",
-      "states": [
-        "loading",
-        "progress",
-        "success",
-        "warning",
-        "failure",
-        "empty",
-        "unavailable",
-        "search",
-        "no-match",
-        "details",
-        "review",
-        "cancelled",
-        "no-op",
-        "partial",
-        "stale",
-        "busy",
-        "retry"
-      ],
-      "tests": [
-        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
-        "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
-        "packages/coding-agent/test/marketplace/project-scope.test.ts",
-        "packages/coding-agent/test/marketplace/recommended.test.ts",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts",
-        "packages/coding-agent/test/marketplace/slash-install-parser.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --plugin-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --plugin-fixture"
-      ],
-      "persistence": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/matrix.json",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts"
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1",
-        "packages/coding-agent/test/evidence/plugin-manager"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/visual-review.md"
-      ],
-      "fingerprint": "5f38f701ccdbe49f4a4be88d97823ff644a18911f46c4a1c12b0d6368875af3c",
-      "notes": [
-        "The actual-terminal matrix passed 16/16 variants; all 384 PNGs were directly inspected. It covers aliases, scoped identity, editable search/paste, Escape hierarchy, Ctrl+C separation, install→disable→upgrade→uninstall with reopen persistence, Cancel/no-write, --force replacement review, marketplace removal, empty/no-match states, themes, symbols, and responsive widths. Tests additionally prove stale-version/source rejection, atomic catalog validation, duplicate suppression, prerequisite failures, partial/offline catalogs, failed-source isolation, and retry-only-unresolved. Opening the manager never persists a default marketplace. Obsolete split-pane and immediate-mutation paths were removed. Complete-candidate convergence remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/plugin disable",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/plugins"
-      },
-      "status": "verified",
-      "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
-      "reviewPolicy": "Browse, list, discover, validate, help, details, search, and catalog refresh are read-only. Installation, replacement, upgrade, setup prerequisites, enable/disable, uninstall, and marketplace registry/cache changes use scope-qualified stable identities, exact reviewed versions, old→new consequences, Cancel-first review, immediate revalidation, and success only after durable commit. --force means replacement, never consent.",
-      "states": [
-        "loading",
-        "progress",
-        "success",
-        "warning",
-        "failure",
-        "empty",
-        "unavailable",
-        "search",
-        "no-match",
-        "details",
-        "review",
-        "cancelled",
-        "no-op",
-        "partial",
-        "stale",
-        "busy",
-        "retry"
-      ],
-      "tests": [
-        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
-        "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
-        "packages/coding-agent/test/marketplace/project-scope.test.ts",
-        "packages/coding-agent/test/marketplace/recommended.test.ts",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts",
-        "packages/coding-agent/test/marketplace/slash-install-parser.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --plugin-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --plugin-fixture"
-      ],
-      "persistence": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/matrix.json",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts"
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1",
-        "packages/coding-agent/test/evidence/plugin-manager"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/visual-review.md"
-      ],
-      "fingerprint": "5f38f701ccdbe49f4a4be88d97823ff644a18911f46c4a1c12b0d6368875af3c",
-      "notes": [
-        "The actual-terminal matrix passed 16/16 variants; all 384 PNGs were directly inspected. It covers aliases, scoped identity, editable search/paste, Escape hierarchy, Ctrl+C separation, install→disable→upgrade→uninstall with reopen persistence, Cancel/no-write, --force replacement review, marketplace removal, empty/no-match states, themes, symbols, and responsive widths. Tests additionally prove stale-version/source rejection, atomic catalog validation, duplicate suppression, prerequisite failures, partial/offline catalogs, failed-source isolation, and retry-only-unresolved. Opening the manager never persists a default marketplace. Obsolete split-pane and immediate-mutation paths were removed. Complete-candidate convergence remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/plugin discover",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/plugins"
-      },
-      "status": "verified",
-      "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
-      "reviewPolicy": "Browse, list, discover, validate, help, details, search, and catalog refresh are read-only. Installation, replacement, upgrade, setup prerequisites, enable/disable, uninstall, and marketplace registry/cache changes use scope-qualified stable identities, exact reviewed versions, old→new consequences, Cancel-first review, immediate revalidation, and success only after durable commit. --force means replacement, never consent.",
-      "states": [
-        "loading",
-        "progress",
-        "success",
-        "warning",
-        "failure",
-        "empty",
-        "unavailable",
-        "search",
-        "no-match",
-        "details",
-        "review",
-        "cancelled",
-        "no-op",
-        "partial",
-        "stale",
-        "busy",
-        "retry"
-      ],
-      "tests": [
-        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
-        "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
-        "packages/coding-agent/test/marketplace/project-scope.test.ts",
-        "packages/coding-agent/test/marketplace/recommended.test.ts",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts",
-        "packages/coding-agent/test/marketplace/slash-install-parser.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --plugin-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --plugin-fixture"
-      ],
-      "persistence": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/matrix.json",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts"
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1",
-        "packages/coding-agent/test/evidence/plugin-manager"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/visual-review.md"
-      ],
-      "fingerprint": "5f38f701ccdbe49f4a4be88d97823ff644a18911f46c4a1c12b0d6368875af3c",
-      "notes": [
-        "The actual-terminal matrix passed 16/16 variants; all 384 PNGs were directly inspected. It covers aliases, scoped identity, editable search/paste, Escape hierarchy, Ctrl+C separation, install→disable→upgrade→uninstall with reopen persistence, Cancel/no-write, --force replacement review, marketplace removal, empty/no-match states, themes, symbols, and responsive widths. Tests additionally prove stale-version/source rejection, atomic catalog validation, duplicate suppression, prerequisite failures, partial/offline catalogs, failed-source isolation, and retry-only-unresolved. Opening the manager never persists a default marketplace. Obsolete split-pane and immediate-mutation paths were removed. Complete-candidate convergence remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/plugin doctor",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/plugins"
-      },
-      "status": "required",
-      "adapter": null,
-      "reviewPolicy": null,
-      "states": [],
-      "tests": [],
-      "persistence": [],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
-      "notes": [
-        "Unverified. Source discovery is not implementation or acceptance evidence."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/plugin enable",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/plugins"
-      },
-      "status": "verified",
-      "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
-      "reviewPolicy": "Browse, list, discover, validate, help, details, search, and catalog refresh are read-only. Installation, replacement, upgrade, setup prerequisites, enable/disable, uninstall, and marketplace registry/cache changes use scope-qualified stable identities, exact reviewed versions, old→new consequences, Cancel-first review, immediate revalidation, and success only after durable commit. --force means replacement, never consent.",
-      "states": [
-        "loading",
-        "progress",
-        "success",
-        "warning",
-        "failure",
-        "empty",
-        "unavailable",
-        "search",
-        "no-match",
-        "details",
-        "review",
-        "cancelled",
-        "no-op",
-        "partial",
-        "stale",
-        "busy",
-        "retry"
-      ],
-      "tests": [
-        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
-        "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
-        "packages/coding-agent/test/marketplace/project-scope.test.ts",
-        "packages/coding-agent/test/marketplace/recommended.test.ts",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts",
-        "packages/coding-agent/test/marketplace/slash-install-parser.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --plugin-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --plugin-fixture"
-      ],
-      "persistence": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/matrix.json",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts"
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1",
-        "packages/coding-agent/test/evidence/plugin-manager"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/visual-review.md"
-      ],
-      "fingerprint": "5f38f701ccdbe49f4a4be88d97823ff644a18911f46c4a1c12b0d6368875af3c",
-      "notes": [
-        "The actual-terminal matrix passed 16/16 variants; all 384 PNGs were directly inspected. It covers aliases, scoped identity, editable search/paste, Escape hierarchy, Ctrl+C separation, install→disable→upgrade→uninstall with reopen persistence, Cancel/no-write, --force replacement review, marketplace removal, empty/no-match states, themes, symbols, and responsive widths. Tests additionally prove stale-version/source rejection, atomic catalog validation, duplicate suppression, prerequisite failures, partial/offline catalogs, failed-source isolation, and retry-only-unresolved. Opening the manager never persists a default marketplace. Obsolete split-pane and immediate-mutation paths were removed. Complete-candidate convergence remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/plugin help",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/plugins"
-      },
-      "status": "verified",
-      "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
-      "reviewPolicy": "Browse, list, discover, validate, help, details, search, and catalog refresh are read-only. Installation, replacement, upgrade, setup prerequisites, enable/disable, uninstall, and marketplace registry/cache changes use scope-qualified stable identities, exact reviewed versions, old→new consequences, Cancel-first review, immediate revalidation, and success only after durable commit. --force means replacement, never consent.",
-      "states": [
-        "loading",
-        "progress",
-        "success",
-        "warning",
-        "failure",
-        "empty",
-        "unavailable",
-        "search",
-        "no-match",
-        "details",
-        "review",
-        "cancelled",
-        "no-op",
-        "partial",
-        "stale",
-        "busy",
-        "retry"
-      ],
-      "tests": [
-        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
-        "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
-        "packages/coding-agent/test/marketplace/project-scope.test.ts",
-        "packages/coding-agent/test/marketplace/recommended.test.ts",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts",
-        "packages/coding-agent/test/marketplace/slash-install-parser.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --plugin-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --plugin-fixture"
-      ],
-      "persistence": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/matrix.json",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts"
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1",
-        "packages/coding-agent/test/evidence/plugin-manager"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/visual-review.md"
-      ],
-      "fingerprint": "5f38f701ccdbe49f4a4be88d97823ff644a18911f46c4a1c12b0d6368875af3c",
-      "notes": [
-        "The actual-terminal matrix passed 16/16 variants; all 384 PNGs were directly inspected. It covers aliases, scoped identity, editable search/paste, Escape hierarchy, Ctrl+C separation, install→disable→upgrade→uninstall with reopen persistence, Cancel/no-write, --force replacement review, marketplace removal, empty/no-match states, themes, symbols, and responsive widths. Tests additionally prove stale-version/source rejection, atomic catalog validation, duplicate suppression, prerequisite failures, partial/offline catalogs, failed-source isolation, and retry-only-unresolved. Opening the manager never persists a default marketplace. Obsolete split-pane and immediate-mutation paths were removed. Complete-candidate convergence remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/plugin install",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/plugins"
-      },
-      "status": "verified",
-      "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
-      "reviewPolicy": "Browse, list, discover, validate, help, details, search, and catalog refresh are read-only. Installation, replacement, upgrade, setup prerequisites, enable/disable, uninstall, and marketplace registry/cache changes use scope-qualified stable identities, exact reviewed versions, old→new consequences, Cancel-first review, immediate revalidation, and success only after durable commit. --force means replacement, never consent.",
-      "states": [
-        "loading",
-        "progress",
-        "success",
-        "warning",
-        "failure",
-        "empty",
-        "unavailable",
-        "search",
-        "no-match",
-        "details",
-        "review",
-        "cancelled",
-        "no-op",
-        "partial",
-        "stale",
-        "busy",
-        "retry"
-      ],
-      "tests": [
-        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
-        "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
-        "packages/coding-agent/test/marketplace/project-scope.test.ts",
-        "packages/coding-agent/test/marketplace/recommended.test.ts",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts",
-        "packages/coding-agent/test/marketplace/slash-install-parser.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --plugin-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --plugin-fixture"
-      ],
-      "persistence": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/matrix.json",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts"
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1",
-        "packages/coding-agent/test/evidence/plugin-manager"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/visual-review.md"
-      ],
-      "fingerprint": "5f38f701ccdbe49f4a4be88d97823ff644a18911f46c4a1c12b0d6368875af3c",
-      "notes": [
-        "The actual-terminal matrix passed 16/16 variants; all 384 PNGs were directly inspected. It covers aliases, scoped identity, editable search/paste, Escape hierarchy, Ctrl+C separation, install→disable→upgrade→uninstall with reopen persistence, Cancel/no-write, --force replacement review, marketplace removal, empty/no-match states, themes, symbols, and responsive widths. Tests additionally prove stale-version/source rejection, atomic catalog validation, duplicate suppression, prerequisite failures, partial/offline catalogs, failed-source isolation, and retry-only-unresolved. Opening the manager never persists a default marketplace. Obsolete split-pane and immediate-mutation paths were removed. Complete-candidate convergence remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/plugin list",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/plugins"
-      },
-      "status": "verified",
-      "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
-      "reviewPolicy": "Browse, list, discover, validate, help, details, search, and catalog refresh are read-only. Installation, replacement, upgrade, setup prerequisites, enable/disable, uninstall, and marketplace registry/cache changes use scope-qualified stable identities, exact reviewed versions, old→new consequences, Cancel-first review, immediate revalidation, and success only after durable commit. --force means replacement, never consent.",
-      "states": [
-        "loading",
-        "progress",
-        "success",
-        "warning",
-        "failure",
-        "empty",
-        "unavailable",
-        "search",
-        "no-match",
-        "details",
-        "review",
-        "cancelled",
-        "no-op",
-        "partial",
-        "stale",
-        "busy",
-        "retry"
-      ],
-      "tests": [
-        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
-        "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
-        "packages/coding-agent/test/marketplace/project-scope.test.ts",
-        "packages/coding-agent/test/marketplace/recommended.test.ts",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts",
-        "packages/coding-agent/test/marketplace/slash-install-parser.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --plugin-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --plugin-fixture"
-      ],
-      "persistence": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/matrix.json",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts"
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1",
-        "packages/coding-agent/test/evidence/plugin-manager"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/visual-review.md"
-      ],
-      "fingerprint": "5f38f701ccdbe49f4a4be88d97823ff644a18911f46c4a1c12b0d6368875af3c",
-      "notes": [
-        "The actual-terminal matrix passed 16/16 variants; all 384 PNGs were directly inspected. It covers aliases, scoped identity, editable search/paste, Escape hierarchy, Ctrl+C separation, install→disable→upgrade→uninstall with reopen persistence, Cancel/no-write, --force replacement review, marketplace removal, empty/no-match states, themes, symbols, and responsive widths. Tests additionally prove stale-version/source rejection, atomic catalog validation, duplicate suppression, prerequisite failures, partial/offline catalogs, failed-source isolation, and retry-only-unresolved. Opening the manager never persists a default marketplace. Obsolete split-pane and immediate-mutation paths were removed. Complete-candidate convergence remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/plugin marketplace",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/plugins"
-      },
-      "status": "verified",
-      "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
-      "reviewPolicy": "Browse, list, discover, validate, help, details, search, and catalog refresh are read-only. Installation, replacement, upgrade, setup prerequisites, enable/disable, uninstall, and marketplace registry/cache changes use scope-qualified stable identities, exact reviewed versions, old→new consequences, Cancel-first review, immediate revalidation, and success only after durable commit. --force means replacement, never consent.",
-      "states": [
-        "loading",
-        "progress",
-        "success",
-        "warning",
-        "failure",
-        "empty",
-        "unavailable",
-        "search",
-        "no-match",
-        "details",
-        "review",
-        "cancelled",
-        "no-op",
-        "partial",
-        "stale",
-        "busy",
-        "retry"
-      ],
-      "tests": [
-        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
-        "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
-        "packages/coding-agent/test/marketplace/project-scope.test.ts",
-        "packages/coding-agent/test/marketplace/recommended.test.ts",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts",
-        "packages/coding-agent/test/marketplace/slash-install-parser.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --plugin-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --plugin-fixture"
-      ],
-      "persistence": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/matrix.json",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts"
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1",
-        "packages/coding-agent/test/evidence/plugin-manager"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/visual-review.md"
-      ],
-      "fingerprint": "5f38f701ccdbe49f4a4be88d97823ff644a18911f46c4a1c12b0d6368875af3c",
-      "notes": [
-        "The actual-terminal matrix passed 16/16 variants; all 384 PNGs were directly inspected. It covers aliases, scoped identity, editable search/paste, Escape hierarchy, Ctrl+C separation, install→disable→upgrade→uninstall with reopen persistence, Cancel/no-write, --force replacement review, marketplace removal, empty/no-match states, themes, symbols, and responsive widths. Tests additionally prove stale-version/source rejection, atomic catalog validation, duplicate suppression, prerequisite failures, partial/offline catalogs, failed-source isolation, and retry-only-unresolved. Opening the manager never persists a default marketplace. Obsolete split-pane and immediate-mutation paths were removed. Complete-candidate convergence remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/plugin setup",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/plugins"
-      },
-      "status": "verified",
-      "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
-      "reviewPolicy": "Browse, list, discover, validate, help, details, search, and catalog refresh are read-only. Installation, replacement, upgrade, setup prerequisites, enable/disable, uninstall, and marketplace registry/cache changes use scope-qualified stable identities, exact reviewed versions, old→new consequences, Cancel-first review, immediate revalidation, and success only after durable commit. --force means replacement, never consent.",
-      "states": [
-        "loading",
-        "progress",
-        "success",
-        "warning",
-        "failure",
-        "empty",
-        "unavailable",
-        "search",
-        "no-match",
-        "details",
-        "review",
-        "cancelled",
-        "no-op",
-        "partial",
-        "stale",
-        "busy",
-        "retry"
-      ],
-      "tests": [
-        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
-        "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
-        "packages/coding-agent/test/marketplace/project-scope.test.ts",
-        "packages/coding-agent/test/marketplace/recommended.test.ts",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts",
-        "packages/coding-agent/test/marketplace/slash-install-parser.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --plugin-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --plugin-fixture"
-      ],
-      "persistence": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/matrix.json",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts"
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1",
-        "packages/coding-agent/test/evidence/plugin-manager"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/visual-review.md"
-      ],
-      "fingerprint": "5f38f701ccdbe49f4a4be88d97823ff644a18911f46c4a1c12b0d6368875af3c",
-      "notes": [
-        "The actual-terminal matrix passed 16/16 variants; all 384 PNGs were directly inspected. It covers aliases, scoped identity, editable search/paste, Escape hierarchy, Ctrl+C separation, install→disable→upgrade→uninstall with reopen persistence, Cancel/no-write, --force replacement review, marketplace removal, empty/no-match states, themes, symbols, and responsive widths. Tests additionally prove stale-version/source rejection, atomic catalog validation, duplicate suppression, prerequisite failures, partial/offline catalogs, failed-source isolation, and retry-only-unresolved. Opening the manager never persists a default marketplace. Obsolete split-pane and immediate-mutation paths were removed. Complete-candidate convergence remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/plugin status",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/plugins"
-      },
-      "status": "required",
-      "adapter": null,
-      "reviewPolicy": null,
-      "states": [],
-      "tests": [],
-      "persistence": [],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
-      "notes": [
-        "Unverified. Source discovery is not implementation or acceptance evidence."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/plugin uninstall",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/plugins"
-      },
-      "status": "verified",
-      "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
-      "reviewPolicy": "Browse, list, discover, validate, help, details, search, and catalog refresh are read-only. Installation, replacement, upgrade, setup prerequisites, enable/disable, uninstall, and marketplace registry/cache changes use scope-qualified stable identities, exact reviewed versions, old→new consequences, Cancel-first review, immediate revalidation, and success only after durable commit. --force means replacement, never consent.",
-      "states": [
-        "loading",
-        "progress",
-        "success",
-        "warning",
-        "failure",
-        "empty",
-        "unavailable",
-        "search",
-        "no-match",
-        "details",
-        "review",
-        "cancelled",
-        "no-op",
-        "partial",
-        "stale",
-        "busy",
-        "retry"
-      ],
-      "tests": [
-        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
-        "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
-        "packages/coding-agent/test/marketplace/project-scope.test.ts",
-        "packages/coding-agent/test/marketplace/recommended.test.ts",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts",
-        "packages/coding-agent/test/marketplace/slash-install-parser.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --plugin-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --plugin-fixture"
-      ],
-      "persistence": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/matrix.json",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts"
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1",
-        "packages/coding-agent/test/evidence/plugin-manager"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/visual-review.md"
-      ],
-      "fingerprint": "5f38f701ccdbe49f4a4be88d97823ff644a18911f46c4a1c12b0d6368875af3c",
-      "notes": [
-        "The actual-terminal matrix passed 16/16 variants; all 384 PNGs were directly inspected. It covers aliases, scoped identity, editable search/paste, Escape hierarchy, Ctrl+C separation, install→disable→upgrade→uninstall with reopen persistence, Cancel/no-write, --force replacement review, marketplace removal, empty/no-match states, themes, symbols, and responsive widths. Tests additionally prove stale-version/source rejection, atomic catalog validation, duplicate suppression, prerequisite failures, partial/offline catalogs, failed-source isolation, and retry-only-unresolved. Opening the manager never persists a default marketplace. Obsolete split-pane and immediate-mutation paths were removed. Complete-candidate convergence remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/plugin upgrade",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/plugins"
-      },
-      "status": "verified",
-      "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
-      "reviewPolicy": "Browse, list, discover, validate, help, details, search, and catalog refresh are read-only. Installation, replacement, upgrade, setup prerequisites, enable/disable, uninstall, and marketplace registry/cache changes use scope-qualified stable identities, exact reviewed versions, old→new consequences, Cancel-first review, immediate revalidation, and success only after durable commit. --force means replacement, never consent.",
-      "states": [
-        "loading",
-        "progress",
-        "success",
-        "warning",
-        "failure",
-        "empty",
-        "unavailable",
-        "search",
-        "no-match",
-        "details",
-        "review",
-        "cancelled",
-        "no-op",
-        "partial",
-        "stale",
-        "busy",
-        "retry"
-      ],
-      "tests": [
-        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
-        "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
-        "packages/coding-agent/test/marketplace/project-scope.test.ts",
-        "packages/coding-agent/test/marketplace/recommended.test.ts",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts",
-        "packages/coding-agent/test/marketplace/slash-install-parser.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --plugin-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --plugin-fixture"
-      ],
-      "persistence": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/matrix.json",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts"
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1",
-        "packages/coding-agent/test/evidence/plugin-manager"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/visual-review.md"
-      ],
-      "fingerprint": "5f38f701ccdbe49f4a4be88d97823ff644a18911f46c4a1c12b0d6368875af3c",
-      "notes": [
-        "The actual-terminal matrix passed 16/16 variants; all 384 PNGs were directly inspected. It covers aliases, scoped identity, editable search/paste, Escape hierarchy, Ctrl+C separation, install→disable→upgrade→uninstall with reopen persistence, Cancel/no-write, --force replacement review, marketplace removal, empty/no-match states, themes, symbols, and responsive widths. Tests additionally prove stale-version/source rejection, atomic catalog validation, duplicate suppression, prerequisite failures, partial/offline catalogs, failed-source isolation, and retry-only-unresolved. Opening the manager never persists a default marketplace. Obsolete split-pane and immediate-mutation paths were removed. Complete-candidate convergence remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/plugin validate",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/plugins"
-      },
-      "status": "verified",
-      "adapter": "PluginDashboard / plugin-reviewed-actions / runReviewedAction / MarketplaceManager",
-      "reviewPolicy": "Browse, list, discover, validate, help, details, search, and catalog refresh are read-only. Installation, replacement, upgrade, setup prerequisites, enable/disable, uninstall, and marketplace registry/cache changes use scope-qualified stable identities, exact reviewed versions, old→new consequences, Cancel-first review, immediate revalidation, and success only after durable commit. --force means replacement, never consent.",
-      "states": [
-        "loading",
-        "progress",
-        "success",
-        "warning",
-        "failure",
-        "empty",
-        "unavailable",
-        "search",
-        "no-match",
-        "details",
-        "review",
-        "cancelled",
-        "no-op",
-        "partial",
-        "stale",
-        "busy",
-        "retry"
-      ],
-      "tests": [
-        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
-        "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
-        "packages/coding-agent/test/marketplace/project-scope.test.ts",
-        "packages/coding-agent/test/marketplace/recommended.test.ts",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts",
-        "packages/coding-agent/test/marketplace/slash-install-parser.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --plugin-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --plugin-fixture"
-      ],
-      "persistence": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/matrix.json",
-        "packages/coding-agent/test/marketplace/manager.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts"
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1",
-        "packages/coding-agent/test/evidence/plugin-manager"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-plugin-lifecycle-final-v1/visual-review.md"
-      ],
-      "fingerprint": "5f38f701ccdbe49f4a4be88d97823ff644a18911f46c4a1c12b0d6368875af3c",
-      "notes": [
-        "The actual-terminal matrix passed 16/16 variants; all 384 PNGs were directly inspected. It covers aliases, scoped identity, editable search/paste, Escape hierarchy, Ctrl+C separation, install→disable→upgrade→uninstall with reopen persistence, Cancel/no-write, --force replacement review, marketplace removal, empty/no-match states, themes, symbols, and responsive widths. Tests additionally prove stale-version/source rejection, atomic catalog validation, duplicate suppression, prerequisite failures, partial/offline catalogs, failed-source isolation, and retry-only-unresolved. Opening the manager never persists a default marketplace. Obsolete split-pane and immediate-mutation paths were removed. Complete-candidate convergence remains pending.",
         "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
       ]
     },
@@ -6765,6 +4994,126 @@
     },
     {
       "surface": {
+        "id": "/plugins marketplace add",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "subcommand",
+        "parent": "/plugins"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/plugins marketplace disable",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "subcommand",
+        "parent": "/plugins"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/plugins marketplace enable",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "subcommand",
+        "parent": "/plugins"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/plugins marketplace list",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "subcommand",
+        "parent": "/plugins"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/plugins marketplace remove",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "subcommand",
+        "parent": "/plugins"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/plugins marketplace update",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "subcommand",
+        "parent": "/plugins"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
         "id": "/plugins setup",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
@@ -7032,42 +5381,6 @@
       "fingerprint": null,
       "notes": [
         "Unverified. Source discovery is not implementation or acceptance evidence."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/quit",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "command"
-      },
-      "status": "verified",
-      "adapter": "alias of shared shutdownHandler → inspectShutdown → runReviewedAction → settleWorkBeforeShutdown → InteractiveMode.shutdown",
-      "reviewPolicy": "Exactly the /exit policy: clean sessions exit immediately; outstanding work requires the same session-qualified Cancel-first review and revalidation",
-      "states": [
-        "clean-immediate",
-        "active-work-review",
-        "cancelled",
-        "confirmed-settlement",
-        "shell-return"
-      ],
-      "tests": [
-        "packages/coding-agent/test/slash-commands/exit.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --exit-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --exit-fixture"
-      ],
-      "persistence": [
-        "packages/coding-agent/test/evidence/terminal-reviewed-exit-final-v1/matrix.json"
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-reviewed-exit-final-v1"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-reviewed-exit-final-v1/visual-review.md"
-      ],
-      "fingerprint": "14d39abc4acc24fd41796f39a0a4538f901691392d9e2fa895e0cedf247b792d",
-      "notes": [
-        "Unit and actual-terminal evidence prove /quit opens the same review and has the same mutation/settlement behavior as /exit. Complete-candidate UAT remains required.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
       ]
     },
     {
@@ -8438,54 +6751,6 @@
       "fingerprint": "2c12f53f426e1c326e0c7801b636043f192aaeedf118bd55a4b7d983e21d40ba",
       "notes": [
         "Slice verified across the required 16 variants; complete-candidate convergence and release remain pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/status",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "alias",
-        "parent": "/extensions"
-      },
-      "status": "verified",
-      "adapter": "Exact /extensions alias → ExtensionDashboard",
-      "reviewPolicy": "Alias preserves the same read-only identity/provenance inventory and cannot bypass reviewed actions.",
-      "states": [
-        "browse",
-        "search",
-        "details",
-        "draft",
-        "review",
-        "cancelled",
-        "saving",
-        "success",
-        "failure",
-        "empty",
-        "no-match",
-        "paged-details"
-      ],
-      "tests": [
-        "test/settings-draft-review.test.ts",
-        "test/settings-editors.test.ts",
-        "test/agent-dashboard.test.ts",
-        "test/extension-dashboard.test.ts",
-        "test/plugin-settings-drafts.test.ts",
-        "test/plugin-dashboard-interactions.test.ts",
-        "scripts/terminal-uat-walkthrough.ts --settings-fixture"
-      ],
-      "persistence": [
-        "test/evidence/terminal-settings-inventories-final-v1/matrix.json · 16/16 isolated settings/plugin/extension/agent persistence and reopen receipts"
-      ],
-      "captures": [
-        "test/evidence/terminal-settings-inventories-final-v1 · 276 actual-terminal viewport state sets"
-      ],
-      "visualVerdicts": [
-        "test/evidence/terminal-settings-inventories-final-v1/visual-review.md · all 288 PNGs directly inspected; pass-actual-terminal slice verdict"
-      ],
-      "fingerprint": "269b71c268fd7f50d054309db4acb66cc47b6673b4430a79b2f21dc40d715090",
-      "notes": [
-        "Full complete-candidate acceptance remains pending.",
         "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
       ]
     },
@@ -17780,6 +16045,25 @@
         "Individually classified from current source SHA-256 82733fc771ddba61c2b7c8b9e30c0843edfaf948526bba94089e699566610b8c.",
         "Ownership: reviewed-mutation-adapter; domain: resources; direct tests: 1.",
         "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/slash-commands/retired-commands.ts",
+        "source": "packages/coding-agent/src/slash-commands/retired-commands.ts",
+        "kind": "integration"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
       ]
     },
     {

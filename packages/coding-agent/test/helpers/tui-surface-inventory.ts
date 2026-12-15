@@ -4,7 +4,7 @@ import { getBuiltinSlashCommandInventory } from "../../src/slash-commands/builti
 export interface TuiSurface {
 	id: string;
 	source: string;
-	kind: "command" | "alias" | "subcommand" | "typed-arguments" | "component" | "integration" | "extension-dialog";
+	kind: "command" | "subcommand" | "typed-arguments" | "component" | "integration" | "extension-dialog";
 	parent?: string;
 }
 
@@ -15,14 +15,10 @@ export async function discoverTuiSurfaces(root: string): Promise<TuiSurface[]> {
 	for (const command of getBuiltinSlashCommandInventory()) {
 		const parent = `/${command.name}`;
 		surfaces.push({ id: parent, source, kind: "command" });
-		for (const name of [command.name, ...command.aliases]) {
-			const path = `/${name}`;
-			if (name !== command.name) surfaces.push({ id: path, source, kind: "alias", parent });
-			if (command.acceptsArguments)
-				surfaces.push({ id: `${path} <arguments>`, source, kind: "typed-arguments", parent });
-			for (const subcommand of command.subcommands)
-				surfaces.push({ id: `${path} ${subcommand}`, source, kind: "subcommand", parent });
-		}
+		if (command.acceptsArguments)
+			surfaces.push({ id: `${parent} <arguments>`, source, kind: "typed-arguments", parent });
+		for (const subcommand of command.subcommands)
+			surfaces.push({ id: `${parent} ${subcommand}`, source, kind: "subcommand", parent });
 	}
 	for await (const file of new Bun.Glob("packages/*/src/**/*.{ts,tsx}").scan({ cwd: root, onlyFiles: true })) {
 		if (/\.(test|spec)\.tsx?$/.test(file)) continue;
