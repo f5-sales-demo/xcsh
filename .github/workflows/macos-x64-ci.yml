@@ -16,12 +16,16 @@ jobs:
     name: Run x64 ${{ inputs.suite }} on the iMac
     if: >-
       ${{ github.repository == 'f5-sales-demo/xcsh' &&
-          github.ref == 'refs/heads/main' &&
           vars.XCSH_ROSETTA_X64_CI == 'true' &&
           ((inputs.suite == 'image' &&
-            github.workflow_ref == 'f5-sales-demo/xcsh/.github/workflows/ci.yml@refs/heads/main' &&
-            (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
+            startsWith(github.workflow_ref, 'f5-sales-demo/xcsh/.github/workflows/ci.yml@') &&
+            (github.event_name == 'workflow_dispatch' ||
+             (github.event_name == 'push' &&
+              (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) ||
+             (github.event_name == 'pull_request' &&
+              github.event.pull_request.head.repo.full_name == github.repository))) ||
            (inputs.suite == 'zig' &&
+            github.ref == 'refs/heads/main' &&
             github.workflow_ref == 'f5-sales-demo/xcsh/.github/workflows/zig-cache-prime.yml@refs/heads/main' &&
             (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))) }}
     runs-on:
