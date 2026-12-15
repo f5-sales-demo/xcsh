@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { Agent, ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
 import type { Model } from "@f5-sales-demo/pi-ai";
+import { Text } from "@f5-sales-demo/pi-tui";
 import { registerLocales, TempDir } from "@f5-sales-demo/pi-utils";
 import { locales } from "../src/locales/index";
 
@@ -11,6 +12,7 @@ registerLocales(locales);
 import { ModelRegistry } from "../src/config/model-registry";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { StartupContextGuidance } from "../src/modes/components/startup-context";
+import { WelcomeComponent } from "../src/modes/components/welcome";
 import { InteractiveMode } from "../src/modes/interactive-mode";
 import { initTheme, theme } from "../src/modes/theme/theme";
 import { validateInteractiveStartupContext } from "../src/services/directory-context";
@@ -105,29 +107,32 @@ describe("InteractiveMode welcome banner status checks", () => {
 	}
 
 	function startupBanner(width = 120): string[] {
-		const index = mode.ui.children.indexOf(mode.editorContainer);
-		expect(index).toBeGreaterThan(0);
-		return mode.ui.children[index - 1]!.render(width).map(line => Bun.stripANSI(line).trim());
+		const index = mode.ui.children.findIndex(child => child instanceof WelcomeComponent);
+		expect(index).toBeGreaterThanOrEqual(0);
+		return mode.ui.children[index + 1]!.render(width).map(line => Bun.stripANSI(line).trim());
 	}
 
-	it("updates the banner above the editor when session model, reasoning, or fast mode changes", async () => {
+	it("keeps the initial model below the splash and lets both scroll out of the viewport", async () => {
 		const original = session.model!;
 		const model = { ...original, id: "gpt-6.2-sol", name: "GPT-6.2 Sol" };
-		await mode.init(contextGuidance());
 		await session.setModelTemporary(model, ThinkingLevel.High);
 		session.setFastMode(true);
-		expect(startupBanner(76)).toEqual([
-			"GPT-6.2-Sol high fast",
-			"",
-			"Create an XC tenant authentication profile",
-			"/context wizard",
-		]);
+		await mode.init(contextGuidance());
+		expect(startupBanner(76)).toEqual(["GPT-6.2-Sol high fast"]);
+		expect(render(76)).toContain("/context wizard");
+
 		session.setFastMode(false);
-		expect(startupBanner(36)[0]).toBe("GPT-6.2-Sol high");
-		session.setThinkingLevel(ThinkingLevel.Inherit);
-		expect(startupBanner()[0]).toBe("GPT-6.2-Sol");
 		await session.setModelTemporary(original, ThinkingLevel.Low);
-		expect(startupBanner()[0]).toBe(`${original.name} low`);
+		mode.chatContainer.addChild(new Text("Fixture transcript\n".repeat(60), 0, 0));
+		const lines = render(76).split("\n");
+		expect(lines.filter(line => line.trim() === "GPT-6.2-Sol high fast")).toHaveLength(1);
+		const modelLine = lines.findIndex(line => line.trim() === "GPT-6.2-Sol high fast");
+		expect(modelLine).toBeLessThan(lines.findIndex(line => line.trim() === "Fixture transcript"));
+		const viewport = lines.slice(-24).join("\n");
+		expect(viewport).toContain("Fixture transcript");
+		expect(viewport).not.toContain("xcsh vtest");
+		expect(viewport).not.toContain("GPT-6.2-Sol");
+		expect(viewport).not.toContain(original.name);
 	});
 
 	function delayDiscovery() {
@@ -370,7 +375,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 			);
 			await mode.showOAuthSelector("logout", current.provider);
 			expect(loggedOut).toBe(true);
-			expect(startupBanner()[0]).not.toStartWith(current.name);
+			expect(startupBanner()[0]).toStartWith(current.name);
 			expect(render()).toContain(alternate ? "Choose a model" : "Connect a model provider");
 			expect(mode.editor.focused).toBe(true);
 		},

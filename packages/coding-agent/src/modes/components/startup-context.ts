@@ -51,21 +51,41 @@ export class StartupGuidance implements Component {
 		const state = this.modelState();
 		if (!state || width < visibleWidth(MODEL_COMMAND)) return [];
 		if (state.state !== "ready") return renderHint(width, MODEL_HINTS[state.state]);
+		return this.context?.render(width) ?? [];
+	}
+}
+
+export class StartupModelBanner implements Component {
+	#summary?: { name: string; suffix: string };
+
+	constructor(private readonly modelState: () => StartupModelState | undefined) {}
+
+	invalidate(): void {}
+
+	render(width: number): string[] {
+		if (width < visibleWidth(MODEL_COMMAND)) return [];
+		if (!this.#summary) {
+			const state = this.modelState();
+			if (state?.state !== "ready") return [];
+			this.#summary = this.#formatModel(state);
+		}
 		const indent = width > visibleWidth(MODEL_COMMAND) ? " " : "";
-		const { model, thinkingLevel, fastMode } = state;
+		const { name, suffix } = this.#summary;
+		let label = theme.fg("text", name);
+		if (suffix) label += theme.fg("muted", suffix);
+		return wrapTextWithAnsi(label, width - indent.length).map(line => indent + line);
+	}
+
+	#formatModel({ model, thinkingLevel, fastMode }: Extract<StartupModelState, { state: "ready" }>) {
 		const name = sanitizeStatusText(model.name ?? "") || sanitizeStatusText(model.id);
 		const displayName = name.replace(
 			/^gpt-(\d+(?:\.\d+)?)[ -](astra|luna|sol|terra)$/i,
 			(_, version: string, tier: string) =>
 				`GPT-${version}-${tier.charAt(0).toUpperCase()}${tier.slice(1).toLowerCase()}`,
 		);
-		let label = theme.fg("text", displayName);
 		const reasoning = thinkingLevel && thinkingLevel !== ThinkingLevel.Off && thinkingLevel !== ThinkingLevel.Inherit;
 		const suffix = (reasoning ? ` ${thinkingLevel}` : "") + (fastMode ? " fast" : "");
-		if (suffix) label += theme.fg("muted", suffix);
-		const lines = wrapTextWithAnsi(label, width - indent.length).map(line => indent + line);
-		const context = this.context?.render(width) ?? [];
-		return context.length ? [...lines, "", ...context] : lines;
+		return { name: displayName, suffix };
 	}
 }
 

@@ -5,6 +5,7 @@ import { ContextProfileList } from "../src/modes/components/context-profile-list
 import {
 	StartupContextGuidance,
 	StartupGuidance,
+	StartupModelBanner,
 	type StartupModelState,
 } from "../src/modes/components/startup-context";
 import { initTheme, theme } from "../src/modes/theme/theme";
@@ -230,11 +231,11 @@ describe("startup context guidance", () => {
 		["Custom\nmodel\x07", "alternate-id", "Custom model"],
 		["   ", "alternate-id", "alternate-id"],
 	])("renders model name %s or falls back to ID %s", (name, id, label) => {
-		const guidance = new StartupGuidance(() => ({ state: "ready", model: { name, id }, fastMode: false }));
-		expect(guidance.render(76)).toEqual([` ${theme.fg("text", label)}`]);
+		const banner = new StartupModelBanner(() => ({ state: "ready", model: { name, id }, fastMode: false }));
+		expect(banner.render(76)).toEqual([` ${theme.fg("text", label)}`]);
 	});
 
-	it("renders session settings in muted text and separates XC guidance by one blank line", () => {
+	it("renders the startup settings in muted text and keeps XC guidance separate", () => {
 		let state: Extract<StartupModelState, { state: "ready" }> = {
 			state: "ready",
 			model: { name: "GPT-6.2 Sol", id: "gpt-6.2-sol" },
@@ -248,31 +249,30 @@ describe("startup context guidance", () => {
 			{},
 		);
 		const guidance = new StartupGuidance(() => state, context);
-		expect(guidance.render(76)[0]).toBe(` ${theme.fg("text", "GPT-6.2-Sol")}${theme.fg("muted", " high fast")}`);
-		const text = () => guidance.render(76).map(line => Bun.stripANSI(line).trim());
-		expect(text()).toEqual(["GPT-6.2-Sol high fast", "", ...setup]);
+		expect(guidance.render(76).map(line => Bun.stripANSI(line).trim())).toEqual(setup);
+		const banner = new StartupModelBanner(() => state);
+		expect(banner.render(76)[0]).toBe(` ${theme.fg("text", "GPT-6.2-Sol")}${theme.fg("muted", " high fast")}`);
+		const text = () => Bun.stripANSI(new StartupModelBanner(() => state).render(76)[0]).trim();
 		state = { ...state, thinkingLevel: ThinkingLevel.Off };
-		expect(text()[0]).toBe("GPT-6.2-Sol fast");
+		expect(text()).toBe("GPT-6.2-Sol fast");
 		state = { ...state, thinkingLevel: ThinkingLevel.Inherit, fastMode: false };
-		expect(text()[0]).toBe("GPT-6.2-Sol");
-		state = { ...state, model: { name: "Other Model", id: "other" }, thinkingLevel: ThinkingLevel.Low };
-		expect(text()[0]).toBe("Other Model low");
+		expect(text()).toBe("GPT-6.2-Sol");
 	});
 
 	it("wraps the full display name and suffixes within the terminal width", () => {
 		const model = { id: `long-${"model".repeat(24)}` };
-		const guidance = new StartupGuidance(() => ({
+		const banner = new StartupModelBanner(() => ({
 			state: "ready",
 			model,
 			thinkingLevel: ThinkingLevel.High,
 			fastMode: true,
 		}));
 		for (let width = 6; width <= 120; width++) {
-			const output = guidance.render(width);
+			const output = banner.render(width);
 			expect(output.every(line => visibleWidth(line) <= width)).toBe(true);
 			expect(Bun.stripANSI(output.join("")).replace(/\s/g, "")).toBe(`${model.id}highfast`);
 		}
-		expect(guidance.render(5)).toEqual([]);
+		expect(banner.render(5)).toEqual([]);
 	});
 
 	it("renders the wrapped collision table with F5-red borders at 36 columns", () => {
