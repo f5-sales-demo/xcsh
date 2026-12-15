@@ -59,7 +59,7 @@ def open_beneath(root: Path, relative: str) -> int:
             next_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
             os.close(fd)
             fd = next_fd
-        result = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd)
+        result = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
         if not stat.S_ISREG(os.fstat(result).st_mode):
             os.close(result)
             raise ValueError(f"Non-regular input: {relative}")
@@ -160,8 +160,7 @@ def main() -> int:
             ):
                 if hashes[name] != metadata[field]:
                     raise ValueError(f"SHA-256 mismatch: {name}")
-            if subprocess.run([str(bundle / "bun"), "--version"], capture_output=True, text=True, check=True).stdout.strip() != metadata["BUN_VERSION"]:
-                raise ValueError("Bun version mismatch")
+            # Only the guest may execute files supplied by the CI job.
             shutil.copytree(APPLE_TOOLS, bundle / "apple-developer", symlinks=False)
             print(f"VM qualification: {metadata['EXPECTED_VERSION']} package sha256 {metadata['PKG_SHA256']}", flush=True)
             result = run_qualifier(bundle)
