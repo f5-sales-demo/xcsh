@@ -1,4 +1,7 @@
 import { logger } from "@f5-sales-demo/pi-utils";
+import { namespaceItemsMatchTenant } from "@f5-sales-demo/pi-utils/xcsh-auth";
+
+import { assertDelegatedRequest, type DelegatedTenant } from "./xcsh-delegated-access";
 
 export type ApiErrorKind = "auth" | "network" | "server";
 
@@ -34,6 +37,7 @@ export interface XCSHObject {
 export interface XCSHApiClientOptions {
 	apiUrl: string;
 	apiToken: string;
+	delegatedTenant?: DelegatedTenant;
 	timeoutMs?: number;
 	maxRetries?: number;
 	baseDelayMs?: number;
@@ -57,10 +61,12 @@ export class XCSHApiClient {
 	#baseDelayMs: number;
 	#maxDelayMs: number;
 	#fetch: FetchFn;
+	#delegatedTenant?: DelegatedTenant;
 
 	constructor(opts: XCSHApiClientOptions) {
 		this.#apiUrl = opts.apiUrl.replace(/\/+$/, "");
 		this.#apiToken = opts.apiToken;
+		this.#delegatedTenant = opts.delegatedTenant;
 		this.#timeoutMs = opts.timeoutMs ?? 10_000;
 		this.#maxRetries = opts.maxRetries ?? 3;
 		this.#baseDelayMs = opts.baseDelayMs ?? 500;
@@ -77,7 +83,10 @@ export class XCSHApiClient {
 			AbortSignal.timeout(Math.max(this.#timeoutMs, 30_000)),
 			...(signal ? [signal] : []),
 		]);
-		const response = await this.#fetch(`${this.#apiUrl}${path}`, {
+		const url = `${this.#apiUrl}${path}`;
+		if (this.#delegatedTenant) assertDelegatedRequest(this.#apiUrl, url);
+		const response = await this.#fetch(url, {
+			...(this.#delegatedTenant ? { redirect: "error" as const } : {}),
 			method: "POST",
 			headers: {
 				Authorization: `APIToken ${this.#apiToken}`,
@@ -102,6 +111,7 @@ export class XCSHApiClient {
 
 	async #fetchWithRetry(path: string): Promise<Response> {
 		const url = `${this.#apiUrl}${path}`;
+		if (this.#delegatedTenant) assertDelegatedRequest(this.#apiUrl, url);
 		const headers = {
 			Authorization: `APIToken ${this.#apiToken}`,
 			Accept: "application/json",
@@ -115,6 +125,7 @@ export class XCSHApiClient {
 				const start = performance.now();
 				response = await this.#fetch(url, {
 					method: "GET",
+					...(this.#delegatedTenant ? { redirect: "error" as const } : {}),
 					headers,
 					signal: AbortSignal.timeout(this.#timeoutMs),
 				});
@@ -213,6 +224,8 @@ export class XCSHApiClient {
 	async listNamespaces(): Promise<XCSHNamespace[]> {
 		const response = await this.#fetchWithRetry("/api/web/namespaces");
 		const body: unknown = await response.json();
+		if (this.#delegatedTenant && !namespaceItemsMatchTenant(body, this.#delegatedTenant.tenantId))
+			throw new XCSHApiError("Managed tenant identity could not be verified.", "auth");
 		return this.#parseItems(body, (item): XCSHNamespace | null => {
 			if (typeof item !== "object" || item === null) return null;
 			const record = item as Record<string, unknown>;

@@ -6,6 +6,9 @@
   "type": "object",
   "required": ["apiUrl", "apiToken"],
   "additionalProperties": false,
+  "if": { "required": ["delegatedTenant"] },
+  "then": { "required": ["version"], "properties": { "version": { "const": 2 } } },
+  "else": { "properties": { "version": { "const": 1 } } },
   "properties": {
     "$schema": {
       "type": "string",
@@ -34,6 +37,16 @@
       "type": "string",
       "minLength": 1,
       "description": "API token for authentication."
+    },
+    "delegatedTenant": {
+      "type": "object",
+      "description": "Verified F5 XC Delegated Access tenant bound to the operating origin.",
+      "required": ["routeName", "tenantId"],
+      "additionalProperties": false,
+      "properties": {
+        "routeName": { "type": "string", "pattern": "^[a-z0-9](?:[-a-z0-9]{0,254}[a-z0-9])?$" },
+        "tenantId": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,255}$" }
+      }
     },
     "defaultNamespace": {
       "type": "string",

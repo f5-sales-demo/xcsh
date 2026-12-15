@@ -1,13 +1,20 @@
 import type { ContextChangeEntry, SessionContext } from "../session/session-manager";
-import type { ContextChoice, ContextService, ContextTarget, TokenValidationResult, XCSHContext } from "./xcsh-context";
-import { deriveTenantFromUrl, normalizeApiUrl } from "./xcsh-env";
+import {
+	type ContextChoice,
+	type ContextService,
+	type ContextTarget,
+	contextRestoreIdentity,
+	type TokenValidationResult,
+	type XCSHContext,
+} from "./xcsh-context";
+import { deriveTenantFromUrl } from "./xcsh-env";
 
 export interface DirectoryContext extends ContextTarget {
 	origin: string;
 }
 
 export function directoryContext(target: ContextTarget, context: XCSHContext): DirectoryContext {
-	return { ...target, origin: normalizeApiUrl(context.apiUrl) };
+	return { ...target, origin: contextRestoreIdentity(context) };
 }
 
 /** Returns false when a previously selected target can no longer be restored. */
@@ -81,7 +88,7 @@ export function suggestHistoricalContext(
 			target.name === entry.contextName &&
 			target.source === (entry.source ?? "global") &&
 			(entry.origin
-				? normalizeApiUrl(context.apiUrl) === entry.origin
-				: deriveTenantFromUrl(context.apiUrl) === entry.tenant),
+				? contextRestoreIdentity(context) === entry.origin
+				: !context.delegatedTenant && deriveTenantFromUrl(context.apiUrl) === entry.tenant),
 	)?.target;
 }

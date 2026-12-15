@@ -979,8 +979,7 @@ jobs:
           - os: xcode-27
             arch: arm64
     runs-on: >-
-      ${{ matrix.os == 'xcode-27' &&
-          github.repository == 'f5-sales-demo/xcsh' &&
+      ${{ github.repository == 'f5-sales-demo/xcsh' &&
           ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
            startsWith(github.ref, 'refs/tags/v')) &&
           'xcsh-imac-arm64' || matrix.os }}

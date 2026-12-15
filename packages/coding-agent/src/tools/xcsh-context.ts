@@ -54,6 +54,7 @@ export class XcshContextTool implements AgentTool<typeof schema> {
 					name: value.name,
 					apiUrl: value.apiUrl,
 					namespace: value.defaultNamespace,
+					managedTenant: value.delegatedTenant?.routeName,
 				}));
 				return {
 					content: [{ type: "text", text: JSON.stringify({ contexts }) }],
@@ -65,7 +66,7 @@ export class XcshContextTool implements AgentTool<typeof schema> {
 				if (isRemoteAsk(this.session.settings)) {
 					if (!context?.hasUI || !context.ui) throw new ContextError("Context selection approval unavailable");
 					const choice = await context.ui.select(
-						`Apply context ${target.name}: ${target.apiUrl}, namespace ${target.namespace}. Subsequent requests use this tenant and its effective credential.`,
+						`Apply context ${target.name}: ${target.apiUrl}${target.managedTenant ? ` → ${target.managedTenant}` : ""}, namespace ${target.namespace}. Subsequent requests use this tenant and its effective credential.`,
 						["Allow once", "Decline"],
 						{ signal },
 					);

@@ -1,3 +1,5 @@
+import type { SessionContext } from "../session/session-manager";
+
 /**
  * Pure decisions for session-scoped context binding. No I/O — the caller
  * gathers inputs (available contexts, folder-local context, tenant key) and
@@ -72,14 +74,18 @@ export function chooseSessionContext(
  * its tenant AFTER startup (pool late-bind). Returns true if a context was activated.
  * Never throws when no context matches — the caller stays tenant-advertised/unbound.
  */
-export async function activateTenantContext(tenantKey: string, bound: string | null = null): Promise<boolean> {
+export async function activateTenantContext(
+	tenantKey: string,
+	bound: string | null = null,
+	restored?: SessionContext,
+): Promise<boolean> {
 	const { ContextService } = await import("./xcsh-context");
 	const { sessionKeyFromUrl } = await import("./xcsh-env");
 	const svc = ContextService.instance;
 	const contexts = await svc.listContexts();
 	const contextTenantKeys: Record<string, string> = {};
 	for (const c of contexts) {
-		const key = c.apiUrl ? sessionKeyFromUrl(c.apiUrl) : null;
+		const key = !c.delegatedTenant && c.apiUrl ? sessionKeyFromUrl(c.apiUrl) : null;
 		if (key) contextTenantKeys[c.name] = `${key.tenant}|${key.env}`;
 	}
 	const autoBind = resolveAutoBind({
@@ -90,7 +96,20 @@ export async function activateTenantContext(tenantKey: string, bound: string | n
 	});
 	const choice = chooseSessionContext(bound ?? undefined, autoBind);
 	if ("activate" in choice) {
-		await svc.activate(choice.activate);
+		const selected = contexts.find(context => context.name === choice.activate);
+		// Browser workers are matched on a console tenant key. Their routing protocol
+		// cannot represent a managed API route and immutable tenant ID.
+		if (selected?.delegatedTenant || contextTenantKeys[choice.activate] !== tenantKey) return false;
+		await svc.activate(
+			choice.activate,
+			bound && restored
+				? {
+						expectedOrigin: restored.activeContextOrigin,
+						expectedTenant: restored.activeContextTenant,
+						restore: { namespace: restored.activeContextNamespace },
+					}
+				: undefined,
+		);
 		await svc.validateToken();
 		return true;
 	}

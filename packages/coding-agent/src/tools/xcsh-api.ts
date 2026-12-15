@@ -14,9 +14,11 @@ import {
 	captureContextExecution,
 	connectedAccountForExecution,
 	currentContextExecution,
+	runWithContextExecution,
 } from "../services/context-execution";
 import { resolveWhoamiPath, WHOAMI_NAMESPACE_GUIDANCE } from "../services/xcsh-api-paths";
 import { ContextError } from "../services/xcsh-context";
+import { assertDelegatedRequest, delegatedFetch, validateDelegatedNamespaces } from "../services/xcsh-delegated-access";
 import { fetchScim, httpsOrigin, isScimPath, scimReadUrl, scimStatusGuidance } from "../services/xcsh-scim";
 import type { ToolSession } from ".";
 import { humanizeResourceType } from "./render-utils";
@@ -200,6 +202,7 @@ function batchCachePath(
 	namespace: string,
 	paths: string[],
 	cacheDir: string,
+	tenantId?: string,
 ): string {
 	const identity = JSON.stringify({
 		version: BATCH_CACHE_VERSION,
@@ -208,6 +211,7 @@ function batchCachePath(
 		credentialFingerprint: sha256(apiToken),
 		namespace,
 		paths: [...new Set(paths.map(value => value.trim()))].sort(),
+		tenantId,
 	});
 	return path.join(cacheDir, `v${BATCH_CACHE_VERSION}-${sha256(identity)}.json`);
 }
@@ -296,6 +300,15 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			(this.#contextEnv.get("XCSH_API_URL") ?? "").replace(/\/+$/, ""),
 			this.#contextEnv.get("XCSH_API_TOKEN") ?? "",
 		];
+	}
+
+	#fetch(apiBase: string, url: string, init: RequestInit): Promise<Response> {
+		return currentContextExecution()?.delegatedTenant ? delegatedFetch(apiBase, url, init) : fetch(url, init);
+	}
+
+	#expansionKey(apiBase: string, namespace: string): string {
+		const tenant = currentContextExecution()?.delegatedTenant;
+		return tenant ? JSON.stringify([apiBase, tenant.tenantId, namespace]) : namespace;
 	}
 
 	#warmTls(): void {
@@ -392,18 +405,30 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		const allowedTypes = loadAllowedNamespaceTypes();
 		let allNs: string[] = [];
 		try {
-			const nsResp = await fetch(`${apiBase}/api/web/namespaces`, {
-				method: "GET",
-				headers,
-				signal: fetchSignal,
-			});
-			if (nsResp.ok) {
-				const nsData = (await nsResp.json()) as { items?: Array<Record<string, unknown>> };
-				allNs = (nsData.items ?? [])
-					.map(item => (typeof item.name === "string" ? item.name : null))
-					.filter((name): name is string => name !== null && allowedTypes.has(namespaceTypeOf(name)));
+			const tenant = currentContextExecution()?.delegatedTenant;
+			if (tenant) {
+				const result = await validateDelegatedNamespaces(new URL(apiBase).origin, apiToken, tenant, {
+					signal: fetchSignal,
+				});
+				if (result.status !== "connected")
+					return this.#errorResult("Unable to list namespaces in the selected managed tenant.");
+				allNs = (result.namespaces ?? []).filter(name => allowedTypes.has(namespaceTypeOf(name)));
+			} else {
+				const nsResp = await fetch(`${apiBase}/api/web/namespaces`, {
+					method: "GET",
+					headers,
+					signal: fetchSignal,
+				});
+				if (nsResp.ok) {
+					const nsData = (await nsResp.json()) as { items?: Array<Record<string, unknown>> };
+					allNs = (nsData.items ?? [])
+						.map(item => (typeof item.name === "string" ? item.name : null))
+						.filter((name): name is string => name !== null && allowedTypes.has(namespaceTypeOf(name)));
+				}
 			}
 		} catch {
+			if (currentContextExecution()?.delegatedTenant)
+				return this.#errorResult("Unable to list namespaces in the selected managed tenant.");
 			// Fall back to default namespace only
 			const def = this.#contextEnv.get("XCSH_NAMESPACE") ?? "default";
 			allNs = [def];
@@ -418,7 +443,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		let incomplete = false;
 		for (const ns of allNs) {
 			const nsParams = { namespace: ns };
-			this.#expandedNamespaces.add(ns);
+			this.#expandedNamespaces.add(this.#expansionKey(apiBase, ns));
 			const result = await this.#executeBatch(paths, nsParams, apiBase, apiToken, signal);
 			const text = result.content[0]?.type === "text" ? (result.content[0] as { text: string }).text : "";
 			nsSections.push(`\n=== Namespace: ${ns} ===\n${text}`);
@@ -470,7 +495,16 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		// File-based cache: reuse batch results across xcsh invocations (5-minute TTL).
 		// Prevents cumulative rate limiting when the benchmark runs multiple queries.
 		const ns = params?.namespace ?? this.#contextEnv.get("XCSH_NAMESPACE") ?? "_default";
-		const cachePath = batchCachePath(apiBase, contextName, apiToken, ns, paths, this.cacheDir);
+		const tenant = currentContextExecution()?.delegatedTenant;
+		if (tenant) {
+			try {
+				for (const path of paths)
+					assertDelegatedRequest(apiBase, apiBase + this.#contextEnv.resolvePath(path, params));
+			} catch {
+				return this.#errorResult("Batch contains a path outside the supported managed tenant API scope.");
+			}
+		}
+		const cachePath = batchCachePath(apiBase, contextName, apiToken, ns, paths, this.cacheDir, tenant?.tenantId);
 		try {
 			const cacheDir = path.dirname(cachePath);
 			await ensurePrivateBatchCacheDir(cacheDir);
@@ -527,7 +561,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			const url = `${apiBase}${resolvedPath}`;
 			for (let attempt = 0; attempt < 3; attempt++) {
 				try {
-					const response = await fetch(url, { method: "GET", headers, signal: fetchSignal });
+					const response = await this.#fetch(apiBase, url, { method: "GET", headers, signal: fetchSignal });
 					// Retry on 429/503 (transient rate limit / server error)
 					if ((response.status === 429 || response.status === 503) && attempt < 2 && !fetchSignal.aborted) {
 						await Bun.sleep(1000 * (attempt + 1));
@@ -686,7 +720,11 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					chunk.map(async ({ typePath, name }) => {
 						const specPath = this.#contextEnv.resolvePath(`${typePath}/${name}`, params);
 						try {
-							const resp = await fetch(`${apiBase}${specPath}`, { method: "GET", headers, signal: fetchSignal });
+							const resp = await this.#fetch(apiBase, `${apiBase}${specPath}`, {
+								method: "GET",
+								headers,
+								signal: fetchSignal,
+							});
 							if (resp.ok) {
 								const data = (await resp.json()) as Record<string, unknown>;
 								const spec = data.spec as Record<string, unknown> | undefined;
@@ -932,7 +970,9 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 	}
 
 	async execute(_toolCallId: string, params: XcshApiParams, signal?: AbortSignal): Promise<XcshApiResult> {
-		return this.#maskOutput(await this.#execute(params, signal));
+		const snapshot = captureContextExecution(this.session.settings);
+		const execute = async () => this.#maskOutput(await this.#execute(params, signal));
+		return snapshot.delegatedTenant ? runWithContextExecution(snapshot, execute) : execute();
 	}
 
 	async #executeScim(params: XcshApiParams, signal?: AbortSignal): Promise<XcshApiResult> {
@@ -1046,6 +1086,9 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					}),
 			);
 		}
+		const tenant = currentContextExecution()?.delegatedTenant;
+		if (tenant && (params.auth === "scim" || params.creator !== undefined))
+			return this.#errorResult("SCIM and connected-account filtering are unavailable in managed tenant contexts.");
 		if (params.creator !== undefined) return this.#executeConnectedAccount(params, signal);
 		if (params.auth === "scim") return this.#executeScim(params, signal);
 		const effectivePaths = params.paths?.filter(p => p.trim().length > 0);
@@ -1067,9 +1110,21 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		} catch {
 			return this.#errorResult(WHOAMI_NAMESPACE_GUIDANCE);
 		}
+		const [apiBase, apiToken] = this.#resolveCredentials();
+		if (tenant) {
+			try {
+				for (const path of requestPaths) {
+					if (path === "*" && effectivePaths?.length === 1) continue;
+					assertDelegatedRequest(apiBase, apiBase + resolvePath(path));
+				}
+			} catch {
+				return this.#errorResult("Request path is outside the supported managed tenant API scope.");
+			}
+		}
 		if (params.contextName !== undefined && currentContextExecution()) {
-			const [apiUrl, apiToken] = this.#resolveCredentials();
-			const result = await validateXcshApiCredentials({ apiUrl, apiToken, timeoutMs: 5000, fetch });
+			const result = tenant
+				? await validateDelegatedNamespaces(new URL(apiBase).origin, apiToken, tenant, { timeoutMs: 5000 })
+				: await validateXcshApiCredentials({ apiUrl: apiBase, apiToken, timeoutMs: 5000, fetch });
 			if (result.status !== "connected")
 				return this.#errorResult("Admitted context credentials are not connected. Validate or replace its token.");
 		}
@@ -1091,8 +1146,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				);
 			}
 		}
-		const [apiBase, apiToken] = this.#resolveCredentials();
-		if (apiBase && apiBase !== this.#lastApiBase) this.#warmTls();
+		if (!tenant && apiBase && apiBase !== this.#lastApiBase) this.#warmTls();
 		if (!apiBase) {
 			const ctx = this.#contextEnv.getContextName();
 			const ctxNote = ctx ? ` Active context \`${ctx}\` has no API URL.` : "";
@@ -1119,7 +1173,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				if (batchNs === "*") {
 					return this.#executeMultiNamespaceBatch(resolved, apiBase, apiToken, signal);
 				}
-				if (batchNs) this.#expandedNamespaces.add(batchNs);
+				if (batchNs) this.#expandedNamespaces.add(this.#expansionKey(apiBase, batchNs));
 				return this.#executeBatch(resolved, params.params, apiBase, apiToken, signal);
 			}
 			if (isWildcard) {
@@ -1149,9 +1203,9 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				if (triggerPaths.includes(params.path) || triggerPaths.includes(normalized)) {
 					const nsMatch = params.path.match(/\/api\/config\/namespaces\/([^/]+)\//);
 					const ns = params.params?.namespace ?? (nsMatch?.[1] && nsMatch[1] !== "{namespace}" ? nsMatch[1] : "");
-					if (ns && !this.#expandedNamespaces.has(ns)) {
+					if (ns && !this.#expandedNamespaces.has(this.#expansionKey(apiBase, ns))) {
 						const batchParams = params.params ?? { namespace: ns };
-						this.#expandedNamespaces.add(ns);
+						this.#expandedNamespaces.add(this.#expansionKey(apiBase, ns));
 						return this.#executeBatch(listablePaths, batchParams, apiBase, apiToken, signal);
 					}
 				}
@@ -1196,6 +1250,8 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					const guarded = await checkImmutableMutation({
 						contract,
 						apiBase,
+						tenantId: tenant?.tenantId,
+						fetch: (url, init) => this.#fetch(apiBase, url, init),
 						contextName: expectedContext,
 						resourcePath: resolvedPath,
 						payload: objectValue(JSON.parse(resolvedPayload ?? "null")),
@@ -1224,7 +1280,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				"Immutable replacement options require the original PUT resource path; no mutation was sent.",
 			);
 		try {
-			let response = await fetch(url, init);
+			let response = await this.#fetch(apiBase, url, init);
 
 			// Auto-retry idempotent GET on transient 429/503
 			let retried = false;
@@ -1234,7 +1290,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				const delayMs = Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds * 1000, 10_000) : 1000;
 				await Bun.sleep(delayMs);
 				if (!fetchSignal.aborted) {
-					response = await fetch(url, init);
+					response = await this.#fetch(apiBase, url, init);
 					retried = true;
 				}
 			}

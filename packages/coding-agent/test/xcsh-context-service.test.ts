@@ -1150,7 +1150,7 @@ describe("ContextService", () => {
 			expect((result as XCSHContext).version).toBe(1);
 		});
 
-		it("activate() rejects a v2 context with actionable error", async () => {
+		it("activate() rejects a v3 context with actionable error", async () => {
 			fs.mkdirSync(xcshContextsDir, { recursive: true });
 			fs.writeFileSync(
 				path.join(xcshContextsDir, "future.json"),
@@ -1160,7 +1160,7 @@ describe("ContextService", () => {
 						apiUrl: "https://example.console.ves.volterra.io",
 						apiToken: "tok",
 						defaultNamespace: "default",
-						version: 2,
+						version: 3,
 					},
 					null,
 					2,
@@ -1168,11 +1168,11 @@ describe("ContextService", () => {
 				{ mode: 0o600 },
 			);
 			const service = ContextService.init(xcshConfigDir);
-			await expect(service.activate("future")).rejects.toThrow(/schema version 2/);
+			await expect(service.activate("future")).rejects.toThrow(/schema version 3/);
 			await expect(service.activate("future")).rejects.toThrow(/upgrade xcsh/i);
 		});
 
-		it("loadActive() returns null for a v2 context — does not crash startup", async () => {
+		it("loadActive() returns null for a v3 context — does not crash startup", async () => {
 			fs.mkdirSync(xcshContextsDir, { recursive: true });
 			fs.writeFileSync(
 				path.join(xcshContextsDir, "future.json"),
@@ -1182,7 +1182,7 @@ describe("ContextService", () => {
 						apiUrl: "https://example.console.ves.volterra.io",
 						apiToken: "tok",
 						defaultNamespace: "default",
-						version: 2,
+						version: 3,
 					},
 					null,
 					2,
@@ -1205,7 +1205,7 @@ describe("ContextService", () => {
 						apiUrl: "https://example.console.ves.volterra.io",
 						apiToken: "tok",
 						defaultNamespace: "default",
-						version: 2,
+						version: 3,
 					},
 					null,
 					2,
@@ -1219,7 +1219,7 @@ describe("ContextService", () => {
 			expect(fs.existsSync(path.join(xcshConfigDir, "active_context"))).toBe(false);
 		});
 
-		it("setEnvVars() rejects a v2 context before write-back", async () => {
+		it("setEnvVars() rejects a v3 context before write-back", async () => {
 			fs.mkdirSync(xcshContextsDir, { recursive: true });
 			fs.writeFileSync(
 				path.join(xcshContextsDir, "future.json"),
@@ -1229,7 +1229,7 @@ describe("ContextService", () => {
 						apiUrl: "https://example.console.ves.volterra.io",
 						apiToken: "tok",
 						defaultNamespace: "default",
-						version: 2,
+						version: 3,
 					},
 					null,
 					2,
@@ -1237,10 +1237,10 @@ describe("ContextService", () => {
 				{ mode: 0o600 },
 			);
 			const service = ContextService.init(xcshConfigDir);
-			await expect(service.setEnvVars("future", { MY_KEY: "val" })).rejects.toThrow(/schema version 2/);
+			await expect(service.setEnvVars("future", { MY_KEY: "val" })).rejects.toThrow(/schema version 3/);
 		});
 
-		it("unsetEnvVars() rejects a v2 context before write-back", async () => {
+		it("unsetEnvVars() rejects a v3 context before write-back", async () => {
 			fs.mkdirSync(xcshContextsDir, { recursive: true });
 			fs.writeFileSync(
 				path.join(xcshContextsDir, "future.json"),
@@ -1250,7 +1250,7 @@ describe("ContextService", () => {
 						apiUrl: "https://example.console.ves.volterra.io",
 						apiToken: "tok",
 						defaultNamespace: "default",
-						version: 2,
+						version: 3,
 						env: { MY_KEY: "val" },
 					},
 					null,
@@ -1259,7 +1259,7 @@ describe("ContextService", () => {
 				{ mode: 0o600 },
 			);
 			const service = ContextService.init(xcshConfigDir);
-			await expect(service.unsetEnvVars("future", ["MY_KEY"])).rejects.toThrow(/schema version 2/);
+			await expect(service.unsetEnvVars("future", ["MY_KEY"])).rejects.toThrow(/schema version 3/);
 		});
 
 		it("listContexts() includes incompatible contexts (no gate)", async () => {
@@ -1272,7 +1272,7 @@ describe("ContextService", () => {
 						apiUrl: "https://example.console.ves.volterra.io",
 						apiToken: "tok",
 						defaultNamespace: "default",
-						version: 2,
+						version: 3,
 					},
 					null,
 					2,
@@ -1282,7 +1282,7 @@ describe("ContextService", () => {
 			const service = ContextService.init(xcshConfigDir);
 			const contexts = await service.listContexts();
 			expect(contexts.length).toBe(1);
-			expect(contexts[0].version).toBe(2);
+			expect(contexts[0].version).toBe(3);
 		});
 	});
 
@@ -1661,14 +1661,14 @@ describe("ContextService", () => {
 			expect("schemaVersion" in hint!).toBe(false);
 		});
 
-		it("getContextHint returns incompatible=true and schemaVersion for schema v2 context", async () => {
+		it("getContextHint returns incompatible=true and schemaVersion for schema v3 context", async () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT_INCOMPAT);
 			const service = ContextService.init(xcshConfigDir);
 			await service.loadActive();
 			const hint = service.getContextHint(TEST_CONTEXT_INCOMPAT.name);
 			expect(hint).not.toBeNull();
 			expect(hint!.incompatible).toBe(true);
-			expect(hint!.schemaVersion).toBe(2);
+			expect(hint!.schemaVersion).toBe(3);
 		});
 
 		it("listContexts skips files whose basename fails the context-name regex", async () => {

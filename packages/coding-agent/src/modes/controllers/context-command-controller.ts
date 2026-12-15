@@ -30,7 +30,7 @@ function digest(value: unknown): string {
 
 function contextSummary(context: XCSHContext | undefined): string {
 	if (!context) return "Absent";
-	return `${context.apiUrl} · namespace ${context.defaultNamespace || "(none)"} · credential masked`;
+	return `${context.apiUrl}${context.delegatedTenant ? ` → ${context.delegatedTenant.routeName}` : ""} · namespace ${context.defaultNamespace || "(none)"} · credential masked`;
 }
 
 function parseEnvAssignments(text: string): Record<string, string> {
@@ -333,6 +333,10 @@ export class ContextCommandController {
 					this.#ctx.showStatus("Profile applied for this session. Could not remember it for this directory.");
 				}
 			}
+			if (context.delegatedTenant)
+				this.#ctx.showStatus(
+					`Applied ${context.name} · managed tenant ${context.delegatedTenant.routeName} · namespace ${context.defaultNamespace}`,
+				);
 			const generation = service.getStatus().activationGeneration;
 			const currentWork = this.#ctx.session?.currentWorkContextName;
 			if (currentWork && currentWork !== context.name)
@@ -1010,7 +1014,7 @@ export class ContextCommandController {
 				if (!saved)
 					await service.saveTarget(
 						{ name: context.name, source: "global" },
-						{ ...context, version: 1, metadata: { createdAt: new Date().toISOString() } },
+						{ ...context, version: context.version ?? 1, metadata: { createdAt: new Date().toISOString() } },
 						null,
 					);
 				if (savedDraft && savedDraft !== digest(context))
