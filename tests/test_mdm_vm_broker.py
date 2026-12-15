@@ -1,30 +1,37 @@
 """Protect the CI-to-VM input boundary from path substitution and metadata code."""
 
+# ruff: noqa: PT027
+
 import hashlib
 import importlib.util
-from pathlib import Path
 import tempfile
 import unittest
-
+from pathlib import Path
+from unittest.mock import patch
 
 BROKER_PATH = Path(__file__).resolve().parents[1] / "scripts/mdm-vm/broker.py"
 SPEC = importlib.util.spec_from_file_location("mdm_vm_broker", BROKER_PATH)
-assert SPEC is not None and SPEC.loader is not None
+assert SPEC is not None
+assert SPEC.loader is not None
 broker = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(broker)
 
 
 class BrokerInputsTest(unittest.TestCase):
+    """Verify the fixed local transport and the broker's input validation."""
+
     def test_stage_uses_only_the_pinned_local_forced_command_key(self):
+        """Require the loopback-only transport settings."""
         stage = (BROKER_PATH.parent / "stage-and-verify.sh").read_text()
-        self.assertIn("-F /dev/null", stage)
-        self.assertIn("-o StrictHostKeyChecking=yes", stage)
-        self.assertIn("-o HostKeyAlgorithms=ssh-ed25519", stage)
-        self.assertIn("-o HostKeyAlias=xcsh-mdm-local", stage)
-        self.assertIn("robin@127.0.0.1 /usr/bin/true", stage)
-        self.assertNotIn("/usr/bin/sudo", stage)
+        assert "-F /dev/null" in stage
+        assert "-o StrictHostKeyChecking=yes" in stage
+        assert "-o HostKeyAlgorithms=ssh-ed25519" in stage
+        assert "-o HostKeyAlias=xcsh-mdm-local" in stage
+        assert "robin@127.0.0.1 /usr/bin/true" in stage
+        assert "/usr/bin/sudo" not in stage
 
     def test_copies_a_regular_file_and_rejects_symlinks_and_oversize_input(self):
+        """Copy ordinary inputs and refuse paths or sizes outside the contract."""
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             inbox = root / "inbox"
@@ -32,23 +39,22 @@ class BrokerInputsTest(unittest.TestCase):
             (inbox / "scripts").mkdir()
             (inbox / "scripts/input.sh").write_bytes(b"expected content")
             (inbox / "linked-file").symlink_to(inbox / "scripts/input.sh")
-            (inbox / "linked-directory").symlink_to(inbox / "scripts", target_is_directory=True)
-            original = broker.INBOX
-            broker.INBOX = inbox
-            try:
+            (inbox / "linked-directory").symlink_to(
+                inbox / "scripts", target_is_directory=True
+            )
+            with patch.object(broker, "INBOX", inbox):
                 digest = broker.copy_input("scripts/input.sh", 100, root / "copied.sh")
-                self.assertEqual(digest, hashlib.sha256(b"expected content").hexdigest())
-                self.assertEqual((root / "copied.sh").read_bytes(), b"expected content")
+                assert digest == hashlib.sha256(b"expected content").hexdigest()
+                assert (root / "copied.sh").read_bytes() == b"expected content"
                 with self.assertRaises(OSError):
                     broker.open_beneath(inbox, "linked-file")
                 with self.assertRaises(OSError):
                     broker.open_beneath(inbox, "linked-directory/input.sh")
                 with self.assertRaises(ValueError):
                     broker.copy_input("scripts/input.sh", 4, root / "too-small.sh")
-            finally:
-                broker.INBOX = original
 
     def test_rejects_release_metadata_with_extra_shell_code(self):
+        """Treat shell syntax in release metadata as invalid data."""
         with tempfile.TemporaryDirectory() as temporary:
             metadata = Path(temporary) / "release.env"
             lines = [
@@ -59,11 +65,13 @@ class BrokerInputsTest(unittest.TestCase):
                 "BUN_SHA256=" + "c" * 64,
             ]
             metadata.write_text("\n".join(lines) + "\n")
-            self.assertEqual(broker.read_metadata(metadata)["EXPECTED_VERSION"], "v26.6.2")
-            metadata.write_text("\n".join(lines + ["BUN_VERSION=$(touch /tmp/unsafe)"]) + "\n")
+            assert broker.read_metadata(metadata)["EXPECTED_VERSION"] == "v26.6.2"
+            metadata.write_text("\n".join([*lines, "BUN_VERSION=$(echo 1.4.5)"]) + "\n")
             with self.assertRaises(ValueError):
                 broker.read_metadata(metadata)
-            metadata.write_text("\n".join(lines).replace("v26.6.2", "v26.6.2;false") + "\n")
+            metadata.write_text(
+                "\n".join(lines).replace("v26.6.2", "v26.6.2;false") + "\n"
+            )
             with self.assertRaises(ValueError):
                 broker.read_metadata(metadata)
 
