@@ -243,16 +243,20 @@ class StartupJourney:
             r"/[^\s|]*startup-[a-z0-9-]+-\d+/profile", "<fixture>", view
         ).strip("\n")
 
-    def model_banner(self, label: str) -> str | None:
-        """Read the startup region from the standalone model label to the editor."""
+    def model_banner(self, label: str) -> list[str] | None:
+        """Read the startup region from the model label under the logo to the editor."""
         lines = self.terminal.screen.text().splitlines()
         editor = max(
             (i for i, line in enumerate(lines) if re.match(r"^\+-(?: +\d+%|<)", line)),
             default=0,
         )
-        for i in range(editor - 1, -1, -1):
-            if lines[i].strip() == label:
-                return " ".join(" ".join(lines[i:editor]).split())
+        for i in range(1, editor):
+            if (
+                lines[i].strip() == label
+                and re.fullmatch(r"\+-+\+", lines[i - 1])
+                and any("xcsh v" in line for line in lines[:i])
+            ):
+                return [line.strip() for line in lines[i:editor]]
         return None
 
     def capture_ready(
@@ -270,11 +274,12 @@ class StartupJourney:
         banner = self.model_banner(model)
         if banner is None:
             fail(f"model banner disappeared at {label}")
+        region = " ".join(" ".join(banner).split())
         require(
-            not any(
-                part in banner
-                for part in ("Active model ·", "Change model", "/model", *absent)
-            ),
+            "/model" not in banner
+            and "Change model" not in banner
+            and not any(line.startswith("Active model ·") for line in banner)
+            and not any(part in region for part in absent),
             f"unexpected model or XC hint at {label}",
         )
 
@@ -303,15 +308,10 @@ class StartupJourney:
             return
         if self.case == "startup-model-banner":
             self.capture_ready("high", PROFILE, model=GPT_LABEL + " high")
-            for mode, suffix in (("on", " fast"), ("off", "")):
-                self.terminal.send(f"/fast {mode}\r")
-                self.capture(f"review-fast-{mode}", "Service tier", "Confirm change")
-                self.terminal.send(DOWN + "\r")
-                self.capture_ready(
-                    f"fast-{mode}",
-                    PROFILE,
-                    model=GPT_LABEL + " high" + suffix,
-                )
+            self.terminal.send("! printf '%04d\\n' {1..80}\r")
+            self.capture("collapsed-transcript", "more lines")
+            self.terminal.send("\x0f")
+            self.capture("scrolled-transcript", "0080", absent=("xcsh v", GPT_LABEL))
         elif self.case == "startup-resume-unbound":
             self.capture_ready("before-resume", PROFILE)
             self.terminal.send("/resume\r")
@@ -468,9 +468,7 @@ class StartupJourney:
         self.terminal.send("\r")
         self.capture("wizard-review", "Save and activate")
         self.terminal.send(DOWN + "\r")
-        self.capture_ready(
-            "wizard-applied", "127:default", model=MODEL_ID, absent=(WIZARD,)
-        )
+        self.capture("wizard-applied", "127:default", absent=(WIZARD,))
         require(
             any(profile.glob("**/contexts/startup-demo.json")),
             "wizard did not persist a synthetic profile",

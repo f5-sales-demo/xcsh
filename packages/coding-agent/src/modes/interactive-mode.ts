@@ -48,7 +48,12 @@ import {
 } from "./components/image-source-records";
 import { hasUsablePickerModel } from "./components/model-selector";
 import type { PythonExecutionComponent } from "./components/python-execution";
-import { StartupContextGuidance, StartupGuidance, type StartupModelState } from "./components/startup-context";
+import {
+	StartupContextGuidance,
+	StartupGuidance,
+	StartupModelBanner,
+	type StartupModelState,
+} from "./components/startup-context";
 import { StatusLineComponent } from "./components/status-line";
 import type { ToolExecutionHandle } from "./components/tool-execution";
 import { WelcomeComponent } from "./components/welcome";
@@ -368,12 +373,11 @@ export class InteractiveMode implements InteractiveModeContext {
 		}
 
 		if (!startupQuiet) {
-			this.#startupGuidance = new StartupGuidance(
-				() => (this.editor.focused ? this.#startupModelState() : undefined),
-				startupContext,
-			);
+			const modelState = () => (this.editor.focused ? this.#startupModelState() : undefined);
+			this.#startupGuidance = new StartupGuidance(modelState, startupContext);
 			this.ui.addChild(new Spacer(1));
 			this.ui.addChild(new WelcomeComponent(this.#version));
+			this.ui.addChild(new StartupModelBanner(modelState));
 			this.ui.addChild(new Spacer(1));
 		}
 
