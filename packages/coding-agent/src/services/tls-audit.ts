@@ -1,5 +1,6 @@
 import type { LookupAddress } from "node:dns";
 import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import { rootCertificates } from "node:tls";
 import type { TlsAddressAudit } from "@f5-sales-demo/pi-natives";
 import {
@@ -17,7 +18,7 @@ type Scope = "Client to listener" | "XC configuration" | "Direct origin" | "XC t
 type Severity = "high" | "medium" | "info";
 export type TlsFinding = { id: string; severity: Severity; scope: Scope; evidence: string; guidance: string };
 type Coverage = "observed" | "partial" | "unavailable" | "unverified";
-type Endpoint = { host: string; authority: string; port: number };
+export type Endpoint = { host: string; authority: string; port: number };
 
 export interface LiveAudit {
 	scope: "Client to listener" | "Direct origin";
@@ -34,6 +35,8 @@ export interface ConfigurationAudit {
 	coverage: Coverage;
 	schemaVersion: string;
 	listener: Evidence[];
+	configurationDomains?: string[];
+	configuredEndpoint?: string;
 	pools: { name: string; namespace: string; paths: string[]; evidence: Evidence[]; gap?: string }[];
 	gaps: string[];
 	remediation?: { diff: ResourceDiff; path: string; guidance: string };
@@ -45,6 +48,8 @@ export interface TlsAuditReport {
 	configuration?: ConfigurationAudit;
 	upstreamTelemetry?: { scope: "XC to origin"; coverage: "unverified"; reason: string };
 	findings: TlsFinding[];
+	clarification?: string;
+	checks?: { headers?: boolean; mtls?: boolean };
 	references: string[];
 }
 
@@ -67,13 +72,26 @@ export function resourceName(value: unknown): value is string {
 	return typeof value === "string" && /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/.test(value) && !value.includes("..");
 }
 
+function isDnsName(host: string): boolean {
+	const labels = host.replace(/\.$/, "").split(".");
+	return (
+		host.length <= 253 &&
+		labels.length > 1 &&
+		/[a-z]/i.test(labels.at(-1)!) &&
+		labels.every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))
+	);
+}
+
 export function parseAuditEndpoint(value: string): Endpoint {
 	try {
-		const url = new URL(value);
+		const explicit = /^https:\/\//i.test(value);
+		const url = new URL(explicit ? value : `https://${value}`);
 		const host = url.hostname.replace(/^\[|\]$/g, "");
 		if (
 			url.protocol !== "https:" ||
-			!/^https:\/\//i.test(value) ||
+			(!explicit &&
+				(value.includes("/") || (!isDnsName(host) && !isIP(value.replace(/:\d+$/, "").replace(/^\[|\]$/g, ""))))) ||
+			host.includes("*") ||
 			/[?#@\u0000-\u0020\\]/.test(value) ||
 			url.username ||
 			url.password ||
@@ -84,7 +102,7 @@ export function parseAuditEndpoint(value: string): Endpoint {
 		}
 		return { host, authority: url.host, port: Number(url.port || 443) };
 	} catch {
-		throw new Error("Enter an explicit HTTPS URL without credentials, query parameters or a fragment.");
+		throw new Error("Enter a concrete DNS name or an HTTPS URL without credentials, query parameters or a fragment.");
 	}
 }
 
@@ -158,6 +176,21 @@ function namedReference(
 type PoolReference = { name: string; namespace: string; paths: string[] };
 type ObsoleteProfile = { path: string[]; choice: string };
 
+function httpsPort(listener: ObjectData, path: string, evidence: Evidence[]): number | undefined {
+	const { port, port_ranges: ranges } = listener;
+	const valid = (value: unknown): value is number =>
+		typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 65535;
+	if (valid(port)) evidence.push({ path: `${path}.port`, value: String(port) });
+	if (typeof ranges === "string" && /^[0-9,\s-]{1,160}$/.test(ranges))
+		evidence.push({ path: `${path}.port_ranges`, value: ranges });
+	if (port != null && ranges != null) return;
+	if (ranges != null) {
+		const single = typeof ranges === "string" && /^\d{1,5}$/.test(ranges.trim()) ? Number(ranges) : 0;
+		return valid(single) ? single : undefined;
+	}
+	return port == null ? 443 : valid(port) ? port : undefined;
+}
+
 export function auditListenerConfiguration(spec: ObjectData, namespace: string, tenant?: unknown) {
 	const evidence: Evidence[] = [];
 	const gaps: string[] = [];
@@ -183,9 +216,11 @@ export function auditListenerConfiguration(spec: ObjectData, namespace: string, 
 	const mode = selection(spec, "spec", ["http", "https", "https_auto_cert"], evidence);
 	let obsoleteProfile: ObsoleteProfile | undefined;
 	const certificates: PoolReference[] = [];
+	let port: number | undefined;
 	if (mode === "https" || mode === "https_auto_cert") {
 		const listener = object(spec[mode]);
 		const path = `spec.${mode}`;
+		port = httpsPort(listener, path, evidence);
 		flag(listener, path, "add_hsts", evidence);
 		flag(listener, path, "http_redirect", evidence);
 		const variant =
@@ -218,7 +253,34 @@ export function auditListenerConfiguration(spec: ObjectData, namespace: string, 
 		if (mode === "https_auto_cert")
 			evidence.push({ path, value: "Automatic certificate · inspect the live listener for the served chain" });
 	}
-	return { evidence, gaps, pools: [...pools.values()], certificates, obsoleteProfile };
+	const domains = array(spec.domains);
+	const configurationDomains = [
+		...new Set(
+			domains.flatMap(domain =>
+				typeof domain === "string" && isDnsName(domain.replace(/^\*\./, ""))
+					? [domain.toLowerCase().replace(/\.$/, "")]
+					: [],
+			),
+		),
+	];
+	const hostname = configurationDomains[0];
+	const configuredEndpoint =
+		port &&
+		configurationDomains.length === 1 &&
+		hostname &&
+		!hostname.includes("*") &&
+		domains.every(domain => typeof domain === "string" && isDnsName(domain))
+			? `https://${hostname}${port === 443 ? "" : `:${port}`}`
+			: undefined;
+	return {
+		evidence,
+		gaps,
+		pools: [...pools.values()],
+		certificates,
+		obsoleteProfile,
+		configurationDomains,
+		configuredEndpoint,
+	};
 }
 
 export function auditOriginConfiguration(spec: ObjectData): Evidence[] {
@@ -276,6 +338,10 @@ export async function readAuditConfiguration(
 	const tenant = object(lb.resource.system_metadata).tenant;
 	const parsed = auditListenerConfiguration(baseline.spec, namespace, tenant);
 	report.listener = parsed.evidence;
+	report.configurationDomains = parsed.configurationDomains;
+	if (baseline.metadata.name === name && baseline.metadata.namespace === namespace)
+		report.configuredEndpoint = parsed.configuredEndpoint;
+	else report.gaps.push("The response did not confirm the requested load balancer identity.");
 	report.gaps.push(...parsed.gaps);
 	if (parsed.pools.length > maxPoolReads) report.gaps.push(`Origin inventory limited to ${maxPoolReads} pool reads.`);
 	const candidates = parsed.pools.slice(0, maxPoolReads);
@@ -360,6 +426,36 @@ export async function readAuditConfiguration(
 	return report;
 }
 
+export function certificateFailed(cert: NonNullable<TlsAddressAudit["certificate"]>): boolean {
+	return (
+		!cert.trusted || !cert.hostnameMatches || !cert.timeValid || !cert.serverPurpose || cert.validation !== "verified"
+	);
+}
+
+export function classifyPqc(audit: LiveAudit) {
+	const samples = audit.addresses.map(({ address, handshakes }) => {
+		const groups = [
+			...new Set(
+				handshakes.flatMap(row =>
+					row.group &&
+					hybridGroups.has(row.group) &&
+					(row.status === "negotiated" || row.clientCertificate === "required")
+						? [row.group]
+						: [],
+				),
+			),
+		];
+		const rejected = [...hybridGroups].every(group =>
+			handshakes.some(row => row.offer === group && row.status === "rejected" && !row.certificateRequested),
+		);
+		return { address, groups, status: groups.length ? "hybrid" : rejected ? "absent" : "unverified" };
+	});
+	const hybrid = samples.filter(sample => sample.status === "hybrid").length;
+	const absent = samples.filter(sample => sample.status === "absent").length;
+	const unverified = Math.max(audit.resolved, samples.length) - hybrid - absent;
+	return { hybrid, absent, unverified, groups: [...new Set(samples.flatMap(sample => sample.groups))], samples };
+}
+
 export function classifyLive(audit: LiveAudit, headersRequested: boolean): TlsFinding[] {
 	const findings: TlsFinding[] = [];
 	const add = (id: string, severity: Severity, evidence: string, guidance: string) =>
@@ -383,17 +479,8 @@ export function classifyLive(audit: LiveAudit, headersRequested: boolean): TlsFi
 				`${target.address} accepted ${[...new Set(weak.map(row => row.cipher))].join(", ")}.`,
 				"Prefer AEAD suites with forward secrecy.",
 			);
-		const hybrid = accepted.filter(row => row.group && hybridGroups.has(row.group));
-		add(
-			hybrid.length ? "TLS_HYBRID_NEGOTIATED" : "TLS_HYBRID_UNOBSERVED",
-			"info",
-			hybrid.length
-				? `${target.address} negotiated ${[...new Set(hybrid.map(row => row.group))].join(", ")}.`
-				: `${target.address} has no observed RFC 10024 negotiation in these offers.`,
-			"Evaluate TLS key agreement and certificate authentication separately.",
-		);
 		const trust = target.certificate;
-		if (trust && (!trust.trusted || !trust.hostnameMatches || !trust.timeValid || !trust.serverPurpose)) {
+		if (trust && certificateFailed(trust)) {
 			const missing =
 				!trust.trusted &&
 				audit.addresses.some(
@@ -441,6 +528,7 @@ export async function auditEndpoint(
 	scope: LiveAudit["scope"],
 	headers: boolean,
 	signal: AbortSignal,
+	cancellation?: AbortSignal,
 ): Promise<LiveAudit> {
 	const report: LiveAudit = {
 		scope,
@@ -463,7 +551,7 @@ export async function auditEndpoint(
 			}),
 		]);
 	} catch {
-		signal.throwIfAborted();
+		cancellation?.throwIfAborted();
 		report.gaps.push(dnsSignal.aborted ? "DNS resolution timed out." : "No usable address was resolved.");
 		return report;
 	} finally {
@@ -489,7 +577,8 @@ export async function auditEndpoint(
 			),
 		),
 	);
-	signal.throwIfAborted();
+	cancellation?.throwIfAborted();
+	if (signal.aborted) report.gaps.push("Audit deadline reached.");
 	for (const [index, result] of results.entries()) {
 		if (result.status === "fulfilled") report.addresses.push(result.value);
 		else report.gaps.push(`Native TLS probe unavailable for ${sample[index]?.address}.`);
