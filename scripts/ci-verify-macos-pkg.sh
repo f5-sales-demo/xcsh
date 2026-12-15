@@ -39,7 +39,7 @@ before=$(find "$binary" "$native_root" -type f -exec shasum -a 256 {} + | LC_ALL
 run_as_uat() {
   sudo -H -u "$uat_user" /bin/bash -c 'cd "$1" && shift && exec "$@"' bash "$uat_workspace" "$@"
 }
-run_as_uat env HOME="$uat_home" PI_DEV=1 "$binary" --version
+test "$(run_as_uat env HOME="$uat_home" PI_DEV=1 "$binary" --version)" = "xcsh/${version}"
 run_as_uat env HOME="$uat_home" "$binary" --help >/dev/null
 qmd_home="$uat_home/qmd-smoke"
 sudo mkdir -p "$qmd_home"

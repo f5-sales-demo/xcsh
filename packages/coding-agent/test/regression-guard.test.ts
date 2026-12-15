@@ -648,8 +648,12 @@ describe("macOS pkg release contract", () => {
 		const job = workflow.match(/\n {2}verify-macos-pkg:\n[\s\S]*?(?=\n {2}[a-z][a-z-]+:\n)/)?.[0] ?? "";
 		const script = await fs.readFile(path.join(import.meta.dir, "../../../scripts/ci-verify-macos-pkg.sh"), "utf8");
 		expect(job).toMatch(/\bos: xcode-27\s*\n\s*arch: arm64\b/);
+		expect(job).toContain("'xcsh-imac-arm64' || matrix.os");
+		expect(job).toContain('test "$(uname -m)" = arm64');
 		expect(job).toMatch(/\bos: macos-26-intel\s*\n\s*arch: x64\b/);
 		expect(job).toContain("scripts/ci-verify-macos-pkg.sh");
+		expect(job).toContain("if: matrix.arch == 'x64'");
+		expect(job).toContain("scripts/mdm-vm/stage-and-verify.sh");
 		expect(script).toContain("pkgutil --check-signature");
 		expect(script).toContain("xcrun stapler validate");
 		expect(script).toContain("sudo installer -pkg");
