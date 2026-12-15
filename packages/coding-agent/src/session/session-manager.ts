@@ -133,7 +133,7 @@ export interface ContextChangeEntry extends SessionEntryBase {
 	source?: "local" | "global";
 	/** Tenant derived from the active context's apiUrl. */
 	tenant: string;
-	/** Tenant endpoint origin. Older logs record only the tenant label. */
+	/** Tenant endpoint origin or managed tenant restore identity. Older logs record only the tenant label. */
 	origin?: string;
 	/** Effective namespace from the applied context, or environment when no context is applied. */
 	namespace: string;

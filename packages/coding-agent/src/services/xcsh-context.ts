@@ -23,10 +23,19 @@ import {
 	currentContextExecution,
 	refreshConnectedAccount,
 	runWithContextExecution,
+	setContextExecutionDelegatedTenant,
 	setContextExecutionScimBinding,
 } from "./context-execution";
 import { contextEnvironment, isF5ContextEnvKey, resolveF5Environment } from "./effective-f5-config";
 import { XCSHApiClient } from "./xcsh-api-client";
+import {
+	DELEGATED_PROFILE_VERSION,
+	type DelegatedTenant,
+	delegatedApiBase,
+	delegatedRestoreIdentity,
+	isDelegatedTenant,
+	validateDelegatedNamespaces,
+} from "./xcsh-delegated-access";
 import {
 	deriveTenantFromUrl,
 	normalizeApiUrl,
@@ -83,7 +92,8 @@ export function contextDirectoryLabel(unreadable: readonly ContextTarget["source
 	return unreadable[0] === "local" ? "project contexts" : "global contexts";
 }
 
-export const CURRENT_SCHEMA_VERSION = 1;
+const DIRECT_SCHEMA_VERSION = 1;
+export const CURRENT_SCHEMA_VERSION = DELEGATED_PROFILE_VERSION;
 
 export const CURRENT_EXPORT_VERSION = 1;
 
@@ -114,6 +124,7 @@ export interface XCSHContext {
 	apiUrl: string;
 	apiToken: string;
 	defaultNamespace: string;
+	delegatedTenant?: DelegatedTenant;
 	env?: Record<string, string>;
 	/** Env var names from `env` whose values should be masked in output (e.g. ["XCSH_USERNAME"]). */
 	sensitiveKeys?: string[];
@@ -127,6 +138,12 @@ export interface XCSHContext {
 		lastRotatedAt?: string;
 		rotateAfterDays?: number;
 	};
+}
+
+export function contextRestoreIdentity(context: XCSHContext): string {
+	return context.delegatedTenant
+		? delegatedRestoreIdentity(context.apiUrl, context.delegatedTenant)
+		: normalizeApiUrl(context.apiUrl);
 }
 
 export type AuthStatus = "connected" | "auth_error" | "offline" | "unknown";
@@ -166,6 +183,7 @@ export interface TokenValidationResult {
 	httpStatus?: number;
 	/** Safe failure category. No response body or credential data is included. */
 	failureReason?: ValidationFailureReason;
+	namespaces?: string[];
 	/** @deprecated Use failureReason. Retained for existing callers. */
 	errorClass?: "network" | "credential" | "url_not_found";
 }
@@ -180,6 +198,8 @@ export interface ContextStatus {
 	contextRevision?: number;
 	activeContextUrl: string | null;
 	activeContextTenant: string | null;
+	activeManagedTenant?: string;
+	activeContextRestoreIdentity?: string;
 	activeContextNamespace: string | null;
 	credentialSource: "context" | "environment" | "mixed" | "none";
 	authStatus: AuthStatus;
@@ -285,16 +305,17 @@ export class ContextService {
 	}
 
 	#refreshApiClient(context: XCSHContext): void {
-		const apiUrl = context.apiUrl;
+		const { delegatedTenant } = context;
+		const apiUrl = delegatedApiBase(context.apiUrl, delegatedTenant);
 		const apiToken = contextEnvironment(context)[XCSH_API_TOKEN];
-		this.#apiClient = new XCSHApiClient({ apiUrl, apiToken });
+		this.#apiClient = new XCSHApiClient({ apiUrl, apiToken, delegatedTenant });
 		// Best-effort background namespace-cache fill uses a non-retrying client.
 		// The cache is revalidated every 5 minutes (startRevalidation) and its
 		// errors are swallowed, so retries add no value here — and a multi-second
 		// backoff loop would float fire-and-forget well past the call that spawned
 		// it (in tests that share a global fetch mock, a late retry reads another
 		// test's mock and corrupts its count). One attempt keeps it bounded.
-		this.#cacheClient = new XCSHApiClient({ apiUrl, apiToken, maxRetries: 0 });
+		this.#cacheClient = new XCSHApiClient({ apiUrl, apiToken, delegatedTenant, maxRetries: 0 });
 		this.#populateNamespaceCache();
 		this.startRevalidation();
 		this.#lastTokenHealth = "ok";
@@ -307,6 +328,7 @@ export class ContextService {
 				? new XCSHApiClient({
 						apiUrl: execution.environment[XCSH_API_URL],
 						apiToken: execution.environment[XCSH_API_TOKEN],
+						delegatedTenant: execution.delegatedTenant,
 					})
 				: null;
 		if (this.#activeContext) return this.#apiClient;
@@ -321,7 +343,9 @@ export class ContextService {
 		const context = this.#activeContext;
 		if (!context) return null;
 		const token = contextEnvironment(context)[XCSH_API_TOKEN];
-		return token ? new XCSHApiClient({ apiUrl: context.apiUrl, apiToken: token, maxRetries: 0 }) : null;
+		const { delegatedTenant } = context;
+		const apiUrl = delegatedApiBase(context.apiUrl, delegatedTenant);
+		return token ? new XCSHApiClient({ apiUrl, apiToken: token, delegatedTenant, maxRetries: 0 }) : null;
 	}
 
 	startRevalidation(intervalMs = 300_000): void {
@@ -516,6 +540,7 @@ export class ContextService {
 
 	#getScimBinding(target: ContextTarget, cwd: string, expected?: { apiUrl: string; apiToken: string }): ScimBinding {
 		const { context, file } = this.#resolveSavedTarget(target, cwd);
+		if (context.delegatedTenant) throw new ContextError("SCIM is unavailable in managed tenant contexts.");
 		const origin = httpsOrigin(context.apiUrl);
 		const binding = origin && scimBinding(file, origin);
 		if (!binding || (expected && (origin !== httpsOrigin(expected.apiUrl) || context.apiToken !== expected.apiToken)))
@@ -782,23 +807,29 @@ export class ContextService {
 	async loadActive(cwd?: string): Promise<XCSHContext | null> {
 		// FR-201: Check for project-local context in .xcsh/contexts/
 		if (cwd) {
-			const resolver = new ContextResolver({ paths: xcshContextPaths });
+			const resolver = this.#resolver();
 			const localResult = await resolver.resolve(cwd);
 			if (localResult && localResult.source === "local") {
-				const localContext = localResult.context as XCSHContext;
-				// Gate: incompatible schema version
+				const localContext = this.#validateContextShape(
+					localResult.context,
+					path.basename(localResult.sourcePath, ".json"),
+				);
+				// Gate: incompatible schema version or unverified delegated binding
 				let versionOk = true;
 				try {
+					if (!localContext) throw new ContextError("Invalid local context.");
 					this.#assertCompatibleVersion(localContext);
+					await this.#verifyDelegatedActivation(localContext);
 				} catch (err) {
 					versionOk = false;
 					logger.warn("xcsh: local context uses incompatible schema version, skipping", {
 						sourcePath: localResult.sourcePath,
 						error: String(err),
 					});
-					// Fall through to global resolution below
+					if (localResult.context.delegatedTenant !== undefined) return null;
+					// Fall through to global resolution below for a direct profile.
 				}
-				if (versionOk) {
+				if (versionOk && localContext) {
 					this.#activeContext = localContext;
 					this.#activeTarget = { name: path.basename(localResult.sourcePath, ".json"), source: "local" };
 					this.#activeContextCwd = cwd;
@@ -854,6 +885,7 @@ export class ContextService {
 		// Gate: incompatible schema version — log warning and return null (don't crash startup)
 		try {
 			this.#assertCompatibleVersion(context);
+			await this.#verifyDelegatedActivation(context);
 		} catch (err) {
 			logger.warn("xcsh: context uses incompatible schema version, skipping", {
 				name: contextName,
@@ -870,6 +902,16 @@ export class ContextService {
 		return context;
 	}
 
+	async #verifyDelegatedActivation(context: XCSHContext): Promise<void> {
+		const tenant = context.delegatedTenant;
+		if (!tenant) return;
+		const result = await validateDelegatedNamespaces(context.apiUrl, context.apiToken, tenant, { timeoutMs: 5000 });
+		if (result.status !== "connected")
+			throw new ContextError(
+				"Unable to verify the saved managed tenant. Select the profile and recheck its Delegated Access.",
+			);
+	}
+
 	/** In-memory approval fingerprint. Never expose this credential-derived digest to tools or logs. */
 	#activationRevision(context: XCSHContext): string {
 		return createHash("sha256")
@@ -884,7 +926,13 @@ export class ContextService {
 			.digest("hex");
 	}
 
-	prepareActivation(name: string): { name: string; apiUrl: string; namespace: string; revision: string } {
+	prepareActivation(name: string): {
+		name: string;
+		apiUrl: string;
+		namespace: string;
+		managedTenant?: string;
+		revision: string;
+	} {
 		this.#validateContextName(name);
 		const context = this.#readContext(name);
 		if (!context) throw new ContextError("Context not found. Use xcsh_context list or /context list.");
@@ -893,6 +941,7 @@ export class ContextService {
 			name: context.name,
 			apiUrl: context.apiUrl,
 			namespace: contextEnvironment(context)[XCSH_NAMESPACE],
+			managedTenant: context.delegatedTenant?.routeName,
 			revision: this.#activationRevision(context),
 		};
 	}
@@ -920,7 +969,8 @@ export class ContextService {
 
 		this.#assertCompatibleVersion(context);
 
-		// No await between this guard and the synchronous runtime-state commit.
+		// Check the saved target before probing it, then repeat the guard at commit
+		// if the delegated identity required an asynchronous verification.
 		if (options && "revision" in options) {
 			options.beforeCommit();
 			if (options.revision !== this.#activationRevision(context)) {
@@ -928,11 +978,22 @@ export class ContextService {
 			}
 		} else if (options) {
 			const matches = options.expectedOrigin
-				? normalizeApiUrl(context.apiUrl) === options.expectedOrigin
-				: !options.expectedTenant || deriveTenantFromUrl(context.apiUrl) === options.expectedTenant;
-			if (!matches) throw new ContextError("Saved context now points to a different tenant.");
+				? contextRestoreIdentity(context) === options.expectedOrigin
+				: !options.restore ||
+					(!context.delegatedTenant &&
+						(!options.expectedTenant || deriveTenantFromUrl(context.apiUrl) === options.expectedTenant));
+			if (!matches)
+				throw new ContextError("Saved context now points to a different tenant. Select a profile explicitly.");
 		}
 
+		if (context.delegatedTenant) {
+			const epoch = this.#activationEpoch;
+			const revision = this.#activationRevision(context);
+			await this.#verifyDelegatedActivation(context);
+			if (epoch !== this.#activationEpoch || this.#activationRevision(this.resolveTarget(target, cwd)) !== revision)
+				throw new ContextError("Context selection changed during verification. Inspect and retry the selection.");
+			if (options && "revision" in options) options.beforeCommit();
+		}
 		const restore = options && "restore" in options ? options.restore : undefined;
 		if (restore?.namespace) context = { ...context, defaultNamespace: restore.namespace };
 		if (this.#activeContext && (this.#activeContext.name !== name || this.#activeTarget?.source !== target.source)) {
@@ -1021,9 +1082,11 @@ export class ContextService {
 			...context,
 			// Store the endpoint as origin only; callers append `/api/...` paths.
 			apiUrl: normalizeApiUrl(context.apiUrl),
-			version: CURRENT_SCHEMA_VERSION,
+			version: context.delegatedTenant ? CURRENT_SCHEMA_VERSION : DIRECT_SCHEMA_VERSION,
 			metadata: { createdAt: new Date().toISOString() },
 		};
+		if (data.delegatedTenant && !this.#validateContextShape(data, data.name))
+			throw new ContextError("Invalid managed tenant binding.");
 		const filePayload = {
 			$schema:
 				"https://raw.githubusercontent.com/f5-sales-demo/xcsh/main/packages/coding-agent/src/config/context-schema.json",
@@ -1186,7 +1249,7 @@ export class ContextService {
 		// 4.5. Per-context schema-version compatibility. The envelope version
 		// (step 2) is the bundle format; `context.version` is the per-context
 		// schema version. Without this check a bundle produced by a newer xcsh
-		// (version: 2) would pass shape checks and reach the write loop,
+		// (version: 3) could otherwise pass shape checks and reach the write loop,
 		// leaving unusable contexts on disk that activate/loadActive reject.
 		// In the overwrite-active path that would mean the active context is
 		// silently bricked on the next startup. Reject upfront.
@@ -1249,7 +1312,7 @@ export class ContextService {
 				const oldBinding = wasExisting ? this.#inlineScimBinding(filePath) : undefined;
 				const payload: XCSHContext = {
 					...context,
-					version: context.version ?? CURRENT_SCHEMA_VERSION,
+					version: context.version ?? DIRECT_SCHEMA_VERSION,
 					metadata: context.metadata ?? { createdAt: new Date().toISOString() },
 				};
 				this.#atomicWrite(filePath, JSON.stringify(payload, null, 2));
@@ -1486,10 +1549,17 @@ export class ContextService {
 		timeoutMs?: number;
 		apiUrl?: string;
 		apiToken?: string;
+		delegatedTenant?: DelegatedTenant;
+		signal?: AbortSignal;
 	}): Promise<TokenValidationResult> {
 		// Readiness belongs to the selected context; API work validates its own admitted credentials.
 		const environment = this.#effectiveEnvironment();
-		const effectiveUrl = options?.apiUrl ?? environment[XCSH_API_URL];
+		const tenant =
+			options && (options.apiUrl !== undefined || options.apiToken !== undefined)
+				? options.delegatedTenant
+				: this.#activeContext?.delegatedTenant;
+		const operatingUrl = options?.apiUrl ?? this.#activeContext?.apiUrl ?? environment[XCSH_API_URL];
+		const effectiveUrl = operatingUrl && delegatedApiBase(operatingUrl, tenant);
 		const effectiveToken = options?.apiToken ?? environment[XCSH_API_TOKEN];
 		if (!effectiveUrl || !effectiveToken) return { status: "unknown" };
 		if (
@@ -1513,19 +1583,26 @@ export class ContextService {
 		const activeUrl = selected[XCSH_API_URL];
 		const activeToken = selected[XCSH_API_TOKEN];
 		const adHoc =
-			(options?.apiUrl !== undefined && options.apiUrl !== activeUrl) ||
-			(options?.apiToken !== undefined && options.apiToken !== activeToken);
+			(options?.apiUrl !== undefined && effectiveUrl !== activeUrl) ||
+			(options?.apiToken !== undefined && options.apiToken !== activeToken) ||
+			tenant?.tenantId !== this.#activeContext?.delegatedTenant?.tenantId;
 
 		const checkedAt = Date.now();
 		const epoch = this.#activationEpoch;
-		const shared = await validateXcshApiCredentials({
-			apiUrl: effectiveUrl,
-			apiToken: effectiveToken,
-			timeoutMs: options?.timeoutMs,
-			fetch,
-		});
+		const shared =
+			tenant && operatingUrl
+				? await validateDelegatedNamespaces(operatingUrl, effectiveToken, tenant, options)
+				: await validateXcshApiCredentials({
+						apiUrl: effectiveUrl,
+						apiToken: effectiveToken,
+						timeoutMs: options?.timeoutMs,
+						signal: options?.signal,
+						fetch,
+					});
 		const errorClass: TokenValidationResult["errorClass"] =
-			shared.failureReason === "unauthorized" || shared.failureReason === "forbidden"
+			shared.failureReason === "unauthorized" ||
+			shared.failureReason === "forbidden" ||
+			shared.failureReason === "tenant_mismatch"
 				? "credential"
 				: shared.failureReason === "redirect" || shared.failureReason === "non_json"
 					? "url_not_found"
@@ -1579,6 +1656,7 @@ export class ContextService {
 		const { status, latencyMs, errorClass } = await this.validateToken({
 			apiUrl: context.apiUrl,
 			apiToken: context.apiToken,
+			delegatedTenant: context.delegatedTenant,
 		});
 		return { context, status, latencyMs, errorClass };
 	}
@@ -1623,8 +1701,14 @@ export class ContextService {
 			activeContextSource: this.#activeTarget?.source ?? "global",
 			activationGeneration: this.#activationEpoch,
 			contextRevision: this.#contextRevision,
-			activeContextUrl: url,
+			activeContextUrl: this.#activeContext?.apiUrl ?? url,
 			activeContextTenant: tenant,
+			...(this.#activeContext?.delegatedTenant
+				? {
+						activeManagedTenant: this.#activeContext.delegatedTenant.routeName,
+						activeContextRestoreIdentity: contextRestoreIdentity(this.#activeContext),
+					}
+				: {}),
 			activeContextNamespace: environment[XCSH_NAMESPACE] ?? null,
 			credentialSource,
 			authStatus: this.#authStatus,
@@ -1798,6 +1882,17 @@ export class ContextService {
 			return null;
 		}
 
+		let delegatedTenant: DelegatedTenant | undefined;
+		if (parsed.delegatedTenant !== undefined) {
+			if (!isDelegatedTenant(parsed.delegatedTenant) || parsed.version !== CURRENT_SCHEMA_VERSION) return null;
+			delegatedTenant = { routeName: parsed.delegatedTenant.routeName, tenantId: parsed.delegatedTenant.tenantId };
+			try {
+				delegatedApiBase(parsed.apiUrl, delegatedTenant);
+			} catch {
+				return null;
+			}
+		} else if (parsed.version === DELEGATED_PROFILE_VERSION) return null;
+
 		let env: Record<string, string> | undefined;
 		if (parsed.env && typeof parsed.env === "object" && !Array.isArray(parsed.env)) {
 			env = {};
@@ -1872,6 +1967,7 @@ export class ContextService {
 			apiUrl: parsed.apiUrl,
 			apiToken: parsed.apiToken,
 			defaultNamespace: typeof parsed.defaultNamespace === "string" ? parsed.defaultNamespace : "default",
+			...(delegatedTenant ? { delegatedTenant } : {}),
 			env,
 			sensitiveKeys,
 			knowledgeSources,
@@ -1941,6 +2037,7 @@ export class ContextService {
 			this.#activeScimBinding = undefined;
 		}
 		setContextExecutionScimBinding(Settings.instance, this.#activeScimBinding);
+		setContextExecutionDelegatedTenant(Settings.instance, merged[XCSH_API_URL], context?.delegatedTenant);
 		refreshConnectedAccount(Settings.instance, merged, this.#activeTarget?.source ?? "global", reapplied);
 
 		// Notify listeners (e.g. obfuscator refresh) about the context change.

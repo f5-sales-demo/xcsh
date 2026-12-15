@@ -3,10 +3,13 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { AutocompleteItem } from "@f5-sales-demo/pi-tui";
 import { Snowflake } from "@f5-sales-demo/pi-utils";
+import { SingleAttemptTransport } from "@f5-sales-demo/xcsh-f5-core";
 import type { ActionReview } from "../modes/components/reviewed-action";
 import { runReviewedAction } from "../modes/components/reviewed-action-dialog";
 import { ReportDetailsComponent } from "../modes/components/selector-frame";
 import type { InteractiveModeContext } from "../modes/types";
+import { captureContextExecution } from "../services/context-execution";
+import { assertDelegatedRequest } from "../services/xcsh-delegated-access";
 
 interface ParsedBuiltinSlashCommand {
 	name: string;
@@ -146,6 +149,7 @@ export async function handleExportResourceCommand(
 			if (!status.isConfigured)
 				throw new Error("No F5 XC context active. Run /context create to configure one first.");
 			const contextEnv = createContextEnv(settings);
+			const { delegatedTenant } = captureContextExecution(settings);
 			const apiUrl = contextEnv.get("XCSH_API_URL");
 			const apiToken = contextEnv.get("XCSH_API_TOKEN");
 			const defaultNamespace = contextEnv.get("XCSH_NAMESPACE") ?? "";
@@ -155,7 +159,14 @@ export async function handleExportResourceCommand(
 				apiUrl,
 				namespace,
 				revision: digest(JSON.stringify({ apiUrl, apiToken, namespace, status })),
-				client: new ResourceClient({ apiUrl, apiToken, namespace }),
+				client: new ResourceClient({
+					apiUrl,
+					apiToken,
+					namespace,
+					transport: delegatedTenant
+						? new SingleAttemptTransport(apiToken, undefined, url => assertDelegatedRequest(apiUrl, url))
+						: undefined,
+				}),
 			};
 		};
 

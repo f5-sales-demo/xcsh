@@ -29,6 +29,7 @@ import { XcshApiTool } from "../../../src/tools/xcsh-api";
 
 beforeAll(async () => setThemeInstance((await getThemeByName("xcsh-dark"))!));
 let directory = "";
+let discoveryMock: ReturnType<typeof withoutManagedTenants> | undefined;
 const originalProjectDir = getProjectDir();
 const originalNamespace = process.env.XCSH_NAMESPACE;
 
@@ -48,6 +49,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+	discoveryMock?.mockRestore();
+	discoveryMock = undefined;
 	if (originalNamespace === undefined) delete process.env.XCSH_NAMESPACE;
 	else process.env.XCSH_NAMESPACE = originalNamespace;
 	setProjectDir(originalProjectDir);
@@ -169,6 +172,16 @@ test("refused namespace selection reports a normal status and leaves the control
 	});
 	expect(ContextService.instance.getStatus().activeContextName).toBeNull();
 });
+
+function withoutManagedTenants() {
+	const original = globalThis.fetch;
+	return vi
+		.spyOn(globalThis, "fetch")
+		.mockImplementation(((...args: Parameters<typeof fetch>) =>
+			String(args[0]).includes("/managed_tenants_by_user")
+				? Promise.resolve(Response.json({ access_config: [], next_page: "" }))
+				: original(...args)) as typeof fetch);
+}
 
 async function waitFor(predicate: () => boolean): Promise<void> {
 	for (let attempt = 0; attempt < 200; attempt++) {
@@ -470,6 +483,7 @@ test("context unlink renews a stale pointer proposal and cancellation preserves 
 });
 
 test("wizard has one Cancel-first review and saves and activates once", async () => {
+	discoveryMock = withoutManagedTenants();
 	const service = ContextService.instance;
 	service.validateToken = vi.fn(async () => ({ status: "connected" as const, latencyMs: 1 }));
 	const h = harness([]);
@@ -599,6 +613,7 @@ test("guided Platform setup offers saved contexts instead of reopening context c
 });
 
 test("wizard preserves rejected drafts, masks misplaced tokens, and shows each pending or failed operation once", async () => {
+	discoveryMock = withoutManagedTenants();
 	const validation = Promise.withResolvers<Awaited<ReturnType<ContextService["validateToken"]>>>();
 	const save = Promise.withResolvers<void>();
 	vi.spyOn(ContextService.instance, "validateToken").mockReturnValue(validation.promise);
@@ -673,6 +688,7 @@ test("picker retains the global profile beside an unreadable project directory",
 });
 
 test("wizard cancellation writes nothing and saved editing retains unrelated fields", async () => {
+	discoveryMock = withoutManagedTenants();
 	const service = ContextService.instance;
 	service.validateToken = vi.fn(async () => ({ status: "connected" as const }));
 	const cancelled = harness([]);
@@ -715,6 +731,7 @@ test("wizard cancellation writes nothing and saved editing retains unrelated fie
 });
 
 test("save and activate retries only activation after partial failure", async () => {
+	discoveryMock = withoutManagedTenants();
 	const service = ContextService.instance;
 	service.validateToken = vi.fn(async () => ({ status: "connected" as const }));
 	const activate = service.activate.bind(service);
@@ -791,6 +808,8 @@ test("the first creator-filtered WAF request joins discovery started by Save and
 		const url = new URL(input);
 		expect(url.origin).toBe("https://waf.example.test");
 		expect(new Headers(init?.headers).get("Authorization")).toBe(`APIToken ${syntheticToken}`);
+		if (url.pathname === "/api/web/namespaces/system/managed_tenants_by_user")
+			return Response.json({ access_config: [] });
 		if (url.pathname === "/api/web/namespaces" || url.pathname === "/api/config/namespaces") {
 			return Response.json({ items: [] });
 		}
@@ -866,8 +885,9 @@ test("Cancel and Save only never discover an account", async () => {
 	const original = globalThis.fetch;
 	const requests: string[] = [];
 	globalThis.fetch = (async (input: string) => {
-		requests.push(new URL(input).pathname);
-		return Response.json({ items: [] });
+		const pathname = new URL(input).pathname;
+		requests.push(pathname);
+		return Response.json(pathname.endsWith("/managed_tenants_by_user") ? { access_config: [] } : { items: [] });
 	}) as typeof fetch;
 	try {
 		const canceled = await reviewWafContext();
@@ -904,6 +924,7 @@ test.each([
 		const pathname = new URL(input).pathname;
 		if (init?.method === "HEAD") return new Response(null);
 		requests.push(pathname);
+		if (pathname.endsWith("/managed_tenants_by_user")) return Response.json({ access_config: [] });
 		return pathname === WHOAMI_PATH
 			? whoamiResponse()
 			: Response.json({ items: [{ name: "unfiltered-resource", namespace: wafNamespace }] });

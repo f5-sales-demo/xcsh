@@ -13,6 +13,7 @@ import {
 	SignatureCatalog,
 	vulnerabilityDescription,
 } from "../services/waf-signatures";
+import { assertDelegatedRequest } from "../services/xcsh-delegated-access";
 import { urlHyperlink } from "../tui/hyperlink";
 import type { ToolSession } from "./index";
 
@@ -442,7 +443,7 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 		args: Static<typeof schema>,
 		signal?: AbortSignal,
 	): Promise<AgentToolResult<SignatureReport>> {
-		const { environment, source, authority } = captureContextExecution(this.session.settings);
+		const { environment, source, authority, delegatedTenant } = captureContextExecution(this.session.settings);
 		const url = environment.XCSH_API_URL?.replace(/\/+$/, ""),
 			token = environment.XCSH_API_TOKEN,
 			ns = environment.XCSH_NAMESPACE ?? "";
@@ -456,10 +457,17 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 					environment.XCSH_CONTEXT_NAME,
 					source,
 					authority,
+					delegatedTenant?.tenantId,
 				]),
 			)
 			.digest("hex");
-		const transport = token && new SingleAttemptTransport(token, signal);
+		const transport =
+			token &&
+			new SingleAttemptTransport(
+				token,
+				signal,
+				delegatedTenant && url ? requestUrl => assertDelegatedRequest(url, requestUrl) : undefined,
+			);
 		const read = async (path: string) => {
 			if (!url || !transport)
 				throw Error("Select an F5 context with /context before reading the catalog or application inventory.");

@@ -723,7 +723,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				await svc.activate(explicit, undefined, cwd);
 				await svc.validateToken();
 			} else if (tenantKey) {
-				await activateTenantContext(tenantKey, bound);
+				const activated = await activateTenantContext(tenantKey, bound, storedSessionContext);
+				if (bound && !activated) throw new Error("Saved context cannot be restored. Select a profile explicitly.");
 			} else {
 				const contexts = await svc.listContexts();
 				const folderContext = await svc.resolveFolderContextName(cwd);
@@ -741,7 +742,13 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 									? "local"
 									: "global",
 						},
-						undefined,
+						bound
+							? {
+									expectedOrigin: storedSessionContext.activeContextOrigin,
+									expectedTenant: storedSessionContext.activeContextTenant,
+									restore: { namespace: storedSessionContext.activeContextNamespace },
+								}
+							: undefined,
 						cwd,
 					);
 					await svc.validateToken();
@@ -749,7 +756,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			}
 		}
 	} catch (error) {
-		if (options.contextName) throw error;
+		if (options.contextName || storedSessionContext.activeContextName) throw error;
 		if (contextServiceRef) {
 			logger.warn("xcsh: session context bootstrap could not fully activate", { error: String(error) });
 		}
@@ -1613,6 +1620,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 							activeContextTenant: admitted.environment.XCSH_TENANT,
 							activeContextNamespace: admitted.environment.XCSH_NAMESPACE,
 							activeContextUrl: admitted.environment.XCSH_API_URL,
+							activeManagedTenant: admitted.delegatedTenant?.routeName,
 							credentialSource: admitted.authority,
 							authStatus: "unknown",
 						}
@@ -1624,11 +1632,13 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				// tenant, not name, so env-backed deployments also get the prompt anchor.
 				if (status?.isConfigured && status.activeContextTenant) {
 					contextForPrompt = {
-						tenant: status.activeContextTenant,
+						tenant: status.activeManagedTenant
+							? `${status.activeContextTenant} → ${status.activeManagedTenant}`
+							: status.activeContextTenant,
 						namespace: status.activeContextNamespace ?? "default",
 						credentialSource: status.credentialSource,
 						authStatus: status.authStatus,
-						apiUrl: status.activeContextUrl ?? undefined,
+						apiUrl: admitted?.environment.XCSH_API_URL ?? selectedStatus?.activeContextUrl ?? undefined,
 					};
 					const sensitiveKeys = admitted
 						? new Set(admitted.sensitiveKeys)
@@ -1974,7 +1984,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 					status.activeContextTenant,
 					status.activeContextNamespace ?? "default",
 					status.activeContextSource,
-					status.activeContextUrl ?? undefined,
+					status.activeContextRestoreIdentity ?? status.activeContextUrl ?? undefined,
 				);
 			}
 		} catch {
@@ -2043,7 +2053,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 					? {
 							name: seedStatus.activeContextName,
 							source: seedStatus.activeContextSource,
-							origin: seedStatus.activeContextUrl,
+							origin: seedStatus.activeContextRestoreIdentity ?? seedStatus.activeContextUrl,
 							namespace: seedStatus.activeContextNamespace ?? "default",
 						}
 					: undefined;
@@ -2081,13 +2091,15 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 					const currentStatus = service.instance?.getStatus();
 					const currentName = currentStatus?.activeContextName ?? undefined;
 					const currentTenant = currentStatus?.activeContextTenant ?? undefined;
+					const currentOrigin =
+						currentStatus?.activeContextRestoreIdentity ?? currentStatus?.activeContextUrl ?? null;
 					if (restored) {
 						lastEmittedContext =
 							currentName && currentTenant
 								? {
 										name: currentName,
 										source: currentStatus.activeContextSource,
-										origin: currentStatus.activeContextUrl,
+										origin: currentOrigin,
 										namespace: currentStatus.activeContextNamespace ?? "default",
 									}
 								: undefined;
@@ -2100,7 +2112,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 						!lastEmittedContext ||
 						currentName !== lastEmittedContext.name ||
 						currentStatus.activeContextSource !== lastEmittedContext.source ||
-						currentStatus.activeContextUrl !== lastEmittedContext.origin ||
+						currentOrigin !== lastEmittedContext.origin ||
 						currentNamespace !== lastEmittedContext.namespace;
 					if (!changed) return;
 
@@ -2110,7 +2122,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 						currentTenant,
 						currentNamespace,
 						currentStatus.activeContextSource,
-						currentStatus.activeContextUrl ?? undefined,
+						currentOrigin ?? undefined,
 					);
 
 					// Push a custom_message into BOTH agent.state.messages AND the session log so
@@ -2121,7 +2133,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 					const selectionChanged =
 						nameChanged ||
 						currentStatus.activeContextSource !== lastEmittedContext?.source ||
-						currentStatus.activeContextUrl !== lastEmittedContext?.origin;
+						currentOrigin !== lastEmittedContext?.origin;
 					const prefix = selectionChanged
 						? `[Context switched to ${currentName}]`
 						: `[F5 XC namespace changed to ${currentNamespace}]`;
@@ -2129,7 +2141,9 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 						{
 							customType: "context_change_notice",
 							content:
-								`${prefix} Tenant: ${currentTenant}, ` +
+								`${prefix} Tenant: ${currentTenant}` +
+								(currentStatus.activeManagedTenant ? ` → ${currentStatus.activeManagedTenant}` : "") +
+								", " +
 								`namespace: ${currentNamespace}. Target this tenant and namespace ` +
 								`for subsequent F5 XC operations.`,
 							display: true,
@@ -2141,7 +2155,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 						name: currentName,
 						namespace: currentNamespace,
 						source: currentStatus.activeContextSource,
-						origin: currentStatus.activeContextUrl,
+						origin: currentOrigin,
 					};
 					if (!session.isStreaming && !session.isRetrying) void session.refreshBaseSystemPrompt();
 					// Namespace selection is local. Keep cached authentication and notify the
