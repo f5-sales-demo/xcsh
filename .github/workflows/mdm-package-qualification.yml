@@ -7,6 +7,7 @@ on:
       - .github/workflows/ci.yml
       - .github/workflows/mdm-package-qualification.yml
       - scripts/ci-verify-macos-pkg.sh
+      - 'scripts/mdm-vm/**'
 
 permissions:
   contents: read
@@ -41,15 +42,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v26.6.2 --repo f5-sales-demo/xcsh \
+          gh release download v26.8.2 --repo f5-sales-demo/xcsh \
             --pattern xcsh-darwin-arm64.pkg \
             --pattern xcsh-darwin-arm64.provenance.json \
             --dir "$RUNNER_TEMP"
           digest=$(shasum -a 256 "$RUNNER_TEMP/xcsh-darwin-arm64.pkg" | awk '{print $1}')
-          test "$digest" = 57e3e645b8cd0d979f4b781d2980035bbf6812e822c4ff3eb673cfbb367ce6b3
+          test "$digest" = c1ab84758bad763c3eda9fa9400ae861dc0250167e9e333de9d25888aa6e6751
       - name: Install signed MDM package in an isolated guest and run as a clean standard user
         env:
-          EXPECTED_VERSION: v26.6.2
+          EXPECTED_VERSION: v26.8.2
           PKG_PATH: ${{ runner.temp }}/xcsh-darwin-arm64.pkg
           PROVENANCE_PATH: ${{ runner.temp }}/xcsh-darwin-arm64.provenance.json
         run: bash scripts/mdm-vm/stage-and-verify.sh

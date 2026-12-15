@@ -31,7 +31,7 @@ It does not grant the runner a shell or general administrator rights. Never
 put the guest private key, runner credentials or release signing material in
 Git or the CI inbox.
 
-`mdm-package-qualification.yml` uses the pinned published v26.6.2 ARM64
+`mdm-package-qualification.yml` uses the pinned published v26.8.2 ARM64
 package and its SHA-256 to exercise the entire route from a PR runner. The
 tag job uses the automatically published release asset and its expected tag.
 Both still enforce the signed Installer identity, Gatekeeper assessment,
