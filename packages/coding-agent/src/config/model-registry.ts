@@ -1369,6 +1369,9 @@ export class ModelRegistry {
 			const existingIndex = merged.findIndex(m => m.provider === customModel.provider && m.id === customModel.id);
 			if (existingIndex >= 0) {
 				const existingModel = merged[existingIndex];
+				// A qualification applies to the discovered route, even when an older
+				// configuration retains an inline definition for the same model ID.
+				if (existingModel.litellmAudit) continue;
 				merged[existingIndex] = enrichModelThinking({
 					...existingModel,
 					id: customModel.id,
@@ -2362,7 +2365,10 @@ export class ModelRegistry {
 		const apiKey = await this.#peekApiKeyForProvider(provider);
 		if (!baseUrl || !isAuthenticated(apiKey))
 			throw new Error("Configure the LiteLLM gateway with xcsh login litellm first");
-		return liteLLMGateway(baseUrl, apiKey, { catalog: primary?.discovery.baseUrl, messages: legacy?.baseUrl });
+		return liteLLMGateway(baseUrl, apiKey, {
+			catalog: primary?.discovery.baseUrl ?? (primary?.discovery.modelFamily ? undefined : baseUrl),
+			messages: legacy?.baseUrl,
+		});
 	}
 
 	async auditLiteLLM(options: Parameters<typeof auditLiteLLM>[2]) {

@@ -542,14 +542,13 @@ export class InputController {
 					this.ctx.pendingImages = [];
 
 					// Render user message immediately, then let session events catch up
-					const responseMedia = await this.#readMediaDraft(media);
+					const responseMedia = media.length ? await this.#readMediaDraft(media) : undefined;
 					if (this.ctx.sessionManager?.getSessionId?.() !== submittedSession) return;
 					const submission = this.ctx.startPendingSubmission({
 						text,
 						images,
-						responseMedia,
-						draft: prepared?.draft,
-						imageModels: prepared?.imageModels,
+						...(responseMedia ? { responseMedia } : {}),
+						...(prepared ? { draft: prepared.draft, imageModels: prepared.imageModels } : {}),
 					});
 
 					this.ctx.onInputCallback?.(submission);

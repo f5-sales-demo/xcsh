@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "f5b5cf470b0cb0664b3ade411504cbdf2f7a41b6",
-  "fingerprint": "005c0477af589f82325f197ae47a10139b885d2edd56f6a4f764a2246b67a273",
+  "revision": "c264e48d0788264c142d0bff6ef34d333646dcb5",
+  "fingerprint": "e0bb430d2ea8c6cacec507e1d86ea590539894d279d0c3934c92ebcf3dc7e144",
   "counts": {
     "total": 262,
     "components": 113,
@@ -538,7 +538,6 @@
         "packages/coding-agent/test/keybindings-migration.test.ts",
         "packages/coding-agent/test/kiro-startup.test.ts",
         "packages/coding-agent/test/litellm-audit.test.ts",
-        "packages/coding-agent/test/litellm-current-models.test.ts",
         "packages/coding-agent/test/litellm-login-transaction.test.ts",
         "packages/coding-agent/test/login-model.test.ts",
         "packages/coding-agent/test/lsp-disabled-by-default.test.ts",
@@ -8249,7 +8248,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "4eb3fac0ff6c3c23ab0f387cd9c842a4755dfd43368f2d551639edfda032ba7e",
+      "sha256": "f58e7e05da47a4621061446c9ea9629db41729eb332b30851e4ba36cac1f1a2c",
       "exports": [
         "InputController"
       ],

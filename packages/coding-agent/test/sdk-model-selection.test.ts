@@ -11,6 +11,7 @@ import { Settings } from "../src/config/settings";
 import { createAgentSession, type ExtensionFactory } from "../src/sdk";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";
+import { seedLiteLLMAudit } from "./helpers/litellm-audit-fixture";
 
 describe("createAgentSession deferred model pattern resolution", () => {
 	let tempDir: string;
@@ -225,6 +226,11 @@ describe("createAgentSession deferred model pattern resolution", () => {
 			});
 			try {
 				fs.writeFileSync(modelsPath, generateModelsYml(server.url.href, { apiKeyLiteral: "test-key" }));
+				seedLiteLLMAudit(tempDir, `${server.url.origin}/v1`, "test-key", {
+					"gpt-6.1-sol": "openai-responses",
+					"gpt-6.2-sol": "openai-responses",
+					"gpt-6.2-astra": "openai-responses",
+				});
 				const modelRegistry = new ModelRegistry(authStorage, modelsPath);
 				const sessionOptions = {
 					...buildSessionOptions(""),

@@ -106,7 +106,11 @@ function catalogLifecycle(row: Record<string, unknown>): Lifecycle {
 function entryModel(gateway: Gateway, catalog: LiteLLMCatalog, id: string, transport: Transport): Model<Transport> {
 	const entry = catalog.entries.get(id);
 	const reference =
-		transport === "anthropic-messages" ? getBundledModels("anthropic").find(model => model.id === id) : undefined;
+		transport === "anthropic-messages"
+			? getBundledModels("anthropic").find(model => model.id === id)
+			: transport === "openai-responses"
+				? getBundledModels("litellm").find(model => model.id === id)
+				: undefined;
 	const reasoning = transport === "openai-responses" && isGatewayChatModel(id, "gpt");
 	const providerContextWindow = entry?.context_window ?? entry?.max_input_tokens;
 	const count = (value: unknown, fallback: number) =>
@@ -135,7 +139,10 @@ function entryModel(gateway: Gateway, catalog: LiteLLMCatalog, id: string, trans
 					)
 				: undefined),
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-		contextWindow: count(providerContextWindow, reference?.contextWindow ?? 128_000),
+		contextWindow: count(
+			providerContextWindow,
+			transport === "anthropic-messages" ? (reference?.contextWindow ?? 128_000) : 128_000,
+		),
 		providerContextWindow: count(providerContextWindow, 0) || undefined,
 		maxInputTokens: count(entry?.max_input_tokens, 0) || undefined,
 		maxTokens: count(entry?.max_output_tokens, reference?.maxTokens ?? 8192),

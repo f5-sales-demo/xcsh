@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -16,6 +15,8 @@ import { filterCurrentBrowserModels } from "../src/modes/components/model-select
 import { getLiteLLMLoginModelRoles, LITELLM_LOGIN_MODEL_CHOICES } from "../src/modes/controllers/login-model";
 import { BUILTIN_ROUTING_PRESETS } from "../src/routing/presets";
 import { AuthStorage } from "../src/session/auth-storage";
+
+import { seedLiteLLMAudit } from "./helpers/litellm-audit-fixture";
 
 const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 const LEGACY_OPENAI_IDS = [
@@ -87,36 +88,22 @@ describe("current internal LiteLLM model contract", () => {
 	}
 
 	function seedReceipts(ids: readonly string[], base = "https://proxy.example.com/openai/v1", useCompletions = false) {
-		const hash = (...parts: string[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
-		const dir = path.join(
+		seedLiteLLMAudit(
 			tempDir,
-			"litellm-audit",
-			hash(
-				"https://proxy.example.com/api/v1",
-				"https://proxy.example.com/openai/v1",
-				"https://proxy.example.com/anthropic",
-				"synthetic-test-key",
-			),
-		);
-		fs.mkdirSync(dir, { recursive: true });
-		for (const id of ids) {
-			const transport = useCompletions
-				? "openai-completions"
-				: id.startsWith("claude-")
-					? "anthropic-messages"
-					: "openai-responses";
-			fs.writeFileSync(
-				path.join(dir, `${hash(id)}.json`),
-				JSON.stringify({
+			"https://proxy.example.com/api/v1",
+			"synthetic-test-key",
+			Object.fromEntries(
+				ids.map(id => [
 					id,
-					version: 1,
-					checkedAt: Date.now(),
-					base: hash(base),
-					status: "agent",
-					transport,
-				}),
-			);
-		}
+					useCompletions
+						? "openai-completions"
+						: id.startsWith("claude-")
+							? "anthropic-messages"
+							: "openai-responses",
+				]),
+			),
+			{ actualCatalog: base },
+		);
 	}
 
 	async function discover(ids = CATALOG) {
