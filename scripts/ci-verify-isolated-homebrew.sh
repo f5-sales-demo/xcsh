@@ -12,7 +12,10 @@ test "$("$system_brew/bin/brew" --repository)" = "$system_brew"
 brew_commit=$(git -c safe.directory="$system_brew" -C "$system_brew" rev-parse 'HEAD^{commit}')
 
 umask 077
-root=$(mktemp -d "$RUNNER_TEMP/xcsh-homebrew.XXXXXXXX")
+# Homebrew refuses a prefix on the runner's external /Volumes work disk or
+# inside its /private/tmp build area. Use the internal /private/var/tmp volume;
+# the private mode and cleanup trap keep each installation task-owned.
+root=$(mktemp -d /private/var/tmp/xcsh-homebrew.XXXXXXXX)
 export HOME="$root/home" TMPDIR="$root/tmp" HOMEBREW_CACHE="$root/cache"
 private_evidence="$HOME/xcsh-installed-agent-evidence"
 
