@@ -94,14 +94,14 @@ describe("/context activate completion", () => {
 		expect(items?.map(i => i.label)).toEqual(["production"]);
 	});
 
-	it("incompatible context gets 'incompatible: v2' in description", async () => {
+	it("incompatible context shows its fixture schema version", async () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT_INCOMPATIBLE);
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
 
 		const activate = getContextSubcommand("activate");
 		const items = activate.getArgumentCompletions!("");
-		expect(items?.[0]?.description).toContain("incompatible: v2");
+		expect(items?.[0]?.description).toContain(`incompatible: v${TEST_CONTEXT_INCOMPATIBLE.version}`);
 	});
 
 	it("returns null when no context name matches", async () => {
