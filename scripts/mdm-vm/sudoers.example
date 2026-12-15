@@ -1,2 +1,0 @@
-# Fixed command only: CI cannot choose a host script, path, or argument.
-xcsh-ci ALL=(robin) NOPASSWD: /usr/bin/python3 -I /Volumes/XCSH-CI/xcsh-mdm-5675/control/ci-broker.py

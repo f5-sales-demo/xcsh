@@ -54,6 +54,16 @@ digest() { /usr/bin/shasum -a 256 "$1" | /usr/bin/awk '{print $1}'; }
 /bin/chmod 644 "$staging/release.env" "$staging"/*.pkg "$staging"/*.json "$staging"/*.sh "$staging/scripts"/*
 /bin/chmod 755 "$staging/bun"
 /bin/mv -- "$staging" "$inbox"
-# The runner checkout is private to xcsh-ci; robin cannot resolve its cwd.
-cd /
-/usr/bin/sudo -n -u robin /usr/bin/python3 -I "$volume/xcsh-mdm-5675/control/ci-broker.py"
+broker_home=/Users/xcsh-ci/.ssh
+test -f "$broker_home/xcsh-mdm-broker"
+test -f "$broker_home/xcsh-mdm-broker-known-hosts"
+/usr/bin/ssh -T -F /dev/null \
+  -i "$broker_home/xcsh-mdm-broker" \
+  -o BatchMode=yes \
+  -o ConnectTimeout=5 \
+  -o IdentitiesOnly=yes \
+  -o StrictHostKeyChecking=yes \
+  -o HostKeyAlgorithms=ssh-ed25519 \
+  -o HostKeyAlias=xcsh-mdm-local \
+  -o "UserKnownHostsFile=$broker_home/xcsh-mdm-broker-known-hosts" \
+  robin@127.0.0.1 /usr/bin/true

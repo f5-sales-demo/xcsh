@@ -15,6 +15,15 @@ SPEC.loader.exec_module(broker)
 
 
 class BrokerInputsTest(unittest.TestCase):
+    def test_stage_uses_only_the_pinned_local_forced_command_key(self):
+        stage = (BROKER_PATH.parent / "stage-and-verify.sh").read_text()
+        self.assertIn("-F /dev/null", stage)
+        self.assertIn("-o StrictHostKeyChecking=yes", stage)
+        self.assertIn("-o HostKeyAlgorithms=ssh-ed25519", stage)
+        self.assertIn("-o HostKeyAlias=xcsh-mdm-local", stage)
+        self.assertIn("robin@127.0.0.1 /usr/bin/true", stage)
+        self.assertNotIn("/usr/bin/sudo", stage)
+
     def test_copies_a_regular_file_and_rejects_symlinks_and_oversize_input(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

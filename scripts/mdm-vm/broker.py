@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Fixed-command bridge from the unprivileged CI runner to a disposable macOS VM.
 
-Install this file and qualify-clone.sh in robin's private control directory. The
-sudoers rule grants xcsh-ci only this exact Python command, run as robin. CI can
-provide release inputs but cannot select host commands, paths, or VM credentials.
+Install this file and qualify-clone.sh in robin's private control directory. A
+restricted localhost SSH key forces this exact command in robin's login context.
+CI can provide release inputs but cannot select host commands, paths, or VM
+credentials.
 """
 
 import fcntl
