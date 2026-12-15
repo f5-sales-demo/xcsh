@@ -26,8 +26,8 @@ these files bind the broker to this one iMac external volume. Create
 Generate a dedicated Ed25519 key for `xcsh-ci` in its private `.ssh` directory,
 and pin the local SSH server's Ed25519 public key in a private known-hosts file
 under the alias `xcsh-mdm-local`. Add that CI key's public half to `robin`'s
-`authorized_keys` with the `restrict` option and the fixed forced command
-`/usr/bin/python3 -I /Volumes/XCSH-CI/xcsh-mdm-5675/control/ci-broker.py`.
+`authorized_keys` with `from="127.0.0.1"`, `restrict`, and the fixed forced
+command `/usr/bin/python3 -I /Volumes/XCSH-CI/xcsh-mdm-5675/control/ci-broker.py`.
 Keep `authorized_keys` and the CI private key mode `0600`. Verify the forced
 command from `xcsh-ci` using pinned host-key checking. An arbitrary requested
 SSH command must still invoke the broker. The CI account receives no general
