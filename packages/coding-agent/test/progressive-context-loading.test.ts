@@ -433,14 +433,16 @@ describe("progressive context loading", () => {
 			expect(session.systemPrompt).toContain("xcsh://user");
 			// Preserve the original neutral-context budget; differential UAT also rejects growth.
 			expect(session.systemPrompt.length).toBeLessThanOrEqual(26_000);
-			const toolJson = JSON.stringify(
-				session.agent.state.tools.map(tool => ({
-					name: tool.name,
-					description: tool.description,
-					parameters: tool.parameters,
-				})),
-			);
-			expect(toolJson.length).toBeLessThanOrEqual(47_000);
+			const toolPayloads = session.agent.state.tools.map(tool => ({
+				name: tool.name,
+				description: tool.description,
+				parameters: tool.parameters,
+			}));
+			const tlsAudit = toolPayloads.find(tool => tool.name === "tls_audit");
+			expect(tlsAudit).toBeDefined();
+			expect(JSON.stringify(tlsAudit).length).toBeLessThanOrEqual(2_300);
+			// The TLS/PQC tool adds a bounded schema; retain about 1K aggregate headroom.
+			expect(JSON.stringify(toolPayloads).length).toBeLessThanOrEqual(49_000);
 		} finally {
 			await session.dispose();
 		}
