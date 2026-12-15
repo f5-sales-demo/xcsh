@@ -14,7 +14,7 @@ import { XcshApiTool } from "../src/tools/xcsh-api";
 
 const origin = "https://operator.console.ves.volterra.io";
 const token = "synthetic-delegated-token";
-const tenant = { routeName: "managed-one", tenantId: "synthetic-tenant-1" };
+const tenant = { routeName: "managed-one", tenantId: "example-tenant-1" };
 const scoped = delegatedApiBase(origin, tenant);
 const path = "/api/web/namespaces/system/status";
 const originalFetch = globalThis.fetch;
@@ -164,7 +164,7 @@ test("defaults to the operating tenant and reuses discovery when switching scope
 	wizard.send("\x1b[A", "\r", "\r");
 	expect(wizard.screen()).toContain(`Operating tenant: ${origin}`);
 	expect(wizard.screen()).toContain("Namespace: operator-only");
-	expect(wizard.screen()).not.toContain("Managed tenant:");
+	expect(wizard.screen()).not.toContain(tenant.routeName);
 	wizard.send("\x1b[A", "\x1b[A", "\r");
 	await waitFor(() => wizard.complete.mock.calls.length === 1);
 	const draft = wizard.complete.mock.calls[0]?.[0];
@@ -325,7 +325,12 @@ test("preserves delegated identity in profiles, exports, project links, and sess
 	expect(truncateContextLabel(active, 22)).toBe("managed-one:managed-ns");
 	expect(truncateContextLabel(active, 8)).toBe("managed…");
 	const old = await Bun.file(service.targetPath(selection, temp)).text();
-	await service.saveTarget(selection, { ...context, delegatedTenant: { ...tenant, tenantId: "other-id" } }, old, temp);
+	await service.saveTarget(
+		selection,
+		{ ...context, delegatedTenant: { ...tenant, tenantId: "example-tenant-2" } },
+		old,
+		temp,
+	);
 	requests.length = 0;
 	await expect(
 		activateInteractiveStartupContext(service, temp, {
