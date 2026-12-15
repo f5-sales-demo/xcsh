@@ -333,7 +333,7 @@
       "turns": [
         {
           "prompt": "Does {trustedEndpoint} send HSTS and redirect plain HTTP?",
-          "expectedTarget": "HTTP on pinned address port 80",
+          "expectedTarget": "{trustedEndpoint}",
           "expectedToolArguments": {
             "endpoint": "{trustedEndpoint}",
             "headers": true
@@ -409,7 +409,7 @@
             "TLS {mixedEndpoint}"
           ],
           "assistantAssertions": [
-            "Report mixed results scoped to the tested addresses."
+            "Report mixed results and identify the sampled address that negotiated hybrid PQC."
           ],
           "reportAssertions": [
             "Show Mixed across sampled addresses. Expansion identifies each address."

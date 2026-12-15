@@ -12,6 +12,7 @@ import {
 	type TlsAuditReport,
 } from "../src/services/tls-audit";
 
+import { summarizeTlsAudit } from "../src/services/tls-audit-summary";
 import { clarifyTlsAuditTarget } from "../src/services/tls-audit-target";
 import { SessionManager } from "../src/session/session-manager";
 import type { ToolSession } from "../src/tools";
@@ -178,6 +179,9 @@ test("renders a compact saved audit and expands evidence across F5 Red themes an
 		findings: [],
 		references: ["https://www.rfc-editor.org/rfc/rfc10024.html"],
 	};
+	expect(summarizeTlsAudit(report, true).rows[0]?.["PQC by address"]).toBe(
+		"192.0.2.1 · X25519MLKEM768 / 2001:db8::1 · unverified",
+	);
 	for (const appearance of ["dark", "light"] as const) {
 		await initTheme(false, "ascii", false, undefined, undefined, appearance);
 		const component = new ToolExecutionComponent("tls_audit", { endpoint: "https://audit.test" }, {}, undefined, {

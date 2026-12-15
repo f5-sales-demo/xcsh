@@ -433,30 +433,27 @@ export function certificateFailed(cert: NonNullable<TlsAddressAudit["certificate
 }
 
 export function classifyPqc(audit: LiveAudit) {
-	let hybrid = 0;
-	let absent = 0;
-	const groups = new Set<string>();
-	for (const { handshakes } of audit.addresses) {
-		const selected = handshakes.flatMap(row =>
-			row.group &&
-			hybridGroups.has(row.group) &&
-			(row.status === "negotiated" || row.clientCertificate === "required")
-				? [row.group]
-				: [],
+	const samples = audit.addresses.map(({ address, handshakes }) => {
+		const groups = [
+			...new Set(
+				handshakes.flatMap(row =>
+					row.group &&
+					hybridGroups.has(row.group) &&
+					(row.status === "negotiated" || row.clientCertificate === "required")
+						? [row.group]
+						: [],
+				),
+			),
+		];
+		const rejected = [...hybridGroups].every(group =>
+			handshakes.some(row => row.offer === group && row.status === "rejected" && !row.certificateRequested),
 		);
-		if (selected.length) {
-			hybrid++;
-			for (const group of selected) groups.add(group);
-		} else if (
-			[...hybridGroups].every(group =>
-				handshakes.some(row => row.offer === group && row.status === "rejected" && !row.certificateRequested),
-			)
-		) {
-			absent++;
-		}
-	}
-	const unverified = Math.max(audit.resolved, audit.addresses.length) - hybrid - absent;
-	return { hybrid, absent, unverified, groups: [...groups] };
+		return { address, groups, status: groups.length ? "hybrid" : rejected ? "absent" : "unverified" };
+	});
+	const hybrid = samples.filter(sample => sample.status === "hybrid").length;
+	const absent = samples.filter(sample => sample.status === "absent").length;
+	const unverified = Math.max(audit.resolved, samples.length) - hybrid - absent;
+	return { hybrid, absent, unverified, groups: [...new Set(samples.flatMap(sample => sample.groups))], samples };
 }
 
 export function classifyLive(audit: LiveAudit, headersRequested: boolean): TlsFinding[] {

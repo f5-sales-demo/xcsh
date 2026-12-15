@@ -40,8 +40,8 @@ function clientCertificateStatus({ handshakes }: TlsAddressAudit): string {
 	return "Unverified";
 }
 
-function summarizeLive(audit: LiveAudit, checks: TlsAuditReport["checks"]) {
-	const { hybrid, absent, unverified, groups } = classifyPqc(audit);
+function summarizeLive(audit: LiveAudit, checks: TlsAuditReport["checks"], includeAddressEvidence: boolean) {
+	const { hybrid, absent, unverified, groups, samples } = classifyPqc(audit);
 	const pqc =
 		hybrid && absent
 			? "Mixed across sampled addresses"
@@ -80,6 +80,15 @@ function summarizeLive(audit: LiveAudit, checks: TlsAuditReport["checks"]) {
 				.join(" · ") || "Unverified",
 		"Certificate authentication": outcomes(addresses.map(certificateStatus), missing),
 	};
+	if (includeAddressEvidence && samples.length > 1 && new Set(samples.map(sample => sample.status)).size > 1) {
+		values["PQC by address"] = samples
+			.map(({ address, status, groups }) => {
+				const outcome =
+					status === "hybrid" ? groups.join(", ") : status === "absent" ? "hybrid PQC not observed" : "unverified";
+				return `${address} · ${outcome}`;
+			})
+			.join(" / ");
+	}
 	if (!groups.length) {
 		const classical = [
 			...new Set(
@@ -155,8 +164,8 @@ function summarizeConfiguration(config: ConfigurationAudit): Record<string, stri
 	return values;
 }
 
-export function summarizeTlsAudit(report: TlsAuditReport) {
-	const live = report.live.map(audit => summarizeLive(audit, report.checks));
+export function summarizeTlsAudit(report: TlsAuditReport, includeAddressEvidence = false) {
+	const live = report.live.map(audit => summarizeLive(audit, report.checks, includeAddressEvidence));
 	const headline =
 		live[0]?.headline ??
 		(report.configuration?.coverage === "observed" || report.configuration?.coverage === "partial"

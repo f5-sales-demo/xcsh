@@ -87,7 +87,7 @@ function findingText(finding: TlsFinding): string {
 }
 
 export function tlsAuditView(report: TlsAuditReport, expanded: boolean): PluginView {
-	const { headline, rows } = summarizeTlsAudit(report);
+	const { headline, rows } = summarizeTlsAudit(report, expanded);
 	const sections: Section[] = rows.map(row => fields(row));
 	if (report.findings.length) {
 		sections.push({
@@ -424,7 +424,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 					"A direct origin probe measures this client's connection. Upstream behavior requires correlated XC request telemetry.",
 			};
 		report.findings.sort((left, right) => severityRank[left.severity] - severityRank[right.severity]);
-		const { headline, rows } = summarizeTlsAudit(report);
+		const { headline, rows } = summarizeTlsAudit(report, true);
 		return {
 			content: [
 				{
