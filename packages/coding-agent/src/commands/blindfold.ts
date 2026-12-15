@@ -1,4 +1,4 @@
-import { getXCSHConfigDir } from "@f5-sales-demo/pi-utils";
+import { getXCSHConfigDir, postmortem } from "@f5-sales-demo/pi-utils";
 import { Args, Command } from "@f5-sales-demo/pi-utils/cli";
 import { writeCliOutput } from "@f5-sales-demo/pi-utils/cli-output";
 import { BlindfoldService } from "../services/blindfold";
@@ -8,8 +8,10 @@ export async function runBlindfold(argv: string[], compatibility = false): Promi
 	const args = parseBlindfoldCli(argv, compatibility, Boolean(process.stdin.isTTY));
 	let context: ContextService | undefined;
 	const controller = new AbortController();
-	const cancel = () => controller.abort();
-	process.once("SIGINT", cancel);
+	const stopIntercepting = postmortem.interceptSignal(postmortem.Reason.SIGINT, () => {
+		controller.abort();
+		return true;
+	});
 	try {
 		let env: Record<string, string | undefined> = {};
 		if (!args.publicKey) {
@@ -40,7 +42,7 @@ export async function runBlindfold(argv: string[], compatibility = false): Promi
 		process.exitCode = controller.signal.aborted ? 130 : 1;
 	} finally {
 		context?.stopRevalidation();
-		process.removeListener("SIGINT", cancel);
+		stopIntercepting();
 	}
 }
 export default class Blindfold extends Command {
