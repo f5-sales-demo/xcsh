@@ -5,6 +5,12 @@ umask 077
 : "${EXPECTED_VERSION:?}"
 : "${PKG_PATH:?}"
 : "${PROVENANCE_PATH:?}"
+: "${RELEASE_ARCH:=arm64}"
+case "$RELEASE_ARCH" in
+arm64 | x64) ;;
+*) exit 64 ;;
+esac
+
 [[ "$EXPECTED_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
 [[ "$(/usr/bin/id -un)" = xcsh-ci && "$(/usr/bin/uname -m)" = arm64 ]]
 
@@ -32,8 +38,8 @@ trap cleanup EXIT
 
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd -P)
 repo_root=$(cd -- "$script_dir/../.." && pwd -P)
-/bin/cp -- "$PKG_PATH" "$staging/xcsh-darwin-arm64.pkg"
-/bin/cp -- "$PROVENANCE_PATH" "$staging/xcsh-darwin-arm64.provenance.json"
+/bin/cp -- "$PKG_PATH" "$staging/xcsh-darwin-$RELEASE_ARCH.pkg"
+/bin/cp -- "$PROVENANCE_PATH" "$staging/xcsh-darwin-$RELEASE_ARCH.provenance.json"
 /bin/cp -- "$(command -v bun)" "$staging/bun"
 /bin/cp -- "$script_dir/verify-in-guest.sh" "$staging/verify-in-guest.sh"
 for name in ci-verify-macos-pkg.sh ci-macos-uat-user.sh macos-release-provenance.ts qmd-smoke-output.ts validate-qmd-smoke-output.ts; do
@@ -46,9 +52,10 @@ digest() { /usr/bin/shasum -a 256 "$1" | /usr/bin/awk '{print $1}'; }
 {
   printf 'EXPECTED_VERSION=%s\n' "$EXPECTED_VERSION"
   printf 'BUN_VERSION=%s\n' "$bun_version"
-  printf 'PKG_SHA256=%s\n' "$(digest "$staging/xcsh-darwin-arm64.pkg")"
-  printf 'PROVENANCE_SHA256=%s\n' "$(digest "$staging/xcsh-darwin-arm64.provenance.json")"
+  printf 'PKG_SHA256=%s\n' "$(digest "$staging/xcsh-darwin-$RELEASE_ARCH.pkg")"
+  printf 'PROVENANCE_SHA256=%s\n' "$(digest "$staging/xcsh-darwin-$RELEASE_ARCH.provenance.json")"
   printf 'BUN_SHA256=%s\n' "$(digest "$staging/bun")"
+  printf 'RELEASE_ARCH=%s\n' "$RELEASE_ARCH"
 } >"$staging/release.env"
 /bin/chmod 755 "$staging" "$staging/scripts"
 /bin/chmod 644 "$staging/release.env" "$staging"/*.pkg "$staging"/*.json "$staging"/*.sh "$staging/scripts"/*

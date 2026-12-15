@@ -33,10 +33,7 @@ KNOWN_HOSTS = CONTROL / "guest-known-hosts"
 APPLE_TOOLS = TASK / "release" / "apple-developer"
 
 INPUTS = {
-    "release.env": 4096,
     "verify-in-guest.sh": 100_000,
-    "xcsh-darwin-arm64.pkg": 1_000_000_000,
-    "xcsh-darwin-arm64.provenance.json": 1_000_000,
     "bun": 200_000_000,
     "scripts/ci-verify-macos-pkg.sh": 100_000,
     "scripts/ci-macos-uat-user.sh": 100_000,
@@ -109,11 +106,12 @@ def copy_input(relative: str, limit: int, destination: Path) -> str:
 def read_metadata(path: Path) -> dict[str, str]:
     """Parse the exact release fields without executing the input."""
     lines = path.read_text(encoding="ascii").splitlines()
-    if len(lines) != len(META_KEYS):
+    keys = (*META_KEYS, "RELEASE_ARCH") if len(lines) > len(META_KEYS) else META_KEYS
+    if len(lines) != len(keys):
         message = "Release metadata has the wrong number of fields"
         raise ValueError(message)
     values = {}
-    for expected, line in zip(META_KEYS, lines):  # noqa: B905
+    for expected, line in zip(keys, lines):  # noqa: B905
         key, separator, value = line.partition("=")
         if separator != "=" or key != expected:
             message = "Release metadata field mismatch"
@@ -127,6 +125,10 @@ def read_metadata(path: Path) -> dict[str, str]:
         raise ValueError(message)
     if any(not HASH.fullmatch(values[key]) for key in META_KEYS[2:]):
         message = "Invalid SHA-256 field"
+        raise ValueError(message)
+    architecture = values.setdefault("RELEASE_ARCH", "arm64")
+    if architecture not in {"arm64", "x64"}:
+        message = "Invalid release architecture"
         raise ValueError(message)
     return values
 
@@ -188,14 +190,20 @@ def main() -> int:
         before = set(CONTROL.glob("qualification.*"))
         with tempfile.TemporaryDirectory(prefix="ci-bundle.", dir=TASK) as temp:
             bundle = Path(temp)
+            metadata_path = bundle / "release.env"
+            copy_input("release.env", 4096, metadata_path)
+            metadata = read_metadata(metadata_path)
+            artifact = f"xcsh-darwin-{metadata['RELEASE_ARCH']}"
+            package = f"{artifact}.pkg"
+            provenance = f"{artifact}.provenance.json"
+            inputs = INPUTS | {package: 1_000_000_000, provenance: 1_000_000}
             hashes = {
                 name: copy_input(name, limit, bundle / name)
-                for name, limit in INPUTS.items()
+                for name, limit in inputs.items()
             }
-            metadata = read_metadata(bundle / "release.env")
             for name, field in (
-                ("xcsh-darwin-arm64.pkg", "PKG_SHA256"),
-                ("xcsh-darwin-arm64.provenance.json", "PROVENANCE_SHA256"),
+                (package, "PKG_SHA256"),
+                (provenance, "PROVENANCE_SHA256"),
                 ("bun", "BUN_SHA256"),
             ):
                 if hashes[name] != metadata[field]:
