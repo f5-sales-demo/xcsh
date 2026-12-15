@@ -14,6 +14,7 @@ import {
 } from "@f5-sales-demo/pi-ai";
 import { hookFetch, Snowflake } from "@f5-sales-demo/pi-utils";
 import { generateModelsYml } from "../src/config/auto-config";
+import { liteLLMGateway } from "../src/config/litellm-audit";
 import {
 	getProviderLocalCredentialFailure,
 	kNoAuth,
@@ -25,8 +26,7 @@ import {
 } from "../src/config/model-registry";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { AuthStorage } from "../src/session/auth-storage";
-
-import { seedLiteLLMAudit } from "./helpers/litellm-audit-fixture";
+import { seedLiteLLMQualifications } from "./helpers/litellm-qualification";
 
 describe("ModelRegistry", () => {
 	let tempDir: string;
@@ -2219,14 +2219,11 @@ describe("ModelRegistry", () => {
 			document.providers.litellm.discovery = { type: "openai-compat" };
 			fs.writeFileSync(modelsJsonPath, JSON.stringify(document));
 
-			seedLiteLLMAudit(
+			seedLiteLLMQualifications(
 				tempDir,
-				"https://proxy.example.com/v1",
-				"TEST_KEY",
-				{
-					"gpt-6-sol": "openai-responses",
-				},
-				{ catalog: "https://proxy.example.com/v1" },
+				liteLLMGateway("https://proxy.example.com/v1", "TEST_KEY", { catalog: "https://proxy.example.com/v1" }),
+				["gpt-6-sol"],
+				{ transport: "openai-responses" },
 			);
 			using _hook = hookFetch(input => {
 				if (String(input) !== "https://proxy.example.com/v1/models") throw new Error("Unexpected URL");
@@ -2260,14 +2257,11 @@ describe("ModelRegistry", () => {
 			document.providers.litellm.discovery = { type: "openai-compat" };
 			fs.writeFileSync(modelsJsonPath, JSON.stringify(document));
 
-			seedLiteLLMAudit(
+			seedLiteLLMQualifications(
 				tempDir,
-				"https://proxy.example.com/v1",
-				"TEST_KEY",
-				{
-					"advertised-model": "openai-completions",
-				},
-				{ catalog: "https://proxy.example.com/v1" },
+				liteLLMGateway("https://proxy.example.com/v1", "TEST_KEY", { catalog: "https://proxy.example.com/v1" }),
+				["advertised-model"],
+				{ transport: "openai-completions" },
 			);
 			using _hook = mockOpenAiCompatibleModels("https://proxy.example.com/v1/models", ["advertised-model"]);
 			const registry = new ModelRegistry(authStorage, modelsJsonPath);
@@ -2409,9 +2403,12 @@ describe("ModelRegistry", () => {
 						apiKeyLiteral: "test-key",
 					}),
 				);
-				seedLiteLLMAudit(tempDir, "https://proxy.example.com/api/v1", "test-key", {
-					"gpt-5.6-sol": "openai-responses",
-				});
+				seedLiteLLMQualifications(
+					tempDir,
+					liteLLMGateway("https://proxy.example.com/api/v1", "test-key"),
+					["gpt-5.6-sol"],
+					{ transport: "openai-responses" },
+				);
 				using _hook = mockOpenAiCompatibleModels("https://proxy.example.com/openai/v1/models", [
 					"gpt-5.6-sol",
 					"unrelated-model",
@@ -2517,7 +2514,9 @@ describe("ModelRegistry", () => {
 					modelOverrides: { "gpt-5.6-sol": { input: ["text"] } },
 				},
 			});
-			seedLiteLLMAudit(tempDir, base, "test-key", { "gpt-5.6-sol": "openai-responses" });
+			seedLiteLLMQualifications(tempDir, liteLLMGateway(base, "test-key"), ["gpt-5.6-sol"], {
+				transport: "openai-responses",
+			});
 			using _hook = mockOpenAiCompatibleModels(`${base}/models`, ["gpt-5.6-sol"]);
 			const registry = new ModelRegistry(authStorage, modelsJsonPath);
 			await registry.refreshProvider("litellm", "online");
@@ -2547,12 +2546,17 @@ describe("ModelRegistry", () => {
 					discovery: { type: "openai-compat" },
 				},
 			});
-			seedLiteLLMAudit(
+			seedLiteLLMQualifications(
 				tempDir,
-				"http://localhost:4000",
-				"test-key",
-				{ "claude-3.5-sonnet": "anthropic-messages", "gpt-4o": "openai-responses" },
-				{ catalog: "http://localhost:4000" },
+				liteLLMGateway("http://localhost:4000", "test-key", { catalog: "http://localhost:4000" }),
+				["claude-3.5-sonnet"],
+				{ transport: "anthropic-messages" },
+			);
+			seedLiteLLMQualifications(
+				tempDir,
+				liteLLMGateway("http://localhost:4000", "test-key", { catalog: "http://localhost:4000" }),
+				["gpt-4o"],
+				{ transport: "openai-responses" },
 			);
 			using _hook = mockOpenAiCompatibleModels("http://localhost:4000/models", ["claude-3.5-sonnet", "gpt-4o"]);
 			const registry = new ModelRegistry(authStorage, modelsJsonPath);

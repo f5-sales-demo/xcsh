@@ -3,14 +3,16 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getAgentDir, hookFetch, setAgentDir } from "@f5-sales-demo/pi-utils";
+import { liteLLMGateway } from "../src/config/litellm-audit";
 import { ModelRegistry } from "../src/config/model-registry";
 import { SelectorController } from "../src/modes/controllers/selector-controller";
 import { initTheme } from "../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../src/modes/types";
 import { AuthStorage } from "../src/session/auth-storage";
+import { seedLiteLLMQualifications } from "./helpers/litellm-qualification";
 import { providerSelectorFixture } from "./helpers/provider-selector-fixture";
 
-test("new LiteLLM connection reports catalog access and asks for an audit before model selection", async () => {
+test.each([false, true])("a saved LiteLLM connection honors model qualification (audited: %s)", async audited => {
 	initTheme();
 	const previousBaseUrl = Bun.env.LITELLM_BASE_URL;
 	const previousApiKey = Bun.env.LITELLM_API_KEY;
@@ -21,6 +23,13 @@ test("new LiteLLM connection reports catalog access and asks for an audit before
 	setAgentDir(dir);
 	const auth = await AuthStorage.create(join(dir, "auth.db"));
 	const fixture = providerSelectorFixture();
+	if (audited) {
+		seedLiteLLMQualifications(
+			dir,
+			liteLLMGateway("http://gateway.example.test/v1", "synthetic-uat-key"),
+			fixture.models.map(model => model.id),
+		);
+	}
 	const configPath = join(dir, "config.yml");
 	const config = "modelRoles:\n  default: litellm/gpt-5.6-terra:medium\n  smol: litellm/gpt-5.6-luna:low\n";
 	writeFileSync(configPath, config);
@@ -90,12 +99,25 @@ test("new LiteLLM connection reports catalog access and asks for an audit before
 		const connected = Bun.stripANSI(active!.render(100).join("\n"));
 		expect(connected).toContain("Provider connected");
 		expect(connected).toContain("Done");
-		expect(connected).toContain("xcsh models audit --provider litellm");
-		expect(connected).not.toContain("Browse models");
 		expect(registry.getConfiguredProviderIds().has("litellm")).toBe(true);
 		expect(registry.getLiteLLMCatalogCount()).toBe(fixture.models.length);
-		for (const model of fixture.models) expect(registry.find(model.provider, model.id)).toBeUndefined();
-		active!.handleInput?.("\r");
+		if (audited) {
+			expect(connected).toContain("Browse models");
+			for (const model of fixture.models) expect(registry.find(model.provider, model.id)).toBeDefined();
+			if (connected.includes("Use recommended model")) active!.handleInput?.("\x1b[B");
+			active!.handleInput?.("\r");
+			await Bun.sleep(0);
+			const rendered = Bun.stripANSI(active!.render(100).join("\n"));
+			expect(rendered).toContain("LiteLLM");
+			expect(rendered).toContain("Opus");
+			expect(rendered).toContain("gpt-5.6");
+			active!.handleInput?.("\x1b");
+		} else {
+			expect(connected).toContain("xcsh models audit --provider litellm");
+			expect(connected).not.toContain("Browse models");
+			for (const model of fixture.models) expect(registry.find(model.provider, model.id)).toBeUndefined();
+			active!.handleInput?.("\r");
+		}
 		await Bun.sleep(0);
 		expect(readFileSync(configPath, "utf8")).toBe(config);
 		expect(setModel).not.toHaveBeenCalled();

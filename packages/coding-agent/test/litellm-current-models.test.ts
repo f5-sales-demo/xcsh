@@ -8,6 +8,7 @@ import type { Context, Model } from "@f5-sales-demo/pi-ai/types";
 import { Type } from "@sinclair/typebox";
 import { YAML } from "bun";
 import { CURRENT_CONFIG_VERSION, generateModelsYml } from "../src/config/auto-config";
+import { liteLLMGateway } from "../src/config/litellm-audit";
 import { ModelRegistry } from "../src/config/model-registry";
 import { resolveModelRoleValue, restoreModelFromSession } from "../src/config/model-resolver";
 import { DEFAULT_MODEL_ROLE, SETTINGS_SCHEMA } from "../src/config/settings-schema";
@@ -15,8 +16,7 @@ import { filterCurrentBrowserModels } from "../src/modes/components/model-select
 import { getLiteLLMLoginModelRoles, LITELLM_LOGIN_MODEL_CHOICES } from "../src/modes/controllers/login-model";
 import { BUILTIN_ROUTING_PRESETS } from "../src/routing/presets";
 import { AuthStorage } from "../src/session/auth-storage";
-
-import { seedLiteLLMAudit } from "./helpers/litellm-audit-fixture";
+import { seedLiteLLMQualifications } from "./helpers/litellm-qualification";
 
 const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 const LEGACY_OPENAI_IDS = [
@@ -87,22 +87,12 @@ describe("current internal LiteLLM model contract", () => {
 		});
 	}
 
-	function seedReceipts(ids: readonly string[], base = "https://proxy.example.com/openai/v1", useCompletions = false) {
-		seedLiteLLMAudit(
+	function seedReceipts(ids: readonly string[], catalogBase?: string, useCompletions = false) {
+		seedLiteLLMQualifications(
 			tempDir,
-			"https://proxy.example.com/api/v1",
-			"synthetic-test-key",
-			Object.fromEntries(
-				ids.map(id => [
-					id,
-					useCompletions
-						? "openai-completions"
-						: id.startsWith("claude-")
-							? "anthropic-messages"
-							: "openai-responses",
-				]),
-			),
-			{ actualCatalog: base },
+			liteLLMGateway("https://proxy.example.com/api/v1", "synthetic-test-key"),
+			ids,
+			{ catalogBase, transport: useCompletions ? "openai-completions" : undefined },
 		);
 	}
 
