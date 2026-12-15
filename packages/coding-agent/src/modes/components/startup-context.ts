@@ -1,3 +1,4 @@
+import { ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
 import { type Component, visibleWidth, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
 import type { ContextService, ContextStatus, EnvironmentCredentialState } from "../../services/xcsh-context";
 import { sanitizeStatusText } from "../shared";
@@ -21,7 +22,7 @@ function renderHint(width: number, { description, compact, command }: StartupHin
 }
 
 export type StartupModelState =
-	| { state: "ready"; model: { provider: string; id: string } }
+	| { state: "ready"; model: { id: string; name?: string }; thinkingLevel?: ThinkingLevel; fastMode: boolean }
 	| { state: "choose" | "discovering" | "connect" };
 
 const MODEL_HINTS: Record<Exclude<StartupModelState["state"], "ready">, StartupHint> = {
@@ -47,14 +48,22 @@ export class StartupGuidance implements Component {
 	}
 
 	render(width: number): string[] {
-		const model = this.modelState();
-		if (!model || width < visibleWidth(MODEL_COMMAND)) return [];
-		if (model.state !== "ready") return renderHint(width, MODEL_HINTS[model.state]);
+		const state = this.modelState();
+		if (!state || width < visibleWidth(MODEL_COMMAND)) return [];
+		if (state.state !== "ready") return renderHint(width, MODEL_HINTS[state.state]);
 		const indent = width > visibleWidth(MODEL_COMMAND) ? " " : "";
-		const identity = sanitizeStatusText(`${model.model.provider}/${model.model.id}`);
-		const label = theme.fg("muted", "Active model · ") + theme.fg("text", identity);
+		const { model, thinkingLevel, fastMode } = state;
+		const name = sanitizeStatusText(model.name ?? "") || sanitizeStatusText(model.id);
+		const displayName = name.replace(
+			/^gpt-(\d+(?:\.\d+)?)[ -](astra|luna|sol|terra)$/i,
+			(_, version: string, tier: string) =>
+				`GPT-${version}-${tier.charAt(0).toUpperCase()}${tier.slice(1).toLowerCase()}`,
+		);
+		let label = theme.fg("text", displayName);
+		const reasoning = thinkingLevel && thinkingLevel !== ThinkingLevel.Off && thinkingLevel !== ThinkingLevel.Inherit;
+		const suffix = (reasoning ? ` ${thinkingLevel}` : "") + (fastMode ? " fast" : "");
+		if (suffix) label += theme.fg("muted", suffix);
 		const lines = wrapTextWithAnsi(label, width - indent.length).map(line => indent + line);
-		lines.push(...renderHint(width, { description: "Change model", compact: "Change", command: MODEL_COMMAND }));
 		const context = this.context?.render(width) ?? [];
 		return context.length ? [...lines, "", ...context] : lines;
 	}

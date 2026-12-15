@@ -14,7 +14,18 @@ from unittest.mock import Mock
 from scripts import installed_agent_acceptance as e2e
 from scripts.installed_agent_acceptance.fixtures import Fixture, FixtureState
 from scripts.installed_agent_acceptance.profiles import make_profile
-from scripts.installed_agent_acceptance.terminal import Terminal
+from scripts.installed_agent_acceptance.terminal import Screen, Terminal
+
+
+class TerminalScreenTest(unittest.TestCase):
+    def test_alternate_screen_restores_the_editor_and_cursor(self):
+        screen = Screen(rows=3, cols=30)
+        screen.feed("Model high\r\n+- 0% >")
+        screen.feed("\x1b[?1049h\x1b[HReview fast mode")
+        assert screen.text().strip() == "Review fast mode"
+        screen.feed("\x1b[?1049l")
+        screen.feed(" editor")
+        assert screen.text().strip() == "Model high\n+- 0% > editor"
 
 
 @contextmanager
