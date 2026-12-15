@@ -91,50 +91,29 @@ async function harness(options?: { persistentSession?: boolean }) {
 	cleanups.push(() => session.dispose());
 	return { session, settings, models, requests, dir };
 }
-test("model selection proposals identify exact scope and resolve catalog identity before review", async () => {
-	const { session, models } = await harness();
-	const role = prepareModelSelection(
-		session,
-		{
-			scope: "role",
-			role: "smol",
-			model: models[1],
-			selector: "google-vertex/gemini-2.5-pro",
-			thinkingLevel: ThinkingLevel.High,
-		},
-		"fixture-session",
-	);
-	expect(role?.review.identity).toBe("model-role:smol");
-	expect(role?.review.scope).toBe("User settings · role smol");
-	expect(role?.review.changes).toEqual([
-		{ field: "User role smol", before: "Unset", after: "google-vertex/gemini-2.5-pro:high" },
-	]);
-	expect(role?.review.consequence).toContain("active conversation model is unchanged");
-
-	const conversation = prepareModelSelection(
-		session,
-		{
-			scope: "conversation",
-			model: models[1],
-			selector: "google-vertex/gemini-2.5-pro",
-			thinkingLevel: ThinkingLevel.High,
-		},
-		"fixture-session",
-	);
-	expect(conversation?.review.identity).toBe("session:fixture-session:active-model");
-	expect(conversation?.review.changes.map(change => change.field)).toEqual([
-		"Active model / reasoning",
-		"Manual routing pin",
-	]);
+test("model selection resolves the live catalog entry and distinguishes an exact role no-op", async () => {
+	const { session, settings, models } = await harness();
+	const role = {
+		scope: "role" as const,
+		role: "smol",
+		model: { ...models[1] },
+		selector: "google-vertex/gemini-2.5-pro",
+		thinkingLevel: ThinkingLevel.High,
+	};
+	const prepared = prepareModelSelection(session, role);
+	expect(prepared?.target.model).toBe(models[1]);
+	expect(prepared?.hasChanges).toBe(true);
+	settings.setModelRole("smol", "google-vertex/gemini-2.5-pro:high");
+	expect(prepareModelSelection(session, role)?.hasChanges).toBe(false);
 	expect(
 		prepareModelSelection(session, {
-			scope: "conversation",
+			...role,
 			model: { ...models[1], id: "removed-model" },
 			selector: "google-vertex/removed-model",
-			thinkingLevel: ThinkingLevel.High,
 		}),
 	).toBeUndefined();
 });
+
 test("conversation switches route actual turns across providers and retain conversation and saved default", async () => {
 	const { session, settings, models, requests } = await harness();
 	for (const model of [models[0], models[1], models[2], models[0]]) {
@@ -151,22 +130,20 @@ test("conversation switches route actual turns across providers and retain conve
 	expect(settings.getModelRole("default")).toBe("anthropic/claude-sonnet-4-5:low");
 });
 
-test("context selection persists only for its provider and is included in the review", async () => {
+test("context selection persists only for its provider and applies even when it is the only change", async () => {
 	const { session, settings, models } = await harness();
 	const codex = models[3]!;
-	const proposal = prepareModelSelection(session, {
+	const selection = {
 		scope: "conversation",
 		model: codex,
 		selector: "openai-codex/gpt-6-sol",
 		thinkingLevel: ThinkingLevel.High,
-		contextTier: "codex-max",
-	});
-	expect(proposal?.review.changes).toContainEqual({
-		field: "Provider-wide context tier",
-		before: "standard",
-		after: "codex-max",
-	});
-	await applyModelSelection(session, proposal!.target);
+	} as const;
+	await applyModelSelection(session, selection);
+	expect(prepareModelSelection(session, selection)?.hasChanges).toBe(false);
+	const prepared = prepareModelSelection(session, { ...selection, contextTier: "codex-max" });
+	expect(prepared?.hasChanges).toBe(true);
+	await applyModelSelection(session, prepared!.target);
 	expect(settings.get("providers.openaiContextTier")).toBe("codex-max");
 	expect(settings.get("providers.litellmContextTier")).toBe("standard");
 	expect(session.modelRegistry.find("openai-codex", "gpt-6-sol")?.contextWindow).toBe(872_000);

@@ -7,10 +7,20 @@ import {
 } from "@f5-sales-demo/pi-ai";
 import { formatModelSelectorValue, formatModelString } from "../../config/model-resolver";
 import type { AgentSession } from "../../session/agent-session";
-import { type ModelSelection, reasoningLabel } from "../components/model-selector";
+import type { ModelSelection } from "../components/model-selector";
 
-/** Resolve exact catalog identity and the saved/session effects before review. */
+function getContextSetting(selection: ModelSelection) {
+	if (!selection.contextTier) return undefined;
+	if (selection.model.provider === "openai-codex") return "providers.openaiContextTier";
+	if (selection.model.provider === "litellm") return "providers.litellmContextTier";
+	return undefined;
+}
+
+/** Resolve the exact catalog model and detect whether the selection changes anything. */
 export function prepareModelSelection(session: AgentSession, selection: ModelSelection, sessionId = session.sessionId) {
+	if (session.sessionId !== sessionId || session.isSessionChanging || session.isDisposing) {
+		throw new Error("The conversation changed. Reopen the model picker to apply a selection.");
+	}
 	const model = session.modelRegistry
 		.getAll()
 		.find(candidate => candidate.provider === selection.model.provider && candidate.id === selection.model.id);
@@ -29,137 +39,68 @@ export function prepareModelSelection(session: AgentSession, selection: ModelSel
 			return undefined;
 	}
 	const target = { ...selection, model };
-	const summary = `${selection.selector} · ${reasoningLabel(selection.thinkingLevel, model)}`;
+	const role = selection.scope === "default" ? "default" : selection.role;
+	if (selection.scope === "role" && !role) return undefined;
+	const selectedModel = formatModelSelectorValue(selection.selector, selection.thinkingLevel);
+	const contextSetting = getContextSetting(target);
+	const changesContext = !!contextSetting && session.settings.get(contextSetting) !== selection.contextTier;
+	const changesRole = selection.scope !== "conversation" && session.settings.getModelRoles()[role!] !== selectedModel;
+	if (selection.scope === "role") return { target, hasChanges: changesContext || changesRole };
+
+	const selector = `${model.provider}/${model.id}`;
 	const currentModel = session.model
 		? formatModelSelectorValue(
 				`${session.model.provider}/${session.model.id}`,
 				session.thinkingLevel ?? selection.thinkingLevel,
 			)
-		: "None";
-	const selectedModel = formatModelSelectorValue(selection.selector, selection.thinkingLevel);
-	const role = selection.scope === "default" ? "default" : selection.role;
-	const contextSetting =
-		selection.contextTier && model.provider === "openai-codex"
-			? "providers.openaiContextTier"
-			: selection.contextTier && model.provider === "litellm"
-				? "providers.litellmContextTier"
-				: undefined;
-	const routingState = session.getRoutingState();
-	const changes: Array<{ field: string; before: string; after: string }> = [];
-	if (selection.thinkingDisplay && selection.scope !== "role")
-		changes.push({
-			field:
-				selection.scope === "default" ? "Default Claude thinking display" : "Conversation Claude thinking display",
-			before:
-				selection.scope === "default"
-					? session.settings.get("anthropic.thinkingDisplay")
-					: (session.agent.anthropicControls.thinkingDisplay ?? session.settings.get("anthropic.thinkingDisplay")),
-			after: selection.thinkingDisplay,
-		});
-	if (contextSetting) {
-		changes.push({
-			field: "Provider-wide context tier",
-			before: String(session.settings.get(contextSetting)),
-			after: selection.contextTier!,
-		});
-	}
-	if (selection.scope !== "conversation") {
-		if (!role) return undefined;
-		changes.push({
-			field: `User role ${role}`,
-			before: session.settings.getModelRoles()[role] ?? "Unset",
-			after: selectedModel,
-		});
-	}
-	if (selection.scope !== "role") {
-		changes.push(
-			{ field: "Active model / reasoning", before: currentModel, after: selectedModel },
-			{
-				field: "Manual routing pin",
-				before: routingState.manualPin ?? "None",
-				after: `${model.provider}/${model.id}`,
-			},
-		);
-	}
-	const scope =
-		selection.scope === "conversation"
-			? `Session ${sessionId} · active model and routing pin`
-			: selection.scope === "default"
-				? `User settings · default role; session ${sessionId}`
-				: `User settings · role ${role}`;
-	const changed = changes.filter(change => change.before !== change.after);
-	const assignmentFields = new Map([
-		["Active model / reasoning", "This conversation"],
-		["Manual routing pin", "Manual routing pin"],
-		[`User role ${role}`, selection.scope === "default" ? "Saved default" : `Specialist role ${role}`],
-	]);
-	const details = [
-		summary,
-		...changed.map(({ field, before, after }) => {
-			const assignment = assignmentFields.get(field);
-			if (assignment === undefined) return `${field}: ${before} → ${after}`;
-			const previous =
-				field === "Active model / reasoning" && modelsAreEqual(session.model, model)
-					? `selected model · ${reasoningLabel(session.thinkingLevel ?? selection.thinkingLevel, model)}`
-					: before;
-			return `${assignment}: ${previous} → selected model`;
-		}),
-	];
-	if (abliteration && changed.length > 0) {
-		const assignments = changed.filter(
-			change => change.after === selectedModel && change.field !== "Manual routing pin",
-		);
-		for (const assignment of assignments) assignment.after = summary;
-		if (assignments.length === 0) changed.push({ field: "Selected model / reasoning", before: "—", after: summary });
-	}
+		: undefined;
+	const savedThinkingDisplay = session.settings.get("anthropic.thinkingDisplay");
+	const changesThinkingDisplay =
+		!!selection.thinkingDisplay &&
+		((session.agent.anthropicControls.thinkingDisplay ?? savedThinkingDisplay) !== selection.thinkingDisplay ||
+			(selection.scope === "default" && savedThinkingDisplay !== selection.thinkingDisplay));
 
 	return {
-		review: {
-			identity: selection.scope === "conversation" ? `session:${sessionId}:active-model` : `model-role:${role}`,
-			scope,
-			revision: JSON.stringify({
-				model,
-				selection: { ...selection, model: undefined },
-				changes: changed,
-			}),
-			changes: changed,
-			presentation: { purpose: selection.scope === "role" ? "Applies to future routed work." : "", details },
-			consequence:
-				selection.scope === "conversation"
-					? contextSetting
-						? "Switches this conversation, records a manual routing pin, and saves the provider-wide context tier."
-						: "Switches this conversation and records a manual routing pin."
-					: selection.scope === "default"
-						? "Saves the user default role, then switches this conversation and records a manual routing pin."
-						: `Saves the ${role} role for future routed work; the active conversation model is unchanged.`,
-		},
 		target,
+		hasChanges:
+			changesContext ||
+			changesRole ||
+			changesThinkingDisplay ||
+			currentModel !== selectedModel ||
+			session.getRoutingState().manualPin !== selector,
 	};
 }
 
 /** Commit a picker selection only after persistence succeeds. */
-export async function applyModelSelection(session: AgentSession, selection: ModelSelection): Promise<void> {
+export async function applyModelSelection(
+	session: AgentSession,
+	selection: ModelSelection,
+	isSelectedSession: () => boolean = () => true,
+): Promise<void> {
+	const sessionId = session.sessionId;
+	const isCurrent = () =>
+		isSelectedSession() && session.sessionId === sessionId && !session.isSessionChanging && !session.isDisposing;
+	const assertCurrent = () => {
+		if (!isCurrent()) throw new Error("The conversation changed. Reopen the model picker to apply a selection.");
+	};
+	assertCurrent();
 	const { model, thinkingLevel, selector, scope } = selection;
 	const previousModel = session.model;
 	const previousThinking = session.thinkingLevel;
 	const previousAnthropicControls = structuredClone(session.agent.anthropicControls);
 	const previousThinkingDisplay = session.settings.get("anthropic.thinkingDisplay");
 	const previousRoles = { ...session.settings.get("modelRoles") };
-	const contextSetting =
-		selection.contextTier && model.provider === "openai-codex"
-			? "providers.openaiContextTier"
-			: selection.contextTier && model.provider === "litellm"
-				? "providers.litellmContextTier"
-				: undefined;
+	const contextSetting = getContextSetting(selection);
 	const previousContextTier = contextSetting ? session.settings.get(contextSetting) : undefined;
 	const previousRouting = session.getRoutingState();
 	let switched = false;
 	const role = scope === "default" ? "default" : selection.role;
 	if (scope === "role" && !role) throw new Error("A role is required");
 	// Validate the exact transport before changing saved assignments or conversation state.
-	if (!(await session.modelRegistry.getApiKey(model, session.sessionId))) {
+	if (!(await session.modelRegistry.getApiKey(model, sessionId))) {
 		throw new Error(`No API key for ${selector}`);
 	}
+	assertCurrent();
 	try {
 		if (scope !== "conversation" || contextSetting) {
 			if (scope === "default" && selection.thinkingDisplay)
@@ -168,6 +109,7 @@ export async function applyModelSelection(session: AgentSession, selection: Mode
 				session.settings.setModelRole(role!, formatModelSelectorValue(selector, thinkingLevel));
 			if (contextSetting) session.settings.set(contextSetting, selection.contextTier!);
 			await session.settings.flush({ throwOnError: true });
+			assertCurrent();
 		}
 		if (contextSetting) {
 			if (model.provider === "openai-codex") session.modelRegistry.setOpenAIContextTier(selection.contextTier!);
@@ -176,6 +118,7 @@ export async function applyModelSelection(session: AgentSession, selection: Mode
 		if (scope !== "role") {
 			switched = true;
 			await session.setModelTemporary(model, thinkingLevel);
+			assertCurrent();
 			if (selection.thinkingDisplay)
 				session.setAnthropicControls({
 					...session.agent.anthropicControls,
@@ -188,11 +131,13 @@ export async function applyModelSelection(session: AgentSession, selection: Mode
 				reasons: ["user_model_pin"],
 				state: session.getRoutingState(),
 			});
-			// A reviewed model choice is user-requested durable session state. Do
+			// A model choice is user-requested durable session state. Do
 			// not leave it behind the ordinary first-assistant-message lazy-write
 			// boundary: the user may exit immediately after making the selection.
 			await session.sessionManager.ensureOnDisk();
+			assertCurrent();
 			await session.sessionManager.flush();
+			assertCurrent();
 		}
 	} catch (error) {
 		if (scope !== "conversation" || contextSetting) {
@@ -206,7 +151,9 @@ export async function applyModelSelection(session: AgentSession, selection: Mode
 			if (model.provider === "openai-codex") session.modelRegistry.setOpenAIContextTier(previousContextTier!);
 			else session.modelRegistry.setLiteLLMContextTier(previousContextTier!);
 		}
+		if (!isCurrent()) throw error;
 		if (switched && previousModel) await session.setModelTemporary(previousModel, previousThinking);
+		if (!isCurrent()) throw error;
 		if (switched && selection.thinkingDisplay) session.setAnthropicControls(previousAnthropicControls);
 		session.restoreRoutingState(previousRouting);
 		if (switched) {

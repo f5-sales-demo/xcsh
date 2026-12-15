@@ -549,7 +549,7 @@ export class ModelSelectorComponent extends Container {
 							? "This provider-wide setting controls the usable context window. Scope controls only the model and reasoning assignment."
 							: this.#menuStep === "scope"
 								? "Choose where this model applies."
-								: "Choose a specialist role.";
+								: "Choose a role.";
 			body = labels.map((label, i) => selectorRow([label], [inner - 2], i === this.#menuSelectedIndex));
 			selectedBodyIndex = this.#menuSelectedIndex;
 			if (this.#menuStep === "scope")
@@ -587,7 +587,11 @@ export class ModelSelectorComponent extends Container {
 			if (this.#errorMessage)
 				details.push(`Could not apply: ${String(this.#errorMessage)}. ${selectorKeys("confirm")} to retry.`);
 			footer = [
-				selectorNavigationHint(this.#menuStep === "scope" || this.#menuStep === "role" ? "continue" : "confirm"),
+				selectorNavigationHint(
+					this.#menuStep === "role" || (this.#menuStep === "scope" && this.#menuSelectedIndex !== 2)
+						? "apply"
+						: "continue",
+				),
 				selectorCancelHint(),
 			];
 		} else {
@@ -1685,12 +1689,14 @@ export class ModelSelectorComponent extends Container {
 
 		if (matchesSelectorKey(keyData, "up")) {
 			this.#menuSelectedIndex = (this.#menuSelectedIndex - 1 + optionCount) % optionCount;
+			this.#errorMessage = undefined;
 			this.#updateMenu();
 			return;
 		}
 
 		if (matchesSelectorKey(keyData, "down")) {
 			this.#menuSelectedIndex = (this.#menuSelectedIndex + 1) % optionCount;
+			this.#errorMessage = undefined;
 			this.#updateMenu();
 			return;
 		}
@@ -1754,6 +1760,7 @@ export class ModelSelectorComponent extends Container {
 		}
 
 		if (getKeybindings().matches(keyData, "tui.select.cancel")) {
+			this.#errorMessage = undefined;
 			if (this.#menuStep === "connection" && !this.#isItemDisabled(selectedItem)) {
 				this.#menuStep = "thinking";
 				this.#menuSelectedIndex = this.#getThinkingLevelsForModel(selectedItem.model).indexOf(
@@ -1807,6 +1814,7 @@ export class ModelSelectorComponent extends Container {
 
 	#recoverUnavailableConnection(item: ModelItem | CanonicalModelItem): boolean {
 		if (!this.#menuConnections.length || !this.#isItemDisabled(item)) return false;
+		this.#errorMessage = "Selected connection is no longer available";
 		this.#openConnections();
 		return true;
 	}
