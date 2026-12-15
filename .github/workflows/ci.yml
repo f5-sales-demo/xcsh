@@ -13,6 +13,10 @@ on:
         description: "Qualify all native release platforms without publishing"
         type: boolean
         default: false
+      qualify_intel_signing:
+        description: "Rehearse Intel signing on the iMac with the supplied release tag and source run"
+        type: boolean
+        default: false
       macos_recovery_tag:
         description: "Optional exact missing stable tag to rebuild and sign from original artifacts"
         type: string
@@ -804,12 +808,13 @@ jobs:
       fail-fast: false
       matrix:
         arch: [x64, arm64]
-    uses: f5-sales-demo/xcsh/.github/workflows/macos-release-signing.yml@233bbf0a7d2e3c549e3858b3c1273394cde1c09d
+    uses: f5-sales-demo/xcsh/.github/workflows/macos-release-signing.yml@a0390da5fe619eb5dccfc8a5343dc066d0b16340
     with:
       release_arch: ${{ matrix.arch }}
+      intel_on_imac: ${{ vars.XCSH_IMAC_INTEL_SIGNING == 'true' }}
       macos_recovery_tag: ${{ inputs.macos_recovery_tag || '' }}
       macos_recovery_run_id: ${{ inputs.macos_recovery_run_id || '' }}
-    secrets:
+    secrets: &macos_signing_secrets
       APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
       APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
       APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -825,6 +830,24 @@ jobs:
       XCSH_VERTEX_OAUTH_CLIENT_SECRET: ${{ secrets.XCSH_VERTEX_OAUTH_CLIENT_SECRET }}
     permissions:
       actions: read # Download native artifacts from the selected publication or recovery run.
+      contents: read
+
+  qualify-intel-signing:
+    name: Rehearse Intel signing on the iMac
+    if: >-
+      github.repository == 'f5-sales-demo/xcsh' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' && inputs.qualify_intel_signing &&
+      inputs.macos_recovery_tag != '' && inputs.macos_recovery_run_id != ''
+    needs: [toolchains]
+    uses: f5-sales-demo/xcsh/.github/workflows/macos-release-signing.yml@a0390da5fe619eb5dccfc8a5343dc066d0b16340
+    with:
+      release_arch: x64
+      intel_on_imac: true
+      macos_recovery_tag: ${{ inputs.macos_recovery_tag }}
+      macos_recovery_run_id: ${{ inputs.macos_recovery_run_id }}
+    secrets: *macos_signing_secrets
+    permissions:
+      actions: read # Download the exact historical build artifacts.
       contents: read
 
   verify-macos-release:
