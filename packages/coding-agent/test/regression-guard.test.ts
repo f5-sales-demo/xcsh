@@ -453,8 +453,13 @@ describe("CI installs selected Zig without a deprecated JavaScript action", () =
 		const nativeJob = workflow.match(/\n {2}native:\n[\s\S]*?(?=\n {2}[a-z][a-z-]+:\n)/)?.[0] ?? "";
 		for (const os of ["ubuntu-24.04", "macos-26-intel", "xcode-27", "windows-latest"])
 			expect(nativeJob).toContain(os);
-		expect(nativeJob).toContain("uses: $/.github/actions/setup-zig");
-		expect(nativeJob).toContain("uses: $/.github/actions/setup-toolchains");
+		expect(nativeJob).toMatch(/native-build\.yml@[a-f0-9]{40}/);
+		const build = await fs.readFile(
+			path.join(import.meta.dir, "../../../.github/workflows/native-build.yml"),
+			"utf8",
+		);
+		expect(build).toContain("uses: $/.github/actions/setup-zig");
+		expect(build).toContain("uses: $/.github/actions/setup-toolchains");
 		expect(workflow).not.toContain("mlugg/setup-zig");
 	});
 	it("installs checksum-verified archives and saves them before cleanup", async () => {
@@ -694,13 +699,17 @@ describe("protected CI enforces the macOS sibling-customer boundary", () => {
 			]);
 		}
 		expect(matrices[1]).toHaveLength(1);
-		expect(native).toContain("if: matrix.sandbox_check");
-		expect(native).toContain("name: Sandbox self-test inside live bash profile");
-		expect(native).toContain("name: Seatbelt sibling-customer enforcement");
-		expect(native).toContain("if: matrix.platform == 'darwin' && matrix.sandbox_check");
-		expect(native).toContain("bun test packages/coding-agent/test/sandbox-isolation.test.ts");
-		expect(native.indexOf("Build native addon(s)")).toBeLessThan(
-			native.indexOf("Seatbelt sibling-customer enforcement"),
+		const build = await fs.readFile(
+			path.join(import.meta.dir, "../../../.github/workflows/native-build.yml"),
+			"utf8",
+		);
+		expect(build).toContain("if: inputs.sandbox_check");
+		expect(build).toContain("name: Sandbox self-test inside live bash profile");
+		expect(build).toContain("name: Seatbelt sibling-customer enforcement");
+		expect(build).toContain("if: inputs.platform == 'darwin' && inputs.sandbox_check");
+		expect(build).toContain("bun test packages/coding-agent/test/sandbox-isolation.test.ts");
+		expect(build.indexOf("Build native addon(s)")).toBeLessThan(
+			build.indexOf("Seatbelt sibling-customer enforcement"),
 		);
 	});
 });
