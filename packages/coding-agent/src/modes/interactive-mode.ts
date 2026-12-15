@@ -502,7 +502,14 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	#startupModelState(): StartupModelState {
 		const model = this.session.model;
-		if (model && this.hasActiveLlmProvider()) return { state: "ready", model };
+		if (model && this.hasActiveLlmProvider()) {
+			return {
+				state: "ready",
+				model,
+				thinkingLevel: this.session.thinkingLevel,
+				fastMode: this.session.isFastModeEnabled(),
+			};
+		}
 		if (this.session.startupModelReady) return { state: "discovering" };
 		const registry = this.session.modelRegistry;
 		if (hasUsablePickerModel(registry, this.settings.get("modelProviderAllowlist"), this.session.scopedModels)) {

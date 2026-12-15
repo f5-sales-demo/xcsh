@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { Agent } from "@f5-sales-demo/pi-agent-core";
+import { Agent, ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
 import type { Model } from "@f5-sales-demo/pi-ai";
 import { registerLocales, TempDir } from "@f5-sales-demo/pi-utils";
 import { locales } from "../src/locales/index";
@@ -85,8 +85,8 @@ describe("InteractiveMode welcome banner status checks", () => {
 		await mode.init();
 		const output = Bun.stripANSI(mode.ui.render(120).join("\n"));
 		expect(output).toContain("xcsh vtest");
-		expect(output).toContain("Active model · anthropic/claude-sonnet-5-5");
-		expect(output).toMatch(/Change model *\n +\/model/);
+		expect(startupBanner()[0]).toMatch(new RegExp(`^${RegExp.escape(session.model!.name)}(?: \\w+)?$`));
+		expect(startupBanner()).toHaveLength(1);
 		// The status panel is gone — provider/context status live in on-demand commands.
 		expect(output).not.toContain("Model Provider");
 		expect(output).not.toContain("F5 XC Context");
@@ -103,6 +103,32 @@ describe("InteractiveMode welcome banner status checks", () => {
 	function render(width = 120): string {
 		return Bun.stripANSI(mode.ui.render(width).join("\n"));
 	}
+
+	function startupBanner(width = 120): string[] {
+		const index = mode.ui.children.indexOf(mode.editorContainer);
+		expect(index).toBeGreaterThan(0);
+		return mode.ui.children[index - 1]!.render(width).map(line => Bun.stripANSI(line).trim());
+	}
+
+	it("updates the banner above the editor when session model, reasoning, or fast mode changes", async () => {
+		const original = session.model!;
+		const model = { ...original, id: "gpt-6.2-sol", name: "GPT-6.2 Sol" };
+		await mode.init(contextGuidance());
+		await session.setModelTemporary(model, ThinkingLevel.High);
+		session.setFastMode(true);
+		expect(startupBanner(76)).toEqual([
+			"GPT-6.2-Sol high fast",
+			"",
+			"Create an XC tenant authentication profile",
+			"/context wizard",
+		]);
+		session.setFastMode(false);
+		expect(startupBanner(36)[0]).toBe("GPT-6.2-Sol high");
+		session.setThinkingLevel(ThinkingLevel.Inherit);
+		expect(startupBanner()[0]).toBe("GPT-6.2-Sol");
+		await session.setModelTemporary(original, ThinkingLevel.Low);
+		expect(startupBanner()[0]).toBe(`${original.name} low`);
+	});
 
 	function delayDiscovery() {
 		const discovery = Promise.withResolvers<void>();
@@ -200,7 +226,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		await session.setModelTemporary(model);
 		expect(render()).toMatch(/Create an XC tenant authentication profile *\n +\/context wizard *(?:\n|$)/);
 		expect(render()).not.toContain("Choose a model");
-		expect(render()).toContain(`Active model · ${model.provider}/${model.id}`);
+		expect(startupBanner()[0]).toStartWith(model.name);
 	});
 
 	it.each([false, true])(
@@ -332,7 +358,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 			}));
 			vi.spyOn(registry, "getAvailable").mockReturnValue([current, other]);
 			await mode.init(contextGuidance());
-			expect(render()).toContain("Active model ·");
+			expect(startupBanner()[0]).toStartWith(current.name);
 			vi.spyOn(mode, "showHookCustom").mockImplementation(
 				factory =>
 					new Promise(resolve => {
@@ -344,7 +370,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 			);
 			await mode.showOAuthSelector("logout", current.provider);
 			expect(loggedOut).toBe(true);
-			expect(render()).not.toContain("Active model ·");
+			expect(startupBanner()[0]).not.toStartWith(current.name);
 			expect(render()).toContain(alternate ? "Choose a model" : "Connect a model provider");
 			expect(mode.editor.focused).toBe(true);
 		},
@@ -399,7 +425,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 			});
 			const inspect = vi.spyOn(service, "inspectChoices");
 			await mode.init(StartupContextGuidance.create(service, tempDir.path(), {}));
-			expect(render()).toContain("Active model · anthropic/claude-sonnet-5-5");
+			expect(startupBanner()[0]).toStartWith(session.model!.name);
 			expect(inspect).not.toHaveBeenCalled();
 			expect(render()).not.toContain("/context");
 		} finally {
