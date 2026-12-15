@@ -10,7 +10,8 @@ import {
 } from "@f5-sales-demo/pi-resource-management";
 import { SingleAttemptTransport } from "@f5-sales-demo/xcsh-f5-core";
 import { kindResolver } from "../resource-management/index";
-import { executionEnvironmentValue } from "../services/context-execution";
+import { executionEnvironmentValue, resolveContextExecution } from "../services/context-execution";
+import { assertDelegatedRequest } from "../services/xcsh-delegated-access";
 
 export interface ResourceCliArgs {
 	operation: ResourceOperation;
@@ -59,6 +60,7 @@ export function formatResourceCliOutput(
 
 export async function runResourceCli(args: ResourceCliArgs): Promise<void> {
 	const env = resolveResourceEnvironment();
+	const tenant = resolveContextExecution()?.delegatedTenant;
 	let report: ResourceOperationReport;
 
 	try {
@@ -93,7 +95,11 @@ export async function runResourceCli(args: ResourceCliArgs): Promise<void> {
 				? new ResourceClient({
 						apiUrl: env.apiUrl,
 						apiToken: env.apiToken,
-						transport: new SingleAttemptTransport(env.apiToken),
+						transport: new SingleAttemptTransport(
+							env.apiToken,
+							undefined,
+							tenant ? url => assertDelegatedRequest(env.apiUrl!, url) : undefined,
+						),
 						namespace: env.defaultNamespace ?? "",
 					})
 				: undefined;

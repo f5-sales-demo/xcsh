@@ -10,7 +10,11 @@ import { buildNarration, resolveProfile } from "../browser/presentation-profile"
 import type { BrowserProvider } from "../browser/provider";
 import { CONSOLE_CATALOG_DATA } from "../internal-urls/console-catalog.generated";
 import catalogWorkflowRunnerDescription from "../prompts/tools/catalog-workflow-runner.md" with { type: "text" };
-import { currentContextExecution, executionEnvironmentValue } from "../services/context-execution";
+import {
+	captureContextExecution,
+	currentContextExecution,
+	executionEnvironmentValue,
+} from "../services/context-execution";
 import { ContextService } from "../services/xcsh-context";
 import { apiItemPath } from "../sweep/sweep-scoring";
 import type { ToolSession } from ".";
@@ -669,6 +673,10 @@ export class CatalogWorkflowRunnerTool
 		signal?: AbortSignal,
 	): Promise<AgentToolResult<CatalogWorkflowRunnerDetails>> {
 		return untilAborted(signal, async () => {
+			if (captureContextExecution(this.#toolSession.settings).delegatedTenant)
+				throw new ToolError(
+					"Console workflows are unavailable in managed tenant contexts. Use scoped XC API operations.",
+				);
 			const totalStart = performance.now();
 
 			// Load & validate

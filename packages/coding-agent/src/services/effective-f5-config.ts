@@ -1,4 +1,5 @@
 import type { XCSHContext } from "./xcsh-context";
+import { delegatedApiBase } from "./xcsh-delegated-access";
 import {
 	deriveTenantFromUrl,
 	isInjectableContextEnvKey,
@@ -76,7 +77,7 @@ export function isF5ContextEnvKey(key: string): boolean {
 export function contextEnvironment(context: XCSHContext): Record<string, string> {
 	const environment: Record<string, string> = {};
 	for (const [key, value] of Object.entries({
-		[XCSH_API_URL]: context.apiUrl,
+		[XCSH_API_URL]: delegatedApiBase(context.apiUrl, context.delegatedTenant),
 		[XCSH_API_TOKEN]: context.apiToken,
 		[XCSH_NAMESPACE]: context.defaultNamespace,
 		[XCSH_CONTEXT_NAME]: context.name,

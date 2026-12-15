@@ -7,6 +7,7 @@ export interface XCSHContextData {
 	apiUrl: string;
 	apiToken: string;
 	defaultNamespace: string;
+	delegatedTenant?: { routeName: string; tenantId: string };
 	env?: Record<string, string>;
 	sensitiveKeys?: string[];
 	knowledgeSources?: KnowledgeSource[];

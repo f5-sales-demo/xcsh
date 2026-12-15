@@ -270,6 +270,7 @@ async function handleShow(ctx: CommandContext, service: ContextService, name?: s
 	// Build table rows — auth section first
 	const rows: TableRow[] = [
 		{ key: XCSH_TENANT, value: sanitize(tenant) },
+		...(context.delegatedTenant ? [{ key: "Managed tenant", value: context.delegatedTenant.routeName }] : []),
 		{ key: XCSH_API_URL, value: sanitize(context.apiUrl) },
 		{ key: XCSH_API_TOKEN, value: service.maskToken(context.apiToken) },
 	];
@@ -379,6 +380,7 @@ async function handleStatus(ctx: CommandContext, service: ContextService): Promi
 	const auth = await service.validateToken({ timeoutMs: 3000 });
 	const rows: TableRow[] = [
 		{ key: "Tenant", value: status.activeContextTenant ?? "(unknown)" },
+		...(status.activeManagedTenant ? [{ key: "Managed tenant", value: status.activeManagedTenant }] : []),
 		{ key: "Source", value: status.credentialSource },
 		{ key: "API URL", value: status.activeContextUrl ?? "(not set)" },
 		{ key: "Namespace", value: status.activeContextNamespace ?? "(not set)" },
