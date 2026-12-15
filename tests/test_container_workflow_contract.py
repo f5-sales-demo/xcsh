@@ -152,7 +152,7 @@ class ContainerWorkflowContractTests(unittest.TestCase):
         self.assertIn("runs-on: xcsh-container-build", amd64)
         self.assertIn("platforms: linux/amd64", amd64)
         self.assertIn("EXPECTED_MACHINE: x86_64", amd64)
-        self.assertIn("runs-on: ubuntu-24.04-arm", arm64)
+        self.assertIn("runs-on: xcsh-container-build-arm64", arm64)
         self.assertIn("platforms: linux/arm64", arm64)
         self.assertIn("EXPECTED_MACHINE: aarch64", arm64)
         for block in (amd64, arm64):

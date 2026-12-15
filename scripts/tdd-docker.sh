@@ -99,7 +99,8 @@ done
 for job_id in container-build podman-uat-harness container-test publish-ghcr-amd64 publish-ghcr; do
   assert_job_route .github/workflows/container.yml "$job_id" xcsh-container-build
 done
-assert_job_route .github/workflows/container.yml publish-ghcr-arm64 ubuntu-24.04-arm
+assert_job_route .github/workflows/container.yml container-build-arm64 xcsh-container-build-arm64
+assert_job_route .github/workflows/container.yml publish-ghcr-arm64 xcsh-container-build-arm64
 assert_job_route .github/workflows/ci.yml verify-npm-debian xcsh-container-build
 assert_job_route .github/workflows/self-hosted-runner-cache-smoke.yml container-build-smoke xcsh-container-build
 assert_job_route .github/workflows/arc-compatibility.yml compute xcsh-compute
