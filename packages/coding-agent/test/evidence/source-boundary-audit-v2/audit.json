@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "bde139f7372be8f71418bf767c547d94aa585a5a",
-  "fingerprint": "24521cb93bc6c0be960b90305a598a3ea8b6d87c177bbf32efcb4d26f7d9220b",
+  "revision": "e2aa442ca35c1fbdcb6a4f2aadfcf5efd83995ea",
+  "fingerprint": "e3420008b77bc125992dc6ee3a06a39f0f975a36d7de1b1cfecf97777dd80667",
   "counts": {
     "total": 262,
     "components": 113,
@@ -7048,10 +7048,11 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "connections",
-      "sha256": "20a400279d0b81a176f80f73ccdf0ab37bdb98da9937839c7edf5ea814b56af1",
+      "sha256": "3aabe8f6e196e38a886fc881eb7194084f8a683d1e25835f4e37e6d0249c8c5c",
       "exports": [
         "StartupContextGuidance",
         "StartupGuidance",
+        "StartupModelBanner",
         "StartupModelState"
       ],
       "interactionSignals": [
@@ -8910,7 +8911,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "ac7b4ab9a1ecd2cdca960b5cd2d8a8e5c1af23eda8ff98b456ca9ea0d85b0587",
+      "sha256": "3f0b4deb2ee4d71cd65841b45960b24934bfd8c5c5efaefd2bb2978c2cbeb78c",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
