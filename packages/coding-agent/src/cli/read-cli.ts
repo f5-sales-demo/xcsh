@@ -5,10 +5,11 @@
  * and delegates URL reads through the read tool pipeline.
  */
 import * as path from "node:path";
-import { t } from "@f5-sales-demo/pi-utils";
+import { getXCSHConfigDir, t } from "@f5-sales-demo/pi-utils";
 import chalk from "chalk";
 import { Settings } from "../config/settings";
 import { formatChunkedRead, resolveAnchorStyle } from "../edit/modes/chunk";
+import { parseInternalUrl } from "../internal-urls/parse";
 import { InternalUrlRouter } from "../internal-urls/router";
 import { InternalDocsProtocolHandler } from "../internal-urls/xcsh-protocol";
 import { getLanguageFromPath } from "../modes/theme/theme";
@@ -40,6 +41,14 @@ export async function runReadCommand(cmd: ReadCommandArgs): Promise<void> {
 	const parsedUrlTarget = parseReadUrlTarget(cmd.path, cmd.sel);
 	if (parsedUrlTarget || cmd.path.startsWith("xcsh://")) {
 		const settings = await Settings.init({ cwd });
+		const location = parsedUrlTarget?.path ?? cmd.path;
+		if (/^xcsh:\/\//i.test(location)) {
+			const url = parseInternalUrl(location);
+			if (url.hostname === "api-catalog" && /^\/namespace-inventory\/?$/.test(url.rawPathname ?? url.pathname)) {
+				const { ContextService } = await import("../services/xcsh-context");
+				await ContextService.init(getXCSHConfigDir()).activateSavedSelection(cwd);
+			}
+		}
 		const tool = new ReadTool(createCliReadSession(cwd, settings));
 		const result = await tool.execute("cli-read", { path: cmd.path, sel: cmd.sel });
 		const text = result.content.find((content): content is { type: "text"; text: string } => content.type === "text");

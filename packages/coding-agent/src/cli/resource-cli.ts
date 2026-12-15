@@ -8,9 +8,14 @@ import {
 	readManifestInputs,
 	runResourceOperation,
 } from "@f5-sales-demo/pi-resource-management";
+import { getProjectDir, getXCSHConfigDir } from "@f5-sales-demo/pi-utils";
 import { SingleAttemptTransport } from "@f5-sales-demo/xcsh-f5-core";
 import { kindResolver } from "../resource-management/index";
-import { executionEnvironmentValue, resolveContextExecution } from "../services/context-execution";
+import {
+	captureContextExecution,
+	executionEnvironmentValue,
+	resolveContextExecution,
+} from "../services/context-execution";
 import { assertDelegatedRequest } from "../services/xcsh-delegated-access";
 
 export interface ResourceCliArgs {
@@ -59,11 +64,21 @@ export function formatResourceCliOutput(
 }
 
 export async function runResourceCli(args: ResourceCliArgs): Promise<void> {
-	const env = resolveResourceEnvironment();
-	const tenant = resolveContextExecution()?.delegatedTenant;
 	let report: ResourceOperationReport;
 
 	try {
+		const requiresApi = args.operation !== "validate";
+		let snapshot = resolveContextExecution();
+		if (requiresApi && !snapshot) {
+			const { Settings } = await import("../config/settings");
+			const { ContextService } = await import("../services/xcsh-context");
+			const cwd = getProjectDir();
+			const settings = await Settings.init({ cwd, inMemory: true });
+			await ContextService.init(getXCSHConfigDir()).activateSavedSelection(cwd);
+			snapshot = captureContextExecution(settings);
+		}
+		const env = resolveResourceEnvironment(snapshot?.environment);
+		const tenant = snapshot?.delegatedTenant;
 		const manifestOperation = ["apply", "create", "update", "get", "delete", "diff", "validate"].includes(
 			args.operation,
 		);
@@ -89,7 +104,6 @@ export async function runResourceCli(args: ResourceCliArgs): Promise<void> {
 			];
 		}
 
-		const requiresApi = args.operation !== "validate";
 		const client =
 			requiresApi && env.apiUrl && env.apiToken
 				? new ResourceClient({

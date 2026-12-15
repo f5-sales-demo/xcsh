@@ -13,6 +13,8 @@ head:
 
 Use `get` to inspect live state, `export` to create a reusable manifest, and `delete` only after verifying the exact identity and namespace.
 
+Resource commands use the project's linked context or the saved global selection when one exists. A managed profile uses its verified managed tenant and configured namespace. Without a saved selection, the commands can use the API credentials from the environment.
+
 ## How do I retrieve or export one resource?
 
 ```bash

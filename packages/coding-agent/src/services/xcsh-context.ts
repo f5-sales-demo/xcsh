@@ -173,6 +173,16 @@ function environmentCredentialFingerprint(url: string, token: string): string {
 		.digest("hex");
 }
 
+function readContextSelection(file: string): string | null {
+	try {
+		return fs.readFileSync(file, "utf8").trim();
+	} catch (error) {
+		const { code } = error as NodeJS.ErrnoException;
+		if (code === "ENOENT" || code === "ENOTDIR") return null;
+		throw error;
+	}
+}
+
 /** Safe, actionable classification of a failed token validation request. */
 export type ValidationFailureReason = XcshAuthValidationFailure;
 
@@ -299,6 +309,7 @@ export class ContextService {
 	#revalidationTimer: NodeJS.Timeout | null = null;
 	#lastTokenHealth: TokenHealth = "ok";
 	#previousContextName: string | null = null;
+	#requiresContextSelection = false;
 
 	private constructor(configDir: string) {
 		this.#configDir = configDir;
@@ -666,13 +677,18 @@ export class ContextService {
 	}
 
 	readProjectActive(cwd = getProjectDir()): string | null {
-		try {
-			return fs.readFileSync(getLocalXCSHActiveContextPath(cwd), "utf8").trim();
-		} catch (error) {
-			const { code } = error as NodeJS.ErrnoException;
-			if (code === "ENOENT" || code === "ENOTDIR") return null;
-			throw error;
+		return readContextSelection(getLocalXCSHActiveContextPath(cwd));
+	}
+
+	/** Standalone authenticated commands honor an explicit saved selection. */
+	async activateSavedSelection(cwd = getProjectDir()): Promise<void> {
+		const local = this.readProjectActive(cwd);
+		if (local !== null) {
+			await this.activate({ name: local, source: "local" }, undefined, cwd);
+			return;
 		}
+		const global = readContextSelection(this.activeContextPath);
+		if (global !== null) await this.activate({ name: global, source: "global" }, undefined, cwd);
 	}
 
 	writeProjectActive(name: string, cwd = getProjectDir()): void {
@@ -1010,11 +1026,14 @@ export class ContextService {
 		return context;
 	}
 
-	/** A contextless resume releases the previous session's authority without changing any saved profile or link. */
-	clearRestoredContext(): void {
-		if (!this.#activeContext) return;
-		this.#previousContextName = this.#activeContext.name;
-		this.#previousTarget = this.#activeTarget;
+	/** A failed selection requires explicit recovery before F5 credentials can be used. */
+	clearRestoredContext(selectionUnavailable = false): void {
+		if (!this.#activeContext && this.#requiresContextSelection === selectionUnavailable) return;
+		if (this.#activeContext) {
+			this.#previousContextName = this.#activeContext.name;
+			this.#previousTarget = this.#activeTarget;
+		}
+		this.#requiresContextSelection = selectionUnavailable;
 		this.#activeContext = null;
 		this.#activeTarget = null;
 		this.#activeContextCwd = undefined;
@@ -1022,7 +1041,8 @@ export class ContextService {
 		this.#cacheClient = null;
 		this.#lastTokenHealth = "ok";
 		this.#resetActivation();
-		this.startRevalidation();
+		if (selectionUnavailable) this.stopRevalidation();
+		else this.startRevalidation();
 		this.#applyToSettings(undefined, true, true);
 	}
 
@@ -1672,7 +1692,8 @@ export class ContextService {
 	}
 
 	#effectiveEnvironment(): Record<string, string> {
-		return this.#activeContext ? contextEnvironment(this.#activeContext) : resolveF5Environment({}, "environment");
+		if (this.#activeContext) return contextEnvironment(this.#activeContext);
+		return resolveF5Environment({}, this.#requiresContextSelection ? "context" : "environment");
 	}
 
 	getEnvironmentCredentialState(): EnvironmentCredentialState {
@@ -2013,6 +2034,7 @@ export class ContextService {
 
 	#applyToSettings(context: XCSHContext | undefined, reapplied = false, restored = false): void {
 		this.#contextRevision += 1;
+		if (context) this.#requiresContextSelection = false;
 		// Applied context owns F5 configuration; preserve unrelated runtime settings.
 		const existing = (Settings.instance.get("bash.environment") ?? {}) as Record<string, string>;
 		// Preserve runtime settings (HTTP_PROXY, PATH, locale, etc.) and clear
@@ -2021,7 +2043,7 @@ export class ContextService {
 		for (const [key, value] of Object.entries(existing)) {
 			if (!isF5ContextEnvKey(key)) merged[key] = value;
 		}
-		const authority = context ? "context" : "environment";
+		const authority = context || this.#requiresContextSelection ? "context" : "environment";
 		Object.assign(merged, resolveF5Environment(context ? contextEnvironment(context) : {}, "context"));
 
 		Settings.instance.override("bash.environment", merged);
