@@ -2443,7 +2443,9 @@ export class AgentSession {
 						const uId = modelId.includes("/") ? modelId : `${pool.provider}/${modelId}`;
 						const targetModel = this.#modelRegistry
 							.getAvailable()
-							.find(m => `${m.provider}/${m.id}` === uId || m.id === uId);
+							.find(
+								m => m.litellmAudit?.capability !== "chat" && (`${m.provider}/${m.id}` === uId || m.id === uId),
+							);
 
 						if (!targetModel) {
 							console.warn(`Escalation aborted: target model ${uId} not available in registry.`);
@@ -4270,7 +4272,7 @@ export class AgentSession {
 	): Promise<string | undefined> {
 		const generation = this.#promptGeneration;
 		const routingMode = (this.settings.get("routing.mode") as import("../routing/types").RoutingMode) ?? "off";
-		if (routingMode === "off" || !this.model) return undefined;
+		if (routingMode === "off" || !this.model || this.model.litellmAudit?.capability === "chat") return undefined;
 
 		if (this.#activeRetryFallback) {
 			this.#emitSessionEvent({
@@ -4282,10 +4284,11 @@ export class AgentSession {
 		}
 
 		const anchorModel = `${this.model.provider}/${this.model.id}`;
-		const availableModels =
-			this.#scopedModels.length > 0
-				? this.#scopedModels.map(sm => `${sm.model.provider}/${sm.model.id}`)
-				: this.#modelRegistry.getAvailable().map(m => `${m.provider}/${m.id}`);
+		const availableModels = (
+			this.#scopedModels.length > 0 ? this.#scopedModels.map(item => item.model) : this.#modelRegistry.getAvailable()
+		)
+			.filter(model => model.litellmAudit?.capability !== "chat")
+			.map(model => `${model.provider}/${model.id}`);
 		const startTime = Date.now();
 		const systemTokens = Math.round((this.systemPrompt?.length ?? 0) / 4);
 		const promptTokens = Math.round(promptText.length / 4);

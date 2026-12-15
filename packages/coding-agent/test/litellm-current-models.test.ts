@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -85,7 +86,41 @@ describe("current internal LiteLLM model contract", () => {
 		});
 	}
 
+	function seedReceipts(ids: readonly string[], base = "https://proxy.example.com/openai/v1", useCompletions = false) {
+		const hash = (...parts: string[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+		const dir = path.join(
+			tempDir,
+			"litellm-audit",
+			hash(
+				"https://proxy.example.com/api/v1",
+				"https://proxy.example.com/openai/v1",
+				"https://proxy.example.com/anthropic",
+				"synthetic-test-key",
+			),
+		);
+		fs.mkdirSync(dir, { recursive: true });
+		for (const id of ids) {
+			const transport = useCompletions
+				? "openai-completions"
+				: id.startsWith("claude-")
+					? "anthropic-messages"
+					: "openai-responses";
+			fs.writeFileSync(
+				path.join(dir, `${hash(id)}.json`),
+				JSON.stringify({
+					id,
+					version: 1,
+					checkedAt: Date.now(),
+					base: hash(base),
+					status: "agent",
+					transport,
+				}),
+			);
+		}
+	}
+
 	async function discover(ids = CATALOG) {
+		seedReceipts(ids.filter(id => !["gpt-6.2-embedding", "text-embedding-3-small", "claude-fable-5"].includes(id)));
 		const registry = new ModelRegistry(authStorage, modelsPath);
 		const fetch = mockCatalog(ids);
 		try {
@@ -125,10 +160,10 @@ describe("current internal LiteLLM model contract", () => {
 				contextWindow: 1_000_000,
 				maxTokens: 128_000,
 			});
-			expect(live.find("litellm", id)).toBeUndefined();
+			expect(live.find("litellm", id)?.api).toBe("anthropic-messages");
 		}
 		const visible = filterCurrentBrowserModels(live.getAvailable()).filter(model => model.provider === "litellm");
-		expect(visible.map(model => model.id).sort()).toEqual([...CURRENT_OPENAI_IDS].sort());
+		expect(visible.map(model => model.id).sort()).toEqual([...CATALOG].sort());
 	});
 
 	it("refreshes a warm v13 catalog and preserves explicit provider edits", async () => {
@@ -176,7 +211,7 @@ describe("current internal LiteLLM model contract", () => {
 		);
 
 		const registry = new ModelRegistry(authStorage, modelsPath);
-		expect(registry.find("litellm", "gpt-6.1-sol")?.api).toBe("openai-responses");
+		expect(registry.find("litellm", "gpt-6.1-sol")).toBeUndefined();
 		expect(registry.find("litellm", "gpt-6.2-sol")).toBeUndefined();
 		const upgraded = fs.readFileSync(modelsPath, "utf-8");
 		expect(upgraded).toContain("# kept comment");
@@ -189,6 +224,7 @@ describe("current internal LiteLLM model contract", () => {
 		});
 		expect(YAML.parse(upgraded)).not.toHaveProperty("providers.litellm.models");
 
+		seedReceipts(["gpt-6.2-sol", "claude-haiku-5-5", "claude-opus-5-5"]);
 		const fetch = mockCatalog(["gpt-6.2-sol", "claude-haiku-5-5", "claude-opus-5-5"]);
 		try {
 			await registry.refreshProviders(["litellm", "anthropic"], "online-if-uncached");
@@ -201,12 +237,12 @@ describe("current internal LiteLLM model contract", () => {
 		expect(registry.find("anthropic", "claude-haiku-5-5")).toBeUndefined();
 	});
 
-	it("keeps the last known Sol during an outage and excludes unavailable or revoked models", async () => {
+	it("requires live membership and excludes unavailable or revoked models", async () => {
 		const registry = await discover(["gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.3-sol", "gpt-7-astra"]);
 		const selected = () => resolveModelRoleValue("litellm/latest-sol:high", registry.getAvailable());
 		expect(selected()).toMatchObject({ model: { id: "gpt-6.3-sol" }, thinkingLevel: "high" });
 		for (const [ids, status, expected] of [
-			[[], 503, "gpt-6.3-sol"],
+			[[], 503, undefined],
 			[["gpt-6.2-sol", "gpt-7-astra"], 200, "gpt-6.2-sol"],
 			[[], 403, undefined],
 			[[], 503, undefined],
@@ -221,7 +257,8 @@ describe("current internal LiteLLM model contract", () => {
 		}
 	});
 
-	it("uses the generic completion URL when the proxy has no split catalog", async () => {
+	it("uses the audited completion URL when the proxy has no split catalog", async () => {
+		seedReceipts(["gpt-6.2-sol"], "https://proxy.example.com/api/v1", true);
 		const fetch = mockFetch(async input => {
 			if (String(input).endsWith("/openai/v1/models")) return new Response(null, { status: 404 });
 			expect(String(input)).toBe("https://proxy.example.com/api/v1/models");
@@ -403,7 +440,13 @@ describe("current internal LiteLLM model contract", () => {
 		for (const id of LEGACY_OPENAI_IDS) expect(registry.find("litellm", id)?.contextWindow).toBe(272_000);
 		expect(registry.find("anthropic", "claude-opus-5-5")?.contextWindow).toBe(1_000_000);
 		await registry.refreshProvider("litellm", "offline");
-		for (const id of LEGACY_OPENAI_IDS) expect(registry.find("litellm", id)?.contextWindow).toBe(272_000);
+		for (const id of LEGACY_OPENAI_IDS) expect(registry.find("litellm", id)).toBeUndefined();
+		const fetch = mockCatalog();
+		try {
+			await registry.refreshProvider("litellm", "online");
+		} finally {
+			fetch.mockRestore();
+		}
 
 		registry.setLiteLLMContextTier("codex-max");
 		for (const id of LEGACY_OPENAI_IDS) {

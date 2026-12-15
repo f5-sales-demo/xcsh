@@ -817,6 +817,8 @@ export interface VercelGatewayRouting {
 
 // Model interface for the unified model system
 export interface Model<TApi extends Api = any> {
+	/** Qualification for this exact authenticated gateway route. */
+	litellmAudit?: { capability: "agent" | "chat"; credential: string; expiresAt: number };
 	/** Available default certified by the provider catalog. */
 	providerDefault?: boolean;
 	/** Native account/profile that certified a Kiro catalog; never rotate across it. */
