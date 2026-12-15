@@ -152,7 +152,7 @@ export class ContextCommandController {
 			const activeTarget = service.activeTarget;
 			if (action === "set" || action === "unset") {
 				const values = tokens.slice(2);
-				if (!values.length) return this.#guided(action, [], activeTarget ?? undefined);
+				if (!values.length) return this.#guided(action);
 				if (activeTarget?.source === "local") {
 					return this.#reviewOperation({
 						action: "env",

@@ -249,6 +249,24 @@ test("context changes renew stale reviews before mutation", async () => {
 	await pending;
 });
 
+test("argument-free environment changes let users choose a profile before entering a key", async () => {
+	const service = ContextService.instance;
+	await service.createContext({
+		name: "demo",
+		apiUrl: "https://demo.example.invalid",
+		apiToken: "fixture",
+		defaultNamespace: "default",
+	});
+	await service.activate("demo");
+
+	for (const action of ["set", "unset"]) {
+		const h = harness([["\x1b"]]);
+		await h.controller.handle({ name: "context", args: `env ${action}`, text: `/context env ${action}` });
+		expect(h.screens[0]).toContain("Choose a profile");
+		expect(h.screens[0]).toContain("demo");
+	}
+});
+
 test("context environment reviews mask secrets and persist only after confirmation", async () => {
 	const service = ContextService.instance;
 	await service.createContext({
