@@ -256,6 +256,9 @@ test("show full IDs at narrow widths and reveal details on expansion", async () 
 		expect(lines.join("\n")).not.toContain("Last update");
 	}
 	expect(component(true).render(72).join("\n")).toContain("Last update");
+	const lastPage = signatureView({ ...report, signatures: [second], totalMatches: 11 }, false);
+	expect(lastPage.sections?.[0]).toMatchObject({ kind: "table", layout: "frameless" });
+	expect(lastPage.hasHiddenDetails).toBe(true);
 });
 
 test("restored WAF reports share the tool frame and expansion binding", async () => {
@@ -268,7 +271,7 @@ test("restored WAF reports share the tool frame and expansion binding", async ()
 		sessionManager: { getCwd: () => "/tmp" },
 	} as unknown as InteractiveModeContext);
 	const content = "Saved WAF report text";
-	const details = { summary: "1 matching signature", notes: [], show: false, signatures: [first] };
+	const details = { summary: "2 matching signatures", notes: [], show: false, signatures: [first, second] };
 	helpers.addMessageToChat({
 		role: "custom",
 		customType: "WAF signatures",
@@ -458,14 +461,14 @@ test("WAF and XC API use the same transcript frame across themes and terminal wi
 	}
 });
 
-test("single signature show uses one red table with full-width description and references", async () => {
+test.each([true, false])("single signature uses one red table with show=%j", async show => {
 	const description =
 		"This fixture contains a literal pipe | and **asterisks** in its description. The final words remain visible.";
 	const reference = "https://example.org/reference/long-advisory-url-for-the-fixture";
 	const report: SignatureReport = {
 		summary: `1 matching signature for ${first.id} · catalog fixture-v1 · 1 total`,
 		notes: [],
-		show: true,
+		show,
 		signatures: [
 			{
 				...first,
@@ -488,13 +491,7 @@ test("single signature show uses one red table with full-width description and r
 		for (const appearance of ["dark", "light"] as const) {
 			for (const symbols of ["unicode", "ascii", "nerd"] as const) {
 				await initTheme(false, symbols, false, undefined, undefined, appearance);
-				const card = new ToolExecutionComponent(
-					"waf_signatures",
-					{ query: first.id, show: true },
-					{},
-					undefined,
-					ui,
-				);
+				const card = new ToolExecutionComponent("waf_signatures", { query: first.id, show }, {}, undefined, ui);
 				card.updateResult({ content: [{ type: "text", text: "Stored model-facing result" }], details: report });
 				for (const width of [40, 76, 120, 153]) {
 					setTerminalHyperlinks(true);

@@ -23,7 +23,12 @@ import { PYTHON_DEFAULT_PREVIEW_LINES } from "../../tools/python";
 import { formatExpandHint, replaceTabs, resolveImageOptions } from "../../tools/render-utils";
 import { toolRenderers } from "../../tools/renderers";
 import { TLS_AUDIT_NAME, TLS_AUDIT_TITLE, tlsAuditPresentation } from "../../tools/tls-audit";
-import { WAF_SIGNATURE_TITLE, WAF_SIGNATURE_TOOL_NAME, wafSignaturePresentation } from "../../tools/waf-signatures";
+import {
+	hasSingleSignatureTable,
+	WAF_SIGNATURE_TITLE,
+	WAF_SIGNATURE_TOOL_NAME,
+	wafSignaturePresentation,
+} from "../../tools/waf-signatures";
 import { F5_TOOL_BORDER_COLOR, renderOutputBlock, renderStatusLine } from "../../tui";
 import { sanitizeWithImagePassthrough } from "../../utils/image-passthrough";
 import { AnswerRecapComponent } from "./answer-recap";
@@ -765,17 +770,10 @@ export class ToolExecutionComponent extends Container {
 
 	/** Render tables at the frame's inner width so borders never wrap a preformatted row. */
 	#framedPluginView(width: number): string[] {
-		const report = this.#result?.details as
-			| { show?: unknown; signatures?: unknown; coverage?: unknown; candidates?: unknown }
-			| undefined;
 		if (
 			this.#toolName === WAF_SIGNATURE_TOOL_NAME &&
 			!this.#result?.isError &&
-			report?.show === true &&
-			Array.isArray(report.signatures) &&
-			report.signatures.length === 1 &&
-			!report.coverage &&
-			!report.candidates
+			hasSingleSignatureTable(this.#result?.details)
 		)
 			return this.#resultView().render(width);
 		const innerWidth = Math.max(1, width - 3);

@@ -56,6 +56,7 @@ export interface SignatureReport {
 	summary: string;
 	notes: string[];
 	signatures: Signature[];
+	totalMatches?: number;
 	show: boolean;
 	coverage?: CoverageReport;
 	candidates?: CandidateReport[];
@@ -121,7 +122,7 @@ function referenceItems(references: readonly string[]): string[] {
 	);
 }
 
-function singleSignatureShow(report: SignatureReport): PluginView {
+function singleSignatureTable(report: SignatureReport): PluginView {
 	const signature = report.signatures[0]!;
 	const references = referenceItems(signature.references);
 	return {
@@ -221,9 +222,22 @@ function coverageSections(report: CoverageReport, evidence: boolean, title?: str
 	return sections;
 }
 
+export function hasSingleSignatureTable(details: unknown): boolean {
+	if (!details || typeof details !== "object") return false;
+	const report = details as Partial<SignatureReport>;
+	return (
+		typeof report.summary === "string" &&
+		Array.isArray(report.notes) &&
+		Array.isArray(report.signatures) &&
+		report.signatures.length === 1 &&
+		(report.totalMatches ?? 1) === 1 &&
+		!report.coverage &&
+		!report.candidates
+	);
+}
+
 export function signatureView(report: SignatureReport, expanded: boolean): PluginView {
-	if (report.show && report.signatures.length === 1 && !report.coverage && !report.candidates)
-		return singleSignatureShow(report);
+	if (hasSingleSignatureTable(report)) return singleSignatureTable(report);
 	const sections: Section[] = [];
 	const warnings: string[] = [];
 	const searchEvidence: string[] = [];
@@ -587,6 +601,7 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 			summary,
 			notes,
 			signatures: matches.slice((page - 1) * size, page * size),
+			totalMatches: matches.length,
 			show: Boolean(args.show),
 		};
 		if (args.coverage) {
