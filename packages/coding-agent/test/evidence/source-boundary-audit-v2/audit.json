@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "f987124670d39578b98f1101229bbcb2e3a0609d",
-  "fingerprint": "c7a5a5d2391da3da45323cb9d1886a2185de4a6ea939804037bee7fc972a2293",
+  "revision": "07281eb15d0541a4582ec1b5d9d3a030034bf57e",
+  "fingerprint": "38c6d8fcc78a8d307d146140fccc4d44439aeeb19b47536c0239e406076b9947",
   "counts": {
     "total": 261,
     "components": 113,
@@ -680,6 +680,7 @@
         "packages/coding-agent/test/slash-commands/reload-plugins.test.ts",
         "packages/coding-agent/test/slash-commands/resource-commands-review.test.ts",
         "packages/coding-agent/test/slash-commands/route.test.ts",
+        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/status-line-chord-indicator.test.ts",
         "packages/coding-agent/test/status-line-cwd-watch.test.ts",
         "packages/coding-agent/test/status-line-path.test.ts",
@@ -2928,6 +2929,7 @@
         "packages/coding-agent/test/slash-commands/session.test.ts",
         "packages/coding-agent/test/ssh/connection-manager.test.ts",
         "packages/coding-agent/test/start-folder.test.ts",
+        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/status-line-chord-indicator.test.ts",
         "packages/coding-agent/test/status-line-cwd-watch.test.ts",
         "packages/coding-agent/test/status-line-git-utils.test.ts",
@@ -7028,7 +7030,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "connections",
-      "sha256": "89bc093b64f872d10b9586303754867416a1228501c08d9a1d85b770dd4d07fa",
+      "sha256": "20a400279d0b81a176f80f73ccdf0ab37bdb98da9937839c7edf5ea814b56af1",
       "exports": [
         "StartupContextGuidance",
         "StartupGuidance",
@@ -8888,7 +8890,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "3c829e7b3e01f4caf1d646392ca0db4e16143e2dc5af2ec4643fcef950e67dda",
+      "sha256": "ac7b4ab9a1ecd2cdca960b5cd2d8a8e5c1af23eda8ff98b456ca9ea0d85b0587",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
