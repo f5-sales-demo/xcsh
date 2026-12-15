@@ -12,6 +12,8 @@ import {
 	type TlsAuditReport,
 	type TlsFinding,
 } from "../services/tls-audit";
+import { summarizeTlsAudit } from "../services/tls-audit-summary";
+import { clarifyTlsAuditTarget } from "../services/tls-audit-target";
 import { assertDelegatedRequest } from "../services/xcsh-delegated-access";
 import type { ToolSession } from "./index";
 
@@ -20,13 +22,28 @@ export const TLS_AUDIT_TITLE = "TLS and PQC audit";
 const schema = Type.Object(
 	{
 		endpoint: Type.Optional(
-			Type.String({ maxLength: 2048, description: "Explicit HTTPS listener URL. Probes use its host and port." }),
+			Type.String({
+				maxLength: 2048,
+				description: "Selected HTTPS listener URL or DNS name. Probes use its host and port.",
+			}),
 		),
 		loadBalancer: Type.Optional(
 			Type.String({ maxLength: 253, description: "XC HTTP load balancer name in the active context." }),
 		),
 		namespace: Type.Optional(
 			Type.String({ maxLength: 253, description: "XC namespace. Defaults to the active context namespace." }),
+		),
+		verifyListener: Type.Optional(
+			Type.Boolean({
+				description:
+					"Verify the sole concrete HTTPS hostname from the named XC load balancer configuration. Omit for configuration-only requests or when passing an explicit listener endpoint.",
+			}),
+		),
+		mtls: Type.Optional(
+			Type.Boolean({
+				description:
+					"Highlight anonymous-client acceptance or rejection for a question about client certificates or mTLS.",
+			}),
 		),
 		originEndpoint: Type.Optional(
 			Type.String({ maxLength: 2048, description: "Explicit HTTPS origin URL for a separate direct probe." }),
@@ -56,36 +73,13 @@ function fields(values: Record<string, string>, title?: string): Section {
 	return { kind: "fields", title, values, previewFields: "all", layout: "plain" };
 }
 
-function summary(report: TlsAuditReport): Record<string, string> {
-	const rows = report.live.map(item => {
-		const observed = new Set(
-			item.addresses.flatMap(address => {
-				const modern = address.handshakes.find(row => row.offer === "Modern" && row.status === "negotiated");
-				return modern
-					? [
-							[modern.protocol, modern.group, address.certificate?.served[0]?.publicKey]
-								.filter(Boolean)
-								.join(" · "),
-						]
-					: [];
-			}),
-		);
-		return [item.scope, [item.target, item.coverage, ...observed].join(" · ")];
-	});
-	if (report.configuration)
-		rows.push(["XC configuration", `${report.configuration.target} · ${report.configuration.coverage}`]);
-	if (report.upstreamTelemetry) rows.push(["XC to origin", report.upstreamTelemetry.coverage]);
-	const coverages = [
-		...report.live.map(item => item.coverage),
-		...(report.configuration ? [report.configuration.coverage] : []),
-		...(report.upstreamTelemetry ? [report.upstreamTelemetry.coverage] : []),
-	];
-	const coverage = coverages.every(value => value === "observed")
-		? "observed"
-		: coverages.every(value => value === "unavailable" || value === "unverified")
-			? "unavailable"
-			: "partial";
-	return Object.fromEntries([["Coverage", coverage], ...rows]);
+function findingsForPreview(findings: TlsFinding[]): TlsFinding[] {
+	const unique = new Map<string, TlsFinding>();
+	for (const finding of findings) {
+		const key = `${finding.scope}/${finding.id}`;
+		if (!unique.has(key)) unique.set(key, finding);
+	}
+	return [...unique.values()].slice(0, 3);
 }
 
 function findingText(finding: TlsFinding): string {
@@ -93,12 +87,13 @@ function findingText(finding: TlsFinding): string {
 }
 
 export function tlsAuditView(report: TlsAuditReport, expanded: boolean): PluginView {
-	const sections: Section[] = [fields(summary(report))];
+	const { headline, rows } = summarizeTlsAudit(report, expanded);
+	const sections: Section[] = rows.map(row => fields(row));
 	if (report.findings.length) {
 		sections.push({
 			kind: "list",
 			title: "Findings",
-			items: (expanded ? report.findings : report.findings.slice(0, 4)).map(findingText),
+			items: (expanded ? report.findings : findingsForPreview(report.findings)).map(findingText),
 		});
 	}
 	if (expanded) {
@@ -192,7 +187,16 @@ export function tlsAuditView(report: TlsAuditReport, expanded: boolean): PluginV
 		}
 		const config = report.configuration;
 		if (config) {
-			sections.push(fields({ Resource: config.target, Schema: config.schemaVersion }, config.scope));
+			sections.push(
+				fields(
+					{
+						Resource: config.target,
+						Schema: config.schemaVersion,
+						...(config.configurationDomains?.length ? { Domains: config.configurationDomains.join(", ") } : {}),
+					},
+					config.scope,
+				),
+			);
 			if (config.listener.length)
 				sections.push({
 					kind: "list",
@@ -223,7 +227,13 @@ export function tlsAuditView(report: TlsAuditReport, expanded: boolean): PluginV
 			sections.push({ kind: "list", title: "XC to origin", items: [report.upstreamTelemetry.reason] });
 		sections.push({ kind: "list", title: "References", items: report.references });
 	}
-	return { sections, hasHiddenDetails: !expanded, expandedEvidence: "provided", completeness: "provided" };
+	return {
+		summary: headline,
+		sections,
+		hasHiddenDetails: !expanded && !!(report.live.length || report.configuration || report.references.length),
+		expandedEvidence: "provided",
+		completeness: "provided",
+	};
 }
 
 export const tlsAuditPresentation = {
@@ -245,6 +255,7 @@ export const tlsAuditPresentation = {
 			values["Load balancer"] = resourceName(args.namespace)
 				? `${args.namespace}/${args.loadBalancer}`
 				: args.loadBalancer;
+		if (args.verifyListener && !args.endpoint) values["Listener check"] = "Use a single configured HTTPS hostname";
 		return { sections: [fields(values)] };
 	},
 	result(result: AgentToolResult<TlsAuditReport>, options: { expanded: boolean }): PluginView {
@@ -269,7 +280,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 	readonly name = TLS_AUDIT_NAME;
 	readonly label = TLS_AUDIT_TITLE;
 	readonly description =
-		"Audit TLS, certificate trust, mTLS and post-quantum TLS key agreement for an explicitly selected HTTPS listener and/or XC HTTP load balancer. Compare configured origin policies and optionally an explicitly selected origin. Read-only.";
+		"Read-only TLS, PQC (post-quantum key agreement / ML-KEM), certificate trust, HSTS, and mTLS audit. Use when the user asks about observed HTTPS behavior or named XC HTTP load balancer TLS configuration. A statement naming or comparing resources only establishes context. Use an explicit HTTPS URL or DNS name from the current user turn before conversational references. Reuse one user-established target on the active branch for a clear follow-up. Ask one focused question if the target is missing, multiple targets are possible, or the XC context changed and a prior load balancer reference is ambiguous. Use verifyListener for live questions about a named XC load balancer without an explicit listener. Omit it for configuration-only requests. Direct-origin probes require a separately supplied HTTPS URL. If the result asks for a hostname, relay the question and wait. Answer from the measured evidence and keep live listener, configuration, direct origin and actual XC-to-origin behavior distinct.";
 	readonly parameters = schema;
 	readonly presentation = tlsAuditPresentation;
 
@@ -285,21 +296,43 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 		const endpointValue = args.endpoint?.trim();
 		const originValue = args.originEndpoint?.trim();
 		const loadBalancer = args.loadBalancer?.trim() || undefined;
-		const requestedNamespace = args.namespace?.trim() || undefined;
+		const requestedNamespace = loadBalancer ? args.namespace?.trim() || undefined : undefined;
 		const endpoint = endpointValue ? parseAuditEndpoint(endpointValue) : undefined;
+		if (originValue && !/^https:\/\//i.test(originValue)) throw new Error("Supply an explicit HTTPS origin URL.");
 		const origin = originValue ? parseAuditEndpoint(originValue) : undefined;
+		const report: TlsAuditReport = {
+			schemaVersion: 1,
+			live: [],
+			findings: [],
+			references,
+			checks: { headers: args.headers, mtls: args.mtls },
+		};
+		const question = this.session.getActiveHumanQuestion?.();
+		if (question?.trim()) {
+			report.clarification = clarifyTlsAuditTarget(question, this.session.getSessionManager?.().getBranch() ?? [], {
+				endpoint,
+				origin,
+				loadBalancer,
+				namespace: requestedNamespace,
+			});
+			if (report.clarification)
+				return {
+					content: [{ type: "text", text: report.clarification }],
+					details: { ...report, references: [] },
+				};
+		}
 		if (!endpoint && !loadBalancer && !origin)
-			throw new Error("Supply an explicit HTTPS endpoint or an XC HTTP load balancer.");
-		if ((requestedNamespace && !loadBalancer) || (loadBalancer && !resourceName(loadBalancer)))
-			throw new Error("Supply a valid XC load balancer name when using a namespace.");
-		if (args.headers && !endpoint && !origin)
-			throw new Error("The header check requires an explicit HTTPS endpoint.");
+			throw new Error("Supply an HTTPS URL, DNS name, or an XC HTTP load balancer.");
+		if (loadBalancer && !resourceName(loadBalancer)) throw new Error("Supply a valid XC load balancer name.");
+		if (args.verifyListener && !loadBalancer)
+			throw new Error("Listener verification requires a named XC load balancer.");
+		if (args.headers && !endpoint && !origin && !args.verifyListener)
+			throw new Error("The header check requires an HTTPS endpoint or configured listener verification.");
 		const deadline = AbortSignal.timeout(35_000);
 		const active = signal ? AbortSignal.any([signal, deadline]) : deadline;
-		const report: TlsAuditReport = { schemaVersion: 1, live: [], findings: [], references };
 		const liveTasks = [
-			...(endpoint ? [auditEndpoint(endpoint, "Client to listener", !!args.headers, active)] : []),
-			...(origin ? [auditEndpoint(origin, "Direct origin", !!args.headers, active)] : []),
+			...(endpoint ? [auditEndpoint(endpoint, "Client to listener", !!args.headers, active, signal)] : []),
+			...(origin ? [auditEndpoint(origin, "Direct origin", !!args.headers, active, signal)] : []),
 		];
 		const configTask = async () => {
 			if (!loadBalancer) return;
@@ -329,6 +362,22 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 			return readAuditConfiguration(client, namespace, loadBalancer, active);
 		};
 		const [lives, configuration] = await Promise.all([Promise.all(liveTasks), configTask()]);
+		if (args.verifyListener && !endpoint) {
+			if (configuration?.configuredEndpoint) {
+				lives.unshift(
+					await auditEndpoint(
+						parseAuditEndpoint(configuration.configuredEndpoint),
+						"Client to listener",
+						!!args.headers,
+						active,
+						signal,
+					),
+				);
+			} else {
+				report.clarification =
+					"Which concrete HTTPS URL or DNS name and port should I verify for this load balancer?";
+			}
+		}
 		report.live = lives;
 		report.configuration = configuration;
 		report.findings.push(...lives.flatMap(live => classifyLive(live, !!args.headers)));
@@ -375,15 +424,16 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 					"A direct origin probe measures this client's connection. Upstream behavior requires correlated XC request telemetry.",
 			};
 		report.findings.sort((left, right) => severityRank[left.severity] - severityRank[right.severity]);
-		const notes = [...report.live.flatMap(item => item.gaps), ...(configuration?.gaps ?? [])];
+		const { headline, rows } = summarizeTlsAudit(report, true);
 		return {
 			content: [
 				{
 					type: "text",
 					text: [
-						...Object.entries(summary(report)).map(([scope, status]) => `${scope} · ${status}`),
+						headline,
+						...rows.flatMap(values => Object.entries(values).map(([label, status]) => `${label} · ${status}`)),
 						...report.findings.slice(0, 10).map(findingText),
-						...notes,
+						...(configuration?.gaps ?? []),
 					].join("\n"),
 				},
 			],
