@@ -23,9 +23,9 @@ jobs:
       contents: read
 
   verify-arm64-package:
-    name: Verify immutable ARM64 MDM package on macos-15
+    name: Verify immutable ARM64 MDM package in a disposable VM
     needs: [toolchains]
-    runs-on: macos-15
+    runs-on: xcsh-imac-arm64
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,13 +47,12 @@ jobs:
             --dir "$RUNNER_TEMP"
           digest=$(shasum -a 256 "$RUNNER_TEMP/xcsh-darwin-arm64.pkg" | awk '{print $1}')
           test "$digest" = 57e3e645b8cd0d979f4b781d2980035bbf6812e822c4ff3eb673cfbb367ce6b3
-      - name: Install signed MDM package and run as a clean standard user
+      - name: Install signed MDM package in an isolated guest and run as a clean standard user
         env:
           EXPECTED_VERSION: v26.6.2
-          RELEASE_ARCH: arm64
           PKG_PATH: ${{ runner.temp }}/xcsh-darwin-arm64.pkg
           PROVENANCE_PATH: ${{ runner.temp }}/xcsh-darwin-arm64.provenance.json
-        run: bash scripts/ci-verify-macos-pkg.sh
+        run: bash scripts/mdm-vm/stage-and-verify.sh
       - name: Release task-owned toolchain installations
         if: always()
         shell: bash
