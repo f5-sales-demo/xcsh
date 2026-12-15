@@ -516,8 +516,14 @@ export function buildContainmentFence(options: ContainmentOptions): ContainmentF
 	//
 	// The known roots are resolved through their existing ancestors rather than dropped when absent, so
 	// a `/data` created *after* the session starts already has its exact listing protected.
-	const known = DATA_ROOTS.map(name => canonicalThroughExisting(path.join(fsRoot, path.basename(name))));
 	const accountRoots = new Set(accountContainerPaths(fsRoot));
+	// A home linked from /Users can reside below a mounted runner account directory.
+	// Hide the canonical parent listing while keeping named account paths available.
+	if (home !== undefined) accountRoots.add(path.dirname(home));
+	const known = [
+		...DATA_ROOTS.map(name => canonicalThroughExisting(path.join(fsRoot, path.basename(name)))),
+		...accountRoots,
+	];
 	const found = dataRootEntries(fsRoot).map(entry => canonical(entry) ?? entry);
 	// Whole filesystem roots other than the workspace's own — the other Windows drives.
 	//

@@ -1006,6 +1006,28 @@ describe("buildContainmentFence — data roots outside the workspace", () => {
 		return root;
 	}
 
+	it("hides a relocated operator home account container without blocking named paths", () => {
+		const fsRoot = syntheticRoot("relocated-account", ["Volumes"]);
+		const accountRoot = path.join(fsRoot, "Volumes", "XCSH-CI", "github-runners");
+		const home = path.join(accountRoot, "xcsh-release-ci");
+		const workspace = path.join(home, "xcsh-imac-release-01", "work");
+		const otherHome = path.join(accountRoot, "other-account");
+		fs.mkdirSync(workspace, { recursive: true });
+		fs.mkdirSync(otherHome, { recursive: true });
+
+		const fence = buildContainmentFence({ workspace, home, fsRoot });
+		expect(fence.denyEnumerate).toContain(accountRoot);
+		expect(fence.deny).not.toContain(accountRoot);
+		expect(fenceVerdict(fence, accountRoot, "enumerate")).toBe("deny");
+		expect(seatbeltFenceVerdict(fence, accountRoot, "enumerate")).toBe("deny");
+		expect(fenceVerdict(fence, otherHome, "read")).toBe("allow");
+		expect(fenceVerdict(fence, home, "enumerate")).toBe("allow");
+		expect(fenceVerdict(fence, workspace, "write")).toBe("allow");
+
+		const granted = buildContainmentFence({ workspace, home, fsRoot, extraRoots: [accountRoot] });
+		expect(fenceVerdict(granted, accountRoot, "enumerate")).toBe("allow");
+	});
+
 	it("protects container enumeration while leaving named and operational paths alone", () => {
 		const fsRoot = syntheticRoot("fsdata", ["usr", "bin", "etc", "opt", "var", "Users", "data", "srv", "Volumes"]);
 		const home = path.join(fsRoot, "Users", "me");
