@@ -10,6 +10,8 @@ following symlinks, checks the package, provenance and Bun digests, and starts
 runs inside a disposable clone of the clean macOS seed with guest `sudo`. The
 clone is deleted, and the iMac package and account state is compared before and
 after. Intel package verification retains its hosted direct-install path.
+The stage changes its working directory to `/` before switching accounts:
+`robin` cannot traverse the CI account's private runner workspace.
 
 ## Host installation
 

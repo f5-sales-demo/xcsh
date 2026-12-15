@@ -144,6 +144,8 @@ def run_qualifier(bundle: Path) -> int:
 def main() -> int:
     if os.getuid() != 501 or os.geteuid() != 501:
         raise RuntimeError("The broker must run as the VM owner's robin account")
+    # A caller may be inside a runner workspace that robin cannot traverse.
+    os.chdir("/")
     with (CONTROL / "ci-broker.lock").open("a+b") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         prune_evidence()
