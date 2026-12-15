@@ -30,7 +30,7 @@ def native_job_name:
 required_jobs as $required |
 ([.jobs[] | select(.name as $name | $required | index($name)) | .name] | sort) ==
   ($required | sort) and
-([.jobs[] | select(.name | startswith("Native build (")) | .name | native_job_name] | sort) ==
+([.jobs[] | select(.name | startswith("Native build (")) | .name | split(" / ")[0] | native_job_name] | sort) ==
   (required_native_jobs | sort) and
 all(
   .jobs[]
