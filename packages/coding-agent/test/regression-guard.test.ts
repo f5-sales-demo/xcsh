@@ -18,7 +18,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { SETTINGS_SCHEMA } from "../src/config/settings-schema";
 import { STATUS_LINE_PRESETS } from "../src/modes/components/status-line/presets";
-import { readMacosSigningWorkflow } from "./helpers/macos-signing-workflow";
+import { readMacosSigningWorkflow } from "./helpers/ci-workflows";
 
 // ─── Settings Schema Defaults ─────────────────────────────────────────────
 
