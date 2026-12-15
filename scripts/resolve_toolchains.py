@@ -16,6 +16,12 @@ from urllib.parse import urlsplit
 
 STABLE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
 GITHUB_RATE_LIMIT_STATUS = 403
+PUBLIC_GITHUB_RELEASE_PATHS = frozenset(
+    {
+        "/repos/oven-sh/bun/releases/latest",
+        "/repos/nextest-rs/nextest/releases",
+    }
+)
 MAX_REQUEST_ATTEMPTS = 4
 MAX_RATE_LIMIT_DELAY_SECONDS = 300.0
 
@@ -48,9 +54,10 @@ def fetch_bytes(url: str) -> bytes:
     if not url.startswith("https://"):
         msg = "Release metadata requires HTTPS"
         raise ValueError(msg)
+    parsed_url = urlsplit(url)
     headers = {"User-Agent": "xcsh-toolchain-selection", "Accept": "application/json"}
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
-    if urlsplit(url).hostname == "api.github.com" and token:
+    if parsed_url.hostname == "api.github.com" and token:
         headers["Authorization"] = "Bearer " + token
     request = urllib.request.Request(url, headers=headers)  # noqa: S310 - validated HTTPS release URL.
     for attempt in range(MAX_REQUEST_ATTEMPTS):
@@ -59,7 +66,7 @@ def fetch_bytes(url: str) -> bytes:
                 return response.read()
         except urllib.error.HTTPError as error:
             if (
-                urlsplit(url).hostname != "api.github.com"
+                parsed_url.hostname != "api.github.com"
                 or error.code != GITHUB_RATE_LIMIT_STATUS
             ):
                 raise
@@ -74,6 +81,20 @@ def fetch_bytes(url: str) -> bytes:
                 or "abuse detection" in message
             )
             if not limited or attempt + 1 == MAX_REQUEST_ATTEMPTS:
+                # GitHub's installation token can be denied access to another
+                # public repository. Retry only the known public release
+                # endpoints anonymously; never relax access to other API paths.
+                if token and parsed_url.path in PUBLIC_GITHUB_RELEASE_PATHS:
+                    public_headers = {
+                        key: value
+                        for key, value in headers.items()
+                        if key != "Authorization"
+                    }
+                    public_request = urllib.request.Request(  # noqa: S310 - explicit public HTTPS release URL.
+                        url, headers=public_headers
+                    )
+                    with urllib.request.urlopen(public_request, timeout=60) as response:  # noqa: S310 - explicit public HTTPS release URL.
+                        return response.read()
                 raise
             try:
                 delay = float(retry_after) if retry_after else 60.0

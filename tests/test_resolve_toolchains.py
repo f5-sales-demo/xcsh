@@ -105,7 +105,7 @@ class ToolchainSelectionTests(unittest.TestCase):
         self.assertEqual(opened.call_count, 2)
         slept.assert_called_once_with(60.0)
 
-    def test_github_permission_denial_does_not_retry(self):
+    def test_public_github_permission_denial_falls_back_without_token(self):
         url = "https://api.github.com/repos/oven-sh/bun/releases/latest"
         forbidden = urllib.error.HTTPError(
             url,
@@ -114,7 +114,35 @@ class ToolchainSelectionTests(unittest.TestCase):
             Message(),
             io.BytesIO(b'{"message":"Resource not accessible by integration"}'),
         )
+        response = MagicMock()
+        response.__enter__.return_value.read.return_value = b"metadata"
         with (
+            patch.dict("os.environ", {"GITHUB_TOKEN": "test-github-token"}),
+            patch.object(
+                MODULE.urllib.request, "urlopen", side_effect=[forbidden, response]
+            ) as opened,
+            patch("time.sleep") as slept,
+        ):
+            self.assertEqual(MODULE.fetch_bytes(url), b"metadata")
+        self.assertEqual(opened.call_count, 2)
+        self.assertEqual(
+            opened.call_args_list[0].args[0].get_header("Authorization"),
+            "Bearer test-github-token",
+        )
+        self.assertIsNone(opened.call_args_list[1].args[0].get_header("Authorization"))
+        slept.assert_not_called()
+
+    def test_github_permission_denial_does_not_retry(self):
+        url = "https://api.github.com/repos/private/repo/releases/latest"
+        forbidden = urllib.error.HTTPError(
+            url,
+            403,
+            "Forbidden",
+            Message(),
+            io.BytesIO(b'{"message":"Resource not accessible by integration"}'),
+        )
+        with (
+            patch.dict("os.environ", {"GITHUB_TOKEN": "test-github-token"}),
             patch.object(
                 MODULE.urllib.request, "urlopen", side_effect=forbidden
             ) as opened,
