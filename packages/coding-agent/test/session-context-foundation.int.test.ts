@@ -72,8 +72,12 @@ describe("foundation: bind decisions over real contexts", () => {
 		writeContext("b", "https://b.console.ves.volterra.io");
 		const svc = ContextService.init(cfg);
 		const choice = chooseSessionContext(
-			"b",
-			resolveAutoBind({ kind: "cli", availableContexts: ["a", "b"], folderContext: null }),
+			fixtureContextId("b"),
+			resolveAutoBind({
+				kind: "cli",
+				availableContexts: (await svc.listContexts()).map(context => context.name),
+				folderContext: null,
+			}),
 		);
 		expect(choice).toEqual({ activate: fixtureContextId("b") });
 		if ("activate" in choice) await svc.activate({ name: choice.activate, source: "global" });
