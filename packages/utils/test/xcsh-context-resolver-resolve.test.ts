@@ -4,24 +4,24 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { xcshContextPaths } from "../src/xcsh-context-paths";
-import { ContextResolver } from "../src/xcsh-context-resolver";
+import { ContextResolver, newContextId } from "../src/xcsh-context-resolver";
 
 const profile = {
-	"global-prod": "bda1b8d8-b5be-4acb-a21a-a5d1747f3f59",
-	"local-dev": "581309bf-bac9-4336-90ec-fa3d73fee013",
-	"prod-tenant": "625a0dfd-5d25-4f54-b511-ea04ea79f2d8",
-	staging: "4a1d8c60-f158-4e63-863d-97de209a7408",
-	fallback: "0a7b5d62-1ecd-40d8-8e56-2cb939ba9013",
-	broken: "fc6cd42c-7764-4f1a-bc7f-db3f5ed2db22",
-	"global-only": "79cb5c30-3703-4e34-a063-1df490c06c33",
-	local: "a60ac2e1-6ee5-4fde-9bd3-6e9b58d054f0",
-	nonexistent: "9f580169-1af9-411a-bb9a-41bd35f817b5",
-	"does-not-exist": "f10a1d9b-34ec-47ed-92e0-20fb7c69a89d",
-	bad: "6debb630-762d-437a-91ef-9ec624f0a2a5",
-	prod: "8da08668-f1b6-4794-80b2-f9c123428cda",
-	dev: "ea4297ec-dfb5-403f-8c9b-c5b42d511a29",
-	partial: "484a35cb-42cf-4b6a-ace5-2da15675715f",
-	auth: "a94ce021-2485-4e1e-a85f-23763b718529",
+	"global-prod": newContextId(),
+	"local-dev": newContextId(),
+	"prod-tenant": newContextId(),
+	staging: newContextId(),
+	fallback: newContextId(),
+	broken: newContextId(),
+	"global-only": newContextId(),
+	local: newContextId(),
+	nonexistent: newContextId(),
+	"does-not-exist": newContextId(),
+	bad: newContextId(),
+	prod: newContextId(),
+	dev: newContextId(),
+	partial: newContextId(),
+	auth: newContextId(),
 };
 
 describe("ContextResolver.resolve", () => {
