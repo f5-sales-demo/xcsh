@@ -84,3 +84,9 @@ test("preserves creator-filtered XC inventory on the existing API path", () => {
 		expect(admitAIAssistantQuestion(question).kind).toBe("other");
 	}
 });
+
+test("explicit xcsh_api requests stay with the selected tool", () => {
+	expect(admitAIAssistantQuestion("Use the built-in xcsh_api tool. Show the latest three security events.")).toEqual({
+		kind: "other",
+	});
+});
