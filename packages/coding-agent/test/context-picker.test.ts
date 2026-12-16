@@ -26,6 +26,8 @@ describe("context picker", () => {
 		expect(frame).not.toContain("synthetic-private");
 		expect(frame.match(/https:\/\/global\.example\.test/g)).toHaveLength(1);
 		expect(frame).toContain("namespace global");
+		expect(frame).toContain("global:global · Global · active");
+		expect(frame).not.toContain("@demo");
 		picker.handleInput("\r");
 		expect(result).toEqual({ target: { name: "demo", source: "global" }, action: "activate" });
 	});
@@ -37,8 +39,8 @@ describe("context picker", () => {
 		const before = picker.state;
 		picker.setSuggestedTarget({ name: "demo", source: "global" });
 		const output = Bun.stripANSI(picker.render(120).join("\n"));
-		expect(output).toContain("demo · Global · From an earlier session");
-		expect(output).not.toContain("demo · Project · From an earlier session");
+		expect(output).toContain("global:global · Global · From an earlier session");
+		expect(output).not.toContain("local:local · Project · From an earlier session");
 		expect(picker.state).toEqual(before);
 		picker.handleInput("\r");
 		expect(result).toEqual({ target: { name: "demo", source: "local" }, action: "activate" });

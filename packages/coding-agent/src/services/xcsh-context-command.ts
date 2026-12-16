@@ -4,7 +4,7 @@ import { type ContextProfileList, listContextProfiles } from "../modes/component
 import { initTheme, theme } from "../modes/theme/theme";
 import { expandTilde } from "../tools/path-utils";
 import { executeContextOperation } from "./context-operations";
-import { ContextError, ContextService, type ContextTarget, contextSelector } from "./xcsh-context";
+import { ContextError, ContextService, type ContextTarget, contextScope } from "./xcsh-context";
 import {
 	AUTH_ENV_KEYS,
 	deriveTenantFromUrl,
@@ -245,7 +245,7 @@ async function handleShow(
 		rows.push(...metaRows);
 	}
 
-	ctx.showStatus(renderXCSHTable(contextSelector(context), rows, { dividers }), { dim: false });
+	ctx.showStatus(renderXCSHTable(contextScope(context), rows, { dividers }), { dim: false });
 }
 
 async function handleValidate(
@@ -273,7 +273,7 @@ async function handleValidate(
 			{ key: XCSH_API_TOKEN, value: service.maskToken(context.apiToken) },
 			{ key: "Status", value: formatAuthIndicator(result.status, result.latencyMs, result.errorClass) },
 		];
-		ctx.showStatus(renderXCSHTable(`${contextSelector(context)} (validation only)`, rows), { dim: false });
+		ctx.showStatus(renderXCSHTable(`${contextScope(context)} (validation only)`, rows), { dim: false });
 	} catch (err) {
 		ctx.showError(err instanceof ContextError ? err.message : String(err));
 	}
@@ -294,7 +294,7 @@ async function handleStatus(ctx: CommandContext, service: ContextService): Promi
 		{ key: "Namespace", value: status.activeContextNamespace ?? "(not set)" },
 		{ key: "Status", value: formatAuthIndicator(auth.status, auth.latencyMs, auth.errorClass) },
 	];
-	ctx.showStatus(renderXCSHTable(status.activeContextSelector ?? "status", rows), { dim: false });
+	ctx.showStatus(renderXCSHTable(status.activeContextScope ?? "status", rows), { dim: false });
 }
 
 const EXPORT_KNOWN_FLAGS = new Set(["--include-token"]);
@@ -475,7 +475,10 @@ async function handleEnvList(ctx: CommandContext, service: ContextService): Prom
 	const contexts = await service.listContexts();
 	const context = contexts.find(p => p.name === contextName);
 	if (!context?.env || Object.keys(context.env).length === 0) {
-		ctx.showStatus(renderContextMessage(`${contextName} env`, "No custom environment variables."), { dim: false });
+		ctx.showStatus(
+			renderContextMessage(`${status.activeContextScope ?? "Profile"} env`, "No custom environment variables."),
+			{ dim: false },
+		);
 		return;
 	}
 	const rows: TableRow[] = [];
@@ -483,7 +486,7 @@ async function handleEnvList(ctx: CommandContext, service: ContextService): Prom
 		const sensitive = isSensitiveEnvKey(key) || (context.sensitiveKeys ?? []).includes(key);
 		rows.push({ key: sanitize(key), value: sensitive ? service.maskToken(value) : sanitize(value) });
 	}
-	ctx.showStatus(renderXCSHTable(`${contextName} env`, rows), { dim: false });
+	ctx.showStatus(renderXCSHTable(`${status.activeContextScope ?? "Profile"} env`, rows), { dim: false });
 }
 
 async function handleEnvSet(ctx: CommandContext, service: ContextService, args: string): Promise<void> {
@@ -502,13 +505,17 @@ async function handleEnvSet(ctx: CommandContext, service: ContextService, args: 
 	try {
 		const result = await service.setEnvVars(contextName, vars);
 		const bodyLines: string[] = [];
-		bodyLines.push(`Set ${keys.length} variable${keys.length > 1 ? "s" : ""} on '${contextName}':`);
+		bodyLines.push(
+			`Set ${keys.length} variable${keys.length > 1 ? "s" : ""} on '${status.activeContextScope ?? "the selected profile"}':`,
+		);
 		for (const key of keys) {
 			const lock = result.sensitive.includes(key) ? " (auto-sensitive)" : "";
 			const displayValue = isSensitiveEnvKey(key) ? "***" : vars[key];
 			bodyLines.push(`  ${key}=${displayValue}${lock}`);
 		}
-		ctx.showStatus(renderContextMessage(contextName, bodyLines.join("\n")), { dim: false });
+		ctx.showStatus(renderContextMessage(status.activeContextScope ?? "Profile", bodyLines.join("\n")), {
+			dim: false,
+		});
 		ctx.statusLine?.invalidate();
 	} catch (err) {
 		ctx.showError(err instanceof ContextError ? err.message : String(err));
@@ -530,13 +537,15 @@ async function handleEnvUnset(ctx: CommandContext, service: ContextService, args
 	try {
 		const result = await service.unsetEnvVars(contextName, keys);
 		if (result.removed.length === 0) {
-			ctx.showStatus(renderContextMessage(contextName, "No matching variables found."), { dim: false });
+			ctx.showStatus(renderContextMessage(status.activeContextScope ?? "Profile", "No matching variables found."), {
+				dim: false,
+			});
 			return;
 		}
 		ctx.showStatus(
 			renderContextMessage(
-				contextName,
-				`Removed ${result.removed.length} variable${result.removed.length > 1 ? "s" : ""} from '${contextName}':\n${result.removed.map(k => `  ${k}`).join("\n")}`,
+				status.activeContextScope ?? "Profile",
+				`Removed ${result.removed.length} variable${result.removed.length > 1 ? "s" : ""} from '${status.activeContextScope ?? "the selected profile"}':\n${result.removed.map(k => `  ${k}`).join("\n")}`,
 			),
 			{ dim: false },
 		);

@@ -54,7 +54,8 @@ describe("xcshApiToolRenderer.renderResult", () => {
 				url: "https://example.test",
 				requestId: "test",
 				durationMs: 1,
-				contextName: "tenant-b",
+				contextName: "12345678-1234-4234-9234-123456789abc",
+				contextScope: "managed-b:operator:shared",
 				batchTenant: "managed-b",
 				batchNamespace: "shared",
 				batchSize: 2,
@@ -65,7 +66,8 @@ describe("xcshApiToolRenderer.renderResult", () => {
 		for (const expanded of [false, true]) {
 			const component = xcshApiToolRenderer.renderResult(result, { expanded, isPartial: false }, theme!);
 			const rendered = stripAnsi(component.render(76).join("\n"));
-			expect(rendered).toContain("Context tenant-b");
+			expect(rendered).toContain("Context managed-b:operator:shared");
+			expect(rendered).not.toContain(result.details.contextName);
 			expect(rendered).toContain("207 [1/2 ok]");
 			expect(rendered).toContain("managed-b / shared");
 		}

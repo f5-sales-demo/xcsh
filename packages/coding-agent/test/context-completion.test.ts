@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { getLocalXCSHContextsDir, getProjectDir, Snowflake, setProjectDir } from "@f5-sales-demo/pi-utils";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { BUILTIN_SLASH_COMMANDS } from "../src/extensibility/slash-commands";
-import { ContextService, contextSelector, type XCSHContext } from "../src/services/xcsh-context";
+import { ContextService, contextScope, contextSelector, type XCSHContext } from "../src/services/xcsh-context";
 import { BUILTIN_SLASH_COMMAND_DEFS } from "../src/slash-commands/builtin-registry";
 import { fixtureContextId, writeContextFixture as writeContext } from "./context-fixture";
 import {
@@ -18,8 +18,8 @@ import {
 const TEST_CONTEXT = { ...prodFixture, name: fixtureContextId(prodFixture.name) };
 const TEST_CONTEXT_STAGING = { ...stagingFixture, name: fixtureContextId(stagingFixture.name) };
 const TEST_CONTEXT_WITH_ENV = { ...envFixture, name: fixtureContextId(envFixture.name) };
-const prod = contextSelector(TEST_CONTEXT);
-const staging = contextSelector(TEST_CONTEXT_STAGING);
+const prod = contextScope(TEST_CONTEXT);
+const staging = contextScope(TEST_CONTEXT_STAGING);
 
 function writeActiveContext(configDir: string, name: string): void {
 	fs.writeFileSync(path.join(configDir, "active_context"), name, { mode: 0o644 });
@@ -84,6 +84,9 @@ describe("/context activate completion", () => {
 		expect(items!.map(i => i.label).sort()).toEqual([prod, staging].sort());
 		const item = items!.find(i => i.label === prod);
 		expect(item?.description).toContain(TEST_CONTEXT.apiUrl);
+		expect(item?.value).toBe(`activate ${prod}`);
+		const exact = getContextTopLevelCompletions(`activate ${prod}@`);
+		expect(exact?.map(entry => entry.value)).toEqual([`activate ${contextSelector(TEST_CONTEXT)}`]);
 	});
 
 	it("filters case-insensitively by prefix", async () => {
@@ -674,12 +677,40 @@ describe("/context mixed completions", () => {
 				expect(items).toHaveLength(2);
 				const values = items!.map(item => item.value.trim());
 				expect(values).toContain(`activate ${prod} --source local`);
-				expect(values).toContain(`activate ${prod}`);
+				expect(values).toContain(`activate ${prod} --source global`);
 				expect(items![0].description).toContain("Project");
 				expect(items![1].description).toContain("Global");
 			}
 		} finally {
 			setProjectDir(previousDir);
+		}
+	});
+
+	it("shows the managed scope while keeping same-source duplicates selectable", () => {
+		const managed = {
+			...TEST_CONTEXT,
+			name: fixtureContextId("managed-profile"),
+			delegatedTenant: { routeName: "managed-route", tenantId: "managed-fixture-id" },
+		};
+		const duplicate = { ...managed, name: fixtureContextId("managed-duplicate") };
+		writeContext(xcshContextsDir, managed);
+		const service = ContextService.init(xcshConfigDir);
+		const scope = contextScope(managed);
+		expect(scope).toBe(`managed-route:${prod}`);
+		expect(getContextTopLevelCompletions("activate managed-")).toMatchObject([
+			{ value: `activate ${scope}`, label: scope },
+		]);
+		writeContext(xcshContextsDir, duplicate);
+		const completions = getContextTopLevelCompletions("activate managed-")!;
+		expect(completions.map(item => item.label)).toEqual([scope, scope]);
+		expect(completions.map(item => item.value).sort()).toEqual(
+			[managed, duplicate].map(context => `activate ${contextSelector(context)}`).sort(),
+		);
+		for (const context of [managed, duplicate]) {
+			expect(service.selectTarget(contextSelector(context), projectDir)).toEqual({
+				name: context.name,
+				source: "global",
+			});
 		}
 	});
 

@@ -171,3 +171,15 @@ export function normalizeApiUrl(url: string): string {
 		return trimmed.replace(/\/+$/, "");
 	}
 }
+
+export function contextScope(context: {
+	apiUrl: string;
+	defaultNamespace: string;
+	delegatedTenant?: { routeName: string };
+}): string {
+	const operating = deriveTenantFromUrl(context.apiUrl) ?? new URL(context.apiUrl).hostname;
+	const components = context.delegatedTenant
+		? [context.delegatedTenant.routeName, operating, context.defaultNamespace]
+		: [operating, context.defaultNamespace];
+	return components.map(component => encodeURIComponent(component.toWellFormed())).join(":");
+}

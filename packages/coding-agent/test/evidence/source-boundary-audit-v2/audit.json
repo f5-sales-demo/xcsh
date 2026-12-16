@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "d689edbbee8e3488160063618a1923692d85913a",
-  "fingerprint": "093513dd6941c443309fa41e5b23ab5a99887eb37333a4ee7c78d12e347d30f4",
+  "revision": "ec14fdd46e2ac22ae10f2ec779b21ceb56475b50",
+  "fingerprint": "352f37afe55ec60138825f19d05c50576355cd773a1ca88434875c5567b6c82a",
   "counts": {
     "total": 262,
     "components": 113,
@@ -4026,7 +4026,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "connections",
-      "sha256": "e233ec7a4455d6f76def56d84a82c2c2347bce3de98c317be1f142d220d6152c",
+      "sha256": "6c644d2b66ec9e39c450cb64de77abd11d851fe0ace134a1c614a6c5b275595c",
       "exports": [
         "ContextInput",
         "ContextMenu",
@@ -4050,7 +4050,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "connections",
-      "sha256": "65467a5ee7127682d469ba09bad62282437c6ada021a49c49d9714897e5e6984",
+      "sha256": "6a5751e9fb35049076043a1310202adc4bed450ce71735a07e9d2d7ef6a7a9c8",
       "exports": [
         "ContextProfileList",
         "listContextProfiles"
@@ -8134,7 +8134,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "connections",
-      "sha256": "b82250fc2254294d7780cbd17ff726fb9affcebabcc8ba71d6c724ebb306c2f4",
+      "sha256": "821a8a9cdab1b3beff6b8e7f988cf8247e2cd0775f9c2e3b4ed4a118f31f3098",
       "exports": [
         "ContextCommandController"
       ],
@@ -10317,7 +10317,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "0d0c6ed2db69f75df4917b9103894dd1bdaac7c472d880c9e4f63209adcdd0d7",
+      "sha256": "4039dddbc2a542a8246b464045fcd6f2027a85787c09d15e2199572270adbf64",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -10872,7 +10872,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "693ba58744b5ea6e5c38b80d1b4b670ac80005130fdf9f4b8a8bd362bfd0b9c5",
+      "sha256": "930b23a2cd2cd8e67a2b75b8f94d0bdc188c46c8de2057a9b7bb77b71d29041d",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
@@ -14268,7 +14268,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "85d2449730bef7d02ef2e4985a84e3b2ae728bca7f2bd913578757adec3e4e3f",
+      "sha256": "0f8b2b1833f8b32da2709dcbddef9035ff6e1a2c59deadee5169bf119a06d9d6",
       "exports": [
         "xcshApiToolRenderer"
       ],

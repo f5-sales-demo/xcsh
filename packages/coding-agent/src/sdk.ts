@@ -2172,7 +2172,9 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 						currentStatus.activeContextSource !== lastEmittedContext?.source ||
 						currentOrigin !== lastEmittedContext?.origin;
 					const prefix = selectionChanged
-						? `[Context switched to ${currentStatus.activeContextSelector ?? currentName}]`
+						? currentStatus.activeContextScope
+							? `[Context switched to ${currentStatus.activeContextScope}]`
+							: "[F5 XC context switched]"
 						: `[F5 XC namespace changed to ${currentNamespace}]`;
 					void session.sendCustomMessage(
 						{
