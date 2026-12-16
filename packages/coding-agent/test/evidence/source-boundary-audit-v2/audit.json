@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "fc5275a21f4ea526fb81fe363d5a5e29986f14ee",
-  "fingerprint": "e98cc2ce07a4df69143a8eeab0dc5d447e13d60369ca3b970046e6d7b2ecd569",
+  "revision": "61a3a839ae909d561c2c5bc60ca62b7a82373768",
+  "fingerprint": "839626a9720320f45c1011f9c02f16251bda14b4995084a98e20b47becf50ec1",
   "counts": {
     "total": 262,
     "components": 113,
@@ -7795,7 +7795,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "11aedea08dbc7c4bf0a3847313149f3a166427e949ddb6c09f9de877f0c02e10",
+      "sha256": "6443a3677eb9d50aa6b49d6523923d79849257736a9de3aaeb3ee4032047876a",
       "exports": [
         "ToolExecutionComponent",
         "ToolExecutionHandle",
