@@ -1178,7 +1178,8 @@
         "assistantPosts": 0,
         "required": [],
         "apiTool": true,
-        "apiDetail": "http_loadbalancers"
+        "apiDetail": "http_loadbalancers",
+        "timeout": 300
       }
     ]
   },

@@ -760,6 +760,8 @@ def execute_case(
             "--no-focus",
             "--env",
             f"ZDOTDIR={root}",
+            "--env",
+            f"TMPDIR={directory}",
         )
     )["result"]["pane"]["pane_id"]
     results = []
@@ -843,7 +845,7 @@ def execute_case(
                         lambda offset=offset, prompt=prompt: bool(
                             turn(journal(sessions)[offset:], prompt)
                         ),
-                        180 if step.get("apiTool") else 60,
+                        step.get("timeout", 180 if step.get("apiTool") else 60),
                         "no settled logical outcome",
                     )
                 # Direct turns flush before exposing the final phase. The journal is
