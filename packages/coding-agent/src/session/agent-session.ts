@@ -4356,7 +4356,13 @@ export class AgentSession {
 			transcript.timestamp,
 		);
 		this.#emit({ type: "message_start", message: transcript });
-		settle();
+		try {
+			// A direct answer can complete the first turn without a provider message.
+			await this.sessionManager.ensureOnDisk();
+			await this.sessionManager.flush();
+		} finally {
+			settle();
+		}
 	}
 
 	async promptCustomMessage<T = unknown>(

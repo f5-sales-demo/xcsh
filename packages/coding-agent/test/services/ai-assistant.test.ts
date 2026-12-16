@@ -362,3 +362,22 @@ test("HTTP 200 with unknown fields, credential-like text or unsafe links yields 
 	expect(result.links).toEqual([]);
 	expect(result.followUps).toEqual(["What next?"]);
 });
+
+test("an ambiguous HTTP 200 dashboard filter ends carryover", async () => {
+	const f = fixture();
+	const conversation = new AIAssistantConversation();
+	await conversation.ask(f.context, question);
+	f.setResponse({
+		gen_dashboard_filter: {
+			summary: "This query is ambiguous and cannot be processed because it lacks the resource.",
+		},
+	});
+	const result = await conversation.ask(
+		f.context,
+		"Show blocked POST requests for load balancer example-lb in the last hour.",
+	);
+	expect(result.isError).toBe(true);
+	expect(formatAIAssistantResult(result)).toContain("try a more specific question");
+	await expect(conversation.ask(f.context, "What does that answer mean?")).rejects.toThrow("follow-up refer");
+	expect(f.calls).toHaveLength(2);
+});

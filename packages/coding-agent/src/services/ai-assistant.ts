@@ -188,7 +188,9 @@ function normalizeResponse(
 	const isError =
 		failed ||
 		!answer ||
-		/^(?:sorry\b|unfortunately\b|this query cannot be answered\b|invalid site name\b)/i.test(answer);
+		/^(?:sorry\b|unfortunately\b|this query cannot be answered\b|invalid site name\b|this query is ambiguous and cannot be processed\b)/i.test(
+			answer,
+		);
 	const actions = value?.actions ?? value?.suggested_actions;
 	const followUps = Array.isArray(envelope?.follow_up_queries)
 		? envelope.follow_up_queries.slice(0, 24).flatMap(item => {
