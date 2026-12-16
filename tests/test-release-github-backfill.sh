@@ -162,6 +162,8 @@ with (directory / "lock").open("a", encoding="utf-8") as lock:
         attempts_file.write_text(f"{attempt}\n", encoding="utf-8")
         active_file.write_text(f"{active + 1}\n", encoding="utf-8")
         peak_file.write_text(f"{max(peak, active + 1)}\n", encoding="utf-8")
+        with (directory / "events").open("a", encoding="utf-8") as events:
+            events.write(f"upload-start\t{name}\t{attempt}\n")
         print(attempt)
     elif operation == "finish":
         name, result = arguments
