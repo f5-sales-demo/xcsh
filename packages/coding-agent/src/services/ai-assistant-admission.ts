@@ -106,7 +106,12 @@ export function admitAIAssistantQuestion(
 	let question = delegation ? text.slice(delegation[0].length).trim() : text;
 	if (!question)
 		return explicit ? clarify("What question would you like to ask the F5 XC AI Assistant?") : { kind: "other" };
-	if (/^[!/$]/.test(question) && !explicit) return { kind: "other" };
+	if (
+		!explicit &&
+		(/^[!/$]/.test(question) || /\b(?:use|call|run)\s+(?:the\s+)?(?:built-in\s+)?`?xcsh_api\b/i.test(question))
+	) {
+		return { kind: "other" };
+	}
 	const comparison = delegation ? question.match(COMPARISON) : null;
 	const synthesis = comparison?.[1]?.trim();
 	if (comparison) question = question.slice(0, comparison.index).trim();

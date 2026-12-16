@@ -17,7 +17,7 @@ import {
 	currentContextExecution,
 	runWithContextExecution,
 } from "../services/context-execution";
-import { resolveWhoamiPath, WHOAMI_NAMESPACE_GUIDANCE } from "../services/xcsh-api-paths";
+import { resolveWhoamiPath, WHOAMI_NAMESPACE_GUIDANCE, xcshTelemetryKind } from "../services/xcsh-api-paths";
 import { ContextError } from "../services/xcsh-context";
 import { assertDelegatedRequest, delegatedFetch, validateDelegatedNamespaces } from "../services/xcsh-delegated-access";
 import {
@@ -1001,7 +1001,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		};
 	}
 
-	#statusGuidance(status: number): string | null {
+	#statusGuidance(status: number, path: string, readOnly: boolean): string | null {
 		const ctx = this.#contextEnv.getContextName();
 		const ctxHint = ctx ? ` (context: \`${ctx}\`)` : "";
 		switch (status) {
@@ -1010,10 +1010,12 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			case 403:
 				return `Access denied${ctxHint}. The API token may lack the required role or permission for this operation. Check the token's role assignments in the F5 XC console.`;
 			case 404: {
-				const ns = this.#contextEnv.get("XCSH_NAMESPACE") ?? "default";
-				return `Resource not found in namespace \`${ns}\`${ctxHint}. Verify the resource name, or use POST to create it.`;
+				const namespace = xcshPathNamespace(path);
+				const location = namespace ? ` in namespace \`${namespace}\`` : "";
+				return `Endpoint or resource not found${location}${ctxHint}. Verify the API path and resource name.`;
 			}
 			case 409:
+				if (readOnly) return "Check the query parameters and retry with a valid request.";
 				return `Resource already exists${ctxHint}. Use PUT to replace the existing resource, or DELETE it first before creating a new one.`;
 			case 400:
 				return `Bad request${ctxHint}. Check the payload for missing required fields or invalid values.`;
@@ -1036,10 +1038,11 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			const resolvedPath = result.details?.resolvedPath;
 			if (
 				scope &&
-				params.method === "GET" &&
-				(result.details?.batchOutcomes ||
-					resolvedPath?.startsWith("/api/config/namespaces/") ||
-					resolvedPath?.startsWith("/api/web/namespaces"))
+				((resolvedPath && xcshTelemetryKind(params.method, resolvedPath)) ||
+					(params.method === "GET" &&
+						(result.details?.batchOutcomes ||
+							resolvedPath?.startsWith("/api/config/namespaces/") ||
+							resolvedPath?.startsWith("/api/web/namespaces"))))
 			) {
 				const outcomes = result.details?.batchOutcomes?.map(({ path, status, counts, morePages }) => {
 					const totals = counts
@@ -1175,6 +1178,11 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		const effectivePaths = params.paths?.filter(p => p.trim().length > 0);
 		const requestPaths = effectivePaths?.length ? effectivePaths : params.path ? [params.path] : [];
 		const resolvePath = (path: string) => this.#contextEnv.resolvePath(path, params.params);
+		if (requestPaths.some(path => /^xcsh:\/\//i.test(path.trim()))) {
+			return this.#errorResult(
+				"Open xcsh:// catalog URLs with the read tool. Pass a documented /api/ endpoint to xcsh_api.",
+			);
+		}
 		if (requestPaths.some(path => isScimPath(path) || isScimPath(resolvePath(path))))
 			return this.#errorResult(
 				'SCIM reads require `auth: "scim"` and a dedicated credential from `xcsh context scim`.',
@@ -1301,6 +1309,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		}
 		const url = `${apiBase}${resolvedPath}`;
 		const resolvedDisplayPath = xcshDisplayPath(resolvedPath);
+		const telemetry = xcshTelemetryKind(params.method, resolvedDisplayPath);
 		const scope = xcshRequestScope(captureContextExecution(this.session.settings), [resolvedPath]);
 		const requestId = crypto.randomUUID();
 		const headers: Record<string, string> = {
@@ -1416,7 +1425,11 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				resolvedPayload,
 			};
 
-			const guidance = this.#statusGuidance(response.status);
+			const guidance = this.#statusGuidance(
+				response.status,
+				resolvedDisplayPath,
+				params.method === "GET" || !!telemetry,
+			);
 			if (guidance) {
 				if (
 					params.method === "PUT" &&
@@ -1436,7 +1449,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				return this.#errorResult(`${statusLine}\n\n${bodyText}\n\n${errorCodePrefix}${guidance}`, detail);
 			}
 			// Mutation stop signals + cache invalidation: reduce post-mutation verification GETs
-			if (response.status >= 200 && response.status < 300 && params.method !== "GET") {
+			if (response.ok && params.method !== "GET" && !telemetry) {
 				// Invalidate batch cache so subsequent namespace queries reflect the mutation
 				const nsMatch = resolvedPath.match(/\/api\/config\/namespaces\/([^/]+)\//);
 				if (nsMatch?.[1]) {
@@ -1482,8 +1495,9 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			}
 
 			const itemCountSummary = itemCount === undefined ? "" : `\n\nItem count: ${itemCount}`;
+			const querySummary = telemetry && response.ok ? "\n\nQuery completed." : "";
 			return {
-				content: [{ type: "text", text: `${statusLine}\n\n${bodyText}${itemCountSummary}` }],
+				content: [{ type: "text", text: `${statusLine}\n\n${bodyText}${itemCountSummary}${querySummary}` }],
 				details: detail,
 				isError: response.status >= 400 || undefined,
 			};
@@ -1499,6 +1513,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				contextName,
 				resolvedPath: resolvedDisplayPath,
 				scope,
+				resolvedPayload,
 			};
 			const ctxLabel = contextName ? ` (context: \`${contextName}\`)` : "";
 			if (err instanceof Error && err.name === "AbortError") {
