@@ -11,6 +11,7 @@ import {
 	readAuditConfiguration,
 	type TlsAuditReport,
 } from "../src/services/tls-audit";
+import { summarizeTlsAudit } from "../src/services/tls-audit-summary";
 import {
 	clarifyTlsAuditTarget,
 	resumesTlsListenerSelection,
@@ -304,7 +305,7 @@ test("renders complete saved audit decisions and technical expansion across F5 R
 		"2001:db8::1",
 		"2001:db8::2",
 		"X25519MLKEM768",
-		"mTLS rejection",
+		"rejection",
 		"client unsupported",
 		"timeout",
 		"server rejected",
@@ -368,6 +369,49 @@ test("renders complete saved audit decisions and technical expansion across F5 R
 		expect(configOnly).toContain("XC configuration");
 		expect(configOnly).not.toMatch(/Client to listener|Direct origin/);
 	}
+});
+
+test("keeps sampled group selection separate from anonymous acceptance on an mTLS listener", () => {
+	const unconfirmed = {
+		offer: "X25519MLKEM768",
+		status: "negotiated",
+		protocol: "TLSv1.3",
+		group: "X25519MLKEM768",
+		clientCertificate: "requested",
+		certificateRequested: true,
+	};
+	const rejected = { ...unconfirmed, offer: "Modern", status: "rejected", clientCertificate: "required" };
+	const present = (...handshakes: (typeof unconfirmed)[]) =>
+		summarizeTlsAudit({
+			schemaVersion: 1,
+			live: [
+				{
+					scope: "Client to listener",
+					target: "mtls.test",
+					coverage: "observed",
+					resolved: 1,
+					addresses: [{ address: "192.0.2.1", client: "fixture", handshakes }],
+					gaps: [],
+				},
+			],
+			findings: [],
+			references: [],
+		});
+	const rejectedAudit = present(rejected, unconfirmed, { ...rejected, offer: "TLS 1.3" });
+	expect(rejectedAudit.headline).toContain("Hybrid PQC selected before mTLS rejection");
+	expect(rejectedAudit.listener?.addresses[0]?.values).toMatchObject({
+		PQC: "X25519MLKEM768 selected before mTLS rejection",
+		"TLS versions": expect.stringContaining("1.3 client certificate required"),
+		mTLS: "Anonymous connection rejected",
+	});
+	const unconfirmedAudit = present(unconfirmed);
+	expect(unconfirmedAudit.headline).toContain("Hybrid PQC selected · anonymous acceptance unverified");
+	expect(unconfirmedAudit.listener?.addresses[0]?.values["TLS versions"]).toContain(
+		"1.3 anonymous acceptance unverified",
+	);
+	expect(present({ ...unconfirmed, clientCertificate: "anonymous accepted" }).headline).toContain(
+		"Hybrid PQC negotiated",
+	);
 });
 
 test("treats provider-supplied blank optional arguments as omitted", async () => {

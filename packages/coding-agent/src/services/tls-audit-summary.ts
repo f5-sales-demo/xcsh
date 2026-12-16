@@ -14,18 +14,33 @@ const versions = [
 	["1.0", "TLSv1"],
 ] as const;
 
+function anonymousHandshakeAccepted(row: TlsAuditHandshake): boolean {
+	return (
+		row.status === "negotiated" &&
+		row.clientCertificate !== "required" &&
+		(!row.certificateRequested || row.clientCertificate === "anonymous accepted")
+	);
+}
+
 function handshakeStatus(row?: TlsAuditHandshake): string {
 	if (!row) return "unverified";
 	if (row.clientCertificate === "required") return "client certificate required";
 	if (row.status === "rejected")
 		return row.certificateRequested ? "rejected after certificate request" : "server rejected";
-	if (row.status === "negotiated") return "accepted";
+	if (row.status === "negotiated")
+		return anonymousHandshakeAccepted(row) ? "accepted" : "anonymous acceptance unverified";
 	return row.status;
 }
 
 function protocolStatus(handshakes: TlsAuditHandshake[], version: string, protocol: string): string {
-	if (handshakes.some(row => row.status === "negotiated" && row.protocol === protocol)) return "accepted";
-	return handshakeStatus(handshakes.find(row => row.offer === `TLS ${version}`));
+	const observed = handshakes.filter(row => row.protocol === protocol);
+	if (observed.some(anonymousHandshakeAccepted)) return "accepted";
+	const versionOffer = handshakes.find(row => row.offer === `TLS ${version}`);
+	return handshakeStatus(
+		observed.find(row => row.clientCertificate === "required") ??
+			versionOffer ??
+			observed.find(row => row.status === "negotiated"),
+	);
 }
 
 function certificateStatus({ certificate }: TlsAddressAudit): string {
@@ -54,6 +69,8 @@ function clientCertificateStatus(modern?: TlsAuditHandshake): string {
 
 function summarizeLive(audit: LiveAudit, checks: TlsAuditReport["checks"]) {
 	const pqc = classifyPqc(audit);
+	let completedHybrid = false;
+	let rejectedHybrid = false;
 	const addresses = audit.addresses.map((address, index) => {
 		const sample = pqc.samples[index]!;
 		const { handshakes, headers } = address;
@@ -64,11 +81,18 @@ function summarizeLive(audit: LiveAudit, checks: TlsAuditReport["checks"]) {
 				: (handshakes.find(
 						row => row.clientCertificate === "required" || row.clientCertificate === "anonymous accepted",
 					) ?? modern);
-		const keys = sample.groups.map(group =>
-			handshakes.some(row => row.group === group && row.status === "negotiated")
-				? group
-				: `${group} selected before mTLS rejection`,
-		);
+		const keys = sample.groups.map(group => {
+			const offers = handshakes.filter(row => row.group === group);
+			if (offers.some(anonymousHandshakeAccepted)) {
+				completedHybrid = true;
+				return group;
+			}
+			if (offers.some(row => row.clientCertificate === "required")) {
+				rejectedHybrid = true;
+				return `${group} selected before mTLS rejection`;
+			}
+			return `${group} selected · anonymous acceptance unverified`;
+		});
 		const inconclusive = handshakes.filter(
 			row => !["negotiated", "rejected"].includes(row.status) && !/^SSL [23]\.0$/.test(row.offer),
 		);
@@ -111,18 +135,15 @@ function summarizeLive(audit: LiveAudit, checks: TlsAuditReport["checks"]) {
 			`${unsampled} resolved address${unsampled === 1 ? "" : "es"} unsampled${limited ? " (sampling limit)" : ""}.`,
 		);
 	const target = /:\d+$/.test(audit.target) ? audit.target : `${audit.target}:443`;
-	const completed = audit.addresses.some(({ handshakes }, index) =>
-		handshakes.some(
-			row => row.status === "negotiated" && row.group && pqc.samples[index]?.groups.includes(row.group),
-		),
-	);
 	const pqcHeadline =
 		pqc.hybrid && pqc.absent
 			? "Mixed hybrid PQC results"
 			: pqc.hybrid
-				? completed
+				? completedHybrid
 					? "Hybrid PQC negotiated"
-					: "Hybrid PQC selected before mTLS rejection"
+					: rejectedHybrid
+						? "Hybrid PQC selected before mTLS rejection"
+						: "Hybrid PQC selected · anonymous acceptance unverified"
 				: pqc.absent
 					? "Hybrid PQC not observed"
 					: "Hybrid PQC unverified";
