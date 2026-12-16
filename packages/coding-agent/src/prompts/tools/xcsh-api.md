@@ -9,18 +9,17 @@ For "my WAF policies", GET `/api/config/namespaces/{namespace}/app_firewalls` wi
 
 An explicit creator for this tenant takes precedence. Use `expandDiscovery: false` and exact creator matches. Follow documented pagination and fetch details for missing creator metadata. Report access, pagination and attribution gaps.
 
-Read `xcsh://api-catalog/?resource={resource_name}&compact=true` with the read tool when you need an operation/schema. Pass the documented `/api/…` path to `xcsh_api`.
+Use `read` for `xcsh://api-catalog/?resource={resource_name}&compact=true` schemas. Give `xcsh_api` documented `/api/…` paths.
 
-For scoped telemetry, the following operations use `/api/data/namespaces/{namespace}/`. Use the requested namespace in the path and keep explicit telemetry windows in UTC.
+Telemetry uses the requested namespace in `/api/data/namespaces/{namespace}/` and UTC.
 
-- **Security events and incidents** — POST `app_security/events` or `app_security/incidents` with `start_time`, `end_time`, `limit`, and optional `query`. The matcher format is `{vh_name="application-name"}`. These are read-only queries. Use `{sec_event_type="waf_sec_event"}` for WAF events.
-- **Access and suspicious-user logs** — POST `access_logs` or `app_security/suspicious_user_logs` with the same time, limit, and query fields. The `logs` records may be JSON-encoded strings.
-- **Aggregations** — POST the corresponding route with `/aggregation`, the time window, and the requested named `aggs` object. Read the response's bucket counts and `total_hits` separately.
-- **Pagination** — For events, incidents, and logs, request `search_after: true` and use returned `last_sort_values` as `sort_values` for the next page. A `scroll_id` belongs to the documented `/scroll` operation. Keep continuation values out of the reply.
-- **Security-event counts** — POST `app_security/metrics` with `start_time`, `end_time`, `step` (for example `"3600s"`), and `group_by` (for example `["SEC_EVENT_TYPE"]`). Use the actual response `step`.
-- **Alert history and DNS health** — GET `alerts/history?start_time=…&end_time=…` or GET `dns_load_balancers/health_status`. Alert history may encode each result as a JSON group with a nested `alerts` list. Use each alert’s `startsAt`, labels, and status.
+- Read-only POST `app_security/events`, `app_security/incidents`, `access_logs`, or `app_security/suspicious_user_logs` with `start_time`, `end_time`, `limit`, and optional `query` `{vh_name="app"}` or `{sec_event_type="waf_sec_event"}`. Logs may be JSON strings.
+- POST the route's `/aggregation` with the window and named `aggs`.
+- Page with `search_after: true` and `sort_values: last_sort_values`. Use `scroll_id` with the documented `/scroll`. Omit continuation values in replies.
+- POST `app_security/metrics` with the window, `step` (e.g. `"3600s"`) and `group_by` (e.g. `["SEC_EVENT_TYPE"]`). Use the response's `step`.
+- GET `alerts/history?start_time=…&end_time=…` or `dns_load_balancers/health_status`. Alert history may contain JSON groups with nested `alerts`. Use each alert's `startsAt`, labels and status.
 
-Separate the number of returned records from `total_hits`. Report missing fields and failed calls explicitly.
+Report returned records, bucket counts, `total_hits`, missing fields, and failed calls separately.
 **List**: `{"items": […], "errors": []}` with names, namespaces and UIDs.
 **Single resource**: `{"metadata": {…}, "system_metadata": {…}, "spec": {…}}`.
 **Mutation**: Create/update returns the resource. Delete returns `{}`.
