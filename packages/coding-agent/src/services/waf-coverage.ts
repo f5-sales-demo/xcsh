@@ -14,6 +14,7 @@ export interface CoverageRow {
 	name: string;
 	status: string;
 	evidence: string[];
+	policyReasons?: string[];
 	verifiedSites?: string[];
 }
 export interface CoverageReport {
@@ -285,9 +286,11 @@ export async function prepareApplicationAssessment(
 			const evidence: string[] = [];
 			const verifiedSites: string[] = [];
 			const statuses: string[] = [];
-			const record = (where: string, outcome: Assessment) => {
+			const reasons = new Set<string>();
+			const record = (where: string, outcome: Assessment, diagnostic?: string) => {
 				statuses.push(outcome.status);
-				evidence.push(`${where} · ${outcome.status} · ${outcome.reason}`);
+				reasons.add(outcome.reason);
+				evidence.push(`${where} · ${outcome.status} · ${diagnostic ?? outcome.reason}`);
 			};
 			try {
 				if (app.item.disabled === true) throw Error("Application disabled");
@@ -365,7 +368,7 @@ export async function prepareApplicationAssessment(
 							record(key, result);
 						}
 					} catch (err) {
-						record(route, { status: UNKNOWN, reason: failure(err) });
+						record(route, { status: UNKNOWN, reason: "WAF policy evidence unavailable" }, failure(err));
 					}
 				};
 				await evaluate("Default", cfg, cfg);
@@ -397,7 +400,7 @@ export async function prepareApplicationAssessment(
 							for (const [j, rule] of routeSpec.routes.entries())
 								await routeScope(`${label}.${j + 1}`, object(rule), String(object(ref).namespace || ns));
 						} catch (err) {
-							record(label, { status: UNKNOWN, reason: failure(err) });
+							record(label, { status: UNKNOWN, reason: "Route configuration unavailable" }, failure(err));
 						}
 					} else if (route.simple_route)
 						await routeScope(label, object(object(route.simple_route).advanced_options));
@@ -405,9 +408,23 @@ export async function prepareApplicationAssessment(
 					else record(label, { status: UNKNOWN, reason: "unrecognized route" });
 				}
 			} catch (err) {
-				record(app.name, { status: UNKNOWN, reason: failure(err) });
+				record(
+					app.name,
+					{
+						status: UNKNOWN,
+						reason: app.item.disabled === true ? "Application disabled" : "Application configuration unavailable",
+					},
+					failure(err),
+				);
 			}
-			return { kind: app.kind, name: app.name, status: aggregate(statuses), evidence, verifiedSites };
+			return {
+				kind: app.kind,
+				name: app.name,
+				status: aggregate(statuses),
+				evidence,
+				policyReasons: [...reasons],
+				verifiedSites,
+			};
 		};
 		const { results } = await mapWithConcurrencyLimit([...applications.values()], 4, assess, signal);
 		signal?.throwIfAborted();
