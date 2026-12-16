@@ -113,6 +113,22 @@ class ContainerWorkflowContractTests(unittest.TestCase):
             block = workflow.split(step, 1)[1].split("      - name:", 1)[0]
             self.assertIn("GH_TOKEN: ${{ github.token }}", block)
 
+    def test_linked_issue_job_uses_hosted_route(self) -> None:
+        runner = (ROOT / "scripts/tdd-docker.sh").read_text(encoding="utf-8")
+        workflow = (ROOT / ".github/workflows/super-linter.yml").read_text(
+            encoding="utf-8"
+        )
+        linked_issue = job_block(workflow, "linked-issue", "lint")
+        expected_route = (
+            "github.repository == 'f5-sales-demo/xcsh' && "
+            "'ubuntu-latest' || 'managed-socketless'"
+        )
+        self.assertIn(
+            "assert_job_route .github/workflows/super-linter.yml linked-issue", runner
+        )
+        self.assertIn(expected_route, runner)
+        self.assertIn(f"runs-on: ${{{{ {expected_route} }}}}", linked_issue)
+
     def test_build_time_discovery_uses_ephemeral_token_mount(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
         dockerfile = (ROOT / "Dockerfile.alpine").read_text(encoding="utf-8")
