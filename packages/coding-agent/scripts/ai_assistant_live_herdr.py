@@ -843,7 +843,7 @@ def execute_case(
                         lambda offset=offset, prompt=prompt: bool(
                             turn(journal(sessions)[offset:], prompt)
                         ),
-                        60,
+                        180 if step.get("apiTool") else 60,
                         "no settled logical outcome",
                     )
                 # Direct turns flush before exposing the final phase. The journal is
