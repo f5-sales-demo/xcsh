@@ -13,7 +13,11 @@ import {
 	type TlsFinding,
 } from "../services/tls-audit";
 import { summarizeTlsAudit } from "../services/tls-audit-summary";
-import { clarifyTlsAuditTarget } from "../services/tls-audit-target";
+import {
+	clarifyTlsAuditTarget,
+	resumesTlsListenerSelection,
+	tlsListenerSelectionQuestion,
+} from "../services/tls-audit-target";
 import { assertDelegatedRequest } from "../services/xcsh-delegated-access";
 import type { ToolSession } from "./index";
 
@@ -280,7 +284,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 	readonly name = TLS_AUDIT_NAME;
 	readonly label = TLS_AUDIT_TITLE;
 	readonly description =
-		"Read-only TLS, PQC (post-quantum key agreement / ML-KEM), certificate trust, HSTS, and mTLS audit. Use when the user asks about observed HTTPS behavior or named XC HTTP load balancer TLS configuration. A statement naming or comparing resources only establishes context. Use an explicit HTTPS URL or DNS name from the current user turn before conversational references. Reuse one user-established target on the active branch for a clear follow-up. Ask one focused question if the target is missing, multiple targets are possible, or the XC context changed and a prior load balancer reference is ambiguous. Use verifyListener for live questions about a named client-facing XC listener without an explicit endpoint. Direct-origin probes require a separately supplied HTTPS URL. If the result asks for a hostname, relay the question and wait. Answer from the measured evidence and keep live listener, configuration, direct origin and actual XC-to-origin behavior distinct.";
+		"Read-only TLS, PQC (post-quantum key agreement / ML-KEM), certificate trust, HSTS, and mTLS audit. Use when the user asks about observed HTTPS behavior or named XC HTTP load balancer TLS configuration. A statement naming or comparing resources only establishes context. Use an explicit HTTPS URL or DNS name from the current user turn before conversational references. Reuse one user-established target on the active branch for a clear follow-up. Ask one focused question if the target is missing, multiple targets are possible, or the XC context changed and a prior load balancer reference is ambiguous. Set verifyListener for live client-facing PQC questions about a named XC load balancer, including when its policy is known. For XC-to-origin questions, use configuration and an explicit origin URL if supplied. If asked to choose a hostname, relay the question and wait for the selected endpoint. Answer from the measured evidence and keep live listener, configuration, direct origin and actual XC-to-origin behavior distinct.";
 	readonly parameters = schema;
 	readonly presentation = tlsAuditPresentation;
 
@@ -295,11 +299,24 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 		// Some providers fill omitted optional string arguments with an empty string.
 		const endpointValue = args.endpoint?.trim();
 		const originValue = args.originEndpoint?.trim();
-		const loadBalancer = args.loadBalancer?.trim() || undefined;
-		const requestedNamespace = loadBalancer ? args.namespace?.trim() || undefined : undefined;
-		const endpoint = endpointValue ? parseAuditEndpoint(endpointValue) : undefined;
+		const requestedLoadBalancer = args.loadBalancer?.trim() || undefined;
+		const suppliedEndpoint = endpointValue ? parseAuditEndpoint(endpointValue) : undefined;
 		if (originValue && !/^https:\/\//i.test(originValue)) throw new Error("Supply an explicit HTTPS origin URL.");
 		const origin = originValue ? parseAuditEndpoint(originValue) : undefined;
+		const question = this.session.getActiveHumanQuestion?.()?.trim();
+		const branch = question ? (this.session.getSessionManager?.().getBranch() ?? []) : [];
+		// An explicit origin takes precedence when the model also passes it as the listener.
+		const endpoint =
+			question && origin && origin.authority === suppliedEndpoint?.authority ? undefined : suppliedEndpoint;
+		const selectedListener =
+			question &&
+			endpoint &&
+			!origin &&
+			requestedLoadBalancer &&
+			resumesTlsListenerSelection(question, branch, endpoint, requestedLoadBalancer);
+		const loadBalancer = selectedListener ? undefined : requestedLoadBalancer;
+		const requestedNamespace = loadBalancer ? args.namespace?.trim() || undefined : undefined;
+		const verifyListener = !selectedListener && args.verifyListener;
 		const report: TlsAuditReport = {
 			schemaVersion: 1,
 			live: [],
@@ -307,9 +324,8 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 			references,
 			checks: { headers: args.headers, mtls: args.mtls },
 		};
-		const question = this.session.getActiveHumanQuestion?.();
-		if (question?.trim()) {
-			report.clarification = clarifyTlsAuditTarget(question, this.session.getSessionManager?.().getBranch() ?? [], {
+		if (question) {
+			report.clarification = clarifyTlsAuditTarget(question, branch, {
 				endpoint,
 				origin,
 				loadBalancer,
@@ -325,9 +341,8 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 		if (!endpoint && !loadBalancer && !origin)
 			throw new Error("Supply an HTTPS URL, DNS name, or an XC HTTP load balancer.");
 		if (loadBalancer && !resourceName(loadBalancer)) throw new Error("Supply a valid XC load balancer name.");
-		if (args.verifyListener && !loadBalancer)
-			throw new Error("Listener verification requires a named XC load balancer.");
-		if (args.headers && !endpoint && !origin && !args.verifyListener)
+		if (verifyListener && !loadBalancer) throw new Error("Listener verification requires a named XC load balancer.");
+		if (args.headers && !endpoint && !origin && !verifyListener)
 			throw new Error("The header check requires an HTTPS endpoint or configured listener verification.");
 		const deadline = AbortSignal.timeout(35_000);
 		const active = signal ? AbortSignal.any([signal, deadline]) : deadline;
@@ -363,7 +378,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 			return readAuditConfiguration(client, namespace, loadBalancer, active);
 		};
 		const [lives, configuration] = await Promise.all([Promise.all(liveTasks), configTask()]);
-		if (args.verifyListener && !endpoint) {
+		if (verifyListener && !endpoint) {
 			if (configuration?.configuredEndpoint) {
 				lives.unshift(
 					await auditEndpoint(
@@ -375,8 +390,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 					),
 				);
 			} else {
-				report.clarification =
-					"Which concrete HTTPS URL or DNS name and port should I verify for this load balancer?";
+				report.clarification = tlsListenerSelectionQuestion;
 			}
 		}
 		report.live = lives;

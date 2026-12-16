@@ -13,7 +13,11 @@ import {
 } from "../src/services/tls-audit";
 
 import { summarizeTlsAudit } from "../src/services/tls-audit-summary";
-import { clarifyTlsAuditTarget } from "../src/services/tls-audit-target";
+import {
+	clarifyTlsAuditTarget,
+	resumesTlsListenerSelection,
+	tlsListenerSelectionQuestion,
+} from "../src/services/tls-audit-target";
 import { SessionManager } from "../src/session/session-manager";
 import type { ToolSession } from "../src/tools";
 import { TlsAuditTool, tlsAuditPresentation } from "../src/tools/tls-audit";
@@ -389,6 +393,37 @@ describe("human TLS target binding", () => {
 		expect(invented.details?.live).toEqual([]);
 		expect(invented.details?.configuration).toBeUndefined();
 		expect(invented.details?.clarification).toContain("Which");
+	});
+
+	test("binds a requested listener selection without carrying the earlier configuration scope", () => {
+		const manager = SessionManager.inMemory();
+		record(manager, "Is shop PQC-ready?");
+		manager.appendMessage({
+			role: "toolResult",
+			toolCallId: "audit",
+			toolName: "tls_audit",
+			content: [{ type: "text", text: tlsListenerSelectionQuestion }],
+			details: {
+				schemaVersion: 1,
+				clarification: tlsListenerSelectionQuestion,
+				configuration: { target: "apps/shop" },
+			},
+			isError: false,
+			timestamp: 0,
+		});
+		const question = "Verify shop.example.test:8443.";
+		record(manager, question);
+		const endpoint = parseAuditEndpoint("https://shop.example.test:8443");
+		expect(resumesTlsListenerSelection(question, manager.getBranch(), endpoint, "shop")).toBe(true);
+		expect(resumesTlsListenerSelection(question, manager.getBranch(), endpoint, "payments")).toBe(false);
+		expect(resumesTlsListenerSelection("Verify payments.example.test.", manager.getBranch(), endpoint, "shop")).toBe(
+			false,
+		);
+		const both = "Read the config for shop and verify shop.example.test:8443.";
+		expect(resumesTlsListenerSelection(both, manager.getBranch(), endpoint, "shop")).toBe(false);
+		record(manager, "What are certificates?");
+		record(manager, question);
+		expect(resumesTlsListenerSelection(question, manager.getBranch(), endpoint, "shop")).toBe(false);
 	});
 
 	test("requires a direct origin to occur as an explicit URL in the current turn", () => {

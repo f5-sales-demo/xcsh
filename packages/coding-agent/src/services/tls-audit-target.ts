@@ -1,5 +1,8 @@
 import type { ContextChangeEntry, SessionEntry } from "../session/session-manager";
-import { type Endpoint, parseAuditEndpoint } from "./tls-audit";
+import { type Endpoint, parseAuditEndpoint, type TlsAuditReport } from "./tls-audit";
+
+export const tlsListenerSelectionQuestion =
+	"Which concrete HTTPS URL or DNS name and port should I verify for this load balancer?";
 
 const chooseTarget = "Which HTTPS URL, DNS name, or XC load balancer should I audit?";
 const chooseLoadBalancer = "Which XC load balancer should I audit?";
@@ -73,6 +76,42 @@ function sameContext(initial: ContextChangeEntry, later: ContextChangeEntry): bo
 	);
 }
 
+function userText(entry: SessionEntry): string | undefined {
+	if (entry.type !== "message" || entry.message.role !== "user") return;
+	if (entry.message.attribution && entry.message.attribution !== "user") return;
+	const content = entry.message.content;
+	return typeof content === "string"
+		? content
+		: content.flatMap(item => (item.type === "text" ? [item.text] : [])).join("\n");
+}
+
+/** A reply to a configured hostname choice authorizes a probe of the selected listener. */
+export function resumesTlsListenerSelection(
+	question: string,
+	branch: readonly SessionEntry[],
+	endpoint: Endpoint,
+	loadBalancer: string,
+): boolean {
+	const hosts = endpointsIn(question);
+	if (hosts.size !== 1 || !hosts.has(endpoint.authority) || mentions(question, loadBalancer)) return false;
+	const current = branch.findLastIndex(entry => userText(entry)?.trim() === question.trim());
+	for (let index = (current < 0 ? branch.length : current) - 1; index >= 0; index--) {
+		const entry = branch[index]!;
+		if (userText(entry) !== undefined) break;
+		if (entry.type !== "message" || entry.message.role !== "toolResult" || entry.message.toolName !== "tls_audit")
+			continue;
+		const report = entry.message.details as TlsAuditReport | undefined;
+		const target = report?.configuration?.target;
+		return (
+			!entry.message.isError &&
+			report?.schemaVersion === 1 &&
+			report.clarification === tlsListenerSelectionQuestion &&
+			(target === loadBalancer || target?.endsWith(`/${loadBalancer}`) === true)
+		);
+	}
+	return false;
+}
+
 /** Validate model-selected arguments against human-authored turns on the selected branch. */
 export function clarifyTlsAuditTarget(
 	question: string,
@@ -104,14 +143,8 @@ export function clarifyTlsAuditTarget(
 	let context: ContextChangeEntry | undefined;
 	for (const [index, entry] of branch.entries()) {
 		if (entry.type === "context_change") context = entry;
-		if (entry.type !== "message" || entry.message.role !== "user") continue;
-		if (entry.message.attribution && entry.message.attribution !== "user") continue;
-		const content = entry.message.content;
-		const text =
-			typeof content === "string"
-				? content
-				: content.flatMap(item => (item.type === "text" ? [item.text] : [])).join("\n");
-		history.push({ text, context, index });
+		const text = userText(entry);
+		if (text !== undefined) history.push({ text, context, index });
 	}
 	if (history.at(-1)?.text.trim() === question.trim()) history.pop();
 
