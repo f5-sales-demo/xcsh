@@ -2,11 +2,26 @@ import { HerdrClient } from "../herdr/client";
 import { HerdrInteractionBridge } from "../herdr/interactions";
 import {
 	AI_ASSISTANT_TRANSCRIPT_TYPE,
+	type AIAssistantConversation,
 	type AIAssistantQuestion,
+	type AIAssistantWireTrace,
+	aiAssistantScopeKey,
+	assistantEvidenceHash,
 	formatAIAssistantResult,
 	getAIAssistantConversation,
+	matchesAIAssistantScope,
 } from "../services/ai-assistant";
-import { type AIAssistantFamily, admitAIAssistantQuestion } from "../services/ai-assistant-admission";
+import {
+	type AIAssistantAdmission,
+	type AIAssistantFamily,
+	admitAIAssistantQuestion,
+} from "../services/ai-assistant-admission";
+import {
+	AI_ASSISTANT_OPERATION_PROMPT,
+	assertAIAssistantOperationScope,
+	prepareAIAssistantOperation,
+	runAIAssistantOperation,
+} from "../services/ai-assistant-operations";
 import {
 	type ContextExecutionSnapshot,
 	captureContextExecution,
@@ -14,6 +29,7 @@ import {
 	currentContextExecution,
 	runWithContextExecution,
 } from "../services/context-execution";
+import type { ContextService } from "../services/xcsh-context";
 import { coordinateSessionTitle } from "../utils/title-generator";
 import { resolveAnthropicSessionControls } from "./anthropic-controls";
 /**
@@ -4081,9 +4097,11 @@ export class AgentSession {
 	): Promise<void> {
 		if (!reviewed && !assistantEvidence && !options?.synthetic && (options?.attribution ?? "user") === "user") {
 			const humanText = options?.userTaskText ?? text;
-			const admitted = admitAIAssistantQuestion(humanText, {
-				attachments: !!(options?.images?.length || options?.responseMedia?.length),
-			});
+			const attachments = !!(options?.images?.length || options?.responseMedia?.length);
+			let admitted = admitAIAssistantQuestion(humanText, { attachments });
+			const prior = getAIAssistantConversation(this.sessionManager).operationReference;
+			if (!attachments && prior && admitted.kind === "ask" && admitted.family === "follow-up")
+				admitted = { kind: "live", question: admitted.question };
 			if (admitted.kind !== "other") return this.#runAIAssistant(humanText, admitted, options);
 			if (this.#assistantRequest) throw new AgentBusyError();
 			this.endAIAssistantCarryover();
@@ -4233,13 +4251,183 @@ export class AgentSession {
 
 	/** The slash command shares admission and transcript handling with ordinary chat. */
 	async promptAIAssistant(question: string, attachments = false): Promise<void> {
-		const admission = admitAIAssistantQuestion(question, { explicit: true, attachments });
+		let admission = admitAIAssistantQuestion(question, { explicit: true, attachments });
+		if (
+			admission.kind === "ask" &&
+			admission.family === "follow-up" &&
+			getAIAssistantConversation(this.sessionManager).operationReference
+		)
+			admission = { kind: "live", question: admission.question };
 		if (admission.kind !== "other") await this.#runAIAssistant(question, admission);
+	}
+
+	async #resolveLiveAIAssistant(
+		context: ContextService,
+		conversation: AIAssistantConversation,
+		question: string,
+		signal: AbortSignal,
+		trace: {
+			requests: AIAssistantWireTrace[];
+			operation?: string;
+			planner?: string;
+			choices?: number;
+			requestIdHash?: string;
+		},
+	): Promise<{ answer: string; failed: boolean }> {
+		const status = context.getStatus();
+		const key = aiAssistantScopeKey(status);
+		const scope = { tenant: status.activeContextTenant!, namespace: status.activeContextNamespace! };
+		const checkScope = () => {
+			if (!matchesAIAssistantScope(context, key))
+				throw new Error("The AI Assistant conversation or context changed. Ask again in the current context.");
+			if (signal.aborted) throw new Error("AI Assistant operation cancelled.");
+		};
+		conversation.syncContext(status);
+		assertAIAssistantOperationScope(question, scope);
+		const prior = conversation.operationReference;
+		conversation.endCarryover();
+		const client = context.getActiveApiClient();
+		if (!client) throw new Error("Select a context with an API credential before looking up XC resources.");
+		if (this.#startupModel) await this.#startupModel;
+		const model = this.model;
+		const apiKey = model && (await this.#modelRegistry.getApiKey(model, this.sessionId));
+		checkScope();
+		if (!model || !apiKey) throw new Error("Connect a chat model with /login to resolve this XC resource question.");
+		trace.planner = `${model.provider}/${model.id}`;
+		const response = await completeSimple(
+			model,
+			{
+				systemPrompt: AI_ASSISTANT_OPERATION_PROMPT,
+				messages: [
+					{
+						role: "user",
+						content: [
+							{
+								type: "text",
+								text: JSON.stringify({
+									question,
+									prior: prior && { resource: prior.resource, names: prior.names, hasEvent: !!prior.event },
+								}),
+							},
+						],
+						timestamp: Date.now(),
+					},
+				],
+			},
+			{ apiKey, signal, maxTokens: 768 },
+		).catch(() => {
+			checkScope();
+			throw new Error(
+				"The active model could not resolve the XC operation. Try again or provide an exact resource name.",
+			);
+		});
+		checkScope();
+		if (response.stopReason === "error" || response.stopReason === "aborted")
+			throw new Error(
+				"The active model could not resolve the XC operation. Try again or provide an exact resource name.",
+			);
+		const plan = prepareAIAssistantOperation(
+			question,
+			response.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join(""),
+			scope,
+			Date.now(),
+			prior,
+		);
+		trace.operation = plan.operation;
+		const result = await runAIAssistantOperation(plan, {
+			...scope,
+			checkScope,
+			read: async (path, body) => {
+				const wire: AIAssistantWireTrace = {
+					method: body ? "POST" : "GET",
+					path: path
+						.replace(/\/namespaces\/[^/]+/, "/namespaces/{namespace}")
+						.replace(/(\/(?:http_loadbalancers|app_firewalls|sites))\/[^/]+$/, "$1/{name}"),
+					namespaceHash: assistantEvidenceHash(scope.namespace),
+				};
+				if (
+					typeof body?.start_time === "string" &&
+					typeof body.end_time === "string" &&
+					typeof body.limit === "number"
+				) {
+					wire.window = { start: body.start_time, end: body.end_time, limit: body.limit };
+				}
+				trace.requests.push(wire);
+				const response = await client.readAssistantData(path, body, signal).catch(() => {
+					checkScope();
+					throw new Error("XC resource lookup failed in the active context. Check connectivity and try again.");
+				});
+				wire.status = response.status;
+				if (response.status === 400 && wire.window)
+					throw new Error(
+						`XC rejected the security-events window ${wire.window.start} to ${wire.window.end} (HTTP 400). Try a recent explicit interval.`,
+					);
+				if (response.status === 401 || response.status === 403)
+					throw new Error(
+						`XC resource lookup denied (HTTP ${response.status}). Check the active context's permissions.`,
+					);
+				if (response.status === 404)
+					throw new Error("The XC resource is no longer available. Refresh the active namespace inventory.");
+				if (response.status < 200 || response.status >= 300 || response.invalidBody)
+					throw new Error(
+						`XC resource lookup returned an unusable response (HTTP ${response.status}). Try a narrower request.`,
+					);
+				return response.body;
+			},
+			choose: async (question, options) => {
+				trace.choices = options.length;
+				const id = `xc-assistant-resource-${this.#turnPhase.current.turnId}`;
+				const picked = await this.userInteractions.requestInput(
+					{
+						title: "Select an XC resource",
+						toolCallId: id,
+						identity: this.getInteractionIdentity(id),
+						isBlocking: true,
+						autoResolutionMs: null,
+						inputQuestions: [{ id, header: "XC resource", question, options, isOther: false }],
+					},
+					signal,
+				);
+				checkScope();
+				return picked?.answers[id]?.answers[0];
+			},
+		});
+		checkScope();
+		const evidence = `Source: F5 XC API · Namespace ${scope.namespace}\n\n${result.evidence}`;
+		if (!result.question) return { answer: evidence, failed: true };
+		if (result.requestId) trace.requestIdHash = assistantEvidenceHash(result.requestId);
+		try {
+			const assistant = await conversation.ask(context, result.question, signal, trace.requests);
+			checkScope();
+			conversation.operationReference = result.reference;
+			const ids = assistant.answer.match(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi) ?? [];
+			const unrelatedEvent =
+				result.requestId &&
+				(assistant.responseForm !== "explain_log" ||
+					ids.some(id => id.toLowerCase() !== result.requestId!.toLowerCase()));
+			if (assistant.isError || unrelatedEvent) {
+				return {
+					answer: `${evidence}\n\nF5 XC AI Assistant could not provide a supported ${result.requestId ? "explanation for the verified event" : "answer for this operation"}. Use the XC API evidence above and try a narrower Assistant question.`,
+					failed: true,
+				};
+			}
+			return {
+				answer: `${evidence}\n\n${assistant.answer}\n\nSource: F5 XC AI Assistant${assistant.queryId ? ` · Query ID: ${assistant.queryId}` : ""}`,
+				failed: false,
+			};
+		} catch (error) {
+			checkScope();
+			conversation.operationReference = result.reference;
+			return {
+				answer: `${evidence}\n\n${error instanceof Error ? error.message : "F5 XC AI Assistant request failed."}`,
+				failed: true,
+			};
+		}
 	}
 
 	async #runAIAssistant(
 		humanText: string,
-		admission: AIAssistantQuestion | { kind: "clarify"; message: string },
+		admission: Exclude<AIAssistantAdmission, { kind: "other" }>,
 		options?: PromptOptions,
 	): Promise<void> {
 		this.#sessionTransitions.assertAvailable();
@@ -4259,10 +4447,21 @@ export class AgentSession {
 		let answer: string;
 		let failed = false;
 		let evidence: CustomMessage | undefined;
+		const trace: {
+			turnId?: number;
+			inputHash: string;
+			route: string;
+			requests: AIAssistantWireTrace[];
+			operation?: string;
+			planner?: string;
+			choices?: number;
+			requestIdHash?: string;
+		} = { inputHash: assistantEvidenceHash(humanText), route: admission.kind, requests: [] };
 		this.#assistantRequest = controller;
 		this.#turnPhase.startTurn();
 		const turnId = this.#turnPhase.current.turnId;
-		if (admission.kind === "ask") this.#turnPhase.startTool(AI_ASSISTANT_TRANSCRIPT_TYPE);
+		trace.turnId = turnId;
+		if (admission.kind !== "clarify") this.#turnPhase.startTool(AI_ASSISTANT_TRANSCRIPT_TYPE);
 		try {
 			if (admission.kind === "clarify") {
 				conversation.endCarryover();
@@ -4272,31 +4471,53 @@ export class AgentSession {
 					throw new Error("Select the active xcsh session context before asking.");
 				const { ContextService } = await import("../services/xcsh-context");
 				const context = await ContextService.getOrInit(undefined, this.sessionManager.getCwd());
-				const result = await conversation.ask(context, admission, signal);
-				answer = formatAIAssistantResult(result);
-				failed = result.isError;
-				if (admission.synthesis && !result.isError) {
-					if (this.#startupModel) await this.#startupModel;
-					if (!this.model || !(await this.#modelRegistry.getApiKey(this.model, sessionId))) {
-						answer =
-							"Connect a chat model with /login to compare the AI Assistant answer with your material. The direct answer is available in /ai-assistant details.";
-					} else if (!qualifiedAssistantSynthesisFamilies.has(admission.family)) {
-						answer =
-							"This comparison has not been qualified for AI Assistant evidence. Open /ai-assistant details for the direct answer.";
-					} else {
-						evidence = {
-							role: "custom",
-							customType: "f5-xc-ai-assistant-evidence",
-							attribution: "agent",
-							content: JSON.stringify({
-								source: "F5 XC AI Assistant",
-								queryId: result.queryId,
-								answer: result.answer,
-							}),
-							display: false,
-							contextOnly: true,
-							timestamp: Date.now(),
-						};
+				if (admission.kind === "live") {
+					const scope = aiAssistantScopeKey(context.getStatus());
+					const changed = new AbortController();
+					const onChange = () => {
+						if (!matchesAIAssistantScope(context, scope)) changed.abort();
+					};
+					ContextService.onContextChange(onChange);
+					try {
+						const result = await this.#resolveLiveAIAssistant(
+							context,
+							conversation,
+							admission.question,
+							AbortSignal.any([signal, changed.signal]),
+							trace,
+						);
+						answer = result.answer;
+						failed = result.failed;
+					} finally {
+						ContextService.offContextChange(onChange);
+					}
+				} else {
+					const result = await conversation.ask(context, admission, signal, trace.requests);
+					answer = formatAIAssistantResult(result);
+					failed = result.isError;
+					if (admission.synthesis && !result.isError) {
+						if (this.#startupModel) await this.#startupModel;
+						if (!this.model || !(await this.#modelRegistry.getApiKey(this.model, sessionId))) {
+							answer =
+								"Connect a chat model with /login to compare the AI Assistant answer with your material. The direct answer is available in /ai-assistant details.";
+						} else if (!qualifiedAssistantSynthesisFamilies.has(admission.family)) {
+							answer =
+								"This comparison has not been qualified for AI Assistant evidence. Open /ai-assistant details for the direct answer.";
+						} else {
+							evidence = {
+								role: "custom",
+								customType: "f5-xc-ai-assistant-evidence",
+								attribution: "agent",
+								content: JSON.stringify({
+									source: "F5 XC AI Assistant",
+									queryId: result.queryId,
+									answer: result.answer,
+								}),
+								display: false,
+								contextOnly: true,
+								timestamp: Date.now(),
+							};
+						}
 					}
 				}
 			}
@@ -4343,7 +4564,7 @@ export class AgentSession {
 			customType: AI_ASSISTANT_TRANSCRIPT_TYPE,
 			content: answer,
 			display: true,
-			details: { failed: failed || signal.aborted },
+			details: { failed: failed || signal.aborted, trace },
 			attribution: "agent",
 			timestamp: Date.now(),
 		};

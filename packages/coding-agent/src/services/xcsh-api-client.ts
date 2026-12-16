@@ -83,21 +83,46 @@ export class XCSHApiClient {
 		if (!path.startsWith("/api/gen-ai/namespaces/") || !path.endsWith("/query")) {
 			throw new Error("Unsupported AI Assistant query path");
 		}
-		const requestSignal = AbortSignal.any([
-			AbortSignal.timeout(Math.max(this.#timeoutMs, 30_000)),
-			...(signal ? [signal] : []),
-		]);
+		return this.#jsonOnce(path, "POST", body, signal, 256 * 1024, Math.max(this.#timeoutMs, 30_000));
+	}
+
+	/** The operational Assistant uses these scoped read endpoints, including the event query POST. */
+	readAssistantData(
+		path: string,
+		body: unknown,
+		signal?: AbortSignal,
+	): Promise<{ status: number; body: unknown; invalidBody?: boolean }> {
+		const namespace = "[a-z][a-z0-9-]*";
+		const collection = "(?:http_loadbalancers|app_firewalls|sites)";
+		const config = new RegExp(`^/api/config/namespaces/${namespace}/${collection}(?:/[a-z0-9][a-z0-9_.-]{0,62})?$`);
+		const events = new RegExp(`^/api/data/namespaces/${namespace}/app_security/events$`);
+		if (body === undefined && config.test(path))
+			return this.#jsonOnce(path, "GET", undefined, signal, 4 * 1024 * 1024, this.#timeoutMs);
+		if (body !== undefined && events.test(path))
+			return this.#jsonOnce(path, "POST", body, signal, 12 * 1024 * 1024, this.#timeoutMs);
+		throw new Error("Unsupported XC Assistant read path.");
+	}
+
+	async #jsonOnce(
+		path: string,
+		method: "GET" | "POST",
+		body: unknown,
+		signal: AbortSignal | undefined,
+		limit: number,
+		timeoutMs: number,
+	): Promise<{ status: number; body: unknown; invalidBody?: boolean }> {
+		const requestSignal = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]);
 		const url = `${this.#apiUrl}${path}`;
 		if (this.#delegatedTenant) assertDelegatedRequest(this.#apiUrl, url);
 		const response = await this.#fetch(url, {
 			redirect: "error",
-			method: "POST",
+			method,
 			headers: {
 				Authorization: `APIToken ${this.#apiToken}`,
 				Accept: "application/json",
-				"Content-Type": "application/json",
+				...(method === "POST" ? { "Content-Type": "application/json" } : {}),
 			},
-			body: JSON.stringify(body),
+			body: method === "POST" ? JSON.stringify(body) : undefined,
 			signal: requestSignal,
 		});
 		if (!response.ok) {
@@ -106,7 +131,6 @@ export class XCSHApiClient {
 		}
 		const reader = response.body?.getReader();
 		if (!reader) return { status: response.status, body: null, invalidBody: true };
-		const limit = 256 * 1024;
 		const decoder = new TextDecoder();
 		let bytes = 0;
 		let text = "";
