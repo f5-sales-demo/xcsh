@@ -8,6 +8,7 @@ import { shouldShowStartupFeedback } from "../src/cli/startup";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { activateInteractiveStartupContext, suggestHistoricalContext } from "../src/services/directory-context";
 import { ContextService } from "../src/services/xcsh-context";
+import { delegatedRestoreIdentity } from "../src/services/xcsh-delegated-access";
 import { AgentStorage } from "../src/session/agent-storage";
 import { SessionManager } from "../src/session/session-manager";
 import { MemorySessionStorage } from "../src/session/session-storage";
@@ -166,6 +167,65 @@ describe("directory context", () => {
 		expect(Settings.instance.get("xcsh.contextAuthority")).toBe("environment");
 		expect(Settings.instance.get("bash.environment")).not.toHaveProperty("XCSH_API_TOKEN");
 		await Promise.all([session.close(), resumed.close(), fork.close()]);
+	});
+
+	test("restores migrated managed aliases only for the recorded source, route, and tenant ID", async () => {
+		const managed = { routeName: "managed-example", tenantId: "immutable-example-id" };
+		const origin = delegatedRestoreIdentity(global.origin, managed);
+		const file = path.join(path.dirname(service.targetPath(global, cwd)), "old-managed.json");
+		fs.writeFileSync(
+			file,
+			JSON.stringify({
+				apiUrl: global.origin,
+				apiToken: "fixture",
+				defaultNamespace: "saved",
+				delegatedTenant: managed,
+				version: 2,
+			}),
+		);
+		service.prepareSavedProfiles(cwd, path.join(root.path(), "agent.db"));
+		const session = SessionManager.inMemory(cwd);
+		const initial = session.buildSessionContext();
+		const restore = (identity: string | undefined, source: "local" | "global") =>
+			activateInteractiveStartupContext(service, cwd, {
+				restored: {
+					...initial,
+					activeContextName: "old-managed",
+					activeContextOrigin: identity,
+					activeContextSource: source,
+					activeContextNamespace: "resumed",
+					activeContextTenant: "managed-example",
+				},
+			});
+		const oldFetch = globalThis.fetch;
+		const requests: string[] = [];
+		globalThis.fetch = Object.assign(
+			async (input: Parameters<typeof fetch>[0]) => {
+				requests.push(String(input));
+				return Response.json({ items: [{ name: "resumed", tenant: managed.tenantId }] });
+			},
+			{ preconnect: oldFetch.preconnect },
+		);
+		try {
+			for (const identity of [
+				undefined,
+				delegatedRestoreIdentity(global.origin, { ...managed, tenantId: "old-tenant-id" }),
+				delegatedRestoreIdentity(global.origin, { ...managed, routeName: "old-route" }),
+			]) {
+				expect(await restore(identity, "global")).toBe(false);
+				expect(service.getApiClient()).toBeNull();
+			}
+			expect(await restore(origin, "local")).toBe(false);
+			expect(requests).toEqual([]);
+			expect(await restore(origin, "global")).toBe(true);
+			expect(service.activeNamespace).toBe("resumed");
+			expect(service.activeApiUrl).toBe(`${global.origin}/managed_tenant/managed-example`);
+			expect(requests.length).toBeGreaterThan(0);
+			expect(requests.every(url => url.startsWith(`${global.origin}/managed_tenant/managed-example/`))).toBe(true);
+		} finally {
+			globalThis.fetch = oldFetch;
+			await session.close();
+		}
 	});
 
 	test("a historical suggestion uses the newest activation across this directory's sessions", async () => {

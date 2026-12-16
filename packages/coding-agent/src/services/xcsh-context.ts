@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
 	ContextResolver,
+	getAgentDbPath,
 	getLocalXCSHActiveContextPath,
 	getProjectDir,
 	getXCSHConfigDir,
@@ -28,6 +29,7 @@ import {
 	setContextExecutionDelegatedTenant,
 	setContextExecutionScimBinding,
 } from "./context-execution";
+import { legacyContextAliases, migrateStartupContexts, RESELECT_CONTEXT } from "./context-id-migration";
 import { contextEnvironment, isF5ContextEnvKey, resolveF5Environment } from "./effective-f5-config";
 import { XCSHApiClient } from "./xcsh-api-client";
 import {
@@ -536,6 +538,42 @@ export class ContextService {
 		return this.#activeTarget ? { ...this.#activeTarget } : null;
 	}
 
+	/** Upgrade only the stores this launch may use, before looking up a saved selection. */
+	prepareSavedProfiles(cwd = getProjectDir(), db = getAgentDbPath()): void {
+		try {
+			migrateStartupContexts(this.#configDir, db, cwd);
+		} catch {
+			throw new ContextError(
+				"Could not upgrade saved profiles. Finish any offline conversion and check store permissions, then reopen xcsh.",
+			);
+		}
+	}
+
+	restoreSavedTarget(
+		binding: { name: string; source?: ContextTarget["source"]; origin?: string; tenant?: string },
+		cwd: string,
+	): { target: ContextTarget; expectedOrigin?: string; expectedTenant?: string } {
+		const { name, source, origin, tenant } = binding;
+		const target = { name, source: source ?? "global" } as const;
+		if (name === RESELECT_CONTEXT)
+			throw new ContextError("Saved profile selection is unavailable. Run /context to select a profile.");
+		if (isContextId(name) && fs.existsSync(this.targetPath(target, cwd)))
+			return { target, expectedOrigin: origin, expectedTenant: tenant };
+
+		const aliases = legacyContextAliases(this.#configDir, cwd, name).filter(
+			alias =>
+				(source === undefined || alias.source === source) &&
+				(origin
+					? alias.origin === origin
+					: tenant && !alias.origin.includes("#") && deriveTenantFromUrl(alias.origin) === tenant),
+		);
+		if (aliases.length === 1) {
+			const alias = aliases[0];
+			return { target: { name: alias.id, source: alias.source }, expectedOrigin: alias.origin };
+		}
+		throw new ContextError("Saved profile selection is unavailable. Run /context to select a profile.");
+	}
+
 	#resolver(): ContextResolver {
 		return new ContextResolver({
 			paths: {
@@ -687,7 +725,7 @@ export class ContextService {
 				if (!isContextId(target.name)) {
 					choices.push({
 						target,
-						error: "Run the offline context converter to assign this profile an ID.",
+						error: "Legacy profile could not be upgraded. Check the saved file and reopen xcsh.",
 						file: path.join(dir, file),
 					});
 					continue;
@@ -734,13 +772,16 @@ export class ContextService {
 
 	/** Standalone authenticated commands honor an explicit saved selection. */
 	async activateSavedSelection(cwd = getProjectDir()): Promise<void> {
+		this.prepareSavedProfiles(cwd);
 		const local = this.readProjectActive(cwd);
-		if (local !== null) {
-			await this.activate({ name: local, source: "local" }, undefined, cwd);
-			return;
+		const name = local ?? readContextSelection(this.activeContextPath);
+		if (name === null) return;
+		try {
+			await this.activate({ name, source: local === null ? "global" : "local" }, undefined, cwd);
+		} catch (error) {
+			this.clearRestoredContext(true);
+			throw error;
 		}
-		const global = readContextSelection(this.activeContextPath);
-		if (global !== null) await this.activate({ name: global, source: "global" }, undefined, cwd);
 	}
 
 	writeProjectActive(name: string, cwd = getProjectDir()): void {
@@ -864,6 +905,12 @@ export class ContextService {
 	}
 
 	async loadActive(cwd?: string): Promise<XCSHContext | null> {
+		this.prepareSavedProfiles(cwd);
+		const local = cwd ? this.readProjectActive(cwd) : null;
+		if ((local ?? readContextSelection(this.activeContextPath)) === RESELECT_CONTEXT) {
+			this.clearRestoredContext(true);
+			return null;
+		}
 		// FR-201: Check for project-local context in .xcsh/contexts/
 		if (cwd) {
 			const resolver = this.#resolver();
@@ -915,6 +962,10 @@ export class ContextService {
 					return localContext;
 				}
 			}
+		}
+		if (local !== null) {
+			this.clearRestoredContext(true);
+			return null;
 		}
 
 		// Check if config dir exists
@@ -1004,6 +1055,8 @@ export class ContextService {
 		const target: ContextTarget =
 			typeof nameOrTarget === "string" ? this.selectTarget(nameOrTarget, cwd) : nameOrTarget;
 		const name = target.name;
+		if (name === RESELECT_CONTEXT)
+			throw new ContextError("Saved profile selection is unavailable. Run /context to select a profile.");
 		// Self-heal: activate called before loadActive ever ran. Populate cache.
 		if (this.#contextsCache.length === 0) {
 			await this.listContexts();

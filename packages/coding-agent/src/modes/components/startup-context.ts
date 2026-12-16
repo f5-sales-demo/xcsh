@@ -166,9 +166,11 @@ export class StartupContextGuidance implements Component {
 			);
 		if (this.options.unavailable) {
 			const name = this.options.unavailableProfile;
-			notice(
-				name ? `Saved profile “${name}” is unavailable.` : "The saved profile selection could not be restored.",
-			);
+			const reason = name
+				? `Saved profile “${name}” is unavailable.`
+				: "The saved profile selection could not be restored.";
+			notice(`${reason} Run /context to select a profile.`);
+			return notices;
 		}
 		if (environment !== "none") notice(ENVIRONMENT_DIAGNOSTICS[environment]);
 		if (this.#retired) return notices;
