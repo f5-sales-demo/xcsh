@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import shlex
+import socket
 import ssl
 import subprocess
 import tempfile
@@ -148,7 +149,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
             server.posts.append((self.path, body))
             fixture = server.fixture
         if fixture == "transport":
-            self.close_connection = True
+            with suppress(OSError):
+                self.connection.shutdown(socket.SHUT_RDWR)
             return
         if fixture in {"delayed", "timeout"}:
             time.sleep(35 if fixture == "timeout" else 4)
