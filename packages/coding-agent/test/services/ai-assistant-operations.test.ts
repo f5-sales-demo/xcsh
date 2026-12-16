@@ -40,8 +40,8 @@ describe("AI Assistant live training conversations", () => {
 			for (const step of conversation.steps) {
 				if (step.route === "slash") continue;
 				const prompt = step.prompt.replace(/\{(\w+)\}/g, (_, key: string) => inputs[key]!);
-				const admitted = admitAIAssistantQuestion(prompt);
 				const eventFollowUp = "operation" in step && step.operation === "event";
+				const admitted = admitAIAssistantQuestion(prompt, { followUp: eventFollowUp });
 				const expected = eventFollowUp ? "ask" : step.route === "ordinary" ? "other" : step.route;
 				expect<string>(admitted.kind).toBe(expected);
 			}
@@ -51,8 +51,8 @@ describe("AI Assistant live training conversations", () => {
 
 describe("AI Assistant live operations", () => {
 	test("admits compound discovery and preserves the direct event and coding routes", () => {
-		expect(admitAIAssistantQuestion(example).kind).toBe("live");
-		expect(admitAIAssistantQuestion(`Explain security event ${requestId}.`).kind).toBe("ask");
+		expect(admitAIAssistantQuestion(example, { explicit: true }).kind).toBe("live");
+		expect(admitAIAssistantQuestion(`Explain security event ${requestId}.`, { explicit: true }).kind).toBe("ask");
 		expect(admitAIAssistantQuestion("Write TypeScript to list HTTPS load balancers.").kind).toBe("other");
 	});
 
@@ -188,4 +188,26 @@ describe("AI Assistant live operations", () => {
 		expect(result.question).toBeUndefined();
 		expect(result.evidence).toContain("previously verified event is no longer available");
 	});
+});
+
+test("an explicitly delegated configuration read returns API evidence without a generic help query", async () => {
+	const operation = prepareAIAssistantOperation(
+		"Inspect the configuration of load balancer example-lb.",
+		'{"operation":"load-balancer","names":["example-lb"]}',
+		scope,
+		now,
+	);
+	const result = await runAIAssistantOperation(operation, {
+		...scope,
+		checkScope() {},
+		async choose() {
+			throw new Error("Unexpected choice");
+		},
+		async read(path) {
+			return path.endsWith("/example-lb") ? loadBalancer : { items: [loadBalancer.metadata] };
+		},
+	});
+	expect(result.evidence).toContain("example-lb · HTTPS (automatic certificate)");
+	expect(result.question).toBeUndefined();
+	expect(result.reference?.names).toEqual(["example-lb"]);
 });

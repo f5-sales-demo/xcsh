@@ -16,6 +16,8 @@ export type AIAssistantAdmission =
 
 const DELEGATION =
 	/^(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:ask\s+(?:the\s+)?(?:f5\s+(?:xc|distributed cloud)\s+)?ai\s+assistant(?:\s+(?:to|about)\b)?|use\s+xcsh_ai_assistant\s+to\s+answer(?:\s+this\s+(?:f5\s+xc\s+)?question)?)\b\s*[:,-]?\s*/i;
+const INLINE_DELEGATION =
+	/\b(?:and(?:\s+then)?|then)\s+(?:please\s+)?ask\s+(?:the\s+)?(?:f5\s+(?:xc|distributed cloud)\s+)?ai\s+assistant\b/i;
 const CODING =
 	/\b(?:implement|refactor|parser|unit tests?|source code|(?:write|generate|produce)\b[^.!?;\n]{0,80}\b(?:code|script|function|command|program|module|typescript|python|curl)|(?:api|json) schema|openapi|endpoint|manifest|resource inventory)\b/i;
 const CHANGE =
@@ -32,6 +34,15 @@ const ID_LABEL = /\b(?:request|(?:security )?event|incident)\b/i;
 const RESOURCE_ID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 const REFERENCE =
 	/\b(?:that|those|these|same|previous|earlier)\s+(?:(?:http|security|mcn|waap)\s+)?(request|event|incident|site|load balancer|filter|answer|result|guidance)\b/i;
+const FOLLOW_UP_FAMILIES = new Map<string, AIAssistantFamily>([
+	["request", "explanation"],
+	["event", "explanation"],
+	["incident", "explanation"],
+	["site", "posture"],
+	["load balancer", "filter"],
+	["filter", "filter"],
+	["guidance", "guidance"],
+]);
 const IMPLICIT_REFERENCE =
 	/^(?:why (?:was|is|did) (?:it|that|they)\b|what (?:does (?:it|that) mean|happened to it)\b)/i;
 const NAME = /^["'`]?([a-z0-9][a-z0-9_.-]*[a-z0-9]|[a-z0-9])["'`]?(?=[\s,?.!;:]|$)/i;
@@ -114,11 +125,11 @@ function liveOperationCandidate(question: string, completeEvent: boolean, comple
 /** Admit only the human-authored clause. Keep its resource and query constraints verbatim. */
 export function admitAIAssistantQuestion(
 	input: string,
-	options?: { explicit?: boolean; attachments?: boolean },
+	options?: { explicit?: boolean; attachments?: boolean; followUp?: boolean },
 ): AIAssistantAdmission {
 	const text = input.trim();
 	const delegation = text.match(DELEGATION);
-	const explicit = options?.explicit || !!delegation;
+	const explicit = options?.explicit || !!delegation || INLINE_DELEGATION.test(text);
 	let question = delegation ? text.slice(delegation[0].length).trim() : text;
 	if (!question)
 		return explicit ? clarify("What question would you like to ask the F5 XC AI Assistant?") : { kind: "other" };
@@ -139,6 +150,23 @@ export function admitAIAssistantQuestion(
 			: { kind: "other" as const };
 	if (CODING.test(question) || CHANGE.test(question)) return unsupported();
 	if (LIVE_CONFIG.test(question) && CREATOR_FILTER.test(question)) return unsupported();
+	const reference = question.match(REFERENCE)?.[1]?.toLowerCase();
+	const referenceFamily = reference ? FOLLOW_UP_FAMILIES.get(reference) : undefined;
+	if (!explicit) {
+		const refersToAnswer =
+			/^(?:what|why|how|which|explain|tell me)\b/i.test(question) &&
+			reference &&
+			reference !== "site" &&
+			reference !== "load balancer";
+		if (
+			!options?.followUp ||
+			options.attachments ||
+			(!refersToAnswer && !IMPLICIT_REFERENCE.test(question)) ||
+			/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(question)
+		)
+			return { kind: "other" };
+		return { kind: "ask", question, family: "follow-up", referenceFamily };
+	}
 	if (
 		delegation &&
 		!synthesis &&
@@ -181,8 +209,6 @@ export function admitAIAssistantQuestion(
 		if (!classifyApiCatalogPreflight(question, { toolsEnabled: true })) return { kind: "live", question };
 	}
 	let family: AIAssistantFamily | "follow-up";
-	let referenceFamily: AIAssistantFamily | undefined;
-	const reference = question.match(REFERENCE)?.[1]?.toLowerCase();
 	if (POSTURE.test(question) && (site.length || !reference)) {
 		if (new Set(site).size !== 1) return clarify("Which single MCN site should I check?");
 		family = "posture";
@@ -193,10 +219,6 @@ export function admitAIAssistantQuestion(
 		if (windowCount !== 1) return clarify("What single time window should the filter use?");
 		family = "filter";
 	} else if (reference || IMPLICIT_REFERENCE.test(question)) {
-		if (reference === "request" || reference === "event" || reference === "incident") referenceFamily = "explanation";
-		if (reference === "site") referenceFamily = "posture";
-		if (reference === "load balancer" || reference === "filter") referenceFamily = "filter";
-		if (reference === "guidance") referenceFamily = "guidance";
 		family = "follow-up";
 	} else if (isGuidance) {
 		if (classifyApiCatalogPreflight(question, { toolsEnabled: true })) return unsupported();
@@ -209,5 +231,11 @@ export function admitAIAssistantQuestion(
 	if (options?.attachments) return clarify("Resubmit the AI Assistant question as text without attachments.");
 	if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(question))
 		return clarify("Remove control characters and resend the question.");
-	return { kind: "ask", question, family, referenceFamily, synthesis };
+	return {
+		kind: "ask",
+		question,
+		family,
+		referenceFamily: family === "follow-up" ? referenceFamily : undefined,
+		synthesis,
+	};
 }

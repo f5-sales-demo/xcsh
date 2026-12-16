@@ -381,3 +381,39 @@ test("an ambiguous HTTP 200 dashboard filter ends carryover", async () => {
 	await expect(conversation.ask(f.context, "What does that answer mean?")).rejects.toThrow("follow-up refer");
 	expect(f.calls).toHaveLength(2);
 });
+
+test("renders complete relevant Assistant output and removes the generic help screen", async () => {
+	const f = fixture();
+	const overview = [
+		"The AI assistant provides a variety of tools for analyzing traffic logs, including:",
+		"• Explaining security events",
+		"• Explaining request logs",
+		"• Filtering security events using natural language queries.",
+		"• Security events summary for a specific load balancer.",
+		"• Explain incident",
+		"Explain security event\nFor an in-depth explanation of a security event, go to the Security Analytics page.",
+		"Explain request log\nTo understand a request log, go to the Requests page.",
+		"Security events filtering\nUsers can simplify filtering with natural language.",
+	].join("\n\n");
+	const longAnswer = "The recorded policy blocked the request. ".repeat(420) + "Final finding: rule example-rule.";
+	f.setResponse({
+		query_id: "query-5",
+		explain_log: { summary: ["The request was blocked.", overview, longAnswer].join("\n\n") },
+	});
+	const result = await new AIAssistantConversation().ask(
+		f.context,
+		"Explain security event 00000000-0000-4000-8000-000000000001",
+	);
+	expect(result.answer).toBe("The request was blocked.\n\n" + longAnswer);
+	expect(formatAIAssistantResult(result)).toContain("Final finding: rule example-rule.");
+	f.setResponse({ generic_response: { summary: overview } });
+	const helpOnly = await new AIAssistantConversation().ask(
+		f.context,
+		"Explain security event 00000000-0000-4000-8000-000000000001",
+	);
+	expect(helpOnly.isError).toBe(true);
+	expect(helpOnly.answer).not.toContain("Security Analytics");
+	const guidance = await new AIAssistantConversation().ask(f.context, question);
+	expect(guidance.answer).toContain("To understand a request log");
+	expect(guidance.answer).not.toContain("Security Analytics");
+});
