@@ -261,6 +261,13 @@ class Terminal:
         while time.monotonic() < deadline:
             self.pump()
 
+    def has_context_indicator(self) -> bool:
+        """Find the fixture tenant indicator in the ASCII editor border."""
+        return any(
+            row.startswith("+-") and "< 127:" in row
+            for row in self.screen.text().splitlines()
+        )
+
     def capture_selection(self, label: str, namespace: str, *notices: str) -> None:
         """Verify the selected target in the ASCII prompt and record replay assertions."""
         indicator = f"< 127:{namespace} "

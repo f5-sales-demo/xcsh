@@ -251,14 +251,19 @@ if (import.meta.main) {
 		{
 			// Newest N only. Older tags may predate the current publishing pipeline,
 			// and an alarm that always fires is an alarm nobody reads.
-			listTags: async () =>
-				(await sh(["git", "tag", "--sort=-v:refname"]))
+			listTags: async () => {
+				const tags = (await sh(["git", "tag", "--sort=-v:refname"]))
 					.split("\n")
 					.map(t => t.trim())
 					.filter(Boolean)
-					.slice(0, limit),
+					.slice(0, limit);
+				console.log(`Checking ${tags.length} newest tags: ${tags.join(", ")}`);
+				return tags;
+			},
 			listReleases: async () => {
-				const body = (await sh(["gh", "release", "list", "--limit", String(limit * 2), "--json", "tagName"])).trim();
+				const body = (await sh([
+					"gh", "release", "list", "--exclude-drafts", "--limit", String(limit * 2), "--json", "tagName",
+				])).trim();
 				if (!body) return [];
 				return (JSON.parse(body) as { tagName: string }[]).map(r => r.tagName);
 			},
@@ -305,5 +310,5 @@ if (import.meta.main) {
 		);
 		process.exit(1);
 	}
-	console.log("All checked tags have a GitHub release and a published package.");
+	console.log("All checked tags have a published GitHub release and npm package, and the current Homebrew cask matches.");
 }

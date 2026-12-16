@@ -250,7 +250,7 @@ class ScenarioRun:
                 )
                 self.evidence.observations.update(
                     selectionFeedback=True,
-                    selectionBorder="127:" not in self.active_terminal.screen.text(),
+                    selectionBorder=not self.active_terminal.has_context_indicator(),
                 )
                 self.active_terminal.capture(
                     "no-context-rejection",
