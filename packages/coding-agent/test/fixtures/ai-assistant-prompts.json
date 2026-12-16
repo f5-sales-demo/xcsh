@@ -579,7 +579,7 @@
 				},
 				"fixture": "delayed",
 				"afterPost": {
-					"key": "esc"
+					"key": "ctrl+c"
 				}
 			}
 		]
