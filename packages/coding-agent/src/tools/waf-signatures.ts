@@ -46,8 +46,8 @@ const schema = Type.Object(
 			Type.Object(
 				{
 					requestId: Type.String({ description: "Exact F5 request UUID." }),
-					start: Type.String({ description: "Start of the explicit ISO UTC window (Z)." }),
-					end: Type.String({ description: "End of the explicit ISO UTC window (Z)." }),
+					start: Type.String({ description: "ISO UTC start (Z)." }),
+					end: Type.String({ description: "ISO UTC end (Z)." }),
 				},
 				{ additionalProperties: false },
 			),
@@ -62,7 +62,7 @@ const schema = Type.Object(
 			Type.Boolean({ description: "Use the last vulnerability lookup in this session and context." }),
 		),
 		application: Type.Optional(
-			Type.String({ minLength: 1, maxLength: 253, description: "Show coverage evidence for one application name." }),
+			Type.String({ minLength: 1, maxLength: 253, description: "Application name for coverage or evidence." }),
 		),
 		show: Type.Optional(Type.Boolean({ description: "Show signature details." })),
 		page: Type.Optional(Type.Integer({ minimum: 1 })),
@@ -687,7 +687,7 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 	readonly label = WAF_SIGNATURE_TITLE;
 	readonly parameters = schema;
 	readonly description =
-		"Look up the live F5 WAF signature catalog, CVE coverage and effective WAF policy. For observed enforcement, pass application and evidence (exact requestId, start and end in UTC) to read the bound namespace's security events.";
+		"Read F5 WAF signatures, effective CVE coverage, or exact request evidence in the bound namespace.";
 	private readonly catalog = new SignatureCatalog();
 	private previous?: { key: string; query: string; nickname: boolean; scope?: CoverageScope; application?: string };
 	private invocation = 0;
