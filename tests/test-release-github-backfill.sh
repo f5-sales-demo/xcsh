@@ -273,6 +273,9 @@ finish_upload() {
   active=$(<"$state/active")
   printf '%s\n' "$((active - 1))" >"$state/active"
   printf 'upload-end\t%s\t%s\n' "$name" "$result" >>"$state/events"
+  if [ "$result" = success ]; then
+    : >"$state/completed/$name"
+  fi
   unlock_state
 }
 
@@ -325,6 +328,14 @@ elif [ "$1" = "release" ] && [ "${2:-}" = "upload" ]; then
   fi
   finish_upload "$name" success
 elif [ "$1" = "release" ] && [ "${2:-}" = "edit" ]; then
+  if [ "$scenario" = success ]; then
+    for asset in "$assets_dir"/*; do
+      if [ ! -f "$state/completed/${asset##*/}" ]; then
+        echo "Publication attempted before upload of ${asset##*/} completed" >&2
+        exit 1
+      fi
+    done
+  fi
   printf 'publish\n' >>"$state/events"
   : >"$state/published"
 else
@@ -349,7 +360,7 @@ run_uploader_case() {
   local concurrency=$3
   local expected_concurrency=$4
   local state="$behavior_root/$case_name"
-  mkdir -p "$state"
+  mkdir -p "$state/completed"
   printf '0\n' >"$state/active"
   printf '0\n' >"$state/maximum"
   : >"$state/events"
@@ -379,8 +390,6 @@ run_uploader_case default-concurrency success default 4 || {
 }
 test "$(<"$behavior_root/default-concurrency/maximum")" -eq 4 || fail "default upload concurrency was not four"
 test -f "$behavior_root/default-concurrency/published" || fail "verified default upload was not published"
-test "$(grep -c '^upload-end' "$behavior_root/default-concurrency/events")" -eq 28 ||
-  fail "publication did not wait for every upload worker"
 inventory_line=$(grep -n '^inventory-read$' "$behavior_root/default-concurrency/events" | head -1 | cut -d: -f1)
 publish_line=$(grep -n '^publish$' "$behavior_root/default-concurrency/events" | cut -d: -f1)
 test "$inventory_line" -lt "$publish_line" || fail "release was published before final inventory verification"
@@ -403,8 +412,6 @@ run_uploader_case partial-final-batch success 3 3 || {
   fail "partial final upload batch failed"
 }
 test -f "$behavior_root/partial-final-batch/published" || fail "partial final batch was not published"
-test "$(grep -c '^upload-end' "$behavior_root/partial-final-batch/events")" -eq 28 ||
-  fail "partial final batch did not join all upload workers"
 
 run_uploader_case transient-retry transient 4 0 || fail "transient upload failure did not recover"
 test "$(<"$behavior_root/transient-retry/attempts-pi_natives.darwin-arm64.node")" -eq 2 ||
