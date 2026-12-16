@@ -18,7 +18,7 @@ Show blocked POST requests for load balancer example-lb in namespace example for
 What is the MCN site posture of example-site in namespace example?
 ```
 
-xcsh sends supported questions directly to the F5 XC AI Assistant. You can ask without configuring a chat model. The request uses the active tenant and namespace and preserves resource names, HTTP methods, actions, and time ranges.
+xcsh sends fully specified questions directly to the F5 XC AI Assistant. Direct questions work without a chat model and use the active tenant and namespace. Resource names, HTTP methods, actions, and time ranges remain part of the question.
 
 | Capability | Required information |
 | --- | --- |
@@ -26,6 +26,18 @@ xcsh sends supported questions directly to the F5 XC AI Assistant. You can ask w
 | WAAP explanation | Request or security event ID |
 | WAAP filter | Load balancer and time window |
 | MCN site posture | Site name |
+
+## Resolve an operational question
+
+For discovery or configuration questions, xcsh uses the active chat model to interpret the request, then reads the selected resources in the active namespace.
+
+```text
+List HTTP load balancers in this namespace.
+Inspect WAF policy example-waf.
+Find an HTTPS load balancer with WAF applied, find a blocked security event, and ask the AI Assistant to explain it.
+```
+
+Event discovery searches the last 24 hours when you leave out a time range. xcsh reports the searched interval and scan limit. It selects the most recent qualifying event it examined and sends that event's verified request ID to the Assistant. The XC API section shows the recorded action and any WAF policy or signatures the event identifies. The Assistant's explanation appears with its own source. An empty search includes the window you can adjust. The question form shows verified resources and their configuration when a choice affects the answer.
 
 The complete request can use up to 2,048 UTF-8 bytes, including prior conversation when present. If the request exceeds that limit, shorten it or ask a standalone question. Each answer identifies the source and shows the query ID when available. Links, follow-ups, and informational suggested actions appear separately.
 
@@ -40,8 +52,8 @@ Use `/ai-assistant help` to see the capability table and `/ai-assistant details`
 
 ## Follow up or start over
 
-The session includes one bounded prior exchange when your question refers to it, such as
-"What action was taken for that event?" Self-contained questions are sent unchanged.
+The session includes one bounded prior exchange when your question refers to a direct answer.
+A follow-up on a discovered event verifies the saved request ID again within its original window.
 `/ai-assistant reset` clears conversation state. Switching the active context or namespace also
 clears it. An unrelated turn or an unsuccessful query ends carryover. Conversation state stays in memory for this xcsh session.
 

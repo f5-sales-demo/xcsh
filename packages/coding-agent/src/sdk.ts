@@ -1768,7 +1768,6 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			"edit",
 			"write",
 			"xcsh_api",
-			"xcsh_ai_assistant",
 			"xcsh_context",
 			"tls_audit",
 			"waf_signatures",

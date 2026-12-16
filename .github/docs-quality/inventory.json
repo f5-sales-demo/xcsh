@@ -1677,6 +1677,15 @@
             "source-authority"
           ],
           "legacyConceptIds": [],
+          "purpose": "Explain scoped resource discovery and verified event selection before consulting the Assistant.",
+          "readerQuestion": "How do I discover a resource or event when I lack its name or ID?",
+          "text": "Resolve an operational question"
+        },
+        {
+          "evidence": [
+            "source-authority"
+          ],
+          "legacyConceptIds": [],
           "purpose": "Explain bounded follow-ups and context isolation.",
           "readerQuestion": "How do I follow up or start over?",
           "text": "Follow up or start over"
@@ -1687,6 +1696,7 @@
       "readerNeed": "Ask read-only WAAP, MCN, or platform questions in the active tenant and understand the result.",
       "sourceAuthority": [
         "packages/coding-agent/src/services/ai-assistant.ts",
+        "packages/coding-agent/src/services/ai-assistant-operations.ts",
         "packages/coding-agent/src/tools/xcsh-ai-assistant.ts",
         "packages/coding-agent/test/services/ai-assistant.test.ts"
       ]
