@@ -781,7 +781,10 @@ export class ToolExecutionComponent extends Container {
 		const pending = !this.#result || this.#isPartial;
 		const isError = Boolean(this.#result?.isError);
 		const sections: Array<{ label?: string; lines: string[] }> = [];
-		if (!this.#result || (this.#expanded && this.#args !== undefined)) {
+		if (
+			!this.#result ||
+			(this.#expanded && this.#args !== undefined && (this.#toolName !== WAF_SIGNATURE_TOOL_NAME || isError))
+		) {
 			const callLines = this.#callView().render(innerWidth);
 			// The shared header already carries the tool label. Keep domain summaries in the body.
 			if (!this.#presentation?.call || Bun.stripANSI(callLines[0] ?? "").trim() === this.#toolLabel)

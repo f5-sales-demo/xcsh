@@ -823,3 +823,96 @@ describe("XcshApiTool", () => {
 		}
 	});
 });
+
+describe("XC API query outcomes", () => {
+	it("keeps documented telemetry POSTs read-only in the model result and preserves genuine creates", async () => {
+		const originalFetch = globalThis.fetch;
+		const requests: string[] = [];
+		globalThis.fetch = (async (input, init) => {
+			if (init?.method !== "HEAD") requests.push(new URL(String(input)).pathname);
+			return Response.json(init?.body ? { events: [], total_hits: "0" } : {});
+		}) as typeof fetch;
+		try {
+			const tool = new XcshApiTool(
+				mockSession({
+					XCSH_API_URL: "https://fixture.example.test",
+					XCSH_API_TOKEN: "fixture-token",
+					XCSH_NAMESPACE: "other-namespace",
+				}),
+			);
+			const query = await tool.execute("query", {
+				method: "POST",
+				path: "/api/data/namespaces/{namespace}/app_security/events?test=1",
+				params: { namespace: "demo" },
+				payload: { limit: 3 },
+			});
+			expect(requests).toEqual(["/api/data/namespaces/demo/app_security/events"]);
+			expect(query.details?.scope?.namespaces).toEqual(["demo"]);
+			expect(query.details?.mutationVerb).toBeUndefined();
+			expect(query.content.find(entry => entry.type === "text")?.text).toContain("Query completed");
+			expect(query.content.find(entry => entry.type === "text")?.text).not.toContain("Created");
+			expect(query.content.filter(entry => entry.type === "text")[1]?.text).toContain("Namespace demo");
+
+			const create = await tool.execute("create", {
+				method: "POST",
+				path: "/api/config/namespaces/demo/origin_pools",
+				payload: { metadata: { name: "pool" } },
+			});
+			expect(create.details?.mutationVerb).toBe("Created");
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+
+	it("preserves the server status and explains an invalid telemetry time window", async () => {
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = (async (_input, init) =>
+			init?.method === "HEAD"
+				? new Response()
+				: Response.json({ message: "Query failed" }, { status: 500 })) as typeof fetch;
+		try {
+			const tool = new XcshApiTool(
+				mockSession({
+					XCSH_API_URL: "https://fixture.example.test",
+					XCSH_API_TOKEN: "fixture-token",
+				}),
+			);
+			const result = await tool.execute("invalid-time-range", {
+				method: "POST",
+				path: "/api/data/namespaces/demo/app_security/events",
+				payload: { start_time: "2026-12-16T10:00:00Z", end_time: "2026-12-15T10:00:00Z" },
+			});
+			const text = result.content.find(entry => entry.type === "text")?.text;
+			expect(result.details?.status).toBe(500);
+			expect(result.isError).toBe(true);
+			expect(text).toContain("Query failed");
+			expect(text).toContain("Set start_time at or before end_time.");
+			expect(text).not.toContain("This may be transient");
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+
+	it("explains catalog routing without appending an internal URL to the tenant address", async () => {
+		const originalFetch = globalThis.fetch;
+		let requests = 0;
+		globalThis.fetch = (async () => {
+			requests++;
+			return Response.json({});
+		}) as unknown as typeof fetch;
+		try {
+			const tool = new XcshApiTool(
+				mockSession({
+					XCSH_API_URL: "https://fixture.example.test",
+					XCSH_API_TOKEN: "fixture-token",
+				}),
+			);
+			const result = await tool.execute("catalog", { method: "GET", path: "xcsh://api-catalog/?resource=events" });
+			expect(requests).toBe(0);
+			expect(result.isError).toBe(true);
+			expect(result.content.find(entry => entry.type === "text")?.text).toContain("read tool");
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+});

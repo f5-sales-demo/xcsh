@@ -149,13 +149,10 @@ describe("startup context guidance", () => {
 		expect(lines(unselected, listing([], ["local", "global"]))).toContain("/context");
 	});
 
-	it("names a missing restore and offers inspection for an invalid saved profile", () => {
+	it("offers a single recovery message when a saved selection is unavailable", () => {
 		const choices = { choices: [{ target: demo, error: "Invalid profile" }], unreadable: [] };
 		const output = lines(unselected, choices, { unavailable: true, unavailableProfile: "staging" });
-		expect(output).toContain("Saved profile “staging” is unavailable.");
-		expect(output).toContain("Could not read project profile “demo”. Invalid profile");
-		expect(output).toContain("Inspect saved profiles");
-		expect(output).toContain("/context");
+		expect(output.join(" ")).toBe("Saved profile “staging” is unavailable. Run /context to select a profile.");
 	});
 
 	it("retires the picker hint when a saved context is applied", () => {

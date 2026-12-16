@@ -274,12 +274,13 @@ describe("createTools", () => {
 		expect(names).toContain("web_search");
 	});
 
-	it("HIDDEN_TOOLS contains review tools", () => {
+	it("HIDDEN_TOOLS contains runtime-owned tools", () => {
 		expect(Object.keys(HIDDEN_TOOLS).sort()).toEqual([
 			"report_finding",
 			"report_tool_issue",
 			"resolve",
 			"submit_result",
+			"xcsh_ai_assistant",
 		]);
 	});
 });

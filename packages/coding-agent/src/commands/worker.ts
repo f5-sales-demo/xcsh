@@ -161,6 +161,7 @@ export default class Worker extends Command {
 					setWorkerIdentity(sessionId, tenant);
 					void (async () => {
 						try {
+							ContextService.instance.prepareSavedProfiles();
 							await activateTenantContext(tenant);
 						} catch {
 							console.error("[xcsh worker] late tenant-bind failed");

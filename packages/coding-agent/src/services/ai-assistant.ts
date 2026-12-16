@@ -1,11 +1,13 @@
 /** Read-only access to the F5 XC AI Assistant for one xcsh session. */
 
+import { createHash } from "node:crypto";
 import {
 	type AIAssistantAdmission,
 	type AIAssistantFamily,
 	admitAIAssistantQuestion,
 	conflictingAIAssistantScope,
 } from "./ai-assistant-admission";
+import type { AIAssistantOperationReference } from "./ai-assistant-operations";
 
 export const AI_ASSISTANT_QUERY_BYTES = 2048;
 export const AI_ASSISTANT_TRANSCRIPT_TYPE = "f5-xc-ai-assistant";
@@ -55,6 +57,21 @@ export interface AIAssistantResult {
 	namespace: string;
 	priorExchangeIncluded: boolean;
 	responseForm?: string;
+}
+
+export interface AIAssistantWireTrace {
+	method: "GET" | "POST";
+	path: string;
+	queryBytes?: number;
+	queryHash?: string;
+	status?: number;
+	responseForm?: string;
+	namespaceHash?: string;
+	window?: { start: string; end: string; limit: number };
+}
+
+export function assistantEvidenceHash(value: string): string {
+	return createHash("sha256").update(value).digest("hex");
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -229,7 +246,7 @@ function normalizeResponse(
 	};
 }
 
-function scopeKey(status: AIAssistantContextStatus): string {
+export function aiAssistantScopeKey(status: AIAssistantContextStatus): string {
 	if (
 		!status.activeContextName ||
 		!status.activeContextUrl ||
@@ -251,9 +268,9 @@ function scopeKey(status: AIAssistantContextStatus): string {
 	]);
 }
 
-function matchesScope(context: AIAssistantContext, expected: string): boolean {
+export function matchesAIAssistantScope(context: AIAssistantContext, expected: string): boolean {
 	try {
-		return scopeKey(context.getStatus()) === expected;
+		return aiAssistantScopeKey(context.getStatus()) === expected;
 	} catch {
 		return false;
 	}
@@ -266,6 +283,7 @@ export class AIAssistantConversation {
 	#prior: { question: string; answer: string; family: AIAssistantFamily } | null = null;
 	#lastResult: AIAssistantResult | null = null;
 	#used = new WeakSet<AIAssistantQuestion>();
+	operationReference?: AIAssistantOperationReference;
 
 	get lastResult(): AIAssistantResult | null {
 		return this.#lastResult;
@@ -273,6 +291,7 @@ export class AIAssistantConversation {
 
 	endCarryover(): void {
 		this.#prior = null;
+		this.operationReference = undefined;
 		this.#revision++;
 	}
 
@@ -285,7 +304,7 @@ export class AIAssistantConversation {
 	syncContext(status: AIAssistantContextStatus): void {
 		let scope: string;
 		try {
-			scope = scopeKey(status);
+			scope = aiAssistantScopeKey(status);
 		} catch {
 			this.reset();
 			return;
@@ -300,18 +319,23 @@ export class AIAssistantConversation {
 		context: AIAssistantContext,
 		input: string | AIAssistantQuestion,
 		signal?: AbortSignal,
+		trace?: AIAssistantWireTrace[],
 	): Promise<AIAssistantResult> {
 		if (this.#pending) throw new Error("An F5 XC AI Assistant request is already running.");
 		const admitted = typeof input === "string" ? admitAIAssistantQuestion(input, { explicit: true }) : input;
 		if (admitted.kind !== "ask") {
 			this.endCarryover();
-			throw new Error(admitted.kind === "clarify" ? admitted.message : "Enter an F5 XC AI Assistant question.");
+			throw new Error(
+				admitted.kind === "clarify"
+					? admitted.message
+					: "Enter an F5 XC AI Assistant question in the active session.",
+			);
 		}
 		if (this.#used.has(admitted)) throw new Error("The active human turn already used its AI Assistant request.");
 		this.#used.add(admitted);
 		const initial = context.getStatus();
 		this.syncContext(initial);
-		const scope = scopeKey(initial);
+		const scope = aiAssistantScopeKey(initial);
 		const prior = this.#prior;
 		this.endCarryover();
 		this.#lastResult = null;
@@ -332,7 +356,8 @@ export class AIAssistantConversation {
 			submitted = `Previous question: ${prior.question}\nPrevious answer excerpt: ${prior.answer}\nCurrent question: ${question}`;
 			family = prior.family;
 		}
-		if (new TextEncoder().encode(submitted).length > AI_ASSISTANT_QUERY_BYTES) {
+		const queryBytes = new TextEncoder().encode(submitted).length;
+		if (queryBytes > AI_ASSISTANT_QUERY_BYTES) {
 			throw new Error(
 				priorExchangeIncluded
 					? `The follow-up exceeds xcsh's ${AI_ASSISTANT_QUERY_BYTES}-byte query limit. Please restate it as a shorter standalone question.`
@@ -341,10 +366,19 @@ export class AIAssistantConversation {
 		}
 		const client = context.getActiveApiClient();
 		if (!client) throw new Error("Select a context with an API credential before asking the AI Assistant.");
-		if (!matchesScope(context, scope)) throw new Error("Active context changed. Ask again in the current context.");
+		if (!matchesAIAssistantScope(context, scope))
+			throw new Error("Active context changed. Ask again in the current context.");
 		if (signal?.aborted) throw new Error("AI Assistant request cancelled before sending.");
 		const namespace = initial.activeContextNamespace!;
 		const path = `/api/gen-ai/namespaces/${encodeURIComponent(namespace)}/query`;
+		const wire: AIAssistantWireTrace | undefined = trace && {
+			method: "POST",
+			path: "/api/gen-ai/namespaces/{namespace}/query",
+			queryBytes,
+			queryHash: assistantEvidenceHash(submitted),
+			namespaceHash: assistantEvidenceHash(namespace),
+		};
+		if (wire) trace?.push(wire);
 		this.#pending = true;
 		try {
 			const response = await client
@@ -359,8 +393,9 @@ export class AIAssistantConversation {
 						"AI Assistant transport failed. Its outcome is unknown. Check the active context before trying again.",
 					);
 				});
+			if (wire) wire.status = response.status;
 			if (signal?.aborted) throw new Error("AI Assistant request cancelled. Its outcome is unknown.");
-			if (revision !== this.#revision || !matchesScope(context, scope)) {
+			if (revision !== this.#revision || !matchesAIAssistantScope(context, scope)) {
 				this.syncContext(context.getStatus());
 				throw new Error("The AI Assistant conversation or context changed. Ask again in the current context.");
 			}
@@ -378,6 +413,7 @@ export class AIAssistantConversation {
 					"The AI Assistant response was malformed or exceeded the response size limit. Try a narrower question.",
 				);
 			const result = normalizeResponse(response.body, response.status, initial, priorExchangeIncluded);
+			if (wire) wire.responseForm = result.responseForm;
 			this.#lastResult = result;
 			if (!result.isError)
 				this.#prior = { question, answer: result.answer.slice(0, MAX_PRIOR_ANSWER_CHARS), family };

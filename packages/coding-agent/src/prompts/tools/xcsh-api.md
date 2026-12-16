@@ -9,7 +9,17 @@ For "my WAF policies", GET `/api/config/namespaces/{namespace}/app_firewalls` wi
 
 An explicit creator for this tenant takes precedence. Use `expandDiscovery: false` and exact creator matches. Follow documented pagination and fetch details for missing creator metadata. Report access, pagination and attribution gaps.
 
-Prefer the current minimum payload in `xcsh://api-catalog/?resource={resource_name}&compact=true`.
+Use `read` for `xcsh://api-catalog/?resource={resource_name}&compact=true` schemas. Give `xcsh_api` documented `/api/…` paths.
+
+Telemetry uses the requested namespace in `/api/data/namespaces/{namespace}/` and UTC.
+
+- Read-only POST `app_security/events`, `app_security/incidents`, `access_logs`, or `app_security/suspicious_user_logs` with `start_time`, `end_time`, `limit`, and optional `query` `{vh_name="app"}` or `{sec_event_type="waf_sec_event"}`. Logs may be JSON strings.
+- POST the route's `/aggregation` with the window and named `aggs`.
+- Page with `search_after: true` and `sort_values: last_sort_values`. Use `scroll_id` with the documented `/scroll`. Omit continuation values in replies.
+- POST `app_security/metrics` with the window, `step` (e.g. `"3600s"`) and `group_by` (e.g. `["SEC_EVENT_TYPE"]`). Use the response's `step`.
+- GET `alerts/history?start_time=…&end_time=…` or `dns_load_balancers/health_status`. Alert history may contain JSON groups with nested `alerts`. Use each alert's `startsAt`, labels and status.
+
+Report returned records, bucket counts, `total_hits`, missing fields, and failed calls separately.
 **List**: `{"items": […], "errors": []}` with names, namespaces and UIDs.
 **Single resource**: `{"metadata": {…}, "system_metadata": {…}, "spec": {…}}`.
 **Mutation**: Create/update returns the resource. Delete returns `{}`.

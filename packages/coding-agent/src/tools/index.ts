@@ -276,13 +276,13 @@ export const BUILTIN_TOOLS: Record<string, ToolFactory> = {
 	search_tool_bm25: SearchToolBm25Tool.createIf,
 	write: s => new WriteTool(s),
 	xcsh_api: s => new XcshApiTool(s),
-	xcsh_ai_assistant: s => new XcshAIAssistantTool(s),
 	xcsh_blindfold: s => new XcshBlindfoldTool(s),
 	set_presentation_profile: s => new SetPresentationProfileTool(s),
 	get_page_context: GetPageContextTool.createIf,
 };
 
 export const HIDDEN_TOOLS: Record<string, ToolFactory> = {
+	xcsh_ai_assistant: s => new XcshAIAssistantTool(s),
 	submit_result: s => new SubmitResultTool(s),
 	report_finding: () => reportFindingTool,
 	report_tool_issue: s => createReportToolIssueTool(s),

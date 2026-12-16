@@ -81,7 +81,7 @@ async function findManagedTenant(apiUrl: string, token: string, id: string): Pro
 	const seen = new Set<string>();
 	let cursor: string | undefined;
 	do {
-		const page = await discoverManagedTenants(apiUrl, token, "", cursor, signal);
+		const page = await discoverManagedTenants(apiUrl, token, id, cursor, signal);
 		if (page.kind !== "available") throw new ContextError("Unable to discover the requested managed tenant.");
 		const tenant = page.tenants.find(value => value.tenantId === id);
 		if (tenant) return tenant;

@@ -54,6 +54,8 @@ describe("signing-specific recovery evidence", () => {
 	it("keeps automatic new-release preparation out of exact-tag recovery", async () => {
 		const file = path.resolve(import.meta.dir, "../../../../.github/workflows/ci.yml");
 		const workflow = parse(await readFile(file, "utf8"));
-		expect(workflow.jobs["auto-release"].if).toContain("!inputs.macos_recovery_tag");
+		expect(workflow.jobs["auto-release"].if).toContain(
+			"github.event_name == 'push' && github.ref == 'refs/heads/main'",
+		);
 	});
 });

@@ -1,4 +1,5 @@
 import type { ContextChangeEntry, SessionContext } from "../session/session-manager";
+import { RESELECT_CONTEXT } from "./context-id-migration";
 import {
 	type ContextChoice,
 	type ContextService,
@@ -23,12 +24,14 @@ export async function activateInteractiveStartupContext(
 	cwd: string,
 	options: {
 		explicit?: { selector: string; source?: ContextTarget["source"] };
+		profilesPrepared?: boolean;
 		remembered?: DirectoryContext;
 		restored?: SessionContext;
 		onUnavailable?: (name: string) => void;
 	},
 ): Promise<boolean> {
 	if (options.explicit) {
+		if (!options.profilesPrepared) service.prepareSavedProfiles(cwd);
 		await service.activate(
 			service.selectTarget(options.explicit.selector, cwd, options.explicit.source),
 			undefined,
@@ -39,24 +42,36 @@ export async function activateInteractiveStartupContext(
 	const { restored, remembered } = options;
 	let name: string | null | undefined;
 	try {
+		if (!options.profilesPrepared) service.prepareSavedProfiles(cwd);
 		name = restored ? restored.activeContextName : (remembered?.name ?? service.readProjectActive(cwd));
 		if (name == null) {
 			if (restored) service.clearRestoredContext();
 			return true;
 		}
-		const source = restored ? (restored.activeContextSource ?? "global") : (remembered?.source ?? "local");
-		await service.activate(
-			{ name, source },
-			{
-				expectedOrigin: restored ? restored.activeContextOrigin : remembered?.origin,
-				expectedTenant: restored?.activeContextTenant,
-				restore: restored ? { namespace: restored.activeContextNamespace } : undefined,
-			},
-			cwd,
-		);
+		if (restored || remembered) {
+			const { target, ...identity } = service.restoreSavedTarget(
+				{
+					name,
+					source: restored ? restored.activeContextSource : remembered?.source,
+					origin: restored ? restored.activeContextOrigin : remembered?.origin,
+					tenant: restored?.activeContextTenant,
+				},
+				cwd,
+			);
+			await service.activate(
+				target,
+				{
+					...identity,
+					restore: restored ? { namespace: restored.activeContextNamespace } : undefined,
+				},
+				cwd,
+			);
+		} else {
+			await service.activate({ name, source: "local" }, undefined, cwd);
+		}
 	} catch {
 		service.clearRestoredContext(true);
-		if (name) options.onUnavailable?.(name);
+		if (name && name !== RESELECT_CONTEXT) options.onUnavailable?.(name);
 		return false;
 	}
 	return true;

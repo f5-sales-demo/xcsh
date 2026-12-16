@@ -37,7 +37,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ inputs.macos_recovery_tag && format('{0}-macos-recovery-{1}', github.workflow, inputs.macos_recovery_tag) || format('{0}-{1}', github.workflow, github.ref) }}
+  group: >-
+    ${{ inputs.macos_recovery_tag && format('{0}-macos-recovery-{1}', github.workflow, inputs.macos_recovery_tag) ||
+        (github.event_name == 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/')) &&
+        format('{0}-dispatch-{1}', github.workflow, github.run_id) ||
+        format('{0}-{1}', github.workflow, github.ref) }}
   # Never auto-cancel a tag run. The publishing chain (build-release ->
   # create-release -> publish-npm / update-homebrew -> install verification) lives in this workflow and
   # inherits this group, so a cancel between publish-npm and update-homebrew
@@ -49,8 +53,8 @@ concurrency:
   # the realistic collision is ci-ensure-tag-release-run.ts dispatching the chain
   # after ~120s of polling, racing a run that only just became visible.
   #
-  # main and PR branches keep cancelling: those collisions are frequent but cost
-  # only latency, and a superseded auto-release is picked up by the next run.
+  # Branch dispatches get their own run IDs. Ordinary main pushes and updates
+  # to the same PR still supersede older validation.
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && !inputs.macos_recovery_tag }}
 
 jobs:
@@ -570,7 +574,7 @@ jobs:
   invalidate-stale-release-prs:
     environment: release
     name: Invalidate stale release pull requests
-    if: github.ref == 'refs/heads/main' && !startsWith(github.event.head_commit.message, 'chore:') && !inputs.macos_recovery_tag
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !startsWith(github.event.head_commit.message, 'chore:')
     runs-on: xcsh-socketless
     timeout-minutes: 5
     permissions: {}
@@ -592,6 +596,7 @@ jobs:
       - name: Close release PRs based on stale main
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          RELEASE_AUTOMATION_LOGIN: ${{ vars.RELEASE_AUTOMATION_LOGIN }}
         run: bun scripts/release.ts invalidate-stale
       - name: Release task-owned toolchain installations
         if: always()
@@ -601,7 +606,7 @@ jobs:
   auto-release:
     environment: release
     name: Prepare automatic release
-    if: github.ref == 'refs/heads/main' && !startsWith(github.event.head_commit.message, 'chore:') && !inputs.macos_recovery_tag
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !startsWith(github.event.head_commit.message, 'chore:')
     needs: [toolchains, check, native, test, install_methods]
     runs-on: xcsh-socketless
     permissions: {}
@@ -647,6 +652,7 @@ jobs:
       - name: Auto-detect version and release
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          RELEASE_AUTOMATION_LOGIN: ${{ vars.RELEASE_AUTOMATION_LOGIN }}
         run: bun scripts/release.ts auto
       - name: Release task-owned toolchain installations
         if: always()

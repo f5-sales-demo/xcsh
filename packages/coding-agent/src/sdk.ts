@@ -687,6 +687,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	let startupContextUnavailable = false;
 	let startupUnavailableProfile: string | undefined;
 	let startupContextValidation: CreateAgentSessionResult["startupContextValidation"];
+	let preparingSavedProfiles = false;
+	let restoringProjectSelection = false;
 	try {
 		const { ContextService } = await import("./services/xcsh-context");
 		const svc = ContextService.instance;
@@ -697,6 +699,9 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			!currentContextExecution() &&
 			shouldRunSessionContextBootstrap({ XCSH_WORKER_SPARE: process.env.XCSH_WORKER_SPARE })
 		) {
+			preparingSavedProfiles = true;
+			svc.prepareSavedProfiles(cwd, getAgentDbPath(agentDir));
+			preparingSavedProfiles = false;
 			const bound = storedSessionContext.activeContextName;
 			const tenantKey = options.sessionTenant ?? process.env.XCSH_SESSION_TENANT;
 			const explicit = options.contextName
@@ -712,6 +717,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 						? settings.getStorage()?.getDirectoryContext(cwd)
 						: undefined;
 				startupContextUnavailable = !(await activateInteractiveStartupContext(svc, cwd, {
+					profilesPrepared: true,
 					explicit,
 					restored,
 					remembered,
@@ -728,41 +734,60 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				await svc.activate(svc.selectTarget(explicit.selector, cwd, explicit.source), undefined, cwd);
 				await svc.validateToken();
 			} else if (tenantKey) {
-				const activated = await activateTenantContext(tenantKey, bound, storedSessionContext);
+				const activated = await activateTenantContext(tenantKey, bound, storedSessionContext, cwd);
 				if (bound && !activated) throw new Error("Saved context cannot be restored. Select a profile explicitly.");
 			} else {
 				const contexts = await svc.listContexts();
-				const folderContext = await svc.resolveFolderContextName(cwd);
+				restoringProjectSelection = true;
+				const folderContext = svc.readProjectActive(cwd);
+				restoringProjectSelection = Boolean(folderContext);
 				const choice = chooseSessionContext(
 					bound,
 					resolveAutoBind({ kind: "cli", availableContexts: contexts.map(c => c.name), folderContext }),
 				);
 				if ("activate" in choice) {
-					await svc.activate(
-						{
-							name: choice.activate,
-							source: bound
-								? (storedSessionContext.activeContextSource ?? "global")
-								: folderContext
-									? "local"
-									: "global",
-						},
-						bound
-							? {
-									expectedOrigin: storedSessionContext.activeContextOrigin,
-									expectedTenant: storedSessionContext.activeContextTenant,
-									restore: { namespace: storedSessionContext.activeContextNamespace },
-								}
-							: undefined,
-						cwd,
-					);
+					if (bound) {
+						const { target, ...identity } = svc.restoreSavedTarget(
+							{
+								name: bound,
+								source: storedSessionContext.activeContextSource,
+								origin: storedSessionContext.activeContextOrigin,
+								tenant: storedSessionContext.activeContextTenant,
+							},
+							cwd,
+						);
+						await svc.activate(
+							target,
+							{
+								...identity,
+								restore: { namespace: storedSessionContext.activeContextNamespace },
+							},
+							cwd,
+						);
+					} else {
+						await svc.activate(
+							{ name: choice.activate, source: folderContext ? "local" : "global" },
+							undefined,
+							cwd,
+						);
+					}
 					await svc.validateToken();
 				}
 			}
 		}
 	} catch (error) {
-		if (options.contextName || storedSessionContext.activeContextName) throw error;
-		if (contextServiceRef) {
+		if (preparingSavedProfiles && options.interactiveStartup && !options.contextName && contextServiceRef) {
+			contextServiceRef.instance.clearRestoredContext(true);
+			startupContextUnavailable = true;
+		} else if (
+			options.contextName ||
+			storedSessionContext.activeContextName ||
+			preparingSavedProfiles ||
+			restoringProjectSelection
+		) {
+			contextServiceRef?.instance.clearRestoredContext(true);
+			throw error;
+		} else if (contextServiceRef) {
 			logger.warn("xcsh: session context bootstrap could not fully activate", { error: String(error) });
 		}
 	}
@@ -1768,7 +1793,6 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			"edit",
 			"write",
 			"xcsh_api",
-			"xcsh_ai_assistant",
 			"xcsh_context",
 			"tls_audit",
 			"waf_signatures",

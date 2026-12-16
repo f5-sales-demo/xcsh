@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Snowflake } from "@f5-sales-demo/pi-utils";
+import { isContextId, Snowflake } from "@f5-sales-demo/pi-utils";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { ContextError, ContextService, type XCSHContext } from "../src/services/xcsh-context";
 import { fixtureContextId, saveContextFixture, savedContextFixture, writeContextFixture } from "./context-fixture";
@@ -913,7 +913,7 @@ describe("ContextService", () => {
 	});
 
 	describe("schema version", () => {
-		it("rejects a legacy profile before activation and directs the user to offline conversion", async () => {
+		it("migrates an active legacy profile before activating it", async () => {
 			fs.mkdirSync(xcshContextsDir, { recursive: true });
 			fs.writeFileSync(
 				path.join(xcshContextsDir, "legacy.json"),
@@ -926,10 +926,21 @@ describe("ContextService", () => {
 			);
 			writeActiveContext(xcshConfigDir, "legacy");
 			const service = ContextService.init(xcshConfigDir);
-			expect(await service.loadActive()).toBeNull();
-			expect(service.inspectChoices(projectDir, ["global"]).choices[0]?.error).toContain(
-				"offline context converter",
-			);
+			const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json([]));
+			try {
+				const context = await service.loadActive(projectDir);
+				if (!context) throw new Error("The converted profile was not activated.");
+				expect(context).toMatchObject({ version: 3, apiToken: "synthetic", defaultNamespace: "default" });
+				expect(isContextId(context.name)).toBe(true);
+				expect(service.activeTarget).toEqual({ name: context.name, source: "global" });
+				expect(fs.readFileSync(path.join(xcshConfigDir, "active_context"), "utf8")).toBe(context.name);
+				expect(fs.existsSync(path.join(xcshContextsDir, "legacy.json"))).toBe(false);
+				const { choices } = service.inspectChoices(projectDir, ["global"]);
+				expect(choices).toHaveLength(1);
+				expect(choices[0]?.context?.name).toBe(context.name);
+			} finally {
+				fetchMock.mockRestore();
+			}
 		});
 	});
 

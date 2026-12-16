@@ -395,13 +395,8 @@ export function releasePRBody(version: string, commits: string[], issueNumber: n
 async function openReleasePR(version: string, commits: string[]): Promise<void> {
 	const branch = `release/v${version}`;
 
-	// Bail if a release PR for this version is already pending
 	const existing = (await $`git ls-remote --heads origin ${branch}`.text()).trim();
-	if (existing) {
-		console.log(`Release branch ${branch} already exists on origin.`);
-		console.log(`A release PR for v${version} is likely already pending. Skipping.`);
-		return;
-	}
+	if (existing) throw new Error(`Release branch ${branch} exists without a verified open release PR`);
 
 	// Configure git identity in CI (local invocations use the user's own config)
 	if (process.env.CI) {
@@ -468,15 +463,21 @@ async function openReleasePR(version: string, commits: string[]): Promise<void> 
 	).trim();
 	console.log(`  ${prUrl}`);
 
-	console.log("Enabling auto-merge (squash)…");
-	await $`gh pr merge ${branch} --squash --auto --delete-branch`;
+	const number = Number(/^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/([1-9]\d*)$/.exec(prUrl)?.[1]);
+	if (!validIssueNumber(number)) throw new Error("Malformed release PR creation response");
+	const head = (await $`git rev-parse HEAD`.text()).trim();
+	await ensureReleaseMerge({ number, head });
 	console.log();
 	console.log(`=== Release PR opened for v${version} ===`);
 	console.log("Once CI passes and the PR squash-merges, tag-on-version-bump.yml will push the git tag,");
 	console.log("triggering the downstream release chain.");
 }
 
-async function cmdRelease(version: string, commits: string[] = []): Promise<void> {
+async function cmdRelease(
+	version: string,
+	commits: string[] = [],
+	reconciled = false,
+): Promise<void> {
 	console.log("\n=== Release Script ===\n");
 
 	// 1. Pre-flight checks
@@ -506,6 +507,19 @@ async function cmdRelease(version: string, commits: string[] = []): Promise<void
 		console.log(`  Version ${version} > ${latestTag}\n`);
 	} else {
 		console.log(`  No existing tags found. Creating initial release v${version}\n`);
+	}
+
+	if (!reconciled) {
+		const [open, mainOid] = await Promise.all([listOpenReleasePRs(), readDefaultBranchOid()]);
+		const existing = open.find(pr => pr.version === version);
+		if (existing) {
+			if (existing.baseRefOid !== mainOid) throw new Error(`Release PR #${existing.number} must be regenerated from main`);
+			await ensureReleaseMerge(existing);
+			return;
+		}
+		if ((await $`git rev-parse HEAD`.text()).trim() !== mainOid) {
+			throw new Error("Release preparation requires the current main commit");
+		}
 	}
 
 	// 2. Apply file mutations (package.json, Cargo.toml, lockfiles, CHANGELOGs)
@@ -695,13 +709,74 @@ function bumpedUntaggedGuidance(version: string): string {
 	].join("\n");
 }
 
-/** Currently-open `release/vX.Y.Z` PRs and their recorded base commits. */
-async function listOpenReleasePRs(): Promise<OpenReleasePR[]> {
-	const out = await $`gh pr list --state open --limit 50 --json headRefName,baseRefOid`.text();
-	const prs = JSON.parse(out) as { headRefName: string; baseRefOid: string }[];
-	return prs
-		.filter(pr => /^release\/v\d+\.\d+\.\d+$/.test(pr.headRefName))
-		.map(pr => ({ version: pr.headRefName.replace(/^release\/v/, ""), baseRefOid: pr.baseRefOid }));
+type ReleaseCandidate = OpenReleasePR & { number: number; head: string };
+
+const releaseQueueQuery = `query($owner: String!, $repo: String!, $number: Int!) {
+	repository(owner: $owner, name: $repo) {
+		pullRequest(number: $number) {
+			state
+			headRefOid
+			autoMergeRequest { enabledAt }
+			mergeQueueEntry { id }
+		}
+	}
+}`;
+
+export async function ensureReleaseMerge(
+	pr: Pick<ReleaseCandidate, "number" | "head">,
+	run: RunGitHub = runGitHub,
+): Promise<void> {
+	const { data } = JSON.parse(await run([
+		"api", "graphql", "-f", `query=${releaseQueueQuery}`,
+		"-F", "owner={owner}", "-F", "repo={repo}", "-F", `number=${pr.number}`,
+	]));
+	const current = data?.repository?.pullRequest;
+	if (current?.state !== "OPEN" || current.headRefOid !== pr.head) {
+		throw new Error(`Release PR #${pr.number} is no longer open at ${pr.head}`);
+	}
+	if (current.autoMergeRequest || current.mergeQueueEntry) {
+		console.log(`Release PR #${pr.number} already has auto-merge enabled or is queued at ${pr.head}.`);
+		return;
+	}
+	console.log(`Enabling auto-merge for release PR #${pr.number} at ${pr.head}…`);
+	await run(["pr", "merge", String(pr.number), "--squash", "--auto", "--match-head-commit", pr.head]);
+}
+
+/** Use the bump commit's single parent. GitHub's reported PR base moves with main. */
+export async function listOpenReleasePRs(
+	run: RunGitHub = runGitHub,
+	configuredLogin = process.env.RELEASE_AUTOMATION_LOGIN,
+): Promise<ReleaseCandidate[]> {
+	const prs = JSON.parse(await run([
+		"pr", "list", "--base", "main", "--state", "open", "--limit", "100",
+		"--json", "number,headRefName,headRefOid,isCrossRepository,author,title,body",
+	])) as {
+		number: number;
+		headRefName: string;
+		headRefOid: string;
+		isCrossRepository: boolean;
+		author: { login: string } | null;
+		title: string;
+		body: string;
+	}[];
+	const sameRepo = prs.filter(pr => !pr.isCrossRepository && /^release\/v\d+\.\d+\.\d+$/.test(pr.headRefName));
+	if (sameRepo.length === 0) return [];
+	const login = configuredLogin || (await run(["api", "user", "--jq", ".login"])).trim();
+	return Promise.all(sameRepo.filter(pr => pr.author?.login === login).map(async pr => {
+		const version = pr.headRefName.slice("release/v".length);
+		if (pr.title !== `chore: bump version to v${version}` ||
+			!pr.body.startsWith("Automated release PR generated by `scripts/release.ts`.")) {
+			throw new Error(`Release PR #${pr.number} has invalid generated release metadata`);
+		}
+		const commit = JSON.parse(await run(["api", `repos/{owner}/{repo}/git/commits/${pr.headRefOid}`]));
+		if (commit.sha !== pr.headRefOid || !Array.isArray(commit.parents)) {
+			throw new Error(`Could not verify release PR #${pr.number} commit ${pr.headRefOid}`);
+		}
+		return {
+			version, number: pr.number, head: pr.headRefOid,
+			baseRefOid: commit.parents.length === 1 ? commit.parents[0].sha : "",
+		};
+	}));
 }
 
 /** Current default-branch commit queried from GitHub, independent of local checkout state. */
@@ -713,10 +788,11 @@ async function readDefaultBranchOid(): Promise<string> {
 }
 
 /** Close a stale/superseded release PR and delete its branch before replacement. */
-async function closeStaleReleasePR(version: string): Promise<void> {
-	const branch = `release/v${version}`;
-	console.log(`Superseding stale release PR ${branch}…`);
-	await $`gh pr close ${branch} --delete-branch --comment ${"Superseded by the canonical auto-release target (idempotent reconcile); these commits are covered by a newer release PR or an already-published tag."}`;
+async function closeStaleReleasePR(pr: ReleaseCandidate): Promise<void> {
+	console.log(`Superseding stale release PR #${pr.number} (release/v${pr.version})…`);
+	const head = (await $`gh pr view ${pr.number} --json headRefOid --jq .headRefOid`.text()).trim();
+	if (head !== pr.head) throw new Error(`Release PR #${pr.number} changed during reconciliation`);
+	await $`gh pr close ${pr.number} --delete-branch --comment ${"Superseded by the canonical auto-release target (idempotent reconcile); these commits are covered by a newer release PR or an already-published tag."}`;
 }
 
 async function cmdInvalidateStaleReleasePRs(): Promise<void> {
@@ -727,7 +803,9 @@ async function cmdInvalidateStaleReleasePRs(): Promise<void> {
 		console.log("No stale release PRs found.");
 		return;
 	}
-	for (const version of staleVersions) await closeStaleReleasePR(version);
+	for (const pr of openReleasePRs) {
+		if (staleVersions.includes(pr.version)) await closeStaleReleasePR(pr);
+	}
 }
 
 async function cmdAutoRelease(): Promise<void> {
@@ -741,8 +819,14 @@ async function cmdAutoRelease(): Promise<void> {
 	// re-running with the same repo state yields the same open-release-PR set, so a
 	// stranded conflicting release branch is cleaned programmatically, not by hand.
 	const [openReleasePRs, currentMainOid] = await Promise.all([listOpenReleasePRs(), readDefaultBranchOid()]);
+	if ((await $`git rev-parse HEAD`.text()).trim() !== currentMainOid) {
+		console.log("A newer main commit owns release reconciliation.");
+		return;
+	}
 	const plan = planReleaseReconcile({ openReleasePRs, target, currentMainOid });
-	for (const v of plan.toClose) await closeStaleReleasePR(v);
+	for (const pr of openReleasePRs) {
+		if (plan.toClose.includes(pr.version)) await closeStaleReleasePR(pr);
+	}
 
 	if (!result) {
 		console.log("No releasable changes since last tag. No release PR needed.");
@@ -775,9 +859,11 @@ async function cmdAutoRelease(): Promise<void> {
 	}
 
 	if (plan.toCreate) {
-		await cmdRelease(result.version, result.commits);
+		await cmdRelease(result.version, result.commits, true);
 	} else {
-		console.log(`Release PR for v${result.version} is already open — nothing to create.`);
+		const current = openReleasePRs.find(pr => pr.version === result.version && pr.baseRefOid === currentMainOid);
+		if (!current) throw new Error("Release reconciliation did not identify the current PR");
+		await ensureReleaseMerge(current);
 	}
 }
 

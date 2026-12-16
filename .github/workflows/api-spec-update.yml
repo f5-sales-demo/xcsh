@@ -815,7 +815,7 @@ jobs:
             exit 1
           }
           if [ "$PR_STATE" != "MERGED" ]; then
-            gh pr merge "$PR_NUMBER" --squash --auto --delete-branch
+            gh pr merge "$PR_NUMBER" --squash --auto --match-head-commit "$(git rev-parse HEAD)"
           fi
           echo "pr_number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
 
