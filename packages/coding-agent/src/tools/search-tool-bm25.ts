@@ -4,7 +4,7 @@ import type {
 	AgentToolResult,
 	AgentToolUpdateCallback,
 } from "@f5-sales-demo/pi-agent-core";
-import { type Component, Text } from "@f5-sales-demo/pi-tui";
+import { type Component, Text, TruncatedText, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
 import { prompt } from "@f5-sales-demo/pi-utils";
 import { type Static, Type } from "@sinclair/typebox";
 import type { RenderResultOptions } from "../extensibility/custom-tools/types";
@@ -25,7 +25,6 @@ import { ToolError } from "./tool-errors";
 
 const DEFAULT_LIMIT = 8;
 const TOOL_DISCOVERY_TITLE = "Tool Discovery";
-const COLLAPSED_MATCH_LIMIT = 5;
 const MATCH_LABEL_LEN = 72;
 const MATCH_DESCRIPTION_LEN = 96;
 
@@ -117,17 +116,11 @@ function renderMatchLines(match: SearchToolBm25Match, theme: Theme): string[] {
 	return lines;
 }
 
-function renderFallbackResult(text: string, theme: Theme): Component {
-	const header = renderStatusLine({ title: TOOL_DISCOVERY_TITLE }, theme);
-	return {
-		render(width: number): string[] {
-			const bodyLines = (text || "Tool discovery completed")
-				.split("\n")
-				.map(line => theme.fg("dim", truncateToWidth(replaceTabs(line), width)));
-			return [header, ...bodyLines];
-		},
-		invalidate() {},
-	};
+function renderSearchArgs(args: SearchToolBm25Params | undefined, theme: Theme): string {
+	if (!args) return "";
+	const query = typeof args.query === "string" ? replaceTabs(args.query.trim()) : "";
+	const limit = args.limit ? ` ${theme.fg("dim", `limit:${args.limit}`)}` : "";
+	return `${theme.fg("muted", query || "(empty query)")}${limit}`;
 }
 
 export class SearchToolBm25Tool implements AgentTool<typeof searchToolBm25Schema, SearchToolBm25Details> {
@@ -213,45 +206,61 @@ export class SearchToolBm25Tool implements AgentTool<typeof searchToolBm25Schema
 }
 
 export const searchToolBm25Renderer = {
-	renderCall(args: SearchToolBm25Params, _options: RenderResultOptions, uiTheme: Theme): Component {
-		const query = typeof args.query === "string" ? replaceTabs(args.query.trim()) : "";
-		const meta = args.limit ? [`limit:${args.limit}`] : [];
-		return new Text(
-			renderStatusLine(
-				{ icon: "pending", title: TOOL_DISCOVERY_TITLE, description: query || "(empty query)", meta },
-				uiTheme,
-			),
-			0,
-			0,
+	renderCall(args: SearchToolBm25Params | undefined, options: RenderResultOptions, uiTheme: Theme): Component {
+		const header = renderStatusLine(
+			{ icon: "pending", title: TOOL_DISCOVERY_TITLE, description: "Searching for tools…" },
+			uiTheme,
 		);
+		return options.expanded
+			? new Text(`${header}\n${renderSearchArgs(args, uiTheme)}`, 0, 0)
+			: new TruncatedText(header);
 	},
 
 	renderResult(
 		result: { content: Array<{ type: string; text?: string }>; details?: SearchToolBm25Details; isError?: boolean },
 		options: RenderResultOptions,
 		uiTheme: Theme,
+		args?: SearchToolBm25Params,
 	): Component {
-		if (!result.details) {
+		if (options.isPartial) return searchToolBm25Renderer.renderCall(args, options, uiTheme);
+
+		const { details } = result;
+		if (result.isError || !details) {
+			const description = result.isError ? "Search failed" : "Search complete";
+			const header = renderStatusLine({ title: TOOL_DISCOVERY_TITLE, description }, uiTheme);
+			if (!options.expanded) return new TruncatedText(header);
+
 			const fallbackText = result.content
 				.filter(part => part.type === "text")
 				.map(part => part.text)
 				.filter((text): text is string => typeof text === "string" && text.length > 0)
 				.join("\n");
-			return renderFallbackResult(fallbackText, uiTheme);
+			const query = renderSearchArgs(args, uiTheme);
+			return new Text(
+				[header, query, uiTheme.fg("dim", replaceTabs(fallbackText))].filter(Boolean).join("\n"),
+				0,
+				0,
+			);
 		}
 
-		const { details } = result;
+		if (!options.expanded) {
+			const activatedCount = details.activated_tools.length;
+			let description = "No tools activated";
+			if (activatedCount > 0) description = `${formatCount("tool", activatedCount)} activated`;
+			else if (details.tools.length === 0) description = "No matching tools";
+			return new TruncatedText(renderStatusLine({ title: TOOL_DISCOVERY_TITLE, description }, uiTheme));
+		}
+
 		const meta = [
 			formatCount("match", details.tools.length),
 			`${details.active_selected_tools.length} active`,
 			`${details.total_tools} total`,
 			`limit:${details.limit}`,
 		];
-		const safeQuery = replaceTabs(details.query);
 		const header = renderStatusLine(
 			{
 				title: TOOL_DISCOVERY_TITLE,
-				description: truncateToWidth(safeQuery, MATCH_LABEL_LEN),
+				description: replaceTabs(details.query),
 				meta,
 			},
 			uiTheme,
@@ -268,14 +277,12 @@ export const searchToolBm25Renderer = {
 					{
 						items: details.tools,
 						viewportWidth: width,
-						expanded: options.expanded,
-						maxCollapsed: COLLAPSED_MATCH_LIMIT,
-						itemType: "tool",
+						expanded: true,
 						renderItem: match => renderMatchLines(match, uiTheme),
 					},
 					uiTheme,
 				);
-				return [header, ...treeLines];
+				return [...wrapTextWithAnsi(header, width), ...treeLines];
 			},
 			invalidate() {},
 		};

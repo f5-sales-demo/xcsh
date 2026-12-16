@@ -17,7 +17,6 @@ import { grepToolRenderer } from "../src/tools/grep";
 import { inspectImageToolRenderer } from "../src/tools/inspect-image-renderer";
 import { notebookToolRenderer } from "../src/tools/notebook";
 import { readToolRenderer } from "../src/tools/read";
-import { searchToolBm25Renderer } from "../src/tools/search-tool-bm25";
 import { sshToolRenderer } from "../src/tools/ssh";
 import { todoWriteToolRenderer } from "../src/tools/todo-write";
 import { vimToolRenderer } from "../src/tools/vim";
@@ -356,29 +355,96 @@ describe("xcsh#173 — tool renderResult output has no terminal status glyph (en
 		}
 	});
 
-	it("search-tool-bm25 renderResult is glyph-free", async () => {
-		const theme = (await getThemeByName("xcsh-dark")) as Theme;
+	it("search-tool-bm25 toggles between one activation line and ranked details", () => {
+		const query = "JSON data filtering jq query tool reshape structured responses artifact";
+		const tool = new ToolExecutionComponent("search_tool_bm25", { query, limit: 12 }, {}, undefined, mockTUI());
+		expect(tool.render(120).map(line => sanitizeText(line).trim())).toEqual([
+			expect.stringContaining("Tool Discovery: Searching for tools…"),
+		]);
+
 		const result = {
 			content: [{ type: "text", text: "" }],
 			details: {
-				query: "issue",
-				limit: 1,
-				total_tools: 1,
-				activated_tools: ["deferred_t"],
-				active_selected_tools: ["deferred_t"],
+				query,
+				limit: 12,
+				total_tools: 35,
+				activated_tools: ["filter"],
+				active_selected_tools: ["filter", "read"],
 				tools: [
 					{
-						name: "deferred_t",
-						label: "t",
-						description: "d",
-						schema_keys: ["a"],
+						name: "filter",
+						label: "JSON Filter",
+						description: "Selects fields from JSON.",
+						schema_keys: ["query"],
+						score: 2.5,
+					},
+					{
+						name: "search",
+						label: "Web Search",
+						description: "Searches the web.",
+						schema_keys: ["query"],
 						score: 1,
 					},
 				],
 			},
 		};
-		const component = searchToolBm25Renderer.renderResult(result as never, fullOptions, theme);
-		assertNoGlyphInFull(component, "search-tool-bm25");
+		tool.updateResult(result);
+		const collapsed = tool.render(120);
+		expect(collapsed.map(line => sanitizeText(line).trim())).toEqual(["Tool Discovery: 1 tool activated"]);
+		const narrow = tool.render(24);
+		expect(narrow).toHaveLength(1);
+		expect(narrow.every(line => visibleWidth(line) <= 24)).toBe(true);
+
+		tool.setExpanded(true);
+		const expanded = tool.render(150).map(sanitizeText).join("\n");
+		expect(expanded).toContain(query);
+		expect(expanded).toContain("2 matches");
+		expect(expanded).toContain("35 total");
+		expect(expanded).toContain("limit:12");
+		expect(expanded).toContain("JSON Filter score 2.500");
+		expect(expanded).toContain("Selects fields from JSON.");
+		expect(expanded).toContain("Web Search score 1.000");
+		expect(expanded.indexOf("JSON Filter")).toBeLessThan(expanded.indexOf("Web Search"));
+		expect(expanded).not.toMatch(TERMINAL_GLYPH_REGEX);
+		expect(tool.render(24).every(line => visibleWidth(line) <= 24)).toBe(true);
+
+		tool.setExpanded(false);
+		expect(tool.render(120)).toEqual(collapsed);
+
+		tool.updateResult({
+			...result,
+			details: { ...result.details, activated_tools: ["filter", "search"] },
+		});
+		expect(tool.render(120).map(line => sanitizeText(line).trim())).toEqual(["Tool Discovery: 2 tools activated"]);
+
+		tool.updateResult({ ...result, details: { ...result.details, activated_tools: [] } });
+		expect(tool.render(120).map(line => sanitizeText(line).trim())).toEqual(["Tool Discovery: No tools activated"]);
+	});
+
+	it("search-tool-bm25 keeps empty-result and error diagnostics behind expansion", () => {
+		const query = "JSON filtering";
+		const tool = new ToolExecutionComponent("search_tool_bm25", { query }, {}, undefined, mockTUI());
+		tool.updateResult({
+			content: [],
+			details: { query, limit: 8, total_tools: 0, activated_tools: [], active_selected_tools: [], tools: [] },
+		});
+		expect(tool.render(120).map(line => sanitizeText(line).trim())).toEqual(["Tool Discovery: No matching tools"]);
+		tool.setExpanded(true);
+		let expanded = tool.render(120).map(sanitizeText).join("\n");
+		expect(expanded).toContain(query);
+		expect(expanded).toContain("No discoverable tools are currently loaded.");
+
+		tool.setExpanded(false);
+		tool.updateResult({
+			content: [{ type: "text", text: "The search index could not be read.\nTry again." }],
+			isError: true,
+		});
+		expect(tool.render(120).map(line => sanitizeText(line).trim())).toEqual(["Tool Discovery: Search failed"]);
+		tool.setExpanded(true);
+		expanded = tool.render(120).map(sanitizeText).join("\n");
+		expect(expanded).toContain(query);
+		expect(expanded).toContain("The search index could not be read.");
+		expect(expanded).toContain("Try again.");
 	});
 
 	it("read renderResult (image branch) is glyph-free", async () => {
