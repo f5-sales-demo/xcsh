@@ -1,4 +1,5 @@
 import type { ContextExecutionSnapshot } from "./context-execution";
+import { xcshDisplayPath, xcshPathname } from "./xcsh-api-paths";
 import { deriveTenantFromUrl } from "./xcsh-env";
 
 /** Display metadata only. The credential-bearing execution snapshot stays private. */
@@ -9,14 +10,24 @@ export interface XcshRequestScope {
 	activeNamespace?: string;
 }
 
-export function xcshDisplayPath(path: string): string {
-	return path.split(/[?#]/, 1)[0]!.replace(/[\p{Cc}\p{Cf}]/gu, "");
+export { xcshDisplayPath };
+
+/** Some endpoints use the system namespace as a route to all tenant records. */
+export function xcshPathIsTenantWide(path: string): boolean {
+	const pathname = xcshPathname(path);
+	return (
+		pathname === "/api/web/namespaces/system/tenant/settings" ||
+		/^\/api\/data\/namespaces\/system\/(?:all_ns_alerts|app_security\/all_ns_(?:events|search))(?:\/|$)/.test(
+			pathname,
+		) ||
+		/^\/api\/data\/namespaces\/system\/alerts\/history(?:\/aggregation)?$/.test(pathname)
+	);
 }
 
 export function xcshPathNamespace(path: string): string | undefined {
-	const pathname = xcshDisplayPath(path);
-	if (pathname === "/api/web/namespaces/system/tenant/settings") return;
-	return /^\/api\/(?:config|web)\/namespaces\/([^/]+)(?:\/|$)/.exec(pathname)?.[1];
+	const pathname = xcshPathname(path);
+	if (xcshPathIsTenantWide(pathname)) return;
+	return /^\/api\/(?:config(?:\/dns)?|web|data)\/namespaces\/([^/{}]+)(?:\/|$)/.exec(pathname)?.[1];
 }
 
 export function xcshRequestScope(execution: ContextExecutionSnapshot, paths: string[]): XcshRequestScope {
