@@ -160,13 +160,20 @@ file_sha256() {
 }
 
 lock_state() {
+  local lock_deadline=$((SECONDS + 10))
   while ! mkdir "$state/lock" 2>/dev/null; do
-    /bin/sleep 0.002
+    if [ "$SECONDS" -ge "$lock_deadline" ]; then
+      echo "Timed out acquiring the fake upload state lock" >&2
+      exit 1
+    fi
+    /bin/sleep 0.01
   done
+  trap 'rmdir "$state/lock"' EXIT
 }
 
 unlock_state() {
   rmdir "$state/lock"
+  trap - EXIT
 }
 
 asset_json() {
@@ -273,6 +280,9 @@ finish_upload() {
   active=$(<"$state/active")
   printf '%s\n' "$((active - 1))" >"$state/active"
   printf 'upload-end\t%s\t%s\n' "$name" "$result" >>"$state/events"
+  if [ "$result" = success ]; then
+    : >"$state/completed/$name"
+  fi
   unlock_state
 }
 
@@ -295,12 +305,23 @@ if [ "$1" = "api" ]; then
 elif [ "$1" = "release" ] && [ "${2:-}" = "upload" ]; then
   name=${4##*/}
   attempt=$(begin_upload "$name")
-  if [ -n "${FAKE_EXPECTED_CONCURRENCY:-}" ]; then
-    for _ in {1..500}; do
-      if [ "$(<"$state/maximum")" -ge "$FAKE_EXPECTED_CONCURRENCY" ]; then
+  if [ "${FAKE_EXPECTED_CONCURRENCY:-0}" -gt 0 ]; then
+    # Wait for the fixture's uploads to overlap. Read the peak under the same
+    # lock as its writers so a concurrent truncation cannot masquerade as zero.
+    deadline=$((SECONDS + 30))
+    while :; do
+      lock_state
+      peak=$(<"$state/maximum")
+      unlock_state
+      if [ "$peak" -ge "$FAKE_EXPECTED_CONCURRENCY" ]; then
         break
       fi
-      /bin/sleep 0.002
+      if [ "$SECONDS" -ge "$deadline" ]; then
+        echo "Timed out waiting for $FAKE_EXPECTED_CONCURRENCY concurrent uploads; observed $peak" >&2
+        finish_upload "$name" timeout
+        exit 1
+      fi
+      /bin/sleep 0.01
     done
   fi
   /bin/sleep 0.01
@@ -314,6 +335,14 @@ elif [ "$1" = "release" ] && [ "${2:-}" = "upload" ]; then
   fi
   finish_upload "$name" success
 elif [ "$1" = "release" ] && [ "${2:-}" = "edit" ]; then
+  if [ "$scenario" = success ]; then
+    for asset in "$assets_dir"/*; do
+      if [ ! -f "$state/completed/${asset##*/}" ]; then
+        echo "Publication attempted before upload of ${asset##*/} completed" >&2
+        exit 1
+      fi
+    done
+  fi
   printf 'publish\n' >>"$state/events"
   : >"$state/published"
 else
@@ -338,7 +367,7 @@ run_uploader_case() {
   local concurrency=$3
   local expected_concurrency=$4
   local state="$behavior_root/$case_name"
-  mkdir -p "$state"
+  mkdir -p "$state/completed"
   printf '0\n' >"$state/active"
   printf '0\n' >"$state/maximum"
   : >"$state/events"
@@ -362,11 +391,12 @@ run_uploader_case() {
   fi
 }
 
-run_uploader_case default-concurrency success default 4 || fail "default-concurrency upload failed"
+run_uploader_case default-concurrency success default 4 || {
+  cat "$behavior_root/default-concurrency/output" >&2
+  fail "default-concurrency upload failed"
+}
 test "$(<"$behavior_root/default-concurrency/maximum")" -eq 4 || fail "default upload concurrency was not four"
 test -f "$behavior_root/default-concurrency/published" || fail "verified default upload was not published"
-test "$(grep -c '^upload-end' "$behavior_root/default-concurrency/events")" -eq 28 ||
-  fail "publication did not wait for every upload worker"
 inventory_line=$(grep -n '^inventory-read$' "$behavior_root/default-concurrency/events" | head -1 | cut -d: -f1)
 publish_line=$(grep -n '^publish$' "$behavior_root/default-concurrency/events" | cut -d: -f1)
 test "$inventory_line" -lt "$publish_line" || fail "release was published before final inventory verification"
@@ -378,13 +408,17 @@ if run_uploader_case freshness-advanced freshness-advanced 4 0; then
 fi
 test ! -f "$behavior_root/freshness-advanced/published" || fail "freshness failure did not preserve the draft"
 
-run_uploader_case explicit-concurrency success 2 2 || fail "explicit-concurrency upload failed"
+run_uploader_case explicit-concurrency success 2 2 || {
+  cat "$behavior_root/explicit-concurrency/output" >&2
+  fail "explicit-concurrency upload failed"
+}
 test "$(<"$behavior_root/explicit-concurrency/maximum")" -eq 2 || fail "explicit upload concurrency was not honored"
 
-run_uploader_case partial-final-batch success 3 3 || fail "partial final upload batch failed"
+run_uploader_case partial-final-batch success 3 3 || {
+  cat "$behavior_root/partial-final-batch/output" >&2
+  fail "partial final upload batch failed"
+}
 test -f "$behavior_root/partial-final-batch/published" || fail "partial final batch was not published"
-test "$(grep -c '^upload-end' "$behavior_root/partial-final-batch/events")" -eq 28 ||
-  fail "partial final batch did not join all upload workers"
 
 run_uploader_case transient-retry transient 4 0 || fail "transient upload failure did not recover"
 test "$(<"$behavior_root/transient-retry/attempts-pi_natives.darwin-arm64.node")" -eq 2 ||
