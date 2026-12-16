@@ -64,7 +64,7 @@ const RECORDS = {
 } as const;
 
 const APP_FIELDS = ["vh_name", "virtual_host", "load_balancer", "application", "app"];
-const TIME_FIELDS = ["time", "timestamp", "last_event_time", "start_time", "event_time", "created_at"];
+const TIME_FIELDS = ["time", "timestamp", "last_event_time", "start_time", "startsAt", "event_time", "created_at"];
 const TYPE_FIELDS = ["sec_event_type", "sec_event_name", "event_type", "incident_type", "classification", "type"];
 
 function signatureNames(record: Fields): string | undefined {
@@ -98,7 +98,11 @@ function recordLines(record: Fields, kind: keyof typeof RECORDS, expanded: boole
 		record,
 		kind === "events" ? ["time", "timestamp", "last_event_time", "event_time"] : TIME_FIELDS,
 	);
-	const name = firstField(record, kind === "alerts" ? ["name", "alert_name", "alertname"] : APP_FIELDS);
+	const alertLabels = kind === "alerts" ? apiFields(record.labels) : undefined;
+	const name =
+		kind === "alerts"
+			? (firstField(record, ["name", "alert_name", "alertname"]) ?? scalar(alertLabels?.alertname))
+			: firstField(record, APP_FIELDS);
 	const type = firstField(record, TYPE_FIELDS);
 	const lines = [[time, name, type].filter(Boolean).join(" · ") || `${RECORDS[kind].item} fields unavailable`];
 	const facts: string[] = [];
@@ -107,10 +111,8 @@ function recordLines(record: Fields, kind: keyof typeof RECORDS, expanded: boole
 		appendField(facts, "Status", firstField(record, ["rsp_code", "status", "status_code"]));
 		appendField(facts, "Latency", latency(record));
 	} else if (kind === "alerts") {
-		const labels = apiFields(record.labels);
-		appendField(facts, "Severity", scalar(record.severity ?? labels?.severity));
-		appendField(facts, "State", firstField(record, ["state", "status"]));
-		if (!name) appendField(facts, "Name", scalar(labels?.alertname));
+		appendField(facts, "Severity", scalar(record.severity ?? alertLabels?.severity));
+		appendField(facts, "State", firstField(record, ["state", "status"]) ?? scalar(apiFields(record.status)?.state));
 	} else {
 		appendField(
 			facts,
@@ -133,6 +135,7 @@ function recordLines(record: Fields, kind: keyof typeof RECORDS, expanded: boole
 		const extras: string[] = [];
 		appendField(extras, "Application", kind === "alerts" ? firstField(record, APP_FIELDS) : undefined);
 		appendField(extras, "Site", firstField(record, ["src_site", "site"]));
+		if (kind === "alerts") appendField(extras, "Ended", dateField(record, ["endsAt", "end_time"]));
 		appendField(
 			extras,
 			"Last event",

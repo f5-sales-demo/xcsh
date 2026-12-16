@@ -618,4 +618,28 @@ describe.each([76, 150])("XC API display at %i columns", width => {
 		expect(card).toContain("Custom enabled: false");
 		expect(card).not.toContain("{}");
 	});
+
+	it.each([false, true])(
+		"decodes encoded alert history with readable labels and timestamps (expanded=%s)",
+		async expanded => {
+			const card = await render(
+				apiResult(`${dataPath}/alerts/history`, {
+					alerts: [
+						JSON.stringify({
+							startsAt: "2026-12-16T10:00:00Z",
+							endsAt: "2026-12-16T10:05:00Z",
+							labels: { alertname: "Sample alert", severity: "warning", private_label: "private example" },
+							status: "resolved",
+						}),
+					],
+					total_hits: "1",
+				}),
+				expanded,
+			);
+			for (const value of ["2026-12-16T10:00:00Z", "Sample alert", "Severity: warning", "State: resolved"])
+				expect(card).toContain(value);
+			expect(card.includes("Ended: 2026-12-16T10:05:00Z")).toBe(expanded);
+			expect(card).not.toContain("private example");
+		},
+	);
 });
