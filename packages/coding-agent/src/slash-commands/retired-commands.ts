@@ -64,7 +64,7 @@ export function retiredSlashCommandReplacement(
 		} else if (action && !subcommands?.some(sub => sub.name === action)) {
 			const envAction = envActions.get(action);
 			if (envAction) return `/context env ${envAction}`;
-			if (args === "-") return "/context activate -";
+			if (args.trim() === "-") return undefined;
 			if (/^[a-z_][a-z0-9_]*=/.test(action)) return "/context env set KEY=VALUE";
 			if (/^[a-z0-9_-]{1,64}$/.test(action)) return "/context activate NAME [--source local|global]";
 		}
