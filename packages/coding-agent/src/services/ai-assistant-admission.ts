@@ -66,6 +66,8 @@ const LIVE_READ =
 	/\b(?:find|show|list|look up|inspect|describe|display|which|inventory|configuration|posture|health|actually|instead|configured|applied|attached|uses?)\b/i;
 const LIVE_CONFIG = /\b(?:load balancers?|waf polic(?:y|ies)|(?:app|application) firewalls?|mcn|(?:xc|edge) sites?)\b/i;
 const LIVE_EVENT = /\b(?:block(?:ed|ing|s)?|denied|security events?)\b/i;
+const CREATOR_FILTER =
+	/\b(?:(?:i|we)\s+(?:create|created|own)|(?:created|owned)\s+by|creator(?:_id)?|my\s+(?:load balancers?|(?:application|app) firewalls?|waf polic(?:y|ies)|(?:mcn )?sites?))\b/i;
 
 function clarify(message: string): AIAssistantAdmission {
 	return { kind: "clarify", message };
@@ -131,6 +133,7 @@ export function admitAIAssistantQuestion(
 			? clarify("Ask a read-only XC guidance, WAAP, or MCN question. See /ai-assistant help.")
 			: { kind: "other" as const };
 	if (CODING.test(question) || CHANGE.test(question)) return unsupported();
+	if (LIVE_CONFIG.test(question) && CREATOR_FILTER.test(question)) return unsupported();
 	if (
 		delegation &&
 		!synthesis &&

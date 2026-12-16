@@ -74,3 +74,13 @@ test("preserves local API catalog admission for XC resource limits", () => {
 	expect(admitAIAssistantQuestion(prompt).kind).toBe("other");
 	expect(admitAIAssistantQuestion(`Ask the F5 XC AI Assistant: ${prompt}`).kind).toBe("clarify");
 });
+
+test("preserves creator-filtered XC inventory on the existing API path", () => {
+	for (const question of [
+		"Show me my load balancers. I am person@example.com. Only HTTP.",
+		"Which HTTP load balancers did I create?",
+		"Find WAF policies owned by person@example.com.",
+	]) {
+		expect(admitAIAssistantQuestion(question).kind).toBe("other");
+	}
+});

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "afde6a832720555e913e92ce24fef87995deac90",
+  "revision": "2d0f9e4ef410376adfabef80febc06448763db5c",
   "fingerprint": "813755761f53a8cf7e509c56bd0ebb69b4c1befd0961da5bfd993e86abff7226",
   "counts": {
     "total": 262,
@@ -13691,7 +13691,6 @@
         "packages/coding-agent/test/tools/bash-sixel-render.test.ts",
         "packages/coding-agent/test/tools/bash-skill-urls.test.ts",
         "packages/coding-agent/test/tools/chunk-mode.test.ts",
-        "packages/coding-agent/test/tools/index.test.ts",
         "packages/coding-agent/test/tools/python-renderer.test.ts",
         "packages/coding-agent/test/tools/resolve.test.ts",
         "packages/coding-agent/test/tools/review.test.ts",
