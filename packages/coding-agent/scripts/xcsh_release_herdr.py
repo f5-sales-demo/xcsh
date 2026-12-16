@@ -212,8 +212,7 @@ def launch(
     fixture: FixtureServer | None,
     *,
     offline: bool = False,
-    tools: tuple[str, ...] = (),
-    context: str | None = None,
+    session_flags: tuple[str, ...] = ("--no-tools",),
 ) -> None:
     """Use a clean profile and a deliberate model route."""
     agent_dir = root / "agent"
@@ -282,9 +281,7 @@ def launch(
         "--no-memories",
         "--no-title",
     ]
-    args.append("--tools=" + ",".join(tools) if tools else "--no-tools")
-    if context:
-        args.append(f"--context={context}")
+    args.extend(session_flags)
     script = root / "launch.sh"
     if fixture or offline:
         entry = shlex.join([*cmd, *args])

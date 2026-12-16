@@ -13,16 +13,22 @@ import threading
 import time
 from hashlib import file_digest
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from ai_assistant_herdr import (
+    IMMUTABLE_PROFILE_VERSION,
     FixtureHandler,
     FixtureServer,
     capture,
+    context_profile_version,
+    executable_version,
+    fixture_selectors,
     herdr,
     pane_geometry,
     screen,
     visible_text,
     wait_for,
+    write_fixture_profile,
 )
 from xcsh_release_herdr import (
     FIXTURE_MODEL,
@@ -33,19 +39,31 @@ from xcsh_release_herdr import (
     server_event,
 )
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+OPERATING_PROFILE_ID = "10000000-0000-4000-8000-000000000002"
+MANAGED_PROFILE_ID = "10000000-0000-4000-8000-000000000003"
 MANAGED = "/managed_tenant/fixture-managed"
 NAMES = "/api/web/namespaces"
 LB = "/api/config/namespaces/example-lab/http_loadbalancers/shop"
 POOL = "/api/config/namespaces/example-lab/origin_pools/backend"
 SCENARIOS = {
     "Switch to the managed tenant and list its namespaces.": [
-        ("xcsh_context", {"action": "activate", "name": "managed"}),
-        ("xcsh_api", {"method": "GET", "path": NAMES, "contextName": "managed"}),
+        ("xcsh_context", {"action": "activate", "name": MANAGED_PROFILE_ID}),
+        (
+            "xcsh_api",
+            {"method": "GET", "path": NAMES, "contextName": MANAGED_PROFILE_ID},
+        ),
     ],
     "Check the fixture redirect.": [
         (
             "xcsh_api",
-            {"method": "GET", "path": "/api/web/redirect", "contextName": "managed"},
+            {
+                "method": "GET",
+                "path": "/api/web/redirect",
+                "contextName": MANAGED_PROFILE_ID,
+            },
         ),
     ],
     "Check a requested different managed scope.": [
@@ -78,13 +96,13 @@ class WorkflowHandler(FixtureHandler):
         with contextlib.suppress(ConnectionResetError):
             super().handle()
 
-    def do_GET(self) -> None:
+    def do_GET(self) -> None:  # pylint: disable=invalid-name
         """Record and serve one synthetic XC API read."""
         server = self.server
         path = self.path
         with server.lock:
             server.gets.append(path)
-        body = {}
+        body: dict[str, object] = {}
         status = 200
         if path == NAMES:
             body = {"items": [{"name": "example-lab", "tenant": "operator"}]}
@@ -156,7 +174,7 @@ class WorkflowHandler(FixtureHandler):
             status = 404
         self.reply(status, json.dumps(body).encode())
 
-    def do_POST(self) -> None:
+    def do_POST(self) -> None:  # pylint: disable=invalid-name
         """Return the next tool call or the fixture's completion marker."""
         if self.path != "/v1/responses":
             self.reply(404, b"{}")
@@ -185,6 +203,14 @@ class WorkflowHandler(FixtureHandler):
         actions = fixture.scenarios.get(prompt, ())
         if step < len(actions):
             tool, args = actions[step]
+            if (
+                tool == "xcsh_context"
+                and fixture.profile_version == IMMUTABLE_PROFILE_VERSION
+            ):
+                args = {
+                    "action": args["action"],
+                    "selector": fixture.selectors[args["name"]],
+                }
             item = {
                 "type": "function_call",
                 "id": f"fc_{index}",
@@ -245,6 +271,121 @@ def last_context(root: Path) -> str | None:
     return entries[-1]["contextName"] if entries else None
 
 
+def exercise_turn(
+    pane: str,
+    root: Path,
+    gets: list[str],
+    prompt: str,
+    expected_tools: int,
+    event: Callable[[dict], None],
+) -> int:
+    """Submit one fixture turn and verify its journal, requests, and presentation."""
+    if prompt == "Is shop PQC-ready?":
+        send(pane, "/context -")
+        time.sleep(0.3)
+        if "Review context" in screen(pane):
+            herdr("pane", "send-keys", pane, "right", "enter")
+        wait_for(
+            lambda: (
+                last_context(root) == OPERATING_PROFILE_ID
+                and "127:example-lab" in screen(pane)
+            ),
+            8,
+            "previous context absent",
+        )
+        capture(event, pane, "previous-context", "settled")
+    start = len(journal(root))
+    first = len(gets)
+    capture(event, pane, prompt, "composer")
+    send(pane, prompt)
+
+    def finished() -> bool:
+        return any(
+            item["role"] == "assistant" and "Fixture turn " in message_text(item)
+            for item in journal(root)[start:]
+        )
+
+    wait_for(finished, 40, "fixture tool turn did not settle")
+    entries = journal(root)[start:]
+    tool = [item for item in entries if item["role"] == "toolResult"]
+    requests = gets[first:]
+    capture(event, pane, prompt, "settled", gets=requests, tool=tool)
+    assert len(tool) == expected_tools, (prompt, len(tool))
+    if prompt.startswith("Switch"):
+        assert not tool[-1]["isError"], "managed namespace read returned an error"
+        assert len(requests) >= 2 and set(requests) == {MANAGED + NAMES}, requests
+        assert tool[-1]["details"]["scope"]["tenant"] == "fixture-managed"
+        assert "managed-only" in screen(pane), tool
+    elif "redirect" in prompt:
+        assert requests.count(MANAGED + "/api/web/redirect") == 1 and set(requests) <= {
+            MANAGED + NAMES,
+            MANAGED + "/api/web/redirect",
+        }, requests
+        assert tool[-1]["isError"]
+    elif "different managed" in prompt:
+        assert requests == [], requests
+        assert tool[-1]["isError"]
+    elif "mixed-outcome" in prompt:
+        assert sorted(requests) == sorted(
+            [
+                MANAGED + "/api/config/namespaces/example-lab/" + collection
+                for collection in (
+                    "app_firewalls",
+                    "http_loadbalancers",
+                    "app_firewalls/managed-card",
+                )
+            ]
+        ), requests
+        details = tool[-1]["details"]
+        assert details["status"] == 207
+        assert details["batchSuccessCount"] == 1
+        assert sorted(outcome["status"] for outcome in details["batchOutcomes"]) == [
+            200,
+            403,
+        ]
+        assert (
+            details["batchExternalVisibleItems"]
+            == details["batchUnknownScopeItems"]
+            == 0
+        )
+        assert all(
+            s in visible_text(screen(pane))
+            for s in ("207 [1/2 ok]", "Tenant fixture-managed", "403")
+        )
+    elif prompt.startswith("Is shop"):
+        assert requests == [LB, POOL], requests
+        assert "Which concrete HTTPS URL" in tool[-1].get("details", {}).get(
+            "clarification", ""
+        )
+    else:
+        assert LB not in requests, requests
+        assert tool[-1].get("details", {}).get("live"), tool
+    return len(requests)
+
+
+def write_contexts(root: Path, endpoint: str, profile_version: int) -> None:
+    """Set up the operating and delegated contexts in the isolated profile."""
+    directory = root / "config/xcsh/contexts"
+    fields: dict[str, object] = {
+        "apiUrl": endpoint,
+        "apiToken": "fixture-only",
+        "defaultNamespace": "example-lab",
+    }
+    write_fixture_profile(directory, OPERATING_PROFILE_ID, profile_version, fields)
+    write_fixture_profile(
+        directory,
+        MANAGED_PROFILE_ID,
+        profile_version,
+        {
+            **fields,
+            "delegatedTenant": {
+                "routeName": "fixture-managed",
+                "tenantId": "fixture-managed-id",
+            },
+        },
+    )
+
+
 def run(width: str, evidence: Path, executable: Path) -> None:
     """Drive the protected-read fixture in a single sibling pane."""
     fd = os.open(evidence, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -253,8 +394,6 @@ def run(width: str, evidence: Path, executable: Path) -> None:
         os.fdopen(fd, "w", encoding="utf-8") as output,
     ):
         root = Path(tmp)
-        config = root / "config/xcsh/contexts"
-        config.mkdir(parents=True)
 
         def event(value: dict) -> None:
             output.write(json.dumps(value, ensure_ascii=False) + "\n")
@@ -273,30 +412,15 @@ def run(width: str, evidence: Path, executable: Path) -> None:
                     ("tls_audit", {"loadBalancer": "shop", "endpoint": listener})
                 ],
             }
-            for name, extra in (
-                ("operating", {}),
-                (
-                    "managed",
-                    {
-                        "version": 2,
-                        "delegatedTenant": {
-                            "routeName": "fixture-managed",
-                            "tenantId": "fixture-managed-id",
-                        },
-                    },
-                ),
-            ):
-                (config / f"{name}.json").write_text(
-                    json.dumps(
-                        {
-                            "name": name,
-                            "apiUrl": fixture.url,
-                            "apiToken": "fixture-only",
-                            "defaultNamespace": "example-lab",
-                            **extra,
-                        }
-                    )
-                )
+            profile_version = context_profile_version(executable_version(executable))
+            fixture.profile_version = profile_version
+            write_contexts(root, fixture.url, profile_version)
+            fixture.selectors = fixture_selectors(
+                executable,
+                root,
+                profile_version,
+                (OPERATING_PROFILE_ID, MANAGED_PROFILE_ID),
+            )
             thread = threading.Thread(target=fixture.serve_forever, daemon=True)
             thread.start()
             pane = json.loads(
@@ -328,8 +452,10 @@ def run(width: str, evidence: Path, executable: Path) -> None:
                     root,
                     FIXTURE_MODEL,
                     fixture,
-                    tools=("xcsh_context", "xcsh_api", "tls_audit"),
-                    context="operating",
+                    session_flags=(
+                        "--tools=xcsh_context,xcsh_api,tls_audit",
+                        f"--context={fixture.selectors[OPERATING_PROFILE_ID]}",
+                    ),
                 )
                 wait_for(
                     lambda: "GPT-5" in screen(pane) and "idle" in screen(pane),
@@ -337,98 +463,10 @@ def run(width: str, evidence: Path, executable: Path) -> None:
                     "fixture model did not start",
                 )
                 for prompt, actions in fixture.scenarios.items():
-                    if prompt == "Is shop PQC-ready?":
-                        send(pane, "/context -")
-                        time.sleep(0.3)
-                        if "Review context" in screen(pane):
-                            herdr("pane", "send-keys", pane, "right", "enter")
-                        wait_for(
-                            lambda: (
-                                last_context(root) == "operating"
-                                and "127:example-lab" in screen(pane)
-                            ),
-                            8,
-                            "previous context absent",
-                        )
-                        capture(event, pane, "previous-context", "settled")
-                    start = len(journal(root))
-                    first = len(fixture.gets)
-                    capture(event, pane, prompt, "composer")
-                    send(pane, prompt)
-
-                    def final(start: int = start) -> list[dict] | None:
-                        entries = journal(root)[start:]
-                        return (
-                            entries
-                            if any(
-                                item["role"] == "assistant"
-                                and "Fixture turn " in message_text(item)
-                                for item in entries
-                            )
-                            else None
-                        )
-
-                    entries = wait_for(final, 40, "fixture tool turn did not settle")
-                    tool = [item for item in entries if item["role"] == "toolResult"]
-                    requests = fixture.gets[first:]
-                    capture(event, pane, prompt, "settled", gets=requests, tool=tool)
-                    assert len(tool) == len(actions), (prompt, len(tool))
-                    if prompt.startswith("Switch"):
-                        assert len(requests) >= 2 and set(requests) == {
-                            MANAGED + NAMES
-                        }, requests
-                        assert (
-                            tool[-1]["details"]["scope"]["tenant"] == "fixture-managed"
-                        )
-                        assert "managed-only" in screen(pane), tool
-                    elif "redirect" in prompt:
-                        assert requests.count(
-                            MANAGED + "/api/web/redirect"
-                        ) == 1 and set(requests) <= {
-                            MANAGED + NAMES,
-                            MANAGED + "/api/web/redirect",
-                        }, requests
-                        assert tool[-1]["isError"]
-                    elif "different managed" in prompt:
-                        assert requests == [], requests
-                        assert tool[-1]["isError"]
-                    elif "mixed-outcome" in prompt:
-                        assert sorted(requests) == sorted(
-                            [
-                                MANAGED
-                                + "/api/config/namespaces/example-lab/"
-                                + collection
-                                for collection in (
-                                    "app_firewalls",
-                                    "http_loadbalancers",
-                                    "app_firewalls/managed-card",
-                                )
-                            ]
-                        ), requests
-                        details = tool[-1]["details"]
-                        assert details["status"] == 207
-                        assert details["batchSuccessCount"] == 1
-                        assert sorted(
-                            outcome["status"] for outcome in details["batchOutcomes"]
-                        ) == [200, 403]
-                        assert (
-                            details["batchExternalVisibleItems"]
-                            == details["batchUnknownScopeItems"]
-                            == 0
-                        )
-                        assert all(
-                            s in visible_text(screen(pane))
-                            for s in ("207 [1/2 ok]", "Tenant fixture-managed", "403")
-                        )
-                    elif prompt.startswith("Is shop"):
-                        assert requests == [LB, POOL], requests
-                        assert "Which concrete HTTPS URL" in tool[-1].get(
-                            "details", {}
-                        ).get("clarification", "")
-                    else:
-                        assert LB not in requests, requests
-                        assert tool[-1].get("details", {}).get("live"), tool
-                    print("PASS", width, prompt, "requests", len(requests), flush=True)
+                    count = exercise_turn(
+                        pane, root, fixture.gets, prompt, len(actions), event
+                    )
+                    print("PASS", width, prompt, "requests", count, flush=True)
             except AssertionError as error:
                 capture(event, pane, "workflow", "failure", error=str(error))
                 raise

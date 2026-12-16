@@ -26,6 +26,10 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 MATRIX = Path(__file__).resolve().parents[1] / "test/fixtures/ai-assistant-prompts.json"
+ASSISTANT_PROFILE_ID = "10000000-0000-4000-8000-000000000001"
+LEGACY_PROFILE_VERSION = 2
+IMMUTABLE_PROFILE_VERSION = 3
+CONTEXT_IDS_RELEASE = (26, 13)
 ANSWER_TYPE = "f5-xc-ai-assistant"
 QUERY_LIMIT = 2048
 ANSWERS = {
@@ -338,24 +342,94 @@ def visible_text(text: str) -> str:
     return " ".join(text.split())
 
 
+def executable_version(executable: Path) -> str:
+    """Read the version from the signed binary selected for the fixture."""
+    return subprocess.run(
+        [str(executable), "--version"],
+        capture_output=True,
+        check=True,
+        text=True,
+        timeout=15,
+    ).stdout.strip()
+
+
+def context_profile_version(version: str) -> int:
+    """Choose the profile contract implemented by the selected release."""
+    match = re.fullmatch(r"xcsh/(\d+)\.(\d+)\.\d+(?:[-+][^\s]+)?", version)
+    if not match:
+        raise AssertionError("installed xcsh returned an unrecognized version")
+    return (
+        IMMUTABLE_PROFILE_VERSION
+        if tuple(map(int, match.groups())) >= CONTEXT_IDS_RELEASE
+        else LEGACY_PROFILE_VERSION
+    )
+
+
+def write_fixture_profile(
+    directory: Path, identifier: str, version: int, fields: dict[str, object]
+) -> None:
+    """Write a synthetic profile in the selected release's saved format."""
+    directory.mkdir(parents=True, mode=0o700, exist_ok=True)
+    identity_field = "id" if version == IMMUTABLE_PROFILE_VERSION else "name"
+    profile = {**fields, identity_field: identifier, "version": version}
+    (directory / f"{identifier}.json").write_text(json.dumps(profile), encoding="utf-8")
+
+
+def fixture_selectors(
+    executable: Path, root: Path, version: int, identifiers: tuple[str, ...]
+) -> dict[str, str]:
+    """Read the public selectors for the isolated saved profiles."""
+    if version == LEGACY_PROFILE_VERSION:
+        return {identifier: identifier for identifier in identifiers}
+    env = {
+        "HOME": str(root),
+        "PATH": os.environ["PATH"],
+        "PI_CODING_AGENT_DIR": str(root / "agent"),
+        **{
+            f"XDG_{kind.upper()}_HOME": str(root / kind)
+            for kind in ("config", "cache", "data", "state")
+        },
+    }
+    output = subprocess.run(
+        [str(executable), "context", "list", "--json"],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        check=True,
+        timeout=15,
+        text=True,
+    ).stdout
+    available = {
+        row["target"]["name"]: row["selector"]
+        for row in json.loads(output)
+        if row.get("selector")
+    }
+    return {identifier: available[identifier] for identifier in identifiers}
+
+
 def launch_case(
-    pane: str, executable: Path, root: Path, fixture: FixtureServer, case: dict
+    pane: str,
+    executable: Path,
+    root: Path,
+    fixture: FixtureServer,
+    case: dict,
+    profile_version: int,
 ) -> Path:
     """Launch the installed executable with isolated fixture configuration."""
     case_root = root / case["name"]
     config = case_root / "config"
     contexts = config / "xcsh/contexts"
-    contexts.mkdir(parents=True, mode=0o700)
+    case_root.mkdir(mode=0o700)
     sessions = case_root / "sessions"
     sessions.mkdir()
     profile = {
-        "name": "assistant-fixture",
         "apiUrl": fixture.url,
         "apiToken": "fixture-only",
         "defaultNamespace": case["context"]["namespace"],
     }
-    (contexts / "assistant-fixture.json").write_text(
-        json.dumps(profile), encoding="utf-8"
+    write_fixture_profile(contexts, ASSISTANT_PROFILE_ID, profile_version, profile)
+    selectors = fixture_selectors(
+        executable, case_root, profile_version, (ASSISTANT_PROFILE_ID,)
     )
     env = {
         "HOME": str(case_root),
@@ -373,7 +447,7 @@ def launch_case(
         *(f"{k}={v}" for k, v in env.items()),
         "TERM=xterm-256color",
         str(executable),
-        "--context=assistant-fixture",
+        f"--context={selectors[ASSISTANT_PROFILE_ID]}",
         f"--session-dir={sessions}",
         "--no-extensions",
         "--no-skills",
@@ -402,9 +476,10 @@ def run_case(  # pylint: disable=too-many-locals
     fixture: FixtureServer,
     case: dict,
     evidence: Callable[[dict], None] | None,
+    profile_version: int,
 ) -> None:
     """Match each submitted turn against both independent evidence sources."""
-    sessions = launch_case(pane, executable, root, fixture, case)
+    sessions = launch_case(pane, executable, root, fixture, case, profile_version)
     wait_for(
         lambda: any(
             marker in screen(pane)
@@ -543,13 +618,8 @@ def main() -> int:  # pylint: disable=too-many-locals
     executable = supplied.resolve(strict=True)
     with executable.open("rb") as binary:
         digest = hashlib.file_digest(binary, "sha256").hexdigest()
-    version = subprocess.run(
-        [str(supplied), "--version"],
-        capture_output=True,
-        check=True,
-        text=True,
-        timeout=15,
-    ).stdout.strip()
+    version = executable_version(supplied)
+    profile_version = context_profile_version(version)
     print(f"{version} · SHA256 {digest} · {executable}", flush=True)
     cases = json.loads(MATRIX.read_text(encoding="utf-8")) + extra_cases()
     names = {case["name"] for case in cases}
@@ -625,6 +695,7 @@ def main() -> int:  # pylint: disable=too-many-locals
                             fixture,
                             case,
                             record if args.evidence else None,
+                            profile_version,
                         )
                     except AssertionError as error:
                         failures += 1
