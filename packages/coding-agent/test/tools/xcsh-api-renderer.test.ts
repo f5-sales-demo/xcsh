@@ -37,7 +37,7 @@ describe("xcshApiToolRenderer.renderResult", () => {
 				expect(rendered).toContain("Tenant delegate · Tenant-wide");
 				expect(rendered).toContain("sso_enabled: false");
 				expect(rendered).toContain("scim_enabled: Absent");
-				expect(rendered).toContain('"seconds":0');
+				expect(rendered).toContain("max_credentials_expiry.seconds: 0");
 				expect(rendered.includes("state: ready")).toBe(expanded);
 				expect(rendered.match(/sso_enabled/g)).toHaveLength(1);
 			}
@@ -474,8 +474,8 @@ describe.each([76, 150])("XC API display at %i columns", width => {
 		);
 		for (const value of [
 			"catalog.example.test",
-			"https_auto_cert",
-			"http_redirect: false",
+			"HTTPS with automatic certificate",
+			"HTTP redirect: false",
 			"catalog-pool",
 			"catalog-waf",
 			"catalog-policy",
@@ -603,5 +603,19 @@ describe.each([76, 150])("XC API display at %i columns", width => {
 		const namespace = await render(apiResult(`${dataPath}/alerts/history`, body, saved), expanded);
 		expect(namespace).toContain("Namespace demo");
 		expect(namespace).not.toContain("Tenant-wide");
+	});
+
+	it.each([false, true])("explains WAF enforcement selections without raw config (expanded=%s)", async expanded => {
+		const card = await render(
+			apiResult(`${configPath}/app_firewalls/catalog`, {
+				metadata: { name: "catalog" },
+				spec: { monitoring: {}, detection_settings: { custom_enabled: false } },
+			}),
+			expanded,
+		);
+		expect(card).toContain("WAF enforcement mode");
+		expect(card).toContain("Monitoring");
+		expect(card).toContain("Custom enabled: false");
+		expect(card).not.toContain("{}");
 	});
 });

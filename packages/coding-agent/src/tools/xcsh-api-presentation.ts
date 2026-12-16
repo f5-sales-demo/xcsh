@@ -115,7 +115,10 @@ function recordLines(record: Fields, kind: keyof typeof RECORDS, expanded: boole
 		appendField(
 			facts,
 			kind === "incidents" ? "Severity" : "Risk",
-			firstField(record, ["risk", "risk_level", "severity", "req_risk"]),
+			firstField(
+				record,
+				kind === "incidents" ? ["severity", "risk", "risk_level"] : ["risk", "risk_level", "severity", "req_risk"],
+			),
 		);
 		appendField(facts, "Action", firstField(record, ["action", "waf_action", "enforcement_action", "actual_action"]));
 		appendField(
@@ -282,8 +285,13 @@ function sensitiveField(key: string): boolean {
 	);
 }
 
+function readableName(key: string): string {
+	const words = key.replaceAll("_", " ").replace(/\b(?:https?|tls|dns|ip|waf)\b/gi, acronym => acronym.toUpperCase());
+	return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 /** Bounded field evidence for general API objects and nested resource configuration. */
-export function apiEvidence(value: unknown, limit: number): string[] {
+export function apiEvidence(value: unknown, limit: number, readable = false): string[] {
 	const lines: string[] = [];
 	const visit = (entry: unknown, path: string, depth: number): void => {
 		if (lines.length > limit) return;
@@ -292,21 +300,29 @@ export function apiEvidence(value: unknown, limit: number): string[] {
 			return;
 		}
 		if (Array.isArray(entry) && entry.length) {
-			for (let i = 0; i < entry.length && lines.length <= limit; i++)
-				visit(entry[i], `${path}[${i + 1}]`, depth + 1);
+			for (let i = 0; i < entry.length && lines.length <= limit; i++) {
+				const item = entry[i];
+				const label = readable && !path && !apiFields(item) ? "" : `${path}[${i + 1}]`;
+				visit(item, label, depth + 1);
+			}
 			return;
 		}
 		const fields = apiFields(entry);
 		if (fields && Object.keys(fields).length) {
 			for (const [key, child] of Object.entries(fields)) {
 				if (lines.length > limit) break;
-				if (!sensitiveField(key))
-					visit(child, path ? `${path}.${displayApiText(key, 80)}` : displayApiText(key, 80), depth + 1);
+				if (sensitiveField(key)) continue;
+				const label = displayApiText(readable ? readableName(key) : key, 80);
+				visit(child, [path, label].filter(Boolean).join(readable ? " / " : "."), depth + 1);
 			}
 			return;
 		}
+		if (depth === 0 && fields && !readable) return;
+		const text = scalar(entry);
 		const shown =
-			scalar(entry) ?? (entry === null ? "null" : Array.isArray(entry) ? "[]" : fields ? "{}" : undefined);
+			text && /^(?:\{\s*"|\[\s*[{"[])/.test(text)
+				? "Encoded value omitted"
+				: (text ?? (entry === null ? "Unset" : Array.isArray(entry) ? "Empty" : fields ? "Present" : undefined));
 		if (shown !== undefined) lines.push(path ? `${path}: ${shown}` : shown);
 	};
 	visit(value, "", 0);
@@ -314,39 +330,54 @@ export function apiEvidence(value: unknown, limit: number): string[] {
 	return lines;
 }
 
-const DETAIL_FIELDS: Record<string, readonly string[]> = {
+const DETAIL_FIELDS: Record<string, ReadonlyArray<readonly [key: string, label: string]>> = {
 	http_loadbalancers: [
-		"domains",
-		"http",
-		"https",
-		"https_auto_cert",
-		"default_route_pools",
-		"app_firewall",
-		"disable_waf",
-		"active_service_policies",
-		"disable_service_policies",
-		"no_service_policies",
+		["domains", "Domains"],
+		["http", "HTTP listener"],
+		["https", "HTTPS listener"],
+		["https_auto_cert", "HTTPS with automatic certificate"],
+		["default_route_pools", "Default origin pools"],
+		["app_firewall", "WAF policy"],
+		["disable_waf", "WAF disabled"],
+		["active_service_policies", "Service policies"],
+		["disable_service_policies", "Service policies disabled"],
+		["no_service_policies", "No service policies"],
 	],
 	origin_pools: [
-		"origin_servers",
-		"healthcheck",
-		"port",
-		"automatic_port",
-		"use_tls",
-		"no_tls",
-		"loadbalancer_algorithm",
+		["origin_servers", "Origin servers"],
+		["healthcheck", "Health checks"],
+		["port", "Origin port"],
+		["automatic_port", "Automatic port"],
+		["use_tls", "Origin TLS"],
+		["no_tls", "Origin TLS disabled"],
+		["loadbalancer_algorithm", "Load-balancing algorithm"],
 	],
-	app_firewalls: ["blocking", "monitoring", "use_default_blocking", "allow_all_response_codes", "detection_settings"],
+	app_firewalls: [
+		["blocking", "WAF enforcement mode"],
+		["monitoring", "WAF enforcement mode"],
+		["use_default_blocking", "WAF enforcement mode"],
+		["allow_all_response_codes", "Allow all response codes"],
+		["detection_settings", "Detection settings"],
+	],
+};
+const ENFORCEMENT_MODES: Record<string, string> = {
+	blocking: "Blocking",
+	monitoring: "Monitoring",
+	use_default_blocking: "Default blocking",
 };
 
 export function configPreview(kind: string, spec: Fields): ApiSection[] {
 	const keys = DETAIL_FIELDS[kind];
 	if (!keys) return [];
-	return keys.flatMap(key => {
+	return keys.flatMap(([key, label]) => {
 		if (!Object.hasOwn(spec, key)) return [];
 		const value = spec[key];
-		const lines = apiEvidence(value, 4);
-		return [{ label: key, lines: lines.length ? lines : ["No displayable fields."] }];
+		const selectedMode = apiFields(value) ? ENFORCEMENT_MODES[key] : undefined;
+		const lines = apiEvidence(value, 4, true);
+		if (selectedMode) {
+			return [{ label, lines: [selectedMode, ...lines.filter(line => line !== "Present")] }];
+		}
+		return [{ label, lines: lines.length ? lines : ["Fields unavailable."] }];
 	});
 }
 

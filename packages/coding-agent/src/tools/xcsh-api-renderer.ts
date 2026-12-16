@@ -93,9 +93,17 @@ function resultContent(text: string): { value: unknown; raw: string; guidance?: 
 }
 
 function settingFields(data: Record<string, unknown>, keys: string[]): string[] {
-	return keys.map(key => {
+	return keys.flatMap(key => {
 		const value = data[key];
-		return `${key}: ${value === undefined ? "Absent" : displayApiText(JSON.stringify(value))}`;
+		if (value === undefined) return [`${key}: Absent`];
+		if (key === "max_credentials_expiry") {
+			const duration = apiFields(value);
+			const seconds = duration?.seconds;
+			if (typeof seconds === "number" || (typeof seconds === "string" && /^\d+$/.test(seconds))) {
+				return [`${key}.seconds: ${seconds}`];
+			}
+		}
+		return apiEvidence({ [key]: value }, 10);
 	});
 }
 
@@ -306,7 +314,7 @@ export const xcshApiToolRenderer = {
 					apiEvidence(
 						Object.fromEntries(Object.entries(fields).filter(([key]) => !keys.includes(key))),
 						MAX_RESPONSE_LINES,
-					).filter(line => line !== "{}"),
+					),
 				);
 		} else if (Array.isArray(fields?.items)) {
 			const items = fields.items;
@@ -368,10 +376,7 @@ export const xcshApiToolRenderer = {
 				if (expanded) addSection("Configuration evidence", apiEvidence(spec, MAX_RESPONSE_LINES));
 				if (expanded && fields?.status !== undefined) addSection("Observed status", apiEvidence(fields.status, 12));
 			} else if (value !== undefined && (!details?.mutationVerb || expanded)) {
-				addSection(
-					"Response fields",
-					apiEvidence(value, expanded ? MAX_RESPONSE_LINES : 12).filter(line => line !== "{}"),
-				);
+				addSection("Response fields", apiEvidence(value, expanded ? MAX_RESPONSE_LINES : 12));
 			} else if (raw && !details?.mutationVerb) {
 				addSection("Response", ["Response fields unavailable."]);
 			}
