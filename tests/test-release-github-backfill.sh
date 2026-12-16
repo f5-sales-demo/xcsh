@@ -295,12 +295,23 @@ if [ "$1" = "api" ]; then
 elif [ "$1" = "release" ] && [ "${2:-}" = "upload" ]; then
   name=${4##*/}
   attempt=$(begin_upload "$name")
-  if [ -n "${FAKE_EXPECTED_CONCURRENCY:-}" ]; then
-    for _ in {1..500}; do
-      if [ "$(<"$state/maximum")" -ge "$FAKE_EXPECTED_CONCURRENCY" ]; then
+  if [ "${FAKE_EXPECTED_CONCURRENCY:-0}" -gt 0 ]; then
+    # Wait for the fixture's uploads to overlap. Read the peak under the same
+    # lock as its writers so a concurrent truncation cannot masquerade as zero.
+    deadline=$((SECONDS + 30))
+    while :; do
+      lock_state
+      peak=$(<"$state/maximum")
+      unlock_state
+      if [ "$peak" -ge "$FAKE_EXPECTED_CONCURRENCY" ]; then
         break
       fi
-      /bin/sleep 0.002
+      if [ "$SECONDS" -ge "$deadline" ]; then
+        echo "Timed out waiting for $FAKE_EXPECTED_CONCURRENCY concurrent uploads; observed $peak" >&2
+        finish_upload "$name" timeout
+        exit 1
+      fi
+      /bin/sleep 0.01
     done
   fi
   /bin/sleep 0.01
@@ -362,7 +373,10 @@ run_uploader_case() {
   fi
 }
 
-run_uploader_case default-concurrency success default 4 || fail "default-concurrency upload failed"
+run_uploader_case default-concurrency success default 4 || {
+  cat "$behavior_root/default-concurrency/output" >&2
+  fail "default-concurrency upload failed"
+}
 test "$(<"$behavior_root/default-concurrency/maximum")" -eq 4 || fail "default upload concurrency was not four"
 test -f "$behavior_root/default-concurrency/published" || fail "verified default upload was not published"
 test "$(grep -c '^upload-end' "$behavior_root/default-concurrency/events")" -eq 28 ||
@@ -378,10 +392,16 @@ if run_uploader_case freshness-advanced freshness-advanced 4 0; then
 fi
 test ! -f "$behavior_root/freshness-advanced/published" || fail "freshness failure did not preserve the draft"
 
-run_uploader_case explicit-concurrency success 2 2 || fail "explicit-concurrency upload failed"
+run_uploader_case explicit-concurrency success 2 2 || {
+  cat "$behavior_root/explicit-concurrency/output" >&2
+  fail "explicit-concurrency upload failed"
+}
 test "$(<"$behavior_root/explicit-concurrency/maximum")" -eq 2 || fail "explicit upload concurrency was not honored"
 
-run_uploader_case partial-final-batch success 3 3 || fail "partial final upload batch failed"
+run_uploader_case partial-final-batch success 3 3 || {
+  cat "$behavior_root/partial-final-batch/output" >&2
+  fail "partial final upload batch failed"
+}
 test -f "$behavior_root/partial-final-batch/published" || fail "partial final batch was not published"
 test "$(grep -c '^upload-end' "$behavior_root/partial-final-batch/events")" -eq 28 ||
   fail "partial final batch did not join all upload workers"
