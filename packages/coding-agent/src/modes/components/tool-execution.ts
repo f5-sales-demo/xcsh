@@ -701,6 +701,7 @@ export class ToolExecutionComponent extends Container {
 		const adapter: { view?: PluginView } = {};
 		const providedEvidence = () => adapter.view?.expandedEvidence === "provided";
 		const hasHiddenDetails = () => adapter.view?.hasHiddenDetails;
+		const showExpandHint = () => adapter.view?.showExpandHint;
 		const fallbackView = new PluginViewComponent(
 			() => fallbackResultView(result),
 			this.#expanded,
@@ -758,7 +759,7 @@ export class ToolExecutionComponent extends Container {
 					);
 				}
 				const hidden = hasHiddenDetails();
-				if (!this.#expanded && hidden !== false) {
+				if (!this.#expanded && hidden !== false && showExpandHint() !== false) {
 					const action = "app.tools.expand";
 					const key = hidden && getKeybindings().getDefinition(action) ? editorKey(action) : "Ctrl+O";
 					if (key) lines.push(formatExpandHint(theme, false, true, `(${key} for details)`));

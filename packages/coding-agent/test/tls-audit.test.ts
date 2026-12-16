@@ -11,8 +11,6 @@ import {
 	readAuditConfiguration,
 	type TlsAuditReport,
 } from "../src/services/tls-audit";
-
-import { summarizeTlsAudit } from "../src/services/tls-audit-summary";
 import {
 	clarifyTlsAuditTarget,
 	resumesTlsListenerSelection,
@@ -143,72 +141,232 @@ test("reads same-tenant references and previews only the schema-validated profil
 	expect(JSON.stringify(report)).not.toContain("SECRET");
 });
 
-test("renders a compact saved audit and expands evidence across F5 Red themes and widths", async () => {
+test("renders complete saved audit decisions and technical expansion across F5 Red themes and widths", async () => {
+	const hybrid = {
+		offer: "Modern",
+		status: "negotiated",
+		protocol: "TLSv1.3",
+		group: "X25519MLKEM768",
+		clientCertificate: "not requested during handshake",
+		certificateRequested: false,
+	};
+	const leaf = {
+		sha256: "a".repeat(64),
+		publicKey: "RSA 2048",
+		signature: "sha256WithRSAEncryption",
+		notBefore: "2025-01-01",
+		notAfter: "2027-01-01",
+	};
 	const report: TlsAuditReport = {
 		schemaVersion: 1,
+		checks: { headers: true, mtls: true },
 		live: [
 			{
 				scope: "Client to listener",
 				target: "audit.test",
 				coverage: "partial",
-				gaps: [],
-				resolved: 2,
+				gaps: ["Sampled 4 of 5 resolved addresses."],
+				resolved: 5,
 				addresses: [
 					{
 						address: "192.0.2.1",
 						sni: "audit.test",
 						client: "OpenSSL 3.6.3",
+						handshakes: [hybrid],
+						certificate: {
+							trustBundle: "Fixture trust",
+							served: [leaf],
+							verified: [],
+							validation: "unable to get local issuer certificate",
+							trusted: false,
+							hostnameMatches: true,
+							timeValid: true,
+							serverPurpose: true,
+							ocsp: "Not captured",
+							chainTruncated: false,
+							chainOrdered: false,
+						},
+						headers: { status: "unauthenticated HTTPS", redirect: "HTTPS upgrade", hsts: false },
+					},
+					{
+						address: "2001:db8::1",
+						client: "OpenSSL 3.6.3",
+						handshakes: [{ ...hybrid, group: undefined, protocol: undefined, status: "timeout" }],
+					},
+					{
+						address: "192.0.2.2",
+						client: "OpenSSL 3.6.3",
 						handshakes: [
 							{
-								offer: "Modern",
-								status: "negotiated",
-								protocol: "TLSv1.3",
-								group: "X25519MLKEM768",
-								clientCertificate: "not requested during handshake",
-								certificateRequested: false,
+								...hybrid,
+								status: "rejected",
+								clientCertificate: "required",
+								certificateRequested: true,
+								alert: 116,
+							},
+							{
+								...hybrid,
+								offer: "TLS 1.1",
+								status: "client unsupported",
+								group: undefined,
+								protocol: undefined,
 							},
 						],
 					},
 					{
-						address: "2001:db8::1",
-						sni: "audit.test",
+						address: "2001:db8::2",
 						client: "OpenSSL 3.6.3",
 						handshakes: [
-							{ offer: "Modern", status: "timeout", clientCertificate: "unknown", certificateRequested: false },
+							...["X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024"].map(offer => ({
+								...hybrid,
+								offer,
+								status: "rejected",
+								group: undefined,
+								protocol: undefined,
+							})),
+							{ ...hybrid, offer: "TLS 1.3", status: "rejected", group: undefined, protocol: undefined },
 						],
 					},
 				],
 			},
+			{
+				scope: "Direct origin",
+				target: "origin.audit.test:8443",
+				coverage: "observed",
+				gaps: [],
+				resolved: 1,
+				addresses: [{ address: "198.51.100.21", client: "OpenSSL 3.6.3", handshakes: [hybrid] }],
+			},
 		],
-		findings: [],
+		configuration: {
+			scope: "XC configuration",
+			target: "demo/audit",
+			coverage: "observed",
+			schemaVersion: "fixture-schema",
+			listener: auditListenerConfiguration(
+				{
+					https_auto_cert: { tls_config: { default_security: {} }, add_hsts: true },
+				},
+				"demo",
+			).evidence,
+			configurationDomains: [
+				"audit.test",
+				"second.audit.test",
+				"third.audit.test",
+				"fourth-audit-domain-for-a-long-listener-name.subdomain.example.test",
+			],
+			pools: [
+				{
+					name: "private-origin",
+					namespace: "demo",
+					paths: ["spec.default_route_pools[0].pool"],
+					evidence: auditOriginConfiguration({ use_tls: { skip_server_verification: {} } }),
+				},
+				{
+					name: "verified-origin",
+					namespace: "demo",
+					paths: ["spec.default_route_pools[1].pool"],
+					evidence: auditOriginConfiguration({ use_tls: { volterra_trusted_ca: {}, sni: "origin.audit.test" } }),
+				},
+			],
+			gaps: [],
+		},
+		upstreamTelemetry: {
+			scope: "XC to origin",
+			coverage: "unverified",
+			reason: "Correlated origin telemetry required.",
+		},
+		findings: [
+			...["192.0.2.1", "192.0.2.2"].map(address => ({
+				id: "TLS_LEGACY_CIPHER",
+				severity: "medium" as const,
+				scope: "Client to listener" as const,
+				evidence: `${address} accepted TLS_RSA_WITH_AES_128_CBC_SHA.`,
+				guidance: "Prefer AEAD suites.",
+			})),
+			...["Rotation due", "Chain order", "Review HSTS", "Review client compatibility"].map(evidence => ({
+				id: evidence,
+				severity: "medium" as const,
+				scope: "Client to listener" as const,
+				evidence,
+				guidance: "Review fixture evidence.",
+			})),
+		],
 		references: ["https://www.rfc-editor.org/rfc/rfc10024.html"],
 	};
-	expect(summarizeTlsAudit(report, true).rows[0]?.["PQC by address"]).toBe(
-		"192.0.2.1 · X25519MLKEM768 / 2001:db8::1 · unverified",
-	);
+	const decisionTokens = [
+		"Mixed hybrid PQC results",
+		"audit.test:443",
+		"4 sampled / 5 resolved",
+		"1 resolved address unsampled",
+		"192.0.2.1",
+		"192.0.2.2",
+		"2001:db8::1",
+		"2001:db8::2",
+		"X25519MLKEM768",
+		"mTLS rejection",
+		"client unsupported",
+		"timeout",
+		"server rejected",
+		"Trust failed",
+		"Identity matches",
+		"RSA 2048",
+		"2027-01-01",
+		"local issuer certificate",
+		"Anonymous connection rejected",
+		"HTTPS upgrade",
+		"TLS_RSA_WITH_AES_128_CBC_SHA",
+		"Rotation due",
+		"Chain order",
+		"Review HSTS",
+		"Review client compatibility",
+		"Configured TLS policy",
+		"High",
+		"second.audit.test",
+		"third.audit.test",
+		"fourth-audit-domain",
+		"demo/private-origin",
+		"Skipped",
+		"demo/verified-origin",
+		"XC trusted CA",
+		"Direct origin",
+		"origin.audit.test:8443",
+		"198.51.100.21",
+		"XC to origin",
+		"Correlated origin telemetry",
+	];
 	for (const appearance of ["dark", "light"] as const) {
 		await initTheme(false, "ascii", false, undefined, undefined, appearance);
-		const component = new ToolExecutionComponent("tls_audit", { endpoint: "https://audit.test" }, {}, undefined, {
+		const component = new ToolExecutionComponent("tls_audit", {}, {}, undefined, {
 			requestRender() {},
 		} as TUI);
 		component.updateResult({ content: [{ type: "text", text: "Audit" }], details: report });
-		for (const width of [44, 75, 108]) {
+		for (const width of [44, 75, 108, 44]) {
 			component.setExpanded(false);
 			const preview = component.render(width);
 			expect(preview.every(line => visibleWidth(line) === width)).toBe(true);
-			const compact = Bun.stripANSI(preview.join("\n"));
-			expect(compact).toContain("audit.test");
-			expect(compact).toContain("X25519MLKEM768");
-			expect(compact.replace(/\s+/g, " ")).toContain("Hybrid PQC negotiated");
-			expect(compact).toContain("unverified");
-			expect(compact).not.toContain("192.0.2.1");
+			const compact = Bun.stripANSI(preview.join("\n"))
+				.replace(/^[|│] ?|[|│]$/gm, "")
+				.replace(/\s+/g, " ");
+			for (const token of decisionTokens) expect(compact).toContain(token);
+			expect(compact.match(/Prefer AEAD suites/g)).toHaveLength(1);
+			expect(compact).not.toMatch(
+				/Ctrl\+O|more rows|Handshake matrix|OpenSSL|spec\.default_route_pools|fixture-schema/,
+			);
 			component.setExpanded(true);
 			const full = Bun.stripANSI(component.render(width).join("\n"));
-			expect(full).toContain("192.0.2.1");
-			expect(full).toContain("2001:db8::1");
-			expect(full).toContain("timeout");
-			expect(full).toContain("References");
+			for (const token of ["Handshake matrix", "116", "OpenSSL", "fixture-schema", "References"])
+				expect(full).toContain(token);
 		}
+		component.setExpanded(false);
+		component.updateResult({
+			content: [{ type: "text", text: "Audit" }],
+			details: { ...report, live: [], findings: [] },
+		});
+		const configOnly = Bun.stripANSI(component.render(108).join("\n"));
+		expect(configOnly).toContain("Configuration only");
+		expect(configOnly).toContain("XC configuration");
+		expect(configOnly).not.toMatch(/Client to listener|Direct origin/);
 	}
 });
 
@@ -220,6 +378,13 @@ test("treats provider-supplied blank optional arguments as omitted", async () =>
 	const report = await new TlsAuditTool(session).execute("audit", args);
 	expect(report.details?.live).toEqual([]);
 	expect(report.details?.configuration?.target).toBe("sample");
+	expect(report.content[0]).toMatchObject({
+		type: "text",
+		text: expect.stringContaining("XC configuration\nResource · sample"),
+	});
+	expect(report.content[0]).not.toMatchObject({ text: expect.stringContaining("already visible") });
+	const interactive = await new TlsAuditTool({ ...session, hasUI: true }).execute("audit", args);
+	expect(interactive.content[0]).toMatchObject({ text: expect.stringContaining("already visible") });
 	expect(JSON.stringify(tlsAuditPresentation.call(args))).not.toContain("Invalid HTTPS endpoint");
 });
 
