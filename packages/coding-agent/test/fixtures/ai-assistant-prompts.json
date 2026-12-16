@@ -505,5 +505,111 @@
 				"fixture": "unsafe"
 			}
 		]
+	},
+	{
+		"name": "transport-ends-once",
+		"context": {
+			"tenant": "example-lab",
+			"namespace": "example-lab",
+			"model": null
+		},
+		"steps": [
+			{
+				"prompt": "How do I investigate HTTP request logs?",
+				"route": "ask",
+				"postCount": 1,
+				"state": "error",
+				"required": "AI Assistant transport failed",
+				"forbidden": [
+					"Inspect the request log."
+				],
+				"request": {
+					"namespace": "example-lab",
+					"current_query": "How do I investigate HTTP request logs?"
+				},
+				"fixture": "transport"
+			}
+		]
+	},
+	{
+		"name": "timeout-ends-once",
+		"context": {
+			"tenant": "example-lab",
+			"namespace": "example-lab",
+			"model": null
+		},
+		"steps": [
+			{
+				"prompt": "How do I investigate HTTP request logs?",
+				"route": "ask",
+				"postCount": 1,
+				"state": "error",
+				"required": "AI Assistant request timed out",
+				"forbidden": [
+					"Inspect the request log."
+				],
+				"request": {
+					"namespace": "example-lab",
+					"current_query": "How do I investigate HTTP request logs?"
+				},
+				"fixture": "timeout"
+			}
+		]
+	},
+	{
+		"name": "cancel-after-post",
+		"context": {
+			"tenant": "example-lab",
+			"namespace": "example-lab",
+			"model": null
+		},
+		"steps": [
+			{
+				"prompt": "How do I investigate HTTP request logs?",
+				"route": "ask",
+				"postCount": 1,
+				"state": "error",
+				"required": "AI Assistant request cancelled",
+				"forbidden": [
+					"Inspect the request log."
+				],
+				"request": {
+					"namespace": "example-lab",
+					"current_query": "How do I investigate HTTP request logs?"
+				},
+				"fixture": "delayed",
+				"afterPost": {
+					"key": "esc"
+				}
+			}
+		]
+	},
+	{
+		"name": "scope-change-after-post",
+		"context": {
+			"tenant": "example-lab",
+			"namespace": "example-lab",
+			"model": null
+		},
+		"steps": [
+			{
+				"prompt": "How do I investigate HTTP request logs?",
+				"route": "ask",
+				"postCount": 1,
+				"state": "error",
+				"required": "conversation or context changed",
+				"forbidden": [
+					"Inspect the request log."
+				],
+				"request": {
+					"namespace": "example-lab",
+					"current_query": "How do I investigate HTTP request logs?"
+				},
+				"fixture": "delayed",
+				"afterPost": {
+					"prompt": "/context namespace example-other-lab"
+				}
+			}
+		]
 	}
 ]

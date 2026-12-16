@@ -122,7 +122,10 @@ class FixtureHandler(BaseHTTPRequestHandler):
             self.wfile.write(payload)
 
     def do_GET(self) -> None:
-        names = [{"name": "example-lab", "metadata": {"name": "example-lab"}}]
+        names = [
+            {"name": name, "metadata": {"name": name}}
+            for name in ("example-lab", "example-other-lab")
+        ]
         self.reply(200, json.dumps({"items": names}).encode())
 
     def do_POST(self) -> None:
@@ -134,6 +137,12 @@ class FixtureHandler(BaseHTTPRequestHandler):
         with self.server.lock:
             self.server.posts.append((self.path, body))
             fixture = self.server.fixture
+        if fixture == "transport":
+            self.close_connection = True
+            return
+        if fixture in {"delayed", "timeout"}:
+            time.sleep(35 if fixture == "timeout" else 4)
+            fixture = "guidance"
         self.reply(*response_for(fixture))
 
 
@@ -248,8 +257,17 @@ def run_case(
         with fixture.lock:
             first_post = len(fixture.posts)
             fixture.fixture = step.get("fixture", "")
-        herdr("pane", "send-text", pane, step["prompt"])
-        herdr("pane", "send-keys", pane, "enter")
+        herdr("pane", "run", pane, step["prompt"])
+        if control := step.get("afterPost"):
+            wait_for(
+                lambda first_post=first_post: len(fixture.posts) > first_post,
+                8,
+                "fixture did not receive the pending POST",
+            )
+            if key := control.get("key"):
+                herdr("pane", "send-keys", pane, key)
+            else:
+                herdr("pane", "run", pane, control["prompt"])
         is_answer = step["route"] in {"ask", "clarify"}
         required = step["required"]
 
@@ -265,7 +283,11 @@ def run_case(
                 return None
             return text
 
-        displayed = wait_for(check, 15, f"missing {step['route']} outcome: {required}")
+        displayed = wait_for(
+            check,
+            42 if step.get("fixture") == "timeout" else 15,
+            f"missing {step['route']} outcome: {required}",
+        )
         entries = transcript(sessions)
         if len(entries) != previous_answers + int(is_answer):
             raise AssertionError("unexpected logical answer count")
