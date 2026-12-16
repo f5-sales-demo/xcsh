@@ -1,0 +1,47 @@
+---
+name: Merge queue rehearsal
+on:
+  pull_request:
+    branches: [merge-queue-rehearsal-5846]
+  merge_group:
+    types: [checks_requested]
+permissions: {}
+jobs:
+  inspect:
+    if: github.event_name == 'pull_request' || github.event.merge_group.base_ref == 'refs/heads/merge-queue-rehearsal-5846'
+    name: Check linked issues
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        with:
+          script: |
+            const group = context.payload.merge_group;
+            const number = group ? Number(/\/pr-(\d+)-/.exec(group.head_ref)[1]) : context.payload.number;
+            const { owner, repo } = context.repo;
+            const { repository: { pullRequest } } = await github.graphql(
+              `query($owner: String!, $repo: String!, $number: Int!) {
+                repository(owner: $owner, name: $repo) {
+                  pullRequest(number: $number) {
+                    headRefOid baseRefOid baseRefName isMergeQueueEnabled closingIssuesReferences(first: 1) { nodes { number } }
+                    mergeQueueEntry { position state headCommit { oid } baseCommit { oid } }
+                  }
+                }
+              }`, { owner, repo, number },
+            );
+            const commit = group ? await github.rest.git.getCommit({
+              owner, repo, commit_sha: group.head_sha,
+            }) : null;
+            core.info(JSON.stringify({ group, runSha: context.sha, pullRequest,
+              queueCommitParents: commit?.data.parents.map(({ sha }) => sha) }));
+  check:
+    if: github.event_name == 'pull_request' || github.event.merge_group.base_ref == 'refs/heads/merge-queue-rehearsal-5846'
+    name: ${{ matrix.check }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        check: [lint / Lint Code Base, lint / Shell Unit Tests]
+    steps:
+      - run: ':'
