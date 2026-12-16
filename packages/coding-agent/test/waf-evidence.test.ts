@@ -80,7 +80,7 @@ test("requests exact namespace, request ID and owned virtual host in the supplie
 				start_time: request.start,
 				end_time: request.end,
 			});
-			return { events: [JSON.stringify(event)], total_hits: 1 };
+			return { events: [JSON.stringify(event)], total_hits: "1" };
 		},
 		catalog,
 	);
@@ -127,7 +127,7 @@ test("distinguishes missing, ambiguous and unavailable evidence without inferrin
 		"missing",
 	);
 	expect((await look(async () => ({ events: [event, event], total_hits: 2 }))).status).toBe("ambiguous");
-	expect((await look(async () => ({ events: [event], total_hits: 3 }))).status).toBe("ambiguous");
+	expect((await look(async () => ({ events: [event], total_hits: "3" }))).status).toBe("ambiguous");
 	const timeout = await look(async () => {
 		throw new DOMException("Request timeout", "TimeoutError");
 	});
