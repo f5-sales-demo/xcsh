@@ -403,6 +403,72 @@ test("binds single, batch, retry, and already admitted work to the managed API p
 	expect(requests.map(request => request.url)).toEqual([`${scoped}${path}`]);
 });
 
+test("reports each resolved batch path and preserves admitted scope through cache and partial results", async () => {
+	const collection = "/api/config/namespaces/alternate/app_firewalls";
+	const unavailable = "/api/config/namespaces/managed-ns/http_loadbalancers";
+	useFetch(url => {
+		if (url.href === `${scoped}/api/web/namespaces`) return namespaceResponse();
+		if (url.pathname.endsWith(unavailable)) return Response.json({ items: [] }, { status: 403 });
+		if (url.pathname.endsWith(collection))
+			return Response.json({
+				items: [
+					{ namespace: "alternate", name: "member" },
+					{ namespace: "managed-ns", name: "external" },
+					{ name: "unknown" },
+				],
+			});
+		return Response.json({});
+	});
+	await saveDelegated();
+	await service.activate(selection, undefined, temp);
+	const tool = new XcshApiTool({ cwd: temp, settings } as never, join(temp, "cache"));
+	const result = await tool.execute("partial", { method: "GET", paths: [collection, unavailable] });
+	const outcome = { path: collection, status: 200, counts: { confirmed: 1, external: 1, unknown: 1 } };
+	expect(result.details).toMatchObject({
+		status: 207,
+		scope: { tenant: tenant.routeName, namespaces: ["alternate", "managed-ns"], tenantWide: false },
+		batchOutcomes: [outcome, { path: unavailable, status: 403, counts: undefined }],
+	});
+	expect(result.content.findLast(content => content.type === "text")?.text).toContain("403 · counts unavailable");
+	const cold = await tool.execute("cold", { method: "GET", paths: [collection] });
+	expect(cold.details?.batchOutcomes).toEqual([outcome]);
+	requests.length = 0;
+	const warm = await tool.execute("warm", { method: "GET", paths: [collection] });
+	expect(warm.details?.cacheHit).toBe(true);
+	expect(warm.details?.scope).toEqual(cold.details?.scope);
+	expect(warm.details?.batchOutcomes).toEqual(cold.details?.batchOutcomes);
+	expect(requests).toHaveLength(0);
+});
+
+test("retains the scope of a direct read already in flight when the active profile switches", async () => {
+	const readPath = "/api/config/namespaces/{namespace}/app_firewalls";
+	const pending = Promise.withResolvers<Response>();
+	await service.createContext({ name: "direct", apiUrl: origin, apiToken: token, defaultNamespace: "direct-ns" });
+	await saveDelegated();
+	useFetch(url => {
+		if (url.href === `${scoped}/api/web/namespaces`) return namespaceResponse();
+		if (url.pathname.endsWith("/direct-ns/app_firewalls")) return pending.promise;
+		return Response.json({ items: [] });
+	});
+	await service.activate("direct", undefined, temp);
+	const tool = new XcshApiTool({ cwd: temp, settings } as never, join(temp, "cache"));
+	const reading = tool.execute("direct", { method: "GET", path: readPath, expandDiscovery: false });
+	await waitFor(() => requests.some(request => request.url.endsWith("/direct-ns/app_firewalls")));
+	await service.activate(selection, undefined, temp);
+	pending.resolve(Response.json({ items: [] }));
+	expect((await reading).details).toMatchObject({
+		contextName: "direct",
+		resolvedPath: "/api/config/namespaces/direct-ns/app_firewalls",
+		scope: { tenant: "operator", namespaces: ["direct-ns"] },
+	});
+	expect(
+		(await tool.execute("managed", { method: "GET", path: readPath, expandDiscovery: false })).details,
+	).toMatchObject({
+		contextName: selection.name,
+		scope: { tenant: tenant.routeName, namespaces: ["managed-ns"] },
+	});
+});
+
 test("a changed saved managed identity requires reselection before inherited credentials can be used", async () => {
 	const inherited = {
 		XCSH_API_URL: "https://inherited.example.invalid",

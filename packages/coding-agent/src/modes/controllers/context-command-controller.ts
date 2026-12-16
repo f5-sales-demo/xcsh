@@ -117,6 +117,7 @@ export class ContextCommandController {
 		}
 		const service = await ContextService.getOrInit(undefined, cwd);
 		if (!sub || (sub === "activate" && !tokens[1])) return this.#picker();
+		if (sub === "-" && tokens.length === 1) return this.#activate(undefined, true);
 		if (sub === "edit") {
 			void this.#edit(tokens[1] ? { name: tokens[1], source: "global" } : undefined);
 			return;
@@ -688,13 +689,7 @@ export class ContextCommandController {
 		const revision = (proposal: unknown) => digest({ contexts, status, proposal });
 		const target = { command };
 		const activationName =
-			sub === "activate"
-				? rest.join(" ")
-				: sub === "-"
-					? service.previousContextName
-					: rest.length === 0 && byName.has(subRaw)
-						? subRaw
-						: undefined;
+			sub === "activate" ? rest.join(" ") : rest.length === 0 && byName.has(subRaw) ? subRaw : undefined;
 		if (activationName) {
 			const next = byName.get(activationName);
 			if (!next) return undefined;

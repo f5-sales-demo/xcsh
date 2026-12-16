@@ -181,7 +181,6 @@ it.each([
 	["/context PASSWORD=synthetic", "/context env set KEY=VALUE"],
 	["/context env PASSWORD=synthetic", "/context env set KEY=VALUE"],
 	["/context demo", "/context activate NAME [--source local|global]"],
-	["/context -", "/context activate -"],
 	["/export --copy", "/dump"],
 	["/export clipboard", "/dump"],
 	["/export copy", "/dump"],
@@ -204,6 +203,21 @@ it.each([
 	expect(spies.prompt).not.toHaveBeenCalled();
 	expect(recordSlashCommand).not.toHaveBeenCalled();
 	expect(editor.addToHistory).not.toHaveBeenCalled();
+});
+
+it("dispatches the previous-context shortcut locally without a provider", async () => {
+	const { ContextCommandController } = await import("../src/modes/controllers/context-command-controller");
+	const handle = vi.spyOn(ContextCommandController.prototype, "handle").mockResolvedValue(undefined);
+	try {
+		const { ctx, editor, spies } = createContext({ hasProvider: false });
+		new InputController(ctx).setupEditorSubmitHandler();
+		await editor.onSubmit?.("/context -");
+		expect(handle).toHaveBeenCalledWith(expect.objectContaining({ name: "context", args: "-" }));
+		expect(spies.showWarning).not.toHaveBeenCalled();
+		expect(spies.prompt).not.toHaveBeenCalled();
+	} finally {
+		handle.mockRestore();
+	}
 });
 
 it("records the canonical command name once when opening a picker", async () => {

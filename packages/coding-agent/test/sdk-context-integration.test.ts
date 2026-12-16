@@ -96,6 +96,61 @@ describe("createAgentSession context tracking", () => {
 		}
 	});
 
+	it("keeps the managed binding through SDK tool settings after conversational activation", async () => {
+		const { captureContextExecution, runWithContextExecution } = await import("../src/services/context-execution");
+		const service = ContextService.instance;
+		const apiUrl = "https://operator.example.invalid";
+		const route = "fixture-managed";
+		const tenantId = "fixture-managed-id";
+		const endpoint = `${apiUrl}/managed_tenant/${route}/api/web/namespaces`;
+		const requests: { url: string; redirect?: RequestInit["redirect"] }[] = [];
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = Object.assign(
+			async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+				const url = String(input);
+				requests.push({ url, redirect: init?.redirect });
+				return Response.json({ items: url === endpoint ? [{ name: "managed-only", tenant: tenantId }] : [] });
+			},
+			{ preconnect() {} },
+		) as typeof fetch;
+		let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
+		try {
+			const profile = { apiUrl, apiToken: "synthetic-read-token", defaultNamespace: "default" };
+			await service.createContext({ ...profile, name: "operating" });
+			await service.createContext({ ...profile, name: "managed", delegatedTenant: { routeName: route, tenantId } });
+			({ session } = await createAgentSession({
+				cwd,
+				agentDir,
+				settings,
+				disableExtensionDiscovery: true,
+				enableLsp: false,
+				toolNames: ["xcsh_context", "xcsh_api"],
+			}));
+			await service.activate("operating");
+			const context = session.getToolByName("xcsh_context")!;
+			const api = session.getToolByName("xcsh_api")!;
+			await runWithContextExecution(captureContextExecution(settings), async () => {
+				const selection = await context.execute("selection", { action: "activate", name: "managed" });
+				expect(selection.details).toMatchObject({ activeContextName: "managed", authStatus: "connected" });
+				requests.length = 0;
+				const read = await api.execute("read", {
+					method: "GET",
+					path: "/api/web/namespaces",
+					contextName: "managed",
+				});
+				expect(read.details).toMatchObject({
+					status: 200,
+					url: endpoint,
+					scope: { tenant: route, tenantWide: true },
+				});
+				expect(requests.at(-1)).toEqual({ url: endpoint, redirect: "error" });
+			});
+		} finally {
+			await session?.dispose();
+			globalThis.fetch = originalFetch;
+		}
+	});
+
 	it("uses the admitted account through the SDK settings proxy", async () => {
 		const { captureContextExecution, runWithContextExecution } = await import("../src/services/context-execution");
 		const service = ContextService.instance;

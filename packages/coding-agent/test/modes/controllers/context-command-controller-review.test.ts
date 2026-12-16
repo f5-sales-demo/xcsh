@@ -143,6 +143,26 @@ test("submitting a project completion applies the selected scope when a global n
 	expect(validate).toHaveBeenCalledTimes(2);
 });
 
+test("the documented previous-context shortcut uses normal activation", async () => {
+	const service = ContextService.instance;
+	for (const name of ["first", "second"]) {
+		await service.createContext({
+			name,
+			apiUrl: `https://${name}.example.invalid`,
+			apiToken: "test",
+			defaultNamespace: name,
+		});
+	}
+	vi.spyOn(service, "validateToken").mockResolvedValue({ status: "connected" });
+	await service.activate("first");
+	await service.activate("second");
+	const h = harness([["\x1b"]]);
+	await h.controller.handle({ name: "context", args: "-", text: "/context -" });
+	expect(service.getStatus().activeContextName).toBe("first");
+	expect(h.screens).toEqual([]);
+	expect(h.invalidateIntegration).toHaveBeenCalledTimes(1);
+});
+
 test("submitting a scoped project profile name applies that profile", async () => {
 	const service = ContextService.instance;
 	const cwd = getProjectDir();
