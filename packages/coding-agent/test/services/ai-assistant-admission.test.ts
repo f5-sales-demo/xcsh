@@ -49,3 +49,22 @@ test("separates an explicitly delegated question from a comparison without sendi
 		kind: "clarify",
 	});
 });
+
+test("does not turn coding and mixed mutation prompts into live queries", () => {
+	const filter = "show blocked requests for load balancer example-lb in the last hour";
+	for (const question of [
+		`Write TypeScript code to ${filter}.`,
+		`Generate a curl command to ${filter}.`,
+		`Please ${filter} and then disable WAAP.`,
+	]) {
+		expect(admitAIAssistantQuestion(question).kind).toBe("other");
+		expect(admitAIAssistantQuestion(`Ask the F5 XC AI Assistant: ${question}`).kind).toBe("clarify");
+	}
+});
+
+test("clarifies a resource expressed as alternatives", () => {
+	const result = admitAIAssistantQuestion(
+		"Show blocked requests for load balancer example-lb or example-other-lb in the last hour.",
+	);
+	expect(result).toMatchObject({ kind: "clarify", message: "Which single load balancer should the filter use?" });
+});

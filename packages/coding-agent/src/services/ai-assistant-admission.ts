@@ -14,9 +14,9 @@ export type AIAssistantAdmission =
 const DELEGATION =
 	/^(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:ask\s+(?:the\s+)?(?:f5\s+(?:xc|distributed cloud)\s+)?ai\s+assistant(?:\s+(?:to|about)\b)?|use\s+xcsh_ai_assistant\s+to\s+answer(?:\s+this\s+(?:f5\s+xc\s+)?question)?)\b\s*[:,-]?\s*/i;
 const CODING =
-	/\b(?:implement|refactor|parser|unit tests?|source code|write (?:a |the )?(?:script|function|program)|api schema|openapi|endpoint|manifest|resource inventory)\b/i;
+	/\b(?:implement|refactor|parser|unit tests?|source code|(?:write|generate|produce)\b[^.!?;\n]{0,80}\b(?:code|script|function|command|program|module|typescript|python|curl)|(?:api|json) schema|openapi|endpoint|manifest|resource inventory)\b/i;
 const CHANGE =
-	/\b(?:create|delete|update|modify|deploy|disable|enable|remove|restart|configure|apply|block|allow|change|set|patch)\s+(?:(?:me|us|the|a|an|this|that|my|our|new|up)\s+)*(?:load balancers?|polic(?:y|ies)|sites?|waf\b|rate limit|rules?|namespaces?|tenants?|requests?|it\b|them\b|configuration|filters?)\b/i;
+	/\b(?:create|delete|update|modify|deploy|disable|enable|remove|restart|configure|apply|block|allow|change|set|patch|add|edit|turn off|turn on|purge|replace)\s+(?:(?:me|us|the|a|an|this|that|my|our|new|up)\s+)*(?:load balancers?|polic(?:y|ies)|sites?|waap|waf|origin pools?|certificates?|rate limit|rules?|namespaces?|tenants?|requests?|it\b|them\b|configuration|filters?)\b/i;
 const FILTER = /\b(?:show|list|find|filter|summarize|search|count|display)\b/i;
 const TRAFFIC = /\b(?:requests?|traffic|security events?|incidents?|attacks?|http logs?)\b/i;
 const POSTURE = /\b(?:mcn|multi[- ]cloud networking|site (?:posture|health)|health of (?:the )?site)\b/i;
@@ -65,8 +65,10 @@ function clarify(message: string): AIAssistantAdmission {
 function namedArguments(question: string, label: RegExp): string[] {
 	return [...question.matchAll(label)].flatMap(({ 0: match, index }) => {
 		const tail = question.slice(index + match.length).replace(/^\s*(?:[:=]\s*)?(?:named\s+)?/i, "");
-		const name = tail.match(NAME)?.[1];
-		return name && !NON_NAMES.has(name.toLowerCase()) ? [name] : [];
+		const first = tail.match(NAME);
+		const second = first && tail.slice(first[0].length).match(/^\s+or\s+(?:the\s+)?(.+)/i)?.[1];
+		const alternative = second?.match(NAME)?.[1];
+		return [first?.[1], alternative].filter((name): name is string => !!name && !NON_NAMES.has(name.toLowerCase()));
 	});
 }
 
