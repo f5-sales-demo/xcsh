@@ -1,17 +1,14 @@
 import { Container, Input, Spacer, Text } from "@f5-sales-demo/pi-tui";
-import { isSafeContextName } from "@f5-sales-demo/pi-utils";
+import { newContextId, SAVED_CONTEXT_VERSION } from "@f5-sales-demo/pi-utils";
 import { normalizeXcshCredentialInput } from "@f5-sales-demo/pi-utils/xcsh-auth";
-import type { TokenValidationResult, XCSHContext } from "../../services/xcsh-context";
+import { contextScope, type TokenValidationResult, type XCSHContext } from "../../services/xcsh-context";
 import {
-	DELEGATED_PROFILE_VERSION,
 	type DelegatedTenant,
-	DIRECT_PROFILE_VERSION,
 	discoverManagedTenants,
 	type ManagedTenantPage,
 	validateDelegatedNamespaces,
 } from "../../services/xcsh-delegated-access";
 import {
-	deriveTenantFromUrl,
 	isSensitiveEnvKey,
 	XCSH_API_TOKEN,
 	XCSH_API_URL,
@@ -29,8 +26,6 @@ import {
 	selectorFrameContentWidth,
 	selectorKeys,
 } from "./selector-frame";
-
-const NAME_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
 
 type WizardCredentialKey =
 	| typeof XCSH_API_URL
@@ -74,13 +69,6 @@ function prefill(input: Input, value: string): void {
 	input.setCursorToEnd();
 }
 
-export function validateWizardName(name: string): string | null {
-	if (!name.trim()) return "Name is required";
-	if (!NAME_PATTERN.test(name)) return "Use 1–64 letters, digits, hyphens or underscores.";
-	if (!isSafeContextName(name)) return `“${name}” is a reserved command. Choose another profile name.`;
-	return null;
-}
-
 export function validationFailureMessage(reason: TokenValidationResult["failureReason"]): string {
 	switch (reason) {
 		case "tenant_mismatch":
@@ -109,7 +97,6 @@ export function validationFailureMessage(reason: TokenValidationResult["failureR
 type WizardStep =
 	| "url"
 	| "token"
-	| "name"
 	| "validating"
 	| "discovering"
 	| "tenantScope"
@@ -145,8 +132,8 @@ export function buildWizardContext(state: WizardState): XCSHContext {
 		apiUrl: state.url,
 		apiToken: state.token,
 		defaultNamespace: state.namespace,
-		version: state.delegatedTenant ? DELEGATED_PROFILE_VERSION : DIRECT_PROFILE_VERSION,
-		...(state.delegatedTenant ? { delegatedTenant: state.delegatedTenant } : {}),
+		version: SAVED_CONTEXT_VERSION,
+		delegatedTenant: state.delegatedTenant,
 	};
 	const env: Record<string, string> = {};
 	if (state.username) env[XCSH_USERNAME] = state.username;
@@ -161,7 +148,7 @@ export function buildWizardContext(state: WizardState): XCSHContext {
 
 export class ContextAddWizard extends Container {
 	#currentStep: WizardStep = "url";
-	#state: WizardState = { url: "", token: "", name: "", namespace: "default", username: "", password: "" };
+	#state: WizardState = { url: "", token: "", name: newContextId(), namespace: "default", username: "", password: "" };
 	#contentContainer: Container;
 	#inputField: Input | null = null;
 	#selectedIndex = 0;
@@ -198,15 +185,13 @@ export class ContextAddWizard extends Container {
 		onComplete: (context: XCSHContext, activate: boolean) => void | Promise<void>,
 		onCancel: () => void,
 		onRender: () => void,
-		options?: { initial?: XCSHContext; scope?: string; prefill?: { name?: string; url?: string; token?: string } },
+		options?: { initial?: XCSHContext; scope?: string },
 	) {
 		super();
 		this.#onCompleteCallback = onComplete;
 		this.#onCancelCallback = onCancel;
 		this.#onRenderCallback = onRender;
 		this.#initial = options?.initial;
-		for (const key of ["name", "url", "token"] as const)
-			if (options?.prefill?.[key]) this.#state[key] = options.prefill[key]!;
 		this.#scope = options?.scope ?? this.#scope;
 		if (this.#initial)
 			this.#state = {
@@ -289,9 +274,6 @@ export class ContextAddWizard extends Container {
 			case "token":
 				this.#renderTokenStep();
 				break;
-			case "name":
-				this.#renderNameStep();
-				break;
 			case "validating":
 				this.#renderValidatingStep();
 				break;
@@ -336,7 +318,7 @@ export class ContextAddWizard extends Container {
 	}
 
 	#renderUrlStep(): void {
-		this.#renderField("Tenant HTTPS URL", this.#state.url);
+		this.#renderField("Operating tenant API URL", this.#state.url);
 	}
 
 	#renderTokenStep(): void {
@@ -345,14 +327,6 @@ export class ContextAddWizard extends Container {
 			this.#initial && this.#state.token === this.#initial.apiToken ? "" : this.#state.token,
 			this.#initial ? "Leave blank to keep the saved token." : undefined,
 			true,
-		);
-	}
-
-	#renderNameStep(): void {
-		this.#renderField(
-			"Profile name",
-			this.#state.name || deriveTenantFromUrl(this.#state.url) || "",
-			"Use letters, digits, hyphens or underscores.",
 		);
 	}
 
@@ -483,9 +457,7 @@ export class ContextAddWizard extends Container {
 		this.#managedPage = result;
 		if (this.#currentStep === "discovering" && result.kind === "available") {
 			if (result.tenants.length || result.next) this.#firstManagedPage = result;
-			if (this.#initial?.delegatedTenant) {
-				this.#currentStep = "managedTenant";
-			} else if (this.#firstManagedPage) {
+			if (this.#firstManagedPage) {
 				this.#currentStep = "tenantScope";
 			} else {
 				this.#showNamespaces(this.#directNamespaces);
@@ -633,7 +605,9 @@ export class ContextAddWizard extends Container {
 		}
 
 		// Summary table
-		this.#contentContainer.addChild(new Text(`Name: ${theme.fg("contentAccent", this.#state.name)}`, 0, 0));
+		this.#contentContainer.addChild(
+			new Text(`Profile: ${theme.fg("contentAccent", contextScope(buildWizardContext(this.#state)))}`, 0, 0),
+		);
 		this.#contentContainer.addChild(new Text(`Operating tenant: ${this.#state.url}`, 0, 0));
 		if (this.#state.delegatedTenant)
 			this.#contentContainer.addChild(new Text(`Managed tenant: ${this.#state.delegatedTenant.routeName}`, 0, 0));
@@ -784,21 +758,6 @@ export class ContextAddWizard extends Container {
 				}
 				this.#validationError = null;
 				this.#state.token = normalizedToken || this.#state.token || this.#initial?.apiToken || "";
-				this.#currentStep = "name";
-				break;
-			}
-			case "name": {
-				const nameError =
-					this.#initial && value !== this.#initial.name
-						? "Choose Rename in profile actions to change the saved name."
-						: validateWizardName(value);
-				if (nameError) {
-					this.#validationError = nameError;
-					this.#requestRender();
-					return;
-				}
-				this.#validationError = null;
-				this.#state.name = value;
 				this.#currentStep = "validating";
 				this.#selectedIndex = 0;
 				break;
@@ -952,26 +911,23 @@ export class ContextAddWizard extends Container {
 			case "token":
 				this.#currentStep = "url";
 				break;
-			case "name":
-				this.#currentStep = "token";
-				break;
 			case "discovering":
 			case "tenantScope":
 				this.#stopManagedRequest();
-				this.#currentStep = "name";
+				this.#currentStep = "token";
 				break;
 			case "managedTenant":
 				this.#stopManagedRequest();
 				this.#managedError = "";
-				if (this.#firstManagedPage && !this.#initial?.delegatedTenant) {
+				if (this.#firstManagedPage) {
 					this.#currentStep = "tenantScope";
 					this.#selectedIndex = 1;
 				} else {
-					this.#currentStep = "name";
+					this.#currentStep = "token";
 				}
 				break;
 			case "namespace":
-				if (this.#firstManagedPage && !this.#initial?.delegatedTenant) {
+				if (this.#firstManagedPage) {
 					this.#currentStep = "tenantScope";
 					this.#selectedIndex = this.#state.delegatedTenant ? 1 : 0;
 				} else if (this.#managedPage?.kind === "available" && this.#state.delegatedTenant) {
@@ -979,7 +935,7 @@ export class ContextAddWizard extends Container {
 				} else if (this.#managedPage?.kind === "unavailable" && !this.#initial?.delegatedTenant) {
 					this.#currentStep = "discovering";
 				} else {
-					this.#currentStep = "name";
+					this.#currentStep = "token";
 				}
 				break;
 			case "username":

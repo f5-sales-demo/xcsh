@@ -2,6 +2,7 @@ import { afterEach, beforeAll, beforeEach, expect, test, vi } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isContextId } from "@f5-sales-demo/pi-utils";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { ContextAddWizard } from "../src/modes/components/context-add-wizard";
 import { getThemeByName, setThemeInstance } from "../src/modes/theme/theme";
@@ -11,21 +12,21 @@ import {
 	directoryContext,
 	validateInteractiveStartupContext,
 } from "../src/services/directory-context";
-import { ContextService, type XCSHContext } from "../src/services/xcsh-context";
+import { ContextService, contextSelector, type XCSHContext } from "../src/services/xcsh-context";
 import { formatContextLabel, truncateContextLabel } from "../src/services/xcsh-context-display";
 import { delegatedApiBase, MANAGED_TENANTS_PATH } from "../src/services/xcsh-delegated-access";
 import { XcshApiTool } from "../src/tools/xcsh-api";
 
-const origin = "https://operator.console.ves.volterra.io";
+const origin = "https://example-operator.console.ves.volterra.io";
 const token = "synthetic-delegated-token";
 const tenant = { routeName: "managed-one", tenantId: "example-tenant-1" };
 const scoped = delegatedApiBase(origin, tenant);
 const path = "/api/web/namespaces/system/status";
 const originalFetch = globalThis.fetch;
 const namespaceResponse = (tenantId = tenant.tenantId) =>
-	Response.json({ items: [{ name: "managed-ns", tenant: tenantId }] });
+	Response.json({ items: [{ name: "demo-app", tenant: tenantId }] });
 const row = (name: string, id: string) => ({ name: id, link: { name } });
-const selection = { name: "delegate", source: "global" } as const;
+const selection = { name: "c65b1ecb-0a78-4aec-8b5e-97bec7b1a113", source: "global" } as const;
 let temp: string;
 let service: ContextService;
 let settings: Settings;
@@ -59,17 +60,22 @@ async function waitFor(predicate: () => boolean): Promise<void> {
 }
 
 async function saveDelegated() {
-	await service.createContext({
-		name: selection.name,
-		apiUrl: origin,
-		apiToken: token,
-		defaultNamespace: "managed-ns",
-		delegatedTenant: tenant,
-	});
+	await service.saveTarget(
+		selection,
+		{
+			name: selection.name,
+			apiUrl: origin,
+			apiToken: token,
+			defaultNamespace: "demo-app",
+			delegatedTenant: tenant,
+		},
+		null,
+		temp,
+	);
 }
 
 async function expectSavedRead(draft: XCSHContext, version: number, apiBase: string): Promise<void> {
-	await service.saveTarget(selection, draft, null, temp);
+	await service.saveTarget(selection, { ...draft, name: selection.name }, null, temp);
 	expect(service.resolveTarget(selection, temp).version).toBe(version);
 	requests.length = 0;
 	await service.activate(selection, undefined, temp);
@@ -88,12 +94,12 @@ function openWizard(initial?: XCSHContext) {
 	const cancel = vi.fn();
 	const wizard = new ContextAddWizard(complete, cancel, () => {}, {
 		initial,
-		prefill: { name: "delegate", url: origin, token },
 	});
 	const send = (...keys: string[]) => {
 		for (const key of keys) wizard.handleInput(key);
 	};
-	send("\r", "\r", "\r");
+	if (initial) send("\r", "\r");
+	else send(origin, "\r", token, "\r");
 	return { complete, cancel, send, screen: () => Bun.stripANSI(wizard.render(85).join("\n")) };
 }
 
@@ -120,12 +126,12 @@ test("pages through a large tenant list, verifies the selected identity, and off
 	wizard.send("\r");
 	await waitFor(() => wizard.screen().includes(tenant.routeName));
 	wizard.send("\r");
-	await waitFor(() => wizard.screen().includes("managed-ns"));
+	await waitFor(() => wizard.screen().includes("demo-app"));
 	expect(wizard.screen()).not.toContain("operator-only");
 	wizard.send("\r", "\x1b[A", "\x1b[A", "\r");
 	await waitFor(() => wizard.complete.mock.calls.length === 1);
 	expect(wizard.complete).toHaveBeenCalledWith(
-		expect.objectContaining({ version: 2, delegatedTenant: tenant, defaultNamespace: "managed-ns" }),
+		expect.objectContaining({ version: 3, delegatedTenant: tenant, defaultNamespace: "demo-app" }),
 		false,
 	);
 	expect(requests.map(request => request.url)).toEqual([
@@ -134,7 +140,7 @@ test("pages through a large tenant list, verifies the selected identity, and off
 		`${origin}${MANAGED_TENANTS_PATH}?page_limit=50&page_start=next-cursor`,
 		`${scoped}/api/web/namespaces`,
 	]);
-	await expectSavedRead(wizard.complete.mock.calls[0]?.[0], 2, scoped);
+	await expectSavedRead(wizard.complete.mock.calls[0]?.[0], 3, scoped);
 });
 
 test("defaults to the operating tenant and reuses discovery when switching scopes", async () => {
@@ -145,7 +151,7 @@ test("defaults to the operating tenant and reuses discovery when switching scope
 			return Response.json({
 				items: [
 					{ name: "shared", tenant: tenant.tenantId },
-					{ name: "managed-ns", tenant: tenant.tenantId },
+					{ name: "demo-app", tenant: tenant.tenantId },
 				],
 			});
 		return Response.json({ items: [{ name: "operator-only" }, { name: "shared" }] });
@@ -154,15 +160,15 @@ test("defaults to the operating tenant and reuses discovery when switching scope
 	await waitFor(() => wizard.screen().includes("Use operating tenant"));
 	wizard.send("\r");
 	expect(wizard.screen()).toContain("operator-only");
-	expect(wizard.screen()).not.toContain("managed-ns");
+	expect(wizard.screen()).not.toContain("demo-app");
 	wizard.send("\x1b[B", "\r");
 	expect(wizard.screen()).toContain("Namespace: shared");
 	wizard.send("\x1b", "\x1b", "\x1b[B", "\r", "\r");
-	await waitFor(() => wizard.screen().includes("managed-ns"));
+	await waitFor(() => wizard.screen().includes("demo-app"));
 	expect(wizard.screen()).not.toContain("operator-only");
 	wizard.send("\r");
 	expect(wizard.screen()).toContain("Managed tenant: managed-one");
-	expect(wizard.screen()).toContain("Namespace: managed-ns");
+	expect(wizard.screen()).toContain("Namespace: demo-app");
 	wizard.send("\x1b", "\x1b");
 	expect(wizard.screen()).toContain("Use operating tenant");
 	wizard.send("\x1b[A", "\r", "\r");
@@ -172,11 +178,11 @@ test("defaults to the operating tenant and reuses discovery when switching scope
 	wizard.send("\x1b[A", "\x1b[A", "\r");
 	await waitFor(() => wizard.complete.mock.calls.length === 1);
 	const draft = wizard.complete.mock.calls[0]?.[0];
-	expect(draft).toEqual({
-		name: selection.name,
+	expect(isContextId(draft.name)).toBe(true);
+	expect(draft).toMatchObject({
 		apiUrl: origin,
 		apiToken: token,
-		version: 1,
+		version: 3,
 		defaultNamespace: "operator-only",
 	});
 	expect(requests.map(request => request.url)).toEqual([
@@ -184,7 +190,7 @@ test("defaults to the operating tenant and reuses discovery when switching scope
 		`${origin}${MANAGED_TENANTS_PATH}?page_limit=50`,
 		`${scoped}/api/web/namespaces`,
 	]);
-	await expectSavedRead(draft, 1, origin);
+	await expectSavedRead(draft, 3, origin);
 });
 
 test("cancels stale discovery, ignores its late response, and keeps a rejected tenant out of the draft", async () => {
@@ -238,11 +244,11 @@ test.each([403, 404])("requires explicit direct continuation after discovery ret
 	expect(wizard.screen()).toContain("operator-only");
 	wizard.send("\r", "\x1b[A", "\x1b[A", "\r");
 	await waitFor(() => wizard.complete.mock.calls.length === 1);
-	expect(wizard.complete.mock.calls[0]?.[0]).toEqual({
-		name: "delegate",
+	expect(isContextId(wizard.complete.mock.calls[0]?.[0]?.name)).toBe(true);
+	expect(wizard.complete.mock.calls[0]?.[0]).toMatchObject({
 		apiUrl: origin,
 		apiToken: token,
-		version: 1,
+		version: 3,
 		defaultNamespace: "operator-only",
 	});
 });
@@ -282,21 +288,22 @@ test("preserves a saved delegated profile during an unchanged or cancelled crede
 	const savedFile = Bun.file(service.targetPath(selection, temp));
 	const original = await savedFile.text();
 	const unchanged = openWizard(saved);
-	await waitFor(() => unchanged.screen().includes("managed-ns"));
+	await waitFor(() => unchanged.screen().includes("demo-app"));
 	expect(requests.map(request => request.url)).toEqual([`${scoped}/api/web/namespaces`]);
 	unchanged.send("\r", "\x1b[A", "\x1b[A", "\r");
 	expect(unchanged.complete).toHaveBeenCalledWith(
-		expect.objectContaining({ version: 2, delegatedTenant: tenant, defaultNamespace: "managed-ns" }),
+		expect.objectContaining({ version: 3, delegatedTenant: tenant, defaultNamespace: "demo-app" }),
 		false,
 	);
 	requests.length = 0;
 	const edited = openWizard(saved);
-	await waitFor(() => edited.screen().includes("managed-ns"));
-	edited.send("\x1b", "\x1b", "replacement-token", "\r", "\r");
+	await waitFor(() => edited.screen().includes("demo-app"));
+	edited.send("\x1b", "replacement-token", "\r");
+	await waitFor(() => edited.screen().includes("Use operating tenant"));
+	edited.send("\x1b[B", "\r");
 	await waitFor(() => edited.screen().includes("Select managed tenant"));
-	expect(edited.screen()).not.toContain("Use operating tenant");
 	edited.send("\r");
-	await waitFor(() => edited.screen().includes("managed-ns"));
+	await waitFor(() => edited.screen().includes("demo-app"));
 	edited.send("\r", "\r");
 	expect(edited.cancel).toHaveBeenCalledTimes(1);
 	expect(edited.complete).not.toHaveBeenCalled();
@@ -313,20 +320,20 @@ test("preserves delegated identity in profiles, exports, project links, and sess
 	useFetch(() => namespaceResponse());
 	await saveDelegated();
 	const context = service.resolveTarget(selection, temp);
-	expect(context.version).toBe(2);
+	expect(context.version).toBe(3);
 	const bundle = await service.exportContexts({ includeToken: true });
 	expect(bundle.contexts[0]?.delegatedTenant).toEqual(tenant);
 	await service.deleteContext(selection.name);
 	await service.importContexts(bundle, { overwrite: false });
-	const local = { name: "linked", source: "local" } as const;
-	await service.writePointer(local, { context: selection.name }, null, temp);
+	const local = { name: "cef02e47-81b9-4ded-989a-3ad695b3bae2", source: "local" } as const;
+	await service.writePointer(local, { id: local.name, profileId: selection.name }, null, temp);
 	const linked = service.resolveTarget(local, temp);
 	expect(linked.delegatedTenant).toEqual(tenant);
 	const remembered = directoryContext(local, linked);
 	await expect(activateInteractiveStartupContext(service, temp, { remembered })).resolves.toBe(true);
 	const active = service.getStatus();
-	expect(formatContextLabel(active)).toBe("operator → managed-one:managed-ns");
-	expect(truncateContextLabel(active, 22)).toBe("managed-one:managed-ns");
+	expect(formatContextLabel(active)).toBe("managed-one:example-operator:demo-app");
+	expect(truncateContextLabel(active, 22)).toBe("managed-one:demo-app");
 	expect(truncateContextLabel(active, 8)).toBe("managed…");
 	const old = await Bun.file(service.targetPath(selection, temp)).text();
 	await service.saveTarget(
@@ -342,7 +349,7 @@ test("preserves delegated identity in profiles, exports, project links, and sess
 				activeContextName: local.name,
 				activeContextSource: local.source,
 				activeContextOrigin: remembered.origin,
-				activeContextNamespace: "managed-ns",
+				activeContextNamespace: "demo-app",
 			} as Parameters<typeof activateInteractiveStartupContext>[2]["restored"],
 		}),
 	).resolves.toBe(false);
@@ -381,7 +388,7 @@ test("binds single, batch, retry, and already admitted work to the managed API p
 	expect(batch.details?.batchSuccessCount).toBe(2);
 	expect(requests.map(request => request.url)).toEqual([
 		`${scoped}${path}`,
-		`${scoped}/api/config/namespaces/managed-ns/app_firewalls`,
+		`${scoped}/api/config/namespaces/demo-app/app_firewalls`,
 	]);
 	requests.length = 0;
 	for (const bad of [
@@ -396,24 +403,24 @@ test("binds single, batch, retry, and already admitted work to the managed API p
 	expect(requests).toHaveLength(0);
 	expect((await tool.execute("redirect", { method: "GET", path: "/api/web/redirect" })).isError).toBe(true);
 	expect(requests.map(request => request.url)).toEqual([`${scoped}/api/web/redirect`]);
-	await service.createContext({ name: "direct", apiUrl: origin, apiToken: token, defaultNamespace: "default" });
-	await service.activate("direct", undefined, temp);
+	await service.createContext({ apiUrl: origin, apiToken: token, defaultNamespace: "default" });
+	await service.activate("example-operator:default", undefined, temp);
 	requests.length = 0;
 	await runWithContextExecution(snapshot, () => tool.execute("admitted", { method: "GET", path }));
 	expect(requests.map(request => request.url)).toEqual([`${scoped}${path}`]);
 });
 
 test("reports each resolved batch path and preserves admitted scope through cache and partial results", async () => {
-	const collection = "/api/config/namespaces/alternate/app_firewalls";
-	const unavailable = "/api/config/namespaces/managed-ns/http_loadbalancers";
+	const collection = "/api/config/namespaces/example-alternate/app_firewalls";
+	const unavailable = "/api/config/namespaces/demo-app/http_loadbalancers";
 	useFetch(url => {
 		if (url.href === `${scoped}/api/web/namespaces`) return namespaceResponse();
 		if (url.pathname.endsWith(unavailable)) return Response.json({ items: [] }, { status: 403 });
 		if (url.pathname.endsWith(collection))
 			return Response.json({
 				items: [
-					{ namespace: "alternate", name: "member" },
-					{ namespace: "managed-ns", name: "external" },
+					{ namespace: "example-alternate", name: "member" },
+					{ namespace: "demo-app", name: "external" },
 					{ name: "unknown" },
 				],
 			});
@@ -426,7 +433,7 @@ test("reports each resolved batch path and preserves admitted scope through cach
 	const outcome = { path: collection, status: 200, counts: { confirmed: 1, external: 1, unknown: 1 } };
 	expect(result.details).toMatchObject({
 		status: 207,
-		scope: { tenant: tenant.routeName, namespaces: ["alternate", "managed-ns"], tenantWide: false },
+		scope: { tenant: tenant.routeName, namespaces: ["example-alternate", "demo-app"], tenantWide: false },
 		batchOutcomes: [outcome, { path: unavailable, status: 403, counts: undefined }],
 	});
 	expect(result.content.findLast(content => content.type === "text")?.text).toContain("403 · counts unavailable");
@@ -443,29 +450,29 @@ test("reports each resolved batch path and preserves admitted scope through cach
 test("retains the scope of a direct read already in flight when the active profile switches", async () => {
 	const readPath = "/api/config/namespaces/{namespace}/app_firewalls";
 	const pending = Promise.withResolvers<Response>();
-	await service.createContext({ name: "direct", apiUrl: origin, apiToken: token, defaultNamespace: "direct-ns" });
+	const direct = await service.createContext({ apiUrl: origin, apiToken: token, defaultNamespace: "direct-ns" });
 	await saveDelegated();
 	useFetch(url => {
 		if (url.href === `${scoped}/api/web/namespaces`) return namespaceResponse();
 		if (url.pathname.endsWith("/direct-ns/app_firewalls")) return pending.promise;
 		return Response.json({ items: [] });
 	});
-	await service.activate("direct", undefined, temp);
+	await service.activate("example-operator:direct-ns", undefined, temp);
 	const tool = new XcshApiTool({ cwd: temp, settings } as never, join(temp, "cache"));
 	const reading = tool.execute("direct", { method: "GET", path: readPath, expandDiscovery: false });
 	await waitFor(() => requests.some(request => request.url.endsWith("/direct-ns/app_firewalls")));
 	await service.activate(selection, undefined, temp);
 	pending.resolve(Response.json({ items: [] }));
 	expect((await reading).details).toMatchObject({
-		contextName: "direct",
+		contextName: direct.name,
 		resolvedPath: "/api/config/namespaces/direct-ns/app_firewalls",
-		scope: { tenant: "operator", namespaces: ["direct-ns"] },
+		scope: { tenant: "example-operator", namespaces: ["direct-ns"] },
 	});
 	expect(
 		(await tool.execute("managed", { method: "GET", path: readPath, expandDiscovery: false })).details,
 	).toMatchObject({
 		contextName: selection.name,
-		scope: { tenant: tenant.routeName, namespaces: ["managed-ns"] },
+		scope: { tenant: tenant.routeName, namespaces: ["demo-app"] },
 	});
 });
 
@@ -487,7 +494,7 @@ test("a changed saved managed identity requires reselection before inherited cre
 		const unavailable = vi.fn();
 		const remembered = directoryContext(selection, {
 			...context,
-			delegatedTenant: { ...tenant, tenantId: "previous-tenant-id" },
+			delegatedTenant: { ...tenant, tenantId: "example-previous-tenant-id" },
 		});
 		await expect(
 			activateInteractiveStartupContext(service, temp, { remembered, onUnavailable: unavailable }),
@@ -499,7 +506,11 @@ test("a changed saved managed identity requires reselection before inherited cre
 		expect(captureContextExecution(settings).environment.XCSH_API_TOKEN).toBeUndefined();
 		expect(requests).toHaveLength(0);
 
-		await expect(activateInteractiveStartupContext(service, temp, { explicit: selection })).resolves.toBe(true);
+		await expect(
+			activateInteractiveStartupContext(service, temp, {
+				explicit: { selector: contextSelector(context), source: "global" },
+			}),
+		).resolves.toBe(true);
 		expect(captureContextExecution(settings).environment.XCSH_API_TOKEN).toBe(token);
 		expect(requests.map(request => request.url)).toEqual([
 			`${scoped}/api/web/namespaces`,
@@ -512,3 +523,85 @@ test("a changed saved managed identity requires reselection before inherited cre
 		}
 	}
 });
+
+test("keeps 108 API reads and all 72 directed switches bound to their selected routes and namespaces", async () => {
+	const namespaces = Array.from({ length: 9 }, (_, index) => `example-scope-${index}`);
+	const ids = Array.from({ length: 9 }, (_, index) => `example-id-${index}`);
+	const routes = namespaces.map((namespace, index) => ({
+		label: `fixture-${index}`,
+		apiUrl: `https://operator-${index % 2}.example.test`,
+		apiToken: `synthetic-matrix-${index}`,
+		namespace,
+		delegatedTenant: index === 0 ? undefined : { routeName: `route-${index}`, tenantId: ids[index]! },
+	}));
+	const profiles: ((typeof routes)[number] & { selector: string; id: string; base: string })[] = [];
+	for (const route of routes) {
+		const context = await service.createContext({
+			apiUrl: route.apiUrl,
+			apiToken: route.apiToken,
+			defaultNamespace: route.namespace,
+			delegatedTenant: route.delegatedTenant,
+		});
+		profiles.push({
+			...route,
+			selector: contextSelector(context),
+			id: context.name,
+			base: delegatedApiBase(route.apiUrl, route.delegatedTenant),
+		});
+	}
+	useFetch((url, init) => {
+		const fixture = profiles.find(p => new Headers(init?.headers).get("Authorization") === `APIToken ${p.apiToken}`);
+		if (!fixture || !url.href.startsWith(`${fixture.base}/api/`)) return new Response(null, { status: 403 });
+		if (url.href === `${fixture.base}/api/web/namespaces`)
+			return Response.json({ items: [{ name: fixture.namespace, tenant: fixture.delegatedTenant?.tenantId }] });
+		return Response.json({ items: [{ name: "fixture-object", namespace: fixture.namespace }] });
+	});
+	const tool = new XcshApiTool({ cwd: temp, settings } as never, join(temp, "matrix-cache"));
+	let reads = 0;
+	let switches = 0;
+	const select = (profile: (typeof profiles)[number]) => service.activate(profile.selector, undefined, temp);
+	const read = async (profile: (typeof profiles)[number], endpoint: string, key: string) => {
+		const result = await tool.execute(key, {
+			method: "GET",
+			path: endpoint,
+			contextName: profile.id,
+			expandDiscovery: false,
+		});
+		expect(result.details).toMatchObject({
+			status: 200,
+			contextName: profile.id,
+			url: `${profile.base}${endpoint.replace("{namespace}", profile.namespace)}`,
+			scope: {
+				tenant: profile.delegatedTenant?.routeName ?? new URL(profile.apiUrl).hostname.split(".")[0],
+				namespaces: [profile.namespace],
+			},
+		});
+	};
+	for (const profile of profiles) {
+		await select(profile);
+		for (const resource of ["app_firewalls", "http_loadbalancers", "origin_pools"]) {
+			for (let index = 0; index < 4; index += 1) {
+				await read(
+					profile,
+					`/api/config/namespaces/{namespace}/${resource}/fixture-${index}`,
+					`${profile.label}-${resource}-${index}`,
+				);
+				reads++;
+			}
+		}
+	}
+	for (const from of profiles) {
+		for (const to of profiles) {
+			if (from === to) continue;
+			await select(from);
+			await select(to);
+			await read(
+				to,
+				"/api/config/namespaces/{namespace}/http_loadbalancers/fixture-switch",
+				`${from.label}-${to.label}`,
+			);
+			switches++;
+		}
+	}
+	expect({ reads, switches }).toEqual({ reads: 108, switches: 72 });
+}, 20_000);

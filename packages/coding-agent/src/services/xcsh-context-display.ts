@@ -9,7 +9,7 @@ function contextStatusSuffix(status: ContextStatus): string {
 export function formatContextLabel(status: ContextStatus): string {
 	const left = status.activeContextTenant ?? status.activeContextName ?? "env";
 	const right = status.activeContextNamespace ?? "default";
-	return `${left}${status.activeManagedTenant ? ` → ${status.activeManagedTenant}` : ""}:${right}${contextStatusSuffix(status)}`;
+	return `${status.activeContextScope ?? `${left}:${right}`}${contextStatusSuffix(status)}`;
 }
 
 export function truncateContextLabel(status: ContextStatus, maxWidth: number): string | null {

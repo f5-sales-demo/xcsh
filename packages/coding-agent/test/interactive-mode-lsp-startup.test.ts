@@ -6,6 +6,7 @@ import type { Model } from "@f5-sales-demo/pi-ai";
 import { Text } from "@f5-sales-demo/pi-tui";
 import { registerLocales, TempDir } from "@f5-sales-demo/pi-utils";
 import { locales } from "../src/locales/index";
+import { fixtureContextId, saveContextFixture } from "./context-fixture";
 
 registerLocales(locales);
 
@@ -154,7 +155,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 	it("moves the startup profile table to the transcript without interrupting input", async () => {
 		const cwd = tempDir.path();
 		const service = ContextService.init(path.join(cwd, "config"));
-		await service.createContext({
+		await saveContextFixture(service, {
 			name: "demo",
 			apiUrl: "https://demo.example.test",
 			apiToken: "fixture",
@@ -168,7 +169,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		expect(heading).toBeGreaterThan(0);
 		const tableLines = startupLines.slice(heading - 1, heading + 4);
 		expect(tableLines[3]).toContain("https://demo.example.test");
-		expect(start).toContain("/context <context-name>");
+		expect(start).toContain("/context activate <selector>");
 		render(90);
 		expect(inspect).toHaveBeenCalledTimes(1);
 
@@ -180,7 +181,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		mode.editor.handleInput("/");
 		await listing;
 		const after = render();
-		expect(after).not.toContain("/context <context-name>");
+		expect(after).not.toContain("/context activate <selector>");
 		for (const line of tableLines) {
 			expect(after.split("\n").filter(row => row === line)).toHaveLength(1);
 		}
@@ -422,7 +423,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		process.env.XCSH_API_URL = "https://fixture.example.test";
 		process.env.XCSH_API_TOKEN = "fixture";
 		try {
-			await service.createContext({
+			await saveContextFixture(service, {
 				name: "demo",
 				apiUrl: "https://demo.example.test",
 				apiToken: "fixture",
@@ -492,19 +493,19 @@ describe("InteractiveMode welcome banner status checks", () => {
 			const cwd = tempDir.path();
 			const service = ContextService.init(path.join(cwd, "config"));
 			vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json([]));
-			await service.createContext({
+			await saveContextFixture(service, {
 				name: "demo",
 				apiUrl: "https://demo.example.test",
 				apiToken: "fixture",
 				defaultNamespace: "saved-team",
 			});
-			await service.activate("demo", undefined, cwd);
+			await service.activate({ name: fixtureContextId("demo"), source: "global" }, undefined, cwd);
 			await mode.init(StartupContextGuidance.create(service, cwd, {}));
 			expect(render()).not.toContain("/context");
 			if (missing) session.sessionManager.appendContextChange("gone", "gone", "historical", "global");
 			await mode.restoreStartupContext();
 			expect(service.activeTarget).toBeNull();
-			expect(render()).toContain("/context <context-name>");
+			expect(render()).toContain("/context activate <selector>");
 			expect(render()).toContain("saved-team");
 			expect(render().includes("Saved profile “gone” is unavailable.")).toBe(missing);
 			mode.editor.handleInput("/help");

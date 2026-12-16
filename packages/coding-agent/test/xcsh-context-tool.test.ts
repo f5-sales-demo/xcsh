@@ -17,6 +17,7 @@ const originalFetch = globalThis.fetch;
 const env: Record<string, string | undefined> = {};
 const requests: Array<{ url: string; authorization: string | null }> = [];
 let httpStatus = 200;
+const ids: Record<string, string> = {};
 
 test("status recognizes explicit environment credentials before saved-context loading", async () => {
 	process.env.XCSH_API_URL = "https://example.console.ves.volterra.io";
@@ -46,14 +47,14 @@ beforeEach(async () => {
 		return Response.json({ items: [] }, { status: httpStatus });
 	}) as typeof fetch;
 	for (const name of ["alpha", "beta"]) {
-		await service.createContext({
-			name,
+		const context = await service.createContext({
 			apiUrl: `https://${name}.console.ves.volterra.io`,
 			apiToken: `synthetic-${name}`,
 			defaultNamespace: `example-${name}`,
 			env: { XCSH_PRIVATE: "synthetic-private" },
 			sensitiveKeys: ["XCSH_PRIVATE"],
 		});
+		ids[name] = context.name;
 	}
 	tool = new XcshContextTool({
 		cwd: root,
@@ -105,64 +106,66 @@ test("list and status expose no credentials and do not activate or validate", as
 });
 
 test("activation uses the slash-command service and the next existing API tool sees the new credentials", async () => {
-	await service.activate("alpha");
+	await service.activate("alpha:example-alpha");
 	const api = new XcshApiTool({ settings } as never, join(root, "cache"));
-	const result = await tool.execute("switch", { action: "activate", name: "beta" });
+	const result = await tool.execute("switch", { action: "activate", selector: "beta:example-beta" });
 	expect(JSON.stringify(result)).not.toContain("synthetic-");
-	expect(result.details).toMatchObject({ activeContextName: "beta", authStatus: "connected" });
+	expect(result.details).toMatchObject({ activeContextName: ids.beta, authStatus: "connected" });
 	await api.execute("query", { method: "GET", path: "/api/config/namespaces/{namespace}/http_loadbalancers" });
 	expect(requests.at(-1)).toEqual({
 		url: "https://beta.console.ves.volterra.io/api/config/namespaces/example-beta/http_loadbalancers",
 		authorization: "APIToken synthetic-beta",
 	});
-	expect(service.previousContextName).toBe("alpha");
+	expect(service.previousContextName).toBe(ids.alpha);
 	await tool.execute("next-turn", { action: "status" });
-	expect(service.getStatus().activeContextName).toBe("beta");
+	expect(service.getStatus().activeContextName).toBe(ids.beta);
 });
 
 test("unknown context leaves the previous target intact", async () => {
-	await service.activate("alpha");
-	await expect(tool.execute("missing", { action: "activate", name: "absent" })).rejects.toThrow("not found");
-	expect(service.getStatus().activeContextName).toBe("alpha");
+	await service.activate("alpha:example-alpha");
+	await expect(tool.execute("missing", { action: "activate", selector: "absent:default" })).rejects.toThrow(
+		"not found",
+	);
+	expect(service.getStatus().activeContextName).toBe(ids.alpha);
 });
 
 test("authentication failure reports the selected target without claiming connectivity", async () => {
 	httpStatus = 401;
-	const result = await tool.execute("switch", { action: "activate", name: "beta" });
-	expect(result.details).toMatchObject({ activeContextName: "beta", authStatus: "auth_error" });
+	const result = await tool.execute("switch", { action: "activate", selector: "beta:example-beta" });
+	expect(result.details).toMatchObject({ activeContextName: ids.beta, authStatus: "auth_error" });
 	expect(JSON.stringify(result)).not.toContain("synthetic-");
 });
 
 test("applied context supersedes inherited endpoint without editing process env", async () => {
 	process.env.XCSH_API_URL = "https://override.example.test";
-	await tool.execute("switch", { action: "activate", name: "beta" });
-	expect(service.getStatus().activeContextName).toBe("beta");
+	await tool.execute("switch", { action: "activate", selector: "beta:example-beta" });
+	expect(service.getStatus().activeContextName).toBe(ids.beta);
 	expect(process.env.XCSH_API_URL).toBe("https://override.example.test");
 });
 
 test("selected credentials and namespace supersede inherited F5 values", async () => {
 	process.env.XCSH_API_TOKEN = "synthetic-override";
 	process.env.XCSH_NAMESPACE = "override-namespace";
-	const result = await tool.execute("switch", { action: "activate", name: "beta" });
+	const result = await tool.execute("switch", { action: "activate", selector: "beta:example-beta" });
 	expect(result.details).toMatchObject({ credentialSource: "context", activeContextNamespace: "example-beta" });
 	expect(requests.every(request => request.authorization === "APIToken synthetic-beta")).toBe(true);
 	expect(JSON.stringify(result)).not.toContain("synthetic-");
 });
 
 test("activation validates selected B while previously admitted API work retains A", async () => {
-	await service.activate("alpha");
+	await service.activate("alpha:example-alpha");
 	const admitted = captureContextExecution(settings);
 	requests.length = 0;
 	const result = await runWithContextExecution(admitted, () =>
-		tool.execute("switch", { action: "activate", name: "beta" }),
+		tool.execute("switch", { action: "activate", selector: "beta:example-beta" }),
 	);
-	expect(result.details).toMatchObject({ activeContextName: "beta", authStatus: "connected" });
+	expect(result.details).toMatchObject({ activeContextName: ids.beta, authStatus: "connected" });
 	expect(requests.every(request => request.authorization === "APIToken synthetic-beta")).toBe(true);
 	expect(runWithContextExecution(admitted, () => service.activeApiUrl)).toBe("https://alpha.console.ves.volterra.io");
 });
 
 test("a validated conversational switch admits subsequent calls while an in-flight read retains its scope", async () => {
-	await service.activate("alpha");
+	await service.activate("alpha:example-alpha");
 	const admitted = captureContextExecution(settings);
 	const api = new XcshApiTool({ settings } as never, join(root, "cache"));
 	const pending = Promise.withResolvers<Response>();
@@ -181,8 +184,8 @@ test("a validated conversational switch admits subsequent calls while an in-flig
 		const reading = api.execute("in-flight", { method: "GET", path, expandDiscovery: false });
 		try {
 			await started.promise;
-			const selected = await tool.execute("switch", { action: "activate", name: "beta" });
-			expect(selected.details).toMatchObject({ activeContextName: "beta", authStatus: "connected" });
+			const selected = await tool.execute("switch", { action: "activate", selector: "beta:example-beta" });
+			expect(selected.details).toMatchObject({ activeContextName: ids.beta, authStatus: "connected" });
 			const beforeMismatch = requests.length;
 			const mismatch = await api.execute("mismatch", { method: "GET", path, contextName: "missing" });
 			expect(mismatch.isError).toBe(true);
@@ -190,17 +193,17 @@ test("a validated conversational switch admits subsequent calls while an in-flig
 			const afterSelection = await api.execute("next-read", {
 				method: "GET",
 				path,
-				contextName: "beta",
+				contextName: ids.beta,
 				expandDiscovery: false,
 			});
 			expect(afterSelection.details).toMatchObject({
-				contextName: "beta",
+				contextName: ids.beta,
 				url: "https://beta.console.ves.volterra.io/api/config/namespaces/example-beta/app_firewalls",
 			});
 		} finally {
 			pending.resolve(Response.json({ items: [] }));
 			expect((await reading).details).toMatchObject({
-				contextName: "alpha",
+				contextName: ids.alpha,
 				url: "https://alpha.console.ves.volterra.io/api/config/namespaces/example-alpha/app_firewalls",
 			});
 		}
@@ -210,39 +213,41 @@ test("a validated conversational switch admits subsequent calls while an in-flig
 test("Plan permits inspection but blocks activation", async () => {
 	plan = true;
 	await tool.execute("read", { action: "list" });
-	await expect(tool.execute("switch", { action: "activate", name: "beta" })).rejects.toThrow("Plan mode");
+	await expect(tool.execute("switch", { action: "activate", selector: "beta:example-beta" })).rejects.toThrow(
+		"Plan mode",
+	);
 });
 
 test.each(["decline", "cancel", "plan", "changed-target", "changed-active", "allow"])(
 	"Ask checks %s after approval and before commit",
 	async scenario => {
-		await service.activate("alpha");
+		await service.activate("alpha:example-alpha");
 		ask();
 		const abort = new AbortController();
 		const pending = tool.execute(
 			"switch",
-			{ action: "activate", name: "beta" },
+			{ action: "activate", selector: "beta:example-beta" },
 			abort.signal,
 			undefined,
 			ui(async () => {
 				if (scenario === "cancel") abort.abort();
 				if (scenario === "plan") plan = true;
 				if (scenario === "changed-target") {
-					const file = join(root, "config/contexts/beta.json");
+					const file = join(root, `config/contexts/${ids.beta}.json`);
 					const data = JSON.parse(readFileSync(file, "utf8"));
 					data.apiToken = "synthetic-replaced";
 					writeFileSync(file, JSON.stringify(data));
 				}
-				if (scenario === "changed-active") await service.activate("alpha");
+				if (scenario === "changed-active") await service.activate("alpha:example-alpha");
 				return scenario === "decline" ? "Decline" : "Allow once";
 			}),
 		);
 		if (scenario === "allow") {
 			await pending;
-			expect(service.getStatus().activeContextName).toBe("beta");
+			expect(service.getStatus().activeContextName).toBe(ids.beta);
 		} else {
 			await expect(pending).rejects.toThrow();
-			expect(service.getStatus().activeContextName).toBe("alpha");
+			expect(service.getStatus().activeContextName).toBe(ids.alpha);
 		}
 	},
 );
@@ -250,14 +255,14 @@ test.each(["decline", "cancel", "plan", "changed-target", "changed-active", "all
 test("already cancelled request never activates", async () => {
 	const abort = new AbortController();
 	abort.abort();
-	await expect(tool.execute("switch", { action: "activate", name: "beta" }, abort.signal)).rejects.toThrow(
-		"cancelled",
-	);
+	await expect(
+		tool.execute("switch", { action: "activate", selector: "beta:example-beta" }, abort.signal),
+	).rejects.toThrow("cancelled");
 	expect(service.getStatus().activeContextName).toBeNull();
 });
 
 test("a scoped resource question can retain creator metadata without expanding unrelated resource types", async () => {
-	await service.activate("beta");
+	await service.activate("beta:example-beta");
 	const api = new XcshApiTool({ settings } as never, join(root, "cache"));
 	const paths: string[] = [];
 	globalThis.fetch = (async (input, init) => {
@@ -277,7 +282,7 @@ test("a scoped resource question can retain creator metadata without expanding u
 });
 
 test("a resource query bound to the requested context cannot run against the previous tenant", async () => {
-	await service.activate("alpha");
+	await service.activate("alpha:example-alpha");
 	const api = new XcshApiTool(
 		{ settings, getActiveTools: () => ["xcsh_api", "xcsh_context"] } as never,
 		join(root, "cache"),
@@ -286,7 +291,7 @@ test("a resource query bound to the requested context cannot run against the pre
 	const result = await api.execute("wrong-target", {
 		method: "GET",
 		path: "/api/config/namespaces/{namespace}/http_loadbalancers",
-		contextName: "beta",
+		contextName: ids.beta,
 		expandDiscovery: false,
 	});
 	expect(result.isError).toBe(true);
@@ -296,12 +301,14 @@ test("a resource query bound to the requested context cannot run against the pre
 
 test("Ask without an approval owner cannot activate", async () => {
 	ask();
-	await expect(tool.execute("no-ui", { action: "activate", name: "beta" })).rejects.toThrow("approval unavailable");
+	await expect(tool.execute("no-ui", { action: "activate", selector: "beta:example-beta" })).rejects.toThrow(
+		"approval unavailable",
+	);
 	expect(service.getStatus().activeContextName).toBeNull();
 });
 
 test("late authentication results cannot mark a different selected context connected", async () => {
-	await service.activate("alpha");
+	await service.activate("alpha:example-alpha");
 	let release!: (response: Response) => void;
 	let held = false;
 	globalThis.fetch = (async () => {
@@ -314,15 +321,15 @@ test("late authentication results cannot mark a different selected context conne
 		return Response.json({}, { status: 401 });
 	}) as unknown as typeof fetch;
 	const oldValidation = service.validateToken();
-	await service.activate("beta");
+	await service.activate("beta:example-beta");
 	await service.validateToken();
 	release(Response.json({ items: [] }));
 	await oldValidation;
-	expect(service.getStatus()).toMatchObject({ activeContextName: "beta", authStatus: "auth_error" });
+	expect(service.getStatus()).toMatchObject({ activeContextName: ids.beta, authStatus: "auth_error" });
 });
 
 test("batched detail reads preserve creator metadata and mixed failures instead of returning an empty inventory", async () => {
-	await service.activate("beta");
+	await service.activate("beta:example-beta");
 	const api = new XcshApiTool({ settings } as never, join(root, "cache"));
 	globalThis.fetch = (async input =>
 		new URL(String(input)).pathname.endsWith("/example-denied")
@@ -333,7 +340,7 @@ test("batched detail reads preserve creator metadata and mixed failures instead 
 				})) as typeof fetch;
 	const result = await api.execute("details", {
 		method: "GET",
-		contextName: "beta",
+		contextName: ids.beta,
 		params: { namespace: "demo-app" },
 		paths: [
 			"/api/config/namespaces/{namespace}/http_loadbalancers/example-lb",
@@ -348,7 +355,7 @@ test("batched detail reads preserve creator metadata and mixed failures instead 
 });
 
 test("a denied batch is an error, not a successful empty inventory", async () => {
-	await service.activate("beta");
+	await service.activate("beta:example-beta");
 	const api = new XcshApiTool({ settings } as never, join(root, "cache"));
 	globalThis.fetch = (async () => Response.json({ message: "denied" }, { status: 403 })) as unknown as typeof fetch;
 	const result = await api.execute("denied", {
@@ -361,7 +368,7 @@ test("a denied batch is an error, not a successful empty inventory", async () =>
 });
 
 test("tenant-wide discovery propagates denied namespace queries", async () => {
-	await service.activate("beta");
+	await service.activate("beta:example-beta");
 	const api = new XcshApiTool({ settings } as never, join(root, "cache"));
 	globalThis.fetch = (async input =>
 		new URL(String(input)).pathname.endsWith("/namespaces")

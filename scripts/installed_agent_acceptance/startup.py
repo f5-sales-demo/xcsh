@@ -8,7 +8,15 @@ import shutil
 import uuid
 from typing import TYPE_CHECKING
 
-from .common import AcceptanceError, fail, require, write_json
+from .common import (
+    CONTEXT_A,
+    CONTEXT_IDS,
+    PROJECT_CONTEXT_ID,
+    AcceptanceError,
+    fail,
+    require,
+    write_json,
+)
 from .fixtures import Fixture
 from .profiles import make_profile
 from .terminal import Terminal
@@ -21,7 +29,7 @@ if TYPE_CHECKING:
 MODEL_ID = "claude-sonnet-4-5"
 MODEL_LABEL = "Fixture Sonnet"
 GPT_LABEL = "GPT-6.2-Sol"
-PROFILE = "/context <context-name>"
+PROFILE = "/context activate <selector>"
 WIZARD = "/context wizard"
 DOWN = "\x1b[B"
 F5_RED = "\x1b[38;2;202;38;10m"
@@ -116,13 +124,19 @@ class StartupJourney:
                     args.extend(["--thinking", "high"])
             if self.case in ("startup-project", "startup-mixed", "startup-read-errors"):
                 local.mkdir(parents=True)
-                shutil.copyfile(contexts / "context-a.json", local / "context-a.json")
+                local_profile = json.loads(
+                    (contexts / (CONTEXT_IDS["context-a"] + ".json")).read_text()
+                )
+                local_profile["id"] = PROJECT_CONTEXT_ID
+                write_json(local / (PROJECT_CONTEXT_ID + ".json"), local_profile)
             if self.case == "startup-project":
                 shutil.rmtree(contexts)
             if self.case == "startup-read-errors":
                 shutil.rmtree(local)
                 local.write_text("not a profile directory")
-                (contexts / "broken.json").write_text("invalid JSON")
+                (contexts / "7cf1e44e-cc5c-4ff2-8bc0-81a0c0659173.json").write_text(
+                    "invalid JSON"
+                )
             self.set_environment_case(env, fixture, env_case)
             if self.case == "startup-quiet":
                 args.append("--quiet-startup")
@@ -208,14 +222,17 @@ class StartupJourney:
             applied = self.case == "startup-resume-applied"
             if applied:
                 local.mkdir(parents=True)
-                write_json(local / "context-a.json", {"context": "context-a"})
+                write_json(
+                    local / (PROJECT_CONTEXT_ID + ".json"),
+                    {"id": PROJECT_CONTEXT_ID, "profileId": CONTEXT_IDS["context-a"]},
+                )
             entries.append(
                 {
                     "type": "context_change",
                     "id": "e0000002",
                     "parentId": "e0000001",
                     "timestamp": timestamp,
-                    "contextName": "context-a" if applied else "missing-profile",
+                    "contextName": PROJECT_CONTEXT_ID if applied else "missing-profile",
                     "source": "local" if applied else "global",
                     "tenant": "example-corp",
                     "origin": fixture.urls["context-a"],
@@ -359,12 +376,12 @@ class StartupJourney:
                 "Inspect or choose a saved profile",
                 "project profile directory",
                 "broken",
-                "context-a",
+                CONTEXT_A,
             )
             self.list_profiles()
             return
         else:
-            self.capture_ready("profiles", PROFILE, "context-a")
+            self.capture_ready("profiles", PROFILE, CONTEXT_A)
             self.list_profiles()
             return
         self.terminal.send("/help")
@@ -449,28 +466,29 @@ class StartupJourney:
             self.terminal.send(DOWN + "\r")
         self.capture_ready("model-active", WIZARD, model=MODEL_ID)
         self.terminal.send(WIZARD + "\r")
-        self.capture("wizard-url", "Tenant HTTPS URL")
+        self.capture("wizard-url", "Operating tenant API URL")
         self.terminal.send(fixture.urls["context-a"] + "\r")
         self.capture("wizard-token", "API token")
         self.terminal.send(fixture.state.tokens["context-a"] + "\r")
-        self.capture("wizard-name", "Profile name")
-        self.terminal.send("\x15startup-demo\r")
         operating_tenant = "Continue with operating tenant"
-        namespace = "Default namespace"
+        namespace_label = "Default namespace"
         self.terminal.wait(
-            lambda: operating_tenant in self.text() or namespace in self.text(),
+            lambda: operating_tenant in self.text() or namespace_label in self.text(),
             "wizard-tenant-or-namespace",
         )
         if operating_tenant in self.text():
             self.capture("wizard-operating-tenant", "Retry discovery", operating_tenant)
             self.terminal.send(DOWN + "\r")
-        self.capture("wizard-namespace", namespace)
+        self.capture("wizard-namespace", namespace_label)
         self.terminal.send("\r")
         self.capture("wizard-review", "Save and activate")
         self.terminal.send(DOWN + "\r")
         self.capture("wizard-applied", "127:default", absent=(WIZARD,))
         require(
-            any(profile.glob("**/contexts/startup-demo.json")),
+            any(
+                json.loads(file.read_text()).get("defaultNamespace") == "default"
+                for file in profile.glob("**/contexts/*.json")
+            ),
             "wizard did not persist a synthetic profile",
         )
         self.terminal.send("/help")

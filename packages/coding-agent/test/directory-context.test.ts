@@ -31,15 +31,29 @@ describe("directory context", () => {
 	let cwd: string;
 	let db: AgentStorage;
 	let service: ContextService;
-	const global = { name: "demo", source: "global", origin: "https://global.example.test" } as const;
-	const local = { name: "demo", source: "local", origin: "https://local.example.test" } as const;
+	const global = {
+		name: "9cc1ced3-d402-40f2-8913-1cac4ffc5cfc",
+		source: "global",
+		origin: "https://global.example.test",
+	} as const;
+	const local = {
+		name: "e8b0f235-f23b-4211-b318-e876988a8700",
+		source: "local",
+		origin: "https://local.example.test",
+	} as const;
 
 	function writeTarget(target: typeof global | typeof local): void {
 		const file = service.targetPath(target, cwd);
 		fs.mkdirSync(path.dirname(file), { recursive: true });
 		fs.writeFileSync(
 			file,
-			JSON.stringify({ name: target.name, apiUrl: target.origin, apiToken: "fixture", defaultNamespace: "system" }),
+			JSON.stringify({
+				id: target.name,
+				version: 3,
+				apiUrl: target.origin,
+				apiToken: "fixture",
+				defaultNamespace: "system",
+			}),
 		);
 	}
 
@@ -67,15 +81,15 @@ describe("directory context", () => {
 		writeTarget(local);
 		fs.writeFileSync(path.join(cwd, ".xcsh", "contexts", "active_context"), local.name);
 		await activateInteractiveStartupContext(service, cwd, {});
-		expect(service.activeTarget).toEqual({ name: "demo", source: "local" });
+		expect(service.activeTarget).toEqual({ name: local.name, source: "local" });
 		db.recordDirectoryContext(cwd, global);
 		await activateInteractiveStartupContext(service, cwd, { remembered: db.getDirectoryContext(cwd) });
-		expect(service.activeTarget).toEqual({ name: "demo", source: "global" });
+		expect(service.activeTarget).toEqual({ name: global.name, source: "global" });
 		await activateInteractiveStartupContext(service, cwd, {
 			remembered: db.getDirectoryContext(cwd),
-			explicit: { name: "demo", source: "local" },
+			explicit: { selector: "local:system", source: "local" },
 		});
-		expect(service.activeTarget).toEqual({ name: "demo", source: "local" });
+		expect(service.activeTarget).toEqual({ name: local.name, source: "local" });
 	});
 
 	test("--cd through a symlink reads and upserts the same row", () => {
@@ -91,7 +105,10 @@ describe("directory context", () => {
 
 	test("reports a project default whose pointer target is missing", async () => {
 		writeTarget(local);
-		fs.writeFileSync(service.targetPath(local, cwd), JSON.stringify({ context: "missing" }));
+		fs.writeFileSync(
+			service.targetPath(local, cwd),
+			JSON.stringify({ id: local.name, profileId: "9b3c0f0d-66c1-47b6-840a-2caaf6fc4b8e" }),
+		);
 		service.writeProjectActive(local.name, cwd);
 		expect(await activateInteractiveStartupContext(service, cwd, {})).toBe(false);
 		expect(service.activeTarget).toBeNull();
@@ -108,7 +125,8 @@ describe("directory context", () => {
 		fs.writeFileSync(
 			service.targetPath(global, cwd),
 			JSON.stringify({
-				name: "demo",
+				id: global.name,
+				version: 3,
 				apiUrl: "https://global.other.test",
 				apiToken: "fixture",
 				defaultNamespace: "system",
@@ -125,7 +143,7 @@ describe("directory context", () => {
 		const storage = new MemorySessionStorage();
 		const session = SessionManager.create(cwd, "/sessions", storage);
 		const unbound = session.buildSessionContext();
-		session.appendContextChange("demo", "local", "custom", "local", local.origin);
+		session.appendContextChange(local.name, "local", "custom", "local", local.origin);
 		await session.ensureOnDisk();
 		const file = session.getSessionFile()!;
 		const resumed = await SessionManager.open(file, "/sessions", storage);
@@ -139,9 +157,9 @@ describe("directory context", () => {
 			expect(service.resolveTarget(local, cwd)?.defaultNamespace).toBe("system");
 			await activateInteractiveStartupContext(service, cwd, {
 				restored,
-				explicit: { name: "demo", source: "global" },
+				explicit: { selector: "global:system", source: "global" },
 			});
-			expect(service.activeTarget).toEqual({ name: "demo", source: "global" });
+			expect(service.activeTarget).toEqual({ name: global.name, source: "global" });
 		}
 		await activateInteractiveStartupContext(service, cwd, { restored: unbound, remembered: global });
 		expect(service.activeTarget).toBeNull();
@@ -156,15 +174,15 @@ describe("directory context", () => {
 		const old = SessionManager.create(cwd, "/sessions", storage);
 		const recent = SessionManager.create(cwd, "/sessions", storage);
 		const neighbor = SessionManager.create(root.path(), "/sessions", storage);
-		old.appendContextChange("demo", "global", "system", "global", global.origin);
+		old.appendContextChange(global.name, "global", "system", "global", global.origin);
 		await Bun.sleep(5);
-		recent.appendContextChange("demo", "local", "system", "local", local.origin);
+		recent.appendContextChange(local.name, "local", "system", "local", local.origin);
 		await Bun.sleep(5);
-		neighbor.appendContextChange("demo", "global", "system", "global", global.origin);
+		neighbor.appendContextChange(global.name, "global", "system", "global", global.origin);
 		await Promise.all([old.ensureOnDisk(), recent.ensureOnDisk(), neighbor.ensureOnDisk()]);
 		const history = await SessionManager.findLatestContextChange(cwd, ["/sessions"], undefined, storage);
 		const choices = await service.listChoices(cwd);
-		expect(suggestHistoricalContext(history, choices)).toEqual({ name: "demo", source: "local" });
+		expect(suggestHistoricalContext(history, choices)).toEqual({ name: local.name, source: "local" });
 		expect(
 			suggestHistoricalContext(
 				history,

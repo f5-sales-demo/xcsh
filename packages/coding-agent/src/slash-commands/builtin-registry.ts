@@ -41,7 +41,7 @@ import { reviewClipboardAction } from "../modes/utils/clipboard-action";
 import { personProfileService } from "../person-profile/service";
 import { resolveRemoteThreadId } from "../remote-control/thread-identity";
 import { createContextEnv } from "../services/context-env";
-import { ContextService } from "../services/xcsh-context";
+import { ContextService, contextSelector, profileLocation } from "../services/xcsh-context";
 import { handleFastCommand } from "./fast-command";
 import {
 	parseMarketplaceInstallArgs,
@@ -325,113 +325,56 @@ const shutdownHandler = async (
 	}
 };
 
-function savedContextCompletions(service: ContextService, prefix: string): AutocompleteItem[] {
+function savedContextCompletions(prefix: string, cwd?: string, globalOnly = false): AutocompleteItem[] {
 	const lower = prefix.toLowerCase();
-	const matches = (name: string) => name.toLowerCase().startsWith(lower);
-	const items: AutocompleteItem[] = [];
-	for (const { target, context } of service.inspectChoices(undefined, ["local"]).choices) {
-		if (!context || !matches(target.name)) continue;
-		const scoped = `${target.name} --source local`;
-		items.push({
-			value: scoped,
-			label: target.name,
-			description: `Project · ${context.apiUrl}`,
-		});
-	}
-	for (const name of service.listContextNamesForCompletion().filter(matches)) {
-		const hint = service.getContextHint(name);
-		const description = ["Global", hint?.apiUrl];
-		if (hint?.incompatible) description.push(`incompatible: v${hint.schemaVersion}`);
-		items.push({
-			value: name,
-			label: name,
-			description: description.filter(Boolean).join(" · "),
-		});
-	}
-	if (service.previousContextName && matches("-") && !items.some(item => item.value === "-")) {
-		items.push({ value: "-", label: "-", description: "Switch to the previous context" });
-	}
-	return items;
+	return (tryGetContextService()?.inspectChoices(cwd, globalOnly ? ["global"] : undefined).choices ?? []).flatMap(
+		({ target, context }) => {
+			if (!context) return [];
+			const label = contextSelector(context);
+			if (!label.toLowerCase().startsWith(lower)) return [];
+			return [
+				{
+					value: target.source === "local" ? `${label} --source local` : label,
+					label,
+					description: `${profileLocation(target.source)} · ${context.apiUrl}`,
+				},
+			];
+		},
+	);
 }
 
 const CONTEXT_SUBCOMMANDS: SubcommandDef[] = [
-	{ name: "edit", description: "Edit saved fields with masked credential replacement", usage: "[name]" },
+	{ name: "edit", description: "Edit saved fields with masked credential replacement", usage: "[selector]" },
 	{ name: "list", description: t("commands.context.sub.list.description") },
 	{
 		name: "activate",
 		description: t("commands.context.sub.activate.description"),
-		usage: "<name> [--source local|global]",
-		getArgumentCompletions(prefix: string) {
-			if (prefix.includes(" ")) return null;
-			const svc = tryGetContextService();
-			const items = svc && savedContextCompletions(svc, prefix);
-			return items?.length ? items : null;
-		},
+		usage: "<selector> [--source local|global]",
 	},
 	{
 		name: "validate",
 		description: t("commands.context.sub.validate.description"),
-		usage: "<name>",
-		getArgumentCompletions(prefix: string) {
-			if (prefix.includes(" ")) return null;
-			const svc = tryGetContextService();
-			if (!svc) return null;
-			const lower = prefix.toLowerCase();
-			const items = svc
-				.listContextNamesForCompletion()
-				.filter(n => n.toLowerCase().startsWith(lower))
-				.map(n => {
-					const hint = svc.getContextHint(n);
-					const parts: string[] = [];
-					if (hint?.apiUrl) parts.push(hint.apiUrl);
-					if (hint?.incompatible && hint.schemaVersion !== undefined) {
-						parts.push(`incompatible: v${hint.schemaVersion}`);
-					}
-					return {
-						value: n,
-						label: n,
-						description: parts.length > 0 ? parts.join(" · ") : undefined,
-					};
-				});
-			return items.length > 0 ? items : null;
-		},
+		usage: "<selector>",
 	},
 	{
 		name: "show",
 		description: t("commands.context.sub.show.description"),
-		usage: "[name]",
+		usage: "[selector]",
 	},
 	{ name: "status", description: t("commands.context.sub.status.description") },
 	{
 		name: "create",
 		description: t("commands.context.sub.create.description"),
-		usage: "<name> <url> <token> [namespace]",
 	},
 	{
 		name: "delete",
 		description: t("commands.context.sub.delete.description"),
-		usage: "<name> --confirm",
-	},
-	{
-		name: "rename",
-		description: t("commands.context.sub.rename.description"),
-		usage: "<old> <new>",
-		getArgumentCompletions(prefix: string) {
-			if (prefix.includes(" ")) return null;
-			const svc = tryGetContextService();
-			if (!svc) return null;
-			const lower = prefix.toLowerCase();
-			const items = svc
-				.listContextNamesForCompletion()
-				.filter(n => n.toLowerCase().startsWith(lower))
-				.map(n => ({ value: n, label: n }));
-			return items.length > 0 ? items : null;
-		},
+		usage: "<selector> --confirm",
 	},
 	{
 		name: "export",
 		description: t("commands.context.sub.export.description"),
-		usage: "[name] [--include-token]",
+		usage: "[selector] [--include-token]",
 		getArgumentCompletions(prefix: string) {
 			const svc = tryGetContextService();
 			if (!svc) return null;
@@ -455,29 +398,13 @@ const CONTEXT_SUBCOMMANDS: SubcommandDef[] = [
 
 			const items: { value: string; label: string; description?: string }[] = [];
 
-			// Offer context names only if no positional has been filled yet.
-			// No startsWith("--") guard: context names legitimately allow
-			// leading dashes (the regex is /^[a-zA-Z0-9_-]{1,64}$/), and
-			// the handler's splitArgs uses a known-flags allowlist that
-			// treats only --include-token as a flag. So a context like
-			// `--prod` is valid; the completion filters by prefix and
-			// matches it naturally. When the user types `--in`, the
-			// flag-completion branch below matches `--include-token` by
-			// prefix; if there's ALSO a context starting with `--in` it
-			// is offered here. Both lists are disjoint by filter so
-			// there's no double-offer of the same token.
-			if (typedPositionalCount === 0) {
-				const lower = completingToken.toLowerCase();
-				for (const n of svc.listContextNamesForCompletion()) {
-					if (!n.toLowerCase().startsWith(lower)) continue;
-					const hint = svc.getContextHint(n);
-					items.push({
-						value: `${head}${n}`,
-						label: n,
-						description: hint?.apiUrl,
-					});
-				}
-			}
+			if (typedPositionalCount === 0)
+				items.push(
+					...savedContextCompletions(completingToken, undefined, true).map(item => ({
+						...item,
+						value: `${head}${item.value}`,
+					})),
+				);
 
 			// Offer --include-token unless already present. Match is
 			// case-sensitive because the handler's flag check uses
@@ -527,7 +454,7 @@ const CONTEXT_SUBCOMMANDS: SubcommandDef[] = [
 	{
 		name: "link",
 		description: "Link a project to a saved global context",
-		usage: "<global-context-name>",
+		usage: "<global-selector>",
 	},
 	{ name: "unlink", description: "Remove the project's local context link" },
 	{
@@ -1189,10 +1116,10 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 				description: t("commands.plugin.sub.marketplace.description"),
 				subcommands: [
 					{ name: "add", description: "Add a marketplace source", usage: "<source>" },
-					{ name: "remove", description: "Remove a marketplace source", usage: "<name>" },
-					{ name: "update", description: "Refresh marketplace catalogs", usage: "[name]" },
-					{ name: "enable", description: "Enable a marketplace source", usage: "<name>" },
-					{ name: "disable", description: "Disable a marketplace source", usage: "<name>" },
+					{ name: "remove", description: "Remove a marketplace source", usage: "<selector>" },
+					{ name: "update", description: "Refresh marketplace catalogs", usage: "[selector]" },
+					{ name: "enable", description: "Enable a marketplace source", usage: "<selector>" },
+					{ name: "disable", description: "Disable a marketplace source", usage: "<selector>" },
 					{ name: "list", description: "List marketplace sources" },
 				],
 			},
@@ -2099,34 +2026,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		name: "context",
 		description: t("commands.context.description"),
 		allowArgs: true,
-		getArgumentCompletions(argumentPrefix: string) {
-			const prefix = argumentPrefix.trimStart();
-			const firstSpace = prefix.search(/\s/);
-			if (firstSpace !== -1) {
-				const subName = prefix.slice(0, firstSpace).toLowerCase();
-				const subPrefix = prefix.slice(firstSpace + 1).trimStart();
-				const sub = CONTEXT_SUBCOMMANDS.find(s => s.name === subName);
-				if (!sub) return null;
-				if (!sub.getArgumentCompletions && ["show", "edit", "delete", "link"].includes(subName)) {
-					const names = tryGetContextService()?.listContextNamesForCompletion() ?? [];
-					const [name = "", ...tail] = subPrefix.split(/\s+/);
-					if (tail.length)
-						return subName === "delete" && "--confirm".startsWith(tail.join(" "))
-							? [{ value: `delete ${name} --confirm`, label: "--confirm", description: "Review deletion" }]
-							: null;
-					return names
-						.filter(value => value.toLowerCase().startsWith(name.toLowerCase()))
-						.map(value => ({ value: `${subName} ${value}`, label: value, description: "Context · global" }));
-				}
-				const items = completeSubcommandArguments(sub, subPrefix) ?? null;
-				if (!items || items.length === 0) return null;
-				return items.map(item => ({
-					...item,
-					value: `${subName} ${item.value}`,
-				}));
-			}
-			return completeSubcommands(CONTEXT_SUBCOMMANDS, argumentPrefix);
-		},
+		getArgumentCompletions: completeContextArguments,
 		subcommands: CONTEXT_SUBCOMMANDS,
 		handle: async (command, runtime) => {
 			const subcommand = command.args.trim().split(/\s+/)[0]?.toLowerCase();
@@ -2677,4 +2577,36 @@ export async function executeBuiltinSlashCommand(
 	runtime.onAccepted?.(command.name);
 	const remaining = await command.handle(parsed, runtime);
 	return remaining ?? true;
+}
+
+/** Complete with the active session directory supplied by the interactive editor. */
+export function completeContextArguments(argumentPrefix: string, cwd?: string): AutocompleteItem[] | null {
+	const prefix = argumentPrefix.trimStart();
+	const firstSpace = prefix.search(/\s/);
+	if (firstSpace === -1) {
+		const items = [
+			...(completeSubcommands(CONTEXT_SUBCOMMANDS, prefix) ?? []),
+			...savedContextCompletions(prefix, cwd).map(item => ({ ...item, value: `activate ${item.value}` })),
+		];
+		return items.length ? items : null;
+	}
+	const name = prefix.slice(0, firstSpace).toLowerCase();
+	const tail = prefix.slice(firstSpace + 1).trimStart();
+	const sub = CONTEXT_SUBCOMMANDS.find(value => value.name === name);
+	if (!sub) return null;
+	let items: AutocompleteItem[] | null;
+	if (["activate", "show", "edit", "delete", "link", "validate"].includes(name)) {
+		if (/\s/.test(tail)) {
+			const [selector, ...flags] = tail.split(/\s+/);
+			items =
+				name === "delete" && "--confirm".startsWith(flags.join(" "))
+					? [{ value: `${selector} --confirm`, label: "--confirm", description: "Review deletion" }]
+					: null;
+		} else {
+			items = savedContextCompletions(tail, cwd, name === "link");
+			if (name === "activate" && "-".startsWith(tail) && tryGetContextService()?.previousContextName)
+				items.push({ value: "-", label: "-", description: "Switch to the previous context" });
+		}
+	} else items = completeSubcommandArguments(sub, tail) ?? null;
+	return items?.length ? items.map(item => ({ ...item, value: `${name} ${item.value}` })) : null;
 }

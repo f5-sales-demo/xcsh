@@ -1,17 +1,30 @@
 // packages/utils/test/xcsh-context-parity.test.ts
 //
-// GOLDEN PARITY FIXTURES — keep byte-identical with the VS Code extension's
-// copy at vscode-xcsh `src/test/unit/contextParity.test.ts`. Both drive the
-// SAME shared resolver (xcsh injects `xcshContextPaths`; the extension injects
-// its `contextPaths` provider) and MUST produce identical outcomes. If you change
-// a fixture or expectation here, change it there in the same PR — that is the
-// whole point of this guard.
+// The host-agnostic resolver uses these fixtures for the saved ID schema.
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { xcshContextPaths } from "../src/xcsh-context-paths";
-import { ContextResolver } from "../src/xcsh-context-resolver";
+import { ContextResolver, newContextId } from "../src/xcsh-context-resolver";
+
+const profile = {
+	"global-prod": newContextId(),
+	"local-dev": newContextId(),
+	"prod-tenant": newContextId(),
+	staging: newContextId(),
+	fallback: newContextId(),
+	broken: newContextId(),
+	"global-only": newContextId(),
+	local: newContextId(),
+	nonexistent: newContextId(),
+	"does-not-exist": newContextId(),
+	bad: newContextId(),
+	prod: newContextId(),
+	dev: newContextId(),
+	partial: newContextId(),
+	auth: newContextId(),
+};
 
 export interface ParityFixture {
 	name: string;
@@ -41,43 +54,52 @@ export const PARITY_FIXTURES: ParityFixture[] = [
 			XCSH_NAMESPACE: "ns",
 		},
 		local: {
-			"dev.json": JSON.stringify({
-				name: "dev",
+			[`${profile["dev"]}.json`]: JSON.stringify({
+				id: profile["dev"],
+				version: 3,
 				apiUrl: "https://l.example.com",
 				apiToken: "t",
 				defaultNamespace: "d",
 			}),
 		},
-		localActive: "dev",
+		localActive: profile["dev"],
 		expect: { source: "local", apiUrl: "https://l.example.com", defaultNamespace: "d" },
 	},
 	{
 		name: "local inline over global; apiUrl reduced to origin",
 		local: {
-			"dev.json": JSON.stringify({
-				name: "dev",
+			[`${profile["dev"]}.json`]: JSON.stringify({
+				id: profile["dev"],
+				version: 3,
 				apiUrl: "https://local.example.com/api/",
 				apiToken: "l",
 				defaultNamespace: "local-ns",
 			}),
 		},
-		localActive: "dev",
+		localActive: profile["dev"],
 		global: {
-			"prod.json": JSON.stringify({
-				name: "prod",
+			[`${profile["prod"]}.json`]: JSON.stringify({
+				id: profile["prod"],
+				version: 3,
 				apiUrl: "https://global.example.com",
 				apiToken: "g",
 				defaultNamespace: "g-ns",
 			}),
 		},
-		globalActive: "prod",
-		expect: { source: "local", name: "dev", apiUrl: "https://local.example.com", defaultNamespace: "local-ns" },
+		globalActive: profile["prod"],
+		expect: {
+			source: "local",
+			name: profile["dev"],
+			apiUrl: "https://local.example.com",
+			defaultNamespace: "local-ns",
+		},
 	},
 	{
 		name: "local pointer resolves through to global with merged overrides",
 		global: {
-			"prod.json": JSON.stringify({
-				name: "prod",
+			[`${profile["prod"]}.json`]: JSON.stringify({
+				id: profile["prod"],
+				version: 3,
 				apiUrl: "https://prod.example.com",
 				apiToken: "p",
 				defaultNamespace: "system",
@@ -85,12 +107,13 @@ export const PARITY_FIXTURES: ParityFixture[] = [
 			}),
 		},
 		local: {
-			"staging.json": JSON.stringify({
-				context: "prod",
+			[`${profile["staging"]}.json`]: JSON.stringify({
+				id: profile.staging,
+				profileId: profile.prod,
 				overrides: { defaultNamespace: "my-ns", env: { LOCAL: "l" } },
 			}),
 		},
-		localActive: "staging",
+		localActive: profile["staging"],
 		expect: {
 			source: "local",
 			apiUrl: "https://prod.example.com",
@@ -100,27 +123,36 @@ export const PARITY_FIXTURES: ParityFixture[] = [
 	},
 	{
 		name: "pointer to a missing global yields no context",
-		local: { "broken.json": JSON.stringify({ context: "does-not-exist" }) },
-		localActive: "broken",
+		local: {
+			[`${profile["broken"]}.json`]: JSON.stringify({ id: profile.broken, profileId: profile["does-not-exist"] }),
+		},
+		localActive: profile["broken"],
 		expect: null,
 	},
 	{
 		name: "file with both context and apiUrl is rejected; falls through to global",
-		local: { "bad.json": JSON.stringify({ context: "prod", apiUrl: "https://x.example.com" }) },
-		localActive: "bad",
+		local: {
+			[`${profile["bad"]}.json`]: JSON.stringify({
+				id: profile.bad,
+				profileId: profile.prod,
+				apiUrl: "https://x.example.com",
+			}),
+		},
+		localActive: profile["bad"],
 		global: {
-			"fallback.json": JSON.stringify({
-				name: "fallback",
+			[`${profile["fallback"]}.json`]: JSON.stringify({
+				id: profile["fallback"],
+				version: 3,
 				apiUrl: "https://fb.example.com",
 				apiToken: "f",
 				defaultNamespace: "fb",
 			}),
 		},
-		globalActive: "fallback",
-		expect: { source: "global", name: "fallback", apiUrl: "https://fb.example.com" },
+		globalActive: profile["fallback"],
+		expect: { source: "global", name: profile["fallback"], apiUrl: "https://fb.example.com" },
 	},
 	{
-		name: "reserved active-context name is rejected; falls through to global",
+		name: "unconverted active-context name is rejected; falls through to global",
 		local: {
 			"list.json": JSON.stringify({
 				name: "list",
@@ -131,20 +163,27 @@ export const PARITY_FIXTURES: ParityFixture[] = [
 		},
 		localActive: "list",
 		global: {
-			"fallback.json": JSON.stringify({
-				name: "fallback",
+			[`${profile["fallback"]}.json`]: JSON.stringify({
+				id: profile["fallback"],
+				version: 3,
 				apiUrl: "https://fb.example.com",
 				apiToken: "f",
 				defaultNamespace: "fb",
 			}),
 		},
-		globalActive: "fallback",
-		expect: { source: "global", name: "fallback" },
+		globalActive: profile["fallback"],
+		expect: { source: "global", name: profile["fallback"] },
 	},
 	{
 		name: "inline context missing a required field is rejected",
-		local: { "partial.json": JSON.stringify({ name: "partial", apiUrl: "https://x.example.com" }) },
-		localActive: "partial",
+		local: {
+			[`${profile["partial"]}.json`]: JSON.stringify({
+				id: profile["partial"],
+				version: 3,
+				apiUrl: "https://x.example.com",
+			}),
+		},
+		localActive: profile["partial"],
 		expect: null,
 	},
 	{
@@ -154,8 +193,9 @@ export const PARITY_FIXTURES: ParityFixture[] = [
 		// not resolver-level, so it is asserted in host unit tests, not here.)
 		name: "auth + generic env keys survive resolution unchanged",
 		local: {
-			"auth.json": JSON.stringify({
-				name: "auth",
+			[`${profile["auth"]}.json`]: JSON.stringify({
+				id: profile["auth"],
+				version: 3,
 				apiUrl: "https://auth.example.com",
 				apiToken: "t",
 				defaultNamespace: "d",
@@ -166,10 +206,10 @@ export const PARITY_FIXTURES: ParityFixture[] = [
 				},
 			}),
 		},
-		localActive: "auth",
+		localActive: profile["auth"],
 		expect: {
 			source: "local",
-			name: "auth",
+			name: profile.auth,
 			apiUrl: "https://auth.example.com",
 			env: {
 				XCSH_USERNAME: "console-user@example.com",

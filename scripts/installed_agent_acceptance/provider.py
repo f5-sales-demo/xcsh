@@ -8,7 +8,7 @@ import uuid
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
-from .common import API_PATH, SHELL_COMMAND, Json, fail, text_content
+from .common import API_PATH, CONTEXT_IDS, SHELL_COMMAND, Json, fail, text_content
 
 if TYPE_CHECKING:
     from .fixtures import Fixture
@@ -86,7 +86,7 @@ def tool_arguments(fixture: Fixture, name: str) -> Json:
     elif name == "xcsh_api":
         args = {"method": "GET", "path": API_PATH, "expandDiscovery": False}
         if fixture.scenario == "environment-name-guard":
-            args["contextName"] = "context-a"
+            args["contextName"] = CONTEXT_IDS["context-a"]
     else:
         args = {
             "pattern": "needle"
