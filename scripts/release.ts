@@ -697,7 +697,7 @@ function bumpedUntaggedGuidance(version: string): string {
 
 /** Currently-open `release/vX.Y.Z` PRs and their recorded base commits. */
 async function listOpenReleasePRs(): Promise<OpenReleasePR[]> {
-	const out = await $`gh pr list --state open --limit 50 --json headRefName,baseRefOid`.text();
+	const out = await $`gh pr list --base main --state open --limit 50 --json headRefName,baseRefOid`.text();
 	const prs = JSON.parse(out) as { headRefName: string; baseRefOid: string }[];
 	return prs
 		.filter(pr => /^release\/v\d+\.\d+\.\d+$/.test(pr.headRefName))
