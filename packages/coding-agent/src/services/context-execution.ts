@@ -14,6 +14,7 @@ export interface ContextExecutionSnapshot {
 }
 
 const execution = new AsyncLocalStorage<ContextExecutionSnapshot>();
+const settingsAliases = new WeakMap<object, object>();
 const scimBindings = new WeakMap<object, string>();
 const delegatedTenants = new WeakMap<object, { tenant: DelegatedTenant; apiBase: string }>();
 const activeAccounts = new WeakMap<object, ConnectedAccountLookup>();
@@ -22,6 +23,15 @@ const conversationalSelections = new WeakMap<
 	ContextExecutionSnapshot,
 	{ settings: object; snapshot: ContextExecutionSnapshot }
 >();
+
+/** The SDK tool settings proxy shares its owner's runtime context bindings. */
+export function registerContextExecutionSettingsAlias(alias: object, settings: object): void {
+	settingsAliases.set(alias, settings);
+}
+
+function contextSettingsOwner(settings: object): object {
+	return settingsAliases.get(settings) ?? settings;
+}
 
 export function refreshConnectedAccount(
 	settings: object,
@@ -59,7 +69,7 @@ export function connectedAccountForExecution(
 	settings: Parameters<typeof captureContextExecution>[0],
 ): ConnectedAccountLookup | undefined {
 	const admitted = admittedAccounts.get(captureContextExecution(settings));
-	return admitted === activeAccounts.get(settings) ? admitted : undefined;
+	return admitted === activeAccounts.get(contextSettingsOwner(settings)) ? admitted : undefined;
 }
 
 let settingsProvider: (() => Parameters<typeof captureContextExecution>[0] | undefined) | undefined;
@@ -94,12 +104,13 @@ export function captureContextExecution(settings: {
 }): ContextExecutionSnapshot {
 	const inherited = execution.getStore();
 	if (inherited) return inherited;
+	const owner = contextSettingsOwner(settings);
 	const authority = settings.get("xcsh.contextAuthority") === "context" ? "context" : "environment";
 	const environment = resolveF5Environment(
 		(settings.get("bash.environment") ?? {}) as Record<string, string>,
 		authority,
 	);
-	const delegated = authority === "context" ? delegatedTenants.get(settings) : undefined;
+	const delegated = authority === "context" ? delegatedTenants.get(owner) : undefined;
 	if (delegated) environment[XCSH_API_URL] = delegated.apiBase;
 	const snapshot: ContextExecutionSnapshot = Object.freeze({
 		authority,
@@ -107,9 +118,9 @@ export function captureContextExecution(settings: {
 		source: settings.get("xcsh.contextSource") === "local" ? "local" : "global",
 		environment: Object.freeze(environment),
 		sensitiveKeys: Object.freeze([...((settings.get("xcsh.sensitiveKeys") as string[]) ?? [])]),
-		...(authority === "context" && scimBindings.has(settings) ? { scimBinding: scimBindings.get(settings) } : {}),
+		...(authority === "context" && scimBindings.has(owner) ? { scimBinding: scimBindings.get(owner) } : {}),
 	});
-	const account = activeAccounts.get(settings);
+	const account = activeAccounts.get(owner);
 	if (
 		authority === "context" &&
 		account?.apiBase === environment[XCSH_API_URL]?.replace(/\/+$/, "") &&
@@ -145,7 +156,11 @@ export function captureNextContextExecution(
 /** A validated conversational selection applies to tools admitted after selection. */
 export function recordConversationalContextSelection(settings: Parameters<typeof captureContextExecution>[0]): void {
 	const turn = execution.getStore();
-	if (turn) conversationalSelections.set(turn, { settings, snapshot: captureNextContextExecution(settings) });
+	if (turn)
+		conversationalSelections.set(turn, {
+			settings: contextSettingsOwner(settings),
+			snapshot: captureNextContextExecution(settings),
+		});
 }
 
 export function captureXcshToolExecution(
@@ -153,5 +168,7 @@ export function captureXcshToolExecution(
 ): ContextExecutionSnapshot {
 	const turn = execution.getStore();
 	const selection = turn && conversationalSelections.get(turn);
-	return selection?.settings === settings ? selection.snapshot : captureContextExecution(settings);
+	return selection?.settings === contextSettingsOwner(settings)
+		? selection.snapshot
+		: captureContextExecution(settings);
 }
