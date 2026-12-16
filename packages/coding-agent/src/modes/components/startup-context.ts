@@ -8,7 +8,7 @@ import { type ContextProfileList, listContextProfiles } from "./context-profile-
 const LOGIN_COMMAND = "/login";
 const MODEL_COMMAND = "/model";
 const CONTEXT_COMMAND = "/context";
-const PROFILE_COMMAND = "/context <context-name>";
+const PROFILE_COMMAND = "/context activate <selector>";
 const WIZARD_COMMAND = "/context wizard";
 
 type StartupHint = { description: string; compact: string; command?: string };

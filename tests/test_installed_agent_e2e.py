@@ -12,6 +12,7 @@ from contextlib import closing, contextmanager
 from unittest.mock import Mock
 
 from scripts import installed_agent_acceptance as e2e
+from scripts.installed_agent_acceptance.common import CONTEXT_IDS, PROJECT_CONTEXT_ID
 from scripts.installed_agent_acceptance.fixtures import Fixture, FixtureState
 from scripts.installed_agent_acceptance.profiles import make_profile
 from scripts.installed_agent_acceptance.terminal import Screen, Terminal
@@ -80,7 +81,7 @@ def evidence():
             "toolName": "xcsh_context",
             "isError": False,
             "details": {
-                "activeContextName": "context-a",
+                "activeContextName": CONTEXT_IDS["context-a"],
                 "activeContextNamespace": "default",
                 "credentialSource": "context",
             },
@@ -136,6 +137,7 @@ def evidence():
         "tools": ["xcsh_context", "xcsh_api"],
         "namespace": "default",
         "context": "context-a",
+        "profileId": CONTEXT_IDS["context-a"],
         "status": 200,
         "markers": ["resource-opaque-marker"],
         "requestCount": 1,
@@ -203,11 +205,17 @@ class ProfileFixtureTests(unittest.TestCase):
             )
 
             local = cwd / ".xcsh" / "contexts"
-            assert (local / "active_context").read_text() == "context-a"
-            assert json.loads((local / "context-a.json").read_text()) == {
-                "context": "context-a"
+            assert (local / "active_context").read_text() == PROJECT_CONTEXT_ID
+            assert json.loads((local / f"{PROJECT_CONTEXT_ID}.json").read_text()) == {
+                "id": PROJECT_CONTEXT_ID,
+                "profileId": CONTEXT_IDS["context-a"],
             }
-            assert (profile / "xdg-config/xcsh/contexts/context-a.json").is_file()
+            global_context = (
+                profile
+                / "xdg-config/xcsh/contexts"
+                / f"{CONTEXT_IDS['context-a']}.json"
+            )
+            assert global_context.is_file()
             assert "--context" not in args
 
 

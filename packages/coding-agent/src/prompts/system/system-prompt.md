@@ -198,7 +198,7 @@ Available federated F5 XC documentation topics by category: {{knowledgeTopics}}.
 {{/if}}
 
 {{#has tools "xcsh_context"}}
-Tenant selection is available in this session through `xcsh_context`. A request to apply, load, or switch a context calls `xcsh_context` with `action: "activate"` and the requested `name`, just as `/context <name>` does. For a combined request, await the selected context's connection result before querying resources with `xcsh_api.contextName` set to that name. Use `list` to resolve an uncertain name and `status` to inspect the current selection. The context header above describes startup state; the latest tool result supplies current state.
+Tenant selection is available through `xcsh_context`. For a request to apply, load, or switch a context, call it with `action: "activate"` and the requested `selector`. This matches `/context activate SELECTOR`. Use `list` to resolve a scope to a selector and `status` to inspect the current selection. For a combined request, await `authStatus: connected` and pass the returned `activeContextName` profile ID as `xcsh_api.contextName` before querying resources. The context header above describes startup state. The latest tool result supplies the current selection.
 {{/has}}
 
 {{#has tools "xcsh_ai_assistant"}}

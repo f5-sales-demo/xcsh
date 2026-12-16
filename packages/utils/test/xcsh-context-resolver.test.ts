@@ -1,19 +1,21 @@
 import { describe, expect, it } from "bun:test";
 import {
 	type ContextOverrides,
+	isContextId,
 	isInlineContext,
 	isPointerContext,
-	isSafeContextName,
 	mergePointerOverrides,
 	normalizeApiUrl,
-	RESERVED_CONTEXT_NAMES,
 	validateLocalContextFile,
 	type XCSHContextData,
 } from "../src/xcsh-context-resolver";
 
+const id = "74021443-8d5f-4eff-b953-239778fee9fa";
+const profileId = "58da4fca-68a6-4bf2-a2fb-447ca3cd5cb8";
+
 describe("isPointerContext", () => {
-	it("returns true when 'context' field is present and no 'apiUrl'", () => {
-		const data = { context: "prod-tenant", overrides: { defaultNamespace: "ns" } };
+	it("returns true when 'profileId' field is present and no 'apiUrl'", () => {
+		const data = { id, profileId, overrides: { defaultNamespace: "ns" } };
 		expect(isPointerContext(data)).toBe(true);
 	});
 
@@ -34,15 +36,15 @@ describe("isInlineContext", () => {
 		expect(isInlineContext(data)).toBe(true);
 	});
 
-	it("returns false when only 'context' field is present", () => {
-		const data = { context: "prod" };
+	it("returns false when only 'profileId' field is present", () => {
+		const data = { id, profileId };
 		expect(isInlineContext(data)).toBe(false);
 	});
 });
 
 describe("validateLocalContextFile", () => {
 	it("accepts a valid pointer context", () => {
-		const data = { context: "prod" };
+		const data = { id, profileId };
 		expect(validateLocalContextFile(data)).toEqual({ valid: true });
 	});
 
@@ -51,14 +53,14 @@ describe("validateLocalContextFile", () => {
 		expect(validateLocalContextFile(data)).toEqual({ valid: true });
 	});
 
-	it("rejects when both 'context' and 'apiUrl' are present", () => {
-		const data = { context: "prod", apiUrl: "https://x.com" };
+	it("rejects when both 'profileId' and 'apiUrl' are present", () => {
+		const data = { id, profileId, apiUrl: "https://x.com" };
 		const result = validateLocalContextFile(data);
 		expect(result.valid).toBe(false);
 		expect(result.error).toContain("both");
 	});
 
-	it("rejects when neither 'context' nor 'apiUrl' is present", () => {
+	it("rejects when neither 'profileId' nor 'apiUrl' is present", () => {
 		const data = { name: "orphan" };
 		const result = validateLocalContextFile(data);
 		expect(result.valid).toBe(false);
@@ -100,27 +102,12 @@ describe("mergePointerOverrides", () => {
 	});
 });
 
-describe("isSafeContextName", () => {
-	it("accepts valid names", () => {
-		expect(isSafeContextName("prod")).toBe(true);
-		expect(isSafeContextName("my-tenant_1")).toBe(true);
-		expect(isSafeContextName("--prod")).toBe(true);
-	});
-
-	it("rejects names failing the character/length rule", () => {
-		expect(isSafeContextName("")).toBe(false);
-		expect(isSafeContextName("has space")).toBe(false);
-		expect(isSafeContextName("../escape")).toBe(false);
-		expect(isSafeContextName("a".repeat(65))).toBe(false);
-	});
-
-	it("rejects reserved subcommand names (case-insensitive)", () => {
-		for (const reserved of RESERVED_CONTEXT_NAMES) {
-			expect(isSafeContextName(reserved)).toBe(false);
-			expect(isSafeContextName(reserved.toUpperCase())).toBe(false);
+describe("isContextId", () => {
+	it("accepts UUIDv4 and rejects arbitrary names or path traversal", () => {
+		expect(isContextId(id)).toBe(true);
+		for (const candidate of ["prod", "list", "", "../escape", id.toUpperCase()]) {
+			expect(isContextId(candidate)).toBe(false);
 		}
-		expect(isSafeContextName("link")).toBe(false);
-		expect(isSafeContextName("unlink")).toBe(false);
 	});
 });
 

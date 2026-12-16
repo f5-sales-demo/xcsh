@@ -4,6 +4,7 @@ import {
 	type ContextChoiceListing,
 	type ContextService,
 	type ContextStatus,
+	contextSelector,
 	profileDirectoryWarnings,
 	profileLocation,
 } from "../../services/xcsh-context";
@@ -26,14 +27,6 @@ export class ContextProfileList implements Component {
 
 	constructor(listing: ContextChoiceListing, status: ContextStatus) {
 		const readable = listing.choices.filter(choice => choice.context && !choice.error);
-		const projectNames = new Set(
-			readable.filter(choice => choice.target.source === "local").map(choice => choice.target.name),
-		);
-		const collisions = new Set(
-			readable
-				.filter(choice => choice.target.source === "global" && projectNames.has(choice.target.name))
-				.map(choice => choice.target.name),
-		);
 		this.#warnings = profileDirectoryWarnings(listing);
 		this.hasInvalidProfiles = readable.length !== listing.choices.length;
 		for (const { target, context, error } of listing.choices) {
@@ -43,7 +36,7 @@ export class ContextProfileList implements Component {
 				this.#warnings.push(`Could not read ${scope} profile “${target.name}”.${detail}`);
 				continue;
 			}
-			const name = collisions.has(target.name) ? `${target.name} (${profileLocation(target.source)})` : target.name;
+			const name = `${contextSelector(context)} (${profileLocation(target.source)})`;
 			this.#rows.push([
 				sanitizeStatusText(name),
 				context.apiUrl.replace(/[\u0000-\u001f\u007f-\u009f]/g, ""),

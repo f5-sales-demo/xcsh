@@ -172,12 +172,11 @@ try {
 			}) as typeof fetch;
 			for (const name of ["alpha", "beta"])
 				await service.createContext({
-					name,
 					apiUrl: `https://synthetic-${name}.console.ves.volterra.io`,
 					apiToken: `synthetic-${fixtureKey}-${name}`,
 					defaultNamespace: "default",
 				});
-			await service.activate("alpha");
+			await service.activate("synthetic-alpha:default");
 			const manager = SessionManager.inMemory();
 			const person = new PersonProfileService(join(cwd, "person.json"));
 			if (scenario.id === "profile-identity")
