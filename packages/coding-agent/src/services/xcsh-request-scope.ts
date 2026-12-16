@@ -1,0 +1,45 @@
+import type { ContextExecutionSnapshot } from "./context-execution";
+import { deriveTenantFromUrl } from "./xcsh-env";
+
+/** Display metadata only. The credential-bearing execution snapshot stays private. */
+export interface XcshRequestScope {
+	tenant?: string;
+	namespaces: string[];
+	tenantWide: boolean;
+	activeNamespace?: string;
+}
+
+export function xcshDisplayPath(path: string): string {
+	return path.split(/[?#]/, 1)[0]!.replace(/[\p{Cc}\p{Cf}]/gu, "");
+}
+
+export function xcshPathNamespace(path: string): string | undefined {
+	const pathname = xcshDisplayPath(path);
+	if (pathname === "/api/web/namespaces/system/tenant/settings") return;
+	return /^\/api\/(?:config|web)\/namespaces\/([^/]+)(?:\/|$)/.exec(pathname)?.[1];
+}
+
+export function xcshRequestScope(execution: ContextExecutionSnapshot, paths: string[]): XcshRequestScope {
+	const { environment, delegatedTenant } = execution;
+	const namespaces = paths.map(xcshPathNamespace);
+	return {
+		tenant: delegatedTenant?.routeName ?? deriveTenantFromUrl(environment.XCSH_API_URL ?? "") ?? undefined,
+		namespaces: [...new Set(namespaces.filter((namespace): namespace is string => namespace !== undefined))],
+		tenantWide: paths.length === 0 || namespaces.includes(undefined),
+		activeNamespace: paths.some(path => xcshDisplayPath(path) === "/api/web/namespaces")
+			? xcshDisplayPath(environment.XCSH_NAMESPACE ?? "") || undefined
+			: undefined,
+	};
+}
+
+export function formatXcshRequestScope(scope: XcshRequestScope): string {
+	const pathScopes = [
+		...scope.namespaces.map(namespace => `Namespace ${namespace}`),
+		...(scope.tenantWide ? ["Tenant-wide"] : []),
+	];
+	return [
+		`Tenant ${scope.tenant ?? "unavailable"}`,
+		...pathScopes,
+		...(scope.activeNamespace ? [`Active namespace ${scope.activeNamespace}`] : []),
+	].join(" · ");
+}

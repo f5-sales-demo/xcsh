@@ -11,6 +11,7 @@ import {
 	validateManifest,
 } from "@f5-sales-demo/pi-resource-management";
 import { kindResolver, specificationReceipt } from "@f5-sales-demo/xcsh-f5-core";
+import type { XcshRequestScope } from "./xcsh-request-scope";
 
 type ObjectData = Record<string, unknown>;
 type Evidence = { path: string; value: string };
@@ -46,6 +47,8 @@ export interface TlsAuditReport {
 	schemaVersion: 1;
 	live: LiveAudit[];
 	configuration?: ConfigurationAudit;
+	configurationScope?: XcshRequestScope;
+	configurationRequests?: { path: string; status?: number }[];
 	upstreamTelemetry?: { scope: "XC to origin"; coverage: "unverified"; reason: string };
 	findings: TlsFinding[];
 	clarification?: string;

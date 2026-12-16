@@ -274,6 +274,8 @@ test("renders complete saved audit decisions and technical expansion across F5 R
 			],
 			gaps: [],
 		},
+		configurationScope: { tenant: "fixture-tenant", namespaces: ["demo"], tenantWide: false },
+		configurationRequests: [{ path: "/api/config/namespaces/demo/http_loadbalancers/audit", status: 200 }],
 		upstreamTelemetry: {
 			scope: "XC to origin",
 			coverage: "unverified",
@@ -324,6 +326,9 @@ test("renders complete saved audit decisions and technical expansion across F5 R
 		"Review HSTS",
 		"Review client compatibility",
 		"Configured TLS policy",
+		"Tenant fixture-tenant",
+		"Namespace demo",
+		"Load balancer read: HTTP 200",
 		"High",
 		"second.audit.test",
 		"third.audit.test",
@@ -354,11 +359,18 @@ test("renders complete saved audit decisions and technical expansion across F5 R
 			for (const token of decisionTokens) expect(compact).toContain(token);
 			expect(compact.match(/Prefer AEAD suites/g)).toHaveLength(1);
 			expect(compact).not.toMatch(
-				/Ctrl\+O|more rows|Handshake matrix|OpenSSL|spec\.default_route_pools|fixture-schema/,
+				/Ctrl\+O|more rows|Handshake matrix|OpenSSL|spec\.default_route_pools|fixture-schema|\/api\/config\//,
 			);
 			component.setExpanded(true);
 			const full = Bun.stripANSI(component.render(width).join("\n"));
-			for (const token of ["Handshake matrix", "116", "OpenSSL", "fixture-schema", "References"])
+			for (const token of [
+				"Handshake matrix",
+				"116",
+				"OpenSSL",
+				"fixture-schema",
+				"References",
+				"Configuration requests",
+			])
 				expect(full).toContain(token);
 		}
 		component.setExpanded(false);

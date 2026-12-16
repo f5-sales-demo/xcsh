@@ -221,6 +221,79 @@ export async function replaceTapDefinitions(tapDir: string, cask: string): Promi
 	await fs.rm(path.join(tapDir, "xcsh.rb"), { force: true });
 }
 
+function tapDefinitionVersion(source: string, definition: string): string {
+	const versions = [...source.matchAll(/^[ \t]*version[ \t]+([^\r\n]+)$/gm)];
+	const current = /^(["'])(\d+\.\d+\.\d+)\1$/.exec(versions[0]?.[1]?.trim() ?? "")?.[2];
+	if (!current || versions.length !== 1) {
+		throw new Error(`Cannot determine the published version in ${definition}`);
+	}
+	return current;
+}
+
+async function assertTapVersion(tapDir: string, version: string): Promise<void> {
+	for (const definition of ["Casks/xcsh.rb", "xcsh.rb"]) {
+		let source: string;
+		try {
+			source = await fs.readFile(path.join(tapDir, definition), "utf8");
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+			throw error;
+		}
+		const current = tapDefinitionVersion(source, definition);
+		if (Bun.semver.order(version, current) < 0) {
+			throw new Error(`Homebrew tap already publishes xcsh ${current}. Release ${version} is superseded.`);
+		}
+	}
+}
+
+export async function publishTapCask(
+	remote: string,
+	cask: string,
+	options?: { beforePush?: () => Promise<void> },
+): Promise<void> {
+	const version = tapDefinitionVersion(cask, "the proposed cask");
+	for (let attempt = 1; attempt <= 3; attempt++) {
+		const tapDir = await fs.mkdtemp(path.join(os.tmpdir(), "xcsh-homebrew-tap-"));
+		try {
+			await $`git clone -- ${remote} ${tapDir}`.quiet();
+			await assertTapVersion(tapDir, version);
+
+			await replaceTapDefinitions(tapDir, cask);
+			const changed = (await $`git -C ${tapDir} status --porcelain -- xcsh.rb Casks/xcsh.rb`.text()).trim();
+			if (!changed) {
+				console.log("No changes to tap cask. Skipping push.");
+				return;
+			}
+
+			const base = (await $`git -C ${tapDir} rev-parse HEAD`.text()).trim();
+			const branch = (await $`git -C ${tapDir} symbolic-ref HEAD`.text()).trim();
+			await $`git -C ${tapDir} config user.name "github-actions[bot]"`;
+			await $`git -C ${tapDir} config user.email "41898282+github-actions[bot]@users.noreply.github.com"`;
+			// Stage the tracked legacy formula deletion along with the cask.
+			await $`git -C ${tapDir} add --all`;
+			await $`git -C ${tapDir} commit -m ${"Update xcsh cask to v" + version}`;
+			await options?.beforePush?.();
+			const push = await $`git -C ${tapDir} push origin ${`HEAD:${branch}`}`.quiet().nothrow();
+			if (push.exitCode === 0) {
+				console.log(`Published xcsh ${version} to the Homebrew tap.`);
+				return;
+			}
+
+			// A competing writer must win the current push. Check the new tip before retrying
+			// from a fresh clone so its cask version and unrelated changes stay authoritative.
+			const live = await $`git -C ${tapDir} ls-remote --exit-code origin ${branch}`.quiet().nothrow();
+			const tip = live.stdout.toString().trim().split(/\s+/, 1)[0];
+			if (live.exitCode !== 0 || !tip || tip === base) {
+				throw new Error(`Homebrew tap push failed without a confirmed concurrent update (exit ${push.exitCode})`);
+			}
+			if (attempt === 3) throw new Error("Homebrew tap advanced during all three publication attempts");
+			console.log("Homebrew tap advanced during publication. Checking its current version before retrying.");
+		} finally {
+			await fs.rm(tapDir, { recursive: true, force: true });
+		}
+	}
+}
+
 async function updateTap(version: string, tag: string, checksums: Map<string, string>): Promise<void> {
 	const ghToken = process.env.GH_TOKEN;
 	if (!ghToken && !isDryRun) {
@@ -236,31 +309,7 @@ async function updateTap(version: string, tag: string, checksums: Map<string, st
 		return;
 	}
 
-	const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "xcsh-homebrew-tap-"));
-	const tapDir = path.join(tmpDir, "tap");
-	try {
-		console.log(`Cloning ${tapRepo}...`);
-		await $`git clone https://x-access-token:${ghToken}@github.com/${tapRepo}.git ${tapDir}`;
-
-		await replaceTapDefinitions(tapDir, cask);
-
-		const changed = (await $`git -C ${tapDir} status --porcelain -- xcsh.rb Casks/xcsh.rb`.text()).trim();
-		if (!changed) {
-			console.log("No changes to tap cask — skipping push");
-			return;
-		}
-
-		await $`git -C ${tapDir} config user.name "github-actions[bot]"`;
-		await $`git -C ${tapDir} config user.email "41898282+github-actions[bot]@users.noreply.github.com"`;
-		// `xcsh.rb` is deliberately absent after the clean-break cask migration.
-		// Stage its tracked deletion and the cask without passing an absent pathspec.
-		await $`git -C ${tapDir} add --all`;
-		await $`git -C ${tapDir} commit -m ${"Update xcsh cask to " + tag}`;
-		await $`git -C ${tapDir} push`;
-		console.log(`Pushed updated cask to ${tapRepo}`);
-	} finally {
-		await fs.rm(tmpDir, { recursive: true, force: true });
-	}
+	await publishTapCask(`https://x-access-token:${ghToken}@github.com/${tapRepo}.git`, cask);
 }
 
 async function main(): Promise<void> {

@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "a5455cf4c93b0c1a540224fbe52d76ef9151416b",
-  "fingerprint": "6189afb15f6594a85235f5a882e76657113593f3663b7a5215bfa1457e0d7b00",
+  "revision": "72d374a51db29df0452b8fe543ff05af07c553a0",
+  "fingerprint": "1bfdeeb34396b9dcb77d19ce4b9d625bc57c9617cca4297181cf632abc0db7e9",
   "counts": {
     "total": 262,
     "components": 113,
@@ -2904,6 +2904,7 @@
         "packages/coding-agent/test/sdk-tool-activation.test.ts",
         "packages/coding-agent/test/searchable-select-list.test.ts",
         "packages/coding-agent/test/selector-frame-layout.test.ts",
+        "packages/coding-agent/test/services/ai-assistant.test.ts",
         "packages/coding-agent/test/services/context-env.test.ts",
         "packages/coding-agent/test/session-context-binding.test.ts",
         "packages/coding-agent/test/session-context-foundation.int.test.ts",
@@ -7785,7 +7786,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "82b0972fd238fa0829c3b971d0795f23e20b89c2f6a483a2f996f184cf2d6990",
+      "sha256": "c7bf86b290d1dd3723eec734ff5a4d1f6a7eaa11af073010fe841fa878a9617f",
       "exports": [
         "ToolExecutionComponent",
         "ToolExecutionHandle",
@@ -8087,6 +8088,7 @@
       ],
       "testCandidates": [
         "packages/coding-agent/test/command-controller-status-icon.test.ts",
+        "packages/coding-agent/test/input-controller-llm-gate.test.ts",
         "packages/coding-agent/test/mcp-removal-contract.test.ts",
         "packages/coding-agent/test/media-message-component.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-compact.test.ts",
@@ -8114,7 +8116,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "connections",
-      "sha256": "d3db8296342ba134ec0fa55604250fde418397f7d303728c7d4405945d3c88eb",
+      "sha256": "b4c60c3be0e7a96166124316e447db457a48b40d1ec484e5508473deaf910d2b",
       "exports": [
         "ContextCommandController"
       ],
@@ -8123,6 +8125,7 @@
         "session-persistence"
       ],
       "testCandidates": [
+        "packages/coding-agent/test/input-controller-llm-gate.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
         "packages/coding-agent/test/slash-command-parity-ledger.test.ts"
       ],
@@ -8249,7 +8252,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "f58e7e05da47a4621061446c9ea9629db41729eb332b30851e4ba36cac1f1a2c",
+      "sha256": "29aa5733bbdc916df25ae7b23f47e0770869ebcfd96f6535d39c2eac48d7fc9d",
       "exports": [
         "InputController"
       ],
@@ -8911,7 +8914,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "09b62fc0fc8ec92933e6e3ee9501d2a12e1137cc8ed2bf59f199a87c3cb59235",
+      "sha256": "088a544c1787589aedd11ea62371b1ddb2727b446222e8d472125cede4d6a565",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -9023,7 +9026,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "e8d28f0778179840856fa15ade94b17490aab5f6989941b200763aaf8cf7abd3",
+      "sha256": "c4bdd40c3793609c80c3336f580fbf0db419a7e7b8708c5851826bddeedd7f02",
       "exports": [
         "PrintModeOptions",
         "buildJsonAgentEventLine",
@@ -9281,6 +9284,7 @@
         "packages/coding-agent/test/tools/chunk-mode.test.ts",
         "packages/coding-agent/test/tools/search-path-lists.test.ts",
         "packages/coding-agent/test/tools/xcsh-ai-assistant.test.ts",
+        "packages/coding-agent/test/tools/xcsh-api-renderer.test.ts",
         "packages/coding-agent/test/waf-research.test.ts",
         "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/xcsh-api-tool.test.ts",
@@ -9907,7 +9911,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "643763618496f5b26d16e5e14eb79d35a6e8ba3c5e4fa527633d462f83c0659e",
+      "sha256": "5f58be6a98337e5a7a0b74c9234a7d25ab793984b066bb2552630b7ff1494bd4",
       "exports": [
         "CompactionQueuedMessage",
         "InteractiveModeContext",
@@ -10269,7 +10273,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "45ab5fbc5273059d70f4a5c7f6fb7508b265a6ede741a5676c16f46b2ba0d329",
+      "sha256": "2e74e8aa68a465644e762333b99c2692ca9f7332eff09b7100f2416c5f2382a7",
       "exports": [
         "UiHelpers"
       ],
@@ -10291,7 +10295,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "a75d638070c4f674063d7b260e0cc05ac3eaab6bcd164adb4c52a635f337f9b1",
+      "sha256": "f0d35a186c7f37020208f78e0d473535ee7a6e284fbe9c58a65f131716911541",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -10845,7 +10849,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "06c33397a3d7f0e0bfe57aa4474b66ebcb9dffa0c0e20c0c98532ff83317bee2",
+      "sha256": "4b9b155e87c86045793d671c557f742774b45e230a2b26bc9e5632758637993d",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
@@ -11010,7 +11014,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "7a25bd923f1a1894a447f93f89bab2b3eebea50e9134edc2d084e37afeb633fa",
+      "sha256": "dfcbd5b62c6d8b6bfc3830d05c1b7f2655c00ed4c9f53b8cb5313d3f55411d59",
       "exports": [
         "isRetiredSlashCommandName",
         "retiredSlashCommandReplacement"
@@ -12125,6 +12129,7 @@
         "packages/coding-agent/test/xcsh-context-knowledge.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
         "packages/coding-agent/test/xcsh-context-tool.test.ts",
+        "packages/coding-agent/test/xcsh-delegated-access.test.ts",
         "packages/coding-agent/test/xcsh-security.test.ts",
         "packages/tui/test/editor.test.ts",
         "packages/tui/test/loader.test.ts",
@@ -12768,9 +12773,12 @@
         "packages/coding-agent/test/scripts/verify-pkcs12.test.ts",
         "packages/coding-agent/test/scripts/vertex-release-build-workflow.test.ts",
         "packages/coding-agent/test/scripts/zig-cache-prime.test.ts",
+        "packages/coding-agent/test/sdk-context-integration.test.ts",
         "packages/coding-agent/test/sdk-model-selection.test.ts",
         "packages/coding-agent/test/sdk-package-assets.test.ts",
         "packages/coding-agent/test/sdk-tool-activation.test.ts",
+        "packages/coding-agent/test/services/ai-assistant-admission.test.ts",
+        "packages/coding-agent/test/services/ai-assistant.test.ts",
         "packages/coding-agent/test/session-manager/breadcrumb-isolation.test.ts",
         "packages/coding-agent/test/session-manager/draft.test.ts",
         "packages/coding-agent/test/session-manager/file-operations.test.ts",
@@ -12849,6 +12857,8 @@
         "packages/coding-agent/test/tools/terraform-read-envelope.test.ts",
         "packages/coding-agent/test/tools/web-scrapers/documentation.test.ts",
         "packages/coding-agent/test/tools/web-scrapers/youtube.test.ts",
+        "packages/coding-agent/test/tools/xcsh-ai-assistant.test.ts",
+        "packages/coding-agent/test/tools/xcsh-api-renderer.test.ts",
         "packages/coding-agent/test/truncate-to-width.test.ts",
         "packages/coding-agent/test/tui-readability-audit.test.ts",
         "packages/coding-agent/test/tui/hyperlink.test.ts",
@@ -13484,6 +13494,7 @@
         "packages/coding-agent/test/tools/web-search-provider-chain.test.ts",
         "packages/coding-agent/test/tools/web-search-session.test.ts",
         "packages/coding-agent/test/tools/web-search-tavily.test.ts",
+        "packages/coding-agent/test/tools/xcsh-api-renderer.test.ts",
         "packages/coding-agent/test/transcript-mouse-pty.test.ts",
         "packages/coding-agent/test/truncated-string-retention.test.ts",
         "packages/coding-agent/test/ttsr.test.ts",
@@ -14225,7 +14236,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "b67a1ea6154122be0e9d1b604d367d7047ee3b0bd9de07f8caf5e2e7d737c5e2",
+      "sha256": "1fa849d568ccdb9795c074212f9d1d83651b28efa730a04693dbe05cbb0d9486",
       "exports": [
         "xcshApiToolRenderer"
       ],
@@ -17633,7 +17644,6 @@
         "packages/coding-agent/test/scripts/prepare-public-citations.test.ts",
         "packages/coding-agent/test/scripts/prepare-verified-corpora.test.ts",
         "packages/coding-agent/test/scripts/publication-latest.test.ts",
-        "packages/coding-agent/test/services/ai-assistant.test.ts",
         "packages/coding-agent/test/settings-editors.test.ts",
         "packages/coding-agent/test/shared-presentation-layout.test.ts",
         "packages/coding-agent/test/shell-output-filter.test.ts",

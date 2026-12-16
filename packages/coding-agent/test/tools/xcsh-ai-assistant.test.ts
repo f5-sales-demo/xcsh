@@ -1,11 +1,12 @@
-import { describe, expect, spyOn, test } from "bun:test";
-import { ContextService } from "../../src/services/xcsh-context";
+import { describe, expect, test } from "bun:test";
+import { getAIAssistantConversation } from "../../src/services/ai-assistant";
+import { type AIAssistantAdmission, admitAIAssistantQuestion } from "../../src/services/ai-assistant-admission";
 import { executeBuiltinSlashCommand } from "../../src/slash-commands/builtin-registry";
 import { XcshAIAssistantTool } from "../../src/tools/xcsh-ai-assistant";
 
 function setup() {
 	const calls: unknown[] = [];
-	let humanQuestion = "How do I investigate HTTP request logs?";
+	let admission: AIAssistantAdmission = admitAIAssistantQuestion("How do I investigate HTTP request logs?");
 	const owner = { getSessionId: () => "session-1", getCwd: () => "/tmp" };
 	const context = {
 		getStatus: () => ({
@@ -30,8 +31,8 @@ function setup() {
 		calls,
 		owner,
 		context,
-		getHumanQuestion: () => humanQuestion,
-		setHumanQuestion: (value: string) => (humanQuestion = value),
+		getAdmission: () => (admission.kind === "ask" ? admission : undefined),
+		setHumanQuestion: (value: string) => (admission = admitAIAssistantQuestion(value)),
 	};
 }
 
@@ -41,10 +42,11 @@ describe("AI Assistant entry points", () => {
 		const tool = new XcshAIAssistantTool({
 			getSessionManager: () => f.owner,
 			getContextService: async () => f.context,
-			getActiveHumanQuestion: f.getHumanQuestion,
+			getActiveAIAssistantAdmission: f.getAdmission,
 		} as never);
 		const result = await tool.execute("call-1", { question: "Model paraphrase" });
 		expect(result.content[0]).toEqual({ type: "text", text: expect.stringContaining("Lab answer") });
+		await expect(tool.execute("duplicate", { question: "Same human turn" })).rejects.toThrow("already used");
 		const question = "Explain request 00000000-0000-4000-8000-f44fac7dd7bf.";
 		f.setHumanQuestion(`Please ask the F5 XC AI Assistant: ${question}`);
 		await tool.execute("call-2", { question: "Explain a different event." });
@@ -64,7 +66,7 @@ describe("AI Assistant entry points", () => {
 		const tool = new XcshAIAssistantTool({
 			getSessionManager: () => f.owner,
 			getContextService: async () => f.context,
-			getActiveHumanQuestion: () => null,
+			getActiveAIAssistantAdmission: () => undefined,
 		} as never);
 		await expect(tool.execute("call-1", { question: "Model-invented request" })).rejects.toThrow("human question");
 		expect(f.calls).toHaveLength(0);
@@ -78,21 +80,21 @@ describe("AI Assistant entry points", () => {
 		const runtime = {
 			ctx: {
 				sessionManager: f.owner,
+				session: {
+					promptAIAssistant: (question: string) => getAIAssistantConversation(f.owner).ask(f.context, question),
+				},
 				editor,
 				showStatus: (message: string) => status.push(message),
 				showError: (message: string) => errors.push(message),
 			},
 		};
-		const mock = spyOn(ContextService, "getOrInit").mockResolvedValue(f.context as never);
-		try {
-			expect(await executeBuiltinSlashCommand("/ai-assistant Lab question", runtime as never)).toBe(true);
-			expect(status.join("\n")).toContain("Lab answer");
-			expect(f.calls).toEqual([{ current_query: "Lab question", namespace: "example-lab" }]);
-			expect(await executeBuiltinSlashCommand("/ai-assistant reset", runtime as never)).toBe(true);
-			expect(status.at(-1)).toContain("cleared");
-			expect(errors).toEqual([]);
-		} finally {
-			mock.mockRestore();
-		}
+		expect(
+			await executeBuiltinSlashCommand("/ai-assistant How do I investigate HTTP request logs?", runtime as never),
+		).toBe(true);
+		expect(f.calls).toEqual([{ current_query: "How do I investigate HTTP request logs?", namespace: "example-lab" }]);
+		expect(await executeBuiltinSlashCommand("/ai-assistant reset", runtime as never)).toBe(true);
+		expect(status.at(-1)).toContain("cleared");
+		expect(errors).toEqual([]);
+		expect(getAIAssistantConversation(f.owner).lastResult).toBeNull();
 	});
 });

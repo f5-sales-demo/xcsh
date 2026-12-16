@@ -7,6 +7,7 @@ import {
 	computeChecksums,
 	createArchives,
 	generateCask,
+	publishTapCask,
 	replaceTapDefinitions,
 } from "../../../../scripts/ci-release-homebrew";
 import { createMacOsProvenanceManifest } from "../../../../scripts/macos-release-provenance";
@@ -227,5 +228,125 @@ describe("Homebrew tap replacement", () => {
 		} finally {
 			await fs.rm(tapDir, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("Homebrew tap publication order", () => {
+	const caskPath = "Casks/xcsh.rb";
+	const cask = (version: string, hash = "a") =>
+		generateCask(
+			version,
+			`v${version}`,
+			new Map([
+				["xcsh-darwin-arm64.dmg", hash.repeat(64)],
+				["xcsh-darwin-x64.dmg", "b".repeat(64)],
+			]),
+		);
+
+	async function localTap(
+		definition: string,
+		test: (remote: string, writer: string) => Promise<void>,
+		file = caskPath,
+	): Promise<void> {
+		const directory = await fs.mkdtemp(path.join(os.tmpdir(), "xcsh-tap-order-test-"));
+		try {
+			const remote = path.join(directory, "remote.git");
+			const writer = path.join(directory, "writer");
+			await $`git init --bare --initial-branch=main ${remote}`.quiet();
+			await $`git clone ${remote} ${writer}`.quiet();
+			await $`git -C ${writer} config user.name "Fixture"`;
+			await $`git -C ${writer} config user.email "fixture@example.test"`;
+			await Bun.write(path.join(writer, file), definition);
+			await $`git -C ${writer} add -- ${file}`;
+			await $`git -C ${writer} commit -m "Seed tap"`.quiet();
+			await $`git -C ${writer} push origin main`.quiet();
+			await test(remote, writer);
+		} finally {
+			await fs.rm(directory, { recursive: true, force: true });
+		}
+	}
+
+	async function liveCask(remote: string): Promise<string> {
+		return $`git --git-dir=${remote} show ${`main:${caskPath}`}`.text();
+	}
+
+	it("rejects stale releases using numeric version ordering", async () => {
+		await localTap(cask("26.11.10"), async remote => {
+			await expect(publishTapCask(remote, cask("26.11.9"))).rejects.toThrow("26.11.10");
+			expect(await liveCask(remote)).toBe(cask("26.11.10"));
+		});
+	});
+
+	it("retains same-version cask repairs and no-op publication", async () => {
+		await localTap(cask("26.11.1"), async remote => {
+			await publishTapCask(remote, cask("26.11.1"));
+			expect((await $`git --git-dir=${remote} rev-list --count main`.text()).trim()).toBe("1");
+			await publishTapCask(remote, cask("26.11.1", "c"));
+			expect(await liveCask(remote)).toBe(cask("26.11.1", "c"));
+		});
+	});
+
+	it("checks the old formula before migrating to the cask", async () => {
+		await localTap(
+			'class Xcsh < Formula\n  version "26.11.1"\nend\n',
+			async remote => {
+				await expect(publishTapCask(remote, cask("26.11.0"))).rejects.toThrow("26.11.1");
+				await publishTapCask(remote, cask("26.11.2"));
+				expect(await liveCask(remote)).toBe(cask("26.11.2"));
+				expect((await $`git --git-dir=${remote} ls-tree --name-only main`.text()).trim()).toBe("Casks");
+			},
+			"xcsh.rb",
+		);
+	});
+
+	it("blocks publication when a current version cannot be determined", async () => {
+		await localTap('cask "xcsh" do\n  version :latest\nend\n', async remote => {
+			await expect(publishTapCask(remote, cask("26.11.1"))).rejects.toThrow(
+				"Cannot determine the published version",
+			);
+			expect(await liveCask(remote)).toContain("version :latest");
+		});
+	});
+
+	it("reports a rejection at an unchanged tap tip without retrying", async () => {
+		await localTap(cask("26.11.0"), async remote => {
+			await fs.writeFile(path.join(remote, "hooks/pre-receive"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+			let attempts = 0;
+			await expect(
+				publishTapCask(remote, cask("26.11.1"), {
+					beforePush: async () => {
+						attempts++;
+					},
+				}),
+			).rejects.toThrow("without a confirmed concurrent update");
+			expect(attempts).toBe(1);
+			expect(await liveCask(remote)).toBe(cask("26.11.0"));
+		});
+	});
+
+	it.each(["26.11.1", "26.11.3"])("checks the winner of a concurrent push before publishing %s", async version => {
+		await localTap(cask("26.11.0"), async (remote, writer) => {
+			let attempts = 0;
+			const publication = publishTapCask(remote, cask(version), {
+				beforePush: async () => {
+					if (++attempts !== 1) return;
+					await Bun.write(path.join(writer, caskPath), cask("26.11.2"));
+					await Bun.write(path.join(writer, "other.txt"), "concurrent change\n");
+					await $`git -C ${writer} add -- ${caskPath} other.txt`;
+					await $`git -C ${writer} commit -m "Another release advances the tap"`.quiet();
+					await $`git -C ${writer} push origin main`.quiet();
+				},
+			});
+			if (version === "26.11.1") {
+				await expect(publication).rejects.toThrow("26.11.2");
+				expect(attempts).toBe(1);
+				expect(await liveCask(remote)).toBe(cask("26.11.2"));
+			} else {
+				await publication;
+				expect(attempts).toBe(2);
+				expect(await liveCask(remote)).toBe(cask(version));
+			}
+			expect(await $`git --git-dir=${remote} show main:other.txt`.text()).toBe("concurrent change\n");
+		});
 	});
 });

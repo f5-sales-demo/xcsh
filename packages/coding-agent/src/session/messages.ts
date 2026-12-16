@@ -19,6 +19,7 @@ import { logger, prompt } from "@f5-sales-demo/pi-utils";
 import type { MediaMessage } from "../media/types";
 import branchSummaryContextPrompt from "../prompts/compaction/branch-summary-context.md" with { type: "text" };
 import compactionSummaryContextPrompt from "../prompts/compaction/compaction-summary-context.md" with { type: "text" };
+import { AI_ASSISTANT_TRANSCRIPT_TYPE } from "../services/ai-assistant";
 import type { OutputMeta } from "../tools/output-meta";
 import { formatOutputNotice } from "../tools/output-meta";
 
@@ -497,7 +498,8 @@ export function convertToLlm(messages: AgentMessage[]): Message[] {
 					};
 				case "custom":
 				case "hookMessage": {
-					if (m.customType === "async-user-input") return undefined;
+					if (m.customType === "async-user-input" || m.customType === AI_ASSISTANT_TRANSCRIPT_TYPE)
+						return undefined;
 					const content = typeof m.content === "string" ? [{ type: "text" as const, text: m.content }] : m.content;
 					const role = [
 						"remote-voice-start",

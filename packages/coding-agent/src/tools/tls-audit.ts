@@ -2,7 +2,7 @@ import type { AgentTool, AgentToolResult, PluginView } from "@f5-sales-demo/pi-a
 import { formatDiff, ResourceClient } from "@f5-sales-demo/pi-resource-management";
 import { SingleAttemptTransport } from "@f5-sales-demo/xcsh-f5-core";
 import { type Static, Type } from "@sinclair/typebox";
-import { captureContextExecution } from "../services/context-execution";
+import { captureXcshToolExecution } from "../services/context-execution";
 import {
 	auditEndpoint,
 	classifyLive,
@@ -19,6 +19,7 @@ import {
 	tlsListenerSelectionQuestion,
 } from "../services/tls-audit-target";
 import { assertDelegatedRequest } from "../services/xcsh-delegated-access";
+import { formatXcshRequestScope, xcshDisplayPath, xcshRequestScope } from "../services/xcsh-request-scope";
 import type { ToolSession } from "./index";
 
 export const TLS_AUDIT_NAME = "tls_audit";
@@ -111,7 +112,11 @@ function findingsSection(items: string[]): Section[] {
 	return items.length ? [{ kind: "list", title: "Findings", items }] : [];
 }
 
-function presentTlsSummary(summary: ReturnType<typeof summarizeTlsAudit>, width: number): Section[] {
+function presentTlsSummary(
+	report: TlsAuditReport,
+	summary: ReturnType<typeof summarizeTlsAudit>,
+	width: number,
+): Section[] {
 	const sections: Section[] = [];
 	const { listener, config, origin, upstream } = summary;
 	const addLive = (live: NonNullable<typeof listener>, showHeadline = false) => {
@@ -124,8 +129,14 @@ function presentTlsSummary(summary: ReturnType<typeof summarizeTlsAudit>, width:
 	};
 	if (listener) addLive(listener);
 	if (config) {
+		const values = { ...config.values };
+		if (report.configurationScope) {
+			const status = report.configurationRequests?.[0]?.status;
+			values.Scope = formatXcshRequestScope(report.configurationScope);
+			values["Load balancer read"] = status ? `HTTP ${status}` : "No HTTP response";
+		}
 		sections.push(
-			fields(config.values, config.title),
+			fields(values, config.title),
 			...auditRows(config.pools, "Origin pool", ["TLS", "Server verification"], width),
 		);
 		if (config.gaps.length) sections.push({ kind: "list", title: "Coverage gaps", items: config.gaps });
@@ -136,10 +147,11 @@ function presentTlsSummary(summary: ReturnType<typeof summarizeTlsAudit>, width:
 	return sections;
 }
 
-function auditSummaryText(summary: ReturnType<typeof summarizeTlsAudit>): string {
+function auditSummaryText(report: TlsAuditReport): string {
+	const summary = summarizeTlsAudit(report);
 	return [
 		summary.headline,
-		...presentTlsSummary(summary, 0).flatMap(section => {
+		...presentTlsSummary(report, summary, 0).flatMap(section => {
 			const title = section.title ? [section.title] : [];
 			if (section.kind === "fields")
 				return [...title, ...Object.entries(section.values).map(([label, value]) => `${label} · ${value}`)];
@@ -151,8 +163,17 @@ function auditSummaryText(summary: ReturnType<typeof summarizeTlsAudit>): string
 
 export function tlsAuditView(report: TlsAuditReport, expanded: boolean, width = 0): PluginView {
 	const summary = summarizeTlsAudit(report);
-	const sections = presentTlsSummary(summary, width);
+	const sections = presentTlsSummary(report, summary, width);
 	if (expanded) {
+		if (report.configurationRequests?.length) {
+			sections.push({
+				kind: "list",
+				title: "Configuration requests",
+				items: report.configurationRequests.map(
+					({ path, status }) => `${path} · ${status ? `HTTP ${status}` : "No HTTP response"}`,
+				),
+			});
+		}
 		for (const live of report.live) {
 			sections.push(fields({ Coverage: live.coverage }, `${live.scope} technical evidence`));
 			for (const address of live.addresses) {
@@ -317,7 +338,8 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 		args: Static<typeof schema>,
 		signal?: AbortSignal,
 	): Promise<AgentToolResult<TlsAuditReport>> {
-		const { environment, delegatedTenant } = captureContextExecution(this.session.settings);
+		const execution = captureXcshToolExecution(this.session.settings);
+		const { environment, delegatedTenant } = execution;
 		// Some providers fill omitted optional string arguments with an empty string.
 		const endpointValue = args.endpoint?.trim();
 		const originValue = args.originEndpoint?.trim();
@@ -391,15 +413,28 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 					schemaVersion: "unavailable",
 				};
 			}
+			const configPath = `/api/config/namespaces/${namespace}/http_loadbalancers/${loadBalancer}`;
+			report.configurationScope = xcshRequestScope(execution, [configPath]);
+			const requests: NonNullable<TlsAuditReport["configurationRequests"]> = [];
+			report.configurationRequests = requests;
+			const transport = new SingleAttemptTransport(
+				apiToken,
+				active,
+				delegatedTenant ? url => assertDelegatedRequest(apiUrl, url) : undefined,
+			);
 			const client = new ResourceClient({
 				apiUrl,
 				apiToken,
 				namespace,
-				transport: new SingleAttemptTransport(
-					apiToken,
-					active,
-					delegatedTenant ? url => assertDelegatedRequest(apiUrl, url) : undefined,
-				),
+				transport: {
+					async request(request) {
+						const evidence: (typeof requests)[number] = { path: xcshDisplayPath(new URL(request.url).pathname) };
+						requests.push(evidence);
+						const response = await transport.request(request);
+						evidence.status = response.httpStatus;
+						return response;
+					},
+				},
 			});
 			return readAuditConfiguration(client, namespace, loadBalancer, active);
 		};
@@ -465,7 +500,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 					"A direct origin probe measures this client's connection. Upstream behavior requires correlated XC request telemetry.",
 			};
 		report.findings.sort((left, right) => severityRank[left.severity] - severityRank[right.severity]);
-		const text = auditSummaryText(summarizeTlsAudit(report));
+		const text = auditSummaryText(report);
 		return {
 			content: [
 				{

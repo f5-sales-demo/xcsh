@@ -161,6 +161,52 @@ test("activation validates selected B while previously admitted API work retains
 	expect(runWithContextExecution(admitted, () => service.activeApiUrl)).toBe("https://alpha.console.ves.volterra.io");
 });
 
+test("a validated conversational switch admits subsequent calls while an in-flight read retains its scope", async () => {
+	await service.activate("alpha");
+	const admitted = captureContextExecution(settings);
+	const api = new XcshApiTool({ settings } as never, join(root, "cache"));
+	const pending = Promise.withResolvers<Response>();
+	const started = Promise.withResolvers<void>();
+	const path = "/api/config/namespaces/{namespace}/app_firewalls";
+	globalThis.fetch = (async (input, init) => {
+		const url = new URL(String(input));
+		requests.push({ url: url.href, authorization: new Headers(init?.headers).get("Authorization") });
+		if (url.pathname.endsWith("/example-alpha/app_firewalls")) {
+			started.resolve();
+			return pending.promise;
+		}
+		return Response.json({ items: [] });
+	}) as typeof fetch;
+	await runWithContextExecution(admitted, async () => {
+		const reading = api.execute("in-flight", { method: "GET", path, expandDiscovery: false });
+		try {
+			await started.promise;
+			const selected = await tool.execute("switch", { action: "activate", name: "beta" });
+			expect(selected.details).toMatchObject({ activeContextName: "beta", authStatus: "connected" });
+			const beforeMismatch = requests.length;
+			const mismatch = await api.execute("mismatch", { method: "GET", path, contextName: "missing" });
+			expect(mismatch.isError).toBe(true);
+			expect(requests).toHaveLength(beforeMismatch);
+			const afterSelection = await api.execute("next-read", {
+				method: "GET",
+				path,
+				contextName: "beta",
+				expandDiscovery: false,
+			});
+			expect(afterSelection.details).toMatchObject({
+				contextName: "beta",
+				url: "https://beta.console.ves.volterra.io/api/config/namespaces/example-beta/app_firewalls",
+			});
+		} finally {
+			pending.resolve(Response.json({ items: [] }));
+			expect((await reading).details).toMatchObject({
+				contextName: "alpha",
+				url: "https://alpha.console.ves.volterra.io/api/config/namespaces/example-alpha/app_firewalls",
+			});
+		}
+	});
+});
+
 test("Plan permits inspection but blocks activation", async () => {
 	plan = true;
 	await tool.execute("read", { action: "list" });
