@@ -100,6 +100,7 @@ export default class Context extends Command {
 				throw new CliUsageError("Token stdin must contain one non-empty line.");
 			await Settings.init({ cwd: getProjectDir(), inMemory: true });
 			const service = ContextService.init(getXCSHConfigDir());
+			service.prepareSavedProfiles();
 			const target =
 				args.target && !["create", "import", "list", "link"].includes(action)
 					? service.selectTarget(args.target, getProjectDir(), action === "export" ? "global" : source)

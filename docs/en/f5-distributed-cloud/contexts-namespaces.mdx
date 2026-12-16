@@ -120,8 +120,13 @@ In an xcsh session, explicitly request a SCIM v2 read. The `xcsh_api` tool uses 
 
 ## Convert saved profiles from an older xcsh
 
-From the xcsh source checkout, run `bun packages/coding-agent/scripts/migrate-context-ids.ts` to preview the offline
-conversion. It discovers project stores from session headers and directory bindings. Pass `--project PATH` for
+xcsh upgrades named profiles in global storage and the current project when it opens their saved contexts. Older
+sessions can restore their saved profile and namespace when the recorded identity still matches. If xcsh asks you to
+select a profile again, run `/context`.
+
+To sweep multiple project stores and rewrite session bindings offline, run
+`bun packages/coding-agent/scripts/migrate-context-ids.ts` from the xcsh source checkout to preview the conversion.
+It discovers project stores from session headers and directory bindings. Pass `--project PATH` for
 additional project roots and `--session PATH` for additional session files or directories. Use `--config PATH`,
 `--db PATH`, and `--sessions-root PATH` when working with isolated fixture stores.
 

@@ -78,9 +78,12 @@ export async function activateTenantContext(
 	tenantKey: string,
 	bound: string | null = null,
 	restored?: SessionContext,
+	cwd?: string,
 ): Promise<boolean> {
 	const { ContextService } = await import("./xcsh-context");
 	const { sessionKeyFromUrl } = await import("./xcsh-env");
+	const { getProjectDir } = await import("@f5-sales-demo/pi-utils");
+	cwd ??= getProjectDir();
 	const svc = ContextService.instance;
 	const contexts = await svc.listContexts();
 	const contextTenantKeys: Record<string, string> = {};
@@ -94,7 +97,23 @@ export async function activateTenantContext(
 		tenantKey,
 		contextTenantKeys,
 	});
-	const choice = chooseSessionContext(bound ?? undefined, autoBind);
+	let binding: ReturnType<typeof svc.restoreSavedTarget> | undefined;
+	try {
+		if (bound && restored)
+			binding = svc.restoreSavedTarget(
+				{
+					name: bound,
+					source: restored.activeContextSource,
+					origin: restored.activeContextOrigin,
+					tenant: restored.activeContextTenant,
+				},
+				cwd,
+			);
+	} catch {
+		return false;
+	}
+	if (binding && binding.target.source !== "global") return false;
+	const choice = chooseSessionContext(binding?.target.name ?? bound ?? undefined, autoBind);
 	if ("activate" in choice) {
 		const selected = contexts.find(context => context.name === choice.activate);
 		// Browser workers are matched on a console tenant key. Their routing protocol
@@ -102,13 +121,14 @@ export async function activateTenantContext(
 		if (selected?.delegatedTenant || contextTenantKeys[choice.activate] !== tenantKey) return false;
 		await svc.activate(
 			{ name: choice.activate, source: "global" },
-			bound && restored
+			binding && restored
 				? {
-						expectedOrigin: restored.activeContextOrigin,
-						expectedTenant: restored.activeContextTenant,
+						expectedOrigin: binding.expectedOrigin,
+						expectedTenant: binding.expectedTenant,
 						restore: { namespace: restored.activeContextNamespace },
 					}
 				: undefined,
+			cwd,
 		);
 		await svc.validateToken();
 		return true;

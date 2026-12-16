@@ -82,7 +82,7 @@ export interface ResolverDeps {
 export function isPointerContext(data: unknown): data is PointerContext {
 	if (data === null || data === undefined || typeof data !== "object") return false;
 	const obj = data as Record<string, unknown>;
-	return isContextId(obj.id) && isContextId(obj.profileId) && !("apiUrl" in obj);
+	return isContextId(obj.id) && isContextId(obj.profileId) && !("apiUrl" in obj) && obj.version === undefined;
 }
 
 export function isInlineContext(data: unknown): boolean {

@@ -229,12 +229,13 @@ async function runInteractiveMode(
 	const mode = new InteractiveMode(session, version, setExtensionUIContext, lspServers, eventBus);
 
 	const contextService = ContextService.instance;
-	const guidance = settings.get("startup.quiet")
-		? undefined
-		: StartupContextGuidance.create(contextService, session.sessionManager.getCwd(), {
-				unavailable: startup.startupContextUnavailable,
-				unavailableProfile: startup.startupUnavailableProfile,
-			});
+	const guidance =
+		settings.get("startup.quiet") && !startup.startupContextUnavailable
+			? undefined
+			: StartupContextGuidance.create(contextService, session.sessionManager.getCwd(), {
+					unavailable: startup.startupContextUnavailable,
+					unavailableProfile: startup.startupUnavailableProfile,
+				});
 	await mode.init(guidance, inputReady.promise);
 	mode.watchStartupContextValidation(startup.startupContextValidation);
 	profileMark("interactive: mode.init() done");
