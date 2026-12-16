@@ -505,9 +505,15 @@ describe("InteractiveMode welcome banner status checks", () => {
 			if (missing) session.sessionManager.appendContextChange("gone", "gone", "historical", "global");
 			await mode.restoreStartupContext();
 			expect(service.activeTarget).toBeNull();
-			expect(render()).toContain("/context activate <selector>");
-			expect(render()).toContain("saved-team");
-			expect(render().includes("Saved profile “gone” is unavailable.")).toBe(missing);
+			const view = render(240);
+			if (missing) {
+				expect(view).toContain("Saved profile “gone” is unavailable. Run /context to select a profile.");
+				expect(view.match(/Run \/context to select a profile\./g)).toHaveLength(1);
+			} else {
+				expect(view).toContain("/context activate <selector>");
+				expect(view).toContain("saved-team");
+				expect(view).not.toContain("is unavailable.");
+			}
 			mode.editor.handleInput("/help");
 			expect(mode.editor.getText()).toBe("/help");
 		},

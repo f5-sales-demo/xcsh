@@ -423,7 +423,7 @@ describe("/context slash command handler", () => {
 		expect(ctx.messages[0].type).toBe("status");
 		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
 		expect(plain).toContain("Could not read global profile “future”.");
-		expect(plain).toContain("offline context converter");
+		expect(plain).toContain("Legacy profile could not be upgraded. Check the saved file and reopen xcsh.");
 	});
 
 	describe("error message actionability", () => {
