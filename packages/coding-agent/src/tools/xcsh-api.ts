@@ -19,6 +19,13 @@ import {
 import { resolveWhoamiPath, WHOAMI_NAMESPACE_GUIDANCE } from "../services/xcsh-api-paths";
 import { ContextError } from "../services/xcsh-context";
 import { assertDelegatedRequest, delegatedFetch, validateDelegatedNamespaces } from "../services/xcsh-delegated-access";
+import {
+	formatXcshRequestScope,
+	type XcshRequestScope,
+	xcshDisplayPath,
+	xcshPathNamespace,
+	xcshRequestScope,
+} from "../services/xcsh-request-scope";
 import { fetchScim, httpsOrigin, isScimPath, scimReadUrl, scimStatusGuidance } from "../services/xcsh-scim";
 import type { ToolSession } from ".";
 import { humanizeResourceType } from "./render-utils";
@@ -135,6 +142,13 @@ const xcshApiSchema = Type.Object({
 
 type XcshApiParams = Static<typeof xcshApiSchema>;
 
+export interface XcshApiBatchOutcome {
+	path: string;
+	status: number;
+	counts?: { confirmed: number; external: number; unknown: number };
+	morePages?: boolean;
+}
+
 export interface XcshApiToolDetails {
 	replacementId?: string;
 	replacementStage?: string;
@@ -146,7 +160,11 @@ export interface XcshApiToolDetails {
 	durationMs?: number;
 	/** Active context profile name, if available. */
 	contextName?: string;
-	/** Managed tenant route and namespace captured for a batch at admission. */
+	scope?: XcshRequestScope;
+	resolvedPath?: string;
+	batchOutcomes?: XcshApiBatchOutcome[];
+	cacheHit?: boolean;
+	/** Older session cards used these fields for scope. */
 	batchTenant?: string;
 	batchNamespace?: string;
 	/** Response body size in bytes. */
@@ -179,7 +197,7 @@ export interface XcshApiToolDetails {
 
 type XcshApiResult = AgentToolResult<XcshApiToolDetails> & { isError?: boolean };
 
-const BATCH_CACHE_VERSION = 4;
+const BATCH_CACHE_VERSION = 5;
 const BATCH_CACHE_DIR = path.join(os.tmpdir(), "xcsh", `batch-cache-v${BATCH_CACHE_VERSION}`);
 
 function sha256(value: string): string {
@@ -213,7 +231,7 @@ function batchCachePath(
 		context: contextName ?? "",
 		credentialFingerprint: sha256(apiToken),
 		namespace,
-		paths: [...new Set(paths.map(value => value.trim()))].sort(),
+		paths,
 		tenantId,
 	});
 	return path.join(cacheDir, `v${BATCH_CACHE_VERSION}-${sha256(identity)}.json`);
@@ -311,7 +329,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 
 	#expansionKey(apiBase: string, namespace: string): string {
 		const tenant = currentContextExecution()?.delegatedTenant;
-		return tenant ? JSON.stringify([apiBase, tenant.tenantId, namespace]) : namespace;
+		return JSON.stringify([apiBase, tenant?.tenantId, namespace]);
 	}
 
 	#warmTls(): void {
@@ -444,6 +462,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		let unknownScopeItems = 0;
 		let successfulPaths = 0;
 		let incomplete = false;
+		const batchOutcomes: XcshApiBatchOutcome[] = [];
 		for (const ns of allNs) {
 			const nsParams = { namespace: ns };
 			this.#expandedNamespaces.add(this.#expansionKey(apiBase, ns));
@@ -454,6 +473,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			externalVisibleItems += result.details?.batchExternalVisibleItems ?? 0;
 			unknownScopeItems += result.details?.batchUnknownScopeItems ?? 0;
 			successfulPaths += result.details?.batchSuccessCount ?? 0;
+			batchOutcomes.push(...(result.details?.batchOutcomes ?? []));
 			incomplete ||= result.isError === true || (result.details?.batchSuccessCount ?? 0) < paths.length;
 		}
 
@@ -476,6 +496,8 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				requestId: crypto.randomUUID(),
 				durationMs,
 				contextName: this.#contextEnv.getContextName(),
+				scope: xcshRequestScope(captureContextExecution(this.session.settings), []),
+				batchOutcomes,
 				batchSize: paths.length * allNs.length,
 				batchSuccessCount: successfulPaths,
 				batchTotalItems: confirmedItems,
@@ -507,13 +529,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				return this.#errorResult("Batch contains a path outside the supported managed tenant API scope.");
 			}
 		}
-		const namespaces = new Set(
-			resolvedPaths.map(path => /^\/api\/config\/namespaces\/([^/?#]+)(?:\/|$)/.exec(path)?.[1]),
-		);
-		const batchScope = {
-			batchTenant: tenant?.routeName,
-			batchNamespace: namespaces.size === 1 ? [...namespaces][0] : undefined,
-		};
+		const scope = xcshRequestScope(captureContextExecution(this.session.settings), resolvedPaths);
 		const cachePath = batchCachePath(
 			apiBase,
 			contextName,
@@ -534,6 +550,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				batchTotalItems: number;
 				batchExternalVisibleItems?: number;
 				batchUnknownScopeItems?: number;
+				batchOutcomes: XcshApiBatchOutcome[];
 			};
 			if (cached.ts > Date.now() - 600_000) {
 				return {
@@ -545,7 +562,9 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 						requestId,
 						durationMs: 0,
 						contextName,
-						...batchScope,
+						scope,
+						cacheHit: true,
+						batchOutcomes: cached.batchOutcomes,
 						batchSize: cached.batchSize,
 						batchSuccessCount: cached.batchSuccessCount,
 						batchTotalItems: cached.batchTotalItems,
@@ -568,6 +587,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 
 		type BatchEntry = {
 			path: string;
+			resolvedPath: string;
 			status: number;
 			statusText: string;
 			rawBody: string;
@@ -596,6 +616,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					const itemCount = Array.isArray(items) ? (items as unknown[]).length : undefined;
 					return {
 						path: rawPath,
+						resolvedPath,
 						status: response.status,
 						statusText: response.statusText,
 						rawBody: raw,
@@ -610,6 +631,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					const message = err instanceof Error ? err.message : String(err);
 					return {
 						path: rawPath,
+						resolvedPath,
 						status: 0,
 						statusText: "Error",
 						rawBody: message,
@@ -621,6 +643,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			// Should not reach here but TypeScript needs a return
 			return {
 				path: rawPath,
+				resolvedPath,
 				status: 0,
 				statusText: "Error",
 				rawBody: "Max retries",
@@ -643,13 +666,47 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 
 		const durationMs = Math.round(performance.now() - startMs);
 		const failedResults = results.filter(result => result.status < 200 || result.status >= 300);
+		const scopedResults = results.map(result => {
+			const confirmedItems: Record<string, unknown>[] = [];
+			const externalItems: { item: Record<string, unknown>; namespace: string }[] = [];
+			const unknownItems: { item: Record<string, unknown>; reason: string }[] = [];
+			const namespace = xcshPathNamespace(result.resolvedPath);
+			const list = result.status >= 200 && result.status < 300 && Array.isArray(result.parsed?.items);
+			if (list && namespace) {
+				for (const value of result.parsed!.items as unknown[]) {
+					const item = objectValue(value) ?? {};
+					const classification = classifyNamespaceScope(item, namespace);
+					if (classification.kind === "confirmed") confirmedItems.push(item);
+					else if (classification.kind === "external")
+						externalItems.push({ item, namespace: classification.namespace });
+					else unknownItems.push({ item, reason: classification.reason });
+				}
+			}
+			const outcome: XcshApiBatchOutcome = {
+				path: xcshDisplayPath(result.resolvedPath),
+				status: result.status,
+				counts:
+					list && namespace
+						? {
+								confirmed: confirmedItems.length,
+								external: externalItems.length,
+								unknown: unknownItems.length,
+							}
+						: undefined,
+				morePages:
+					(list && typeof result.parsed?.next_page === "string" && result.parsed.next_page.length > 0) ||
+					undefined,
+			};
+			return { ...result, confirmedItems, externalItems, unknownItems, outcome };
+		});
+		const batchOutcomes = scopedResults.map(result => result.outcome);
 		const hasDirectResponse = results.some(
 			result =>
 				result.status >= 200 &&
 				result.status < 300 &&
 				result.parsed &&
-				!Array.isArray(result.parsed.items) &&
-				Object.keys(result.parsed).length > 0,
+				Object.keys(result.parsed).length > 0 &&
+				(!Array.isArray(result.parsed.items) || !xcshPathNamespace(result.resolvedPath)),
 		);
 		// Detail and identity GETs are not namespace list envelopes. Preserve their evidence;
 		// compacting them as lists used to silently turn populated results into an empty inventory.
@@ -662,7 +719,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 						type: "text",
 						text: JSON.stringify({
 							results: results.map(result => ({
-								path: result.path,
+								path: xcshDisplayPath(result.resolvedPath),
 								status: result.status,
 								body: result.parsed ?? result.rawBody,
 							})),
@@ -678,37 +735,14 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					requestId,
 					durationMs,
 					contextName,
-					...batchScope,
+					scope,
+					batchOutcomes,
 					batchSize: paths.length,
 					batchSuccessCount: results.length - failedResults.length,
 				},
 			};
 		}
 
-		type ScopedBatchEntry = BatchEntry & {
-			confirmedItems: Array<Record<string, unknown>>;
-			externalItems: Array<{ item: Record<string, unknown>; namespace: string }>;
-			unknownItems: Array<{
-				item: Record<string, unknown>;
-				reason: "missing namespace metadata" | "conflicting namespace metadata";
-			}>;
-		};
-		const scopedResults: ScopedBatchEntry[] = results.map(result => {
-			const confirmedItems: Array<Record<string, unknown>> = [];
-			const externalItems: ScopedBatchEntry["externalItems"] = [];
-			const unknownItems: ScopedBatchEntry["unknownItems"] = [];
-			const items = Array.isArray(result.parsed?.items)
-				? (result.parsed.items as Array<Record<string, unknown>>)
-				: [];
-			for (const item of items) {
-				const classification = classifyNamespaceScope(item, ns);
-				if (classification.kind === "confirmed") confirmedItems.push(item);
-				else if (classification.kind === "external")
-					externalItems.push({ item, namespace: classification.namespace });
-				else unknownItems.push({ item, reason: classification.reason });
-			}
-			return { ...result, confirmedItems, externalItems, unknownItems };
-		});
 		const withData = scopedResults.filter(r => r.confirmedItems.length > 0);
 		// Batch already filtered to app/security types by #loadListablePaths().
 		// Still filter bulk types (>25 items) as a safety net.
@@ -916,12 +950,14 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			sections.push(`\nResource summary:\n${summaryLines.join("\n")}`);
 		}
 
-		const batchTotalItems = relevantData.reduce((sum, r) => sum + r.confirmedItems.length, 0);
-		sections.unshift(`Namespace member inventory: ${batchTotalItems} confirmed member(s) in ${ns}.\n`);
+		const batchTotalItems = withData.reduce((sum, r) => sum + r.confirmedItems.length, 0);
+		sections.unshift(`Namespace member inventory: ${batchTotalItems} confirmed member(s).\n`);
 		sections.push(
 			failedResults.length > 0
-				? `\nPartial inventory: ${failedResults.length} request(s) failed. ${JSON.stringify(failedResults.map(result => ({ path: result.path, status: result.status })))}`
-				: "\nInventory request complete. Membership totals and resource summaries include only items with consistent namespace metadata.",
+				? `\nPartial inventory: ${failedResults.length} request(s) failed.`
+				: batchOutcomes.some(result => result.morePages)
+					? "\nAdditional pages are available. Membership totals cover returned pages."
+					: "\nInventory request complete. Membership totals and resource summaries include only items with consistent namespace metadata.",
 		);
 		const text = this.#maskOutput(sections.join("\n"));
 		const batchSize = paths.length;
@@ -938,6 +974,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					batchTotalItems,
 					batchExternalVisibleItems: externalVisibleItems,
 					batchUnknownScopeItems: unknownScopeItems,
+					batchOutcomes,
 				});
 		} catch {
 			// Cache write failure is non-fatal
@@ -952,7 +989,8 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				requestId,
 				durationMs,
 				contextName,
-				...batchScope,
+				scope,
+				batchOutcomes,
 				batchSize,
 				batchSuccessCount,
 				batchTotalItems,
@@ -989,9 +1027,32 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 	}
 
 	async execute(_toolCallId: string, params: XcshApiParams, signal?: AbortSignal): Promise<XcshApiResult> {
+		const admitted = currentContextExecution() !== undefined;
 		const snapshot = captureContextExecution(this.session.settings);
-		const execute = async () => this.#maskOutput(await this.#execute(params, signal));
-		return snapshot.delegatedTenant ? runWithContextExecution(snapshot, execute) : execute();
+		return runWithContextExecution(snapshot, async () => {
+			const result = await this.#execute(params, admitted || snapshot.delegatedTenant !== undefined, signal);
+			const scope = result.details?.scope;
+			const resolvedPath = result.details?.resolvedPath;
+			if (
+				scope &&
+				params.method === "GET" &&
+				(result.details?.batchOutcomes ||
+					resolvedPath?.startsWith("/api/config/namespaces/") ||
+					resolvedPath?.startsWith("/api/web/namespaces"))
+			) {
+				const outcomes = result.details?.batchOutcomes?.map(({ path, status, counts, morePages }) => {
+					const totals = counts
+						? `${counts.confirmed} confirmed, ${counts.external} external-visible, ${counts.unknown} unknown-scope`
+						: "counts unavailable";
+					return `${path} · ${status ? `HTTP ${status}` : "No HTTP response"} · ${totals}${morePages ? " · more pages available" : ""}`;
+				});
+				result.content.push({
+					type: "text",
+					text: [formatXcshRequestScope(scope), ...(outcomes ?? [])].join("\n"),
+				});
+			}
+			return this.#maskOutput(result);
+		});
 	}
 
 	async #executeScim(params: XcshApiParams, signal?: AbortSignal): Promise<XcshApiResult> {
@@ -1090,7 +1151,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		return { content: [{ type: "text", text: JSON.stringify(result) }], details: undefined };
 	}
 
-	async #execute(params: XcshApiParams, signal?: AbortSignal): Promise<XcshApiResult> {
+	async #execute(params: XcshApiParams, validateAdmitted: boolean, signal?: AbortSignal): Promise<XcshApiResult> {
 		if (params.contextName !== undefined && captureContextExecution(this.session.settings).authority !== "context")
 			return this.#errorResult(
 				"This work uses environment configuration. Select the requested saved context before querying resources.",
@@ -1140,14 +1201,14 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				return this.#errorResult("Request path is outside the supported managed tenant API scope.");
 			}
 		}
-		if (params.contextName !== undefined && currentContextExecution()) {
+		if (params.contextName !== undefined && validateAdmitted) {
 			const result = tenant
 				? await validateDelegatedNamespaces(new URL(apiBase).origin, apiToken, tenant, { timeoutMs: 5000 })
 				: await validateXcshApiCredentials({ apiUrl: apiBase, apiToken, timeoutMs: 5000, fetch });
 			if (result.status !== "connected")
 				return this.#errorResult("Admitted context credentials are not connected. Validate or replace its token.");
 		}
-		if (params.contextName !== undefined && this.#getContextService && !currentContextExecution()) {
+		if (params.contextName !== undefined && this.#getContextService && !validateAdmitted) {
 			try {
 				const status = (await this.#getContextService()).getStatus();
 				if (
@@ -1238,6 +1299,8 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			);
 		}
 		const url = `${apiBase}${resolvedPath}`;
+		const resolvedDisplayPath = xcshDisplayPath(resolvedPath);
+		const scope = xcshRequestScope(captureContextExecution(this.session.settings), [resolvedPath]);
 		const requestId = crypto.randomUUID();
 		const headers: Record<string, string> = {
 			Authorization: `APIToken ${apiToken}`,
@@ -1343,6 +1406,8 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				requestId,
 				durationMs,
 				contextName,
+				resolvedPath: resolvedDisplayPath,
+				scope,
 				bodySize,
 				itemCount,
 				contentType: contentType || undefined,
@@ -1424,7 +1489,16 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		} catch (err) {
 			const durationMs = Math.round(performance.now() - startMs);
 			const contextName = this.#contextEnv.getContextName();
-			const detail = { status: 0, url, method: params.method, requestId, durationMs, contextName };
+			const detail = {
+				status: 0,
+				url,
+				method: params.method,
+				requestId,
+				durationMs,
+				contextName,
+				resolvedPath: resolvedDisplayPath,
+				scope,
+			};
 			const ctxLabel = contextName ? ` (context: \`${contextName}\`)` : "";
 			if (err instanceof Error && err.name === "AbortError") {
 				// User abort vs 30s timeout produce different AbortErrors

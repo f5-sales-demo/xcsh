@@ -11,6 +11,39 @@ describe("xcshApiToolRenderer.renderResult", () => {
 		await initTheme();
 	});
 
+	it("keeps tenant-wide settings and false and zero values visible at narrow and wide widths", async () => {
+		const theme = (await getThemeByName("xcsh-dark"))!;
+		const path = "/api/web/namespaces/system/tenant/settings";
+		const result = {
+			content: [
+				{
+					type: "text",
+					text: '200 OK\n\n{"sso_enabled":false,"otp_enabled":true,"max_credentials_expiry":{"seconds":0},"state":"ready"}',
+				},
+			],
+			details: {
+				status: 200,
+				url: `https://example.test${path}`,
+				method: "GET",
+				requestId: "fixture",
+				resolvedPath: path,
+				scope: { tenant: "delegate", namespaces: [], tenantWide: true },
+			},
+		};
+		for (const width of [76, 150]) {
+			for (const expanded of [false, true]) {
+				const card = xcshApiToolRenderer.renderResult(result, { expanded, isPartial: false }, theme);
+				const rendered = stripAnsi(card.render(width).join("\n"));
+				expect(rendered).toContain("Tenant delegate · Tenant-wide");
+				expect(rendered).toContain("sso_enabled: false");
+				expect(rendered).toContain("scim_enabled: Absent");
+				expect(rendered).toContain('"seconds":0');
+				expect(rendered.includes('state: "ready"')).toBe(expanded);
+				expect(rendered.match(/sso_enabled/g)).toHaveLength(1);
+			}
+		}
+	});
+
 	it("shows the admitted context on collapsed and expanded partial batch results", async () => {
 		const theme = await getThemeByName("xcsh-dark");
 		const result = {

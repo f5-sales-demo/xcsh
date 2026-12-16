@@ -1,9 +1,10 @@
 /** TUI renderer for the xcsh_api tool — rich, context-aware visualization for F5 XC API calls. */
 import type { Component } from "@f5-sales-demo/pi-tui";
-import { Text } from "@f5-sales-demo/pi-tui";
+import { renderTable, Text } from "@f5-sales-demo/pi-tui";
 import type { RenderResultOptions } from "../extensibility/custom-tools/types";
 import type { Theme, ThemeColor } from "../modes/theme/theme";
-import { highlightCode } from "../modes/theme/theme";
+import { getSymbolTheme, highlightCode } from "../modes/theme/theme";
+import { formatXcshRequestScope, xcshPathNamespace } from "../services/xcsh-request-scope";
 import { CachedOutputBlock, F5_TOOL_BORDER_COLOR, renderStatusLine } from "../tui";
 import {
 	formatErrorMessage,
@@ -47,6 +48,18 @@ function tryPrettyJson(text: string): string | null {
 	} catch {
 		return null;
 	}
+}
+
+function tableLines(headers: string[], rows: string[][], width: number, theme: Theme): string[] {
+	return renderTable(headers, rows, Math.max(1, width - 3), {
+		symbols: getSymbolTheme().table,
+		bold: value => theme.bold(value),
+		compact: true,
+	});
+}
+
+function settingFields(data: Record<string, unknown>, keys: string[]): string[] {
+	return keys.map(key => `${key}: ${data[key] === undefined ? "Absent" : JSON.stringify(data[key])}`);
 }
 function buildResourceSummary(
 	parsed: Record<string, unknown>,
@@ -153,8 +166,8 @@ export const xcshApiToolRenderer = {
 		const context = details?.contextName ? uiTheme.fg("muted", `Context ${details.contextName}`) : undefined;
 
 		// Resolve display path: prefer the resolved URL pathname, fall back to template path
-		let displayPath = args?.path ?? "…";
-		if (url) {
+		let displayPath = details?.resolvedPath ?? args?.path ?? "…";
+		if (!details?.resolvedPath && url) {
 			try {
 				displayPath = new URL(url).pathname;
 			} catch {
@@ -167,6 +180,9 @@ export const xcshApiToolRenderer = {
 
 		const status = details?.status ?? 0;
 		const statusText = status > 0 ? `${status}` : "failed";
+		const scopeLines = details?.scope
+			? [formatXcshRequestScope(details.scope), ...(details.contextName ? [`Context ${details.contextName}`] : [])]
+			: [];
 
 		// Fallback: error without structured details (e.g. missing context/credentials)
 		if (isError && !details) {
@@ -182,7 +198,7 @@ export const xcshApiToolRenderer = {
 				countParts.push(`${details.batchExternalVisibleItems} external-visible`);
 			if (details.batchUnknownScopeItems) countParts.push(`${details.batchUnknownScopeItems} unknown-scope`);
 			const scope = [details.batchTenant, details.batchNamespace].filter(Boolean).join(" / ");
-			const batchDesc = [scope, context, countParts.join(", ")].filter(Boolean).join(" · ");
+			const batchDesc = details.scope ? "" : [scope, context, countParts.join(", ")].filter(Boolean).join(" · ");
 			const successCount = details.batchSuccessCount ?? 0;
 			const batchStatus = uiTheme.fg(
 				successCount === details.batchSize ? "success" : successCount === 0 ? "error" : "warning",
@@ -192,13 +208,21 @@ export const xcshApiToolRenderer = {
 				{
 					title: TOOL_TITLE,
 					titleColor: "contentAccent",
-					description: `GET ${statusText} ${batchStatus} ${batchDesc}`,
-					meta: details.durationMs ? [uiTheme.fg("dim", `${details.durationMs}ms`)] : undefined,
+					description: [`GET ${statusText} ${batchStatus}`, batchDesc].filter(Boolean).join(" "),
+					meta: details.cacheHit
+						? ["Cache hit"]
+						: details.durationMs
+							? [uiTheme.fg("dim", `${details.durationMs}ms`)]
+							: undefined,
 				},
 				uiTheme,
 			);
 			const bodyText = result.content?.find(c => c.type === "text")?.text ?? "";
-			const bodyLines = bodyText.split("\n").map(line => replaceTabs(line));
+			const bodyLines = (
+				options.expanded && details.batchOutcomes ? (tryPrettyJson(bodyText) ?? bodyText) : bodyText
+			)
+				.split("\n")
+				.map(line => replaceTabs(line));
 			const batchSections: Array<{ label?: string; lines: string[] }> = [];
 			const MAX_BATCH_LINES = 120;
 			if (bodyLines.length > MAX_BATCH_LINES) {
@@ -211,9 +235,43 @@ export const xcshApiToolRenderer = {
 			const batchBlock = new CachedOutputBlock();
 			return {
 				render(width: number): string[] {
-					const state = options.isPartial ? "pending" : isError ? "error" : "success";
+					const state = options.isPartial ? "pending" : isError ? "error" : status === 207 ? "warning" : "success";
+					const outcomes = details.batchOutcomes;
+					const sections = outcomes
+						? [
+								{ lines: [...scopeLines, countParts.join(", ")].filter(Boolean) },
+								{
+									label: uiTheme.fg("toolTitle", "Per-path inventory"),
+									lines: tableLines(
+										["Kind", "HTTP", "Confirmed", "External", "Unknown"],
+										outcomes.map(outcome => {
+											const namespace = xcshPathNamespace(outcome.path);
+											const kind = outcome.path.split("/").at(-1) ?? outcome.path;
+											const name =
+												namespace && details.scope?.namespaces.length !== 1 ? `${namespace}/${kind}` : kind;
+											const { counts, morePages } = outcome;
+											return [
+												morePages ? `${name} (more pages)` : name,
+												outcome.status ? String(outcome.status) : "No response",
+												counts === undefined ? "—" : String(counts.confirmed),
+												counts === undefined ? "—" : String(counts.external),
+												counts === undefined ? "—" : String(counts.unknown),
+											];
+										}),
+										width,
+										uiTheme,
+									),
+								},
+								...(options.expanded
+									? [
+											{ label: "Request paths", lines: [...new Set(outcomes.map(outcome => outcome.path))] },
+											...batchSections,
+										]
+									: []),
+							]
+						: batchSections;
 					return batchBlock.render(
-						{ header: batchHeader, state, sections: batchSections, width, borderColor: F5_TOOL_BORDER_COLOR },
+						{ header: batchHeader, state, sections, width, borderColor: F5_TOOL_BORDER_COLOR },
 						uiTheme,
 					);
 				},
@@ -229,7 +287,7 @@ export const xcshApiToolRenderer = {
 		const statusDisplay = details?.errorCodeLabel ? `${statusText} ${details.errorCodeLabel}` : statusText;
 		const statusBadge = uiTheme.fg(status > 0 ? statusColor(status) : "error", `[${statusDisplay}]`);
 
-		const meta: string[] = context ? [context] : [];
+		const meta: string[] = context && !details?.scope ? [context] : [];
 		if (isError && details?.requestId) meta.push(uiTheme.fg("dim", `req:${details.requestId.slice(0, 8)}`));
 		if (details?.retried) meta.push(uiTheme.fg("warning", "retried"));
 
@@ -248,7 +306,7 @@ export const xcshApiToolRenderer = {
 			result.content?.find(c => c.type === "text")?.text ?? "",
 			isError,
 		);
-		const sections: Array<{ label?: string; lines: string[] }> = [];
+		const sections: Array<{ label?: string; lines: string[] }> = scopeLines.length ? [{ lines: scopeLines }] : [];
 
 		const addSection = (label: string, lines: string[], maxLines?: number): void => {
 			pushSection(sections, label, lines, uiTheme, maxLines);
@@ -281,8 +339,41 @@ export const xcshApiToolRenderer = {
 					})()
 				: null;
 		const emptyList = Array.isArray(parsed?.items) && (parsed!.items as unknown[]).length === 0;
+		const namespaceInventory = displayPath === "/api/web/namespaces";
+		const tenantSettings = displayPath === "/api/web/namespaces/system/tenant/settings";
+		const itemRows =
+			details?.scope && !isError && Array.isArray(parsed?.items)
+				? (parsed.items as Record<string, unknown>[]).map(item => {
+						const metadata = item?.metadata as Record<string, unknown> | undefined;
+						const name = String(item?.name ?? metadata?.name ?? "Unavailable");
+						const state = item?.state ?? item?.status;
+						return [
+							name,
+							namespaceInventory
+								? name === details.scope?.activeNamespace
+									? "Active"
+									: ""
+								: typeof state === "string"
+									? state
+									: item?.disabled === true || metadata?.disable === true
+										? "Disabled"
+										: item?.disabled === false || metadata?.disable === false
+											? "Enabled"
+											: "Absent",
+						];
+					})
+				: undefined;
+		const settingsKeys = ["sso_enabled", "scim_enabled", "otp_enabled", "otp_status", "max_credentials_expiry"];
+		const isScopedDetail = Boolean(details?.scope && method === "GET" && !isError);
 
-		if ((emptyBody || emptyList) && !guidance) {
+		if (tenantSettings && json && !isError) {
+			const settings = parsed ?? {};
+			addSection("Tenant settings", settingFields(settings, settingsKeys));
+			if (options.expanded) {
+				const otherKeys = Object.keys(settings).filter(key => !settingsKeys.includes(key));
+				if (otherKeys.length) addSection("Other returned fields", settingFields(settings, otherKeys));
+			}
+		} else if ((emptyBody || emptyList) && !guidance) {
 			if (emptyList) {
 				addSection("Response", [uiTheme.fg("dim", "No items found.")]);
 			}
@@ -290,7 +381,9 @@ export const xcshApiToolRenderer = {
 		} else if (json && parsed) {
 			// Branch 1: List response with named items — compact summary
 			const items = parsed.items;
-			if (Array.isArray(items) && items.length > 0) {
+			if (itemRows?.length) {
+				if (parsed.next_page) addSection("Pagination", ["More pages available."]);
+			} else if (Array.isArray(items) && items.length > 0) {
 				const itemEntries = (items as Array<Record<string, unknown>>)
 					.map(item => {
 						const name = typeof item.name === "string" ? item.name : null;
@@ -313,6 +406,18 @@ export const xcshApiToolRenderer = {
 				// Branch 2: Single resource with metadata — summary + noise-reduced JSON
 				const summary = !isError ? buildResourceSummary(parsed, pathParts, method, uiTheme) : null;
 				if (summary) sections.push(summary);
+				const spec = parsed.spec;
+				const showConfigFields =
+					isScopedDetail &&
+					pathParts.at(-2) === "tenant_configurations" &&
+					spec &&
+					typeof spec === "object" &&
+					!Array.isArray(spec);
+				if (showConfigFields) {
+					const config = spec as Record<string, unknown>;
+					const keys = Object.keys(config).filter(key => /session|expir/i.test(key));
+					if (keys.length) addSection("Session and credential settings", settingFields(config, keys));
+				}
 				const isMutating = method === "POST" || method === "PUT" || method === "PATCH";
 
 				// Determine if JSON body should be suppressed
@@ -327,7 +432,7 @@ export const xcshApiToolRenderer = {
 					addSection("Error", [uiTheme.fg("error", apiErrorMessage)]);
 				}
 
-				if (!skipJsonBody) {
+				if (!skipJsonBody && (options.expanded || !isScopedDetail || !summary)) {
 					const displayJson = JSON.stringify(stripEmpty(parsed), null, 2) ?? json;
 					const jsonLines = displayJson.split("\n");
 					const highlighted = isError
@@ -415,7 +520,32 @@ export const xcshApiToolRenderer = {
 			render(width: number): string[] {
 				const state = options.isPartial ? "pending" : isError ? "error" : "success";
 				return outputBlock.render(
-					{ header, state, sections, width, borderColor: isError ? undefined : F5_TOOL_BORDER_COLOR },
+					{
+						header,
+						state,
+						sections: itemRows?.length
+							? [
+									...sections.slice(0, 1),
+									{
+										label: uiTheme.fg("toolTitle", namespaceInventory ? "Visible namespaces" : "Objects"),
+										lines: tableLines(
+											[
+												namespaceInventory ? "Namespace" : "Name",
+												namespaceInventory ? "Selection" : "State",
+											],
+											options.expanded ? itemRows : itemRows.slice(0, 10),
+											width,
+											uiTheme,
+										).concat(
+											!options.expanded && itemRows.length > 10 ? [`${itemRows.length - 10} more rows`] : [],
+										),
+									},
+									...sections.slice(1),
+								]
+							: sections,
+						width,
+						borderColor: F5_TOOL_BORDER_COLOR,
+					},
 					uiTheme,
 				);
 			},
