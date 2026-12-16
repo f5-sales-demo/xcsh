@@ -346,8 +346,7 @@
         "assistantPosts": 0,
         "required": [
           "Source: F5 XC API",
-          "WAF policies",
-          "F5 XC AI Assistant"
+          "WAF policies"
         ],
         "operation": "waf-policies",
         "oracle": "wafInventory",
@@ -423,8 +422,7 @@
         "assistantPosts": 0,
         "required": [
           "Source: F5 XC API",
-          "MCN sites",
-          "F5 XC AI Assistant"
+          "MCN sites"
         ],
         "operation": "sites",
         "oracle": "siteInventory",
@@ -466,8 +464,7 @@
         "assistantPosts": 0,
         "required": [
           "Source: F5 XC API",
-          "MCN sites",
-          "F5 XC AI Assistant"
+          "MCN sites"
         ],
         "operation": "sites",
         "oracle": "siteInventory",
