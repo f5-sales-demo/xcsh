@@ -61,10 +61,10 @@ const WINDOW =
 	/\b(?:(?:last|past|previous)\s+(?:[1-9]\d*\s*(?:seconds?|minutes?|hours?|days?|weeks?|months?|[smhdw])\b|hour\b|day\b|week\b|month\b)|(?:today|yesterday)\b|\d{4}-\d{2}-\d{2}(?:T[\d:.+-]+Z?)?\s+(?:to|through|and|until)\s+\d{4}-\d{2}-\d{2}(?:T[\d:.+-]+Z?)?\b)/gi;
 const COMPARISON = /(?:[,;]\s*|\s+)and\s+(?:then\s+)?(compare\b[\s\S]*)$/i;
 const LIVE_RESOURCE =
-	/\b(?:load balancers?|waf(?: policy| policies)?|app(?:lication)? firewalls?|mcn|sites?|security events?)\b/i;
+	/\b(?:load balancers?|waf(?: policy| policies)?|(?:app|application) firewalls?|mcn|sites?|security events?)\b/i;
 const LIVE_READ =
 	/\b(?:find|show|list|look up|inspect|describe|display|which|inventory|configuration|posture|health|actually|instead|configured|applied|attached|uses?)\b/i;
-const LIVE_CONFIG = /\b(?:load balancers?|waf polic(?:y|ies)|app(?:lication)? firewalls?|mcn|(?:xc|edge) sites?)\b/i;
+const LIVE_CONFIG = /\b(?:load balancers?|waf polic(?:y|ies)|(?:app|application) firewalls?|mcn|(?:xc|edge) sites?)\b/i;
 const LIVE_EVENT = /\b(?:block(?:ed|ing|s)?|denied|security events?)\b/i;
 
 function clarify(message: string): AIAssistantAdmission {

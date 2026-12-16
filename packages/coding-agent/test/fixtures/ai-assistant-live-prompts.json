@@ -371,7 +371,7 @@
         "required": [
           "Source: F5 XC API",
           "WAF policies",
-          "Source: F5 XC AI Assistant"
+          "F5 XC AI Assistant"
         ],
         "operation": "waf-policies",
         "responseForms": [
@@ -380,7 +380,7 @@
           "list_response"
         ],
         "oracle": "wafInventory",
-        "assistantError": false
+        "allowInsightUnavailable": true
       }
     ]
   },

@@ -94,24 +94,28 @@ class Lab:
         )["contexts"]
         (profile,) = contexts
         url = urlsplit(profile["apiUrl"])
+        valid_origin = (
+            url.scheme == "https" and (url.hostname or "").split(".", 1)[0] == tenant
+        )
         if (
-            url.scheme != "https"
-            or not url.hostname
-            or url.hostname.split(".", 1)[0] != tenant
-            or url.username
-            or url.password
+            not valid_origin
+            or any((url.username, url.password, url.query, url.fragment))
             or url.path not in ("", "/")
-            or url.query
-            or url.fragment
-            or namespace != profile["defaultNamespace"]
-            or not RESOURCE.fullmatch(namespace)
         ):
-            raise AssertionError("the exported profile did not match the selected lab")
+            raise AssertionError(
+                "the exported profile did not match the selected lab origin"
+            )
+        if namespace != profile["defaultNamespace"] or not RESOURCE.fullmatch(
+            namespace
+        ):
+            raise AssertionError(
+                "the exported profile did not match the selected lab namespace"
+            )
         self._origin = profile["apiUrl"].rstrip("/")
         self._token = profile["apiToken"]
         self._config = f"/api/config/namespaces/{namespace}/"
         self._events = f"/api/data/namespaces/{namespace}/app_security/events"
-        self.configurations = {}
+        self.configurations: dict[str, dict] = {}
 
     def _fetch(self, path: str, body: dict | None = None) -> dict:
         req = Request(
@@ -280,7 +284,7 @@ class Lab:
                 )
                 for days in (1, 7)
             ]
-            return name, *outcomes
+            return name, outcomes[0], outcomes[1]
 
         with ThreadPoolExecutor(max_workers=3) as pool:
             per_host = list(pool.map(by_host, sorted(eligible)))
@@ -395,7 +399,6 @@ def verify_event(
     trace: dict,
     posts: list[dict],
     prior: str | None,
-    prompt: str,
 ) -> str:
     """Prove that the visible ID and actual Assistant wire query bind to XC."""
     match = re.search(r"Request ID (" + REQUEST_ID.pattern + ")", answer, re.IGNORECASE)
@@ -446,7 +449,30 @@ def verify_event(
         raise AssertionError("event facts disagree with the independent XC read")
     if posts[0].get("queryHash") != digest(f"Explain security event {request_id}."):
         raise AssertionError("Assistant POST did not carry the verified request ID")
-    if trace["operation"] == "blocked-example" and "https" in prompt.lower():
+    insight = re.search(
+        r"Examined \d+ records\.\n\n(.+?)\n\nSource: F5 XC AI Assistant",
+        answer,
+        re.DOTALL,
+    )
+    if not insight or not re.search(
+        r"\b(?:block\w*|WAF|policy|violation|signature|security event)\b",
+        insight[1],
+        re.IGNORECASE,
+    ):
+        raise AssertionError(
+            "the Assistant explanation lacked a relevant security finding"
+        )
+    cve = re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.IGNORECASE)
+    verified_cves = {
+        value.upper()
+        for row in matching
+        for value in cve.findall(json.dumps(row.get("cves", [])))
+    }
+    if {value.upper() for value in cve.findall(insight[1])} - verified_cves:
+        raise AssertionError(
+            "the Assistant attributed the verified event to an unverified CVE"
+        )
+    if trace["operation"] == "blocked-example":
         name = matching[0]["vh_name"].removeprefix("ves-io-http-loadbalancer-")
         config = lab.configurations.get(name) or lab.details("http_loadbalancers", name)
         spec = config["spec"]
@@ -455,11 +481,8 @@ def verify_event(
                 isinstance(spec.get(key), dict) for key in ("https", "https_auto_cert")
             )
             or f"Load balancer {name}" not in answer
-            or (
-                "waf" in prompt.lower()
-                and f"Applied WAF policy {spec.get('app_firewall', {}).get('name')}"
-                not in answer
-            )
+            or f"Applied WAF policy {spec.get('app_firewall', {}).get('name')}"
+            not in answer
         ):
             raise AssertionError(
                 "HTTPS or WAF configuration did not match the event's load balancer"
@@ -506,6 +529,44 @@ def verify_inventory(lab: Lab, oracle: str, answer: str) -> None:
                 break
 
 
+def verify_wire(step: dict, trace: dict, model: str, namespace: str) -> list[dict]:
+    """Verify scope, read-only endpoints, and the Assistant query budget."""
+    if step.get("operation") and trace.get("operation") != step["operation"]:
+        raise AssertionError("structured intent resolved to a different operation")
+    if step.get("operation") and trace.get("planner") != model:
+        raise AssertionError("structured intent used an unexpected model")
+    if step.get("control") and trace.get("choices") != len(step["control"]["options"]):
+        raise AssertionError("grounded choices did not settle in the original turn")
+    if any(r["namespaceHash"] != digest(namespace) for r in trace["requests"]):
+        raise AssertionError("wire request escaped the active namespace")
+    allowed = {
+        ASSISTANT,
+        EVENTS,
+        *(
+            CONFIG + r + suffix
+            for r in ("http_loadbalancers", "app_firewalls", "sites")
+            for suffix in ("", "/{name}")
+        ),
+    }
+    if any(
+        r["path"] not in allowed
+        or (r["method"] != ("GET" if r["path"].startswith(CONFIG) else "POST"))
+        for r in trace["requests"]
+    ):
+        raise AssertionError("unexpected XC endpoint or method")
+    posts = [request for request in trace["requests"] if request["path"] == ASSISTANT]
+    if len(posts) != step["assistantPosts"] or any(
+        post["queryBytes"] > 2048 for post in posts
+    ):
+        raise AssertionError("wrong Assistant POST count or UTF-8 byte budget")
+    if (
+        step.get("responseForms")
+        and posts[0].get("responseForm") not in step["responseForms"]
+    ):
+        raise AssertionError("unexpected platform response form")
+    return posts
+
+
 def verify(
     step: dict,
     outcome: dict,
@@ -547,6 +608,14 @@ def verify(
         raise AssertionError(
             "the Assistant's semantic success or failure differed from the declared outcome"
         )
+    if (
+        step.get("allowInsightUnavailable")
+        and outcome.get("details", {}).get("failed")
+        and "could not provide a supported answer" not in answer
+    ):
+        raise AssertionError(
+            "unavailable Assistant insight lacked an explicit recovery"
+        )
     trace = outcome.get("details", {}).get("trace")
     if phase == "baseline":
         return None
@@ -558,39 +627,7 @@ def verify(
         raise AssertionError(
             "turn trace did not bind the admitted route and exact prompt"
         )
-    if step.get("operation") and trace.get("operation") != step["operation"]:
-        raise AssertionError("structured intent resolved to a different operation")
-    if step.get("operation") and trace.get("planner") != model:
-        raise AssertionError("structured intent used an unexpected model")
-    if step.get("control") and trace.get("choices") != len(step["control"]["options"]):
-        raise AssertionError("grounded choices did not settle in the original turn")
-    if any(r["namespaceHash"] != digest(lab.namespace) for r in trace["requests"]):
-        raise AssertionError("wire request escaped the active namespace")
-    allowed = {
-        ASSISTANT,
-        EVENTS,
-        *(
-            CONFIG + r + suffix
-            for r in ("http_loadbalancers", "app_firewalls", "sites")
-            for suffix in ("", "/{name}")
-        ),
-    }
-    if any(
-        r["path"] not in allowed
-        or (r["method"] != ("GET" if r["path"].startswith(CONFIG) else "POST"))
-        for r in trace["requests"]
-    ):
-        raise AssertionError("unexpected XC endpoint or method")
-    posts = [request for request in trace["requests"] if request["path"] == ASSISTANT]
-    if len(posts) != step["assistantPosts"] or any(
-        post["queryBytes"] > 2048 for post in posts
-    ):
-        raise AssertionError("wrong Assistant POST count or UTF-8 byte budget")
-    if (
-        step.get("responseForms")
-        and posts[0].get("responseForm") not in step["responseForms"]
-    ):
-        raise AssertionError("unexpected platform response form")
+    posts = verify_wire(step, trace, model, lab.namespace)
     if step.get("oracle") in ("httpsWafBlock", "priorEvent"):
         return verify_event(
             lab,
@@ -598,7 +635,6 @@ def verify(
             trace,
             posts,
             prior if step["oracle"] == "priorEvent" else None,
-            prompt,
         )
     if step.get("oracle") == "directFilter" and posts[0].get("queryHash") != digest(
         prompt
@@ -712,7 +748,7 @@ def execute_case(
             25,
             "model or context not visible in startup banner",
         )
-        prior = None
+        prior: str | None = None
         for number, declared in enumerate(case["steps"], 1):
             prompt = declared["prompt"].format_map(inputs)
             step = {
@@ -768,19 +804,17 @@ def execute_case(
                 actual = turn(journal(sessions)[offset:], prompt)
                 if len(actual) != 1:
                     raise AssertionError("expected exactly one logical outcome")
-                previous = prior
                 prior = verify(
-                    step, actual[0], prompt, lab, args.model, args.phase, previous
+                    step, actual[0], prompt, lab, args.model, args.phase, prior
                 )
                 results.append({**expected, "verdict": "PASS", **receipt(actual)})
             except (AssertionError, UnavailableError) as error:
-                outcomes = turn(journal(sessions)[offset:], prompt)
                 results.append(
                     {
                         **expected,
                         "verdict": "FAIL",
                         "reason": str(error),
-                        **receipt(outcomes),
+                        **receipt(turn(journal(sessions)[offset:], prompt)),
                     }
                 )
                 break
@@ -799,7 +833,10 @@ def main() -> int:
     parser.add_argument(
         "--legacy-profile-executable",
         type=Path,
-        help="Use a previously verified installation to read the lab profile and seed a temporary local profile for the candidate.",
+        help=(
+            "Use a verified legacy installation to seed a temporary local lab profile "
+            "for the candidate."
+        ),
     )
     parser.add_argument("--context", required=True)
     parser.add_argument("--tenant", required=True)
