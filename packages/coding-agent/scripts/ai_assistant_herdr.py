@@ -1,5 +1,5 @@
 # CLI diagnostics and subprocesses are intentional. The caller selects the installed binary.
-# ruff: noqa: D101, D102, D103, D107, EM101, EM102, S603, S607, T201, TRY003
+# ruff: noqa: D102, D107, EM101, EM102, S603, S607, T201, TRY003
 """Run the Assistant prompt matrix against an installed xcsh via its Herdr TUI."""
 
 from __future__ import annotations
@@ -15,9 +15,10 @@ import tempfile
 import threading
 import time
 from contextlib import suppress
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -34,6 +35,7 @@ ANSWERS = {
 
 
 def response_for(fixture: str) -> tuple[int, bytes]:
+    """Return the synthetic HTTP response selected for this step."""
     if fixture in ANSWERS:
         form, summary = ANSWERS[fixture]
         return 200, json.dumps(
@@ -68,6 +70,8 @@ def response_for(fixture: str) -> tuple[int, bytes]:
 
 
 class FixtureServer(ThreadingHTTPServer):
+    """Record requests independently of the terminal and session journal."""
+
     daemon_threads = True
 
     def __init__(self, root: Path) -> None:
@@ -109,10 +113,13 @@ class FixtureServer(ThreadingHTTPServer):
 
 
 class FixtureHandler(BaseHTTPRequestHandler):
+    """Serve the loopback-only HTTPS fixture."""
+
     def log_message(self, *_args: object) -> None:
         pass
 
     def reply(self, status: int, payload: bytes) -> None:
+        """Return JSON or the bytes specified by a malformed-response fixture."""
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(payload)))
@@ -121,22 +128,25 @@ class FixtureHandler(BaseHTTPRequestHandler):
         with suppress(OSError):
             self.wfile.write(payload)
 
-    def do_GET(self) -> None:
+    def do_GET(self) -> None:  # pylint: disable=invalid-name
+        """Serve the synthetic namespace inventory used during activation."""
         names = [
             {"name": name, "metadata": {"name": name}}
             for name in ("example-lab", "example-other-lab")
         ]
         self.reply(200, json.dumps({"items": names}).encode())
 
-    def do_POST(self) -> None:
+    def do_POST(self) -> None:  # pylint: disable=invalid-name
+        """Record the actual request before sending the selected response."""
         length = int(self.headers.get("Content-Length", "0"))
         if length < 1 or length > 64 * 1024:
             self.reply(400, b"{}")
             return
         body = json.loads(self.rfile.read(length))
-        with self.server.lock:
-            self.server.posts.append((self.path, body))
-            fixture = self.server.fixture
+        server = cast("FixtureServer", self.server)
+        with server.lock:
+            server.posts.append((self.path, body))
+            fixture = server.fixture
         if fixture == "transport":
             self.close_connection = True
             return
@@ -147,6 +157,7 @@ class FixtureHandler(BaseHTTPRequestHandler):
 
 
 def herdr(*args: str) -> str:
+    """Send an action to the caller's existing Herdr server."""
     result = subprocess.run(
         ["herdr", *args], capture_output=True, text=True, timeout=10, check=False
     )
@@ -162,10 +173,12 @@ def herdr(*args: str) -> str:
 
 
 def screen(pane: str) -> str:
+    """Read only the visible part of the dedicated case pane."""
     return herdr("pane", "read", pane, "--source", "visible", "--lines", "60")
 
 
 def transcript(root: Path) -> list[dict]:
+    """Count persisted Assistant messages independently of screen redraws."""
     entries = []
     for journal in root.rglob("*.jsonl"):
         for line in journal.read_text(encoding="utf-8").splitlines():
@@ -184,6 +197,7 @@ def transcript(root: Path) -> list[dict]:
 def wait_for(
     predicate: Callable[[], bool | str | None], seconds: float, label: str
 ) -> str | bool:
+    """Wait for a bounded observable condition."""
     until = time.monotonic() + seconds
     while time.monotonic() < until:
         result = predicate()
@@ -194,12 +208,14 @@ def wait_for(
 
 
 def visible_text(text: str) -> str:
+    """Normalize whitespace introduced by wrapping."""
     return " ".join(text.split())
 
 
-def run_case(
+def launch_case(
     pane: str, executable: Path, root: Path, fixture: FixtureServer, case: dict
-) -> None:
+) -> Path:
+    """Launch the installed executable with isolated fixture configuration."""
     case_root = root / case["name"]
     config = case_root / "config"
     contexts = config / "xcsh/contexts"
@@ -244,6 +260,20 @@ def run_case(
         encoding="utf-8",
     )
     herdr("pane", "run", pane, f"/bin/sh {shlex.quote(str(launch))}")
+    return sessions
+
+
+def has_new_post(fixture: FixtureServer, first_post: int) -> bool:
+    """Check that the fixture has received the active POST."""
+    with fixture.lock:
+        return len(fixture.posts) > first_post
+
+
+def run_case(  # pylint: disable=too-many-locals
+    pane: str, executable: Path, root: Path, fixture: FixtureServer, case: dict
+) -> None:
+    """Match each submitted turn against both independent evidence sources."""
+    sessions = launch_case(pane, executable, root, fixture, case)
     wait_for(
         lambda: any(
             marker in screen(pane)
@@ -260,7 +290,7 @@ def run_case(
         herdr("pane", "run", pane, step["prompt"])
         if control := step.get("afterPost"):
             wait_for(
-                lambda first_post=first_post: len(fixture.posts) > first_post,
+                partial(has_new_post, fixture, first_post),
                 8,
                 "fixture did not receive the pending POST",
             )
@@ -317,12 +347,14 @@ def run_case(
         if step["route"] == "details" and required.endswith("details"):
             herdr("pane", "send-keys", pane, "esc")
         print(
-            f"PASS {case['name']} / {step['route']} / {step['postCount']} POST / {step['state']} / {required}",
+            f"PASS {case['name']} / {step['route']} / {step['postCount']} POST "
+            f"/ {step['state']} / {required}",
             flush=True,
         )
 
 
-def main() -> int:
+def main() -> int:  # pylint: disable=too-many-locals
+    """Run the selected matrix cases and release all temporary state."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--executable", required=True, type=Path)
     parser.add_argument(
