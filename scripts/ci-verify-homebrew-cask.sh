@@ -281,7 +281,9 @@ verify_current_install fresh
 
 # Exercise a real immutable-baseline upgrade after the independent fresh-install gate.
 brew uninstall --cask "$cask"
-curl --proto '=https' --tlsv1.2 -fsSLo "$baseline_archive" \
+echo "Downloading immutable upgrade baseline v${baseline_version} (${RELEASE_ARCH})"
+curl --proto '=https' --tlsv1.2 --retry 2 --retry-all-errors --retry-max-time 120 --max-time 120 \
+  -fsSLo "$baseline_archive" \
   "https://github.com/f5-sales-demo/xcsh/releases/download/v${baseline_version}/xcsh-darwin-${RELEASE_ARCH}.zip"
 baseline_sha=$(sha256 "$baseline_archive")
 BASELINE_VERSION="$baseline_version" \

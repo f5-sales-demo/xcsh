@@ -35,12 +35,11 @@ class TerminalScreenTest(unittest.TestCase):
             "Available profiles include 127:example-old\n"
             "+- model and editor status -----------+"
         )
-        self.assertFalse(terminal.has_context_indicator())
+        assert not terminal.has_context_indicator()
         terminal.screen.text.return_value = (
-            "No active context\n"
-            "+- model status -----< 127:example-old >-+"
+            "No active context\n+- model status -----< 127:example-old >-+"
         )
-        self.assertTrue(terminal.has_context_indicator())
+        assert terminal.has_context_indicator()
 
 
 @contextmanager
