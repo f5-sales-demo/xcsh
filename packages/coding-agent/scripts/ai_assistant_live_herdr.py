@@ -14,6 +14,7 @@ import shlex
 import subprocess
 import tempfile
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -48,10 +49,17 @@ class NoRedirect(HTTPRedirectHandler):
         """Reject redirect responses."""
 
 
-def run_cli(executable: Path, *args: str) -> str:
+def run_cli(
+    executable: Path,
+    *args: str,
+    cwd: Path | None = None,
+    input_text: str | None = None,
+) -> str:
     """Read CLI output privately and report failures without subprocess payloads."""
     result = subprocess.run(
         [str(executable), *args],
+        cwd=cwd,
+        input=input_text,
         capture_output=True,
         text=True,
         timeout=35,
@@ -137,6 +145,60 @@ class Lab:
                 and RESOURCE.fullmatch(entry.get("name", ""))
             }
         )
+
+    def seed_local_profile(self, executable: Path, root: Path) -> str:
+        """Create the same scoped lab profile privately for an immutable-ID candidate."""
+        result = json.loads(
+            run_cli(
+                executable,
+                "context",
+                "create",
+                self._origin,
+                "--source=local",
+                f"--namespace={self.namespace}",
+                "--token-stdin",
+                "--json",
+                cwd=root,
+                input_text=self._token + "\n",
+            )
+        )
+        selector = result.get("selector")
+        if not result.get("saved") or not isinstance(selector, str):
+            raise AssertionError(
+                "candidate could not save its isolated local lab profile"
+            )
+        status = json.loads(
+            run_cli(
+                executable,
+                "context",
+                "validate",
+                selector,
+                "--source=local",
+                "--json",
+                cwd=root,
+            )
+        )
+        show = json.loads(
+            run_cli(
+                executable,
+                "context",
+                "show",
+                selector,
+                "--source=local",
+                "--json",
+                cwd=root,
+            )
+        )["context"]
+        if (
+            status.get("status") != "connected"
+            or status.get("httpStatus") != 200
+            or show.get("apiUrl", "").rstrip("/") != self._origin
+            or show.get("defaultNamespace") != self.namespace
+        ):
+            raise AssertionError(
+                "candidate's isolated profile did not verify the requested XC scope"
+            )
+        return selector
 
     def details(self, resource: str, name: str) -> dict:
         """Retrieve and scope-check configuration."""
@@ -540,6 +602,41 @@ def verify(
     return None
 
 
+def receipt(outcomes: list[dict]) -> dict:
+    """Retain request shapes and counts without keeping the session payloads."""
+    outcome = outcomes[0] if len(outcomes) == 1 else {}
+    details = outcome.get("details", {})
+    trace = details.get("trace", {})
+    requests = Counter(
+        (
+            r["method"],
+            r["path"],
+            r.get("status"),
+            r.get("responseForm"),
+            r.get("queryBytes"),
+        )
+        for r in trace.get("requests", [])
+    )
+    return {
+        "logicalOutcomes": len(outcomes),
+        "admitted": trace.get("route"),
+        "operation": trace.get("operation"),
+        "choices": trace.get("choices"),
+        "assistantError": details.get("failed"),
+        "requests": [
+            {
+                "method": method,
+                "path": path,
+                "status": status,
+                "form": form,
+                "queryBytes": size,
+                "count": count,
+            }
+            for (method, path, status, form, size), count in requests.items()
+        ],
+    }
+
+
 def execute_case(
     case: dict, root: Path, args: argparse.Namespace, lab: Lab, inputs: dict
 ) -> list[dict]:
@@ -567,7 +664,7 @@ def execute_case(
             "--direction",
             "down",
             "--cwd",
-            str(directory),
+            str(root if args.legacy_profile_executable else directory),
             "--no-focus",
             "--env",
             f"ZDOTDIR={root}",
@@ -582,7 +679,7 @@ def execute_case(
         )
         command = [
             str(args.executable),
-            f"--context={args.context}",
+            f"--context={args.session_context}",
             f"--model={args.model}",
             f"--session-dir={sessions}",
             "--no-extensions",
@@ -591,6 +688,8 @@ def execute_case(
             "--no-memories",
             "--no-title",
         ]
+        if args.legacy_profile_executable:
+            command.append("--context-source=local")
         herdr("pane", "run", pane, shlex.join(command))
         wait_for(
             lambda: all(
@@ -665,26 +764,17 @@ def execute_case(
                 prior = verify(
                     step, actual[0], prompt, lab, args.model, args.phase, previous
                 )
-                wire = actual[0].get("details", {}).get("trace", {})
+                results.append({**expected, "verdict": "PASS", **receipt(actual)})
+            except (AssertionError, UnavailableError) as error:
+                outcomes = turn(journal(sessions)[offset:], prompt)
                 results.append(
                     {
                         **expected,
-                        "verdict": "PASS",
-                        "operation": wire.get("operation"),
-                        "requests": [
-                            {
-                                "method": r["method"],
-                                "path": r["path"],
-                                "status": r.get("status"),
-                                "form": r.get("responseForm"),
-                                "queryBytes": r.get("queryBytes"),
-                            }
-                            for r in wire.get("requests", [])
-                        ],
+                        "verdict": "FAIL",
+                        "reason": str(error),
+                        **receipt(outcomes),
                     }
                 )
-            except (AssertionError, UnavailableError) as error:
-                results.append({**expected, "verdict": "FAIL", "reason": str(error)})
                 break
     except AssertionError as error:
         results.append({"case": case["name"], "verdict": "FAIL", "reason": str(error)})
@@ -698,6 +788,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--executable", required=True, type=Path)
     parser.add_argument("--sha256", required=True)
+    parser.add_argument(
+        "--legacy-profile-executable",
+        type=Path,
+        help="Use a previously verified installation to read the lab profile and seed a temporary local profile for the candidate.",
+    )
     parser.add_argument("--context", required=True)
     parser.add_argument("--tenant", required=True)
     parser.add_argument("--namespace", required=True)
@@ -738,7 +833,8 @@ def main() -> int:
     ]
     if not cases:
         parser.error("No cases match the selected phase.")
-    lab = Lab(args.executable, args.context, args.tenant, args.namespace)
+    profile_executable = args.legacy_profile_executable or args.executable
+    lab = Lab(profile_executable, args.context, args.tenant, args.namespace)
     inputs, comparison = lab.prerequisites()
     print(
         json.dumps(
@@ -756,6 +852,11 @@ def main() -> int:
     counts = {"PASS": 0, "FAIL": 0, "UNAVAILABLE": 0}
     with tempfile.TemporaryDirectory(prefix="xcsh-live-assistant-herdr-") as directory:
         root = Path(directory)
+        args.session_context = (
+            lab.seed_local_profile(args.executable, root)
+            if args.legacy_profile_executable
+            else args.context
+        )
         (root / ".zshrc").write_text(
             "print -r -- XCSH_LIVE_ASSISTANT_SHELL_READY\n", encoding="utf-8"
         )
