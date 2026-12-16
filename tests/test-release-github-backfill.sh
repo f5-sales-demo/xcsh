@@ -160,13 +160,20 @@ file_sha256() {
 }
 
 lock_state() {
+  local lock_deadline=$((SECONDS + 10))
   while ! mkdir "$state/lock" 2>/dev/null; do
-    /bin/sleep 0.002
+    if [ "$SECONDS" -ge "$lock_deadline" ]; then
+      echo "Timed out acquiring the fake upload state lock" >&2
+      exit 1
+    fi
+    /bin/sleep 0.01
   done
+  trap 'rmdir "$state/lock"' EXIT
 }
 
 unlock_state() {
   rmdir "$state/lock"
+  trap - EXIT
 }
 
 asset_json() {
