@@ -101,7 +101,7 @@ test("the tool reuses one catalog and inventory while reporting distinct per-CVE
 	];
 	const inventory: Record<string, unknown> = {
 		"/api/waf/attack-signatures": { version: "current", attack_signatures: signatures },
-		[`${ns}http_loadbalancers`]: { items: [{ name: "shop" }] },
+		[`${ns}http_loadbalancers`]: { items: [{ name: "shop" }, { name: "other-app" }] },
 		[`${ns}cdn_loadbalancers`]: { items: [] },
 		[`${ns}virtual_hosts`]: { items: [] },
 		[`${ns}http_loadbalancers/shop`]: { spec: { app_firewall: { name: "waf", namespace: "shared" } } },
@@ -159,6 +159,34 @@ test("the tool reuses one catalog and inventory while reporting distinct per-CVE
 		seen.length = 0;
 		await tool.execute("exact", { query: id });
 		expect(seen).toEqual(["/api/waf/attack-signatures?known_version=current"]);
+		const full = (await tool.execute("namespace", { query: id, coverage: true })).details!;
+		expect(full.coverage?.rows.map(row => row.name)).toEqual(["shop", "other-app"]);
+		const filtered = (
+			await tool.execute("filtered", {
+				query: id,
+				coverage: true,
+				application: "http_loadbalancers/shop",
+			})
+		).details!;
+		expect(filtered.coverage?.rows).toEqual(full.coverage!.rows.filter(row => row.name === "shop"));
+		expect(filtered.coverage?.scope).toMatchObject({
+			namespace: "demo",
+			application: "http_loadbalancers/shop",
+			namespaceTotal: 2,
+		});
+		const filteredView = JSON.stringify(signatureView(filtered, false));
+		expect(filteredView).toContain("Application scope: http_loadbalancers/shop");
+		expect(filteredView).toContain("Namespace demo · 2 applications");
+		expect(filteredView).not.toContain("other-app");
+		const filteredResearch = (
+			await tool.execute("filtered-research", {
+				query: "River Server",
+				coverage: true,
+				application: "shop",
+			})
+		).details!;
+		expect(filteredResearch.candidates?.map(candidate => candidate.coverage?.scope?.namespaceTotal)).toEqual([2, 2]);
+		expect(filteredResearch.candidates?.every(candidate => candidate.coverage?.rows.length === 1)).toBe(true);
 		const report = {
 			...result.details!,
 			candidates: [
@@ -167,7 +195,7 @@ test("the tool reuses one catalog and inventory while reporting distinct per-CVE
 				{ ...candidates[1]!, id: "CVE-2025-12004" },
 			],
 		};
-		expect(JSON.stringify(signatureView(report, false))).not.toContain("CVE-2025-12004");
+		expect(JSON.stringify(signatureView(report, false))).toContain("CVE-2025-12004");
 		expect(JSON.stringify(signatureView(report, true))).toContain("CVE-2025-12004");
 	} finally {
 		requests.mockRestore();

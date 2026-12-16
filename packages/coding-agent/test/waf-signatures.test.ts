@@ -245,20 +245,28 @@ test("resolve standalone virtual-host routes, inherited settings and all-signatu
 	expect(report.rows[0]?.evidence.join(" ")).toContain("excluded by WAF rule");
 });
 
-test("show full IDs at narrow widths and reveal details on expansion", async () => {
+test("show each signature's metadata, description and references before expansion", async () => {
 	await initTheme();
-	const report = { summary: "2 matching signatures", notes: [], show: false, signatures: [first, second] };
+	const signatures = [
+		{ ...first, description: "First signature description." },
+		{ ...second, description: "Second signature description." },
+	];
+	const report = { summary: "2 matching signatures", notes: [], show: false, signatures };
 	const component = (expanded: boolean) => new PluginViewComponent(() => signatureView(report, expanded), expanded);
-	for (const width of [40, 72, 148]) {
+	for (const width of [40, 77, 154]) {
 		const lines = component(false).render(width);
-		expect(lines.join("\n")).toContain(first.id);
-		expect(lines.join("\n")).toContain(second.id);
-		expect(lines.join("\n")).not.toContain("Last update");
+		const text = Bun.stripANSI(lines.join("\n"));
+		for (const { id, description } of signatures) {
+			expect(text).toContain(`Description · ${id}`);
+			expect(text).toContain(`References · ${id}`);
+			expect(text).toContain(description);
+		}
+		expect(text).toContain("Last update");
+		expect(component(true).render(width)).toEqual(lines);
 	}
-	expect(component(true).render(72).join("\n")).toContain("Last update");
 	const lastPage = signatureView({ ...report, signatures: [second], totalMatches: 11 }, false);
-	expect(lastPage.sections?.[0]).toMatchObject({ kind: "table", layout: "frameless" });
-	expect(lastPage.hasHiddenDetails).toBe(true);
+	expect(lastPage.sections?.some(section => section.title === `Description · ${second.id}`)).toBe(true);
+	expect(lastPage.hasHiddenDetails).toBe(false);
 });
 
 test("restored WAF reports share the tool frame and expansion binding", async () => {
@@ -271,7 +279,12 @@ test("restored WAF reports share the tool frame and expansion binding", async ()
 		sessionManager: { getCwd: () => "/tmp" },
 	} as unknown as InteractiveModeContext);
 	const content = "Saved WAF report text";
-	const details = { summary: "2 matching signatures", notes: [], show: false, signatures: [first, second] };
+	const details = {
+		summary: "2 matching signatures",
+		notes: ["CVE Program: 2 keyword results"],
+		show: false,
+		signatures: [first, second],
+	};
 	helpers.addMessageToChat({
 		role: "custom",
 		customType: "WAF signatures",
@@ -283,10 +296,13 @@ test("restored WAF reports share the tool frame and expansion binding", async ()
 	const preview = chatContainer.render(40);
 	expect(preview.every(line => visibleWidth(line) <= 40)).toBe(true);
 	expect(Bun.stripANSI(preview.join("\n"))).toMatch(/\+-+ WAF signatures/);
-	expect(Bun.stripANSI(preview.join("\n"))).toContain(first.id);
+	expect(Bun.stripANSI(preview.join("\n"))).toContain(`Description · ${first.id}`);
+	expect(Bun.stripANSI(preview.join("\n"))).not.toContain("keyword results");
 	expect(Bun.stripANSI(preview.join("\n")).match(/for details/g)).toHaveLength(1);
 	(chatContainer.children.at(-1) as { setExpanded(expanded: boolean): void } | undefined)?.setExpanded(true);
-	expect(Bun.stripANSI(chatContainer.render(40).join("\n"))).toContain("Last update");
+	const expanded = Bun.stripANSI(chatContainer.render(40).join("\n"));
+	expect(expanded).toContain("keyword results");
+	expect(expanded.match(/Description · /g)).toHaveLength(2);
 
 	chatContainer.clear();
 	helpers.addMessageToChat({
@@ -314,7 +330,11 @@ test("WAF and XC API use the same transcript frame across themes and terminal wi
 	const described = { ...first, description, references: [source, longReference, literalReference] };
 	const details: SignatureReport = {
 		summary: "Example Server · 2 possible CVE matches",
-		notes: ["Configured web search unavailable.", "http_loadbalancers inventory is incomplete"],
+		notes: [
+			"Configured web search unavailable.",
+			"http_loadbalancers inventory is incomplete",
+			"CVE Program: 2 keyword results",
+		],
 		signatures: [described, second],
 		show: false,
 		clarification: "Which vendor advisory identifies the vulnerability?",
@@ -332,7 +352,10 @@ test("WAF and XC API use the same transcript frame across themes and terminal wi
 							name: "shop",
 							kind: "http_loadbalancer",
 							status: "Configured to block",
-							evidence: ["Policy waf", "Verified signature catalog current deployed at application site edge"],
+							evidence: [
+								"Default · Configured to block · blocking policy and selected accuracy",
+								"Verified signature catalog current deployed at application site edge",
+							],
 							verifiedSites: ["edge"],
 						},
 					],
@@ -351,7 +374,7 @@ test("WAF and XC API use the same transcript frame across themes and terminal wi
 							name: "shop",
 							kind: "http_loadbalancer",
 							status: "Monitoring or staged",
-							evidence: ["Policy waf in monitoring mode"],
+							evidence: ["Default · Monitoring or staged · WAF monitoring"],
 						},
 					],
 				},
@@ -378,7 +401,6 @@ test("WAF and XC API use the same transcript frame across themes and terminal wi
 				);
 				for (const width of [40, 70, 76, 120, 153]) {
 					const margin = `${theme.boxSharp.vertical} `;
-					const tableTop = `${margin}${theme.boxSharp.topLeft}${theme.boxSharp.horizontal}`;
 					const innerText = (line: string) => line.slice(margin.length, -theme.boxSharp.vertical.length).trimEnd();
 					setTerminalHyperlinks(false);
 					waf.setExpanded(false);
@@ -404,49 +426,35 @@ test("WAF and XC API use the same transcript frame across themes and terminal wi
 					expect(heading).toBeGreaterThan(0);
 					expect(innerText(previewRows[heading + 1]!)).toBe("Match: CVE names Example Server");
 					expect(innerText(previewRows[heading + 2]!)).toBe(`Explicit CVE reference: ${first.id}`);
-					const nextCandidate = previewRows.findIndex(line => line.startsWith(`${margin}${other} · Published`));
-					expect(
-						previewRows
-							.slice(heading + 3, nextCandidate)
-							.map(innerText)
-							.join(" "),
-					).toBe("Configured posture: 1 Configured to block");
-					expect(text.match(/Additional literal matches/g)).toHaveLength(1);
+					expect(text).toContain("Configured posture");
 					expect(text.match(/for details/g)).toHaveLength(1);
-					expect(text).not.toContain(source);
-					expect(text).not.toContain("Policy evidence");
+					expect(text).toContain("Policy reasons");
+					expect(text).toContain("Verified serving sites");
+					expect(text).toContain("Serving-site deployment");
 					expect(text).not.toContain("Original model-facing text");
+					expect(text).not.toContain("keyword results");
 					setTerminalHyperlinks(true);
-					expect(waf.render(width).join("\n")).toContain(`\x1b]8;;${source}\x07`);
+					const linked = waf.render(width).join("\n");
+					expect(linked).toContain(`\x1b]8;;${source}\x07`);
+					expect(linked).toContain(`\x1b]8;;${longReference}\x07`);
 					waf.setExpanded(true);
 					const expandedLines = waf.render(width);
-					expect(expandedLines.join("\n")).toContain(`\x1b]8;;${longReference}\x07`);
 					const expanded = Bun.stripANSI(expandedLines.join("\n"));
-					const expandedRows = expanded.split("\n");
-					const expandedDescription = expandedRows.findIndex(line => innerText(line) === "Description");
-					const expandedReferences = expandedRows.findIndex(line => innerText(line) === "References");
-					expect(expandedDescription).toBeGreaterThan(0);
-					expect(expandedReferences).toBeGreaterThan(expandedDescription);
-					expect(
-						expandedRows
-							.slice(expandedDescription + 1, expandedReferences)
-							.map(innerText)
-							.join(" "),
-					).toBe(description);
-					const tableHeadings = ["Application coverage", "Additional literal matches"];
-					const tableStarts = expandedRows
-						.map((line, index) => (tableHeadings.includes(innerText(line)) ? index + 1 : -1))
-						.filter(index => index > 0);
-					expect(tableStarts).toHaveLength(2);
-					for (const index of tableStarts) expect(expandedRows[index]!.startsWith(tableTop)).toBe(false);
+					expect(expanded).toContain("keyword results");
+					const descriptionHeading = `Description · ${first.id}`;
+					expect(expanded.split(descriptionHeading)).toHaveLength(2);
+					const descriptionRows = expanded.split("\n").map(innerText);
+					const beginning = descriptionRows.indexOf(descriptionHeading);
+					const end = descriptionRows.indexOf(`References · ${first.id}`);
+					expect(descriptionRows.slice(beginning + 1, end).join(" ")).toBe(description);
 					expect(
 						defaultFields.render(width).every(line => Bun.stripANSI(line).startsWith(`${theme.tree.vertical} `)),
 					).toBe(true);
 					expect(expandedLines.every(line => visibleWidth(line) === width)).toBe(true);
 					for (const value of [
 						"Application",
-						"Resource kind",
-						"Policy evidence",
+						"http_loadbalancer",
+						"Policy reasons",
 						"Verified serving sites",
 						"edge",
 					])
@@ -600,27 +608,60 @@ test("WAF running arguments and unavailable catalog warning use plain fields onc
 	expect(JSON.stringify(view.sections)).not.toContain("F5 catalog unavailable");
 });
 
-test("restored WAF research counts and source URLs remain distinct in expansion", () => {
-	const view = signatureView(
-		{
-			summary: "Log4j · CVE identity unverified",
-			notes: [
-				"F5 catalog v1: 3 literal matches",
-				"CVE Program: 2 keyword results",
-				"Web sources: https://example.com/a https://example.com/b",
+test("restored filtered coverage labels namespace totals and keeps read diagnostics in expansion", () => {
+	const report: SignatureReport = {
+		summary: "2 matching signatures",
+		notes: [
+			"demo · 3 applications observed (incomplete inventory) · 3 Unknown",
+			"virtual_hosts inventory incomplete: F5 read failed for /api/inventory (HTTP 403)",
+		],
+		signatures: [first, second],
+		show: true,
+		coverage: {
+			warnings: ["virtual_hosts inventory incomplete: F5 read failed for /api/inventory (HTTP 403)"],
+			rows: [
+				{
+					kind: "http_loadbalancers",
+					name: "shop",
+					status: "Unknown",
+					evidence: [
+						`Default · /api/policy · ${first.id} · Unknown · staging evidence unavailable`,
+						`Route 1 · /api/policy · ${second.id} · Unknown · staging evidence unavailable`,
+						`Route 2 · Unknown · F5 read failed for /api/route (HTTP 403)`,
+						"Deployment status unavailable: HTTP 403",
+					],
+				},
 			],
-			signatures: [],
-			show: false,
 		},
-		true,
-	);
-	expect(view.sections).toContainEqual({
-		kind: "fields",
-		title: "Search evidence",
-		layout: "plain",
-		previewFields: "all",
-		values: { "F5 catalog v1": "3 literal matches", "CVE Program": "2 keyword results" },
-	});
+	};
+	const preview = JSON.stringify(signatureView(report, false));
+	expect(preview).toContain("Application scope: shop");
+	expect(preview).toContain("Namespace demo · 3 applications observed");
+	expect(preview.match(/staging evidence unavailable/g)).toHaveLength(1);
+	expect(preview).toContain('"Serving-site deployment":"Unverified"');
+	expect(preview).not.toContain("HTTP 403");
+	expect(signatureView(report, false).hasHiddenDetails).toBe(true);
+	const expanded = JSON.stringify(signatureView(report, true));
+	expect(expanded).toContain("F5 read failed for /api/route");
+	expect(expanded).toContain("Route 1");
+	expect(expanded.match(/Description · /g)).toHaveLength(2);
+});
+
+test("restored WAF web sources are visible before search counters", () => {
+	const report = {
+		summary: "Log4j · CVE identity unverified",
+		notes: [
+			"F5 catalog v1: 3 literal matches",
+			"CVE Program: 2 keyword results",
+			"Web sources: https://example.com/a https://example.com/b",
+		],
+		signatures: [],
+		show: false,
+	};
+	const view = signatureView(report, false);
+	expect(view.hasHiddenDetails).toBe(true);
+	expect(JSON.stringify(view.sections)).not.toContain("keyword results");
+	expect(JSON.stringify(signatureView(report, true).sections)).toContain("2 keyword results");
 	const sources = view.sections?.find(section => section.kind === "list" && section.title === "Web sources");
 	expect(sources?.kind).toBe("list");
 	if (sources?.kind === "list") {
