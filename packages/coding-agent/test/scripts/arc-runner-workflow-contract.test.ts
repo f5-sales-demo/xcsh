@@ -294,7 +294,7 @@ test("Docker consumers use the container pool and every trust gate is socketless
 	expect(dockerConsumers).toContain(".github/workflows/arc-compatibility.yml:container");
 });
 
-test("repository-specific managed callers use the socketless ARC route", async () => {
+test("managed callers use socketless ARC except for the GitHub-hosted linked-issue check", async () => {
 	const expectedJobs: Record<string, string[]> = {
 		"auto-merge.yml": ["require-token"],
 		"semgrep.yml": ["semgrep"],
@@ -313,7 +313,7 @@ test("repository-specific managed callers use the socketless ARC route", async (
 		for (const jobId of jobIds) {
 			const expectedRoute =
 				workflowName === "super-linter.yml"
-					? `\${{ github.repository == 'f5-sales-demo/xcsh' && 'xcsh-socketless' || 'managed-socketless' }}`
+					? `\${{ github.repository == 'f5-sales-demo/xcsh' && 'ubuntu-latest' || 'managed-socketless' }}`
 					: "xcsh-socketless";
 			expect(document.jobs?.[jobId]?.["runs-on"], `${workflowName}:${jobId}`).toBe(expectedRoute);
 		}
