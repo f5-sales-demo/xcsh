@@ -6370,17 +6370,24 @@
         "kind": "subcommand",
         "parent": "/signatures"
       },
-      "status": "required",
-      "adapter": null,
-      "reviewPolicy": null,
-      "states": [],
-      "tests": [],
+      "status": "in-progress",
+      "adapter": "Bound waf_signatures exact request evidence report",
+      "reviewPolicy": "Read-only security-event lookup in the active context with an explicit UTC interval.",
+      "states": [
+        "observed",
+        "missing",
+        "ambiguous",
+        "unavailable"
+      ],
+      "tests": [
+        "test/waf-evidence.test.ts"
+      ],
       "persistence": [],
       "captures": [],
       "visualVerdicts": [],
       "fingerprint": null,
       "notes": [
-        "Unverified. Source discovery is not implementation or acceptance evidence."
+        "Synthetic signed execution covered the exact join and primary findings. Live fixture enforcement remains unverified. Private telemetry captures are excluded."
       ]
     },
     {
