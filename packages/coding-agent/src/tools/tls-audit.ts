@@ -2,7 +2,7 @@ import type { AgentTool, AgentToolResult, PluginView } from "@f5-sales-demo/pi-a
 import { formatDiff, ResourceClient } from "@f5-sales-demo/pi-resource-management";
 import { SingleAttemptTransport } from "@f5-sales-demo/xcsh-f5-core";
 import { type Static, Type } from "@sinclair/typebox";
-import { captureContextExecution } from "../services/context-execution";
+import { captureXcshToolExecution } from "../services/context-execution";
 import {
 	auditEndpoint,
 	classifyLive,
@@ -19,6 +19,7 @@ import {
 	tlsListenerSelectionQuestion,
 } from "../services/tls-audit-target";
 import { assertDelegatedRequest } from "../services/xcsh-delegated-access";
+import { formatXcshRequestScope, xcshDisplayPath, xcshRequestScope } from "../services/xcsh-request-scope";
 import type { ToolSession } from "./index";
 
 export const TLS_AUDIT_NAME = "tls_audit";
@@ -93,6 +94,23 @@ function findingText(finding: TlsFinding): string {
 export function tlsAuditView(report: TlsAuditReport, expanded: boolean): PluginView {
 	const { headline, rows } = summarizeTlsAudit(report, expanded);
 	const sections: Section[] = rows.map(row => fields(row));
+	if (report.configurationScope) {
+		const status = report.configurationRequests?.[0]?.status;
+		sections.unshift(
+			fields({
+				Scope: formatXcshRequestScope(report.configurationScope),
+				"Load balancer read": status ? `HTTP ${status}` : "No HTTP response",
+			}),
+		);
+	}
+	if (expanded && report.configurationRequests?.length)
+		sections.push({
+			kind: "list",
+			title: "Configuration requests",
+			items: report.configurationRequests.map(
+				({ path, status }) => `${path} · ${status ? `HTTP ${status}` : "No HTTP response"}`,
+			),
+		});
 	if (report.findings.length) {
 		sections.push({
 			kind: "list",
@@ -295,7 +313,8 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 		args: Static<typeof schema>,
 		signal?: AbortSignal,
 	): Promise<AgentToolResult<TlsAuditReport>> {
-		const { environment, delegatedTenant } = captureContextExecution(this.session.settings);
+		const execution = captureXcshToolExecution(this.session.settings);
+		const { environment, delegatedTenant } = execution;
 		// Some providers fill omitted optional string arguments with an empty string.
 		const endpointValue = args.endpoint?.trim();
 		const originValue = args.originEndpoint?.trim();
@@ -365,15 +384,28 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 					schemaVersion: "unavailable",
 				};
 			}
+			const configPath = `/api/config/namespaces/${namespace}/http_loadbalancers/${loadBalancer}`;
+			report.configurationScope = xcshRequestScope(execution, [configPath]);
+			const requests: NonNullable<TlsAuditReport["configurationRequests"]> = [];
+			report.configurationRequests = requests;
+			const transport = new SingleAttemptTransport(
+				apiToken,
+				active,
+				delegatedTenant ? url => assertDelegatedRequest(apiUrl, url) : undefined,
+			);
 			const client = new ResourceClient({
 				apiUrl,
 				apiToken,
 				namespace,
-				transport: new SingleAttemptTransport(
-					apiToken,
-					active,
-					delegatedTenant ? url => assertDelegatedRequest(apiUrl, url) : undefined,
-				),
+				transport: {
+					async request(request) {
+						const evidence: (typeof requests)[number] = { path: xcshDisplayPath(new URL(request.url).pathname) };
+						requests.push(evidence);
+						const response = await transport.request(request);
+						evidence.status = response.httpStatus;
+						return response;
+					},
+				},
 			});
 			return readAuditConfiguration(client, namespace, loadBalancer, active);
 		};
@@ -440,12 +472,21 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 			};
 		report.findings.sort((left, right) => severityRank[left.severity] - severityRank[right.severity]);
 		const { headline, rows } = summarizeTlsAudit(report, true);
+		const configurationStatus = report.configurationRequests?.[0]?.status;
 		return {
 			content: [
 				{
 					type: "text",
 					text: [
 						headline,
+						...(report.configurationScope
+							? [
+									formatXcshRequestScope(report.configurationScope),
+									configurationStatus
+										? `Load balancer read · HTTP ${configurationStatus}`
+										: "Load balancer read · No HTTP response",
+								]
+							: []),
 						...rows.flatMap(values => Object.entries(values).map(([label, status]) => `${label} · ${status}`)),
 						...report.findings.slice(0, 10).map(findingText),
 						...(configuration?.gaps ?? []),

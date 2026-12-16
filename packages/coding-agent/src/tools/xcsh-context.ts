@@ -9,6 +9,7 @@ import { type Static, Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import template from "../prompts/tools/xcsh-context.md" with { type: "text" };
 import { isRemoteAsk } from "../sandbox/remote-permissions";
+import { recordConversationalContextSelection } from "../services/context-execution";
 import { ContextError, ContextService } from "../services/xcsh-context";
 import type { ToolSession } from "./index";
 
@@ -74,12 +75,16 @@ export class XcshContextTool implements AgentTool<typeof schema> {
 					if (choice !== "Allow once") throw new ContextError("Context selection declined");
 				}
 				await service.activate(target.name, { revision: target.revision, beforeCommit: guard });
-				await service.validateToken({ timeoutMs: 5000 });
+				const generation = service.getStatus().activationGeneration;
+				const validation = await service.validateToken({ timeoutMs: 5000 });
 				if (signal?.aborted)
 					throw new ContextError("Context selection cancelled after activation; inspect status before continuing");
-				if (service.getStatus().activeContextName !== target.name) {
+				const selection = service.getStatus();
+				if (selection.activeContextName !== target.name || selection.activationGeneration !== generation) {
 					throw new ContextError("Context changed during validation; inspect status before querying resources");
 				}
+				if (validation.status === "connected" && selection.authStatus === "connected")
+					recordConversationalContextSelection(this.session.settings);
 			}
 			const status = service.getStatus();
 			return { content: [{ type: "text", text: JSON.stringify(status) }], details: status };

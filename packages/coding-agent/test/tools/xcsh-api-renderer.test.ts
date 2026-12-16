@@ -1,5 +1,5 @@
-import { describe, expect, it } from "bun:test";
-import { getThemeByName } from "../../src/modes/theme/theme";
+import { beforeAll, describe, expect, it } from "bun:test";
+import { getThemeByName, initTheme } from "../../src/modes/theme/theme";
 import { xcshApiToolRenderer } from "../../src/tools/xcsh-api-renderer";
 
 function stripAnsi(str: string): string {
@@ -7,6 +7,70 @@ function stripAnsi(str: string): string {
 }
 
 describe("xcshApiToolRenderer.renderResult", () => {
+	beforeAll(async () => {
+		await initTheme();
+	});
+
+	it("keeps tenant-wide settings and false and zero values visible at narrow and wide widths", async () => {
+		const theme = (await getThemeByName("xcsh-dark"))!;
+		const path = "/api/web/namespaces/system/tenant/settings";
+		const result = {
+			content: [
+				{
+					type: "text",
+					text: '200 OK\n\n{"sso_enabled":false,"otp_enabled":true,"max_credentials_expiry":{"seconds":0},"state":"ready"}',
+				},
+			],
+			details: {
+				status: 200,
+				url: `https://example.test${path}`,
+				method: "GET",
+				requestId: "fixture",
+				resolvedPath: path,
+				scope: { tenant: "delegate", namespaces: [], tenantWide: true },
+			},
+		};
+		for (const width of [76, 150]) {
+			for (const expanded of [false, true]) {
+				const card = xcshApiToolRenderer.renderResult(result, { expanded, isPartial: false }, theme);
+				const rendered = stripAnsi(card.render(width).join("\n"));
+				expect(rendered).toContain("Tenant delegate · Tenant-wide");
+				expect(rendered).toContain("sso_enabled: false");
+				expect(rendered).toContain("scim_enabled: Absent");
+				expect(rendered).toContain('"seconds":0');
+				expect(rendered.includes('state: "ready"')).toBe(expanded);
+				expect(rendered.match(/sso_enabled/g)).toHaveLength(1);
+			}
+		}
+	});
+
+	it("shows the admitted context on collapsed and expanded partial batch results", async () => {
+		const theme = await getThemeByName("xcsh-dark");
+		const result = {
+			content: [{ type: "text", text: "Inventory result" }],
+			details: {
+				status: 207,
+				method: "GET",
+				url: "https://example.test",
+				requestId: "test",
+				durationMs: 1,
+				contextName: "tenant-b",
+				batchTenant: "managed-b",
+				batchNamespace: "shared",
+				batchSize: 2,
+				batchSuccessCount: 1,
+				batchTotalItems: 4,
+			},
+		};
+		for (const expanded of [false, true]) {
+			const component = xcshApiToolRenderer.renderResult(result, { expanded, isPartial: false }, theme!);
+			const rendered = stripAnsi(component.render(76).join("\n"));
+			expect(rendered).toContain("Context tenant-b");
+			expect(rendered).toContain("207 [1/2 ok]");
+			expect(rendered).toContain("managed-b / shared");
+		}
+	});
+
 	it("explains verified recreation and pending repair without a false update", async () => {
 		const theme = await getThemeByName("xcsh-dark");
 		for (const pending of [false, true]) {
@@ -248,6 +312,6 @@ describe("xcshApiToolRenderer.renderResult", () => {
 		expect(rendered).toContain("2 confirmed members");
 		expect(rendered).toContain("3 external-visible");
 		expect(rendered).toContain("4 unknown-scope");
-		expect(rendered).toContain("across 2 paths");
+		expect(rendered).toContain("200 [2/2 ok]");
 	});
 });

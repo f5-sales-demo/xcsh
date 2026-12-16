@@ -2145,38 +2145,63 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 	{
 		name: "ai-assistant",
 		description: "Ask the F5 XC AI Assistant in the active context",
-		inlineHint: "<question> | reset | details",
+		inlineHint: "<question> | help | reset | details",
 		allowArgs: true,
 		handle: async (command, runtime) => {
 			const { formatAIAssistantResult, getAIAssistantConversation } = await import("../services/ai-assistant");
-			const conversation = getAIAssistantConversation(runtime.ctx.sessionManager);
-			const args = command.args;
-			if (!args) {
-				runtime.ctx.editor.setText("/ai-assistant ");
-				runtime.ctx.showStatus("Enter a question for the F5 XC AI Assistant.", { dim: true });
+			const { ReportDetailsComponent } = await import("../modes/components/selector-frame");
+			const { ctx } = runtime;
+			const conversation = getAIAssistantConversation(ctx.sessionManager);
+			const args = command.args?.trim();
+			ctx.editor.setText("");
+			const showPanel = async (title: string, content: string) => {
+				await ctx.showHookCustom<void>(
+					(ui, _theme, _keys, done) =>
+						new ReportDetailsComponent(
+							title,
+							"",
+							content,
+							() => done(),
+							() => ui.terminal.rows,
+						),
+				);
+			};
+			if (args === "help") {
+				await showPanel(
+					"F5 XC AI Assistant",
+					[
+						"Capability              Required argument",
+						"XC guidance             Topic",
+						"WAAP explanation        Request or security event ID",
+						"WAAP filter             Load balancer and time window",
+						"MCN site posture        Site name",
+						"",
+						"Ask in chat or use /ai-assistant <question>.",
+						"Questions are read-only and use the active tenant and namespace.",
+						"The complete query can use up to 2,048 UTF-8 bytes.",
+						"/ai-assistant details opens the latest response.",
+						"/ai-assistant reset clears the conversation.",
+					].join("\n"),
+				);
 				return;
 			}
-			runtime.ctx.editor.setText("");
 			if (args === "reset") {
 				conversation.reset();
-				runtime.ctx.showStatus("AI Assistant conversation cleared.");
+				ctx.showStatus("AI Assistant conversation cleared.");
 				return;
 			}
 			if (args === "details") {
-				const service = await ContextService.getOrInit(undefined, runtime.ctx.sessionManager.getCwd());
+				const service = await ContextService.getOrInit(undefined, ctx.sessionManager.getCwd());
 				conversation.syncContext(service.getStatus());
-				if (!conversation.lastResult) runtime.ctx.showError("No AI Assistant response to expand.");
-				else runtime.ctx.showStatus(JSON.stringify(conversation.lastResult.detail, null, 2));
+				const result = conversation.lastResult;
+				if (result) await showPanel("F5 XC AI Assistant details", formatAIAssistantResult(result, true));
+				else ctx.showError("No AI Assistant response to expand.");
 				return;
 			}
-			try {
-				const service = await ContextService.getOrInit(undefined, runtime.ctx.sessionManager.getCwd());
-				const result = await conversation.ask(service, args);
-				if (result.isError) runtime.ctx.showError(formatAIAssistantResult(result));
-				else runtime.ctx.showStatus(formatAIAssistantResult(result));
-			} catch (error) {
-				runtime.ctx.showError(error instanceof Error ? error.message : "AI Assistant request failed.");
-			}
+			await ctx.session.promptAIAssistant(
+				args ?? "",
+				!!(runtime.submittedDraft?.attachments.length || ctx.pendingImages?.length),
+			);
 		},
 	},
 	{

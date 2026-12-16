@@ -8,6 +8,7 @@
 import type { AgentMessage, ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
 import type { AssistantMessage, ImageContent, Model } from "@f5-sales-demo/pi-ai";
 import { projectDocumentationTranscript } from "../internal-urls/public-citations";
+import { AI_ASSISTANT_TRANSCRIPT_TYPE } from "../services/ai-assistant";
 import type { AgentSession, AgentSessionEvent } from "../session/agent-session";
 import { finalAnswerText } from "../session/final-answer";
 import type { SessionHeader } from "../session/session-manager";
@@ -226,6 +227,11 @@ export async function runPrintMode(session: AgentSession, options: PrintModeOpti
 			requireNextCall();
 		}
 		await session.prompt(message, { images });
+		const submitted = session.state.messages.at(-1);
+		if (submitted?.role === "custom" && submitted.customType === AI_ASSISTANT_TRANSCRIPT_TYPE) {
+			if (options.requireToolCall && toolCalls === before) missingRequiredToolCall = true;
+			return;
+		}
 		for (let correction = 1; options.requireToolCall && toolCalls === before && correction <= 2; correction++) {
 			const last = session.state.messages.at(-1);
 			if (last?.role === "assistant" && (last.stopReason === "error" || last.stopReason === "aborted")) break;
@@ -254,12 +260,21 @@ export async function runPrintMode(session: AgentSession, options: PrintModeOpti
 	const projected = projectDocumentationTranscript(state.messages);
 	const lastMessage = projected[projected.length - 1];
 	const assistantMsg = lastMessage?.role === "assistant" ? (lastMessage as AssistantMessage) : undefined;
+	const direct =
+		lastMessage?.role === "custom" && lastMessage.customType === AI_ASSISTANT_TRANSCRIPT_TYPE
+			? lastMessage
+			: undefined;
 	const failed =
-		missingRequiredToolCall || assistantMsg?.stopReason === "error" || assistantMsg?.stopReason === "aborted";
+		missingRequiredToolCall ||
+		assistantMsg?.stopReason === "error" ||
+		assistantMsg?.stopReason === "aborted" ||
+		(direct?.details as { failed?: boolean } | undefined)?.failed === true;
 	if (missingRequiredToolCall) process.stderr.write("Model returned without the required fresh tool call\n");
 
 	// In text mode, output final response or the terminal model error.
-	if (mode === "text" && assistantMsg) {
+	if (mode === "text" && typeof direct?.content === "string") {
+		writeOutput(`${direct.content}\n`);
+	} else if (mode === "text" && assistantMsg) {
 		if (failed) {
 			if (!missingRequiredToolCall)
 				process.stderr.write(`${assistantMsg.errorMessage || `Request ${assistantMsg.stopReason}`}\n`);

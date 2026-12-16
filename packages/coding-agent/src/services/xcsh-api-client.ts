@@ -75,7 +75,11 @@ export class XCSHApiClient {
 	}
 
 	/** AI Assistant queries are POSTs with unknown replay safety. Send exactly once. */
-	async postJsonOnce(path: string, body: unknown, signal?: AbortSignal): Promise<{ status: number; body: unknown }> {
+	async postJsonOnce(
+		path: string,
+		body: unknown,
+		signal?: AbortSignal,
+	): Promise<{ status: number; body: unknown; invalidBody?: boolean }> {
 		if (!path.startsWith("/api/gen-ai/namespaces/") || !path.endsWith("/query")) {
 			throw new Error("Unsupported AI Assistant query path");
 		}
@@ -86,7 +90,7 @@ export class XCSHApiClient {
 		const url = `${this.#apiUrl}${path}`;
 		if (this.#delegatedTenant) assertDelegatedRequest(this.#apiUrl, url);
 		const response = await this.#fetch(url, {
-			...(this.#delegatedTenant ? { redirect: "error" as const } : {}),
+			redirect: "error",
 			method: "POST",
 			headers: {
 				Authorization: `APIToken ${this.#apiToken}`,
@@ -96,13 +100,35 @@ export class XCSHApiClient {
 			body: JSON.stringify(body),
 			signal: requestSignal,
 		});
-		let value: unknown;
-		try {
-			value = await response.json();
-		} catch {
-			throw new XCSHApiError("AI Assistant returned invalid JSON", "server", response.status);
+		if (!response.ok) {
+			await response.body?.cancel().catch(() => {});
+			return { status: response.status, body: null };
 		}
-		return { status: response.status, body: value };
+		const reader = response.body?.getReader();
+		if (!reader) return { status: response.status, body: null, invalidBody: true };
+		const limit = 256 * 1024;
+		const decoder = new TextDecoder();
+		let bytes = 0;
+		let text = "";
+		try {
+			for (;;) {
+				const { value, done } = await reader.read();
+				if (done) break;
+				bytes += value.byteLength;
+				if (bytes > limit) {
+					await reader.cancel().catch(() => {});
+					return { status: response.status, body: null, invalidBody: true };
+				}
+				text += decoder.decode(value, { stream: true });
+			}
+		} finally {
+			reader.releaseLock();
+		}
+		try {
+			return { status: response.status, body: JSON.parse(text + decoder.decode()) };
+		} catch {
+			return { status: response.status, body: null, invalidBody: true };
+		}
 	}
 
 	#isRetryable(status: number): boolean {

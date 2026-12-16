@@ -10,6 +10,7 @@ function createContext(opts: { hasProvider: boolean }) {
 	let editorText = "";
 	const showWarning = vi.fn();
 	const prompt = vi.fn();
+	const endAIAssistantCarryover = vi.fn();
 	const onInputCallback = vi.fn();
 	const handleBashCommand = vi.fn(async () => {});
 	const hasActiveLlmProvider = vi.fn(() => opts.hasProvider);
@@ -41,6 +42,7 @@ function createContext(opts: { hasProvider: boolean }) {
 			messages: [],
 			extensionRunner: undefined,
 			prompt,
+			endAIAssistantCarryover,
 		},
 		sessionManager: { getSessionName: () => "existing session" },
 		pendingImages: [],
@@ -60,7 +62,11 @@ function createContext(opts: { hasProvider: boolean }) {
 		updatePendingMessagesDisplay: vi.fn(),
 		updateEditorBorderColor: vi.fn(),
 	} as unknown as InteractiveModeContext;
-	return { ctx, editor, spies: { showWarning, prompt, onInputCallback, handleBashCommand, hasActiveLlmProvider } };
+	return {
+		ctx,
+		editor,
+		spies: { showWarning, endAIAssistantCarryover, prompt, onInputCallback, handleBashCommand, hasActiveLlmProvider },
+	};
 }
 
 describe("InputController LLM readiness gate", () => {
@@ -73,10 +79,24 @@ describe("InputController LLM readiness gate", () => {
 		await editor.onSubmit?.("hello there");
 
 		expect(spies.showWarning).toHaveBeenCalledTimes(1);
+		expect(spies.endAIAssistantCarryover).toHaveBeenCalledTimes(1);
 		expect(spies.onInputCallback).not.toHaveBeenCalled();
 		expect(spies.prompt).not.toHaveBeenCalled();
 		// Input is preserved so the user doesn't lose their message.
 		expect(editor.getText()).toBe("hello there");
+	});
+
+	it("allows original Assistant questions even when no model provider is configured", async () => {
+		const { ctx, editor, spies } = createContext({ hasProvider: false });
+		const emitInput = vi.fn();
+		Object.assign(ctx.session, { extensionRunner: { hasHandlers: () => true, emitInput } });
+		new InputController(ctx).setupEditorSubmitHandler();
+
+		await editor.onSubmit?.("How do I investigate HTTP request logs?");
+
+		expect(spies.onInputCallback).toHaveBeenCalledTimes(1);
+		expect(spies.showWarning).not.toHaveBeenCalled();
+		expect(emitInput).not.toHaveBeenCalled();
 	});
 
 	it("allows natural-language input when a provider is configured", async () => {
@@ -161,7 +181,6 @@ it.each([
 	["/context PASSWORD=synthetic", "/context env set KEY=VALUE"],
 	["/context env PASSWORD=synthetic", "/context env set KEY=VALUE"],
 	["/context demo", "/context activate NAME [--source local|global]"],
-	["/context -", "/context activate -"],
 	["/export --copy", "/dump"],
 	["/export clipboard", "/dump"],
 	["/export copy", "/dump"],
@@ -184,6 +203,21 @@ it.each([
 	expect(spies.prompt).not.toHaveBeenCalled();
 	expect(recordSlashCommand).not.toHaveBeenCalled();
 	expect(editor.addToHistory).not.toHaveBeenCalled();
+});
+
+it("dispatches the previous-context shortcut locally without a provider", async () => {
+	const { ContextCommandController } = await import("../src/modes/controllers/context-command-controller");
+	const handle = vi.spyOn(ContextCommandController.prototype, "handle").mockResolvedValue(undefined);
+	try {
+		const { ctx, editor, spies } = createContext({ hasProvider: false });
+		new InputController(ctx).setupEditorSubmitHandler();
+		await editor.onSubmit?.("/context -");
+		expect(handle).toHaveBeenCalledWith(expect.objectContaining({ name: "context", args: "-" }));
+		expect(spies.showWarning).not.toHaveBeenCalled();
+		expect(spies.prompt).not.toHaveBeenCalled();
+	} finally {
+		handle.mockRestore();
+	}
 });
 
 it("records the canonical command name once when opening a picker", async () => {

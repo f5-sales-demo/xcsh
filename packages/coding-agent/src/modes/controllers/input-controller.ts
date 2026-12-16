@@ -16,6 +16,7 @@ import { theme } from "../../modes/theme/theme";
 import type { InteractiveModeContext, SubmittedUserInput } from "../../modes/types";
 import { reviewClipboardAction } from "../../modes/utils/clipboard-action";
 import { appInterruptHint } from "../../modes/utils/keybinding-matchers";
+import { admitAIAssistantQuestion } from "../../services/ai-assistant-admission";
 import { parseSignatureIntent } from "../../services/waf-signatures";
 import type { AgentSessionEvent } from "../../session/agent-session";
 import { SKILL_PROMPT_MESSAGE_TYPE, type SkillPromptDetails } from "../../session/messages";
@@ -309,6 +310,8 @@ export class InputController {
 			try {
 				if (snapshot && this.ctx.imageDraft) originalDraft = this.ctx.imageDraft.snapshot(snapshot);
 				text = text.trim();
+				const userTaskText = text;
+				const assistantInput = admitAIAssistantQuestion(userTaskText).kind !== "other";
 				const media = [...this.#mediaDraft].filter(
 					([label, draft]) => draft.owner === submittedSession && text.includes(label),
 				);
@@ -373,7 +376,7 @@ export class InputController {
 				let inputImages =
 					prepared?.images ?? (this.ctx.pendingImages.length > 0 ? [...this.ctx.pendingImages] : undefined);
 
-				if (runner?.hasHandlers("input")) {
+				if (!assistantInput && runner?.hasHandlers("input")) {
 					const result = await runner.emitInput(text, inputImages, "interactive");
 					if (result?.handled) {
 						if (!originalDraft) this.ctx.editor.setText("");
@@ -486,7 +489,8 @@ export class InputController {
 				// cannot be processed. Slash/skill/bash/python commands are handled and
 				// returned above, so only genuine natural language reaches here — block it
 				// with a clear /login prompt and preserve the user's text.
-				if (!this.ctx.hasActiveLlmProvider() && !this.ctx.session.startupModelReady) {
+				if (!this.ctx.hasActiveLlmProvider() && !this.ctx.session.startupModelReady && !assistantInput) {
+					this.ctx.session.endAIAssistantCarryover();
 					this.ctx.showWarning(t("gate.noProviderBlock"));
 					if (prepared) await this.restoreImageDraft(prepared.draft);
 					else this.ctx.editor.setText(text);
@@ -525,7 +529,7 @@ export class InputController {
 						started: true,
 					};
 					this.ctx.registerQueuedImageDraft?.(queuedInput);
-					await this.ctx.session.prompt(text, { streamingBehavior: "steer", images });
+					await this.ctx.session.prompt(text, { streamingBehavior: "steer", images, userTaskText });
 					this.ctx.updatePendingMessagesDisplay();
 					this.ctx.ui.requestRender();
 					return;
@@ -546,6 +550,7 @@ export class InputController {
 					if (this.ctx.sessionManager?.getSessionId?.() !== submittedSession) return;
 					const submission = this.ctx.startPendingSubmission({
 						text,
+						...(text !== userTaskText ? { userTaskText } : {}),
 						images,
 						...(responseMedia ? { responseMedia } : {}),
 						...(prepared ? { draft: prepared.draft, imageModels: prepared.imageModels } : {}),
