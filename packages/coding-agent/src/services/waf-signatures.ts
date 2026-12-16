@@ -110,33 +110,79 @@ export class SignatureCatalog {
 export interface SignatureRequest {
 	query: string;
 	coverage?: boolean;
+	scope?: CoverageScope;
 	nickname?: boolean;
 	show?: boolean;
 	application?: string;
 	previous?: boolean;
 	page?: number;
-	size?: number;
+	size?: 10 | 50 | 100;
+	evidence?: EvidenceRequest;
+}
+
+export type CoverageScope = "http" | "cdn" | "load-balancers";
+export const log4ShellCve = "CVE-2021-44228";
+export const log4jFamily = /^(?:Apache\s+)?Log4j(?:\s*2)?$/i;
+export const log4ShellAlias = /^(?:Apache\s+)?Log4Shell$/i;
+
+export interface EvidenceRequest {
+	requestId: string;
+	start: string;
+	end: string;
+}
+
+function parseEvidenceCommand(words: string[]): SignatureRequest {
+	const usage = "Use /signatures evidence --app NAME --request-id ID --start UTC --end UTC.";
+	const values = new Map<string, string>();
+	for (let i = 0; i < words.length; i += 2) {
+		const option = words[i]!;
+		const value = words[i + 1];
+		if (
+			!["--app", "--request-id", "--start", "--end"].includes(option) ||
+			!value ||
+			value.startsWith("--") ||
+			values.has(option)
+		)
+			throw Error(usage);
+		values.set(option, value);
+	}
+	const application = values.get("--app");
+	const requestId = values.get("--request-id");
+	const start = values.get("--start");
+	const end = values.get("--end");
+	if (!application || !requestId || !start || !end) throw Error(usage);
+	return { query: "", application, evidence: { requestId, start, end } };
 }
 
 export function parseSignatureCommand(args: string): SignatureRequest {
 	const words = args.trim().split(/\s+/).filter(Boolean);
+	if (words[0] === "evidence") return parseEvidenceCommand(words.slice(1));
 	const action = ["list", "search", "show", "coverage"].includes(words[0] ?? "") ? words.shift() : undefined;
-	let page = 1,
-		size = 10;
+	let page = 1;
+	let size: 10 | 50 | 100 = 10;
 	const terms: string[] = [];
 	let application: string | undefined;
+	let scope: CoverageScope | undefined;
 	while (words.length) {
 		const word = words.shift()!;
 		if (word === "--page" || word === "--size") {
 			const value = Number(words.shift());
-			if (!Number.isSafeInteger(value) || value < 1 || (word === "--size" && ![10, 50, 100].includes(value)))
-				throw Error("Use --page N and --size 10, 50 or 100.");
-			if (word === "--size") size = value;
-			else page = value;
+			if (word === "--size") {
+				if (value !== 10 && value !== 50 && value !== 100) throw Error("Use --size 10, 50 or 100.");
+				size = value;
+			} else {
+				if (!Number.isSafeInteger(value) || value < 1) throw Error("Use --page N with a positive integer.");
+				page = value;
+			}
 		} else if (word === "--app") {
 			application = words.shift();
 			if (action !== "coverage" || !application || application.startsWith("--"))
 				throw Error("Use --app NAME with coverage.");
+		} else if (word === "--scope") {
+			const value = words.shift();
+			if (action !== "coverage" || (value !== "http" && value !== "cdn" && value !== "load-balancers"))
+				throw Error("Use --scope http, cdn or load-balancers with coverage.");
+			scope = value;
 		} else if (word.startsWith("--")) throw Error(`Unknown /signatures option ${word}`);
 		else terms.push(word);
 	}
@@ -149,6 +195,7 @@ export function parseSignatureCommand(args: string): SignatureRequest {
 		page,
 		size,
 		coverage: action === "coverage",
+		...(scope && { scope }),
 		nickname: action === "coverage" && !query.includes(":"),
 		application,
 		show: action === "show",
@@ -163,7 +210,19 @@ export function parseSignatureIntent(input: string): SignatureRequest | undefine
 		/\b(?:git|gpg|email|function|method|commit|cryptographic|digital) signatures?\b/i.test(text)
 	)
 		return;
+	const listener =
+		/\b(?:are|is)\s+(?:(?:the|my|our|this|these|all)\s+)*(?:(HTTP|CDN)\s+)?load[ -]balancers?\s+protected\b/i.exec(
+			text,
+		);
+	const scope: CoverageScope | undefined = listener
+		? listener[1]?.toLowerCase() === "http"
+			? "http"
+			: listener[1]?.toLowerCase() === "cdn"
+				? "cdn"
+				: "load-balancers"
+		: undefined;
 	const coverage =
+		Boolean(listener) ||
 		/\b(?:am I|are (?:we|my (?:apps|applications)|our (?:apps|applications))) protected\b|\b(?:my|our) (?:WAF|applications?|apps?) (?:protect|block)/i.test(
 			text,
 		);
@@ -173,20 +232,25 @@ export function parseSignatureIntent(input: string): SignatureRequest | undefine
 		);
 	if (!coverage && !lookup) return;
 	const ids = [...new Set(text.toUpperCase().match(cveTokens) ?? [])];
-	if (ids.length > 1) return;
+	if (ids.length > 1) {
+		const query = ids.join(", ");
+		if (query.length <= 200) return { query, coverage, ...(scope ? { scope } : {}) };
+		return;
+	}
 	const id = ids[0] ?? text.match(/\b\d{9}\b/)?.[0];
-	if (id) return { query: id, coverage };
+	const scoped = scope ? { scope } : {};
+	if (id) return { query: id, coverage, ...scoped };
 	if (
-		/^(?:am I protected|are we protected|is there a signature)(?: (?:against|for|from) (?:it|this|that))?$/i.test(
+		/^(?:am I protected|are we protected|is there a signature|(?:are|is) (?:(?:the|my|our|this|these|all) )*(?:(?:HTTP|CDN) )?load[ -]balancers? protected)(?: (?:against|for|from) (?:it|this|that))?$/i.test(
 			text,
 		)
 	)
-		return { query: "", coverage, previous: true };
+		return { query: "", coverage, previous: true, ...scoped };
 	const prefix = coverage
 		? /\b(?:protected|protects?|blocks?)\s+(?:(?:against|from|for)\s+)?(.+)$/i
 		: /\bsignatures?\s+(?:available\s+)?(?:to\s+(?:block|detect|prevent)|for|against|about|called|named)\s+(.+)$/i;
 	const target = vulnerabilityDescription(text.match(prefix)?.[1] ?? "");
-	if (target) return { query: target, coverage, nickname: true };
+	if (target) return { query: target, coverage, nickname: true, ...scoped };
 	if (coverage || /\bsignature\s+(?:for|against)\b/i.test(text)) return;
 	if (/\bsignatures?$/i.test(text)) return { query: "" };
 }
@@ -215,7 +279,7 @@ export function vulnerabilityDescription(input: string): string {
 			/\s+(?:(?:in|on|for|at|within|under)\s+(?:(?:my|our|the|this|a)\s+)?(?:namespace|tenant|context|application|app|load balancer|cluster|site|environment)\b|(?:in|on|at)\s+(?:my|our)\b|--(?:app|namespace)\b)/i,
 		)[0]!
 		.replace(/^the\s+/i, "")
-		.replace(/\s+(?:vuln?erabil(?:ity|ty|lity|tiy)|vuln|CVE|exploit)s?$/i, "")
+		.replace(/(?:\s+(?:vuln?erabil(?:ity|ty|lity|tiy)|vuln|CVE|exploit|attack)s?)+$/i, "")
 		.replace(/^["'“]|["'”]$/g, "")
 		.trim();
 	return terms.length <= 200 && /^[\p{L}\p{N}][\p{L}\p{N} .,()_+'-]*$/u.test(terms) ? terms : "";
