@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "22e48950dd9d409ce3ad45d1eb93bf1f8c55b033",
-  "fingerprint": "0b9fc6c2377cdddf83d046bf322a2ad652cdede4facc2d41cab1d393ea01a580",
+  "revision": "fef97f5d5e31017b95ad50a9edecbe279240642d",
+  "fingerprint": "b3949c5c10b3f754d567869bf497f443a2fd9ecf47d2acbda949acf00d816ac9",
   "counts": {
     "total": 262,
     "components": 113,
@@ -9024,7 +9024,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "e8d28f0778179840856fa15ade94b17490aab5f6989941b200763aaf8cf7abd3",
+      "sha256": "c4bdd40c3793609c80c3336f580fbf0db419a7e7b8708c5851826bddeedd7f02",
       "exports": [
         "PrintModeOptions",
         "buildJsonAgentEventLine",

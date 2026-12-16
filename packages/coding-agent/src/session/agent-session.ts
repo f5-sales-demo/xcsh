@@ -4343,6 +4343,7 @@ export class AgentSession {
 			customType: AI_ASSISTANT_TRANSCRIPT_TYPE,
 			content: answer,
 			display: true,
+			details: { failed: failed || signal.aborted },
 			attribution: "agent",
 			timestamp: Date.now(),
 		};
@@ -4351,7 +4352,7 @@ export class AgentSession {
 			transcript.customType,
 			transcript.content,
 			true,
-			undefined,
+			transcript.details,
 			"agent",
 			transcript.timestamp,
 		);
