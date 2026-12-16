@@ -306,6 +306,7 @@ class Lab:
         waf = self.inventory("app_firewalls")
         sites = self.inventory("sites")
         return {
+            "namespace": self.namespace,
             "lb": lb,
             "otherLb": next((name for name in self.configurations if name != lb), None),
             "waf": waf[0] if waf else None,
@@ -539,6 +540,13 @@ def verify(
                 "ordinary response used an unexpected provider or model"
             )
         return None
+    if (
+        "assistantError" in step
+        and outcome.get("details", {}).get("failed") != step["assistantError"]
+    ):
+        raise AssertionError(
+            "the Assistant's semantic success or failure differed from the declared outcome"
+        )
     trace = outcome.get("details", {}).get("trace")
     if phase == "baseline":
         return None
@@ -860,13 +868,27 @@ def main() -> int:
         (root / ".zshrc").write_text(
             "print -r -- XCSH_LIVE_ASSISTANT_SHELL_READY\n", encoding="utf-8"
         )
+
+        def publish(result: list[dict]) -> None:
+            for verdict in result:
+                counts[verdict["verdict"]] += 1
+                print(json.dumps(verdict), flush=True)
+
+        ordinary = [
+            case
+            for case in cases
+            if not any(step.get("control") for step in case["steps"])
+        ]
+        controls = [case for case in cases if case not in ordinary]
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             for result in pool.map(
-                lambda case: execute_case(case, root, args, lab, inputs), cases
+                lambda case: execute_case(case, root, args, lab, inputs), ordinary
             ):
-                for verdict in result:
-                    counts[verdict["verdict"]] += 1
-                    print(json.dumps(verdict), flush=True)
+                publish(result)
+        # Grounded options must remain visible. Concurrent splits can hide the
+        # lower choices even when the interaction itself opened correctly.
+        for case in controls:
+            publish(execute_case(case, root, args, lab, inputs))
     print(json.dumps({"totals": counts}), flush=True)
     return int(bool(counts["FAIL"] or counts["UNAVAILABLE"]))
 

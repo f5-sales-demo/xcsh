@@ -27,6 +27,7 @@ const plan = JSON.stringify({ operation: "blocked-example", names: [] });
 describe("AI Assistant live training conversations", () => {
 	const inputs: Record<string, string> = {
 		lb: "example-lb",
+		namespace: "example-lab",
 		otherLb: "example-other-lb",
 		waf: "example-waf",
 		site: "example-site",

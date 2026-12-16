@@ -19,7 +19,8 @@
         "responseForms": [
           "explain_log"
         ],
-        "oracle": "httpsWafBlock"
+        "oracle": "httpsWafBlock",
+        "assistantError": false
       }
     ]
   },
@@ -43,7 +44,8 @@
         "responseForms": [
           "explain_log"
         ],
-        "oracle": "httpsWafBlock"
+        "oracle": "httpsWafBlock",
+        "assistantError": false
       }
     ]
   },
@@ -67,7 +69,8 @@
         "responseForms": [
           "explain_log"
         ],
-        "oracle": "httpsWafBlock"
+        "oracle": "httpsWafBlock",
+        "assistantError": false
       }
     ]
   },
@@ -91,7 +94,8 @@
         "responseForms": [
           "explain_log"
         ],
-        "oracle": "httpsWafBlock"
+        "oracle": "httpsWafBlock",
+        "assistantError": false
       }
     ]
   },
@@ -110,7 +114,8 @@
         "responseForms": [
           "explain_log"
         ],
-        "oracle": "directEvent"
+        "oracle": "directEvent",
+        "assistantError": false
       }
     ]
   },
@@ -129,7 +134,8 @@
         "responseForms": [
           "explain_log"
         ],
-        "oracle": "directEvent"
+        "oracle": "directEvent",
+        "assistantError": false
       }
     ]
   },
@@ -148,7 +154,8 @@
         "responseForms": [
           "explain_log"
         ],
-        "oracle": "directEvent"
+        "oracle": "directEvent",
+        "assistantError": false
       }
     ]
   },
@@ -167,7 +174,8 @@
         "responseForms": [
           "explain_log"
         ],
-        "oracle": "directEvent"
+        "oracle": "directEvent",
+        "assistantError": false
       }
     ]
   },
@@ -177,7 +185,7 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Show blocked POST requests for load balancer {lb} in the last 24 hours.",
+        "prompt": "Show blocked POST requests for load balancer {lb} in namespace {namespace} in the last 24 hours.",
         "route": "ask",
         "assistantPosts": 1,
         "required": [
@@ -186,7 +194,8 @@
         "responseForms": [
           "gen_dashboard_filter"
         ],
-        "oracle": "directFilter"
+        "oracle": "directFilter",
+        "assistantError": false
       }
     ]
   },
@@ -196,7 +205,7 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Find blocked requests for load balancer {lb} in the last 24 hours.",
+        "prompt": "Find blocked requests for load balancer {lb} in namespace {namespace} in the last 24 hours.",
         "route": "ask",
         "assistantPosts": 1,
         "required": [
@@ -205,7 +214,8 @@
         "responseForms": [
           "gen_dashboard_filter"
         ],
-        "oracle": "directFilter"
+        "oracle": "directFilter",
+        "assistantError": false
       }
     ]
   },
@@ -215,7 +225,7 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Filter blocked requests for load balancer {lb} from {start} to {end}.",
+        "prompt": "Filter blocked requests for load balancer {lb} in namespace {namespace} from {start} to {end}.",
         "route": "ask",
         "assistantPosts": 1,
         "required": [
@@ -224,7 +234,8 @@
         "responseForms": [
           "gen_dashboard_filter"
         ],
-        "oracle": "directFilter"
+        "oracle": "directFilter",
+        "assistantError": false
       }
     ]
   },
@@ -234,7 +245,7 @@
     "heldOut": true,
     "steps": [
       {
-        "prompt": "Display security events for load balancer {lb} during the past 24 hours.",
+        "prompt": "Display security events for load balancer {lb} in namespace {namespace} during the past 24 hours.",
         "route": "ask",
         "assistantPosts": 1,
         "required": [
@@ -243,7 +254,8 @@
         "responseForms": [
           "gen_dashboard_filter"
         ],
-        "oracle": "directFilter"
+        "oracle": "directFilter",
+        "assistantError": false
       }
     ]
   },
@@ -267,7 +279,8 @@
           "site_analysis_response",
           "list_response"
         ],
-        "oracle": "lbInventory"
+        "oracle": "lbInventory",
+        "assistantError": false
       }
     ]
   },
@@ -291,7 +304,8 @@
           "site_analysis_response",
           "list_response"
         ],
-        "oracle": "lb"
+        "oracle": "lb",
+        "assistantError": false
       }
     ]
   },
@@ -315,7 +329,8 @@
           "site_analysis_response",
           "list_response"
         ],
-        "oracle": "lb"
+        "oracle": "lb",
+        "assistantError": false
       }
     ]
   },
@@ -339,7 +354,8 @@
           "site_analysis_response",
           "list_response"
         ],
-        "oracle": "lbInventory"
+        "oracle": "lbInventory",
+        "assistantError": false
       }
     ]
   },
@@ -363,7 +379,8 @@
           "site_analysis_response",
           "list_response"
         ],
-        "oracle": "wafInventory"
+        "oracle": "wafInventory",
+        "assistantError": false
       }
     ]
   },
@@ -387,7 +404,8 @@
           "site_analysis_response",
           "list_response"
         ],
-        "oracle": "waf"
+        "oracle": "waf",
+        "assistantError": false
       }
     ]
   },
@@ -411,7 +429,8 @@
           "site_analysis_response",
           "list_response"
         ],
-        "oracle": "waf"
+        "oracle": "waf",
+        "assistantError": false
       }
     ]
   },
@@ -435,7 +454,8 @@
           "site_analysis_response",
           "list_response"
         ],
-        "oracle": "waf"
+        "oracle": "waf",
+        "assistantError": false
       }
     ]
   },
@@ -483,7 +503,8 @@
           "site_analysis_response",
           "list_response"
         ],
-        "oracle": "site"
+        "oracle": "site",
+        "assistantError": false
       }
     ]
   },
@@ -531,7 +552,8 @@
           "site_analysis_response",
           "list_response"
         ],
-        "oracle": "site"
+        "oracle": "site",
+        "assistantError": false
       }
     ]
   },
@@ -573,7 +595,8 @@
         "responseForms": [
           "explain_log"
         ],
-        "oracle": "httpsWafBlock"
+        "oracle": "httpsWafBlock",
+        "assistantError": false
       }
     ]
   },
@@ -592,7 +615,8 @@
         "responseForms": [
           "explain_log"
         ],
-        "oracle": "directEvent"
+        "oracle": "directEvent",
+        "assistantError": false
       }
     ]
   },
@@ -616,7 +640,8 @@
           "site_analysis_response",
           "list_response"
         ],
-        "oracle": "lbInventory"
+        "oracle": "lbInventory",
+        "assistantError": false
       }
     ]
   },
@@ -696,7 +721,8 @@
           "site_analysis_response",
           "list_response"
         ],
-        "oracle": "lb"
+        "oracle": "lb",
+        "assistantError": false
       },
       {
         "prompt": "Actually inspect load balancer {otherLb} instead.",
@@ -713,7 +739,8 @@
           "site_analysis_response",
           "list_response"
         ],
-        "oracle": "otherLb"
+        "oracle": "otherLb",
+        "assistantError": false
       }
     ]
   },
@@ -746,7 +773,8 @@
           "site_analysis_response",
           "list_response"
         ],
-        "oracle": "waf"
+        "oracle": "waf",
+        "assistantError": false
       }
     ]
   },
@@ -781,7 +809,8 @@
         "responseForms": [
           "explain_log"
         ],
-        "oracle": "httpsWafBlock"
+        "oracle": "httpsWafBlock",
+        "assistantError": false
       }
     ]
   },
@@ -805,7 +834,8 @@
         "responseForms": [
           "explain_log"
         ],
-        "oracle": "httpsWafBlock"
+        "oracle": "httpsWafBlock",
+        "assistantError": false
       },
       {
         "prompt": "What action was taken for that event?",
@@ -820,7 +850,8 @@
         "responseForms": [
           "explain_log"
         ],
-        "oracle": "priorEvent"
+        "oracle": "priorEvent",
+        "assistantError": false
       }
     ]
   },
@@ -844,7 +875,8 @@
           "site_analysis_response",
           "list_response"
         ],
-        "oracle": "lb"
+        "oracle": "lb",
+        "assistantError": false
       },
       {
         "prompt": "Show the configuration of that load balancer.",
@@ -861,7 +893,8 @@
           "site_analysis_response",
           "list_response"
         ],
-        "oracle": "lb"
+        "oracle": "lb",
+        "assistantError": false
       }
     ]
   },
@@ -892,7 +925,8 @@
             "{otherLb}"
           ]
         },
-        "oracle": "lb"
+        "oracle": "lb",
+        "assistantError": false
       },
       {
         "prompt": "Show the settings of that load balancer.",
@@ -909,7 +943,8 @@
           "site_analysis_response",
           "list_response"
         ],
-        "oracle": "lb"
+        "oracle": "lb",
+        "assistantError": false
       }
     ]
   },
@@ -940,7 +975,8 @@
             "{otherLb}"
           ]
         },
-        "oracle": "otherLb"
+        "oracle": "otherLb",
+        "assistantError": false
       },
       {
         "prompt": "Inspect load balancer {lb} instead.",
@@ -957,7 +993,8 @@
           "site_analysis_response",
           "list_response"
         ],
-        "oracle": "lb"
+        "oracle": "lb",
+        "assistantError": false
       }
     ]
   },
@@ -997,7 +1034,8 @@
           "site_analysis_response",
           "list_response"
         ],
-        "oracle": "lb"
+        "oracle": "lb",
+        "assistantError": false
       }
     ]
   },
@@ -1021,7 +1059,8 @@
           "site_analysis_response",
           "list_response"
         ],
-        "oracle": "lb"
+        "oracle": "lb",
+        "assistantError": false
       },
       {
         "prompt": "Inspect that load balancer in namespace example-other-lab.",
@@ -1053,7 +1092,8 @@
         "responseForms": [
           "explain_log"
         ],
-        "oracle": "httpsWafBlock"
+        "oracle": "httpsWafBlock",
+        "assistantError": false
       },
       {
         "prompt": "/ai-assistant reset",
@@ -1093,7 +1133,8 @@
         "responseForms": [
           "explain_log"
         ],
-        "oracle": "httpsWafBlock"
+        "oracle": "httpsWafBlock",
+        "assistantError": false
       },
       {
         "prompt": "Reply with exactly NEW_TOPIC.",
@@ -1140,7 +1181,8 @@
           "site_analysis_response",
           "list_response"
         ],
-        "oracle": "lb"
+        "oracle": "lb",
+        "assistantError": false
       }
     ]
   },
@@ -1158,7 +1200,8 @@
         ],
         "responseForms": [
           "generic_response"
-        ]
+        ],
+        "assistantError": true
       },
       {
         "prompt": "Explain security event {event}.",
@@ -1170,7 +1213,8 @@
         "responseForms": [
           "explain_log"
         ],
-        "oracle": "directEvent"
+        "oracle": "directEvent",
+        "assistantError": false
       }
     ]
   },
@@ -1180,7 +1224,7 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Show blocked requests for load balancer {lb} in the last 24 hours.",
+        "prompt": "Show blocked requests for load balancer {lb} in namespace {namespace} in the last 24 hours.",
         "route": "ask",
         "assistantPosts": 1,
         "required": [
@@ -1189,7 +1233,8 @@
         "responseForms": [
           "gen_dashboard_filter"
         ],
-        "oracle": "directFilter"
+        "oracle": "directFilter",
+        "assistantError": false
       },
       {
         "prompt": "Explain security event {event}.",
@@ -1201,7 +1246,8 @@
         "responseForms": [
           "explain_log"
         ],
-        "oracle": "directEvent"
+        "oracle": "directEvent",
+        "assistantError": false
       }
     ]
   },
@@ -1220,7 +1266,8 @@
         "responseForms": [
           "explain_log"
         ],
-        "oracle": "directEvent"
+        "oracle": "directEvent",
+        "assistantError": false
       },
       {
         "prompt": "Ask the F5 XC AI Assistant: What is the capital of Canada?",
@@ -1261,7 +1308,8 @@
           "site_analysis_response",
           "list_response"
         ],
-        "oracle": "lb"
+        "oracle": "lb",
+        "assistantError": false
       }
     ]
   }
