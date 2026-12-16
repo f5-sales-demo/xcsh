@@ -253,7 +253,8 @@ test("argument-free environment changes let users choose a profile before enteri
 		const h = harness([["\x1b"]]);
 		await h.controller.handle({ name: "context", args: `env ${action}`, text: `/context env ${action}` });
 		expect(h.screens[0]).toContain("Choose a profile");
-		expect(h.screens[0]).toContain(fixtureContextId("demo"));
+		expect(h.screens[0]).toContain("demo:default · Global");
+		expect(h.screens[0]).not.toContain(fixtureContextId("demo"));
 	}
 });
 
@@ -612,9 +613,9 @@ test("guided Platform setup offers saved contexts instead of reopening context c
 	await h.controller.handleGuidedSetup();
 
 	for (const invocation of [
-		`/context activate project:project@${fixtureContextId("alpha-local")} --source local`,
-		`/context activate alpha:alpha-namespace@${fixtureContextId("alpha")}`,
-		`/context activate zeta:zeta-namespace@${fixtureContextId("zeta")}`,
+		"/context activate project:project",
+		"/context activate alpha:alpha-namespace",
+		"/context activate zeta:zeta-namespace",
 	]) {
 		expect(h.ctx.showStatus).toHaveBeenCalledWith(expect.stringContaining(invocation));
 	}
@@ -686,7 +687,7 @@ test("picker retains the global profile beside an unreadable project directory",
 	fs.writeFileSync(dir, "invalid directory");
 	const h = harness([["\x1b"]]);
 	await h.controller.handle({ name: "context", args: "", text: "/context" });
-	expect(h.screens[0]).toContain("demo:demo@");
+	expect(h.screens[0]).toContain("demo:demo · Global");
 	expect(h.screens[0]).toContain("project profile directory");
 });
 

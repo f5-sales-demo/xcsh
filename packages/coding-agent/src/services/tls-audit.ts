@@ -142,12 +142,17 @@ function profile(spec: ObjectData, path: string, evidence: Evidence[]): string |
 		const custom = object(spec.custom_security);
 		for (const key of ["min_version", "max_version"]) {
 			const value = custom[key];
-			if (typeof value === "string" && /^TLS_(?:AUTO|1_[0-3])$/.test(value))
+			if (typeof value === "string" && /^TLS(?:_AUTO|v1_[0-3])$/.test(value))
 				evidence.push({ path: `${path}.custom_security.${key}`, value });
 		}
+		const configured = array(custom.cipher_suites);
+		const suites = configured.filter(
+			(value): value is string => typeof value === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(value),
+		);
 		evidence.push({
 			path: `${path}.custom_security.cipher_suites`,
-			value: `${array(custom.cipher_suites).length} entries`,
+			value:
+				suites.length === configured.length && suites.length ? suites.join(", ") : `${configured.length} entries`,
 		});
 	}
 	return choice;

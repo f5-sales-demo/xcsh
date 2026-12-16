@@ -139,7 +139,7 @@ export default class Context extends Command {
 			else if (Array.isArray(result))
 				for (const choice of result)
 					process.stdout.write(
-						`${choice.selector ?? choice.target.name} (${choice.target.source}) · ${choice.context?.apiUrl ?? choice.error}\n`,
+						`${choice.selector?.split("@", 1)[0] ?? choice.target.name} (${choice.target.source}) · ${choice.context?.apiUrl ?? choice.error}\n`,
 					);
 			else process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
 		} catch (error) {

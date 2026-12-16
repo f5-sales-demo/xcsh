@@ -14,6 +14,7 @@ import {
 	captureContextExecution,
 	captureXcshToolExecution,
 	connectedAccountForExecution,
+	contextExecutionScope,
 	currentContextExecution,
 	runWithContextExecution,
 } from "../services/context-execution";
@@ -173,8 +174,9 @@ export interface XcshApiToolDetails {
 	requestId: string;
 	/** Round-trip duration in milliseconds. */
 	durationMs?: number;
-	/** Active context profile name, if available. */
+	/** Saved profile ID used for request identity. */
 	contextName?: string;
+	contextScope?: string;
 	scope?: XcshRequestScope;
 	resolvedPath?: string;
 	batchOutcomes?: XcshApiBatchOutcome[];
@@ -511,6 +513,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				requestId: crypto.randomUUID(),
 				durationMs,
 				contextName: this.#contextEnv.getContextName(),
+				contextScope: contextExecutionScope(currentContextExecution()),
 				scope: xcshRequestScope(captureContextExecution(this.session.settings), []),
 				batchOutcomes,
 				batchSize: paths.length * allNs.length,
@@ -544,7 +547,9 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				return this.#errorResult("Batch contains a path outside the supported managed tenant API scope.");
 			}
 		}
-		const scope = xcshRequestScope(captureContextExecution(this.session.settings), resolvedPaths);
+		const admitted = captureContextExecution(this.session.settings);
+		const scope = xcshRequestScope(admitted, resolvedPaths);
+		const contextLabel = contextExecutionScope(admitted);
 		const cachePath = batchCachePath(
 			apiBase,
 			contextName,
@@ -577,6 +582,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 						requestId,
 						durationMs: 0,
 						contextName,
+						contextScope: contextLabel,
 						scope,
 						cacheHit: true,
 						batchOutcomes: cached.batchOutcomes,
@@ -750,6 +756,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					requestId,
 					durationMs,
 					contextName,
+					contextScope: contextLabel,
 					scope,
 					batchOutcomes,
 					batchSize: paths.length,
@@ -1004,6 +1011,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				requestId,
 				durationMs,
 				contextName,
+				contextScope: contextLabel,
 				scope,
 				batchOutcomes,
 				batchSize,
@@ -1120,6 +1128,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				method: "GET",
 				requestId,
 				contextName,
+				contextScope: contextExecutionScope(execution),
 				durationMs: Math.round(performance.now() - start),
 			};
 			if (!response.ok) {
@@ -1324,7 +1333,9 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		const url = `${apiBase}${resolvedPath}`;
 		const resolvedDisplayPath = xcshDisplayPath(resolvedPath);
 		const telemetry = xcshTelemetryKind(params.method, resolvedDisplayPath);
-		const scope = xcshRequestScope(captureContextExecution(this.session.settings), [resolvedPath]);
+		const admitted = captureContextExecution(this.session.settings);
+		const scope = xcshRequestScope(admitted, [resolvedPath]);
+		const contextLabel = contextExecutionScope(admitted);
 		const requestId = crypto.randomUUID();
 		const headers: Record<string, string> = {
 			Authorization: `APIToken ${apiToken}`,
@@ -1430,6 +1441,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				requestId,
 				durationMs,
 				contextName,
+				contextScope: contextLabel,
 				resolvedPath: resolvedDisplayPath,
 				scope,
 				bodySize,
@@ -1527,11 +1539,12 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				requestId,
 				durationMs,
 				contextName,
+				contextScope: contextLabel,
 				resolvedPath: resolvedDisplayPath,
 				scope,
 				resolvedPayload,
 			};
-			const ctxLabel = contextName ? ` (context: \`${contextName}\`)` : "";
+			const ctxLabel = contextLabel ? ` (context: \`${contextLabel}\`)` : "";
 			if (err instanceof Error && err.name === "AbortError") {
 				// User abort vs 30s timeout produce different AbortErrors
 				const message = signal?.aborted

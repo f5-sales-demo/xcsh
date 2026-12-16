@@ -23,7 +23,10 @@ Type `/context` followed by a space and press Tab to see subcommands and profile
 `activate SELECTOR`. To see the same profiles, type `/context activate` followed by a space and press Tab.
 Use `/context activate -` to return to the previous selection.
 
-A direct scope has the form `<XC_TENANT>:<XC_NAMESPACE>`. A managed scope has the form `<MANAGED_TENANT>:<OPERATING_TENANT>:<XC_NAMESPACE>`. The canonical selector appends `@<PROFILE_ID>` to the saved scope. You can omit the suffix when exactly one visible profile matches the scope. Use `--source local` or `--source global` to limit the search.
+The picker and context notices show the scope. A direct scope has the form `<XC_TENANT>:<XC_NAMESPACE>`. A managed
+scope has the form `<MANAGED_TENANT>:<OPERATING_TENANT>:<XC_NAMESPACE>`. Completion uses the scope directly when it
+identifies one profile. If the scope is shared across project and global storage, completion adds a `--source`
+option. Profiles with the same scope in the same source use the exact selector with an `@<PROFILE_ID>` suffix.
 
 ## Create or edit a context
 
