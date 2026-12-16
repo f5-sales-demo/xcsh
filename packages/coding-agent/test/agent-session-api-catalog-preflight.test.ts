@@ -73,6 +73,7 @@ describe("AgentSession API catalog preflight", () => {
 			options: { toolsEnabled: boolean; previousResource?: ApiCatalogPreflightIntent },
 		) => Promise<ApiCatalogPreflightResult | null>,
 		onMessages?: (messages: Message[]) => void,
+		xcshApi?: AgentTool,
 	) {
 		const model = getBundledModel("anthropic", "claude-sonnet-4-5");
 		if (!model) throw new Error("fixture model unavailable");
@@ -83,16 +84,30 @@ describe("AgentSession API catalog preflight", () => {
 			parameters: Type.Object({ path: Type.String() }),
 			execute: async () => ({ content: [{ type: "text" as const, text: "ok" }] }),
 		};
+		const tools = xcshApi ? [read, xcshApi] : [read];
 		const agent = new Agent({
 			getApiKey: () => "test-key",
-			initialState: { model, systemPrompt: "Test", tools: [read], messages: [] },
+			initialState: { model, systemPrompt: "Test", tools, messages: [] },
 			convertToLlm,
 			streamFn: (_model, context) => {
 				onMessages?.([...context.messages]);
 				const stream = new MockAssistantStream();
 				queueMicrotask(() => {
 					stream.push({ type: "start", partial: assistant("") });
-					stream.push({ type: "done", reason: "stop", message: assistant("done") });
+					const needsConfiguration = xcshApi && !context.messages.some(message => message.role === "toolResult");
+					const response = assistant(needsConfiguration ? "" : "done");
+					if (needsConfiguration) {
+						response.content = [
+							{
+								type: "toolCall",
+								id: "xcsh-config-read",
+								name: xcshApi.name,
+								arguments: { path: "/api/config/namespaces/example/http_loadbalancers/example-lb" },
+							},
+						];
+						response.stopReason = "toolUse";
+					}
+					stream.push({ type: "done", reason: needsConfiguration ? "toolUse" : "stop", message: response });
 				});
 				return stream;
 			},
@@ -102,7 +117,7 @@ describe("AgentSession API catalog preflight", () => {
 			sessionManager: SessionManager.inMemory(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
 			modelRegistry: new ModelRegistry(auth),
-			toolRegistry: new Map([["read", read]]),
+			toolRegistry: new Map(tools.map(tool => [tool.name, tool])),
 			apiCatalogPreflight: async (prompt, options) => preflight(prompt, options),
 		});
 		return session;
@@ -128,6 +143,30 @@ describe("AgentSession API catalog preflight", () => {
 		expect(
 			providerMessages.some(message => JSON.stringify(message).includes("xcsh://api-catalog/http-loadbalancers")),
 		).toBe(true);
+	});
+
+	it("executes the primary XC API tool for the reported configuration prompt", async () => {
+		const calls: unknown[] = [];
+		const xcshApi: AgentTool = {
+			name: "xcsh_api",
+			label: "XC API",
+			description: "Read XC configuration.",
+			parameters: Type.Object({ path: Type.String() }),
+			async execute(_id, args) {
+				calls.push(args);
+				return { content: [{ type: "text", text: "Fixture load balancer listener uses HTTPS." }] };
+			},
+		};
+		const current = createSession(async () => null, undefined, xcshApi);
+		await current.prompt("show me the load balancer configurations");
+
+		expect(calls).toEqual([{ path: "/api/config/namespaces/example/http_loadbalancers/example-lb" }]);
+		expect(current.messages.some(message => message.role === "toolResult" && message.toolName === "xcsh_api")).toBe(
+			true,
+		);
+		expect(
+			current.messages.some(message => message.role === "custom" && message.customType === "f5-xc-ai-assistant"),
+		).toBe(false);
 	});
 
 	it("does not start model inference when classified preflight fails", async () => {

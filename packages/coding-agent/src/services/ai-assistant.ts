@@ -92,7 +92,6 @@ function cleanString(value: string): string {
 
 function plainText(value: string): string {
 	const decoded = value
-		.slice(0, 16_384)
 		.replace(
 			/&(#x[0-9a-f]+|#[0-9]+|amp|lt|gt|quot|apos|nbsp|ldquo|rdquo|lsquo|rsquo|ndash|mdash);/gi,
 			(_, entity: string) => {
@@ -122,9 +121,10 @@ function plainText(value: string): string {
 		)
 		.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "")
 		.replace(/<\s*br\s*\/?\s*>/gi, "\n")
-		.replace(/<\/(?:p|li|div|h[1-6]|ul|ol)>/gi, "\n")
+		.replace(/<\/li>/gi, "\n")
+		.replace(/<\/(?:p|div|h[1-6]|ul|ol)>/gi, "\n\n")
 		.replace(/<li\b[^>]*>/gi, "• ")
-		.replace(/<[^>]+>/g, "")
+		.replace(/<[^<>]+>/g, "")
 		.replace(/!?\[([^\]]*)\]\([^\n]*?\)/g, "$1")
 		.replace(/\b(?:https?:\/\/|javascript:|data:)\S+/gi, "")
 		.replace(/(`+|\*{1,3}|~{2})([^\n]+?)\1/g, "$2")
@@ -134,26 +134,67 @@ function plainText(value: string): string {
 	return cleanString(decoded);
 }
 
+const HELP_OVERVIEW =
+	/^[ \t]*the (?:f5 xc )?ai assistant provides a variety of tools for analyzing traffic logs\b[^\n]*/im;
+const HELP_ITEM =
+	/^(?:[•*-]\s*)?(?:explaining security events|explaining request logs|filtering security events using natural language queries|security events summary for a specific load balancer|explain incident)\.?$/i;
+const HELP_SECTIONS = [
+	{
+		section:
+			/^(?:explain security events?(?:$|\s+for an in-depth explanation)|for an in-depth explanation of a security event\b)/i,
+		topic: /\bsecurity events?\b/i,
+	},
+	{
+		section: /^(?:explain request logs?(?:$|\s+to understand)|to understand a request log\b)/i,
+		topic: /\brequest logs?\b/i,
+	},
+	{
+		section: /^(?:security events filtering(?:$|\s+users can simplify)|users can simplify filtering\b)/i,
+		topic: /\bfilter(?:s|ing)?\b/i,
+	},
+];
+
+function relevantAnswer(text: string, guidanceQuestion?: string): string {
+	if (!HELP_OVERVIEW.test(text)) return text;
+	return text
+		.replace(HELP_OVERVIEW, "")
+		.split(/\n{2,}/)
+		.map(section =>
+			section
+				.split("\n")
+				.filter(line => !HELP_ITEM.test(line.trim()))
+				.join("\n")
+				.trim(),
+		)
+		.filter(section => {
+			if (!section) return false;
+			const help = HELP_SECTIONS.find(item => item.section.test(section));
+			return !help || (guidanceQuestion !== undefined && help.topic.test(guidanceQuestion));
+		})
+		.join("\n\n");
+}
+
 function strings(value: unknown, keys: ReadonlySet<string>): string[] {
 	const output: string[] = [];
-	let remaining = 256;
-	const visit = (item: unknown, depth: number): void => {
-		if (--remaining < 0 || depth > 6 || output.length >= 24) return;
-		if (Array.isArray(item)) {
-			for (const element of item.slice(0, 24)) visit(element, depth + 1);
-			return;
+	const pending: Array<[string, unknown]> = [["", value]];
+	while (pending.length) {
+		const [key, item] = pending.pop()!;
+		if (
+			SECRET_KEY.test(key) ||
+			/^(?:actions|suggested_actions|links|error|follow_up_queries|help(?:_text|_html)?|capabilities)$/i.test(key)
+		)
+			continue;
+		if (keys.has(key) && typeof item === "string") {
+			output.push(item);
+		} else if (Array.isArray(item)) {
+			for (let index = item.length - 1; index >= 0; index--) pending.push(["", item[index]]);
+		} else {
+			const object = record(item);
+			if (object) {
+				for (const entry of Object.entries(object).reverse()) pending.push(entry);
+			}
 		}
-		const object = record(item);
-		if (!object) return;
-		for (const [key, element] of Object.entries(object).slice(0, 40)) {
-			if (output.length >= 24 || remaining < 0) break;
-			if (SECRET_KEY.test(key) || /^(?:actions|suggested_actions|links|error|follow_up_queries)$/i.test(key))
-				continue;
-			if (keys.has(key) && typeof element === "string") output.push(element.slice(0, 16_384));
-			else visit(element, depth + 1);
-		}
-	};
-	visit(value, 0);
+	}
 	return output;
 }
 
@@ -192,13 +233,17 @@ function normalizeResponse(
 	status: number,
 	scope: AIAssistantContextStatus,
 	priorExchangeIncluded: boolean,
+	guidanceQuestion?: string,
 ): AIAssistantResult {
 	const envelope = record(body);
 	const forms = FORMS.filter(form => envelope && Object.hasOwn(envelope, form));
 	const responseForm = forms.length === 1 ? forms[0] : undefined;
 	const value = responseForm ? record(envelope?.[responseForm]) : null;
 	const sourceFields = strings(value, ANSWER_FIELDS);
-	const answer = normalizedFields(sourceFields, 8, 900).join("\n\n").slice(0, 4800);
+	const answer = relevantAnswer(
+		[...new Set(sourceFields.map(plainText).filter(Boolean))].join("\n\n"),
+		guidanceQuestion,
+	);
 	const failed = [envelope, value].some(
 		object => object?.is_error === true || (object?.error != null && object.error !== false && object.error !== ""),
 	);
@@ -284,6 +329,10 @@ export class AIAssistantConversation {
 	#lastResult: AIAssistantResult | null = null;
 	#used = new WeakSet<AIAssistantQuestion>();
 	operationReference?: AIAssistantOperationReference;
+
+	get canFollowUp(): boolean {
+		return this.#prior !== null || this.operationReference?.event !== undefined;
+	}
 
 	get lastResult(): AIAssistantResult | null {
 		return this.#lastResult;
@@ -412,7 +461,13 @@ export class AIAssistantConversation {
 				throw new Error(
 					"The AI Assistant response was malformed or exceeded the response size limit. Try a narrower question.",
 				);
-			const result = normalizeResponse(response.body, response.status, initial, priorExchangeIncluded);
+			const result = normalizeResponse(
+				response.body,
+				response.status,
+				initial,
+				priorExchangeIncluded,
+				family === "guidance" ? question : undefined,
+			);
 			if (wire) wire.responseForm = result.responseForm;
 			this.#lastResult = result;
 			if (!result.isError)

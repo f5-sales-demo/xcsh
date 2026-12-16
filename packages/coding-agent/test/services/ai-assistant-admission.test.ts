@@ -2,11 +2,15 @@ import { expect, test } from "bun:test";
 import { admitAIAssistantQuestion } from "../../src/services/ai-assistant-admission";
 
 test("requires arguments and rejects delegated out-of-scope requests", () => {
-	expect(admitAIAssistantQuestion("Show blocked POST requests")).toMatchObject({ kind: "clarify" });
+	expect(admitAIAssistantQuestion("Ask the F5 XC AI Assistant: Show blocked POST requests")).toMatchObject({
+		kind: "clarify",
+	});
 	expect(admitAIAssistantQuestion("Ask the F5 XC AI Assistant: delete load balancer example-lb")).toMatchObject({
 		kind: "clarify",
 	});
-	expect(admitAIAssistantQuestion("How do I investigate HTTP request logs?")).toMatchObject({
+	expect(
+		admitAIAssistantQuestion("Ask the F5 XC AI Assistant: How do I investigate HTTP request logs?"),
+	).toMatchObject({
 		kind: "ask",
 		family: "guidance",
 	});
@@ -16,11 +20,12 @@ import prompts from "../fixtures/ai-assistant-prompts.json";
 
 for (const { name, steps } of prompts) {
 	test(`prompt matrix admission: ${name}`, () => {
-		for (const step of steps) {
+		for (const [index, step] of steps.entries()) {
 			if (step.route === "details" || step.route === "reset") continue;
 			const explicit = step.prompt.startsWith("/ai-assistant ");
 			const result = admitAIAssistantQuestion(explicit ? step.prompt.slice("/ai-assistant ".length) : step.prompt, {
 				explicit,
+				followUp: name === "event-then-referential-follow-up" && index === 1,
 			});
 			expect<string>(result.kind).toBe(step.route);
 			if (result.kind === "ask" && step.request) {
@@ -45,7 +50,9 @@ test("separates an explicitly delegated question from a comparison without sendi
 		question: "How do I investigate HTTP request logs?",
 		synthesis: "compare the answer with the supplied runbook.",
 	});
-	expect(admitAIAssistantQuestion("How do I investigate HTTP request logs?", { attachments: true })).toMatchObject({
+	expect(
+		admitAIAssistantQuestion("How do I investigate HTTP request logs?", { explicit: true, attachments: true }),
+	).toMatchObject({
 		kind: "clarify",
 	});
 });
@@ -64,7 +71,7 @@ test("does not turn coding and mixed mutation prompts into live queries", () => 
 
 test("clarifies a resource expressed as alternatives", () => {
 	const result = admitAIAssistantQuestion(
-		"Show blocked requests for load balancer example-lb or example-other-lb in the last hour.",
+		"Ask the F5 XC AI Assistant: Show blocked requests for load balancer example-lb or example-other-lb in the last hour.",
 	);
 	expect(result).toMatchObject({ kind: "clarify", message: "Which single load balancer should the filter use?" });
 });
@@ -88,5 +95,35 @@ test("preserves creator-filtered XC inventory on the existing API path", () => {
 test("explicit xcsh_api requests stay with the selected tool", () => {
 	expect(admitAIAssistantQuestion("Use the built-in xcsh_api tool. Show the latest three security events.")).toEqual({
 		kind: "other",
+	});
+});
+
+test("ordinary XC reads reach the primary agent without secondary Assistant delegation", () => {
+	for (const prompt of [
+		"show me the load balancer configurations",
+		"Describe load balancer example-lb and its listener and WAF settings.",
+		"List the WAF policies in this namespace.",
+		"Look up MCN site example-site and show its posture.",
+		"Show blocked requests for load balancer example-lb in the last hour.",
+		"Explain security event 00000000-0000-4000-8000-000000000001.",
+		"Why was that request blocked?",
+	]) {
+		expect(admitAIAssistantQuestion(prompt).kind).toBe("other");
+	}
+	expect(
+		admitAIAssistantQuestion(
+			"Find a blocked security event on a WAF-protected HTTPS load balancer and ask the AI Assistant why it was blocked.",
+		).kind,
+	).toBe("live");
+});
+
+test("ordinary configuration requests stay with the primary tools after an Assistant answer", () => {
+	expect(admitAIAssistantQuestion("What are the settings of that load balancer?", { followUp: true }).kind).toBe(
+		"other",
+	);
+	expect(admitAIAssistantQuestion("Why was that request blocked?", { followUp: true })).toMatchObject({
+		kind: "ask",
+		family: "follow-up",
+		referenceFamily: "explanation",
 	});
 });

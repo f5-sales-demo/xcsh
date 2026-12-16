@@ -92,7 +92,7 @@ describe("InputController LLM readiness gate", () => {
 		Object.assign(ctx.session, { extensionRunner: { hasHandlers: () => true, emitInput } });
 		new InputController(ctx).setupEditorSubmitHandler();
 
-		await editor.onSubmit?.("How do I investigate HTTP request logs?");
+		await editor.onSubmit?.("Ask the F5 XC AI Assistant: How do I investigate HTTP request logs?");
 
 		expect(spies.onInputCallback).toHaveBeenCalledTimes(1);
 		expect(spies.showWarning).not.toHaveBeenCalled();

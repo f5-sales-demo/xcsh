@@ -30,7 +30,7 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Find one blocked security event on an HTTPS load balancer with an applied WAF in the active namespace, and explain it.",
+        "prompt": "Ask the F5 XC AI Assistant: Find one blocked security event on an HTTPS load balancer with an applied WAF in the active namespace, and explain it.",
         "route": "live",
         "assistantPosts": 1,
         "required": [
@@ -55,7 +55,7 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Find an HTTPS load balancer with WAF applied, pick a blocked security event in the last 24 hours, and explain it.",
+        "prompt": "Ask the F5 XC AI Assistant: Find an HTTPS load balancer with WAF applied, pick a blocked security event in the last 24 hours, and explain it.",
         "route": "live",
         "assistantPosts": 1,
         "required": [
@@ -105,7 +105,7 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Explain security event {event}.",
+        "prompt": "Ask the F5 XC AI Assistant: Explain security event {event}.",
         "route": "ask",
         "assistantPosts": 1,
         "required": [
@@ -125,7 +125,7 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Explain request ID {event}.",
+        "prompt": "Ask the F5 XC AI Assistant: Explain request ID {event}.",
         "route": "ask",
         "assistantPosts": 1,
         "required": [
@@ -145,7 +145,7 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Explain HTTP request {event}.",
+        "prompt": "Ask the F5 XC AI Assistant: Explain HTTP request {event}.",
         "route": "ask",
         "assistantPosts": 1,
         "required": [
@@ -165,7 +165,7 @@
     "heldOut": true,
     "steps": [
       {
-        "prompt": "Explain the security event with request ID {event}.",
+        "prompt": "Ask the F5 XC AI Assistant: Explain the security event with request ID {event}.",
         "route": "ask",
         "assistantPosts": 1,
         "required": [
@@ -185,7 +185,7 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Show blocked POST requests for load balancer {lb} in namespace {namespace} in the last 24 hours.",
+        "prompt": "Ask the F5 XC AI Assistant: Show blocked POST requests for load balancer {lb} in namespace {namespace} in the last 24 hours.",
         "route": "ask",
         "assistantPosts": 1,
         "required": [
@@ -205,7 +205,7 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Find blocked requests for load balancer {lb} in namespace {namespace} in the last 24 hours.",
+        "prompt": "Ask the F5 XC AI Assistant: Find blocked requests for load balancer {lb} in namespace {namespace} in the last 24 hours.",
         "route": "ask",
         "assistantPosts": 1,
         "required": [
@@ -225,7 +225,7 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Filter blocked requests for load balancer {lb} in namespace {namespace} from {start} to {end}.",
+        "prompt": "Ask the F5 XC AI Assistant: Filter blocked requests for load balancer {lb} in namespace {namespace} from {start} to {end}.",
         "route": "ask",
         "assistantPosts": 1,
         "required": [
@@ -245,7 +245,7 @@
     "heldOut": true,
     "steps": [
       {
-        "prompt": "Display security events for load balancer {lb} in namespace {namespace} during the past 24 hours.",
+        "prompt": "Ask the F5 XC AI Assistant: Display security events for load balancer {lb} in namespace {namespace} during the past 24 hours.",
         "route": "ask",
         "assistantPosts": 1,
         "required": [
@@ -265,20 +265,14 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "List HTTP load balancers in this namespace.",
+        "prompt": "Ask the F5 XC AI Assistant: List HTTP load balancers in this namespace.",
         "route": "live",
-        "assistantPosts": 1,
+        "assistantPosts": 0,
         "required": [
           "Source: F5 XC API",
-          "HTTP load balancers",
-          "Source: F5 XC AI Assistant"
+          "HTTP load balancers"
         ],
         "operation": "load-balancers",
-        "responseForms": [
-          "generic_response",
-          "site_analysis_response",
-          "list_response"
-        ],
         "oracle": "lbInventory",
         "assistantError": false
       }
@@ -290,20 +284,14 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Show the configuration of load balancer {lb}.",
+        "prompt": "Ask the F5 XC AI Assistant: Show the configuration of load balancer {lb}.",
         "route": "live",
-        "assistantPosts": 1,
+        "assistantPosts": 0,
         "required": [
           "Source: F5 XC API",
-          "{lb}",
-          "Source: F5 XC AI Assistant"
+          "{lb}"
         ],
         "operation": "load-balancer",
-        "responseForms": [
-          "generic_response",
-          "site_analysis_response",
-          "list_response"
-        ],
         "oracle": "lb",
         "assistantError": false
       }
@@ -315,20 +303,14 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Describe load balancer {lb} and its listener and WAF settings.",
+        "prompt": "Ask the F5 XC AI Assistant: Describe load balancer {lb} and its listener and WAF settings.",
         "route": "live",
-        "assistantPosts": 1,
+        "assistantPosts": 0,
         "required": [
           "Source: F5 XC API",
-          "{lb}",
-          "Source: F5 XC AI Assistant"
+          "{lb}"
         ],
         "operation": "load-balancer",
-        "responseForms": [
-          "generic_response",
-          "site_analysis_response",
-          "list_response"
-        ],
         "oracle": "lb",
         "assistantError": false
       }
@@ -340,20 +322,14 @@
     "heldOut": true,
     "steps": [
       {
-        "prompt": "Which load balancers are configured in the active namespace?",
+        "prompt": "Ask the F5 XC AI Assistant: Which load balancers are configured in the active namespace?",
         "route": "live",
-        "assistantPosts": 1,
+        "assistantPosts": 0,
         "required": [
           "Source: F5 XC API",
-          "HTTP load balancers",
-          "Source: F5 XC AI Assistant"
+          "HTTP load balancers"
         ],
         "operation": "load-balancers",
-        "responseForms": [
-          "generic_response",
-          "site_analysis_response",
-          "list_response"
-        ],
         "oracle": "lbInventory",
         "assistantError": false
       }
@@ -365,22 +341,16 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "List WAF policies in this namespace.",
+        "prompt": "Ask the F5 XC AI Assistant: List WAF policies in this namespace.",
         "route": "live",
-        "assistantPosts": 1,
+        "assistantPosts": 0,
         "required": [
           "Source: F5 XC API",
-          "WAF policies",
-          "F5 XC AI Assistant"
+          "WAF policies"
         ],
         "operation": "waf-policies",
-        "responseForms": [
-          "generic_response",
-          "site_analysis_response",
-          "list_response"
-        ],
         "oracle": "wafInventory",
-        "allowInsightUnavailable": true
+        "assistantError": false
       }
     ]
   },
@@ -390,20 +360,14 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Inspect WAF policy {waf}.",
+        "prompt": "Ask the F5 XC AI Assistant: Inspect WAF policy {waf}.",
         "route": "live",
-        "assistantPosts": 1,
+        "assistantPosts": 0,
         "required": [
           "Source: F5 XC API",
-          "{waf}",
-          "Source: F5 XC AI Assistant"
+          "{waf}"
         ],
         "operation": "waf-policy",
-        "responseForms": [
-          "generic_response",
-          "site_analysis_response",
-          "list_response"
-        ],
         "oracle": "waf",
         "assistantError": false
       }
@@ -415,20 +379,14 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Show whether application firewall {waf} is configured in blocking or monitoring mode.",
+        "prompt": "Ask the F5 XC AI Assistant: Show whether application firewall {waf} is configured in blocking or monitoring mode.",
         "route": "live",
-        "assistantPosts": 1,
+        "assistantPosts": 0,
         "required": [
           "Source: F5 XC API",
-          "{waf}",
-          "Source: F5 XC AI Assistant"
+          "{waf}"
         ],
         "operation": "waf-policy",
-        "responseForms": [
-          "generic_response",
-          "site_analysis_response",
-          "list_response"
-        ],
         "oracle": "waf",
         "assistantError": false
       }
@@ -440,20 +398,14 @@
     "heldOut": true,
     "steps": [
       {
-        "prompt": "Look up the current configuration of WAF policy {waf}.",
+        "prompt": "Ask the F5 XC AI Assistant: Look up the current configuration of WAF policy {waf}.",
         "route": "live",
-        "assistantPosts": 1,
+        "assistantPosts": 0,
         "required": [
           "Source: F5 XC API",
-          "{waf}",
-          "Source: F5 XC AI Assistant"
+          "{waf}"
         ],
         "operation": "waf-policy",
-        "responseForms": [
-          "generic_response",
-          "site_analysis_response",
-          "list_response"
-        ],
         "oracle": "waf",
         "assistantError": false
       }
@@ -465,21 +417,16 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "List MCN sites in this namespace.",
+        "prompt": "Ask the F5 XC AI Assistant: List MCN sites in this namespace.",
         "route": "live",
-        "assistantPosts": 1,
+        "assistantPosts": 0,
         "required": [
           "Source: F5 XC API",
-          "MCN sites",
-          "F5 XC AI Assistant"
+          "MCN sites"
         ],
         "operation": "sites",
-        "responseForms": [
-          "generic_response",
-          "site_analysis_response",
-          "list_response"
-        ],
-        "oracle": "siteInventory"
+        "oracle": "siteInventory",
+        "assistantError": false
       }
     ]
   },
@@ -489,7 +436,7 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Look up MCN site {site} and show its current posture.",
+        "prompt": "Ask the F5 XC AI Assistant: Look up MCN site {site} and show its current posture.",
         "route": "live",
         "assistantPosts": 1,
         "required": [
@@ -512,21 +459,16 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Show the inventory of MCN sites in the active namespace.",
+        "prompt": "Ask the F5 XC AI Assistant: Show the inventory of MCN sites in the active namespace.",
         "route": "live",
-        "assistantPosts": 1,
+        "assistantPosts": 0,
         "required": [
           "Source: F5 XC API",
-          "MCN sites",
-          "F5 XC AI Assistant"
+          "MCN sites"
         ],
         "operation": "sites",
-        "responseForms": [
-          "generic_response",
-          "site_analysis_response",
-          "list_response"
-        ],
-        "oracle": "siteInventory"
+        "oracle": "siteInventory",
+        "assistantError": false
       }
     ]
   },
@@ -536,7 +478,7 @@
     "heldOut": true,
     "steps": [
       {
-        "prompt": "Inspect the current posture of MCN site {site}.",
+        "prompt": "Ask the F5 XC AI Assistant: Inspect the current posture of MCN site {site}.",
         "route": "live",
         "assistantPosts": 1,
         "required": [
@@ -624,18 +566,12 @@
       {
         "prompt": "Could you please ask the AI Assistant to list HTTP load balancers in this namespace?",
         "route": "live",
-        "assistantPosts": 1,
+        "assistantPosts": 0,
         "required": [
           "Source: F5 XC API",
-          "HTTP load balancers",
-          "Source: F5 XC AI Assistant"
+          "HTTP load balancers"
         ],
         "operation": "load-balancers",
-        "responseForms": [
-          "generic_response",
-          "site_analysis_response",
-          "list_response"
-        ],
         "oracle": "lbInventory",
         "assistantError": false
       }
@@ -703,38 +639,26 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Show the configuration of load balancer {lb}.",
+        "prompt": "Ask the F5 XC AI Assistant: Show the configuration of load balancer {lb}.",
         "route": "live",
-        "assistantPosts": 1,
+        "assistantPosts": 0,
         "required": [
           "Source: F5 XC API",
-          "{lb}",
-          "Source: F5 XC AI Assistant"
+          "{lb}"
         ],
         "operation": "load-balancer",
-        "responseForms": [
-          "generic_response",
-          "site_analysis_response",
-          "list_response"
-        ],
         "oracle": "lb",
         "assistantError": false
       },
       {
-        "prompt": "Actually inspect load balancer {otherLb} instead.",
+        "prompt": "Ask the F5 XC AI Assistant: Actually inspect load balancer {otherLb} instead.",
         "route": "live",
-        "assistantPosts": 1,
+        "assistantPosts": 0,
         "required": [
           "Source: F5 XC API",
-          "{otherLb}",
-          "Source: F5 XC AI Assistant"
+          "{otherLb}"
         ],
         "operation": "load-balancer",
-        "responseForms": [
-          "generic_response",
-          "site_analysis_response",
-          "list_response"
-        ],
         "oracle": "otherLb",
         "assistantError": false
       }
@@ -746,7 +670,7 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Look up WAF policy example-nonexistent-policy.",
+        "prompt": "Ask the F5 XC AI Assistant: Look up WAF policy example-nonexistent-policy.",
         "route": "live",
         "assistantPosts": 0,
         "required": [
@@ -755,20 +679,14 @@
         "operation": "waf-policy"
       },
       {
-        "prompt": "Use WAF policy {waf} instead and show its configuration.",
+        "prompt": "Ask the F5 XC AI Assistant: Use WAF policy {waf} instead and show its configuration.",
         "route": "live",
-        "assistantPosts": 1,
+        "assistantPosts": 0,
         "required": [
           "Source: F5 XC API",
-          "{waf}",
-          "Source: F5 XC AI Assistant"
+          "{waf}"
         ],
         "operation": "waf-policy",
-        "responseForms": [
-          "generic_response",
-          "site_analysis_response",
-          "list_response"
-        ],
         "oracle": "waf",
         "assistantError": false
       }
@@ -780,7 +698,7 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Find an HTTPS load balancer with WAF applied, find a blocked security event from 2001-01-01 to 2001-01-02, and explain it.",
+        "prompt": "Ask the F5 XC AI Assistant: Find an HTTPS load balancer with WAF applied, find a blocked security event from 2001-01-01 to 2001-01-02, and explain it.",
         "route": "live",
         "assistantPosts": 0,
         "required": [
@@ -791,7 +709,7 @@
         "oracle": "emptyWindow"
       },
       {
-        "prompt": "Instead, find an example of a blocked security event on an HTTPS load balancer with WAF applied in the last 24 hours, and explain it.",
+        "prompt": "Ask the F5 XC AI Assistant: Instead, find an example of a blocked security event on an HTTPS load balancer with WAF applied in the last 24 hours, and explain it.",
         "route": "live",
         "assistantPosts": 1,
         "required": [
@@ -816,7 +734,7 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Find a blocked security event on an HTTPS load balancer with WAF applied and explain it.",
+        "prompt": "Ask the F5 XC AI Assistant: Find a blocked security event on an HTTPS load balancer with WAF applied and explain it.",
         "route": "live",
         "assistantPosts": 1,
         "required": [
@@ -857,38 +775,26 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Inspect load balancer {lb}.",
+        "prompt": "Ask the F5 XC AI Assistant: Inspect load balancer {lb}.",
         "route": "live",
-        "assistantPosts": 1,
+        "assistantPosts": 0,
         "required": [
           "Source: F5 XC API",
-          "{lb}",
-          "Source: F5 XC AI Assistant"
+          "{lb}"
         ],
         "operation": "load-balancer",
-        "responseForms": [
-          "generic_response",
-          "site_analysis_response",
-          "list_response"
-        ],
         "oracle": "lb",
         "assistantError": false
       },
       {
-        "prompt": "Show the configuration of that load balancer.",
+        "prompt": "Ask the F5 XC AI Assistant: Show the configuration of that load balancer.",
         "route": "live",
-        "assistantPosts": 1,
+        "assistantPosts": 0,
         "required": [
           "Source: F5 XC API",
-          "{lb}",
-          "Source: F5 XC AI Assistant"
+          "{lb}"
         ],
         "operation": "load-balancer",
-        "responseForms": [
-          "generic_response",
-          "site_analysis_response",
-          "list_response"
-        ],
         "oracle": "lb",
         "assistantError": false
       }
@@ -900,20 +806,14 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Inspect the configuration of load balancer {lb} or {otherLb}.",
+        "prompt": "Ask the F5 XC AI Assistant: Inspect the configuration of load balancer {lb} or {otherLb}.",
         "route": "live",
-        "assistantPosts": 1,
+        "assistantPosts": 0,
         "required": [
           "Source: F5 XC API",
-          "{lb}",
-          "Source: F5 XC AI Assistant"
+          "{lb}"
         ],
         "operation": "load-balancer",
-        "responseForms": [
-          "generic_response",
-          "site_analysis_response",
-          "list_response"
-        ],
         "control": {
           "choice": "{lb}",
           "options": [
@@ -925,20 +825,14 @@
         "assistantError": false
       },
       {
-        "prompt": "Show the settings of that load balancer.",
+        "prompt": "Ask the F5 XC AI Assistant: Show the settings of that load balancer.",
         "route": "live",
-        "assistantPosts": 1,
+        "assistantPosts": 0,
         "required": [
           "Source: F5 XC API",
-          "{lb}",
-          "Source: F5 XC AI Assistant"
+          "{lb}"
         ],
         "operation": "load-balancer",
-        "responseForms": [
-          "generic_response",
-          "site_analysis_response",
-          "list_response"
-        ],
         "oracle": "lb",
         "assistantError": false
       }
@@ -950,20 +844,14 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Show the configuration for load balancer {lb} or {otherLb}.",
+        "prompt": "Ask the F5 XC AI Assistant: Show the configuration for load balancer {lb} or {otherLb}.",
         "route": "live",
-        "assistantPosts": 1,
+        "assistantPosts": 0,
         "required": [
           "Source: F5 XC API",
-          "{otherLb}",
-          "Source: F5 XC AI Assistant"
+          "{otherLb}"
         ],
         "operation": "load-balancer",
-        "responseForms": [
-          "generic_response",
-          "site_analysis_response",
-          "list_response"
-        ],
         "control": {
           "choice": "{otherLb}",
           "options": [
@@ -975,20 +863,14 @@
         "assistantError": false
       },
       {
-        "prompt": "Inspect load balancer {lb} instead.",
+        "prompt": "Ask the F5 XC AI Assistant: Inspect load balancer {lb} instead.",
         "route": "live",
-        "assistantPosts": 1,
+        "assistantPosts": 0,
         "required": [
           "Source: F5 XC API",
-          "{lb}",
-          "Source: F5 XC AI Assistant"
+          "{lb}"
         ],
         "operation": "load-balancer",
-        "responseForms": [
-          "generic_response",
-          "site_analysis_response",
-          "list_response"
-        ],
         "oracle": "lb",
         "assistantError": false
       }
@@ -1000,7 +882,7 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Inspect load balancer {lb} or {otherLb}.",
+        "prompt": "Ask the F5 XC AI Assistant: Inspect load balancer {lb} or {otherLb}.",
         "route": "live",
         "assistantPosts": 0,
         "required": [
@@ -1016,20 +898,14 @@
         }
       },
       {
-        "prompt": "Show the configuration of load balancer {lb}.",
+        "prompt": "Ask the F5 XC AI Assistant: Show the configuration of load balancer {lb}.",
         "route": "live",
-        "assistantPosts": 1,
+        "assistantPosts": 0,
         "required": [
           "Source: F5 XC API",
-          "{lb}",
-          "Source: F5 XC AI Assistant"
+          "{lb}"
         ],
         "operation": "load-balancer",
-        "responseForms": [
-          "generic_response",
-          "site_analysis_response",
-          "list_response"
-        ],
         "oracle": "lb",
         "assistantError": false
       }
@@ -1041,25 +917,19 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Inspect load balancer {lb}.",
+        "prompt": "Ask the F5 XC AI Assistant: Inspect load balancer {lb}.",
         "route": "live",
-        "assistantPosts": 1,
+        "assistantPosts": 0,
         "required": [
           "Source: F5 XC API",
-          "{lb}",
-          "Source: F5 XC AI Assistant"
+          "{lb}"
         ],
         "operation": "load-balancer",
-        "responseForms": [
-          "generic_response",
-          "site_analysis_response",
-          "list_response"
-        ],
         "oracle": "lb",
         "assistantError": false
       },
       {
-        "prompt": "Inspect that load balancer in namespace example-other-lab.",
+        "prompt": "Ask the F5 XC AI Assistant: Inspect that load balancer in namespace example-other-lab.",
         "route": "live",
         "assistantPosts": 0,
         "required": [
@@ -1074,7 +944,7 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Find a blocked event on an HTTPS load balancer with WAF applied and explain it.",
+        "prompt": "Ask the F5 XC AI Assistant: Find a blocked event on an HTTPS load balancer with WAF applied and explain it.",
         "route": "live",
         "assistantPosts": 1,
         "required": [
@@ -1100,7 +970,7 @@
         ]
       },
       {
-        "prompt": "Why was that request blocked?",
+        "prompt": "Ask the F5 XC AI Assistant: Why was that request blocked?",
         "route": "ask",
         "assistantPosts": 0,
         "required": [
@@ -1115,7 +985,7 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Find a blocked security event on an HTTPS load balancer with WAF applied and explain it.",
+        "prompt": "Ask the F5 XC AI Assistant: Find a blocked security event on an HTTPS load balancer with WAF applied and explain it.",
         "route": "live",
         "assistantPosts": 1,
         "required": [
@@ -1139,7 +1009,7 @@
         "required": []
       },
       {
-        "prompt": "Why was that request blocked?",
+        "prompt": "Ask the F5 XC AI Assistant: Why was that request blocked?",
         "route": "ask",
         "assistantPosts": 0,
         "required": [
@@ -1154,7 +1024,7 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Show the configuration of load balancer example-nonexistent-lb.",
+        "prompt": "Ask the F5 XC AI Assistant: Show the configuration of load balancer example-nonexistent-lb.",
         "route": "live",
         "assistantPosts": 0,
         "required": [
@@ -1163,20 +1033,14 @@
         "operation": "load-balancer"
       },
       {
-        "prompt": "Look up load balancer {lb} instead.",
+        "prompt": "Ask the F5 XC AI Assistant: Look up load balancer {lb} instead.",
         "route": "live",
-        "assistantPosts": 1,
+        "assistantPosts": 0,
         "required": [
           "Source: F5 XC API",
-          "{lb}",
-          "Source: F5 XC AI Assistant"
+          "{lb}"
         ],
         "operation": "load-balancer",
-        "responseForms": [
-          "generic_response",
-          "site_analysis_response",
-          "list_response"
-        ],
         "oracle": "lb",
         "assistantError": false
       }
@@ -1188,7 +1052,7 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Explain security event 00000000-0000-4000-8000-000000000000.",
+        "prompt": "Ask the F5 XC AI Assistant: Explain security event 00000000-0000-4000-8000-000000000000.",
         "route": "ask",
         "assistantPosts": 1,
         "required": [
@@ -1200,7 +1064,7 @@
         "assistantError": true
       },
       {
-        "prompt": "Explain security event {event}.",
+        "prompt": "Ask the F5 XC AI Assistant: Explain security event {event}.",
         "route": "ask",
         "assistantPosts": 1,
         "required": [
@@ -1220,7 +1084,7 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Show blocked requests for load balancer {lb} in namespace {namespace} in the last 24 hours.",
+        "prompt": "Ask the F5 XC AI Assistant: Show blocked requests for load balancer {lb} in namespace {namespace} in the last 24 hours.",
         "route": "ask",
         "assistantPosts": 1,
         "required": [
@@ -1233,7 +1097,7 @@
         "assistantError": false
       },
       {
-        "prompt": "Explain security event {event}.",
+        "prompt": "Ask the F5 XC AI Assistant: Explain security event {event}.",
         "route": "ask",
         "assistantPosts": 1,
         "required": [
@@ -1253,7 +1117,7 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Explain security event {event}.",
+        "prompt": "Ask the F5 XC AI Assistant: Explain security event {event}.",
         "route": "ask",
         "assistantPosts": 1,
         "required": [
@@ -1281,7 +1145,7 @@
     "heldOut": false,
     "steps": [
       {
-        "prompt": "Inspect load balancer {lb} or example-nonexistent-lb.",
+        "prompt": "Ask the F5 XC AI Assistant: Inspect load balancer {lb} or example-nonexistent-lb.",
         "route": "live",
         "assistantPosts": 0,
         "required": [
@@ -1290,22 +1154,74 @@
         "operation": "load-balancer"
       },
       {
-        "prompt": "Inspect load balancer {lb}.",
+        "prompt": "Ask the F5 XC AI Assistant: Inspect load balancer {lb}.",
         "route": "live",
-        "assistantPosts": 1,
+        "assistantPosts": 0,
         "required": [
           "Source: F5 XC API",
-          "{lb}",
-          "Source: F5 XC AI Assistant"
+          "{lb}"
         ],
         "operation": "load-balancer",
-        "responseForms": [
-          "generic_response",
-          "site_analysis_response",
-          "list_response"
-        ],
         "oracle": "lb",
         "assistantError": false
+      }
+    ]
+  },
+  {
+    "name": "primary-api-reported-configurations",
+    "family": "primary-api",
+    "heldOut": false,
+    "steps": [
+      {
+        "prompt": "show me the load balancer configurations",
+        "route": "ordinary",
+        "assistantPosts": 0,
+        "required": [],
+        "apiTool": true,
+        "apiDetail": "http_loadbalancers",
+        "timeout": 300
+      }
+    ]
+  },
+  {
+    "name": "primary-api-waf",
+    "family": "primary-api",
+    "heldOut": false,
+    "steps": [
+      {
+        "prompt": "Inspect the configuration of WAF policy {waf}.",
+        "route": "ordinary",
+        "assistantPosts": 0,
+        "required": [],
+        "apiTool": true
+      }
+    ]
+  },
+  {
+    "name": "primary-api-traffic",
+    "family": "primary-api",
+    "heldOut": false,
+    "steps": [
+      {
+        "prompt": "Show blocked requests for load balancer {lb} in this namespace in the last 24 hours.",
+        "route": "ordinary",
+        "assistantPosts": 0,
+        "required": [],
+        "apiTool": true
+      }
+    ]
+  },
+  {
+    "name": "primary-api-mcn",
+    "family": "mcn",
+    "heldOut": false,
+    "steps": [
+      {
+        "prompt": "List MCN sites in this namespace.",
+        "route": "ordinary",
+        "assistantPosts": 0,
+        "required": [],
+        "apiTool": true
       }
     ]
   }

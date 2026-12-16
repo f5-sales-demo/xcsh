@@ -4103,8 +4103,9 @@ export class AgentSession {
 		if (!reviewed && !assistantEvidence && !options?.synthetic && (options?.attribution ?? "user") === "user") {
 			const humanText = options?.userTaskText ?? text;
 			const attachments = !!(options?.images?.length || options?.responseMedia?.length);
-			let admitted = admitAIAssistantQuestion(humanText, { attachments });
-			const prior = getAIAssistantConversation(this.sessionManager).operationReference;
+			const conversation = getAIAssistantConversation(this.sessionManager);
+			let admitted = admitAIAssistantQuestion(humanText, { attachments, followUp: conversation.canFollowUp });
+			const prior = conversation.operationReference;
 			if (!attachments && prior && admitted.kind === "ask" && admitted.family === "follow-up")
 				admitted = { kind: "live", question: admitted.question };
 			if (admitted.kind !== "other") return this.#runAIAssistant(humanText, admitted, options);
@@ -4248,6 +4249,10 @@ export class AgentSession {
 						: options,
 			);
 		});
+	}
+
+	get canFollowUpAIAssistant(): boolean {
+		return getAIAssistantConversation(this.sessionManager).canFollowUp;
 	}
 
 	endAIAssistantCarryover(): void {
@@ -4399,7 +4404,10 @@ export class AgentSession {
 		});
 		checkScope();
 		const evidence = `Source: F5 XC API · Namespace ${scope.namespace}\n\n${result.evidence}`;
-		if (!result.question) return { answer: evidence, failed: true };
+		if (!result.question) {
+			conversation.operationReference = result.reference;
+			return { answer: evidence, failed: !result.reference };
+		}
 		if (result.requestId) trace.requestIdHash = assistantEvidenceHash(result.requestId);
 		try {
 			const assistant = await conversation.ask(context, result.question, signal, trace.requests);
