@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { TlsAuditHandshake } from "@f5-sales-demo/pi-natives";
 import { ResourceClient } from "@f5-sales-demo/pi-resource-management";
 import { type TUI, visibleWidth } from "@f5-sales-demo/pi-tui";
 import { ToolExecutionComponent } from "../src/modes/components/tool-execution";
@@ -381,7 +382,7 @@ test("keeps sampled group selection separate from anonymous acceptance on an mTL
 		certificateRequested: true,
 	};
 	const rejected = { ...unconfirmed, offer: "Modern", status: "rejected", clientCertificate: "required" };
-	const present = (...handshakes: (typeof unconfirmed)[]) =>
+	const present = (...handshakes: TlsAuditHandshake[]) =>
 		summarizeTlsAudit({
 			schemaVersion: 1,
 			live: [
@@ -409,6 +410,14 @@ test("keeps sampled group selection separate from anonymous acceptance on an mTL
 	expect(unconfirmedAudit.listener?.addresses[0]?.values["TLS versions"]).toContain(
 		"1.3 anonymous acceptance unverified",
 	);
+	const tls12 = present({
+		...unconfirmed,
+		offer: "Modern",
+		protocol: "TLSv1.2",
+		status: "rejected",
+		alert: 40,
+	});
+	expect(tls12.listener?.addresses[0]?.values.mTLS).toBe("Anonymous connection rejected after certificate request");
 	expect(present({ ...unconfirmed, clientCertificate: "anonymous accepted" }).headline).toContain(
 		"Hybrid PQC negotiated",
 	);

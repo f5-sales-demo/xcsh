@@ -61,6 +61,8 @@ function certificateStatus({ certificate }: TlsAddressAudit): string {
 
 function clientCertificateStatus(modern?: TlsAuditHandshake): string {
 	if (modern?.clientCertificate === "required") return "Anonymous connection rejected";
+	if (modern?.certificateRequested && modern.status === "rejected")
+		return "Anonymous connection rejected after certificate request";
 	if (modern?.clientCertificate === "anonymous accepted") return "Anonymous connection accepted";
 	if (modern?.clientCertificate === "not requested during handshake") return "No client certificate requested";
 	if (modern?.certificateRequested) return "Requested · anonymous acceptance unverified";
