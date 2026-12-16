@@ -8,7 +8,7 @@
 		},
 		"steps": [
 			{
-				"prompt": "How do I investigate HTTP request logs?",
+				"prompt": "Ask the F5 XC AI Assistant: How do I investigate HTTP request logs?",
 				"route": "ask",
 				"postCount": 1,
 				"state": "success",
@@ -31,7 +31,7 @@
 		},
 		"steps": [
 			{
-				"prompt": "Show blocked POST requests for load balancer example-lb in the last 24 hours.",
+				"prompt": "Ask the F5 XC AI Assistant: Show blocked POST requests for load balancer example-lb in the last 24 hours.",
 				"route": "ask",
 				"postCount": 1,
 				"state": "success",
@@ -44,7 +44,7 @@
 				"fixture": "filter"
 			},
 			{
-				"prompt": "Explain security event 00000000-0000-4000-8000-000000000002.",
+				"prompt": "Ask the F5 XC AI Assistant: Explain security event 00000000-0000-4000-8000-000000000002.",
 				"route": "ask",
 				"postCount": 1,
 				"state": "error",
@@ -69,7 +69,7 @@
 		},
 		"steps": [
 			{
-				"prompt": "Explain security event 00000000-0000-4000-8000-000000000001.",
+				"prompt": "Ask the F5 XC AI Assistant: Explain security event 00000000-0000-4000-8000-000000000001.",
 				"route": "ask",
 				"postCount": 1,
 				"state": "success",
@@ -105,7 +105,7 @@
 		},
 		"steps": [
 			{
-				"prompt": "What is the MCN site posture of example-site?",
+				"prompt": "Ask the F5 XC AI Assistant: What is the MCN site posture of example-site?",
 				"route": "ask",
 				"postCount": 1,
 				"state": "success",
@@ -128,7 +128,7 @@
 		},
 		"steps": [
 			{
-				"prompt": "Explain security event 00000000-0000-4000-8000-000000000001.",
+				"prompt": "Ask the F5 XC AI Assistant: Explain security event 00000000-0000-4000-8000-000000000001.",
 				"route": "ask",
 				"postCount": 1,
 				"state": "success",
@@ -149,7 +149,7 @@
 				"forbidden": []
 			},
 			{
-				"prompt": "What action was taken for that event?",
+				"prompt": "Ask the F5 XC AI Assistant: What action was taken for that event?",
 				"route": "ask",
 				"postCount": 0,
 				"state": "error",
@@ -255,7 +255,7 @@
 		},
 		"steps": [
 			{
-				"prompt": "Show blocked POST requests in the last 24 hours.",
+				"prompt": "Ask the F5 XC AI Assistant: Show blocked POST requests in the last 24 hours.",
 				"route": "clarify",
 				"postCount": 0,
 				"state": "clear",
@@ -273,7 +273,7 @@
 		},
 		"steps": [
 			{
-				"prompt": "Show blocked POST requests for load balancer example-lb.",
+				"prompt": "Ask the F5 XC AI Assistant: Show blocked POST requests for load balancer example-lb.",
 				"route": "clarify",
 				"postCount": 0,
 				"state": "clear",
@@ -291,7 +291,7 @@
 		},
 		"steps": [
 			{
-				"prompt": "Explain security event.",
+				"prompt": "Ask the F5 XC AI Assistant: Explain security event.",
 				"route": "clarify",
 				"postCount": 0,
 				"state": "clear",
@@ -309,7 +309,7 @@
 		},
 		"steps": [
 			{
-				"prompt": "Show MCN site posture.",
+				"prompt": "Ask the F5 XC AI Assistant: Show MCN site posture.",
 				"route": "clarify",
 				"postCount": 0,
 				"state": "clear",
@@ -327,7 +327,7 @@
 		},
 		"steps": [
 			{
-				"prompt": "Show blocked POST requests for load balancer example-lb in the last 24 hours in namespace other-lab.",
+				"prompt": "Ask the F5 XC AI Assistant: Show blocked POST requests for load balancer example-lb in the last 24 hours in namespace other-lab.",
 				"route": "ask",
 				"postCount": 0,
 				"state": "error",
@@ -345,7 +345,7 @@
 		},
 		"steps": [
 			{
-				"prompt": "How do I investigate HTTP request logs?",
+				"prompt": "Ask the F5 XC AI Assistant: How do I investigate HTTP request logs?",
 				"route": "ask",
 				"postCount": 1,
 				"state": "error",
@@ -370,7 +370,7 @@
 		},
 		"steps": [
 			{
-				"prompt": "Explain security event 00000000-0000-4000-8000-000000000002.",
+				"prompt": "Ask the F5 XC AI Assistant: Explain security event 00000000-0000-4000-8000-000000000002.",
 				"route": "ask",
 				"postCount": 1,
 				"state": "error",
@@ -393,7 +393,7 @@
 		},
 		"steps": [
 			{
-				"prompt": "How do I investigate HTTP request logs?",
+				"prompt": "Ask the F5 XC AI Assistant: How do I investigate HTTP request logs?",
 				"route": "ask",
 				"postCount": 1,
 				"state": "error",
@@ -416,7 +416,7 @@
 		},
 		"steps": [
 			{
-				"prompt": "How do I investigate HTTP request logs?",
+				"prompt": "Ask the F5 XC AI Assistant: How do I investigate HTTP request logs?",
 				"route": "ask",
 				"postCount": 1,
 				"state": "error",
@@ -439,7 +439,7 @@
 		},
 		"steps": [
 			{
-				"prompt": "How do I investigate HTTP request logs?",
+				"prompt": "Ask the F5 XC AI Assistant: How do I investigate HTTP request logs?",
 				"route": "ask",
 				"postCount": 1,
 				"state": "error",
@@ -462,7 +462,7 @@
 		},
 		"steps": [
 			{
-				"prompt": "How do I investigate HTTP request logs?",
+				"prompt": "Ask the F5 XC AI Assistant: How do I investigate HTTP request logs?",
 				"route": "ask",
 				"postCount": 1,
 				"state": "error",
@@ -485,7 +485,7 @@
 		},
 		"steps": [
 			{
-				"prompt": "How do I investigate HTTP request logs?",
+				"prompt": "Ask the F5 XC AI Assistant: How do I investigate HTTP request logs?",
 				"route": "ask",
 				"postCount": 1,
 				"state": "success",
@@ -515,7 +515,7 @@
 		},
 		"steps": [
 			{
-				"prompt": "How do I investigate HTTP request logs?",
+				"prompt": "Ask the F5 XC AI Assistant: How do I investigate HTTP request logs?",
 				"route": "ask",
 				"postCount": 1,
 				"state": "error",
@@ -540,7 +540,7 @@
 		},
 		"steps": [
 			{
-				"prompt": "How do I investigate HTTP request logs?",
+				"prompt": "Ask the F5 XC AI Assistant: How do I investigate HTTP request logs?",
 				"route": "ask",
 				"postCount": 1,
 				"state": "error",
@@ -565,7 +565,7 @@
 		},
 		"steps": [
 			{
-				"prompt": "How do I investigate HTTP request logs?",
+				"prompt": "Ask the F5 XC AI Assistant: How do I investigate HTTP request logs?",
 				"route": "ask",
 				"postCount": 1,
 				"state": "error",
@@ -593,7 +593,7 @@
 		},
 		"steps": [
 			{
-				"prompt": "How do I investigate HTTP request logs?",
+				"prompt": "Ask the F5 XC AI Assistant: How do I investigate HTTP request logs?",
 				"route": "ask",
 				"postCount": 1,
 				"state": "error",

@@ -22,7 +22,14 @@ from urllib.error import URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from ai_assistant_herdr import ANSWER_TYPE, herdr, pane_shows, visible_text, wait_for
+from ai_assistant_herdr import (
+    ANSWER_TYPE,
+    herdr,
+    pane_shows,
+    verify_primary_api,
+    visible_text,
+    wait_for,
+)
 
 MATRIX = (
     Path(__file__).resolve().parents[1] / "test/fixtures/ai-assistant-live-prompts.json"
@@ -603,7 +610,7 @@ def verify_operation_evidence(
             prior if step["oracle"] == "priorEvent" else None,
         )
     if step.get("oracle") == "directFilter" and posts[0].get("queryHash") != digest(
-        prompt
+        prompt.removeprefix("Ask the F5 XC AI Assistant: ")
     ):
         raise AssertionError(
             "the direct filter wire query changed the submitted constraints"
@@ -842,12 +849,15 @@ def execute_case(
                 # Direct turns flush before exposing the final phase. The journal is
                 # authoritative even when the footer has scrolled out of the pane.
                 time.sleep(0.35)
-                actual = turn(journal(sessions)[offset:], prompt)
+                entries = journal(sessions)[offset:]
+                actual = turn(entries, prompt)
                 if len(actual) != 1:
                     raise AssertionError("expected exactly one logical outcome")
                 prior = verify(
                     step, actual[0], prompt, lab, args.model, args.phase, prior
                 )
+                if step.get("apiTool"):
+                    verify_primary_api(step, entries)
                 results.append({**expected, "verdict": "PASS", **receipt(actual)})
             except (AssertionError, UnavailableError) as error:
                 results.append(
@@ -907,9 +917,9 @@ def main() -> int:
             "Verify the selected executable digest before running the live matrix."
         )
     cases = json.loads(MATRIX.read_text(encoding="utf-8"))
-    if len(cases) != 48 or sum(case["heldOut"] for case in cases) != 8:
+    if len(cases) != 52 or sum(case["heldOut"] for case in cases) != 8:
         parser.error(
-            "The matrix must include its 48 conversations and eight held-out paraphrases."
+            "The matrix must include its 52 conversations and eight held-out paraphrases."
         )
     cases = [
         case

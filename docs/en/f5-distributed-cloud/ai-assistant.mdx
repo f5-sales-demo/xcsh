@@ -14,11 +14,11 @@ Ask in your own words. For example:
 
 ```text
 Ask the F5 XC AI Assistant: How do I investigate HTTP request logs?
-Show blocked POST requests for load balancer example-lb in namespace example for the last 24 hours.
-What is the MCN site posture of example-site in namespace example?
+Ask the F5 XC AI Assistant: Show blocked POST requests for load balancer example-lb in namespace example for the last 24 hours.
+Ask the F5 XC AI Assistant: What is the MCN site posture of example-site in namespace example?
 ```
 
-xcsh sends fully specified questions directly to the F5 XC AI Assistant. Direct questions work without a chat model and use the active tenant and namespace. Resource names, HTTP methods, actions, and time ranges remain part of the question.
+Explicitly addressed, fully specified questions go directly to the F5 XC AI Assistant. Direct questions work without a chat model and use the active tenant and namespace. Resource names, HTTP methods, actions, and time ranges remain part of the question.
 
 | Capability | Required information |
 | --- | --- |
@@ -29,7 +29,7 @@ xcsh sends fully specified questions directly to the F5 XC AI Assistant. Direct 
 
 ## Resolve an operational question
 
-For discovery or configuration questions, xcsh uses the active chat model to interpret the request, then reads the selected resources in the active namespace.
+For ordinary configuration, inventory, and analysis, xcsh uses the primary XC API tools under the active chat model. Ask the F5 XC AI Assistant when you want it to add an explanation to verified XC data.
 
 ```text
 List HTTP load balancers in this namespace.
@@ -40,7 +40,7 @@ Find an HTTPS load balancer with WAF applied, find a blocked security event, and
 Event discovery searches the last 24 hours when you leave out a time range. xcsh reports the searched interval and scan limit.
 It selects the most recent qualifying event it examined and sends that event's verified request ID to the Assistant.
 The XC API section shows the recorded action and any WAF policy or signatures the event identifies.
-The Assistant's explanation appears with its own source.
+The Assistant's complete relevant explanation appears with its own source. Generic platform help is omitted.
 
 An empty search includes the window you can adjust. The question form shows verified resources and their configuration when a choice affects the answer.
 
