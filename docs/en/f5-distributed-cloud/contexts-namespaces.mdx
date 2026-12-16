@@ -19,7 +19,9 @@ Use Ctrl+O for details, validation, editing, namespace, deletion, environment an
 Customize this binding as `app.context.actions` in keybindings. Escape returns one level; at the root it closes the picker.
 `/context list` is an explicit read-only report. `/context show SELECTOR` displays saved details without contacting the tenant; `/context validate SELECTOR` checks credentials separately.
 
-Type `/context ` and press Tab to see subcommands and profiles. Completing a profile inserts `activate SELECTOR`. The same profiles are available after `/context activate `. Use `/context activate -` to return to the previous selection.
+Type `/context` followed by a space and press Tab to see subcommands and profiles. Completing a profile inserts
+`activate SELECTOR`. To see the same profiles, type `/context activate` followed by a space and press Tab.
+Use `/context activate -` to return to the previous selection.
 
 A direct scope has the form `<XC_TENANT>:<XC_NAMESPACE>`. A managed scope has the form `<MANAGED_TENANT>:<OPERATING_TENANT>:<XC_NAMESPACE>`. The canonical selector appends `@<PROFILE_ID>` to the saved scope. You can omit the suffix when exactly one visible profile matches the scope. Use `--source local` or `--source global` to limit the search.
 
@@ -118,6 +120,12 @@ In an xcsh session, explicitly request a SCIM v2 read. The `xcsh_api` tool uses 
 
 ## Convert saved profiles from an older xcsh
 
-From the xcsh source checkout, run `bun packages/coding-agent/scripts/migrate-context-ids.ts` to preview the offline conversion. It discovers project stores from session headers and directory bindings. Pass `--project PATH` for additional project roots and `--session PATH` for additional session files or directories. Use `--config PATH`, `--db PATH`, and `--sessions-root PATH` when working with isolated fixture stores.
+From the xcsh source checkout, run `bun packages/coding-agent/scripts/migrate-context-ids.ts` to preview the offline
+conversion. It discovers project stores from session headers and directory bindings. Pass `--project PATH` for
+additional project roots and `--session PATH` for additional session files or directories. Use `--config PATH`,
+`--db PATH`, and `--sessions-root PATH` when working with isolated fixture stores.
 
-Stop xcsh processes using those stores before adding `--apply`. Rerun the preview to check for remaining conversions, then verify profile selection and session resume. Stale bindings reopen the picker for explicit selection. The private journal supports a repeat `--apply` after interruption and `--rollback` before the converted stores receive further edits. After acceptance, run `--finalize` to remove the journal.
+Stop xcsh processes using those stores before adding `--apply`. Rerun the preview to check for remaining conversions,
+then verify profile selection and session resume. Stale bindings reopen the picker for explicit selection. The
+private journal supports a repeat `--apply` after interruption and `--rollback` before the converted stores receive
+further edits. After acceptance, run `--finalize` to remove the journal.

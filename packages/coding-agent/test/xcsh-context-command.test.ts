@@ -231,12 +231,10 @@ describe("/context slash command handler", () => {
 		expect(plain).toContain("API URL");
 		expect(plain).toContain("Default namespace");
 		expect(plain).not.toContain("✅");
-		expect(plain).toMatch(
-			new RegExp(`production +[│|] +${RegExp.escape(TEST_CONTEXT.apiUrl)} +[│|] +${TEST_CONTEXT.defaultNamespace}`),
-		);
-		expect(plain).toMatch(
-			new RegExp(`staging +[│|] +${RegExp.escape(TEST_CONTEXT_2.apiUrl)} +[│|] +${TEST_CONTEXT_2.defaultNamespace}`),
-		);
+		expect(plain).toContain(contextScope(TEST_CONTEXT));
+		expect(plain).toContain(contextScope(TEST_CONTEXT_2));
+		expect(plain).toContain(TEST_CONTEXT.defaultNamespace);
+		expect(plain).toContain(TEST_CONTEXT_2.defaultNamespace);
 		expect(plain).not.toContain("session-only");
 	});
 
@@ -281,7 +279,7 @@ describe("/context slash command handler", () => {
 		);
 
 		expect(ctx.messages).toEqual([]);
-		expect(service.activeTarget?.name).toBe("staging");
+		expect(service.activeTarget?.name).toBe(fixtureContextId(TEST_CONTEXT_2.name));
 
 		const bashEnv = Settings.instance.get("bash.environment") as Record<string, string>;
 		expect(bashEnv.XCSH_API_URL).toBe(TEST_CONTEXT_2.apiUrl);
@@ -325,7 +323,7 @@ describe("/context slash command handler", () => {
 		await handleContextCommand({ name: "context", args: "status", text: "/context status" }, ctx);
 
 		expect(ctx.messages[0].type).toBe("status");
-		expect(ctx.messages[0].text).toContain("production");
+		expect(ctx.messages[0].text).toContain(contextScope(TEST_CONTEXT));
 		expect(ctx.messages[0].text).toContain("context");
 	});
 
@@ -355,7 +353,7 @@ describe("/context slash command handler", () => {
 		expect(ctx.messages[0].type).toBe("status");
 		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
 		expect(plain).toContain("Profile");
-		expect(plain).toContain("production");
+		expect(plain).toContain(contextScope(TEST_CONTEXT));
 	});
 
 	// --- /context namespace ---
@@ -396,10 +394,10 @@ describe("/context slash command handler", () => {
 
 		expect(ctx.messages[0].type).toBe("error");
 		expect(ctx.messages[0].text).toContain("not found");
-		expect(ctx.messages[0].text).toContain("/context create banana");
+		expect(ctx.messages[0].text).toContain("/context create");
 	});
 
-	it("/context list shows version warning suffix for incompatible contexts", async () => {
+	it("/context list reports an unavailable profile file", async () => {
 		fs.mkdirSync(xcshContextsDir, { recursive: true });
 		fs.writeFileSync(
 			path.join(xcshContextsDir, "future.json"),
@@ -425,7 +423,7 @@ describe("/context slash command handler", () => {
 		expect(ctx.messages[0].type).toBe("status");
 		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
 		expect(plain).toContain("Could not read global profile “future”.");
-		expect(plain).toContain("Upgrade xcsh");
+		expect(plain).toContain("offline context converter");
 	});
 
 	describe("error message actionability", () => {
@@ -536,7 +534,7 @@ describe("/context slash command handler", () => {
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: "validate", text: "/context validate" }, ctx);
 		expect(ctx.messages[0].type).toBe("error");
-		expect(ctx.messages[0].text).toContain("Usage: /context validate <name>");
+		expect(ctx.messages[0].text).toContain("Usage: /context validate SELECTOR");
 		expect(ctx.messages[0].text).toContain("/context status");
 	});
 
@@ -558,7 +556,7 @@ describe("/context slash command handler", () => {
 			);
 			expect(ctx.messages[0].type).toBe("status");
 			const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
-			expect(plain).toContain(TEST_CONTEXT.name);
+			expect(plain).toContain(contextScope(TEST_CONTEXT));
 			expect(plain).toContain("validation only");
 			expect(plain).toContain("XCSH_API_URL");
 			expect(plain).toContain("XCSH_API_TOKEN");
@@ -658,7 +656,7 @@ describe("/context slash command handler", () => {
 		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
 		expect(plain).toContain("import");
 		expect(plain).toMatch(/imported/i);
-		expect(fs.existsSync(path.join(xcshContextsDir, `${TEST_CONTEXT.name}.json`))).toBe(true);
+		expect(fs.existsSync(path.join(xcshContextsDir, `${fixtureContextId(TEST_CONTEXT.name)}.json`))).toBe(true);
 	});
 
 	it("/context import {inline JSON} parses inline", async () => {
@@ -672,7 +670,7 @@ describe("/context slash command handler", () => {
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: `import ${inline}`, text: "" }, ctx);
 		expect(ctx.messages[0].type).toBe("status");
-		expect(fs.existsSync(path.join(xcshContextsDir, `${TEST_CONTEXT.name}.json`))).toBe(true);
+		expect(fs.existsSync(path.join(xcshContextsDir, `${fixtureContextId(TEST_CONTEXT.name)}.json`))).toBe(true);
 	});
 
 	it("/context import ~/file expands tilde", async () => {
@@ -828,14 +826,14 @@ describe("/context slash command handler", () => {
 			version: 2,
 			exportedAt: "",
 			tokensMasked: false,
-			contexts: [contextWithWhitespace],
+			contexts: [savedContextFixture(contextWithWhitespace)],
 		});
 		ContextService.init(xcshConfigDir);
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: `import ${inline}`, text: "" }, ctx);
 		expect(ctx.messages[0].type).toBe("status");
 		// The imported context on disk must have the original token bytes intact.
-		const onDiskPath = path.join(xcshContextsDir, `${TEST_CONTEXT.name}.json`);
+		const onDiskPath = path.join(xcshContextsDir, `${fixtureContextId(TEST_CONTEXT.name)}.json`);
 		const onDisk = JSON.parse(fs.readFileSync(onDiskPath, "utf-8"));
 		expect(onDisk.apiToken).toBe(weirdToken);
 	});
@@ -943,7 +941,7 @@ describe("/context slash command handler", () => {
 		expect(ctx.messages[0].type).toBe("status");
 		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
 		expect(plain).toContain("Profile");
-		expect(plain).toContain("production");
+		expect(plain).toContain(contextScope(TEST_CONTEXT));
 	});
 
 	it("/context (bare) still lists contexts (regression)", async () => {
@@ -960,7 +958,7 @@ describe("/context slash command handler", () => {
 		expect(ctx.messages[0].type).toBe("status");
 		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
 		expect(plain).toContain("Profile");
-		expect(plain).toContain("production");
+		expect(plain).toContain(contextScope(TEST_CONTEXT));
 	});
 
 	it("/context env set KEY=VALUE saves env vars", async () => {

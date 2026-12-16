@@ -8,8 +8,10 @@ import { locales } from "../src/locales/index";
 registerLocales(locales);
 
 import { setProjectDir } from "@f5-sales-demo/pi-utils";
-import { ContextService } from "../src/services/xcsh-context";
+import { executeContextOperation } from "../src/services/context-operations";
+import { ContextService, type ContextTarget } from "../src/services/xcsh-context";
 import { handleContextCommand } from "../src/services/xcsh-context-command";
+import { fixtureContextId, writeContextFixture } from "./context-fixture";
 import { restoreEnv } from "./helpers/env";
 
 // setProjectDir() below does a process-global chdir(); capture the real CWD once,
@@ -65,22 +67,31 @@ describe("/context list with local contexts", () => {
 	it("lists project links by their own name and applies saved namespace overrides", async () => {
 		const localDir = path.join(tmpDir, ".xcsh", "contexts");
 		const globalDir = path.join(tmpDir, "global-config", "xcsh", "contexts");
-		const profile = { name: "demo", apiUrl: "https://example.test:12345", apiToken: "secret-fixture" };
-		const write = (dir: string, name: string, data: unknown) =>
-			fs.writeFileSync(path.join(dir, `${name}.json`), JSON.stringify(data), { mode: 0o600 });
-		write(globalDir, "demo", profile);
-		write(localDir, "linked", { context: "demo", overrides: { defaultNamespace: "project-default" } });
-		write(localDir, "demo", { ...profile, defaultNamespace: "other" });
-		write(localDir, "broken", { context: "missing" });
-
+		const profile = {
+			name: "demo",
+			apiUrl: "https://example.test:12345",
+			apiToken: "secret-fixture",
+			defaultNamespace: "default",
+		};
+		const writeLink = (name: string, target: string, overrides?: { defaultNamespace: string }) => {
+			const id = fixtureContextId(name);
+			fs.writeFileSync(
+				path.join(localDir, `${id}.json`),
+				JSON.stringify({ id, profileId: fixtureContextId(target), overrides }),
+				{ mode: 0o600 },
+			);
+		};
+		writeContextFixture(globalDir, profile);
+		writeLink("linked", "demo", { defaultNamespace: "demo-app" });
+		writeContextFixture(localDir, { ...profile, name: "demo-local", defaultNamespace: "shared" });
+		writeLink("broken", "missing");
 		ContextService.init(path.dirname(globalDir));
 		await handleContextCommand({ name: "context", args: "list", text: "/context list" }, ctx);
 
 		const combined = Bun.stripANSI(output.join("\n"));
-		expect(combined).toMatch(/demo \(Project\) +[│|] +https:\/\/example\.test:12345 +[│|] +other/);
-		expect(combined).toMatch(/demo \(Global\) +[│|] +https:\/\/example\.test:12345 +[│|] +default/);
-		expect(combined).toMatch(/linked +[│|] +https:\/\/example\.test:12345 +[│|] +project-default/);
-		expect(combined).toContain("Could not read project profile “broken”.");
+		for (const scope of ["example:shared", "example:default", "example:demo-app"]) expect(combined).toContain(scope);
+		expect(combined).toContain("https://example.test:12345");
+		expect(combined).toContain(`Could not read project profile “${fixtureContextId("broken")}”.`);
 		expect(combined).not.toContain("secret-fixture");
 	});
 });
@@ -137,26 +148,17 @@ describe("/context link", () => {
 			apiToken: "tok",
 			defaultNamespace: "default",
 		};
-		fs.writeFileSync(path.join(tmpDir, "global-config", "xcsh", "contexts", "prod.json"), JSON.stringify(globalCtx), {
-			mode: 0o600,
-		});
-
-		ContextService.init(path.join(tmpDir, "global-config", "xcsh"));
-		await handleContextCommand({ name: "context", args: "link prod", text: "/context link prod" }, ctx);
-
-		const combined = output.join("\n");
-		expect(combined).toContain("prod");
-
-		// Verify pointer file was written
-		const pointerPath = path.join(tmpDir, ".xcsh", "contexts", "prod.json");
-		expect(fs.existsSync(pointerPath)).toBe(true);
-		const pointer = JSON.parse(fs.readFileSync(pointerPath, "utf-8"));
-		expect(pointer.context).toBe("prod");
-
-		// Verify active_context was set
-		const activeContextPath = path.join(tmpDir, ".xcsh", "contexts", "active_context");
-		expect(fs.existsSync(activeContextPath)).toBe(true);
-		expect(fs.readFileSync(activeContextPath, "utf-8").trim()).toBe("prod");
+		writeContextFixture(path.join(tmpDir, "global-config", "xcsh", "contexts"), globalCtx);
+		const service = ContextService.init(path.join(tmpDir, "global-config", "xcsh"));
+		const { target } = (await executeContextOperation(
+			service,
+			{ action: "link", globalSelector: "prod:default" },
+			tmpDir,
+		)) as { target: ContextTarget };
+		const pointer = JSON.parse(fs.readFileSync(service.targetPath(target, tmpDir), "utf8"));
+		expect(pointer).toEqual({ id: target.name, profileId: fixtureContextId("prod") });
+		expect(service.readProjectActive(tmpDir)).toBe(target.name);
+		expect(target.name).not.toBe(pointer.profileId);
 	});
 
 	it("shows error when linking non-existent global context", async () => {
@@ -224,10 +226,11 @@ describe("/context unlink", () => {
 
 	it("removes the pointer file and active_context", async () => {
 		// Set up a linked context
-		const pointerPath = path.join(tmpDir, ".xcsh", "contexts", "prod.json");
-		fs.writeFileSync(pointerPath, JSON.stringify({ context: "prod" }), { mode: 0o600 });
+		const link = fixtureContextId("link");
+		const pointerPath = path.join(tmpDir, ".xcsh", "contexts", `${link}.json`);
+		fs.writeFileSync(pointerPath, JSON.stringify({ id: link, profileId: fixtureContextId("prod") }), { mode: 0o600 });
 		const activeContextPath = path.join(tmpDir, ".xcsh", "contexts", "active_context");
-		fs.writeFileSync(activeContextPath, "prod");
+		fs.writeFileSync(activeContextPath, link);
 
 		ContextService.init(path.join(tmpDir, "global-config", "xcsh"));
 		await handleContextCommand({ name: "context", args: "unlink", text: "/context unlink" }, ctx);

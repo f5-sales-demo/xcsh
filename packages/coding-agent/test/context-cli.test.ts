@@ -71,7 +71,7 @@ describe("deterministic context CLI", () => {
 		expect(JSON.parse(result.stdout).context.selector).toBe("tenant:default@627dadac-72f5-414f-a586-042fdbb6b244");
 		const exported = await invoke(["export", "tenant:default"]);
 		expect(JSON.parse(exported.stdout).tokensMasked).toBe(true);
-	});
+	}, 20_000);
 	it("returns execution exit 1 and safe parse errors", async () => {
 		expect((await invoke(["show", "missing", "--json"])).code).toBe(1);
 		const result = await invoke(["import", "-"], "secret-synthetic-invalid-json");

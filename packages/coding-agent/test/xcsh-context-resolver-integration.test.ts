@@ -48,7 +48,7 @@ describe("ContextService with local contexts", () => {
 			apiUrl: "https://local.example.com",
 			apiToken: "local-token",
 			defaultNamespace: "local-ns",
-			version: 1,
+			version: 3,
 		};
 		writeContextFixture(path.join(projectDir, ".xcsh", "contexts"), localCtx);
 		fs.writeFileSync(path.join(projectDir, ".xcsh", "contexts", "active_context"), fixtureContextId(localCtx.name), {

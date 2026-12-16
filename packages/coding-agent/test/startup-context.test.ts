@@ -82,23 +82,10 @@ describe("startup context guidance", () => {
 		const output = lines(unselected, rows);
 		expect(output.slice(0, 2)).toEqual(choose);
 		expect(output.slice(2)).toEqual(list.render(100).map(line => Bun.stripANSI(line).trim()));
-		const collision = targets.filter(target => target.name === demo.name).length === 2;
-		expect(output.slice(2).filter(line => /\((Project|Global)\)/.test(line))).toHaveLength(collision ? 2 : 0);
+		expect(output.slice(2).filter(line => /\((Project|Global)\)/.test(line))).toHaveLength(targets.length);
 		for (const target of targets) {
-			const name =
-				collision && target.name === demo.name
-					? `${target.name} (${target.source === "local" ? "Project" : "Global"})`
-					: target.name;
-			expect(
-				output.some(
-					line =>
-						line
-							.split(theme.boxSharp.vertical)
-							.slice(1, -1)
-							.map(cell => cell.trim())
-							.join("|") === `${name}|https://example.test|system`,
-				),
-			).toBe(true);
+			const name = `example:system@${target.name} (${target.source === "local" ? "Project" : "Global"})`;
+			expect(output.some(line => line.includes(name) && line.includes("https://example.test"))).toBe(true);
 		}
 	});
 
@@ -111,7 +98,7 @@ describe("startup context guidance", () => {
 		expect(rows[2]).toContain(brand + teeRight);
 		expect(rows[3].match(new RegExp(RegExp.escape(brand + vertical), "g"))).toHaveLength(4);
 		expect(rows.at(-1)).toContain(brand + bottomLeft);
-		expect(rows[3]).toContain(" demo ");
+		expect(rows[3]).toContain("example:system@demo");
 	});
 
 	it("displays full saved URLs and identifies unreadable profiles separately", () => {
@@ -202,9 +189,9 @@ describe("startup context guidance", () => {
 			expect(output.length).toBeGreaterThan(3);
 			expect(output.join(" ")).toMatch(/Default[^a-z]*namespace/);
 		}
-		const wide = list.render(75).map(line => Bun.stripANSI(line));
+		const wide = list.render(120).map(line => Bun.stripANSI(line));
 		const continuation = wide.filter(line => line.includes(theme.boxSharp.vertical)).slice(1);
-		expect(continuation.map(line => line.split(theme.boxSharp.vertical)[2].trim()).join("")).toBe(url);
+		expect(continuation.map(line => line.split(theme.boxSharp.vertical)[2]?.trim()).join("")).toBe(url);
 		expect(lines(unselected, listing([]), {}, 34)).toEqual(["Create an XC auth profile", "/context wizard"]);
 		expect(lines(unselected, listing([]), {}, 8)).toEqual(["Profiles", "/context"]);
 		expect(lines(unselected, listing([]), {}, 15)).toEqual(["Create profile", "/context wizard"]);

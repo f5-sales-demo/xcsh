@@ -6,7 +6,7 @@ import { Snowflake } from "@f5-sales-demo/pi-utils";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { _resetShellSessionsForTest, executeBash } from "../src/exec/bash-executor";
 import { ContextService } from "../src/services/xcsh-context";
-import { saveContextFixture } from "./context-fixture";
+import { fixtureContextId, saveContextFixture } from "./context-fixture";
 import {
 	TEST_XCSH_NAMESPACE as TEST_NAMESPACE,
 	TEST_STAGING_NAMESPACE,
@@ -67,16 +67,17 @@ describe("xcsh authentication end-to-end integration", () => {
 		// Setup: create context and active_context
 		fs.mkdirSync(xcshContextsDir, { recursive: true });
 		fs.writeFileSync(
-			path.join(xcshContextsDir, "production.json"),
+			path.join(xcshContextsDir, `${fixtureContextId("production")}.json`),
 			JSON.stringify({
-				name: "production",
+				id: fixtureContextId("production"),
+				version: 3,
 				apiUrl: TEST_URL,
 				apiToken: TEST_TOKEN,
 				defaultNamespace: TEST_NAMESPACE,
 			}),
 			{ mode: 0o600 },
 		);
-		fs.writeFileSync(path.join(xcshConfigDir, "active_context"), "production");
+		fs.writeFileSync(path.join(xcshConfigDir, "active_context"), fixtureContextId("production"));
 
 		// Load context (simulates startup sequence)
 		const service = ContextService.init(xcshConfigDir);
@@ -106,9 +107,10 @@ describe("xcsh authentication end-to-end integration", () => {
 		// Setup: two contexts
 		fs.mkdirSync(xcshContextsDir, { recursive: true });
 		fs.writeFileSync(
-			path.join(xcshContextsDir, "production.json"),
+			path.join(xcshContextsDir, `${fixtureContextId("production")}.json`),
 			JSON.stringify({
-				name: "production",
+				id: fixtureContextId("production"),
+				version: 3,
 				apiUrl: TEST_URL,
 				apiToken: TEST_TOKEN,
 				defaultNamespace: TEST_NAMESPACE,
@@ -116,16 +118,17 @@ describe("xcsh authentication end-to-end integration", () => {
 			{ mode: 0o600 },
 		);
 		fs.writeFileSync(
-			path.join(xcshContextsDir, "staging.json"),
+			path.join(xcshContextsDir, `${fixtureContextId("staging")}.json`),
 			JSON.stringify({
-				name: "staging",
+				id: fixtureContextId("staging"),
+				version: 3,
 				apiUrl: TEST_STAGING_URL,
 				apiToken: TEST_STAGING_TOKEN,
 				defaultNamespace: TEST_STAGING_NAMESPACE,
 			}),
 			{ mode: 0o600 },
 		);
-		fs.writeFileSync(path.join(xcshConfigDir, "active_context"), "production");
+		fs.writeFileSync(path.join(xcshConfigDir, "active_context"), fixtureContextId("production"));
 
 		// Load initial context
 		const service = ContextService.init(xcshConfigDir);
@@ -139,7 +142,7 @@ describe("xcsh authentication end-to-end integration", () => {
 		expect(result1.output.trim()).toBe(TEST_URL);
 
 		// Switch to staging
-		await service.activate("staging");
+		await service.activate({ name: fixtureContextId("staging"), source: "global" });
 
 		// Verify staging is now active in bash env
 		const result2 = await executeBash("echo $XCSH_API_URL", {
@@ -153,16 +156,17 @@ describe("xcsh authentication end-to-end integration", () => {
 		// Setup: context exists
 		fs.mkdirSync(xcshContextsDir, { recursive: true });
 		fs.writeFileSync(
-			path.join(xcshContextsDir, "production.json"),
+			path.join(xcshContextsDir, `${fixtureContextId("production")}.json`),
 			JSON.stringify({
-				name: "production",
+				id: fixtureContextId("production"),
+				version: 3,
 				apiUrl: TEST_URL,
 				apiToken: TEST_TOKEN,
 				defaultNamespace: TEST_NAMESPACE,
 			}),
 			{ mode: 0o600 },
 		);
-		fs.writeFileSync(path.join(xcshConfigDir, "active_context"), "production");
+		fs.writeFileSync(path.join(xcshConfigDir, "active_context"), fixtureContextId("production"));
 
 		// A saved context takes precedence over the inherited endpoint.
 		process.env.XCSH_API_URL = "https://env-override.console.ves.volterra.io";
@@ -170,7 +174,7 @@ describe("xcsh authentication end-to-end integration", () => {
 		const service = ContextService.init(xcshConfigDir);
 		const result = await service.loadActive();
 
-		expect(result?.name).toBe("production");
+		expect(result?.name).toBe(fixtureContextId("production"));
 		expect(service.getStatus().credentialSource).toBe("context");
 		const bashEnv = Settings.instance.get("bash.environment") as Record<string, string>;
 		expect(bashEnv.XCSH_API_URL).toBe(TEST_URL);
@@ -198,9 +202,10 @@ describe("xcsh authentication end-to-end integration", () => {
 		// Setup: one context, no active_context
 		fs.mkdirSync(xcshContextsDir, { recursive: true });
 		fs.writeFileSync(
-			path.join(xcshContextsDir, "production.json"),
+			path.join(xcshContextsDir, `${fixtureContextId("production")}.json`),
 			JSON.stringify({
-				name: "production",
+				id: fixtureContextId("production"),
+				version: 3,
 				apiUrl: TEST_URL,
 				apiToken: TEST_TOKEN,
 				defaultNamespace: TEST_NAMESPACE,
@@ -255,9 +260,10 @@ describe("xcsh authentication end-to-end integration", () => {
 		// The format contract (no trailing newline) is still enforced — we just set it up explicitly.
 		fs.mkdirSync(xcshContextsDir, { recursive: true });
 		fs.writeFileSync(
-			path.join(xcshContextsDir, "production.json"),
+			path.join(xcshContextsDir, `${fixtureContextId("production")}.json`),
 			JSON.stringify({
-				name: "production",
+				id: fixtureContextId("production"),
+				version: 3,
 				apiUrl: TEST_URL,
 				apiToken: TEST_TOKEN,
 				defaultNamespace: TEST_NAMESPACE,
@@ -266,19 +272,19 @@ describe("xcsh authentication end-to-end integration", () => {
 		);
 		// Write active_context without newline (as /context activate would do via writeActiveContextName)
 		fs.mkdirSync(xcshConfigDir, { recursive: true });
-		fs.writeFileSync(path.join(xcshConfigDir, "active_context"), "production", { mode: 0o644 });
+		fs.writeFileSync(path.join(xcshConfigDir, "active_context"), fixtureContextId("production"), { mode: 0o644 });
 
 		const service = ContextService.init(xcshConfigDir);
 		const result = await service.loadActive();
 
 		// Loads successfully from the explicit active_context pointer.
 		expect(result).not.toBeNull();
-		expect(result?.name).toBe("production");
+		expect(result?.name).toBe(fixtureContextId("production"));
 
 		// Verify the file itself has no trailing newline (VS Code extension compatibility).
 		const raw = fs.readFileSync(path.join(xcshConfigDir, "active_context"));
 		const text = raw.toString("utf-8");
-		expect(text).toBe("production");
+		expect(text).toBe(fixtureContextId("production"));
 		expect(text).not.toContain("\n");
 		expect(text).not.toContain("\r");
 	});
@@ -289,16 +295,17 @@ describe("xcsh authentication end-to-end integration", () => {
 
 		fs.mkdirSync(xcshContextsDir, { recursive: true });
 		fs.writeFileSync(
-			path.join(xcshContextsDir, "production.json"),
+			path.join(xcshContextsDir, `${fixtureContextId("production")}.json`),
 			JSON.stringify({
-				name: "production",
+				id: fixtureContextId("production"),
+				version: 3,
 				apiUrl: TEST_URL,
 				apiToken: TEST_TOKEN,
 				defaultNamespace: TEST_NAMESPACE,
 			}),
 			{ mode: 0o600 },
 		);
-		fs.writeFileSync(path.join(xcshConfigDir, "active_context"), "production");
+		fs.writeFileSync(path.join(xcshConfigDir, "active_context"), fixtureContextId("production"));
 
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
@@ -328,7 +335,7 @@ describe("xcsh authentication end-to-end integration", () => {
 			defaultNamespace: TEST_NAMESPACE,
 		});
 
-		await service.activate("created-prof");
+		await service.activate({ name: fixtureContextId("created-prof"), source: "global" });
 
 		const result = await executeBash("echo $XCSH_API_URL", {
 			cwd: projectDir,
@@ -341,16 +348,17 @@ describe("xcsh authentication end-to-end integration", () => {
 		const specialUrl = "https://test.console.ves.volterra.io/api?a=1&b=2";
 		fs.mkdirSync(xcshContextsDir, { recursive: true });
 		fs.writeFileSync(
-			path.join(xcshContextsDir, "special.json"),
+			path.join(xcshContextsDir, `${fixtureContextId("special")}.json`),
 			JSON.stringify({
-				name: "special",
+				id: fixtureContextId("special"),
+				version: 3,
 				apiUrl: specialUrl,
 				apiToken: "tok-with=equals&amps",
 				defaultNamespace: "ns with spaces",
 			}),
 			{ mode: 0o600 },
 		);
-		fs.writeFileSync(path.join(xcshConfigDir, "active_context"), "special");
+		fs.writeFileSync(path.join(xcshConfigDir, "active_context"), fixtureContextId("special"));
 
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
@@ -376,9 +384,10 @@ describe("xcsh authentication end-to-end integration", () => {
 	it("env map vars are available in bash subprocess", async () => {
 		fs.mkdirSync(xcshContextsDir, { recursive: true });
 		fs.writeFileSync(
-			path.join(xcshContextsDir, "production.json"),
+			path.join(xcshContextsDir, `${fixtureContextId("production")}.json`),
 			JSON.stringify({
-				name: "production",
+				id: fixtureContextId("production"),
+				version: 3,
 				apiUrl: TEST_URL,
 				apiToken: TEST_TOKEN,
 				defaultNamespace: TEST_NAMESPACE,
@@ -390,7 +399,7 @@ describe("xcsh authentication end-to-end integration", () => {
 			}),
 			{ mode: 0o600 },
 		);
-		fs.writeFileSync(path.join(xcshConfigDir, "active_context"), "production");
+		fs.writeFileSync(path.join(xcshConfigDir, "active_context"), fixtureContextId("production"));
 
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
@@ -408,16 +417,17 @@ describe("xcsh authentication end-to-end integration", () => {
 	it("XCSH_TENANT is auto-derived and available in bash subprocess", async () => {
 		fs.mkdirSync(xcshContextsDir, { recursive: true });
 		fs.writeFileSync(
-			path.join(xcshContextsDir, "production.json"),
+			path.join(xcshContextsDir, `${fixtureContextId("production")}.json`),
 			JSON.stringify({
-				name: "production",
+				id: fixtureContextId("production"),
+				version: 3,
 				apiUrl: TEST_URL,
 				apiToken: TEST_TOKEN,
 				defaultNamespace: TEST_NAMESPACE,
 			}),
 			{ mode: 0o600 },
 		);
-		fs.writeFileSync(path.join(xcshConfigDir, "active_context"), "production");
+		fs.writeFileSync(path.join(xcshConfigDir, "active_context"), fixtureContextId("production"));
 
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
@@ -429,16 +439,17 @@ describe("xcsh authentication end-to-end integration", () => {
 	it("token masking never exposes full token", async () => {
 		fs.mkdirSync(xcshContextsDir, { recursive: true });
 		fs.writeFileSync(
-			path.join(xcshContextsDir, "production.json"),
+			path.join(xcshContextsDir, `${fixtureContextId("production")}.json`),
 			JSON.stringify({
-				name: "production",
+				id: fixtureContextId("production"),
+				version: 3,
 				apiUrl: TEST_URL,
 				apiToken: TEST_TOKEN,
 				defaultNamespace: TEST_NAMESPACE,
 			}),
 			{ mode: 0o600 },
 		);
-		fs.writeFileSync(path.join(xcshConfigDir, "active_context"), "production");
+		fs.writeFileSync(path.join(xcshConfigDir, "active_context"), fixtureContextId("production"));
 
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();

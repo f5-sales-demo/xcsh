@@ -325,6 +325,9 @@ def expected_for(scenario: str, fixture: Fixture) -> Json:
         "tools": ["xcsh_context", "bash", "grep" if search else "xcsh_api"],
         "namespace": namespace,
         "context": context,
+        "profileId": PROJECT_CONTEXT_ID
+        if scenario == "automatic-startup"
+        else CONTEXT_IDS.get(context or ""),
         "status": status,
         "markers": []
         if search or status != HTTPStatus.OK or scenario == "empty"

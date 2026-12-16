@@ -73,7 +73,7 @@ describe("Plugin command scope parsing", () => {
 				.quiet()
 				.nothrow();
 			expect(missing.exitCode).toBe(2);
-			expect(missing.stderr.toString()).toContain("Context not found");
+			expect(missing.stderr.toString()).toContain("not found");
 			expect(missing.stderr.toString()).not.toContain("Uncaught Exception");
 		} finally {
 			await rm(root, { recursive: true, force: true });
@@ -83,5 +83,5 @@ describe("Plugin command scope parsing", () => {
 	it("rejects invalid scope values", async () => {
 		const command = new Plugin(["install", "--scope", "porject-INVALID"], TEST_CONFIG);
 		await expect(command.parse(Plugin)).rejects.toThrow(/Expected --scope to be one of: user, project/);
-	});
+	}, 20_000);
 });

@@ -81,7 +81,7 @@ def evidence():
             "toolName": "xcsh_context",
             "isError": False,
             "details": {
-                "activeContextName": "context-a",
+                "activeContextName": CONTEXT_IDS["context-a"],
                 "activeContextNamespace": "default",
                 "credentialSource": "context",
             },
@@ -137,6 +137,7 @@ def evidence():
         "tools": ["xcsh_context", "xcsh_api"],
         "namespace": "default",
         "context": "context-a",
+        "profileId": CONTEXT_IDS["context-a"],
         "status": 200,
         "markers": ["resource-opaque-marker"],
         "requestCount": 1,

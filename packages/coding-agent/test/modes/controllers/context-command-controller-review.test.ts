@@ -303,9 +303,9 @@ test("context namespace selection distinguishes effective state from the unchang
 
 	expect(h.screens).toHaveLength(0);
 	expect(service.activeNamespace).toBe("runtime-only");
-	expect((await service.listContexts()).find(context => context.name === "demo")?.defaultNamespace).toBe(
-		"saved-default",
-	);
+	expect(
+		(await service.listContexts()).find(context => context.name === fixtureContextId("demo"))?.defaultNamespace,
+	).toBe("saved-default");
 });
 
 test("R2 inherited namespace yields to the applied context for future controller admissions", async () => {
@@ -448,7 +448,7 @@ test("unsafe context link names are rejected before any pointer path is resolved
 	});
 
 	expect(h.screens).toEqual([]);
-	expect(h.ctx.showError).toHaveBeenCalledWith(expect.stringContaining("Invalid context name"));
+	expect(h.ctx.showError).toHaveBeenCalledWith(expect.stringContaining("not found"));
 	expect(fs.readFileSync(outside, "utf8")).toBe("unchanged");
 	expect(fs.existsSync(getLocalXCSHContextsDir(getProjectDir()))).toBe(false);
 });
@@ -770,6 +770,12 @@ const accountUuid = "00000000-0000-4000-8000-8e0133588d70";
 const account = { type: "USER", name: accountEmail, user_uuid: accountUuid };
 const syntheticToken = "synthetic-waf-context-token";
 
+function serviceHasWaf(): boolean {
+	return ContextService.instance
+		.inspectChoices(directory, ["global"])
+		.choices.some(choice => choice.context?.apiUrl === "https://waf.example.test");
+}
+
 function wafApi() {
 	const tool = new XcshApiTool({ cwd: directory, settings: Settings.instance } as never, directory);
 	return (filtered = true) =>
@@ -901,7 +907,7 @@ test("Cancel and Save only never discover an account", async () => {
 		saved.input("\x1b[B");
 		saved.input("\x1b[B");
 		saved.input("\r");
-		await waitFor(() => fs.existsSync(join(directory, "contexts", "waf.json")));
+		await waitFor(() => serviceHasWaf());
 		expect(ContextService.instance.getStatus().activeContextName).toBeNull();
 		expect(saved.remembered()).toBeUndefined();
 		expect(requests).not.toContain(WHOAMI_PATH);

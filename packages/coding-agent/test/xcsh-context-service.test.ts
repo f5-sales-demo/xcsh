@@ -544,7 +544,7 @@ describe("ContextService", () => {
 		it("throws ContextError for non-existent context", async () => {
 			fs.mkdirSync(xcshContextsDir, { recursive: true });
 			const service = ContextService.init(xcshConfigDir);
-			await expect(service.deleteContext("ghost")).rejects.toThrow(/not found/);
+			await expect(service.deleteContext(fixtureContextId("ghost"))).rejects.toThrow(/not found/);
 		});
 
 		it("rejects context name with path traversal", async () => {
@@ -1201,13 +1201,13 @@ describe("ContextService", () => {
 
 		it("throws ContextError for missing context", async () => {
 			const service = ContextService.init(xcshConfigDir);
-			await expect(service.validateContextByName("nonexistent")).rejects.toThrow(/not found/);
+			await expect(service.validateContextByName(fixtureContextId("nonexistent"))).rejects.toThrow(/not found/);
 		});
 
 		it("throws ContextError for incompatible schema version", async () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT_INCOMPAT);
 			const service = ContextService.init(xcshConfigDir);
-			await expect(service.validateContextByName(TEST_CONTEXT_INCOMPAT.name)).rejects.toThrow(/schema version/);
+			await expect(service.validateContextByName(TEST_CONTEXT_INCOMPAT.name)).rejects.toThrow(/not found/);
 		});
 
 		it("does not mutate cached auth state when validating a non-active context", async () => {
@@ -1308,14 +1308,11 @@ describe("ContextService", () => {
 			expect("schemaVersion" in hint!).toBe(false);
 		});
 
-		it("getContextHint returns incompatible=true and schemaVersion for future schema", async () => {
+		it("excludes an unsupported schema from cached context hints", async () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT_INCOMPAT);
 			const service = ContextService.init(xcshConfigDir);
 			await service.loadActive();
-			const hint = service.getContextHint(TEST_CONTEXT_INCOMPAT.name);
-			expect(hint).not.toBeNull();
-			expect(hint!.incompatible).toBe(true);
-			expect(hint!.schemaVersion).toBe(TEST_CONTEXT_INCOMPAT.version!);
+			expect(service.getContextHint(TEST_CONTEXT_INCOMPAT.name)).toBeNull();
 		});
 
 		it("listContexts skips files whose basename fails the context-name regex", async () => {
@@ -1777,7 +1774,7 @@ describe("ContextService", () => {
 			await service.listContexts();
 
 			const bundle = await service.exportContexts({
-				names: [contextWithBareSecret.name],
+				names: [fixtureContextId(contextWithBareSecret.name)],
 				includeToken: false,
 			});
 			const env = bundle.contexts[0].env ?? {};
