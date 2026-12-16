@@ -12,15 +12,21 @@ export interface XcshRequestScope {
 
 export { xcshDisplayPath };
 
-export function xcshPathNamespace(path: string): string | undefined {
+/** Some endpoints use the system namespace as a route to all tenant records. */
+export function xcshPathIsTenantWide(path: string): boolean {
 	const pathname = xcshPathname(path);
-	if (
+	return (
 		pathname === "/api/web/namespaces/system/tenant/settings" ||
 		/^\/api\/data\/namespaces\/system\/(?:all_ns_alerts|app_security\/all_ns_(?:events|search))(?:\/|$)/.test(
 			pathname,
-		)
-	)
-		return;
+		) ||
+		/^\/api\/data\/namespaces\/system\/alerts\/history(?:\/aggregation)?$/.test(pathname)
+	);
+}
+
+export function xcshPathNamespace(path: string): string | undefined {
+	const pathname = xcshPathname(path);
+	if (xcshPathIsTenantWide(pathname)) return;
 	return /^\/api\/(?:config(?:\/dns)?|web|data)\/namespaces\/([^/{}]+)(?:\/|$)/.exec(pathname)?.[1];
 }
 

@@ -593,4 +593,15 @@ describe.each([76, 150])("XC API display at %i columns", width => {
 			expect(tenant).not.toContain("Namespace system");
 		},
 	);
+
+	it.each([false, true])("preserves the system-wide alert-history exception (expanded=%s)", async expanded => {
+		const body = { alerts: [], total_hits: "0" };
+		const saved = { scope: { tenant: "fixture", tenantWide: false, namespaces: ["system"] } };
+		const system = await render(apiResult("/api/data/namespaces/system/alerts/history/", body, saved), expanded);
+		expect(system).toContain("Tenant fixture · Tenant-wide");
+		expect(system).not.toContain("Namespace system");
+		const namespace = await render(apiResult(`${dataPath}/alerts/history`, body, saved), expanded);
+		expect(namespace).toContain("Namespace demo");
+		expect(namespace).not.toContain("Tenant-wide");
+	});
 });

@@ -3,7 +3,12 @@ import { type Component, renderTable, Text } from "@f5-sales-demo/pi-tui";
 import type { RenderResultOptions } from "../extensibility/custom-tools/types";
 import { getSymbolTheme, type Theme, type ThemeColor } from "../modes/theme/theme";
 import { xcshPathname, xcshTelemetryKind } from "../services/xcsh-api-paths";
-import { formatXcshRequestScope, xcshDisplayPath, xcshPathNamespace } from "../services/xcsh-request-scope";
+import {
+	formatXcshRequestScope,
+	xcshDisplayPath,
+	xcshPathIsTenantWide,
+	xcshPathNamespace,
+} from "../services/xcsh-request-scope";
 import { CachedOutputBlock, F5_TOOL_BORDER_COLOR, renderStatusLine } from "../tui";
 import { formatErrorMessage, formatTimestamp, humanizeResourceType, addSection as pushSection } from "./render-utils";
 import type { XcshApiToolDetails } from "./xcsh-api";
@@ -192,10 +197,11 @@ export const xcshApiToolRenderer = {
 		const context = details?.contextName ? `Context ${displayApiText(details.contextName)}` : undefined;
 		const telemetry = xcshTelemetryKind(method, path);
 		const namespace = xcshPathNamespace(path);
-		const scope =
-			!details?.batchSize && namespace && (telemetry || !details?.scope)
-				? { ...details?.scope, namespaces: [namespace], tenantWide: false }
-				: details?.scope;
+		let scope = details?.scope;
+		if (!details?.batchSize && (telemetry || !scope)) {
+			if (namespace) scope = { ...scope, namespaces: [namespace], tenantWide: false };
+			else if (xcshPathIsTenantWide(path)) scope = { ...scope, namespaces: [], tenantWide: true };
+		}
 		const scopeLines = [scope ? formatXcshRequestScope(scope) : undefined, context]
 			.filter((line): line is string => line !== undefined)
 			.map(line => displayApiText(line, 400));
