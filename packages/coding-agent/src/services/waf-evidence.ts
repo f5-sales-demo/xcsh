@@ -80,6 +80,12 @@ function finiteNumber(value: unknown): number | undefined {
 	if (typeof value === "number" && Number.isFinite(value)) return value;
 }
 
+function eventCount(value: unknown): number | undefined {
+	// XC returns some int64 counters as JSON strings.
+	const count = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+	if (typeof count === "number" && Number.isSafeInteger(count) && count >= 0) return count;
+}
+
 function eventDetails(event: JsonObject, catalog: CatalogSnapshot | undefined): NonNullable<WafEvidence["event"]> {
 	const risk = object(event.risk_score_info);
 	const scoreComponents: Record<string, string> = {};
@@ -226,7 +232,7 @@ export async function lookupWafEvidence(
 						time <= end
 					);
 				});
-				const total = finiteNumber(response.total_hits);
+				const total = eventCount(response.total_hits);
 				const truncated =
 					(total ?? 0) > response.events.length || (total === undefined && response.events.length >= eventLimit);
 				return { matches, count: response.events.length, truncated };
