@@ -2,7 +2,7 @@ import type { AgentTool, AgentToolResult, PluginView } from "@f5-sales-demo/pi-a
 import { formatDiff, ResourceClient } from "@f5-sales-demo/pi-resource-management";
 import { SingleAttemptTransport } from "@f5-sales-demo/xcsh-f5-core";
 import { type Static, Type } from "@sinclair/typebox";
-import { captureContextExecution } from "../services/context-execution";
+import { captureXcshToolExecution } from "../services/context-execution";
 import {
 	auditEndpoint,
 	classifyLive,
@@ -313,7 +313,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 		args: Static<typeof schema>,
 		signal?: AbortSignal,
 	): Promise<AgentToolResult<TlsAuditReport>> {
-		const execution = captureContextExecution(this.session.settings);
+		const execution = captureXcshToolExecution(this.session.settings);
 		const { environment, delegatedTenant } = execution;
 		// Some providers fill omitted optional string arguments with an empty string.
 		const endpointValue = args.endpoint?.trim();

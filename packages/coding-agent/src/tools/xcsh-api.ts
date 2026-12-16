@@ -12,6 +12,7 @@ import { SecretObfuscator } from "../secrets";
 import { type ContextEnv, createContextEnv } from "../services/context-env";
 import {
 	captureContextExecution,
+	captureXcshToolExecution,
 	connectedAccountForExecution,
 	currentContextExecution,
 	runWithContextExecution,
@@ -1028,7 +1029,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 
 	async execute(_toolCallId: string, params: XcshApiParams, signal?: AbortSignal): Promise<XcshApiResult> {
 		const admitted = currentContextExecution() !== undefined;
-		const snapshot = captureContextExecution(this.session.settings);
+		const snapshot = captureXcshToolExecution(this.session.settings);
 		return runWithContextExecution(snapshot, async () => {
 			const result = await this.#execute(params, admitted || snapshot.delegatedTenant !== undefined, signal);
 			const scope = result.details?.scope;

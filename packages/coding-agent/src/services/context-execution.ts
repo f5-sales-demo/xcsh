@@ -18,6 +18,10 @@ const scimBindings = new WeakMap<object, string>();
 const delegatedTenants = new WeakMap<object, { tenant: DelegatedTenant; apiBase: string }>();
 const activeAccounts = new WeakMap<object, ConnectedAccountLookup>();
 const admittedAccounts = new WeakMap<ContextExecutionSnapshot, ConnectedAccountLookup>();
+const conversationalSelections = new WeakMap<
+	ContextExecutionSnapshot,
+	{ settings: object; snapshot: ContextExecutionSnapshot }
+>();
 
 export function refreshConnectedAccount(
 	settings: object,
@@ -136,4 +140,18 @@ export function captureNextContextExecution(
 	settings: Parameters<typeof captureContextExecution>[0],
 ): ContextExecutionSnapshot {
 	return execution.exit(() => captureContextExecution(settings));
+}
+
+/** A validated conversational selection applies to tools admitted after selection. */
+export function recordConversationalContextSelection(settings: Parameters<typeof captureContextExecution>[0]): void {
+	const turn = execution.getStore();
+	if (turn) conversationalSelections.set(turn, { settings, snapshot: captureNextContextExecution(settings) });
+}
+
+export function captureXcshToolExecution(
+	settings: Parameters<typeof captureContextExecution>[0],
+): ContextExecutionSnapshot {
+	const turn = execution.getStore();
+	const selection = turn && conversationalSelections.get(turn);
+	return selection?.settings === settings ? selection.snapshot : captureContextExecution(settings);
 }
