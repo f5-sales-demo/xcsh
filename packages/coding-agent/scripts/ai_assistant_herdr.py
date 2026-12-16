@@ -348,6 +348,9 @@ def run_case(  # pylint: disable=too-many-locals
             raise AssertionError("forbidden response content was visible")
         if step["route"] == "details" and required.endswith("details"):
             herdr("pane", "send-keys", pane, "esc")
+        if step["route"] == "other" and case["context"]["model"] is None:
+            # The model readiness warning intentionally preserves the rejected draft.
+            herdr("pane", "send-keys", pane, "ctrl+u")
         print(
             f"PASS {case['name']} / {step['route']} / {step['postCount']} POST "
             f"/ {step['state']} / {required}",
