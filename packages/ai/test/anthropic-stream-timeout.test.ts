@@ -246,3 +246,28 @@ it("reports a stalled SDK stream while retaining received text", async () => {
 	expect(result.content).toContainEqual({ type: "text", text: "partial text" });
 	expect(cancelled).toBe(true);
 });
+
+it("allows a delayed stream event when the Anthropic idle watchdog is disabled", async () => {
+	const encoder = new TextEncoder();
+	const events = createSuccessfulAnthropicEvents("delayed final text");
+	const encode = (event: (typeof events)[number]) =>
+		encoder.encode(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+	const result = await completeSimple(model, context, {
+		apiKey: "synthetic-anthropic-key",
+		streamIdleTimeoutMs: 0,
+		fetch: async () =>
+			new Response(
+				new ReadableStream({
+					async start(controller) {
+						for (const event of events.slice(0, 3)) controller.enqueue(encode(event));
+						await Bun.sleep(80);
+						for (const event of events.slice(3)) controller.enqueue(encode(event));
+						controller.close();
+					},
+				}),
+				{ headers: { "content-type": "text/event-stream" } },
+			),
+	});
+	expect(result.stopReason).toBe("stop");
+	expect(result.content).toEqual([{ type: "text", text: "delayed final text" }]);
+});

@@ -8,6 +8,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shlex
 import socket
 import ssl
@@ -26,6 +27,7 @@ if TYPE_CHECKING:
 
 MATRIX = Path(__file__).resolve().parents[1] / "test/fixtures/ai-assistant-prompts.json"
 ANSWER_TYPE = "f5-xc-ai-assistant"
+QUERY_LIMIT = 2048
 ANSWERS = {
     "guidance": ("generic_response", "Inspect the request log."),
     "event": ("explain_log", "The fixture event was blocked."),
@@ -75,11 +77,13 @@ class FixtureServer(ThreadingHTTPServer):
 
     daemon_threads = True
 
-    def __init__(self, root: Path) -> None:
+    def __init__(
+        self, root: Path, handler: type[BaseHTTPRequestHandler] | None = None
+    ) -> None:
         self.fixture = ""
         self.posts: list[tuple[str, dict[str, str]]] = []
         self.lock = threading.Lock()
-        super().__init__(("127.0.0.1", 0), FixtureHandler)
+        super().__init__(("127.0.0.1", 0), handler or FixtureHandler)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         self.trust = root / "fixture.crt"
         key = root / "fixture.key"
@@ -176,7 +180,122 @@ def herdr(*args: str) -> str:
 
 def screen(pane: str) -> str:
     """Read only the visible part of the dedicated case pane."""
-    return herdr("pane", "read", pane, "--source", "visible", "--lines", "60")
+    raw = herdr(
+        "pane", "read", pane, "--source", "visible", "--format", "text", "--raw"
+    )
+    return re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", raw)
+
+
+def capture(
+    evidence: Callable[[dict], None] | None,
+    pane: str,
+    label: str,
+    stage: str,
+    **facts: object,
+) -> None:
+    """Bind rendered and unwrapped terminal output to the observed step."""
+    if evidence is None:
+        return
+    evidence(
+        {
+            "time": time.time(),
+            "case": label,
+            "stage": stage,
+            "visible": screen(pane),
+            "unwrapped": herdr(
+                "pane",
+                "read",
+                pane,
+                "--source",
+                "recent-unwrapped",
+                "--lines",
+                "60",
+                "--raw",
+            ),
+            **(
+                {
+                    "ansi": herdr(
+                        "pane", "read", pane, "--source", "visible", "--ansi", "--raw"
+                    )
+                }
+                if stage in {"settled", "failure"}
+                else {}
+            ),
+            **facts,
+        }
+    )
+
+
+def extra_cases() -> list[dict]:
+    """Exercise the UTF-8 limit and a cross-family comparison in the terminal."""
+    cases = []
+    prefix = "How do I investigate HTTP request logs? "
+    for size in (QUERY_LIMIT - 1, QUERY_LIMIT, QUERY_LIMIT + 1):
+        pairs, remainder = divmod(size - len(prefix.encode()), len("é".encode()))
+        prompt = prefix + "é" * pairs + "x" * remainder
+        accepted = size <= QUERY_LIMIT
+        step = {
+            "prompt": prompt,
+            "route": "ask",
+            "postCount": int(accepted),
+            "state": "success" if accepted else "error",
+            "required": "Inspect the request log."
+            if accepted
+            else "2048-byte query limit",
+            "forbidden": [],
+            "fixture": "guidance",
+        }
+        if accepted:
+            step["request"] = {"namespace": "example-lab", "current_query": prompt}
+        cases.append(
+            {
+                "name": f"utf8-{size}",
+                "context": {
+                    "tenant": "example-lab",
+                    "namespace": "example-lab",
+                    "model": None,
+                },
+                "steps": [step],
+            }
+        )
+    filter_question = (
+        "Show blocked POST requests for load balancer example-lb in the last 24 hours"
+    )
+    cases.append(
+        {
+            "name": "cross-family-comparison-without-model",
+            "context": {
+                "tenant": "example-lab",
+                "namespace": "example-lab",
+                "model": None,
+            },
+            "steps": [
+                {
+                    "prompt": f"Ask the F5 XC AI Assistant: {filter_question}, and compare the answer with MCN site posture.",
+                    "route": "ask",
+                    "postCount": 1,
+                    "state": "success",
+                    "required": "Connect a chat model with /login to compare",
+                    "forbidden": ["The fixture site is healthy."],
+                    "fixture": "filter",
+                    "request": {
+                        "namespace": "example-lab",
+                        "current_query": filter_question,
+                    },
+                }
+            ],
+        }
+    )
+    return cases
+
+
+def pane_geometry(pane: str) -> dict:
+    """Use the attached client's actual layout and preserve its focus."""
+    layout = json.loads(herdr("pane", "layout", "--pane", pane))["result"]["layout"]
+    geometry = next(item for item in layout["panes"] if item["pane_id"] == pane)
+    if geometry["focused"]:
+        raise AssertionError("fixture pane took focus")
+    return geometry["rect"]
 
 
 def pane_shows(pane: str, text: str) -> bool:
@@ -277,7 +396,12 @@ def has_new_post(fixture: FixtureServer, first_post: int) -> bool:
 
 
 def run_case(  # pylint: disable=too-many-locals
-    pane: str, executable: Path, root: Path, fixture: FixtureServer, case: dict
+    pane: str,
+    executable: Path,
+    root: Path,
+    fixture: FixtureServer,
+    case: dict,
+    evidence: Callable[[dict], None] | None,
 ) -> None:
     """Match each submitted turn against both independent evidence sources."""
     sessions = launch_case(pane, executable, root, fixture, case)
@@ -290,11 +414,16 @@ def run_case(  # pylint: disable=too-many-locals
         "no-model startup did not reach the editor",
     )
     previous_answers = 0
-    for step in case["steps"]:
+    for turn, step in enumerate(case["steps"], 1):
+        label = case["name"]
         with fixture.lock:
             first_post = len(fixture.posts)
             fixture.fixture = step.get("fixture", "")
-        herdr("pane", "run", pane, step["prompt"])
+        capture(evidence, pane, label, "composer", turn=turn)
+        herdr("pane", "send-text", pane, step["prompt"])
+        capture(evidence, pane, label, "draft", turn=turn, input=["send-text"])
+        herdr("pane", "send-keys", pane, "enter")
+        capture(evidence, pane, label, "submitted", turn=turn, input=["enter"])
         if control := step.get("afterPost"):
             wait_for(
                 partial(has_new_post, fixture, first_post),
@@ -302,8 +431,26 @@ def run_case(  # pylint: disable=too-many-locals
                 "fixture did not receive the pending POST",
             )
             if key := control.get("key"):
+                capture(
+                    evidence,
+                    pane,
+                    label,
+                    "in-flight",
+                    turn=turn,
+                    posts=1,
+                    next_input=[key],
+                )
                 herdr("pane", "send-keys", pane, key)
             else:
+                capture(
+                    evidence,
+                    pane,
+                    label,
+                    "in-flight",
+                    turn=turn,
+                    posts=1,
+                    next_input=["submit scope change"],
+                )
                 herdr("pane", "run", pane, control["prompt"])
         is_answer = step["route"] in {"ask", "clarify"}
         required = step["required"]
@@ -325,6 +472,10 @@ def run_case(  # pylint: disable=too-many-locals
             42 if step.get("fixture") == "timeout" else 15,
             f"missing {step['route']} outcome: {required}",
         )
+        if step.get("fixture") == "delayed":
+            # Allow the fixture's late result to arrive before counting logical answers.
+            time.sleep(4.1)
+            displayed = screen(pane)
         entries = transcript(sessions)
         if len(entries) != previous_answers + int(is_answer):
             raise AssertionError("unexpected logical answer count")
@@ -339,6 +490,17 @@ def run_case(  # pylint: disable=too-many-locals
         previous_answers = len(entries)
         with fixture.lock:
             posts = fixture.posts[first_post:]
+        capture(
+            evidence,
+            pane,
+            label,
+            "settled",
+            turn=turn,
+            posts=len(posts),
+            journal_answers=len(entries),
+            journal_answer=entries[-1]["content"] if is_answer else None,
+            request_paths=[path for path, _ in posts],
+        )
         expected = step.get("request")
         expected_posts = (
             []
@@ -370,6 +532,10 @@ def main() -> int:  # pylint: disable=too-many-locals
     parser.add_argument(
         "--case", action="append", help="Run a named case. Repeat to select more cases."
     )
+    parser.add_argument("--direction", choices=("right", "down"), default="right")
+    parser.add_argument(
+        "--evidence", type=Path, help="Write a new private JSONL terminal trace."
+    )
     args = parser.parse_args()
     if os.environ.get("HERDR_ENV") != "1":
         parser.error("Run from an authorized Herdr pane.")
@@ -385,11 +551,28 @@ def main() -> int:  # pylint: disable=too-many-locals
         timeout=15,
     ).stdout.strip()
     print(f"{version} · SHA256 {digest} · {executable}", flush=True)
-    cases = json.loads(MATRIX.read_text(encoding="utf-8"))
+    cases = json.loads(MATRIX.read_text(encoding="utf-8")) + extra_cases()
     names = {case["name"] for case in cases}
     if args.case and set(args.case) - names:
         parser.error("Unknown case name.")
     failures = 0
+
+    def record(event: dict) -> None:
+        if args.evidence:
+            with args.evidence.open("a", encoding="utf-8") as trace:
+                trace.write(json.dumps(event, ensure_ascii=False) + "\n")
+
+    if args.evidence:
+        fd = os.open(args.evidence, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        os.close(fd)
+        record(
+            {
+                "stage": "artifact",
+                "version": version,
+                "sha256": digest,
+                "direction": args.direction,
+            }
+        )
     with tempfile.TemporaryDirectory(prefix="xcsh-assistant-herdr-") as directory:
         root = Path(directory)
         shell_ready = "xcsh assistant fixture shell ready"
@@ -414,7 +597,7 @@ def main() -> int:  # pylint: disable=too-many-locals
                             "split",
                             "--current",
                             "--direction",
-                            "right",
+                            args.direction,
                             "--cwd",
                             directory,
                             "--no-focus",
@@ -428,9 +611,30 @@ def main() -> int:  # pylint: disable=too-many-locals
                                 20,
                                 "the dedicated fixture shell did not reach its ready marker",
                             )
-                        run_case(pane, supplied, root, fixture, case)
+                        record(
+                            {
+                                "stage": "layout",
+                                "case": case["name"],
+                                **pane_geometry(pane),
+                            }
+                        )
+                        run_case(
+                            pane,
+                            supplied,
+                            root,
+                            fixture,
+                            case,
+                            record if args.evidence else None,
+                        )
                     except AssertionError as error:
                         failures += 1
+                        capture(
+                            record if args.evidence else None,
+                            pane,
+                            case["name"],
+                            "failure",
+                            error=str(error),
+                        )
                         print(f"FAIL {case['name']} / {error}", flush=True)
                     finally:
                         herdr("pane", "close", pane)
