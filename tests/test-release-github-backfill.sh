@@ -138,6 +138,43 @@ exit 0
 EOF
 chmod +x "$fake_bin/sleep"
 
+cat >"$fake_bin/upload-state" <<'EOF'
+#!/usr/bin/env python3
+import fcntl
+import os
+from pathlib import Path
+import sys
+
+directory = Path(os.environ["FAKE_GH_STATE"])
+operation, *arguments = sys.argv[1:]
+with (directory / "lock").open("a", encoding="utf-8") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    active_file = directory / "active"
+    peak_file = directory / "maximum"
+    active = int(active_file.read_text(encoding="utf-8"))
+    peak = int(peak_file.read_text(encoding="utf-8"))
+    if operation == "peak":
+        print(peak)
+    elif operation == "begin":
+        (name,) = arguments
+        attempts_file = directory / f"attempts-{name}"
+        attempt = int(attempts_file.read_text(encoding="utf-8")) + 1 if attempts_file.exists() else 1
+        attempts_file.write_text(f"{attempt}\n", encoding="utf-8")
+        active_file.write_text(f"{active + 1}\n", encoding="utf-8")
+        peak_file.write_text(f"{max(peak, active + 1)}\n", encoding="utf-8")
+        with (directory / "events").open("a", encoding="utf-8") as events:
+            events.write(f"upload-start\t{name}\t{attempt}\n")
+        print(attempt)
+    elif operation == "finish":
+        name, result = arguments
+        active_file.write_text(f"{active - 1}\n", encoding="utf-8")
+        if result == "success":
+            (directory / "completed" / name).touch()
+    else:
+        raise SystemExit(f"Unknown fixture operation: {operation}")
+EOF
+chmod +x "$fake_bin/upload-state"
+
 cat >"$fake_bin/gh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -157,23 +194,6 @@ file_size() {
 
 file_sha256() {
   shasum -a 256 "$1" | awk '{print $1}'
-}
-
-lock_state() {
-  local lock_deadline=$((SECONDS + 10))
-  while ! mkdir "$state/lock" 2>/dev/null; do
-    if [ "$SECONDS" -ge "$lock_deadline" ]; then
-      echo "Timed out acquiring the fake upload state lock" >&2
-      exit 1
-    fi
-    /bin/sleep 0.01
-  done
-  trap 'rmdir "$state/lock"' EXIT
-}
-
-unlock_state() {
-  rmdir "$state/lock"
-  trap - EXIT
 }
 
 asset_json() {
@@ -247,45 +267,6 @@ initial_release_list() {
   esac
 }
 
-begin_upload() {
-  local name=$1
-  local attempts_file="$state/attempts-$name"
-  local attempts=0
-  local active
-  local maximum
-  lock_state
-  if [ -f "$attempts_file" ]; then
-    attempts=$(<"$attempts_file")
-  fi
-  attempts=$((attempts + 1))
-  printf '%s\n' "$attempts" >"$attempts_file"
-  active=$(<"$state/active")
-  maximum=$(<"$state/maximum")
-  active=$((active + 1))
-  if [ "$active" -gt "$maximum" ]; then
-    maximum=$active
-  fi
-  printf '%s\n' "$active" >"$state/active"
-  printf '%s\n' "$maximum" >"$state/maximum"
-  printf 'upload-start\t%s\t%s\n' "$name" "$attempts" >>"$state/events"
-  unlock_state
-  printf '%s\n' "$attempts"
-}
-
-finish_upload() {
-  local name=$1
-  local result=$2
-  local active
-  lock_state
-  active=$(<"$state/active")
-  printf '%s\n' "$((active - 1))" >"$state/active"
-  printf 'upload-end\t%s\t%s\n' "$name" "$result" >>"$state/events"
-  if [ "$result" = success ]; then
-    : >"$state/completed/$name"
-  fi
-  unlock_state
-}
-
 if [ "$1" = "api" ]; then
   if [ "${2:-}" = "--method" ]; then
     printf 'create-draft\n' >>"$state/events"
@@ -304,21 +285,19 @@ if [ "$1" = "api" ]; then
   fi
 elif [ "$1" = "release" ] && [ "${2:-}" = "upload" ]; then
   name=${4##*/}
-  attempt=$(begin_upload "$name")
+  attempt=$(upload-state begin "$name")
   if [ "${FAKE_EXPECTED_CONCURRENCY:-0}" -gt 0 ]; then
     # Wait for the fixture's uploads to overlap. Read the peak under the same
     # lock as its writers so a concurrent truncation cannot masquerade as zero.
     deadline=$((SECONDS + 30))
     while :; do
-      lock_state
-      peak=$(<"$state/maximum")
-      unlock_state
+      peak=$(upload-state peak)
       if [ "$peak" -ge "$FAKE_EXPECTED_CONCURRENCY" ]; then
         break
       fi
       if [ "$SECONDS" -ge "$deadline" ]; then
         echo "Timed out waiting for $FAKE_EXPECTED_CONCURRENCY concurrent uploads; observed $peak" >&2
-        finish_upload "$name" timeout
+        upload-state finish "$name" timeout
         exit 1
       fi
       /bin/sleep 0.01
@@ -326,14 +305,14 @@ elif [ "$1" = "release" ] && [ "${2:-}" = "upload" ]; then
   fi
   /bin/sleep 0.01
   if [ "$scenario" = "permanent" ] && [ "$name" = "pi_natives.darwin-arm64.node" ]; then
-    finish_upload "$name" failure
+    upload-state finish "$name" failure
     exit 1
   fi
   if [ "$scenario" = "transient" ] && [ "$name" = "pi_natives.darwin-arm64.node" ] && [ "$attempt" -eq 1 ]; then
-    finish_upload "$name" failure
+    upload-state finish "$name" failure
     exit 1
   fi
-  finish_upload "$name" success
+  upload-state finish "$name" success
 elif [ "$1" = "release" ] && [ "${2:-}" = "edit" ]; then
   if [ "$scenario" = success ]; then
     for asset in "$assets_dir"/*; do
@@ -395,7 +374,7 @@ run_uploader_case default-concurrency success default 4 || {
   cat "$behavior_root/default-concurrency/output" >&2
   fail "default-concurrency upload failed"
 }
-test "$(<"$behavior_root/default-concurrency/maximum")" -eq 4 || fail "default upload concurrency was not four"
+test "$(cat "$behavior_root/default-concurrency/maximum")" -eq 4 || fail "default upload concurrency was not four"
 test -f "$behavior_root/default-concurrency/published" || fail "verified default upload was not published"
 inventory_line=$(grep -n '^inventory-read$' "$behavior_root/default-concurrency/events" | head -1 | cut -d: -f1)
 publish_line=$(grep -n '^publish$' "$behavior_root/default-concurrency/events" | cut -d: -f1)
@@ -412,7 +391,7 @@ run_uploader_case explicit-concurrency success 2 2 || {
   cat "$behavior_root/explicit-concurrency/output" >&2
   fail "explicit-concurrency upload failed"
 }
-test "$(<"$behavior_root/explicit-concurrency/maximum")" -eq 2 || fail "explicit upload concurrency was not honored"
+test "$(cat "$behavior_root/explicit-concurrency/maximum")" -eq 2 || fail "explicit upload concurrency was not honored"
 
 run_uploader_case partial-final-batch success 3 3 || {
   cat "$behavior_root/partial-final-batch/output" >&2
