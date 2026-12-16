@@ -28,6 +28,7 @@ import { UserMessageComponent } from "../../modes/components/user-message";
 import { theme } from "../../modes/theme/theme";
 import type { CompactionQueuedMessage, InteractiveModeContext } from "../../modes/types";
 import { ReadGroupOutcomeAggregator } from "../../modes/utils/read-group-outcome-aggregator";
+import { AI_ASSISTANT_TRANSCRIPT_TYPE } from "../../services/ai-assistant";
 import { type CustomMessage, SKILL_PROMPT_MESSAGE_TYPE, type SkillPromptDetails } from "../../session/messages";
 import { readRecaps } from "../../session/recap";
 import type { SessionContext } from "../../session/session-manager";
@@ -135,6 +136,10 @@ export class UiHelpers {
 						});
 				}
 				if (message.display) {
+					if (message.customType === AI_ASSISTANT_TRANSCRIPT_TYPE && typeof message.content === "string") {
+						this.ctx.chatContainer.addChild(createTextGutter(this.ctx.ui, new Text(message.content, 1, 1)));
+						break;
+					}
 					if (message.customType === "async-user-input") {
 						const details = message.details as { item?: AsyncQuestionItem } | undefined;
 						if (details?.item) {

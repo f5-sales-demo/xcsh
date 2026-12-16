@@ -161,6 +161,7 @@ export interface ToolSession {
 	getSessionManager?: () => import("../session/session-manager").SessionManager;
 	/** Exact human input for the active turn; model tool arguments are not its authority. */
 	getActiveHumanQuestion?: () => string | null;
+	getActiveAIAssistantAdmission?: () => import("../services/ai-assistant").AIAssistantQuestion | undefined;
 	/** Get Python kernel owner ID for session-scoped retained-kernel cleanup */
 	getPythonKernelOwnerId?: () => string | null;
 	/** Reject new Python work once session disposal has started. */

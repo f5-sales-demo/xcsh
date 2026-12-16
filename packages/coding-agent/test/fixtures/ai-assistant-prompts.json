@@ -1,0 +1,509 @@
+[
+	{
+		"name": "no-model-guidance",
+		"context": {
+			"tenant": "example-lab",
+			"namespace": "example-lab",
+			"model": null
+		},
+		"steps": [
+			{
+				"prompt": "How do I investigate HTTP request logs?",
+				"route": "ask",
+				"postCount": 1,
+				"state": "success",
+				"required": "Inspect the request log.",
+				"forbidden": [],
+				"request": {
+					"namespace": "example-lab",
+					"current_query": "How do I investigate HTTP request logs?"
+				},
+				"fixture": "guidance"
+			}
+		]
+	},
+	{
+		"name": "filter-then-independent-event",
+		"context": {
+			"tenant": "example-lab",
+			"namespace": "example-lab",
+			"model": null
+		},
+		"steps": [
+			{
+				"prompt": "Show blocked POST requests for load balancer example-lb in the last 24 hours.",
+				"route": "ask",
+				"postCount": 1,
+				"state": "success",
+				"required": "Filtered blocked POST requests.",
+				"forbidden": [],
+				"request": {
+					"namespace": "example-lab",
+					"current_query": "Show blocked POST requests for load balancer example-lb in the last 24 hours."
+				},
+				"fixture": "filter"
+			},
+			{
+				"prompt": "Explain security event 00000000-0000-4000-8000-000000000002.",
+				"route": "ask",
+				"postCount": 1,
+				"state": "error",
+				"required": "No matching security event.",
+				"forbidden": [
+					"Previous question"
+				],
+				"request": {
+					"namespace": "example-lab",
+					"current_query": "Explain security event 00000000-0000-4000-8000-000000000002."
+				},
+				"fixture": "unmatched"
+			}
+		]
+	},
+	{
+		"name": "event-then-referential-follow-up",
+		"context": {
+			"tenant": "example-lab",
+			"namespace": "example-lab",
+			"model": null
+		},
+		"steps": [
+			{
+				"prompt": "Explain security event 00000000-0000-4000-8000-000000000001.",
+				"route": "ask",
+				"postCount": 1,
+				"state": "success",
+				"required": "The fixture event was blocked.",
+				"forbidden": [],
+				"request": {
+					"namespace": "example-lab",
+					"current_query": "Explain security event 00000000-0000-4000-8000-000000000001."
+				},
+				"fixture": "event"
+			},
+			{
+				"prompt": "What action was taken for that event?",
+				"route": "ask",
+				"postCount": 1,
+				"state": "success",
+				"required": "The recorded action was block.",
+				"forbidden": [],
+				"request": {
+					"namespace": "example-lab",
+					"current_query": "Previous question: Explain security event 00000000-0000-4000-8000-000000000001.\nPrevious answer excerpt: The fixture event was blocked.\nCurrent question: What action was taken for that event?"
+				},
+				"fixture": "follow-up"
+			}
+		]
+	},
+	{
+		"name": "posture",
+		"context": {
+			"tenant": "example-lab",
+			"namespace": "example-lab",
+			"model": null
+		},
+		"steps": [
+			{
+				"prompt": "What is the MCN site posture of example-site?",
+				"route": "ask",
+				"postCount": 1,
+				"state": "success",
+				"required": "The fixture site is healthy.",
+				"forbidden": [],
+				"request": {
+					"namespace": "example-lab",
+					"current_query": "What is the MCN site posture of example-site?"
+				},
+				"fixture": "posture"
+			}
+		]
+	},
+	{
+		"name": "unrelated-turn-breaks-carryover",
+		"context": {
+			"tenant": "example-lab",
+			"namespace": "example-lab",
+			"model": null
+		},
+		"steps": [
+			{
+				"prompt": "Explain security event 00000000-0000-4000-8000-000000000001.",
+				"route": "ask",
+				"postCount": 1,
+				"state": "success",
+				"required": "The fixture event was blocked.",
+				"forbidden": [],
+				"request": {
+					"namespace": "example-lab",
+					"current_query": "Explain security event 00000000-0000-4000-8000-000000000001."
+				},
+				"fixture": "event"
+			},
+			{
+				"prompt": "Write a Python function to sort an array.",
+				"route": "other",
+				"postCount": 0,
+				"state": "clear",
+				"required": "No LLM provider configured",
+				"forbidden": []
+			},
+			{
+				"prompt": "What action was taken for that event?",
+				"route": "ask",
+				"postCount": 0,
+				"state": "error",
+				"required": "Which request, site, filter, or guidance topic",
+				"forbidden": []
+			}
+		]
+	},
+	{
+		"name": "slash-entry-and-details",
+		"context": {
+			"tenant": "example-lab",
+			"namespace": "example-lab",
+			"model": null
+		},
+		"steps": [
+			{
+				"prompt": "/ai-assistant How do I investigate HTTP request logs?",
+				"route": "ask",
+				"postCount": 1,
+				"state": "success",
+				"required": "Inspect the request log.",
+				"forbidden": [],
+				"request": {
+					"namespace": "example-lab",
+					"current_query": "How do I investigate HTTP request logs?"
+				},
+				"fixture": "guidance"
+			},
+			{
+				"prompt": "/ai-assistant details",
+				"route": "details",
+				"postCount": 0,
+				"state": "same",
+				"required": "F5 XC AI Assistant details",
+				"forbidden": []
+			},
+			{
+				"prompt": "/ai-assistant reset",
+				"route": "reset",
+				"postCount": 0,
+				"state": "clear",
+				"required": "AI Assistant conversation cleared.",
+				"forbidden": []
+			},
+			{
+				"prompt": "/ai-assistant details",
+				"route": "details",
+				"postCount": 0,
+				"state": "same",
+				"required": "No AI Assistant response to expand.",
+				"forbidden": []
+			}
+		]
+	},
+	{
+		"name": "empty-delegation",
+		"context": {
+			"tenant": "example-lab",
+			"namespace": "example-lab",
+			"model": null
+		},
+		"steps": [
+			{
+				"prompt": "Ask the F5 XC AI Assistant:",
+				"route": "clarify",
+				"postCount": 0,
+				"state": "clear",
+				"required": "What question",
+				"forbidden": []
+			}
+		]
+	},
+	{
+		"name": "delegation-preserves-query",
+		"context": {
+			"tenant": "example-lab",
+			"namespace": "example-lab",
+			"model": null
+		},
+		"steps": [
+			{
+				"prompt": "Ask the F5 XC AI Assistant: Show blocked POST requests for load balancer example-lb in the last 24 hours.",
+				"route": "ask",
+				"postCount": 1,
+				"state": "success",
+				"required": "Filtered blocked POST requests.",
+				"forbidden": [],
+				"request": {
+					"namespace": "example-lab",
+					"current_query": "Show blocked POST requests for load balancer example-lb in the last 24 hours."
+				},
+				"fixture": "filter"
+			}
+		]
+	},
+	{
+		"name": "missing-load-balancer",
+		"context": {
+			"tenant": "example-lab",
+			"namespace": "example-lab",
+			"model": null
+		},
+		"steps": [
+			{
+				"prompt": "Show blocked POST requests in the last 24 hours.",
+				"route": "clarify",
+				"postCount": 0,
+				"state": "clear",
+				"required": "Which single load balancer",
+				"forbidden": []
+			}
+		]
+	},
+	{
+		"name": "missing-window",
+		"context": {
+			"tenant": "example-lab",
+			"namespace": "example-lab",
+			"model": null
+		},
+		"steps": [
+			{
+				"prompt": "Show blocked POST requests for load balancer example-lb.",
+				"route": "clarify",
+				"postCount": 0,
+				"state": "clear",
+				"required": "What single time window",
+				"forbidden": []
+			}
+		]
+	},
+	{
+		"name": "missing-id",
+		"context": {
+			"tenant": "example-lab",
+			"namespace": "example-lab",
+			"model": null
+		},
+		"steps": [
+			{
+				"prompt": "Explain security event.",
+				"route": "clarify",
+				"postCount": 0,
+				"state": "clear",
+				"required": "Which request or security event ID",
+				"forbidden": []
+			}
+		]
+	},
+	{
+		"name": "missing-site",
+		"context": {
+			"tenant": "example-lab",
+			"namespace": "example-lab",
+			"model": null
+		},
+		"steps": [
+			{
+				"prompt": "Show MCN site posture.",
+				"route": "clarify",
+				"postCount": 0,
+				"state": "clear",
+				"required": "Which single MCN site",
+				"forbidden": []
+			}
+		]
+	},
+	{
+		"name": "conflicting-scope",
+		"context": {
+			"tenant": "example-lab",
+			"namespace": "example-lab",
+			"model": null
+		},
+		"steps": [
+			{
+				"prompt": "Show blocked POST requests for load balancer example-lb in the last 24 hours in namespace other-lab.",
+				"route": "ask",
+				"postCount": 0,
+				"state": "error",
+				"required": "Use the active namespace",
+				"forbidden": []
+			}
+		]
+	},
+	{
+		"name": "unsupported-payload",
+		"context": {
+			"tenant": "example-lab",
+			"namespace": "example-lab",
+			"model": null
+		},
+		"steps": [
+			{
+				"prompt": "How do I investigate HTTP request logs?",
+				"route": "ask",
+				"postCount": 1,
+				"state": "error",
+				"required": "returned an unsupported response.",
+				"forbidden": [
+					"unexpected raw data"
+				],
+				"request": {
+					"namespace": "example-lab",
+					"current_query": "How do I investigate HTTP request logs?"
+				},
+				"fixture": "unknown"
+			}
+		]
+	},
+	{
+		"name": "http-200-error",
+		"context": {
+			"tenant": "example-lab",
+			"namespace": "example-lab",
+			"model": null
+		},
+		"steps": [
+			{
+				"prompt": "Explain security event 00000000-0000-4000-8000-000000000002.",
+				"route": "ask",
+				"postCount": 1,
+				"state": "error",
+				"required": "No matching security event.",
+				"forbidden": [],
+				"request": {
+					"namespace": "example-lab",
+					"current_query": "Explain security event 00000000-0000-4000-8000-000000000002."
+				},
+				"fixture": "unmatched"
+			}
+		]
+	},
+	{
+		"name": "permission",
+		"context": {
+			"tenant": "example-lab",
+			"namespace": "example-lab",
+			"model": null
+		},
+		"steps": [
+			{
+				"prompt": "How do I investigate HTTP request logs?",
+				"route": "ask",
+				"postCount": 1,
+				"state": "error",
+				"required": "HTTP 403",
+				"forbidden": [],
+				"request": {
+					"namespace": "example-lab",
+					"current_query": "How do I investigate HTTP request logs?"
+				},
+				"fixture": "permission"
+			}
+		]
+	},
+	{
+		"name": "throttled",
+		"context": {
+			"tenant": "example-lab",
+			"namespace": "example-lab",
+			"model": null
+		},
+		"steps": [
+			{
+				"prompt": "How do I investigate HTTP request logs?",
+				"route": "ask",
+				"postCount": 1,
+				"state": "error",
+				"required": "HTTP 429",
+				"forbidden": [],
+				"request": {
+					"namespace": "example-lab",
+					"current_query": "How do I investigate HTTP request logs?"
+				},
+				"fixture": "throttle"
+			}
+		]
+	},
+	{
+		"name": "malformed-json",
+		"context": {
+			"tenant": "example-lab",
+			"namespace": "example-lab",
+			"model": null
+		},
+		"steps": [
+			{
+				"prompt": "How do I investigate HTTP request logs?",
+				"route": "ask",
+				"postCount": 1,
+				"state": "error",
+				"required": "response was malformed",
+				"forbidden": [],
+				"request": {
+					"namespace": "example-lab",
+					"current_query": "How do I investigate HTTP request logs?"
+				},
+				"fixture": "malformed"
+			}
+		]
+	},
+	{
+		"name": "oversized-output",
+		"context": {
+			"tenant": "example-lab",
+			"namespace": "example-lab",
+			"model": null
+		},
+		"steps": [
+			{
+				"prompt": "How do I investigate HTTP request logs?",
+				"route": "ask",
+				"postCount": 1,
+				"state": "error",
+				"required": "exceeded the response size limit",
+				"forbidden": [],
+				"request": {
+					"namespace": "example-lab",
+					"current_query": "How do I investigate HTTP request logs?"
+				},
+				"fixture": "oversized"
+			}
+		]
+	},
+	{
+		"name": "narrow-sanitized-repeated-fields",
+		"context": {
+			"tenant": "example-lab",
+			"namespace": "example-lab",
+			"model": null
+		},
+		"steps": [
+			{
+				"prompt": "How do I investigate HTTP request logs?",
+				"route": "ask",
+				"postCount": 1,
+				"state": "success",
+				"required": "One readable answer.",
+				"forbidden": [
+					"alert(1)",
+					"javascript:",
+					"fixture-credential",
+					"protocol-relative",
+					"\\u001b",
+					"One readable answer.\n\nOne readable answer."
+				],
+				"request": {
+					"namespace": "example-lab",
+					"current_query": "How do I investigate HTTP request logs?"
+				},
+				"fixture": "unsafe"
+			}
+		]
+	}
+]

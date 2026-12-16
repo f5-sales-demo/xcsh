@@ -1,8 +1,26 @@
 /** Read-only access to the F5 XC AI Assistant for one xcsh session. */
 
-const MAX_QUESTION_BYTES = 16 * 1024;
+import {
+	type AIAssistantAdmission,
+	type AIAssistantFamily,
+	admitAIAssistantQuestion,
+	conflictingAIAssistantScope,
+} from "./ai-assistant-admission";
+
+export const AI_ASSISTANT_QUERY_BYTES = 2048;
+export const AI_ASSISTANT_TRANSCRIPT_TYPE = "f5-xc-ai-assistant";
 const MAX_PRIOR_ANSWER_CHARS = 1200;
-const SECRET_KEY = /(?:token|secret|password|authorization|cookie|api[_-]?key|credential)/i;
+const SECRET_KEY = /(?:token|secret|password|authorization|cookie|api[_-]?key|credential|signature)/i;
+const FORMS = [
+	"generic_response",
+	"gen_dashboard_filter",
+	"explain_log",
+	"widget_response",
+	"site_analysis_response",
+	"list_response",
+];
+const ANSWER_FIELDS = new Set(["summary", "explanation", "message", "description", "text", "answer"]);
+export type AIAssistantQuestion = Extract<AIAssistantAdmission, { kind: "ask" }>;
 
 export interface AIAssistantContextStatus {
 	activeContextName: string | null;
@@ -17,7 +35,11 @@ export interface AIAssistantContextStatus {
 export interface AIAssistantContext {
 	getStatus(): AIAssistantContextStatus;
 	getActiveApiClient(): {
-		postJsonOnce(path: string, body: unknown, signal?: AbortSignal): Promise<{ status: number; body: unknown }>;
+		postJsonOnce(
+			path: string,
+			body: unknown,
+			signal?: AbortSignal,
+		): Promise<{ status: number; body: unknown; invalidBody?: boolean }>;
 	} | null;
 }
 
@@ -32,7 +54,7 @@ export interface AIAssistantResult {
 	contextName: string;
 	namespace: string;
 	priorExchangeIncluded: boolean;
-	detail: unknown;
+	responseForm?: string;
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -42,30 +64,18 @@ function record(value: unknown): Record<string, unknown> | null {
 function cleanString(value: string): string {
 	return value
 		.replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))/g, "")
-		.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "")
+		.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, "")
 		.replace(/\b(?:APIToken|Bearer)\s+[^\s<"']+/gi, "[redacted credential]")
+		.replace(
+			/\b(?:password|token|secret|api[_ -]?key|authorization|cookie|credential)\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s<&,;]+)/gi,
+			"[redacted credential]",
+		)
 		.replace(/([?&](?:token|secret|password|api[_-]?key|credential)=)[^&#\s<"']+/gi, "$1[redacted]");
 }
 
-export function redactAIAssistantDetail(value: unknown): unknown {
-	if (Array.isArray(value)) return value.map(redactAIAssistantDetail);
-	if (typeof value === "string") return cleanString(value);
-	const object = record(value);
-	if (!object) return value;
-	return Object.fromEntries(
-		Object.entries(object).map(([key, item]) => [
-			key,
-			SECRET_KEY.test(key) ? "[redacted]" : redactAIAssistantDetail(item),
-		]),
-	);
-}
-
 function plainText(value: string): string {
-	return cleanString(value)
-		.replace(/<\s*br\s*\/?\s*>/gi, "\n")
-		.replace(/<\/(?:p|li|div|h[1-6]|ul|ol)>/gi, "\n")
-		.replace(/<li\b[^>]*>/gi, "• ")
-		.replace(/<[^>]+>/g, "")
+	const decoded = value
+		.slice(0, 16_384)
 		.replace(
 			/&(#x[0-9a-f]+|#[0-9]+|amp|lt|gt|quot|apos|nbsp|ldquo|rdquo|lsquo|rsquo|ndash|mdash);/gi,
 			(_, entity: string) => {
@@ -93,121 +103,128 @@ function plainText(value: string): string {
 				return named[entity.toLowerCase()] ?? "";
 			},
 		)
+		.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "")
+		.replace(/<\s*br\s*\/?\s*>/gi, "\n")
+		.replace(/<\/(?:p|li|div|h[1-6]|ul|ol)>/gi, "\n")
+		.replace(/<li\b[^>]*>/gi, "• ")
+		.replace(/<[^>]+>/g, "")
+		.replace(/!?\[([^\]]*)\]\([^\n]*?\)/g, "$1")
+		.replace(/\b(?:https?:\/\/|javascript:|data:)\S+/gi, "")
+		.replace(/(`+|\*{1,3}|~{2})([^\n]+?)\1/g, "$2")
 		.replace(/[ \t]+\n/g, "\n")
 		.replace(/\n{3,}/g, "\n\n")
 		.trim();
+	return cleanString(decoded);
 }
 
-function stringsByKey(value: unknown, keys: ReadonlySet<string>, output: string[] = []): string[] {
-	if (Array.isArray(value)) {
-		for (const item of value) stringsByKey(item, keys, output);
-		return output;
-	}
-	const object = record(value);
-	if (!object) return output;
-	for (const [key, item] of Object.entries(object)) {
-		if (SECRET_KEY.test(key)) continue;
-		if (keys.has(key) && typeof item === "string" && item.trim()) output.push(item);
-		else stringsByKey(item, keys, output);
-	}
+function strings(value: unknown, keys: ReadonlySet<string>): string[] {
+	const output: string[] = [];
+	let remaining = 256;
+	const visit = (item: unknown, depth: number): void => {
+		if (--remaining < 0 || depth > 6 || output.length >= 24) return;
+		if (Array.isArray(item)) {
+			for (const element of item.slice(0, 24)) visit(element, depth + 1);
+			return;
+		}
+		const object = record(item);
+		if (!object) return;
+		for (const [key, element] of Object.entries(object).slice(0, 40)) {
+			if (output.length >= 24 || remaining < 0) break;
+			if (SECRET_KEY.test(key) || /^(?:actions|suggested_actions|links|error|follow_up_queries)$/i.test(key))
+				continue;
+			if (keys.has(key) && typeof element === "string") output.push(element.slice(0, 16_384));
+			else visit(element, depth + 1);
+		}
+	};
+	visit(value, 0);
 	return output;
 }
 
-function linksFrom(value: unknown): string[] {
-	const urls = stringsByKey(value, new Set(["url", "href", "link"]));
-	for (const text of stringsByKey(value, new Set(["summary", "text", "description"]))) {
-		for (const match of text.matchAll(/https?:\/\/[^\s<>"']+/g)) urls.push(match[0]);
-		for (const match of text.matchAll(/href=["']([^"']+)["']/g)) urls.push(match[1]!);
-	}
-	return [...new Set(urls.map(value => cleanString(value).replace(/[),.;]+$/, "")))]
-		.filter(value => /^(?:https?:\/\/|\/)/.test(value))
-		.slice(0, 12);
-}
-
-function followUpsFrom(value: unknown): string[] {
-	const items = record(value)?.follow_up_queries;
-	if (!Array.isArray(items)) return [];
-	return items
-		.flatMap(item => {
-			const candidate = typeof item === "string" ? item : (record(item)?.query ?? record(item)?.text);
-			return typeof candidate === "string" && candidate.trim() ? [plainText(candidate)] : [];
-		})
-		.slice(0, 10);
-}
-
-function semanticError(value: unknown): boolean {
-	if (Array.isArray(value)) return value.some(semanticError);
-	const object = record(value);
-	if (!object) return false;
-	if (object.is_error === true || (object.error !== null && object.error !== undefined && object.error !== ""))
-		return true;
-	if (
-		typeof object.summary === "string" &&
-		/^(?:sorry\b|unfortunately\b|this query cannot be answered\b|invalid site name\b)/i.test(
-			plainText(object.summary),
-		)
-	)
-		return true;
-	return Object.values(object).some(semanticError);
-}
-
-// Keep delegation wording out of the platform query even when a coding model passes it through.
-const ASSISTANT_DELEGATION =
-	/^(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?ask\s+(?:the\s+)?(?:f5\s+(?:xc|distributed cloud)\s+)?ai\s+assistant(?:\s+(?:to|about))?\s*[:,-]?\s*/i;
-const TOOL_DELEGATION =
-	/^(?:please\s+)?use\s+xcsh_ai_assistant\s+to\s+answer(?:\s+this\s+(?:f5\s+xc\s+)?question)?\s*[:,-]?\s*/i;
-
-function humanQuestion(input: string): string {
-	const trimmed = input.trim();
-	const prefix = trimmed.match(ASSISTANT_DELEGATION) ?? trimmed.match(TOOL_DELEGATION);
-	return prefix ? trimmed.slice(prefix[0].length).trim() : trimmed;
-}
-
-/** High-confidence natural-language route. Coding and schema tasks stay with the agent. */
-export function isAIAssistantQuestionIntent(input: string, hasPrior = false): boolean {
-	const trimmed = input.trim();
-	if (!trimmed || /^[!/$]/.test(trimmed)) return false;
-	const explicit = ASSISTANT_DELEGATION.test(trimmed) || TOOL_DELEGATION.test(trimmed);
-	const question = humanQuestion(trimmed);
-	if (!question) return false;
-	if (explicit) return true;
-	if (/\b(?:implement|code|parser|script|test|refactor|build)\b/i.test(question)) return false;
-	if (/\b(?:api schema|openapi|endpoint|manifest|resource inventory)\b/i.test(question)) return false;
-	if (
-		!/^(?:show|find|filter|summarize|explain|analy[sz]e|investigate|how|what|why|which|where|when|can|could|does|do|is|are|list|describe|tell)\b/i.test(
-			question,
-		) &&
-		!/[?]\s*$/.test(question)
-	)
-		return false;
-	if (
-		hasPrior &&
-		/\b(?:that|those|this|these)\s+(?:(?:security|http|waap|mcn)\s+)?(?:event|request|site|load balancer)\b/i.test(
-			question,
-		)
-	)
-		return true;
-	if (/\b(?:mcn|multi[- ]cloud networking|site posture|site health)\b/i.test(question)) return true;
-	if (/\b(?:blocked|denied|allowed)\b.*\brequests?\b/i.test(question)) return true;
-	if (/\b(?:requests?|attacks?|incidents?)\b.*\bload balancer\b/i.test(question)) return true;
-	if (/^explain\s+(?:request|incident)\s+\S+/i.test(question)) return true;
-	if (/\b(?:security events?|request logs?)\b/i.test(question)) return true;
-	return /\b(?:waap|waf)\b/i.test(question) && /\b(?:requests?|events?|attacks?|traffic|filters?)\b/i.test(question);
-}
-
-// The API has only current_query. Prior text can change how it classifies an independent question.
-const EXPLICIT_RESOURCE_ID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
-const REFERENTIAL_FOLLOW_UP = /\b(?:it|its|that|those|this|these|them|they|their|above)\b/i;
-const REFERENTIAL_PHRASE =
-	/\b(?:same (?:request|event|site|load balancer|filter)|(?:previous|earlier) (?:question|answer|result))\b/i;
-
-function refersToPriorExchange(question: string): boolean {
-	if (EXPLICIT_RESOURCE_ID.test(question)) return false;
-	return (
-		REFERENTIAL_FOLLOW_UP.test(question) ||
-		REFERENTIAL_PHRASE.test(question) ||
-		/^(?:and|what about|how about)\b/i.test(question.trim())
+function normalizedFields(items: string[], limit: number, chars: number): string[] {
+	return [...new Set(items.map(item => [...plainText(item)].slice(0, chars).join("")).filter(Boolean))].slice(
+		0,
+		limit,
 	);
+}
+
+function safeLinks(items: string[], origin: string): string[] {
+	const output = new Set<string>();
+	for (const item of items) {
+		if (item.length > 2048 || /[\x00-\x20\x7f\\]/.test(item) || !/^(?:https:\/\/|\/(?!\/))/i.test(item)) continue;
+		try {
+			const url = new URL(item.replaceAll("&amp;", "&"), origin);
+			if (
+				url.protocol !== "https:" ||
+				url.username ||
+				url.password ||
+				[...url.searchParams.keys()].some(key => SECRET_KEY.test(key))
+			)
+				continue;
+			if (/\b(?:token|secret|password|credential|api[_-]?key)\b/i.test(decodeURIComponent(url.hash))) continue;
+			output.add(url.href);
+			if (output.size === 12) break;
+		} catch {
+			// Ignore malformed links.
+		}
+	}
+	return [...output];
+}
+
+function normalizeResponse(
+	body: unknown,
+	status: number,
+	scope: AIAssistantContextStatus,
+	priorExchangeIncluded: boolean,
+): AIAssistantResult {
+	const envelope = record(body);
+	const forms = FORMS.filter(form => envelope && Object.hasOwn(envelope, form));
+	const responseForm = forms.length === 1 ? forms[0] : undefined;
+	const value = responseForm ? record(envelope?.[responseForm]) : null;
+	const sourceFields = strings(value, ANSWER_FIELDS);
+	const answer = normalizedFields(sourceFields, 8, 900).join("\n\n").slice(0, 4800);
+	const failed = [envelope, value].some(
+		object => object?.is_error === true || (object?.error != null && object.error !== false && object.error !== ""),
+	);
+	const isError =
+		failed ||
+		!answer ||
+		/^(?:sorry\b|unfortunately\b|this query cannot be answered\b|invalid site name\b)/i.test(answer);
+	const actions = value?.actions ?? value?.suggested_actions;
+	const followUps = Array.isArray(envelope?.follow_up_queries)
+		? envelope.follow_up_queries.slice(0, 24).flatMap(item => {
+				const text = typeof item === "string" ? item : (record(item)?.query ?? record(item)?.text);
+				return typeof text === "string" ? [text] : [];
+			})
+		: [];
+	const candidates = [
+		...strings(value, new Set(["url", "href", "link"])),
+		...strings(value?.links, new Set(["url", "href", "link"])),
+		...sourceFields.flatMap(text =>
+			[...text.matchAll(/href=["']([^"']+)["']|https:\/\/[^\s<>"']+/gi)].map(match =>
+				(match[1] ?? match[0]).replace(/[),.;]+$/, ""),
+			),
+		),
+	];
+	const id = envelope?.query_id;
+	return {
+		answer:
+			answer ||
+			(responseForm
+				? "The F5 XC AI Assistant returned no readable answer."
+				: "The F5 XC AI Assistant returned an unsupported response."),
+		queryId: typeof id === "string" && /^[a-z0-9][a-z0-9_.-]{0,127}$/i.test(id) ? id : undefined,
+		followUps: isError ? [] : normalizedFields(followUps, 10, 300),
+		links: isError ? [] : safeLinks(candidates, scope.activeContextUrl!),
+		suggestedActions: isError
+			? []
+			: normalizedFields(strings(actions, new Set(["title", "text", "description"])), 10, 300),
+		isError,
+		status,
+		contextName: scope.activeContextName!,
+		namespace: scope.activeContextNamespace!,
+		priorExchangeIncluded,
+		responseForm,
+	};
 }
 
 function scopeKey(status: AIAssistantContextStatus): string {
@@ -242,16 +259,24 @@ function matchesScope(context: AIAssistantContext, expected: string): boolean {
 
 export class AIAssistantConversation {
 	#scope: string | null = null;
-	#prior: { question: string; answer: string } | null = null;
+	#revision = 0;
+	#pending = false;
+	#prior: { question: string; answer: string; family: AIAssistantFamily } | null = null;
 	#lastResult: AIAssistantResult | null = null;
+	#used = new WeakSet<AIAssistantQuestion>();
 
 	get lastResult(): AIAssistantResult | null {
 		return this.#lastResult;
 	}
 
+	endCarryover(): void {
+		this.#prior = null;
+		this.#revision++;
+	}
+
 	reset(): void {
 		this.#scope = null;
-		this.#prior = null;
+		this.endCarryover();
 		this.#lastResult = null;
 	}
 
@@ -269,78 +294,95 @@ export class AIAssistantConversation {
 		}
 	}
 
-	async ask(context: AIAssistantContext, question: string, signal?: AbortSignal): Promise<AIAssistantResult> {
-		if (!question.trim()) throw new Error("Enter a question for the AI Assistant.");
-		if (new TextEncoder().encode(question).length > MAX_QUESTION_BYTES) {
-			throw new Error(`Question exceeds xcsh's ${MAX_QUESTION_BYTES}-byte safety limit; it was not sent.`);
+	async ask(
+		context: AIAssistantContext,
+		input: string | AIAssistantQuestion,
+		signal?: AbortSignal,
+	): Promise<AIAssistantResult> {
+		if (this.#pending) throw new Error("An F5 XC AI Assistant request is already running.");
+		const admitted = typeof input === "string" ? admitAIAssistantQuestion(input, { explicit: true }) : input;
+		if (admitted.kind !== "ask") {
+			this.endCarryover();
+			throw new Error(admitted.kind === "clarify" ? admitted.message : "Enter an F5 XC AI Assistant question.");
 		}
-		const normalizedQuestion = humanQuestion(question);
-		if (!normalizedQuestion) throw new Error("Enter a question for the AI Assistant.");
+		if (this.#used.has(admitted)) throw new Error("The active human turn already used its AI Assistant request.");
+		this.#used.add(admitted);
 		const initial = context.getStatus();
-		const scope = scopeKey(initial);
 		this.syncContext(initial);
-		const client = context.getActiveApiClient();
-		if (!client) throw new Error("The active context has no API credential.");
-		let submitted = normalizedQuestion;
-		let priorExchangeIncluded = false;
-		if (this.#prior && refersToPriorExchange(normalizedQuestion)) {
-			const candidate = `Previous question: ${this.#prior.question}\nPrevious answer excerpt: ${this.#prior.answer}\nCurrent question: ${normalizedQuestion}`;
-			if (new TextEncoder().encode(candidate).length <= MAX_QUESTION_BYTES) {
-				submitted = candidate;
-				priorExchangeIncluded = true;
-			}
+		const scope = scopeKey(initial);
+		const prior = this.#prior;
+		this.endCarryover();
+		this.#lastResult = null;
+		const revision = this.#revision;
+		const { question, referenceFamily } = admitted;
+		const scopeError = conflictingAIAssistantScope(
+			question,
+			initial.activeContextTenant!,
+			initial.activeContextNamespace!,
+		);
+		if (scopeError) throw new Error(scopeError);
+		let submitted = question;
+		let family = admitted.family;
+		const priorExchangeIncluded = family === "follow-up";
+		if (family === "follow-up") {
+			if (!prior || (referenceFamily && prior.family !== referenceFamily))
+				throw new Error("Which request, site, filter, or guidance topic does this follow-up refer to?");
+			submitted = `Previous question: ${prior.question}\nPrevious answer excerpt: ${prior.answer}\nCurrent question: ${question}`;
+			family = prior.family;
 		}
-		if (!matchesScope(context, scope)) throw new Error("Active context changed before the AI Assistant request.");
-		if (signal?.aborted) throw new Error("AI Assistant request cancelled before sending.");
-		const path = `/api/gen-ai/namespaces/${encodeURIComponent(initial.activeContextNamespace!)}/query`;
-		let response: { status: number; body: unknown };
-		try {
-			response = await client.postJsonOnce(
-				path,
-				{ current_query: submitted, namespace: initial.activeContextNamespace },
-				signal,
+		if (new TextEncoder().encode(submitted).length > AI_ASSISTANT_QUERY_BYTES) {
+			throw new Error(
+				priorExchangeIncluded
+					? `The follow-up exceeds xcsh's ${AI_ASSISTANT_QUERY_BYTES}-byte query limit. Please restate it as a shorter standalone question.`
+					: `The question exceeds xcsh's ${AI_ASSISTANT_QUERY_BYTES}-byte query limit. Please shorten it.`,
 			);
-		} catch (error) {
-			if (signal?.aborted)
-				throw new Error("AI Assistant request cancelled; outcome is unknown and was not retried.");
-			if (error instanceof Error && ["TimeoutError", "AbortError"].includes(error.name)) {
-				throw new Error("AI Assistant request timed out; outcome is unknown and was not retried.");
+		}
+		const client = context.getActiveApiClient();
+		if (!client) throw new Error("Select a context with an API credential before asking the AI Assistant.");
+		if (!matchesScope(context, scope)) throw new Error("Active context changed. Ask again in the current context.");
+		if (signal?.aborted) throw new Error("AI Assistant request cancelled before sending.");
+		const namespace = initial.activeContextNamespace!;
+		const path = `/api/gen-ai/namespaces/${encodeURIComponent(namespace)}/query`;
+		this.#pending = true;
+		try {
+			const response = await client
+				.postJsonOnce(path, { current_query: submitted, namespace }, signal)
+				.catch(error => {
+					if (signal?.aborted) throw new Error("AI Assistant request cancelled. Its outcome is unknown.");
+					if (error instanceof Error && ["TimeoutError", "AbortError"].includes(error.name))
+						throw new Error(
+							"AI Assistant request timed out. Its outcome is unknown. Check the active context before trying again.",
+						);
+					throw new Error(
+						"AI Assistant transport failed. Its outcome is unknown. Check the active context before trying again.",
+					);
+				});
+			if (signal?.aborted) throw new Error("AI Assistant request cancelled. Its outcome is unknown.");
+			if (revision !== this.#revision || !matchesScope(context, scope)) {
+				this.syncContext(context.getStatus());
+				throw new Error("The AI Assistant conversation or context changed. Ask again in the current context.");
 			}
-			throw new Error("AI Assistant request failed before a response; outcome is unknown and was not retried.");
+			if (response.status < 200 || response.status >= 300) {
+				const recovery =
+					response.status === 429
+						? "Wait before trying again."
+						: response.status === 401 || response.status === 403
+							? "Check the active context and its permissions."
+							: "Check the active context before trying again.";
+				throw new Error(`AI Assistant request failed (HTTP ${response.status}). ${recovery}`);
+			}
+			if (response.invalidBody)
+				throw new Error(
+					"The AI Assistant response was malformed or exceeded the response size limit. Try a narrower question.",
+				);
+			const result = normalizeResponse(response.body, response.status, initial, priorExchangeIncluded);
+			this.#lastResult = result;
+			if (!result.isError)
+				this.#prior = { question, answer: result.answer.slice(0, MAX_PRIOR_ANSWER_CHARS), family };
+			return result;
+		} finally {
+			this.#pending = false;
 		}
-		if (!matchesScope(context, scope)) {
-			this.reset();
-			throw new Error("Active context changed during the AI Assistant request; its response was discarded.");
-		}
-		if (response.status < 200 || response.status >= 300)
-			throw new Error(`AI Assistant request failed (HTTP ${response.status}).`);
-		const value = record(response.body);
-		if (!value) throw new Error("AI Assistant returned an invalid response.");
-		const detail = redactAIAssistantDetail(value);
-		const summaries = stringsByKey(detail, new Set(["summary", "explanation", "message", "description", "text"]));
-		const answer = summaries.map(plainText).filter(Boolean).join("\n\n") || JSON.stringify(detail, null, 2);
-		const result: AIAssistantResult = {
-			answer,
-			queryId: typeof value.query_id === "string" ? cleanString(value.query_id) : undefined,
-			followUps: followUpsFrom(detail),
-			links: linksFrom(detail),
-			suggestedActions: stringsByKey(
-				record(value.gen_dashboard_filter)?.actions,
-				new Set(["title", "text", "description"]),
-			)
-				.map(plainText)
-				.slice(0, 10),
-			isError: semanticError(value),
-			status: response.status,
-			contextName: initial.activeContextName!,
-			namespace: initial.activeContextNamespace!,
-			priorExchangeIncluded,
-			detail,
-		};
-		this.#lastResult = result;
-		if (!result.isError)
-			this.#prior = { question: normalizedQuestion, answer: answer.slice(0, MAX_PRIOR_ANSWER_CHARS) };
-		return result;
 	}
 }
 
@@ -360,8 +402,16 @@ export function getAIAssistantConversation(owner: object): AIAssistantConversati
 	return entry.conversation;
 }
 
-export function formatAIAssistantResult(result: AIAssistantResult): string {
-	const lines = [result.answer, `Query ID: ${result.queryId ?? "unavailable"}`];
+export function formatAIAssistantResult(result: AIAssistantResult, expanded = false): string {
+	const lines = [result.answer];
+	if (result.isError) lines.push("Check the active context and try a more specific question.");
+	lines.push(`Source: F5 XC AI Assistant${result.queryId ? ` · Query ID: ${result.queryId}` : ""}`);
+	if (expanded) {
+		lines.push(`Response form: ${result.responseForm ?? "unrecognized"} · HTTP ${result.status}`);
+		lines.push(
+			`Conversation context: ${result.priorExchangeIncluded ? "one prior exchange" : "current question only"}`,
+		);
+	}
 	if (result.links.length) lines.push(`Links:\n${result.links.map(link => `- ${link}`).join("\n")}`);
 	if (result.followUps.length)
 		lines.push(`Suggested follow-ups:\n${result.followUps.map(question => `- ${question}`).join("\n")}`);
@@ -369,6 +419,5 @@ export function formatAIAssistantResult(result: AIAssistantResult): string {
 		lines.push(
 			`Suggested actions (information only):\n${result.suggestedActions.map(action => `- ${action}`).join("\n")}`,
 		);
-	if (!result.priorExchangeIncluded) lines.push("Conversation context: current question only.");
 	return lines.join("\n\n");
 }

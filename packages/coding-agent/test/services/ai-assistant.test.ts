@@ -3,7 +3,6 @@ import {
 	AIAssistantConversation,
 	formatAIAssistantResult,
 	getAIAssistantConversation,
-	isAIAssistantQuestionIntent,
 } from "../../src/services/ai-assistant";
 
 function fixture() {
@@ -45,44 +44,15 @@ function fixture() {
 	};
 }
 
-describe("F5 XC AI Assistant natural-language routing", () => {
-	test("recognizes explicit requests and in-scope WAAP or MCN questions", () => {
-		expect(isAIAssistantQuestionIntent("Ask the F5 XC AI Assistant: How do I investigate request logs?")).toBe(true);
-		expect(
-			isAIAssistantQuestionIntent(
-				"Show blocked POST requests for the last 24 hours for load balancer example-lb in namespace example-lab.",
-			),
-		).toBe(true);
-		expect(isAIAssistantQuestionIntent("What is the MCN site posture of example-site?", false)).toBe(true);
-		expect(
-			isAIAssistantQuestionIntent(
-				"Show requests from Canada in the last 24 hours for load balancer example-lb in namespace example-lab.",
-			),
-		).toBe(true);
-		expect(isAIAssistantQuestionIntent("Explain incident 00000000-0000-4000-8000-f44fac7dd7bf.")).toBe(true);
-		expect(isAIAssistantQuestionIntent("What action was taken for that security event?", true)).toBe(true);
-	});
-
-	test("keeps coding, catalog, and local commands out of the assistant route", () => {
-		expect(isAIAssistantQuestionIntent("Fix the parser for security events.")).toBe(false);
-		expect(isAIAssistantQuestionIntent("How do I implement a security event parser?")).toBe(false);
-		expect(isAIAssistantQuestionIntent("Show the API schema for security events.")).toBe(false);
-		expect(isAIAssistantQuestionIntent("/ai-assistant reset")).toBe(false);
-		expect(isAIAssistantQuestionIntent("Ask the F5 XC AI Assistant:")).toBe(false);
-		expect(isAIAssistantQuestionIntent("What action was taken for that event?", false)).toBe(false);
-		expect(isAIAssistantQuestionIntent("What action was taken for that event?", true)).toBe(true);
-	});
-});
-
 describe("F5 XC AI Assistant conversation", () => {
 	test("sends the exact question to the active namespace and renders useful content", async () => {
 		const f = fixture();
 		const conversation = new AIAssistantConversation();
-		const result = await conversation.ask(f.context, "How do I inspect a request?");
+		const result = await conversation.ask(f.context, "How do I inspect HTTP request logs?");
 		expect(f.calls).toEqual([
 			{
 				path: "/api/gen-ai/namespaces/example-lab/query",
-				body: { current_query: "How do I inspect a request?", namespace: "example-lab" },
+				body: { current_query: "How do I inspect HTTP request logs?", namespace: "example-lab" },
 			},
 		]);
 		expect(result.answer).toContain("Check the request log.");
@@ -93,20 +63,24 @@ describe("F5 XC AI Assistant conversation", () => {
 	test("includes one bounded prior exchange and clears it on context change or reset", async () => {
 		const f = fixture();
 		const conversation = new AIAssistantConversation();
-		await conversation.ask(f.context, "Show blocked requests for this load balancer");
+		await conversation.ask(f.context, "Show blocked requests for load balancer example-lb in the past hour");
 		const followUp = await conversation.ask(f.context, "Why was it blocked?");
-		expect((f.calls[1]!.body as { current_query: string }).current_query).toContain("Show blocked requests");
+		expect((f.calls[1]!.body as { current_query: string }).current_query).toContain(
+			"Show blocked requests for load balancer example-lb in the past hour",
+		);
 		expect((f.calls[1]!.body as { current_query: string }).current_query).toContain("Why was it blocked?");
 		expect(followUp.priorExchangeIncluded).toBe(true);
 		f.setNamespace("example-other-lab");
-		await conversation.ask(f.context, "New context question");
+		await conversation.ask(f.context, "How do I investigate HTTP request logs?");
 		expect(f.calls[2]).toEqual({
 			path: "/api/gen-ai/namespaces/example-other-lab/query",
-			body: { current_query: "New context question", namespace: "example-other-lab" },
+			body: { current_query: "How do I investigate HTTP request logs?", namespace: "example-other-lab" },
 		});
 		conversation.reset();
-		await conversation.ask(f.context, "After reset");
-		expect((f.calls[3]!.body as { current_query: string }).current_query).toBe("After reset");
+		await conversation.ask(f.context, "How do I investigate HTTP request logs?");
+		expect((f.calls[3]!.body as { current_query: string }).current_query).toBe(
+			"How do I investigate HTTP request logs?",
+		);
 	});
 
 	test("sends unrelated self-contained questions without a prior exchange", async () => {
@@ -120,7 +94,7 @@ describe("F5 XC AI Assistant conversation", () => {
 			"Explain request 00000000-0000-4000-8000-f44fac7dd7bf.",
 			"Explain that security event 00000000-0000-4000-8000-f44fac7dd7bf.",
 			"How do I investigate HTTP request logs?",
-			"Show blocked requests for load balancer other-lb in namespace example-lab.",
+			"Show blocked requests for load balancer other-lb in namespace example-lab in the last day.",
 		]) {
 			const result = await conversation.ask(f.context, question);
 			expect((f.calls.at(-1)!.body as { current_query: string }).current_query).toBe(question);
@@ -131,7 +105,10 @@ describe("F5 XC AI Assistant conversation", () => {
 	test("turns a natural-language assistant request into an exact standalone question", async () => {
 		const f = fixture();
 		const conversation = new AIAssistantConversation();
-		await conversation.ask(f.context, "Show blocked requests for load balancer example-lb in namespace example-lab.");
+		await conversation.ask(
+			f.context,
+			"Show blocked requests for load balancer example-lb in namespace example-lab in the past hour.",
+		);
 		const question = "Explain request 00000000-0000-4000-8000-f44fac7dd7bf.";
 		const result = await conversation.ask(f.context, `Please ask the F5 XC AI Assistant: ${question}`);
 		expect((f.calls.at(-1)!.body as { current_query: string }).current_query).toBe(question);
@@ -157,7 +134,10 @@ describe("F5 XC AI Assistant conversation", () => {
 	test("removes tool delegation wording before deciding whether a question is a follow-up", async () => {
 		const f = fixture();
 		const conversation = new AIAssistantConversation();
-		await conversation.ask(f.context, "Show blocked requests for load balancer example-lb in namespace example-lab.");
+		await conversation.ask(
+			f.context,
+			"Show blocked requests for load balancer example-lb in namespace example-lab in the past hour.",
+		);
 		const question = "How do I investigate HTTP request logs?";
 		const result = await conversation.ask(
 			f.context,
@@ -171,7 +151,9 @@ describe("F5 XC AI Assistant conversation", () => {
 		const f = fixture();
 		const conversation = new AIAssistantConversation();
 		f.setNamespace("");
-		await expect(conversation.ask(f.context, "Question")).rejects.toThrow("active context");
+		await expect(conversation.ask(f.context, "How do I investigate HTTP request logs?")).rejects.toThrow(
+			"active context",
+		);
 		expect(f.calls).toHaveLength(0);
 		f.setNamespace("example-lab");
 		f.client.postJsonOnce = async (path, body) => {
@@ -179,14 +161,14 @@ describe("F5 XC AI Assistant conversation", () => {
 			f.setGeneration(2);
 			return { status: 200, body: { generic_response: { summary: "stale" } } };
 		};
-		await expect(conversation.ask(f.context, "Question")).rejects.toThrow("changed");
+		await expect(conversation.ask(f.context, "How do I investigate HTTP request logs?")).rejects.toThrow("changed");
 		f.setNamespace("example-lab");
 		f.client.postJsonOnce = async (path, body) => {
 			f.calls.push({ path, body });
 			f.setNamespace("");
 			return { status: 200, body: { generic_response: { summary: "stale" } } };
 		};
-		await expect(conversation.ask(f.context, "Question")).rejects.toThrow("changed");
+		await expect(conversation.ask(f.context, "How do I investigate HTTP request logs?")).rejects.toThrow("changed");
 		expect(conversation.lastResult).toBeNull();
 	});
 
@@ -194,7 +176,8 @@ describe("F5 XC AI Assistant conversation", () => {
 		const f = fixture();
 		const conversation = new AIAssistantConversation();
 		await expect(conversation.ask(f.context, " ")).rejects.toThrow("question");
-		const question = "x".repeat(2048);
+		const prefix = "How do I investigate HTTP request logs? ";
+		const question = prefix + "x".repeat(2048 - prefix.length);
 		await conversation.ask(f.context, question);
 		expect((f.calls[0]!.body as { current_query: string }).current_query).toBe(question);
 	});
@@ -206,9 +189,12 @@ describe("F5 XC AI Assistant conversation", () => {
 			generic_response: { summary: "No matching request", is_error: true },
 			debug: { authorization: "APIToken private-value", password: "private-value" },
 		});
-		const result = await new AIAssistantConversation().ask(f.context, "Explain request unknown");
+		const result = await new AIAssistantConversation().ask(
+			f.context,
+			"Explain request 00000000-0000-4000-8000-000000000001",
+		);
 		expect(result.isError).toBe(true);
-		expect(JSON.stringify(result.detail)).not.toContain("private-value");
+		expect(JSON.stringify(result)).not.toContain("private-value");
 		expect(formatAIAssistantResult(result)).toContain("No matching request");
 	});
 
@@ -221,12 +207,12 @@ describe("F5 XC AI Assistant conversation", () => {
 			},
 		};
 		const conversation = getAIAssistantConversation(owner);
-		await conversation.ask(f.context, "Question");
+		await conversation.ask(f.context, "How do I investigate HTTP request logs?");
 		expect(conversation.lastResult).not.toBeNull();
 		f.setNamespace("example-other-lab");
 		conversation.syncContext(f.context.getStatus());
 		expect(conversation.lastResult).toBeNull();
-		await conversation.ask(f.context, "Question in other lab");
+		await conversation.ask(f.context, "How do I investigate HTTP request logs?");
 		owner.id = "session-two";
 		expect(getAIAssistantConversation(owner).lastResult).toBeNull();
 	});
@@ -234,10 +220,10 @@ describe("F5 XC AI Assistant conversation", () => {
 	test("an edit of the active profile clears prior exchange even when its name and namespace stay the same", async () => {
 		const f = fixture();
 		const conversation = new AIAssistantConversation();
-		await conversation.ask(f.context, "Before edit");
+		await conversation.ask(f.context, "How do I investigate HTTP request logs?");
 		f.setRevision(2);
-		await conversation.ask(f.context, "After edit");
-		expect((f.calls[1]!.body as { current_query: string }).current_query).toBe("After edit");
+		await conversation.ask(f.context, "How do I read request logs?");
+		expect((f.calls[1]!.body as { current_query: string }).current_query).toBe("How do I read request logs?");
 	});
 
 	test("renders dashboard filters and keeps suggested actions as answer data", async () => {
@@ -246,15 +232,18 @@ describe("F5 XC AI Assistant conversation", () => {
 			query_id: "query-3",
 			gen_dashboard_filter: {
 				summary: "<p>Filtered blocked requests.</p>",
-				links: [{ url: "https://lab.example.test/dashboard?api_key=private-value" }],
+				links: [{ url: "https://lab.example.test/dashboard?region=example" }],
 				actions: [{ title: "Inspect this policy" }],
 			},
 		});
-		const result = await new AIAssistantConversation().ask(f.context, "Show blocked requests");
+		const result = await new AIAssistantConversation().ask(
+			f.context,
+			"Show blocked requests for load balancer example-lb in the past hour",
+		);
 		expect(result.answer).toContain("Filtered blocked requests.");
 		expect(formatAIAssistantResult(result)).toContain("Links:");
 		expect(formatAIAssistantResult(result)).toContain("Inspect this policy");
-		expect(JSON.stringify(result.detail)).not.toContain("private-value");
+		expect(JSON.stringify(result)).not.toContain("private-value");
 	});
 
 	test("reports cancellation and timeout without replaying a POST", async () => {
@@ -264,13 +253,15 @@ describe("F5 XC AI Assistant conversation", () => {
 			attempts++;
 			throw new DOMException("", "TimeoutError");
 		};
-		await expect(new AIAssistantConversation().ask(f.context, "Question")).rejects.toThrow("timed out");
+		await expect(
+			new AIAssistantConversation().ask(f.context, "How do I investigate HTTP request logs?"),
+		).rejects.toThrow("timed out");
 		expect(attempts).toBe(1);
 		const controller = new AbortController();
 		controller.abort();
-		await expect(new AIAssistantConversation().ask(f.context, "Question", controller.signal)).rejects.toThrow(
-			"cancelled",
-		);
+		await expect(
+			new AIAssistantConversation().ask(f.context, "How do I investigate HTTP request logs?", controller.signal),
+		).rejects.toThrow("cancelled");
 		expect(attempts).toBe(1);
 	});
 
@@ -282,8 +273,92 @@ describe("F5 XC AI Assistant conversation", () => {
 				summary: "<p>Sorry, I'm unable to perform this analysis. I was unable to find the site resources.</p>",
 			},
 		});
-		const result = await new AIAssistantConversation().ask(f.context, "Analyze a lab site");
+		const result = await new AIAssistantConversation().ask(f.context, "Analyze MCN site example-site");
 		expect(result.isError).toBe(true);
 		expect(result.answer).toContain("unable to find the site resources");
 	});
+});
+
+const question = "How do I investigate HTTP request logs?";
+const encoder = new TextEncoder();
+function padToBytes(prefix: string, bytes: number, fill: string): string {
+	const remaining = bytes - encoder.encode(prefix).length;
+	const width = encoder.encode(fill).length;
+	return prefix + fill.repeat(Math.floor(remaining / width)) + "x".repeat(remaining % width);
+}
+
+for (const [name, fill] of [
+	["ASCII", "x"],
+	["multibyte", "é"],
+	["multiline", "x\n"],
+] as const) {
+	for (const bytes of [2047, 2048, 2049]) {
+		test(`${name} standalone and assembled follow-up budgets at ${bytes} bytes`, async () => {
+			const f = fixture();
+			const conversation = new AIAssistantConversation();
+			const standalone = padToBytes(`${question} `, bytes, fill);
+			// The admission layer trims incidental outer whitespace.
+			const submitted = standalone.endsWith("\n") ? `${standalone.slice(0, -1)}x` : standalone;
+			if (bytes === 2049) {
+				await expect(conversation.ask(f.context, submitted)).rejects.toThrow("2048-byte");
+				expect(f.calls).toHaveLength(0);
+			} else {
+				await conversation.ask(f.context, submitted);
+				expect(f.calls[0]?.body).toEqual({ current_query: submitted, namespace: "example-lab" });
+			}
+			f.calls.length = 0;
+			const first = await conversation.ask(f.context, question);
+			const envelope = `Previous question: ${question}\nPrevious answer excerpt: ${first.answer}\nCurrent question: `;
+			const referential = padToBytes("What does that answer mean? ", bytes - encoder.encode(envelope).length, fill);
+			const followUp = referential.endsWith("\n") ? `${referential.slice(0, -1)}x` : referential;
+			if (bytes === 2049) {
+				await expect(conversation.ask(f.context, followUp)).rejects.toThrow("shorter standalone question");
+				expect(f.calls).toHaveLength(1);
+			} else {
+				await conversation.ask(f.context, followUp);
+				expect(f.calls[1]?.body).toEqual({ current_query: envelope + followUp, namespace: "example-lab" });
+			}
+		});
+	}
+}
+
+test("a failed query or unrelated turn ends carryover", async () => {
+	const f = fixture();
+	const conversation = new AIAssistantConversation();
+	await conversation.ask(f.context, question);
+	conversation.endCarryover();
+	await expect(conversation.ask(f.context, "What does that answer mean?")).rejects.toThrow("follow-up refer");
+	await conversation.ask(f.context, question);
+	f.setResponse({ generic_response: { summary: "No result", is_error: true } });
+	await conversation.ask(f.context, question);
+	await expect(conversation.ask(f.context, "What does that answer mean?")).rejects.toThrow("follow-up refer");
+	expect(f.calls).toHaveLength(3);
+});
+
+test("HTTP 200 with unknown fields, credential-like text or unsafe links yields only bounded readable fields", async () => {
+	const f = fixture();
+	const conversation = new AIAssistantConversation();
+	f.setResponse({ unexpected: { summary: "raw field" } });
+	const unsupported = await conversation.ask(f.context, question);
+	expect(unsupported.isError).toBe(true);
+	expect(unsupported.answer).not.toContain("raw field");
+	f.setResponse({
+		query_id: "id-1",
+		generic_response: {
+			summary: "<p>One readable answer.</p><script>alert(1)</script>",
+			text: "One readable answer.",
+			explanation: "Bearer fixture-credential &#27;[0;31m",
+			links: [
+				{ url: "//protocol-relative.test" },
+				{ url: "javascript:alert(1)" },
+				{ url: "https://example.test/?token=fixture-credential" },
+			],
+		},
+		follow_up_queries: ["What next?", "What next?"],
+	});
+	const result = await conversation.ask(f.context, question);
+	expect(result.answer.match(/One readable answer\./g)).toHaveLength(1);
+	expect(result.answer).not.toMatch(/fixture-credential|alert\(1\)|\x1b/);
+	expect(result.links).toEqual([]);
+	expect(result.followUps).toEqual(["What next?"]);
 });

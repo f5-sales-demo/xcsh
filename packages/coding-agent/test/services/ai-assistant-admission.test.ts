@@ -1,0 +1,51 @@
+import { expect, test } from "bun:test";
+import { admitAIAssistantQuestion } from "../../src/services/ai-assistant-admission";
+
+test("requires arguments and rejects delegated out-of-scope requests", () => {
+	expect(admitAIAssistantQuestion("Show blocked POST requests")).toMatchObject({ kind: "clarify" });
+	expect(admitAIAssistantQuestion("Ask the F5 XC AI Assistant: delete load balancer example-lb")).toMatchObject({
+		kind: "clarify",
+	});
+	expect(admitAIAssistantQuestion("How do I investigate HTTP request logs?")).toMatchObject({
+		kind: "ask",
+		family: "guidance",
+	});
+});
+
+import prompts from "../fixtures/ai-assistant-prompts.json";
+
+for (const { name, steps } of prompts) {
+	test(`prompt matrix admission: ${name}`, () => {
+		for (const step of steps) {
+			if (step.route === "details" || step.route === "reset") continue;
+			const explicit = step.prompt.startsWith("/ai-assistant ");
+			const result = admitAIAssistantQuestion(explicit ? step.prompt.slice("/ai-assistant ".length) : step.prompt, {
+				explicit,
+			});
+			expect<string>(result.kind).toBe(step.route);
+			if (result.kind === "ask" && step.request) {
+				expect(step.request.current_query.endsWith(result.question)).toBe(true);
+			}
+		}
+	});
+}
+
+test("separates an explicitly delegated question from a comparison without sending its evidence target", () => {
+	expect(
+		admitAIAssistantQuestion(
+			"Ask the F5 XC AI Assistant: How do I investigate HTTP request logs? Then read the runbook and compare results.",
+		),
+	).toMatchObject({ kind: "clarify" });
+	expect(
+		admitAIAssistantQuestion(
+			"Ask the F5 XC AI Assistant: How do I investigate HTTP request logs? And then compare the answer with the supplied runbook.",
+		),
+	).toMatchObject({
+		kind: "ask",
+		question: "How do I investigate HTTP request logs?",
+		synthesis: "compare the answer with the supplied runbook.",
+	});
+	expect(admitAIAssistantQuestion("How do I investigate HTTP request logs?", { attachments: true })).toMatchObject({
+		kind: "clarify",
+	});
+});
