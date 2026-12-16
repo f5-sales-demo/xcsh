@@ -120,14 +120,15 @@ function batchSections(
 	if (details.batchUnknownScopeItems) counts.push(`${details.batchUnknownScopeItems} unknown-scope`);
 	const sections: Section[] = [{ lines: [...scope, counts.join(", ")].filter(Boolean) }];
 	const outcomes = details.batchOutcomes;
+	const { value, raw } = resultContent(text);
 	if (!outcomes) {
-		const legacy = apiFields(parseApiJson(text));
+		const legacy = apiFields(value);
 		if (legacy) pushSection(sections, "Inventory", apiEvidence(legacy, 30), theme);
-		else if (text.trim())
+		else if (value === undefined && raw)
 			pushSection(
 				sections,
 				"Inventory",
-				text
+				raw
 					.split("\n")
 					.slice(0, 30)
 					.map(line => displayApiText(line)),
@@ -162,11 +163,11 @@ function batchSections(
 		);
 		// The existing successful batch format is a semantic inventory and relationship summary.
 		// Failed batches have a JSON envelope with raw API bodies and are represented above by status.
-		if (!parseApiJson(text))
+		if (value === undefined && raw)
 			pushSection(
 				sections,
 				"Inventory evidence",
-				text.split("\n").map(line => displayApiText(line)),
+				raw.split("\n").map(line => displayApiText(line)),
 				theme,
 				MAX_RESPONSE_LINES,
 			);

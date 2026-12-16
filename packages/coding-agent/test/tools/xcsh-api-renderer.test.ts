@@ -551,6 +551,7 @@ describe.each([76, 150])("XC API display at %i columns", width => {
 		])
 			expect(card).toContain(value);
 		expect(card.includes("Request paths")).toBe(expanded);
+		expect(card).not.toContain("{}");
 	});
 
 	it.each([false, true])(
