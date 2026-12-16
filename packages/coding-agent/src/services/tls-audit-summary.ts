@@ -59,13 +59,25 @@ function certificateStatus({ certificate }: TlsAddressAudit): string {
 		.join(" · ");
 }
 
-function clientCertificateStatus(modern?: TlsAuditHandshake): string {
-	if (modern?.clientCertificate === "required") return "Anonymous connection rejected";
-	if (modern?.certificateRequested && modern.status === "rejected")
+function clientCertificateStatus(handshakes: TlsAuditHandshake[], modern?: TlsAuditHandshake): string {
+	const headerProbe = handshakes.find(row => row.offer === "Authenticated HTTPS headers");
+	if (headerProbe?.clientCertificate === "anonymous accepted") {
+		if (modern?.status === "rejected" && modern.certificateRequested)
+			return "Anonymous client accepted for HTTPS headers and rejected in the modern probe";
+		return "Anonymous connection accepted";
+	}
+	const primary =
+		modern?.clientCertificate !== "unknown" && modern
+			? modern
+			: (handshakes.find(
+					row => row.clientCertificate === "required" || row.clientCertificate === "anonymous accepted",
+				) ?? modern);
+	if (primary?.clientCertificate === "required") return "Anonymous connection rejected";
+	if (primary?.certificateRequested && primary.status === "rejected")
 		return "Anonymous connection rejected after certificate request";
-	if (modern?.clientCertificate === "anonymous accepted") return "Anonymous connection accepted";
-	if (modern?.clientCertificate === "not requested during handshake") return "No client certificate requested";
-	if (modern?.certificateRequested) return "Requested · anonymous acceptance unverified";
+	if (primary?.clientCertificate === "anonymous accepted") return "Anonymous connection accepted";
+	if (primary?.clientCertificate === "not requested during handshake") return "No client certificate requested";
+	if (primary?.certificateRequested) return "Requested · anonymous acceptance unverified";
 	return "Unverified";
 }
 
@@ -77,12 +89,6 @@ function summarizeLive(audit: LiveAudit, checks: TlsAuditReport["checks"]) {
 		const sample = pqc.samples[index]!;
 		const { handshakes, headers } = address;
 		const modern = handshakes.find(row => row.offer === "Modern");
-		const certificateProbe =
-			modern?.clientCertificate !== "unknown" && modern
-				? modern
-				: (handshakes.find(
-						row => row.clientCertificate === "required" || row.clientCertificate === "anonymous accepted",
-					) ?? modern);
 		const keys = sample.groups.map(group => {
 			const offers = handshakes.filter(row => row.group === group);
 			if (offers.some(anonymousHandshakeAccepted)) {
@@ -122,7 +128,7 @@ function summarizeLive(audit: LiveAudit, checks: TlsAuditReport["checks"]) {
 				: `TLS 1.3 · ${status}`;
 		}
 		if (checks?.mtls || handshakes.some(row => row.certificateRequested || row.clientCertificate === "required"))
-			values.mTLS = clientCertificateStatus(certificateProbe);
+			values.mTLS = clientCertificateStatus(handshakes, modern);
 		if (checks?.headers || headers) {
 			values.HSTS =
 				headers?.status === "observed"

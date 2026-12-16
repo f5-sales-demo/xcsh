@@ -462,6 +462,19 @@ test("keeps sampled group selection separate from anonymous acceptance on an mTL
 	expect(present({ ...unconfirmed, clientCertificate: "anonymous accepted" }).headline).toContain(
 		"Hybrid PQC negotiated",
 	);
+	const headerProbe = {
+		...unconfirmed,
+		offer: "Authenticated HTTPS headers",
+		clientCertificate: "anonymous accepted",
+	};
+	const modernRequest = { ...unconfirmed, offer: "Modern" };
+	expect(present(modernRequest, headerProbe).listener?.addresses[0]?.values).toMatchObject({
+		mTLS: "Anonymous connection accepted",
+		PQC: "X25519MLKEM768",
+	});
+	expect(present(rejected, headerProbe).listener?.addresses[0]?.values.mTLS).toBe(
+		"Anonymous client accepted for HTTPS headers and rejected in the modern probe",
+	);
 	const classical = { ...unconfirmed, group: "X25519", certificateRequested: false, clientCertificate: "unknown" };
 	expect(
 		present({ ...classical, offer: "Modern" }, { ...classical, offer: "Classical fallback" }).listener?.addresses[0]
