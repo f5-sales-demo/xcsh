@@ -58,7 +58,7 @@ const NON_NAMES = new Set([
 	"posture",
 ]);
 const WINDOW =
-	/\b(?:(?:last|past|previous)\s+(?:[1-9]\d*\s*(?:seconds?|minutes?|hours?|days?|weeks?|months?|[smhdw])\b|hour\b|day\b|week\b|month\b)|(?:today|yesterday)\b|\d{4}-\d{2}-\d{2}(?:T[\d:.+-]+Z?)?\s+(?:to|through|and|until)\s+\d{4}-\d{2}-\d{2}\b)/gi;
+	/\b(?:(?:last|past|previous)\s+(?:[1-9]\d*\s*(?:seconds?|minutes?|hours?|days?|weeks?|months?|[smhdw])\b|hour\b|day\b|week\b|month\b)|(?:today|yesterday)\b|\d{4}-\d{2}-\d{2}(?:T[\d:.+-]+Z?)?\s+(?:to|through|and|until)\s+\d{4}-\d{2}-\d{2}(?:T[\d:.+-]+Z?)?\b)/gi;
 const COMPARISON = /(?:[,;]\s*|\s+)and\s+(?:then\s+)?(compare\b[\s\S]*)$/i;
 const LIVE_RESOURCE =
 	/\b(?:load balancers?|waf(?: policy| policies)?|app(?:lication)? firewalls?|mcn|sites?|security events?)\b/i;
@@ -154,7 +154,7 @@ export function admitAIAssistantQuestion(
 	const completeFilter =
 		filtersTraffic && new Set(balancer).size === 1 && windowCount === 1 && !EXPLANATION.test(question);
 	const completePosture =
-		POSTURE.test(question) && new Set(site).size === 1 && !/\b(?:find|list|which|look up)\b/i.test(question);
+		POSTURE.test(question) && new Set(site).size === 1 && !/\b(?:find|list|inspect|which|look up)\b/i.test(question);
 	const plainFilter =
 		filtersTraffic &&
 		!EXPLANATION.test(question) &&

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { admitAIAssistantQuestion } from "../../src/services/ai-assistant-admission";
 import { prepareAIAssistantOperation, runAIAssistantOperation } from "../../src/services/ai-assistant-operations";
+import matrix from "../fixtures/ai-assistant-live-prompts.json";
 
 const now = Date.parse("2026-01-02T00:00:00Z");
 const requestId = "00000000-0000-4000-8000-000000000001";
@@ -22,6 +23,30 @@ const event = {
 };
 const example = "Find an HTTPS load balancer in this namespace with WAF applied and explain a blocked security event.";
 const plan = JSON.stringify({ operation: "blocked-example", names: [] });
+
+describe("AI Assistant live training conversations", () => {
+	const inputs: Record<string, string> = {
+		lb: "example-lb",
+		otherLb: "example-other-lb",
+		waf: "example-waf",
+		site: "example-site",
+		event: requestId,
+		start: "2026-01-01T00:00:00Z",
+		end: "2026-01-02T00:00:00Z",
+	};
+	for (const conversation of matrix.filter(item => !item.heldOut)) {
+		test(conversation.name, () => {
+			for (const step of conversation.steps) {
+				if (step.route === "slash") continue;
+				const prompt = step.prompt.replace(/\{(\w+)\}/g, (_, key: string) => inputs[key]!);
+				const admitted = admitAIAssistantQuestion(prompt);
+				const eventFollowUp = "operation" in step && step.operation === "event";
+				const expected = eventFollowUp ? "ask" : step.route === "ordinary" ? "other" : step.route;
+				expect<string>(admitted.kind).toBe(expected);
+			}
+		});
+	}
+});
 
 describe("AI Assistant live operations", () => {
 	test("admits compound discovery and preserves the direct event and coding routes", () => {

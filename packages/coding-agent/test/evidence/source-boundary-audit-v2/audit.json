@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "3327d12a1eaee202dd35720763d627f330d57d2e",
+  "revision": "afde6a832720555e913e92ce24fef87995deac90",
   "fingerprint": "813755761f53a8cf7e509c56bd0ebb69b4c1befd0961da5bfd993e86abff7226",
   "counts": {
     "total": 262,
@@ -16101,6 +16101,7 @@
         "packages/coding-agent/test/secrets-obfuscator.test.ts",
         "packages/coding-agent/test/selector-contextual-bindings.test.ts",
         "packages/coding-agent/test/selector-frame-layout.test.ts",
+        "packages/coding-agent/test/services/ai-assistant-operations.test.ts",
         "packages/coding-agent/test/services/ai-assistant.test.ts",
         "packages/coding-agent/test/session-manager/build-context.test.ts",
         "packages/coding-agent/test/session-manager/ephemeral-fork.test.ts",

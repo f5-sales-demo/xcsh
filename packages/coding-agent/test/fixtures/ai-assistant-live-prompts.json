@@ -451,7 +451,7 @@
         "required": [
           "Source: F5 XC API",
           "MCN sites",
-          "Source: F5 XC AI Assistant"
+          "F5 XC AI Assistant"
         ],
         "operation": "sites",
         "responseForms": [
@@ -499,7 +499,7 @@
         "required": [
           "Source: F5 XC API",
           "MCN sites",
-          "Source: F5 XC AI Assistant"
+          "F5 XC AI Assistant"
         ],
         "operation": "sites",
         "responseForms": [

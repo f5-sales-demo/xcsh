@@ -345,8 +345,7 @@ function wafEvidence(event: ObjectData): string | undefined {
 }
 
 const insight = {
-	http_loadbalancers:
-		"What do the HTTP and HTTPS listener settings mean for an F5 Distributed Cloud HTTP load balancer?",
+	http_loadbalancers: "How do I investigate HTTP request logs on an HTTP load balancer?",
 	app_firewalls: "What does WAF blocking mode do in F5 Distributed Cloud?",
 	sites: "What is MCN site operational health in F5 Distributed Cloud?",
 };
@@ -453,7 +452,11 @@ export async function runAIAssistantOperation(
 			question:
 				resource === "sites"
 					? assistantQuestion(`Analyze MCN site ${selected} posture.`, "posture")
-					: assistantQuestion(insight[resource]),
+					: assistantQuestion(
+							resource === "http_loadbalancers"
+								? `How do I investigate HTTP request logs for load balancer ${selected}?`
+								: insight[resource],
+						),
 		};
 	}
 
