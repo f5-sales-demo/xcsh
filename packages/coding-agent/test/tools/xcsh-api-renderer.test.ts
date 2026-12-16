@@ -360,6 +360,7 @@ describe.each([76, 150])("XC API display at %i columns", width => {
 					},
 				],
 				total_hits: "9007199254740993",
+				aggs: {},
 				last_sort_values: { last_doc_id: "private-cursor" },
 			},
 			{
@@ -392,6 +393,7 @@ describe.each([76, 150])("XC API display at %i columns", width => {
 		}
 		for (const value of ["Created", "Tenant-wide", "private-", "malformed private data"])
 			expect(card).not.toContain(value);
+		expect(card).not.toContain("No aggregation buckets returned");
 		expect(card.includes("search_after: false")).toBe(expanded);
 	});
 
@@ -627,10 +629,15 @@ describe.each([76, 150])("XC API display at %i columns", width => {
 				apiResult(`${dataPath}/alerts/history`, {
 					alerts: [
 						JSON.stringify({
-							startsAt: "2026-12-16T10:00:00Z",
-							endsAt: "2026-12-16T10:05:00Z",
-							labels: { alertname: "Sample alert", severity: "warning", private_label: "private example" },
-							status: "resolved",
+							alerts: [
+								{
+									startsAt: "2026-12-16T10:00:00Z",
+									endsAt: "2026-12-16T10:05:00Z",
+									labels: { alertname: "Sample alert", severity: "warning", private_label: "private example" },
+									status: "resolved",
+								},
+								null,
+							],
 						}),
 					],
 					total_hits: "1",
@@ -639,6 +646,8 @@ describe.each([76, 150])("XC API display at %i columns", width => {
 			);
 			for (const value of ["2026-12-16T10:00:00Z", "Sample alert", "Severity: warning", "State: resolved"])
 				expect(card).toContain(value);
+			expect(card).toContain("Alerts in returned records: 2");
+			expect(card).toContain("1 unreadable record");
 			expect(card.includes("Ended: 2026-12-16T10:05:00Z")).toBe(expanded);
 			expect(card).not.toContain("private example");
 		},

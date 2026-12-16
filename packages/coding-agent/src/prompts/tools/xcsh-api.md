@@ -18,7 +18,7 @@ For scoped telemetry, the following operations use `/api/data/namespaces/{namesp
 - **Aggregations** — POST the corresponding route with `/aggregation`, the time window, and the requested named `aggs` object. Read the response's bucket counts and `total_hits` separately.
 - **Pagination** — For events, incidents, and logs, request `search_after: true` and use returned `last_sort_values` as `sort_values` for the next page. A `scroll_id` belongs to the documented `/scroll` operation. Keep continuation values out of the reply.
 - **Security-event counts** — POST `app_security/metrics` with `start_time`, `end_time`, `step` (for example `"3600s"`), and `group_by` (for example `["SEC_EVENT_TYPE"]`). Use the actual response `step`.
-- **Alert history and DNS health** — GET `alerts/history?start_time=…&end_time=…` or GET `dns_load_balancers/health_status`.
+- **Alert history and DNS health** — GET `alerts/history?start_time=…&end_time=…` or GET `dns_load_balancers/health_status`. Alert history may encode each result as a JSON group with a nested `alerts` list. Use each alert’s `startsAt`, labels, and status.
 
 Separate the number of returned records from `total_hits`. Report missing fields and failed calls explicitly.
 **List**: `{"items": […], "errors": []}` with names, namespaces and UIDs.

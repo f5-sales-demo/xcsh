@@ -37,8 +37,22 @@ import {
 	listConnectedAccountResources,
 } from "./xcsh-creator-inventory";
 
-// Namespace filtering driven by x-f5xc-namespace-profile from enriched API specs.
+function reversedTelemetryTimeRange(payload: string | undefined): boolean {
+	if (!payload) return false;
+	try {
+		const range = objectValue(JSON.parse(payload));
+		const timestamp = (value: unknown): number => {
+			if (typeof value === "number") return value * 1000;
+			if (typeof value !== "string") return NaN;
+			return /^\d+(?:\.\d+)?$/.test(value) ? Number(value) * 1000 : Date.parse(value);
+		};
+		return timestamp(range?.start_time) > timestamp(range?.end_time);
+	} catch {
+		return false;
+	}
+}
 
+// Namespace filtering driven by x-f5xc-namespace-profile from enriched API specs.
 type NamespaceType = "system" | "shared" | "default" | "custom";
 
 function namespaceTypeOf(namespaceName: string): NamespaceType {
@@ -1425,11 +1439,13 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				resolvedPayload,
 			};
 
-			const guidance = this.#statusGuidance(
-				response.status,
-				resolvedDisplayPath,
-				params.method === "GET" || !!telemetry,
-			);
+			const invalidWindow =
+				telemetry &&
+				(response.status === 400 || response.status === 422 || response.status >= 500) &&
+				reversedTelemetryTimeRange(resolvedPayload);
+			const guidance = invalidWindow
+				? "Set start_time at or before end_time."
+				: this.#statusGuidance(response.status, resolvedDisplayPath, params.method === "GET" || !!telemetry);
 			if (guidance) {
 				if (
 					params.method === "PUT" &&

@@ -173,17 +173,27 @@ function summarizeRecords(body: Fields, kind: keyof typeof RECORDS, limit: numbe
 	else if (rows.length === 0) lines.push(`No ${label.toLowerCase()} returned.`);
 	else {
 		const decoded = rows.map(value => apiFields(typeof value === "string" ? parseApiJson(value) : value));
-		const valid = decoded.filter((value): value is Fields => value !== undefined);
-		if (valid.length !== decoded.length) lines.push(`${decoded.length - valid.length} unreadable records.`);
+		// Alert history serializes groups containing their own alerts array.
+		const grouped = kind === "alerts" && decoded.some(record => Array.isArray(record?.alerts));
+		const entries = grouped
+			? decoded.flatMap(record => (Array.isArray(record?.alerts) ? record.alerts.map(apiFields) : [record]))
+			: decoded;
+		if (grouped) {
+			lines.push(`Alerts in returned records: ${entries.length}`);
+			if (!entries.length) lines.push("No alert entries returned.");
+		}
+		const valid = entries.filter((value): value is Fields => value !== undefined);
+		const unreadable = entries.length - valid.length;
+		if (unreadable) lines.push(`${unreadable} unreadable ${unreadable === 1 ? "record" : "records"}.`);
 		for (const row of valid.slice(0, limit)) lines.push(...recordLines(row, kind, expanded));
 		boundRows(lines, valid.length, limit, "records");
 	}
 	return { label, lines };
 }
 
-function summarizeAggregation(body: Fields, limit: number): ApiSection {
+function summarizeAggregation(body: Fields, limit: number, includeMatching = true): ApiSection {
 	const aggs = apiFields(body.aggs);
-	const lines = [`Matching: ${scalar(body.total_hits) ?? "unavailable"}`];
+	const lines = includeMatching ? [`Matching: ${scalar(body.total_hits) ?? "unavailable"}`] : [];
 	if (!aggs) lines.push("Aggregation buckets unavailable.");
 	else if (!Object.keys(aggs).length) lines.push("No aggregation buckets returned.");
 	else {
@@ -279,7 +289,10 @@ export function summarizeXcshTelemetry(kind: XcshTelemetryKind, body: Fields, ex
 	if (kind === "metrics") return [summarizeMetrics(body, limit)];
 	if (kind === "dns") return [summarizeDnsHealth(body, limit)];
 	if (kind === "aggregation") return [summarizeAggregation(body, limit)];
-	return [summarizeRecords(body, kind, limit, expanded), ...(body.aggs ? [summarizeAggregation(body, limit)] : [])];
+	const sections = [summarizeRecords(body, kind, limit, expanded)];
+	const aggs = apiFields(body.aggs);
+	if (aggs && Object.keys(aggs).length) sections.push(summarizeAggregation(body, limit, false));
+	return sections;
 }
 
 function sensitiveField(key: string): boolean {

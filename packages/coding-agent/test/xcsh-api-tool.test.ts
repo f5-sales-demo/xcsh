@@ -864,6 +864,35 @@ describe("XC API query outcomes", () => {
 		}
 	});
 
+	it("preserves the server status and explains an invalid telemetry time window", async () => {
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = (async (_input, init) =>
+			init?.method === "HEAD"
+				? new Response()
+				: Response.json({ message: "Query failed" }, { status: 500 })) as typeof fetch;
+		try {
+			const tool = new XcshApiTool(
+				mockSession({
+					XCSH_API_URL: "https://fixture.example.test",
+					XCSH_API_TOKEN: "fixture-token",
+				}),
+			);
+			const result = await tool.execute("invalid-time-range", {
+				method: "POST",
+				path: "/api/data/namespaces/demo/app_security/events",
+				payload: { start_time: "2026-12-16T10:00:00Z", end_time: "2026-12-15T10:00:00Z" },
+			});
+			const text = result.content.find(entry => entry.type === "text")?.text;
+			expect(result.details?.status).toBe(500);
+			expect(result.isError).toBe(true);
+			expect(text).toContain("Query failed");
+			expect(text).toContain("Set start_time at or before end_time.");
+			expect(text).not.toContain("This may be transient");
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+
 	it("explains catalog routing without appending an internal URL to the tenant address", async () => {
 		const originalFetch = globalThis.fetch;
 		let requests = 0;
