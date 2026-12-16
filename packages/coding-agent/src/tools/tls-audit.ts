@@ -326,7 +326,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 		if (originValue && !/^https:\/\//i.test(originValue)) throw new Error("Supply an explicit HTTPS origin URL.");
 		const question = this.session.getActiveHumanQuestion?.()?.trim();
 		const originFromListener =
-			suppliedEndpoint && question && identifiesDirectTlsOrigin(question, suppliedEndpoint)
+			!originValue && suppliedEndpoint && question && identifiesDirectTlsOrigin(question, suppliedEndpoint)
 				? suppliedEndpoint
 				: undefined;
 		const origin = originValue ? parseAuditEndpoint(originValue) : originFromListener;
@@ -342,7 +342,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 			resumesTlsListenerSelection(question, branch, endpoint, requestedLoadBalancer);
 		const loadBalancer = selectedListener ? undefined : requestedLoadBalancer;
 		const requestedNamespace = loadBalancer ? args.namespace?.trim() || undefined : undefined;
-		const verifyListener = !selectedListener && (!originFromListener || !!loadBalancer) && args.verifyListener;
+		const verifyListener = !selectedListener && !originFromListener && args.verifyListener;
 		const report: TlsAuditReport = {
 			schemaVersion: 1,
 			live: [],
