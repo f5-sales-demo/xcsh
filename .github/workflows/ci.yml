@@ -596,6 +596,7 @@ jobs:
       - name: Close release PRs based on stale main
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          RELEASE_AUTOMATION_LOGIN: ${{ vars.RELEASE_AUTOMATION_LOGIN }}
         run: bun scripts/release.ts invalidate-stale
       - name: Release task-owned toolchain installations
         if: always()
@@ -651,6 +652,7 @@ jobs:
       - name: Auto-detect version and release
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          RELEASE_AUTOMATION_LOGIN: ${{ vars.RELEASE_AUTOMATION_LOGIN }}
         run: bun scripts/release.ts auto
       - name: Release task-owned toolchain installations
         if: always()

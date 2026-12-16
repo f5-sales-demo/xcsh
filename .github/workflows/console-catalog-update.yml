@@ -145,7 +145,7 @@ jobs:
             --body "Automated refresh of the embedded console catalog + field metadata from f5-sales-demo/console@${CATALOG_VERSION}.
 
           Closes #${ISSUE_NUM}"
-          gh pr merge "$BRANCH" --squash --auto --delete-branch
+          gh pr merge "$BRANCH" --squash --auto --match-head-commit "$(git rev-parse HEAD)"
       - name: Release task-owned toolchain installations
         if: always()
         shell: bash
