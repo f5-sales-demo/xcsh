@@ -74,3 +74,9 @@ test("preserves local API catalog admission for XC resource limits", () => {
 	expect(admitAIAssistantQuestion(prompt).kind).toBe("other");
 	expect(admitAIAssistantQuestion(`Ask the F5 XC AI Assistant: ${prompt}`).kind).toBe("clarify");
 });
+
+test("explicit xcsh_api requests stay with the selected tool", () => {
+	expect(admitAIAssistantQuestion("Use the built-in xcsh_api tool. Show the latest three security events.")).toEqual({
+		kind: "other",
+	});
+});

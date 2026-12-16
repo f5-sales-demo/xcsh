@@ -37,8 +37,8 @@ describe("xcshApiToolRenderer.renderResult", () => {
 				expect(rendered).toContain("Tenant delegate · Tenant-wide");
 				expect(rendered).toContain("sso_enabled: false");
 				expect(rendered).toContain("scim_enabled: Absent");
-				expect(rendered).toContain('"seconds":0');
-				expect(rendered.includes('state: "ready"')).toBe(expanded);
+				expect(rendered).toContain("max_credentials_expiry.seconds: 0");
+				expect(rendered.includes("state: ready")).toBe(expanded);
 				expect(rendered.match(/sso_enabled/g)).toHaveLength(1);
 			}
 		}
@@ -314,4 +314,342 @@ describe("xcshApiToolRenderer.renderResult", () => {
 		expect(rendered).toContain("4 unknown-scope");
 		expect(rendered).toContain("200 [2/2 ok]");
 	});
+});
+
+type ToolResult = Parameters<typeof xcshApiToolRenderer.renderResult>[0];
+
+function apiResult(path: string, body: unknown, details?: Partial<NonNullable<ToolResult["details"]>>): ToolResult {
+	return {
+		content: [{ type: "text", text: `200 OK\n\n${JSON.stringify(body)}` }],
+		details: { status: 200, url: `https://example.test${path}`, method: "GET", requestId: "fixture", ...details },
+	};
+}
+
+const dataPath = "/api/data/namespaces/demo";
+const configPath = "/api/config/namespaces/demo";
+
+describe.each([76, 150])("XC API display at %i columns", width => {
+	async function render(result: ToolResult, expanded: boolean): Promise<string> {
+		const theme = (await getThemeByName("xcsh-dark"))!;
+		return stripAnsi(
+			xcshApiToolRenderer.renderResult(result, { expanded, isPartial: false }, theme).render(width).join("\n"),
+		);
+	}
+
+	it.each([false, true])("renders telemetry rows and corrects saved query metadata (expanded=%s)", async expanded => {
+		const result = apiResult(
+			`${dataPath}/app_security/events`,
+			{
+				events: [
+					JSON.stringify({
+						time: "2026-12-16T10:00:00Z",
+						vh_name: "catalog",
+						risk: "high",
+						action: "report",
+						recommended_action: "block",
+						signatures: [{ name: "Example signature" }],
+						req_headers: "private-headers",
+					}),
+					"malformed private data",
+					{
+						time: "2026-12-16T09:00:00Z",
+						vh_name: "checkout",
+						risk: 0,
+						action: "block",
+						req_body: "private-body",
+					},
+				],
+				total_hits: "9007199254740993",
+				aggs: {},
+				last_sort_values: { last_doc_id: "private-cursor" },
+			},
+			{
+				method: "POST",
+				mutationVerb: "Created",
+				resourceLabel: "events",
+				resolvedPayload: JSON.stringify({
+					start_time: "2026-12-09T10:00:00Z",
+					limit: 3,
+					search_after: false,
+					scroll_id: "private-cursor",
+				}),
+				scope: { tenant: "test", namespaces: [], tenantWide: true },
+			},
+		);
+		const card = await render(result, expanded);
+		for (const value of [
+			"catalog",
+			"checkout",
+			"Returned: 3",
+			"Matching: 9007199254740993",
+			"Namespace demo",
+			"Query completed",
+			"Continuation available",
+			"1 unreadable",
+			"Recommended",
+			"Example signature",
+		]) {
+			expect(card).toContain(value);
+		}
+		for (const value of ["Created", "Tenant-wide", "private-", "malformed private data"])
+			expect(card).not.toContain(value);
+		expect(card).not.toContain("No aggregation buckets returned");
+		expect(card.includes("search_after: false")).toBe(expanded);
+	});
+
+	it.each([false, true])(
+		"distinguishes an explicit zero from omitted matching counts (expanded=%s)",
+		async expanded => {
+			const path = `${dataPath}/app_security/incidents`;
+			expect(
+				await render(apiResult(path, { incidents: [], total_hits: "0" }, { method: "POST" }), expanded),
+			).toContain("Matching: 0");
+			expect(await render(apiResult(path, { incidents: [] }, { method: "POST" }), expanded)).toContain(
+				"Matching: unavailable",
+			);
+			expect(await render(apiResult(path, {}, { method: "POST" }), expanded)).toContain(
+				"Incident records unavailable",
+			);
+		},
+	);
+
+	it.each([false, true])("shows aggregation, series and health evidence (expanded=%s)", async expanded => {
+		const agg = await render(
+			apiResult(
+				`${dataPath}/access_logs/aggregation`,
+				{
+					total_hits: "20",
+					aggs: {
+						by_status: {
+							sum_other_doc_count: 7,
+							buckets: [
+								{ key: 200, doc_count: 13 },
+								{ key: 503, doc_count: 0 },
+							],
+						},
+					},
+				},
+				{ method: "POST" },
+			),
+			expanded,
+		);
+		for (const value of ["by_status", "200", "503", "Matching: 20", "Other matches: 7"]) expect(agg).toContain(value);
+		const series = await render(
+			apiResult(
+				`${dataPath}/app_security/metrics`,
+				{
+					step: "3600s",
+					data: [{ id: { sec_event_type: "WAF_SEC_EVENT" }, metric: [{ timestamp: 1797415200, value: "0" }] }],
+				},
+				{ method: "POST" },
+			),
+			expanded,
+		);
+		for (const value of ["3600s", "WAF_SEC_EVENT", "2026-12-16", "0"]) expect(series).toContain(value);
+		const health = await render(
+			apiResult(`${dataPath}/dns_load_balancers/health_status`, {
+				items: [
+					{ name: "healthy-example", status: [{ timestamp: 1, value: "HEALTHY" }] },
+					{ name: "unknown-example" },
+				],
+			}),
+			expanded,
+		);
+		for (const value of ["healthy-example", "HEALTHY", "unknown-example", "Unavailable"])
+			expect(health).toContain(value);
+	});
+
+	it.each([false, true])("shows configured settings and referenced resources (expanded=%s)", async expanded => {
+		const card = await render(
+			apiResult(`${configPath}/http_loadbalancers/catalog`, {
+				metadata: { name: "catalog", disable: false },
+				spec: {
+					domains: ["catalog.example.test"],
+					https_auto_cert: { http_redirect: false, tls_config: { default_security: {} } },
+					default_route_pools: [{ pool: { namespace: "demo", name: "catalog-pool" }, priority: 0 }],
+					app_firewall: { namespace: "shared", name: "catalog-waf" },
+					active_service_policies: { policies: [{ namespace: "demo", name: "catalog-policy" }] },
+					extra: { filters: { route_priority: 0, headers: { authorization: "private-header" } } },
+				},
+			}),
+			expanded,
+		);
+		for (const value of [
+			"catalog.example.test",
+			"HTTPS with automatic certificate",
+			"HTTP redirect: false",
+			"catalog-pool",
+			"catalog-waf",
+			"catalog-policy",
+			"Enabled",
+		])
+			expect(card).toContain(value);
+		expect(card.includes("route_priority")).toBe(expanded);
+		expect(card).not.toContain("private-header");
+	});
+
+	it.each([false, true])(
+		"shows a failure cause once and hides sensitive request values (expanded=%s)",
+		async expanded => {
+			const path = `${dataPath}/app_security/events`;
+			const result = apiResult(
+				path,
+				{},
+				{
+					method: "POST",
+					status: 400,
+					resolvedPayload:
+						'{"start_time":"2026-12-16T10:00:00Z","end_time":"2026-12-15T10:00:00Z","token":"private-token"}',
+				},
+			);
+			result.content[0]!.text =
+				'400 Bad Request\n\n{"message":"start_time exceeds end_time"}\n\nCheck the date range.';
+			result.isError = true;
+			const card = await render(result, expanded);
+			expect(card).toContain("400");
+			expect(card).toContain("Namespace demo");
+			expect(card.match(/start_time exceeds end_time/g)).toHaveLength(1);
+			expect(card).toContain("Check the date range.");
+			expect(card.includes("2026-12-16T10:00:00Z")).toBe(expanded);
+			expect(card).not.toContain("private-token");
+		},
+	);
+
+	it.each([false, true])("reports mixed inventory outcomes and continuation (expanded=%s)", async expanded => {
+		const result = apiResult(
+			configPath,
+			{},
+			{
+				status: 207,
+				batchSize: 3,
+				batchSuccessCount: 2,
+				batchTotalItems: 0,
+				batchUnknownScopeItems: 2,
+				scope: { tenant: "fixture", namespaces: ["demo"], tenantWide: false },
+				batchOutcomes: [
+					{
+						path: `${configPath}/http_loadbalancers`,
+						status: 200,
+						counts: { confirmed: 0, external: 0, unknown: 2 },
+						morePages: true,
+					},
+					{ path: `${configPath}/origin_pools`, status: 403 },
+					{ path: "/api/web/namespaces", status: 200 },
+				],
+			},
+		);
+		const card = await render(result, expanded);
+		for (const value of [
+			"207",
+			"2/3 ok",
+			"Inventory incomplete.",
+			"http_loadbalancers",
+			"0 confirmed",
+			"2 unknown-scope",
+			"More pages available",
+			"origin_pools",
+			"HTTP 403",
+			"counts unavailable",
+		])
+			expect(card).toContain(value);
+		expect(card.includes("Request paths")).toBe(expanded);
+		expect(card).not.toContain("{}");
+	});
+
+	it.each([false, true])(
+		"shows access-log facts and keeps tenant-wide queries tenant-wide (expanded=%s)",
+		async expanded => {
+			const logs = await render(
+				apiResult(
+					`${dataPath}/access_logs`,
+					{
+						logs: [
+							JSON.stringify({
+								time: "2026-12-16T10:00:00Z",
+								vh_name: "catalog",
+								method: "GET",
+								rsp_code: 204,
+								latency_ms: 0,
+								req_headers: "private example",
+							}),
+						],
+						total_hits: "1",
+					},
+					{ method: "POST" },
+				),
+				expanded,
+			);
+			for (const value of ["catalog", "Method: GET", "Status: 204", "Latency: 0 ms"]) expect(logs).toContain(value);
+			expect(logs).not.toContain("private example");
+			const tenant = await render(
+				apiResult(
+					"/api/data/namespaces/system/app_security/all_ns_events/",
+					{
+						total_hits: "0",
+					},
+					{ method: "POST", scope: { tenant: "fixture", tenantWide: true, namespaces: [] } },
+				),
+				expanded,
+			);
+			expect(tenant).toContain("Tenant fixture · Tenant-wide");
+			expect(tenant).toContain("Query completed");
+			expect(tenant).not.toContain("Namespace system");
+		},
+	);
+
+	it.each([false, true])("preserves the system-wide alert-history exception (expanded=%s)", async expanded => {
+		const body = { alerts: [], total_hits: "0" };
+		const saved = { scope: { tenant: "fixture", tenantWide: false, namespaces: ["system"] } };
+		const system = await render(apiResult("/api/data/namespaces/system/alerts/history/", body, saved), expanded);
+		expect(system).toContain("Tenant fixture · Tenant-wide");
+		expect(system).not.toContain("Namespace system");
+		const namespace = await render(apiResult(`${dataPath}/alerts/history`, body, saved), expanded);
+		expect(namespace).toContain("Namespace demo");
+		expect(namespace).not.toContain("Tenant-wide");
+	});
+
+	it.each([false, true])("explains WAF enforcement selections without raw config (expanded=%s)", async expanded => {
+		const card = await render(
+			apiResult(`${configPath}/app_firewalls/catalog`, {
+				metadata: { name: "catalog" },
+				spec: { monitoring: {}, detection_settings: { custom_enabled: false } },
+			}),
+			expanded,
+		);
+		expect(card).toContain("WAF enforcement mode");
+		expect(card).toContain("Monitoring");
+		expect(card).toContain("Custom enabled: false");
+		expect(card).not.toContain("{}");
+	});
+
+	it.each([false, true])(
+		"decodes encoded alert history with readable labels and timestamps (expanded=%s)",
+		async expanded => {
+			const card = await render(
+				apiResult(`${dataPath}/alerts/history`, {
+					alerts: [
+						JSON.stringify({
+							alerts: [
+								{
+									startsAt: "2026-12-16T10:00:00Z",
+									endsAt: "2026-12-16T10:05:00Z",
+									labels: { alertname: "Sample alert", severity: "warning", private_label: "private example" },
+									status: "resolved",
+								},
+								null,
+							],
+						}),
+					],
+					total_hits: "1",
+				}),
+				expanded,
+			);
+			for (const value of ["2026-12-16T10:00:00Z", "Sample alert", "Severity: warning", "State: resolved"])
+				expect(card).toContain(value);
+			expect(card).toContain("Alerts in returned records: 2");
+			expect(card).toContain("1 unreadable record");
+			expect(card.includes("Ended: 2026-12-16T10:05:00Z")).toBe(expanded);
+			expect(card).not.toContain("private example");
+		},
+	);
 });
