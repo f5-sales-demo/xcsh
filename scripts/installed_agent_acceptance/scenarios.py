@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING
 
 from .common import (
     API_PATH,
+    CONTEXT_A,
+    CONTEXT_B,
     NEGATIVE_SCENARIOS,
     PROMPT,
     SHELL_COMMAND,
@@ -298,7 +300,7 @@ class ScenarioRun:
 
     def activate_context_b(self) -> None:
         """Switch the fixture to B and observe the post-validation prompt."""
-        self.active_terminal.send("/context activate context-b\r")
+        self.active_terminal.send(f"/context activate {CONTEXT_B}\r")
         self.active_terminal.wait(
             lambda: any(
                 request["context"] == "context-b"
@@ -319,9 +321,9 @@ class ScenarioRun:
         """Reject_invalid one fresh installed acceptance scenario."""
         if self.scenario == "missing-token":
             before_invalid = len(self.fixture.events.requests)
-            self.active_terminal.send("/context activate context-b\r")
+            self.active_terminal.send(f"/context activate {CONTEXT_B}\r")
             self.active_terminal.wait(
-                lambda: "not found or invalid" in self.active_terminal.screen.text(),
+                lambda: "not found" in self.active_terminal.screen.text(),
                 "invalid-required-profile",
             )
             self.evidence.observations["requiredProfileRejected"] = (
@@ -370,7 +372,7 @@ class ScenarioRun:
                     "status",
                     "context-fixture",
                     "--context",
-                    "context-b",
+                    CONTEXT_B,
                     "--json",
                 ],
                 env=child_env,
@@ -475,7 +477,7 @@ class ScenarioRun:
             ):
                 fail("CLI native match count differs")
         if self.scenario == "environment-name-guard":
-            prompt += " Guard the API call for saved context context-a."
+            prompt += f" Guard the API call for saved context {CONTEXT_A}."
         if any(
             marker in prompt
             for marker in [

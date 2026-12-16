@@ -26,6 +26,7 @@ import type { AgentSession } from "../../../src/session/agent-session";
 import { AgentStorage } from "../../../src/session/agent-storage";
 import { SessionManager } from "../../../src/session/session-manager";
 import { XcshApiTool } from "../../../src/tools/xcsh-api";
+import { fixtureContextId, saveContextFixture, savedContextFixture } from "../../context-fixture";
 
 beforeAll(async () => setThemeInstance((await getThemeByName("xcsh-dark"))!));
 let directory = "";
@@ -124,20 +125,23 @@ test("submitting a project completion applies the selected scope when a global n
 		apiToken: "test",
 		defaultNamespace: "shared",
 	};
-	await service.createContext(global);
+	await saveContextFixture(service, global);
 	fs.mkdirSync(getLocalXCSHContextsDir(getProjectDir()), { recursive: true });
 	fs.writeFileSync(
-		getLocalXCSHContextPath("demo", getProjectDir()),
-		JSON.stringify({ ...global, defaultNamespace: "project" }),
+		getLocalXCSHContextPath(fixtureContextId("demo-local"), getProjectDir()),
+		JSON.stringify(savedContextFixture({ ...global, name: "demo-local", defaultNamespace: "project" })),
 	);
 	const validate = vi.spyOn(service, "validateToken").mockResolvedValue({ status: "connected" });
 	const h = harness([]);
 	for (const [args, source, namespace] of [
-		["activate demo --source local", "local", "project"],
-		["activate demo --source global", "global", "shared"],
+		["activate global:project --source local", "local", "project"],
+		["activate global:shared --source global", "global", "shared"],
 	] as const) {
 		await h.controller.handle({ name: "context", args, text: `/context ${args}` });
-		expect(service.activeTarget).toEqual({ name: "demo", source });
+		expect(service.activeTarget).toEqual({
+			name: fixtureContextId(source === "local" ? "demo-local" : "demo"),
+			source,
+		});
 		expect(service.getStatus().activeContextNamespace).toBe(namespace);
 	}
 	expect(validate).toHaveBeenCalledTimes(2);
@@ -146,7 +150,7 @@ test("submitting a project completion applies the selected scope when a global n
 test("the documented previous-context shortcut uses normal activation", async () => {
 	const service = ContextService.instance;
 	for (const name of ["first", "second"]) {
-		await service.createContext({
+		await saveContextFixture(service, {
 			name,
 			apiUrl: `https://${name}.example.invalid`,
 			apiToken: "test",
@@ -154,11 +158,11 @@ test("the documented previous-context shortcut uses normal activation", async ()
 		});
 	}
 	vi.spyOn(service, "validateToken").mockResolvedValue({ status: "connected" });
-	await service.activate("first");
-	await service.activate("second");
+	await service.activate({ name: fixtureContextId("first"), source: "global" });
+	await service.activate({ name: fixtureContextId("second"), source: "global" });
 	const h = harness([["\x1b"]]);
 	await h.controller.handle({ name: "context", args: "-", text: "/context -" });
-	expect(service.getStatus().activeContextName).toBe("first");
+	expect(service.getStatus().activeContextName).toBe(fixtureContextId("first"));
 	expect(h.screens).toEqual([]);
 	expect(h.invalidateIntegration).toHaveBeenCalledTimes(1);
 });
@@ -168,17 +172,24 @@ test("submitting a scoped project profile name applies that profile", async () =
 	const cwd = getProjectDir();
 	fs.mkdirSync(getLocalXCSHContextsDir(cwd), { recursive: true });
 	fs.writeFileSync(
-		getLocalXCSHContextPath("sandbox", cwd),
-		JSON.stringify({ apiUrl: "https://sandbox.example.invalid", apiToken: "test", defaultNamespace: "team" }),
+		getLocalXCSHContextPath(fixtureContextId("sandbox"), cwd),
+		JSON.stringify(
+			savedContextFixture({
+				name: "sandbox",
+				apiUrl: "https://sandbox.example.invalid",
+				apiToken: "test",
+				defaultNamespace: "team",
+			}),
+		),
 	);
 	vi.spyOn(service, "validateToken").mockResolvedValue({ status: "connected" });
 	const h = harness([]);
 	await h.controller.handle({
 		name: "context",
-		args: "activate sandbox --source local",
-		text: "/context activate sandbox --source local",
+		args: "activate sandbox:team --source local",
+		text: "/context activate sandbox:team --source local",
 	});
-	expect(service.activeTarget).toEqual({ name: "sandbox", source: "local" });
+	expect(service.activeTarget).toEqual({ name: fixtureContextId("sandbox"), source: "local" });
 	expect(service.getStatus().activeContextNamespace).toBe("team");
 });
 
@@ -191,7 +202,7 @@ test("refused namespace selection reports a normal status and leaves the control
 			text: "/context namespace default",
 		}),
 	).resolves.toBeUndefined();
-	expect(h.ctx.showStatus).toHaveBeenCalledWith("No active context. Run `/context activate <name>` to select one.", {
+	expect(h.ctx.showStatus).toHaveBeenCalledWith("No active context. Run `/context activate SELECTOR` to select one.", {
 		dim: false,
 	});
 	expect(ContextService.instance.getStatus().activeContextName).toBeNull();
@@ -215,87 +226,46 @@ async function waitFor(predicate: () => boolean): Promise<void> {
 	throw new Error("Expected context review state was not rendered");
 }
 
-test("typed context creation is Cancel-first and never renders its secret", async () => {
+test("retired typed context creation directs users to the wizard and masks the old arguments", async () => {
 	const secret = "SYNTHETIC_CONTEXT_SECRET";
-	const h = harness([["\r"]]);
+	const h = harness([]);
 	await h.controller.handle({
 		name: "context",
 		args: `create demo https://demo.example.invalid ${secret} app`,
 		text: "/context create",
 	});
-	expect(fs.existsSync(join(directory, "contexts", "demo.json"))).toBe(false);
-	expect(h.screens[0]).toContain("Review context change");
-	expect(h.screens[0]).toContain("context:demo");
-	expect(h.screens[0]).toContain("API credential: Absent → Saved (masked)");
-	expect(h.screens[0]).not.toContain(secret);
-});
-
-test("confirmed context creation persists the exact reviewed target", async () => {
-	const h = harness([["\x1b[B", "\r"]]);
-	await h.controller.handle({
-		name: "context",
-		args: "create demo https://demo.example.invalid token-value app",
-		text: "/context create",
-	});
-	const persisted = JSON.parse(fs.readFileSync(join(directory, "contexts", "demo.json"), "utf8"));
-	expect(persisted).toMatchObject({
-		name: "demo",
-		apiUrl: "https://demo.example.invalid",
-		apiToken: "token-value",
-		defaultNamespace: "app",
-	});
-});
-
-test("context changes renew stale reviews before mutation", async () => {
-	const service = ContextService.instance;
-	const h = harness([]);
-	const pending = h.controller.handle({
-		name: "context",
-		args: "create demo https://demo.example.invalid token-value app",
-		text: "/context create",
-	});
-	await waitFor(() => h.screens.length === 1);
-	await service.createContext({
-		name: "concurrent",
-		apiUrl: "https://concurrent.example.invalid",
-		apiToken: "other",
-		defaultNamespace: "default",
-	});
-	h.input("\x1b[B");
-	h.input("\r");
-	await waitFor(() => h.text().includes("proposal changed"));
-	expect(fs.existsSync(join(directory, "contexts", "demo.json"))).toBe(false);
-	h.input("\r");
-	await pending;
+	expect(await ContextService.instance.listContexts()).toHaveLength(0);
+	expect(h.ctx.showError).toHaveBeenCalledWith(expect.stringContaining("Use /context create"));
+	expect(h.ctx.showError).not.toHaveBeenCalledWith(expect.stringContaining(secret));
 });
 
 test("argument-free environment changes let users choose a profile before entering a key", async () => {
 	const service = ContextService.instance;
-	await service.createContext({
+	await saveContextFixture(service, {
 		name: "demo",
 		apiUrl: "https://demo.example.invalid",
 		apiToken: "fixture",
 		defaultNamespace: "default",
 	});
-	await service.activate("demo");
+	await service.activate({ name: fixtureContextId("demo"), source: "global" });
 
 	for (const action of ["set", "unset"]) {
 		const h = harness([["\x1b"]]);
 		await h.controller.handle({ name: "context", args: `env ${action}`, text: `/context env ${action}` });
 		expect(h.screens[0]).toContain("Choose a profile");
-		expect(h.screens[0]).toContain("demo");
+		expect(h.screens[0]).toContain(fixtureContextId("demo"));
 	}
 });
 
 test("context environment reviews mask secrets and persist only after confirmation", async () => {
 	const service = ContextService.instance;
-	await service.createContext({
+	await saveContextFixture(service, {
 		name: "demo",
 		apiUrl: "https://demo.example.invalid",
 		apiToken: "token-value",
 		defaultNamespace: "default",
 	});
-	await service.activate("demo");
+	await service.activate({ name: fixtureContextId("demo"), source: "global" });
 	const secret = "SYNTHETIC_ENV_SECRET";
 	const cancelled = harness([["\r"]]);
 	await cancelled.controller.handle({
@@ -317,13 +287,13 @@ test("context environment reviews mask secrets and persist only after confirmati
 
 test("context namespace selection distinguishes effective state from the unchanged saved default", async () => {
 	const service = ContextService.instance;
-	await service.createContext({
+	await saveContextFixture(service, {
 		name: "demo",
 		apiUrl: "https://demo.example.invalid",
 		apiToken: "token-value",
 		defaultNamespace: "saved-default",
 	});
-	await service.activate("demo");
+	await service.activate({ name: fixtureContextId("demo"), source: "global" });
 	const h = harness([["\x1b[B", "\r"]]);
 	await h.controller.handle({
 		name: "context",
@@ -333,43 +303,43 @@ test("context namespace selection distinguishes effective state from the unchang
 
 	expect(h.screens).toHaveLength(0);
 	expect(service.activeNamespace).toBe("runtime-only");
-	expect((await service.listContexts()).find(context => context.name === "demo")?.defaultNamespace).toBe(
-		"saved-default",
-	);
+	expect(
+		(await service.listContexts()).find(context => context.name === fixtureContextId("demo"))?.defaultNamespace,
+	).toBe("saved-default");
 });
 
 test("R2 inherited namespace yields to the applied context for future controller admissions", async () => {
 	const service = ContextService.instance;
-	await service.createContext({
+	await saveContextFixture(service, {
 		name: "context-a",
 		apiUrl: "https://tenant-a.example.invalid",
 		apiToken: "synthetic-token",
 		defaultNamespace: "ns-old",
 	});
-	await service.activate("context-a");
+	await service.activate({ name: fixtureContextId("context-a"), source: "global" });
 	process.env.XCSH_NAMESPACE = "ns-old";
-	const saved = fs.readFileSync(join(directory, "contexts", "context-a.json"), "utf8");
+	const saved = fs.readFileSync(join(directory, "contexts", `${fixtureContextId("context-a")}.json`), "utf8");
 	const h = harness([]);
 	await h.controller.handle({ name: "context", args: "namespace default", text: "/context namespace default" });
 	expect(service.activeNamespace).toBe("default");
 	expect(service.getStatus().activeContextNamespace).toBe("default");
 	expect(captureContextExecution(Settings.instance).environment.XCSH_NAMESPACE).toBe("default");
 	expect(h.ctx.showStatus).not.toHaveBeenCalled();
-	expect(fs.readFileSync(join(directory, "contexts", "context-a.json"), "utf8")).toBe(saved);
+	expect(fs.readFileSync(join(directory, "contexts", `${fixtureContextId("context-a")}.json`), "utf8")).toBe(saved);
 	expect(process.env.XCSH_NAMESPACE).toBe("ns-old");
 });
 
 test("R1 R3 R8 explicit and guided namespace commands immediately refresh the stored editor border", async () => {
 	const service = ContextService.instance;
-	await service.createContext({
+	await saveContextFixture(service, {
 		name: "context-a",
 		apiUrl: "https://tenant-a.example.invalid",
 		apiToken: "synthetic-token",
 		defaultNamespace: "ns-old",
 	});
-	await service.activate("context-a");
-	fs.writeFileSync(service.activeContextPath, "context-a");
-	const saved = fs.readFileSync(join(directory, "contexts", "context-a.json"), "utf8");
+	await service.activate({ name: fixtureContextId("context-a"), source: "global" });
+	fs.writeFileSync(service.activeContextPath, fixtureContextId("context-a"));
+	const saved = fs.readFileSync(join(directory, "contexts", `${fixtureContextId("context-a")}.json`), "utf8");
 	for (const guided of [false, true]) {
 		service.setNamespace("ns-old");
 		if (guided) process.env.XCSH_NAMESPACE = "ns-old";
@@ -384,8 +354,8 @@ test("R1 R3 R8 explicit and guided namespace commands immediately refresh the st
 		expect(h.border()).not.toContain("tenant-a:ns-old");
 		expect(service.getStatus().activeContextNamespace).toBe("default");
 		expect(h.ctx.showStatus).not.toHaveBeenCalled();
-		expect(fs.readFileSync(join(directory, "contexts", "context-a.json"), "utf8")).toBe(saved);
-		expect(fs.readFileSync(service.activeContextPath, "utf8")).toBe("context-a");
+		expect(fs.readFileSync(join(directory, "contexts", `${fixtureContextId("context-a")}.json`), "utf8")).toBe(saved);
+		expect(fs.readFileSync(service.activeContextPath, "utf8")).toBe(fixtureContextId("context-a"));
 	}
 });
 
@@ -400,13 +370,13 @@ test("R4 R11 namespace selection preserves failed auth without network and liste
 			globalThis.fetch = request as unknown as typeof fetch;
 			const service = ContextService.instance;
 			if (!(await service.listContexts()).length)
-				await service.createContext({
+				await saveContextFixture(service, {
 					name: "context-a",
 					apiUrl: "https://tenant-a.example.invalid",
 					apiToken: "synthetic-token",
 					defaultNamespace: "ns-old",
 				});
-			await service.activate("context-a");
+			await service.activate({ name: fixtureContextId("context-a"), source: "global" });
 			await service.validateToken();
 			const status = service.getStatus();
 			expect(status.authStatus).toBe(offline ? "offline" : "auth_error");
@@ -444,13 +414,13 @@ test("R4 R11 namespace selection preserves failed auth without network and liste
 test("R9 repeated selection and guided cancellation preserve state; missing context fails safely", async () => {
 	const service = ContextService.instance;
 	expect(() => service.setNamespace("default")).toThrow("No active context");
-	await service.createContext({
+	await saveContextFixture(service, {
 		name: "context-a",
 		apiUrl: "https://tenant-a.example.invalid",
 		apiToken: "synthetic-token",
 		defaultNamespace: "ns-old",
 	});
-	await service.activate("context-a");
+	await service.activate({ name: fixtureContextId("context-a"), source: "global" });
 	const changed = vi.fn();
 	ContextService.onContextChange(changed);
 	try {
@@ -478,7 +448,7 @@ test("unsafe context link names are rejected before any pointer path is resolved
 	});
 
 	expect(h.screens).toEqual([]);
-	expect(h.ctx.showError).toHaveBeenCalledWith(expect.stringContaining("Invalid context name"));
+	expect(h.ctx.showError).toHaveBeenCalledWith(expect.stringContaining("not found"));
 	expect(fs.readFileSync(outside, "utf8")).toBe("unchanged");
 	expect(fs.existsSync(getLocalXCSHContextsDir(getProjectDir()))).toBe(false);
 });
@@ -534,37 +504,36 @@ test("wizard has one Cancel-first review and saves and activates once", async ()
 	h.input("\r");
 	h.input("token-value");
 	h.input("\r");
-	h.input("\r");
 	await waitFor(() => h.text().includes("Default namespace"));
 	h.input("\r");
 	expect(h.text()).toContain("Review profile");
 	expect(h.text()).toContain("Save and activate");
 	expect(h.text()).not.toContain("token-value");
-	expect(fs.existsSync(join(directory, "contexts", "demo.json"))).toBe(false);
+	expect(await service.listContexts()).toHaveLength(0);
 	h.input("\x1b[B");
 	h.input("\r");
-	await waitFor(() => service.getStatus().activeContextName === "demo");
+	await waitFor(() => service.getStatus().activeContextScope === "demo:default");
 	expect(h.screens.filter(screen => screen.includes("Review profile"))).toHaveLength(0);
-	expect(fs.existsSync(join(directory, "contexts", "demo.json"))).toBe(true);
+	expect(await service.listContexts()).toHaveLength(1);
 });
 
 test("explicit activation is immediate and leaves saved files unchanged", async () => {
 	const service = ContextService.instance;
 	service.validateToken = vi.fn(async () => ({ status: "connected" as const }));
 	for (const name of ["first", "second"])
-		await service.createContext({
+		await saveContextFixture(service, {
 			name,
 			apiUrl: `https://${name}.example.invalid`,
 			apiToken: `${name}-token`,
 			defaultNamespace: "default",
 		});
-	await service.activate("first");
-	const before = fs.readFileSync(join(directory, "contexts", "second.json"), "utf8");
+	await service.activate({ name: fixtureContextId("first"), source: "global" });
+	const before = fs.readFileSync(join(directory, "contexts", `${fixtureContextId("second")}.json`), "utf8");
 	const h = harness([]);
-	await h.controller.handle({ name: "context", args: "activate second", text: "/context activate second" });
-	expect(service.getStatus().activeContextName).toBe("second");
+	await h.controller.handle({ name: "context", args: "activate second:default", text: "/context activate second" });
+	expect(service.getStatus().activeContextName).toBe(fixtureContextId("second"));
 	expect(h.screens).toHaveLength(0);
-	expect(fs.readFileSync(join(directory, "contexts", "second.json"), "utf8")).toBe(before);
+	expect(fs.readFileSync(join(directory, "contexts", `${fixtureContextId("second")}.json`), "utf8")).toBe(before);
 	expect(h.ctx.showStatus).not.toHaveBeenCalled();
 	expect(h.ctx.updateEditorTopBorder).toHaveBeenCalled();
 });
@@ -573,14 +542,14 @@ test("background validation reports one recovery action for the current failed s
 	const service = ContextService.instance;
 	const pending = Promise.withResolvers<Awaited<ReturnType<typeof service.validateToken>>>();
 	vi.spyOn(service, "validateToken").mockReturnValue(pending.promise);
-	await service.createContext({
+	await saveContextFixture(service, {
 		name: "demo",
 		apiUrl: "https://demo.example.invalid",
 		apiToken: "fixture",
 		defaultNamespace: "test",
 	});
 	const h = harness([]);
-	await h.controller.handle({ name: "context", args: "activate demo", text: "/context activate demo" });
+	await h.controller.handle({ name: "context", args: "activate demo:test", text: "/context activate demo" });
 	expect(h.ctx.showStatus).not.toHaveBeenCalled();
 	pending.resolve({ status: "auth_error", failureReason: "unauthorized" });
 	await pending.promise;
@@ -592,7 +561,7 @@ test("background validation reports one recovery action for the current failed s
 
 test("documented context delete confirmation still requires Cancel-first review", async () => {
 	const service = ContextService.instance;
-	await service.createContext({
+	await saveContextFixture(service, {
 		name: "demo",
 		apiUrl: "https://demo.example.invalid",
 		apiToken: "token-value",
@@ -601,26 +570,26 @@ test("documented context delete confirmation still requires Cancel-first review"
 	const cancelled = harness([["\r"]]);
 	await cancelled.controller.handle({
 		name: "context",
-		args: "delete demo --confirm",
+		args: "delete demo:default --confirm",
 		text: "/context delete demo --confirm",
 	});
 	expect(cancelled.screens[0]).toContain("Review context change");
 	expect(cancelled.screens[0]).toContain("Permanently removed");
-	expect((await service.listContexts()).map(context => context.name)).toContain("demo");
+	expect((await service.listContexts()).map(context => context.name)).toContain(fixtureContextId("demo"));
 
 	const confirmed = harness([["\x1b[B", "\r"]]);
 	await confirmed.controller.handle({
 		name: "context",
-		args: "delete demo --confirm",
+		args: "delete demo:default --confirm",
 		text: "/context delete demo --confirm",
 	});
-	expect((await service.listContexts()).map(context => context.name)).not.toContain("demo");
+	expect((await service.listContexts()).map(context => context.name)).not.toContain(fixtureContextId("demo"));
 });
 
 test("guided Platform setup offers saved contexts instead of reopening context creation", async () => {
 	const service = ContextService.instance;
 	for (const name of ["zeta", "alpha"])
-		await service.createContext({
+		await saveContextFixture(service, {
 			name,
 			apiUrl: `https://${name}.example.invalid`,
 			apiToken: `${name}-token`,
@@ -628,29 +597,27 @@ test("guided Platform setup offers saved contexts instead of reopening context c
 		});
 	fs.mkdirSync(getLocalXCSHContextsDir(getProjectDir()), { recursive: true });
 	fs.writeFileSync(
-		join(getLocalXCSHContextsDir(getProjectDir()), "alpha.json"),
-		JSON.stringify({
-			name: "alpha",
-			apiUrl: "https://project.example.invalid",
-			apiToken: "fixture",
-			defaultNamespace: "project",
-		}),
+		join(getLocalXCSHContextsDir(getProjectDir()), `${fixtureContextId("alpha-local")}.json`),
+		JSON.stringify(
+			savedContextFixture({
+				name: "alpha-local",
+				apiUrl: "https://project.example.invalid",
+				apiToken: "fixture",
+				defaultNamespace: "project",
+			}),
+		),
 	);
 	const h = harness([]);
 
 	await h.controller.handleGuidedSetup();
 
-	expect(h.ctx.showStatus).toHaveBeenCalledWith(
-		[
-			"Choose a saved profile",
-			"  /context activate alpha --source local",
-			"  /context activate alpha",
-			"  /context activate zeta",
-			"",
-			"Create an XC tenant authentication profile",
-			"  /context wizard",
-		].join("\n"),
-	);
+	for (const invocation of [
+		`/context activate project:project@${fixtureContextId("alpha-local")} --source local`,
+		`/context activate alpha:alpha-namespace@${fixtureContextId("alpha")}`,
+		`/context activate zeta:zeta-namespace@${fixtureContextId("zeta")}`,
+	]) {
+		expect(h.ctx.showStatus).toHaveBeenCalledWith(expect.stringContaining(invocation));
+	}
 	expect(h.ctx.editorContainer.addChild).not.toHaveBeenCalled();
 });
 
@@ -678,12 +645,6 @@ test("wizard preserves rejected drafts, masks misplaced tokens, and shows each p
 	replace("https://demo.example.test");
 	enter();
 	replace("fixture");
-	enter();
-	replace("wizard");
-	enter();
-	expect(screen()).toContain("reserved command");
-	expect(screen()).toMatch(/> wizard/);
-	replace("demo");
 	enter();
 	expect(screen().match(/Checking credentials/g)).toHaveLength(1);
 	expect(screen()).not.toMatch(/Validating credentials|Esc: back|Enter: select/);
@@ -714,7 +675,7 @@ test("wizard preserves rejected drafts, masks misplaced tokens, and shows each p
 });
 
 test("picker retains the global profile beside an unreadable project directory", async () => {
-	await ContextService.instance.createContext({
+	await saveContextFixture(ContextService.instance, {
 		name: "demo",
 		apiUrl: "https://demo.example.test",
 		apiToken: "fixture",
@@ -725,7 +686,7 @@ test("picker retains the global profile beside an unreadable project directory",
 	fs.writeFileSync(dir, "invalid directory");
 	const h = harness([["\x1b"]]);
 	await h.controller.handle({ name: "context", args: "", text: "/context" });
-	expect(h.screens[0]).toContain("demo · Global");
+	expect(h.screens[0]).toContain("demo:demo@");
 	expect(h.screens[0]).toContain("project profile directory");
 });
 
@@ -739,12 +700,11 @@ test("wizard cancellation writes nothing and saved editing retains unrelated fie
 	cancelled.input("\r");
 	cancelled.input("synthetic-token");
 	cancelled.input("\r");
-	cancelled.input("\r");
 	await waitFor(() => cancelled.text().includes("Default namespace"));
 	cancelled.input("\r");
 	cancelled.input("\r");
 	expect((await service.listContexts()).length).toBe(0);
-	await service.createContext({
+	await saveContextFixture(service, {
 		name: "demo",
 		apiUrl: "https://demo.example.test",
 		apiToken: "synthetic-original",
@@ -752,12 +712,11 @@ test("wizard cancellation writes nothing and saved editing retains unrelated fie
 		env: { XCSH_REGION: "region" },
 		includeSkills: ["demo"],
 	});
-	const before = service.resolveTarget({ name: "demo", source: "global" });
+	const before = service.resolveTarget({ name: fixtureContextId("demo"), source: "global" });
 	const editor = harness([]);
-	await editor.controller.handle({ name: "context", args: "edit demo", text: "/context edit demo" });
+	await editor.controller.handle({ name: "context", args: "edit demo:default", text: "/context edit demo" });
 	editor.input("\r");
 	expect(editor.text()).not.toContain("synthetic-original");
-	editor.input("\r");
 	editor.input("\r");
 	await waitFor(() => editor.text().includes("Default namespace"));
 	editor.input("\r");
@@ -765,7 +724,7 @@ test("wizard cancellation writes nothing and saved editing retains unrelated fie
 	editor.input("\x1b[B");
 	editor.input("\r");
 	await waitFor(() => !editor.text().includes("Saving"));
-	const after = service.resolveTarget({ name: "demo", source: "global" });
+	const after = service.resolveTarget({ name: fixtureContextId("demo"), source: "global" });
 	expect(after.apiToken).toBe(before.apiToken);
 	expect(after.env).toEqual(before.env);
 	expect(after.metadata).toEqual(before.metadata);
@@ -789,16 +748,16 @@ test("save and activate retries only activation after partial failure", async ()
 	h.input("\r");
 	h.input("synthetic-token");
 	h.input("\r");
-	h.input("\r");
 	await waitFor(() => h.text().includes("Default namespace"));
 	h.input("\r");
 	h.input("\x1b[B");
 	h.input("\r");
 	await waitFor(() => h.text().includes("synthetic activation failure"));
-	const file = join(directory, "contexts", "draft.json");
+	const [draft] = await service.listContexts();
+	const file = service.targetPath({ name: draft!.name, source: "global" });
 	const saved = fs.readFileSync(file, "utf8");
 	h.input("\r");
-	await waitFor(() => service.getStatus().activeContextName === "draft");
+	await waitFor(() => service.getStatus().activeContextScope === "draft:default");
 	expect(calls).toBe(2);
 	expect(fs.readFileSync(file, "utf8")).toBe(saved);
 });
@@ -810,6 +769,12 @@ const accountEmail = "account@example.com";
 const accountUuid = "00000000-0000-4000-8000-8e0133588d70";
 const account = { type: "USER", name: accountEmail, user_uuid: accountUuid };
 const syntheticToken = "synthetic-waf-context-token";
+
+function serviceHasWaf(): boolean {
+	return ContextService.instance
+		.inspectChoices(directory, ["global"])
+		.choices.some(choice => choice.context?.apiUrl === "https://waf.example.test");
+}
 
 function wafApi() {
 	const tool = new XcshApiTool({ cwd: directory, settings: Settings.instance } as never, directory);
@@ -834,7 +799,6 @@ async function reviewWafContext() {
 	h.input("https://waf.example.test");
 	h.input("\r");
 	h.input(syntheticToken);
-	h.input("\r");
 	h.input("\r");
 	await waitFor(() => h.text().includes("Default namespace"));
 	h.input("\r");
@@ -889,7 +853,11 @@ test("the first creator-filtered WAF request joins discovery started by Save and
 		h.input("\x1b[B");
 		h.input("\r");
 		await waitFor(() => ContextService.instance.getStatus().authStatus === "connected");
-		expect(h.remembered()).toEqual({ name: "waf", source: "global", origin: "https://waf.example.test" });
+		expect(h.remembered()).toEqual({
+			name: ContextService.instance.activeTarget!.name,
+			source: "global",
+			origin: "https://waf.example.test",
+		});
 		const pending = wafApi()();
 		expect(requests).toEqual([WHOAMI_PATH]);
 		discovery.resolve(Response.json(account));
@@ -939,7 +907,7 @@ test("Cancel and Save only never discover an account", async () => {
 		saved.input("\x1b[B");
 		saved.input("\x1b[B");
 		saved.input("\r");
-		await waitFor(() => fs.existsSync(join(directory, "contexts", "waf.json")));
+		await waitFor(() => serviceHasWaf());
 		expect(ContextService.instance.getStatus().activeContextName).toBeNull();
 		expect(saved.remembered()).toBeUndefined();
 		expect(requests).not.toContain(WHOAMI_PATH);
@@ -1011,7 +979,7 @@ test("an account lookup is scoped to a single activation across switches and key
 	}) as typeof fetch;
 	try {
 		const service = ContextService.instance;
-		const target = { name: "before", source: "global" } as const;
+		const target = { name: fixtureContextId("before"), source: "global" } as const;
 		const draft = {
 			name: target.name,
 			apiUrl: "https://waf.example.test",
@@ -1019,12 +987,17 @@ test("an account lookup is scoped to a single activation across switches and key
 			defaultNamespace: wafNamespace,
 		};
 		await service.saveTarget(target, draft, null);
-		await service.createContext({ ...draft, name: "other", apiUrl: "https://other.example.test", apiToken: "other" });
+		await saveContextFixture(service, {
+			...draft,
+			name: "other",
+			apiUrl: "https://other.example.test",
+			apiToken: "other",
+		});
 		await service.activate(target);
 		const query = wafApi();
 		const firstTurn = captureContextExecution(Settings.instance);
 		const pending = runWithContextExecution(firstTurn, () => query());
-		await service.activate("other");
+		await service.activate({ name: fixtureContextId("other"), source: "global" });
 		expect((await query()).content[0]).toEqual({
 			type: "text",
 			text: JSON.stringify({

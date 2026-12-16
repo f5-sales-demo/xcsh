@@ -276,7 +276,7 @@ export async function withPluginContext<T>(name: string | undefined, run: () => 
 		await Settings.init({ cwd: getProjectDir() });
 		const service = await ContextService.getOrInit(undefined, getProjectDir());
 		const review = service.prepareActivation(name);
-		const context = await service.activate(name, { revision: review.revision, beforeCommit: () => {} });
+		const context = await service.activate(review.target, { revision: review.revision, beforeCommit: () => {} });
 		environment = contextEnvironment(context);
 	} catch (error) {
 		if (error instanceof ContextError) throw new CliUsageError(error.message);
@@ -321,7 +321,7 @@ async function handleIntegrationStatus(
 	flags: { json?: boolean; context?: string; scope?: "user" | "project" },
 ): Promise<void> {
 	if (args.length > 1 || (flags.scope && !args[0]))
-		throw new Error(`Usage: ${APP_NAME} plugin status [plugin] [--context <name>] [--scope <scope>] [--json]`);
+		throw new Error(`Usage: ${APP_NAME} plugin status [plugin] [--context <selector>] [--scope <scope>] [--json]`);
 	const scoped = flags.scope ? await resolveScopedIntegration(args[0], flags.scope) : undefined;
 	const handles = await loadIntegrationHandles(undefined, undefined, scoped?.path);
 	const selected = args[0] ? handles.filter(handle => matchesIntegration(handle, args[0])) : handles;
@@ -422,7 +422,7 @@ async function handleIntegrationSetup(
 ): Promise<void> {
 	if (flags.json) throw new CliUsageError("plugin setup is human-only and does not accept --json");
 	if (args.length !== 1)
-		throw new CliUsageError(`Usage: ${APP_NAME} plugin setup <plugin> [--context <name>] [--force]`);
+		throw new CliUsageError(`Usage: ${APP_NAME} plugin setup <plugin> [--context <selector>] [--force]`);
 	if (!process.stdin.isTTY || !process.stdout.isTTY)
 		throw new CliUsageError("Plugin setup requires an interactive terminal");
 	try {

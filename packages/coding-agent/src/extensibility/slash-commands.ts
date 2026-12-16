@@ -8,6 +8,7 @@ import type { SlashCommandDiscoveryCandidate } from "../modes/slash-command-disc
 import {
 	BUILTIN_SLASH_COMMAND_DEFS,
 	type BuiltinSlashCommand,
+	completeContextArguments,
 	completeSubcommands,
 	type SubcommandDef,
 } from "../slash-commands/builtin-registry";
@@ -105,9 +106,12 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<
 });
 
 /** Native slash-command candidates for the editor discovery menu. */
-export function getBuiltinSlashCommandDiscoveryCandidates(): SlashCommandDiscoveryCandidate[] {
+export function getBuiltinSlashCommandDiscoveryCandidates(getCwd?: () => string): SlashCommandDiscoveryCandidate[] {
 	return BUILTIN_SLASH_COMMANDS.map(command => ({
 		...command,
+		...(command.name === "context" && getCwd
+			? { getArgumentCompletions: (prefix: string) => completeContextArguments(prefix, getCwd()) }
+			: {}),
 		caseInsensitive: true,
 		requiresExplicitSelection: command.name === "exit" || command.name === "logout",
 		discovery: { behavior: "execution", provenance: "xcsh built-in", scope: "native" },

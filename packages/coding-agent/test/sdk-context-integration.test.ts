@@ -7,6 +7,7 @@ import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { createAgentSession } from "../src/sdk";
 import { ContextService } from "../src/services/xcsh-context";
 import { SessionManager } from "../src/session/session-manager";
+import { fixtureContextId, saveContextFixture } from "./context-fixture";
 
 describe("createAgentSession context tracking", () => {
 	const tempDirs: string[] = [];
@@ -46,7 +47,7 @@ describe("createAgentSession context tracking", () => {
 	});
 
 	it("namespace-only notices preserve cached authentication without starting validation", async () => {
-		await ContextService.instance.createContext({
+		await saveContextFixture(ContextService.instance, {
 			name: "fixture-a",
 			apiUrl: "https://fixture-a.example.invalid",
 			apiToken: "synthetic-token",
@@ -64,7 +65,7 @@ describe("createAgentSession context tracking", () => {
 		);
 		let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
 		try {
-			await ContextService.instance.activate("fixture-a");
+			await ContextService.instance.activate({ name: fixtureContextId("fixture-a"), source: "global" });
 			({ session } = await createAgentSession({
 				cwd,
 				agentDir,
@@ -85,7 +86,7 @@ describe("createAgentSession context tracking", () => {
 			expect(session.sessionManager.getEntries()).toContainEqual(
 				expect.objectContaining({
 					type: "context_change",
-					contextName: "fixture-a",
+					contextName: fixtureContextId("fixture-a"),
 					namespace: "default",
 				}),
 			);
@@ -101,7 +102,7 @@ describe("createAgentSession context tracking", () => {
 		const service = ContextService.instance;
 		const apiUrl = "https://operator.example.invalid";
 		const route = "fixture-managed";
-		const tenantId = "fixture-managed-id";
+		const tenantId = "example-managed-id";
 		const endpoint = `${apiUrl}/managed_tenant/${route}/api/web/namespaces`;
 		const requests: { url: string; redirect?: RequestInit["redirect"] }[] = [];
 		const originalFetch = globalThis.fetch;
@@ -116,8 +117,12 @@ describe("createAgentSession context tracking", () => {
 		let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
 		try {
 			const profile = { apiUrl, apiToken: "synthetic-read-token", defaultNamespace: "default" };
-			await service.createContext({ ...profile, name: "operating" });
-			await service.createContext({ ...profile, name: "managed", delegatedTenant: { routeName: route, tenantId } });
+			await saveContextFixture(service, { ...profile, name: "operating" });
+			await saveContextFixture(service, {
+				...profile,
+				name: "managed",
+				delegatedTenant: { routeName: route, tenantId },
+			});
 			({ session } = await createAgentSession({
 				cwd,
 				agentDir,
@@ -126,17 +131,23 @@ describe("createAgentSession context tracking", () => {
 				enableLsp: false,
 				toolNames: ["xcsh_context", "xcsh_api"],
 			}));
-			await service.activate("operating");
+			await service.activate({ name: fixtureContextId("operating"), source: "global" });
 			const context = session.getToolByName("xcsh_context")!;
 			const api = session.getToolByName("xcsh_api")!;
 			await runWithContextExecution(captureContextExecution(settings), async () => {
-				const selection = await context.execute("selection", { action: "activate", name: "managed" });
-				expect(selection.details).toMatchObject({ activeContextName: "managed", authStatus: "connected" });
+				const selection = await context.execute("selection", {
+					action: "activate",
+					selector: "fixture-managed:operator:default",
+				});
+				expect(selection.details).toMatchObject({
+					activeContextName: fixtureContextId("managed"),
+					authStatus: "connected",
+				});
 				requests.length = 0;
 				const read = await api.execute("read", {
 					method: "GET",
 					path: "/api/web/namespaces",
-					contextName: "managed",
+					contextName: fixtureContextId("managed"),
 				});
 				expect(read.details).toMatchObject({
 					status: 200,
@@ -155,7 +166,7 @@ describe("createAgentSession context tracking", () => {
 		const { captureContextExecution, runWithContextExecution } = await import("../src/services/context-execution");
 		const service = ContextService.instance;
 		const namespace = "example-namespace";
-		await service.createContext({
+		await saveContextFixture(service, {
 			name: "fixture-account",
 			apiUrl: "https://fixture-account.example.invalid",
 			apiToken: "synthetic-token",
@@ -182,7 +193,7 @@ describe("createAgentSession context tracking", () => {
 				enableLsp: false,
 				toolNames: ["xcsh_api"],
 			}));
-			await service.activate("fixture-account");
+			await service.activate({ name: fixtureContextId("fixture-account"), source: "global" });
 			const tool = session.getToolByName("xcsh_api");
 			expect(tool).toBeDefined();
 			const result = await runWithContextExecution(captureContextExecution(settings), () =>
@@ -227,13 +238,13 @@ describe("createAgentSession context tracking", () => {
 	});
 
 	it("scenario 1: emits context_change only at session start when a context is active", async () => {
-		await ContextService.instance.createContext({
+		await saveContextFixture(ContextService.instance, {
 			name: "prod",
 			apiUrl: "https://example-corp.console.ves.volterra.io/api",
 			apiToken: "tok",
 			defaultNamespace: "production",
 		});
-		await ContextService.instance.activate("prod");
+		await ContextService.instance.activate({ name: fixtureContextId("prod"), source: "global" });
 
 		const { session } = await createAgentSession({
 			cwd,
@@ -255,7 +266,7 @@ describe("createAgentSession context tracking", () => {
 			expect(contextChanges).toHaveLength(1);
 			expect(contextChanges[0]).toMatchObject({
 				type: "context_change",
-				contextName: "prod",
+				contextName: fixtureContextId("prod"),
 				tenant: "example-corp",
 				namespace: "production",
 			});
@@ -289,19 +300,19 @@ describe("createAgentSession context tracking", () => {
 	});
 
 	it("scenario 2: session starts with context A; mid-session activate emits both context_change and custom_message", async () => {
-		await ContextService.instance.createContext({
+		await saveContextFixture(ContextService.instance, {
 			name: "prod",
 			apiUrl: "https://example-corp.console.ves.volterra.io/api",
 			apiToken: "tok",
 			defaultNamespace: "production",
 		});
-		await ContextService.instance.createContext({
+		await saveContextFixture(ContextService.instance, {
 			name: "staging",
 			apiUrl: "https://example-partners.console.ves.volterra.io/api",
 			apiToken: "tok2",
 			defaultNamespace: "staging",
 		});
-		await ContextService.instance.activate("prod");
+		await ContextService.instance.activate({ name: fixtureContextId("prod"), source: "global" });
 
 		const { session } = await createAgentSession({
 			cwd,
@@ -318,7 +329,7 @@ describe("createAgentSession context tracking", () => {
 		try {
 			const entriesBefore = session.sessionManager.getEntries().length;
 
-			await ContextService.instance.activate("staging");
+			await ContextService.instance.activate({ name: fixtureContextId("staging"), source: "global" });
 
 			const entriesAfter = session.sessionManager.getEntries();
 			const added = entriesAfter.slice(entriesBefore);
@@ -330,13 +341,13 @@ describe("createAgentSession context tracking", () => {
 			expect(contextChanges).toHaveLength(1);
 			expect(contextChanges[0]).toMatchObject({
 				type: "context_change",
-				contextName: "staging",
+				contextName: fixtureContextId("staging"),
 				tenant: "example-partners",
 				namespace: "staging",
 			});
 			expect(customMessages).toHaveLength(1);
 			const content = (customMessages[0] as { content: string }).content;
-			expect(content).toContain("[Context switched to staging]");
+			expect(content).toContain(`[Context switched to example-partners:staging@${fixtureContextId("staging")}]`);
 			expect(content).toContain("Tenant: example-partners");
 			expect(content).toContain("namespace: staging");
 			expect((customMessages[0] as { display: boolean }).display).toBe(true);
@@ -350,13 +361,13 @@ describe("createAgentSession context tracking", () => {
 		// so the session genuinely starts with no active context.  This lets us verify
 		// that a mid-session activate() correctly emits both context_change (for replay)
 		// and custom_message (so the LLM gains context it never had at startup).
-		await ContextService.instance.createContext({
+		await saveContextFixture(ContextService.instance, {
 			name: "prod",
 			apiUrl: "https://example-corp.console.ves.volterra.io/api",
 			apiToken: "tok",
 			defaultNamespace: "production",
 		});
-		await ContextService.instance.createContext({
+		await saveContextFixture(ContextService.instance, {
 			name: "staging",
 			apiUrl: "https://example-corp-staging.console.ves.volterra.io/api",
 			apiToken: "tok-staging",
@@ -380,7 +391,7 @@ describe("createAgentSession context tracking", () => {
 		try {
 			const entriesBefore = session.sessionManager.getEntries().length;
 
-			await ContextService.instance.activate("prod");
+			await ContextService.instance.activate({ name: fixtureContextId("prod"), source: "global" });
 
 			const entriesAfter = session.sessionManager.getEntries();
 			const added = entriesAfter.slice(entriesBefore);
@@ -396,12 +407,14 @@ describe("createAgentSession context tracking", () => {
 			expect(contextChanges).toHaveLength(1);
 			expect(contextChanges[0]).toMatchObject({
 				type: "context_change",
-				contextName: "prod",
+				contextName: fixtureContextId("prod"),
 				tenant: "example-corp",
 				namespace: "production",
 			});
 			expect(customMessages).toHaveLength(1);
-			expect((customMessages[0] as { content: string }).content).toContain("[Context switched to prod]");
+			expect((customMessages[0] as { content: string }).content).toContain(
+				`[Context switched to example-corp:production@${fixtureContextId("prod")}]`,
+			);
 		} finally {
 			await session.dispose();
 		}
@@ -412,13 +425,13 @@ describe("createAgentSession context tracking", () => {
 		// onContextChange listener on every #applyToSettings call, including setNamespace,
 		// setEnvVars, unsetEnvVars, and re-activation of the same context. Only actual context
 		// switches (name changes) should produce an LLM-visible custom_message.
-		await ContextService.instance.createContext({
+		await saveContextFixture(ContextService.instance, {
 			name: "prod",
 			apiUrl: "https://example-corp.console.ves.volterra.io/api",
 			apiToken: "tok",
 			defaultNamespace: "production",
 		});
-		await ContextService.instance.activate("prod");
+		await ContextService.instance.activate({ name: fixtureContextId("prod"), source: "global" });
 
 		const { session } = await createAgentSession({
 			cwd,
@@ -436,7 +449,7 @@ describe("createAgentSession context tracking", () => {
 			const entriesBefore = session.sessionManager.getEntries().length;
 
 			// Re-activate the same context. Listener fires, but name hasn't changed.
-			await ContextService.instance.activate("prod");
+			await ContextService.instance.activate({ name: fixtureContextId("prod"), source: "global" });
 
 			const added = session.sessionManager.getEntries().slice(entriesBefore);
 			const contextChanges = added.filter(e => e.type === "context_change");
@@ -456,19 +469,19 @@ describe("createAgentSession context tracking", () => {
 		// compaction or session reload, so the LLM doesn't see the context switch on its next turn.
 		// sendCustomMessage must route the notice through agent.appendMessage so it enters the
 		// LLM's active context immediately.
-		await ContextService.instance.createContext({
+		await saveContextFixture(ContextService.instance, {
 			name: "prod",
 			apiUrl: "https://example-corp.console.ves.volterra.io/api",
 			apiToken: "tok",
 			defaultNamespace: "production",
 		});
-		await ContextService.instance.createContext({
+		await saveContextFixture(ContextService.instance, {
 			name: "staging",
 			apiUrl: "https://example-partners.console.ves.volterra.io/api",
 			apiToken: "tok2",
 			defaultNamespace: "staging",
 		});
-		await ContextService.instance.activate("prod");
+		await ContextService.instance.activate({ name: fixtureContextId("prod"), source: "global" });
 
 		const { session } = await createAgentSession({
 			cwd,
@@ -485,7 +498,7 @@ describe("createAgentSession context tracking", () => {
 		try {
 			const messagesBefore = session.state.messages.length;
 
-			await ContextService.instance.activate("staging");
+			await ContextService.instance.activate({ name: fixtureContextId("staging"), source: "global" });
 
 			// Give the fire-and-forget sendCustomMessage promise a microtask to run.
 			await Promise.resolve();
@@ -501,7 +514,7 @@ describe("createAgentSession context tracking", () => {
 			expect(customMessages).toHaveLength(1);
 			const customMessageText = (customMessages[0] as { content: string | unknown[] }).content;
 			const text = typeof customMessageText === "string" ? customMessageText : JSON.stringify(customMessageText);
-			expect(text).toContain("[Context switched to staging]");
+			expect(text).toContain(`[Context switched to example-partners:staging@${fixtureContextId("staging")}]`);
 		} finally {
 			await session.dispose();
 		}
@@ -512,19 +525,19 @@ describe("createAgentSession context tracking", () => {
 		// that closed over that session's sessionManager; disposing the session didn't remove it,
 		// so a later /context activate in ANY session would mutate disposed sessions' logs.
 		// addDisposeHook + ContextService.offContextChange should prevent this.
-		await ContextService.instance.createContext({
+		await saveContextFixture(ContextService.instance, {
 			name: "prod",
 			apiUrl: "https://example-corp.console.ves.volterra.io/api",
 			apiToken: "tok",
 			defaultNamespace: "production",
 		});
-		await ContextService.instance.createContext({
+		await saveContextFixture(ContextService.instance, {
 			name: "staging",
 			apiUrl: "https://example-partners.console.ves.volterra.io/api",
 			apiToken: "tok2",
 			defaultNamespace: "staging",
 		});
-		await ContextService.instance.activate("prod");
+		await ContextService.instance.activate({ name: fixtureContextId("prod"), source: "global" });
 
 		// Create and immediately dispose session A — capture sessionManager ref for later inspection.
 		const { session: sessionA } = await createAgentSession({
@@ -544,7 +557,7 @@ describe("createAgentSession context tracking", () => {
 
 		// Activate another context. If the listener still leaked, it would fire and append entries
 		// to sessionAManager's in-memory #fileEntries.
-		await ContextService.instance.activate("staging");
+		await ContextService.instance.activate({ name: fixtureContextId("staging"), source: "global" });
 		await Promise.resolve();
 
 		// sessionAManager should be untouched since its listener was unregistered on dispose.
@@ -552,7 +565,7 @@ describe("createAgentSession context tracking", () => {
 	});
 
 	it("bootstrap: fresh session with exactly one context auto-binds it (not pre-activated)", async () => {
-		await ContextService.instance.createContext({
+		await saveContextFixture(ContextService.instance, {
 			name: "solo",
 			apiUrl: "https://solo-corp.console.ves.volterra.io/api",
 			apiToken: "tok",
@@ -571,7 +584,7 @@ describe("createAgentSession context tracking", () => {
 			enableLsp: false,
 		});
 		try {
-			expect(ContextService.instance.getStatus().activeContextName).toBe("solo");
+			expect(ContextService.instance.getStatus().activeContextName).toBe(fixtureContextId("solo"));
 		} finally {
 			await session.dispose();
 		}
@@ -579,7 +592,7 @@ describe("createAgentSession context tracking", () => {
 
 	it("bootstrap: fresh session with multiple contexts and no folder link stays unbound", async () => {
 		for (const n of ["alpha", "beta"])
-			await ContextService.instance.createContext({
+			await saveContextFixture(ContextService.instance, {
 				name: n,
 				apiUrl: `https://${n}.console.ves.volterra.io/api`,
 				apiToken: "tok",
@@ -607,14 +620,14 @@ describe("createAgentSession context tracking", () => {
 		// Two contexts → a fresh auto-bind would be ambiguous (unbound). But a resumed
 		// session whose log bound "beta" must re-activate beta.
 		for (const n of ["alpha", "beta"])
-			await ContextService.instance.createContext({
+			await saveContextFixture(ContextService.instance, {
 				name: n,
 				apiUrl: `https://${n}.console.ves.volterra.io/api`,
 				apiToken: "tok",
 				defaultNamespace: "default",
 			});
 		const sm = SessionManager.create(cwd, SessionManager.getDefaultSessionDir(cwd, agentDir));
-		sm.appendContextChange("beta", "beta", "default"); // simulate a prior activation of beta
+		sm.appendContextChange(fixtureContextId("beta"), "beta", "default"); // simulate a prior activation of beta
 		const { session } = await createAgentSession({
 			cwd,
 			agentDir,
@@ -628,7 +641,7 @@ describe("createAgentSession context tracking", () => {
 			enableLsp: false,
 		});
 		try {
-			expect(ContextService.instance.getStatus().activeContextName).toBe("beta");
+			expect(ContextService.instance.getStatus().activeContextName).toBe(fixtureContextId("beta"));
 		} finally {
 			await session.dispose();
 		}
@@ -638,13 +651,13 @@ describe("createAgentSession context tracking", () => {
 		// Regression test for the name-only guard bug. /context namespace staging fires the
 		// listener but keeps the same context name; previous guard (name-only) skipped emission,
 		// leaving the LLM anchored on the old namespace. New guard (name-or-namespace) emits.
-		await ContextService.instance.createContext({
+		await saveContextFixture(ContextService.instance, {
 			name: "prod",
 			apiUrl: "https://example-corp.console.ves.volterra.io/api",
 			apiToken: "tok",
 			defaultNamespace: "production",
 		});
-		await ContextService.instance.activate("prod");
+		await ContextService.instance.activate({ name: fixtureContextId("prod"), source: "global" });
 
 		const { session } = await createAgentSession({
 			cwd,
@@ -673,14 +686,14 @@ describe("createAgentSession context tracking", () => {
 			expect(contextChanges).toHaveLength(1);
 			expect(contextChanges[0]).toMatchObject({
 				type: "context_change",
-				contextName: "prod",
+				contextName: fixtureContextId("prod"),
 				tenant: "example-corp",
 				namespace: "staging",
 			});
 			expect(customMessages).toHaveLength(1);
 			const content = (customMessages[0] as { content: string }).content;
 			// Content should mention the namespace change. Exact wording is "[F5 XC namespace
-			// changed to staging]" (not "[Context switched to prod]" — the name didn't change).
+			// changed to staging]" (not `[Context switched to example-corp:production@${fixtureContextId("prod")}]` — the name didn't change).
 			expect(content).toContain("namespace changed to staging");
 			expect(content).toContain("Tenant: example-corp");
 			expect(content).toContain("namespace: staging");
@@ -690,7 +703,7 @@ describe("createAgentSession context tracking", () => {
 	});
 
 	it("bootstrap: XCSH_SESSION_TENANT binds the context matching that tenant (extension worker)", async () => {
-		await ContextService.instance.createContext({
+		await saveContextFixture(ContextService.instance, {
 			name: "prod",
 			apiUrl: "https://example-corp.console.ves.volterra.io/api",
 			apiToken: "t",
@@ -710,7 +723,7 @@ describe("createAgentSession context tracking", () => {
 				enableLsp: false,
 			});
 			try {
-				expect(ContextService.instance.getStatus().activeContextName).toBe("prod");
+				expect(ContextService.instance.getStatus().activeContextName).toBe(fixtureContextId("prod"));
 			} finally {
 				await session.dispose();
 			}
@@ -721,7 +734,7 @@ describe("createAgentSession context tracking", () => {
 
 	it("bootstrap: explicit context wins over the resumed context and XCSH_SESSION_TENANT", async () => {
 		for (const name of ["prod", "staging"]) {
-			await ContextService.instance.createContext({
+			await saveContextFixture(ContextService.instance, {
 				name,
 				apiUrl: `https://${name}.console.ves.volterra.io/api`,
 				apiToken: "tok",
@@ -729,13 +742,13 @@ describe("createAgentSession context tracking", () => {
 			});
 		}
 		const sessionManager = SessionManager.create(cwd, SessionManager.getDefaultSessionDir(cwd, agentDir));
-		sessionManager.appendContextChange("prod", "prod", "default");
+		sessionManager.appendContextChange(fixtureContextId("prod"), "prod", "default");
 		const { session } = await createAgentSession({
 			cwd,
 			agentDir,
 			settings,
 			sessionManager,
-			contextName: "staging",
+			contextName: "staging:default",
 			sessionTenant: "prod|production",
 			disableExtensionDiscovery: true,
 			skills: [],
@@ -745,7 +758,7 @@ describe("createAgentSession context tracking", () => {
 			enableLsp: false,
 		});
 		try {
-			expect(ContextService.instance.getStatus().activeContextName).toBe("staging");
+			expect(ContextService.instance.getStatus().activeContextName).toBe(fixtureContextId("staging"));
 		} finally {
 			await session.dispose();
 		}
@@ -769,7 +782,7 @@ describe("createAgentSession context tracking", () => {
 	});
 
 	it("bootstrap: XCSH_SESSION_TENANT with no matching context → contextless (unbound)", async () => {
-		await ContextService.instance.createContext({
+		await saveContextFixture(ContextService.instance, {
 			name: "other",
 			apiUrl: "https://other.console.ves.volterra.io/api",
 			apiToken: "t",

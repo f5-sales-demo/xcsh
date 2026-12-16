@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { Snowflake } from "@f5-sales-demo/pi-utils";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { ContextService, type XCSHContext } from "../src/services/xcsh-context";
+import { fixtureContextId, writeContextFixture as writeContext } from "./context-fixture";
 import {
 	TEST_CONTEXT as _TEST_CONTEXT,
 	TEST_CONTEXT_WITH_KNOWLEDGE as _TEST_CONTEXT_WITH_KNOWLEDGE,
@@ -13,13 +14,10 @@ import {
 const TEST_CONTEXT: XCSHContext = { ..._TEST_CONTEXT };
 const TEST_CONTEXT_WITH_KNOWLEDGE = structuredClone(_TEST_CONTEXT_WITH_KNOWLEDGE) as unknown as XCSHContext;
 
-function writeContext(contextsDir: string, context: XCSHContext): void {
-	fs.mkdirSync(contextsDir, { recursive: true });
-	fs.writeFileSync(path.join(contextsDir, `${context.name}.json`), JSON.stringify(context, null, 2), { mode: 0o600 });
-}
-
 function writeActiveContext(configDir: string, name: string): void {
-	fs.writeFileSync(path.join(configDir, "active_context"), name, { mode: 0o644 });
+	fs.writeFileSync(path.join(configDir, "active_context"), name.includes("/") ? name : fixtureContextId(name), {
+		mode: 0o644,
+	});
 }
 
 describe("ContextService knowledge sources", () => {
@@ -67,7 +65,7 @@ describe("ContextService knowledge sources", () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT_WITH_KNOWLEDGE);
 		const service = ContextService.init(xcshConfigDir);
 		const contexts = await service.listContexts();
-		const ctx = contexts.find(c => c.name === "with-knowledge");
+		const ctx = contexts.find(c => c.name === fixtureContextId("with-knowledge"));
 		expect(ctx).toBeDefined();
 		expect(ctx?.knowledgeSources).toHaveLength(2);
 		expect(ctx?.knowledgeSources?.[0].type).toBe("skill-dir");
@@ -91,7 +89,7 @@ describe("ContextService knowledge sources", () => {
 		await importService.importContexts(bundle, { overwrite: false });
 
 		const contexts = await importService.listContexts();
-		const ctx = contexts.find(c => c.name === "with-knowledge");
+		const ctx = contexts.find(c => c.name === fixtureContextId("with-knowledge"));
 		expect(ctx?.knowledgeSources).toHaveLength(2);
 		expect(ctx?.includeSkills).toEqual(["xcsh-*"]);
 		expect(ctx?.excludeSkills).toEqual(["deprecated-*"]);
@@ -134,7 +132,7 @@ describe("ContextService knowledge sources", () => {
 		writeContext(xcshContextsDir, context);
 		const service = ContextService.init(xcshConfigDir);
 		const contexts = await service.listContexts();
-		const ctx = contexts.find(c => c.name === "valid-sources");
+		const ctx = contexts.find(c => c.name === fixtureContextId("valid-sources"));
 		expect(ctx?.knowledgeSources).toHaveLength(3);
 	});
 
@@ -153,7 +151,7 @@ describe("ContextService knowledge sources", () => {
 		writeContext(xcshContextsDir, rawContext as unknown as XCSHContext);
 		const service = ContextService.init(xcshConfigDir);
 		const contexts = await service.listContexts();
-		const ctx = contexts.find(c => c.name === "bad-sources");
+		const ctx = contexts.find(c => c.name === fixtureContextId("bad-sources"));
 		expect(ctx?.knowledgeSources).toHaveLength(1);
 		expect(ctx?.knowledgeSources?.[0].url).toBe("https://valid.com/llms.txt");
 	});
@@ -162,7 +160,7 @@ describe("ContextService knowledge sources", () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		const service = ContextService.init(xcshConfigDir);
 		const contexts = await service.listContexts();
-		const ctx = contexts.find(c => c.name === "production");
+		const ctx = contexts.find(c => c.name === fixtureContextId("production"));
 		expect(ctx).toBeDefined();
 		expect(ctx?.knowledgeSources).toBeUndefined();
 		expect(ctx?.includeSkills).toBeUndefined();

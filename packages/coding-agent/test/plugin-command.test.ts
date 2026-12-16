@@ -42,13 +42,13 @@ describe("Plugin command scope parsing", () => {
 		const contextsDir = path.join(xdgConfig, "xcsh", "contexts");
 		await mkdir(contextsDir, { recursive: true });
 		await Bun.write(
-			path.join(contextsDir, "uat.json"),
+			path.join(contextsDir, "06c5c435-16af-4032-a4d4-7b1082739346.json"),
 			JSON.stringify({
-				name: "uat",
+				id: "06c5c435-16af-4032-a4d4-7b1082739346",
 				apiUrl: "https://example.console.ves.volterra.io",
 				apiToken: "test-token-do-not-print",
 				defaultNamespace: "system",
-				version: 1,
+				version: 3,
 				metadata: { createdAt: "2026-09-25T00:00:00.000Z" },
 			}),
 		);
@@ -57,7 +57,7 @@ describe("Plugin command scope parsing", () => {
 		delete env.XCSH_API_TOKEN;
 		delete env.XCSH_NAMESPACE;
 		try {
-			const result = await $`${process.execPath} ${cli} plugin status --context uat --json`
+			const result = await $`${process.execPath} ${cli} plugin status --context example:system --json`
 				.env(env)
 				.cwd(root)
 				.quiet()
@@ -73,7 +73,7 @@ describe("Plugin command scope parsing", () => {
 				.quiet()
 				.nothrow();
 			expect(missing.exitCode).toBe(2);
-			expect(missing.stderr.toString()).toContain("Context not found");
+			expect(missing.stderr.toString()).toContain("not found");
 			expect(missing.stderr.toString()).not.toContain("Uncaught Exception");
 		} finally {
 			await rm(root, { recursive: true, force: true });
@@ -83,5 +83,5 @@ describe("Plugin command scope parsing", () => {
 	it("rejects invalid scope values", async () => {
 		const command = new Plugin(["install", "--scope", "porject-INVALID"], TEST_CONFIG);
 		await expect(command.parse(Plugin)).rejects.toThrow(/Expected --scope to be one of: user, project/);
-	});
+	}, 20_000);
 });

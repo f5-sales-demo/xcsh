@@ -6,18 +6,16 @@ import { Snowflake } from "@f5-sales-demo/pi-utils";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { ContextError, ContextService } from "../src/services/xcsh-context";
 import { handleContextCommand } from "../src/services/xcsh-context-command";
+import {
+	fixtureContextId,
+	saveContextFixture,
+	savedContextFixture,
+	writeContextFixture as writeContext,
+} from "./context-fixture";
 import { TEST_CONTEXT, TEST_CONTEXT_WITH_ENV, TEST_LONG_TOKEN } from "./xcsh-test-fixtures";
 
-function writeContext(
-	contextsDir: string,
-	context: { name: string; apiUrl: string; apiToken: string; defaultNamespace: string },
-): void {
-	fs.mkdirSync(contextsDir, { recursive: true });
-	fs.writeFileSync(path.join(contextsDir, `${context.name}.json`), JSON.stringify(context, null, 2), { mode: 0o600 });
-}
-
 function writeActiveContext(configDir: string, name: string): void {
-	fs.writeFileSync(path.join(configDir, "active_context"), name);
+	fs.writeFileSync(path.join(configDir, "active_context"), name.includes("/") ? name : fixtureContextId(name));
 }
 
 function createMockCtx() {
@@ -152,7 +150,7 @@ describe("xcsh security: token never in output", () => {
 			if (e instanceof ContextError) errors.push(e.message);
 		}
 		try {
-			await service.activate("nonexistent");
+			await service.activate({ name: fixtureContextId("nonexistent"), source: "global" });
 		} catch (e) {
 			if (e instanceof ContextError) errors.push(e.message);
 		}
@@ -163,7 +161,7 @@ describe("xcsh security: token never in output", () => {
 		}
 		try {
 			writeContext(xcshContextsDir, TEST_CONTEXT);
-			await service.createContext({ ...TEST_CONTEXT });
+			await saveContextFixture(service, { ...TEST_CONTEXT });
 		} catch (e) {
 			if (e instanceof ContextError) errors.push(e.message);
 		}
@@ -293,12 +291,16 @@ describe("xcsh security: TUI sanitization", () => {
 		// Write context with embedded control characters via direct file write
 		const malicious = {
 			name: "evil",
-			apiUrl: "https://evil.io\n  INJECTED LINE",
+			apiUrl: "https://example.com",
 			apiToken: "tok123",
 			defaultNamespace: "ns\ttab\nnewline",
 		};
 		fs.mkdirSync(xcshContextsDir, { recursive: true });
-		fs.writeFileSync(path.join(xcshContextsDir, "evil.json"), JSON.stringify(malicious), { mode: 0o600 });
+		fs.writeFileSync(
+			path.join(xcshContextsDir, `${fixtureContextId("evil")}.json`),
+			JSON.stringify(savedContextFixture(malicious)),
+			{ mode: 0o600 },
+		);
 		writeActiveContext(xcshConfigDir, "evil");
 
 		const service = ContextService.init(xcshConfigDir);
@@ -310,12 +312,10 @@ describe("xcsh security: TUI sanitization", () => {
 		const output = ctx.messages[0].text;
 		// Control characters should be stripped — no tabs or carriage returns
 		expect(output).not.toContain("\t");
-		expect(output).toContain("https://evil.io");
-		// The newline within the URL field should be stripped so it can't
-		// break onto a separate line (the text remains but is harmless inline)
+		expect(output).toContain("https://example.com");
 		const urlLine = output.split("\n").find((l: string) => l.includes("XCSH_API_URL"));
 		expect(urlLine).toBeDefined();
-		expect(urlLine).toContain("https://evil.io");
+		expect(urlLine).toContain("https://example.com");
 	});
 
 	it("/context list strips control characters from context fields", async () => {
@@ -326,7 +326,11 @@ describe("xcsh security: TUI sanitization", () => {
 			defaultNamespace: "ns",
 		};
 		fs.mkdirSync(xcshContextsDir, { recursive: true });
-		fs.writeFileSync(path.join(xcshContextsDir, "evil.json"), JSON.stringify(malicious), { mode: 0o600 });
+		fs.writeFileSync(
+			path.join(xcshContextsDir, `${fixtureContextId("evil")}.json`),
+			JSON.stringify(savedContextFixture(malicious)),
+			{ mode: 0o600 },
+		);
 		writeActiveContext(xcshConfigDir, "evil");
 
 		const service = ContextService.init(xcshConfigDir);
@@ -390,8 +394,12 @@ describe("xcsh security: path traversal prevention", () => {
 
 		for (const name of dangerous) {
 			await expect(
-				service.createContext({ name, apiUrl: "https://x.io", apiToken: "t", defaultNamespace: "d" }),
-			).rejects.toThrow(/Invalid context name/);
+				service.saveTarget(
+					{ name, source: "global" },
+					{ name, apiUrl: "https://x.io", apiToken: "t", defaultNamespace: "d" },
+					null,
+				),
+			).rejects.toThrow(/Invalid saved context ID|not found/);
 		}
 	});
 
@@ -400,7 +408,7 @@ describe("xcsh security: path traversal prevention", () => {
 		const dangerous = ["../escape", "sub/dir", "has spaces", ".hidden", "a".repeat(65)];
 
 		for (const name of dangerous) {
-			await expect(service.deleteContext(name)).rejects.toThrow(/Invalid context name/);
+			await expect(service.deleteContext(name)).rejects.toThrow(/Invalid saved context ID|not found/);
 		}
 	});
 

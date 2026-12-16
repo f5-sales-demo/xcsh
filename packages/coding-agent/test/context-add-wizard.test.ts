@@ -3,7 +3,6 @@ import {
 	buildWizardContext,
 	normalizeWizardCredential,
 	normalizeWizardUrl,
-	validateWizardName,
 	validateWizardUrl,
 } from "../src/modes/components/context-add-wizard";
 import { XCSH_API_TOKEN, XCSH_CONSOLE_PASSWORD, XCSH_USERNAME } from "../src/services/xcsh-env";
@@ -11,7 +10,7 @@ import { XCSH_API_TOKEN, XCSH_CONSOLE_PASSWORD, XCSH_USERNAME } from "../src/ser
 const BASE_STATE = {
 	url: "https://example-corp.console.ves.volterra.io",
 	token: "tok-abc-1234",
-	name: "prod",
+	name: "5a185142-fe6a-4140-a3c8-f8ae3785d4c2",
 	namespace: "system",
 	username: "",
 	password: "",
@@ -81,31 +80,10 @@ describe("wizard credential normalization", () => {
 	});
 });
 
-describe("validateWizardName", () => {
-	it("accepts alphanumeric with hyphens and underscores", () => {
-		expect(validateWizardName("my-context")).toBeNull();
-		expect(validateWizardName("prod_01")).toBeNull();
-	});
-
-	it("rejects empty string", () => {
-		expect(validateWizardName("")).not.toBeNull();
-		expect(validateWizardName("wizard")).toContain("reserved command");
-	});
-
-	it("rejects strings over 64 characters", () => {
-		expect(validateWizardName("a".repeat(65))).not.toBeNull();
-	});
-
-	it("rejects special characters", () => {
-		expect(validateWizardName("my context")).not.toBeNull();
-		expect(validateWizardName("prod@01")).not.toBeNull();
-	});
-});
-
 describe("buildWizardContext", () => {
 	it("builds the core fields and omits env when no credentials given", () => {
 		const ctx = buildWizardContext(BASE_STATE);
-		expect(ctx.name).toBe("prod");
+		expect(ctx.name).toBe(BASE_STATE.name);
 		expect(ctx.apiUrl).toBe("https://example-corp.console.ves.volterra.io");
 		expect(ctx.apiToken).toBe("tok-abc-1234");
 		expect(ctx.defaultNamespace).toBe("system");

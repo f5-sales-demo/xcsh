@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { ContextService } from "../src/services/xcsh-context";
+import { fixtureContextId, writeContextFixture } from "./context-fixture";
 import { restoreEnv } from "./helpers/env";
 
 describe("ContextService with local contexts", () => {
@@ -47,17 +48,17 @@ describe("ContextService with local contexts", () => {
 			apiUrl: "https://local.example.com",
 			apiToken: "local-token",
 			defaultNamespace: "local-ns",
-			version: 1,
+			version: 3,
 		};
-		fs.writeFileSync(path.join(projectDir, ".xcsh", "contexts", "local-dev.json"), JSON.stringify(localCtx), {
+		writeContextFixture(path.join(projectDir, ".xcsh", "contexts"), localCtx);
+		fs.writeFileSync(path.join(projectDir, ".xcsh", "contexts", "active_context"), fixtureContextId(localCtx.name), {
 			mode: 0o600,
 		});
-		fs.writeFileSync(path.join(projectDir, ".xcsh", "contexts", "active_context"), "local-dev", { mode: 0o600 });
 
 		const service = ContextService.init(globalConfigDir);
 		const result = await service.loadActive(projectDir);
 		expect(result).not.toBeNull();
-		expect(result!.name).toBe("local-dev");
+		expect(result!.name).toBe(fixtureContextId("local-dev"));
 		expect(result!.apiUrl).toBe("https://local.example.com");
 	});
 });

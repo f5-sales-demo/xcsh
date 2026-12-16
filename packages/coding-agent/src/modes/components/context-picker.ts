@@ -1,6 +1,6 @@
 import { Container, getKeybindings, Input, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
 import { formatKeyHints } from "../../config/keybindings";
-import { type ContextChoice, type ContextTarget, profileLocation } from "../../services/xcsh-context";
+import { type ContextChoice, type ContextTarget, contextSelector, profileLocation } from "../../services/xcsh-context";
 import { sessionKeyFromUrl } from "../../services/xcsh-env";
 import {
 	matchesSelectorKey,
@@ -68,7 +68,7 @@ export class ContextPicker extends Container {
 		const query = this.#search.getValue().toLowerCase();
 		return this.choices.filter(choice =>
 			[
-				choice.target.name,
+				choice.context ? contextSelector(choice.context) : choice.target.name,
 				choice.target.source,
 				profileLocation(choice.target.source),
 				choice.context?.apiUrl ?? "",
@@ -100,7 +100,7 @@ export class ContextPicker extends Container {
 			...filtered.map(choice => {
 				const active = this.active && identity(this.active) === identity(choice.target);
 				const suggested = this.#suggestedTarget && identity(this.#suggestedTarget) === identity(choice.target);
-				const label = `${clean(choice.target.name)} · ${profileLocation(choice.target.source)}${active ? " · active" : ""}${suggested ? " · From an earlier session" : ""}${choice.error ? " · unavailable" : ""}`;
+				const label = `${clean(choice.context ? contextSelector(choice.context) : choice.target.name)} · ${profileLocation(choice.target.source)}${active ? " · active" : ""}${suggested ? " · From an earlier session" : ""}${choice.error ? " · unavailable" : ""}`;
 				return selectorCompactRow(label, identity(choice.target) === this.#selected, label);
 			}),
 			...(!filtered.length && this.#search.getValue() ? [selectorProse("No matches")] : []),

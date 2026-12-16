@@ -4,7 +4,25 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { xcshContextPaths } from "../src/xcsh-context-paths";
-import { ContextResolver } from "../src/xcsh-context-resolver";
+import { ContextResolver, newContextId } from "../src/xcsh-context-resolver";
+
+const profile = {
+	"global-prod": newContextId(),
+	"local-dev": newContextId(),
+	"prod-tenant": newContextId(),
+	staging: newContextId(),
+	fallback: newContextId(),
+	broken: newContextId(),
+	"global-only": newContextId(),
+	local: newContextId(),
+	nonexistent: newContextId(),
+	"does-not-exist": newContextId(),
+	bad: newContextId(),
+	prod: newContextId(),
+	dev: newContextId(),
+	partial: newContextId(),
+	auth: newContextId(),
+};
 
 describe("ContextResolver.resolve", () => {
 	let tmpDir: string;
@@ -53,48 +71,60 @@ describe("ContextResolver.resolve", () => {
 	it("resolves local inline context over global", async () => {
 		// Write a global context
 		const globalCtx = {
-			name: "global-prod",
+			id: profile["global-prod"],
+			version: 3,
 			apiUrl: "https://global.example.com",
 			apiToken: "g-tok",
 			defaultNamespace: "global-ns",
 		};
-		fs.writeFileSync(path.join(globalContextsDir, "global-prod.json"), JSON.stringify(globalCtx), { mode: 0o600 });
-		fs.writeFileSync(path.join(globalConfigDir, "active_context"), "global-prod", { mode: 0o600 });
+		fs.writeFileSync(path.join(globalContextsDir, `${profile["global-prod"]}.json`), JSON.stringify(globalCtx), {
+			mode: 0o600,
+		});
+		fs.writeFileSync(path.join(globalConfigDir, "active_context"), profile["global-prod"], { mode: 0o600 });
 
 		// Write a local inline context
 		const localCtx = {
-			name: "local-dev",
+			id: profile["local-dev"],
+			version: 3,
 			apiUrl: "https://local.example.com",
 			apiToken: "l-tok",
 			defaultNamespace: "local-ns",
 		};
-		fs.writeFileSync(path.join(localContextsDir, "local-dev.json"), JSON.stringify(localCtx), { mode: 0o600 });
-		fs.writeFileSync(path.join(localContextsDir, "active_context"), "local-dev", { mode: 0o600 });
+		fs.writeFileSync(path.join(localContextsDir, `${profile["local-dev"]}.json`), JSON.stringify(localCtx), {
+			mode: 0o600,
+		});
+		fs.writeFileSync(path.join(localContextsDir, "active_context"), profile["local-dev"], { mode: 0o600 });
 
 		const resolver = new ContextResolver({ paths: xcshContextPaths });
 		const result = await resolver.resolve(projectDir);
 		expect(result).not.toBeNull();
 		expect(result!.source).toBe("local");
 		expect(result!.context.apiUrl).toBe("https://local.example.com");
-		expect(result!.context.name).toBe("local-dev");
+		expect(result!.context.name).toBe(profile["local-dev"]);
 	});
 
 	it("resolves local pointer context through to global", async () => {
 		const globalCtx = {
-			name: "prod-tenant",
+			id: profile["prod-tenant"],
+			version: 3,
 			apiUrl: "https://prod.example.com",
 			apiToken: "p-tok",
 			defaultNamespace: "system",
 			env: { GLOBAL_VAR: "global" },
 		};
-		fs.writeFileSync(path.join(globalContextsDir, "prod-tenant.json"), JSON.stringify(globalCtx), { mode: 0o600 });
+		fs.writeFileSync(path.join(globalContextsDir, `${profile["prod-tenant"]}.json`), JSON.stringify(globalCtx), {
+			mode: 0o600,
+		});
 
 		const pointer = {
-			context: "prod-tenant",
+			id: profile.staging,
+			profileId: profile["prod-tenant"],
 			overrides: { defaultNamespace: "my-project-ns", env: { LOCAL_VAR: "local" } },
 		};
-		fs.writeFileSync(path.join(localContextsDir, "staging.json"), JSON.stringify(pointer), { mode: 0o600 });
-		fs.writeFileSync(path.join(localContextsDir, "active_context"), "staging", { mode: 0o600 });
+		fs.writeFileSync(path.join(localContextsDir, `${profile["staging"]}.json`), JSON.stringify(pointer), {
+			mode: 0o600,
+		});
+		fs.writeFileSync(path.join(localContextsDir, "active_context"), profile["staging"], { mode: 0o600 });
 
 		const resolver = new ContextResolver({ paths: xcshContextPaths });
 		const result = await resolver.resolve(projectDir);
@@ -106,28 +136,33 @@ describe("ContextResolver.resolve", () => {
 	});
 
 	it("falls through to global when local active_context references missing file", async () => {
-		fs.writeFileSync(path.join(localContextsDir, "active_context"), "nonexistent", { mode: 0o600 });
+		fs.writeFileSync(path.join(localContextsDir, "active_context"), profile["nonexistent"], { mode: 0o600 });
 
 		const globalCtx = {
-			name: "fallback",
+			id: profile["fallback"],
+			version: 3,
 			apiUrl: "https://fallback.example.com",
 			apiToken: "f-tok",
 			defaultNamespace: "fb-ns",
 		};
-		fs.writeFileSync(path.join(globalContextsDir, "fallback.json"), JSON.stringify(globalCtx), { mode: 0o600 });
-		fs.writeFileSync(path.join(globalConfigDir, "active_context"), "fallback", { mode: 0o600 });
+		fs.writeFileSync(path.join(globalContextsDir, `${profile["fallback"]}.json`), JSON.stringify(globalCtx), {
+			mode: 0o600,
+		});
+		fs.writeFileSync(path.join(globalConfigDir, "active_context"), profile["fallback"], { mode: 0o600 });
 
 		const resolver = new ContextResolver({ paths: xcshContextPaths });
 		const result = await resolver.resolve(projectDir);
 		expect(result).not.toBeNull();
 		expect(result!.source).toBe("global");
-		expect(result!.context.name).toBe("fallback");
+		expect(result!.context.name).toBe(profile["fallback"]);
 	});
 
 	it("errors when pointer references nonexistent global context", async () => {
-		const pointer = { context: "does-not-exist" };
-		fs.writeFileSync(path.join(localContextsDir, "broken.json"), JSON.stringify(pointer), { mode: 0o600 });
-		fs.writeFileSync(path.join(localContextsDir, "active_context"), "broken", { mode: 0o600 });
+		const pointer = { id: profile.broken, profileId: profile["does-not-exist"] };
+		fs.writeFileSync(path.join(localContextsDir, `${profile["broken"]}.json`), JSON.stringify(pointer), {
+			mode: 0o600,
+		});
+		fs.writeFileSync(path.join(localContextsDir, "active_context"), profile["broken"], { mode: 0o600 });
 
 		const resolver = new ContextResolver({ paths: xcshContextPaths });
 		const result = await resolver.resolve(projectDir);
@@ -136,13 +171,16 @@ describe("ContextResolver.resolve", () => {
 
 	it("skips silently when .xcsh/contexts/ is empty", async () => {
 		const globalCtx = {
-			name: "global-only",
+			id: profile["global-only"],
+			version: 3,
 			apiUrl: "https://g.example.com",
 			apiToken: "tok",
 			defaultNamespace: "ns",
 		};
-		fs.writeFileSync(path.join(globalContextsDir, "global-only.json"), JSON.stringify(globalCtx), { mode: 0o600 });
-		fs.writeFileSync(path.join(globalConfigDir, "active_context"), "global-only", { mode: 0o600 });
+		fs.writeFileSync(path.join(globalContextsDir, `${profile["global-only"]}.json`), JSON.stringify(globalCtx), {
+			mode: 0o600,
+		});
+		fs.writeFileSync(path.join(globalConfigDir, "active_context"), profile["global-only"], { mode: 0o600 });
 
 		const resolver = new ContextResolver({ paths: xcshContextPaths });
 		const result = await resolver.resolve(projectDir);
@@ -154,9 +192,17 @@ describe("ContextResolver.resolve", () => {
 		process.env.XCSH_API_URL = "https://env-wins.example.com";
 		process.env.XCSH_API_TOKEN = "env-token";
 
-		const localCtx = { name: "local", apiUrl: "https://local.example.com", apiToken: "l", defaultNamespace: "ns" };
-		fs.writeFileSync(path.join(localContextsDir, "local.json"), JSON.stringify(localCtx), { mode: 0o600 });
-		fs.writeFileSync(path.join(localContextsDir, "active_context"), "local", { mode: 0o600 });
+		const localCtx = {
+			id: profile["local"],
+			version: 3,
+			apiUrl: "https://local.example.com",
+			apiToken: "l",
+			defaultNamespace: "ns",
+		};
+		fs.writeFileSync(path.join(localContextsDir, `${profile["local"]}.json`), JSON.stringify(localCtx), {
+			mode: 0o600,
+		});
+		fs.writeFileSync(path.join(localContextsDir, "active_context"), profile["local"], { mode: 0o600 });
 
 		const resolver = new ContextResolver({ paths: xcshContextPaths });
 		const result = await resolver.resolve(projectDir);
@@ -165,13 +211,21 @@ describe("ContextResolver.resolve", () => {
 	});
 
 	it("rejects file with both 'context' and 'apiUrl'", async () => {
-		const invalid = { context: "prod", apiUrl: "https://x.com" };
-		fs.writeFileSync(path.join(localContextsDir, "bad.json"), JSON.stringify(invalid), { mode: 0o600 });
-		fs.writeFileSync(path.join(localContextsDir, "active_context"), "bad", { mode: 0o600 });
+		const invalid = { id: profile.bad, profileId: profile.prod, apiUrl: "https://x.com" };
+		fs.writeFileSync(path.join(localContextsDir, `${profile["bad"]}.json`), JSON.stringify(invalid), { mode: 0o600 });
+		fs.writeFileSync(path.join(localContextsDir, "active_context"), profile["bad"], { mode: 0o600 });
 
-		const globalCtx = { name: "fallback", apiUrl: "https://fb.example.com", apiToken: "tok", defaultNamespace: "ns" };
-		fs.writeFileSync(path.join(globalContextsDir, "fallback.json"), JSON.stringify(globalCtx), { mode: 0o600 });
-		fs.writeFileSync(path.join(globalConfigDir, "active_context"), "fallback", { mode: 0o600 });
+		const globalCtx = {
+			id: profile["fallback"],
+			version: 3,
+			apiUrl: "https://fb.example.com",
+			apiToken: "tok",
+			defaultNamespace: "ns",
+		};
+		fs.writeFileSync(path.join(globalContextsDir, `${profile["fallback"]}.json`), JSON.stringify(globalCtx), {
+			mode: 0o600,
+		});
+		fs.writeFileSync(path.join(globalConfigDir, "active_context"), profile["fallback"], { mode: 0o600 });
 
 		const resolver = new ContextResolver({ paths: xcshContextPaths });
 		const result = await resolver.resolve(projectDir);
@@ -228,13 +282,16 @@ describe("ContextResolver.resolve apiUrl normalization", () => {
 
 	it("strips trailing slashes from the resolved apiUrl (local inline)", async () => {
 		const localCtx = {
-			name: "local-dev",
+			id: profile["local-dev"],
+			version: 3,
 			apiUrl: "https://local.example.com/",
 			apiToken: "l-tok",
 			defaultNamespace: "local-ns",
 		};
-		fs.writeFileSync(path.join(localContextsDir, "local-dev.json"), JSON.stringify(localCtx), { mode: 0o600 });
-		fs.writeFileSync(path.join(localContextsDir, "active_context"), "local-dev", { mode: 0o600 });
+		fs.writeFileSync(path.join(localContextsDir, `${profile["local-dev"]}.json`), JSON.stringify(localCtx), {
+			mode: 0o600,
+		});
+		fs.writeFileSync(path.join(localContextsDir, "active_context"), profile["local-dev"], { mode: 0o600 });
 
 		const resolver = new ContextResolver({ paths: xcshContextPaths });
 		const result = await resolver.resolve(projectDir);
