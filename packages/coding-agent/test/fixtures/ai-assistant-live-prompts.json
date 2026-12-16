@@ -760,8 +760,8 @@
         "route": "live",
         "assistantPosts": 0,
         "required": [
-          "No qualifying blocked security event",
-          "Search window"
+          "XC rejected the security-events window",
+          "Try a recent explicit interval"
         ],
         "operation": "blocked-example",
         "oracle": "emptyWindow"

@@ -344,9 +344,19 @@ def verify_event(
     event_calls = [
         request for request in trace["requests"] if request["path"] == EVENTS
     ]
-    if len(event_calls) != 1 or event_calls[0].get("status") != 200:
-        raise AssertionError("expected one successful XC event read")
+    if not event_calls or any(call.get("status") != 200 for call in event_calls):
+        raise AssertionError("expected successful XC event reads")
+    if trace["operation"] == "event" and len(event_calls) != 1:
+        raise AssertionError("a verified event follow-up repeated its read")
     window = event_calls[0]["window"]
+    if sum(call["window"]["limit"] for call in event_calls) > 500 or any(
+        call["window"]["start"] != window["start"]
+        or call["window"]["end"] != window["end"]
+        for call in event_calls
+    ):
+        raise AssertionError(
+            "XC event reads exceeded the admitted window or scan limit"
+        )
     span = datetime.fromisoformat(window["end"]) - datetime.fromisoformat(
         window["start"]
     )

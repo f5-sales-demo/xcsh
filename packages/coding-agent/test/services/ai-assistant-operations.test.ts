@@ -59,6 +59,7 @@ describe("AI Assistant live operations", () => {
 						start_time: "2026-01-01T00:00:00.000Z",
 						end_time: "2026-01-02T00:00:00.000Z",
 						sort: "DESCENDING",
+						query: '{vh_name="ves-io-http-loadbalancer-example-lb",action="block"}',
 					});
 					return {
 						events: [

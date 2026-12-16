@@ -4358,6 +4358,10 @@ export class AgentSession {
 					throw new Error("XC resource lookup failed in the active context. Check connectivity and try again.");
 				});
 				wire.status = response.status;
+				if (response.status === 400 && wire.window)
+					throw new Error(
+						`XC rejected the security-events window ${wire.window.start} to ${wire.window.end} (HTTP 400). Try a recent explicit interval.`,
+					);
 				if (response.status === 401 || response.status === 403)
 					throw new Error(
 						`XC resource lookup denied (HTTP ${response.status}). Check the active context's permissions.`,

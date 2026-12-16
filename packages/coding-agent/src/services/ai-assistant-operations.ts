@@ -481,28 +481,41 @@ export async function runAIAssistantOperation(
 				" Try an exact load balancer name or check its listener and WAF configuration.",
 		};
 
-	// XC indexes these events by the virtual-host key, not by the configuration name.
-	const hosts = [...loadBalancers.keys()].map(host => host.replace(/[.]/g, "[.]"));
-	const query = plan.requestId
-		? `{req_id=${JSON.stringify(plan.requestId)}}`
-		: `{vh_name=~${JSON.stringify(`^(${hosts.join("|")})$`)},action="block"}`;
-	const body = record(
-		await read(`/api/data/namespaces/${encodeURIComponent(namespace)}/app_security/events`, {
-			namespace,
-			start_time: window.start,
-			end_time: window.end,
-			limit: EVENT_LIMIT,
-			sort: "DESCENDING",
-			query,
-		}),
-	);
-	if (!body || !Array.isArray(body.events) || body.events.length > EVENT_LIMIT)
-		throw new Error(
-			"XC returned an unsupported security-events response. Try the same window in the active namespace.",
+	// Use XC's exact virtual-host matcher. The regex matcher can return no rows
+	// for a host whose exact matcher has verified blocks.
+	const queries = plan.requestId
+		? [`{req_id=${JSON.stringify(plan.requestId)}}`]
+		: [...loadBalancers.keys()].map(
+				host =>
+					`{vh_name=${JSON.stringify(host)},action="block"${plan.method ? `,method=${JSON.stringify(plan.method)}` : ""}}`,
+			);
+	const limit = plan.requestId ? 1 : Math.floor(EVENT_LIMIT / queries.length);
+	const records: unknown[] = [];
+	for (let index = 0; index < queries.length; index += 4) {
+		const batches = await Promise.all(
+			queries.slice(index, index + 4).map(async query => {
+				const response = record(
+					await read(`/api/data/namespaces/${encodeURIComponent(namespace)}/app_security/events`, {
+						namespace,
+						start_time: window.start,
+						end_time: window.end,
+						limit,
+						sort: "DESCENDING",
+						query,
+					}),
+				);
+				if (!response || !Array.isArray(response.events) || response.events.length > limit)
+					throw new Error(
+						"XC returned an unsupported security-events response. Try the same window in the active namespace.",
+					);
+				return response.events;
+			}),
 		);
+		for (const batch of batches) records.push(...batch);
+	}
 	const start = Date.parse(window.start);
 	const end = Date.parse(window.end);
-	const events = body.events.flatMap(value => {
+	const events = records.flatMap(value => {
 		const event = asEvent(value);
 		if (
 			!event ||
@@ -542,7 +555,7 @@ export async function runAIAssistantOperation(
 		lb ? `Load balancer ${lb.label}${lb.waf ? ` · Applied WAF policy ${lb.waf}` : ""}` : "",
 		`Recorded action ${action}${waf ? ` · WAF event · Policy ${waf}` : ""}`,
 		signatures.length ? `Recorded signatures ${signatures.join(", ")}` : "",
-		`${coverage} Examined ${body.events.length} records.`,
+		`${coverage} Examined ${records.length} records.`,
 	].filter(Boolean);
 	return {
 		evidence: lines.join("\n\n"),
