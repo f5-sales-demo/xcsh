@@ -43,7 +43,14 @@ source_root="${TMPDIR:-/tmp}/xcsh-homebrew-source-${RELEASE_ARCH}"
 data_marker="${HOME}/.xcsh/no-sudo-homebrew-uat"
 uat_workspace="${HOME}/xcsh-homebrew-uat-workspace"
 baseline_version=21.32.0
-baseline_archive="${TMPDIR:-/tmp}/xcsh-darwin-${RELEASE_ARCH}-${baseline_version}.zip"
+# GitHub release assets for the immutable v21.32.0 upgrade baseline.
+case "$RELEASE_ARCH" in
+arm64) baseline_sha=0777e2bf029ad8cf732c8c0b95abd9e506a974c6856eb058275b2aaa439d3497 ;;
+x64) baseline_sha=e662478f3c7053905ab60ff92d09048327986555879bd2f2f263c6ff68fca7b0 ;;
+*)
+  echo "::error::Unsupported Homebrew release architecture: $RELEASE_ARCH" >&2; exit 64
+  ;;
+esac
 
 sha256() {
   shasum -a 256 "$1" | awk '{print $1}'
@@ -281,11 +288,7 @@ verify_current_install fresh
 
 # Exercise a real immutable-baseline upgrade after the independent fresh-install gate.
 brew uninstall --cask "$cask"
-echo "Downloading immutable upgrade baseline v${baseline_version} (${RELEASE_ARCH})"
-curl --proto '=https' --tlsv1.2 --retry 2 --retry-all-errors --retry-max-time 120 --max-time 120 \
-  -fsSLo "$baseline_archive" \
-  "https://github.com/f5-sales-demo/xcsh/releases/download/v${baseline_version}/xcsh-darwin-${RELEASE_ARCH}.zip"
-baseline_sha=$(sha256 "$baseline_archive")
+echo "Installing immutable upgrade baseline v${baseline_version} (${RELEASE_ARCH})"
 BASELINE_VERSION="$baseline_version" \
   BASELINE_SHA256="$baseline_sha" \
   RELEASE_ARCH="$RELEASE_ARCH" \
