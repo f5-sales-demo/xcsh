@@ -37,7 +37,12 @@ Inspect WAF policy example-waf.
 Find an HTTPS load balancer with WAF applied, find a blocked security event, and ask the AI Assistant to explain it.
 ```
 
-Event discovery searches the last 24 hours when you leave out a time range. xcsh reports the searched interval and scan limit. It selects the most recent qualifying event it examined and sends that event's verified request ID to the Assistant. The XC API section shows the recorded action and any WAF policy or signatures the event identifies. The Assistant's explanation appears with its own source. An empty search includes the window you can adjust. The question form shows verified resources and their configuration when a choice affects the answer.
+Event discovery searches the last 24 hours when you leave out a time range. xcsh reports the searched interval and scan limit.
+It selects the most recent qualifying event it examined and sends that event's verified request ID to the Assistant.
+The XC API section shows the recorded action and any WAF policy or signatures the event identifies.
+The Assistant's explanation appears with its own source.
+
+An empty search includes the window you can adjust. The question form shows verified resources and their configuration when a choice affects the answer.
 
 The complete request can use up to 2,048 UTF-8 bytes, including prior conversation when present. If the request exceeds that limit, shorten it or ask a standalone question. Each answer identifies the source and shows the query ID when available. Links, follow-ups, and informational suggested actions appear separately.
 
