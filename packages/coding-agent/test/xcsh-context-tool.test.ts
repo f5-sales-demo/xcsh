@@ -296,7 +296,9 @@ test("a resource query bound to the requested context cannot run against the pre
 	});
 	expect(result.isError).toBe(true);
 	expect(requests).toHaveLength(0);
-	expect(result.content.find(c => c.type === "text")?.text).toContain('"contextSelectionToolAvailable":true');
+	const errorText = result.content.find(c => c.type === "text")?.text;
+	expect(errorText).toContain("This request uses `alpha:example-alpha`.");
+	expect(errorText).toContain("Complete xcsh_context activation");
 });
 
 test("Ask without an approval owner cannot activate", async () => {
