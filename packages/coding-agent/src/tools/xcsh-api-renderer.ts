@@ -1,5 +1,6 @@
 /** TUI presentation for the xcsh_api tool. */
 import { type Component, renderTable, Text } from "@f5-sales-demo/pi-tui";
+import { isContextId } from "@f5-sales-demo/pi-utils";
 import type { RenderResultOptions } from "../extensibility/custom-tools/types";
 import { getSymbolTheme, type Theme, type ThemeColor } from "../modes/theme/theme";
 import { xcshPathname, xcshTelemetryKind } from "../services/xcsh-api-paths";
@@ -203,7 +204,9 @@ export const xcshApiToolRenderer = {
 			}
 		}
 		const path = xcshPathname(resolvedPath ?? args?.path ?? "…");
-		const context = details?.contextName ? `Context ${displayApiText(details.contextName)}` : undefined;
+		const contextLabel =
+			details?.contextScope ?? (isContextId(details?.contextName) ? undefined : details?.contextName);
+		const context = contextLabel ? `Context ${displayApiText(contextLabel)}` : undefined;
 		const telemetry = xcshTelemetryKind(method, path);
 		const namespace = xcshPathNamespace(path);
 		let scope = details?.scope;

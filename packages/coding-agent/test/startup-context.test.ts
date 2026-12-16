@@ -84,7 +84,7 @@ describe("startup context guidance", () => {
 		expect(output.slice(2)).toEqual(list.render(100).map(line => Bun.stripANSI(line).trim()));
 		expect(output.slice(2).filter(line => /\((Project|Global)\)/.test(line))).toHaveLength(targets.length);
 		for (const target of targets) {
-			const name = `example:system@${target.name} (${target.source === "local" ? "Project" : "Global"})`;
+			const name = `example:system (${target.source === "local" ? "Project" : "Global"})`;
 			expect(output.some(line => line.includes(name) && line.includes("https://example.test"))).toBe(true);
 		}
 	});
@@ -98,7 +98,8 @@ describe("startup context guidance", () => {
 		expect(rows[2]).toContain(brand + teeRight);
 		expect(rows[3].match(new RegExp(RegExp.escape(brand + vertical), "g"))).toHaveLength(4);
 		expect(rows.at(-1)).toContain(brand + bottomLeft);
-		expect(rows[3]).toContain("example:system@demo");
+		expect(rows[3]).toContain("example:system (Project)");
+		expect(rows[3]).not.toContain("@demo");
 	});
 
 	it("displays full saved URLs and identifies unreadable profiles separately", () => {
@@ -144,7 +145,7 @@ describe("startup context guidance", () => {
 		const rows = { ...listing([staging], ["local"]), unreadablePaths: { local: "/project/.xcsh/contexts" } };
 		const output = lines(unselected, rows);
 		expect(output.join("\n")).toContain("/project/.xcsh/contexts");
-		expect(output.join("\n")).toContain("staging");
+		expect(output.join("\n")).toContain("example:system (Global)");
 		expect(output.slice(0, 2)).toEqual(["Inspect or choose a saved profile", "/context"]);
 		expect(lines(unselected, listing([], ["local", "global"]))).toContain("/context");
 	});

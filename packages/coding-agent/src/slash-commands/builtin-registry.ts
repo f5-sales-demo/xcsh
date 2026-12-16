@@ -41,7 +41,7 @@ import { reviewClipboardAction } from "../modes/utils/clipboard-action";
 import { personProfileService } from "../person-profile/service";
 import { resolveRemoteThreadId } from "../remote-control/thread-identity";
 import { createContextEnv } from "../services/context-env";
-import { ContextService, contextSelector, profileLocation } from "../services/xcsh-context";
+import { ContextService, contextSelectionCommands, profileLocation } from "../services/xcsh-context";
 import { handleFastCommand } from "./fast-command";
 import {
 	parseMarketplaceInstallArgs,
@@ -327,20 +327,18 @@ const shutdownHandler = async (
 
 function savedContextCompletions(prefix: string, cwd?: string, globalOnly = false): AutocompleteItem[] {
 	const lower = prefix.toLowerCase();
-	return (tryGetContextService()?.inspectChoices(cwd, globalOnly ? ["global"] : undefined).choices ?? []).flatMap(
-		({ target, context }) => {
-			if (!context) return [];
-			const label = contextSelector(context);
-			if (!label.toLowerCase().startsWith(lower)) return [];
-			return [
-				{
-					value: target.source === "local" ? `${label} --source local` : label,
-					label,
-					description: `${profileLocation(target.source)} · ${context.apiUrl}`,
-				},
-			];
-		},
-	);
+	const listing = tryGetContextService()?.inspectChoices(cwd, globalOnly ? ["global"] : undefined);
+	if (!listing) return [];
+	return contextSelectionCommands(listing).flatMap(({ scope, value, exactValue, context, target, needsId }) => {
+		if (!exactValue.toLowerCase().startsWith(lower)) return [];
+		return [
+			{
+				value: prefix.includes("@") ? exactValue : value,
+				label: scope,
+				description: `${profileLocation(target.source)} · ${context.apiUrl}${needsId ? ` · ${context.name.slice(0, 8)}` : ""}`,
+			},
+		];
+	});
 }
 
 const CONTEXT_SUBCOMMANDS: SubcommandDef[] = [

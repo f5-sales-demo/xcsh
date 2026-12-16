@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { resolveF5Environment } from "./effective-f5-config";
 import { type ConnectedAccountLookup, discoverConnectedAccount } from "./xcsh-connected-account";
 import type { DelegatedTenant } from "./xcsh-delegated-access";
-import { XCSH_API_TOKEN, XCSH_API_URL, XCSH_CONTEXT_NAME } from "./xcsh-env";
+import { contextScope, XCSH_API_TOKEN, XCSH_API_URL, XCSH_CONTEXT_NAME, XCSH_NAMESPACE } from "./xcsh-env";
 
 export interface ContextExecutionSnapshot {
 	readonly environment: Readonly<Record<string, string>>;
@@ -11,6 +11,15 @@ export interface ContextExecutionSnapshot {
 	readonly authority: "context" | "environment";
 	readonly scimBinding?: string;
 	readonly delegatedTenant?: DelegatedTenant;
+}
+
+export function contextExecutionScope(snapshot: ContextExecutionSnapshot | undefined): string | undefined {
+	if (snapshot?.authority !== "context") return undefined;
+	const env = snapshot.environment;
+	const apiUrl = env[XCSH_API_URL];
+	const defaultNamespace = env[XCSH_NAMESPACE];
+	if (!env[XCSH_CONTEXT_NAME] || !apiUrl || !URL.canParse(apiUrl) || defaultNamespace === undefined) return undefined;
+	return contextScope({ apiUrl, defaultNamespace, delegatedTenant: snapshot.delegatedTenant });
 }
 
 const execution = new AsyncLocalStorage<ContextExecutionSnapshot>();

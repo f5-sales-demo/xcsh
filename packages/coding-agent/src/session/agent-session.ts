@@ -26,6 +26,7 @@ import {
 	type ContextExecutionSnapshot,
 	captureContextExecution,
 	captureNextContextExecution,
+	contextExecutionScope,
 	currentContextExecution,
 	runWithContextExecution,
 } from "../services/context-execution";
@@ -3479,6 +3480,10 @@ export class AgentSession {
 	/** Public selection hint contains names only; snapshots stay private. */
 	get currentWorkContextName(): string | undefined {
 		return this.isStreaming || this.isRetrying ? this.#executionSnapshot?.environment.XCSH_CONTEXT_NAME : undefined;
+	}
+
+	get currentWorkContextScope(): string | undefined {
+		return this.isStreaming || this.isRetrying ? contextExecutionScope(this.#executionSnapshot) : undefined;
 	}
 
 	/** Current provider-owned message, used to hydrate clients that attach mid-stream. */

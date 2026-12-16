@@ -40,6 +40,7 @@ import {
 	validateDelegatedNamespaces,
 } from "./xcsh-delegated-access";
 import {
+	contextScope,
 	deriveTenantFromUrl,
 	normalizeApiUrl,
 	RESERVED_ENV_KEYS,
@@ -143,16 +144,36 @@ export interface XCSHContext {
 	};
 }
 
-export function contextScope(context: Pick<XCSHContext, "apiUrl" | "delegatedTenant" | "defaultNamespace">): string {
-	const operating = deriveTenantFromUrl(context.apiUrl) ?? new URL(context.apiUrl).hostname;
-	const components = context.delegatedTenant
-		? [context.delegatedTenant.routeName, operating, context.defaultNamespace]
-		: [operating, context.defaultNamespace];
-	return components.map(component => encodeURIComponent(component.toWellFormed())).join(":");
-}
+export { contextScope } from "./xcsh-env";
 
 export function contextSelector(context: XCSHContext): string {
 	return `${contextScope(context)}@${context.name}`;
+}
+
+/** Use the shortest command selector that still identifies the selected profile. */
+export function contextSelectionCommands({ choices, unreadable }: ContextChoiceListing) {
+	const counts = new Map<string, { local: number; global: number }>();
+	const available = choices.flatMap(({ context, target }) => {
+		if (!context) return [];
+		const scope = contextScope(context);
+		const count = counts.get(scope) ?? { local: 0, global: 0 };
+		count[target.source]++;
+		counts.set(scope, count);
+		return [{ context, target, scope, count }];
+	});
+	return available.map(({ context, target, scope, count }) => {
+		const sourceFlag = (count.local && count.global) || unreadable.length ? ` --source ${target.source}` : "";
+		const exact = contextSelector(context);
+		const needsId = count[target.source] > 1;
+		return {
+			context,
+			target,
+			scope,
+			value: `${needsId ? exact : scope}${sourceFlag}`,
+			exactValue: `${exact}${sourceFlag}`,
+			needsId,
+		};
+	});
 }
 
 function savedProfile(context: XCSHContext) {
@@ -756,8 +777,11 @@ export class ContextService {
 		);
 		if (matches.length > 1) {
 			throw new ContextError(
-				`Ambiguous context '${selector}'. Choose ${matches
-					.map(({ target, context }) => `${contextSelector(context!)} (${profileLocation(target.source)})`)
+				`Ambiguous context '${selector}'. Choose ${contextSelectionCommands({ choices: matches, unreadable: [] })
+					.map(
+						({ target, value, exactValue }) =>
+							`${selector.includes("@") ? exactValue : value} (${profileLocation(target.source)})`,
+					)
 					.join(", ")}.`,
 			);
 		}
@@ -943,10 +967,7 @@ export class ContextService {
 					localContext.name = this.#activeTarget.name;
 					this.#refreshApiClient(localContext);
 					this.#applyToSettings(localContext, true);
-					logger.debug("xcsh: using project context", {
-						name: localContext.name,
-						source: localResult.sourcePath,
-					});
+					logger.debug("xcsh: using project context", { scope: contextScope(localContext) });
 					// Run git-tracking safety check asynchronously
 					resolver
 						.checkGitTracking(localResult.sourcePath)
@@ -990,7 +1011,11 @@ export class ContextService {
 		try {
 			return await this.activate({ name: contextName, source: "global" }, undefined, cwd);
 		} catch (error) {
-			logger.warn("xcsh: saved context could not be restored", { id: contextName, error: String(error) });
+			const saved = this.#contextsCache.find(context => context.name === contextName);
+			logger.warn(
+				"xcsh: saved context could not be restored",
+				saved ? { scope: contextScope(saved), error: String(error) } : undefined,
+			);
 			this.clearRestoredContext(true);
 			return null;
 		}

@@ -4,7 +4,7 @@ import {
 	type ContextChoiceListing,
 	type ContextService,
 	type ContextStatus,
-	contextSelector,
+	contextScope,
 	profileDirectoryWarnings,
 	profileLocation,
 } from "../../services/xcsh-context";
@@ -36,7 +36,7 @@ export class ContextProfileList implements Component {
 				this.#warnings.push(`Could not read ${scope} profile “${target.name}”.${detail}`);
 				continue;
 			}
-			const name = `${contextSelector(context)} (${profileLocation(target.source)})`;
+			const name = `${contextScope(context)} (${profileLocation(target.source)})`;
 			this.#rows.push([
 				sanitizeStatusText(name),
 				context.apiUrl.replace(/[\u0000-\u001f\u007f-\u009f]/g, ""),
