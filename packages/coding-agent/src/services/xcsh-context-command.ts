@@ -1,16 +1,10 @@
 import * as fs from "node:fs";
-import {
-	getLocalXCSHActiveContextPath,
-	getLocalXCSHContextPath,
-	getLocalXCSHContextsDir,
-	getProjectDir,
-	isSafeContextName,
-	t,
-} from "@f5-sales-demo/pi-utils";
+import { getLocalXCSHActiveContextPath, getProjectDir, isContextId, t } from "@f5-sales-demo/pi-utils";
 import { type ContextProfileList, listContextProfiles } from "../modes/components/context-profile-list";
 import { initTheme, theme } from "../modes/theme/theme";
 import { expandTilde } from "../tools/path-utils";
-import { ContextError, ContextService } from "./xcsh-context";
+import { executeContextOperation } from "./context-operations";
+import { ContextError, ContextService, type ContextTarget, contextSelector } from "./xcsh-context";
 import {
 	AUTH_ENV_KEYS,
 	deriveTenantFromUrl,
@@ -45,6 +39,7 @@ export async function handleContextCommand(
 	command: { name: string; args: string; text: string },
 	ctx: CommandContext,
 	cwd = getProjectDir(),
+	target?: ContextTarget,
 ): Promise<void> {
 	const [sub, ...rest] = command.args.trim().split(/\s+/);
 	const arg = rest.join(" ");
@@ -64,19 +59,19 @@ export async function handleContextCommand(
 
 	switch (action) {
 		case "activate":
-			return handleActivate(ctx, service, arg);
+			return handleActivate(ctx, service, arg, cwd);
 		case "validate":
-			return handleValidate(ctx, service, arg);
+			return handleValidate(ctx, service, arg, cwd, target);
 		case "show":
-			return handleShow(ctx, service, arg);
+			return handleShow(ctx, service, arg, cwd, target);
 		case "status":
 			return handleStatus(ctx, service);
 		case "create":
-			return handleCreate(ctx, service, rest);
-		case "delete":
-			return handleDelete(ctx, service, rest);
+			return ctx.showError("Use /context create for the wizard or xcsh context create URL --token-stdin.");
 		case "rename":
-			return handleRename(ctx, service, rest);
+			return ctx.showError("Selectors are derived from saved settings. Use /context edit SELECTOR.");
+		case "delete":
+			return ctx.showError("Use /context delete SELECTOR --confirm.");
 		case "export":
 			return handleExport(ctx, service, rest);
 		case "import": {
@@ -91,13 +86,13 @@ export async function handleContextCommand(
 		case "namespace":
 			return handleNamespace(ctx, service, arg);
 		case "link":
-			return handleLink(ctx, service, arg);
+			return ctx.showError("Use /context link GLOBAL_SELECTOR.");
 		case "unlink":
-			return handleUnlink(ctx, service);
+			return handleUnlink(ctx, service, cwd);
 		case "env":
 			return handleEnvSubcommand(ctx, service, rest);
 		default:
-			ctx.showError("Use /context to choose a saved context or /context activate NAME to select it directly.");
+			ctx.showError("Use /context to choose a saved context or /context activate SELECTOR to select it directly.");
 	}
 }
 
@@ -106,33 +101,6 @@ function sanitize(value: string): string {
 	return value.replace(/[\x00-\x1f\x7f]/g, "");
 }
 
-/**
- * Atomic file write: write to a .tmp file then rename.
- * Ensures 0o600 permissions on the resulting file.
- */
-function atomicWriteLocal(filePath: string, content: string): void {
-	const tmpPath = `${filePath}.tmp`;
-	fs.writeFileSync(tmpPath, content, { mode: 0o600 });
-	fs.renameSync(tmpPath, filePath);
-	fs.chmodSync(filePath, 0o600);
-}
-
-/**
- * Split a positional+flag argument list into two groups.
- *
- * Only tokens that exactly match one of `knownFlags` are treated as flags;
- * everything else — including `--`-prefixed tokens that look flag-ish —
- * goes to positionals. This matters because context names allow leading
- * dashes (the name regex is `/^[a-zA-Z0-9_-]{1,64}$/`), so a user with a
- * context named `--prod` needs `splitArgs(["--prod"], new Set(["--include-token"]))`
- * to return `positionals=["--prod"], flags=new Set()` rather than silently
- * eating the name as an unrecognized flag.
- *
- * Callers list the flags they actually understand. Unknown `--`-prefixed
- * tokens that happen not to be valid context names are left in positionals
- * and surface downstream as "not found" errors rather than being silently
- * absorbed.
- */
 function splitArgs(args: string[], knownFlags: Set<string>): { positionals: string[]; flags: Set<string> } {
 	const positionals: string[] = [];
 	const flags = new Set<string>();
@@ -143,64 +111,25 @@ function splitArgs(args: string[], knownFlags: Set<string>): { positionals: stri
 	return { positionals, flags };
 }
 
-async function handleLink(ctx: CommandContext, service: ContextService, name: string): Promise<void> {
-	if (!name) {
-		ctx.showError("Usage: /context link <global-context-name>");
-		return;
+async function handleUnlink(ctx: CommandContext, service: ContextService, cwd: string): Promise<void> {
+	const name = service.readProjectActive(cwd);
+	if (!name) return ctx.showError("No active project link.");
+	if (!isContextId(name)) {
+		fs.unlinkSync(getLocalXCSHActiveContextPath(cwd));
+		return ctx.showStatus("Removed the invalid project selection.");
 	}
-	if (!isSafeContextName(name)) {
-		ctx.showError(
-			"Invalid context name. Names must be 1-64 characters using only letters, digits, hyphens, or underscores.",
-		);
-		return;
-	}
-	const contexts = await service.listContexts();
-	const exists = contexts.some(c => c.name === name);
-	if (!exists) {
-		ctx.showError(`Global context '${name}' not found. Run /context list to see available contexts.`);
-		return;
-	}
-	const localContextsDir = getLocalXCSHContextsDir(getProjectDir());
-	if (!fs.existsSync(localContextsDir)) {
-		fs.mkdirSync(localContextsDir, { recursive: true, mode: 0o700 });
-	}
-	const pointerPath = getLocalXCSHContextPath(name, getProjectDir());
-	atomicWriteLocal(pointerPath, JSON.stringify({ context: name }, null, 2));
-	const activeContextPath = getLocalXCSHActiveContextPath(getProjectDir());
-	atomicWriteLocal(activeContextPath, name);
-	ctx.showStatus(renderContextMessage(name, `Linked local context '${name}' → global context '${name}'.`), {
-		dim: false,
-	});
+	await executeContextOperation(service, { action: "unlink", target: { name, source: "local" } }, cwd);
+	ctx.showStatus("Removed the project link.");
 }
 
-async function handleUnlink(ctx: CommandContext, _service: ContextService): Promise<void> {
-	const activeContextPath = getLocalXCSHActiveContextPath(getProjectDir());
-	if (!fs.existsSync(activeContextPath)) {
-		ctx.showError("No local active context found. Run /context link <name> to create one.");
-		return;
-	}
-	const name = fs.readFileSync(activeContextPath, "utf-8").trim();
-	if (!isSafeContextName(name)) {
-		ctx.showError("Corrupt active_context file — invalid context name. Removing the file.");
-		fs.unlinkSync(activeContextPath);
-		return;
-	}
-	const pointerPath = getLocalXCSHContextPath(name, getProjectDir());
-	if (fs.existsSync(pointerPath)) {
-		fs.unlinkSync(pointerPath);
-	}
-	fs.unlinkSync(activeContextPath);
-	ctx.showStatus(renderContextMessage(name, `Unlinked local context '${name}'.`), { dim: false });
-}
-
-async function handleActivate(ctx: CommandContext, service: ContextService, name: string): Promise<void> {
+async function handleActivate(ctx: CommandContext, service: ContextService, name: string, cwd: string): Promise<void> {
 	if (!name) {
 		ctx.showError(t("context.activate.usage"));
 		return;
 	}
 	try {
-		if (name === "-") await service.activatePrevious();
-		else await service.activate(name);
+		if (name === "-") await service.activatePrevious(cwd);
+		else await service.activate(name, undefined, cwd);
 		ctx.statusLine?.invalidate();
 		ctx.updateEditorTopBorder?.();
 		ctx.ui?.requestRender();
@@ -213,17 +142,21 @@ async function handleActivate(ctx: CommandContext, service: ContextService, name
 	}
 }
 
-async function handleShow(ctx: CommandContext, service: ContextService, name?: string): Promise<void> {
-	const targetName = name || service.getStatus().activeContextName;
-	if (!targetName) {
-		ctx.showError(t("context.show.noActive"));
-		return;
-	}
-	const contexts = await service.listContexts();
-	const context = contexts.find(p => p.name === targetName);
-	if (!context) {
-		ctx.showError(t("context.show.notFound", { name: targetName }));
-		return;
+async function handleShow(
+	ctx: CommandContext,
+	service: ContextService,
+	name: string,
+	cwd: string,
+	selected?: ContextTarget,
+): Promise<void> {
+	let context: ReturnType<ContextService["resolveTarget"]>;
+	try {
+		const target = selected ?? (name ? service.selectTarget(name, cwd) : service.activeTarget);
+		if (!target) return ctx.showError(t("context.show.noActive"));
+		context = service.resolveTarget(target, cwd);
+	} catch (error) {
+		if (error instanceof ContextError) return ctx.showError(error.message);
+		throw error;
 	}
 
 	// Derive tenant from URL
@@ -312,24 +245,35 @@ async function handleShow(ctx: CommandContext, service: ContextService, name?: s
 		rows.push(...metaRows);
 	}
 
-	ctx.showStatus(renderXCSHTable(context.name, rows, { dividers }), { dim: false });
+	ctx.showStatus(renderXCSHTable(contextSelector(context), rows, { dividers }), { dim: false });
 }
 
-async function handleValidate(ctx: CommandContext, service: ContextService, name: string): Promise<void> {
-	if (!name) {
+async function handleValidate(
+	ctx: CommandContext,
+	service: ContextService,
+	name: string,
+	cwd: string,
+	target?: ContextTarget,
+): Promise<void> {
+	if (!name && !target) {
 		ctx.showError(t("context.validate.usage"));
 		return;
 	}
 	try {
-		const result = await service.validateContextByName(name);
-		const tenant = deriveTenantFromUrl(result.context.apiUrl) ?? "";
+		const context = service.resolveTarget(target ?? service.selectTarget(name, cwd), cwd);
+		const result = await service.validateToken({
+			apiUrl: context.apiUrl,
+			apiToken: context.apiToken,
+			delegatedTenant: context.delegatedTenant,
+		});
+		const tenant = deriveTenantFromUrl(context.apiUrl) ?? "";
 		const rows: TableRow[] = [
 			{ key: XCSH_TENANT, value: sanitize(tenant) },
-			{ key: XCSH_API_URL, value: sanitize(result.context.apiUrl) },
-			{ key: XCSH_API_TOKEN, value: service.maskToken(result.context.apiToken) },
+			{ key: XCSH_API_URL, value: sanitize(context.apiUrl) },
+			{ key: XCSH_API_TOKEN, value: service.maskToken(context.apiToken) },
 			{ key: "Status", value: formatAuthIndicator(result.status, result.latencyMs, result.errorClass) },
 		];
-		ctx.showStatus(renderXCSHTable(`${result.context.name} (validation only)`, rows), { dim: false });
+		ctx.showStatus(renderXCSHTable(`${contextSelector(context)} (validation only)`, rows), { dim: false });
 	} catch (err) {
 		ctx.showError(err instanceof ContextError ? err.message : String(err));
 	}
@@ -350,64 +294,7 @@ async function handleStatus(ctx: CommandContext, service: ContextService): Promi
 		{ key: "Namespace", value: status.activeContextNamespace ?? "(not set)" },
 		{ key: "Status", value: formatAuthIndicator(auth.status, auth.latencyMs, auth.errorClass) },
 	];
-	ctx.showStatus(renderXCSHTable(status.activeContextName ?? "status", rows), { dim: false });
-}
-
-async function handleCreate(ctx: CommandContext, service: ContextService, args: string[]): Promise<void> {
-	const [name, url, token, namespace] = args;
-	if (!name || !url || !token) {
-		ctx.showError(t("context.create.usage"));
-		return;
-	}
-	if (!/^[a-zA-Z0-9_-]{1,64}$/.test(name)) {
-		ctx.showError(t("context.create.invalidName"));
-		return;
-	}
-	try {
-		const parsed = new URL(url);
-		if (parsed.protocol !== "https:" || !parsed.hostname || parsed.hostname.includes(" ")) {
-			ctx.showError(t("context.create.invalidUrl"));
-			return;
-		}
-		const labels = parsed.hostname.replace(/\.$/, "").split(".");
-		if (labels.length < 2 || labels.some(l => l.length === 0)) {
-			ctx.showError(t("context.create.invalidUrl"));
-			return;
-		}
-	} catch {
-		ctx.showError(t("context.create.invalidUrl"));
-		return;
-	}
-	try {
-		await service.createContext({
-			name,
-			apiUrl: url,
-			apiToken: token,
-			defaultNamespace: namespace ?? "default",
-		});
-		ctx.showStatus(renderContextMessage(name, `Created. Use /context activate ${name} to switch to it.`), {
-			dim: false,
-		});
-	} catch (err) {
-		ctx.showError(err instanceof ContextError ? err.message : String(err));
-	}
-}
-
-async function handleRename(ctx: CommandContext, service: ContextService, args: string[]): Promise<void> {
-	const [oldName, newName] = args;
-	if (!oldName || !newName) {
-		ctx.showError(t("context.rename.usage"));
-		return;
-	}
-	try {
-		await service.renameContext(oldName, newName);
-		ctx.showStatus(renderContextMessage(newName, `Renamed from '${oldName}'.`), { dim: false });
-		ctx.statusLine?.invalidate();
-		ctx.updateEditorTopBorder?.();
-		ctx.ui?.requestRender();
-	} catch (err) {
-		ctx.showError(err instanceof ContextError ? err.message : String(err));
-	}
+	ctx.showStatus(renderXCSHTable(status.activeContextSelector ?? "status", rows), { dim: false });
 }
 
 const EXPORT_KNOWN_FLAGS = new Set(["--include-token"]);
@@ -421,7 +308,7 @@ async function handleExport(ctx: CommandContext, service: ContextService, args: 
 	const includeToken = flags.has("--include-token");
 	try {
 		const bundle = await service.exportContexts({
-			names: positionals.length === 1 ? [positionals[0]] : undefined,
+			names: positionals.length === 1 ? [service.selectTarget(positionals[0], undefined, "global").name] : undefined,
 			includeToken,
 		});
 		ctx.showStatus(JSON.stringify(bundle, null, 2));
@@ -504,36 +391,6 @@ async function handleImport(ctx: CommandContext, service: ContextService, rawArg
 			ctx.updateEditorTopBorder?.();
 			ctx.ui?.requestRender();
 		}
-	} catch (err) {
-		ctx.showError(err instanceof ContextError ? err.message : String(err));
-	}
-}
-
-async function handleDelete(ctx: CommandContext, service: ContextService, args: string[]): Promise<void> {
-	const name = args[0];
-	const confirmed = args.includes("--confirm");
-	if (!name) {
-		ctx.showError(t("context.delete.usage"));
-		return;
-	}
-	const status = service.getStatus();
-	if (name === status.activeContextName) {
-		ctx.showError(t("context.delete.cannotDeleteActive"));
-		return;
-	}
-	if (!confirmed) {
-		ctx.showStatus(
-			renderContextMessage(
-				name,
-				`This will permanently delete context '${name}' from ~/.config/xcsh/contexts/.\nRun /context delete ${name} --confirm to proceed.`,
-			),
-			{ dim: false },
-		);
-		return;
-	}
-	try {
-		await service.deleteContext(name);
-		ctx.showStatus(renderContextMessage(name, "Deleted."), { dim: false });
 	} catch (err) {
 		ctx.showError(err instanceof ContextError ? err.message : String(err));
 	}

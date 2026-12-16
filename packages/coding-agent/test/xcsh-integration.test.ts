@@ -6,6 +6,7 @@ import { Snowflake } from "@f5-sales-demo/pi-utils";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { _resetShellSessionsForTest, executeBash } from "../src/exec/bash-executor";
 import { ContextService } from "../src/services/xcsh-context";
+import { saveContextFixture } from "./context-fixture";
 import {
 	TEST_XCSH_NAMESPACE as TEST_NAMESPACE,
 	TEST_STAGING_NAMESPACE,
@@ -320,7 +321,7 @@ describe("xcsh authentication end-to-end integration", () => {
 
 	it("create then activate then verify credentials in bash subprocess", async () => {
 		const service = ContextService.init(xcshConfigDir);
-		await service.createContext({
+		await saveContextFixture(service, {
 			name: "created-prof",
 			apiUrl: TEST_URL,
 			apiToken: TEST_TOKEN,

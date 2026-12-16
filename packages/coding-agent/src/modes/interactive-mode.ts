@@ -275,7 +275,7 @@ export class InteractiveMode implements InteractiveModeContext {
 
 		this.hideThinkingBlock = settings.get("hideThinkingBlock");
 
-		const builtinCommands = getBuiltinSlashCommandDiscoveryCandidates();
+		const builtinCommands = getBuiltinSlashCommandDiscoveryCandidates(() => this.sessionManager.getCwd());
 		const builtinCommandNames = new Set(builtinCommands.map(c => c.name));
 		const extensionCommands: SlashCommandDiscoveryCandidate[] = (
 			this.session.extensionRunner?.getRegisteredCommandEntries(builtinCommandNames) ?? []

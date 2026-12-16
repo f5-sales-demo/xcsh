@@ -1,8 +1,10 @@
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
 export interface XCSHContextData {
+	id?: string;
 	name: string;
 	apiUrl: string;
 	apiToken: string;
@@ -39,7 +41,8 @@ export interface ContextOverrides {
 }
 
 export interface PointerContext {
-	context: string;
+	id: string;
+	profileId: string;
 	overrides?: ContextOverrides;
 }
 
@@ -79,7 +82,7 @@ export interface ResolverDeps {
 export function isPointerContext(data: unknown): data is PointerContext {
 	if (data === null || data === undefined || typeof data !== "object") return false;
 	const obj = data as Record<string, unknown>;
-	return typeof obj.context === "string" && !("apiUrl" in obj);
+	return isContextId(obj.id) && isContextId(obj.profileId) && !("apiUrl" in obj);
 }
 
 export function isInlineContext(data: unknown): boolean {
@@ -93,14 +96,14 @@ export function validateLocalContextFile(data: unknown): { valid: boolean; error
 		return { valid: false, error: "Context file must be a JSON object" };
 	}
 	const obj = data as Record<string, unknown>;
-	const hasContext = typeof obj.context === "string";
+	const hasContext = isContextId(obj.profileId);
 	const hasApiUrl = typeof obj.apiUrl === "string";
 
 	if (hasContext && hasApiUrl) {
-		return { valid: false, error: "Context file cannot have both 'context' (pointer) and 'apiUrl' (inline) fields" };
+		return { valid: false, error: "Context file cannot have both 'profileId' (link) and 'apiUrl' (inline) fields" };
 	}
 	if (!hasContext && !hasApiUrl) {
-		return { valid: false, error: "Context file must have either 'context' (pointer) or 'apiUrl' (inline) field" };
+		return { valid: false, error: "Context file must have either 'profileId' (link) or 'apiUrl' (inline) field" };
 	}
 	return { valid: true };
 }
@@ -134,42 +137,37 @@ export function mergePointerOverrides(base: XCSHContextData, overrides: ContextO
 	return merged;
 }
 
-/**
- * Subcommand names that must not be usable as context names — otherwise
- * `/context <name>` could not disambiguate a switch from a subcommand. Single
- * source of truth shared by both the resolver and the coding agent.
- */
-export const RESERVED_CONTEXT_NAMES = new Set([
-	"list",
-	"show",
-	"status",
-	"create",
-	"delete",
-	"rename",
-	"edit",
-	"manage",
-	"namespace",
-	"env",
-	"set",
-	"unset",
-	"add",
-	"remove",
-	"clear",
-	"activate",
-	"validate",
-	"export",
-	"import",
-	"wizard",
-	"help",
-	"link",
-	"unlink",
-]);
+export const SAVED_CONTEXT_VERSION = 3;
 
-const CONTEXT_NAME_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+export function newContextId(): string {
+	return randomUUID();
+}
 
-export function isSafeContextName(name: string): boolean {
-	if (!CONTEXT_NAME_RE.test(name)) return false;
-	return !RESERVED_CONTEXT_NAMES.has(name.toLowerCase());
+export function isContextId(value: unknown): value is string {
+	return (
+		typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value)
+	);
+}
+
+function isSavedProfile(data: Record<string, unknown>, id: string): boolean {
+	if (typeof data.apiUrl !== "string") return false;
+	let url: URL;
+	try {
+		url = new URL(data.apiUrl);
+	} catch {
+		return false;
+	}
+	return (
+		data.id === id &&
+		data.version === SAVED_CONTEXT_VERSION &&
+		url.protocol === "https:" &&
+		!url.username &&
+		!url.password &&
+		typeof data.apiToken === "string" &&
+		!!data.apiToken &&
+		typeof data.defaultNamespace === "string" &&
+		!("profileId" in data)
+	);
 }
 
 /**
@@ -254,23 +252,23 @@ export class ContextResolver {
 
 	/** Resolve an explicit identity without changing any saved active pointer. */
 	resolveTarget(target: { name: string; source: "local" | "global" }, cwd: string): ResolvedContext | null {
-		if (!isSafeContextName(target.name)) return null;
+		if (!isContextId(target.name)) return null;
 		const file =
 			target.source === "local"
 				? this.#paths.getLocalContextPath(target.name, cwd)
 				: this.#paths.getContextPath(target.name);
 		const data = this.#readJsonFile(file);
-		if (!data || !validateLocalContextFile(data).valid) return null;
+		if (!data || data.id !== target.name) return null;
 		const result =
 			isPointerContext(data) && target.source === "local"
 				? this.#resolvePointer(data, file)
-				: isInlineContext(data)
+				: isSavedProfile(data, target.name)
 					? this.#finalize(data as unknown as XCSHContextData, target.source, file)
 					: null;
 		if (!result || typeof result.context.apiToken !== "string") return null;
 		const { defaultNamespace = "default" } = result.context;
 		if (typeof defaultNamespace !== "string") return null;
-		return { ...result, context: { ...result.context, name: target.name, defaultNamespace } };
+		return { ...result, context: { ...result.context, id: target.name, name: target.name, defaultNamespace } };
 	}
 
 	findLocalContextsDir(cwd: string): string | null {
@@ -282,39 +280,11 @@ export class ContextResolver {
 		return this.#gitTracker(filePath);
 	}
 
-	#resolveFromDir(source: ContextSource, cwd: string): ResolvedContext | null {
-		const activeContextPath =
+	#resolveFromDir(source: "local" | "global", cwd: string): ResolvedContext | null {
+		const activePath =
 			source === "local" ? this.#paths.getLocalActiveContextPath(cwd) : this.#paths.getActiveContextPath();
-
-		const activeName = this.#readActivePointer(activeContextPath);
-		if (!activeName || !isSafeContextName(activeName)) return null;
-
-		const contextPath =
-			source === "local" ? this.#paths.getLocalContextPath(activeName, cwd) : this.#paths.getContextPath(activeName);
-
-		const data = this.#readJsonFile(contextPath);
-		if (!data) return null;
-
-		const validation = validateLocalContextFile(data);
-		if (!validation.valid) return null;
-
-		if (isPointerContext(data)) {
-			return this.#resolvePointer(data, contextPath);
-		}
-
-		if (isInlineContext(data)) {
-			const obj = data as Record<string, unknown>;
-			if (
-				typeof obj.name !== "string" ||
-				typeof obj.apiToken !== "string" ||
-				typeof obj.defaultNamespace !== "string"
-			) {
-				return null;
-			}
-			return this.#finalize(data as unknown as XCSHContextData, source, contextPath);
-		}
-
-		return null;
+		const name = this.#readActivePointer(activePath);
+		return name ? this.resolveTarget({ name, source }, cwd) : null;
 	}
 
 	#resolveGlobal(): ResolvedContext | null {
@@ -324,10 +294,10 @@ export class ContextResolver {
 	}
 
 	#resolvePointer(pointer: PointerContext, pointerPath: string): ResolvedContext | null {
-		if (!isSafeContextName(pointer.context)) return null;
-		const globalPath = this.#paths.getContextPath(pointer.context);
+		if (!isContextId(pointer.profileId)) return null;
+		const globalPath = this.#paths.getContextPath(pointer.profileId);
 		const globalData = this.#readJsonFile(globalPath);
-		if (!globalData) return null;
+		if (!globalData || !isSavedProfile(globalData, pointer.profileId)) return null;
 
 		let resolved = globalData as unknown as XCSHContextData;
 		if (pointer.overrides) {
@@ -359,7 +329,8 @@ export class ContextResolver {
 		if (!fs.existsSync(filePath)) return null;
 		try {
 			const raw = fs.readFileSync(filePath, "utf-8");
-			return JSON.parse(raw) as Record<string, unknown>;
+			const data: unknown = JSON.parse(raw);
+			return data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : null;
 		} catch {
 			return null;
 		}

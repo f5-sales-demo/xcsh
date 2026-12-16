@@ -6,9 +6,11 @@ import {
 	getLocalXCSHActiveContextPath,
 	getProjectDir,
 	getXCSHConfigDir,
-	isSafeContextName,
+	isContextId,
+	isPointerContext,
 	logger,
-	RESERVED_CONTEXT_NAMES,
+	newContextId,
+	SAVED_CONTEXT_VERSION,
 	xcshContextPaths,
 } from "@f5-sales-demo/pi-utils";
 import {
@@ -29,9 +31,7 @@ import {
 import { contextEnvironment, isF5ContextEnvKey, resolveF5Environment } from "./effective-f5-config";
 import { XCSHApiClient } from "./xcsh-api-client";
 import {
-	DELEGATED_PROFILE_VERSION,
 	type DelegatedTenant,
-	DIRECT_PROFILE_VERSION,
 	delegatedApiBase,
 	delegatedRestoreIdentity,
 	isDelegatedTenant,
@@ -58,6 +58,7 @@ import {
 } from "./xcsh-scim";
 
 export interface ContextTarget {
+	/** Immutable saved ID. Session records use the field name contextName. */
 	name: string;
 	source: "local" | "global";
 }
@@ -93,9 +94,9 @@ export function contextDirectoryLabel(unreadable: readonly ContextTarget["source
 	return unreadable[0] === "local" ? "project contexts" : "global contexts";
 }
 
-export const CURRENT_SCHEMA_VERSION = DELEGATED_PROFILE_VERSION;
+export const CURRENT_SCHEMA_VERSION = SAVED_CONTEXT_VERSION;
 
-export const CURRENT_EXPORT_VERSION = 1;
+export const CURRENT_EXPORT_VERSION = 2;
 
 export interface ExportBundle {
 	/** Export format version — distinct from per-context XCSHContext.version (schema version). */
@@ -104,7 +105,7 @@ export interface ExportBundle {
 	/** When true, importContexts rejects this bundle. */
 	tokensMasked: boolean;
 	/** Same shape as on-disk context JSON. Tokens masked iff tokensMasked=true. */
-	contexts: XCSHContext[];
+	contexts: ReturnType<typeof savedProfile>[];
 }
 
 export interface ImportResult {
@@ -138,6 +139,23 @@ export interface XCSHContext {
 		lastRotatedAt?: string;
 		rotateAfterDays?: number;
 	};
+}
+
+export function contextScope(context: Pick<XCSHContext, "apiUrl" | "delegatedTenant" | "defaultNamespace">): string {
+	const operating = deriveTenantFromUrl(context.apiUrl) ?? new URL(context.apiUrl).hostname;
+	const components = context.delegatedTenant
+		? [context.delegatedTenant.routeName, operating, context.defaultNamespace]
+		: [operating, context.defaultNamespace];
+	return components.map(component => encodeURIComponent(component.toWellFormed())).join(":");
+}
+
+export function contextSelector(context: XCSHContext): string {
+	return `${contextScope(context)}@${context.name}`;
+}
+
+function savedProfile(context: XCSHContext) {
+	const { name: id, ...fields } = context;
+	return { ...fields, id, version: CURRENT_SCHEMA_VERSION };
 }
 
 export function contextRestoreIdentity(context: XCSHContext): string {
@@ -202,6 +220,8 @@ export type TokenHealth = "ok" | "expiring" | "expired";
 
 export interface ContextStatus {
 	activeContextName: string | null;
+	activeContextSelector?: string;
+	activeContextScope?: string;
 	activeContextSource?: "local" | "global";
 	activationGeneration?: number;
 	/** Advances when the active profile or runtime namespace is reapplied. */
@@ -287,6 +307,7 @@ export class ContextService {
 	}
 
 	#configDir: string;
+	#activeContextSelector?: string;
 	#activeContext: XCSHContext | null = null;
 	#activeTarget: ContextTarget | null = null;
 	#activeContextCwd?: string;
@@ -591,7 +612,9 @@ export class ContextService {
 			throw new ContextError("Saved context changed. Select it again before using SCIM.");
 		const token = new ScimCredentialStore(this.#configDir).read(binding);
 		if (!token)
-			throw new ContextError("No SCIM credential for this context. Use `xcsh context scim NAME set --token-stdin`.");
+			throw new ContextError(
+				"No SCIM credential for this context. Use `xcsh context scim SELECTOR set --token-stdin`.",
+			);
 		return { origin: binding.origin, token };
 	}
 
@@ -632,8 +655,8 @@ export class ContextService {
 		}
 	}
 
-	async listChoices(cwd = getProjectDir()): Promise<ContextChoice[]> {
-		const { choices, unreadable } = this.inspectChoices(cwd);
+	async listChoices(cwd = getProjectDir(), sources?: readonly ContextTarget["source"][]): Promise<ContextChoice[]> {
+		const { choices, unreadable } = this.inspectChoices(cwd, sources);
 		if (unreadable.length > 0) {
 			throw new ContextError(`Cannot read ${contextDirectoryLabel(unreadable)}.`);
 		}
@@ -661,7 +684,14 @@ export class ContextService {
 			}
 			for (const file of files.filter(file => file.endsWith(".json")).sort()) {
 				const target = { name: file.slice(0, -5), source };
-				if (!isSafeContextName(target.name)) continue;
+				if (!isContextId(target.name)) {
+					choices.push({
+						target,
+						error: "Run the offline context converter to assign this profile an ID.",
+						file: path.join(dir, file),
+					});
+					continue;
+				}
 				try {
 					choices.push({ target, context: this.resolveTarget(target, cwd) });
 				} catch (error) {
@@ -674,6 +704,28 @@ export class ContextService {
 			}
 		}
 		return { choices, unreadable, ...(unreadable.length ? { unreadablePaths } : {}) };
+	}
+
+	/** Resolves a user-facing selector using only saved metadata in this project. */
+	selectTarget(selector: string, cwd = getProjectDir(), source?: ContextTarget["source"]): ContextTarget {
+		const listing = this.inspectChoices(cwd, source ? [source] : undefined);
+		if (listing.unreadable.length)
+			throw new ContextError(`Cannot read ${contextDirectoryLabel(listing.unreadable)}.`);
+		const matches = listing.choices.filter(
+			({ context }) =>
+				context &&
+				(selector.includes("@") ? contextSelector(context) === selector : contextScope(context) === selector),
+		);
+		if (matches.length > 1) {
+			throw new ContextError(
+				`Ambiguous context '${selector}'. Choose ${matches
+					.map(({ target, context }) => `${contextSelector(context!)} (${profileLocation(target.source)})`)
+					.join(", ")}.`,
+			);
+		}
+		if (!matches[0])
+			throw new ContextError(`Context '${selector}' not found. Run /context list to inspect available contexts.`);
+		return matches[0].target;
 	}
 
 	readProjectActive(cwd = getProjectDir()): string | null {
@@ -715,7 +767,9 @@ export class ContextService {
 		expected: string | null,
 		cwd = getProjectDir(),
 	): Promise<void> {
-		if (target.source !== "local") throw new ContextError("Pointers must be project-local.");
+		if (target.source !== "local" || !isPointerContext(pointer) || pointer.id !== target.name)
+			throw new ContextError("Invalid project link identity.");
+		this.resolveTarget({ name: pointer.profileId, source: "global" }, cwd);
 		const file = this.targetPath(target, cwd);
 		if ((fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null) !== expected)
 			throw new ContextError("Project pointer changed. Review it again.");
@@ -738,7 +792,6 @@ export class ContextService {
 		cwd = getProjectDir(),
 	): Promise<void> {
 		this.#validateContextName(target.name);
-		this.#assertNotReserved(target.name);
 		try {
 			const url = new URL(context.apiUrl);
 			if (url.protocol !== "https:" || url.username || url.password) throw new Error();
@@ -749,26 +802,16 @@ export class ContextService {
 		const current = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
 		if (current !== expected)
 			throw new ContextError("Saved context changed. Reopen the editor to review the current values.");
-		if (!this.#validateContextShape(context, target.name)) throw new ContextError("Invalid context configuration.");
-		this.#assertCompatibleVersion(context);
+		if (context.name !== target.name) throw new ContextError("Saved profile ID cannot change.");
+		const previous = current === null ? {} : JSON.parse(current);
+		const { name: _discardedName, ...preserved } = previous;
+		const payload = { ...preserved, ...savedProfile({ ...context, apiUrl: normalizeApiUrl(context.apiUrl) }) };
+		if (!this.#validateContextShape(payload, target.name)) throw new ContextError("Invalid context configuration.");
 		const previousScimBinding = current === null ? undefined : this.#inlineScimBinding(file, current);
 		fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
 		const tmp = `${file}.${process.pid}.tmp`;
 		try {
-			fs.writeFileSync(
-				tmp,
-				JSON.stringify(
-					{
-						...(current ? JSON.parse(current) : {}),
-						...context,
-						name: target.name,
-						apiUrl: normalizeApiUrl(context.apiUrl),
-					},
-					null,
-					2,
-				),
-				{ mode: 0o600, flag: "wx" },
-			);
+			fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), { mode: 0o600, flag: "wx" });
 			fs.renameSync(tmp, file);
 			fs.chmodSync(file, 0o600);
 			this.#retireScimBinding(previousScimBinding);
@@ -847,6 +890,7 @@ export class ContextService {
 				}
 				if (versionOk && localContext) {
 					this.#activeContext = localContext;
+					this.#activeContextSelector = contextSelector(localContext);
 					this.#activeTarget = { name: path.basename(localResult.sourcePath, ".json"), source: "local" };
 					this.#activeContextCwd = cwd;
 					localContext.name = this.#activeTarget.name;
@@ -892,30 +936,13 @@ export class ContextService {
 		// active_context pointer there is no global default to load.
 		if (!contextName) return null;
 
-		// Read the context JSON
-		const context = this.#readContext(contextName);
-		if (!context) {
-			return null;
-		}
-
-		// Gate: incompatible schema version — log warning and return null (don't crash startup)
 		try {
-			this.#assertCompatibleVersion(context);
-			await this.#verifyDelegatedActivation(context);
-		} catch (err) {
-			logger.warn("xcsh: context uses incompatible schema version, skipping", {
-				name: contextName,
-				error: String(err),
-			});
+			return await this.activate({ name: contextName, source: "global" }, undefined, cwd);
+		} catch (error) {
+			logger.warn("xcsh: saved context could not be restored", { id: contextName, error: String(error) });
+			this.clearRestoredContext(true);
 			return null;
 		}
-
-		this.#activeContext = context;
-		this.#activeTarget = { name: context.name, source: "global" };
-		this.#activeContextCwd = undefined;
-		this.#refreshApiClient(context);
-		this.#applyToSettings(context, true);
-		return context;
 	}
 
 	async #verifyDelegatedActivation(context: XCSHContext): Promise<void> {
@@ -929,11 +956,12 @@ export class ContextService {
 	}
 
 	/** In-memory approval fingerprint. Never expose this credential-derived digest to tools or logs. */
-	#activationRevision(context: XCSHContext): string {
+	#activationRevision(context: XCSHContext, credentialFile: string): string {
 		return createHash("sha256")
 			.update(
 				JSON.stringify({
 					context,
+					credentialFile,
 					epoch: this.#activationEpoch,
 					active: this.#activeContext,
 					env: Object.fromEntries(Object.entries(process.env).filter(([key]) => key.startsWith("XCSH_"))),
@@ -942,23 +970,27 @@ export class ContextService {
 			.digest("hex");
 	}
 
-	prepareActivation(name: string): {
+	prepareActivation(
+		selector: string,
+		cwd = getProjectDir(),
+		source?: ContextTarget["source"],
+	): {
+		target: ContextTarget;
 		name: string;
 		apiUrl: string;
 		namespace: string;
 		managedTenant?: string;
 		revision: string;
 	} {
-		this.#validateContextName(name);
-		const context = this.#readContext(name);
-		if (!context) throw new ContextError("Context not found. Use xcsh_context list or /context list.");
-		this.#assertCompatibleVersion(context);
+		const target = this.selectTarget(selector, cwd, source);
+		const { context, file } = this.#resolveSavedTarget(target, cwd);
 		return {
-			name: context.name,
+			target,
+			name: contextSelector(context),
 			apiUrl: context.apiUrl,
 			namespace: contextEnvironment(context)[XCSH_NAMESPACE],
 			managedTenant: context.delegatedTenant?.routeName,
-			revision: this.#activationRevision(context),
+			revision: this.#activationRevision(context, file),
 		};
 	}
 
@@ -970,7 +1002,7 @@ export class ContextService {
 		cwd = getProjectDir(),
 	): Promise<XCSHContext> {
 		const target: ContextTarget =
-			typeof nameOrTarget === "string" ? { name: nameOrTarget, source: "global" } : nameOrTarget;
+			typeof nameOrTarget === "string" ? this.selectTarget(nameOrTarget, cwd) : nameOrTarget;
 		const name = target.name;
 		// Self-heal: activate called before loadActive ever ran. Populate cache.
 		if (this.#contextsCache.length === 0) {
@@ -978,7 +1010,8 @@ export class ContextService {
 		}
 
 		this.#validateContextName(name);
-		let context = this.resolveTarget(target, cwd);
+		const saved = this.#resolveSavedTarget(target, cwd);
+		let { context } = saved;
 		if (!context) {
 			throw new ContextError(`Context '${name}' not found. Run \`/context list\` to see available contexts.`, name);
 		}
@@ -989,7 +1022,7 @@ export class ContextService {
 		// if the delegated identity required an asynchronous verification.
 		if (options && "revision" in options) {
 			options.beforeCommit();
-			if (options.revision !== this.#activationRevision(context)) {
+			if (options.revision !== this.#activationRevision(context, saved.file)) {
 				throw new ContextError("Context selection changed during approval. Inspect and retry the selection.");
 			}
 		} else if (options) {
@@ -1004,14 +1037,17 @@ export class ContextService {
 
 		if (context.delegatedTenant) {
 			const epoch = this.#activationEpoch;
-			const revision = this.#activationRevision(context);
+			const revision = this.#activationRevision(context, saved.file);
 			await this.#verifyDelegatedActivation(context);
-			if (epoch !== this.#activationEpoch || this.#activationRevision(this.resolveTarget(target, cwd)) !== revision)
+			const latest = this.#resolveSavedTarget(target, cwd);
+			if (epoch !== this.#activationEpoch || this.#activationRevision(latest.context, latest.file) !== revision)
 				throw new ContextError("Context selection changed during verification. Inspect and retry the selection.");
 			if (options && "revision" in options) options.beforeCommit();
 		}
 		const restore = options && "restore" in options ? options.restore : undefined;
-		if (restore?.namespace) context = { ...context, defaultNamespace: restore.namespace };
+		this.#activeContextSelector = contextSelector(context);
+		if (restore?.namespace !== undefined && restore.namespace !== null)
+			context = { ...context, defaultNamespace: restore.namespace };
 		if (this.#activeContext && (this.#activeContext.name !== name || this.#activeTarget?.source !== target.source)) {
 			this.#previousContextName = this.#activeContext.name;
 			this.#previousTarget = this.#activeTarget;
@@ -1035,6 +1071,7 @@ export class ContextService {
 		}
 		this.#requiresContextSelection = selectionUnavailable;
 		this.#activeContext = null;
+		this.#activeContextSelector = undefined;
 		this.#activeTarget = null;
 		this.#activeContextCwd = undefined;
 		this.#apiClient = null;
@@ -1057,9 +1094,13 @@ export class ContextService {
 
 	async activatePrevious(cwd = getProjectDir()): Promise<XCSHContext> {
 		if (!this.#previousContextName) {
-			throw new ContextError("No previous context. Switch contexts first with /context activate <name>.");
+			throw new ContextError("No previous context. Switch contexts first with /context activate SELECTOR.");
 		}
-		return this.activate(this.#previousTarget ?? this.#previousContextName, undefined, cwd);
+		return this.activate(
+			this.#previousTarget ?? { name: this.#previousContextName, source: "global" },
+			undefined,
+			cwd,
+		);
 	}
 
 	async listContexts(): Promise<XCSHContext[]> {
@@ -1089,33 +1130,15 @@ export class ContextService {
 		this.#contextsListed = true;
 	}
 
-	async createContext(context: Omit<XCSHContext, "metadata" | "version">): Promise<void> {
-		this.#validateContextName(context.name);
-		this.#assertNotReserved(context.name);
-		const contextPath = path.join(this.contextsDir, `${context.name}.json`);
-		if (fs.existsSync(contextPath)) {
-			throw new ContextError(`Context '${context.name}' already exists.`, context.name);
-		}
-		fs.mkdirSync(this.contextsDir, { recursive: true, mode: 0o700 });
-		fs.mkdirSync(this.#configDir, { recursive: true, mode: 0o700 });
-		const data: XCSHContext = {
-			...context,
-			// Store the endpoint as origin only; callers append `/api/...` paths.
-			apiUrl: normalizeApiUrl(context.apiUrl),
-			version: context.delegatedTenant ? CURRENT_SCHEMA_VERSION : DIRECT_PROFILE_VERSION,
-			metadata: { createdAt: new Date().toISOString() },
-		};
-		if (data.delegatedTenant && !this.#validateContextShape(data, data.name))
-			throw new ContextError("Invalid managed tenant binding.");
-		const filePayload = {
-			$schema:
-				"https://raw.githubusercontent.com/f5-sales-demo/xcsh/main/packages/coding-agent/src/config/context-schema.json",
-			...data,
-		} as Record<string, unknown>;
-		const tmpPath = `${contextPath}.tmp`;
-		fs.writeFileSync(tmpPath, JSON.stringify(filePayload, null, 2), { mode: 0o600 });
-		fs.renameSync(tmpPath, contextPath);
-		this.#contextsCache = [...this.#contextsCache, data].sort((a, b) => a.name.localeCompare(b.name));
+	async createContext(
+		context: Omit<XCSHContext, "metadata" | "version" | "name">,
+		source: ContextTarget["source"] = "global",
+		cwd = getProjectDir(),
+	): Promise<XCSHContext> {
+		const name = newContextId();
+		const target = { name, source };
+		await this.saveTarget(target, { ...context, name, metadata: { createdAt: new Date().toISOString() } }, null, cwd);
+		return this.resolveTarget(target, cwd);
 	}
 
 	async deleteContext(name: string): Promise<void> {
@@ -1193,7 +1216,7 @@ export class ContextService {
 			version: CURRENT_EXPORT_VERSION,
 			exportedAt: new Date().toISOString(),
 			tokensMasked: !opts.includeToken,
-			contexts: cloned,
+			contexts: cloned.map(context => savedProfile(context)),
 		};
 	}
 
@@ -1246,18 +1269,10 @@ export class ContextService {
 		for (let i = 0; i < rawContexts.length; i++) {
 			const raw = rawContexts[i];
 			const rawObj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-			const name = typeof rawObj.name === "string" ? rawObj.name : `<entry ${i}>`;
-			if (typeof rawObj.name !== "string" || !this.#isValidContextName(rawObj.name)) {
-				badNames.push(`${name} (invalid name)`);
-				continue;
-			}
-			if (RESERVED_CONTEXT_NAMES.has(rawObj.name.toLowerCase())) {
-				badNames.push(`${rawObj.name} (reserved subcommand name)`);
-				continue;
-			}
-			const shape = this.#validateContextShape(raw, rawObj.name);
+			const id = rawObj.id;
+			const shape = isContextId(id) ? this.#validateContextShape(raw, id) : null;
 			if (!shape) {
-				badNames.push(`${rawObj.name} (invalid shape)`);
+				badNames.push(`<entry ${i}> (invalid profile)`);
 				continue;
 			}
 			normalized.push(shape);
@@ -1266,29 +1281,7 @@ export class ContextService {
 			throw new ContextError(`Import bundle has ${badNames.length} invalid context(s): ${badNames.join(", ")}.`);
 		}
 
-		// 4.5. Per-context schema-version compatibility. The envelope version
-		// (step 2) is the bundle format; `context.version` is the per-context
-		// schema version. Without this check a bundle produced by a newer xcsh
-		// (version: 3) could otherwise pass shape checks and reach the write loop,
-		// leaving unusable contexts on disk that activate/loadActive reject.
-		// In the overwrite-active path that would mean the active context is
-		// silently bricked on the next startup. Reject upfront.
-		const incompatibleNames: string[] = [];
-		for (const p of normalized) {
-			if (p.version !== undefined && p.version > CURRENT_SCHEMA_VERSION) {
-				incompatibleNames.push(`${p.name} (v${p.version})`);
-			}
-		}
-		if (incompatibleNames.length > 0) {
-			throw new ContextError(
-				`Import bundle has ${incompatibleNames.length} context(s) with incompatible schema version (this xcsh supports v${CURRENT_SCHEMA_VERSION}): ${incompatibleNames.join(", ")}. Upgrade xcsh to import this bundle.`,
-			);
-		}
-
-		// 4.6. Intra-bundle duplicate-name rejection. A bundle listing the
-		// same name twice would silently clobber the first entry in the write
-		// loop and emit misleading duplicated names in `imported[]`. Reject
-		// before any write so the user can fix the malformed bundle.
+		// Reject repeated IDs before any writes.
 		const seen = new Set<string>();
 		const intraDuplicates = new Set<string>();
 		for (const p of normalized) {
@@ -1297,7 +1290,7 @@ export class ContextService {
 		}
 		if (intraDuplicates.size > 0) {
 			throw new ContextError(
-				`Import bundle contains duplicate context name(s): ${[...intraDuplicates].join(", ")}. Each name must appear at most once.`,
+				`Import bundle contains duplicate profile ID(s): ${[...intraDuplicates].join(", ")}. Each ID must appear at most once.`,
 			);
 		}
 
@@ -1332,10 +1325,10 @@ export class ContextService {
 				const oldBinding = wasExisting ? this.#inlineScimBinding(filePath) : undefined;
 				const payload: XCSHContext = {
 					...context,
-					version: context.version ?? DIRECT_PROFILE_VERSION,
+					version: CURRENT_SCHEMA_VERSION,
 					metadata: context.metadata ?? { createdAt: new Date().toISOString() },
 				};
-				this.#atomicWrite(filePath, JSON.stringify(payload, null, 2));
+				this.#atomicWrite(filePath, JSON.stringify(savedProfile(payload), null, 2));
 				if (oldBinding) replacedScimBindings.push(oldBinding);
 				imported.push(context.name);
 				if (wasExisting) overwritten.push(context.name);
@@ -1378,110 +1371,12 @@ export class ContextService {
 		// wrong token until the user restarts or re-activates manually.
 		const activeName = this.#activeContext?.name;
 		if (activeName && this.#activeTarget?.source !== "local" && overwritten.includes(activeName)) {
-			await this.activate(activeName);
+			await this.activate({ name: activeName, source: "global" });
 		}
 
 		return { imported, overwritten, skipped: [] };
 	}
 
-	/**
-	 * Rename a context. File is renamed first (atomic rename(2)); if the context
-	 * is active, active_context is then updated to point at the new name. If the
-	 * pointer update fails, the file rename is rolled back.
-	 *
-	 * Throws ContextError for invalid names, missing source, or a target name
-	 * that already exists. If the pointer-write rollback itself fails, logs a
-	 * warning and throws a ContextError documenting the inconsistent filesystem
-	 * state for manual recovery.
-	 *
-	 * Fires onContextChange listeners when the active context is renamed.
-	 *
-	 * Note: does not rewrite the JSON body's "name" field. #readContext treats
-	 * the filename as canonical identity, so the stale field is inert.
-	 */
-	async renameContext(oldName: string, newName: string): Promise<void> {
-		this.#validateContextName(oldName);
-		this.#validateContextName(newName);
-		this.#assertNotReserved(newName);
-
-		const oldPath = path.join(this.contextsDir, `${oldName}.json`);
-		const newPath = path.join(this.contextsDir, `${newName}.json`);
-
-		// Existence check fires BEFORE the identity short-circuit so
-		// `renameContext("ghost", "ghost")` returns the expected not-found error
-		// instead of a silent success that hides a typo.
-		if (!fs.existsSync(oldPath)) {
-			throw new ContextError(`Context '${oldName}' not found.`, oldName);
-		}
-		if (oldName === newName) return;
-		if (fs.existsSync(newPath)) {
-			throw new ContextError(`Context '${newName}' already exists.`, newName);
-		}
-
-		// Step 1: rename file (atomic rename(2) on the same filesystem)
-		this.#retireScimBinding(this.#inlineScimBinding(oldPath));
-		fs.renameSync(oldPath, newPath);
-
-		// Step 2: if renaming the active context, update the pointer. On failure
-		// we must roll back the file rename so the user sees a consistent state.
-		// Consult BOTH the hydrated in-memory state AND the on-disk pointer:
-		// A session may be contextless while the on-disk active_context file
-		// still names the context being renamed — and the next session relies on that
-		// pointer to restore the user's active selection.
-		const onDiskActiveName = this.#readActiveContextName();
-		const wasActive = this.#activeContext?.name === oldName || onDiskActiveName === oldName;
-		if (wasActive) {
-			try {
-				this.#atomicWrite(this.activeContextPath, newName);
-			} catch (err) {
-				// Rollback. Inner try wraps ONLY the rename-back call so the
-				// rollback-succeeded / rollback-failed paths are clearly separated.
-				try {
-					fs.renameSync(newPath, oldPath);
-				} catch (rollbackErr) {
-					logger.warn("xcsh context rename rollback failed — manual recovery required", {
-						oldName,
-						newName,
-						originalError: String(err),
-						rollbackError: String(rollbackErr),
-					});
-					throw new ContextError(
-						`Rename failed and rollback failed. Filesystem state: contexts/${newName}.json exists, active_context still points at '${oldName}'. Manually rename contexts/${newName}.json back to contexts/${oldName}.json, or update active_context to '${newName}'. Original error: ${err instanceof Error ? err.message : String(err)}. Rollback error: ${String(rollbackErr)}`,
-						oldName,
-					);
-				}
-				// Rollback succeeded — throw the user-friendly error.
-				throw new ContextError(
-					`Failed to update active context pointer: ${err instanceof Error ? err.message : String(err)}. Context was not renamed.`,
-					oldName,
-				);
-			}
-		}
-
-		// Step 3: update cache + active-context pointer in memory.
-		// Private-static listener access uses the same idiom as #applyToSettings
-		// (the loop `for (const cb of ContextService.#onContextChangeListeners)`
-		// already appears in that method) — direct `ContextService.#name` access
-		// from inside the class body.
-		this.#contextsCache = this.#contextsCache
-			.map(p => (p.name === oldName ? { ...p, name: newName } : p))
-			.sort((a, b) => a.name.localeCompare(b.name));
-		if (this.#previousContextName === oldName) {
-			this.#previousContextName = newName;
-			if (this.#previousTarget?.source === "global" && this.#previousTarget.name === oldName)
-				this.#previousTarget = { name: newName, source: "global" };
-		}
-		if (wasActive && this.#activeContext && this.#activeTarget?.source !== "local") {
-			this.#activeTarget = { name: newName, source: "global" };
-			this.#activeContext = { ...this.#activeContext, name: newName };
-			for (const cb of ContextService.#onContextChangeListeners) {
-				cb(this.#activeContext);
-			}
-		}
-	}
-
-	/** Add or update environment variables on a context. Keys matching secret
-	 *  naming patterns are automatically added to sensitiveKeys. */
 	async setEnvVars(name: string, vars: Record<string, string>): Promise<{ sensitive: string[] }> {
 		this.#validateContextName(name);
 		const context = this.#readContext(name);
@@ -1514,7 +1409,7 @@ export class ContextService {
 		};
 		const contextPath = path.join(this.contextsDir, `${name}.json`);
 		const previousScimBinding = this.#inlineScimBinding(contextPath);
-		this.#atomicWrite(contextPath, JSON.stringify(updated, null, 2));
+		this.#atomicWrite(contextPath, JSON.stringify(savedProfile(updated), null, 2));
 		this.#retireScimBinding(previousScimBinding);
 		this.#contextsCache = this.#contextsCache.map(p => (p.name === name ? updated : p));
 
@@ -1554,7 +1449,7 @@ export class ContextService {
 		};
 		const contextPath = path.join(this.contextsDir, `${name}.json`);
 		const previousScimBinding = this.#inlineScimBinding(contextPath);
-		this.#atomicWrite(contextPath, JSON.stringify(updated, null, 2));
+		this.#atomicWrite(contextPath, JSON.stringify(savedProfile(updated), null, 2));
 		this.#retireScimBinding(previousScimBinding);
 		this.#contextsCache = this.#contextsCache.map(p => (p.name === name ? updated : p));
 
@@ -1683,7 +1578,7 @@ export class ContextService {
 
 	setNamespace(namespace: string): void {
 		if (!this.#activeContext) {
-			throw new ContextError("No active context. Run `/context activate <name>` to select one.");
+			throw new ContextError("No active context. Run `/context activate SELECTOR` to select one.");
 		}
 		if (this.#activeContext.defaultNamespace === namespace) return;
 		this.#activeContext = { ...this.#activeContext, defaultNamespace: namespace };
@@ -1724,12 +1619,15 @@ export class ContextService {
 			contextRevision: this.#contextRevision,
 			activeContextUrl: this.#activeContext?.apiUrl ?? url,
 			activeContextTenant: tenant,
-			...(this.#activeContext?.delegatedTenant
-				? {
-						activeManagedTenant: this.#activeContext.delegatedTenant.routeName,
-						activeContextRestoreIdentity: contextRestoreIdentity(this.#activeContext),
-					}
-				: {}),
+			activeContextSelector: this.#activeContextSelector,
+			activeContextScope: this.#activeContext
+				? contextScope({
+						...this.#activeContext,
+						defaultNamespace: environment[XCSH_NAMESPACE] ?? this.#activeContext.defaultNamespace,
+					})
+				: undefined,
+			activeManagedTenant: this.#activeContext?.delegatedTenant?.routeName,
+			activeContextRestoreIdentity: this.#activeContext ? contextRestoreIdentity(this.#activeContext) : undefined,
 			activeContextNamespace: environment[XCSH_NAMESPACE] ?? null,
 			credentialSource,
 			authStatus: this.#authStatus,
@@ -1824,22 +1722,13 @@ export class ContextService {
 	}
 
 	#isValidContextName(name: string): boolean {
-		return /^[a-zA-Z0-9_-]{1,64}$/.test(name);
+		return isContextId(name);
 	}
 
 	#validateContextName(name: string): void {
 		if (!this.#isValidContextName(name)) {
 			throw new ContextError(
-				`Invalid context name: '${name}'. Names must be alphanumeric with dashes/underscores, max 64 chars.`,
-				name,
-			);
-		}
-	}
-
-	#assertNotReserved(name: string): void {
-		if (RESERVED_CONTEXT_NAMES.has(name.toLowerCase())) {
-			throw new ContextError(
-				`Context name '${name}' conflicts with a /context subcommand. Choose a different name.`,
+				`Invalid saved context ID. Run the offline context converter for older profiles.`,
 				name,
 			);
 		}
@@ -1860,7 +1749,7 @@ export class ContextService {
 			const name = fs.readFileSync(this.activeContextPath, "utf-8").trim();
 			if (!name) return null;
 			// Validate to prevent path traversal from crafted active_context files
-			if (!/^[a-zA-Z0-9_-]{1,64}$/.test(name)) {
+			if (!isContextId(name)) {
 				logger.warn("xcsh active_context contains invalid name", { name });
 				return null;
 			}
@@ -1888,6 +1777,7 @@ export class ContextService {
 			return null;
 		}
 		const parsed = obj as Record<string, unknown>;
+		if (parsed.version !== CURRENT_SCHEMA_VERSION || parsed.id !== canonicalName) return null;
 
 		if (
 			!parsed.apiUrl ||
@@ -1912,7 +1802,7 @@ export class ContextService {
 			} catch {
 				return null;
 			}
-		} else if (parsed.version === DELEGATED_PROFILE_VERSION) return null;
+		}
 
 		let env: Record<string, string> | undefined;
 		if (parsed.env && typeof parsed.env === "object" && !Array.isArray(parsed.env)) {
@@ -2011,7 +1901,7 @@ export class ContextService {
 			}
 			const content = fs.readFileSync(filePath, "utf-8");
 			const parsed = JSON.parse(content);
-			const context = this.#validateContextShape(parsed, name);
+			const context = parsed?.id === name ? this.#validateContextShape(parsed, name) : null;
 			// Heal pre-existing files whose apiUrl carries a path/query/trailing slash.
 			if (context && typeof context.apiUrl === "string") {
 				return { ...context, apiUrl: normalizeApiUrl(context.apiUrl) };

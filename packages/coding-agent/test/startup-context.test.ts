@@ -67,7 +67,7 @@ function lines(
 		.map(line => Bun.stripANSI(line).trim());
 }
 
-const choose = ["Apply or create a new authentication profile", "/context <context-name>"];
+const choose = ["Apply or create a new authentication profile", "/context activate <selector>"];
 const setup = ["Create an XC tenant authentication profile", "/context wizard"];
 
 describe("startup context guidance", () => {
@@ -144,7 +144,7 @@ describe("startup context guidance", () => {
 			const output = lines(unselected, listing(targets), { environment });
 			expect(output[0]).toBe(diagnostic);
 			expect(output.join("\n")).not.toContain("fixture");
-			expect(output).toContain(targets.length ? "/context <context-name>" : "/context wizard");
+			expect(output).toContain(targets.length ? "/context activate <selector>" : "/context wizard");
 		}
 	});
 

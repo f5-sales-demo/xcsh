@@ -7,7 +7,15 @@ import os
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
-from .common import API_PATH, Json, fail, write_json
+from .common import (
+    API_PATH,
+    CONTEXT_A,
+    CONTEXT_IDS,
+    PROJECT_CONTEXT_ID,
+    Json,
+    fail,
+    write_json,
+)
 
 if TYPE_CHECKING:
     import pathlib
@@ -91,7 +99,8 @@ def save_contexts(contexts: pathlib.Path, cwd: pathlib.Path, fixture: Fixture) -
         else ("context-a", "context-b")
     ):
         values: Json = {
-            "name": name,
+            "id": CONTEXT_IDS[name],
+            "version": 3,
             "apiUrl": fixture.urls[name],
             "apiToken": fixture.state.tokens[name],
             "defaultNamespace": "example-old" if name == "context-a" else "example-b",
@@ -100,12 +109,15 @@ def save_contexts(contexts: pathlib.Path, cwd: pathlib.Path, fixture: Fixture) -
             values["env"] = {"XCSH_REGION": "region-a"}
         if fixture.scenario == "missing-token" and name == "context-b":
             values.pop("apiToken")
-        write_json(contexts / (name + ".json"), values)
+        write_json(contexts / (CONTEXT_IDS[name] + ".json"), values)
     if fixture.scenario == "automatic-startup":
         local_contexts = cwd / ".xcsh/contexts"
         local_contexts.mkdir(parents=True, mode=0o700)
-        write_json(local_contexts / "context-a.json", {"context": "context-a"})
-        (local_contexts / "active_context").write_text("context-a")
+        write_json(
+            local_contexts / (PROJECT_CONTEXT_ID + ".json"),
+            {"id": PROJECT_CONTEXT_ID, "profileId": CONTEXT_IDS["context-a"]},
+        )
+        (local_contexts / "active_context").write_text(PROJECT_CONTEXT_ID)
 
 
 def make_profile(
@@ -145,7 +157,7 @@ def make_profile(
         not fixture.scenario.startswith("environment")
         and fixture.scenario != "no-context"
     ):
-        pointer.write_text("context-a")
+        pointer.write_text(CONTEXT_IDS["context-a"])
     env = {
         "PATH": str(profile / "bin") + ":" + os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": str(profile),
@@ -178,7 +190,7 @@ def make_profile(
         if fixture.scenario == "environment-missing-token":
             env.pop("XCSH_API_TOKEN")
         if fixture.scenario == "environment-name-guard":
-            env["XCSH_CONTEXT_NAME"] = "context-a"
+            env["XCSH_CONTEXT_NAME"] = CONTEXT_IDS["context-a"]
     elif fixture.scenario == "no-context":
         env = {k: v for k, v in env.items() if not k.startswith("XCSH_")}
     sentinel = profile / "bin/rg"
@@ -203,7 +215,7 @@ def make_profile(
         str(profile / "sessions"),
     ]
     if pointer.exists() and fixture.scenario != "automatic-startup":
-        args += ["--context", "context-a"]
+        args += ["--context", CONTEXT_A]
     if backend == "deterministic":
         env["ANTHROPIC_API_KEY"] = "synthetic-provider-key"
         write_json(
@@ -337,7 +349,7 @@ def expected_for(scenario: str, fixture: Fixture) -> Json:
             grepPath="search.txt",
         )
     if scenario == "environment-name-guard":
-        expected["guard"] = "context-a"
+        expected["guard"] = CONTEXT_IDS["context-a"]
     expected["plugin"] = scenario.startswith("plugin-")
     expected["bang"] = scenario in ("cached-shell", "override")
     if scenario == "missing-token":

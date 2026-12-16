@@ -10,20 +10,22 @@ A context chooses the tenant endpoint and API credential. A namespace chooses th
 
 ## How do I prevent a scope mistake?
 
-Run `/context` to open the picker. Type to search names, endpoints, namespaces or storage sources. Use Up/Down and Page Up/Page Down to move, then Enter to select. The active context receives initial focus. Local and global contexts with the same name remain separate choices.
+Run `/context` to open the picker. Type to search selectors, endpoints, namespaces or storage sources. Use Up/Down and Page Up/Page Down to move, then Enter to select. The active context receives initial focus. Project and global profiles appear with their storage sources.
 
 Selection applies immediately to future turns.
 `Checking` means authentication is still running; `Connected` confirms it succeeded. A failed check retains the selection and offers recovery through context actions. Running work, retries and descendant jobs retain the context captured when their turn began. When a selection differs from running work, xcsh displays `Current work: A · Next turn: B`.
 
-Use Ctrl+O for details, validation, editing, namespace, rename, deletion, environment and project-link actions.
+Use Ctrl+O for details, validation, editing, namespace, deletion, environment and project-link actions.
 Customize this binding as `app.context.actions` in keybindings. Escape returns one level; at the root it closes the picker.
-`/context list` is an explicit read-only report. `/context show NAME` displays saved details without contacting the tenant; `/context validate NAME` checks credentials separately.
+`/context list` is an explicit read-only report. `/context show SELECTOR` displays saved details without contacting the tenant; `/context validate SELECTOR` checks credentials separately.
 
-An explicit `/context activate NAME`, `/context NAME` or `/context -` switches immediately. Unqualified names select global contexts. To select a local inline context or project pointer, use its local picker row.
+Type `/context ` and press Tab to see subcommands and profiles. Completing a profile inserts `activate SELECTOR`. The same profiles are available after `/context activate `. Use `/context activate -` to return to the previous selection.
+
+A direct scope has the form `<XC_TENANT>:<XC_NAMESPACE>`. A managed scope has the form `<MANAGED_TENANT>:<OPERATING_TENANT>:<XC_NAMESPACE>`. The canonical selector appends `@<PROFILE_ID>` to the saved scope. You can omit the suffix when exactly one visible profile matches the scope. Use `--source local` or `--source global` to limit the search.
 
 ## Create or edit a context
 
-Run `/context wizard` or choose Create context. Enter the operating tenant's HTTPS URL, masked API token and context name. Failed credential validation offers retry or correction while retaining other draft values.
+Run `/context wizard` or choose Create context. Enter the operating tenant's HTTPS API URL and masked API token. Failed credential validation offers retry or correction while retaining other draft values.
 
 If Delegated Access discovery finds managed tenants, the wizard highlights **Use operating tenant**.
 Select **Choose managed tenant** to search and select a managed tenant.
@@ -50,17 +52,17 @@ flowchart TD
 
 The review starts on Cancel and offers Save and activate or Save only. No file is written when a draft or review is cancelled. Save only leaves the context inactive. If saving succeeds but activation fails, retry completes activation without rewriting the saved file.
 
-Run `/context edit NAME` or select Edit in context actions. Saved values are prefilled.
+Run `/context edit SELECTOR` or select Edit in context actions. Saved values are prefilled.
 Leave token input empty to keep the saved token or enter a replacement.
 An existing managed profile keeps its tenant when the credentials stay the same.
-If you change the operating tenant URL or token, select and verify a managed tenant again before saving.
-Editing preserves metadata, environment, knowledge sources and skill configuration. Renaming has a separate action.
+If you change the operating tenant URL or token, the wizard verifies the tenant you choose with the new credentials.
+Editing preserves the ID, metadata, environment, knowledge sources and skill configuration. Changes to saved scope update the selector. A credential replacement preserves the selector when the scope stays the same.
 
 ## Where is context data stored?
 
 Global files live under `~/.config/xcsh/contexts/`, or `$XDG_CONFIG_HOME/xcsh/contexts/`. Project files live under `.xcsh/contexts/`. Keep credential-bearing files out of Git and shared transcripts.
 
-A project pointer links a local name to a global context. Its namespace and environment overrides remain in the project. URL or token editing opens the linked global context and identifies that scope. Inline local contexts remain local.
+A project link has its own generated ID and points to a global profile by ID. Its namespace and environment overrides remain in the project. URL or token editing opens the linked global context and identifies that scope. Inline local contexts remain local.
 
 `/context namespace` opens the session namespace selector with manual entry. `/context namespace NAME` applies a runtime
 override. Future work uses the selected namespace immediately, including the editor border and context status. Saved
@@ -75,41 +77,47 @@ environment. Locale, browser configuration and plugin timeouts retain their exis
 
 ## Automate management
 
-`xcsh context` runs without menus or model inference. Bare invocation lists saved contexts. Use `--json` for structured output. Management commands require explicit names; `--source global` is the default, and `--source local` selects project storage.
+`xcsh context` runs without menus or model inference. Bare invocation lists saved contexts. Use `--json` for structured output. Management commands take selectors. Use `--source` to limit selection to project or global storage.
 
 ```sh
 xcsh context list --json
-xcsh context show demo --source global --json
-xcsh context validate demo --json
-xcsh context create demo https://tenant.example.test --token-stdin < token.txt
-xcsh context edit demo --namespace app
-xcsh context edit demo --token-stdin < replacement-token.txt
-xcsh context rename demo demonstration
-xcsh context delete demonstration --confirm
-xcsh context link project-demo demo --source local
-xcsh context unlink project-demo --source local
-xcsh context env demo set XCSH_REGION=example
-xcsh context env demo unset XCSH_REGION
+xcsh context create https://example-corp.example.test --token-stdin < token.txt
+xcsh context create https://example-corp.example.test --managed-tenant MANAGED_TENANT_ID --token-stdin < token.txt
+xcsh context show example-corp:default --source global --json
+xcsh context validate example-corp:default --json
+xcsh context edit example-corp:default --namespace demo-app
+xcsh context edit example-corp:demo-app --token-stdin < replacement-token.txt
+xcsh context link example-corp:demo-app
+xcsh context unlink example-corp:demo-app --source local
+xcsh context env example-corp:demo-app set XCSH_REGION=example
+xcsh context env example-corp:demo-app unset XCSH_REGION
 xcsh context import bundle.json --overwrite --json
 xcsh context import - --json < bundle.json
-xcsh context export demo > masked-bundle.json
+xcsh context export example-corp:demo-app > masked-bundle.json
+xcsh context delete example-corp:demo-app --confirm
 ```
 
-Ordinary output masks credentials and sensitive environment values. Export emits the global bundle directly and masks tokens by default. An importable secret-bearing export requires explicit `--include-token`; protect that file privately. Imports preserve the existing bundle version, overwrite and masking rules.
+Ordinary output masks credentials and sensitive environment values. Export emits the global bundle directly and masks tokens by default. An importable secret-bearing export requires explicit `--include-token`; protect that file privately. The bundle records profile IDs. Import requires `--overwrite` when an ID already exists.
 
 Usage errors exit 2, execution or authentication failures exit 1, and success exits 0. CLI commands never prompt for confirmation. Deletion requires `--confirm`.
 
 Session selection is explicit at launch:
 
 ```sh
-xcsh --context demo
-xcsh --context project-demo --context-source local
+xcsh --context example-corp:demo-app --context-source global
+xcsh --context example-corp:demo-app --context-source local
 ```
 
 There is no persistent global switch command. For scripted resource operations, pass an explicit namespace rather than relying on ambient session state.
 
-For SCIM reads, pipe the dedicated Bearer token from your secret manager to `xcsh context scim NAME set --token-stdin`. For project contexts and pointers, add `--source local`. A pointer uses the credential of the global context it resolves to.
+For SCIM reads, pipe the dedicated Bearer token from your secret manager to `xcsh context scim SELECTOR set --token-stdin`. For project contexts and pointers, add `--source local`. A pointer uses the credential of the global context it resolves to.
 
-Run `xcsh context scim NAME validate` to check the credential with a one-item Users request. The command reports the HTTP status without displaying the response body. Run `xcsh context scim NAME remove` to remove the credential.
+Run `xcsh context scim SELECTOR validate` to check the credential with a one-item Users request. The command reports the HTTP status without displaying the response body. Run `xcsh context scim SELECTOR remove` to remove the credential.
 
-In an xcsh session, explicitly request a SCIM v2 read. The `xcsh_api` tool uses `auth: "scim"` for a single GET on the saved HTTPS tenant. Standard context validation and inventory use the standard API token. SCIM tokens are stored separately from context files and exports. Renaming, deleting, or replacing the saved context invalidates its SCIM binding.
+In an xcsh session, explicitly request a SCIM v2 read. The `xcsh_api` tool uses `auth: "scim"` for a single GET on the saved HTTPS tenant. Standard context validation and inventory use the standard API token. SCIM tokens are stored separately from context files and exports. Deleting or replacing the saved context invalidates its SCIM binding.
+
+## Convert saved profiles from an older xcsh
+
+From the xcsh source checkout, run `bun packages/coding-agent/scripts/migrate-context-ids.ts` to preview the offline conversion. It discovers project stores from session headers and directory bindings. Pass `--project PATH` for additional project roots and `--session PATH` for additional session files or directories. Use `--config PATH`, `--db PATH`, and `--sessions-root PATH` when working with isolated fixture stores.
+
+Stop xcsh processes using those stores before adding `--apply`. Rerun the preview to check for remaining conversions, then verify profile selection and session resume. Stale bindings reopen the picker for explicit selection. The private journal supports a repeat `--apply` after interruption and `--rollback` before the converted stores receive further edits. After acceptance, run `--finalize` to remove the journal.

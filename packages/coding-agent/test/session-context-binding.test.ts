@@ -9,6 +9,7 @@ import {
 	shouldRunSessionContextBootstrap,
 } from "../src/services/session-context-binding";
 import { ContextService } from "../src/services/xcsh-context";
+import { fixtureContextId, saveContextFixture } from "./context-fixture";
 
 describe("resolveAutoBind — cli", () => {
 	test("folder-linked context wins", () => {
@@ -123,7 +124,7 @@ describe("activateTenantContext", () => {
 
 	test("activates the context whose apiUrl matches the tenant key", async () => {
 		// Create a stored context for tenant "example-corp" on production.
-		await ContextService.instance.createContext({
+		await saveContextFixture(ContextService.instance, {
 			name: "example-corp-prod",
 			apiUrl: "https://example-corp.console.ves.volterra.io/api",
 			apiToken: "t",
@@ -131,7 +132,7 @@ describe("activateTenantContext", () => {
 		});
 		const activated = await activateTenantContext("example-corp|production");
 		expect(activated).toBe(true);
-		expect(ContextService.instance.getStatus().activeContextName).toBe("example-corp-prod");
+		expect(ContextService.instance.getStatus().activeContextName).toBe(fixtureContextId("example-corp-prod"));
 	});
 
 	test("returns false and leaves unbound when no context matches", async () => {

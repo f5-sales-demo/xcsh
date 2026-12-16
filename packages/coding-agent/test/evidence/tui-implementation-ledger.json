@@ -1606,50 +1606,6 @@
     },
     {
       "surface": {
-        "id": "/context rename",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/context"
-      },
-      "status": "in-progress",
-      "adapter": "Source-aware ContextPicker and single-review ContextAddWizard; shared context operations and per-turn execution snapshots",
-      "reviewPolicy": "Selection and runtime namespace are immediate. Saved mutations require one Cancel-first review; draft cancellation writes nothing.",
-      "states": [
-        "list",
-        "details",
-        "validation",
-        "wizard",
-        "review",
-        "cancelled",
-        "stale-review",
-        "saving",
-        "partial-failure",
-        "unresolved-only-retry",
-        "success",
-        "failure",
-        "empty",
-        "reopen"
-      ],
-      "tests": [
-        "test/context-add-wizard.test.ts",
-        "test/modes/controllers/context-command-controller-review.test.ts",
-        "test/xcsh-context-command.test.ts",
-        "test/xcsh-context-service.test.ts",
-        "scripts/terminal-uat-walkthrough.ts --connections-fixture",
-        "scripts/terminal-uat-matrix.ts --connections-fixture"
-      ],
-      "persistence": [
-        "test/evidence/terminal-connections-final-v1/matrix.json · 16/16 isolated storage/process/loopback receipts prove cancellation, successful writes, stale-target preservation, saved-vs-runtime boundaries, and independent reopen"
-      ],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
-      "notes": [
-        "Issue #4754 supersedes the prior navigation and wizard acceptance. Historical terminal captures do not qualify this implementation. See context-picker-4754.md for current evidence and open criteria."
-      ]
-    },
-    {
-      "surface": {
         "id": "/context show",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",

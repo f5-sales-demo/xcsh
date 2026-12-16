@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { chooseSessionContext, resolveAutoBind } from "../src/services/session-context-binding";
 import { ContextService } from "../src/services/xcsh-context";
+import { fixtureContextId, writeContextFixture } from "./context-fixture";
 
 let cfg: string;
 beforeEach(() => {
@@ -15,10 +16,12 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(cfg, { recursive: true, force: true }));
 
 function writeContext(name: string, apiUrl: string): void {
-	fs.writeFileSync(
-		path.join(cfg, "contexts", `${name}.json`),
-		JSON.stringify({ schemaVersion: 1, name, apiUrl, apiToken: "t", defaultNamespace: "default" }),
-	);
+	writeContextFixture(path.join(cfg, "contexts"), {
+		name,
+		apiUrl,
+		apiToken: "synthetic",
+		defaultNamespace: "default",
+	});
 }
 
 describe("foundation: no startup auto-load", () => {
@@ -46,9 +49,9 @@ describe("foundation: bind decisions over real contexts", () => {
 			undefined,
 			resolveAutoBind({ kind: "cli", availableContexts: available, folderContext: null }),
 		);
-		expect(choice).toEqual({ activate: "solo" });
-		if ("activate" in choice) await svc.activate(choice.activate);
-		expect(svc.getStatus().activeContextName).toBe("solo");
+		expect(choice).toEqual({ activate: fixtureContextId("solo") });
+		if ("activate" in choice) await svc.activate({ name: choice.activate, source: "global" });
+		expect(svc.getStatus().activeContextName).toBe(fixtureContextId("solo"));
 	});
 
 	test("fresh folder + multiple contexts, no link → unbound (needsSelection)", async () => {
@@ -72,9 +75,9 @@ describe("foundation: bind decisions over real contexts", () => {
 			"b",
 			resolveAutoBind({ kind: "cli", availableContexts: ["a", "b"], folderContext: null }),
 		);
-		expect(choice).toEqual({ activate: "b" });
-		if ("activate" in choice) await svc.activate(choice.activate);
-		expect(svc.getStatus().activeContextName).toBe("b");
+		expect(choice).toEqual({ activate: fixtureContextId("b") });
+		if ("activate" in choice) await svc.activate({ name: choice.activate, source: "global" });
+		expect(svc.getStatus().activeContextName).toBe(fixtureContextId("b"));
 	});
 
 	test("resume: deleted bound context → activate throws, handled as unbound", async () => {
@@ -82,7 +85,7 @@ describe("foundation: bind decisions over real contexts", () => {
 		const choice = chooseSessionContext("ghost", { kind: "none" });
 		expect(choice).toEqual({ activate: "ghost" });
 		if ("activate" in choice) {
-			await expect(svc.activate(choice.activate)).rejects.toThrow(); // caught + surfaced by the bootstrap
+			await expect(svc.activate({ name: choice.activate, source: "global" })).rejects.toThrow(); // caught + surfaced by the bootstrap
 		}
 		expect(svc.getStatus().activeContextName ?? null).toBeNull();
 	});

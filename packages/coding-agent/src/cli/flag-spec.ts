@@ -47,7 +47,7 @@ export const LAUNCH_FLAGS = defineFlags({
 	plan: { arity: "value", description: "Plan model for architectural planning (or PI_PLAN_MODEL env)" },
 	provider: { arity: "value", description: "Provider to use (legacy; prefer --model)" },
 	"context-source": { arity: "value", description: "Context storage source", options: ["local", "global"] },
-	context: { arity: "value", description: "Bind this session to a named F5 XC context" },
+	context: { arity: "value", description: "Bind this session to a saved F5 XC context selector" },
 	"api-key": { arity: "value", description: "API key (defaults to env vars)" },
 	"system-prompt": { arity: "value", description: "System prompt (default: coding assistant prompt)" },
 	"append-system-prompt": { arity: "value", description: "Append text or file contents to the system prompt" },

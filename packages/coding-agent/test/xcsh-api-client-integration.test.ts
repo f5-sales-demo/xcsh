@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { Snowflake } from "@f5-sales-demo/pi-utils";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { ContextService, type XCSHContext } from "../src/services/xcsh-context";
+import { fixtureContextId, writeContextFixture as writeContext } from "./context-fixture";
 
 const INTEGRATION_TEST_CONTEXT: XCSHContext = {
 	name: "production",
@@ -20,13 +21,10 @@ const INTEGRATION_TEST_CONTEXT_STAGING: XCSHContext = {
 	defaultNamespace: "staging-ns",
 };
 
-function writeContext(contextsDir: string, context: XCSHContext): void {
-	fs.mkdirSync(contextsDir, { recursive: true });
-	fs.writeFileSync(path.join(contextsDir, `${context.name}.json`), JSON.stringify(context, null, 2), { mode: 0o600 });
-}
-
 function writeActiveContext(configDir: string, name: string): void {
-	fs.writeFileSync(path.join(configDir, "active_context"), name, { mode: 0o644 });
+	fs.writeFileSync(path.join(configDir, "active_context"), name.includes("/") ? name : fixtureContextId(name), {
+		mode: 0o644,
+	});
 }
 
 describe("ContextService API client integration", () => {
@@ -100,7 +98,7 @@ describe("ContextService API client integration", () => {
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
 
-		await service.activate("staging");
+		await service.activate({ name: fixtureContextId("staging"), source: "global" });
 		const client = service.getApiClient();
 		expect(client).not.toBeNull();
 	});
@@ -141,7 +139,7 @@ describe("ContextService API client integration", () => {
 
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
-		await service.activate("staging");
+		await service.activate({ name: fixtureContextId("staging"), source: "global" });
 
 		let capturedAuthHeader = "";
 		const originalFetch = globalThis.fetch;

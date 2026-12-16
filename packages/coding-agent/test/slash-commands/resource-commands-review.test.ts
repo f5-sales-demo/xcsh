@@ -9,6 +9,7 @@ import type { InteractiveModeContext } from "../../src/modes/types";
 import { ContextService } from "../../src/services/xcsh-context";
 import { handleExportResourceCommand } from "../../src/slash-commands/export-command";
 import { handleResourceCommand } from "../../src/slash-commands/resource-commands";
+import { fixtureContextId, saveContextFixture } from "../context-fixture";
 
 beforeAll(async () => setThemeInstance((await getThemeByName("xcsh-dark"))!));
 
@@ -45,13 +46,13 @@ async function fixture(responses: string[][], getResult: "missing" | "present" =
 	}) as typeof fetch;
 	await Settings.init({ inMemory: true, cwd: root, agentDir: root });
 	const service = ContextService.init(root);
-	await service.createContext({
+	await saveContextFixture(service, {
 		name: "fixture",
 		apiUrl: "https://fixture.invalid",
 		apiToken: "secret-token-never-rendered",
 		defaultNamespace: "demo",
 	});
-	await service.activate("fixture");
+	await service.activate({ name: fixtureContextId("fixture"), source: "global" });
 	const manifest = path.join(root, "resource.yaml");
 	await fs.writeFile(
 		manifest,
