@@ -92,12 +92,22 @@ test("deadline cancellation failure retains the timeout and actual cancellation 
 			throw cleanup;
 		},
 	});
+	let calls = 0;
 	let failure: unknown;
 	try {
-		await downloadVerifiedCorpusAsset(source, "manifest.json", async () => new Response(body), { timeoutMs: 20 });
+		await downloadVerifiedCorpusAsset(
+			source,
+			"manifest.json",
+			async () => {
+				calls++;
+				return new Response(body);
+			},
+			{ timeoutMs: 20, retryOnTimeout: true },
+		);
 	} catch (error) {
 		failure = error;
 	}
+	expect(calls).toBe(1);
 	expect(failure).toBeInstanceOf(AggregateError);
 	expect((failure as AggregateError).errors).toContain(cleanup);
 	expect(
@@ -116,4 +126,63 @@ test("unconfirmed cancellation cannot extend the original deadline", async () =>
 	expect(
 		(failure as AggregateError).errors.some(error => error instanceof Error && error.message.includes("unconfirmed")),
 	).toBe(true);
+});
+
+test("retries the same immutable asset once after a clean deadline abort", async () => {
+	const urls: string[] = [];
+	let aborted = false;
+	const result = await downloadVerifiedCorpusAsset(
+		source,
+		"manifest.json",
+		async (url, options) => {
+			urls.push(url);
+			if (urls.length > 1) return new Response(payload);
+			return new Promise<Response>((_resolve, reject) => {
+				options?.signal?.addEventListener(
+					"abort",
+					() => {
+						aborted = true;
+						reject(options.signal?.reason);
+					},
+					{ once: true },
+				);
+			});
+		},
+		{ timeoutMs: 20, retryOnTimeout: true },
+	);
+	expect(aborted).toBe(true);
+	expect(urls).toEqual([urls[0]!, urls[0]!]);
+	expect(result).toEqual(payload);
+});
+
+test("stops after two deadlines", async () => {
+	let calls = 0;
+	await expect(
+		downloadVerifiedCorpusAsset(
+			source,
+			"manifest.json",
+			async () => {
+				calls++;
+				return new Response(new ReadableStream<Uint8Array>());
+			},
+			{ timeoutMs: 20, retryOnTimeout: true },
+		),
+	).rejects.toThrow("timed out");
+	expect(calls).toBe(2);
+});
+
+test("does not retry unverifiable bytes", async () => {
+	let calls = 0;
+	await expect(
+		downloadVerifiedCorpusAsset(
+			source,
+			"manifest.json",
+			async () => {
+				calls++;
+				return new Response(new Uint8Array(payload.length));
+			},
+			{ timeoutMs: 20, retryOnTimeout: true },
+		),
+	).rejects.toThrow("bytes mismatch");
+	expect(calls).toBe(1);
 });

@@ -300,7 +300,9 @@ export async function generateTerraformDocumentationIndex(
 					for (const name of Object.keys(pin.assets))
 						await writeFile(
 							path.join(input, name),
-							await downloadVerifiedCorpusAsset(sources.terraform, name, operations.request),
+							await downloadVerifiedCorpusAsset(sources.terraform, name, operations.request, {
+								retryOnTimeout: true,
+							}),
 						);
 				}
 				const documents = await operations.verify(input, pin);
