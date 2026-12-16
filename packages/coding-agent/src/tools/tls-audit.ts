@@ -10,11 +10,11 @@ import {
 	readAuditConfiguration,
 	resourceName,
 	type TlsAuditReport,
-	type TlsFinding,
 } from "../services/tls-audit";
 import { summarizeTlsAudit } from "../services/tls-audit-summary";
 import {
 	clarifyTlsAuditTarget,
+	identifiesDirectTlsOrigin,
 	resumesTlsListenerSelection,
 	tlsListenerSelectionQuestion,
 } from "../services/tls-audit-target";
@@ -78,55 +78,104 @@ function fields(values: Record<string, string>, title?: string): Section {
 	return { kind: "fields", title, values, previewFields: "all", layout: "plain" };
 }
 
-function findingsForPreview(findings: TlsFinding[]): TlsFinding[] {
-	const unique = new Map<string, TlsFinding>();
-	for (const finding of findings) {
-		const key = `${finding.scope}/${finding.id}`;
-		if (!unique.has(key)) unique.set(key, finding);
+type AuditRow = { address: string; values: Record<string, string> };
+
+function auditRows(rows: AuditRow[], label: string, columns: string[], width: number): Section[] {
+	const table = width >= 72 && rows.length > 1;
+	const sections: Section[] = table
+		? [
+				{
+					kind: "table",
+					layout: "frameless",
+					columns: [{ key: "address", label, maxWidth: 30 }, ...columns.map(key => ({ key }))],
+					rows: rows.map(({ address, values }) => ({ address, ...values })),
+					previewRows: rows.length,
+				},
+			]
+		: [];
+	const groups = new Map<string, { values: AuditRow["values"]; subjects: string[] }>();
+	for (const { address, values } of rows) {
+		const shown = table
+			? Object.fromEntries(Object.entries(values).filter(([key]) => !columns.includes(key)))
+			: values;
+		if (!Object.keys(shown).length) continue;
+		const key = JSON.stringify(shown);
+		const group = groups.get(key) ?? { values: shown, subjects: [] };
+		group.subjects.push(address);
+		groups.set(key, group);
 	}
-	return [...unique.values()].slice(0, 3);
+	for (const { values, subjects } of groups.values()) sections.push(fields(values, subjects.join(", ")));
+	return sections;
 }
 
-function findingText(finding: TlsFinding): string {
-	return `${finding.severity.toUpperCase()} · ${finding.scope} · ${finding.evidence} ${finding.guidance}`;
+function findingsSection(items: string[]): Section[] {
+	return items.length ? [{ kind: "list", title: "Findings", items }] : [];
 }
 
-export function tlsAuditView(report: TlsAuditReport, expanded: boolean): PluginView {
-	const { headline, rows } = summarizeTlsAudit(report, expanded);
-	const sections: Section[] = rows.map(row => fields(row));
-	if (report.configurationScope) {
-		const status = report.configurationRequests?.[0]?.status;
-		sections.unshift(
-			fields({
-				Scope: formatXcshRequestScope(report.configurationScope),
-				"Load balancer read": status ? `HTTP ${status}` : "No HTTP response",
-			}),
+function presentTlsSummary(
+	report: TlsAuditReport,
+	summary: ReturnType<typeof summarizeTlsAudit>,
+	width: number,
+): Section[] {
+	const sections: Section[] = [];
+	const { listener, config, origin, upstream } = summary;
+	const addLive = (live: NonNullable<typeof listener>, showHeadline = false) => {
+		sections.push(
+			fields(showHeadline ? { Result: live.headline, ...live.values } : live.values, live.title),
+			...auditRows(live.addresses, "Address", ["PQC", "TLS versions"], width),
 		);
+		if (live.gaps.length) sections.push({ kind: "list", title: "Coverage gaps", items: live.gaps });
+		sections.push(...findingsSection(live.findings));
+	};
+	if (listener) addLive(listener);
+	if (config) {
+		const values = { ...config.values };
+		if (report.configurationScope) {
+			const status = report.configurationRequests?.[0]?.status;
+			values.Scope = formatXcshRequestScope(report.configurationScope);
+			values["Load balancer read"] = status ? `HTTP ${status}` : "No HTTP response";
+		}
+		sections.push(
+			fields(values, config.title),
+			...auditRows(config.pools, "Origin pool", ["TLS", "Server verification"], width),
+		);
+		if (config.gaps.length) sections.push({ kind: "list", title: "Coverage gaps", items: config.gaps });
+		sections.push(...findingsSection(config.findings));
 	}
-	if (expanded && report.configurationRequests?.length)
-		sections.push({
-			kind: "list",
-			title: "Configuration requests",
-			items: report.configurationRequests.map(
-				({ path, status }) => `${path} · ${status ? `HTTP ${status}` : "No HTTP response"}`,
-			),
-		});
-	if (report.findings.length) {
-		sections.push({
-			kind: "list",
-			title: "Findings",
-			items: (expanded ? report.findings : findingsForPreview(report.findings)).map(findingText),
-		});
-	}
+	if (origin) addLive(origin, !!listener);
+	if (upstream) sections.push(fields({ Verification: "Unverified", Evidence: upstream.reason }, upstream.scope));
+	return sections;
+}
+
+function auditSummaryText(report: TlsAuditReport): string {
+	const summary = summarizeTlsAudit(report);
+	return [
+		summary.headline,
+		...presentTlsSummary(report, summary, 0).flatMap(section => {
+			const title = section.title ? [section.title] : [];
+			if (section.kind === "fields")
+				return [...title, ...Object.entries(section.values).map(([label, value]) => `${label} · ${value}`)];
+			if (section.kind === "list") return [...title, ...section.items];
+			return title;
+		}),
+	].join("\n");
+}
+
+export function tlsAuditView(report: TlsAuditReport, expanded: boolean, width = 0): PluginView {
+	const summary = summarizeTlsAudit(report);
+	const sections = presentTlsSummary(report, summary, width);
 	if (expanded) {
-		for (const live of report.live) {
-			sections.push(
-				fields(
-					{ Coverage: live.coverage, Addresses: `${live.addresses.length} probed / ${live.resolved} resolved` },
-					live.scope,
+		if (report.configurationRequests?.length) {
+			sections.push({
+				kind: "list",
+				title: "Configuration requests",
+				items: report.configurationRequests.map(
+					({ path, status }) => `${path} · ${status ? `HTTP ${status}` : "No HTTP response"}`,
 				),
-			);
-			if (live.gaps.length) sections.push({ kind: "list", title: "Probe coverage", items: live.gaps });
+			});
+		}
+		for (const live of report.live) {
+			sections.push(fields({ Coverage: live.coverage }, `${live.scope} technical evidence`));
 			for (const address of live.addresses) {
 				sections.push(
 					fields({ SNI: address.sni ?? "IP literal · absent", OpenSSL: address.client }, address.address),
@@ -160,11 +209,6 @@ export function tlsAuditView(report: TlsAuditReport, expanded: boolean): PluginV
 						fields(
 							{
 								"Trust bundle": cert.trustBundle,
-								"Path to trust anchor": cert.trusted ? "Verified" : "Unverified",
-								"Service identity": cert.hostnameMatches ? "Matches" : "Mismatch",
-								"Served chain validity": cert.timeValid ? "Current" : "Not current",
-								"TLS server purpose": cert.serverPurpose ? "Valid" : "Invalid",
-								"Overall validation": cert.validation,
 								OCSP: cert.ocsp,
 								"Chain capture": cert.chainTruncated ? "Truncated" : "Complete",
 								"Served chain order": cert.chainOrdered ? "Issuer order" : "Out of issuer order",
@@ -187,24 +231,8 @@ export function tlsAuditView(report: TlsAuditReport, expanded: boolean): PluginV
 								: ["Unavailable"],
 						});
 				}
-				if (address.headers)
-					sections.push(
-						fields(
-							{
-								Status: address.headers.httpsStatus
-									? String(address.headers.httpsStatus)
-									: address.headers.status,
-								HSTS:
-									address.headers.status === "observed"
-										? address.headers.hsts
-											? "Active"
-											: "Absent or inactive"
-										: "Unverified",
-								"HTTP redirect": address.headers.redirect,
-							},
-							"HTTPS headers",
-						),
-					);
+				if (address.headers?.httpsStatus)
+					sections.push(fields({ "HTTPS response": String(address.headers.httpsStatus) }));
 			}
 		}
 		const config = report.configuration;
@@ -212,11 +240,9 @@ export function tlsAuditView(report: TlsAuditReport, expanded: boolean): PluginV
 			sections.push(
 				fields(
 					{
-						Resource: config.target,
 						Schema: config.schemaVersion,
-						...(config.configurationDomains?.length ? { Domains: config.configurationDomains.join(", ") } : {}),
 					},
-					config.scope,
+					"XC configuration technical evidence",
 				),
 			);
 			if (config.listener.length)
@@ -245,14 +271,12 @@ export function tlsAuditView(report: TlsAuditReport, expanded: boolean): PluginV
 				sections.push({ kind: "list", title: "Review workflow", items: [config.remediation.guidance] });
 			}
 		}
-		if (report.upstreamTelemetry)
-			sections.push({ kind: "list", title: "XC to origin", items: [report.upstreamTelemetry.reason] });
-		sections.push({ kind: "list", title: "References", items: report.references });
+		if (report.references.length) sections.push({ kind: "list", title: "References", items: report.references });
 	}
 	return {
-		summary: headline,
+		summary: summary.headline,
 		sections,
-		hasHiddenDetails: !expanded && !!(report.live.length || report.configuration || report.references.length),
+		showExpandHint: false,
 		expandedEvidence: "provided",
 		completeness: "provided",
 	};
@@ -280,14 +304,15 @@ export const tlsAuditPresentation = {
 		if (args.verifyListener && !args.endpoint) values["Listener check"] = "Use a single configured HTTPS hostname";
 		return { sections: [fields(values)] };
 	},
-	result(result: AgentToolResult<TlsAuditReport>, options: { expanded: boolean }): PluginView {
+	result(result: AgentToolResult<TlsAuditReport>, options: { expanded: boolean; width?: number }): PluginView {
 		if (
 			result.details?.schemaVersion === 1 &&
 			Array.isArray(result.details.live) &&
 			Array.isArray(result.details.findings)
 		)
-			return tlsAuditView(result.details, options.expanded);
+			return tlsAuditView(result.details, options.expanded, options.width);
 		return {
+			hasHiddenDetails: false,
 			sections: [
 				{
 					kind: "code",
@@ -321,8 +346,12 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 		const requestedLoadBalancer = args.loadBalancer?.trim() || undefined;
 		const suppliedEndpoint = endpointValue ? parseAuditEndpoint(endpointValue) : undefined;
 		if (originValue && !/^https:\/\//i.test(originValue)) throw new Error("Supply an explicit HTTPS origin URL.");
-		const origin = originValue ? parseAuditEndpoint(originValue) : undefined;
 		const question = this.session.getActiveHumanQuestion?.()?.trim();
+		const originFromListener =
+			!originValue && suppliedEndpoint && question && identifiesDirectTlsOrigin(question, suppliedEndpoint)
+				? suppliedEndpoint
+				: undefined;
+		const origin = originValue ? parseAuditEndpoint(originValue) : originFromListener;
 		const branch = question ? (this.session.getSessionManager?.().getBranch() ?? []) : [];
 		// An explicit origin takes precedence when the model also passes it as the listener.
 		const endpoint =
@@ -335,7 +364,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 			resumesTlsListenerSelection(question, branch, endpoint, requestedLoadBalancer);
 		const loadBalancer = selectedListener ? undefined : requestedLoadBalancer;
 		const requestedNamespace = loadBalancer ? args.namespace?.trim() || undefined : undefined;
-		const verifyListener = !selectedListener && args.verifyListener;
+		const verifyListener = !selectedListener && !originFromListener && args.verifyListener;
 		const report: TlsAuditReport = {
 			schemaVersion: 1,
 			live: [],
@@ -471,26 +500,21 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 					"A direct origin probe measures this client's connection. Upstream behavior requires correlated XC request telemetry.",
 			};
 		report.findings.sort((left, right) => severityRank[left.severity] - severityRank[right.severity]);
-		const { headline, rows } = summarizeTlsAudit(report, true);
-		const configurationStatus = report.configurationRequests?.[0]?.status;
+		const text = auditSummaryText(report);
 		return {
 			content: [
 				{
 					type: "text",
 					text: [
-						headline,
-						...(report.configurationScope
-							? [
-									formatXcshRequestScope(report.configurationScope),
-									configurationStatus
-										? `Load balancer read · HTTP ${configurationStatus}`
-										: "Load balancer read · No HTTP response",
-								]
-							: []),
-						...rows.flatMap(values => Object.entries(values).map(([label, status]) => `${label} · ${status}`)),
-						...report.findings.slice(0, 10).map(findingText),
-						...(configuration?.gaps ?? []),
-					].join("\n"),
+						text,
+						report.clarification &&
+							`Ask the user this question before any further probe: ${report.clarification}`,
+						this.session.hasUI &&
+							!report.clarification &&
+							"The full result is already visible in the terminal. Add only requested interpretation or one priority the evidence supports. If no additional answer is needed, end the turn without repeating the report.",
+					]
+						.filter(Boolean)
+						.join("\n\n"),
 				},
 			],
 			details: report,

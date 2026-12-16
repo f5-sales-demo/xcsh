@@ -36,6 +36,14 @@ function endpointsIn(text: string, urlsOnly = false): Set<string> {
 	return names;
 }
 
+/** The human explicitly identified this sole HTTPS URL as a direct origin. */
+export function identifiesDirectTlsOrigin(question: string, endpoint: Endpoint): boolean {
+	const origin = question.match(
+		/\b(?:direct (?:https )?origin(?: endpoint)?(?: (?:at|on))?|(?:https )?(?:origin|backend)(?: endpoint)? (?:at|on)) [`"'“‘]?(https:\/\/[^\s`"'“”‘’<>]+)/i,
+	)?.[1];
+	return !!origin && endpointsIn(question).size === 1 && endpointsIn(origin, true).has(endpoint.authority);
+}
+
 function mentions(text: string, name: string): boolean {
 	return (text.match(/[a-z0-9.-]+/gi) ?? []).some(token => token.replace(/\.$/, "").toLowerCase() === name);
 }

@@ -1,4 +1,4 @@
-import type { TlsAddressAudit } from "@f5-sales-demo/pi-natives";
+import type { TlsAddressAudit, TlsAuditHandshake } from "@f5-sales-demo/pi-natives";
 import {
 	type ConfigurationAudit,
 	certificateFailed,
@@ -8,172 +8,345 @@ import {
 } from "./tls-audit";
 
 const versions = [
-	["TLS 1.3", "TLSv1.3"],
-	["TLS 1.2", "TLSv1.2"],
-	["TLS 1.1", "TLSv1.1"],
-	["TLS 1.0", "TLSv1"],
+	["1.3", "TLSv1.3"],
+	["1.2", "TLSv1.2"],
+	["1.1", "TLSv1.1"],
+	["1.0", "TLSv1"],
 ] as const;
 
-function outcomes(values: string[], missing = 0): string {
-	const counts = new Map<string, number>();
-	for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
-	if (missing) counts.set("Unverified", (counts.get("Unverified") ?? 0) + missing);
-	if (!counts.size) return "Unverified";
-	return [...counts].map(([value, count]) => (counts.size === 1 ? value : `${value} (${count})`)).join(" · ");
+function anonymousHandshakeAccepted(row: TlsAuditHandshake): boolean {
+	return (
+		row.status === "negotiated" &&
+		row.clientCertificate !== "required" &&
+		(!row.certificateRequested || row.clientCertificate === "anonymous accepted")
+	);
+}
+
+function handshakeStatus(row?: TlsAuditHandshake): string {
+	if (!row) return "unverified";
+	if (row.clientCertificate === "required") return "client certificate required";
+	if (row.status === "rejected")
+		return row.certificateRequested ? "rejected after certificate request" : "server rejected";
+	if (row.status === "negotiated")
+		return anonymousHandshakeAccepted(row) ? "accepted" : "anonymous acceptance unverified";
+	return row.status;
+}
+
+function protocolStatus(handshakes: TlsAuditHandshake[], version: string, protocol: string): string {
+	const observed = handshakes.filter(row => row.protocol === protocol);
+	if (observed.some(anonymousHandshakeAccepted)) return "accepted";
+	const versionOffer = handshakes.find(row => row.offer === `TLS ${version}`);
+	return handshakeStatus(
+		observed.find(row => row.clientCertificate === "required") ??
+			versionOffer ??
+			observed.find(row => row.status === "negotiated"),
+	);
 }
 
 function certificateStatus({ certificate }: TlsAddressAudit): string {
 	if (!certificate) return "Unverified";
-	const key = certificate.served[0]?.publicKey;
-	return certificateFailed(certificate)
-		? `Validation failed (${certificate.validation})`
-		: ["Verified", key].filter(Boolean).join(" · ");
+	const leaf = certificate.served[0];
+	return [
+		certificate.trusted ? "Trust verified" : "Trust failed",
+		certificate.hostnameMatches ? "Identity matches" : "Identity mismatch",
+		leaf && `${leaf.publicKey} · expires ${leaf.notAfter}`,
+		!certificate.timeValid && "Chain validity period failed",
+		!certificate.serverPurpose && "Invalid TLS server purpose",
+		certificate.validation !== "verified" && certificate.validation,
+		certificate.chainTruncated && "Chain capture truncated",
+	]
+		.filter(Boolean)
+		.join(" · ");
 }
 
-function clientCertificateStatus({ handshakes }: TlsAddressAudit): string {
-	const modern = handshakes.find(row => row.offer === "Modern");
-	if (modern?.clientCertificate === "required") return "Required · anonymous connection rejected";
-	if (modern?.clientCertificate === "anonymous accepted") return "Anonymous connection accepted";
-	if (modern?.clientCertificate === "not requested during handshake")
-		return "No certificate requested in the sampled handshake";
-	if (modern?.certificateRequested) return "Requested · anonymous acceptance unverified";
+function clientCertificateStatus(handshakes: TlsAuditHandshake[], modern?: TlsAuditHandshake): string {
+	const headerProbe = handshakes.find(row => row.offer === "Authenticated HTTPS headers");
+	if (headerProbe?.clientCertificate === "anonymous accepted") {
+		if (modern?.status === "rejected" && modern.certificateRequested)
+			return "Anonymous client accepted for HTTPS headers and rejected in the modern probe";
+		return "Anonymous connection accepted";
+	}
+	const primary =
+		modern?.clientCertificate !== "unknown" && modern
+			? modern
+			: (handshakes.find(
+					row => row.clientCertificate === "required" || row.clientCertificate === "anonymous accepted",
+				) ?? modern);
+	if (primary?.clientCertificate === "required") return "Anonymous connection rejected";
+	if (primary?.certificateRequested && primary.status === "rejected")
+		return "Anonymous connection rejected after certificate request";
+	if (primary?.clientCertificate === "anonymous accepted") return "Anonymous connection accepted";
+	if (primary?.clientCertificate === "not requested during handshake") return "No client certificate requested";
+	if (primary?.certificateRequested) return "Requested · anonymous acceptance unverified";
 	return "Unverified";
 }
 
-function summarizeLive(audit: LiveAudit, checks: TlsAuditReport["checks"], includeAddressEvidence: boolean) {
-	const { hybrid, absent, unverified, groups, samples } = classifyPqc(audit);
-	const pqc =
-		hybrid && absent
-			? "Mixed across sampled addresses"
-			: hybrid
-				? "Hybrid PQC negotiated"
-				: absent && !unverified
-					? "Hybrid PQC not observed"
-					: "Could not verify";
-	const { addresses } = audit;
-	const counts = [
-		hybrid && `${hybrid} hybrid`,
-		absent && `${absent} without observed hybrid`,
-		unverified && `${unverified} unverified`,
-	].filter(Boolean);
+function summarizeLive(audit: LiveAudit, checks: TlsAuditReport["checks"]) {
+	const pqc = classifyPqc(audit);
+	let completedHybrid = false;
+	let rejectedHybrid = false;
+	const addresses = audit.addresses.map((address, index) => {
+		const sample = pqc.samples[index]!;
+		const { handshakes, headers } = address;
+		const modern = handshakes.find(row => row.offer === "Modern");
+		const keys = sample.groups.map(group => {
+			const offers = handshakes.filter(row => row.group === group);
+			if (offers.some(anonymousHandshakeAccepted)) {
+				completedHybrid = true;
+				return group;
+			}
+			if (offers.some(row => row.clientCertificate === "required")) {
+				rejectedHybrid = true;
+				return `${group} selected before mTLS rejection`;
+			}
+			return `${group} selected · anonymous acceptance unverified`;
+		});
+		const inconclusive = handshakes.filter(
+			row => !["negotiated", "rejected"].includes(row.status) && !/^SSL [23]\.0$/.test(row.offer),
+		);
+		const limits = [...new Set(inconclusive.map(row => row.status))].map(status => {
+			const offers = inconclusive.filter(row => row.status === status);
+			return `${status} (${offers.length} offer${offers.length === 1 ? "" : "s"})`;
+		});
+		const values: Record<string, string> = {
+			PQC: keys.join(" · ") || (sample.status === "absent" ? "Hybrid offers rejected" : "Unverified"),
+			"TLS versions": versions
+				.map(([version, protocol]) => `${version} ${protocolStatus(handshakes, version, protocol)}`)
+				.join(" · "),
+			Certificate: certificateStatus(address),
+		};
+		const fallback = handshakes.find(row => row.offer === "Classical fallback");
+		const modernIsClassical = modern?.group && !sample.groups.includes(modern.group);
+		const sameClassicalResult =
+			modernIsClassical && modern.group === fallback?.group && handshakeStatus(modern) === handshakeStatus(fallback);
+		if (modernIsClassical && !sameClassicalResult)
+			values["Mixed-group offer"] = `${modern.group} · ${handshakeStatus(modern)}`;
+		if (fallback) {
+			const status = [fallback.group, handshakeStatus(fallback)].filter(Boolean).join(" · ");
+			values["Classical fallback"] = sameClassicalResult
+				? `TLS 1.3 · ${status} in mixed and classical-only offers`
+				: `TLS 1.3 · ${status}`;
+		}
+		if (checks?.mtls || handshakes.some(row => row.certificateRequested || row.clientCertificate === "required"))
+			values.mTLS = clientCertificateStatus(handshakes, modern);
+		if (checks?.headers || headers) {
+			values.HSTS =
+				headers?.status === "observed"
+					? headers.hsts
+						? "Active"
+						: "Absent or inactive"
+					: `Unverified${headers ? ` · ${headers.status}` : ""}`;
+			values["HTTP redirect"] = headers?.redirect ?? "Unverified";
+		}
+		if (limits.length) values["Probe limits"] = limits.join(" · ");
+		return { address: address.address, values };
+	});
+	const coverage = `${addresses.length} sampled / ${audit.resolved} resolved`;
 	const missing = Math.max(0, audit.resolved - addresses.length);
-	const values: Record<string, string> = {
-		[audit.scope]: audit.target,
-		PQC: [pqc, ...groups, counts.join(", ")].filter(Boolean).join(" · "),
-		"TLS versions":
-			versions
-				.flatMap(([offer, protocol]) => {
-					const results = addresses.flatMap(address => {
-						const row = address.handshakes.find(row => row.offer === offer);
-						if (
-							row?.status === "negotiated" ||
-							address.handshakes.some(row => row.status === "negotiated" && row.protocol === protocol)
-						)
-							return ["accepted"];
-						if (row?.status === "rejected" && !row.certificateRequested) return ["rejected"];
-						return row ? ["Unverified"] : [];
-					});
-					if (!results.length) return [];
-					while (results.length < Math.max(addresses.length, audit.resolved)) results.push("unverified");
-					return [`${offer} ${outcomes(results)}`];
-				})
-				.join(" · ") || "Unverified",
-		"Certificate authentication": outcomes(addresses.map(certificateStatus), missing),
+	const samplingLimit = audit.gaps.find(gap => /^Sampled \d+ of \d+ resolved addresses\.$/.test(gap));
+	const gaps = audit.gaps.filter(gap => gap !== samplingLimit);
+	const limited = samplingLimit ? audit.resolved - Number(samplingLimit.split(" ")[1]) : 0;
+	const failed = new Set(gaps.filter(gap => /^Native TLS probe unavailable for .+\.$/.test(gap))).size;
+	const unsampled = Math.max(0, missing - failed);
+	if (unsampled)
+		gaps.unshift(
+			`${unsampled} resolved address${unsampled === 1 ? "" : "es"} unsampled${limited ? " (sampling limit)" : ""}.`,
+		);
+	const target = /:\d+$/.test(audit.target) ? audit.target : `${audit.target}:443`;
+	const pqcHeadline =
+		pqc.hybrid && pqc.absent
+			? "Mixed hybrid PQC results"
+			: pqc.hybrid
+				? completedHybrid
+					? "Hybrid PQC negotiated"
+					: rejectedHybrid
+						? "Hybrid PQC selected before mTLS rejection"
+						: "Hybrid PQC selected · anonymous acceptance unverified"
+				: pqc.absent
+					? "Hybrid PQC not observed"
+					: "Hybrid PQC unverified";
+	const lead: string[] = [];
+	if (checks?.mtls && addresses.length) {
+		const outcomes = new Set(addresses.map(({ values }) => values.mTLS));
+		const [outcome] = outcomes;
+		lead.push(outcomes.size > 1 ? "Mixed anonymous-client outcomes" : `mTLS · ${outcome}`);
+	}
+	if (checks?.headers && audit.addresses.some(({ certificate }) => certificate && certificateFailed(certificate)))
+		lead.push("Certificate validation failed");
+	lead.push(pqcHeadline);
+	if (pqc.unverified && (pqc.hybrid || pqc.absent)) lead.push("Partial PQC coverage");
+	return {
+		title: audit.scope,
+		headline: lead.join(" · "),
+		values: { Endpoint: target, Coverage: coverage },
+		addresses,
+		gaps,
 	};
-	if (includeAddressEvidence && samples.length > 1 && new Set(samples.map(sample => sample.status)).size > 1) {
-		values["PQC by address"] = samples
-			.map(({ address, status, groups }) => {
-				const outcome =
-					status === "hybrid" ? groups.join(", ") : status === "absent" ? "hybrid PQC not observed" : "unverified";
-				return `${address} · ${outcome}`;
-			})
-			.join(" / ");
-	}
-	if (!groups.length) {
-		const classical = [
-			...new Set(
-				addresses.flatMap(address =>
-					address.handshakes
-						.filter(row => row.offer === "Modern" && row.status === "negotiated" && row.group)
-						.map(row => row.group!),
-				),
-			),
-		];
-		if (classical.length) values["Modern key agreement"] = classical.join(", ");
-	}
-	if (checks?.headers || addresses.some(address => address.headers)) {
-		values.HSTS = outcomes(
-			addresses.map(({ headers }) =>
-				headers?.status === "observed" ? (headers.hsts ? "Active" : "Absent or inactive") : "Unverified",
-			),
-			missing,
-		);
-		values["HTTP redirect"] = outcomes(
-			addresses.map(({ headers }) =>
-				headers && headers.redirect !== "not tested" ? headers.redirect : "Unverified",
-			),
-			missing,
-		);
-	}
-	if (checks?.mtls || addresses.some(address => address.handshakes.some(row => row.certificateRequested))) {
-		values.mTLS = outcomes(addresses.map(clientCertificateStatus), missing);
-	}
-	const limits = [
-		...new Set(
-			addresses.flatMap(address =>
-				address.handshakes.filter(row => !["negotiated", "rejected"].includes(row.status)).map(row => row.status),
-			),
-		),
-	];
-	if (audit.gaps.length || limits.length) values["Probe limits"] = [...audit.gaps, ...limits].join(" · ");
-	const headline =
-		checks?.headers && values["Certificate authentication"]?.includes("Validation failed")
-			? "Certificate validation failed"
-			: checks?.mtls && values.mTLS
-				? `mTLS · ${values.mTLS}`
-				: pqc;
-	return { headline, values };
 }
 
-function summarizeConfiguration(config: ConfigurationAudit): Record<string, string> {
-	const values: Record<string, string> = { [config.scope]: `${config.target} · ${config.coverage}` };
-	const names: Record<string, string> = {
-		default_security: "High",
-		medium_security: "Medium",
-		low_security: "Low",
-		custom_security: "Custom",
-	};
-	const profiles = config.listener.flatMap(({ path, value }) => {
+const profiles: Readonly<Record<string, string>> = {
+	default_security: "High",
+	medium_security: "Medium",
+	low_security: "Low",
+	custom_security: "Custom",
+};
+
+function policy(evidence: ConfigurationAudit["listener"]): string | undefined {
+	const selected = evidence.flatMap(({ path, value }) => {
 		const key = path.split(".").at(-1)!;
-		if (path.includes(".tls_config.") && value === "Configured" && Object.hasOwn(names, key)) return [names[key]!];
+		return path.includes(".tls_config.") && value === "Configured" && Object.hasOwn(profiles, key)
+			? [profiles[key]]
+			: [];
+	});
+	if (!selected.length) return evidence.find(({ path }) => path.endsWith(".tls_config"))?.value;
+	const bounds = evidence.flatMap(({ path, value }) => {
+		if (path.endsWith(".min_version") || path.endsWith(".max_version")) {
+			const bound = path.endsWith(".min_version") ? "minimum" : "maximum";
+			const version = value === "TLS_AUTO" ? "automatic" : value.replace(/^TLS(?:v|_)1_([0-3])$/, "TLS 1.$1");
+			return [`${bound} ${version}`];
+		}
+		if (path.endsWith(".cipher_suites")) return [`cipher suites: ${value}`];
 		return [];
 	});
-	const bounds = config.listener.flatMap(({ path, value }) => {
-		if (path.endsWith(".min_version")) return [`minimum ${value}`];
-		if (path.endsWith(".max_version")) return [`maximum ${value}`];
-		return [];
-	});
-	if (profiles.length) values["Configured TLS policy"] = [...profiles, ...bounds].join(" · ");
-	const ports = config.listener.filter(({ path }) => /^spec\.https(?:_auto_cert)?\.(?:port|port_ranges)$/.test(path));
-	if (ports.length) values["Configured HTTPS ports"] = ports.map(({ value }) => value).join(" · ");
-	const domains = config.configurationDomains;
-	if (domains?.length) {
-		const more = domains.length > 3 ? ` · ${domains.length - 3} more in expanded evidence` : "";
-		values["Configured domains"] = domains.slice(0, 3).join(", ") + more;
-	}
-	return values;
+	return [...selected, ...bounds].join(" · ");
 }
 
-export function summarizeTlsAudit(report: TlsAuditReport, includeAddressEvidence = false) {
-	const live = report.live.map(audit => summarizeLive(audit, report.checks, includeAddressEvidence));
-	const headline =
-		live[0]?.headline ??
-		(report.configuration?.coverage === "observed" || report.configuration?.coverage === "partial"
-			? "Configuration only · live TLS unverified"
-			: "Could not verify");
-	const rows = live.map(item => item.values);
-	if (report.configuration) rows.push(summarizeConfiguration(report.configuration));
-	if (report.upstreamTelemetry) rows.push({ "XC to origin": "Unverified · correlated telemetry required" });
-	if (report.clarification) rows.push({ "Next step": report.clarification });
-	return { headline, rows };
+function summarizeConfiguration(config: ConfigurationAudit) {
+	const values: Record<string, string> = { Resource: config.target, Coverage: config.coverage };
+	const listener = config.listener;
+	const tlsPolicy = policy(listener);
+	if (tlsPolicy) values["Configured TLS policy"] = tlsPolicy;
+	const ports = listener.filter(({ path }) => /^spec\.https(?:_auto_cert)?\.(?:port|port_ranges)$/.test(path));
+	if (ports.length) values["Configured HTTPS ports"] = ports.map(({ value }) => value).join(" · ");
+	if (config.configurationDomains?.length) values["Configured domains"] = config.configurationDomains.join(", ");
+	if (listener.some(({ path, value }) => path === "spec.http" && value === "Configured"))
+		values["Listener mode"] = "HTTP";
+	for (const [suffix, label] of [
+		["add_hsts", "Configured HSTS"],
+		["http_redirect", "Configured HTTP redirect"],
+	] as const) {
+		const value = listener.find(({ path }) => path.endsWith(`.${suffix}`))?.value;
+		if (value) values[label] = value;
+	}
+	const clientOptional = listener.find(({ path }) => path.endsWith(".client_certificate_optional"))?.value;
+	if (listener.some(({ path }) => path.endsWith(".use_mtls")))
+		values["Configured mTLS"] =
+			clientOptional === "Enabled"
+				? "Client certificate optional"
+				: clientOptional === "Disabled"
+					? "Client certificate required"
+					: "Enabled";
+	else if (listener.some(({ path }) => path.endsWith(".no_mtls"))) values["Configured mTLS"] = "Disabled";
+	const pools = config.pools.map(pool => {
+		const has = (key: string) => pool.evidence.some(({ path }) => path === `spec.${key}`);
+		const verification = [
+			["skip_server_verification", "Skipped"],
+			["use_server_verification", "Custom verification"],
+			["volterra_trusted_ca", "XC trusted CA"],
+		]
+			.filter(([key]) => has(`use_tls.${key}`))
+			.map(([, label]) => label);
+		const ca = has("use_tls.use_server_verification.trusted_ca")
+			? "CA configured inline"
+			: has("use_tls.use_server_verification.trusted_ca_url")
+				? "CA configured by reference"
+				: undefined;
+		const mtls = [
+			["no_mtls", "Disabled"],
+			["use_mtls", "Inline client identity"],
+			["use_mtls_obj", "Referenced client identity"],
+		]
+			.filter(([key]) => has(`use_tls.${key}`))
+			.map(([, label]) => label);
+		const tls =
+			has("no_tls") && has("use_tls")
+				? "Conflicting choices"
+				: has("no_tls")
+					? "Disabled"
+					: has("use_tls")
+						? ["Enabled", policy(pool.evidence)].filter(Boolean).join(" · ")
+						: "Unverified";
+		const sni =
+			pool.evidence.find(({ path, value }) => path === "spec.use_tls.sni" && value !== "Configured")?.value ??
+			(has("use_tls.disable_sni")
+				? "Disabled"
+				: has("use_tls.use_host_header_as_sni")
+					? "HTTP host header"
+					: undefined);
+		return {
+			address: `${pool.namespace}/${pool.name}`,
+			values: {
+				TLS: tls,
+				"Server verification":
+					[verification.join(" / "), ca].filter(Boolean).join(" · ") ||
+					(tls === "Disabled" ? "Inapplicable" : "Unverified"),
+				...(mtls.length ? { mTLS: mtls.join(" / ") } : {}),
+				...(sni ? { SNI: sni } : {}),
+				...(pool.gap ? { Coverage: pool.gap } : {}),
+			},
+		};
+	});
+	const gaps = config.gaps.map(gap =>
+		gap
+			.replace(/^spec\.default_route_pools\[(\d+)\]\.pool/, (_, index) => `Default origin pool ${Number(index) + 1}`)
+			.replace(
+				/^spec\.routes\[(\d+)\]\.simple_route\.origin_pools\[(\d+)\]\.pool/,
+				(_, route, pool) => `Route ${Number(route) + 1}, origin pool ${Number(pool) + 1}`,
+			)
+			.replace(/^spec\.\S+\.certificates\[(\d+)\]/, (_, index) => `Configured certificate ${Number(index) + 1}`),
+	);
+	return { title: config.scope, values, gaps, pools };
+}
+
+function summarizeFindings(report: TlsAuditReport, scope: string, subjects: readonly string[]): string[] {
+	const groups = new Map<string, { message: string; subjects: Set<string> }>();
+	for (const finding of report.findings.filter(finding => finding.scope === scope)) {
+		const subject = subjects.find(subject => finding.evidence.startsWith(`${subject} `));
+		let evidence = subject ? finding.evidence.slice(subject.length).replace(/^\s*(?:·\s*)?/, "") : finding.evidence;
+		if (subject && finding.id === "TLS_LEGACY_PROTOCOL") evidence = "Legacy protocol accepted.";
+		if (subject && finding.id === "TLS_CERTIFICATE_VALIDATION") evidence = "Certificate validation failed.";
+		if (finding.id === "XC_TLS_OBSOLETE_PROFILE") evidence = "Configured listener TLS policy is obsolete.";
+		const message = `${finding.severity.toUpperCase()} · ${evidence} ${finding.guidance}`;
+		const key = `${finding.id}/${message}`;
+		const group = groups.get(key) ?? { message, subjects: new Set<string>() };
+		if (subject) group.subjects.add(subject);
+		groups.set(key, group);
+	}
+	return [...groups.values()].map(({ message, subjects }) =>
+		subjects.size ? `${message} Applies to ${[...subjects].join(", ")}.` : message,
+	);
+}
+
+export function summarizeTlsAudit(report: TlsAuditReport) {
+	const live = report.live.map(audit => {
+		const summary = summarizeLive(audit, report.checks);
+		return {
+			...summary,
+			findings: summarizeFindings(
+				report,
+				summary.title,
+				summary.addresses.map(item => item.address),
+			),
+		};
+	});
+	const configuration = report.configuration && summarizeConfiguration(report.configuration);
+	const config = configuration && {
+		...configuration,
+		findings: summarizeFindings(
+			report,
+			configuration.title,
+			configuration.pools.map(item => item.address),
+		),
+	};
+	const listener = live.find(audit => audit.title === "Client to listener");
+	const origin = live.find(audit => audit.title === "Direct origin");
+	const measured = listener ?? origin;
+	const headline = measured
+		? `${measured.title} · ${measured.headline}`
+		: report.clarification
+			? "Listener selection required"
+			: config?.values.Coverage === "observed" || config?.values.Coverage === "partial"
+				? "Configuration only · live TLS unverified"
+				: "TLS audit unavailable";
+	return { headline, listener, config, origin, upstream: report.upstreamTelemetry };
 }
