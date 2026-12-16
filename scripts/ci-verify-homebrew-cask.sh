@@ -188,10 +188,14 @@ verify_current_install() {
   grep -F "Loaded native addon from ${installed_root}/${native_relative}/" "${TMPDIR:-/tmp}/xcsh-cask-native-load.log"
   "$installed_link" chrome recycle
   "$installed_link" office recycle
-  /usr/bin/python3 "$script_dir/installed_agent_e2e.py" \
+  echo "Checking installed xcsh agent ($phase, $RELEASE_ARCH)"
+  if ! /usr/bin/python3 "$script_dir/installed_agent_e2e.py" \
     --executable "$installed_link" \
     --output "$HOME/xcsh-installed-agent-evidence/$phase" \
-    --backend deterministic --artifact-origin published
+    --backend deterministic --artifact-origin published; then
+    echo "::error::Installed agent acceptance failed ($phase, $RELEASE_ARCH). See the case results and sanitized receipts."
+    return 1
+  fi
   after=$(snapshot_installed)
   test "$before" = "$after"
 }

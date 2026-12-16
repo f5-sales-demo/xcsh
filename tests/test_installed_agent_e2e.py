@@ -28,6 +28,20 @@ class TerminalScreenTest(unittest.TestCase):
         screen.feed(" editor")
         assert screen.text().strip() == "Model high\n+- 0% > editor"
 
+    def test_context_indicator_is_read_from_the_editor_border(self):
+        terminal = Terminal.__new__(Terminal)
+        terminal.screen = Mock()
+        terminal.screen.text.return_value = (
+            "Available profiles include 127:example-old\n"
+            "+- model and editor status -----------+"
+        )
+        self.assertFalse(terminal.has_context_indicator())
+        terminal.screen.text.return_value = (
+            "No active context\n"
+            "+- model status -----< 127:example-old >-+"
+        )
+        self.assertTrue(terminal.has_context_indicator())
+
 
 @contextmanager
 def expected_rejection():
