@@ -179,6 +179,11 @@ def screen(pane: str) -> str:
     return herdr("pane", "read", pane, "--source", "visible", "--lines", "60")
 
 
+def pane_shows(pane: str, text: str) -> bool:
+    """Match a startup marker on the dedicated pane."""
+    return text in screen(pane)
+
+
 def transcript(root: Path) -> list[dict]:
     """Count persisted Assistant messages independently of screen redraws."""
     entries = []
@@ -387,6 +392,15 @@ def main() -> int:  # pylint: disable=too-many-locals
     failures = 0
     with tempfile.TemporaryDirectory(prefix="xcsh-assistant-herdr-") as directory:
         root = Path(directory)
+        shell_ready = "xcsh assistant fixture shell ready"
+        shell_options: tuple[str, ...] = ()
+        if Path(os.environ.get("SHELL", "")).name == "zsh":
+            # A fresh pane can accept input before the user's shell finishes starting.
+            # Use an isolated login environment and wait for its explicit ready marker.
+            (root / ".zshrc").write_text(
+                f"print -r -- {shlex.quote(shell_ready)}\n", encoding="utf-8"
+            )
+            shell_options = ("--env", f"ZDOTDIR={root}")
         with FixtureServer(root) as fixture:
             worker = threading.Thread(target=fixture.serve_forever, daemon=True)
             worker.start()
@@ -404,9 +418,16 @@ def main() -> int:  # pylint: disable=too-many-locals
                             "--cwd",
                             directory,
                             "--no-focus",
+                            *shell_options,
                         )
                     )["result"]["pane"]["pane_id"]
                     try:
+                        if shell_options:
+                            wait_for(
+                                partial(pane_shows, pane, shell_ready),
+                                20,
+                                "the dedicated fixture shell did not reach its ready marker",
+                            )
                         run_case(pane, supplied, root, fixture, case)
                     except AssertionError as error:
                         failures += 1
