@@ -311,7 +311,7 @@ function displayList(names: string[]): string {
 		: "No resources found.";
 }
 
-function assistantQuestion(question: string, family: AIAssistantQuestion["family"] = "guidance"): AIAssistantQuestion {
+function assistantQuestion(question: string, family: AIAssistantQuestion["family"]): AIAssistantQuestion {
 	return { kind: "ask", question, family };
 }
 
@@ -343,12 +343,6 @@ function wafEvidence(event: ObjectData): string | undefined {
 		? name(event.app_firewall_name)
 		: undefined;
 }
-
-const insight = {
-	http_loadbalancers: "How do I investigate HTTP request logs on an HTTP load balancer?",
-	app_firewalls: "What does WAF blocking mode do in F5 Distributed Cloud?",
-	sites: "What is MCN site operational health in F5 Distributed Cloud?",
-};
 
 export async function runAIAssistantOperation(
 	plan: Plan,
@@ -421,7 +415,6 @@ export async function runAIAssistantOperation(
 					.filter(Boolean)
 					.join("\n\n"),
 				reference: { resource, names: matched.slice(0, 12) },
-				question: assistantQuestion(insight[resource]),
 			};
 		}
 		const candidates = identified.length ? identified : names;
@@ -450,13 +443,7 @@ export async function runAIAssistantOperation(
 			evidence: `${selected} · ${description(resource, item)}`,
 			reference: { resource, names: [selected] },
 			question:
-				resource === "sites"
-					? assistantQuestion(`Analyze MCN site ${selected} posture.`, "posture")
-					: assistantQuestion(
-							resource === "http_loadbalancers"
-								? `How do I investigate HTTP request logs for load balancer ${selected}?`
-								: insight[resource],
-						),
+				resource === "sites" ? assistantQuestion(`Analyze MCN site ${selected} posture.`, "posture") : undefined,
 		};
 	}
 

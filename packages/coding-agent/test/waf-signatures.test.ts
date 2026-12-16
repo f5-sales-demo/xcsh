@@ -5,7 +5,7 @@ import { ToolExecutionComponent } from "../src/modes/components/tool-execution";
 import { initTheme, theme } from "../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../src/modes/types";
 import { UiHelpers } from "../src/modes/utils/ui-helpers";
-import { assessApplications } from "../src/services/waf-coverage";
+import { assessApplications, policySettings } from "../src/services/waf-coverage";
 import { researchSignatures } from "../src/services/waf-research";
 import { parseSignatureCommand, parseSignatureIntent, SignatureCatalog } from "../src/services/waf-signatures";
 import { type SignatureReport, signatureView } from "../src/tools/waf-signatures";
@@ -63,6 +63,67 @@ test("keep the scope and input of lookup and coverage questions", () => {
 		size: 50,
 	});
 	expect(() => parseSignatureCommand("list --size 20")).toThrow();
+});
+
+test("routes load-balancer protection and follow-up questions before model inference", () => {
+	expect(parseSignatureIntent("Are the load balancers protected from Log4j CVE attacks?")).toEqual({
+		query: "Log4j",
+		coverage: true,
+		scope: "load-balancers",
+		nickname: true,
+	});
+	expect(parseSignatureIntent("Are our HTTP load balancers protected from Log4Shell?")).toMatchObject({
+		query: "Log4Shell",
+		scope: "http",
+	});
+	expect(parseSignatureIntent("Are the CDN load balancers protected from that?")).toMatchObject({
+		previous: true,
+		scope: "cdn",
+	});
+	expect(parseSignatureIntent(`Are my HTTP load balancers protected from ${cve}?`)).toMatchObject({
+		query: cve,
+		scope: "http",
+	});
+	expect(parseSignatureCommand("coverage attack_type:Server Side Code Injection --scope http")).toMatchObject({
+		query: "attack_type:Server Side Code Injection",
+		scope: "http",
+		nickname: false,
+	});
+});
+
+test("surfaces the actual accuracy settings, attack-type selection and AI threshold", () => {
+	const settings = policySettings({
+		blocking: {},
+		detection_settings: {
+			signature_selection_setting: {
+				signature_settings_by_accuracy: {
+					high_accuracy_action: "SIG_BLOCK",
+					medium_accuracy_action: "SIG_REPORT",
+					low_accuracy_action: "SIG_IGNORE",
+				},
+				attack_type_settings: { disabled_attack_types: ["ATTACK_TYPE_SQL_INJECTION"] },
+			},
+			stage_new_signatures: { staging_period: 5 },
+		},
+		enable_ai_enhancements: { mitigate_high_medium_risk_action: {} },
+	});
+	expect(settings).toMatchObject({
+		mode: "Blocking",
+		selection: "Custom",
+		actions: { high: "SIG_BLOCK", medium: "SIG_REPORT", low: "SIG_IGNORE" },
+		attackTypes: "Custom · all except ATTACK_TYPE_SQL_INJECTION",
+		staging: "New signatures · 5 days",
+		aiThreshold: "High and medium risk",
+	});
+	expect(policySettings({})).toMatchObject({
+		mode: "Monitoring",
+		aiThreshold: "Disabled",
+		actions: { high: "SIG_BLOCK", medium: "SIG_BLOCK", low: "SIG_IGNORE" },
+	});
+	expect(policySettings({ enable_ai_enhancements: {} }).aiThreshold).toBe("High risk");
+	expect(
+		policySettings({ monitoring: {}, blocking: {}, enable_ai_enhancements: {}, disable_ai_enhancements: {} }),
+	).toMatchObject({ mode: "Unknown", aiThreshold: "Unknown" });
 });
 
 test("retain both published candidates for an ambiguous nickname", async () => {

@@ -36,6 +36,137 @@ export interface Candidate {
 	associations: Association[];
 }
 
+const apacheVdr = "https://logging.apache.org/cyclonedx/vdr.xml";
+const apacheSecurity = "https://logging.apache.org/security.html";
+const log4j1Security = "https://logging.apache.org/log4j/1.x/";
+
+function log4jVdrIds(xml: string): string[] {
+	const components = new Set<string>();
+	for (const [, ref, component] of xml.matchAll(
+		/<component\b[^>]*\bbom-ref="([^"]+)"[^>]*>([\s\S]*?)<\/component>/g,
+	)) {
+		if (/<group>\s*org\.apache\.logging\.log4j\s*<\/group>/.test(component!)) components.add(ref!);
+	}
+	const ids: string[] = [];
+	for (const [, vulnerability] of xml.matchAll(/<vulnerability\b[^>]*>([\s\S]*?)<\/vulnerability>/g)) {
+		const id = /<id>\s*(CVE-\d{4}-\d{4,})\s*<\/id>/i.exec(vulnerability!)?.[1]?.toUpperCase();
+		const affects = /<affects>([\s\S]*?)<\/affects>/.exec(vulnerability!)?.[1] ?? "";
+		if (id && [...affects.matchAll(/<ref>\s*([^<]+?)\s*<\/ref>/g)].some(ref => components.has(ref[1]!))) ids.push(id);
+	}
+	return ids;
+}
+
+export async function researchLog4j(
+	query: string,
+	catalogRead: Promise<CatalogSnapshot>,
+	record: ResearchSources["record"],
+	signal?: AbortSignal,
+) {
+	const sources = /log4j\s*2$/i.test(query) ? [apacheVdr] : [apacheVdr, log4j1Security];
+	const readSource = async (url: string) => {
+		const timeout = AbortSignal.timeout(8000);
+		const response = await fetch(url, {
+			redirect: "error",
+			signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
+		});
+		if (!response.ok) throw Error("Apache advisory index unavailable");
+		const text = await response.text();
+		if (text.length > 1024 * 1024) throw Error("Apache advisory index exceeded its size limit");
+		const ids =
+			url === apacheVdr
+				? log4jVdrIds(text)
+				: [...text.matchAll(/<a\s+href="https:\/\/www\.cvedetails\.com\/cve\/(CVE-[0-9]{4}-[0-9]{4,})\//gi)].map(
+						match => match[1]!.toUpperCase(),
+					);
+		if (!ids.length) throw Error("Apache advisory index returned no CVE entries");
+		return { url, ids };
+	};
+	const [catalogResult, indexes] = await Promise.all([
+		catalogRead.catch(() => undefined),
+		Promise.allSettled(sources.map(readSource)),
+	]);
+	signal?.throwIfAborted();
+	const ids = new Map<string, Set<string>>();
+	const notes: string[] = [];
+	for (const [i, index] of indexes.entries()) {
+		if (index.status === "rejected") {
+			notes.push(`Apache advisory index unavailable: ${sources[i]}. Family results are incomplete.`);
+			continue;
+		}
+		for (const id of index.value.ids) {
+			const links = ids.get(id) ?? new Set<string>();
+			links.add(index.value.url === apacheVdr ? `${apacheSecurity}#${id}` : index.value.url);
+			ids.set(id, links);
+		}
+	}
+	const candidates = await exactCandidates(ids, catalogResult, record, signal);
+	const literal = catalogResult?.find(query.replace(/^Apache\s+/i, "").replace(/\s+2$/i, "2")) ?? [];
+	return { candidates, catalog: catalogResult, literal, notes, clarify: false };
+}
+
+export async function researchExactCves(
+	ids: string[],
+	catalogRead: Promise<CatalogSnapshot>,
+	record: ResearchSources["record"],
+	signal?: AbortSignal,
+) {
+	const catalog = await catalogRead.catch(() => undefined);
+	const candidates = await exactCandidates(new Map(ids.map(id => [id, new Set<string>()])), catalog, record, signal);
+	return { candidates, catalog, literal: [], notes: [], clarify: false };
+}
+
+async function exactCandidates(
+	ids: Map<string, Set<string>>,
+	catalog: CatalogSnapshot | undefined,
+	record: ResearchSources["record"],
+	signal?: AbortSignal,
+): Promise<Candidate[]> {
+	const { results } = await mapWithConcurrencyLimit(
+		[...ids],
+		6,
+		async ([id, links]): Promise<Candidate> => {
+			const explicit = catalog?.find(id) ?? [];
+			const associations: Association[] = explicit.map(signature => ({
+				signature,
+				basis: "Explicit CVE reference",
+			}));
+			const authority =
+				!links.size || (catalog && !explicit.length)
+					? publishedCna(await record(id).catch(() => undefined), id)
+					: undefined;
+			signal?.throwIfAborted();
+			if (catalog && !explicit.length) {
+				const advisoryUrls = new Set(
+					array(authority?.references)
+						.map(ref => f5Advisory(object(ref).url))
+						.filter(Boolean),
+				);
+				if (advisoryUrls.size) {
+					for (const signature of catalog.entries) {
+						const url = signature.references.map(f5Advisory).find(ref => ref && advisoryUrls.has(ref));
+						if (url) associations.push({ signature, basis: "F5 advisory", url });
+					}
+				}
+			}
+			return {
+				id,
+				published: Boolean(links.size || authority),
+				reason: links.size ? "Listed by Apache Log4j security advisories" : "Exact CVE requested",
+				links: [...links, `https://www.cve.org/CVERecord?id=${id}`],
+				associations,
+			};
+		},
+		signal,
+	);
+	signal?.throwIfAborted();
+	return results
+		.filter((candidate): candidate is Candidate => candidate !== undefined)
+		.sort(
+			(a, b) =>
+				Number(Boolean(b.associations.length)) - Number(Boolean(a.associations.length)) || a.id.localeCompare(b.id),
+		);
+}
+
 export async function searchCveKeywords(query: string, signal?: AbortSignal): Promise<KeywordPage> {
 	const timeout = AbortSignal.timeout(8000);
 	const response = await fetch(keywordUrl, {

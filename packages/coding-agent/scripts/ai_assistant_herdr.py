@@ -239,7 +239,7 @@ def extra_cases() -> list[dict]:
         prompt = prefix + "é" * pairs + "x" * remainder
         accepted = size <= QUERY_LIMIT
         step = {
-            "prompt": prompt,
+            "prompt": f"Ask the F5 XC AI Assistant: {prompt}",
             "route": "ask",
             "postCount": int(accepted),
             "state": "success" if accepted else "error",
@@ -335,6 +335,48 @@ def wait_for(
             return result
         time.sleep(0.1)
     raise AssertionError(label)
+
+
+def verify_primary_api(step: dict, entries: list[dict]) -> None:
+    """Confirm the primary agent obtained successful XC API tool evidence."""
+    messages = [entry.get("message", {}) for entry in entries]
+    tool_calls = [
+        part
+        for message in messages
+        if message.get("role") == "assistant"
+        for part in message.get("content", [])
+        if part.get("type") == "toolCall"
+    ]
+    if any(call.get("name") == "xcsh_ai_assistant" for call in tool_calls):
+        raise AssertionError("ordinary XC question also called the secondary Assistant")
+    calls = {
+        part["id"]: part.get("arguments", {})
+        for part in tool_calls
+        if part.get("name") == "xcsh_api"
+    }
+    results = [
+        calls[message["toolCallId"]]
+        for message in messages
+        if message.get("role") == "toolResult"
+        and not message.get("isError")
+        and message.get("toolCallId") in calls
+    ]
+    if not results:
+        raise AssertionError(
+            "ordinary XC question had no successful XC API tool result"
+        )
+    if resource := step.get("apiDetail"):
+        pattern = rf"/api/config/namespaces/[^/]+/{re.escape(resource)}/[^/?]+"
+        paths = [
+            path
+            for args in results
+            for path in [args.get("path"), *(args.get("paths") or [])]
+            if isinstance(path, str)
+        ]
+        if not any(re.search(pattern, path) for path in paths):
+            raise AssertionError(
+                "configuration question did not read a resource detail"
+            )
 
 
 def visible_text(text: str) -> str:

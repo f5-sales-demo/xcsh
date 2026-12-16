@@ -6,7 +6,9 @@ import { XcshAIAssistantTool } from "../../src/tools/xcsh-ai-assistant";
 
 function setup() {
 	const calls: unknown[] = [];
-	let admission: AIAssistantAdmission = admitAIAssistantQuestion("How do I investigate HTTP request logs?");
+	let admission: AIAssistantAdmission = admitAIAssistantQuestion(
+		"Ask the F5 XC AI Assistant: How do I investigate HTTP request logs?",
+	);
 	const owner = { getSessionId: () => "session-1", getCwd: () => "/tmp" };
 	const context = {
 		getStatus: () => ({
@@ -52,7 +54,7 @@ describe("AI Assistant entry points", () => {
 		await tool.execute("call-2", { question: "Explain a different event." });
 		const waap =
 			"Show blocked POST requests for the last 24 hours for load balancer example-lb in namespace example-lab.";
-		f.setHumanQuestion(waap);
+		f.setHumanQuestion(`Ask the F5 XC AI Assistant: ${waap}`);
 		await tool.execute("call-3", { question: "Show requests for the last 7 days for example-lb." });
 		expect(f.calls).toEqual([
 			{ current_query: "How do I investigate HTTP request logs?", namespace: "example-lab" },
