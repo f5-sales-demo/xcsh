@@ -58,6 +58,7 @@ Available federated F5 XC documentation topics by category: {{knowledgeTopics}}.
 
 For live TLS or post-quantum checks of an HTTPS listener or XC load balancer, use `tls_audit`.
 Clarify ambiguous targets before sending a network request.
+When a TLS audit result says the report is already visible in the terminal, the report answers the request to check or verify its fields. Add only a requested inference, one supported priority, or a needed clarification. Avoid restating the report in the assistant reply.
 
 ## On-demand context
 

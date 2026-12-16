@@ -372,6 +372,41 @@ test("renders complete saved audit decisions and technical expansion across F5 R
 	}
 });
 
+test("presents XC custom TLS protocol bounds and cipher suites from the API enum", () => {
+	const listener = auditListenerConfiguration(
+		{
+			https_auto_cert: {
+				tls_config: {
+					custom_security: {
+						min_version: "TLSv1_2",
+						max_version: "TLSv1_3",
+						cipher_suites: ["TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"],
+					},
+				},
+			},
+		},
+		"demo",
+	);
+	const result = summarizeTlsAudit({
+		schemaVersion: 1,
+		live: [],
+		configuration: {
+			scope: "XC configuration",
+			target: "demo/custom",
+			coverage: "observed",
+			schemaVersion: "fixture",
+			listener: listener.evidence,
+			gaps: [],
+			pools: [],
+		},
+		findings: [],
+		references: [],
+	});
+	expect(result.config?.values["Configured TLS policy"]).toBe(
+		"Custom · minimum TLS 1.2 · maximum TLS 1.3 · cipher suites: TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+	);
+});
+
 test("keeps sampled group selection separate from anonymous acceptance on an mTLS listener", () => {
 	const unconfirmed = {
 		offer: "X25519MLKEM768",
@@ -407,7 +442,7 @@ test("keeps sampled group selection separate from anonymous acceptance on an mTL
 	expect(rejectedAudit.headline).toContain("Hybrid PQC selected before mTLS rejection");
 	expect(rejectedAudit.listener?.addresses[0]?.values).toMatchObject({
 		PQC: "X25519MLKEM768 selected before mTLS rejection",
-		"Classical fallback": "X25519 · anonymous acceptance unverified",
+		"Classical fallback": "TLS 1.3 · X25519 · anonymous acceptance unverified",
 		"TLS versions": expect.stringContaining("1.3 client certificate required"),
 		mTLS: "Anonymous connection rejected",
 	});
@@ -431,7 +466,7 @@ test("keeps sampled group selection separate from anonymous acceptance on an mTL
 	expect(
 		present({ ...classical, offer: "Modern" }, { ...classical, offer: "Classical fallback" }).listener?.addresses[0]
 			?.values["Classical fallback"],
-	).toBe("X25519 · accepted in mixed and classical-only offers");
+	).toBe("TLS 1.3 · X25519 · accepted in mixed and classical-only offers");
 });
 
 test("treats provider-supplied blank optional arguments as omitted", async () => {

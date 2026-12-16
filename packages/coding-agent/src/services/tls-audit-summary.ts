@@ -117,7 +117,9 @@ function summarizeLive(audit: LiveAudit, checks: TlsAuditReport["checks"]) {
 			values["Mixed-group offer"] = `${modern.group} · ${handshakeStatus(modern)}`;
 		if (fallback) {
 			const status = [fallback.group, handshakeStatus(fallback)].filter(Boolean).join(" · ");
-			values["Classical fallback"] = sameClassicalResult ? `${status} in mixed and classical-only offers` : status;
+			values["Classical fallback"] = sameClassicalResult
+				? `TLS 1.3 · ${status} in mixed and classical-only offers`
+				: `TLS 1.3 · ${status}`;
 		}
 		if (checks?.mtls || handshakes.some(row => row.certificateRequested || row.clientCertificate === "required"))
 			values.mTLS = clientCertificateStatus(certificateProbe);
@@ -192,8 +194,11 @@ function policy(evidence: ConfigurationAudit["listener"]): string | undefined {
 	});
 	if (!selected.length) return evidence.find(({ path }) => path.endsWith(".tls_config"))?.value;
 	const bounds = evidence.flatMap(({ path, value }) => {
-		if (path.endsWith(".min_version")) return [`minimum ${value}`];
-		if (path.endsWith(".max_version")) return [`maximum ${value}`];
+		if (path.endsWith(".min_version") || path.endsWith(".max_version")) {
+			const bound = path.endsWith(".min_version") ? "minimum" : "maximum";
+			const version = value === "TLS_AUTO" ? "automatic" : value.replace(/^TLS(?:v|_)1_([0-3])$/, "TLS 1.$1");
+			return [`${bound} ${version}`];
+		}
 		if (path.endsWith(".cipher_suites")) return [`cipher suites: ${value}`];
 		return [];
 	});
