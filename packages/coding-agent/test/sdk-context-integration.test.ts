@@ -347,7 +347,8 @@ describe("createAgentSession context tracking", () => {
 			});
 			expect(customMessages).toHaveLength(1);
 			const content = (customMessages[0] as { content: string }).content;
-			expect(content).toContain(`[Context switched to example-partners:staging@${fixtureContextId("staging")}]`);
+			expect(content).toContain("[Context switched to example-partners:staging]");
+			expect(content).not.toContain(fixtureContextId("staging"));
 			expect(content).toContain("Tenant: example-partners");
 			expect(content).toContain("namespace: staging");
 			expect((customMessages[0] as { display: boolean }).display).toBe(true);
@@ -413,7 +414,7 @@ describe("createAgentSession context tracking", () => {
 			});
 			expect(customMessages).toHaveLength(1);
 			expect((customMessages[0] as { content: string }).content).toContain(
-				`[Context switched to example-corp:production@${fixtureContextId("prod")}]`,
+				"[Context switched to example-corp:production]",
 			);
 		} finally {
 			await session.dispose();
@@ -514,7 +515,7 @@ describe("createAgentSession context tracking", () => {
 			expect(customMessages).toHaveLength(1);
 			const customMessageText = (customMessages[0] as { content: string | unknown[] }).content;
 			const text = typeof customMessageText === "string" ? customMessageText : JSON.stringify(customMessageText);
-			expect(text).toContain(`[Context switched to example-partners:staging@${fixtureContextId("staging")}]`);
+			expect(text).toContain("[Context switched to example-partners:staging]");
 		} finally {
 			await session.dispose();
 		}
@@ -693,7 +694,7 @@ describe("createAgentSession context tracking", () => {
 			expect(customMessages).toHaveLength(1);
 			const content = (customMessages[0] as { content: string }).content;
 			// Content should mention the namespace change. Exact wording is "[F5 XC namespace
-			// changed to staging]" (not `[Context switched to example-corp:production@${fixtureContextId("prod")}]` — the name didn't change).
+			// changed to staging]" (not "[Context switched to example-corp:production]" — the name didn't change).
 			expect(content).toContain("namespace changed to staging");
 			expect(content).toContain("Tenant: example-corp");
 			expect(content).toContain("namespace: staging");

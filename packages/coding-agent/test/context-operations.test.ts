@@ -104,13 +104,13 @@ describe("shared context operations", () => {
 		const nested = completeContextArguments("activate a:gl", root);
 		expect(top?.map(item => item.label)).toContain("list");
 		for (const results of [top, nested]) {
-			expect(results?.map(item => item.value)).toContain(`activate ${globalSelector}`);
-			expect(results?.map(item => item.value)).toContain(`activate ${localSelector} --source local`);
+			expect(results?.map(item => item.value)).toContain("activate a:global --source global");
+			expect(results?.map(item => item.value)).toContain("activate a:global --source local");
 			expect(JSON.stringify(results)).not.toContain(global.apiToken);
 		}
 		expect(
 			completeContextArguments("activate ", path.join(root, "unrelated"))?.map(item => item.value),
-		).not.toContain(`activate ${localSelector} --source local`);
+		).not.toContain("activate a:global --source local");
 		expect(() => service.selectTarget("a:global", root)).toThrow(/Ambiguous.*Project.*Global/);
 		expect(service.selectTarget("a:global", root, "local")).toEqual(localTarget);
 		expect(service.selectTarget(globalSelector, root)).toEqual(globalTarget);

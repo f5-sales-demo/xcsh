@@ -13,7 +13,8 @@ import type { ContextTarget, XCSHContext } from "../../services/xcsh-context";
 import {
 	ContextError,
 	ContextService,
-	contextSelector,
+	contextScope,
+	contextSelectionCommands,
 	profileDirectoryWarnings,
 	profileLocation,
 } from "../../services/xcsh-context";
@@ -98,10 +99,7 @@ export class ContextCommandController {
 				this.#ctx.showStatus(
 					[
 						"Choose a saved profile",
-						...listing.choices.map(
-							({ target, context }) =>
-								`  /context activate ${context ? contextSelector(context) : target.name}${target.source === "local" ? " --source local" : ""}`,
-						),
+						...contextSelectionCommands(listing).map(({ value }) => `  /context activate ${value}`),
 						"",
 						"Create an XC tenant authentication profile",
 						"  /context wizard",
@@ -244,7 +242,7 @@ export class ContextCommandController {
 		if (!choices.length) return undefined;
 		const index = await this.#menu(
 			"Choose a profile",
-			choices.map(choice => `${contextSelector(choice.context!)} · ${profileLocation(choice.target.source)}`),
+			choices.map(choice => `${contextScope(choice.context!)} · ${profileLocation(choice.target.source)}`),
 		);
 		return index === undefined ? undefined : choices[index]?.target;
 	}
@@ -332,14 +330,12 @@ export class ContextCommandController {
 					this.#ctx.showStatus("Profile applied for this session. Could not remember it for this directory.");
 				}
 			}
-			if (context.delegatedTenant)
-				this.#ctx.showStatus(
-					`Applied ${contextSelector(context)} · managed tenant ${context.delegatedTenant.routeName} · namespace ${context.defaultNamespace}`,
-				);
+			if (context.delegatedTenant) this.#ctx.showStatus(`Applied ${contextScope(context)}`);
 			const generation = service.getStatus().activationGeneration;
 			const currentWork = this.#ctx.session?.currentWorkContextName;
-			if (currentWork && currentWork !== context.name)
-				this.#ctx.showStatus(`Current work: ${currentWork} · Next turn: ${contextSelector(context)}`);
+			const currentScope = this.#ctx.session?.currentWorkContextScope;
+			if (currentWork !== context.name && currentScope)
+				this.#ctx.showStatus(`Current work: ${currentScope} · Next turn: ${contextScope(context)}`);
 			this.#ctx.statusLine?.invalidate();
 			this.#ctx.updateEditorTopBorder?.();
 			this.#invalidateIntegrations();
@@ -361,7 +357,10 @@ export class ContextCommandController {
 		}
 	}
 	async #actions(target: ContextTarget): Promise<void> {
-		const index = await this.#menu(`${target.name} · ${profileLocation(target.source)}`, [
+		const cwd = this.#ctx.sessionManager?.getCwd?.() ?? getProjectDir();
+		const service = await ContextService.getOrInit(undefined, cwd);
+		const label = `${contextScope(service.resolveTarget(target, cwd))} · ${profileLocation(target.source)}`;
+		const index = await this.#menu(label, [
 			"Details",
 			"Validate",
 			"Edit",
@@ -372,17 +371,16 @@ export class ContextCommandController {
 		]);
 		if (index === undefined) return;
 		if (index === 0 || index === 1) {
-			const service = await ContextService.getOrInit();
 			const result = await executeContextOperation(
 				service,
 				{ action: index === 0 ? "show" : "validate", target },
-				getProjectDir(),
+				cwd,
 			);
 			await this.#ctx.showHookCustom<void>(
 				(ui, _theme, _keys, done) =>
 					new ReportDetailsComponent(
 						index === 0 ? "Profile details" : "Connection result",
-						`${target.name} · ${profileLocation(target.source)}`,
+						label,
 						JSON.stringify(result, null, 2),
 						() => done(),
 						() => ui.terminal.rows,
@@ -443,7 +441,7 @@ export class ContextCommandController {
 									{
 										field: "Linked global profile",
 										before: "Absent",
-										after: contextSelector(service.resolveTarget(op.target, cwd)),
+										after: contextScope(service.resolveTarget(op.target, cwd)),
 									},
 								]
 							: []),
@@ -488,7 +486,10 @@ export class ContextCommandController {
 				const result = await executeContextOperation(service, operation, cwd);
 				if (result && typeof result === "object" && "status" in result && result.status !== "connected")
 					throw new Error("Credential validation failed; saved configuration is unchanged.");
-				const label = result && typeof result === "object" && "selector" in result ? result.selector : op.action;
+				const label =
+					result && typeof result === "object" && "selector" in result && typeof result.selector === "string"
+						? result.selector.split("@", 1)[0]
+						: op.action;
 				this.#ctx.showStatus(`Saved ${label}`);
 			},
 		});
@@ -616,7 +617,7 @@ export class ContextCommandController {
 		let savedDraft: string | undefined;
 		await this.#openDraft(
 			context,
-			`${profileLocation(target.source)} profile · ${contextSelector(context)}`,
+			`${profileLocation(target.source)} profile · ${contextScope(context)}`,
 			async (draft, activate) => {
 				if (savedDraft && savedDraft !== digest(draft)) throw new Error("Draft changed after saving. Reopen Edit.");
 				if (!savedDraft) {
@@ -626,7 +627,7 @@ export class ContextCommandController {
 				}
 				if (fs.readFileSync(file, "utf8") !== original) throw new Error("Saved context changed. Reopen Edit.");
 				if (activate) await this.#activate(editTarget, false, false);
-				else this.#ctx.showStatus(`Saved ${contextSelector(draft)}`);
+				else this.#ctx.showStatus(`Saved ${contextScope(draft)}`);
 			},
 		);
 	}
@@ -892,7 +893,7 @@ export class ContextCommandController {
 			if (fs.readFileSync(service.targetPath({ name: context.name, source: "global" }), "utf8") !== saved)
 				throw new Error("Saved context changed. Reopen the editor.");
 			if (shouldActivate) await this.#activate({ name: context.name, source: "global" }, false, false);
-			else this.#ctx.showStatus(`Saved ${contextSelector(context)}`);
+			else this.#ctx.showStatus(`Saved ${contextScope(context)}`);
 		});
 	}
 }
