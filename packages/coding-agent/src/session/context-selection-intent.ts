@@ -1,8 +1,8 @@
 const ACTIVATION_PATTERNS = [
-	/\b(?:apply|load|select|use)\s+(?:the\s+)?(?:(?:xcsh|tenant)\s+)?(?!(?:a|active|an|current|that|the|this)\b)[a-z0-9][a-z0-9_-]*\s+context\b/giu,
-	/\b(?:apply|load|select|use)\s+(?:the\s+)?(?:xcsh\s+)?context(?:\s+(?:called|named))?\s+(?!(?:for|in|to|with)\b)[a-z0-9][a-z0-9_-]*\b/giu,
-	/\bswitch\s+(?:the\s+)?(?:(?:xcsh|tenant)\s+)?context\s+to\s+[a-z0-9][a-z0-9_-]*\b/giu,
-	/\bswitch\s+to\s+(?:the\s+)?[a-z0-9][a-z0-9_-]*\s+context\b/giu,
+	/\b(?:apply|load|select|use)\s+(?:the\s+)?(?:(?:xcsh|tenant)\s+)?(?!(?:a|active|an|current|that|the|this)\b)[a-z0-9][a-z0-9_%:@.-]*\s+context\b/giu,
+	/\b(?:apply|load|select|use)\s+(?:the\s+)?(?:xcsh\s+)?context(?:\s+(?:called|named))?\s+(?!(?:for|in|to|with)\b)[a-z0-9][a-z0-9_%:@.-]*\b/giu,
+	/\bswitch\s+(?:the\s+)?(?:(?:xcsh|tenant)\s+)?context\s+to\s+[a-z0-9][a-z0-9_%:@.-]*\b/giu,
+	/\bswitch\s+to\s+(?:the\s+)?[a-z0-9][a-z0-9_%:@.-]*\s+context\b/giu,
 ];
 
 function delegatedInput(value: string): string {

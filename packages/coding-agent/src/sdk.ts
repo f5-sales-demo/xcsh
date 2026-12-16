@@ -21,6 +21,7 @@ import {
 	getLocale,
 	getLocaleDisplayName,
 	getProjectDir,
+	getXCSHConfigDir,
 	logger,
 	postmortem,
 	prompt,
@@ -699,7 +700,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			const bound = storedSessionContext.activeContextName;
 			const tenantKey = options.sessionTenant ?? process.env.XCSH_SESSION_TENANT;
 			const explicit = options.contextName
-				? { name: options.contextName, source: options.contextSource ?? "global" }
+				? { selector: options.contextName, source: options.contextSource }
 				: undefined;
 			if (options.interactiveStartup && (explicit || !tenantKey)) {
 				const { activateInteractiveStartupContext, validateInteractiveStartupContext } = await import(
@@ -724,7 +725,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 					() => session?.isDisposing === true,
 				);
 			} else if (explicit) {
-				await svc.activate(explicit, undefined, cwd);
+				await svc.activate(svc.selectTarget(explicit.selector, cwd, explicit.source), undefined, cwd);
 				await svc.validateToken();
 			} else if (tenantKey) {
 				const activated = await activateTenantContext(tenantKey, bound, storedSessionContext);
@@ -806,7 +807,6 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	let knowledgeServiceRef: typeof import("./services/xcsh-knowledge").KnowledgeService | null = null;
 	try {
 		const { KnowledgeService } = await import("./services/xcsh-knowledge");
-		const { getXCSHConfigDir } = await import("@f5-sales-demo/pi-utils");
 		knowledgeServiceRef = KnowledgeService;
 		if (!KnowledgeService._hasInstance()) {
 			KnowledgeService.init(getXCSHConfigDir());
@@ -1175,7 +1175,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				// The CLI owns one context per process. Never select a different SDK session's settings.
 				if (Settings.instance !== settings) throw new Error("Context settings are not owned by this session");
 				const { ContextService } = await import("./services/xcsh-context");
-				return ContextService.getOrInit(undefined, cwd);
+				return ContextService.initialized ? ContextService.instance : ContextService.init(getXCSHConfigDir());
 			},
 			authStorage,
 			modelRegistry,
@@ -2148,7 +2148,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 						currentStatus.activeContextSource !== lastEmittedContext?.source ||
 						currentOrigin !== lastEmittedContext?.origin;
 					const prefix = selectionChanged
-						? `[Context switched to ${currentName}]`
+						? `[Context switched to ${currentStatus.activeContextSelector ?? currentName}]`
 						: `[F5 XC namespace changed to ${currentNamespace}]`;
 					void session.sendCustomMessage(
 						{

@@ -224,7 +224,8 @@ def validate_context_results(expected: Json, results: list[Json]) -> None:
         if result.get("toolName") == "xcsh_context":
             status = result.get("details") or json.loads(text_content(result))
             require(
-                status.get("activeContextName") == expected["context"],
+                status.get("activeContextName")
+                == expected.get("profileId", expected["context"]),
                 "context status disagrees",
             )
             require(

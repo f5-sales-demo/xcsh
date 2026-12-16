@@ -16,19 +16,21 @@ describe("resource CLI automation contract", () => {
 		const global = join(project, "config", "xcsh", "contexts");
 		mkdirSync(local, { recursive: true });
 		mkdirSync(global, { recursive: true });
-		writeFileSync(join(local, "active_context"), "linked");
+		const linkId = "c2f60c9f-720e-46c7-89b9-443c97b8fe3d";
+		const globalId = "dc7f2fa8-c295-4529-a1b1-1ff068ae8c85";
+		writeFileSync(join(local, "active_context"), linkId);
 		writeFileSync(
-			join(local, "linked.json"),
-			JSON.stringify({ context: "managed", overrides: { defaultNamespace: "shared" } }),
+			join(local, `${linkId}.json`),
+			JSON.stringify({ id: linkId, profileId: globalId, overrides: { defaultNamespace: "shared" } }),
 		);
 		writeFileSync(
-			join(global, "managed.json"),
+			join(global, `${globalId}.json`),
 			JSON.stringify({
-				name: "managed",
+				id: globalId,
 				apiUrl: "https://operating.example.invalid",
 				apiToken: "synthetic-profile-token",
 				defaultNamespace: "managed-only",
-				version: 2,
+				version: 3,
 				delegatedTenant: { routeName: "managed", tenantId: "example-managed-id" },
 			}),
 		);

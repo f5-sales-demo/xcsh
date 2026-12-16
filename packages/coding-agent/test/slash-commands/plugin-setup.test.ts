@@ -9,6 +9,7 @@ import { initTheme } from "../../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../../src/modes/types";
 import { ContextService } from "../../src/services/xcsh-context";
 import { executeBuiltinSlashCommand } from "../../src/slash-commands/builtin-registry";
+import { fixtureContextId, saveContextFixture } from "../context-fixture";
 
 registerLocales(locales);
 beforeAll(() => initTheme());
@@ -63,14 +64,14 @@ describe("/plugins setup", () => {
 			XCSH_API_TOKEN: "secret-token",
 			XCSH_TENANT: "tenant",
 		};
-		await ContextService.instance.createContext({
+		await saveContextFixture(ContextService.instance, {
 			name: "active-context",
 			apiUrl: activeEnvironment.XCSH_API_URL,
 			apiToken: activeEnvironment.XCSH_API_TOKEN,
 			defaultNamespace: "demo",
 			env: { XCSH_TENANT: activeEnvironment.XCSH_TENANT },
 		});
-		await ContextService.instance.activate("active-context");
+		await ContextService.instance.activate({ name: fixtureContextId("active-context"), source: "global" });
 		const showStatus = vi.fn();
 		const ctx = {
 			editor: { addToHistory: vi.fn(), setText: vi.fn() },

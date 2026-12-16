@@ -4,13 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ContextService } from "../src/services/xcsh-context";
 import { XcshApiTool } from "../src/tools/xcsh-api";
+import { fixtureContextId, saveContextFixture } from "./context-fixture";
 
 const origin = "https://fixture.example.test";
 const whoami = "/api/web/custom/namespaces/system/whoami";
 const users = "/api/scim/namespaces/system/v2/Users";
 const standardToken = "synthetic-user-api-token";
 const scimToken = "synthetic-dedicated-bearer";
-const target = { name: "fixture", source: "global" } as const;
+const target = { name: fixtureContextId("fixture"), source: "global" } as const;
 const originalFetch = globalThis.fetch;
 let dir: string;
 let service: ContextService;
@@ -22,7 +23,7 @@ let expectedScimToken: string;
 beforeEach(async () => {
 	dir = mkdtempSync(join(tmpdir(), "xcsh-api-routing-"));
 	service = ContextService.init(dir);
-	await service.createContext({
+	await saveContextFixture(service, {
 		name: target.name,
 		apiUrl: origin,
 		apiToken: standardToken,
@@ -192,13 +193,13 @@ it("rejects invalid SCIM requests, including standard auth and another context, 
 
 it("uses the resolved pointer binding and rejects an admitted pointer after it is retargeted", async () => {
 	await service.manageScim(target, "set", dir, scimToken);
-	const pointer = { name: "project", source: "local" } as const;
-	await service.writePointer(pointer, { context: target.name }, null, dir);
+	const pointer = { name: fixtureContextId("project"), source: "local" } as const;
+	await service.writePointer(pointer, { id: pointer.name, profileId: target.name }, null, dir);
 	await service.activate(pointer, undefined, dir);
 	expect((await tool.execute("pointer", { method: "GET", path: users, auth: "scim" })).details?.status).toBe(200);
 
-	const other = { ...target, name: "other" };
-	await service.createContext({
+	const other = { ...target, name: fixtureContextId("other") };
+	await saveContextFixture(service, {
 		name: other.name,
 		apiUrl: origin,
 		apiToken: standardToken,
@@ -206,13 +207,13 @@ it("uses the resolved pointer binding and rejects an admitted pointer after it i
 	});
 	await service.manageScim(other, "set", dir, scimToken);
 	const oldPointer = readFileSync(service.targetPath(pointer, dir), "utf8");
-	await service.writePointer(pointer, { context: other.name }, oldPointer, dir);
+	await service.writePointer(pointer, { id: pointer.name, profileId: other.name }, oldPointer, dir);
 	const result = await tool.execute("retargeted", { method: "GET", path: users, auth: "scim" });
 	expect(result.isError).toBe(true);
 	expect(requests).toHaveLength(1);
 });
 
-it("invalidates bindings on replacement, origin changes, rename and deletion", async () => {
+it("invalidates bindings on replacement, origin changes and deletion", async () => {
 	await service.manageScim(target, "set", dir, scimToken);
 	const file = service.targetPath(target, dir);
 	const context = service.resolveTarget(target, dir);
@@ -227,15 +228,9 @@ it("invalidates bindings on replacement, origin changes, rename and deletion", a
 	await service.saveTarget(target, context, readFileSync(file, "utf8"), dir);
 	await expect(validate()).rejects.toThrow("No SCIM credential");
 	await service.manageScim(target, "set", dir, scimToken);
-	await service.renameContext(target.name, "renamed");
-	await expect(service.manageScim({ ...target, name: "renamed" }, "validate", dir)).rejects.toThrow(
-		"No SCIM credential",
-	);
-	await service.renameContext("renamed", target.name);
-	await expect(validate()).rejects.toThrow("No SCIM credential");
 	await service.manageScim(target, "set", dir, scimToken);
 	await service.deleteContext(target.name);
-	await service.createContext(context);
+	await saveContextFixture(service, context);
 	await expect(validate()).rejects.toThrow("No SCIM credential");
 	expect(requests).toEqual([]);
 });

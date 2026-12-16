@@ -4,11 +4,12 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { registerLocales, Snowflake } from "@f5-sales-demo/pi-utils";
 import { locales } from "../src/locales/index";
+import { fixtureContextId, savedContextFixture, writeContextFixture as writeContext } from "./context-fixture";
 
 registerLocales(locales);
 
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
-import { ContextService, CURRENT_SCHEMA_VERSION, type XCSHContext } from "../src/services/xcsh-context";
+import { ContextService, CURRENT_SCHEMA_VERSION, contextScope, type XCSHContext } from "../src/services/xcsh-context";
 import { handleContextCommand } from "../src/services/xcsh-context-command";
 import { formatAuthIndicator, formatExpiration, formatRelativeTime, renderXCSHTable } from "../src/services/xcsh-table";
 import { TEST_CONTEXT, TEST_CONTEXT_STAGING as TEST_CONTEXT_2 } from "./xcsh-test-fixtures";
@@ -135,16 +136,8 @@ describe("renderXCSHTable", () => {
 	});
 });
 
-function writeContext(
-	contextsDir: string,
-	context: { name: string; apiUrl: string; apiToken: string; defaultNamespace: string },
-): void {
-	fs.mkdirSync(contextsDir, { recursive: true });
-	fs.writeFileSync(path.join(contextsDir, `${context.name}.json`), JSON.stringify(context, null, 2), { mode: 0o600 });
-}
-
 function writeActiveContext(configDir: string, name: string): void {
-	fs.writeFileSync(path.join(configDir, "active_context"), name);
+	fs.writeFileSync(path.join(configDir, "active_context"), name.includes("/") ? name : fixtureContextId(name));
 }
 
 /** Minimal mock of InteractiveModeContext for slash command testing */
@@ -238,12 +231,10 @@ describe("/context slash command handler", () => {
 		expect(plain).toContain("API URL");
 		expect(plain).toContain("Default namespace");
 		expect(plain).not.toContain("✅");
-		expect(plain).toMatch(
-			new RegExp(`production +[│|] +${RegExp.escape(TEST_CONTEXT.apiUrl)} +[│|] +${TEST_CONTEXT.defaultNamespace}`),
-		);
-		expect(plain).toMatch(
-			new RegExp(`staging +[│|] +${RegExp.escape(TEST_CONTEXT_2.apiUrl)} +[│|] +${TEST_CONTEXT_2.defaultNamespace}`),
-		);
+		expect(plain).toContain(contextScope(TEST_CONTEXT));
+		expect(plain).toContain(contextScope(TEST_CONTEXT_2));
+		expect(plain).toContain(TEST_CONTEXT.defaultNamespace);
+		expect(plain).toContain(TEST_CONTEXT_2.defaultNamespace);
 		expect(plain).not.toContain("session-only");
 	});
 
@@ -282,10 +273,13 @@ describe("/context slash command handler", () => {
 		await service.loadActive();
 
 		const ctx = createMockCtx();
-		await handleContextCommand({ name: "context", args: "activate staging", text: "/context activate staging" }, ctx);
+		await handleContextCommand(
+			{ name: "context", args: `activate ${contextScope(TEST_CONTEXT_2)}`, text: "/context activate staging" },
+			ctx,
+		);
 
 		expect(ctx.messages).toEqual([]);
-		expect(service.activeTarget?.name).toBe("staging");
+		expect(service.activeTarget?.name).toBe(fixtureContextId(TEST_CONTEXT_2.name));
 
 		const bashEnv = Settings.instance.get("bash.environment") as Record<string, string>;
 		expect(bashEnv.XCSH_API_URL).toBe(TEST_CONTEXT_2.apiUrl);
@@ -329,247 +323,21 @@ describe("/context slash command handler", () => {
 		await handleContextCommand({ name: "context", args: "status", text: "/context status" }, ctx);
 
 		expect(ctx.messages[0].type).toBe("status");
-		expect(ctx.messages[0].text).toContain("production");
+		expect(ctx.messages[0].text).toContain(contextScope(TEST_CONTEXT));
 		expect(ctx.messages[0].text).toContain("context");
 	});
 
 	// --- /context create ---
 
-	it("/context create with valid args creates context and shows success", async () => {
-		ContextService.init(xcshConfigDir);
-
+	it("retired credential-on-command-line create syntax reports the wizard and omits the credential", async () => {
 		const ctx = createMockCtx();
 		await handleContextCommand(
-			{
-				name: "context",
-				args: "create myprof https://t.console.ves.volterra.io tok-secret staging-ns",
-				text: "/context create ...",
-			},
+			{ name: "context", args: "create old https://tenant.example.test synthetic-secret", text: "" },
 			ctx,
 		);
-
-		expect(ctx.messages[0].type).toBe("status");
-		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
-		expect(plain).toContain("myprof");
-		expect(plain).toContain("Created");
-		// Context file should exist on disk
-		expect(fs.existsSync(path.join(xcshContextsDir, "myprof.json"))).toBe(true);
-	});
-
-	it("/context create defaults namespace to 'default' when omitted", async () => {
-		ContextService.init(xcshConfigDir);
-
-		const ctx = createMockCtx();
-		await handleContextCommand(
-			{
-				name: "context",
-				args: "create myprof https://t.console.ves.volterra.io tok-secret",
-				text: "/context create ...",
-			},
-			ctx,
-		);
-
-		expect(ctx.messages[0].type).toBe("status");
-		const data = JSON.parse(fs.readFileSync(path.join(xcshContextsDir, "myprof.json"), "utf-8"));
-		expect(data.defaultNamespace).toBe("default");
-	});
-
-	it("/context create with missing args shows usage error", async () => {
-		ContextService.init(xcshConfigDir);
-
-		const ctx = createMockCtx();
-		await handleContextCommand({ name: "context", args: "create myprof", text: "/context create myprof" }, ctx);
-
 		expect(ctx.messages[0].type).toBe("error");
-		expect(ctx.messages[0].text).toContain("Usage");
-	});
-
-	it("/context create with invalid context name shows error", async () => {
-		ContextService.init(xcshConfigDir);
-
-		const ctx = createMockCtx();
-		await handleContextCommand(
-			{
-				name: "context",
-				args: "create ../../bad https://t.console.ves.volterra.io tok",
-				text: "/context create ...",
-			},
-			ctx,
-		);
-
-		expect(ctx.messages[0].type).toBe("error");
-		expect(ctx.messages[0].text).toContain("alphanumeric");
-	});
-
-	it("/context create with HTTP URL (not HTTPS) shows error", async () => {
-		ContextService.init(xcshConfigDir);
-
-		const ctx = createMockCtx();
-		await handleContextCommand(
-			{ name: "context", args: "create valid http://insecure.example.com tok", text: "/context create ..." },
-			ctx,
-		);
-
-		expect(ctx.messages[0].type).toBe("error");
-		expect(ctx.messages[0].text).toContain("HTTPS");
-	});
-
-	it("/context create with invalid URL shows error", async () => {
-		ContextService.init(xcshConfigDir);
-
-		const ctx = createMockCtx();
-		await handleContextCommand(
-			{ name: "context", args: "create valid not-a-url tok", text: "/context create ..." },
-			ctx,
-		);
-
-		expect(ctx.messages[0].type).toBe("error");
-		expect(ctx.messages[0].text).toContain("HTTPS");
-	});
-
-	it("/context create with incomplete hostname rejects URL", async () => {
-		ContextService.init(xcshConfigDir);
-
-		const ctx = createMockCtx();
-		await handleContextCommand(
-			{ name: "context", args: "create valid https://api. tok", text: "/context create ..." },
-			ctx,
-		);
-
-		expect(ctx.messages[0].type).toBe("error");
-	});
-
-	it("/context create with single-label hostname rejects URL", async () => {
-		ContextService.init(xcshConfigDir);
-
-		const ctx = createMockCtx();
-		await handleContextCommand(
-			{ name: "context", args: "create valid https://localhost tok", text: "/context create ..." },
-			ctx,
-		);
-
-		expect(ctx.messages[0].type).toBe("error");
-	});
-
-	it("/context create with duplicate name shows error", async () => {
-		writeContext(xcshContextsDir, TEST_CONTEXT);
-		ContextService.init(xcshConfigDir);
-
-		const ctx = createMockCtx();
-		await handleContextCommand(
-			{
-				name: "context",
-				args: `create ${TEST_CONTEXT.name} https://t.console.ves.volterra.io tok`,
-				text: "/context create ...",
-			},
-			ctx,
-		);
-
-		expect(ctx.messages[0].type).toBe("error");
-		expect(ctx.messages[0].text).toContain("already exists");
-	});
-
-	it("/context create success output never contains raw token", async () => {
-		const secretToken = "super-secret-token-value-12345";
-		ContextService.init(xcshConfigDir);
-
-		const ctx = createMockCtx();
-		await handleContextCommand(
-			{
-				name: "context",
-				args: `create myprof https://t.console.ves.volterra.io ${secretToken}`,
-				text: "/context create ...",
-			},
-			ctx,
-		);
-
-		expect(ctx.messages[0].type).toBe("status");
-		expect(ctx.messages[0].text).not.toContain(secretToken);
-	});
-
-	// --- /context delete ---
-
-	it("/context delete with --confirm deletes context and shows success", async () => {
-		writeContext(xcshContextsDir, TEST_CONTEXT);
-		writeContext(xcshContextsDir, TEST_CONTEXT_2);
-		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
-
-		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
-
-		const ctx = createMockCtx();
-		await handleContextCommand(
-			{ name: "context", args: "delete staging --confirm", text: "/context delete staging --confirm" },
-			ctx,
-		);
-
-		expect(ctx.messages[0].type).toBe("status");
-		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
-		expect(plain).toContain("staging");
-		expect(plain).toContain("Deleted");
-		expect(fs.existsSync(path.join(xcshContextsDir, "staging.json"))).toBe(false);
-	});
-
-	it("/context delete without --confirm shows confirmation prompt", async () => {
-		writeContext(xcshContextsDir, TEST_CONTEXT);
-		writeContext(xcshContextsDir, TEST_CONTEXT_2);
-		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
-
-		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
-
-		const ctx = createMockCtx();
-		await handleContextCommand({ name: "context", args: "delete staging", text: "/context delete staging" }, ctx);
-
-		expect(ctx.messages[0].type).toBe("status");
-		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
-		expect(plain).toContain("staging");
-		expect(plain).toContain("--confirm");
-		expect(fs.existsSync(path.join(xcshContextsDir, "staging.json"))).toBe(true);
-	});
-
-	it("/context delete with no name shows usage error", async () => {
-		ContextService.init(xcshConfigDir);
-
-		const ctx = createMockCtx();
-		await handleContextCommand({ name: "context", args: "delete", text: "/context delete" }, ctx);
-
-		expect(ctx.messages[0].type).toBe("error");
-		expect(ctx.messages[0].text).toContain("Usage");
-	});
-
-	it("/context delete prevents deleting the active context", async () => {
-		writeContext(xcshContextsDir, TEST_CONTEXT);
-		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
-
-		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
-
-		const ctx = createMockCtx();
-		await handleContextCommand(
-			{
-				name: "context",
-				args: `delete ${TEST_CONTEXT.name} --confirm`,
-				text: "/context delete production --confirm",
-			},
-			ctx,
-		);
-
-		expect(ctx.messages[0].type).toBe("error");
-		expect(ctx.messages[0].text).toContain("Cannot delete the active context");
-	});
-
-	it("/context delete non-existent context with --confirm shows error", async () => {
-		ContextService.init(xcshConfigDir);
-
-		const ctx = createMockCtx();
-		await handleContextCommand(
-			{ name: "context", args: "delete ghost --confirm", text: "/context delete ghost --confirm" },
-			ctx,
-		);
-
-		expect(ctx.messages[0].type).toBe("error");
-		expect(ctx.messages[0].text).toContain("not found");
+		expect(ctx.messages[0].text).toContain("xcsh context create URL --token-stdin");
+		expect(ctx.messages[0].text).not.toContain("synthetic-secret");
 	});
 
 	it("/context (no subcommand) defaults to list", async () => {
@@ -585,7 +353,7 @@ describe("/context slash command handler", () => {
 		expect(ctx.messages[0].type).toBe("status");
 		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
 		expect(plain).toContain("Profile");
-		expect(plain).toContain("production");
+		expect(plain).toContain(contextScope(TEST_CONTEXT));
 	});
 
 	// --- /context namespace ---
@@ -626,10 +394,10 @@ describe("/context slash command handler", () => {
 
 		expect(ctx.messages[0].type).toBe("error");
 		expect(ctx.messages[0].text).toContain("not found");
-		expect(ctx.messages[0].text).toContain("/context create banana");
+		expect(ctx.messages[0].text).toContain("/context create");
 	});
 
-	it("/context list shows version warning suffix for incompatible contexts", async () => {
+	it("/context list reports an unavailable profile file", async () => {
 		fs.mkdirSync(xcshContextsDir, { recursive: true });
 		fs.writeFileSync(
 			path.join(xcshContextsDir, "future.json"),
@@ -655,7 +423,7 @@ describe("/context slash command handler", () => {
 		expect(ctx.messages[0].type).toBe("status");
 		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
 		expect(plain).toContain("Could not read global profile “future”.");
-		expect(plain).toContain("Upgrade xcsh");
+		expect(plain).toContain("offline context converter");
 	});
 
 	describe("error message actionability", () => {
@@ -683,24 +451,6 @@ describe("/context slash command handler", () => {
 			expect(ctx.messages[0].type).toBe("error");
 			expect(ctx.messages[0].text).toContain("ghost");
 			expect(ctx.messages[0].text).toContain("/context list");
-		});
-
-		it("/context delete active context shows activate-other hint", async () => {
-			writeContext(xcshContextsDir, TEST_CONTEXT);
-			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
-			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
-			const ctx = createMockCtx();
-			await handleContextCommand(
-				{
-					name: "context",
-					args: `delete ${TEST_CONTEXT.name} --confirm`,
-					text: "/context delete production --confirm",
-				},
-				ctx,
-			);
-			expect(ctx.messages[0].type).toBe("error");
-			expect(ctx.messages[0].text).toContain("/context activate");
 		});
 	});
 
@@ -784,7 +534,7 @@ describe("/context slash command handler", () => {
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: "validate", text: "/context validate" }, ctx);
 		expect(ctx.messages[0].type).toBe("error");
-		expect(ctx.messages[0].text).toContain("Usage: /context validate <name>");
+		expect(ctx.messages[0].text).toContain("Usage: /context validate SELECTOR");
 		expect(ctx.messages[0].text).toContain("/context status");
 	});
 
@@ -797,12 +547,16 @@ describe("/context slash command handler", () => {
 			ContextService.init(xcshConfigDir);
 			const ctx = createMockCtx();
 			await handleContextCommand(
-				{ name: "context", args: `validate ${TEST_CONTEXT.name}`, text: `/context validate ${TEST_CONTEXT.name}` },
+				{
+					name: "context",
+					args: `validate ${contextScope(TEST_CONTEXT)}`,
+					text: `/context validate ${TEST_CONTEXT.name}`,
+				},
 				ctx,
 			);
 			expect(ctx.messages[0].type).toBe("status");
 			const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
-			expect(plain).toContain(TEST_CONTEXT.name);
+			expect(plain).toContain(contextScope(TEST_CONTEXT));
 			expect(plain).toContain("validation only");
 			expect(plain).toContain("XCSH_API_URL");
 			expect(plain).toContain("XCSH_API_TOKEN");
@@ -823,46 +577,11 @@ describe("/context slash command handler", () => {
 		expect(ctx.messages[0].text).toMatch(/not found/i);
 	});
 
-	it("/context rename with no args shows error", async () => {
-		ContextService.init(xcshConfigDir);
+	it("retired rename syntax reports the edit command", async () => {
 		const ctx = createMockCtx();
-		await handleContextCommand({ name: "context", args: "rename", text: "/context rename" }, ctx);
+		await handleContextCommand({ name: "context", args: "rename old new", text: "" }, ctx);
 		expect(ctx.messages[0].type).toBe("error");
-		expect(ctx.messages[0].text).toContain("Usage");
-	});
-
-	it("/context rename <old> with only one arg shows error", async () => {
-		ContextService.init(xcshConfigDir);
-		const ctx = createMockCtx();
-		await handleContextCommand({ name: "context", args: "rename onlyone", text: "/context rename onlyone" }, ctx);
-		expect(ctx.messages[0].type).toBe("error");
-		expect(ctx.messages[0].text).toContain("Usage");
-	});
-
-	it("/context rename <old> <new> renames and reports success", async () => {
-		writeContext(xcshContextsDir, TEST_CONTEXT);
-		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
-		const ctx = createMockCtx();
-		await handleContextCommand({ name: "context", args: `rename ${TEST_CONTEXT.name} prod-new`, text: "" }, ctx);
-		expect(ctx.messages[0].type).toBe("status");
-		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
-		expect(plain).toContain("prod-new");
-		expect(plain).toContain("Renamed");
-	});
-
-	it("/context rename surfaces ContextError when target exists", async () => {
-		writeContext(xcshContextsDir, TEST_CONTEXT);
-		writeContext(xcshContextsDir, TEST_CONTEXT_2);
-		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
-		const ctx = createMockCtx();
-		await handleContextCommand(
-			{ name: "context", args: `rename ${TEST_CONTEXT.name} ${TEST_CONTEXT_2.name}`, text: "" },
-			ctx,
-		);
-		expect(ctx.messages[0].type).toBe("error");
-		expect(ctx.messages[0].text).toMatch(/already exists/);
+		expect(ctx.messages[0].text).toContain("/context edit SELECTOR");
 	});
 
 	it("/context export emits a masked bundle by default", async () => {
@@ -873,7 +592,7 @@ describe("/context slash command handler", () => {
 		await handleContextCommand({ name: "context", args: "export", text: "/context export" }, ctx);
 		expect(ctx.messages[0].type).toBe("status");
 		const parsed = JSON.parse(ctx.messages[0].text);
-		expect(parsed.version).toBe(1);
+		expect(parsed.version).toBe(2);
 		expect(parsed.tokensMasked).toBe(true);
 		expect(parsed.contexts[0].apiToken.startsWith("...")).toBe(true);
 	});
@@ -884,44 +603,10 @@ describe("/context slash command handler", () => {
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
 		const ctx = createMockCtx();
-		await handleContextCommand({ name: "context", args: `export ${TEST_CONTEXT.name}`, text: "" }, ctx);
+		await handleContextCommand({ name: "context", args: `export ${contextScope(TEST_CONTEXT)}`, text: "" }, ctx);
 		const parsed = JSON.parse(ctx.messages[0].text);
 		expect(parsed.contexts.length).toBe(1);
-		expect(parsed.contexts[0].name).toBe(TEST_CONTEXT.name);
-	});
-
-	it("/context export does not misparse a leading-dash context name as a flag", async () => {
-		// Regression: context names allow leading dashes (/^[a-zA-Z0-9_-]{1,64}$/).
-		// `/context export --prod` used to send everything to flags, leaving
-		// zero positionals — which fell through to "export all contexts".
-		// Combined with --include-token it would dump every token unmasked.
-		// After the fix, splitArgs recognizes only the known --include-token
-		// flag; anything else stays in positionals.
-		const prefixedContext: XCSHContext = { ...TEST_CONTEXT, name: "--prod" };
-		writeContext(xcshContextsDir, prefixedContext);
-		writeContext(xcshContextsDir, TEST_CONTEXT_2);
-		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
-		const ctx = createMockCtx();
-		await handleContextCommand({ name: "context", args: "export --prod", text: "" }, ctx);
-		expect(ctx.messages[0].type).toBe("status");
-		const parsed = JSON.parse(ctx.messages[0].text);
-		expect(parsed.contexts.length).toBe(1);
-		expect(parsed.contexts[0].name).toBe("--prod");
-	});
-
-	it("/context export --prod --include-token still honors the flag and filters to one context", async () => {
-		const prefixedContext: XCSHContext = { ...TEST_CONTEXT, name: "--prod" };
-		writeContext(xcshContextsDir, prefixedContext);
-		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
-		const ctx = createMockCtx();
-		await handleContextCommand({ name: "context", args: "export --prod --include-token", text: "" }, ctx);
-		const parsed = JSON.parse(ctx.messages[0].text);
-		expect(parsed.contexts.length).toBe(1);
-		expect(parsed.contexts[0].name).toBe("--prod");
-		expect(parsed.tokensMasked).toBe(false);
-		expect(parsed.contexts[0].apiToken).toBe(prefixedContext.apiToken);
+		expect(parsed.contexts[0].id).toBe(fixtureContextId(TEST_CONTEXT.name));
 	});
 
 	it("/context export --include-token emits unmasked tokens", async () => {
@@ -958,10 +643,10 @@ describe("/context slash command handler", () => {
 		fs.writeFileSync(
 			bundlePath,
 			JSON.stringify({
-				version: 1,
+				version: 2,
 				exportedAt: new Date().toISOString(),
 				tokensMasked: false,
-				contexts: [TEST_CONTEXT],
+				contexts: [savedContextFixture(TEST_CONTEXT)],
 			}),
 		);
 		ContextService.init(xcshConfigDir);
@@ -971,21 +656,21 @@ describe("/context slash command handler", () => {
 		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
 		expect(plain).toContain("import");
 		expect(plain).toMatch(/imported/i);
-		expect(fs.existsSync(path.join(xcshContextsDir, `${TEST_CONTEXT.name}.json`))).toBe(true);
+		expect(fs.existsSync(path.join(xcshContextsDir, `${fixtureContextId(TEST_CONTEXT.name)}.json`))).toBe(true);
 	});
 
 	it("/context import {inline JSON} parses inline", async () => {
 		const inline = JSON.stringify({
-			version: 1,
+			version: 2,
 			exportedAt: "",
 			tokensMasked: false,
-			contexts: [TEST_CONTEXT],
+			contexts: [savedContextFixture(TEST_CONTEXT)],
 		});
 		ContextService.init(xcshConfigDir);
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: `import ${inline}`, text: "" }, ctx);
 		expect(ctx.messages[0].type).toBe("status");
-		expect(fs.existsSync(path.join(xcshContextsDir, `${TEST_CONTEXT.name}.json`))).toBe(true);
+		expect(fs.existsSync(path.join(xcshContextsDir, `${fixtureContextId(TEST_CONTEXT.name)}.json`))).toBe(true);
 	});
 
 	it("/context import ~/file expands tilde", async () => {
@@ -996,10 +681,10 @@ describe("/context slash command handler", () => {
 			fs.writeFileSync(
 				bundlePath,
 				JSON.stringify({
-					version: 1,
+					version: 2,
 					exportedAt: "",
 					tokensMasked: false,
-					contexts: [TEST_CONTEXT],
+					contexts: [savedContextFixture(TEST_CONTEXT)],
 				}),
 			);
 			ContextService.init(xcshConfigDir);
@@ -1017,10 +702,10 @@ describe("/context slash command handler", () => {
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
 		const inline = JSON.stringify({
-			version: 1,
+			version: 2,
 			exportedAt: "",
 			tokensMasked: false,
-			contexts: [TEST_CONTEXT],
+			contexts: [savedContextFixture(TEST_CONTEXT)],
 		});
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: `import ${inline}`, text: "" }, ctx);
@@ -1033,10 +718,10 @@ describe("/context slash command handler", () => {
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
 		const inline = JSON.stringify({
-			version: 1,
+			version: 2,
 			exportedAt: "",
 			tokensMasked: false,
-			contexts: [{ ...TEST_CONTEXT, defaultNamespace: "new" }],
+			contexts: [savedContextFixture({ ...TEST_CONTEXT, defaultNamespace: "new" })],
 		});
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: `import ${inline} --overwrite`, text: "" }, ctx);
@@ -1056,10 +741,10 @@ describe("/context slash command handler", () => {
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
 		const inline = JSON.stringify({
-			version: 1,
+			version: 2,
 			exportedAt: "",
 			tokensMasked: false,
-			contexts: [{ ...TEST_CONTEXT, defaultNamespace: "new" }],
+			contexts: [savedContextFixture({ ...TEST_CONTEXT, defaultNamespace: "new" })],
 		});
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: `import ${inline} --overwrite`, text: "" }, ctx);
@@ -1080,10 +765,10 @@ describe("/context slash command handler", () => {
 		// Overwrite the *staging* context — active is production.
 		writeContext(xcshContextsDir, { ...TEST_CONTEXT_2, defaultNamespace: "original" });
 		const inline = JSON.stringify({
-			version: 1,
+			version: 2,
 			exportedAt: "",
 			tokensMasked: false,
-			contexts: [{ ...TEST_CONTEXT_2, defaultNamespace: "replaced" }],
+			contexts: [savedContextFixture({ ...TEST_CONTEXT_2, defaultNamespace: "replaced" })],
 		});
 		const ctx = createMockCtx();
 		// Reset the service's cache so the fresh listContexts sees staging too
@@ -1097,10 +782,10 @@ describe("/context slash command handler", () => {
 
 	it("/context import rejects masked bundle", async () => {
 		const inline = JSON.stringify({
-			version: 1,
+			version: 2,
 			exportedAt: "",
 			tokensMasked: true,
-			contexts: [{ ...TEST_CONTEXT, apiToken: "...g7h8" }],
+			contexts: [savedContextFixture({ ...TEST_CONTEXT, apiToken: "...g7h8" })],
 		});
 		ContextService.init(xcshConfigDir);
 		const ctx = createMockCtx();
@@ -1138,17 +823,17 @@ describe("/context slash command handler", () => {
 			apiToken: weirdToken,
 		};
 		const inline = JSON.stringify({
-			version: 1,
+			version: 2,
 			exportedAt: "",
 			tokensMasked: false,
-			contexts: [contextWithWhitespace],
+			contexts: [savedContextFixture(contextWithWhitespace)],
 		});
 		ContextService.init(xcshConfigDir);
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: `import ${inline}`, text: "" }, ctx);
 		expect(ctx.messages[0].type).toBe("status");
 		// The imported context on disk must have the original token bytes intact.
-		const onDiskPath = path.join(xcshContextsDir, `${TEST_CONTEXT.name}.json`);
+		const onDiskPath = path.join(xcshContextsDir, `${fixtureContextId(TEST_CONTEXT.name)}.json`);
 		const onDisk = JSON.parse(fs.readFileSync(onDiskPath, "utf-8"));
 		expect(onDisk.apiToken).toBe(weirdToken);
 	});
@@ -1158,10 +843,10 @@ describe("/context slash command handler", () => {
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
 		const inline = JSON.stringify({
-			version: 1,
+			version: 2,
 			exportedAt: "",
 			tokensMasked: false,
-			contexts: [{ ...TEST_CONTEXT, defaultNamespace: "new" }],
+			contexts: [savedContextFixture({ ...TEST_CONTEXT, defaultNamespace: "new" })],
 		});
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: `import --overwrite ${inline}`, text: "" }, ctx);
@@ -1180,7 +865,11 @@ describe("/context slash command handler", () => {
 
 		const ctx = createMockCtx();
 		await handleContextCommand(
-			{ name: "context", args: `activate ${TEST_CONTEXT_2.name}`, text: `/context activate ${TEST_CONTEXT_2.name}` },
+			{
+				name: "context",
+				args: `activate ${contextScope(TEST_CONTEXT_2)}`,
+				text: `/context activate ${contextScope(TEST_CONTEXT_2)}`,
+			},
 			ctx,
 		);
 
@@ -1213,13 +902,13 @@ describe("/context slash command handler", () => {
 
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
-		await service.activate(TEST_CONTEXT_2.name);
+		await service.activate({ name: fixtureContextId(TEST_CONTEXT_2.name), source: "global" });
 
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: "activate -", text: "/context activate -" }, ctx);
 
 		expect(ctx.messages).toEqual([]);
-		expect(service.getStatus().activeContextName).toBe(TEST_CONTEXT.name);
+		expect(service.getStatus().activeContextName).toBe(fixtureContextId(TEST_CONTEXT.name));
 		expect(ctx.calls.invalidate).toBeGreaterThan(0);
 	});
 
@@ -1252,7 +941,7 @@ describe("/context slash command handler", () => {
 		expect(ctx.messages[0].type).toBe("status");
 		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
 		expect(plain).toContain("Profile");
-		expect(plain).toContain("production");
+		expect(plain).toContain(contextScope(TEST_CONTEXT));
 	});
 
 	it("/context (bare) still lists contexts (regression)", async () => {
@@ -1269,7 +958,7 @@ describe("/context slash command handler", () => {
 		expect(ctx.messages[0].type).toBe("status");
 		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
 		expect(plain).toContain("Profile");
-		expect(plain).toContain("production");
+		expect(plain).toContain(contextScope(TEST_CONTEXT));
 	});
 
 	it("/context env set KEY=VALUE saves env vars", async () => {

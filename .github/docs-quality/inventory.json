@@ -1794,11 +1794,20 @@
           "purpose": "Explain deterministic context CLI targets, input/output contracts and exit codes.",
           "readerQuestion": "How do I manage contexts without a terminal menu?",
           "text": "Automate management"
+        },
+        {
+          "evidence": [
+            "source-authority"
+          ],
+          "legacyConceptIds": [],
+          "purpose": "Describe preview, apply, rollback and journal removal for the saved ID conversion.",
+          "readerQuestion": "How do I convert my existing profiles and sessions?",
+          "text": "Convert saved profiles from an older xcsh"
         }
       ],
       "path": "docs/en/f5-distributed-cloud/contexts-namespaces.mdx",
       "purpose": "Explain context and namespace state transitions and how to prove the active tenant scope safely.",
-      "readerNeed": "Manage contexts and namespaces: Store named tenant connections, activate the intended context, and scope operations to a namespace.",
+      "readerNeed": "Manage contexts and namespaces: Store tenant connections by ID, activate the intended context, and scope operations to a namespace.",
       "sourceAuthority": [
         "packages/coding-agent/src/services/xcsh-context.ts",
         "packages/coding-agent/src/modes/controllers/context-command-controller.ts",

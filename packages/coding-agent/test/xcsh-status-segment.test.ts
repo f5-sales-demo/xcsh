@@ -6,18 +6,11 @@ import { Snowflake } from "@f5-sales-demo/pi-utils";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { ContextService } from "../src/services/xcsh-context";
 import { renderXCSHContextSegment } from "../src/services/xcsh-context-segment";
+import { fixtureContextId, writeContextFixture as writeContext } from "./context-fixture";
 import { TEST_CONTEXT } from "./xcsh-test-fixtures";
 
-function writeContext(
-	contextsDir: string,
-	context: { name: string; apiUrl: string; apiToken: string; defaultNamespace: string },
-): void {
-	fs.mkdirSync(contextsDir, { recursive: true });
-	fs.writeFileSync(path.join(contextsDir, `${context.name}.json`), JSON.stringify(context, null, 2), { mode: 0o600 });
-}
-
 function writeActiveContext(configDir: string, name: string): void {
-	fs.writeFileSync(path.join(configDir, "active_context"), name);
+	fs.writeFileSync(path.join(configDir, "active_context"), name.includes("/") ? name : fixtureContextId(name));
 }
 
 describe("context.xcsh status line segment", () => {
@@ -108,7 +101,7 @@ describe("context.xcsh status line segment", () => {
 
 		expect(renderXCSHContextSegment().content).toBe("test-tenant:default");
 
-		await service.activate("staging");
+		await service.activate({ name: fixtureContextId("staging"), source: "global" });
 
 		expect(renderXCSHContextSegment().content).toBe("staging:default");
 	});

@@ -5,19 +5,21 @@ import * as path from "node:path";
 import { getLocalXCSHContextsDir, getProjectDir, Snowflake, setProjectDir } from "@f5-sales-demo/pi-utils";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { BUILTIN_SLASH_COMMANDS } from "../src/extensibility/slash-commands";
-import { ContextService, type XCSHContext } from "../src/services/xcsh-context";
+import { ContextService, contextSelector, type XCSHContext } from "../src/services/xcsh-context";
 import { BUILTIN_SLASH_COMMAND_DEFS } from "../src/slash-commands/builtin-registry";
+import { fixtureContextId, writeContextFixture as writeContext } from "./context-fixture";
 import {
-	TEST_CONTEXT,
+	TEST_CONTEXT_WITH_ENV as envFixture,
+	TEST_CONTEXT as prodFixture,
+	TEST_CONTEXT_STAGING as stagingFixture,
 	TEST_CONTEXT_INCOMPATIBLE,
-	TEST_CONTEXT_STAGING,
-	TEST_CONTEXT_WITH_ENV,
 } from "./xcsh-test-fixtures";
 
-function writeContext(contextsDir: string, context: XCSHContext): void {
-	fs.mkdirSync(contextsDir, { recursive: true });
-	fs.writeFileSync(path.join(contextsDir, `${context.name}.json`), JSON.stringify(context, null, 2), { mode: 0o600 });
-}
+const TEST_CONTEXT = { ...prodFixture, name: fixtureContextId(prodFixture.name) };
+const TEST_CONTEXT_STAGING = { ...stagingFixture, name: fixtureContextId(stagingFixture.name) };
+const TEST_CONTEXT_WITH_ENV = { ...envFixture, name: fixtureContextId(envFixture.name) };
+const prod = contextSelector(TEST_CONTEXT);
+const staging = contextSelector(TEST_CONTEXT_STAGING);
 
 function writeActiveContext(configDir: string, name: string): void {
 	fs.writeFileSync(path.join(configDir, "active_context"), name, { mode: 0o644 });
@@ -77,12 +79,11 @@ describe("/context activate completion", () => {
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
 
-		const activate = getContextSubcommand("activate");
-		const items = activate.getArgumentCompletions!("");
+		const items = getContextTopLevelCompletions("activate ");
 		expect(items).not.toBeNull();
-		expect(items!.map(i => i.label)).toEqual(["production", "staging"]);
-		const prod = items!.find(i => i.label === "production");
-		expect(prod?.description).toContain(TEST_CONTEXT.apiUrl);
+		expect(items!.map(i => i.label).sort()).toEqual([prod, staging].sort());
+		const item = items!.find(i => i.label === prod);
+		expect(item?.description).toContain(TEST_CONTEXT.apiUrl);
 	});
 
 	it("filters case-insensitively by prefix", async () => {
@@ -91,19 +92,17 @@ describe("/context activate completion", () => {
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
 
-		const activate = getContextSubcommand("activate");
-		const items = activate.getArgumentCompletions!("P");
-		expect(items?.map(i => i.label)).toEqual(["production"]);
+		const items = getContextTopLevelCompletions("activate TEST-TENANT");
+		expect(items?.map(i => i.label)).toEqual([prod]);
 	});
 
-	it("incompatible context shows its fixture schema version", async () => {
-		writeContext(xcshContextsDir, TEST_CONTEXT_INCOMPATIBLE);
+	it("incompatible profiles are excluded from activation completion", async () => {
+		writeContext(xcshContextsDir, { ...TEST_CONTEXT_INCOMPATIBLE, version: 30 });
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
 
-		const activate = getContextSubcommand("activate");
-		const items = activate.getArgumentCompletions!("");
-		expect(items?.[0]?.description).toContain(`incompatible: v${TEST_CONTEXT_INCOMPATIBLE.version}`);
+		const items = getContextTopLevelCompletions("activate ");
+		expect(items).toBeNull();
 	});
 
 	it("returns null when no context name matches", async () => {
@@ -111,8 +110,7 @@ describe("/context activate completion", () => {
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
 
-		const activate = getContextSubcommand("activate");
-		expect(activate.getArgumentCompletions!("zz")).toBeNull();
+		expect(getContextTopLevelCompletions("activate zz")).toBeNull();
 	});
 
 	it("returns null once the prefix contains a space (past-argument boundary)", async () => {
@@ -120,15 +118,13 @@ describe("/context activate completion", () => {
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
 
-		const activate = getContextSubcommand("activate");
-		expect(activate.getArgumentCompletions!("production ")).toBeNull();
+		expect(getContextTopLevelCompletions("activate production ")).toBeNull();
 	});
 
 	it("returns null when ContextService is not initialized (no throw)", () => {
 		// Do NOT call ContextService.init. tryGetContextService will see .instance throw.
-		const activate = getContextSubcommand("activate");
-		expect(() => activate.getArgumentCompletions!("")).not.toThrow();
-		expect(activate.getArgumentCompletions!("")).toBeNull();
+		expect(() => getContextTopLevelCompletions("activate ")).not.toThrow();
+		expect(getContextTopLevelCompletions("activate ")).toBeNull();
 	});
 });
 
@@ -276,7 +272,7 @@ describe("/context env unset completion", () => {
 			env: { Foo: "x", FOO: "y" },
 		};
 		writeContext(xcshContextsDir, caseDistinctContext);
-		writeActiveContext(xcshConfigDir, caseDistinctContext.name);
+		writeActiveContext(xcshConfigDir, fixtureContextId(caseDistinctContext.name));
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
 
@@ -292,7 +288,7 @@ describe("/context env unset completion", () => {
 			env: { ...caseDistinctContext.env, Bar: "z" },
 		};
 		writeContext(xcshContextsDir, withBar);
-		await service.activate(withBar.name);
+		await service.activate({ name: fixtureContextId(withBar.name), source: "global" });
 
 		const items2 = unset.getArgumentCompletions!("foo B");
 		const pick = items2?.find(i => i.label === "Bar");
@@ -317,7 +313,7 @@ describe("/context env unset completion", () => {
 			env: { Foo: "x", FOO: "y" },
 		};
 		writeContext(xcshContextsDir, caseDistinctContext);
-		writeActiveContext(xcshConfigDir, caseDistinctContext.name);
+		writeActiveContext(xcshConfigDir, fixtureContextId(caseDistinctContext.name));
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
 
@@ -489,10 +485,9 @@ describe("/context validate completion", () => {
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
 
-		const validate = getContextSubcommand("validate");
-		const items = validate.getArgumentCompletions!("");
+		const items = getContextTopLevelCompletions("validate ");
 		expect(items).not.toBeNull();
-		expect(items!.map(i => i.label)).toEqual(["production", "staging"]);
+		expect(items!.map(i => i.label).sort()).toEqual([prod, staging].sort());
 	});
 
 	it("filters case-insensitively by prefix", async () => {
@@ -501,9 +496,8 @@ describe("/context validate completion", () => {
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
 
-		const validate = getContextSubcommand("validate");
-		const items = validate.getArgumentCompletions!("P");
-		expect(items?.map(i => i.label)).toEqual(["production"]);
+		const items = getContextTopLevelCompletions("validate TEST-TENANT");
+		expect(items?.map(i => i.label)).toEqual([prod]);
 	});
 
 	it("returns null once the prefix contains a space (single-arg boundary)", async () => {
@@ -511,67 +505,12 @@ describe("/context validate completion", () => {
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
 
-		const validate = getContextSubcommand("validate");
-		expect(validate.getArgumentCompletions!("production ")).toBeNull();
+		expect(getContextTopLevelCompletions("validate production ")).toBeNull();
 	});
 
 	it("returns null when ContextService is not initialized", () => {
-		const validate = getContextSubcommand("validate");
-		expect(() => validate.getArgumentCompletions!("")).not.toThrow();
-		expect(validate.getArgumentCompletions!("")).toBeNull();
-	});
-});
-
-describe("/context rename completion", () => {
-	let testDir: string;
-	let xcshConfigDir: string;
-	let xcshContextsDir: string;
-	let projectDir: string;
-	let agentDir: string;
-
-	beforeEach(async () => {
-		_resetSettingsForTest();
-		ContextService._resetForTest();
-		for (const key of Object.keys(process.env)) {
-			if (key.startsWith("XCSH_")) delete process.env[key];
-		}
-		delete process.env.XDG_CONFIG_HOME;
-
-		testDir = path.join(os.tmpdir(), "test-context-completion-rename", Snowflake.next());
-		xcshConfigDir = path.join(testDir, "xcsh-config");
-		xcshContextsDir = path.join(xcshConfigDir, "contexts");
-		projectDir = path.join(testDir, "project");
-		agentDir = path.join(testDir, "agent");
-		fs.mkdirSync(projectDir, { recursive: true });
-		fs.mkdirSync(path.join(projectDir, ".xcsh"), { recursive: true });
-		fs.mkdirSync(agentDir, { recursive: true });
-		await Settings.init({ cwd: projectDir, agentDir, inMemory: true });
-	});
-
-	afterEach(() => {
-		fs.rmSync(testDir, { recursive: true, force: true });
-		ContextService._resetForTest();
-		_resetSettingsForTest();
-	});
-
-	it("offers context names on the first arg", async () => {
-		writeContext(xcshContextsDir, TEST_CONTEXT);
-		writeContext(xcshContextsDir, TEST_CONTEXT_STAGING);
-		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
-
-		const rename = getContextSubcommand("rename");
-		const items = rename.getArgumentCompletions!("");
-		expect(items!.map(i => i.label)).toEqual(["production", "staging"]);
-	});
-
-	it("returns null once the first arg is typed (second slot is user's choice)", async () => {
-		writeContext(xcshContextsDir, TEST_CONTEXT);
-		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
-
-		const rename = getContextSubcommand("rename");
-		expect(rename.getArgumentCompletions!("production ")).toBeNull();
+		expect(() => getContextTopLevelCompletions("validate ")).not.toThrow();
+		expect(getContextTopLevelCompletions("validate ")).toBeNull();
 	});
 });
 
@@ -617,8 +556,8 @@ describe("/context export completion", () => {
 		const items = exportCmd.getArgumentCompletions!("");
 		expect(items).not.toBeNull();
 		const labels = items!.map(i => i.label);
-		expect(labels).toContain("production");
-		expect(labels).toContain("staging");
+		expect(labels).toContain(prod);
+		expect(labels).toContain(staging);
 		expect(labels).toContain("--include-token");
 	});
 
@@ -660,29 +599,9 @@ describe("/context export completion", () => {
 		await service.loadActive();
 
 		const exportCmd = getContextSubcommand("export");
-		const items = exportCmd.getArgumentCompletions!("--include-token prod");
-		const nameItem = items?.find(i => i.label === "production");
-		expect(nameItem?.value).toBe("--include-token production");
-	});
-
-	it("offers leading-dash context names as completions", async () => {
-		// Regression: context names allow leading dashes (regex
-		// /^[a-zA-Z0-9_-]{1,64}$/), and splitArgs's known-flags allowlist
-		// means the handler correctly treats a name like `--prod` as a
-		// positional. The completion must not diverge from that contract
-		// by refusing to offer `--`-prefixed names.
-		const prefixedContext = { ...TEST_CONTEXT, name: "--prod" };
-		writeContext(xcshContextsDir, prefixedContext);
-		writeContext(xcshContextsDir, TEST_CONTEXT_STAGING);
-		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
-
-		const exportCmd = getContextSubcommand("export");
-		// Typing `--p` should offer the leading-dash context by prefix match.
-		const items = exportCmd.getArgumentCompletions!("--p");
-		expect(items).not.toBeNull();
-		const labels = items!.map(i => i.label);
-		expect(labels).toContain("--prod");
+		const items = exportCmd.getArgumentCompletions!("--include-token test-tenant");
+		const nameItem = items?.find(i => i.label === prod);
+		expect(nameItem?.value).toBe(`--include-token ${prod}`);
 	});
 
 	it("still offers --include-token when the flag prefix is ambiguous", async () => {
@@ -749,13 +668,13 @@ describe("/context mixed completions", () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT);
 			writeContext(getLocalXCSHContextsDir(projectDir), TEST_CONTEXT);
 			ContextService.init(xcshConfigDir);
-			expect(getContextTopLevelCompletions("PRO")).toBeNull();
-			for (const prefix of ["activate ", "activate PRO"]) {
-				const items = getContextTopLevelCompletions(prefix)?.filter(item => item.label === TEST_CONTEXT.name);
+			expect(getContextTopLevelCompletions("TEST-TENANT")?.map(item => item.label)).toEqual([prod, prod]);
+			for (const prefix of ["", "activate ", "activate TEST-TENANT"]) {
+				const items = getContextTopLevelCompletions(prefix)?.filter(item => item.label === prod);
 				expect(items).toHaveLength(2);
 				const values = items!.map(item => item.value.trim());
-				expect(values).toContain(`activate ${TEST_CONTEXT.name} --source local`);
-				expect(values).toContain(`activate ${TEST_CONTEXT.name}`);
+				expect(values).toContain(`activate ${prod} --source local`);
+				expect(values).toContain(`activate ${prod}`);
 				expect(items![0].description).toContain("Project");
 				expect(items![1].description).toContain("Global");
 			}
@@ -770,7 +689,7 @@ describe("/context mixed completions", () => {
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
-		await service.activate(TEST_CONTEXT_STAGING.name);
+		await service.activate(staging);
 
 		expect(getContextTopLevelCompletions("-")).toBeNull();
 		const items = getContextTopLevelCompletions("activate -");
@@ -796,12 +715,12 @@ describe("/context mixed completions", () => {
 		const items = getContextTopLevelCompletions("s");
 		expect(items).not.toBeNull();
 		const labels = items!.map(i => i.label);
-		expect(labels).not.toContain("staging");
+		expect(labels).not.toContain(staging);
 		expect(labels).toContain("show");
 		expect(labels).toContain("status");
 		expect(labels).not.toContain("set");
 		expect(getContextTopLevelCompletions("env ")?.map(item => item.label)).toEqual(["list", "set", "unset"]);
-		expect(labels).not.toContain("production");
+		expect(labels).not.toContain(prod);
 		expect(labels).not.toContain("list");
 	});
 
@@ -814,8 +733,8 @@ describe("/context mixed completions", () => {
 		const items = getContextTopLevelCompletions("activate ");
 		expect(items).not.toBeNull();
 		const labels = items!.map(i => i.label);
-		expect(labels).toContain("production");
-		expect(labels).toContain("staging");
+		expect(labels).toContain(prod);
+		expect(labels).toContain(staging);
 		expect(labels).not.toContain("list");
 	});
 });

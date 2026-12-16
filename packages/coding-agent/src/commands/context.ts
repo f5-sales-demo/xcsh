@@ -8,14 +8,15 @@ import { ContextError, ContextService } from "../services/xcsh-context";
 export default class Context extends Command {
 	static description = "Manage saved F5 XC contexts without menus or model inference";
 	static args = {
-		action: Args.string({ options: [...CONTEXT_ACTIONS, "scim"] }),
-		target: Args.string({ description: "Explicit context name (import: file or - for stdin)" }),
-		value: Args.string({ description: "Create URL, rename/link name, or environment/SCIM action" }),
+		action: Args.string({ description: `Action (${[...CONTEXT_ACTIONS, "scim"].join(", ")})` }),
+		target: Args.string({ description: "Context selector (create: HTTPS URL, import: file or - for stdin)" }),
+		value: Args.string({ description: "Environment or SCIM action" }),
 		values: Args.string({ multiple: true, description: "Environment assignments or names" }),
 	};
 	static flags = {
 		json: Flags.boolean({ description: "Emit structured JSON" }),
-		source: Flags.string({ options: ["local", "global"], default: "global" }),
+		source: Flags.string({ options: ["local", "global"] }),
+		"managed-tenant": Flags.string({ description: "Immutable managed tenant ID for create" }),
 		url: Flags.string({ description: "Replacement HTTPS tenant endpoint" }),
 		namespace: Flags.string({ description: "Saved default namespace" }),
 		"token-stdin": Flags.boolean({ description: "Read a standard API token or dedicated SCIM token from stdin" }),
@@ -25,16 +26,24 @@ export default class Context extends Command {
 	};
 	async run(): Promise<void> {
 		const { args, flags } = await this.parse(Context);
+		if (args.action === "rename")
+			throw new CliUsageError("Context selectors are derived from saved settings. Use context edit SELECTOR.");
 		const action = (args.action ?? "list") as ContextAction | "scim";
-		const target = args.target ? { name: args.target, source: flags.source as "local" | "global" } : undefined;
-		if (!["list", "import", "export"].includes(action) && !target)
-			throw new CliUsageError(`context ${action} requires a target`);
-		if (action === "create" && (!(args.value ?? flags.url) || !flags["token-stdin"]))
-			throw new CliUsageError("context create requires NAME URL --token-stdin");
+		if (action !== "scim" && !CONTEXT_ACTIONS.includes(action))
+			throw new CliUsageError("Unknown context action. Run xcsh context --help.");
+		const source = flags.source as "local" | "global" | undefined;
+		if (action === "create" && (!args.target || args.value || flags.url || !flags["token-stdin"]))
+			throw new CliUsageError(
+				"Use context create URL --token-stdin [--namespace NAMESPACE] [--source local|global] [--managed-tenant ID]",
+			);
+		if (action === "link" && (!args.target || args.value || source === "local"))
+			throw new CliUsageError("Use context link GLOBAL_SELECTOR.");
+		if (!["list", "import", "export"].includes(action) && !args.target)
+			throw new CliUsageError(`context ${action} requires a selector`);
+		if (flags["managed-tenant"] && action !== "create")
+			throw new CliUsageError("--managed-tenant applies to create.");
 		if (action === "edit" && !flags.url && !flags["token-stdin"] && flags.namespace === undefined)
 			throw new CliUsageError("context edit requires --url, --namespace or --token-stdin");
-		if ((action === "rename" || action === "link") && !args.value)
-			throw new CliUsageError(`context ${action} requires a second name`);
 		if (action === "delete" && !flags.confirm) throw new CliUsageError("context delete requires --confirm");
 		if (action === "import" && !args.target) throw new CliUsageError("context import requires FILE or -");
 		const scimAction = args.value;
@@ -46,7 +55,7 @@ export default class Context extends Command {
 				flags.namespace !== undefined ||
 				flags.confirm
 			)
-				throw new CliUsageError("Use context scim NAME set --token-stdin, validate, or remove.");
+				throw new CliUsageError("Use context scim SELECTOR set --token-stdin, validate, or remove.");
 		}
 		if (flags["token-stdin"] && !["create", "edit", "scim"].includes(action))
 			throw new CliUsageError("--token-stdin applies only to create, edit, or scim set");
@@ -54,13 +63,12 @@ export default class Context extends Command {
 			throw new CliUsageError("--include-token applies only to export");
 		if (flags.overwrite && action !== "import") throw new CliUsageError("--overwrite applies only to import");
 		if (args.values?.length && action !== "env") throw new CliUsageError("Unexpected arguments");
-		if (args.value && !["create", "rename", "link", "env", "scim"].includes(action))
-			throw new CliUsageError("Unexpected argument");
+		if (args.value && !["env", "scim"].includes(action)) throw new CliUsageError("Unexpected argument");
 		let env: Record<string, string> | undefined;
 		let unset: string[] | undefined;
 		if (action === "env" && args.value) {
 			if (args.value === "set") {
-				if (!args.values?.length) throw new CliUsageError("context env NAME set requires KEY=VALUE");
+				if (!args.values?.length) throw new CliUsageError("context env SELECTOR set requires KEY=VALUE");
 				env = {};
 				for (const assignment of args.values) {
 					const index = assignment.indexOf("=");
@@ -68,7 +76,7 @@ export default class Context extends Command {
 					env[assignment.slice(0, index)] = assignment.slice(index + 1);
 				}
 			} else if (args.value === "unset") {
-				if (!args.values?.length) throw new CliUsageError("context env NAME unset requires keys");
+				if (!args.values?.length) throw new CliUsageError("context env SELECTOR unset requires keys");
 				unset = args.values;
 			} else if (args.value !== "list") throw new CliUsageError("context env action must be list, set or unset");
 		}
@@ -92,6 +100,10 @@ export default class Context extends Command {
 				throw new CliUsageError("Token stdin must contain one non-empty line.");
 			await Settings.init({ cwd: getProjectDir(), inMemory: true });
 			const service = ContextService.init(getXCSHConfigDir());
+			const target =
+				args.target && !["create", "import", "list", "link"].includes(action)
+					? service.selectTarget(args.target, getProjectDir(), action === "export" ? "global" : source)
+					: undefined;
 			const result =
 				action === "scim"
 					? await service.manageScim(
@@ -105,8 +117,10 @@ export default class Context extends Command {
 							{
 								action,
 								target,
-								newName: args.value,
-								apiUrl: flags.url ?? (action === "create" ? args.value : undefined),
+								globalSelector: action === "link" ? args.target : undefined,
+								managedTenantId: flags["managed-tenant"],
+								source,
+								apiUrl: action === "create" ? args.target : flags.url,
 								apiToken,
 								namespace: flags.namespace,
 								confirm: flags.confirm,
@@ -124,7 +138,7 @@ export default class Context extends Command {
 			else if (Array.isArray(result))
 				for (const choice of result)
 					process.stdout.write(
-						`${choice.target.name} (${choice.target.source}) · ${choice.context?.apiUrl ?? choice.error}\n`,
+						`${choice.selector ?? choice.target.name} (${choice.target.source}) · ${choice.context?.apiUrl ?? choice.error}\n`,
 					);
 			else process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
 		} catch (error) {

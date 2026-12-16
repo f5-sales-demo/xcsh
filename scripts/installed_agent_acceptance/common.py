@@ -25,6 +25,13 @@ def fail(message: str, *, cause: BaseException | None = None) -> NoReturn:
     raise AcceptanceError(message) from cause
 
 
+CONTEXT_IDS = {
+    "context-a": "490aa644-40e2-4078-9ab2-1dbacaa6ca5d",
+    "context-b": "500e4b22-3789-4daa-8638-bca75160c1f9",
+}
+PROJECT_CONTEXT_ID = "00607999-80a4-403b-85c0-8b846f5cf887"
+CONTEXT_A = "127:example-old"
+CONTEXT_B = "127:example-b"
 API_PATH = "/api/config/namespaces/{namespace}/http_loadbalancers"
 SHELL_COMMAND = (
     "printf 'NS=%s LOGIN=%s REGION=%s STALE=%s TIMEOUT=%s\\n' "

@@ -22,14 +22,18 @@ export async function activateInteractiveStartupContext(
 	service: ContextService,
 	cwd: string,
 	options: {
-		explicit?: ContextTarget;
+		explicit?: { selector: string; source?: ContextTarget["source"] };
 		remembered?: DirectoryContext;
 		restored?: SessionContext;
 		onUnavailable?: (name: string) => void;
 	},
 ): Promise<boolean> {
 	if (options.explicit) {
-		await service.activate(options.explicit, undefined, cwd);
+		await service.activate(
+			service.selectTarget(options.explicit.selector, cwd, options.explicit.source),
+			undefined,
+			cwd,
+		);
 		return true;
 	}
 	const { restored, remembered } = options;

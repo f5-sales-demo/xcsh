@@ -10,6 +10,8 @@ describe("context selection intent", () => {
 		"Select the context named staging_2.",
 		"Switch the xcsh context to demo.",
 		"Switch to the demo context.",
+		"Use the managed:operator:prod context.",
+		"Switch to tenant:prod@fed8cc15-24c7-46fc-9661-40327977260e context.",
 	])("recognizes an explicit activation request: %s", value => {
 		expect(requestsContextActivation(value)).toBe(true);
 	});

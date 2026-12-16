@@ -101,7 +101,7 @@ export async function activateTenantContext(
 		// cannot represent a managed API route and immutable tenant ID.
 		if (selected?.delegatedTenant || contextTenantKeys[choice.activate] !== tenantKey) return false;
 		await svc.activate(
-			choice.activate,
+			{ name: choice.activate, source: "global" },
 			bound && restored
 				? {
 						expectedOrigin: restored.activeContextOrigin,
