@@ -1961,13 +1961,22 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 	},
 	{
 		name: "signatures",
-		description: "Browse F5 WAF signatures and check application coverage",
+		description: "Browse F5 WAF signatures, check coverage and look up request evidence",
 		allowArgs: true,
 		subcommands: [
 			{ name: "list", description: "Browse the catalog", usage: "[--page N] [--size 10|50|100]" },
 			{ name: "search", description: "Search CVE, ID, name, risk, accuracy, attack_type or system" },
 			{ name: "show", description: "Inspect a signature ID" },
-			{ name: "coverage", description: "Check application configuration for a CVE or signature" },
+			{
+				name: "coverage",
+				description: "Check application configuration for a CVE or signature",
+				usage: "[--app NAME] [--scope http|cdn|load-balancers]",
+			},
+			{
+				name: "evidence",
+				description: "Look up an exact application security event",
+				usage: "--app NAME --request-id ID --start UTC --end UTC",
+			},
 		],
 		handle: async (command, runtime) => {
 			const { parseSignatureCommand } = await import("../services/waf-signatures");

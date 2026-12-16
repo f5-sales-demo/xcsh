@@ -1,13 +1,38 @@
 import { mapWithConcurrencyLimit } from "../task/parallel";
-import { array, type JsonObject, object, type ReadApi, type Signature } from "./waf-signatures";
+import { array, type CoverageScope, type JsonObject, object, type ReadApi, type Signature } from "./waf-signatures";
 
 const BLOCK = "Configured to block";
 const MONITOR = "Monitoring or staged";
 const OFF = "WAF disabled or signature excluded";
+const UNATTACHED = "No WAF attachment";
 const MIXED = "Mixed by route or signature";
 const UNKNOWN = "Unknown";
 
 type Assessment = { status: string; reason: string };
+const accuracyLevels = ["high", "medium", "low"] as const;
+type Accuracy = (typeof accuracyLevels)[number];
+
+interface PolicySettings {
+	mode: string;
+	selection: string;
+	actions: Record<Accuracy, string>;
+	attackTypes: string;
+	disabledTypes: string[];
+	staging: string;
+	stagingDisabled: boolean;
+	suppression: string;
+	aiThreshold: string;
+	warnings: string[];
+}
+
+interface RoutePosture {
+	route: string;
+	policy?: string;
+	attachment?: string;
+	settings?: PolicySettings;
+	exclusions?: string;
+	signatures: Array<Assessment & { signature: Signature; action: string }>;
+}
 type Application = { kind: string; name: string; item: JsonObject; hosts: string[] };
 export interface CoverageRow {
 	kind: string;
@@ -16,13 +41,15 @@ export interface CoverageRow {
 	evidence: string[];
 	policyReasons?: string[];
 	verifiedSites?: string[];
+	routes?: RoutePosture[];
 }
 export interface CoverageReport {
 	rows: CoverageRow[];
 	warnings: string[];
+	collections?: string[];
 }
 
-function configPath(ns: string, kind: string, name?: string): string {
+export function configPath(ns: string, kind: string, name?: string): string {
 	const segment = (s: string) => {
 		if (!s || s === "." || s === ".." || /[/\\\x00-\x1f]/.test(s)) throw Error("Invalid object reference");
 		return encodeURIComponent(s);
@@ -43,33 +70,125 @@ function attackName(value: unknown): string {
 		.replace(/[^A-Z0-9]+/g, "_");
 }
 
-function signatureAction(policy: JsonObject, signature: Signature): Assessment {
+function choices(value: JsonObject, keys: string[]): string[] {
+	return keys.filter(key => value[key] !== null && value[key] !== undefined && value[key] !== false);
+}
+
+export function policySettings(policy: JsonObject): PolicySettings {
+	const warnings: string[] = [];
+	const conflict = (name: string) => warnings.push(`Conflicting ${name} settings`);
+	const modeChoice = choices(policy, ["blocking", "monitoring"]);
+	if (modeChoice.length > 1) conflict("enforcement mode");
+	const mode = modeChoice.length > 1 ? "Unknown" : modeChoice[0] === "blocking" ? "Blocking" : "Monitoring";
+
 	const settings = object(policy.detection_settings);
 	const selection = object(settings.signature_selection_setting);
-	const level = signature.accuracy.toLowerCase();
-	if (!["high", "medium", "low"].includes(level)) return { status: UNKNOWN, reason: "missing signature accuracy" };
-	if (
-		array(object(selection.attack_type_settings).disabled_attack_types).some(
-			t => attackName(t) === attackName(signature.attack_type),
-		)
-	)
+	const accuracy = choices(selection, [
+		"default_signature_setting",
+		"signature_settings_by_accuracy",
+		"only_high_accuracy_signatures",
+		"high_medium_accuracy_signatures",
+		"high_medium_low_accuracy_signatures",
+	]);
+	const detectionConflict = choices(policy, ["default_detection_settings", "detection_settings"]).length > 1;
+	const accuracyConflict = accuracy.length > 1 || detectionConflict;
+	if (detectionConflict) conflict("detection");
+	if (accuracy.length > 1) conflict("accuracy selection");
+	const custom = accuracy[0] === "signature_settings_by_accuracy";
+	const configured = object(selection.signature_settings_by_accuracy);
+	const actions = { high: "Unknown", medium: "Unknown", low: "Unknown" };
+	for (const level of accuracyLevels) {
+		if (accuracyConflict) continue;
+		const action = custom
+			? (configured[`${level}_accuracy_action`] ?? "SIG_BLOCK")
+			: accuracy[0] === "high_medium_low_accuracy_signatures" ||
+					level === "high" ||
+					(level === "medium" && accuracy[0] !== "only_high_accuracy_signatures")
+				? "SIG_BLOCK"
+				: "SIG_IGNORE";
+		if (action === "SIG_BLOCK" || action === "SIG_REPORT" || action === "SIG_IGNORE") actions[level] = action;
+		else warnings.push(`Unrecognized ${level} accuracy action`);
+	}
+
+	const attack = choices(selection, ["attack_type_settings", "default_attack_type_settings"]);
+	const types = object(selection.attack_type_settings).disabled_attack_types;
+	const disabledTypes = array(types).filter((value): value is string => typeof value === "string");
+	const attackConflict =
+		attack.length > 1 || (types != null && (!Array.isArray(types) || disabledTypes.length !== types.length));
+	if (attackConflict) conflict("attack type selection");
+	const attackTypes =
+		attackConflict || detectionConflict
+			? "Unknown"
+			: attack[0] === "attack_type_settings"
+				? disabledTypes.length
+					? `Custom · all except ${disabledTypes.join(", ")}`
+					: "Custom · all attack types"
+				: "Default · all attack types";
+
+	const stagingChoice = choices(settings, [
+		"disable_staging",
+		"stage_new_signatures",
+		"stage_new_and_updated_signatures",
+	]);
+	if (stagingChoice.length > 1) conflict("staging");
+	const stagingDisabled = !detectionConflict && stagingChoice.length === 1 && stagingChoice[0] === "disable_staging";
+	const staging =
+		detectionConflict || stagingChoice.length > 1
+			? "Unknown"
+			: stagingDisabled
+				? "Disabled"
+				: stagingChoice[0]
+					? `${stagingChoice[0] === "stage_new_signatures" ? "New" : "New and updated"} signatures · ${object(settings[stagingChoice[0]]).staging_period ?? 7} days`
+					: "Unspecified · check active staging";
+
+	const tuning = choices(settings, ["enable_suppression", "disable_suppression"]);
+	if (tuning.length > 1) conflict("automatic suppression");
+	const suppression =
+		detectionConflict || tuning.length > 1 ? "Unknown" : tuning[0] === "disable_suppression" ? "Disabled" : "Enabled";
+
+	const ai = choices(policy, ["enable_ai_enhancements", "disable_ai_enhancements"]);
+	const mitigation = choices(object(policy.enable_ai_enhancements), [
+		"mitigate_high_medium_risk_action",
+		"mitigate_high_risk_action",
+	]);
+	if (ai.length > 1 || mitigation.length > 1) conflict("AI mitigation");
+	return {
+		mode,
+		selection: accuracyConflict ? "Unknown" : custom ? "Custom" : "Preset",
+		actions,
+		attackTypes,
+		disabledTypes,
+		staging,
+		stagingDisabled,
+		suppression,
+		aiThreshold:
+			ai.length > 1 || mitigation.length > 1
+				? "Unknown"
+				: ai[0] !== "enable_ai_enhancements"
+					? "Disabled"
+					: mitigation[0] === "mitigate_high_medium_risk_action"
+						? "High and medium risk"
+						: "High risk",
+		warnings,
+	};
+}
+
+function configuredAction(settings: PolicySettings, signature: Signature): string {
+	const level = signature.accuracy.toLowerCase() as Accuracy;
+	return settings.actions[level] ?? "Unknown";
+}
+
+function signatureAction(settings: PolicySettings, signature: Signature, action: string): Assessment {
+	if (settings.attackTypes === "Unknown") return { status: UNKNOWN, reason: "unresolved attack type selection" };
+	if (settings.disabledTypes.length && !signature.attack_type)
+		return { status: UNKNOWN, reason: "missing signature attack type" };
+	if (settings.disabledTypes.some(t => attackName(t) === attackName(signature.attack_type)))
 		return { status: OFF, reason: "excluded attack type" };
-	let action: unknown;
-	if (selection.signature_settings_by_accuracy)
-		action = object(selection.signature_settings_by_accuracy)[`${level}_accuracy_action`];
-	else if (selection.only_high_accuracy_signatures) action = level === "high" ? "SIG_BLOCK" : "SIG_IGNORE";
-	else if (selection.high_medium_low_accuracy_signatures) action = "SIG_BLOCK";
-	else if (
-		policy.default_detection_settings ||
-		selection.default_signature_setting ||
-		selection.high_medium_accuracy_signatures
-	)
-		action = level === "low" ? "SIG_IGNORE" : "SIG_BLOCK";
 	if (action === "SIG_IGNORE") return { status: OFF, reason: "accuracy excluded" };
 	if (action === "SIG_REPORT") return { status: MONITOR, reason: "signature action is report only" };
 	if (action !== "SIG_BLOCK") return { status: UNKNOWN, reason: "unresolved signature selection or action" };
-	if (policy.monitoring) return { status: MONITOR, reason: "WAF monitoring" };
-	if (!policy.blocking) return { status: UNKNOWN, reason: "unresolved WAF mode" };
+	if (settings.mode === "Monitoring") return { status: MONITOR, reason: "WAF monitoring" };
+	if (settings.mode !== "Blocking") return { status: UNKNOWN, reason: "unresolved WAF mode" };
 	return { status: BLOCK, reason: "blocking policy and selected accuracy" };
 }
 
@@ -227,6 +346,7 @@ export async function prepareApplicationAssessment(
 	read: ReadApi,
 	signal?: AbortSignal,
 	catalogVersion?: string,
+	scope?: CoverageScope,
 ) {
 	if (!ns) throw Error("Select a default namespace before checking coverage.");
 	const warnings: string[] = [];
@@ -240,16 +360,29 @@ export async function prepareApplicationAssessment(
 		}
 		return pending;
 	};
-	const spec = async (path: string) => {
+	const spec = async (path: string, ref?: JsonObject) => {
 		const result = await get(path);
 		if (!result.spec || typeof result.spec !== "object" || Array.isArray(result.spec))
 			throw Error(`Missing specification for ${path}`);
-		if (object(result.metadata).disable === true || object(result.metadata).disabled === true)
-			throw Error(`Disabled resource ${path}`);
+		const metadata = object(result.metadata);
+		const uid = object(result.system_metadata).uid ?? metadata.uid;
+		const namespace = path.split("/")[4];
+		const name = path.split("/")[6];
+		if (
+			(metadata.name && metadata.name !== decodeURIComponent(name ?? "")) ||
+			(metadata.namespace && metadata.namespace !== decodeURIComponent(namespace ?? "")) ||
+			(ref?.uid && uid && ref.uid !== uid)
+		)
+			throw Error(`Resource identity did not match ${path}`);
+		if (metadata.disable === true || metadata.disabled === true) throw Error(`Disabled resource ${path}`);
 		return object(result.spec);
 	};
 
-	for (const kind of ["http_loadbalancers", "cdn_loadbalancers", "virtual_hosts"]) {
+	const collections = [
+		...(scope === "cdn" ? [] : ["http_loadbalancers"]),
+		...(scope === "http" ? [] : ["cdn_loadbalancers"]),
+	];
+	for (const kind of [...collections, "virtual_hosts"]) {
 		try {
 			const result = await get(configPath(ns, kind));
 			if (!Array.isArray(result.items)) throw Error("missing item list");
@@ -265,10 +398,11 @@ export async function prepareApplicationAssessment(
 				if (kind === "virtual_hosts" && ["http_loadbalancer", "cdn_loadbalancer"].includes(String(owner.kind))) {
 					const parent = applications.get(`${String(owner.kind)}s/${owner.name}`);
 					if (parent && (!owner.namespace || owner.namespace === ns)) parent.hosts.push(item.name);
-					else if (!owner.namespace || owner.namespace === ns)
+					else if (collections.includes(`${String(owner.kind)}s`) && (!owner.namespace || owner.namespace === ns))
 						warnings.push(`Parent application missing for ${item.name}`);
 					continue;
 				}
+				if (scope && kind === "virtual_hosts") continue;
 				applications.set(`${kind}/${item.name}`, {
 					kind,
 					name: item.name,
@@ -287,6 +421,7 @@ export async function prepareApplicationAssessment(
 			const verifiedSites: string[] = [];
 			const statuses: string[] = [];
 			const reasons = new Set<string>();
+			const routes: RoutePosture[] = [];
 			const record = (where: string, outcome: Assessment, diagnostic?: string) => {
 				statuses.push(outcome.status);
 				reasons.add(outcome.reason);
@@ -294,7 +429,7 @@ export async function prepareApplicationAssessment(
 			};
 			try {
 				if (app.item.disabled === true) throw Error("Application disabled");
-				const cfg = await spec(configPath(ns, app.kind, app.name));
+				const cfg = await spec(configPath(ns, app.kind, app.name), app.item);
 				if (
 					app.kind === "virtual_hosts" &&
 					(/^(?:TCP|UDP)_/.test(String(cfg.type)) ||
@@ -312,63 +447,81 @@ export async function prepareApplicationAssessment(
 					policyNs = ns,
 					exclusionNs = ns,
 				) => {
+					const posture: RoutePosture = { route, signatures: [] };
+					routes.push(posture);
 					try {
 						const firewall = object(scope.waf_type);
-						if (scope.disable_waf || firewall.disable_waf) {
-							record(route, { status: OFF, reason: "WAF disabled" });
-							return;
-						}
 						const nested = object(firewall.app_firewall).app_firewall;
-						const ref = scope.app_firewall ?? array(nested)[0] ?? nested;
-						if (!ref) {
-							record(route, { status: UNKNOWN, reason: "unresolved WAF attachment" });
+						const refs = [
+							...(scope.app_firewall ? [scope.app_firewall] : []),
+							...(Array.isArray(nested) ? nested : nested ? [nested] : []),
+						];
+						const disabled = scope.disable_waf || firewall.disable_waf;
+						if (refs.length > 1 || (refs.length && disabled) || (firewall.app_firewall && !refs.length)) {
+							posture.attachment = "Conflicting or incomplete WAF attachment";
+							record(route, { status: UNKNOWN, reason: posture.attachment });
 							return;
 						}
-						const path = refPath(ref, "app_firewalls", policyNs);
-						const policy = await spec(path);
+						if (disabled || !refs.length) {
+							posture.attachment = disabled ? "WAF disabled" : UNATTACHED;
+							record(route, { status: disabled ? OFF : UNATTACHED, reason: posture.attachment });
+							return;
+						}
+						const path = refPath(refs[0], "app_firewalls", policyNs);
+						const ref = object(refs[0]);
+						posture.policy = `${ref.namespace || policyNs}/${ref.name}`;
+						const policy = await spec(path, ref);
+						const settings = policySettings(policy);
+						posture.settings = settings;
 						const where = `${route} · ${path}`;
+						let rules: unknown[] = [];
+						let exclusionError: string | undefined;
+						try {
+							rules = await exclusionRules(exclusions, exclusionNs, spec, evidence);
+							serviceRules ??= serviceExclusions(cfg, ns, get, spec);
+							rules.push(...(await serviceRules));
+							posture.exclusions = rules.length ? `${rules.length} configured rule(s)` : "None found";
+						} catch (err) {
+							exclusionError = failure(err);
+							posture.exclusions = "Exclusion evidence unavailable";
+							evidence.push(`${route} · exclusion read failed: ${exclusionError}`);
+						}
 						if (!signatures.length) {
 							record(where, {
-								status: policy.blocking
-									? "Blocking WAF attached"
-									: policy.monitoring
-										? "Monitoring WAF attached"
-										: UNKNOWN,
+								status: settings.mode === "Unknown" ? UNKNOWN : `${settings.mode} WAF attached`,
 								reason: "CVE-specific enforcement unverified",
 							});
 							return;
 						}
-						const rules = await exclusionRules(exclusions, exclusionNs, spec, evidence);
-						serviceRules ??= serviceExclusions(cfg, ns, get, spec);
-						rules.push(...(await serviceRules));
 						for (const signature of signatures) {
 							const key = `${where} · ${signature.id}`;
-							let result = signatureAction(policy, signature);
+							const action = configuredAction(settings, signature);
+							let result = signatureAction(settings, signature, action);
 							if (result.status === BLOCK || result.status === MONITOR)
-								result = ruleEffect(rules, signature) ?? result;
+								result =
+									ruleEffect(rules, signature) ??
+									(exclusionError ? { status: UNKNOWN, reason: "exclusion evidence unavailable" } : result);
 							if (result.status === BLOCK) {
-								const settings = object(policy.detection_settings);
 								const staged = stageResults.filter(r => r.ids.has(signature.id));
 								if (staged.length)
 									result = {
 										status: staged.length === stageResults.length ? MONITOR : MIXED,
 										reason: `staged on ${staged.map(r => r.host).join(", ")}`,
 									};
-								else if (!settings.disable_staging && (!stageResults.length || stageResults.some(r => r.error)))
+								else if (!settings.stagingDisabled && (!stageResults.length || stageResults.some(r => r.error)))
 									result = { status: UNKNOWN, reason: "staging evidence unavailable" };
-								if (
-									result.status === BLOCK &&
-									(settings.enable_suppression || policy.default_detection_settings)
-								)
+								if (result.status === BLOCK && settings.suppression !== "Disabled")
 									result = {
 										status: UNKNOWN,
 										reason: "blocking selected; automatic tuning or suppression exceptions unverified",
 									};
 							}
+							posture.signatures.push({ ...result, signature, action });
 							record(key, result);
 						}
 					} catch (err) {
-						record(route, { status: UNKNOWN, reason: "WAF policy evidence unavailable" }, failure(err));
+						posture.attachment = "WAF policy evidence unavailable";
+						record(route, { status: UNKNOWN, reason: posture.attachment }, failure(err));
 					}
 				};
 				await evaluate("Default", cfg, cfg);
@@ -379,12 +532,14 @@ export async function prepareApplicationAssessment(
 							options.disable_waf ||
 							(options.waf_type && !object(options.waf_type).inherit_waf),
 					);
+					const ownExclusions =
+						options.waf_exclusion_policy || options.waf_exclusion || options.waf_exclusion_rules;
 					await evaluate(
 						label,
 						own ? options : cfg,
-						options.waf_exclusion_policy || options.waf_exclusion ? options : cfg,
+						ownExclusions ? options : cfg,
 						own ? ownerNs : ns,
-						options.waf_exclusion_policy || options.waf_exclusion ? ownerNs : ns,
+						ownExclusions ? ownerNs : ns,
 					);
 				};
 				for (const [i, value] of array(cfg.routes).entries()) {
@@ -394,7 +549,7 @@ export async function prepareApplicationAssessment(
 					const ref = app.kind === "virtual_hosts" ? route : object(route.custom_route_object).route_ref;
 					if (ref) {
 						try {
-							const routeSpec = await spec(refPath(ref, "routes", ns));
+							const routeSpec = await spec(refPath(ref, "routes", ns), object(ref));
 							if (!Array.isArray(routeSpec.routes) || !routeSpec.routes.length)
 								throw Error("Missing route rules");
 							for (const [j, rule] of routeSpec.routes.entries())
@@ -424,11 +579,12 @@ export async function prepareApplicationAssessment(
 				evidence,
 				policyReasons: [...reasons],
 				verifiedSites,
+				routes,
 			};
 		};
 		const { results } = await mapWithConcurrencyLimit([...applications.values()], 4, assess, signal);
 		signal?.throwIfAborted();
-		return { rows: results.filter((r): r is CoverageRow => r !== undefined), warnings };
+		return { rows: results.filter((r): r is CoverageRow => r !== undefined), warnings, collections };
 	};
 }
 
@@ -438,7 +594,8 @@ export async function assessApplications(
 	read: ReadApi,
 	signal?: AbortSignal,
 	catalogVersion?: string,
+	scope?: CoverageScope,
 ) {
-	const assess = await prepareApplicationAssessment(ns, read, signal, catalogVersion);
+	const assess = await prepareApplicationAssessment(ns, read, signal, catalogVersion, scope);
 	return assess(signatures);
 }

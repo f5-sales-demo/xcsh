@@ -243,3 +243,69 @@ test("a cited F5 advisory can identify a signature absent from the explicit CVE 
 		}),
 	);
 });
+
+test("evaluates Apache's family advisories and keeps Log4Shell and scoped follow-ups exact", async () => {
+	const log4Shell = "CVE-2021-44228";
+	const another = "CVE-2021-45046";
+	const legacy = "CVE-2021-4104";
+	const ns = "/api/config/namespaces/demo/";
+	const inventory: Record<string, unknown> = {
+		"/api/waf/attack-signatures": {
+			version: "current",
+			attack_signatures: [{ id: "200000001", name: "Log4j", references: [log4Shell], accuracy: "High" }],
+		},
+		[`${ns}http_loadbalancers`]: { items: [] },
+		[`${ns}cdn_loadbalancers`]: { items: [] },
+		[`${ns}virtual_hosts`]: { items: [] },
+	};
+	const seen: string[] = [];
+	const handler = async (...[input, init]: Parameters<typeof fetch>) => {
+		const url = new URL(String(input));
+		seen.push(url.pathname);
+		if (url.host === "xc.test") return Response.json(inventory[url.pathname] ?? {});
+		expect(new Headers(init?.headers).has("Authorization")).toBe(false);
+		if (url.host === "logging.apache.org") {
+			return new Response(
+				url.pathname.includes("2.x")
+					? `<h3 id="${log4Shell}">Advisory</h3><h3 id="${another}">Advisory</h3>`
+					: `<a href="https://www.cvedetails.com/cve/${legacy}/">Advisory</a>`,
+			);
+		}
+		expect(url.host).toBe("cveawg.mitre.org");
+		const cve = url.pathname.split("/").pop()!;
+		return Response.json(published(cve, "Log4j"));
+	};
+	const mock = spyOn(globalThis, "fetch").mockImplementation(Object.assign(handler, { preconnect: fetch.preconnect }));
+	try {
+		let namespace = "demo";
+		const tool = new WafSignaturesTool({
+			settings: {
+				get: (key: string) =>
+					key === "bash.environment"
+						? { XCSH_API_URL: "https://xc.test", XCSH_API_TOKEN: "fixture", XCSH_NAMESPACE: namespace }
+						: key === "xcsh.contextAuthority"
+							? "context"
+							: undefined,
+			},
+		} as unknown as ToolSession);
+		const prompt = parseSignatureIntent("Are the load balancers protected from Log4j CVE attacks?")!;
+		const family = (await tool.execute("family", prompt)).details!;
+		expect(family.candidates?.map(candidate => candidate.id)).toEqual([log4Shell, legacy, another]);
+		expect(family.candidates?.[0]?.associations[0]?.basis).toBe("Explicit CVE reference");
+		expect(family.candidates?.find(candidate => candidate.id === another)?.coverageUnknown).toBe(true);
+		expect(family.coverage?.collections).toEqual(["http_loadbalancers", "cdn_loadbalancers"]);
+		seen.length = 0;
+		const alias = (
+			await tool.execute("alias", parseSignatureIntent("Are the HTTP load balancers protected from Log4Shell?")!)
+		).details!;
+		expect(alias.summary).toContain(log4Shell);
+		expect(alias.coverage?.collections).toEqual(["http_loadbalancers"]);
+		expect(seen).not.toContain(`${ns}cdn_loadbalancers`);
+		const followup = parseSignatureIntent("Are we protected from that?")!;
+		expect((await tool.execute("followup", followup)).details?.coverage?.collections).toEqual(["http_loadbalancers"]);
+		namespace = "another";
+		await expect(tool.execute("other-context", followup)).rejects.toThrow("Which CVE");
+	} finally {
+		mock.mockRestore();
+	}
+});
