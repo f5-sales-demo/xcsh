@@ -36,8 +36,25 @@ export interface Candidate {
 	associations: Association[];
 }
 
-const log4j2Security = "https://logging.apache.org/log4j/2.x/security.html";
+const apacheVdr = "https://logging.apache.org/cyclonedx/vdr.xml";
+const apacheSecurity = "https://logging.apache.org/security.html";
 const log4j1Security = "https://logging.apache.org/log4j/1.x/";
+
+function log4jVdrIds(xml: string): string[] {
+	const components = new Set<string>();
+	for (const [, ref, component] of xml.matchAll(
+		/<component\b[^>]*\bbom-ref="([^"]+)"[^>]*>([\s\S]*?)<\/component>/g,
+	)) {
+		if (/<group>\s*org\.apache\.logging\.log4j\s*<\/group>/.test(component!)) components.add(ref!);
+	}
+	const ids: string[] = [];
+	for (const [, vulnerability] of xml.matchAll(/<vulnerability\b[^>]*>([\s\S]*?)<\/vulnerability>/g)) {
+		const id = /<id>\s*(CVE-\d{4}-\d{4,})\s*<\/id>/i.exec(vulnerability!)?.[1]?.toUpperCase();
+		const affects = /<affects>([\s\S]*?)<\/affects>/.exec(vulnerability!)?.[1] ?? "";
+		if (id && [...affects.matchAll(/<ref>\s*([^<]+?)\s*<\/ref>/g)].some(ref => components.has(ref[1]!))) ids.push(id);
+	}
+	return ids;
+}
 
 export async function researchLog4j(
 	query: string,
@@ -45,7 +62,7 @@ export async function researchLog4j(
 	record: ResearchSources["record"],
 	signal?: AbortSignal,
 ) {
-	const sources = /log4j\s*2$/i.test(query) ? [log4j2Security] : [log4j2Security, log4j1Security];
+	const sources = /log4j\s*2$/i.test(query) ? [apacheVdr] : [apacheVdr, log4j1Security];
 	const readSource = async (url: string) => {
 		const timeout = AbortSignal.timeout(8000);
 		const response = await fetch(url, {
@@ -53,12 +70,14 @@ export async function researchLog4j(
 			signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
 		});
 		if (!response.ok) throw Error("Apache advisory index unavailable");
-		const html = await response.text();
-		const index =
-			url === log4j2Security
-				? /<h[2-4]\s+id="(CVE-[0-9]{4}-[0-9]{4,})"/gi
-				: /<a\s+href="https:\/\/www\.cvedetails\.com\/cve\/(CVE-[0-9]{4}-[0-9]{4,})\//gi;
-		const ids = [...html.matchAll(index)].map(match => match[1]!.toUpperCase());
+		const text = await response.text();
+		if (text.length > 1024 * 1024) throw Error("Apache advisory index exceeded its size limit");
+		const ids =
+			url === apacheVdr
+				? log4jVdrIds(text)
+				: [...text.matchAll(/<a\s+href="https:\/\/www\.cvedetails\.com\/cve\/(CVE-[0-9]{4}-[0-9]{4,})\//gi)].map(
+						match => match[1]!.toUpperCase(),
+					);
 		if (!ids.length) throw Error("Apache advisory index returned no CVE entries");
 		return { url, ids };
 	};
@@ -76,7 +95,7 @@ export async function researchLog4j(
 		}
 		for (const id of index.value.ids) {
 			const links = ids.get(id) ?? new Set<string>();
-			links.add(index.value.url === log4j2Security ? `${index.value.url}#${id}` : index.value.url);
+			links.add(index.value.url === apacheVdr ? `${apacheSecurity}#${id}` : index.value.url);
 			ids.set(id, links);
 		}
 	}

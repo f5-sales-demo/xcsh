@@ -266,8 +266,14 @@ test("evaluates Apache's family advisories and keeps Log4Shell and scoped follow
 		expect(new Headers(init?.headers).has("Authorization")).toBe(false);
 		if (url.host === "logging.apache.org") {
 			return new Response(
-				url.pathname.includes("2.x")
-					? `<h3 id="${log4Shell}">Advisory</h3><h3 id="${another}">Advisory</h3>`
+				url.pathname === "/cyclonedx/vdr.xml"
+					? `<bom><components>
+						<component bom-ref="log4j-core"><group>org.apache.logging.log4j</group></component>
+						<component bom-ref="log4net"><name>Log4net</name></component>
+					</components><vulnerabilities>
+						${[log4Shell, another].map(id => `<vulnerability><id>${id}</id><affects><target><ref>log4j-core</ref></target></affects></vulnerability>`).join("")}
+						<vulnerability><id>CVE-2018-1285</id><affects><target><ref>log4net</ref></target></affects></vulnerability>
+					</vulnerabilities></bom>`
 					: `<a href="https://www.cvedetails.com/cve/${legacy}/">Advisory</a>`,
 			);
 		}

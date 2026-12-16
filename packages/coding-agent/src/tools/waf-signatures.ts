@@ -531,7 +531,8 @@ export function signatureView(report: SignatureReport, expanded: boolean, applic
 		}
 	}
 
-	if (coverage) sections.push(...coverageSections(coverage, warnings, diagnostics, application));
+	if (coverage && !report.combinedCoverage)
+		sections.push(...coverageSections(coverage, warnings, diagnostics, application));
 	if (webSourceUrls.length) sections.push(referenceList("Web sources", webSourceUrls));
 
 	const signatures = new Map(report.signatures.map(signature => [signature.id, { signature, links: [] as string[] }]));
@@ -571,6 +572,8 @@ export function signatureView(report: SignatureReport, expanded: boolean, applic
 			if (url) entry.links.push(url);
 		}
 	}
+	if (coverage && report.combinedCoverage)
+		sections.push(...coverageSections(coverage, warnings, diagnostics, application));
 
 	for (const { signature, links } of signatures.values()) sections.push(...signatureDetails(signature, links));
 	if (report.clarification) sections.push({ kind: "code", text: report.clarification });
@@ -830,7 +833,7 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 			const report: SignatureReport = {
 				summary: candidates.length
 					? family
-						? `${term} family · ${candidates.length} CVEs listed by Apache`
+						? `${term} family · ${candidates.length} CVEs listed by Apache · ${candidates.filter(candidate => candidate.associations.length).length} with F5 signature associations`
 						: `${term} · ${candidates.length} possible CVE ${candidates.length === 1 ? "match" : "matches"}`
 					: `${term} · CVE identity unverified`,
 				notes: research.notes,
