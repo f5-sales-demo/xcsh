@@ -6,7 +6,11 @@ export type AssetRequest = (url: string, options?: RequestInit) => Promise<Respo
 export interface CorpusDownloadOptions {
 	/** Bounded fixture deadlines may be shorter than the fixed production limit. */
 	timeoutMs?: number;
+	/** Retry the same asset once after the deadline aborts and cleanup succeeds. */
+	retryOnTimeout?: boolean;
 }
+
+class CorpusDownloadTimeout extends Error {}
 
 export async function downloadCorpusBytes(
 	url: string,
@@ -20,7 +24,7 @@ export async function downloadCorpusBytes(
 	if (!Number.isSafeInteger(maximum) || maximum < 0 || maximum > 1024 ** 3)
 		throw new Error("Invalid corpus download size bound");
 	const controller = new AbortController();
-	const timeoutError = new Error("Corpus download timed out");
+	const timeoutError = new CorpusDownloadTimeout("Corpus download timed out");
 	let expired = false;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const timeout = new Promise<never>((_resolve, reject) => {
@@ -115,12 +119,17 @@ export async function downloadVerifiedCorpusAsset(
 		!/^[a-f0-9]{64}$/.test(expected.sha256)
 	)
 		throw new Error(`Invalid published corpus asset identity: ${name}`);
-	const bytes = await downloadCorpusBytes(
-		`https://github.com/${source.repository}/releases/download/${encodeURIComponent(source.tag)}/${encodeURIComponent(name)}`,
-		expected.size_bytes,
-		request,
-		options,
-	);
+	const url = `https://github.com/${source.repository}/releases/download/${encodeURIComponent(source.tag)}/${encodeURIComponent(name)}`;
+	let bytes: Uint8Array;
+	try {
+		bytes = await downloadCorpusBytes(url, expected.size_bytes, request, options);
+	} catch (error) {
+		if (!options.retryOnTimeout || !(error instanceof CorpusDownloadTimeout)) throw error;
+		console.warn(
+			`Corpus asset ${source.repository}@${source.tag}/${name} timed out after ${options.timeoutMs ?? 60_000}ms; retrying once.`,
+		);
+		bytes = await downloadCorpusBytes(url, expected.size_bytes, request, options);
+	}
 	if (bytes.byteLength !== expected.size_bytes || createHash("sha256").update(bytes).digest("hex") !== expected.sha256)
 		throw new Error(`Corpus asset bytes mismatch: ${name}`);
 	return bytes;
