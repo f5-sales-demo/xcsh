@@ -14,6 +14,7 @@ import {
 import { summarizeTlsAudit } from "../services/tls-audit-summary";
 import {
 	clarifyTlsAuditTarget,
+	identifiesDirectTlsOrigin,
 	resumesTlsListenerSelection,
 	tlsListenerSelectionQuestion,
 } from "../services/tls-audit-target";
@@ -323,8 +324,12 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 		const requestedLoadBalancer = args.loadBalancer?.trim() || undefined;
 		const suppliedEndpoint = endpointValue ? parseAuditEndpoint(endpointValue) : undefined;
 		if (originValue && !/^https:\/\//i.test(originValue)) throw new Error("Supply an explicit HTTPS origin URL.");
-		const origin = originValue ? parseAuditEndpoint(originValue) : undefined;
 		const question = this.session.getActiveHumanQuestion?.()?.trim();
+		const originFromListener =
+			suppliedEndpoint && question && identifiesDirectTlsOrigin(question, suppliedEndpoint)
+				? suppliedEndpoint
+				: undefined;
+		const origin = originValue ? parseAuditEndpoint(originValue) : originFromListener;
 		const branch = question ? (this.session.getSessionManager?.().getBranch() ?? []) : [];
 		// An explicit origin takes precedence when the model also passes it as the listener.
 		const endpoint =
@@ -337,7 +342,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 			resumesTlsListenerSelection(question, branch, endpoint, requestedLoadBalancer);
 		const loadBalancer = selectedListener ? undefined : requestedLoadBalancer;
 		const requestedNamespace = loadBalancer ? args.namespace?.trim() || undefined : undefined;
-		const verifyListener = !selectedListener && args.verifyListener;
+		const verifyListener = !selectedListener && (!originFromListener || !!loadBalancer) && args.verifyListener;
 		const report: TlsAuditReport = {
 			schemaVersion: 1,
 			live: [],

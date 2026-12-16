@@ -15,6 +15,7 @@ import {
 import { summarizeTlsAudit } from "../src/services/tls-audit-summary";
 import {
 	clarifyTlsAuditTarget,
+	identifiesDirectTlsOrigin,
 	resumesTlsListenerSelection,
 	tlsListenerSelectionQuestion,
 } from "../src/services/tls-audit-target";
@@ -564,6 +565,21 @@ test("only selects a configured endpoint for one concrete HTTPS hostname", () =>
 });
 
 describe("human TLS target binding", () => {
+	test("recognizes an explicitly named direct origin in the listener argument", () => {
+		const target = parseAuditEndpoint("https://origin.example.test:8443");
+		expect(
+			identifiesDirectTlsOrigin("Audit the HTTPS origin at https://origin.example.test:8443 directly.", target),
+		).toBe(true);
+		expect(identifiesDirectTlsOrigin("Audit direct origin `https://origin.example.test:8443`.", target)).toBe(true);
+		expect(identifiesDirectTlsOrigin("Audit the listener at https://origin.example.test:8443.", target)).toBe(false);
+		expect(
+			identifiesDirectTlsOrigin(
+				"Compare https://listener.example.test with origin at https://origin.example.test:8443.",
+				target,
+			),
+		).toBe(false);
+	});
+
 	const settings = {
 		get: (key: string) => {
 			if (key === "xcsh.contextAuthority") return "context";
