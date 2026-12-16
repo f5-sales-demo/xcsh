@@ -1,3 +1,5 @@
+import { classifyApiCatalogPreflight } from "../internal-urls/api-catalog-preflight";
+
 export type AIAssistantFamily = "guidance" | "explanation" | "filter" | "posture";
 
 export type AIAssistantAdmission =
@@ -151,6 +153,7 @@ export function admitAIAssistantQuestion(
 		if (reference === "guidance") referenceFamily = "guidance";
 		family = "follow-up";
 	} else if (isGuidance) {
+		if (classifyApiCatalogPreflight(question, { toolsEnabled: true })) return unsupported();
 		family = "guidance";
 	} else if (EXPLANATION.test(question) && ID_LABEL.test(question)) {
 		return clarify("Which request or security event ID should the AI Assistant explain?");

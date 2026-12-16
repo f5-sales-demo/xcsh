@@ -68,3 +68,9 @@ test("clarifies a resource expressed as alternatives", () => {
 	);
 	expect(result).toMatchObject({ kind: "clarify", message: "Which single load balancer should the filter use?" });
 });
+
+test("preserves local API catalog admission for XC resource limits", () => {
+	const prompt = "What is the F5 XC HTTP-LB route limit?";
+	expect(admitAIAssistantQuestion(prompt).kind).toBe("other");
+	expect(admitAIAssistantQuestion(`Ask the F5 XC AI Assistant: ${prompt}`).kind).toBe("clarify");
+});
