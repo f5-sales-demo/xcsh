@@ -79,7 +79,13 @@ class Lab:
     """Read current prerequisites and independently verify the selected event."""
 
     def __init__(
-        self, executable: Path, context: str, tenant: str, namespace: str
+        self,
+        executable: Path,
+        context: str,
+        tenant: str,
+        namespace: str,
+        *,
+        seed_scoped_profile: bool = False,
     ) -> None:
         """Verify the installed CLI profile and hold its credential only in memory."""
         self.namespace = namespace
@@ -105,11 +111,13 @@ class Lab:
             raise AssertionError(
                 "the exported profile did not match the selected lab origin"
             )
-        if namespace != profile["defaultNamespace"] or not RESOURCE.fullmatch(
-            namespace
+        if not RESOURCE.fullmatch(namespace):
+            raise AssertionError("invalid lab namespace")
+        if namespace != profile["defaultNamespace"] and (
+            not seed_scoped_profile or namespace not in status.get("namespaces", [])
         ):
             raise AssertionError(
-                "the exported profile did not match the selected lab namespace"
+                "the selected namespace is outside the verified lab profile"
             )
         self._origin = profile["apiUrl"].rstrip("/")
         self._token = profile["apiToken"]
@@ -214,6 +222,16 @@ class Lab:
             raise UnavailableError("independent resource scope did not match")
         return config
 
+    def verified_site(self) -> str | None:
+        """Choose a site whose configuration can be read in the requested scope."""
+        for name in self.inventory("sites")[:8]:
+            try:
+                self.details("sites", name)
+            except UnavailableError:
+                continue
+            return name
+        return None
+
     def events(self, start: str, end: str, *, query: str | None = None) -> list[dict]:
         """Fetch bounded security records for an explicitly declared window."""
         data = {
@@ -308,13 +326,12 @@ class Lab:
             else next(iter(sorted(eligible)), None)
         )
         waf = self.inventory("app_firewalls")
-        sites = self.inventory("sites")
         return {
             "namespace": self.namespace,
             "lb": lb,
             "otherLb": next((name for name in self.configurations if name != lb), None),
             "waf": waf[0] if waf else None,
-            "site": sites[0] if sites else None,
+            "site": self.verified_site(),
             "event": recent[0]["req_id"] if recent else None,
             "start": start.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "end": end.strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -567,6 +584,45 @@ def verify_wire(step: dict, trace: dict, model: str, namespace: str) -> list[dic
     return posts
 
 
+def verify_operation_evidence(
+    step: dict,
+    lab: Lab,
+    answer: str,
+    trace: dict,
+    posts: list[dict],
+    prompt: str,
+    prior: str | None,
+) -> str | None:
+    """Compare the selected resource and request with independent XC evidence."""
+    if step.get("oracle") in ("httpsWafBlock", "priorEvent"):
+        return verify_event(
+            lab,
+            answer,
+            trace,
+            posts,
+            prior if step["oracle"] == "priorEvent" else None,
+        )
+    if step.get("oracle") == "directFilter" and posts[0].get("queryHash") != digest(
+        prompt
+    ):
+        raise AssertionError(
+            "the direct filter wire query changed the submitted constraints"
+        )
+    if step.get("oracle") == "site":
+        match = re.match(
+            r"Source: F5 XC API · Namespace [^\n]+\n\n([a-z0-9_.-]+) · Site ", answer
+        )
+        if not match or posts[0].get("queryHash") != digest(
+            f"Analyze MCN site {match[1]} posture."
+        ):
+            raise AssertionError(
+                "site posture query did not carry the verified site reference"
+            )
+        lab.details("sites", match[1])
+    verify_inventory(lab, step.get("oracle", ""), answer)
+    return None
+
+
 def verify(
     step: dict,
     outcome: dict,
@@ -628,22 +684,7 @@ def verify(
             "turn trace did not bind the admitted route and exact prompt"
         )
     posts = verify_wire(step, trace, model, lab.namespace)
-    if step.get("oracle") in ("httpsWafBlock", "priorEvent"):
-        return verify_event(
-            lab,
-            answer,
-            trace,
-            posts,
-            prior if step["oracle"] == "priorEvent" else None,
-        )
-    if step.get("oracle") == "directFilter" and posts[0].get("queryHash") != digest(
-        prompt
-    ):
-        raise AssertionError(
-            "the direct filter wire query changed the submitted constraints"
-        )
-    verify_inventory(lab, step.get("oracle", ""), answer)
-    return None
+    return verify_operation_evidence(step, lab, answer, trace, posts, prompt, prior)
 
 
 def receipt(outcomes: list[dict]) -> dict:
@@ -879,8 +920,18 @@ def main() -> int:
     if not cases:
         parser.error("No cases match the selected phase.")
     profile_executable = args.legacy_profile_executable or args.executable
-    lab = Lab(profile_executable, args.context, args.tenant, args.namespace)
-    inputs, comparison = lab.prerequisites()
+    lab = Lab(
+        profile_executable,
+        args.context,
+        args.tenant,
+        args.namespace,
+        seed_scoped_profile=args.legacy_profile_executable is not None,
+    )
+    comparison: dict[str, object]
+    if all(case["family"] == "mcn" for case in cases):
+        inputs, comparison = {"site": lab.verified_site()}, {}
+    else:
+        inputs, comparison = lab.prerequisites()
     print(
         json.dumps(
             {

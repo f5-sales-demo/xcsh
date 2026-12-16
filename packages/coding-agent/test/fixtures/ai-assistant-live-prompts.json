@@ -499,9 +499,7 @@
         ],
         "operation": "site",
         "responseForms": [
-          "generic_response",
-          "site_analysis_response",
-          "list_response"
+          "site_analysis_response"
         ],
         "oracle": "site",
         "assistantError": false
@@ -548,9 +546,7 @@
         ],
         "operation": "site",
         "responseForms": [
-          "generic_response",
-          "site_analysis_response",
-          "list_response"
+          "site_analysis_response"
         ],
         "oracle": "site",
         "assistantError": false
