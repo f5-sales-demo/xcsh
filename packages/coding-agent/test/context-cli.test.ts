@@ -145,9 +145,17 @@ it("discovers a managed tenant by ID and links it through its global selector", 
 	fs.writeFileSync(
 		mock,
 		`globalThis.fetch = async url => {
-		const { pathname } = new URL(url);
-		if (pathname.endsWith("/managed_tenants_by_user"))
+		const { pathname, searchParams } = new URL(url);
+		if (pathname.endsWith("/managed_tenants_by_user")) {
+			if (searchParams.get("search_keyword") !== "example-immutable-tenant") return new Response(null, { status: 400 });
+			if (!searchParams.has("page_start"))
+				return Response.json({
+					access_config: [{ name: "other-immutable-tenant", link: { name: "other-demo" } }],
+					next_page: "next-page",
+				});
+			if (searchParams.get("page_start") !== "next-page") return new Response(null, { status: 400 });
 			return Response.json({ access_config: [{ name: "example-immutable-tenant", link: { name: "managed-demo" } }] });
+		}
 		if (pathname === "/managed_tenant/managed-demo/api/web/namespaces")
 			return Response.json({ items: [{ name: "managed", tenant: "example-immutable-tenant" }] });
 		if (pathname === "/api/web/namespaces") return Response.json({ items: [] });
