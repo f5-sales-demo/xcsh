@@ -162,7 +162,11 @@ export async function submitInteractiveInput(
 		if (!input.started && !mode.markPendingSubmissionStarted(input)) {
 			return;
 		}
-		await session.prompt(input.text, { images: input.images, responseMedia: input.responseMedia });
+		await session.prompt(input.text, {
+			images: input.images,
+			responseMedia: input.responseMedia,
+			...(input.userTaskText !== undefined ? { userTaskText: input.userTaskText } : {}),
+		});
 	} catch (error: unknown) {
 		await mode.restoreFailedSubmission?.(input);
 		const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";

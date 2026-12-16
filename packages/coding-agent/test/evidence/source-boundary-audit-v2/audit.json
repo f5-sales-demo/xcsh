@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "a5455cf4c93b0c1a540224fbe52d76ef9151416b",
-  "fingerprint": "6189afb15f6594a85235f5a882e76657113593f3663b7a5215bfa1457e0d7b00",
+  "revision": "fef97f5d5e31017b95ad50a9edecbe279240642d",
+  "fingerprint": "b3949c5c10b3f754d567869bf497f443a2fd9ecf47d2acbda949acf00d816ac9",
   "counts": {
     "total": 262,
     "components": 113,
@@ -2904,6 +2904,7 @@
         "packages/coding-agent/test/sdk-tool-activation.test.ts",
         "packages/coding-agent/test/searchable-select-list.test.ts",
         "packages/coding-agent/test/selector-frame-layout.test.ts",
+        "packages/coding-agent/test/services/ai-assistant.test.ts",
         "packages/coding-agent/test/services/context-env.test.ts",
         "packages/coding-agent/test/session-context-binding.test.ts",
         "packages/coding-agent/test/session-context-foundation.int.test.ts",
@@ -8249,7 +8250,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "f58e7e05da47a4621061446c9ea9629db41729eb332b30851e4ba36cac1f1a2c",
+      "sha256": "29aa5733bbdc916df25ae7b23f47e0770869ebcfd96f6535d39c2eac48d7fc9d",
       "exports": [
         "InputController"
       ],
@@ -8911,7 +8912,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "09b62fc0fc8ec92933e6e3ee9501d2a12e1137cc8ed2bf59f199a87c3cb59235",
+      "sha256": "088a544c1787589aedd11ea62371b1ddb2727b446222e8d472125cede4d6a565",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -9023,7 +9024,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "e8d28f0778179840856fa15ade94b17490aab5f6989941b200763aaf8cf7abd3",
+      "sha256": "c4bdd40c3793609c80c3336f580fbf0db419a7e7b8708c5851826bddeedd7f02",
       "exports": [
         "PrintModeOptions",
         "buildJsonAgentEventLine",
@@ -9907,7 +9908,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "643763618496f5b26d16e5e14eb79d35a6e8ba3c5e4fa527633d462f83c0659e",
+      "sha256": "5f58be6a98337e5a7a0b74c9234a7d25ab793984b066bb2552630b7ff1494bd4",
       "exports": [
         "CompactionQueuedMessage",
         "InteractiveModeContext",
@@ -10269,7 +10270,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "45ab5fbc5273059d70f4a5c7f6fb7508b265a6ede741a5676c16f46b2ba0d329",
+      "sha256": "2e74e8aa68a465644e762333b99c2692ca9f7332eff09b7100f2416c5f2382a7",
       "exports": [
         "UiHelpers"
       ],
@@ -10291,7 +10292,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "a75d638070c4f674063d7b260e0cc05ac3eaab6bcd164adb4c52a635f337f9b1",
+      "sha256": "e8d0294f4a944d307d003cc9760fa67a17fd1cf096dae84352310f7fad9b5532",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -10845,7 +10846,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "06c33397a3d7f0e0bfe57aa4474b66ebcb9dffa0c0e20c0c98532ff83317bee2",
+      "sha256": "4b9b155e87c86045793d671c557f742774b45e230a2b26bc9e5632758637993d",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
@@ -12771,6 +12772,8 @@
         "packages/coding-agent/test/sdk-model-selection.test.ts",
         "packages/coding-agent/test/sdk-package-assets.test.ts",
         "packages/coding-agent/test/sdk-tool-activation.test.ts",
+        "packages/coding-agent/test/services/ai-assistant-admission.test.ts",
+        "packages/coding-agent/test/services/ai-assistant.test.ts",
         "packages/coding-agent/test/session-manager/breadcrumb-isolation.test.ts",
         "packages/coding-agent/test/session-manager/draft.test.ts",
         "packages/coding-agent/test/session-manager/file-operations.test.ts",
@@ -12849,6 +12852,7 @@
         "packages/coding-agent/test/tools/terraform-read-envelope.test.ts",
         "packages/coding-agent/test/tools/web-scrapers/documentation.test.ts",
         "packages/coding-agent/test/tools/web-scrapers/youtube.test.ts",
+        "packages/coding-agent/test/tools/xcsh-ai-assistant.test.ts",
         "packages/coding-agent/test/truncate-to-width.test.ts",
         "packages/coding-agent/test/tui-readability-audit.test.ts",
         "packages/coding-agent/test/tui/hyperlink.test.ts",
@@ -17633,7 +17637,6 @@
         "packages/coding-agent/test/scripts/prepare-public-citations.test.ts",
         "packages/coding-agent/test/scripts/prepare-verified-corpora.test.ts",
         "packages/coding-agent/test/scripts/publication-latest.test.ts",
-        "packages/coding-agent/test/services/ai-assistant.test.ts",
         "packages/coding-agent/test/settings-editors.test.ts",
         "packages/coding-agent/test/shared-presentation-layout.test.ts",
         "packages/coding-agent/test/shell-output-filter.test.ts",

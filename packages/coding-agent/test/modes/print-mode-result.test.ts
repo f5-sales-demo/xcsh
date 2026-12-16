@@ -2,9 +2,11 @@ import { describe, expect, it, mock } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import type { AgentMessage } from "@f5-sales-demo/pi-agent-core";
 import type { AssistantMessage } from "@f5-sales-demo/pi-ai";
 import { Snowflake } from "@f5-sales-demo/pi-utils";
 import { runPrintMode } from "../../src/modes/print-mode";
+import { AI_ASSISTANT_TRANSCRIPT_TYPE } from "../../src/services/ai-assistant";
 import type { AgentSession } from "../../src/session/agent-session";
 import { SessionManager } from "../../src/session/session-manager";
 
@@ -33,7 +35,7 @@ function assistantMessage(
 }
 
 function fakeSession(
-	message: AssistantMessage,
+	message: AgentMessage,
 	sessionManager: Pick<SessionManager, "getHeader" | "ensureOnDisk"> = {
 		getHeader: () => null,
 		ensureOnDisk: async () => {},
@@ -153,6 +155,33 @@ describe("print mode result", () => {
 			expect(stdout).toBe("Answer one.\nAnswer two.\n");
 		} finally {
 			process.stdout.write = originalWrite;
+		}
+	});
+
+	it("prints the direct F5 XC result even when no model generated a message", async () => {
+		for (const failed of [false, true]) {
+			const content = failed ? "Check the active context." : "Inspect the request log.";
+			const { session } = fakeSession({
+				role: "custom",
+				customType: AI_ASSISTANT_TRANSCRIPT_TYPE,
+				content,
+				display: true,
+				details: { failed },
+				timestamp: Date.now(),
+			});
+			const originalWrite = process.stdout.write;
+			let stdout = "";
+			process.stdout.write = ((chunk: string | Uint8Array, callback?: (error?: Error | null) => void) => {
+				stdout += chunk.toString();
+				callback?.();
+				return true;
+			}) as typeof process.stdout.write;
+			try {
+				expect(await runPrintMode(session, { mode: "text" })).toBe(failed ? 1 : 0);
+				expect(stdout).toBe(`${content}\n`);
+			} finally {
+				process.stdout.write = originalWrite;
+			}
 		}
 	});
 

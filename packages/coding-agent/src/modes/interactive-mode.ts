@@ -611,6 +611,7 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	startPendingSubmission(input: {
 		text: string;
+		userTaskText?: string;
 		images?: ImageContent[];
 		responseMedia?: SubmittedUserInput["responseMedia"];
 		draft?: ImageDraftSnapshot;
@@ -618,6 +619,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	}): SubmittedUserInput {
 		const submission: SubmittedUserInput = {
 			text: input.text,
+			...(input.userTaskText !== undefined ? { userTaskText: input.userTaskText } : {}),
 			images: input.images,
 			responseMedia: input.responseMedia,
 			draft: input.draft,
