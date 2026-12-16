@@ -1179,19 +1179,19 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 	}
 
 	async #execute(params: XcshApiParams, validateAdmitted: boolean, signal?: AbortSignal): Promise<XcshApiResult> {
-		if (params.contextName !== undefined && captureContextExecution(this.session.settings).authority !== "context")
+		const admitted = captureContextExecution(this.session.settings);
+		const contextLabel = contextExecutionScope(admitted);
+		const profileNote = contextLabel ? ` This request uses \`${contextLabel}\`.` : "";
+		if (params.contextName !== undefined && admitted.authority !== "context")
 			return this.#errorResult(
 				"This work uses environment configuration. Select the requested saved context before querying resources.",
 			);
 		if (params.contextName !== undefined && params.contextName !== this.#contextEnv.getContextName()) {
-			return this.#errorResult(
-				"Context does not match the requested target. Complete xcsh_context activation and inspect its result before querying resources.\n" +
-					JSON.stringify({
-						expectedContext: params.contextName,
-						actualContext: this.#contextEnv.getContextName(),
-						contextSelectionToolAvailable: this.#getActiveTools?.().includes("xcsh_context"),
-					}),
-			);
+			const guidance =
+				this.#getActiveTools?.().includes("xcsh_context") === false
+					? "Select the requested profile with /context before querying resources."
+					: "Complete xcsh_context activation and inspect its result before querying resources.";
+			return this.#errorResult(`Context does not match the requested target.${profileNote} ${guidance}`);
 		}
 		const tenant = currentContextExecution()?.delegatedTenant;
 		if (tenant && (params.auth === "scim" || params.creator !== undefined))
@@ -1248,8 +1248,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					(status.activeContextName !== params.contextName || status.authStatus !== "connected")
 				) {
 					return this.#errorResult(
-						"Selected context is not connected. Inspect the xcsh_context result before querying resources.\n" +
-							JSON.stringify({ expectedContext: params.contextName, authStatus: status.authStatus }),
+						`Selected context is not connected.${profileNote} Connection status is ${status.authStatus}. Inspect the xcsh_context result before querying resources.`,
 					);
 				}
 			} catch {
@@ -1258,21 +1257,23 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				);
 			}
 		}
-		if (!tenant && apiBase && apiBase !== this.#lastApiBase) this.#warmTls();
 		if (!apiBase) {
-			const ctx = this.#contextEnv.getContextName();
-			const ctxNote = ctx ? ` Active context \`${ctx}\` has no API URL.` : "";
+			const ctxNote = admitted.authority === "context" ? " The active profile has no API URL." : "";
 			return this.#errorResult(
 				`Error: No API URL configured.${ctxNote} Activate a context with \`/context activate <name>\` or \`/context create\`, or set the XCSH_API_URL environment variable.`,
 			);
 		}
 		if (!apiToken) {
-			const ctx = this.#contextEnv.getContextName();
-			const ctxNote = ctx ? ` Active context \`${ctx}\` has no API token.` : "";
+			const ctxNote = contextLabel
+				? ` The active profile \`${contextLabel}\` has no API token.`
+				: admitted.authority === "context"
+					? " The active profile has no API token."
+					: "";
 			return this.#errorResult(
 				`Error: No API token configured.${ctxNote} Activate a context with \`/context activate <name>\` or \`/context create\`, or set the XCSH_API_TOKEN environment variable.`,
 			);
 		}
+		if (!tenant && apiBase !== this.#lastApiBase) this.#warmTls();
 		const batchPaths = params.paths?.filter(p => p.trim().length > 0);
 		if (batchPaths && batchPaths.length > 0) {
 			// Wildcard "*" auto-discovers all namespace-scoped list paths from the catalog
@@ -1333,9 +1334,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		const url = `${apiBase}${resolvedPath}`;
 		const resolvedDisplayPath = xcshDisplayPath(resolvedPath);
 		const telemetry = xcshTelemetryKind(params.method, resolvedDisplayPath);
-		const admitted = captureContextExecution(this.session.settings);
 		const scope = xcshRequestScope(admitted, [resolvedPath]);
-		const contextLabel = contextExecutionScope(admitted);
 		const requestId = crypto.randomUUID();
 		const headers: Record<string, string> = {
 			Authorization: `APIToken ${apiToken}`,

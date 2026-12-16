@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -79,7 +79,62 @@ describe("XcshApiTool", () => {
 		}
 	});
 
+	it("records the readable admitted scope for the API result card", async () => {
+		const profileId = "12345678-1234-4234-9234-123456789abc";
+		const fetcher = spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ items: [] }));
+		try {
+			const tool = new XcshApiTool(
+				mockSession(
+					{
+						XCSH_CONTEXT_NAME: profileId,
+						XCSH_API_URL: "https://operating.example.test",
+						XCSH_API_TOKEN: "synthetic",
+						XCSH_NAMESPACE: "active",
+					},
+					"context",
+				),
+			);
+			const result = await tool.execute("scope-result", { method: "GET", path: "/api/web/namespaces" });
+			expect(result.isError).toBeUndefined();
+			expect(result.details).toMatchObject({ contextName: profileId, contextScope: "operating:active" });
+			expect(result.content.find(content => content.type === "text")?.text).not.toContain(profileId);
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
+	it.each(["mismatch", "missing URL", "missing token"] as const)(
+		"rejects %s with a readable profile description and no requests",
+		async reason => {
+			const currentId = "12345678-1234-4234-9234-123456789abc";
+			const requestedId = "87654321-4321-4321-a321-987654321abc";
+			const env: Record<string, string> = { XCSH_CONTEXT_NAME: currentId, XCSH_NAMESPACE: "example" };
+			if (reason !== "missing URL") env.XCSH_API_URL = "https://operating.example.test";
+			if (reason !== "missing token") env.XCSH_API_TOKEN = "synthetic";
+			const fetcher = spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ items: [] }));
+			try {
+				const tool = new XcshApiTool(mockSession(env, "context"));
+				const result = await tool.execute("scope-error", {
+					method: "GET",
+					path: "/api/web/namespaces",
+					...(reason === "mismatch" ? { contextName: requestedId } : {}),
+				});
+				const text = result.content.find(content => content.type === "text")?.text;
+				expect(result.isError).toBe(true);
+				expect(text).toContain(
+					reason === "missing URL" ? "The active profile has no API URL" : "operating:example",
+				);
+				expect(text).not.toContain(currentId);
+				expect(text).not.toContain(requestedId);
+				expect(fetcher).not.toHaveBeenCalled();
+			} finally {
+				fetcher.mockRestore();
+			}
+		},
+	);
+
 	it("rejects a selected context with failed authentication before network I/O", async () => {
+		const profileId = "12345678-1234-4234-9234-123456789abc";
 		const bashEnv: Record<string, string> = {};
 		let fetches = 0;
 		const originalFetch = globalThis.fetch;
@@ -92,7 +147,7 @@ describe("XcshApiTool", () => {
 				...mockSession(bashEnv, "context"),
 				getContextService: async () => ({
 					getStatus: () => ({
-						activeContextName: "target",
+						activeContextName: profileId,
 						credentialSource: "context",
 						authStatus: "auth_error",
 					}),
@@ -101,20 +156,22 @@ describe("XcshApiTool", () => {
 			Object.assign(bashEnv, {
 				XCSH_API_URL: "https://target.example.test",
 				XCSH_API_TOKEN: "invalid-test-token",
-				XCSH_CONTEXT_NAME: "target",
+				XCSH_CONTEXT_NAME: profileId,
+				XCSH_NAMESPACE: "default",
 			});
 
 			const result = await tool.execute("auth-failure", {
-				contextName: "target",
+				contextName: profileId,
 				method: "GET",
 				path: "/api/web/namespaces",
 			});
 
 			expect(fetches).toBe(0);
 			expect(result.isError).toBe(true);
-			expect(result.content.find(content => content.type === "text")?.text).toContain(
-				"Selected context is not connected",
-			);
+			const text = result.content.find(content => content.type === "text")?.text;
+			expect(text).toContain("Selected context is not connected");
+			expect(text).toContain("target:default");
+			expect(text).not.toContain(profileId);
 		} finally {
 			globalThis.fetch = originalFetch;
 		}
