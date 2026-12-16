@@ -398,10 +398,16 @@ test("keeps sampled group selection separate from anonymous acceptance on an mTL
 			findings: [],
 			references: [],
 		});
-	const rejectedAudit = present(rejected, unconfirmed, { ...rejected, offer: "TLS 1.3" });
+	const rejectedAudit = present(
+		rejected,
+		unconfirmed,
+		{ ...rejected, offer: "TLS 1.3" },
+		{ ...unconfirmed, offer: "Classical fallback", group: "X25519" },
+	);
 	expect(rejectedAudit.headline).toContain("Hybrid PQC selected before mTLS rejection");
 	expect(rejectedAudit.listener?.addresses[0]?.values).toMatchObject({
 		PQC: "X25519MLKEM768 selected before mTLS rejection",
+		"Classical fallback": "X25519 · anonymous acceptance unverified",
 		"TLS versions": expect.stringContaining("1.3 client certificate required"),
 		mTLS: "Anonymous connection rejected",
 	});
@@ -421,6 +427,11 @@ test("keeps sampled group selection separate from anonymous acceptance on an mTL
 	expect(present({ ...unconfirmed, clientCertificate: "anonymous accepted" }).headline).toContain(
 		"Hybrid PQC negotiated",
 	);
+	const classical = { ...unconfirmed, group: "X25519", certificateRequested: false, clientCertificate: "unknown" };
+	expect(
+		present({ ...classical, offer: "Modern" }, { ...classical, offer: "Classical fallback" }).listener?.addresses[0]
+			?.values["Classical fallback"],
+	).toBe("X25519 · accepted in mixed and classical-only offers");
 });
 
 test("treats provider-supplied blank optional arguments as omitted", async () => {

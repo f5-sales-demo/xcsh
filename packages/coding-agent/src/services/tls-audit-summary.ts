@@ -109,8 +109,16 @@ function summarizeLive(audit: LiveAudit, checks: TlsAuditReport["checks"]) {
 				.join(" · "),
 			Certificate: certificateStatus(address),
 		};
-		if (modern?.group && !sample.groups.includes(modern.group))
-			values["Modern key agreement"] = `${modern.group} · ${handshakeStatus(modern)}`;
+		const fallback = handshakes.find(row => row.offer === "Classical fallback");
+		const modernIsClassical = modern?.group && !sample.groups.includes(modern.group);
+		const sameClassicalResult =
+			modernIsClassical && modern.group === fallback?.group && handshakeStatus(modern) === handshakeStatus(fallback);
+		if (modernIsClassical && !sameClassicalResult)
+			values["Mixed-group offer"] = `${modern.group} · ${handshakeStatus(modern)}`;
+		if (fallback) {
+			const status = [fallback.group, handshakeStatus(fallback)].filter(Boolean).join(" · ");
+			values["Classical fallback"] = sameClassicalResult ? `${status} in mixed and classical-only offers` : status;
+		}
 		if (checks?.mtls || handshakes.some(row => row.certificateRequested || row.clientCertificate === "required"))
 			values.mTLS = clientCertificateStatus(certificateProbe);
 		if (checks?.headers || headers) {
