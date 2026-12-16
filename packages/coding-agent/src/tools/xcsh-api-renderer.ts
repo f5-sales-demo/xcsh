@@ -150,6 +150,7 @@ export const xcshApiToolRenderer = {
 		const method = details?.method ?? args?.method ?? "???";
 		const url = details?.url;
 		const isError = result.isError === true;
+		const context = details?.contextName ? uiTheme.fg("muted", `Context ${details.contextName}`) : undefined;
 
 		// Resolve display path: prefer the resolved URL pathname, fall back to template path
 		let displayPath = args?.path ?? "…";
@@ -175,17 +176,23 @@ export const xcshApiToolRenderer = {
 
 		// --- Batch mode: simplified rendering for multi-path concurrent GETs ---
 		if (details?.batchSize) {
-			const countParts = [`${details.batchTotalItems ?? 0} confirmed members`];
+			const countParts: string[] = [];
+			if (details.batchTotalItems !== undefined) countParts.push(`${details.batchTotalItems} confirmed members`);
 			if (details.batchExternalVisibleItems)
 				countParts.push(`${details.batchExternalVisibleItems} external-visible`);
 			if (details.batchUnknownScopeItems) countParts.push(`${details.batchUnknownScopeItems} unknown-scope`);
-			const batchDesc = `${countParts.join(", ")} across ${details.batchSize} paths`;
-			const batchStatus = uiTheme.fg("success", `[${details.batchSuccessCount ?? 0}/${details.batchSize} ok]`);
+			const scope = [details.batchTenant, details.batchNamespace].filter(Boolean).join(" / ");
+			const batchDesc = [scope, context, countParts.join(", ")].filter(Boolean).join(" · ");
+			const successCount = details.batchSuccessCount ?? 0;
+			const batchStatus = uiTheme.fg(
+				successCount === details.batchSize ? "success" : successCount === 0 ? "error" : "warning",
+				`[${successCount}/${details.batchSize} ok]`,
+			);
 			const batchHeader = renderStatusLine(
 				{
 					title: TOOL_TITLE,
 					titleColor: "contentAccent",
-					description: `GET ${batchStatus} ${uiTheme.fg("muted", batchDesc)}`,
+					description: `GET ${statusText} ${batchStatus} ${batchDesc}`,
 					meta: details.durationMs ? [uiTheme.fg("dim", `${details.durationMs}ms`)] : undefined,
 				},
 				uiTheme,
@@ -204,7 +211,7 @@ export const xcshApiToolRenderer = {
 			const batchBlock = new CachedOutputBlock();
 			return {
 				render(width: number): string[] {
-					const state = options.isPartial ? "pending" : "success";
+					const state = options.isPartial ? "pending" : isError ? "error" : "success";
 					return batchBlock.render(
 						{ header: batchHeader, state, sections: batchSections, width, borderColor: F5_TOOL_BORDER_COLOR },
 						uiTheme,
@@ -222,7 +229,7 @@ export const xcshApiToolRenderer = {
 		const statusDisplay = details?.errorCodeLabel ? `${statusText} ${details.errorCodeLabel}` : statusText;
 		const statusBadge = uiTheme.fg(status > 0 ? statusColor(status) : "error", `[${statusDisplay}]`);
 
-		const meta: string[] = [];
+		const meta: string[] = context ? [context] : [];
 		if (isError && details?.requestId) meta.push(uiTheme.fg("dim", `req:${details.requestId.slice(0, 8)}`));
 		if (details?.retried) meta.push(uiTheme.fg("warning", "retried"));
 

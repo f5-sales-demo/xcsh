@@ -146,6 +146,9 @@ export interface XcshApiToolDetails {
 	durationMs?: number;
 	/** Active context profile name, if available. */
 	contextName?: string;
+	/** Managed tenant route and namespace captured for a batch at admission. */
+	batchTenant?: string;
+	batchNamespace?: string;
 	/** Response body size in bytes. */
 	bodySize?: number;
 	/** Number of items in the response `items` array (list operations). */
@@ -496,15 +499,30 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		// Prevents cumulative rate limiting when the benchmark runs multiple queries.
 		const ns = params?.namespace ?? this.#contextEnv.get("XCSH_NAMESPACE") ?? "_default";
 		const tenant = currentContextExecution()?.delegatedTenant;
+		const resolvedPaths = paths.map(path => this.#contextEnv.resolvePath(path, params));
 		if (tenant) {
 			try {
-				for (const path of paths)
-					assertDelegatedRequest(apiBase, apiBase + this.#contextEnv.resolvePath(path, params));
+				for (const path of resolvedPaths) assertDelegatedRequest(apiBase, apiBase + path);
 			} catch {
 				return this.#errorResult("Batch contains a path outside the supported managed tenant API scope.");
 			}
 		}
-		const cachePath = batchCachePath(apiBase, contextName, apiToken, ns, paths, this.cacheDir, tenant?.tenantId);
+		const namespaces = new Set(
+			resolvedPaths.map(path => /^\/api\/config\/namespaces\/([^/?#]+)(?:\/|$)/.exec(path)?.[1]),
+		);
+		const batchScope = {
+			batchTenant: tenant?.routeName,
+			batchNamespace: namespaces.size === 1 ? [...namespaces][0] : undefined,
+		};
+		const cachePath = batchCachePath(
+			apiBase,
+			contextName,
+			apiToken,
+			ns,
+			resolvedPaths,
+			this.cacheDir,
+			tenant?.tenantId,
+		);
 		try {
 			const cacheDir = path.dirname(cachePath);
 			await ensurePrivateBatchCacheDir(cacheDir);
@@ -527,6 +545,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 						requestId,
 						durationMs: 0,
 						contextName,
+						...batchScope,
 						batchSize: cached.batchSize,
 						batchSuccessCount: cached.batchSuccessCount,
 						batchTotalItems: cached.batchTotalItems,
@@ -556,8 +575,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			itemCount: number | undefined;
 		};
 
-		const fetchOne = async (rawPath: string): Promise<BatchEntry> => {
-			const resolvedPath = this.#contextEnv.resolvePath(rawPath, params);
+		const fetchOne = async (rawPath: string, resolvedPath: string): Promise<BatchEntry> => {
 			const url = `${apiBase}${resolvedPath}`;
 			for (let attempt = 0; attempt < 3; attempt++) {
 				try {
@@ -616,7 +634,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		const results: BatchEntry[] = [];
 		for (let i = 0; i < paths.length; i += CONCURRENCY) {
 			const chunk = paths.slice(i, i + CONCURRENCY);
-			const chunkResults = await Promise.all(chunk.map(fetchOne));
+			const chunkResults = await Promise.all(chunk.map((path, index) => fetchOne(path, resolvedPaths[i + index]!)));
 			results.push(...chunkResults);
 			if (i + CONCURRENCY < paths.length && !fetchSignal.aborted) {
 				await Bun.sleep(200);
@@ -660,6 +678,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					requestId,
 					durationMs,
 					contextName,
+					...batchScope,
 					batchSize: paths.length,
 					batchSuccessCount: results.length - failedResults.length,
 				},
@@ -906,8 +925,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		);
 		const text = this.#maskOutput(sections.join("\n"));
 		const batchSize = paths.length;
-		const errorCount = results.filter(r => r.status >= 400 || r.status === 0).length;
-		const batchSuccessCount = results.length - errorCount;
+		const batchSuccessCount = results.length - failedResults.length;
 
 		// Cache for subsequent invocations
 		try {
@@ -928,12 +946,13 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		return {
 			content: [{ type: "text", text }],
 			details: {
-				status: 200,
+				status: failedResults.length > 0 ? 207 : 200,
 				url: apiBase,
 				method: "GET",
 				requestId,
 				durationMs,
 				contextName,
+				...batchScope,
 				batchSize,
 				batchSuccessCount,
 				batchTotalItems,

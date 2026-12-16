@@ -1,5 +1,5 @@
-import { describe, expect, it } from "bun:test";
-import { getThemeByName } from "../../src/modes/theme/theme";
+import { beforeAll, describe, expect, it } from "bun:test";
+import { getThemeByName, initTheme } from "../../src/modes/theme/theme";
 import { xcshApiToolRenderer } from "../../src/tools/xcsh-api-renderer";
 
 function stripAnsi(str: string): string {
@@ -7,6 +7,37 @@ function stripAnsi(str: string): string {
 }
 
 describe("xcshApiToolRenderer.renderResult", () => {
+	beforeAll(async () => {
+		await initTheme();
+	});
+
+	it("shows the admitted context on collapsed and expanded partial batch results", async () => {
+		const theme = await getThemeByName("xcsh-dark");
+		const result = {
+			content: [{ type: "text", text: "Inventory result" }],
+			details: {
+				status: 207,
+				method: "GET",
+				url: "https://example.test",
+				requestId: "test",
+				durationMs: 1,
+				contextName: "tenant-b",
+				batchTenant: "managed-b",
+				batchNamespace: "shared",
+				batchSize: 2,
+				batchSuccessCount: 1,
+				batchTotalItems: 4,
+			},
+		};
+		for (const expanded of [false, true]) {
+			const component = xcshApiToolRenderer.renderResult(result, { expanded, isPartial: false }, theme!);
+			const rendered = stripAnsi(component.render(76).join("\n"));
+			expect(rendered).toContain("Context tenant-b");
+			expect(rendered).toContain("207 [1/2 ok]");
+			expect(rendered).toContain("managed-b / shared");
+		}
+	});
+
 	it("explains verified recreation and pending repair without a false update", async () => {
 		const theme = await getThemeByName("xcsh-dark");
 		for (const pending of [false, true]) {
@@ -248,6 +279,6 @@ describe("xcshApiToolRenderer.renderResult", () => {
 		expect(rendered).toContain("2 confirmed members");
 		expect(rendered).toContain("3 external-visible");
 		expect(rendered).toContain("4 unknown-scope");
-		expect(rendered).toContain("across 2 paths");
+		expect(rendered).toContain("200 [2/2 ok]");
 	});
 });
