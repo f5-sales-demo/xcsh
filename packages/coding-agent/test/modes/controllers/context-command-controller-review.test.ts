@@ -25,6 +25,7 @@ import { ContextService } from "../../../src/services/xcsh-context";
 import type { AgentSession } from "../../../src/session/agent-session";
 import { AgentStorage } from "../../../src/session/agent-storage";
 import { SessionManager } from "../../../src/session/session-manager";
+import { executeBuiltinSlashCommand } from "../../../src/slash-commands/builtin-registry";
 import { XcshApiTool } from "../../../src/tools/xcsh-api";
 import { fixtureContextId, saveContextFixture, savedContextFixture } from "../../context-fixture";
 
@@ -134,8 +135,8 @@ test("submitting a project completion applies the selected scope when a global n
 	const validate = vi.spyOn(service, "validateToken").mockResolvedValue({ status: "connected" });
 	const h = harness([]);
 	for (const [args, source, namespace] of [
-		["activate global:project --source local", "local", "project"],
-		["activate global:shared --source global", "global", "shared"],
+		["activate global --source local", "local", "default"],
+		["activate global --source global", "global", "default"],
 	] as const) {
 		await h.controller.handle({ name: "context", args, text: `/context ${args}` });
 		expect(service.activeTarget).toEqual({
@@ -186,22 +187,16 @@ test("submitting a scoped project profile name applies that profile", async () =
 	const h = harness([]);
 	await h.controller.handle({
 		name: "context",
-		args: "activate sandbox:team --source local",
-		text: "/context activate sandbox:team --source local",
+		args: "activate sandbox --source local",
+		text: "/context activate sandbox --source local",
 	});
 	expect(service.activeTarget).toEqual({ name: fixtureContextId("sandbox"), source: "local" });
-	expect(service.getStatus().activeContextNamespace).toBe("team");
+	expect(service.getStatus().activeContextNamespace).toBe("default");
 });
 
 test("refused namespace selection reports a normal status and leaves the controller usable", async () => {
 	const h = harness([]);
-	await expect(
-		h.controller.handle({
-			name: "context",
-			args: "namespace default",
-			text: "/context namespace default",
-		}),
-	).resolves.toBeUndefined();
+	await expect(h.controller.handleNamespace("default")).resolves.toBeUndefined();
 	expect(h.ctx.showStatus).toHaveBeenCalledWith("No active context. Run `/context activate SELECTOR` to select one.", {
 		dim: false,
 	});
@@ -296,17 +291,13 @@ test("context namespace selection distinguishes effective state from the unchang
 	});
 	await service.activate({ name: fixtureContextId("demo"), source: "global" });
 	const h = harness([["\x1b[B", "\r"]]);
-	await h.controller.handle({
-		name: "context",
-		args: "namespace runtime-only",
-		text: "/context namespace runtime-only",
-	});
+	await h.controller.handleNamespace("runtime-only");
 
 	expect(h.screens).toHaveLength(0);
 	expect(service.activeNamespace).toBe("runtime-only");
 	expect(
 		(await service.listContexts()).find(context => context.name === fixtureContextId("demo"))?.defaultNamespace,
-	).toBe("saved-default");
+	).toBe("default");
 });
 
 test("R2 inherited namespace yields to the applied context for future controller admissions", async () => {
@@ -321,7 +312,7 @@ test("R2 inherited namespace yields to the applied context for future controller
 	process.env.XCSH_NAMESPACE = "ns-old";
 	const saved = fs.readFileSync(join(directory, "contexts", `${fixtureContextId("context-a")}.json`), "utf8");
 	const h = harness([]);
-	await h.controller.handle({ name: "context", args: "namespace default", text: "/context namespace default" });
+	await h.controller.handleNamespace("default");
 	expect(service.activeNamespace).toBe("default");
 	expect(service.getStatus().activeContextNamespace).toBe("default");
 	expect(captureContextExecution(Settings.instance).environment.XCSH_NAMESPACE).toBe("default");
@@ -346,11 +337,13 @@ test("R1 R3 R8 explicit and guided namespace commands immediately refresh the st
 		if (guided) process.env.XCSH_NAMESPACE = "ns-old";
 		const h = harness(guided ? [["\r"], ["\x01", "\x0b", "default", "\r"]] : [], true);
 		expect(h.border()).toContain("tenant-a:ns-old");
-		await h.controller.handle({
-			name: "context",
-			args: ["namespace default", "namespace"][Number(guided)]!,
-			text: "/context namespace",
-		});
+		await expect(
+			executeBuiltinSlashCommand(guided ? "/namespace" : "/namespace default", {
+				ctx: h.ctx,
+				historyCwd: directory,
+				handleBackgroundCommand() {},
+			}),
+		).resolves.toBe(true);
 		expect(h.border()).toContain("tenant-a:default");
 		expect(h.border()).not.toContain("tenant-a:ns-old");
 		expect(service.getStatus().activeContextNamespace).toBe("default");
@@ -378,6 +371,7 @@ test("R4 R11 namespace selection preserves failed auth without network and liste
 					defaultNamespace: "ns-old",
 				});
 			await service.activate({ name: fixtureContextId("context-a"), source: "global" });
+			service.setNamespace("ns-old");
 			await service.validateToken();
 			const status = service.getStatus();
 			expect(status.authStatus).toBe(offline ? "offline" : "auth_error");
@@ -391,11 +385,7 @@ test("R4 R11 namespace selection preserves failed auth without network and liste
 			};
 			ContextService.onContextChange(listener);
 			try {
-				await harness([]).controller.handle({
-					name: "context",
-					args: "namespace default",
-					text: "/context namespace default",
-				});
+				await harness([]).controller.handleNamespace("default");
 			} finally {
 				ContextService.offContextChange(listener);
 			}
@@ -422,15 +412,12 @@ test("R9 repeated selection and guided cancellation preserve state; missing cont
 		defaultNamespace: "ns-old",
 	});
 	await service.activate({ name: fixtureContextId("context-a"), source: "global" });
+	service.setNamespace("ns-old");
 	const changed = vi.fn();
 	ContextService.onContextChange(changed);
 	try {
-		await harness([]).controller.handle({
-			name: "context",
-			args: "namespace ns-old",
-			text: "/context namespace ns-old",
-		});
-		await harness([["\x1b"]]).controller.handle({ name: "context", args: "namespace", text: "/context namespace" });
+		await harness([]).controller.handleNamespace("ns-old");
+		await harness([["\x1b"]]).controller.handleNamespace("");
 		expect(service.activeNamespace).toBe("ns-old");
 		expect(changed).not.toHaveBeenCalled();
 	} finally {
@@ -505,16 +492,16 @@ test("wizard has one Cancel-first review and saves and activates once", async ()
 	h.input("\r");
 	h.input("token-value");
 	h.input("\r");
-	await waitFor(() => h.text().includes("Default namespace"));
-	h.input("\r");
-	expect(h.text()).toContain("Review profile");
+	await waitFor(() => h.text().includes("Review connection"));
+
+	expect(h.text()).toContain("Review connection");
 	expect(h.text()).toContain("Save and activate");
 	expect(h.text()).not.toContain("token-value");
 	expect(await service.listContexts()).toHaveLength(0);
 	h.input("\x1b[B");
 	h.input("\r");
 	await waitFor(() => service.getStatus().activeContextScope === "demo:default");
-	expect(h.screens.filter(screen => screen.includes("Review profile"))).toHaveLength(0);
+	expect(h.screens.filter(screen => screen.includes("Review connection"))).toHaveLength(0);
 	expect(await service.listContexts()).toHaveLength(1);
 });
 
@@ -531,7 +518,7 @@ test("explicit activation is immediate and leaves saved files unchanged", async 
 	await service.activate({ name: fixtureContextId("first"), source: "global" });
 	const before = fs.readFileSync(join(directory, "contexts", `${fixtureContextId("second")}.json`), "utf8");
 	const h = harness([]);
-	await h.controller.handle({ name: "context", args: "activate second:default", text: "/context activate second" });
+	await h.controller.handle({ name: "context", args: "activate second", text: "/context activate second" });
 	expect(service.getStatus().activeContextName).toBe(fixtureContextId("second"));
 	expect(h.screens).toHaveLength(0);
 	expect(fs.readFileSync(join(directory, "contexts", `${fixtureContextId("second")}.json`), "utf8")).toBe(before);
@@ -550,7 +537,7 @@ test("background validation reports one recovery action for the current failed s
 		defaultNamespace: "test",
 	});
 	const h = harness([]);
-	await h.controller.handle({ name: "context", args: "activate demo:test", text: "/context activate demo" });
+	await h.controller.handle({ name: "context", args: "activate demo", text: "/context activate demo" });
 	expect(h.ctx.showStatus).not.toHaveBeenCalled();
 	pending.resolve({ status: "auth_error", failureReason: "unauthorized" });
 	await pending.promise;
@@ -571,17 +558,17 @@ test("documented context delete confirmation still requires Cancel-first review"
 	const cancelled = harness([["\r"]]);
 	await cancelled.controller.handle({
 		name: "context",
-		args: "delete demo:default --confirm",
+		args: "delete demo --confirm",
 		text: "/context delete demo --confirm",
 	});
 	expect(cancelled.screens[0]).toContain("Review context change");
-	expect(cancelled.screens[0]).toContain("Permanently removed");
+	expect(cancelled.screens[0]).toMatch(/Permanently\s+│?\s*│?\s*removed/);
 	expect((await service.listContexts()).map(context => context.name)).toContain(fixtureContextId("demo"));
 
 	const confirmed = harness([["\x1b[B", "\r"]]);
 	await confirmed.controller.handle({
 		name: "context",
-		args: "delete demo:default --confirm",
+		args: "delete demo --confirm",
 		text: "/context delete demo --confirm",
 	});
 	expect((await service.listContexts()).map(context => context.name)).not.toContain(fixtureContextId("demo"));
@@ -612,11 +599,7 @@ test("guided Platform setup offers saved contexts instead of reopening context c
 
 	await h.controller.handleGuidedSetup();
 
-	for (const invocation of [
-		"/context activate project:project",
-		"/context activate alpha:alpha-namespace",
-		"/context activate zeta:zeta-namespace",
-	]) {
+	for (const invocation of ["/context activate project", "/context activate alpha", "/context activate zeta"]) {
 		expect(h.ctx.showStatus).toHaveBeenCalledWith(expect.stringContaining(invocation));
 	}
 	expect(h.ctx.editorContainer.addChild).not.toHaveBeenCalled();
@@ -650,9 +633,8 @@ test("wizard preserves rejected drafts, masks misplaced tokens, and shows each p
 	expect(screen().match(/Checking credentials/g)).toHaveLength(1);
 	expect(screen()).not.toMatch(/Validating credentials|Esc: back|Enter: select/);
 	validation.resolve({ status: "connected" });
-	await waitFor(() => screen().includes("Default namespace"));
-	enter();
-	expect(screen().match(/Review profile/g)).toHaveLength(1);
+	await waitFor(() => screen().includes("Review connection"));
+	expect(screen().match(/Review connection/g)).toHaveLength(1);
 	for (let n = 0; n < 3; n++) wizard.handleInput("\x1b[B");
 	enter();
 	replace("XCSH_API_URL=fixture");
@@ -687,7 +669,7 @@ test("picker retains the global profile beside an unreadable project directory",
 	fs.writeFileSync(dir, "invalid directory");
 	const h = harness([["\x1b"]]);
 	await h.controller.handle({ name: "context", args: "", text: "/context" });
-	expect(h.screens[0]).toContain("demo:demo · Global");
+	expect(h.screens[0]).toContain("demo · Global");
 	expect(h.screens[0]).toContain("project profile directory");
 });
 
@@ -701,8 +683,8 @@ test("wizard cancellation writes nothing and saved editing retains unrelated fie
 	cancelled.input("\r");
 	cancelled.input("synthetic-token");
 	cancelled.input("\r");
-	await waitFor(() => cancelled.text().includes("Default namespace"));
-	cancelled.input("\r");
+	await waitFor(() => cancelled.text().includes("Review connection"));
+
 	cancelled.input("\r");
 	expect((await service.listContexts()).length).toBe(0);
 	await saveContextFixture(service, {
@@ -715,12 +697,12 @@ test("wizard cancellation writes nothing and saved editing retains unrelated fie
 	});
 	const before = service.resolveTarget({ name: fixtureContextId("demo"), source: "global" });
 	const editor = harness([]);
-	await editor.controller.handle({ name: "context", args: "edit demo:default", text: "/context edit demo" });
+	await editor.controller.handle({ name: "context", args: "edit demo", text: "/context edit demo" });
 	editor.input("\r");
 	expect(editor.text()).not.toContain("synthetic-original");
 	editor.input("\r");
-	await waitFor(() => editor.text().includes("Default namespace"));
-	editor.input("\r");
+	await waitFor(() => editor.text().includes("Review connection"));
+
 	editor.input("\x1b[B");
 	editor.input("\x1b[B");
 	editor.input("\r");
@@ -749,8 +731,8 @@ test("save and activate retries only activation after partial failure", async ()
 	h.input("\r");
 	h.input("synthetic-token");
 	h.input("\r");
-	await waitFor(() => h.text().includes("Default namespace"));
-	h.input("\r");
+	await waitFor(() => h.text().includes("Review connection"));
+
 	h.input("\x1b[B");
 	h.input("\r");
 	await waitFor(() => h.text().includes("synthetic activation failure"));
@@ -801,8 +783,8 @@ async function reviewWafContext() {
 	h.input("\r");
 	h.input(syntheticToken);
 	h.input("\r");
-	await waitFor(() => h.text().includes("Default namespace"));
-	h.input("\r");
+	await waitFor(() => h.text().includes("Review connection"));
+
 	expect(h.text()).toContain("Save and activate");
 	return { ...h, remembered: () => storage.getDirectoryContext(cwd) };
 }

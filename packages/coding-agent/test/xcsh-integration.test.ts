@@ -9,7 +9,6 @@ import { ContextService } from "../src/services/xcsh-context";
 import { fixtureContextId, saveContextFixture } from "./context-fixture";
 import {
 	TEST_XCSH_NAMESPACE as TEST_NAMESPACE,
-	TEST_STAGING_NAMESPACE,
 	TEST_STAGING_TOKEN,
 	TEST_STAGING_URL,
 	TEST_XCSH_TOKEN as TEST_TOKEN,
@@ -70,10 +69,10 @@ describe("xcsh authentication end-to-end integration", () => {
 			path.join(xcshContextsDir, `${fixtureContextId("production")}.json`),
 			JSON.stringify({
 				id: fixtureContextId("production"),
-				version: 3,
+				version: 4,
+				kind: "connection",
 				apiUrl: TEST_URL,
 				apiToken: TEST_TOKEN,
-				defaultNamespace: TEST_NAMESPACE,
 			}),
 			{ mode: 0o600 },
 		);
@@ -110,10 +109,10 @@ describe("xcsh authentication end-to-end integration", () => {
 			path.join(xcshContextsDir, `${fixtureContextId("production")}.json`),
 			JSON.stringify({
 				id: fixtureContextId("production"),
-				version: 3,
+				version: 4,
+				kind: "connection",
 				apiUrl: TEST_URL,
 				apiToken: TEST_TOKEN,
-				defaultNamespace: TEST_NAMESPACE,
 			}),
 			{ mode: 0o600 },
 		);
@@ -121,10 +120,10 @@ describe("xcsh authentication end-to-end integration", () => {
 			path.join(xcshContextsDir, `${fixtureContextId("staging")}.json`),
 			JSON.stringify({
 				id: fixtureContextId("staging"),
-				version: 3,
+				version: 4,
+				kind: "connection",
 				apiUrl: TEST_STAGING_URL,
 				apiToken: TEST_STAGING_TOKEN,
-				defaultNamespace: TEST_STAGING_NAMESPACE,
 			}),
 			{ mode: 0o600 },
 		);
@@ -159,10 +158,10 @@ describe("xcsh authentication end-to-end integration", () => {
 			path.join(xcshContextsDir, `${fixtureContextId("production")}.json`),
 			JSON.stringify({
 				id: fixtureContextId("production"),
-				version: 3,
+				version: 4,
+				kind: "connection",
 				apiUrl: TEST_URL,
 				apiToken: TEST_TOKEN,
-				defaultNamespace: TEST_NAMESPACE,
 			}),
 			{ mode: 0o600 },
 		);
@@ -205,10 +204,10 @@ describe("xcsh authentication end-to-end integration", () => {
 			path.join(xcshContextsDir, `${fixtureContextId("production")}.json`),
 			JSON.stringify({
 				id: fixtureContextId("production"),
-				version: 3,
+				version: 4,
+				kind: "connection",
 				apiUrl: TEST_URL,
 				apiToken: TEST_TOKEN,
-				defaultNamespace: TEST_NAMESPACE,
 			}),
 			{ mode: 0o600 },
 		);
@@ -263,10 +262,10 @@ describe("xcsh authentication end-to-end integration", () => {
 			path.join(xcshContextsDir, `${fixtureContextId("production")}.json`),
 			JSON.stringify({
 				id: fixtureContextId("production"),
-				version: 3,
+				version: 4,
+				kind: "connection",
 				apiUrl: TEST_URL,
 				apiToken: TEST_TOKEN,
-				defaultNamespace: TEST_NAMESPACE,
 			}),
 			{ mode: 0o600 },
 		);
@@ -298,10 +297,10 @@ describe("xcsh authentication end-to-end integration", () => {
 			path.join(xcshContextsDir, `${fixtureContextId("production")}.json`),
 			JSON.stringify({
 				id: fixtureContextId("production"),
-				version: 3,
+				version: 4,
+				kind: "connection",
 				apiUrl: TEST_URL,
 				apiToken: TEST_TOKEN,
-				defaultNamespace: TEST_NAMESPACE,
 			}),
 			{ mode: 0o600 },
 		);
@@ -351,10 +350,10 @@ describe("xcsh authentication end-to-end integration", () => {
 			path.join(xcshContextsDir, `${fixtureContextId("special")}.json`),
 			JSON.stringify({
 				id: fixtureContextId("special"),
-				version: 3,
+				version: 4,
+				kind: "connection",
 				apiUrl: specialUrl,
 				apiToken: "tok-with=equals&amps",
-				defaultNamespace: "ns with spaces",
 			}),
 			{ mode: 0o600 },
 		);
@@ -368,6 +367,7 @@ describe("xcsh authentication end-to-end integration", () => {
 		// string is healed, not propagated. The special characters that must
 		// survive the env → bash handoff live in the namespace (spaces) and token
 		// (`=`, `&`), which are NOT normalized.
+		service.setNamespace("ns with spaces");
 		const nsResult = await executeBash('echo "$XCSH_NAMESPACE"', {
 			cwd: projectDir,
 			timeout: 5000,
@@ -387,10 +387,10 @@ describe("xcsh authentication end-to-end integration", () => {
 			path.join(xcshContextsDir, `${fixtureContextId("production")}.json`),
 			JSON.stringify({
 				id: fixtureContextId("production"),
-				version: 3,
+				version: 4,
+				kind: "connection",
 				apiUrl: TEST_URL,
 				apiToken: TEST_TOKEN,
-				defaultNamespace: TEST_NAMESPACE,
 				env: {
 					XCSH_LB_NAME: "test-lb",
 					XCSH_DOMAINNAME: "test.example.com",
@@ -420,10 +420,10 @@ describe("xcsh authentication end-to-end integration", () => {
 			path.join(xcshContextsDir, `${fixtureContextId("production")}.json`),
 			JSON.stringify({
 				id: fixtureContextId("production"),
-				version: 3,
+				version: 4,
+				kind: "connection",
 				apiUrl: TEST_URL,
 				apiToken: TEST_TOKEN,
-				defaultNamespace: TEST_NAMESPACE,
 			}),
 			{ mode: 0o600 },
 		);
@@ -442,10 +442,10 @@ describe("xcsh authentication end-to-end integration", () => {
 			path.join(xcshContextsDir, `${fixtureContextId("production")}.json`),
 			JSON.stringify({
 				id: fixtureContextId("production"),
-				version: 3,
+				version: 4,
+				kind: "connection",
 				apiUrl: TEST_URL,
 				apiToken: TEST_TOKEN,
-				defaultNamespace: TEST_NAMESPACE,
 			}),
 			{ mode: 0o600 },
 		);

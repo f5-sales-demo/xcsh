@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { isContextId, SAVED_CONTEXT_VERSION } from "@f5-sales-demo/pi-utils";
+import { isContextId, SAVED_CONNECTION_VERSION } from "@f5-sales-demo/pi-utils";
 import type { ContextService, XCSHContext } from "../src/services/xcsh-context";
 
 export function fixtureContextId(label: string): string {
@@ -11,8 +11,13 @@ export function fixtureContextId(label: string): string {
 }
 
 export function savedContextFixture(context: XCSHContext) {
-	const { name, ...fields } = context;
-	return { ...fields, id: fixtureContextId(name), version: context.version ?? SAVED_CONTEXT_VERSION };
+	const { name, defaultNamespace: _namespace, delegatedTenant: _tenant, ...fields } = context;
+	return {
+		...fields,
+		id: fixtureContextId(name),
+		kind: "connection",
+		version: context.version ?? SAVED_CONNECTION_VERSION,
+	};
 }
 
 export function writeContextFixture(directory: string, context: XCSHContext): void {

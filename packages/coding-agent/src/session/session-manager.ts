@@ -28,6 +28,7 @@ import {
 } from "@f5-sales-demo/pi-utils";
 import type { MediaMessage } from "../media/types";
 import type { ImageDraftSnapshot } from "../modes/components/image-draft";
+import { sameTenantSessionBinding, type TenantSessionBinding } from "../services/tenant-session-binding";
 import { MAX_IMAGE_SOURCE_BYTES, normalizeImageAttachment } from "../utils/image-loading";
 import { ArtifactManager } from "./artifacts";
 import {
@@ -71,6 +72,7 @@ export interface SessionHeader {
 	titleSource?: "auto" | "user";
 	timestamp: string;
 	cwd: string;
+	contextBinding?: TenantSessionBinding;
 	parentSession?: string;
 	forkedFromId?: string;
 	remoteThreadId?: string;
@@ -135,6 +137,8 @@ export interface ContextChangeEntry extends SessionEntryBase {
 	tenant: string;
 	/** Tenant endpoint origin or managed tenant restore identity. Older logs record only the tenant label. */
 	origin?: string;
+	contextBinding?: TenantSessionBinding;
+	managedRoute?: string;
 	/** Effective namespace from the applied context, or environment when no context is applied. */
 	namespace: string;
 }
@@ -296,6 +300,8 @@ export interface SessionContext {
 	/** Active context tenant from the last context_change entry, or undefined if none. */
 	activeContextTenant?: string;
 	activeContextOrigin?: string;
+	activeContextBinding?: TenantSessionBinding;
+	activeContextRoute?: string;
 	activeContextNamespace?: string;
 	/** Names of TTSR rules that have been injected this session */
 	injectedTtsrRules: string[];
@@ -651,6 +657,8 @@ export function buildSessionContext(
 	let activeContextSource: "local" | "global" | undefined;
 	let activeContextTenant: string | undefined;
 	let activeContextOrigin: string | undefined;
+	let activeContextBinding: TenantSessionBinding | undefined;
+	let activeContextRoute: string | undefined;
 	let activeContextNamespace: string | undefined;
 	let compaction: CompactionEntry | null = null;
 	const injectedTtsrRulesSet = new Set<string>();
@@ -676,6 +684,8 @@ export function buildSessionContext(
 			activeContextSource = entry.source ?? "global";
 			activeContextTenant = entry.tenant;
 			activeContextOrigin = entry.origin;
+			activeContextBinding = entry.contextBinding;
+			activeContextRoute = entry.managedRoute;
 			activeContextNamespace = entry.namespace;
 		} else if (entry.type === "service_tier_change") {
 			serviceTier = entry.serviceTier ?? undefined;
@@ -817,6 +827,8 @@ export function buildSessionContext(
 		activeContextSource,
 		activeContextTenant,
 		activeContextOrigin,
+		activeContextBinding,
+		activeContextRoute,
 		activeContextNamespace,
 		injectedTtsrRules,
 		selectedToolNames,
@@ -1857,6 +1869,7 @@ export class SessionManager {
 			automaticTitle: oldHeader?.automaticTitle,
 			timestamp,
 			cwd: this.cwd,
+			contextBinding: this.getContextBinding(),
 			parentSession: oldSessionId,
 		};
 		this.#sessionName = newHeader.title;
@@ -2950,7 +2963,18 @@ export class SessionManager {
 		namespace: string,
 		source: "local" | "global" = "global",
 		origin?: string,
+		binding?: { owner: TenantSessionBinding; managedRoute?: string },
 	): string {
+		const header = this.getHeader();
+		if (
+			binding &&
+			header &&
+			!header.contextBinding &&
+			this.getEntries().every(entry => entry.type === "model_change" || entry.type === "thinking_level_change")
+		) {
+			header.contextBinding = binding.owner;
+			if (this.#flushed) this.#needsFullRewriteOnNextPersist = true;
+		}
 		const entry: ContextChangeEntry = {
 			type: "context_change",
 			id: generateId(this.#byId),
@@ -2960,6 +2984,8 @@ export class SessionManager {
 			source,
 			tenant,
 			origin,
+			contextBinding: binding?.owner,
+			managedRoute: binding?.managedRoute,
 			namespace,
 		};
 		this.#appendEntry(entry);
@@ -3254,6 +3280,16 @@ export class SessionManager {
 	/**
 	 * Get session header.
 	 */
+	/** Only journals whose recorded context never changed ownership are eligible. */
+	getContextBinding(): TenantSessionBinding | undefined {
+		const owner = this.getHeader()?.contextBinding;
+		if (!owner) return undefined;
+		const compatible = this.getEntries().every(
+			entry => entry.type !== "context_change" || sameTenantSessionBinding(entry.contextBinding, owner),
+		);
+		return compatible ? owner : undefined;
+	}
+
 	getHeader(): SessionHeader | null {
 		const h = this.#fileEntries.find(e => e.type === "session");
 		return h ? (h as SessionHeader) : null;
@@ -3424,6 +3460,7 @@ export class SessionManager {
 			id: newSessionId,
 			timestamp,
 			cwd: this.cwd,
+			contextBinding: this.getContextBinding(),
 			parentSession: this.persist ? previousSessionFile : undefined,
 		};
 
@@ -3542,6 +3579,7 @@ export class SessionManager {
 		newHeader.title = sourceHeader?.title;
 		newHeader.titleSource = sourceHeader?.titleSource;
 		newHeader.automaticTitle = sourceHeader?.automaticTitle;
+		newHeader.contextBinding = sourceHeader?.contextBinding;
 		manager.#fileEntries = [newHeader, ...historyEntries];
 		manager.#sessionName = newHeader.title;
 		manager.#titleSource = newHeader.titleSource;
@@ -3572,6 +3610,7 @@ export class SessionManager {
 		newHeader.title = sourceHeader?.title;
 		newHeader.titleSource = sourceHeader?.titleSource;
 		newHeader.automaticTitle = sourceHeader?.automaticTitle;
+		newHeader.contextBinding = sourceHeader?.contextBinding;
 		manager.#fileEntries = [newHeader, ...historyEntries];
 		manager.#sessionName = newHeader.title;
 		manager.#titleSource = newHeader.titleSource;

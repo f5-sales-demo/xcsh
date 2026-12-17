@@ -21,7 +21,7 @@ describe("resource CLI automation contract", () => {
 		writeFileSync(join(local, "active_context"), linkId);
 		writeFileSync(
 			join(local, `${linkId}.json`),
-			JSON.stringify({ id: linkId, profileId: globalId, overrides: { defaultNamespace: "shared" } }),
+			JSON.stringify({ id: linkId, profileId: globalId, overrides: { env: { XCSH_FIXTURE: "project" } } }),
 		);
 		writeFileSync(
 			join(global, `${globalId}.json`),
@@ -29,9 +29,9 @@ describe("resource CLI automation contract", () => {
 				id: globalId,
 				apiUrl: "https://operating.example.invalid",
 				apiToken: "synthetic-profile-token",
-				defaultNamespace: "managed-only",
-				version: 3,
-				delegatedTenant: { routeName: "managed", tenantId: "example-managed-id" },
+				version: 4,
+				kind: "connection",
+				delegatedAccess: true,
 			}),
 		);
 		const resourceModule = new URL("../src/cli/resource-cli.ts", import.meta.url).pathname;
@@ -43,8 +43,7 @@ describe("resource CLI automation contract", () => {
 				const { origin, pathname } = new URL(input);
 				calls.push({ origin, pathname, profileToken: new Headers(init?.headers).get("Authorization") === "APIToken synthetic-profile-token" });
 				if (pathname.endsWith("/api/web/namespaces")) {
-					const tenant = process.argv[2] === "invalid" ? "changed-id" : "example-managed-id";
-					return Response.json({ items: [{ name: "shared", tenant }] });
+					return Response.json({ items: [{ name: "default" }] });
 				}
 				return Response.json({ items: [] });
 			};
@@ -62,12 +61,10 @@ describe("resource CLI automation contract", () => {
 			}
 			console.log(JSON.stringify(calls));
 		`;
-		const scoped = "/managed_tenant/managed";
 		for (const [operation, mode, namespace] of [
-			["get", "linked", "shared"],
+			["get", "linked", "default"],
 			["export", "override", "explicit-ns"],
-			["get", "invalid", undefined],
-			["read", "linked", "shared"],
+			["read", "linked", "default"],
 		] as const) {
 			const result = Bun.spawn({
 				cmd: [process.execPath, "--no-env-file", "--eval", probe, "--", operation, mode],
@@ -93,17 +90,18 @@ describe("resource CLI automation contract", () => {
 						(call: { origin: string; pathname: string; profileToken: boolean }) =>
 							call.origin === "https://operating.example.invalid" &&
 							call.profileToken &&
-							(call.pathname === `${scoped}/api/web/namespaces` ||
-								call.pathname.startsWith(`${scoped}/api/config/namespaces/shared/`)),
+							(call.pathname === "/api/web/namespaces" ||
+								call.pathname === "/api/web/custom/namespaces/system/whoami" ||
+								call.pathname.startsWith(`/api/config/namespaces/default/`)),
 					),
 				).toBe(true);
 				continue;
 			}
 			expect(calls).toEqual(
 				[
-					`${scoped}/api/web/namespaces`,
+					`/api/web/namespaces`,
 					...(namespace
-						? [`${scoped}/api/web/namespaces`, `${scoped}/api/config/namespaces/${namespace}/app_firewalls`]
+						? ["/api/web/custom/namespaces/system/whoami", `/api/config/namespaces/${namespace}/app_firewalls`]
 						: []),
 				].map(pathname => ({ origin: "https://operating.example.invalid", pathname, profileToken: true })),
 			);

@@ -7,8 +7,8 @@ import { parseArgs } from "../src/cli/args";
 import { shouldShowStartupFeedback } from "../src/cli/startup";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { activateInteractiveStartupContext, suggestHistoricalContext } from "../src/services/directory-context";
+import { createTenantSessionBinding } from "../src/services/tenant-session-binding";
 import { ContextService } from "../src/services/xcsh-context";
-import { delegatedRestoreIdentity } from "../src/services/xcsh-delegated-access";
 import { AgentStorage } from "../src/session/agent-storage";
 import { SessionManager } from "../src/session/session-manager";
 import { MemorySessionStorage } from "../src/session/session-storage";
@@ -50,10 +50,10 @@ describe("directory context", () => {
 			file,
 			JSON.stringify({
 				id: target.name,
-				version: 3,
+				version: 4,
+				kind: "connection",
 				apiUrl: target.origin,
 				apiToken: "fixture",
-				defaultNamespace: "system",
 			}),
 		);
 	}
@@ -88,7 +88,7 @@ describe("directory context", () => {
 		expect(service.activeTarget).toEqual({ name: global.name, source: "global" });
 		await activateInteractiveStartupContext(service, cwd, {
 			remembered: db.getDirectoryContext(cwd),
-			explicit: { selector: "local:system", source: "local" },
+			explicit: { selector: "local", source: "local" },
 		});
 		expect(service.activeTarget).toEqual({ name: local.name, source: "local" });
 	});
@@ -127,10 +127,10 @@ describe("directory context", () => {
 			service.targetPath(global, cwd),
 			JSON.stringify({
 				id: global.name,
-				version: 3,
+				version: 4,
+				kind: "connection",
 				apiUrl: "https://global.other.test",
 				apiToken: "fixture",
-				defaultNamespace: "system",
 			}),
 		);
 		expect(await activateInteractiveStartupContext(service, cwd, { remembered: db.getDirectoryContext(cwd) })).toBe(
@@ -144,7 +144,9 @@ describe("directory context", () => {
 		const storage = new MemorySessionStorage();
 		const session = SessionManager.create(cwd, "/sessions", storage);
 		const unbound = session.buildSessionContext();
-		session.appendContextChange(local.name, "local", "custom", "local", local.origin);
+		session.appendContextChange(local.name, "local", "custom", "local", local.origin, {
+			owner: createTenantSessionBinding(cwd, local.name, local.origin, { kind: "operating" }),
+		});
 		await session.ensureOnDisk();
 		const file = session.getSessionFile()!;
 		const resumed = await SessionManager.open(file, "/sessions", storage);
@@ -155,10 +157,10 @@ describe("directory context", () => {
 			const restored = manager.buildSessionContext();
 			await activateInteractiveStartupContext(service, cwd, { restored, remembered: global });
 			expect(service.getStatus()).toMatchObject({ activeContextSource: "local", activeContextNamespace: "custom" });
-			expect(service.resolveTarget(local, cwd)?.defaultNamespace).toBe("system");
+			expect(service.resolveTarget(local, cwd)?.defaultNamespace).toBe("default");
 			await activateInteractiveStartupContext(service, cwd, {
 				restored,
-				explicit: { selector: "global:system", source: "global" },
+				explicit: { selector: "global", source: "global" },
 			});
 			expect(service.activeTarget).toEqual({ name: global.name, source: "global" });
 		}
@@ -169,76 +171,23 @@ describe("directory context", () => {
 		await Promise.all([session.close(), resumed.close(), fork.close()]);
 	});
 
-	test("restores migrated managed aliases only for the recorded source, route, and tenant ID", async () => {
-		const managed = { routeName: "managed-example", tenantId: "immutable-example-id" };
-		const origin = delegatedRestoreIdentity(global.origin, managed);
-		const file = path.join(path.dirname(service.targetPath(global, cwd)), "old-managed.json");
-		fs.writeFileSync(
-			file,
-			JSON.stringify({
-				apiUrl: global.origin,
-				apiToken: "fixture",
-				defaultNamespace: "saved",
-				delegatedTenant: managed,
-				version: 2,
-			}),
-		);
-		service.prepareSavedProfiles(cwd, path.join(root.path(), "agent.db"));
-		const session = SessionManager.inMemory(cwd);
-		const initial = session.buildSessionContext();
-		const restore = (identity: string | undefined, source: "local" | "global") =>
-			activateInteractiveStartupContext(service, cwd, {
-				restored: {
-					...initial,
-					activeContextName: "old-managed",
-					activeContextOrigin: identity,
-					activeContextSource: source,
-					activeContextNamespace: "resumed",
-					activeContextTenant: "managed-example",
-				},
-			});
-		const oldFetch = globalThis.fetch;
-		const requests: string[] = [];
-		globalThis.fetch = Object.assign(
-			async (input: Parameters<typeof fetch>[0]) => {
-				requests.push(String(input));
-				return Response.json({ items: [{ name: "resumed", tenant: managed.tenantId }] });
-			},
-			{ preconnect: oldFetch.preconnect },
-		);
-		try {
-			for (const identity of [
-				undefined,
-				delegatedRestoreIdentity(global.origin, { ...managed, tenantId: "old-tenant-id" }),
-				delegatedRestoreIdentity(global.origin, { ...managed, routeName: "old-route" }),
-			]) {
-				expect(await restore(identity, "global")).toBe(false);
-				expect(service.getApiClient()).toBeNull();
-			}
-			expect(await restore(origin, "local")).toBe(false);
-			expect(requests).toEqual([]);
-			expect(await restore(origin, "global")).toBe(true);
-			expect(service.activeNamespace).toBe("resumed");
-			expect(service.activeApiUrl).toBe(`${global.origin}/managed_tenant/managed-example`);
-			expect(requests.length).toBeGreaterThan(0);
-			expect(requests.every(url => url.startsWith(`${global.origin}/managed_tenant/managed-example/`))).toBe(true);
-		} finally {
-			globalThis.fetch = oldFetch;
-			await session.close();
-		}
-	});
-
 	test("a historical suggestion uses the newest activation across this directory's sessions", async () => {
 		writeTarget(local);
 		const storage = new MemorySessionStorage();
 		const old = SessionManager.create(cwd, "/sessions", storage);
 		const recent = SessionManager.create(cwd, "/sessions", storage);
 		const neighbor = SessionManager.create(root.path(), "/sessions", storage);
-		old.appendContextChange(global.name, "global", "system", "global", global.origin);
+		old.appendContextChange(global.name, "global", "system", "global", global.origin, {
+			owner: createTenantSessionBinding(cwd, global.name, global.origin, { kind: "operating" }),
+		});
 		await Bun.sleep(5);
-		recent.appendContextChange(local.name, "local", "system", "local", local.origin);
+		recent.appendContextChange(local.name, "local", "system", "local", local.origin, {
+			owner: createTenantSessionBinding(cwd, local.name, local.origin, { kind: "operating" }),
+		});
 		await Bun.sleep(5);
-		neighbor.appendContextChange(global.name, "global", "system", "global", global.origin);
+		neighbor.appendContextChange(global.name, "global", "system", "global", global.origin, {
+			owner: createTenantSessionBinding(root.path(), global.name, global.origin, { kind: "operating" }),
+		});
 		await Promise.all([old.ensureOnDisk(), recent.ensureOnDisk(), neighbor.ensureOnDisk()]);
 		const history = await SessionManager.findLatestContextChange(cwd, ["/sessions"], undefined, storage);
 		const choices = await service.listChoices(cwd);

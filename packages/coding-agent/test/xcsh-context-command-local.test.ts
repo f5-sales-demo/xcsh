@@ -64,7 +64,7 @@ describe("/context list with local contexts", () => {
 		fs.rmSync(tmpDir, { recursive: true, force: true });
 	});
 
-	it("lists project links by their own name and applies saved namespace overrides", async () => {
+	it("lists project links alongside global connections without exposing credentials", async () => {
 		const localDir = path.join(tmpDir, ".xcsh", "contexts");
 		const globalDir = path.join(tmpDir, "global-config", "xcsh", "contexts");
 		const profile = {
@@ -73,7 +73,7 @@ describe("/context list with local contexts", () => {
 			apiToken: "secret-fixture",
 			defaultNamespace: "default",
 		};
-		const writeLink = (name: string, target: string, overrides?: { defaultNamespace: string }) => {
+		const writeLink = (name: string, target: string, overrides?: { env: Record<string, string> }) => {
 			const id = fixtureContextId(name);
 			fs.writeFileSync(
 				path.join(localDir, `${id}.json`),
@@ -82,14 +82,15 @@ describe("/context list with local contexts", () => {
 			);
 		};
 		writeContextFixture(globalDir, profile);
-		writeLink("linked", "demo", { defaultNamespace: "demo-app" });
+		writeLink("linked", "demo", { env: { XCSH_REGION: "project" } });
 		writeContextFixture(localDir, { ...profile, name: "demo-local", defaultNamespace: "shared" });
 		writeLink("broken", "missing");
 		ContextService.init(path.dirname(globalDir));
 		await handleContextCommand({ name: "context", args: "list", text: "/context list" }, ctx);
 
 		const combined = Bun.stripANSI(output.join("\n"));
-		for (const scope of ["example:shared", "example:default", "example:demo-app"]) expect(combined).toContain(scope);
+		expect(combined).toContain("example (Project)");
+		expect(combined).toContain("example (Global)");
 		expect(combined).toContain("https://example.test:12345");
 		expect(combined).toContain(`Could not read project profile “${fixtureContextId("broken")}”.`);
 		expect(combined).not.toContain("secret-fixture");
@@ -152,7 +153,7 @@ describe("/context link", () => {
 		const service = ContextService.init(path.join(tmpDir, "global-config", "xcsh"));
 		const { target } = (await executeContextOperation(
 			service,
-			{ action: "link", globalSelector: "prod:default" },
+			{ action: "link", globalSelector: "prod" },
 			tmpDir,
 		)) as { target: ContextTarget };
 		const pointer = JSON.parse(fs.readFileSync(service.targetPath(target, tmpDir), "utf8"));

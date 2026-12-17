@@ -9,7 +9,12 @@ import { fixtureContextId, savedContextFixture, writeContextFixture as writeCont
 registerLocales(locales);
 
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
-import { ContextService, CURRENT_SCHEMA_VERSION, contextScope, type XCSHContext } from "../src/services/xcsh-context";
+import {
+	ContextService,
+	CURRENT_SCHEMA_VERSION,
+	contextProfileScope as contextScope,
+	type XCSHContext,
+} from "../src/services/xcsh-context";
 import { handleContextCommand } from "../src/services/xcsh-context-command";
 import { formatAuthIndicator, formatExpiration, formatRelativeTime, renderXCSHTable } from "../src/services/xcsh-table";
 import { TEST_CONTEXT, TEST_CONTEXT_STAGING as TEST_CONTEXT_2 } from "./xcsh-test-fixtures";
@@ -227,14 +232,12 @@ describe("/context slash command handler", () => {
 		expect(ctx.messages.length).toBe(1);
 		expect(ctx.messages[0].type).toBe("status");
 		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
-		expect(plain).toContain("Profile");
+		expect(plain).toContain("Connection");
 		expect(plain).toContain("API URL");
-		expect(plain).toContain("Default namespace");
+		expect(plain).not.toContain("Default namespace");
 		expect(plain).not.toContain("✅");
 		expect(plain).toContain(contextScope(TEST_CONTEXT));
 		expect(plain).toContain(contextScope(TEST_CONTEXT_2));
-		expect(plain).toContain(TEST_CONTEXT.defaultNamespace);
-		expect(plain).toContain(TEST_CONTEXT_2.defaultNamespace);
 		expect(plain).not.toContain("session-only");
 	});
 
@@ -352,38 +355,8 @@ describe("/context slash command handler", () => {
 
 		expect(ctx.messages[0].type).toBe("status");
 		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
-		expect(plain).toContain("Profile");
+		expect(plain).toContain("Connection");
 		expect(plain).toContain(contextScope(TEST_CONTEXT));
-	});
-
-	// --- /context namespace ---
-
-	it("/context namespace updates the prompt", async () => {
-		writeContext(xcshContextsDir, TEST_CONTEXT);
-		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
-
-		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
-
-		const ctx = createMockCtx();
-		await handleContextCommand(
-			{ name: "context", args: "namespace other-ns", text: "/context namespace other-ns" },
-			ctx,
-		);
-
-		expect(ctx.messages).toEqual([]);
-		expect(ctx.calls.invalidate).toBeGreaterThan(0);
-		expect(service.getStatus().activeContextNamespace).toBe("other-ns");
-	});
-
-	it("/context namespace with no arg shows usage", async () => {
-		ContextService.init(xcshConfigDir);
-
-		const ctx = createMockCtx();
-		await handleContextCommand({ name: "context", args: "namespace", text: "/context namespace" }, ctx);
-
-		expect(ctx.messages[0].type).toBe("error");
-		expect(ctx.messages[0].text).toContain("Usage");
 	});
 
 	it("/context activate unknown shows a create suggestion", async () => {
@@ -423,7 +396,7 @@ describe("/context slash command handler", () => {
 		expect(ctx.messages[0].type).toBe("status");
 		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
 		expect(plain).toContain("Could not read global profile “future”.");
-		expect(plain).toContain("Legacy profile could not be upgraded. Check the saved file and reopen xcsh.");
+		expect(plain).toContain("Invalid connection filename. Create a connection with /context.");
 	});
 
 	describe("error message actionability", () => {
@@ -714,14 +687,14 @@ describe("/context slash command handler", () => {
 	});
 
 	it("/context import --overwrite replaces conflicting contexts", async () => {
-		writeContext(xcshContextsDir, { ...TEST_CONTEXT, defaultNamespace: "old" });
+		writeContext(xcshContextsDir, { ...TEST_CONTEXT, apiToken: "old-fixture-key" });
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
 		const inline = JSON.stringify({
 			version: 2,
 			exportedAt: "",
 			tokensMasked: false,
-			contexts: [savedContextFixture({ ...TEST_CONTEXT, defaultNamespace: "new" })],
+			contexts: [savedContextFixture({ ...TEST_CONTEXT, apiToken: "new-fixture-key" })],
 		});
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: `import ${inline} --overwrite`, text: "" }, ctx);
@@ -736,7 +709,7 @@ describe("/context slash command handler", () => {
 		// cached auth. Without invalidating statusLine + updateEditorTopBorder
 		// + ui.requestRender, the TUI's context chrome advertises the old
 		// tenant until an unrelated command triggers a refresh.
-		writeContext(xcshContextsDir, { ...TEST_CONTEXT, defaultNamespace: "old" });
+		writeContext(xcshContextsDir, { ...TEST_CONTEXT, apiToken: "old-fixture-key" });
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
@@ -744,7 +717,7 @@ describe("/context slash command handler", () => {
 			version: 2,
 			exportedAt: "",
 			tokensMasked: false,
-			contexts: [savedContextFixture({ ...TEST_CONTEXT, defaultNamespace: "new" })],
+			contexts: [savedContextFixture({ ...TEST_CONTEXT, apiToken: "new-fixture-key" })],
 		});
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: `import ${inline} --overwrite`, text: "" }, ctx);
@@ -763,12 +736,12 @@ describe("/context slash command handler", () => {
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
 		// Overwrite the *staging* context — active is production.
-		writeContext(xcshContextsDir, { ...TEST_CONTEXT_2, defaultNamespace: "original" });
+		writeContext(xcshContextsDir, { ...TEST_CONTEXT_2, apiToken: "original-fixture-key" });
 		const inline = JSON.stringify({
 			version: 2,
 			exportedAt: "",
 			tokensMasked: false,
-			contexts: [savedContextFixture({ ...TEST_CONTEXT_2, defaultNamespace: "replaced" })],
+			contexts: [savedContextFixture({ ...TEST_CONTEXT_2, apiToken: "replaced-fixture-key" })],
 		});
 		const ctx = createMockCtx();
 		// Reset the service's cache so the fresh listContexts sees staging too
@@ -839,14 +812,14 @@ describe("/context slash command handler", () => {
 	});
 
 	it("/context import accepts --overwrite as a leading flag", async () => {
-		writeContext(xcshContextsDir, { ...TEST_CONTEXT, defaultNamespace: "original" });
+		writeContext(xcshContextsDir, { ...TEST_CONTEXT, apiToken: "original-fixture-key" });
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
 		const inline = JSON.stringify({
 			version: 2,
 			exportedAt: "",
 			tokensMasked: false,
-			contexts: [savedContextFixture({ ...TEST_CONTEXT, defaultNamespace: "new" })],
+			contexts: [savedContextFixture({ ...TEST_CONTEXT, apiToken: "new-fixture-key" })],
 		});
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: `import --overwrite ${inline}`, text: "" }, ctx);
@@ -940,7 +913,7 @@ describe("/context slash command handler", () => {
 		expect(ctx.messages.length).toBe(1);
 		expect(ctx.messages[0].type).toBe("status");
 		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
-		expect(plain).toContain("Profile");
+		expect(plain).toContain("Connection");
 		expect(plain).toContain(contextScope(TEST_CONTEXT));
 	});
 
@@ -957,7 +930,7 @@ describe("/context slash command handler", () => {
 		expect(ctx.messages.length).toBe(1);
 		expect(ctx.messages[0].type).toBe("status");
 		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
-		expect(plain).toContain("Profile");
+		expect(plain).toContain("Connection");
 		expect(plain).toContain(contextScope(TEST_CONTEXT));
 	});
 
@@ -999,9 +972,9 @@ describe("/context slash command handler", () => {
 			await handleContextCommand({ name: "context", args: "show", text: "/context show" }, ctx);
 
 			const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
-			// XCSH_NAMESPACE should appear exactly once
+			// The connection display contains no session namespace.
 			const occurrences = (plain.match(/XCSH_NAMESPACE/g) ?? []).length;
-			expect(occurrences).toBe(1);
+			expect(occurrences).toBe(0);
 			// SAFE_KEY should still appear
 			expect(plain).toContain("SAFE_KEY");
 		});
@@ -1022,7 +995,7 @@ describe("/context slash command handler", () => {
 			);
 			expect(ctx.messages[0].type).toBe("error");
 			expect(ctx.messages[0].text).toContain("XCSH_NAMESPACE");
-			expect(ctx.messages[0].text).toContain("/context namespace");
+			expect(ctx.messages[0].text).toContain("/namespace");
 		});
 
 		it("/context env set with multiple reserved keys shows all violations in one error", async () => {

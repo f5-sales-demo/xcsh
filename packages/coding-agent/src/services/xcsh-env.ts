@@ -35,7 +35,7 @@ export {
 };
 
 export const RESERVED_ENV_MESSAGES: Readonly<Record<string, string>> = {
-	[XCSH_NAMESPACE]: `${XCSH_NAMESPACE} is managed by defaultNamespace. Use /context namespace <value> to change it.`,
+	[XCSH_NAMESPACE]: `${XCSH_NAMESPACE} is managed by the session. Use /namespace <value> to change it.`,
 	[XCSH_API_URL]: `${XCSH_API_URL} is managed by apiUrl. It cannot be overridden via env vars.`,
 	[XCSH_API_TOKEN]: `${XCSH_API_TOKEN} is managed by apiToken. It cannot be overridden via env vars.`,
 	[XCSH_TENANT]: `${XCSH_TENANT} is read-only (derived from apiUrl). It cannot be set directly.`,
@@ -172,14 +172,14 @@ export function normalizeApiUrl(url: string): string {
 	}
 }
 
-export function contextScope(
-	context: { apiUrl: string; defaultNamespace: string; delegatedTenant?: { routeName: string } },
-	order: "operating-first" | "managed-first" = "operating-first",
-): string {
+export function contextScope(context: {
+	apiUrl: string;
+	defaultNamespace?: string;
+	delegatedTenant?: { routeName: string };
+}): string {
 	const operating = deriveTenantFromUrl(context.apiUrl) ?? new URL(context.apiUrl).hostname;
 	const managed = context.delegatedTenant?.routeName;
-	const tenants = !managed ? [operating] : order === "managed-first" ? [managed, operating] : [operating, managed];
-	return [...tenants, context.defaultNamespace]
-		.map(component => encodeURIComponent(component.toWellFormed()))
-		.join(":");
+	const tenants = managed ? [operating, managed] : [operating];
+	const components = context.defaultNamespace === undefined ? tenants : [...tenants, context.defaultNamespace];
+	return components.map(component => encodeURIComponent(component.toWellFormed())).join(":");
 }

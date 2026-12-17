@@ -27,7 +27,10 @@ beforeEach(async () => {
 	ContextService._resetForTest();
 	settings = await Settings.init({ cwd: root, agentDir: root, inMemory: true });
 	service = ContextService.init(path.join(root, "config"));
-	globalThis.fetch = (async () => Response.json({ items: [] })) as unknown as typeof fetch;
+	globalThis.fetch = (async input =>
+		String(input).includes("managed_tenants_by_user")
+			? Response.json({ access_config: [] })
+			: Response.json({ items: [] })) as typeof fetch;
 	const profile = await service.createContext({
 		apiUrl: "https://a.example.test",
 		apiToken: "synthetic-a",
@@ -54,30 +57,29 @@ describe("shared context operations", () => {
 		const target = globalTarget;
 		const before = service.resolveTarget(target);
 		const raw = fs.readFileSync(service.targetPath(target), "utf8");
-		await executeContextOperation(service, { action: "edit", target, namespace: "example-team" }, root);
+		await executeContextOperation(service, { action: "edit", target, apiUrl: "https://updated.example.test" }, root);
 		const after = service.resolveTarget(target);
-		expect(contextSelector(after)).toBe(`a:example-team@${target.name}`);
+		expect(contextSelector(after)).toBe(`updated@${target.name}`);
 		expect(() => service.selectTarget(contextSelector(before), root)).toThrow("not found");
 		expect(after.apiToken).toBe(before.apiToken);
 		expect(after.metadata).toEqual(before.metadata);
 		expect(after.knowledgeSources).toEqual(before.knowledgeSources);
 		expect(after.includeSkills).toEqual(before.includeSkills);
 		await expect(service.saveTarget(target, before, raw)).rejects.toThrow("changed");
-		expect(service.resolveTarget(target).defaultNamespace).toBe("example-team");
+		expect(service.resolveTarget(target).defaultNamespace).toBe("default");
 		expect(fs.statSync(service.targetPath(target)).mode & 0o777).toBe(0o600);
 	});
-	it("project pointer namespace/environment edits never write global credentials", async () => {
+	it("project pointer environment edits never write global credentials", async () => {
 		const globalFile = service.targetPath(globalTarget);
 		const before = fs.readFileSync(globalFile, "utf8");
 		const { target } = (await executeContextOperation(service, { action: "link", target: globalTarget }, root)) as {
 			target: ContextTarget;
 		};
-		await executeContextOperation(service, { action: "edit", target, namespace: "example-local" }, root);
 		await executeContextOperation(service, { action: "env", target, env: { XCSH_PRIVATE: "local-private" } }, root);
 		await executeContextOperation(service, { action: "env", target, unset: ["XCSH_REGION"] }, root);
 		const resolved = service.resolveTarget(target);
 		expect(resolved.name).toBe(target.name);
-		expect(resolved.defaultNamespace).toBe("example-local");
+		expect(resolved.defaultNamespace).toBe("default");
 		expect(resolved.env?.XCSH_REGION).toBeUndefined();
 		expect(JSON.stringify(await executeContextOperation(service, { action: "show", target }, root))).not.toContain(
 			"local-private",
@@ -101,18 +103,18 @@ describe("shared context operations", () => {
 			throw new Error("Completion must be offline");
 		}) as unknown as typeof fetch;
 		const top = completeContextArguments("", root);
-		const nested = completeContextArguments("activate a:gl", root);
+		const nested = completeContextArguments("activate a", root);
 		expect(top?.map(item => item.label)).toContain("list");
 		for (const results of [top, nested]) {
-			expect(results?.map(item => item.value)).toContain("activate a:global --source global");
-			expect(results?.map(item => item.value)).toContain("activate a:global --source local");
+			expect(results?.map(item => item.value)).toContain("activate a --source global");
+			expect(results?.map(item => item.value)).toContain("activate a --source local");
 			expect(JSON.stringify(results)).not.toContain(global.apiToken);
 		}
 		expect(
 			completeContextArguments("activate ", path.join(root, "unrelated"))?.map(item => item.value),
-		).not.toContain("activate a:global --source local");
-		expect(() => service.selectTarget("a:global", root)).toThrow(/Ambiguous.*Project.*Global/);
-		expect(service.selectTarget("a:global", root, "local")).toEqual(localTarget);
+		).not.toContain("activate a --source local");
+		expect(() => service.selectTarget("a", root)).toThrow(/Ambiguous.*Project.*Global/);
+		expect(service.selectTarget("a", root, "local")).toEqual(localTarget);
 		expect(service.selectTarget(globalSelector, root)).toEqual(globalTarget);
 		await service.activate(localTarget, undefined, root);
 		service.setNamespace("runtime");
@@ -130,7 +132,7 @@ describe("shared context operations", () => {
 		expect(fs.readFileSync(service.targetPath(target), "utf8")).toBe(before);
 	});
 	it("a delayed existing API tool targets admitted A after selecting B", async () => {
-		await service.activate("a:global");
+		await service.activate("a");
 		const admitted = captureContextExecution(settings);
 		const tool = new XcshApiTool({ settings } as never, path.join(root, "cache"));
 		await service.createContext({
@@ -138,7 +140,7 @@ describe("shared context operations", () => {
 			apiToken: "synthetic-b",
 			defaultNamespace: "team-b",
 		});
-		await service.activate("b:team-b");
+		await service.activate("b");
 		const requests: Array<{ url: string; token: string | null }> = [];
 		globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
 			requests.push({ url: String(url), token: new Headers(init?.headers).get("Authorization") });
@@ -152,7 +154,7 @@ describe("shared context operations", () => {
 			});
 		});
 		expect(requests.at(-1)).toEqual({
-			url: "https://a.example.test/api/config/namespaces/global/http_loadbalancers",
+			url: "https://a.example.test/api/config/namespaces/default/http_loadbalancers",
 			token: "APIToken synthetic-a",
 		});
 	});

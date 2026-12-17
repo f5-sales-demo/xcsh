@@ -1562,50 +1562,6 @@
     },
     {
       "surface": {
-        "id": "/context namespace",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "subcommand",
-        "parent": "/context"
-      },
-      "status": "in-progress",
-      "adapter": "Source-aware ContextPicker and single-review ContextAddWizard; shared context operations and per-turn execution snapshots",
-      "reviewPolicy": "Selection and runtime namespace are immediate. Saved mutations require one Cancel-first review; draft cancellation writes nothing.",
-      "states": [
-        "list",
-        "details",
-        "validation",
-        "wizard",
-        "review",
-        "cancelled",
-        "stale-review",
-        "saving",
-        "partial-failure",
-        "unresolved-only-retry",
-        "success",
-        "failure",
-        "empty",
-        "reopen"
-      ],
-      "tests": [
-        "test/context-add-wizard.test.ts",
-        "test/modes/controllers/context-command-controller-review.test.ts",
-        "test/xcsh-context-command.test.ts",
-        "test/xcsh-context-service.test.ts",
-        "scripts/terminal-uat-walkthrough.ts --connections-fixture",
-        "scripts/terminal-uat-matrix.ts --connections-fixture"
-      ],
-      "persistence": [
-        "test/evidence/terminal-connections-final-v1/matrix.json · 16/16 isolated storage/process/loopback receipts prove cancellation, successful writes, stale-target preservation, saved-vs-runtime boundaries, and independent reopen"
-      ],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
-      "notes": [
-        "Issue #4754 supersedes the prior navigation and wizard acceptance. Historical terminal captures do not qualify this implementation. See context-picker-4754.md for current evidence and open criteria."
-      ]
-    },
-    {
-      "surface": {
         "id": "/context show",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "subcommand",
@@ -4177,6 +4133,45 @@
       "notes": [
         "Focused sessions regression: 135 passed, 13 skipped end-to-end prerequisites, 0 failed, 497 assertions. Full complete-candidate acceptance remains pending.",
         "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/namespace",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "command"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/namespace <arguments>",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "typed-arguments",
+        "parent": "/namespace"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
       ]
     },
     {

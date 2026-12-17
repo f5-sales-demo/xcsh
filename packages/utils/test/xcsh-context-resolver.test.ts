@@ -15,7 +15,7 @@ const profileId = "58da4fca-68a6-4bf2-a2fb-447ca3cd5cb8";
 
 describe("isPointerContext", () => {
 	it("returns true when 'profileId' field is present and no 'apiUrl'", () => {
-		const data = { id, profileId, overrides: { defaultNamespace: "ns" } };
+		const data = { id, profileId, overrides: { env: { LOCAL: "value" } } };
 		expect(isPointerContext(data)).toBe(true);
 	});
 
@@ -75,14 +75,6 @@ describe("mergePointerOverrides", () => {
 		defaultNamespace: "system",
 		env: { EXISTING: "value" },
 	};
-
-	it("overrides defaultNamespace", () => {
-		const overrides: ContextOverrides = { defaultNamespace: "my-ns" };
-		const merged = mergePointerOverrides(base, overrides);
-		expect(merged.defaultNamespace).toBe("my-ns");
-		expect(merged.apiUrl).toBe(base.apiUrl);
-		expect(merged.apiToken).toBe(base.apiToken);
-	});
 
 	it("merges env vars (does not replace)", () => {
 		const overrides: ContextOverrides = { env: { NEW_VAR: "new" } };

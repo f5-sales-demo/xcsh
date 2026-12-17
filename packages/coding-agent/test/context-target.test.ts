@@ -19,10 +19,10 @@ describe("source-aware target resolution", () => {
 			path.join(global, `${globalId}.json`),
 			JSON.stringify({
 				id: globalId,
-				version: 3,
+				version: 4,
+				kind: "connection",
 				apiUrl: "https://global.example.test",
 				apiToken: "synthetic",
-				defaultNamespace: "global",
 				env: { XCSH_REGION: "global" },
 			}),
 		);
@@ -31,12 +31,12 @@ describe("source-aware target resolution", () => {
 			JSON.stringify({
 				id: localId,
 				profileId: globalId,
-				overrides: { defaultNamespace: "local", env: { XCSH_REGION: "local" } },
+				overrides: { env: { XCSH_REGION: "local" } },
 			}),
 		);
 		fs.writeFileSync(
 			path.join(local, `${linkId}.json`),
-			JSON.stringify({ id: linkId, profileId: globalId, overrides: { defaultNamespace: "project" } }),
+			JSON.stringify({ id: linkId, profileId: globalId, overrides: { env: { XCSH_REGION: "project" } } }),
 		);
 		const resolver = new ContextResolver({
 			paths: {
@@ -48,13 +48,13 @@ describe("source-aware target resolution", () => {
 				getLocalContextPath: n => path.join(local, `${n}.json`),
 			},
 		});
-		expect(resolver.resolveTarget({ name: globalId, source: "global" }, root)?.context.defaultNamespace).toBe(
+		expect(resolver.resolveTarget({ name: globalId, source: "global" }, root)?.context.env?.XCSH_REGION).toBe(
 			"global",
 		);
 		expect(resolver.resolveTarget({ name: localId, source: "local" }, root)?.context.env?.XCSH_REGION).toBe("local");
 		const project = resolver.resolveTarget({ name: linkId, source: "local" }, root);
 		expect(project?.context.name).toBe(linkId);
-		expect(project?.context.defaultNamespace).toBe("project");
+		expect(project?.context.env?.XCSH_REGION).toBe("project");
 		expect(resolver.resolveTarget({ name: "../demo", source: "local" }, root)).toBeNull();
 	});
 });

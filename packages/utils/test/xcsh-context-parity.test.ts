@@ -56,34 +56,34 @@ export const PARITY_FIXTURES: ParityFixture[] = [
 		local: {
 			[`${profile["dev"]}.json`]: JSON.stringify({
 				id: profile["dev"],
-				version: 3,
+				version: 4,
+				kind: "connection",
 				apiUrl: "https://l.example.com",
 				apiToken: "t",
-				defaultNamespace: "d",
 			}),
 		},
 		localActive: profile["dev"],
-		expect: { source: "local", apiUrl: "https://l.example.com", defaultNamespace: "d" },
+		expect: { source: "local", apiUrl: "https://l.example.com" },
 	},
 	{
 		name: "local inline over global; apiUrl reduced to origin",
 		local: {
 			[`${profile["dev"]}.json`]: JSON.stringify({
 				id: profile["dev"],
-				version: 3,
+				version: 4,
+				kind: "connection",
 				apiUrl: "https://local.example.com/api/",
 				apiToken: "l",
-				defaultNamespace: "local-ns",
 			}),
 		},
 		localActive: profile["dev"],
 		global: {
 			[`${profile["prod"]}.json`]: JSON.stringify({
 				id: profile["prod"],
-				version: 3,
+				version: 4,
+				kind: "connection",
 				apiUrl: "https://global.example.com",
 				apiToken: "g",
-				defaultNamespace: "g-ns",
 			}),
 		},
 		globalActive: profile["prod"],
@@ -91,7 +91,6 @@ export const PARITY_FIXTURES: ParityFixture[] = [
 			source: "local",
 			name: profile["dev"],
 			apiUrl: "https://local.example.com",
-			defaultNamespace: "local-ns",
 		},
 	},
 	{
@@ -99,10 +98,11 @@ export const PARITY_FIXTURES: ParityFixture[] = [
 		global: {
 			[`${profile["prod"]}.json`]: JSON.stringify({
 				id: profile["prod"],
-				version: 3,
+				version: 4,
+				kind: "connection",
 				apiUrl: "https://prod.example.com",
 				apiToken: "p",
-				defaultNamespace: "system",
+
 				env: { GLOBAL: "g" },
 			}),
 		},
@@ -110,14 +110,14 @@ export const PARITY_FIXTURES: ParityFixture[] = [
 			[`${profile["staging"]}.json`]: JSON.stringify({
 				id: profile.staging,
 				profileId: profile.prod,
-				overrides: { defaultNamespace: "my-ns", env: { LOCAL: "l" } },
+				overrides: { env: { LOCAL: "l" } },
 			}),
 		},
 		localActive: profile["staging"],
 		expect: {
 			source: "local",
 			apiUrl: "https://prod.example.com",
-			defaultNamespace: "my-ns",
+
 			env: { GLOBAL: "g", LOCAL: "l" },
 		},
 	},
@@ -142,10 +142,10 @@ export const PARITY_FIXTURES: ParityFixture[] = [
 		global: {
 			[`${profile["fallback"]}.json`]: JSON.stringify({
 				id: profile["fallback"],
-				version: 3,
+				version: 4,
+				kind: "connection",
 				apiUrl: "https://fb.example.com",
 				apiToken: "f",
-				defaultNamespace: "fb",
 			}),
 		},
 		globalActive: profile["fallback"],
@@ -158,17 +158,16 @@ export const PARITY_FIXTURES: ParityFixture[] = [
 				name: "list",
 				apiUrl: "https://x.example.com",
 				apiToken: "t",
-				defaultNamespace: "d",
 			}),
 		},
 		localActive: "list",
 		global: {
 			[`${profile["fallback"]}.json`]: JSON.stringify({
 				id: profile["fallback"],
-				version: 3,
+				version: 4,
+				kind: "connection",
 				apiUrl: "https://fb.example.com",
 				apiToken: "f",
-				defaultNamespace: "fb",
 			}),
 		},
 		globalActive: profile["fallback"],
@@ -179,7 +178,8 @@ export const PARITY_FIXTURES: ParityFixture[] = [
 		local: {
 			[`${profile["partial"]}.json`]: JSON.stringify({
 				id: profile["partial"],
-				version: 3,
+				version: 4,
+				kind: "connection",
 				apiUrl: "https://x.example.com",
 			}),
 		},
@@ -195,10 +195,11 @@ export const PARITY_FIXTURES: ParityFixture[] = [
 		local: {
 			[`${profile["auth"]}.json`]: JSON.stringify({
 				id: profile["auth"],
-				version: 3,
+				version: 4,
+				kind: "connection",
 				apiUrl: "https://auth.example.com",
 				apiToken: "t",
-				defaultNamespace: "d",
+
 				env: {
 					XCSH_USERNAME: "console-user@example.com",
 					XCSH_CONSOLE_PASSWORD: "s3cr3t-console-pass",

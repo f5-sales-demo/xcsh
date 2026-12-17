@@ -47,8 +47,8 @@ describe("Plugin command scope parsing", () => {
 				id: "06c5c435-16af-4032-a4d4-7b1082739346",
 				apiUrl: "https://example.console.ves.volterra.io",
 				apiToken: "test-token-do-not-print",
-				defaultNamespace: "system",
-				version: 3,
+				version: 4,
+				kind: "connection",
 				metadata: { createdAt: "2026-09-25T00:00:00.000Z" },
 			}),
 		);
@@ -57,7 +57,7 @@ describe("Plugin command scope parsing", () => {
 		delete env.XCSH_API_TOKEN;
 		delete env.XCSH_NAMESPACE;
 		try {
-			const result = await $`${process.execPath} ${cli} plugin status --context example:system --json`
+			const result = await $`${process.execPath} ${cli} plugin status --context example --json`
 				.env(env)
 				.cwd(root)
 				.quiet()

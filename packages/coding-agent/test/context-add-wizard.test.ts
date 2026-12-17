@@ -86,7 +86,7 @@ describe("buildWizardContext", () => {
 		expect(ctx.name).toBe(BASE_STATE.name);
 		expect(ctx.apiUrl).toBe("https://example-corp.console.ves.volterra.io");
 		expect(ctx.apiToken).toBe("tok-abc-1234");
-		expect(ctx.defaultNamespace).toBe("system");
+		expect(ctx.defaultNamespace).toBe("default");
 		expect(ctx.env).toBeUndefined();
 		expect(ctx.sensitiveKeys).toBeUndefined();
 	});

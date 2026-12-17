@@ -16,9 +16,7 @@ export default class Context extends Command {
 	static flags = {
 		json: Flags.boolean({ description: "Emit structured JSON" }),
 		source: Flags.string({ options: ["local", "global"] }),
-		"managed-tenant": Flags.string({ description: "Immutable managed tenant ID for create" }),
 		url: Flags.string({ description: "Replacement HTTPS tenant endpoint" }),
-		namespace: Flags.string({ description: "Saved default namespace" }),
 		"token-stdin": Flags.boolean({ description: "Read a standard API token or dedicated SCIM token from stdin" }),
 		confirm: Flags.boolean({ description: "Required for deletion" }),
 		overwrite: Flags.boolean({ description: "Replace conflicting global contexts during import" }),
@@ -33,17 +31,13 @@ export default class Context extends Command {
 			throw new CliUsageError("Unknown context action. Run xcsh context --help.");
 		const source = flags.source as "local" | "global" | undefined;
 		if (action === "create" && (!args.target || args.value || flags.url || !flags["token-stdin"]))
-			throw new CliUsageError(
-				"Use context create URL --token-stdin [--namespace NAMESPACE] [--source local|global] [--managed-tenant ID]",
-			);
+			throw new CliUsageError("Use context create URL --token-stdin [--source local|global]");
 		if (action === "link" && (!args.target || args.value || source === "local"))
 			throw new CliUsageError("Use context link GLOBAL_SELECTOR.");
 		if (!["list", "import", "export"].includes(action) && !args.target)
 			throw new CliUsageError(`context ${action} requires a selector`);
-		if (flags["managed-tenant"] && action !== "create")
-			throw new CliUsageError("--managed-tenant applies to create.");
-		if (action === "edit" && !flags.url && !flags["token-stdin"] && flags.namespace === undefined)
-			throw new CliUsageError("context edit requires --url, --namespace or --token-stdin");
+		if (action === "edit" && !flags.url && !flags["token-stdin"])
+			throw new CliUsageError("context edit requires --url or --token-stdin");
 		if (action === "delete" && !flags.confirm) throw new CliUsageError("context delete requires --confirm");
 		if (action === "import" && !args.target) throw new CliUsageError("context import requires FILE or -");
 		const scimAction = args.value;
@@ -52,7 +46,6 @@ export default class Context extends Command {
 				(scimAction !== "set" && scimAction !== "validate" && scimAction !== "remove") ||
 				(flags["token-stdin"] ?? false) !== (scimAction === "set") ||
 				flags.url !== undefined ||
-				flags.namespace !== undefined ||
 				flags.confirm
 			)
 				throw new CliUsageError("Use context scim SELECTOR set --token-stdin, validate, or remove.");
@@ -100,7 +93,6 @@ export default class Context extends Command {
 				throw new CliUsageError("Token stdin must contain one non-empty line.");
 			await Settings.init({ cwd: getProjectDir(), inMemory: true });
 			const service = ContextService.init(getXCSHConfigDir());
-			service.prepareSavedProfiles();
 			const target =
 				args.target && !["create", "import", "list", "link"].includes(action)
 					? service.selectTarget(args.target, getProjectDir(), action === "export" ? "global" : source)
@@ -119,11 +111,9 @@ export default class Context extends Command {
 								action,
 								target,
 								globalSelector: action === "link" ? args.target : undefined,
-								managedTenantId: flags["managed-tenant"],
 								source,
 								apiUrl: action === "create" ? args.target : flags.url,
 								apiToken,
-								namespace: flags.namespace,
 								confirm: flags.confirm,
 								includeToken: flags["include-token"],
 								overwrite: flags.overwrite,

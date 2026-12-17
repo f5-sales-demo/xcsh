@@ -6,8 +6,6 @@ export interface DelegatedTenant {
 	readonly tenantId: string;
 }
 
-export const DIRECT_PROFILE_VERSION = 1;
-export const DELEGATED_PROFILE_VERSION = 2;
 export const MANAGED_TENANTS_PATH = "/api/web/namespaces/system/managed_tenants_by_user";
 const NAMESPACES_PATH = "/api/web/namespaces";
 const ROUTE_NAME = /^[a-z0-9](?:[-a-z0-9]{0,254}[a-z0-9])?$/;
@@ -147,4 +145,10 @@ export async function discoverManagedTenants(
 	} catch {
 		return { kind: "error", message: "Unable to load managed tenants. Retry the request." };
 	}
+}
+
+export async function hasDiscoverableManagedTenants(apiUrl: string, apiToken: string): Promise<true | undefined> {
+	const page = await discoverManagedTenants(apiUrl, apiToken, "", undefined, AbortSignal.timeout(5000));
+	if (page.kind === "error") throw new Error(page.message);
+	return page.kind === "available" && (page.tenants.length > 0 || page.next !== undefined) ? true : undefined;
 }

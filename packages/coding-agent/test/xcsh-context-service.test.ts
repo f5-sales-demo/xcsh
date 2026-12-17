@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { isContextId, Snowflake } from "@f5-sales-demo/pi-utils";
+import { Snowflake } from "@f5-sales-demo/pi-utils";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { ContextError, ContextService, type XCSHContext } from "../src/services/xcsh-context";
 import { fixtureContextId, saveContextFixture, savedContextFixture, writeContextFixture } from "./context-fixture";
@@ -19,7 +19,7 @@ const TEST_CONTEXT_ENV: XCSHContext = { ...TEST_CONTEXT_WITH_ENV, name: fixtureC
 const TEST_CONTEXT_INCOMPAT: XCSHContext = {
 	...TEST_CONTEXT_INCOMPATIBLE,
 	name: fixtureContextId(TEST_CONTEXT_INCOMPATIBLE.name),
-	version: 4,
+	version: 5,
 };
 
 const writeContext = writeContextFixture;
@@ -517,15 +517,19 @@ describe("ContextService", () => {
 			const file = service.targetPath({ name: first.name, source: "global" });
 			const stored = JSON.parse(fs.readFileSync(file, "utf8"));
 			expect(stored).toMatchObject({
-				...draft,
+				apiToken: draft.apiToken,
+				env: draft.env,
+				sensitiveKeys: draft.sensitiveKeys,
 				apiUrl: "https://new.console.ves.volterra.io",
 				id: first.name,
-				version: 3,
+				version: 4,
+				kind: "connection",
 			});
 			expect(stored).not.toHaveProperty("name");
+			expect(stored).not.toHaveProperty("defaultNamespace");
 			expect(Number.isNaN(Date.parse(stored.metadata.createdAt))).toBe(false);
 			expect(fs.statSync(file).mode & 0o777).toBe(0o600);
-			expect(() => service.selectTarget("new:ns1")).toThrow("Ambiguous");
+			expect(() => service.selectTarget("new")).toThrow("Ambiguous");
 		});
 	});
 
@@ -739,7 +743,7 @@ describe("ContextService", () => {
 			await service.loadActive();
 
 			const bashEnv = Settings.instance.get("bash.environment") as Record<string, string>;
-			expect(bashEnv.XCSH_NAMESPACE).toBe("correct-ns");
+			expect(bashEnv.XCSH_NAMESPACE).toBe("default");
 		});
 
 		it("contexts without env field work unchanged (backward compat)", async () => {
@@ -847,7 +851,7 @@ describe("ContextService", () => {
 					apiToken: "fake-token",
 					defaultNamespace: "same-namespace",
 					env: {
-						XCSH_NAMESPACE: "same-namespace",
+						XCSH_API_URL: "https://test.console.ves.volterra.io",
 						SAFE_KEY: "ok",
 					},
 				};
@@ -913,34 +917,17 @@ describe("ContextService", () => {
 	});
 
 	describe("schema version", () => {
-		it("migrates an active legacy profile before activating it", async () => {
-			fs.mkdirSync(xcshContextsDir, { recursive: true });
-			fs.writeFileSync(
-				path.join(xcshContextsDir, "legacy.json"),
-				JSON.stringify({
-					name: "legacy",
-					apiUrl: "https://example.console.ves.volterra.io",
-					apiToken: "synthetic",
-					defaultNamespace: "default",
-				}),
-			);
-			writeActiveContext(xcshConfigDir, "legacy");
+		it("rejects an earlier saved schema without rewriting it", async () => {
+			const target = { name: TEST_CONTEXT.name, source: "global" } as const;
 			const service = ContextService.init(xcshConfigDir);
-			const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json([]));
-			try {
-				const context = await service.loadActive(projectDir);
-				if (!context) throw new Error("The converted profile was not activated.");
-				expect(context).toMatchObject({ version: 3, apiToken: "synthetic", defaultNamespace: "default" });
-				expect(isContextId(context.name)).toBe(true);
-				expect(service.activeTarget).toEqual({ name: context.name, source: "global" });
-				expect(fs.readFileSync(path.join(xcshConfigDir, "active_context"), "utf8")).toBe(context.name);
-				expect(fs.existsSync(path.join(xcshContextsDir, "legacy.json"))).toBe(false);
-				const { choices } = service.inspectChoices(projectDir, ["global"]);
-				expect(choices).toHaveLength(1);
-				expect(choices[0]?.context?.name).toBe(context.name);
-			} finally {
-				fetchMock.mockRestore();
-			}
+			const file = service.targetPath(target, projectDir);
+			fs.mkdirSync(xcshContextsDir, { recursive: true });
+			const original = JSON.stringify({ id: target.name, version: 3, ...TEST_CONTEXT });
+			fs.writeFileSync(file, original);
+			writeActiveContext(xcshConfigDir, target.name);
+			expect(await service.loadActive(projectDir)).toBeNull();
+			expect(service.activeTarget).toBeNull();
+			expect(fs.readFileSync(file, "utf8")).toBe(original);
 		});
 	});
 
@@ -957,7 +944,7 @@ describe("ContextService", () => {
 			const service = ContextService.init(xcshConfigDir);
 			await service.listContexts();
 			await expect(service.setEnvVars(TEST_CONTEXT.name, { XCSH_NAMESPACE: "my-ns" })).rejects.toThrow(
-				/Use \/context namespace/,
+				/Use \/namespace/,
 			);
 		});
 
@@ -1215,7 +1202,7 @@ describe("ContextService", () => {
 			await expect(service.validateContextByName(fixtureContextId("nonexistent"))).rejects.toThrow(/not found/);
 		});
 
-		it("throws ContextError for incompatible schema version", async () => {
+		it("throws ContextError for a connection using an unsupported schema", async () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT_INCOMPAT);
 			const service = ContextService.init(xcshConfigDir);
 			await expect(service.validateContextByName(TEST_CONTEXT_INCOMPAT.name)).rejects.toThrow(/not found/);
@@ -1959,16 +1946,17 @@ describe("ContextService", () => {
 		});
 
 		it("overwrites conflicting contexts when overwrite: true", async () => {
-			writeContext(xcshContextsDir, { ...TEST_CONTEXT, defaultNamespace: "original-ns" });
+			writeContext(xcshContextsDir, { ...TEST_CONTEXT, apiToken: "original-fixture-key" });
 			const service = ContextService.init(xcshConfigDir);
 			await service.listContexts();
-			const bundle = makeBundle([{ ...TEST_CONTEXT, defaultNamespace: "imported-ns" }]);
+			const bundle = makeBundle([{ ...TEST_CONTEXT, apiToken: "imported-fixture-key" }]);
 
 			const result = await service.importContexts(bundle, { overwrite: true });
 			expect(result.imported).toEqual([TEST_CONTEXT.name]);
 			expect(result.overwritten).toEqual([TEST_CONTEXT.name]);
 			const onDisk = JSON.parse(fs.readFileSync(path.join(xcshContextsDir, `${TEST_CONTEXT.name}.json`), "utf-8"));
-			expect(onDisk.defaultNamespace).toBe("imported-ns");
+			expect(onDisk.apiToken).toBe("imported-fixture-key");
+			expect(onDisk).not.toHaveProperty("defaultNamespace");
 		});
 
 		it("rejects bundles with tokensMasked: true", async () => {
@@ -2041,14 +2029,14 @@ describe("ContextService", () => {
 			// status call reflects the new URL and namespace.
 			const status = service.getStatus();
 			expect(status.activeContextUrl).toBe("https://newtenant.console.ves.volterra.io");
-			expect(status.activeContextNamespace).toBe("new-ns");
+			expect(status.activeContextNamespace).toBe("default");
 
 			// Settings.bash.environment is refreshed too (the env-vars the
 			// subprocess would inherit).
 			const bashEnv = Settings.instance.get("bash.environment") as Record<string, string>;
 			expect(bashEnv.XCSH_API_URL).toBe("https://newtenant.console.ves.volterra.io");
 			expect(bashEnv.XCSH_API_TOKEN).toBe("new-token-value");
-			expect(bashEnv.XCSH_NAMESPACE).toBe("new-ns");
+			expect(bashEnv.XCSH_NAMESPACE).toBe("default");
 		});
 
 		it("does not re-activate when the overwrite does not touch the active context", async () => {

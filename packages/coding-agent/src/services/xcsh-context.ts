@@ -3,15 +3,16 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
 	ContextResolver,
-	getAgentDbPath,
 	getLocalXCSHActiveContextPath,
 	getProjectDir,
 	getXCSHConfigDir,
 	isContextId,
 	isPointerContext,
+	isSavedXcConnection,
 	logger,
 	newContextId,
-	SAVED_CONTEXT_VERSION,
+	SAVED_CONNECTION_VERSION,
+	type SavedXcConnection,
 	xcshContextPaths,
 } from "@f5-sales-demo/pi-utils";
 import {
@@ -29,8 +30,13 @@ import {
 	setContextExecutionDelegatedTenant,
 	setContextExecutionScimBinding,
 } from "./context-execution";
-import { legacyContextAliases, migrateStartupContexts, RESELECT_CONTEXT } from "./context-id-migration";
 import { contextEnvironment, isF5ContextEnvKey, resolveF5Environment } from "./effective-f5-config";
+import {
+	createTenantSessionBinding,
+	sameTenantSessionBinding,
+	type TenantSessionBinding,
+	type XcTenantScope,
+} from "./tenant-session-binding";
 import { XCSHApiClient } from "./xcsh-api-client";
 import {
 	type DelegatedTenant,
@@ -97,7 +103,7 @@ export function contextDirectoryLabel(unreadable: readonly ContextTarget["source
 	return unreadable[0] === "local" ? "project contexts" : "global contexts";
 }
 
-export const CURRENT_SCHEMA_VERSION = SAVED_CONTEXT_VERSION;
+export const CURRENT_SCHEMA_VERSION = SAVED_CONNECTION_VERSION;
 
 export const CURRENT_EXPORT_VERSION = 2;
 
@@ -124,6 +130,8 @@ export interface KnowledgeSource {
 }
 
 export interface XCSHContext {
+	kind?: "connection";
+	delegatedAccess?: true;
 	name: string;
 	apiUrl: string;
 	apiToken: string;
@@ -146,55 +154,61 @@ export interface XCSHContext {
 
 export { contextScope } from "./xcsh-env";
 
+export function contextProfileScope(context: XCSHContext): string {
+	return contextScope({ apiUrl: context.apiUrl });
+}
+
 export function contextSelector(context: XCSHContext): string {
-	return `${contextScope(context)}@${context.name}`;
+	return `${contextProfileScope(context)}@${context.name}`;
 }
 
 function contextMatchesSelector(context: XCSHContext, selector: string): boolean {
-	const suffix = selector.includes("@") ? `@${context.name}` : "";
-	return [contextScope(context), contextScope(context, "managed-first")].some(
-		scope => `${scope}${suffix}` === selector,
+	return (
+		selector === context.apiUrl || selector === contextProfileScope(context) || selector === contextSelector(context)
 	);
 }
 
-/** Use the shortest command selector that still identifies the selected profile. */
+/** Use the shortest command selector that still identifies the selected connection. */
 export function contextSelectionCommands({ choices, unreadable }: ContextChoiceListing) {
 	const counts = new Map<string, { local: number; global: number }>();
 	const available = choices.flatMap(({ context, target }) => {
 		if (!context) return [];
-		const scope = contextScope(context);
-		const legacyScope = contextScope(context, "managed-first");
-		const exact = `${scope}@${context.name}`;
-		const legacyExact = `${legacyScope}@${context.name}`;
-		for (const selector of new Set([scope, legacyScope, exact, legacyExact])) {
-			const count = counts.get(selector) ?? { local: 0, global: 0 };
-			count[target.source]++;
-			counts.set(selector, count);
-		}
-		return [{ context, target, scope, exact, legacyExact }];
+		const scope = contextProfileScope(context);
+		const count = counts.get(scope) ?? { local: 0, global: 0 };
+		count[target.source]++;
+		counts.set(scope, count);
+		return [{ context, target, scope }];
 	});
-	const sourceFlag = (selector: string, source: ContextTarget["source"]) => {
-		const count = counts.get(selector)!;
-		return (count.local && count.global) || unreadable.length ? ` --source ${source}` : "";
-	};
-	return available.map(({ context, target, scope, exact, legacyExact }) => {
-		const needsId = counts.get(scope)![target.source] > 1;
-		const exactValue = `${exact}${sourceFlag(exact, target.source)}`;
+	return available.map(({ context, target, scope }) => {
+		const count = counts.get(scope)!;
+		const source = (count.local && count.global) || unreadable.length ? ` --source ${target.source}` : "";
+		const needsId = count[target.source] > 1;
+		const exactValue = `${contextSelector(context)}${source}`;
 		return {
 			context,
 			target,
 			scope,
-			value: needsId ? exactValue : `${scope}${sourceFlag(scope, target.source)}`,
+			value: needsId ? exactValue : `${scope}${source}`,
 			exactValue,
-			legacyExactValue: `${legacyExact}${sourceFlag(legacyExact, target.source)}`,
 			needsId,
 		};
 	});
 }
 
-function savedProfile(context: XCSHContext) {
-	const { name: id, ...fields } = context;
-	return { ...fields, id, version: CURRENT_SCHEMA_VERSION };
+function savedProfile(context: XCSHContext): SavedXcConnection {
+	const { name: id, kind: _kind, delegatedTenant: _scope, defaultNamespace: _namespace, ...fields } = context;
+	return { ...fields, id, kind: "connection", version: SAVED_CONNECTION_VERSION };
+}
+
+function tenantScope(context: XCSHContext): XcTenantScope {
+	return context.delegatedTenant ? { kind: "managed", ...context.delegatedTenant } : { kind: "operating" };
+}
+
+interface RestoreContextOptions {
+	expectedOrigin?: string;
+	expectedBinding?: TenantSessionBinding;
+	scope?: XcTenantScope;
+	restore?: { namespace?: string | null };
 }
 
 export function contextRestoreIdentity(context: XCSHContext): string {
@@ -258,6 +272,7 @@ export interface TokenValidationResult {
 export type TokenHealth = "ok" | "expiring" | "expired";
 
 export interface ContextStatus {
+	activeContextBinding?: TenantSessionBinding;
 	activeContextName: string | null;
 	activeContextSelector?: string;
 	activeContextScope?: string;
@@ -350,8 +365,10 @@ export class ContextService {
 	#activeContext: XCSHContext | null = null;
 	#activeTarget: ContextTarget | null = null;
 	#activeContextCwd?: string;
+	#activeContextBinding?: TenantSessionBinding;
 	#activeScimBinding?: string;
 	#previousTarget: ContextTarget | null = null;
+	#previousScope?: XcTenantScope;
 	#authStatus: AuthStatus = "unknown";
 	#contextsCache: XCSHContext[] = [];
 	#contextsListed = false;
@@ -575,40 +592,17 @@ export class ContextService {
 		return this.#activeTarget ? { ...this.#activeTarget } : null;
 	}
 
-	/** Upgrade only the stores this launch may use, before looking up a saved selection. */
-	prepareSavedProfiles(cwd = getProjectDir(), db = getAgentDbPath()): void {
-		try {
-			migrateStartupContexts(this.#configDir, db, cwd);
-		} catch {
-			throw new ContextError(
-				"Could not upgrade saved profiles. Finish any offline conversion and check store permissions, then reopen xcsh.",
-			);
-		}
-	}
-
 	restoreSavedTarget(
-		binding: { name: string; source?: ContextTarget["source"]; origin?: string; tenant?: string },
+		binding: { name: string; source?: ContextTarget["source"]; owner?: TenantSessionBinding; route?: string },
 		cwd: string,
-	): { target: ContextTarget; expectedOrigin?: string; expectedTenant?: string } {
-		const { name, source, origin, tenant } = binding;
+	): { target: ContextTarget } & RestoreContextOptions {
+		const { name, source, owner, route } = binding;
+		if (!owner) throw new ContextError("This session has no verified XC tenant binding.");
 		const target = { name, source: source ?? "global" } as const;
-		if (name === RESELECT_CONTEXT)
-			throw new ContextError("Saved profile selection is unavailable. Run /context to select a profile.");
-		if (isContextId(name) && fs.existsSync(this.targetPath(target, cwd)))
-			return { target, expectedOrigin: origin, expectedTenant: tenant };
-
-		const aliases = legacyContextAliases(this.#configDir, cwd, name).filter(
-			alias =>
-				(source === undefined || alias.source === source) &&
-				(origin
-					? alias.origin === origin
-					: tenant && !alias.origin.includes("#") && deriveTenantFromUrl(alias.origin) === tenant),
-		);
-		if (aliases.length === 1) {
-			const alias = aliases[0];
-			return { target: { name: alias.id, source: alias.source }, expectedOrigin: alias.origin };
-		}
-		throw new ContextError("Saved profile selection is unavailable. Run /context to select a profile.");
+		this.resolveTarget(target, cwd);
+		const managed = owner.tenant?.kind === "managed" && { routeName: route, tenantId: owner.tenant.tenantId };
+		const scope = isDelegatedTenant(managed) ? { kind: "managed" as const, ...managed } : undefined;
+		return { target, expectedBinding: owner, scope };
 	}
 
 	#resolver(): ContextResolver {
@@ -637,8 +631,11 @@ export class ContextService {
 		}
 		const context = this.#validateContextShape(resolved.context, target.name);
 		if (!context) throw new ContextError(`Context '${target.name}' (${target.source}) has invalid configuration.`);
-		this.#assertCompatibleVersion(context);
-		return { context, file: resolved.credentialPath ?? resolved.sourcePath };
+		return {
+			context,
+			file: resolved.credentialPath ?? resolved.sourcePath,
+			profileId: resolved.profileId ?? target.name,
+		};
 	}
 
 	resolveTarget(target: ContextTarget, cwd = getProjectDir()): XCSHContext {
@@ -762,7 +759,7 @@ export class ContextService {
 				if (!isContextId(target.name)) {
 					choices.push({
 						target,
-						error: "Legacy profile could not be upgraded. Check the saved file and reopen xcsh.",
+						error: "Invalid connection filename. Create a connection with /context.",
 						file: path.join(dir, file),
 					});
 					continue;
@@ -811,7 +808,6 @@ export class ContextService {
 
 	/** Standalone authenticated commands honor an explicit saved selection. */
 	async activateSavedSelection(cwd = getProjectDir()): Promise<void> {
-		this.prepareSavedProfiles(cwd);
 		const local = this.readProjectActive(cwd);
 		const name = local ?? readContextSelection(this.activeContextPath);
 		if (name === null) return;
@@ -883,9 +879,8 @@ export class ContextService {
 		if (current !== expected)
 			throw new ContextError("Saved context changed. Reopen the editor to review the current values.");
 		if (context.name !== target.name) throw new ContextError("Saved profile ID cannot change.");
-		const previous = current === null ? {} : JSON.parse(current);
-		const { name: _discardedName, ...preserved } = previous;
-		const payload = { ...preserved, ...savedProfile({ ...context, apiUrl: normalizeApiUrl(context.apiUrl) }) };
+
+		const payload = savedProfile({ ...context, apiUrl: normalizeApiUrl(context.apiUrl) });
 		if (!this.#validateContextShape(payload, target.name)) throw new ContextError("Invalid context configuration.");
 		const previousScimBinding = current === null ? undefined : this.#inlineScimBinding(file, current);
 		fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -943,94 +938,20 @@ export class ContextService {
 		return null;
 	}
 
-	async loadActive(cwd?: string): Promise<XCSHContext | null> {
-		this.prepareSavedProfiles(cwd);
-		const local = cwd ? this.readProjectActive(cwd) : null;
-		if ((local ?? readContextSelection(this.activeContextPath)) === RESELECT_CONTEXT) {
-			this.clearRestoredContext(true);
-			return null;
-		}
-		// FR-201: Check for project-local context in .xcsh/contexts/
-		if (cwd) {
-			const resolver = this.#resolver();
-			const localResult = await resolver.resolve(cwd);
-			if (localResult && localResult.source === "local") {
-				const localContext = this.#validateContextShape(
-					localResult.context,
-					path.basename(localResult.sourcePath, ".json"),
-				);
-				// Gate: incompatible schema version or unverified delegated binding
-				let versionOk = true;
-				try {
-					if (!localContext) throw new ContextError("Invalid local context.");
-					this.#assertCompatibleVersion(localContext);
-					await this.#verifyDelegatedActivation(localContext);
-				} catch (err) {
-					versionOk = false;
-					logger.warn("xcsh: local context uses incompatible schema version, skipping", {
-						sourcePath: localResult.sourcePath,
-						error: String(err),
-					});
-					if (localResult.context.delegatedTenant !== undefined) return null;
-					// Fall through to global resolution below for a direct profile.
-				}
-				if (versionOk && localContext) {
-					this.#activeContext = localContext;
-					this.#activeContextSelector = contextSelector(localContext);
-					this.#activeTarget = { name: path.basename(localResult.sourcePath, ".json"), source: "local" };
-					this.#activeContextCwd = cwd;
-					localContext.name = this.#activeTarget.name;
-					this.#refreshApiClient(localContext);
-					this.#applyToSettings(localContext, true);
-					logger.debug("xcsh: using project context", { scope: contextScope(localContext) });
-					// Run git-tracking safety check asynchronously
-					resolver
-						.checkGitTracking(localResult.sourcePath)
-						.then(tracked => {
-							if (tracked) {
-								logger.warn(
-									`WARNING: ${localResult.sourcePath} is tracked by git! ` +
-										`This file may contain credentials. Run: git rm --cached ${localResult.sourcePath}`,
-								);
-							}
-						})
-						.catch(() => {});
-					return localContext;
-				}
-			}
-		}
-		if (local !== null) {
-			this.clearRestoredContext(true);
-			return null;
-		}
-
-		// Check if config dir exists
-		if (!fs.existsSync(this.#configDir)) {
-			return null;
-		}
-
-		// Seed the context cache so `/context activate <tab>` has data at startup.
-		// listContexts is declared async but its body uses fs.readdirSync /
-		// readFileSync — the cost is proportional to the number of context files.
-		// For typical N ≤ 10 on local disk this is sub-millisecond; contexts are
-		// small JSON files. A future refactor to fs.promises + truly async I/O
-		// would let startup proceed in parallel with the reads, but the current
-		// sync form keeps createContext/deleteContext race-free with no coordination.
+	async loadActive(cwd = getProjectDir()): Promise<XCSHContext | null> {
 		await this.listContexts();
-
-		const contextName = this.#readActiveContextName();
-		// Session-scoped: no auto-activate of a lone context. Without an explicit
-		// active_context pointer there is no global default to load.
-		if (!contextName) return null;
-
+		const local = this.readProjectActive(cwd);
+		const name = local ?? this.#readActiveContextName();
+		if (!name) return null;
+		const target = { name, source: local === null ? "global" : "local" } as const;
 		try {
-			return await this.activate({ name: contextName, source: "global" }, undefined, cwd);
-		} catch (error) {
-			const saved = this.#contextsCache.find(context => context.name === contextName);
-			logger.warn(
-				"xcsh: saved context could not be restored",
-				saved ? { scope: contextScope(saved), error: String(error) } : undefined,
-			);
+			const context = await this.activate(target, undefined, cwd);
+			const file = this.#resolveSavedTarget(target, cwd).file;
+			if (local !== null && (await this.#resolver().checkGitTracking(file))) {
+				logger.warn("Saved XC credentials are tracked by Git", { file });
+			}
+			return context;
+		} catch {
 			this.clearRestoredContext(true);
 			return null;
 		}
@@ -1087,16 +1008,12 @@ export class ContextService {
 
 	async activate(
 		nameOrTarget: string | ContextTarget,
-		options?:
-			| { revision: string; beforeCommit: () => void }
-			| { expectedOrigin?: string; expectedTenant?: string; restore?: { namespace?: string | null } },
+		options?: { revision: string; beforeCommit: () => void } | RestoreContextOptions,
 		cwd = getProjectDir(),
 	): Promise<XCSHContext> {
 		const target: ContextTarget =
 			typeof nameOrTarget === "string" ? this.selectTarget(nameOrTarget, cwd) : nameOrTarget;
 		const name = target.name;
-		if (name === RESELECT_CONTEXT)
-			throw new ContextError("Saved profile selection is unavailable. Run /context to select a profile.");
 		// Self-heal: activate called before loadActive ever ran. Populate cache.
 		if (this.#contextsCache.length === 0) {
 			await this.listContexts();
@@ -1105,11 +1022,18 @@ export class ContextService {
 		this.#validateContextName(name);
 		const saved = this.#resolveSavedTarget(target, cwd);
 		let { context } = saved;
-		if (!context) {
-			throw new ContextError(`Context '${name}' not found. Run \`/context list\` to see available contexts.`, name);
+		const selection = options && !("revision" in options) ? options : undefined;
+		if (selection?.scope) {
+			const scope = selection.scope;
+			if (scope.kind === "managed" && (!context.delegatedAccess || !isDelegatedTenant(scope)))
+				throw new ContextError("Managed tenant selection requires a connection with Delegated Access.");
+			context = {
+				...context,
+				delegatedTenant:
+					scope.kind === "managed" ? { routeName: scope.routeName, tenantId: scope.tenantId } : undefined,
+			};
 		}
-
-		this.#assertCompatibleVersion(context);
+		const binding = createTenantSessionBinding(cwd, saved.profileId, context.apiUrl, tenantScope(context));
 
 		// Check the saved target before probing it, then repeat the guard at commit
 		// if the delegated identity required an asynchronous verification.
@@ -1118,36 +1042,39 @@ export class ContextService {
 			if (options.revision !== this.#activationRevision(context, saved.file)) {
 				throw new ContextError("Context selection changed during approval. Inspect and retry the selection.");
 			}
-		} else if (options) {
-			const matches = options.expectedOrigin
-				? contextRestoreIdentity(context) === options.expectedOrigin
-				: !options.restore ||
-					(!context.delegatedTenant &&
-						(!options.expectedTenant || deriveTenantFromUrl(context.apiUrl) === options.expectedTenant));
-			if (!matches)
-				throw new ContextError("Saved context now points to a different tenant. Select a profile explicitly.");
+		} else if (
+			selection?.expectedBinding
+				? !sameTenantSessionBinding(binding, selection.expectedBinding)
+				: selection?.expectedOrigin && binding.origin !== selection.expectedOrigin
+		) {
+			throw new ContextError("Saved connection no longer matches this tenant session. Select a connection.");
 		}
 
 		if (context.delegatedTenant) {
 			const epoch = this.#activationEpoch;
-			const revision = this.#activationRevision(context, saved.file);
+			const revision = this.#activationRevision(saved.context, saved.file);
 			await this.#verifyDelegatedActivation(context);
 			const latest = this.#resolveSavedTarget(target, cwd);
 			if (epoch !== this.#activationEpoch || this.#activationRevision(latest.context, latest.file) !== revision)
 				throw new ContextError("Context selection changed during verification. Inspect and retry the selection.");
 			if (options && "revision" in options) options.beforeCommit();
 		}
-		const restore = options && "restore" in options ? options.restore : undefined;
+		const restore = selection?.restore;
 		this.#activeContextSelector = contextSelector(context);
 		if (restore?.namespace !== undefined && restore.namespace !== null)
 			context = { ...context, defaultNamespace: restore.namespace };
-		if (this.#activeContext && (this.#activeContext.name !== name || this.#activeTarget?.source !== target.source)) {
-			this.#previousContextName = this.#activeContext.name;
-			this.#previousTarget = this.#activeTarget;
+		if (
+			this.#activeContext &&
+			(this.#activeContext.name !== name ||
+				this.#activeTarget?.source !== target.source ||
+				!sameTenantSessionBinding(binding, this.#activeContextBinding))
+		) {
+			this.#rememberPreviousContext();
 		}
 		this.#activeContext = context;
 		this.#activeTarget = target;
 		this.#activeContextCwd = cwd;
+		this.#activeContextBinding = binding;
 		this.#resetActivation();
 		this.#refreshApiClient(context);
 		this.#applyToSettings(context, true, Boolean(restore));
@@ -1158,15 +1085,13 @@ export class ContextService {
 	/** A failed selection requires explicit recovery before F5 credentials can be used. */
 	clearRestoredContext(selectionUnavailable = false): void {
 		if (!this.#activeContext && this.#requiresContextSelection === selectionUnavailable) return;
-		if (this.#activeContext) {
-			this.#previousContextName = this.#activeContext.name;
-			this.#previousTarget = this.#activeTarget;
-		}
+		this.#rememberPreviousContext();
 		this.#requiresContextSelection = selectionUnavailable;
 		this.#activeContext = null;
 		this.#activeContextSelector = undefined;
 		this.#activeTarget = null;
 		this.#activeContextCwd = undefined;
+		this.#activeContextBinding = undefined;
 		this.#apiClient = null;
 		this.#cacheClient = null;
 		this.#lastTokenHealth = "ok";
@@ -1185,13 +1110,20 @@ export class ContextService {
 		this.#rejectedEnvironmentCredentials = undefined;
 	}
 
+	#rememberPreviousContext(): void {
+		if (!this.#activeContext) return;
+		this.#previousContextName = this.#activeContext.name;
+		this.#previousTarget = this.#activeTarget;
+		this.#previousScope = tenantScope(this.#activeContext);
+	}
+
 	async activatePrevious(cwd = getProjectDir()): Promise<XCSHContext> {
 		if (!this.#previousContextName) {
 			throw new ContextError("No previous context. Switch contexts first with /context activate SELECTOR.");
 		}
 		return this.activate(
 			this.#previousTarget ?? { name: this.#previousContextName, source: "global" },
-			undefined,
+			this.#previousScope ? { scope: this.#previousScope } : undefined,
 			cwd,
 		);
 	}
@@ -1418,7 +1350,6 @@ export class ContextService {
 				const oldBinding = wasExisting ? this.#inlineScimBinding(filePath) : undefined;
 				const payload: XCSHContext = {
 					...context,
-					version: CURRENT_SCHEMA_VERSION,
 					metadata: context.metadata ?? { createdAt: new Date().toISOString() },
 				};
 				this.#atomicWrite(filePath, JSON.stringify(savedProfile(payload), null, 2));
@@ -1464,7 +1395,12 @@ export class ContextService {
 		// wrong token until the user restarts or re-activates manually.
 		const activeName = this.#activeContext?.name;
 		if (activeName && this.#activeTarget?.source !== "local" && overwritten.includes(activeName)) {
-			await this.activate({ name: activeName, source: "global" });
+			const scope = this.#activeContext && tenantScope(this.#activeContext);
+			await this.activate(
+				{ name: activeName, source: "global" },
+				scope ? { scope } : undefined,
+				this.#activeContextCwd,
+			);
 		}
 
 		return { imported, overwritten, skipped: [] };
@@ -1474,8 +1410,6 @@ export class ContextService {
 		this.#validateContextName(name);
 		const context = this.#readContext(name);
 		if (!context) throw new ContextError(`Context '${name}' not found.`, name);
-
-		this.#assertCompatibleVersion(context);
 
 		const reservedViolations = Object.keys(vars).filter(k => RESERVED_ENV_KEYS.has(k));
 		if (reservedViolations.length > 0) {
@@ -1506,9 +1440,9 @@ export class ContextService {
 		this.#retireScimBinding(previousScimBinding);
 		this.#contextsCache = this.#contextsCache.map(p => (p.name === name ? updated : p));
 
-		if (this.#activeContext?.name === name) {
-			this.#activeContext = updated;
-			this.#applyToSettings(updated);
+		if (this.#activeContext?.name === name && this.#activeTarget?.source === "global") {
+			this.#activeContext = { ...this.#activeContext, env: updated.env, sensitiveKeys: updated.sensitiveKeys };
+			this.#applyToSettings(this.#activeContext);
 		}
 		return { sensitive: newSensitive };
 	}
@@ -1518,8 +1452,6 @@ export class ContextService {
 		this.#validateContextName(name);
 		const context = this.#readContext(name);
 		if (!context) throw new ContextError(`Context '${name}' not found.`, name);
-
-		this.#assertCompatibleVersion(context);
 
 		const env = { ...(context.env ?? {}) };
 		const removed: string[] = [];
@@ -1546,9 +1478,9 @@ export class ContextService {
 		this.#retireScimBinding(previousScimBinding);
 		this.#contextsCache = this.#contextsCache.map(p => (p.name === name ? updated : p));
 
-		if (this.#activeContext?.name === name) {
-			this.#activeContext = updated;
-			this.#applyToSettings(updated);
+		if (this.#activeContext?.name === name && this.#activeTarget?.source === "global") {
+			this.#activeContext = { ...this.#activeContext, env: updated.env, sensitiveKeys: updated.sensitiveKeys };
+			this.#applyToSettings(this.#activeContext);
 		}
 		return { removed };
 	}
@@ -1660,7 +1592,6 @@ export class ContextService {
 		if (!context) {
 			throw new ContextError(`Context '${name}' not found.`, name);
 		}
-		this.#assertCompatibleVersion(context);
 		const { status, latencyMs, errorClass } = await this.validateToken({
 			apiUrl: context.apiUrl,
 			apiToken: context.apiToken,
@@ -1706,6 +1637,7 @@ export class ContextService {
 		const credentialSource = this.#activeContext ? "context" : url ? "environment" : "none";
 		const tenant = environment[XCSH_TENANT] || (url ? deriveTenantFromUrl(url) : null);
 		return {
+			activeContextBinding: this.#activeContextBinding,
 			activeContextName: this.#activeContext?.name ?? null,
 			activeContextSource: this.#activeTarget?.source ?? "global",
 			activationGeneration: this.#activationEpoch,
@@ -1762,7 +1694,7 @@ export class ContextService {
 		const context = this.#contextsCache.find(p => p.name === name);
 		if (!context) return null;
 		const version = context.version;
-		const incompatible = version !== undefined && version > CURRENT_SCHEMA_VERSION;
+		const incompatible = version !== undefined && version !== SAVED_CONNECTION_VERSION;
 		return {
 			apiUrl: context.apiUrl,
 			incompatible,
@@ -1827,15 +1759,6 @@ export class ContextService {
 		}
 	}
 
-	#assertCompatibleVersion(context: XCSHContext): void {
-		if (context.version !== undefined && context.version > CURRENT_SCHEMA_VERSION) {
-			throw new ContextError(
-				`Context '${context.name}' uses schema version ${context.version}, but this version of xcsh only supports version ${CURRENT_SCHEMA_VERSION}. Upgrade xcsh to use this context, or run \`/context create\` to create a new one.`,
-				context.name,
-			);
-		}
-	}
-
 	#readActiveContextName(): string | null {
 		try {
 			if (!fs.existsSync(this.activeContextPath)) return null;
@@ -1870,7 +1793,7 @@ export class ContextService {
 			return null;
 		}
 		const parsed = obj as Record<string, unknown>;
-		if (parsed.version !== CURRENT_SCHEMA_VERSION || parsed.id !== canonicalName) return null;
+		if (parsed.id !== canonicalName || !isSavedXcConnection(parsed)) return null;
 
 		if (
 			!parsed.apiUrl ||
@@ -1881,21 +1804,7 @@ export class ContextService {
 			logger.warn("xcsh context missing or invalid required fields", { name: canonicalName });
 			return null;
 		}
-		if (parsed.defaultNamespace && typeof parsed.defaultNamespace !== "string") {
-			logger.warn("xcsh context has non-string defaultNamespace", { name: canonicalName });
-			return null;
-		}
-
-		let delegatedTenant: DelegatedTenant | undefined;
-		if (parsed.delegatedTenant !== undefined) {
-			if (!isDelegatedTenant(parsed.delegatedTenant) || parsed.version !== CURRENT_SCHEMA_VERSION) return null;
-			delegatedTenant = { routeName: parsed.delegatedTenant.routeName, tenantId: parsed.delegatedTenant.tenantId };
-			try {
-				delegatedApiBase(parsed.apiUrl, delegatedTenant);
-			} catch {
-				return null;
-			}
-		}
+		if (!httpsOrigin(parsed.apiUrl)) return null;
 
 		let env: Record<string, string> | undefined;
 		if (parsed.env && typeof parsed.env === "object" && !Array.isArray(parsed.env)) {
@@ -1968,10 +1877,11 @@ export class ContextService {
 
 		return {
 			name: canonicalName,
+			kind: "connection",
+			...(parsed.delegatedAccess === true ? { delegatedAccess: true as const } : {}),
 			apiUrl: parsed.apiUrl,
 			apiToken: parsed.apiToken,
-			defaultNamespace: typeof parsed.defaultNamespace === "string" ? parsed.defaultNamespace : "default",
-			...(delegatedTenant ? { delegatedTenant } : {}),
+			defaultNamespace: "default",
 			env,
 			sensitiveKeys,
 			knowledgeSources,
