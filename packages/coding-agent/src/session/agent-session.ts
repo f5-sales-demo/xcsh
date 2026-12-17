@@ -4094,7 +4094,17 @@ export class AgentSession {
 	 * @throws Error if streaming and no streamingBehavior specified
 	 * @throws Error if no model selected or no API key available (when not streaming)
 	 */
+	async #assertTenantWorkspaceContext(): Promise<void> {
+		const workspace = this.sessionManager.tenantWorkspace;
+		if (!workspace) return;
+		const { ContextService } = await import("../services/xcsh-context");
+		if (!sameTenantSessionBinding(workspace.binding, ContextService.instance.getStatus().activeContextBinding)) {
+			throw new Error("The selected XC context does not own this tenant session.");
+		}
+	}
+
 	async prompt(text: string, options?: PromptOptions): Promise<void> {
+		await this.#assertTenantWorkspaceContext();
 		if (!this.#planModeState?.enabled) return this.#submitPrompt(text, options);
 		this.#pendingPlanInputs++;
 		try {

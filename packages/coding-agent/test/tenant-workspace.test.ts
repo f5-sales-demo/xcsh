@@ -273,6 +273,8 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 			await expect(read.execute("stale", { path: "inside.txt" })).rejects.toThrow(
 				"does not own this tenant session",
 			);
+			await expect(agent.prompt("Check the old tenant")).rejects.toThrow("does not own this tenant session");
+			expect(requests).toHaveLength(1);
 		} finally {
 			await agent?.dispose();
 			auth.close();
