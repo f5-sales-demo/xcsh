@@ -300,7 +300,7 @@ function advisoryMapsSignature(text: string, id: string, signature: string, link
 		);
 }
 
-function recordEvidence(criteria: CveCriteria, authority?: JsonObject) {
+function recordEvidence(criteria: CveCriteria, authority?: JsonObject, record?: unknown) {
 	const title = String(authority?.title ?? "");
 	const descriptions = array(authority?.descriptions)
 		.map(d => String(object(d).value ?? ""))
@@ -314,7 +314,11 @@ function recordEvidence(criteria: CveCriteria, authority?: JsonObject) {
 			(alias.test(`${title} ${descriptions}`) ||
 				array(authority?.references).some(ref => alias.test(String(object(ref).name ?? "")))),
 	);
-	const text = `${title} ${descriptions}`;
+	const published = new Date(String(object(object(record).cveMetadata).datePublished ?? ""));
+	const publicationTerms = Number.isNaN(published.getTime())
+		? ""
+		: published.toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+	const text = `${title} ${descriptions} ${publicationTerms}`;
 	let score = named ? 90 : includesWords(text, terms) ? 40 : 0;
 	let reason = named ? `CVE record names “${term}”` : score ? "CVE description matches the search terms" : "";
 	const matchedVersions = new Set<string>();
@@ -521,13 +525,22 @@ export async function researchSignatures(query: string, sources: ResearchSources
 
 	const aliasDisclosures = (id: string) => discoveries.flatMap(entry => entry?.[id] ?? []);
 	const citedAlias = (item: Lead) => item.index || aliasDisclosures(item.id).length > 0;
-	const rank = (item: Lead) =>
-		(citedAlias(item) ? 200 : 0) +
-		recordEvidence(criteria, publishedCna(item.keywordRecord, item.id)).score +
-		(nvd?.records.has(item.id) ? 30 : 0) +
-		(item.catalog ? 20 : 0) +
-		(item.web ? 10 : 0);
-	const ranked = [...leads.values()].sort((a, b) => rank(b) - rank(a));
+	const rank = new Map<string, number>();
+	for (const item of leads.values()) {
+		const metadata = nvd?.records.get(item.id);
+		const record = item.keywordRecord;
+		const structured = structuredEvidence(item.id, criteria, record, metadata, kev);
+		rank.set(
+			item.id,
+			(citedAlias(item) ? 300 : 0) +
+				recordEvidence(criteria, publishedCna(record, item.id), record).score +
+				structured.findings.length * 15 +
+				(metadata ? 30 : 0) +
+				(item.catalog ? 20 : 0) +
+				(item.web ? 10 : 0),
+		);
+	}
+	const ranked = [...leads.values()].sort((a, b) => rank.get(b.id)! - rank.get(a.id)!);
 	const limit = exact ? ranked.length : verificationLimit;
 	if (ranked.length > limit)
 		notes.push(`Discovery capped at ${limit} of ${ranked.length} candidate IDs. Results are partial.`);
@@ -543,7 +556,7 @@ export async function researchSignatures(query: string, sources: ResearchSources
 				signal?.throwIfAborted();
 			}
 			const authority = publishedCna(record, item.id);
-			const evidence = recordEvidence(criteria, authority);
+			const evidence = recordEvidence(criteria, authority, record);
 			const structured = structuredEvidence(item.id, criteria, record, nvd?.records.get(item.id), kev);
 			const refs = array(authority?.references).map(object);
 			const refUrls = new Set(refs.map(ref => publicLink(ref.url)).filter((url): url is string => Boolean(url)));
@@ -623,7 +636,7 @@ export async function researchSignatures(query: string, sources: ResearchSources
 					findings,
 					matched,
 				} satisfies Candidate,
-				score: Number(matched) * 1000 + rank(item) + evidence.score + Number(explicit.length > 0),
+				score: Number(matched) * 1000 + rank.get(item.id)! + evidence.score + Number(explicit.length > 0),
 			};
 		},
 		signal,

@@ -407,7 +407,7 @@ test("apply every structured criterion with its own source", async () => {
 	]);
 	expect(result.candidates[1]?.findings).toContain("Criterion unresolved: CVSS");
 	expect(cveCriteria("critical PHP CVEs published in October 2026")).toMatchObject({
-		term: "PHP",
+		products: { product: "PHP" },
 		published: { start: "2026-10-01", end: "2026-10-31" },
 		cvss: { severity: "CRITICAL" },
 	});
