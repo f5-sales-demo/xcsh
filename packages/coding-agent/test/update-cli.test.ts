@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { renderCommandHelp } from "@f5-sales-demo/pi-utils/cli";
+import { commands } from "../src/cli/built-in-commands";
 import { getBrewUpgradeCommand } from "../src/cli/update-cli";
 import SelfUpdate from "../src/commands/self-update";
 import Update, { parseUpdateInvocation } from "../src/commands/update";
@@ -25,10 +26,11 @@ function processOutput(result: ReturnType<typeof Bun.spawnSync>): { stdout: stri
 }
 
 describe("update command boundary", () => {
-	it("exposes self-update as the sole executable-update command", () => {
-		const cliSource = fs.readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
-		expect(cliSource).toContain('name: "self-update"');
-		expect(fs.existsSync(new URL("../src/commands/self-update.ts", import.meta.url))).toBe(true);
+	it("registers executable and resource updates as separate commands", async () => {
+		const selfUpdate = commands.find(command => command.name === "self-update");
+		const resourceUpdate = commands.find(command => command.name === "update");
+		expect(await selfUpdate?.load()).toBe(SelfUpdate);
+		expect(await resourceUpdate?.load()).toBe(Update);
 	});
 
 	it.each([
