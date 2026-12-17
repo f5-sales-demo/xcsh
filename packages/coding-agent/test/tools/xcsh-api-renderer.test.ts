@@ -374,7 +374,9 @@ describe.each([76, 150])("XC API display at %i columns", width => {
 					limit: 3,
 					search_after: false,
 					scroll_id: "private-cursor",
+					query: '{vh_name="catalog"}',
 				}),
+				contextScope: "test:demo",
 				scope: { tenant: "test", namespaces: [], tenantWide: true },
 			},
 		);
@@ -384,7 +386,8 @@ describe.each([76, 150])("XC API display at %i columns", width => {
 			"checkout",
 			"Returned: 3",
 			"Matching: 9007199254740993",
-			"Namespace demo",
+			"Tenant test · Namespace demo",
+			'vh_name="catalog"',
 			"Query completed",
 			"Continuation available",
 			"1 unreadable",
@@ -393,10 +396,90 @@ describe.each([76, 150])("XC API display at %i columns", width => {
 		]) {
 			expect(card).toContain(value);
 		}
-		for (const value of ["Created", "Tenant-wide", "private-", "malformed private data"])
+		expect(card.match(/Tenant test · Namespace demo/g)).toHaveLength(1);
+		for (const value of ["Context test:demo", "Created", "Tenant-wide", "private-", "malformed private data"])
 			expect(card).not.toContain(value);
 		expect(card).not.toContain("No aggregation buckets returned");
 		expect(card.includes("search_after: false")).toBe(expanded);
+	});
+
+	it.each([false, true])("omits the matching encoded batch context (expanded=%s)", async expanded => {
+		const path = `${configPath}/http_loadbalancers`;
+		const result = apiResult(
+			path,
+			{},
+			{
+				contextScope: "example%2Btenant:demo",
+				scope: { tenant: "example+tenant", namespaces: ["demo"], tenantWide: false },
+				batchSize: 1,
+				batchSuccessCount: 1,
+				batchTotalItems: 1,
+				batchOutcomes: [{ path, status: 200, counts: { confirmed: 1, external: 0, unknown: 0 } }],
+			},
+		);
+		const card = await render(result, expanded);
+		expect(card.match(/Tenant example\+tenant · Namespace demo/g)).toHaveLength(1);
+		expect(card).not.toContain("Context ");
+		expect(card).toContain("http_loadbalancers · HTTP 200 · 1 confirmed");
+		expect(card.includes("Request paths")).toBe(expanded);
+	});
+
+	it.each([false, true])("keeps distinct context and saved labels (expanded=%s)", async expanded => {
+		const path = `${configPath}/http_loadbalancers`;
+		const scope = { tenant: "example", namespaces: ["demo"], tenantWide: false };
+		for (const contextScope of ["example:default", "operator:example:demo", "another:demo", "example:demo-extra"]) {
+			const card = await render(apiResult(path, { items: [] }, { scope, contextScope }), expanded);
+			expect(card).toContain("Tenant example · Namespace demo");
+			expect(card).toContain(`Context ${contextScope}`);
+		}
+		const saved = await render(apiResult(path, { items: [] }, { scope, contextName: "Example lab" }), expanded);
+		expect(saved).toContain("Context Example lab");
+		const matchingSaved = await render(
+			apiResult(path, { items: [] }, { scope, contextName: "example:demo" }),
+			expanded,
+		);
+		expect(matchingSaved).not.toContain("Context ");
+		const unscopedSaved = await render(apiResult(path, { items: [] }, { contextName: "example:demo" }), expanded);
+		expect(unscopedSaved).toContain("Tenant unavailable · Namespace demo");
+		expect(unscopedSaved).toContain("Context example:demo");
+	});
+
+	it.each([false, true])("keeps context for broader and incomplete request scopes (expanded=%s)", async expanded => {
+		const contextScope = "example:demo";
+		const tenantWide = await render(
+			apiResult(
+				"/api/data/namespaces/system/app_security/all_ns_events",
+				{ events: [] },
+				{
+					method: "POST",
+					contextScope,
+					scope: { tenant: "example", namespaces: ["demo"], tenantWide: false },
+				},
+			),
+			expanded,
+		);
+		expect(tenantWide).toContain("Tenant example · Tenant-wide");
+		expect(tenantWide).toContain("Context example:demo");
+		for (const scope of [
+			{ tenant: "example", namespaces: ["demo", "other"], tenantWide: false },
+			{ tenant: "example", namespaces: ["demo"], tenantWide: true },
+			{ tenant: "example", namespaces: [], tenantWide: false },
+		]) {
+			const batch = await render(
+				apiResult(
+					configPath,
+					{},
+					{
+						contextScope,
+						scope,
+						batchSize: 2,
+						batchSuccessCount: 2,
+					},
+				),
+				expanded,
+			);
+			expect(batch).toContain("Context example:demo");
+		}
 	});
 
 	it.each([false, true])(
