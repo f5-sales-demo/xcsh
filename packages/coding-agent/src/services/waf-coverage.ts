@@ -47,6 +47,7 @@ export interface CoverageReport {
 	rows: CoverageRow[];
 	warnings: string[];
 	collections?: string[];
+	inventoryTotal?: number;
 }
 
 export function configPath(ns: string, kind: string, name?: string): string {
@@ -347,6 +348,7 @@ export async function prepareApplicationAssessment(
 	signal?: AbortSignal,
 	catalogVersion?: string,
 	scope?: CoverageScope,
+	application?: string,
 ) {
 	if (!ns) throw Error("Select a default namespace before checking coverage.");
 	const warnings: string[] = [];
@@ -414,6 +416,21 @@ export async function prepareApplicationAssessment(
 			warnings.push(`${kind} inventory incomplete: ${failure(err)}`);
 		}
 	}
+
+	const selected = [...applications.values()].filter(
+		app => !application || app.name === application || `${app.kind}/${app.name}` === application,
+	);
+	if (application && selected.length > 1)
+		warnings.push(
+			`Application name is ambiguous. Specify ${selected.map(app => `${app.kind}/${app.name}`).join(" or ")}.`,
+		);
+	if (application && !selected.length)
+		warnings.push(
+			warnings.some(warning => /inventory.*incomplete/i.test(warning))
+				? "Application could not be resolved because the inventory is incomplete."
+				: "Application not found in the visible inventory.",
+		);
+	const targets = application && selected.length !== 1 ? [] : selected;
 
 	return async (signatures: Signature[]): Promise<CoverageReport> => {
 		const assess = async (app: Application): Promise<CoverageRow | undefined> => {
@@ -582,9 +599,14 @@ export async function prepareApplicationAssessment(
 				routes,
 			};
 		};
-		const { results } = await mapWithConcurrencyLimit([...applications.values()], 4, assess, signal);
+		const { results } = await mapWithConcurrencyLimit(targets, 4, assess, signal);
 		signal?.throwIfAborted();
-		return { rows: results.filter((r): r is CoverageRow => r !== undefined), warnings, collections };
+		return {
+			rows: results.filter((r): r is CoverageRow => r !== undefined),
+			warnings,
+			collections,
+			inventoryTotal: applications.size,
+		};
 	};
 }
 
@@ -595,7 +617,8 @@ export async function assessApplications(
 	signal?: AbortSignal,
 	catalogVersion?: string,
 	scope?: CoverageScope,
+	application?: string,
 ) {
-	const assess = await prepareApplicationAssessment(ns, read, signal, catalogVersion, scope);
+	const assess = await prepareApplicationAssessment(ns, read, signal, catalogVersion, scope, application);
 	return assess(signatures);
 }

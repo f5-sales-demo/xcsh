@@ -1,6 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
+import { cveCriteria, describeCriteria } from "../src/services/waf-cve-criteria";
 import { researchSignatures } from "../src/services/waf-research";
-import { parseSignatureIntent, SignatureCatalog } from "../src/services/waf-signatures";
+import { parseSignatureIntent, publicVulnerabilityQuery, SignatureCatalog } from "../src/services/waf-signatures";
 import type { ToolSession } from "../src/tools";
 import { signatureView, WafSignaturesTool } from "../src/tools/waf-signatures";
 
@@ -56,6 +57,7 @@ test("correlate explicit, advisory and text evidence independently of descriptio
 		}),
 		keyword: async () => ({ total: 1, records: [published(id, "River Server vulnerability")] }),
 		record: async cve => published(cve, "River Server vulnerability"),
+		advisory: async () => `${id}: Signature ID 200000002. ${other}: Signature ID 200000002.`,
 	});
 	expect(result.candidates.map(c => c.id).sort()).toEqual([id, other]);
 	const first = result.candidates.find(c => c.id === id)!;
@@ -234,6 +236,7 @@ test("a cited F5 advisory can identify a signature absent from the explicit CVE 
 			citations: [{ url: advisory, title: "River Server advisory", citedText: `${other}: Signature ID 200000003.` }],
 		}),
 		record: async cve => published(cve, "River Server"),
+		advisory: async () => `${other}: Signature ID 200000003.`,
 	});
 	expect(result.candidates.find(c => c.id === other)?.associations).toContainEqual(
 		expect.objectContaining({
@@ -311,6 +314,198 @@ test("evaluates Apache's family advisories and keeps Log4Shell and scoped follow
 		expect((await tool.execute("followup", followup)).details?.coverage?.collections).toEqual(["http_loadbalancers"]);
 		namespace = "another";
 		await expect(tool.execute("other-context", followup)).rejects.toThrow("Which CVE");
+	} finally {
+		mock.mockRestore();
+	}
+});
+
+test("parse standalone research, named protection and compound catalog filters", async () => {
+	const name = "demo-http-lb";
+	for (const input of [
+		`Is this ${name} load balancer protected against php2shell CVE vulnerabilities?`,
+		`Does ${name} cover PHP2Shell?`,
+		`Can the WAF on ${name} detect PHP2Shell?`,
+	])
+		expect(parseSignatureIntent(input)).toMatchObject({ application: name, coverage: true, scope: "load-balancers" });
+	expect(parseSignatureIntent("Which CVEs are called PHP2Shell?")).toMatchObject({ query: "PHP2Shell" });
+	const compare = parseSignatureIntent(
+		`Compare Apache HTTP Server 2.4.49 and 2.4.50 for path-traversal CVEs and WAF coverage on ${name}.`,
+	)!;
+	expect(compare).toMatchObject({ application: name, coverage: true });
+	expect(cveCriteria(compare.query)).toMatchObject({
+		term: "Apache HTTP Server path-traversal",
+		versions: ["2.4.49", "2.4.50"],
+	});
+	expect(parseSignatureIntent("What about 2.4.50?")).toMatchObject({ query: "2.4.50", previous: true });
+	expect(parseSignatureIntent("What about the whole Log4j family?")).toMatchObject({ query: "Log4j", previous: true });
+	const filter = parseSignatureIntent("Show High-accuracy, Medium-risk F5 signatures for SQL injection.")!;
+	const catalog = await new SignatureCatalog().refresh("test", async () => ({
+		version: "1",
+		attack_signatures: [
+			{ id: "1", name: "Match", accuracy: "High", risk: "Medium", attack_type: "SQL Injection" },
+			{ id: "2", name: "Wrong risk", accuracy: "High", risk: "High", attack_type: "SQL Injection" },
+			{ id: "3", name: "Wrong attack type", accuracy: "High", risk: "Medium", attack_type: "Other" },
+		],
+	}));
+	expect(catalog.find(filter.query).map(signature => signature.id)).toEqual(["1"]);
+});
+
+test("research both published PHP2Shell IDs with configured discovery and evidence-backed F5 associations", async () => {
+	const php = ["CVE-2026-109618", "CVE-2026-109619"];
+	const queries: string[] = [];
+	const result = await researchSignatures("PHP2Shell", {
+		catalog: new SignatureCatalog().refresh("test", async () => ({
+			version: "test-version",
+			attack_signatures: php.map((id, index) => ({ id: String(index), name: "PHP signature", references: [id] })),
+		})),
+		web: async query => {
+			queries.push(query);
+			return { sources: [] };
+		},
+		keyword: async () => ({ total: 0, records: [] }),
+		record: async cve => published(cve, "PHP"),
+	});
+	expect(queries).toEqual(["PHP2Shell"]);
+	expect(result.literal).toHaveLength(0);
+	expect(result.candidates.map(candidate => candidate.id)).toEqual(php);
+	expect(
+		result.candidates.every(
+			candidate => candidate.matched && candidate.associations[0]?.basis === "Explicit CVE reference",
+		),
+	).toBe(true);
+	expect(result.candidates.every(candidate => candidate.links.some(link => link.includes("wiz.io")))).toBe(true);
+	expect(result.clarify).toBe(false);
+});
+
+test("apply every structured criterion with its own source", async () => {
+	const query = "known-exploited CWE-22 CVEs with a CVSS v3.1 base score of at least 7.0";
+	const criteria = cveCriteria(query);
+	expect(describeCriteria(criteria)).toEqual(["CVSS v3.1 at least 7", "CWE-22", "CISA KEV"]);
+	const metrics = (baseScore: number) => ({
+		cvssMetricV31: [{ source: "nvd@nist.gov", cvssData: { version: "3.1", baseScore } }],
+	});
+	const weaknesses = [{ description: [{ value: "CWE-22" }] }];
+	const result = await researchSignatures(query, {
+		catalog: snapshot(),
+		web: async () => ({ sources: [] }),
+		keyword: async () => ({ total: 0, records: [] }),
+		record: async id => published(id, "River Server"),
+		nvd: async () => ({
+			records: new Map([
+				[id, { metrics: metrics(7.5), weaknesses }],
+				[other, { metrics: metrics(6.5), weaknesses }],
+			]),
+			total: 2,
+		}),
+		kev: async () => new Set([id, other]),
+	});
+	expect(result.candidates.filter(candidate => candidate.matched).map(candidate => candidate.id)).toEqual([id]);
+	expect(result.candidates[0]?.findings).toEqual([
+		"CWE-22 (NVD)",
+		"Listed in CISA KEV",
+		"CVSS v3.1 7.5 (nvd@nist.gov)",
+	]);
+	expect(result.candidates[1]?.findings).toContain("Criterion unresolved: CVSS");
+	expect(cveCriteria("critical PHP CVEs published in October 2026")).toMatchObject({
+		term: "PHP",
+		published: { start: "2026-10-01", end: "2026-10-31" },
+		cvss: { severity: "CRITICAL" },
+	});
+});
+
+test("bound discovery calls and keep tenant data out of public queries", async () => {
+	const queries: string[] = [];
+	const records: string[] = [];
+	const result = await researchSignatures("One or Two or Three or Four", {
+		catalog: snapshot(),
+		web: async query => {
+			queries.push(query);
+			return { sources: [], answer: Array.from({ length: 12 }, (_, index) => `CVE-2025-${4100 + index}`).join(" ") };
+		},
+		keyword: async () => ({ total: 0, records: [] }),
+		record: async id => {
+			records.push(id);
+			return published(id, "River Server");
+		},
+	});
+	expect(queries).toEqual(["One", "Two", "Three"]);
+	expect(records).toHaveLength(8);
+	expect(result.candidates.every(candidate => !candidate.matched)).toBe(true);
+	expect(result.notes.join(" ")).toContain("Results are partial");
+	expect(
+		publicVulnerabilityQuery("PHP2Shell private-listener private-ns training-tenant", [
+			"http_loadbalancers/private-listener",
+			"private-ns",
+			"training-tenant",
+		]),
+	).toBe("PHP2Shell");
+	expect(publicVulnerabilityQuery("PHP2Shell at https://private.example", [])).toBe("");
+	expect(publicVulnerabilityQuery("PHP2Shell Bearer synthetic-secret", [])).toBe("");
+});
+
+test("named coverage stays bound across resume and reports application ambiguity before reading policy", async () => {
+	const ns = "/api/config/namespaces/demo/";
+	const shop = "synthetic-app-lb";
+	const scope = { query: id, application: shop, scope: "load-balancers", coverage: true } as const;
+	const reads: string[] = [];
+	let namespace = "demo";
+	let duplicate = false;
+	let prior: unknown;
+	const handler = async (input: Parameters<typeof fetch>[0]) => {
+		const url = new URL(String(input));
+		if (url.host === "cveawg.mitre.org") return Response.json(published(id, "River Server"));
+		expect(url.host).toBe("xc.test");
+		reads.push(url.pathname);
+		if (url.pathname === "/api/waf/attack-signatures")
+			return Response.json({
+				version: "test",
+				attack_signatures: [{ id: "200000001", name: "River Server", references: [id] }],
+			});
+		if (url.pathname === `${ns}http_loadbalancers`)
+			return Response.json({ items: [{ name: shop }, { name: "other" }] });
+		if (url.pathname === `${ns}cdn_loadbalancers`) return Response.json({ items: duplicate ? [{ name: shop }] : [] });
+		if (url.pathname === `${ns}virtual_hosts`) return Response.json({ items: [] });
+		if (url.pathname === `${ns}http_loadbalancers/${shop}`) return Response.json({ spec: { disable_waf: {} } });
+		throw Error("Unexpected private read");
+	};
+	const mock = spyOn(globalThis, "fetch").mockImplementation(Object.assign(handler, { preconnect: fetch.preconnect }));
+	try {
+		const session = {
+			getSessionId: () => "resumable",
+			getSessionManager: () => ({
+				getBranch: () => [{ type: "custom_message", customType: "WAF signatures", details: prior }],
+			}),
+			settings: {
+				get: (key: string) =>
+					key === "bash.environment"
+						? { XCSH_API_URL: "https://xc.test", XCSH_API_TOKEN: "fixture", XCSH_NAMESPACE: namespace }
+						: key === "xcsh.contextAuthority"
+							? "context"
+							: undefined,
+			},
+		} as unknown as ToolSession;
+		const tool = new WafSignaturesTool(session);
+		const result = await tool.execute("first", {
+			...scope,
+			evidence: { requestId: "", start: "", end: "" },
+		});
+		await expect(
+			tool.execute("explicit", { ...scope, evidence: { requestId: "invalid", start: "", end: "" } }),
+		).rejects.toThrow("exact F5 request UUID");
+		prior = result.details;
+		expect(result.details?.coverage?.rows.map(row => row.name)).toEqual([shop]);
+		expect(reads).not.toContain(`${ns}http_loadbalancers/other`);
+		const resumed = await new WafSignaturesTool(session).execute("resume", { previous: true });
+		expect(resumed.details?.coverage?.scope?.application).toBe(shop);
+		namespace = "other";
+		await expect(new WafSignaturesTool(session).execute("changed", { previous: true })).rejects.toThrow("Which CVE");
+		namespace = "demo";
+		duplicate = true;
+		reads.length = 0;
+		const ambiguous = await new WafSignaturesTool(session).execute("ambiguous", scope);
+		expect(ambiguous.details?.coverage?.rows).toEqual([]);
+		expect(ambiguous.details?.notes.join(" ")).toContain("Application name is ambiguous");
+		expect(reads).not.toContain(`${ns}http_loadbalancers/${shop}`);
 	} finally {
 		mock.mockRestore();
 	}

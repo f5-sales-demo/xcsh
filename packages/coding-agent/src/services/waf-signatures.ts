@@ -28,6 +28,9 @@ export interface Signature {
 export const exactCve = /^CVE-\d{4}-\d{4,}$/i;
 const cveTokens = /\bCVE-\d{4}-\d{4,}\b/gi;
 
+const signatureField = /(?:^|\s)(name|description|risk|accuracy|attack[_ -]?type|systems?|references?):\s*/g;
+export const isSignatureFilter = /^(?:name|description|risk|accuracy|attack[_ -]?type|systems?|references?):/i;
+
 export class CatalogSnapshot {
 	readonly signatureCves = new Map<string, string[]>();
 	readonly byId = new Map<string, Signature>();
@@ -55,9 +58,10 @@ export class CatalogSnapshot {
 			};
 			this.byId.set(id, signature);
 			this.entries.push(signature);
-			const cves = JSON.stringify(raw).toUpperCase().match(cveTokens) ?? [];
-			this.signatureCves.set(id, [...new Set(cves)]);
-			for (const cve of new Set(cves)) {
+			const explicit = [signature.name, ...signature.references].join(" ").toUpperCase().match(cveTokens) ?? [];
+			const text = signature.description?.toUpperCase().match(cveTokens) ?? [];
+			this.signatureCves.set(id, [...new Set([...explicit, ...text])]);
+			for (const cve of new Set(explicit)) {
 				const group = this.byCve.get(cve) ?? [];
 				group.push(signature);
 				this.byCve.set(cve, group);
@@ -72,14 +76,39 @@ export class CatalogSnapshot {
 			const row = this.byId.get(q);
 			return row ? [row] : [];
 		}
-		const field = /^(name|risk|accuracy|attack[_ -]?type|systems?):\s*(.+)$/i.exec(q);
-		return this.entries.filter(s => {
-			if (!field)
-				return [s.name, s.attack_type, s.risk, s.accuracy, ...s.systems].some(v => v.toLowerCase().includes(q));
-			const [, key, needle] = field;
-			if (key === "risk" || key === "accuracy") return s[key].toLowerCase() === needle;
-			const values = key === "name" ? [s.name] : key?.startsWith("system") ? s.systems : [s.attack_type];
-			return values.some(v => v.toLowerCase().includes(needle!));
+		const fields = [...q.matchAll(signatureField)];
+		return this.entries.filter(signature => {
+			if (!fields.length) {
+				return [
+					signature.name,
+					signature.description ?? "",
+					signature.attack_type,
+					signature.risk,
+					signature.accuracy,
+					...signature.systems,
+					...signature.references,
+				].some(value => value.toLowerCase().includes(q));
+			}
+			return fields.every((field, index) => {
+				const key = field[1];
+				const value = q
+					.slice(field.index + field[0].length, fields[index + 1]?.index)
+					.trim()
+					.replace(/^["']|["']$/g, "");
+				if (!value) return false;
+				if (key === "risk" || key === "accuracy") return signature[key].toLowerCase() === value;
+				const values =
+					key === "name"
+						? [signature.name]
+						: key === "description"
+							? [signature.description ?? ""]
+							: key?.startsWith("system")
+								? signature.systems
+								: key?.startsWith("reference")
+									? signature.references
+									: [signature.attack_type];
+				return values.some(item => item.toLowerCase().replaceAll("_", " ").includes(value.replaceAll("_", " ")));
+			});
 		});
 	}
 }
@@ -121,9 +150,7 @@ export interface SignatureRequest {
 }
 
 export type CoverageScope = "http" | "cdn" | "load-balancers";
-export const log4ShellCve = "CVE-2021-44228";
 export const log4jFamily = /^(?:Apache\s+)?Log4j(?:\s*2)?$/i;
-export const log4ShellAlias = /^(?:Apache\s+)?Log4Shell$/i;
 
 export interface EvidenceRequest {
 	requestId: string;
@@ -196,7 +223,7 @@ export function parseSignatureCommand(args: string): SignatureRequest {
 		size,
 		coverage: action === "coverage",
 		...(scope && { scope }),
-		nickname: action === "coverage" && !query.includes(":"),
+		nickname: action === "coverage" && !isSignatureFilter.test(query),
 		application,
 		show: action === "show",
 	};
@@ -210,49 +237,82 @@ export function parseSignatureIntent(input: string): SignatureRequest | undefine
 		/\b(?:git|gpg|email|function|method|commit|cryptographic|digital) signatures?\b/i.test(text)
 	)
 		return;
-	const listener =
-		/\b(?:are|is)\s+(?:(?:the|my|our|this|these|all)\s+)*(?:(HTTP|CDN)\s+)?load[ -]balancers?\s+protected\b/i.exec(
-			text,
-		);
+	const followup = /^what about (.+)$/i.exec(text)?.[1];
+	if (followup && /^(?:v?\d+(?:\.\d+)+|(?:the )?(?:whole )?(?:apache )?log4j(?:\s*2)?(?: family)?)$/i.test(followup))
+		return {
+			query: followup.replace(/^(?:the )?(?:whole )?/i, "").replace(/ family$/i, ""),
+			previous: true,
+			nickname: true,
+		};
+
+	const resource = "([a-z0-9][a-z0-9_.-]*(?:/[a-z0-9][a-z0-9_.-]*)?)";
+	const named =
+		new RegExp(
+			`\\b(?:is|are)\\s+(?:(?:the|my|our|this|these)\\s+)*${resource}\\s+(?:(?:HTTP|CDN)\\s+)?load[ -]balancers?\\s+protected\\b`,
+			"i",
+		).exec(text) ??
+		new RegExp(`^does\\s+(?:the\\s+)?${resource}\\s+(?:cover|protect|detect|block)\\b`, "i").exec(text) ??
+		new RegExp(`\\b(?:waf|coverage)\\s+(?:on|for)\\s+(?:the\\s+)?${resource}(?=\\s|$)`, "i").exec(text);
+	const application =
+		named?.[1] && !/^(?:the|my|our|this|these|all|http|cdn|f5|xc|waf)$/i.test(named[1]) ? named[1] : undefined;
+	const listener = /\b(?:(HTTP|CDN)\s+)?load[ -]balancers?\s+protected\b/i.exec(text);
 	const scope: CoverageScope | undefined = listener
 		? listener[1]?.toLowerCase() === "http"
 			? "http"
 			: listener[1]?.toLowerCase() === "cdn"
 				? "cdn"
 				: "load-balancers"
-		: undefined;
+		: application && !application.includes("/")
+			? "load-balancers"
+			: undefined;
 	const coverage =
-		Boolean(listener) ||
+		Boolean(application || listener) ||
 		/\b(?:am I|are (?:we|my (?:apps|applications)|our (?:apps|applications))) protected\b|\b(?:my|our) (?:WAF|applications?|apps?) (?:protect|block)/i.test(
 			text,
 		);
 	const lookup =
-		/\b(?:is there|do (?:we|you|I) have|does (?:F5|XC|the WAF) have|find|look up|show|list|search for)\b.{0,60}\bsignatures?\b/i.test(
+		/^(?:which|is there|do (?:we|you|I) have|does (?:F5|XC|the WAF) have|find|look up|show|list|search for)\b.{0,80}\bsignatures?\b/i.test(
 			text,
 		);
-	if (!coverage && !lookup) return;
-	const ids = [...new Set(text.toUpperCase().match(cveTokens) ?? [])];
-	if (ids.length > 1) {
-		const query = ids.join(", ");
-		if (query.length <= 200) return { query, coverage, ...(scope ? { scope } : {}) };
-		return;
+	const publicLookup =
+		/^(?:which|what(?: is| are)?|find|look up|show|list|search for|compare)\b.*\bCVEs?\b/i.test(text) ||
+		exactCve.test(text);
+	if (!coverage && !lookup && !publicLookup) return;
+	const scoped = { ...(scope && { scope }), ...(application && { application }) };
+	const accuracy = /\b(low|medium|high)[ -]accuracy\b/i.exec(text)?.[1];
+	const risk = /\b(low|medium|high)[ -]risk\b/i.exec(text)?.[1];
+	if (lookup && (accuracy || risk)) {
+		const attack = /\bsignatures?\s+for\s+(.+)$/i.exec(text)?.[1];
+		const query = [accuracy && `accuracy:${accuracy}`, risk && `risk:${risk}`, attack && `attack_type:${attack}`]
+			.filter(Boolean)
+			.join(" ");
+		return { query, coverage, nickname: false, ...scoped };
 	}
-	const id = ids[0] ?? text.match(/\b\d{9}\b/)?.[0];
-	const scoped = scope ? { scope } : {};
-	if (id) return { query: id, coverage, ...scoped };
+
+	const ids = [...new Set(text.toUpperCase().match(cveTokens) ?? [])];
+	const id = ids.join(", ") || (lookup || coverage ? text.match(/\b\d{9}\b/)?.[0] : undefined);
+	if (id && id.length <= 200 && !/\b(?:CVSS|CWE[- ]\d+|KEV|published|known.exploited)\b/i.test(text))
+		return { query: id, coverage, ...(publicLookup && { nickname: true }), ...scoped };
 	if (
-		/^(?:am I protected|are we protected|is there a signature|(?:are|is) (?:(?:the|my|our|this|these|all) )*(?:(?:HTTP|CDN) )?load[ -]balancers? protected)(?: (?:against|for|from) (?:it|this|that))?$/i.test(
+		/^(?:am I protected|are we protected|is there a signature)(?: (?:against|for|from) (?:it|this|that))?$/i.test(
 			text,
-		)
+		) ||
+		(listener && /\bprotected(?: (?:against|for|from) (?:it|this|that))?$/i.test(text))
 	)
 		return { query: "", coverage, previous: true, ...scoped };
+
 	const prefix = coverage
-		? /\b(?:protected|protects?|blocks?)\s+(?:(?:against|from|for)\s+)?(.+)$/i
-		: /\bsignatures?\s+(?:available\s+)?(?:to\s+(?:block|detect|prevent)|for|against|about|called|named)\s+(.+)$/i;
-	const target = vulnerabilityDescription(text.match(prefix)?.[1] ?? "");
+		? /\b(?:protected|protects?|blocks?|detects?|covers?)\s+(?:(?:against|from|for)\s+)?(.+)$/i
+		: /\bsignatures?\s+(?:available\s+)?(?:to\s+(?:block|detect|prevent)|for|against|about|called|named|cover)\s+(.+)$/i;
+	const publicTerms =
+		/^which CVEs? (?:are |is )?(?:called|named|known as|concerns?) (.+)$/i.exec(text)?.[1] ??
+		text
+			.replace(/^(?:find|look up|show|list|search for|compare)\s+/i, "")
+			.replace(/^CVEs? for\s+/i, "")
+			.replace(/\s+and WAF coverage\s+(?:on|for)\s+.+$/i, "");
+	const target = vulnerabilityDescription(text.match(prefix)?.[1] ?? (publicLookup ? publicTerms : ""));
 	if (target) return { query: target, coverage, nickname: true, ...scoped };
-	if (coverage || /\bsignature\s+(?:for|against)\b/i.test(text)) return;
-	if (/\bsignatures?$/i.test(text)) return { query: "" };
+	if (!coverage && lookup && /\bsignatures?$/i.test(text)) return { query: "" };
 }
 
 export async function publishedRecord(id: string, signal?: AbortSignal): Promise<unknown> {
@@ -282,5 +342,27 @@ export function vulnerabilityDescription(input: string): string {
 		.replace(/(?:\s+(?:vuln?erabil(?:ity|ty|lity|tiy)|vuln|CVE|exploit|attack)s?)+$/i, "")
 		.replace(/^["'“]|["'”]$/g, "")
 		.trim();
-	return terms.length <= 200 && /^[\p{L}\p{N}][\p{L}\p{N} .,()_+'-]*$/u.test(terms) ? terms : "";
+	return terms.length <= 200 && /^[\p{L}\p{N}][\p{L}\p{N} .,()_+:>='-]*$/u.test(terms) ? terms : "";
+}
+
+/** Remove bound resource names before passing a query to any public provider. */
+export function publicVulnerabilityQuery(input: string, privateValues: (string | undefined)[]): string {
+	let query = input;
+	for (const value of privateValues) {
+		if (!value) continue;
+		for (const part of new Set([value, value.split("/").at(-1)!])) {
+			if (!part || /^CVE-\d{4}-\d{4,}$/i.test(part)) continue;
+			query = query.replace(
+				new RegExp(`(?<![\\p{L}\\p{N}_.-])${RegExp.escape(part)}(?![\\p{L}\\p{N}_.-])`, "giu"),
+				"",
+			);
+		}
+	}
+	if (
+		/https?:|\b(?:bearer\s+|(?:api[_ -]?key|authorization|password|token)\s*[:=])|\b(?:sk|eyJ)[-_][a-z0-9_-]{15,}|\b(?:\d{1,3}\.){3}\d{1,3}\b/i.test(
+			query,
+		)
+	)
+		return "";
+	return vulnerabilityDescription(query.replace(/\s+/g, " ").trim());
 }
