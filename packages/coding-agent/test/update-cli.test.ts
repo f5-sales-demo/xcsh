@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { renderCommandHelp } from "@f5-sales-demo/pi-utils/cli";
+import { findEntry, renderCommandHelp } from "@f5-sales-demo/pi-utils/cli";
 import { commands } from "../src/cli/built-in-commands";
 import { getBrewUpgradeCommand } from "../src/cli/update-cli";
 import SelfUpdate from "../src/commands/self-update";
@@ -26,11 +26,9 @@ function processOutput(result: ReturnType<typeof Bun.spawnSync>): { stdout: stri
 }
 
 describe("update command boundary", () => {
-	it("registers executable and resource updates as separate commands", async () => {
-		const selfUpdate = commands.find(command => command.name === "self-update");
-		const resourceUpdate = commands.find(command => command.name === "update");
-		expect(await selfUpdate?.load()).toBe(SelfUpdate);
-		expect(await resourceUpdate?.load()).toBe(Update);
+	it("registers separate executable and resource update commands", async () => {
+		expect(await findEntry(commands, "self-update")?.load()).toBe(SelfUpdate);
+		expect(await findEntry(commands, "update")?.load()).toBe(Update);
 	});
 
 	it.each([

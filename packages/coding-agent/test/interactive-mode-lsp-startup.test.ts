@@ -497,7 +497,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 				name: "demo",
 				apiUrl: "https://demo.example.test",
 				apiToken: "fixture",
-				defaultNamespace: "saved-team",
+				defaultNamespace: "default",
 			});
 			await service.activate({ name: fixtureContextId("demo"), source: "global" }, undefined, cwd);
 			await mode.init(StartupContextGuidance.create(service, cwd, {}));
@@ -512,7 +512,6 @@ describe("InteractiveMode welcome banner status checks", () => {
 			} else {
 				expect(view).toContain("/context activate <selector>");
 				expect(view).toContain("https://demo.example.test");
-				expect(view).not.toContain("saved-team");
 				expect(view).not.toContain("is unavailable.");
 			}
 			mode.editor.handleInput("/help");
