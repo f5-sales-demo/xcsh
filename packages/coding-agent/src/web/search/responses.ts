@@ -10,6 +10,7 @@ export function parseResponsesSearch(
 	provider: SearchProviderId,
 	modelId: string,
 	maxToolCalls?: number,
+	maxOutputTokens?: number,
 ): SearchResponse {
 	const response = asRecord(payload);
 	if (!response || !Array.isArray(response.output))
@@ -181,6 +182,10 @@ export function parseResponsesSearch(
 				: reason === "content_filter"
 					? "content filter ended the response"
 					: undefined;
+		const outputCap =
+			response.status === "incomplete" && maxOutputTokens !== undefined
+				? ` Requested max_output_tokens=${maxOutputTokens}.`
+				: "";
 		const code =
 			typeof error?.code === "string" ? error.code : (outputErrorCode ?? incompleteReason ?? response.status);
 		const message = budgetReached
@@ -190,7 +195,7 @@ export function parseResponsesSearch(
 						? " Partial evidence is retained."
 						: ""
 				}`;
-		throw new SearchProviderError(provider, message, 502, result);
+		throw new SearchProviderError(provider, message + outputCap, 502, result);
 	}
 	if (typeof response.id !== "string" || !response.id)
 		throw new SearchProviderError(provider, "Responses search returned no response identity.", 502, result);

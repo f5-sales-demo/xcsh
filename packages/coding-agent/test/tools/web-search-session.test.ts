@@ -1007,3 +1007,24 @@ it("does not dispatch a repeat of an upstream-invalid tool request in the same t
 	expect((await tool.execute("later", args)).details?.status).toBe("completed");
 	expect(requests).toBe(2);
 });
+
+it("reports the explicit output cap when an incomplete Responses envelope omits its stop reason", async () => {
+	using _hook = hookFetch(() => Response.json(response({ status: "incomplete" })));
+	const result = await runSearchQuery({ query: "Bun", max_tokens: 1 }, undefined, session());
+	expect(result.details.status).toBe("partial");
+	expect(result.details.error).toContain("did not complete (incomplete)");
+	expect(result.details.error).toContain("Requested max_output_tokens=1");
+	expect(result.details.error).not.toContain("output token limit reached");
+});
+
+it("distinguishes multiple query strings from one completed Responses action", async () => {
+	using _hook = hookFetch(() => {
+		const payload = response();
+		payload.output[0].action!.queries = ["Bun release date", "Bun release notes", "Bun release status"];
+		return Response.json(payload);
+	});
+	const result = await runSearchQuery({ query: "Bun", max_uses: 1 }, undefined, session());
+	expect(result.details.status).toBe("completed");
+	expect(result.content[0].text).toContain("Completed provider search actions: 1");
+	expect(result.content[0].text).toContain("Search query strings: 3");
+});

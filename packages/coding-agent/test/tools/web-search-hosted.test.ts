@@ -68,6 +68,7 @@ describe("hosted search transports", () => {
 		);
 		expect(result.isError).not.toBe(true);
 		expect(body.tools[0].allowed_domains).toEqual(["bun.sh"]);
+		expect(body.tools[0].max_uses).toBeUndefined();
 		expect(body.messages[0].content).toBe("Bun site:other.example");
 	});
 	it("uses the exact Anthropic model, gateway, headers and effort", async () => {

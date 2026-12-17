@@ -173,7 +173,8 @@ async function callSearch(
 	if (toolConfig?.tool_version === "20260318") tool.response_inclusion = toolConfig.response_inclusion ?? "full";
 	if (toolConfig?.allowed_domains?.length) tool.allowed_domains = toolConfig.allowed_domains;
 	if (toolConfig?.blocked_domains?.length) tool.blocked_domains = toolConfig.blocked_domains;
-	tool.max_uses = toolConfig?.max_uses ?? DEFAULT_MAX_USES;
+	const maxUses = toolConfig?.max_uses ?? (context ? undefined : DEFAULT_MAX_USES);
+	if (maxUses !== undefined) tool.max_uses = maxUses;
 	if (toolConfig?.user_location) tool.user_location = toolConfig.user_location;
 
 	const body: Record<string, unknown> = {

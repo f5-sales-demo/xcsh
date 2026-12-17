@@ -94,10 +94,12 @@ Agent-supplied action and output caps are omitted with a visible note when the
 current user request does not call for a provider budget. Answer length and source
 or image counts do not imply a provider budget. Explicit user-requested caps and
 CLI caps remain exact, including partial-budget errors. Explicit zero and
-fractional caps are rejected.
+fractional caps are rejected. A single provider search action can submit
+multiple query strings.
 
 ### Anthropic Messages controls
 
+Hosted Anthropic requests omit the action cap by default.
 `web_search.anthropic.tool_version` defaults to `20250305`. Set it to
 `20260209` or `20260318` to select newer tools. Newer versions explicitly send
 `allowed_callers: ["direct"]` by default. Set

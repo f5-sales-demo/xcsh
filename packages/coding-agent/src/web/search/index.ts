@@ -225,8 +225,13 @@ function formatForLLM(response: SearchResponse, sourceLimit?: number): string {
 		}
 	}
 
+	const actions = response.searchCallIds?.length ?? response.usage?.searchRequests;
+	if (actions !== undefined) parts.push(`Completed provider search actions: ${actions}`);
+
 	if (response.searchQueries && response.searchQueries.length > 0) {
-		parts.push(`Search queries: ${response.searchQueries.length}`);
+		parts.push(
+			`Search query strings: ${response.searchQueries.length} (one search action can submit multiple query strings)`,
+		);
 		for (const query of response.searchQueries.slice(0, 3)) {
 			parts.push(`- ${truncateText(query, 120)}`);
 		}

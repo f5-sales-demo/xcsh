@@ -50,7 +50,7 @@ export async function searchOpenAIResponses(params: SearchParams): Promise<Searc
 	try {
 		const { data, response } = await client.responses.create(body, { signal: params.signal }).withResponse();
 		httpResponse = response;
-		const result = parseResponsesSearch(data, "openai", model.id, params.maxUses);
+		const result = parseResponsesSearch(data, "openai", model.id, params.maxUses, params.maxOutputTokens);
 		result.httpRequestId = response.headers.get("x-request-id") ?? undefined;
 		result.authMode = context.authMode;
 		return result;
