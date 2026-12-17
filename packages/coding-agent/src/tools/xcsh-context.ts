@@ -61,8 +61,7 @@ export class XcshContextTool implements AgentTool<typeof schema> {
 									selector: contextSelector(value),
 									source: target.source,
 									apiUrl: value.apiUrl,
-									namespace: value.defaultNamespace,
-									managedTenant: value.delegatedTenant?.routeName,
+									delegatedAccess: value.delegatedAccess === true,
 								},
 							]
 						: [],

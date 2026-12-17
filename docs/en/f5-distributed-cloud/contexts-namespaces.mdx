@@ -21,7 +21,7 @@ Customize this binding as `app.context.actions` in keybindings. Escape returns o
 
 Type `/context` followed by a space and press Tab to see subcommands and profiles. Completing a profile inserts
 `activate SELECTOR`. To see the same profiles, type `/context activate` followed by a space and press Tab.
-Use `/context activate -` to return to the previous selection.
+Use `/context activate -` to return to the previous selection. Context commands and completion use the project that opened the tenant workspace. File operations use the selected tenant workspace.
 
 Selectors use the tenant name derived from the HTTPS endpoint. You can also use the full operating URL.
 When multiple connections share a tenant name, completion adds a storage source or connection ID.
@@ -38,7 +38,8 @@ connection and applies the operating tenant. Press Escape before saving to cance
 Use the connection's Environment action to manage optional console credentials.
 
 Run `/context edit SELECTOR` or select Edit in the context actions. Leave the API key empty to retain
-it or enter a replacement. Editing an endpoint changes its selector. Key rotation preserves the
+it for the same endpoint. Enter a new key when changing the endpoint. To rotate a key, enter the replacement
+and press Enter. Rotation preserves the
 connection ID used by project links and session ownership.
 
 ## Where is context data stored?

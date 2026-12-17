@@ -3,12 +3,11 @@ import * as fs from "node:fs";
 import {
 	getLocalXCSHActiveContextPath,
 	getLocalXCSHContextPath,
-	getProjectDir,
 	isContextId,
 	isPointerContext,
 } from "@f5-sales-demo/pi-utils";
 import { type ContextOperation, executeContextOperation } from "../../services/context-operations";
-import { directoryContext, suggestHistoricalContext } from "../../services/directory-context";
+import { directoryContext, getContextProjectRoot, suggestHistoricalContext } from "../../services/directory-context";
 import { recentTenantSelections } from "../../services/tenant-session";
 import type { XcTenantScope } from "../../services/tenant-session-binding";
 import type { ContextTarget, XCSHContext } from "../../services/xcsh-context";
@@ -101,8 +100,7 @@ export class ContextCommandController {
 	}
 
 	#launchProject(): string {
-		const manager = this.#ctx.sessionManager;
-		return manager?.tenantWorkspace?.binding.projectRoot ?? manager?.getCwd?.() ?? getProjectDir();
+		return getContextProjectRoot(this.#ctx.sessionManager);
 	}
 
 	#activeScope(service: ContextService): XcTenantScope {
@@ -137,7 +135,7 @@ export class ContextCommandController {
 	}
 
 	async handleGuidedSetup(returnToDashboard = false): Promise<void> {
-		const service = await ContextService.getOrInit(undefined, getProjectDir());
+		const service = await ContextService.getOrInit(undefined, this.#launchProject());
 		if (!service.getStatus().activeContextName) {
 			const listing = service.inspectChoices(this.#launchProject());
 			if (listing.choices.length || listing.unreadable.length) {
@@ -181,6 +179,7 @@ export class ContextCommandController {
 			return service.selectTarget(selector, cwd, source as ContextTarget["source"] | undefined);
 		};
 		try {
+			if (sub === "namespace") throw new ContextError("Use /namespace [NAME] to select the session namespace.");
 			if (sub === "rename")
 				throw new ContextError("Selectors are derived from saved settings. Use /context edit SELECTOR.");
 			if (sub === "create" || sub === "wizard") {
@@ -729,7 +728,11 @@ export class ContextCommandController {
 		const context = service.resolveTarget(target, cwd);
 		const editTarget = target;
 		const active = service.activeTarget;
-		const applyEditedConnection = active?.name === target.name && active.source === target.source;
+		const binding = service.getStatus().activeContextBinding;
+		const applyEditedConnection =
+			!!active &&
+			((active.name === target.name && active.source === target.source) ||
+				(active.source === "local" && target.source === "global" && binding?.profileId === target.name));
 		const activeScope = applyEditedConnection ? this.#activeScope(service) : undefined;
 		let applyAfterEdit = false;
 		let savedDraft: string | undefined;
@@ -745,12 +748,12 @@ export class ContextCommandController {
 				}
 				if (fs.readFileSync(file, "utf8") !== original) throw new Error("Saved context changed. Reopen Edit.");
 				if (activate && this.#ctx.switchTenantContext) applyAfterEdit = true;
-				else if (activate) await this.#activate(editTarget, false, false);
+				else if (activate) await this.#activate(active ?? editTarget, false, false);
 				else this.#ctx.showStatus(`Saved ${contextProfileScope(draft)}`);
 			},
 			applyEditedConnection,
 		);
-		if (applyAfterEdit) await this.#activate(editTarget, false, true, activeScope);
+		if (applyAfterEdit) await this.#activate(active ?? editTarget, false, true, activeScope);
 	}
 
 	#invalidateIntegrations(): void {
@@ -831,7 +834,8 @@ export class ContextCommandController {
 		const raw = command.args.trim();
 		const [subRaw = "", ...rest] = raw.split(/\s+/);
 		const sub = subRaw.toLowerCase();
-		const service = await ContextService.getOrInit(undefined, getProjectDir());
+		const cwd = this.#launchProject();
+		const service = await ContextService.getOrInit(undefined, cwd);
 		const contexts = await service.listContexts();
 		const byName = new Map(contexts.map(context => [context.name, context]));
 		const status = service.getStatus();
@@ -843,14 +847,15 @@ export class ContextCommandController {
 		if (envAction === "set") {
 			const vars = parseEnvAssignments(envTail);
 			if (!Object.keys(vars).length || !status.activeContextName) return undefined;
-			const current = byName.get(status.activeContextName);
-			if (!current) return undefined;
+			const active = service.activeTarget;
+			if (!active) return undefined;
+			const current = service.resolveTarget(active, cwd);
 			return {
 				target,
 				review: {
-					identity: `context:${current.name}`,
-					scope: "Active F5 XC context · saved environment",
-					revision: revision({ vars }),
+					identity: `context:${active.source}:${active.name}`,
+					scope: `${profileLocation(active.source)} F5 XC context · saved environment`,
+					revision: revision({ active, current, vars }),
 					changes: Object.entries(vars).map(([key, value]) => ({
 						field: `Environment ${key}`,
 						before: displayEnvValue(current, key, current.env?.[key]),
@@ -864,16 +869,17 @@ export class ContextCommandController {
 		if (envAction === "unset") {
 			const keys = parseEnvNames(envTail);
 			if (!keys.length || !status.activeContextName) return undefined;
-			const current = byName.get(status.activeContextName);
-			if (!current) return undefined;
+			const active = service.activeTarget;
+			if (!active) return undefined;
+			const current = service.resolveTarget(active, cwd);
 			const present = keys.filter(key => current.env?.[key] !== undefined);
 			if (!present.length) return undefined;
 			return {
 				target,
 				review: {
-					identity: `context:${current.name}`,
-					scope: "Active F5 XC context · saved environment",
-					revision: revision({ keys: present }),
+					identity: `context:${active.source}:${active.name}`,
+					scope: `${profileLocation(active.source)} F5 XC context · saved environment`,
+					revision: revision({ active, current, keys: present }),
 					changes: present.map(key => ({
 						field: `Environment ${key}`,
 						before: displayEnvValue(current, key, current.env?.[key]),
@@ -910,11 +916,11 @@ export class ContextCommandController {
 		}
 
 		if (sub === "unlink") {
-			const activePath = getLocalXCSHActiveContextPath(getProjectDir());
+			const activePath = getLocalXCSHActiveContextPath(cwd);
 			if (!fs.existsSync(activePath)) return undefined;
 			const name = fs.readFileSync(activePath, "utf8").trim();
 			const safeName = isContextId(name);
-			const pointerPath = safeName ? getLocalXCSHContextPath(name, getProjectDir()) : undefined;
+			const pointerPath = safeName ? getLocalXCSHContextPath(name, cwd) : undefined;
 			const proposal = {
 				name,
 				active: fs.readFileSync(activePath, "utf8"),
@@ -924,7 +930,7 @@ export class ContextCommandController {
 				target,
 				review: {
 					identity: `context-link:${name}`,
-					scope: `Project-local context pointers · ${getProjectDir()}`,
+					scope: `Project-local context pointers · ${cwd}`,
 					revision: revision(proposal),
 					changes: [
 						...(safeName ? [{ field: "Local context pointer", before: name, after: "Removed" }] : []),

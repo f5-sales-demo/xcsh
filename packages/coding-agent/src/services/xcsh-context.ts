@@ -48,6 +48,7 @@ import {
 import {
 	contextScope,
 	deriveTenantFromUrl,
+	isSensitiveEnvKey,
 	normalizeApiUrl,
 	RESERVED_ENV_KEYS,
 	RESERVED_ENV_MESSAGES,
@@ -1501,83 +1502,97 @@ export class ContextService {
 		return { imported, overwritten, skipped: [] };
 	}
 
-	async setEnvVars(name: string, vars: Record<string, string>): Promise<{ sensitive: string[] }> {
-		this.#validateContextName(name);
-		const context = this.#readContext(name);
-		if (!context) throw new ContextError(`Context '${name}' not found.`, name);
+	async setEnvVars(
+		nameOrTarget: string | ContextTarget,
+		vars: Record<string, string>,
+		cwd = getProjectDir(),
+	): Promise<{ sensitive: string[] }> {
+		const violations = Object.keys(vars).filter(key => RESERVED_ENV_KEYS.has(key));
+		if (violations.length) throw new ContextError(violations.map(key => RESERVED_ENV_MESSAGES[key]).join("\n"));
 
-		const reservedViolations = Object.keys(vars).filter(k => RESERVED_ENV_KEYS.has(k));
-		if (reservedViolations.length > 0) {
-			const messages = reservedViolations.map(k => RESERVED_ENV_MESSAGES[k]).join("\n");
-			throw new ContextError(messages, name);
-		}
-
-		const env = { ...(context.env ?? {}), ...vars };
-		const sensitiveSet = new Set(context.sensitiveKeys ?? []);
-		const newSensitive: string[] = [];
-		for (const key of Object.keys(vars)) {
-			if (SECRET_ENV_PATTERNS.test(key) && !sensitiveSet.has(key)) {
-				sensitiveSet.add(key);
-				newSensitive.push(key);
-			}
-		}
-		// Remove sensitiveKeys entries for keys no longer in env
-		const sensitiveKeys = [...sensitiveSet].filter(k => k in env);
-
-		const updated: XCSHContext = {
-			...context,
-			env,
-			sensitiveKeys: sensitiveKeys.length > 0 ? sensitiveKeys : undefined,
-		};
-		const contextPath = path.join(this.contextsDir, `${name}.json`);
-		const previousScimBinding = this.#inlineScimBinding(contextPath);
-		this.#atomicWrite(contextPath, JSON.stringify(savedProfile(updated), null, 2));
-		this.#retireScimBinding(previousScimBinding);
-		this.#contextsCache = this.#contextsCache.map(p => (p.name === name ? updated : p));
-
-		if (this.#activeContext?.name === name && this.#activeTarget?.source === "global") {
-			this.#activeContext = { ...this.#activeContext, env: updated.env, sensitiveKeys: updated.sensitiveKeys };
-			this.#applyToSettings(this.#activeContext);
-		}
-		return { sensitive: newSensitive };
+		const target =
+			typeof nameOrTarget === "string" ? ({ name: nameOrTarget, source: "global" } as const) : nameOrTarget;
+		const context = this.resolveTarget(target, cwd);
+		const sensitive = Object.keys(vars).filter(
+			key => isSensitiveEnvKey(key) && !context.sensitiveKeys?.includes(key),
+		);
+		await this.#saveTargetEnvironment(target, context, vars, [], cwd);
+		return { sensitive };
 	}
 
-	/** Remove environment variables from a context. Also removes them from sensitiveKeys. */
-	async unsetEnvVars(name: string, keys: string[]): Promise<{ removed: string[] }> {
-		this.#validateContextName(name);
-		const context = this.#readContext(name);
-		if (!context) throw new ContextError(`Context '${name}' not found.`, name);
+	/** Remove environment variables from a saved context, including project overrides. */
+	async unsetEnvVars(
+		nameOrTarget: string | ContextTarget,
+		keys: string[],
+		cwd = getProjectDir(),
+	): Promise<{ removed: string[] }> {
+		const target =
+			typeof nameOrTarget === "string" ? ({ name: nameOrTarget, source: "global" } as const) : nameOrTarget;
+		const context = this.resolveTarget(target, cwd);
+		const removed = keys.filter(key => Object.hasOwn(context.env ?? {}, key));
+		if (removed.length) await this.#saveTargetEnvironment(target, context, {}, removed, cwd);
+		return { removed };
+	}
 
-		const env = { ...(context.env ?? {}) };
-		const removed: string[] = [];
-		for (const key of keys) {
-			if (key in env) {
-				delete env[key];
-				removed.push(key);
-			}
+	async #saveTargetEnvironment(
+		target: ContextTarget,
+		context: XCSHContext,
+		vars: Record<string, string>,
+		unset: string[],
+		cwd: string,
+	): Promise<void> {
+		const original = fs.readFileSync(this.targetPath(target, cwd), "utf8");
+		const record = JSON.parse(original);
+		const sensitiveKeys = [
+			...new Set([...(context.sensitiveKeys ?? []), ...Object.keys(vars).filter(isSensitiveEnvKey)]),
+		];
+		if (target.source === "local" && isPointerContext(record)) {
+			const overrides = { ...record.overrides };
+			const env = { ...overrides.env, ...vars };
+			for (const key of unset) delete env[key];
+			const unsetEnv = [...new Set([...(overrides.unsetEnv ?? []), ...unset])].filter(
+				key => !Object.hasOwn(vars, key),
+			);
+			await this.writePointer(
+				target,
+				{
+					...record,
+					overrides: {
+						...overrides,
+						env,
+						unsetEnv,
+						sensitiveKeys: sensitiveKeys.filter(key => !unsetEnv.includes(key)),
+					},
+				},
+				original,
+				cwd,
+			);
+		} else {
+			const env = { ...context.env, ...vars };
+			for (const key of unset) delete env[key];
+			const remaining = sensitiveKeys.filter(key => Object.hasOwn(env, key));
+			await this.saveTarget(
+				target,
+				{
+					...context,
+					env: Object.keys(env).length ? env : undefined,
+					sensitiveKeys: remaining.length ? remaining : undefined,
+				},
+				original,
+				cwd,
+			);
 		}
-		if (removed.length === 0) return { removed: [] };
-
-		const keySet = new Set(keys);
-		const sensitiveKeys = (context.sensitiveKeys ?? []).filter(k => !keySet.has(k) && k in env);
-		const envOrUndefined = Object.keys(env).length > 0 ? env : undefined;
-
-		const updated: XCSHContext = {
-			...context,
-			env: envOrUndefined,
-			sensitiveKeys: sensitiveKeys.length > 0 ? sensitiveKeys : undefined,
-		};
-		const contextPath = path.join(this.contextsDir, `${name}.json`);
-		const previousScimBinding = this.#inlineScimBinding(contextPath);
-		this.#atomicWrite(contextPath, JSON.stringify(savedProfile(updated), null, 2));
-		this.#retireScimBinding(previousScimBinding);
-		this.#contextsCache = this.#contextsCache.map(p => (p.name === name ? updated : p));
-
-		if (this.#activeContext?.name === name && this.#activeTarget?.source === "global") {
-			this.#activeContext = { ...this.#activeContext, env: updated.env, sensitiveKeys: updated.sensitiveKeys };
+		const active = this.#activeTarget;
+		if (
+			this.#activeContext &&
+			active?.name === target.name &&
+			active.source === target.source &&
+			(target.source === "global" || this.#activeContextCwd === cwd)
+		) {
+			const current = this.resolveTarget(target, cwd);
+			this.#activeContext = { ...this.#activeContext, env: current.env, sensitiveKeys: current.sensitiveKeys };
 			this.#applyToSettings(this.#activeContext);
 		}
-		return { removed };
 	}
 
 	async validateToken(options?: {

@@ -4,7 +4,7 @@ import { type ContextProfileList, listContextProfiles } from "../modes/component
 import { initTheme, theme } from "../modes/theme/theme";
 import { expandTilde } from "../tools/path-utils";
 import { executeContextOperation } from "./context-operations";
-import { ContextError, ContextService, type ContextTarget, contextProfileScope } from "./xcsh-context";
+import { ContextError, ContextService, type ContextTarget, contextProfileScope, profileLocation } from "./xcsh-context";
 import {
 	AUTH_ENV_KEYS,
 	deriveTenantFromUrl,
@@ -87,7 +87,7 @@ export async function handleContextCommand(
 		case "unlink":
 			return handleUnlink(ctx, service, cwd);
 		case "env":
-			return handleEnvSubcommand(ctx, service, rest);
+			return handleEnvSubcommand(ctx, service, rest, cwd);
 		default:
 			ctx.showError("Use /context to choose a saved context or /context activate SELECTOR to select it directly.");
 	}
@@ -147,9 +147,11 @@ async function handleShow(
 	selected?: ContextTarget,
 ): Promise<void> {
 	let context: ReturnType<ContextService["resolveTarget"]>;
+	let target: ContextTarget;
 	try {
-		const target = selected ?? (name ? service.selectTarget(name, cwd) : service.activeTarget);
-		if (!target) return ctx.showError(t("context.show.noActive"));
+		const resolved = selected ?? (name ? service.selectTarget(name, cwd) : service.activeTarget);
+		if (!resolved) return ctx.showError(t("context.show.noActive"));
+		target = resolved;
 		context = service.resolveTarget(target, cwd);
 	} catch (error) {
 		if (error instanceof ContextError) return ctx.showError(error.message);
@@ -159,12 +161,15 @@ async function handleShow(
 	// Derive tenant from URL
 	const tenant = deriveTenantFromUrl(context.apiUrl) ?? "";
 
+	const active = !name && !selected ? service.getStatus() : undefined;
 	const auth = { status: "unknown" as const, latencyMs: undefined, errorClass: undefined };
 
 	// Build table rows — auth section first
 	const rows: TableRow[] = [
+		{ key: "Storage", value: profileLocation(target.source) },
 		{ key: XCSH_TENANT, value: sanitize(tenant) },
-		...(context.delegatedTenant ? [{ key: "Managed tenant", value: context.delegatedTenant.routeName }] : []),
+		...(active?.activeManagedTenant ? [{ key: "Managed tenant", value: sanitize(active.activeManagedTenant) }] : []),
+		...(active?.activeContextNamespace ? [{ key: "Namespace", value: sanitize(active.activeContextNamespace) }] : []),
 		{ key: XCSH_API_URL, value: sanitize(context.apiUrl) },
 		{ key: XCSH_API_TOKEN, value: service.maskToken(context.apiToken) },
 	];
@@ -431,30 +436,39 @@ function parseEnvKeys(text: string): string[] {
 	return text.split(/\s+/).filter(w => /^[A-Za-z_][A-Za-z0-9_]*$/.test(w) && !NOISE_WORDS.has(w.toLowerCase()));
 }
 
-async function handleEnvSubcommand(ctx: CommandContext, service: ContextService, args: string[]): Promise<void> {
+async function handleEnvSubcommand(
+	ctx: CommandContext,
+	service: ContextService,
+	args: string[],
+	cwd: string,
+): Promise<void> {
 	const [action, ...rest] = args;
 	const arg = rest.join(" ");
 	switch (action?.toLowerCase()) {
 		case "list":
-			return handleEnvList(ctx, service);
+			return handleEnvList(ctx, service, cwd);
 		case "set":
-			return handleEnvSet(ctx, service, arg);
+			return handleEnvSet(ctx, service, arg, cwd);
 		case "unset":
-			return handleEnvUnset(ctx, service, arg);
+			return handleEnvUnset(ctx, service, arg, cwd);
 		default:
 			ctx.showError(t("context.env.unknownAction", { action: action ?? "" }));
 	}
 }
 
-async function handleEnvList(ctx: CommandContext, service: ContextService): Promise<void> {
+async function handleEnvList(ctx: CommandContext, service: ContextService, cwd: string): Promise<void> {
 	const status = service.getStatus();
-	const contextName = status.activeContextName;
-	if (!contextName) {
+	const target = service.activeTarget;
+	if (!target) {
 		ctx.showError(t("context.env.noActive"));
 		return;
 	}
-	const contexts = await service.listContexts();
-	const context = contexts.find(p => p.name === contextName);
+	let context: ReturnType<ContextService["resolveTarget"]>;
+	try {
+		context = service.resolveTarget(target, cwd);
+	} catch (error) {
+		return ctx.showError(error instanceof ContextError ? error.message : String(error));
+	}
 	if (!context?.env || Object.keys(context.env).length === 0) {
 		ctx.showStatus(
 			renderContextMessage(`${status.activeContextScope ?? "Profile"} env`, "No custom environment variables."),
@@ -470,7 +484,7 @@ async function handleEnvList(ctx: CommandContext, service: ContextService): Prom
 	ctx.showStatus(renderXCSHTable(`${status.activeContextScope ?? "Profile"} env`, rows), { dim: false });
 }
 
-async function handleEnvSet(ctx: CommandContext, service: ContextService, args: string): Promise<void> {
+async function handleEnvSet(ctx: CommandContext, service: ContextService, args: string, cwd: string): Promise<void> {
 	const vars = parseEnvPairs(args);
 	const keys = Object.keys(vars);
 	if (keys.length === 0) {
@@ -478,20 +492,21 @@ async function handleEnvSet(ctx: CommandContext, service: ContextService, args: 
 		return;
 	}
 	const status = service.getStatus();
-	const contextName = status.activeContextName;
-	if (!contextName) {
+	const target = service.activeTarget;
+	if (!target) {
 		ctx.showError(t("context.env.noActive"));
 		return;
 	}
 	try {
-		const result = await service.setEnvVars(contextName, vars);
+		const result = await service.setEnvVars(target, vars, cwd);
+		const sensitive = service.getActiveSensitiveKeys();
 		const bodyLines: string[] = [];
 		bodyLines.push(
 			`Set ${keys.length} variable${keys.length > 1 ? "s" : ""} on '${status.activeContextScope ?? "the selected profile"}':`,
 		);
 		for (const key of keys) {
 			const lock = result.sensitive.includes(key) ? " (auto-sensitive)" : "";
-			const displayValue = isSensitiveEnvKey(key) ? "***" : vars[key];
+			const displayValue = sensitive.has(key) || isSensitiveEnvKey(key) ? "***" : vars[key];
 			bodyLines.push(`  ${key}=${displayValue}${lock}`);
 		}
 		ctx.showStatus(renderContextMessage(status.activeContextScope ?? "Profile", bodyLines.join("\n")), {
@@ -503,20 +518,20 @@ async function handleEnvSet(ctx: CommandContext, service: ContextService, args: 
 	}
 }
 
-async function handleEnvUnset(ctx: CommandContext, service: ContextService, args: string): Promise<void> {
+async function handleEnvUnset(ctx: CommandContext, service: ContextService, args: string, cwd: string): Promise<void> {
 	const keys = parseEnvKeys(args);
 	if (keys.length === 0) {
 		ctx.showError(t("context.env.unset.usage"));
 		return;
 	}
 	const status = service.getStatus();
-	const contextName = status.activeContextName;
-	if (!contextName) {
+	const target = service.activeTarget;
+	if (!target) {
 		ctx.showError(t("context.env.noActive"));
 		return;
 	}
 	try {
-		const result = await service.unsetEnvVars(contextName, keys);
+		const result = await service.unsetEnvVars(target, keys, cwd);
 		if (result.removed.length === 0) {
 			ctx.showStatus(renderContextMessage(status.activeContextScope ?? "Profile", "No matching variables found."), {
 				dim: false,

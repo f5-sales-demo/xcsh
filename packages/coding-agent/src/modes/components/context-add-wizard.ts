@@ -240,11 +240,15 @@ export class ContextAddWizard extends Container {
 		this.#renderField("Operating tenant API URL", this.#state.url);
 	}
 
+	#canKeepSavedToken(): boolean {
+		return !!this.#initial && normalizeWizardUrl(this.#initial.apiUrl) === this.#state.url;
+	}
+
 	#renderTokenStep(): void {
 		this.#renderField(
 			"API token",
 			this.#initial && this.#state.token === this.#initial.apiToken ? "" : this.#state.token,
-			this.#initial ? "Leave blank to keep the saved token." : undefined,
+			this.#canKeepSavedToken() ? "Leave blank to keep the saved token." : undefined,
 			true,
 		);
 	}
@@ -391,6 +395,7 @@ export class ContextAddWizard extends Container {
 					return;
 				}
 				this.#validationError = null;
+				if (normalizedUrl !== this.#state.url) this.#state.token = "";
 				this.#state.url = normalizedUrl;
 				this.#currentStep = "token";
 				break;
@@ -402,13 +407,14 @@ export class ContextAddWizard extends Container {
 					this.#requestRender();
 					return;
 				}
-				if (!normalizedToken && !this.#initial) {
+				const token = normalizedToken || (this.#canKeepSavedToken() ? this.#initial?.apiToken : undefined);
+				if (!token) {
 					this.#validationError = "API token is required";
 					this.#requestRender();
 					return;
 				}
 				this.#validationError = null;
-				this.#state.token = normalizedToken || this.#state.token || this.#initial?.apiToken || "";
+				this.#state.token = token;
 				this.#currentStep = "validating";
 				this.#selectedIndex = 0;
 				break;

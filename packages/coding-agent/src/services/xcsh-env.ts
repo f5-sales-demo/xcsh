@@ -36,8 +36,8 @@ export {
 
 export const RESERVED_ENV_MESSAGES: Readonly<Record<string, string>> = {
 	[XCSH_NAMESPACE]: `${XCSH_NAMESPACE} is managed by the session. Use /namespace <value> to change it.`,
-	[XCSH_API_URL]: `${XCSH_API_URL} is managed by apiUrl. It cannot be overridden via env vars.`,
-	[XCSH_API_TOKEN]: `${XCSH_API_TOKEN} is managed by apiToken. It cannot be overridden via env vars.`,
+	[XCSH_API_URL]: `${XCSH_API_URL} is saved on the connection. Use /context edit SELECTOR to change it.`,
+	[XCSH_API_TOKEN]: `${XCSH_API_TOKEN} is saved on the connection. Use /context edit SELECTOR to rotate the API key.`,
 	[XCSH_TENANT]: `${XCSH_TENANT} is read-only (derived from apiUrl). It cannot be set directly.`,
 	[XCSH_CONTEXT_NAME]: `${XCSH_CONTEXT_NAME} is read-only (injected by ContextService on activation). It cannot be set directly.`,
 };

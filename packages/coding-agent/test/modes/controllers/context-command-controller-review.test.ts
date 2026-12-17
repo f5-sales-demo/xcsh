@@ -281,6 +281,30 @@ test("context environment reviews mask secrets and persist only after confirmati
 	expect((await service.listContexts())[0].env).toEqual({ API_TOKEN: secret, REGION: "ca" });
 });
 
+test("typed environment changes review and update the active project record", async () => {
+	const service = ContextService.instance;
+	const project = getProjectDir();
+	const base = { name: "env-scope", apiUrl: "https://demo.example.invalid", apiToken: "fixture" };
+	const id = fixtureContextId(base.name);
+	await saveContextFixture(service, { ...base, defaultNamespace: "default" });
+	const target = { name: id, source: "local" } as const;
+	fs.mkdirSync(getLocalXCSHContextsDir(project), { recursive: true });
+	fs.writeFileSync(
+		getLocalXCSHContextPath(id, project),
+		JSON.stringify(savedContextFixture({ ...base, defaultNamespace: "default" })),
+	);
+	await service.activate(target, undefined, project);
+	const h = harness([["\x1b[B", "\r"]]);
+	await h.controller.handle({
+		name: "context",
+		args: "env set XCSH_REGION=project-value",
+		text: "/context env set",
+	});
+	expect(service.resolveTarget(target, project).env).toEqual({ XCSH_REGION: "project-value" });
+	expect(service.resolveTarget({ name: id, source: "global" }).env).toBeUndefined();
+	expect(service.getActiveEnvKeys()).toEqual(["XCSH_REGION"]);
+});
+
 test("context namespace selection distinguishes effective state from the unchanged saved default", async () => {
 	const service = ContextService.instance;
 	await saveContextFixture(service, {
@@ -692,6 +716,29 @@ test("wizard cancellation writes nothing and saved editing retains unrelated fie
 	expect(after.env).toEqual(before.env);
 	expect(after.metadata).toEqual(before.metadata);
 	expect(after.includeSkills).toEqual(before.includeSkills);
+});
+
+test("editing requires a replacement credential for a different endpoint", async () => {
+	const service = ContextService.instance;
+	await saveContextFixture(service, {
+		name: "demo",
+		apiUrl: "https://demo.example.invalid",
+		apiToken: "original-fixture",
+		defaultNamespace: "default",
+	});
+	const validate = vi.spyOn(service, "validateToken");
+	const h = harness([]);
+	await h.controller.handle({ name: "context", args: "edit demo", text: "/context edit demo" });
+	h.input("\x15");
+	h.input("https://replacement.example.invalid");
+	h.input("\r");
+	h.input("\r");
+	expect(h.text()).toContain("API token is required");
+	expect(validate).not.toHaveBeenCalled();
+	h.input("\x1b");
+	expect(service.resolveTarget({ name: fixtureContextId("demo"), source: "global" }).apiUrl).toBe(
+		"https://demo.example.invalid",
+	);
 });
 
 test("save and activate retries only activation after partial failure", async () => {

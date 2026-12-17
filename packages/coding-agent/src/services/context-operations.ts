@@ -166,25 +166,17 @@ export async function executeContextOperation(
 		return { target, deleted: true };
 	}
 	const context = service.resolveTarget(target, cwd);
-	if (op.action === "env" && !op.env && !op.unset) return { target, env: maskedContext(context).env ?? {} };
+	if (op.action === "env") {
+		if (!op.env && !op.unset) return { target, env: maskedContext(context).env ?? {} };
+		if (op.env) await service.setEnvVars(target, op.env, cwd);
+		if (op.unset) await service.unsetEnvVars(target, op.unset, cwd);
+		return { target, selector: contextSelector(context), saved: true };
+	}
 	if (op.action === "edit" && !op.apiUrl && op.apiToken === undefined)
 		throw new CliUsageError("context edit requires --url or --token-stdin");
 	if (original && isPointerContext(JSON.parse(original))) {
 		if (op.apiUrl || op.apiToken !== undefined)
 			throw new CliUsageError("Edit the linked global context explicitly with --source global.");
-		const pointer = JSON.parse(original);
-		const overrides = { ...pointer.overrides };
-		if (op.env || op.unset) {
-			overrides.env = { ...overrides.env, ...op.env };
-			for (const key of op.unset ?? []) delete overrides.env[key];
-			overrides.unsetEnv = [...new Set([...(overrides.unsetEnv ?? []), ...(op.unset ?? [])])].filter(
-				key => !(key in (op.env ?? {})),
-			);
-			overrides.sensitiveKeys = [
-				...new Set([...(context.sensitiveKeys ?? []), ...Object.keys(op.env ?? {}).filter(isSensitiveEnvKey)]),
-			].filter(key => !overrides.unsetEnv.includes(key));
-		}
-		await service.writePointer(target, { ...pointer, overrides }, original, cwd);
 	} else {
 		const next = {
 			...context,
@@ -194,6 +186,8 @@ export async function executeContextOperation(
 		if (op.apiUrl || op.apiToken !== undefined) {
 			assertCredentialUrl(next.apiUrl);
 			next.apiUrl = normalizeApiUrl(next.apiUrl);
+			if (next.apiUrl !== context.apiUrl && op.apiToken === undefined)
+				throw new CliUsageError("Use --token-stdin with the replacement HTTPS endpoint.");
 
 			const check = await service.validateToken({
 				apiUrl: next.apiUrl,
@@ -203,16 +197,7 @@ export async function executeContextOperation(
 			if (check.status !== "connected") return { target, ...check };
 			next.delegatedAccess = await hasDiscoverableManagedTenants(next.apiUrl, next.apiToken);
 		}
-		if (op.env || op.unset) {
-			for (const key of Object.keys(op.env ?? {}))
-				if (!isInjectableContextEnvKey(key))
-					throw new CliUsageError("Only non-reserved XCSH_ environment keys are allowed.");
-			next.env = { ...context.env, ...op.env };
-			for (const key of op.unset ?? []) delete next.env[key];
-			next.sensitiveKeys = [
-				...new Set([...(context.sensitiveKeys ?? []), ...Object.keys(op.env ?? {}).filter(isSensitiveEnvKey)]),
-			].filter(key => key in next.env!);
-		}
+
 		await service.saveTarget(target, next, original, cwd);
 	}
 	return { target, selector: contextSelector(service.resolveTarget(target, cwd)), saved: true };

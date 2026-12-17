@@ -2,15 +2,20 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { Editor } from "@f5-sales-demo/pi-tui";
 import { getLocalXCSHContextsDir, getProjectDir, Snowflake, setProjectDir } from "@f5-sales-demo/pi-utils";
+import { defaultEditorTheme } from "../../tui/test/test-themes";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
-import { BUILTIN_SLASH_COMMANDS } from "../src/extensibility/slash-commands";
+import { BUILTIN_SLASH_COMMANDS, getBuiltinSlashCommandDiscoveryCandidates } from "../src/extensibility/slash-commands";
+import { PromptActionAutocompleteProvider } from "../src/modes/prompt-action-autocomplete";
+import { getContextProjectRoot } from "../src/services/directory-context";
 import {
 	ContextService,
 	contextProfileScope as contextScope,
 	contextSelector,
 	type XCSHContext,
 } from "../src/services/xcsh-context";
+import type { SessionManager } from "../src/session/session-manager";
 import { BUILTIN_SLASH_COMMAND_DEFS } from "../src/slash-commands/builtin-registry";
 import { fixtureContextId, writeContextFixture as writeContext } from "./context-fixture";
 import {
@@ -121,12 +126,14 @@ describe("/context activate completion", () => {
 		expect(getContextTopLevelCompletions("activate zz")).toBeNull();
 	});
 
-	it("returns null once the prefix contains a space (past-argument boundary)", async () => {
+	it("offers a source flag after the selector", async () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
 
-		expect(getContextTopLevelCompletions("activate production ")).toBeNull();
+		expect(getContextTopLevelCompletions("activate production ")?.map(item => item.value)).toEqual([
+			"activate production --source ",
+		]);
 	});
 
 	it("returns null when ContextService is not initialized (no throw)", () => {
@@ -508,12 +515,14 @@ describe("/context validate completion", () => {
 		expect(items?.map(i => i.label)).toEqual([prod]);
 	});
 
-	it("returns null once the prefix contains a space (single-arg boundary)", async () => {
+	it("offers a source flag after the selector", async () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
 
-		expect(getContextTopLevelCompletions("validate production ")).toBeNull();
+		expect(getContextTopLevelCompletions("validate production ")?.map(item => item.value)).toEqual([
+			"validate production --source ",
+		]);
 	});
 
 	it("returns null when ContextService is not initialized", () => {
@@ -689,6 +698,43 @@ describe("/context mixed completions", () => {
 		} finally {
 			setProjectDir(previousDir);
 		}
+	});
+
+	it("inserts a project selector with Tab inside a tenant workspace", async () => {
+		writeContext(getLocalXCSHContextsDir(projectDir), TEST_CONTEXT);
+		ContextService.init(xcshConfigDir);
+		const workspaceDir = path.join(testDir, "tenant-files");
+		fs.mkdirSync(workspaceDir);
+		const manager = {
+			getCwd: () => workspaceDir,
+			tenantWorkspace: { binding: { projectRoot: projectDir } },
+		} as SessionManager;
+		const candidates = getBuiltinSlashCommandDiscoveryCandidates(() => getContextProjectRoot(manager));
+		const editor = new Editor(defaultEditorTheme);
+		editor.setAutocompleteProvider(new PromptActionAutocompleteProvider(candidates, workspaceDir, []));
+		const input = `/context show ${prod}@`;
+		editor.setText(input);
+		const ready = Promise.withResolvers<void>();
+		editor.onAutocompleteUpdate = ready.resolve;
+		editor.handleInput("\t");
+		await ready.promise;
+		editor.handleInput("\t");
+		const expected = `/context show ${contextSelector(TEST_CONTEXT)}`;
+		expect(editor.getText()).toBe(expected);
+		const submit = Promise.withResolvers<string>();
+		editor.onSubmit = submit.resolve;
+		editor.handleInput("\r");
+		expect(await submit.promise).toBe(expected);
+	});
+
+	it("completes source arguments and deletion confirmation in sequence", () => {
+		expect(getContextTopLevelCompletions("edit demo --s")?.map(item => item.value)).toEqual(["edit demo --source "]);
+		expect(getContextTopLevelCompletions("edit demo --source l")?.map(item => item.value)).toEqual([
+			"edit demo --source local",
+		]);
+		expect(getContextTopLevelCompletions("delete demo --source local --c")?.map(item => item.value)).toEqual([
+			"delete demo --source local --confirm",
+		]);
 	});
 
 	it("keeps two connections to the same API origin selectable by their IDs", () => {
