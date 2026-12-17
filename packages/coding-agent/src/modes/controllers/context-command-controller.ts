@@ -13,6 +13,7 @@ import type { ContextTarget, XCSHContext } from "../../services/xcsh-context";
 import {
 	ContextError,
 	ContextService,
+	contextProfileScope,
 	contextScope,
 	contextSelectionCommands,
 	profileDirectoryWarnings,
@@ -38,7 +39,7 @@ function digest(value: unknown): string {
 
 function contextSummary(context: XCSHContext | undefined): string {
 	if (!context) return "Absent";
-	return `${context.apiUrl}${context.delegatedTenant ? ` → ${context.delegatedTenant.routeName}` : ""} · namespace ${context.defaultNamespace || "(none)"} · credential masked`;
+	return `${context.apiUrl}${context.delegatedTenant ? ` → ${context.delegatedTenant.routeName}` : ""} · credential masked`;
 }
 
 function parseEnvAssignments(text: string): Record<string, string> {
@@ -168,14 +169,9 @@ export class ContextCommandController {
 					target: service.selectTarget(tokens[1], cwd, "global"),
 				});
 			}
-			if (["namespace", "validate", "import", "export", "env"].includes(sub) && tokens.length === 1)
-				return this.#guided(sub);
+			if (["validate", "import", "export", "env"].includes(sub) && tokens.length === 1) return this.#guided(sub);
 		} catch (error) {
 			this.#ctx.showError(error instanceof Error ? error.message : String(error));
-			return;
-		}
-		if (sub === "namespace" && tokens[1]) {
-			this.#selectNamespace(service, tokens.slice(1).join(" "));
 			return;
 		}
 		if (sub === "env") {
@@ -359,12 +355,11 @@ export class ContextCommandController {
 	async #actions(target: ContextTarget): Promise<void> {
 		const cwd = this.#ctx.sessionManager?.getCwd?.() ?? getProjectDir();
 		const service = await ContextService.getOrInit(undefined, cwd);
-		const label = `${contextScope(service.resolveTarget(target, cwd))} · ${profileLocation(target.source)}`;
+		const label = `${contextProfileScope(service.resolveTarget(target, cwd))} · ${profileLocation(target.source)}`;
 		const index = await this.#menu(label, [
 			"Details",
 			"Validate",
 			"Edit",
-			"Session namespace",
 			"Delete",
 			"Environment",
 			"Link to project",
@@ -387,7 +382,7 @@ export class ContextCommandController {
 					),
 			);
 		} else if (index === 2) await this.#edit(target);
-		else await this.#guided(["", "", "", "namespace", "delete", "env", "link"][index], [], target);
+		else await this.#guided(["", "", "", "delete", "env", "link"][index], [], target);
 	}
 	async #manage(): Promise<void> {
 		const labels = [
@@ -441,16 +436,7 @@ export class ContextCommandController {
 									{
 										field: "Linked global profile",
 										before: "Absent",
-										after: contextScope(service.resolveTarget(op.target, cwd)),
-									},
-								]
-							: []),
-						...(op.namespace !== undefined
-							? [
-									{
-										field: "Default namespace",
-										before: op.target ? service.resolveTarget(op.target, cwd).defaultNamespace : "Absent",
-										after: op.namespace,
+										after: contextProfileScope(service.resolveTarget(op.target, cwd)),
 									},
 								]
 							: []),
@@ -494,6 +480,36 @@ export class ContextCommandController {
 			},
 		});
 	}
+	async handleNamespace(args: string): Promise<void> {
+		const cwd = this.#ctx.sessionManager?.getCwd?.() ?? getProjectDir();
+		const service = await ContextService.getOrInit(undefined, cwd);
+		const status = service.getStatus();
+		if (!status.activeContextName) {
+			this.#ctx.showStatus("No active context. Run `/context activate SELECTOR` to select one.", { dim: false });
+			return;
+		}
+		let value = args.trim();
+		if (!value) {
+			const namespaces = service.getCachedNamespaces();
+			const index = await this.#menu("Session namespace", [...namespaces, "Enter namespace"]);
+			if (index === undefined) return;
+			value =
+				index < namespaces.length
+					? namespaces[index]!
+					: ((await this.#input(
+							"Session namespace",
+							"Applies to future turns in this session",
+							status.activeContextNamespace ?? "default",
+						)) ?? "");
+		}
+		if (!value) return;
+		if (service.getStatus().activationGeneration !== status.activationGeneration) {
+			this.#ctx.showStatus("The active context changed. Run /namespace again.", { dim: false });
+			return;
+		}
+		this.#selectNamespace(service, value);
+	}
+
 	#selectNamespace(service: ContextService, value: string): void {
 		try {
 			service.setNamespace(value);
@@ -528,23 +544,7 @@ export class ContextCommandController {
 			this.#ctx.showStatus(JSON.stringify(result, null, 2));
 			return;
 		}
-		if (sub === "namespace") {
-			const namespaces = service.getCachedNamespaces();
-			const index = await this.#menu("Session namespace", [...namespaces, "Enter namespace"]);
-			if (index === undefined) return;
-			const value =
-				index < namespaces.length
-					? namespaces[index]
-					: await this.#input(
-							"Session namespace",
-							"Applies to future turns",
-							service.getStatus().activeContextNamespace ?? "default",
-						);
-			if (value) {
-				this.#selectNamespace(service, value);
-			}
-			return;
-		}
+
 		const target =
 			selected ?? (await this.#chooseTarget(sub === "link" ? ["global"] : sub === "unlink" ? ["local"] : undefined));
 		if (!target) return;
@@ -593,21 +593,11 @@ export class ContextCommandController {
 		const parsed = JSON.parse(original);
 		if (target.source === "local" && isPointerContext(parsed)) {
 			const action = await this.#menu("Edit project link", [
-				"Local namespace",
 				"Local environment",
 				`Global URL/token · ${parsed.profileId}`,
 			]);
-			if (action === 0) {
-				const value = await this.#input(
-					"Default namespace",
-					"Stored only in this project pointer",
-					service.resolveTarget(target, cwd).defaultNamespace,
-				);
-				if (value !== undefined) await this.#reviewOperation({ action: "edit", target, namespace: value });
-				return;
-			}
-			if (action === 1) return this.#guided("env", [], target);
-			if (action !== 2) return;
+			if (action === 0) return this.#guided("env", [], target);
+			if (action !== 1) return;
 			target = { name: parsed.profileId, source: "global" };
 			file = service.targetPath(target, cwd);
 			original = fs.readFileSync(file, "utf8");
@@ -617,7 +607,7 @@ export class ContextCommandController {
 		let savedDraft: string | undefined;
 		await this.#openDraft(
 			context,
-			`${profileLocation(target.source)} profile · ${contextScope(context)}`,
+			`${profileLocation(target.source)} connection · ${contextProfileScope(context)}`,
 			async (draft, activate) => {
 				if (savedDraft && savedDraft !== digest(draft)) throw new Error("Draft changed after saving. Reopen Edit.");
 				if (!savedDraft) {
@@ -627,7 +617,7 @@ export class ContextCommandController {
 				}
 				if (fs.readFileSync(file, "utf8") !== original) throw new Error("Saved context changed. Reopen Edit.");
 				if (activate) await this.#activate(editTarget, false, false);
-				else this.#ctx.showStatus(`Saved ${contextScope(draft)}`);
+				else this.#ctx.showStatus(`Saved ${contextProfileScope(draft)}`);
 			},
 		);
 	}
@@ -645,7 +635,6 @@ export class ContextCommandController {
 			"create",
 			"delete",
 			"import",
-			"namespace",
 			"link",
 			"unlink",
 			"set",
@@ -717,34 +706,6 @@ export class ContextCommandController {
 		const status = service.getStatus();
 		const revision = (proposal: unknown) => digest({ contexts, status, proposal });
 		const target = { command };
-		if (sub === "namespace") {
-			const namespace = rest.join(" ");
-			if (!namespace || !status.activeContextName) return undefined;
-			const current = byName.get(status.activeContextName);
-			if (!current || status.activeContextNamespace === namespace) return undefined;
-			return {
-				target,
-				review: {
-					identity: `context:${current.name}`,
-					scope: "Active F5 XC context · current process only",
-					revision: revision({ namespace }),
-					changes: [
-						{
-							field: "Effective namespace",
-							before: status.activeContextNamespace || "(none)",
-							after: namespace,
-						},
-						{
-							field: "Saved default namespace",
-							before: current.defaultNamespace || "(none)",
-							after: `${current.defaultNamespace || "(none)"} (unchanged)`,
-						},
-					],
-					consequence:
-						"Changes the effective namespace for subsequent resource operations in this process. No context file is written; reactivation or restart restores the saved default.",
-				},
-			};
-		}
 
 		const envAction = sub === "env" ? rest[0]?.toLowerCase() : undefined;
 		const envTail = rest.slice(1).join(" ");
@@ -809,7 +770,7 @@ export class ContextCommandController {
 						return {
 							field: `Context ${name}`,
 							before: contextSummary(byName.get(name)),
-							after: `${String(record.apiUrl ?? "(invalid endpoint)")} · namespace ${String(record.defaultNamespace ?? "default")} · credential masked`,
+							after: `${String(record.apiUrl ?? "(invalid endpoint)")} · credential masked`,
 						};
 					}),
 					consequence: `Imports ${records.length} credential-bearing context file(s) from ${imported.source}${imported.overwrite ? "; existing profile IDs will be replaced" : "; conflicts will fail without replacement"}.`,
@@ -893,7 +854,7 @@ export class ContextCommandController {
 			if (fs.readFileSync(service.targetPath({ name: context.name, source: "global" }), "utf8") !== saved)
 				throw new Error("Saved context changed. Reopen the editor.");
 			if (shouldActivate) await this.#activate({ name: context.name, source: "global" }, false, false);
-			else this.#ctx.showStatus(`Saved ${contextScope(context)}`);
+			else this.#ctx.showStatus(`Saved ${contextProfileScope(context)}`);
 		});
 	}
 }

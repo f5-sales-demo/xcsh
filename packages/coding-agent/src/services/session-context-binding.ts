@@ -104,15 +104,15 @@ export async function activateTenantContext(
 				{
 					name: bound,
 					source: restored.activeContextSource,
-					origin: restored.activeContextOrigin,
-					tenant: restored.activeContextTenant,
+					owner: restored.activeContextBinding,
+					route: restored.activeContextRoute,
 				},
 				cwd,
 			);
 	} catch {
 		return false;
 	}
-	if (binding && binding.target.source !== "global") return false;
+	if (binding && (binding.target.source !== "global" || binding.scope?.kind === "managed")) return false;
 	const choice = chooseSessionContext(binding?.target.name ?? bound ?? undefined, autoBind);
 	if ("activate" in choice) {
 		const selected = contexts.find(context => context.name === choice.activate);
@@ -123,8 +123,7 @@ export async function activateTenantContext(
 			{ name: choice.activate, source: "global" },
 			binding && restored
 				? {
-						expectedOrigin: binding.expectedOrigin,
-						expectedTenant: binding.expectedTenant,
+						expectedBinding: binding.expectedBinding,
 						restore: { namespace: restored.activeContextNamespace },
 					}
 				: undefined,

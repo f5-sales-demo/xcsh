@@ -687,7 +687,6 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	let startupContextUnavailable = false;
 	let startupUnavailableProfile: string | undefined;
 	let startupContextValidation: CreateAgentSessionResult["startupContextValidation"];
-	let preparingSavedProfiles = false;
 	let restoringProjectSelection = false;
 	try {
 		const { ContextService } = await import("./services/xcsh-context");
@@ -699,9 +698,6 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			!currentContextExecution() &&
 			shouldRunSessionContextBootstrap({ XCSH_WORKER_SPARE: process.env.XCSH_WORKER_SPARE })
 		) {
-			preparingSavedProfiles = true;
-			svc.prepareSavedProfiles(cwd, getAgentDbPath(agentDir));
-			preparingSavedProfiles = false;
 			const bound = storedSessionContext.activeContextName;
 			const tenantKey = options.sessionTenant ?? process.env.XCSH_SESSION_TENANT;
 			const explicit = options.contextName
@@ -717,7 +713,6 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 						? settings.getStorage()?.getDirectoryContext(cwd)
 						: undefined;
 				startupContextUnavailable = !(await activateInteractiveStartupContext(svc, cwd, {
-					profilesPrepared: true,
 					explicit,
 					restored,
 					remembered,
@@ -751,8 +746,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 							{
 								name: bound,
 								source: storedSessionContext.activeContextSource,
-								origin: storedSessionContext.activeContextOrigin,
-								tenant: storedSessionContext.activeContextTenant,
+								owner: storedSessionContext.activeContextBinding,
+								route: storedSessionContext.activeContextRoute,
 							},
 							cwd,
 						);
@@ -776,15 +771,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			}
 		}
 	} catch (error) {
-		if (preparingSavedProfiles && options.interactiveStartup && !options.contextName && contextServiceRef) {
-			contextServiceRef.instance.clearRestoredContext(true);
-			startupContextUnavailable = true;
-		} else if (
-			options.contextName ||
-			storedSessionContext.activeContextName ||
-			preparingSavedProfiles ||
-			restoringProjectSelection
-		) {
+		if (options.contextName || storedSessionContext.activeContextName || restoringProjectSelection) {
 			contextServiceRef?.instance.clearRestoredContext(true);
 			throw error;
 		} else if (contextServiceRef) {
@@ -2022,6 +2009,10 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 					status.activeContextNamespace ?? "default",
 					status.activeContextSource,
 					status.activeContextRestoreIdentity ?? status.activeContextUrl ?? undefined,
+					status.activeContextBinding && {
+						owner: status.activeContextBinding,
+						managedRoute: status.activeManagedTenant,
+					},
 				);
 			}
 		} catch {
@@ -2160,6 +2151,10 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 						currentNamespace,
 						currentStatus.activeContextSource,
 						currentOrigin ?? undefined,
+						currentStatus.activeContextBinding && {
+							owner: currentStatus.activeContextBinding,
+							managedRoute: currentStatus.activeManagedTenant,
+						},
 					);
 
 					// Push a custom_message into BOTH agent.state.messages AND the session log so

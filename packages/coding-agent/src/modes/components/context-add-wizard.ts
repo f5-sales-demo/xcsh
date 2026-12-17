@@ -1,13 +1,8 @@
 import { Container, Input, Spacer, Text } from "@f5-sales-demo/pi-tui";
-import { newContextId, SAVED_CONTEXT_VERSION } from "@f5-sales-demo/pi-utils";
+import { newContextId, SAVED_CONNECTION_VERSION } from "@f5-sales-demo/pi-utils";
 import { normalizeXcshCredentialInput } from "@f5-sales-demo/pi-utils/xcsh-auth";
-import { contextScope, type TokenValidationResult, type XCSHContext } from "../../services/xcsh-context";
-import {
-	type DelegatedTenant,
-	discoverManagedTenants,
-	type ManagedTenantPage,
-	validateDelegatedNamespaces,
-} from "../../services/xcsh-delegated-access";
+import { contextProfileScope, type TokenValidationResult, type XCSHContext } from "../../services/xcsh-context";
+import { hasDiscoverableManagedTenants } from "../../services/xcsh-delegated-access";
 import {
 	isSensitiveEnvKey,
 	XCSH_API_TOKEN,
@@ -94,25 +89,13 @@ export function validationFailureMessage(reason: TokenValidationResult["failureR
 	}
 }
 
-type WizardStep =
-	| "url"
-	| "token"
-	| "validating"
-	| "discovering"
-	| "tenantScope"
-	| "confirmDirect"
-	| "managedTenant"
-	| "namespace"
-	| "username"
-	| "password"
-	| "confirm";
+type WizardStep = "url" | "token" | "validating" | "username" | "password" | "confirm";
 
 interface WizardState {
 	url: string;
 	token: string;
 	name: string;
-	namespace: string;
-	delegatedTenant?: DelegatedTenant;
+	delegatedAccess?: true;
 	/** Web-console login username (optional) — stored as the XCSH_USERNAME env var. */
 	username: string;
 	/** Web-console login password (optional) — stored as the XCSH_CONSOLE_PASSWORD env var. */
@@ -132,9 +115,10 @@ export function buildWizardContext(state: WizardState): XCSHContext {
 		name: state.name,
 		apiUrl: state.url,
 		apiToken: state.token,
-		defaultNamespace: state.namespace,
-		version: SAVED_CONTEXT_VERSION,
-		delegatedTenant: state.delegatedTenant,
+		kind: "connection",
+		delegatedAccess: state.delegatedAccess,
+		defaultNamespace: "default",
+		version: SAVED_CONNECTION_VERSION,
 	};
 	const env: Record<string, string> = {};
 	if (state.username) env[XCSH_USERNAME] = state.username;
@@ -149,7 +133,7 @@ export function buildWizardContext(state: WizardState): XCSHContext {
 
 export class ContextAddWizard extends Container {
 	#currentStep: WizardStep = "url";
-	#state: WizardState = { url: "", token: "", name: newContextId(), namespace: "default", username: "", password: "" };
+	#state: WizardState = { url: "", token: "", name: newContextId(), username: "", password: "" };
 	#contentContainer: Container;
 	#inputField: Input | null = null;
 	#selectedIndex = 0;
@@ -159,17 +143,6 @@ export class ContextAddWizard extends Container {
 	#validationDetails: string | null = null;
 	#showDetails = false;
 	#drafts: Partial<Record<WizardStep, string>> = {};
-	#managedSearch = new Input();
-	#managedLoad?: AbortController;
-	#managedTimer?: ReturnType<typeof setTimeout>;
-	#managedPage?: ManagedTenantPage;
-	#firstManagedPage?: Extract<ManagedTenantPage, { kind: "available" }>;
-	#managedCursors: (string | undefined)[] = [undefined];
-	#managedError = "";
-	#discoveryNotice?: string;
-	#verifyingManaged = false;
-	#directNamespaces: string[] = [];
-	#namespaces: string[] = [];
 	#pageOffset = 0;
 	#pageCapacity = 1;
 	#bodyLength = 0;
@@ -200,8 +173,7 @@ export class ContextAddWizard extends Container {
 				url: this.#initial.apiUrl,
 				token: this.#initial.apiToken,
 				name: this.#initial.name,
-				namespace: this.#initial.defaultNamespace,
-				delegatedTenant: this.#initial.delegatedTenant,
+				delegatedAccess: this.#initial.delegatedAccess,
 				username: this.#initial.env?.[XCSH_USERNAME] ?? "",
 				password: this.#initial.env?.[XCSH_CONSOLE_PASSWORD] ?? "",
 			};
@@ -225,11 +197,7 @@ export class ContextAddWizard extends Container {
 			this.#pageOffset = Math.max(0, Math.min(selected, body.length - this.#pageCapacity));
 		this.#pageOffset = Math.max(0, Math.min(this.#pageOffset, Math.max(0, body.length - this.#pageCapacity)));
 		const visibleBody = body.slice(this.#pageOffset, this.#pageOffset + this.#pageCapacity);
-		const managed = this.#currentStep === "managedTenant";
-		const pending =
-			this.#saving ||
-			(this.#currentStep === "validating" && !this.#validationFailed) ||
-			(this.#currentStep === "discovering" && !this.#managedPage);
+		const pending = this.#saving || (this.#currentStep === "validating" && !this.#validationFailed);
 		const footer = pending
 			? []
 			: [
@@ -243,17 +211,15 @@ export class ContextAddWizard extends Container {
 		return selectorFrame(
 			width,
 			rows,
-			managed
-				? "Select managed tenant"
-				: this.#currentStep === "confirm"
-					? "Review profile"
-					: this.#initial
-						? "Edit profile"
-						: "Create profile",
+			this.#currentStep === "confirm"
+				? "Review connection"
+				: this.#initial
+					? "Edit connection"
+					: "Create connection",
 			this.#scope,
-			managed ? this.#managedSearch.render(inner).map(line => `Search ${line}`) : [],
+			[],
 			visibleBody,
-			[this.#saveError || this.#managedError || (this.#inputField ? (this.#validationError ?? "") : "")],
+			[this.#saveError || (this.#inputField ? (this.#validationError ?? "") : "")],
 			footer,
 			{ selectedBodyIndex: selected >= 0 ? selected - this.#pageOffset : undefined },
 		);
@@ -278,22 +244,6 @@ export class ContextAddWizard extends Container {
 				break;
 			case "validating":
 				this.#renderValidatingStep();
-				break;
-			case "discovering":
-			case "managedTenant":
-				this.#renderManagedStep();
-				break;
-			case "tenantScope":
-				this.#contentContainer.addChild(new Text("Choose profile tenant", 0, 0));
-				this.#renderOptions(["Use operating tenant", "Choose managed tenant"]);
-				break;
-			case "confirmDirect":
-				if (this.#discoveryNotice) this.#contentContainer.addChild(new Text(this.#discoveryNotice, 0, 0));
-				this.#contentContainer.addChild(new Text("Switch this saved profile to the operating tenant?", 0, 0));
-				this.#renderOptions(["Keep editing credentials", "Use operating tenant"]);
-				break;
-			case "namespace":
-				this.#renderNamespaceStep();
 				break;
 			case "username":
 				this.#renderUsernameStep();
@@ -364,43 +314,25 @@ export class ContextAddWizard extends Container {
 	async #runValidation(): Promise<void> {
 		if (this.#validationInFlight || this.#closed) return;
 		this.#validationInFlight = true;
-		this.#managedPage = undefined;
-		this.#firstManagedPage = undefined;
-		this.#discoveryNotice = undefined;
 		try {
 			const { ContextService } = await import("../../services/xcsh-context");
 			const service = await ContextService.getOrInit();
-			const unchanged =
-				this.#initial && this.#state.url === this.#initial.apiUrl && this.#state.token === this.#initial.apiToken;
-			const retained = unchanged ? this.#initial?.delegatedTenant : undefined;
-			const result = await service.validateToken({
-				apiUrl: this.#state.url,
-				apiToken: this.#state.token,
-				delegatedTenant: retained,
-				timeoutMs: 5000,
-			});
-
+			const { url, token } = this.#state;
+			const result = await service.validateToken({ apiUrl: url, apiToken: token, timeoutMs: 5000 });
 			if (this.#closed) return;
-			if (result.status === "connected" && (!retained || result.namespaces?.length)) {
-				if (retained) {
-					this.#showNamespaces(result.namespaces ?? [], retained);
-				} else {
-					this.#directNamespaces = result.namespaces ?? [];
-					this.#managedSearch.setValue("");
-					this.#managedCursors = [undefined];
-					this.#currentStep = "discovering";
-					void this.#loadManagedPage();
-				}
+			if (result.status === "connected") {
+				const delegatedAccess = await hasDiscoverableManagedTenants(url, token);
+				if (this.#closed) return;
+				this.#state.delegatedAccess = delegatedAccess;
+				this.#currentStep = "confirm";
+				this.#selectedIndex = 0;
+				this.#renderStep();
+				this.#requestRender();
 				return;
 			}
-
-			// Failure — show error with Retry/Edit options.
 			this.#validationFailed = true;
 			this.#selectedIndex = 0;
-			this.#validationError =
-				result.status === "connected"
-					? "The saved managed tenant returned no namespaces."
-					: validationFailureMessage(result.failureReason);
+			this.#validationError = validationFailureMessage(result.failureReason);
 			this.#validationDetails = [
 				`Endpoint: ${this.#state.url}/api/web/namespaces`,
 				result.httpStatus && `HTTP ${result.httpStatus}`,
@@ -422,201 +354,6 @@ export class ContextAddWizard extends Container {
 		}
 	}
 
-	#stopManagedRequest(): void {
-		clearTimeout(this.#managedTimer);
-		this.#managedLoad?.abort();
-		this.#managedLoad = undefined;
-		this.#verifyingManaged = false;
-	}
-
-	#openManagedPicker(): void {
-		this.#currentStep = "managedTenant";
-		this.#managedSearch.setValue("");
-		this.#managedCursors = [undefined];
-		void this.#loadManagedPage();
-	}
-
-	async #loadManagedPage(): Promise<void> {
-		this.#stopManagedRequest();
-		const search = this.#managedSearch.getValue().trim();
-		const cursor = this.#managedCursors.at(-1);
-		this.#managedError = "";
-		this.#selectedIndex = 0;
-		if (!search && !cursor && this.#firstManagedPage) {
-			this.#managedPage = this.#firstManagedPage;
-			this.#renderStep();
-			this.#requestRender();
-			return;
-		}
-
-		const controller = new AbortController();
-		this.#managedLoad = controller;
-		this.#managedPage = undefined;
-		this.#renderStep();
-		this.#requestRender();
-		const discovering = this.#currentStep === "discovering";
-		const signal = discovering ? AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) : controller.signal;
-		const seen = new Set<string>();
-		let pageCursor = cursor;
-		let result: ManagedTenantPage;
-		for (;;) {
-			result = await discoverManagedTenants(this.#state.url, this.#state.token, search, pageCursor, signal);
-			if (this.#managedLoad !== controller || this.#closed) return;
-			if (!discovering || result.kind !== "available" || !result.next) break;
-			if (seen.has(result.next)) {
-				result = { kind: "error", message: "Managed tenant discovery repeated a page cursor." };
-				break;
-			}
-			if (result.tenants.length) break;
-			seen.add(result.next);
-			pageCursor = result.next;
-		}
-		this.#managedPage = result;
-		if (discovering && result.kind !== "error") {
-			if (result.kind === "available" && result.tenants.length) {
-				this.#firstManagedPage = result;
-				this.#currentStep = "tenantScope";
-				// Keep a saved managed profile managed unless the user selects the operating tenant.
-				this.#selectedIndex = this.#initial?.delegatedTenant ? 1 : 0;
-			} else {
-				if (result.kind === "unavailable")
-					this.#discoveryNotice = "Delegated Access could not be listed for these credentials.";
-				if (this.#initial?.delegatedTenant) {
-					this.#currentStep = "confirmDirect";
-				} else {
-					this.#showNamespaces(this.#directNamespaces);
-					return;
-				}
-			}
-		}
-		this.#renderStep();
-		this.#requestRender();
-	}
-
-	#managedOptions(): { label: string; select: () => void }[] {
-		const page = this.#managedPage;
-		if (!page || this.#verifyingManaged) return [];
-		if (page.kind !== "available")
-			return [
-				{ label: "Retry discovery", select: () => void this.#loadManagedPage() },
-				{ label: "Edit URL", select: () => this.#editDiscoveryCredentials("url") },
-				{ label: "Edit token", select: () => this.#editDiscoveryCredentials("token") },
-			];
-		const options = page.tenants.map(tenant => ({
-			label: tenant.routeName,
-			select: () => void this.#verifyManagedTenant(tenant),
-		}));
-		const next = page.next;
-		if (next && !this.#managedCursors.includes(next))
-			options.push({
-				label: "Next page",
-				select: () => {
-					this.#managedCursors.push(next);
-					void this.#loadManagedPage();
-				},
-			});
-		if (this.#managedCursors.length > 1)
-			options.push({
-				label: "Previous page",
-				select: () => {
-					this.#managedCursors.pop();
-					void this.#loadManagedPage();
-				},
-			});
-		return options;
-	}
-
-	#editDiscoveryCredentials(step: "url" | "token"): void {
-		this.#stopManagedRequest();
-		this.#managedError = "";
-		this.#currentStep = step;
-		this.#renderStep();
-		this.#requestRender();
-	}
-
-	#renderOptions(labels: string[]): void {
-		for (const [index, label] of labels.entries()) {
-			const selected = index === this.#selectedIndex;
-			const prefix = selected ? theme.fg("chromeAccent", `${theme.nav.cursor} `) : "  ";
-			this.#contentContainer.addChild(
-				new Text(prefix + (selected ? theme.fg("contentAccent", label) : label), 0, 0),
-			);
-		}
-	}
-
-	#renderManagedStep(): void {
-		const page = this.#managedPage;
-		const message = this.#verifyingManaged
-			? "Verifying managed tenant and loading namespaces…"
-			: !page
-				? "Loading managed tenants…"
-				: page.kind === "error"
-					? page.message
-					: page.kind === "unavailable"
-						? "Delegated Access could not be listed for these credentials."
-						: !page.tenants.length
-							? "No managed tenants match this search."
-							: undefined;
-		if (message) this.#contentContainer.addChild(new Text(message, 0, 0));
-		this.#renderOptions(this.#managedOptions().map(option => option.label));
-	}
-
-	async #verifyManagedTenant(tenant: DelegatedTenant): Promise<void> {
-		this.#stopManagedRequest();
-		const controller = new AbortController();
-		this.#managedLoad = controller;
-		this.#verifyingManaged = true;
-		this.#managedError = "";
-		this.#renderStep();
-		this.#requestRender();
-		const result = await validateDelegatedNamespaces(this.#state.url, this.#state.token, tenant, {
-			signal: controller.signal,
-			timeoutMs: 5000,
-		});
-		if (this.#managedLoad !== controller || this.#closed) return;
-		this.#verifyingManaged = false;
-		if (result.status === "connected" && result.namespaces?.length) {
-			this.#showNamespaces(result.namespaces, tenant);
-			return;
-		}
-		this.#managedError =
-			result.status === "connected"
-				? "The selected managed tenant returned no namespaces."
-				: validationFailureMessage(result.failureReason);
-		this.#renderStep();
-		this.#requestRender();
-	}
-
-	#showNamespaces(namespaces: string[], tenant?: DelegatedTenant): void {
-		this.#stopManagedRequest();
-		this.#managedError = "";
-		const initial = this.#initial;
-		this.#state.namespace =
-			initial?.apiUrl === this.#state.url &&
-			initial.delegatedTenant?.routeName === tenant?.routeName &&
-			initial.delegatedTenant?.tenantId === tenant?.tenantId
-				? initial.defaultNamespace
-				: "default";
-		delete this.#drafts.namespace;
-		this.#state.delegatedTenant = tenant;
-		this.#namespaces = namespaces.filter(name => !/[\p{Cc}]/u.test(name));
-		this.#selectedIndex = Math.max(0, this.#namespaces.indexOf(this.#state.namespace));
-		this.#currentStep = "namespace";
-		this.#renderStep();
-		this.#requestRender();
-	}
-
-	#renderNamespaceStep(): void {
-		if (this.#discoveryNotice) this.#contentContainer.addChild(new Text(this.#discoveryNotice, 0, 0));
-		if (!this.#namespaces.length) {
-			this.#renderField("Default namespace", this.#state.namespace);
-			return;
-		}
-		const label = this.#state.delegatedTenant?.routeName;
-		this.#contentContainer.addChild(new Text(label ? `Namespace in ${label}` : "Default namespace", 0, 0));
-		this.#renderOptions(this.#namespaces);
-	}
-
 	#renderUsernameStep(): void {
 		this.#renderField("Console username", this.#state.username, "Leave blank to skip.");
 	}
@@ -633,14 +370,12 @@ export class ContextAddWizard extends Container {
 
 		// Summary table
 		this.#contentContainer.addChild(
-			new Text(`Profile: ${theme.fg("contentAccent", contextScope(buildWizardContext(this.#state)))}`, 0, 0),
+			new Text(`Profile: ${theme.fg("contentAccent", contextProfileScope(buildWizardContext(this.#state)))}`, 0, 0),
 		);
 		this.#contentContainer.addChild(new Text(`Operating tenant: ${this.#state.url}`, 0, 0));
-		if (this.#state.delegatedTenant)
-			this.#contentContainer.addChild(new Text(`Managed tenant: ${this.#state.delegatedTenant.routeName}`, 0, 0));
+		if (this.#state.delegatedAccess) this.#contentContainer.addChild(new Text("Managed tenants are available", 0, 0));
 		const masked = "••••";
 		this.#contentContainer.addChild(new Text(`Token: ${masked}`, 0, 0));
-		this.#contentContainer.addChild(new Text(`Namespace: ${this.#state.namespace}`, 0, 0));
 		if (this.#state.username) {
 			this.#contentContainer.addChild(new Text(`Username: ${this.#state.username}`, 0, 0));
 		}
@@ -695,26 +430,6 @@ export class ContextAddWizard extends Container {
 			return;
 		}
 
-		if (
-			this.#currentStep === "managedTenant" &&
-			!matchesSelectorKey(keyData, "confirm") &&
-			!matchesSelectorKey(keyData, "up") &&
-			!matchesSelectorKey(keyData, "down")
-		) {
-			const before = this.#managedSearch.getValue();
-			this.#managedSearch.handleInput(keyData);
-			if (before !== this.#managedSearch.getValue()) {
-				this.#stopManagedRequest();
-				this.#managedCursors = [undefined];
-				this.#managedPage = undefined;
-				this.#managedError = "";
-				this.#renderStep();
-				this.#managedTimer = setTimeout(() => void this.#loadManagedPage(), 250);
-				this.#requestRender();
-			}
-			return;
-		}
-
 		// If we have an input field, let it handle the input
 		if (this.#inputField) {
 			if (matchesSelectorKey(keyData, "confirm")) {
@@ -753,7 +468,6 @@ export class ContextAddWizard extends Container {
 		if (!this.#inputField) return;
 
 		const rawValue = this.#inputField.getValue();
-		const value = rawValue.trim();
 		delete this.#drafts[this.#currentStep];
 
 		switch (this.#currentStep) {
@@ -786,12 +500,6 @@ export class ContextAddWizard extends Container {
 				this.#validationError = null;
 				this.#state.token = normalizedToken || this.#state.token || this.#initial?.apiToken || "";
 				this.#currentStep = "validating";
-				this.#selectedIndex = 0;
-				break;
-			}
-			case "namespace": {
-				this.#state.namespace = value || "default";
-				this.#currentStep = "confirm";
 				this.#selectedIndex = 0;
 				break;
 			}
@@ -850,24 +558,6 @@ export class ContextAddWizard extends Container {
 				}
 				return;
 			}
-			case "tenantScope":
-				if (this.#selectedIndex === 0) this.#showNamespaces(this.#directNamespaces);
-				else this.#openManagedPicker();
-				return;
-			case "confirmDirect":
-				if (this.#selectedIndex === 1) this.#showNamespaces(this.#directNamespaces);
-				else this.#editDiscoveryCredentials("token");
-				return;
-			case "discovering":
-			case "managedTenant":
-				this.#managedOptions()[this.#selectedIndex]?.select();
-				return;
-			case "namespace":
-				this.#state.namespace = this.#namespaces[this.#selectedIndex];
-				this.#currentStep = "confirm";
-				this.#selectedIndex = 0;
-				this.#renderStep();
-				return;
 			case "confirm": {
 				if (this.#selectedIndex === 0) {
 					this.#closed = true;
@@ -917,14 +607,6 @@ export class ContextAddWizard extends Container {
 
 	#getMaxIndexForCurrentStep(): number {
 		switch (this.#currentStep) {
-			case "tenantScope":
-			case "confirmDirect":
-				return 1;
-			case "discovering":
-			case "managedTenant":
-				return Math.max(0, this.#managedOptions().length - 1);
-			case "namespace":
-				return Math.max(0, this.#namespaces.length - 1);
 			case "validating":
 				return 3;
 			case "confirm":
@@ -943,32 +625,6 @@ export class ContextAddWizard extends Container {
 			case "token":
 				this.#currentStep = "url";
 				break;
-			case "discovering":
-			case "tenantScope":
-			case "confirmDirect":
-				this.#stopManagedRequest();
-				this.#currentStep = "token";
-				break;
-			case "managedTenant":
-				this.#stopManagedRequest();
-				this.#managedError = "";
-				if (this.#firstManagedPage) {
-					this.#currentStep = "tenantScope";
-					this.#selectedIndex = 1;
-				} else {
-					this.#currentStep = "token";
-				}
-				break;
-			case "namespace":
-				if (this.#firstManagedPage) {
-					this.#currentStep = "tenantScope";
-					this.#selectedIndex = this.#state.delegatedTenant ? 1 : 0;
-				} else if (this.#managedPage && this.#initial?.delegatedTenant) {
-					this.#currentStep = "confirmDirect";
-				} else {
-					this.#currentStep = "token";
-				}
-				break;
 			case "username":
 				this.#currentStep = "confirm";
 				break;
@@ -976,8 +632,7 @@ export class ContextAddWizard extends Container {
 				this.#currentStep = "username";
 				break;
 			case "confirm":
-				this.#currentStep = "namespace";
-				this.#selectedIndex = Math.max(0, this.#namespaces.indexOf(this.#state.namespace));
+				this.#currentStep = "token";
 				break;
 		}
 

@@ -4,12 +4,13 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 export interface XCSHContextData {
+	kind?: "connection";
+	delegatedAccess?: true;
 	id?: string;
 	name: string;
 	apiUrl: string;
 	apiToken: string;
-	defaultNamespace: string;
-	delegatedTenant?: { routeName: string; tenantId: string };
+	defaultNamespace?: string;
 	env?: Record<string, string>;
 	sensitiveKeys?: string[];
 	knowledgeSources?: KnowledgeSource[];
@@ -32,7 +33,6 @@ export interface KnowledgeSource {
 
 export interface ContextOverrides {
 	unsetEnv?: string[];
-	defaultNamespace?: string;
 	env?: Record<string, string>;
 	sensitiveKeys?: string[];
 	knowledgeSources?: KnowledgeSource[];
@@ -54,6 +54,8 @@ export interface ResolvedContext {
 	sourcePath: string;
 	/** For a project pointer, the saved context supplying its credentials. */
 	credentialPath?: string;
+	/** The ID of the credential record, even when selected through a project link. */
+	profileId?: string;
 }
 
 /**
@@ -82,7 +84,18 @@ export interface ResolverDeps {
 export function isPointerContext(data: unknown): data is PointerContext {
 	if (data === null || data === undefined || typeof data !== "object") return false;
 	const obj = data as Record<string, unknown>;
-	return isContextId(obj.id) && isContextId(obj.profileId) && !("apiUrl" in obj) && obj.version === undefined;
+	const overrides = obj.overrides;
+	return (
+		isContextId(obj.id) &&
+		isContextId(obj.profileId) &&
+		!("apiUrl" in obj) &&
+		obj.version === undefined &&
+		(overrides === undefined ||
+			(typeof overrides === "object" &&
+				overrides !== null &&
+				!Array.isArray(overrides) &&
+				!("defaultNamespace" in overrides)))
+	);
 }
 
 export function isInlineContext(data: unknown): boolean {
@@ -111,9 +124,6 @@ export function validateLocalContextFile(data: unknown): { valid: boolean; error
 export function mergePointerOverrides(base: XCSHContextData, overrides: ContextOverrides): XCSHContextData {
 	const merged = { ...base };
 
-	if (overrides.defaultNamespace !== undefined) {
-		merged.defaultNamespace = overrides.defaultNamespace;
-	}
 	if (overrides.sensitiveKeys !== undefined) {
 		merged.sensitiveKeys = overrides.sensitiveKeys;
 	}
@@ -137,7 +147,24 @@ export function mergePointerOverrides(base: XCSHContextData, overrides: ContextO
 	return merged;
 }
 
-export const SAVED_CONTEXT_VERSION = 3;
+export const SAVED_CONNECTION_VERSION = 4;
+
+export interface SavedXcConnection
+	extends Omit<XCSHContextData, "name" | "defaultNamespace" | "id" | "kind" | "version"> {
+	kind: "connection";
+	version: typeof SAVED_CONNECTION_VERSION;
+	id: string;
+}
+
+export function isSavedXcConnection(data: Record<string, unknown>): boolean {
+	return (
+		data.version === SAVED_CONNECTION_VERSION &&
+		data.kind === "connection" &&
+		data.delegatedTenant === undefined &&
+		data.defaultNamespace === undefined &&
+		(data.delegatedAccess === undefined || data.delegatedAccess === true)
+	);
+}
 
 export function newContextId(): string {
 	return randomUUID();
@@ -159,13 +186,12 @@ function isSavedProfile(data: Record<string, unknown>, id: string): boolean {
 	}
 	return (
 		data.id === id &&
-		data.version === SAVED_CONTEXT_VERSION &&
+		isSavedXcConnection(data) &&
 		url.protocol === "https:" &&
 		!url.username &&
 		!url.password &&
 		typeof data.apiToken === "string" &&
 		!!data.apiToken &&
-		typeof data.defaultNamespace === "string" &&
 		!("profileId" in data)
 	);
 }
@@ -266,9 +292,7 @@ export class ContextResolver {
 					? this.#finalize(data as unknown as XCSHContextData, target.source, file)
 					: null;
 		if (!result || typeof result.context.apiToken !== "string") return null;
-		const { defaultNamespace = "default" } = result.context;
-		if (typeof defaultNamespace !== "string") return null;
-		return { ...result, context: { ...result.context, id: target.name, name: target.name, defaultNamespace } };
+		return { ...result, context: { ...result.context, id: target.name, name: target.name } };
 	}
 
 	findLocalContextsDir(cwd: string): string | null {
@@ -305,14 +329,18 @@ export class ContextResolver {
 		}
 
 		// A pointer always resolves through the local tier, so report "local".
-		return { ...this.#finalize(resolved, "local", pointerPath), credentialPath: globalPath };
+		return {
+			...this.#finalize(resolved, "local", pointerPath),
+			credentialPath: globalPath,
+			profileId: pointer.profileId,
+		};
 	}
 
 	/** Stamp source/path and normalize the resolved apiUrl uniformly across all sources. */
 	#finalize(context: XCSHContextData, source: ContextSource, sourcePath: string): ResolvedContext {
 		const normalized =
 			typeof context.apiUrl === "string" ? { ...context, apiUrl: normalizeApiUrl(context.apiUrl) } : context;
-		return { context: normalized, source, sourcePath };
+		return { context: normalized, source, sourcePath, profileId: normalized.id };
 	}
 
 	#readActivePointer(filePath: string): string | null {

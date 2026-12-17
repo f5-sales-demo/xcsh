@@ -72,10 +72,10 @@ describe("ContextResolver.resolve", () => {
 		// Write a global context
 		const globalCtx = {
 			id: profile["global-prod"],
-			version: 3,
+			version: 4,
+			kind: "connection",
 			apiUrl: "https://global.example.com",
 			apiToken: "g-tok",
-			defaultNamespace: "global-ns",
 		};
 		fs.writeFileSync(path.join(globalContextsDir, `${profile["global-prod"]}.json`), JSON.stringify(globalCtx), {
 			mode: 0o600,
@@ -85,10 +85,10 @@ describe("ContextResolver.resolve", () => {
 		// Write a local inline context
 		const localCtx = {
 			id: profile["local-dev"],
-			version: 3,
+			version: 4,
+			kind: "connection",
 			apiUrl: "https://local.example.com",
 			apiToken: "l-tok",
-			defaultNamespace: "local-ns",
 		};
 		fs.writeFileSync(path.join(localContextsDir, `${profile["local-dev"]}.json`), JSON.stringify(localCtx), {
 			mode: 0o600,
@@ -106,10 +106,11 @@ describe("ContextResolver.resolve", () => {
 	it("resolves local pointer context through to global", async () => {
 		const globalCtx = {
 			id: profile["prod-tenant"],
-			version: 3,
+			version: 4,
+			kind: "connection",
 			apiUrl: "https://prod.example.com",
 			apiToken: "p-tok",
-			defaultNamespace: "system",
+
 			env: { GLOBAL_VAR: "global" },
 		};
 		fs.writeFileSync(path.join(globalContextsDir, `${profile["prod-tenant"]}.json`), JSON.stringify(globalCtx), {
@@ -119,7 +120,7 @@ describe("ContextResolver.resolve", () => {
 		const pointer = {
 			id: profile.staging,
 			profileId: profile["prod-tenant"],
-			overrides: { defaultNamespace: "my-project-ns", env: { LOCAL_VAR: "local" } },
+			overrides: { env: { LOCAL_VAR: "local" } },
 		};
 		fs.writeFileSync(path.join(localContextsDir, `${profile["staging"]}.json`), JSON.stringify(pointer), {
 			mode: 0o600,
@@ -131,7 +132,7 @@ describe("ContextResolver.resolve", () => {
 		expect(result).not.toBeNull();
 		expect(result!.source).toBe("local");
 		expect(result!.context.apiUrl).toBe("https://prod.example.com");
-		expect(result!.context.defaultNamespace).toBe("my-project-ns");
+		expect(result!.context.defaultNamespace).toBeUndefined();
 		expect(result!.context.env).toEqual({ GLOBAL_VAR: "global", LOCAL_VAR: "local" });
 	});
 
@@ -140,10 +141,10 @@ describe("ContextResolver.resolve", () => {
 
 		const globalCtx = {
 			id: profile["fallback"],
-			version: 3,
+			version: 4,
+			kind: "connection",
 			apiUrl: "https://fallback.example.com",
 			apiToken: "f-tok",
-			defaultNamespace: "fb-ns",
 		};
 		fs.writeFileSync(path.join(globalContextsDir, `${profile["fallback"]}.json`), JSON.stringify(globalCtx), {
 			mode: 0o600,
@@ -172,10 +173,10 @@ describe("ContextResolver.resolve", () => {
 	it("skips silently when .xcsh/contexts/ is empty", async () => {
 		const globalCtx = {
 			id: profile["global-only"],
-			version: 3,
+			version: 4,
+			kind: "connection",
 			apiUrl: "https://g.example.com",
 			apiToken: "tok",
-			defaultNamespace: "ns",
 		};
 		fs.writeFileSync(path.join(globalContextsDir, `${profile["global-only"]}.json`), JSON.stringify(globalCtx), {
 			mode: 0o600,
@@ -194,10 +195,10 @@ describe("ContextResolver.resolve", () => {
 
 		const localCtx = {
 			id: profile["local"],
-			version: 3,
+			version: 4,
+			kind: "connection",
 			apiUrl: "https://local.example.com",
 			apiToken: "l",
-			defaultNamespace: "ns",
 		};
 		fs.writeFileSync(path.join(localContextsDir, `${profile["local"]}.json`), JSON.stringify(localCtx), {
 			mode: 0o600,
@@ -217,10 +218,10 @@ describe("ContextResolver.resolve", () => {
 
 		const globalCtx = {
 			id: profile["fallback"],
-			version: 3,
+			version: 4,
+			kind: "connection",
 			apiUrl: "https://fb.example.com",
 			apiToken: "tok",
-			defaultNamespace: "ns",
 		};
 		fs.writeFileSync(path.join(globalContextsDir, `${profile["fallback"]}.json`), JSON.stringify(globalCtx), {
 			mode: 0o600,
@@ -283,10 +284,10 @@ describe("ContextResolver.resolve apiUrl normalization", () => {
 	it("strips trailing slashes from the resolved apiUrl (local inline)", async () => {
 		const localCtx = {
 			id: profile["local-dev"],
-			version: 3,
+			version: 4,
+			kind: "connection",
 			apiUrl: "https://local.example.com/",
 			apiToken: "l-tok",
-			defaultNamespace: "local-ns",
 		};
 		fs.writeFileSync(path.join(localContextsDir, `${profile["local-dev"]}.json`), JSON.stringify(localCtx), {
 			mode: 0o600,

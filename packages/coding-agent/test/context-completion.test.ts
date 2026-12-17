@@ -5,7 +5,12 @@ import * as path from "node:path";
 import { getLocalXCSHContextsDir, getProjectDir, Snowflake, setProjectDir } from "@f5-sales-demo/pi-utils";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { BUILTIN_SLASH_COMMANDS } from "../src/extensibility/slash-commands";
-import { ContextService, contextScope, contextSelector, type XCSHContext } from "../src/services/xcsh-context";
+import {
+	ContextService,
+	contextProfileScope as contextScope,
+	contextSelector,
+	type XCSHContext,
+} from "../src/services/xcsh-context";
 import { BUILTIN_SLASH_COMMAND_DEFS } from "../src/slash-commands/builtin-registry";
 import { fixtureContextId, writeContextFixture as writeContext } from "./context-fixture";
 import {
@@ -332,7 +337,7 @@ describe("/context env unset completion", () => {
 	});
 });
 
-describe("/context namespace completion", () => {
+describe("/namespace completion", () => {
 	let testDir: string;
 	let xcshConfigDir: string;
 	let xcshContextsDir: string;
@@ -398,39 +403,39 @@ describe("/context namespace completion", () => {
 
 	it("returns null when namespace cache is empty", () => {
 		ContextService.init(xcshConfigDir);
-		const ns = getContextSubcommand("namespace");
+		const ns = BUILTIN_SLASH_COMMAND_DEFS.find(command => command.name === "namespace")!;
 		expect(ns.getArgumentCompletions!("")).toBeNull();
 	});
 
 	it("returns cached namespace items with empty prefix", async () => {
 		await setupWithActiveContextAndCache(["ns1", "ns2", "production"]);
-		const ns = getContextSubcommand("namespace");
+		const ns = BUILTIN_SLASH_COMMAND_DEFS.find(command => command.name === "namespace")!;
 		const items = ns.getArgumentCompletions!("");
 		expect(items?.map(i => i.label)).toEqual(["ns1", "ns2", "production"]);
 	});
 
 	it("filters case-insensitively by prefix", async () => {
 		await setupWithActiveContextAndCache(["ns1", "ns2", "production"]);
-		const ns = getContextSubcommand("namespace");
+		const ns = BUILTIN_SLASH_COMMAND_DEFS.find(command => command.name === "namespace")!;
 		const items = ns.getArgumentCompletions!("Ns");
 		expect(items?.map(i => i.label)).toEqual(["ns1", "ns2"]);
 	});
 
 	it("returns null once prefix contains a space (past-argument boundary)", async () => {
 		await setupWithActiveContextAndCache(["ns1"]);
-		const ns = getContextSubcommand("namespace");
+		const ns = BUILTIN_SLASH_COMMAND_DEFS.find(command => command.name === "namespace")!;
 		expect(ns.getArgumentCompletions!("ns1 ")).toBeNull();
 	});
 
 	it("returns null when prefix matches no cached namespace", async () => {
 		await setupWithActiveContextAndCache(["ns1", "ns2"]);
-		const ns = getContextSubcommand("namespace");
+		const ns = BUILTIN_SLASH_COMMAND_DEFS.find(command => command.name === "namespace")!;
 		expect(ns.getArgumentCompletions!("xyz")).toBeNull();
 	});
 
 	it("returns null when ContextService is not initialized (no throw)", () => {
 		// Do NOT call ContextService.init. tryGetContextService will see .instance throw.
-		const ns = getContextSubcommand("namespace");
+		const ns = BUILTIN_SLASH_COMMAND_DEFS.find(command => command.name === "namespace")!;
 		expect(() => ns.getArgumentCompletions!("")).not.toThrow();
 		expect(ns.getArgumentCompletions!("")).toBeNull();
 	});
@@ -445,7 +450,7 @@ describe("/context namespace completion", () => {
 		await service.validateToken(); // no active context
 		await waitForCachePopulate();
 		expect(service.getCachedNamespaces()).toEqual([]); // guard in validateToken
-		const ns = getContextSubcommand("namespace");
+		const ns = BUILTIN_SLASH_COMMAND_DEFS.find(command => command.name === "namespace")!;
 		expect(ns.getArgumentCompletions!("")).toBeNull(); // guard in provider
 	});
 });
@@ -686,90 +691,25 @@ describe("/context mixed completions", () => {
 		}
 	});
 
-	it("shows the managed scope while keeping same-source duplicates selectable", () => {
-		const managed = {
-			...TEST_CONTEXT,
-			name: fixtureContextId("managed-profile"),
-			delegatedTenant: { routeName: "managed-route", tenantId: "managed-fixture-id" },
-		};
-		const duplicate = { ...managed, name: fixtureContextId("managed-duplicate") };
-		writeContext(xcshContextsDir, managed);
+	it("keeps two connections to the same API origin selectable by their IDs", () => {
+		const first = { ...TEST_CONTEXT, delegatedAccess: true as const };
+		const second = { ...TEST_CONTEXT, name: fixtureContextId("separate-key"), apiToken: "other-fixture-key" };
+		writeContext(xcshContextsDir, first);
+		writeContext(xcshContextsDir, second);
 		const service = ContextService.init(xcshConfigDir);
-		const scope = contextScope(managed);
-		expect(scope).toBe(prod.replace(":", ":managed-route:"));
-		expect(getContextTopLevelCompletions("activate managed-")).toMatchObject([
-			{ value: `activate ${scope}`, label: scope },
-		]);
-		writeContext(xcshContextsDir, duplicate);
-		const completions = getContextTopLevelCompletions("activate managed-")!;
-		expect(completions.map(item => item.label)).toEqual([scope, scope]);
-		expect(completions.map(item => item.value).sort()).toEqual(
-			[managed, duplicate].map(context => `activate ${contextSelector(context)}`).sort(),
+		const items = getContextTopLevelCompletions(`activate ${prod}`)!;
+		expect(items.map(item => item.label)).toEqual([prod, prod]);
+		expect(items.map(item => item.value).sort()).toEqual(
+			[first, second].map(context => `activate ${contextSelector(context)}`).sort(),
 		);
-		for (const context of [managed, duplicate]) {
+		expect(() => service.selectTarget(prod, projectDir)).toThrow("Ambiguous");
+		for (const context of [first, second]) {
 			expect(service.selectTarget(contextSelector(context), projectDir)).toEqual({
 				name: context.name,
 				source: "global",
 			});
 		}
 	});
-
-	it("disambiguates reversed tenant roles in both selector orders and chooses the shortest completion", () => {
-		const previousDir = getProjectDir();
-		setProjectDir(projectDir);
-		try {
-			const managed = {
-				...TEST_CONTEXT,
-				apiUrl: "https://test-tenant.example.test",
-				defaultNamespace: "collision-ns",
-				name: fixtureContextId("managed"),
-				delegatedTenant: { routeName: "managed-route", tenantId: "managed-id" },
-			};
-			const reversed = {
-				...managed,
-				apiUrl: "https://managed-route.example.test",
-				name: fixtureContextId("reversed"),
-				delegatedTenant: { routeName: "test-tenant", tenantId: "operating-id" },
-			};
-			writeContext(xcshContextsDir, managed);
-			const service = ContextService.init(xcshConfigDir);
-			const scope = "test-tenant:managed-route:collision-ns";
-			const legacy = "managed-route:test-tenant:collision-ns";
-			const target = { name: managed.name, source: "global" } as const;
-			expect(service.selectTarget(scope, projectDir)).toEqual(target);
-			expect(service.selectTarget(legacy, projectDir)).toEqual(target);
-			expect(service.selectTarget(`${legacy}@${managed.name}`, projectDir)).toEqual(target);
-			expect(getContextTopLevelCompletions(`activate ${legacy}`)).toMatchObject([
-				{ value: `activate ${scope}`, label: scope },
-			]);
-			const localContexts = getLocalXCSHContextsDir(projectDir);
-			writeContext(localContexts, reversed);
-			for (const selector of [scope, legacy]) {
-				expect(() => service.selectTarget(selector, projectDir)).toThrow("Ambiguous context");
-				expect(service.selectTarget(selector, projectDir, "global")).toEqual(target);
-				expect(service.selectTarget(selector, projectDir, "local")).toEqual({
-					name: reversed.name,
-					source: "local",
-				});
-			}
-			expect(
-				getContextTopLevelCompletions("activate ")
-					?.find(item => item.label === scope)
-					?.value.trim(),
-			).toBe(`activate ${scope} --source global`);
-			writeContext(xcshContextsDir, reversed);
-			expect(
-				getContextTopLevelCompletions("activate ")
-					?.find(item => item.label === scope)
-					?.value.trim(),
-			).toBe(`activate ${scope}@${managed.name}`);
-			expect(service.selectTarget(`${legacy}@${managed.name}`, projectDir)).toEqual(target);
-			expect(() => service.selectTarget(`${scope}@${reversed.name}`, projectDir)).toThrow("Ambiguous context");
-		} finally {
-			setProjectDir(previousDir);
-		}
-	});
-
 	it("offers the previous context only under activate", async () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		writeContext(xcshContextsDir, TEST_CONTEXT_STAGING);

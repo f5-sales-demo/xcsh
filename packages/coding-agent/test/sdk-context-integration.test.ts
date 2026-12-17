@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { Snowflake } from "@f5-sales-demo/pi-utils";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { createAgentSession } from "../src/sdk";
+import { createTenantSessionBinding } from "../src/services/tenant-session-binding";
 import { ContextService } from "../src/services/xcsh-context";
 import { SessionManager } from "../src/session/session-manager";
 import { fixtureContextId, saveContextFixture } from "./context-fixture";
@@ -121,7 +122,7 @@ describe("createAgentSession context tracking", () => {
 			await saveContextFixture(service, {
 				...profile,
 				name: "managed",
-				delegatedTenant: { routeName: route, tenantId },
+				delegatedAccess: true,
 			});
 			({ session } = await createAgentSession({
 				cwd,
@@ -131,18 +132,13 @@ describe("createAgentSession context tracking", () => {
 				enableLsp: false,
 				toolNames: ["xcsh_context", "xcsh_api"],
 			}));
-			await service.activate({ name: fixtureContextId("operating"), source: "global" });
-			const context = session.getToolByName("xcsh_context")!;
+			await service.activate(
+				{ name: fixtureContextId("managed"), source: "global" },
+				{ scope: { kind: "managed", routeName: route, tenantId } },
+				cwd,
+			);
 			const api = session.getToolByName("xcsh_api")!;
 			await runWithContextExecution(captureContextExecution(settings), async () => {
-				const selection = await context.execute("selection", {
-					action: "activate",
-					selector: "fixture-managed:operator:default",
-				});
-				expect(selection.details).toMatchObject({
-					activeContextName: fixtureContextId("managed"),
-					authStatus: "connected",
-				});
 				requests.length = 0;
 				const read = await api.execute("read", {
 					method: "GET",
@@ -195,6 +191,7 @@ describe("createAgentSession context tracking", () => {
 				toolNames: ["xcsh_api"],
 			}));
 			await service.activate({ name: fixtureContextId("fixture-account"), source: "global" });
+			service.setNamespace(namespace);
 			const tool = session.getToolByName("xcsh_api");
 			expect(tool).toBeDefined();
 			const result = await runWithContextExecution(captureContextExecution(settings), () =>
@@ -269,7 +266,7 @@ describe("createAgentSession context tracking", () => {
 				type: "context_change",
 				contextName: fixtureContextId("prod"),
 				tenant: "example-corp",
-				namespace: "production",
+				namespace: "default",
 			});
 			expect(customMessages).toHaveLength(0);
 		} finally {
@@ -344,14 +341,14 @@ describe("createAgentSession context tracking", () => {
 				type: "context_change",
 				contextName: fixtureContextId("staging"),
 				tenant: "example-partners",
-				namespace: "staging",
+				namespace: "default",
 			});
 			expect(customMessages).toHaveLength(1);
 			const content = (customMessages[0] as { content: string }).content;
-			expect(content).toContain("[Context switched to example-partners:staging]");
+			expect(content).toContain("[Context switched to example-partners:default]");
 			expect(content).not.toContain(fixtureContextId("staging"));
 			expect(content).toContain("Tenant: example-partners");
-			expect(content).toContain("namespace: staging");
+			expect(content).toContain("namespace: default");
 			expect((customMessages[0] as { display: boolean }).display).toBe(true);
 		} finally {
 			await session.dispose();
@@ -411,11 +408,11 @@ describe("createAgentSession context tracking", () => {
 				type: "context_change",
 				contextName: fixtureContextId("prod"),
 				tenant: "example-corp",
-				namespace: "production",
+				namespace: "default",
 			});
 			expect(customMessages).toHaveLength(1);
 			expect((customMessages[0] as { content: string }).content).toContain(
-				"[Context switched to example-corp:production]",
+				"[Context switched to example-corp:default]",
 			);
 		} finally {
 			await session.dispose();
@@ -516,7 +513,7 @@ describe("createAgentSession context tracking", () => {
 			expect(customMessages).toHaveLength(1);
 			const customMessageText = (customMessages[0] as { content: string | unknown[] }).content;
 			const text = typeof customMessageText === "string" ? customMessageText : JSON.stringify(customMessageText);
-			expect(text).toContain("[Context switched to example-partners:staging]");
+			expect(text).toContain("[Context switched to example-partners:default]");
 		} finally {
 			await session.dispose();
 		}
@@ -629,7 +626,11 @@ describe("createAgentSession context tracking", () => {
 				defaultNamespace: "default",
 			});
 		const sm = SessionManager.create(cwd, SessionManager.getDefaultSessionDir(cwd, agentDir));
-		sm.appendContextChange(fixtureContextId("beta"), "beta", "default"); // simulate a prior activation of beta
+		sm.appendContextChange(fixtureContextId("beta"), "beta", "selected", "global", undefined, {
+			owner: createTenantSessionBinding(cwd, fixtureContextId("beta"), "https://beta.console.ves.volterra.io", {
+				kind: "operating",
+			}),
+		});
 		const { session } = await createAgentSession({
 			cwd,
 			agentDir,
@@ -643,14 +644,17 @@ describe("createAgentSession context tracking", () => {
 			enableLsp: false,
 		});
 		try {
-			expect(ContextService.instance.getStatus().activeContextName).toBe(fixtureContextId("beta"));
+			expect(ContextService.instance.getStatus()).toMatchObject({
+				activeContextName: fixtureContextId("beta"),
+				activeContextNamespace: "selected",
+			});
 		} finally {
 			await session.dispose();
 		}
 	});
 
-	it("scenario 8: mid-session /context namespace emits context_change + custom_message", async () => {
-		// Regression test for the name-only guard bug. /context namespace staging fires the
+	it("scenario 8: mid-session /namespace emits context_change + custom_message", async () => {
+		// Regression test for the name-only guard bug. /namespace staging fires the
 		// listener but keeps the same context name; previous guard (name-only) skipped emission,
 		// leaving the LLM anchored on the old namespace. New guard (name-or-namespace) emits.
 		await saveContextFixture(ContextService.instance, {
@@ -695,7 +699,7 @@ describe("createAgentSession context tracking", () => {
 			expect(customMessages).toHaveLength(1);
 			const content = (customMessages[0] as { content: string }).content;
 			// Content should mention the namespace change. Exact wording is "[F5 XC namespace
-			// changed to staging]" (not "[Context switched to example-corp:production]" — the name didn't change).
+			// changed to staging]" (not "[Context switched to example-corp:default]" — the name didn't change).
 			expect(content).toContain("namespace changed to staging");
 			expect(content).toContain("Tenant: example-corp");
 			expect(content).toContain("namespace: staging");
@@ -750,7 +754,7 @@ describe("createAgentSession context tracking", () => {
 			agentDir,
 			settings,
 			sessionManager,
-			contextName: "staging:default",
+			contextName: "staging",
 			sessionTenant: "prod|production",
 			disableExtensionDiscovery: true,
 			skills: [],

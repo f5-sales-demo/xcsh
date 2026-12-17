@@ -66,13 +66,13 @@ export const TEST_CONTEXT_WITH_METADATA = {
 	},
 } as const;
 
-/** Context with schema version 3, intentionally newer than CURRENT_SCHEMA_VERSION. */
+/** Context with schema version 5, intentionally newer than CURRENT_SCHEMA_VERSION. */
 export const TEST_CONTEXT_INCOMPATIBLE = {
 	name: "future-schema",
 	apiUrl: TEST_XCSH_URL,
 	apiToken: TEST_XCSH_TOKEN,
 	defaultNamespace: TEST_XCSH_NAMESPACE,
-	version: 3,
+	version: 5,
 } as const;
 
 /** Context with knowledge sources and skill filters for #356 tests */

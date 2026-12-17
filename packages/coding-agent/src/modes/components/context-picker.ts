@@ -3,7 +3,7 @@ import { formatKeyHints } from "../../config/keybindings";
 import {
 	type ContextChoice,
 	type ContextTarget,
-	contextScope,
+	contextProfileScope,
 	contextSelector,
 	profileLocation,
 } from "../../services/xcsh-context";
@@ -78,8 +78,6 @@ export class ContextPicker extends Container {
 				choice.target.source,
 				profileLocation(choice.target.source),
 				choice.context?.apiUrl ?? "",
-				choice.context?.delegatedTenant?.routeName ?? "",
-				choice.context?.defaultNamespace ?? "",
 			].some(value => value.toLowerCase().includes(query)),
 		);
 	}
@@ -106,7 +104,7 @@ export class ContextPicker extends Container {
 			...filtered.map(choice => {
 				const active = this.active && identity(this.active) === identity(choice.target);
 				const suggested = this.#suggestedTarget && identity(this.#suggestedTarget) === identity(choice.target);
-				const label = `${clean(choice.context ? contextScope(choice.context) : choice.target.name)} · ${profileLocation(choice.target.source)}${active ? " · active" : ""}${suggested ? " · From an earlier session" : ""}${choice.error ? " · unavailable" : ""}`;
+				const label = `${clean(choice.context ? contextProfileScope(choice.context) : choice.target.name)} · ${profileLocation(choice.target.source)}${active ? " · active" : ""}${suggested ? " · From an earlier session" : ""}${choice.error ? " · unavailable" : ""}`;
 				return selectorCompactRow(label, identity(choice.target) === this.#selected, label);
 			}),
 			...(!filtered.length && this.#search.getValue() ? [selectorProse("No matches")] : []),
@@ -121,7 +119,7 @@ export class ContextPicker extends Container {
 						.join("\n")
 				: "") ||
 				(selected?.context
-					? `${clean(selected.context.apiUrl)}${selected.context.delegatedTenant ? ` → ${selected.context.delegatedTenant.routeName}` : ""} · namespace ${clean(selected.context.defaultNamespace)}${sessionKeyFromUrl(selected.context.apiUrl) ? "" : " · Tenant not identified from URL"}`
+					? `${clean(selected.context.apiUrl)}${selected.context.delegatedAccess ? " · Managed tenants available" : ""}${sessionKeyFromUrl(selected.context.apiUrl) ? "" : " · Tenant not identified from URL"}`
 					: ""),
 			selectorFrameContentWidth(width),
 		);

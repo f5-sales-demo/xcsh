@@ -4,7 +4,7 @@ import { type ContextProfileList, listContextProfiles } from "../modes/component
 import { initTheme, theme } from "../modes/theme/theme";
 import { expandTilde } from "../tools/path-utils";
 import { executeContextOperation } from "./context-operations";
-import { ContextError, ContextService, type ContextTarget, contextScope } from "./xcsh-context";
+import { ContextError, ContextService, type ContextTarget, contextProfileScope } from "./xcsh-context";
 import {
 	AUTH_ENV_KEYS,
 	deriveTenantFromUrl,
@@ -12,7 +12,6 @@ import {
 	RESERVED_ENV_KEYS,
 	XCSH_API_TOKEN,
 	XCSH_API_URL,
-	XCSH_NAMESPACE,
 	XCSH_TENANT,
 } from "./xcsh-env";
 import {
@@ -83,8 +82,6 @@ export async function handleContextCommand(
 			const rawImportArgs = command.args.trim().replace(/^\S+\s*/, "");
 			return handleImport(ctx, service, rawImportArgs);
 		}
-		case "namespace":
-			return handleNamespace(ctx, service, arg);
 		case "link":
 			return ctx.showError("Use /context link GLOBAL_SELECTOR.");
 		case "unlink":
@@ -193,8 +190,6 @@ async function handleShow(
 	// Track where environment section starts
 	const envDividerIndex = rows.length;
 
-	// Environment section: namespace + remaining env vars
-	rows.push({ key: XCSH_NAMESPACE, value: sanitize(context.defaultNamespace) });
 	if (context.env) {
 		for (const [key, value] of Object.entries(context.env)) {
 			if (authKeys.includes(key) || RESERVED_ENV_KEYS.has(key)) continue;
@@ -239,13 +234,14 @@ async function handleShow(
 		metaRows.push({ key: "Exclude Skills", value: sanitize(context.excludeSkills.join(", ")) });
 	}
 
-	const dividers: Array<{ before: number; label: string }> = [{ before: envDividerIndex, label: "Environment" }];
+	const dividers: Array<{ before: number; label: string }> = [];
+	if (rows.length > envDividerIndex) dividers.push({ before: envDividerIndex, label: "Environment" });
 	if (metaRows.length > 0) {
 		dividers.push({ before: rows.length, label: "Metadata" });
 		rows.push(...metaRows);
 	}
 
-	ctx.showStatus(renderXCSHTable(contextScope(context), rows, { dividers }), { dim: false });
+	ctx.showStatus(renderXCSHTable(contextProfileScope(context), rows, { dividers }), { dim: false });
 }
 
 async function handleValidate(
@@ -273,7 +269,7 @@ async function handleValidate(
 			{ key: XCSH_API_TOKEN, value: service.maskToken(context.apiToken) },
 			{ key: "Status", value: formatAuthIndicator(result.status, result.latencyMs, result.errorClass) },
 		];
-		ctx.showStatus(renderXCSHTable(`${contextScope(context)} (validation only)`, rows), { dim: false });
+		ctx.showStatus(renderXCSHTable(`${contextProfileScope(context)} (validation only)`, rows), { dim: false });
 	} catch (err) {
 		ctx.showError(err instanceof ContextError ? err.message : String(err));
 	}
@@ -391,21 +387,6 @@ async function handleImport(ctx: CommandContext, service: ContextService, rawArg
 			ctx.updateEditorTopBorder?.();
 			ctx.ui?.requestRender();
 		}
-	} catch (err) {
-		ctx.showError(err instanceof ContextError ? err.message : String(err));
-	}
-}
-
-async function handleNamespace(ctx: CommandContext, service: ContextService, namespace: string): Promise<void> {
-	if (!namespace) {
-		ctx.showError(t("context.namespace.usage"));
-		return;
-	}
-	try {
-		service.setNamespace(namespace);
-		ctx.statusLine?.invalidate();
-		ctx.updateEditorTopBorder?.();
-		ctx.ui?.requestRender();
 	} catch (err) {
 		ctx.showError(err instanceof ContextError ? err.message : String(err));
 	}

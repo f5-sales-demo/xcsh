@@ -1804,15 +1804,6 @@
           "purpose": "Explain deterministic context CLI targets, input/output contracts and exit codes.",
           "readerQuestion": "How do I manage contexts without a terminal menu?",
           "text": "Automate management"
-        },
-        {
-          "evidence": [
-            "source-authority"
-          ],
-          "legacyConceptIds": [],
-          "purpose": "Describe preview, apply, rollback and journal removal for the saved ID conversion.",
-          "readerQuestion": "How do I convert my existing profiles and sessions?",
-          "text": "Convert saved profiles from an older xcsh"
         }
       ],
       "path": "docs/en/f5-distributed-cloud/contexts-namespaces.mdx",

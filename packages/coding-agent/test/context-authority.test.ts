@@ -108,7 +108,7 @@ test("automatic saved context wins conflicting F5 inputs and preserves runtime c
 	expect(snapshot.environment).toMatchObject({
 		XCSH_API_URL: "https://tenant-a.example.invalid",
 		XCSH_API_TOKEN: "synthetic-a",
-		XCSH_NAMESPACE: "shared",
+		XCSH_NAMESPACE: "default",
 		XCSH_TENANT: "tenant-a",
 		XCSH_REGION: "region-a",
 		XCSH_LOCALE: "en",
@@ -121,7 +121,7 @@ test("automatic saved context wins conflicting F5 inputs and preserves runtime c
 	expect(ContextService.instance.getStatus()).toMatchObject({
 		activeContextName: fixtureContextId("a"),
 		credentialSource: "context",
-		activeContextNamespace: "shared",
+		activeContextNamespace: "default",
 		activeContextTenant: "tenant-a",
 	});
 	expect(process.env).toEqual(inherited);
@@ -129,8 +129,9 @@ test("automatic saved context wins conflicting F5 inputs and preserves runtime c
 
 test("explicit activation and preview ignore inherited F5 authority", async () => {
 	conflictingEnvironment();
-	expect(ContextService.instance.prepareActivation("tenant-b:demo-app").namespace).toBe("demo-app");
+	expect(ContextService.instance.prepareActivation("tenant-b").namespace).toBe("default");
 	await ContextService.instance.activate({ name: fixtureContextId("b"), source: "global" });
+	ContextService.instance.setNamespace("demo-app");
 	const env = createContextEnv(Settings.instance);
 	expect(env.get("XCSH_API_TOKEN")).toBe("synthetic-b");
 	expect(env.get("XCSH_USERNAME")).toBeUndefined();
@@ -144,7 +145,7 @@ test("matching environment values and supplied context name do not apply a saved
 	Object.assign(process.env, {
 		XCSH_API_URL: "https://tenant-a.example.invalid",
 		XCSH_API_TOKEN: "synthetic-a",
-		XCSH_NAMESPACE: "shared",
+		XCSH_NAMESPACE: "default",
 		XCSH_TENANT: "tenant-a",
 		XCSH_REGION: "region-a",
 		XCSH_CONTEXT_NAME: fixtureContextId("a"),
@@ -199,10 +200,10 @@ test("automatic local context resolves before conflicting inherited credentials"
 		join(local, `${fixtureContextId("local")}.json`),
 		JSON.stringify({
 			id: fixtureContextId("local"),
-			version: 3,
+			version: 4,
+			kind: "connection",
 			apiUrl: "https://local.example.invalid",
 			apiToken: "synthetic-local",
-			defaultNamespace: "local-ns",
 		}),
 	);
 	fs.writeFileSync(join(local, "active_context"), fixtureContextId("local"));
@@ -210,13 +211,14 @@ test("automatic local context resolves before conflicting inherited credentials"
 	expect(ContextService.instance.getStatus()).toMatchObject({
 		activeContextSource: "local",
 		credentialSource: "context",
-		activeContextNamespace: "local-ns",
+		activeContextNamespace: "default",
 	});
 });
 
 test("actual API and PTY targeting use the applied context and command overrides stay isolated", async () => {
 	conflictingEnvironment();
 	await ContextService.instance.activate({ name: fixtureContextId("b"), source: "global" });
+	ContextService.instance.setNamespace("demo-app");
 	const requests: Array<{ url: string; token: string | null }> = [];
 	globalThis.fetch = vi.fn(async (url, init) => {
 		requests.push({ url: String(url), token: new Headers(init?.headers).get("Authorization") });
@@ -305,13 +307,14 @@ test("R5 fresh process preserves context authority for absent empty nonempty and
 			child.exited,
 		]);
 		expect(status, stderr).toBe(0);
-		expect(JSON.parse(stdout.trim())).toEqual({ namespace: "demo-app", token: "synthetic-b", authority: "context" });
+		expect(JSON.parse(stdout.trim())).toEqual({ namespace: "default", token: "synthetic-b", authority: "context" });
 	}
 }, 20_000);
 
 test("R7 delayed retries and descendants keep A while namespace and context change", async () => {
 	conflictingEnvironment();
 	await ContextService.instance.activate({ name: fixtureContextId("a"), source: "global" });
+	ContextService.instance.setNamespace("shared");
 	const admitted = captureContextExecution(Settings.instance);
 	let release!: () => void;
 	const gate = new Promise<void>(resolve => {
@@ -331,7 +334,7 @@ test("R7 delayed retries and descendants keep A while namespace and context chan
 	ContextService.instance.setNamespace("default");
 	expect(captureNextContextExecution(Settings.instance).environment.XCSH_NAMESPACE).toBe("default");
 	await ContextService.instance.activate({ name: fixtureContextId("b"), source: "global" });
-	expect(captureNextContextExecution(Settings.instance).environment.XCSH_NAMESPACE).toBe("demo-app");
+	expect(captureNextContextExecution(Settings.instance).environment.XCSH_NAMESPACE).toBe("default");
 	release();
 	expect(await work).toEqual(["shared", "shared", "shared"]);
 	expect(Object.isFrozen(admitted.environment)).toBe(true);
@@ -343,9 +346,9 @@ test("R10 plugin context replaces inherited F5 values and restores absent empty 
 		process.env.XCSH_REGION = "";
 		delete process.env.XCSH_CONTEXT_NAME;
 		const before = { ...process.env };
-		const run = withPluginContext("tenant-b:demo-app", async () => {
+		const run = withPluginContext("tenant-b", async () => {
 			expect(process.env.XCSH_API_TOKEN).toBe("synthetic-b");
-			expect(process.env.XCSH_NAMESPACE).toBe("demo-app");
+			expect(process.env.XCSH_NAMESPACE).toBe("default");
 			expect(process.env.XCSH_USERNAME).toBeUndefined();
 			expect(process.env.XCSH_REGION).toBeUndefined();
 			expect(captureContextExecution(Settings.instance).authority).toBe("context");
@@ -378,7 +381,7 @@ test.each(terraformRuntimeKeys)("plugin context preserves Terraform process runt
 			process.env[key] = value;
 			process.env.XCSH_TERRAFORM_API_TOKEN = "synthetic-inherited-terraform-token";
 			const before = { ...process.env };
-			const run = withPluginContext("terraform-paths:shared", async () => {
+			const run = withPluginContext("terraform-paths", async () => {
 				expect(process.env[key]).toBe(value);
 				expect(captureContextExecution(Settings.instance).environment[key]).toBe(value);
 				expect(process.env.XCSH_API_TOKEN).toBe("synthetic-terraform-context");

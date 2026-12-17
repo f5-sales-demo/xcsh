@@ -329,19 +329,28 @@ function savedContextCompletions(prefix: string, cwd?: string, globalOnly = fals
 	const lower = prefix.toLowerCase();
 	const listing = tryGetContextService()?.inspectChoices(cwd, globalOnly ? ["global"] : undefined);
 	if (!listing) return [];
-	return contextSelectionCommands(listing).flatMap(
-		({ scope, value, exactValue, legacyExactValue, context, target, needsId }) => {
-			if (![value, exactValue, legacyExactValue].some(candidate => candidate.toLowerCase().startsWith(lower)))
-				return [];
-			return [
-				{
-					value: prefix.includes("@") ? exactValue : value,
-					label: scope,
-					description: `${profileLocation(target.source)} · ${context.apiUrl}${needsId ? ` · ${context.name.slice(0, 8)}` : ""}`,
-				},
-			];
-		},
-	);
+	return contextSelectionCommands(listing).flatMap(({ scope, value, exactValue, context, target, needsId }) => {
+		if (![value, exactValue].some(candidate => candidate.toLowerCase().startsWith(lower))) return [];
+		return [
+			{
+				value: prefix.includes("@") ? exactValue : value,
+				label: scope,
+				description: `${profileLocation(target.source)} · ${context.apiUrl}${needsId ? ` · ${context.name.slice(0, 8)}` : ""}`,
+			},
+		];
+	});
+}
+
+function completeSessionNamespace(prefix: string) {
+	if (prefix.includes(" ")) return null;
+	const service = tryGetContextService();
+	if (!service?.getStatus().activeContextName) return null;
+	const lower = prefix.toLowerCase();
+	const items = service
+		.getCachedNamespaces()
+		.filter(namespace => namespace.toLowerCase().startsWith(lower))
+		.map(namespace => ({ value: namespace, label: namespace }));
+	return items.length > 0 ? items : null;
 }
 
 const CONTEXT_SUBCOMMANDS: SubcommandDef[] = [
@@ -431,27 +440,7 @@ const CONTEXT_SUBCOMMANDS: SubcommandDef[] = [
 		// and faking it would only mislead. Users pre-expand paths in
 		// their shell.
 	},
-	{
-		name: "namespace",
-		description: t("commands.context.sub.namespace.description"),
-		usage: "<namespace>",
-		getArgumentCompletions(prefix: string) {
-			if (prefix.includes(" ")) return null;
-			const svc = tryGetContextService();
-			if (!svc) return null;
-			// setNamespace() requires an active context. Don't offer completions that
-			// would lead the user into a command path that cannot succeed (e.g. an
-			// env-backed session where cached namespaces came from startup validation
-			// but there is no active context to apply them to).
-			if (!svc.getStatus().activeContextName) return null;
-			const lower = prefix.toLowerCase();
-			const items = svc
-				.getCachedNamespaces()
-				.filter(n => n.toLowerCase().startsWith(lower))
-				.map(n => ({ value: n, label: n }));
-			return items.length > 0 ? items : null;
-		},
-	},
+
 	{
 		name: "link",
 		description: "Link a project to a saved global context",
@@ -2050,6 +2039,19 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 			const { ContextCommandController } = await import("../modes/controllers/context-command-controller");
 			const controller = new ContextCommandController(runtime.ctx);
 			await controller.handle(command);
+		},
+	},
+	{
+		name: "namespace",
+		description: t("commands.namespace.description"),
+		inlineHint: "[namespace]",
+		allowArgs: true,
+		getArgumentCompletions: completeSessionNamespace,
+		handle: async (command, runtime) => {
+			runtime.ctx.editor.addToHistory(command.text, runtime.historyCwd);
+			runtime.ctx.editor.setText("");
+			const { ContextCommandController } = await import("../modes/controllers/context-command-controller");
+			await new ContextCommandController(runtime.ctx).handleNamespace(command.args);
 		},
 	},
 	{

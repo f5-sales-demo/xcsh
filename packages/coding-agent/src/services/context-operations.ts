@@ -8,7 +8,7 @@ import {
 	contextSelector,
 	type XCSHContext,
 } from "./xcsh-context";
-import { type DelegatedTenant, discoverManagedTenants } from "./xcsh-delegated-access";
+import { hasDiscoverableManagedTenants } from "./xcsh-delegated-access";
 import { isInjectableContextEnvKey, isSensitiveEnvKey } from "./xcsh-env";
 
 export const CONTEXT_ACTIONS = [
@@ -29,11 +29,9 @@ export interface ContextOperation {
 	action: ContextAction;
 	target?: ContextTarget;
 	globalSelector?: string;
-	managedTenantId?: string;
 	source?: ContextTarget["source"];
 	apiUrl?: string;
 	apiToken?: string;
-	namespace?: string;
 	confirm?: boolean;
 	includeToken?: boolean;
 	overwrite?: boolean;
@@ -56,8 +54,7 @@ export function maskedContext(context: XCSHContext): Record<string, unknown> {
 		id: context.name,
 		selector: contextSelector(context),
 		apiUrl: context.apiUrl,
-		...(context.delegatedTenant ? { delegatedTenant: context.delegatedTenant } : {}),
-		defaultNamespace: context.defaultNamespace,
+		delegatedAccess: context.delegatedAccess === true,
 		version: context.version,
 		metadata: context.metadata,
 		knowledgeSources: context.knowledgeSources,
@@ -74,22 +71,6 @@ export function maskedContext(context: XCSHContext): Record<string, unknown> {
 				)
 			: undefined,
 	};
-}
-
-async function findManagedTenant(apiUrl: string, token: string, id: string): Promise<DelegatedTenant> {
-	const signal = AbortSignal.timeout(15000);
-	const seen = new Set<string>();
-	let cursor: string | undefined;
-	do {
-		const page = await discoverManagedTenants(apiUrl, token, id, cursor, signal);
-		if (page.kind !== "available") throw new ContextError("Unable to discover the requested managed tenant.");
-		const tenant = page.tenants.find(value => value.tenantId === id);
-		if (tenant) return tenant;
-		cursor = page.next;
-		if (cursor && seen.has(cursor)) throw new ContextError("Managed tenant discovery repeated a page.");
-		if (cursor) seen.add(cursor);
-	} while (cursor && !signal.aborted);
-	throw new ContextError("Managed tenant ID was not found in Delegated Access discovery.");
 }
 
 /** No prompts, model inference, rendering, or implicit target selection. */
@@ -119,20 +100,14 @@ export async function executeContextOperation(
 		const apiToken = op.apiToken;
 		const direct = await service.validateToken({ apiUrl, apiToken, timeoutMs: 5000 });
 		if (direct.status !== "connected") return direct;
-		const delegatedTenant = op.managedTenantId
-			? await findManagedTenant(apiUrl, apiToken, op.managedTenantId)
-			: undefined;
-		if (delegatedTenant) {
-			const check = await service.validateToken({ apiUrl, apiToken, delegatedTenant, timeoutMs: 5000 });
-			if (check.status !== "connected") return check;
-		}
+		const delegatedAccess = await hasDiscoverableManagedTenants(apiUrl, apiToken);
 		const source = op.source ?? "global";
 		const context = await service.createContext(
 			{
 				apiUrl,
 				apiToken,
-				delegatedTenant,
-				defaultNamespace: op.namespace ?? "default",
+				delegatedAccess,
+				defaultNamespace: "default",
 			},
 			source,
 			cwd,
@@ -192,16 +167,13 @@ export async function executeContextOperation(
 	}
 	const context = service.resolveTarget(target, cwd);
 	if (op.action === "env" && !op.env && !op.unset) return { target, env: maskedContext(context).env ?? {} };
-	if (op.action === "edit" && !op.apiUrl && op.apiToken === undefined && op.namespace === undefined)
-		throw new CliUsageError("context edit requires --url, --token-stdin, or --namespace");
+	if (op.action === "edit" && !op.apiUrl && op.apiToken === undefined)
+		throw new CliUsageError("context edit requires --url or --token-stdin");
 	if (original && isPointerContext(JSON.parse(original))) {
 		if (op.apiUrl || op.apiToken !== undefined)
 			throw new CliUsageError("Edit the linked global context explicitly with --source global.");
 		const pointer = JSON.parse(original);
-		const overrides = {
-			...pointer.overrides,
-			...(op.namespace !== undefined ? { defaultNamespace: op.namespace } : {}),
-		};
+		const overrides = { ...pointer.overrides };
 		if (op.env || op.unset) {
 			overrides.env = { ...overrides.env, ...op.env };
 			for (const key of op.unset ?? []) delete overrides.env[key];
@@ -218,24 +190,18 @@ export async function executeContextOperation(
 			...context,
 			apiUrl: op.apiUrl ?? context.apiUrl,
 			apiToken: op.apiToken ?? context.apiToken,
-			defaultNamespace: op.namespace ?? context.defaultNamespace,
 		};
 		if (op.apiUrl || op.apiToken !== undefined) {
 			assertCredentialUrl(next.apiUrl);
 			next.apiUrl = normalizeApiUrl(next.apiUrl);
-			if (context.delegatedTenant)
-				next.delegatedTenant = await findManagedTenant(
-					next.apiUrl,
-					next.apiToken,
-					context.delegatedTenant.tenantId,
-				);
+
 			const check = await service.validateToken({
 				apiUrl: next.apiUrl,
 				apiToken: next.apiToken,
-				delegatedTenant: next.delegatedTenant,
 				timeoutMs: 5000,
 			});
 			if (check.status !== "connected") return { target, ...check };
+			next.delegatedAccess = await hasDiscoverableManagedTenants(next.apiUrl, next.apiToken);
 		}
 		if (op.env || op.unset) {
 			for (const key of Object.keys(op.env ?? {}))
