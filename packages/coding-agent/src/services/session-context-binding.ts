@@ -29,8 +29,6 @@ export interface AutoBindInput {
 	kind: SessionKind;
 	/** Names of all available (global) contexts. */
 	availableContexts: string[];
-	/** CLI: the folder-local context name resolved from `.xcsh/`, if any. */
-	folderContext?: string | null;
 	/** Extension: the tenant|env key of the focused tab. */
 	tenantKey?: string | null;
 	/** Extension: contextName → its tenant|env key (derived from apiUrl). */
@@ -43,11 +41,10 @@ export type AutoBindResult = { kind: "bind"; contextName: string } | { kind: "ne
 export function resolveAutoBind(input: AutoBindInput): AutoBindResult {
 	if (input.kind === "extension") {
 		if (!input.tenantKey) return { kind: "none" };
-		const match = Object.entries(input.contextTenantKeys ?? {}).find(([, key]) => key === input.tenantKey);
-		return match ? { kind: "bind", contextName: match[0] } : { kind: "needsSelection" };
+		const matches = Object.entries(input.contextTenantKeys ?? {}).filter(([, key]) => key === input.tenantKey);
+		return matches.length === 1 ? { kind: "bind", contextName: matches[0][0] } : { kind: "needsSelection" };
 	}
 	// cli
-	if (input.folderContext) return { kind: "bind", contextName: input.folderContext };
 	if (input.availableContexts.length === 1) return { kind: "bind", contextName: input.availableContexts[0] };
 	if (input.availableContexts.length === 0) return { kind: "none" };
 	return { kind: "needsSelection" };
@@ -79,12 +76,13 @@ export async function activateTenantContext(
 	bound: string | null = null,
 	restored?: SessionContext,
 	cwd?: string,
+	service?: import("./xcsh-context").ContextService,
 ): Promise<boolean> {
 	const { ContextService } = await import("./xcsh-context");
 	const { sessionKeyFromUrl } = await import("./xcsh-env");
 	const { getProjectDir } = await import("@f5-sales-demo/pi-utils");
 	cwd ??= getProjectDir();
-	const svc = ContextService.instance;
+	const svc = service ?? ContextService.instance;
 	const contexts = await svc.listContexts();
 	const contextTenantKeys: Record<string, string> = {};
 	for (const c of contexts) {
@@ -99,20 +97,17 @@ export async function activateTenantContext(
 	});
 	let binding: ReturnType<typeof svc.restoreSavedTarget> | undefined;
 	try {
+		if (bound && !restored) return false;
 		if (bound && restored)
-			binding = svc.restoreSavedTarget(
-				{
-					name: bound,
-					source: restored.activeContextSource,
-					owner: restored.activeContextBinding,
-					route: restored.activeContextRoute,
-				},
-				cwd,
-			);
+			binding = svc.restoreSavedTarget({
+				name: bound,
+				owner: restored.activeContextBinding,
+				route: restored.activeContextRoute,
+			});
 	} catch {
 		return false;
 	}
-	if (binding && (binding.target.source !== "global" || binding.scope?.kind === "managed")) return false;
+	if (binding && binding.scope?.kind === "managed") return false;
 	const choice = chooseSessionContext(binding?.target.name ?? bound ?? undefined, autoBind);
 	if ("activate" in choice) {
 		const selected = contexts.find(context => context.name === choice.activate);
@@ -120,7 +115,7 @@ export async function activateTenantContext(
 		// cannot represent a managed API route and immutable tenant ID.
 		if (selected?.delegatedTenant || contextTenantKeys[choice.activate] !== tenantKey) return false;
 		await svc.activate(
-			{ name: choice.activate, source: "global" },
+			{ name: choice.activate },
 			binding && restored
 				? {
 						expectedBinding: binding.expectedBinding,

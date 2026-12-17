@@ -23,6 +23,7 @@ export default class Delete extends Command {
 			kind: args.kind,
 			name: args.name,
 			namespace: flags.namespace,
+			context: flags.context,
 			outputFormat: flags.output as "json" | "yaml" | "table" | "wide",
 			recursive: flags.recursive,
 			dryRun: flags["dry-run"] as "client" | undefined,

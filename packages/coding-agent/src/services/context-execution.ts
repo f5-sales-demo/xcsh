@@ -7,7 +7,6 @@ import { contextScope, XCSH_API_TOKEN, XCSH_API_URL, XCSH_CONTEXT_NAME, XCSH_NAM
 export interface ContextExecutionSnapshot {
 	readonly environment: Readonly<Record<string, string>>;
 	readonly sensitiveKeys: readonly string[];
-	readonly source: "local" | "global";
 	readonly authority: "context" | "environment";
 	readonly scimBinding?: string;
 	readonly delegatedTenant?: DelegatedTenant;
@@ -45,7 +44,6 @@ function contextSettingsOwner(settings: object): object {
 export function refreshConnectedAccount(
 	settings: object,
 	environment: Record<string, string>,
-	source: ContextExecutionSnapshot["source"],
 	reapplied: boolean,
 ): void {
 	const apiBase = environment[XCSH_API_URL]?.replace(/\/+$/, "");
@@ -56,8 +54,7 @@ export function refreshConnectedAccount(
 		!reapplied &&
 		previous?.apiBase === apiBase &&
 		previous?.apiToken === apiToken &&
-		previous?.contextName === contextName &&
-		previous?.source === source
+		previous?.contextName === contextName
 	)
 		return;
 	previous?.controller.abort();
@@ -68,7 +65,6 @@ export function refreshConnectedAccount(
 		apiBase,
 		apiToken,
 		contextName,
-		source,
 		controller,
 		identifiers: discoverConnectedAccount(apiBase, apiToken, controller.signal),
 	});
@@ -108,7 +104,6 @@ export function currentContextExecution(): ContextExecutionSnapshot | undefined 
 export function captureContextExecution(settings: {
 	get(key: "bash.environment"): unknown;
 	get(key: "xcsh.sensitiveKeys"): unknown;
-	get(key: "xcsh.contextSource"): unknown;
 	get(key: "xcsh.contextAuthority"): unknown;
 }): ContextExecutionSnapshot {
 	const inherited = execution.getStore();
@@ -124,7 +119,6 @@ export function captureContextExecution(settings: {
 	const snapshot: ContextExecutionSnapshot = Object.freeze({
 		authority,
 		...(delegated ? { delegatedTenant: delegated.tenant } : {}),
-		source: settings.get("xcsh.contextSource") === "local" ? "local" : "global",
 		environment: Object.freeze(environment),
 		sensitiveKeys: Object.freeze([...((settings.get("xcsh.sensitiveKeys") as string[]) ?? [])]),
 		...(authority === "context" && scimBindings.has(owner) ? { scimBinding: scimBindings.get(owner) } : {}),
@@ -134,8 +128,7 @@ export function captureContextExecution(settings: {
 		authority === "context" &&
 		account?.apiBase === environment[XCSH_API_URL]?.replace(/\/+$/, "") &&
 		account?.apiToken === environment[XCSH_API_TOKEN] &&
-		account?.contextName === environment[XCSH_CONTEXT_NAME] &&
-		account?.source === snapshot.source
+		account?.contextName === environment[XCSH_CONTEXT_NAME]
 	)
 		admittedAccounts.set(snapshot, account);
 	return snapshot;

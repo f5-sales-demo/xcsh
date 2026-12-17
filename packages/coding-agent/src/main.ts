@@ -80,8 +80,8 @@ import {
 	discoverAuthStorage,
 } from "./sdk";
 import {
+	latestTenantSelection,
 	prepareTenantSession,
-	recentTenantSelections,
 	rememberTenantSelection,
 	type TenantContextSelection,
 } from "./services/tenant-session";
@@ -218,7 +218,7 @@ async function runInteractiveMode(
 	version: string,
 	notifs: (InteractiveModeNotify | null)[],
 	inputReady: ReturnType<typeof Promise.withResolvers<void>>,
-	initialMessages: string[],
+	initialInput: { messages: string[]; text?: string; images?: ImageContent[]; sources?: ImageContent[] },
 	setExtensionUIContext: (uiContext: ExtensionUIContext, hasUI: boolean) => void,
 	lspServers: LspStartupServerInfo[] | undefined,
 	eventBus: EventBus | undefined,
@@ -226,9 +226,6 @@ async function runInteractiveMode(
 		CreateAgentSessionResult,
 		"startupContextUnavailable" | "startupUnavailableProfile" | "startupContextValidation"
 	>,
-	initialMessage: string | undefined,
-	initialImages: ImageContent[] | undefined,
-	initialImageSources: ImageContent[] | undefined,
 	prepareSwitch: (session: AgentSession, selection: TenantContextSelection) => Promise<CreateAgentSessionResult>,
 ): Promise<CreateAgentSessionResult> {
 	profileMark("interactive: enter runInteractiveMode");
@@ -253,7 +250,7 @@ async function runInteractiveMode(
 	const guidance =
 		settings.get("startup.quiet") && !startup.startupContextUnavailable
 			? undefined
-			: StartupContextGuidance.create(contextService, session.sessionManager.getCwd(), {
+			: StartupContextGuidance.create(contextService, {
 					unavailable: startup.startupContextUnavailable,
 					unavailableProfile: startup.startupUnavailableProfile,
 				});
@@ -293,13 +290,21 @@ async function runInteractiveMode(
 				.catch(() => {});
 		}
 	});
-	if (initialMessage !== undefined) {
+	if (startup.startupContextUnavailable) await mode.openStartupContextPicker();
+	if (switching) {
+		const next = await replacement.promise;
+		mode.stop();
+		await session.dispose();
+		mode.ui.terminal.clearScreen();
+		return next;
+	}
+	if (initialInput.text !== undefined) {
 		try {
-			if (initialImageSources?.length && initialImages?.length) {
-				const draft = await imageDraftForInput(initialMessage, initialImageSources);
+			if (initialInput.sources?.length && initialInput.images?.length) {
+				const draft = await imageDraftForInput(initialInput.text, initialInput.sources);
 				const imageModels: Record<string, string> = {};
 				draft.attachments.forEach((entry, index) => {
-					const image = initialImages[index];
+					const image = initialInput.images?.[index];
 					if (image)
 						imageModels[entry.id] = new Bun.CryptoHasher("sha256")
 							.update(Buffer.from(image.data, "base64"))
@@ -308,16 +313,21 @@ async function runInteractiveMode(
 				await submitInteractiveInput(
 					mode,
 					session,
-					mode.startPendingSubmission({ text: initialMessage, images: initialImages, draft, imageModels }),
+					mode.startPendingSubmission({
+						text: initialInput.text,
+						images: initialInput.images,
+						draft,
+						imageModels,
+					}),
 				);
-			} else await session.prompt(initialMessage, { images: initialImages });
+			} else await session.prompt(initialInput.text, { images: initialInput.images });
 		} catch (error: unknown) {
 			const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
 			mode.showError(errorMessage);
 		}
 	}
 
-	for (const message of initialMessages) {
+	for (const message of initialInput.messages) {
 		try {
 			await session.prompt(message);
 		} catch (error: unknown) {
@@ -325,6 +335,8 @@ async function runInteractiveMode(
 			mode.showError(errorMessage);
 		}
 	}
+	initialInput.text = undefined;
+	initialInput.messages = [];
 
 	profileMark("interactive: READY — awaiting first input");
 	profileDump();
@@ -489,7 +501,6 @@ async function buildSessionOptions(
 	const options: CreateAgentSessionOptions = {
 		cwd: getProjectDir(),
 		contextName: parsed.context,
-		contextSource: parsed.contextSource,
 	};
 
 	// Auto-discover SYSTEM.md if no CLI system prompt provided
@@ -715,6 +726,7 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 	let registeredFlagNames = new Map<string, string>();
 	let startupResume: StartupResume | undefined;
 	let bootstrapArgs: Args | undefined;
+	let startupTenantSelection: import("./services/tenant-session").RecentTenantSelection | undefined;
 	let startupTenantSession: SessionManager | undefined;
 	let startupTenantUnavailable = false;
 	const resolved = await resolveLaunchArgs(
@@ -770,21 +782,27 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 				!bootstrapArgs.noSession
 			) {
 				const agentDir = settings.getAgentDir();
-				const remembered = recentTenantSelections(cwd, agentDir)[0];
+				const remembered = latestTenantSelection(cwd, agentDir);
 				const explicit = bootstrapArgs.context;
-				if (explicit || remembered) {
+				if (explicit || remembered !== undefined) {
 					const service = ContextService.init(getXCSHConfigDir());
-					const selected = explicit
-						? {
-								target: service.selectTarget(explicit, cwd, bootstrapArgs.contextSource),
-								scope: { kind: "operating" as const },
-							}
-						: remembered!;
+					const profile = explicit ? service.selectProfile(explicit) : undefined;
+					const selected = profile
+						? { target: { name: profile.name }, origin: profile.apiUrl, scope: { kind: "operating" as const } }
+						: remembered;
 					let staged: Awaited<ReturnType<typeof prepareTenantSession>> | undefined;
 					try {
-						staged = await prepareTenantSession({ ...selected, service, project: cwd, agentDir });
+						if (!selected) throw new Error("Saved profile selection is invalid.");
+						staged = await prepareTenantSession({
+							...selected,
+							expectedOrigin: selected.origin,
+							service,
+							project: cwd,
+							agentDir,
+						});
 						staged.commit();
 						startupTenantSession = staged.sessionManager;
+						if (explicit) startupTenantSelection = staged.selection;
 						return new Map();
 					} catch (error) {
 						await staged?.sessionManager.close();
@@ -1023,6 +1041,9 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 	sessionOptions.authStorage = authStorage;
 	sessionOptions.modelRegistry = modelRegistry;
 	sessionOptions.hasUI = isInteractive;
+	sessionOptions.contextService = ContextService.instance;
+	sessionOptions.useDefaultContext =
+		!isInteractive && process.env.XCSH_BROWSER_PROVIDER?.toLowerCase() !== "extension";
 	const inputReady = Promise.withResolvers<void>();
 	if (isInteractive) sessionOptions.inputReady = inputReady.promise;
 	if (isInteractive && isInteractiveTerminal(parsedArgs)) {
@@ -1144,7 +1165,6 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 
 	if (startupTenantSession) {
 		sessionOptions.contextName = undefined;
-		sessionOptions.contextSource = undefined;
 	}
 
 	const {
@@ -1158,6 +1178,13 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 		startupContextValidation,
 	} = await logger.time("createAgentSession", createAgentSession, sessionOptions);
 	logger.time("main:afterCreateSession");
+	if (startupTenantSelection) {
+		try {
+			rememberTenantSelection(cwd, settings.getAgentDir(), startupTenantSelection);
+		} catch {
+			logger.warn("Could not remember the applied tenant selection");
+		}
+	}
 	profileMark("createAgentSession done");
 	if (parsedArgs.apiKey && !sessionOptions.model && session.model) {
 		authStorage.setRuntimeApiKey(session.model.provider, parsedArgs.apiKey);
@@ -1187,10 +1214,14 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 	const extensionFlagValues = session.extensionRunner?.getFlagValues() ?? new Map<string, boolean | string>();
 	const createAcpSession = async (cwd: string) => {
 		const nextSettings = await session.settings.cloneForCwd(cwd);
+		nextSettings.clearOverride("bash.environment");
+		nextSettings.clearOverride("xcsh.contextAuthority");
+		nextSettings.clearOverride("xcsh.sensitiveKeys");
 		const nextSessionManager = SessionManager.create(cwd, parsedArgs.sessionDir);
 		const nextSessionOptions = { ...sessionOptions };
 		delete nextSessionOptions.preloadedExtensions;
 		delete nextSessionOptions.eventBus;
+		delete nextSessionOptions.contextService;
 		const { session: nextSession } = await createAgentSession({
 			...nextSessionOptions,
 			cwd,
@@ -1271,7 +1302,6 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 							cwd: staged.sessionManager.getCwd(),
 							sessionManager: staged.sessionManager,
 							contextName: undefined,
-							contextSource: undefined,
 							inputReady: undefined,
 							preloadedExtensions: undefined,
 							eventBus: undefined,
@@ -1285,7 +1315,7 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 					}
 				});
 				try {
-					rememberTenantSelection(launchProject, operatorAgentDir, selection);
+					rememberTenantSelection(launchProject, operatorAgentDir, staged.selection);
 				} catch (error) {
 					logger.warn("Could not remember the applied tenant selection", { error: String(error) });
 				}
@@ -1313,6 +1343,12 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 			startupUnavailableProfile,
 			startupContextValidation,
 		};
+		const initialInput = {
+			messages: parsedArgs.messages,
+			text: initialMessage,
+			images: initialImages,
+			sources: fileImageSources,
+		};
 		let first = true;
 		for (;;) {
 			view = await runInteractiveMode(
@@ -1320,14 +1356,11 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 				VERSION,
 				first ? notifs : [],
 				first ? inputReady : Promise.withResolvers<void>(),
-				first ? parsedArgs.messages : [],
+				initialInput,
 				view.setToolUIContext,
 				view.lspServers,
 				view.eventBus,
 				view,
-				first ? initialMessage : undefined,
-				first ? initialImages : undefined,
-				first ? fileImageSources : undefined,
 				switchTenant,
 			);
 			first = false;

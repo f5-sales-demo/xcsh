@@ -1,3 +1,4 @@
+import { getXCSHConfigDir } from "@f5-sales-demo/pi-utils";
 /**
  * Plugin CLI command handlers.
  *
@@ -270,13 +271,12 @@ export function selectSetupIntegration(
 }
 
 export async function withPluginContext<T>(name: string | undefined, run: () => Promise<T>): Promise<T> {
-	if (!name) return run();
 	let environment: Record<string, string>;
 	try {
 		await Settings.init({ cwd: getProjectDir() });
-		const service = await ContextService.getOrInit(undefined, getProjectDir());
-		const review = service.prepareActivation(name);
-		const context = await service.activate(review.target, { revision: review.revision, beforeCommit: () => {} });
+		const service = ContextService.initialized ? ContextService.instance : ContextService.init(getXCSHConfigDir());
+		const context = await service.activateSavedSelection(getProjectDir(), name);
+		if (!context) return run();
 		environment = contextEnvironment(context);
 	} catch (error) {
 		if (error instanceof ContextError) throw new CliUsageError(error.message);

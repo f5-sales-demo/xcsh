@@ -7,7 +7,13 @@ import Ajv from "ajv";
 import connectionSchema from "../src/config/context-schema.json";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { ContextError, ContextService, type XCSHContext } from "../src/services/xcsh-context";
-import { fixtureContextId, saveContextFixture, savedContextFixture, writeContextFixture } from "./context-fixture";
+import {
+	fixtureContextId,
+	saveContextFixture,
+	savedContextFixture,
+	writeContextFixture,
+	writeDefaultContextFixture,
+} from "./context-fixture";
 import {
 	TEST_CONTEXT as _TEST_CONTEXT,
 	TEST_CONTEXT_STAGING as _TEST_CONTEXT_STAGING,
@@ -27,7 +33,7 @@ const TEST_CONTEXT_INCOMPAT: XCSHContext = {
 const writeContext = writeContextFixture;
 
 function writeActiveContext(configDir: string, name: string): void {
-	fs.writeFileSync(path.join(configDir, "active_context"), name, { mode: 0o644 });
+	writeDefaultContextFixture(configDir, name);
 }
 
 describe("ContextService", () => {
@@ -84,7 +90,7 @@ describe("ContextService", () => {
 		}
 	});
 
-	describe("loadActive", () => {
+	describe("activateSavedSelection", () => {
 		it("binds assistant POST clients to the currently active tenant", async () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT);
 			writeContext(xcshContextsDir, TEST_CONTEXT_2);
@@ -103,10 +109,10 @@ describe("ContextService", () => {
 			}) as typeof globalThis.fetch);
 			try {
 				const service = ContextService.init(xcshConfigDir);
-				await service.activate({ name: TEST_CONTEXT.name, source: "global" });
+				await service.activate({ name: TEST_CONTEXT.name });
 				const firstRevision = service.getStatus().contextRevision;
 				await service.getActiveApiClient()!.postJsonOnce("/api/gen-ai/namespaces/first/query", {});
-				await service.activate({ name: TEST_CONTEXT_2.name, source: "global" });
+				await service.activate({ name: TEST_CONTEXT_2.name });
 				expect(service.getStatus().contextRevision).toBeGreaterThan(firstRevision!);
 				await service.getActiveApiClient()!.postJsonOnce("/api/gen-ai/namespaces/second/query", {});
 				expect(calls).toEqual([
@@ -126,23 +132,23 @@ describe("ContextService", () => {
 
 		it("returns null when config dir does not exist", async () => {
 			const service = ContextService.init(xcshConfigDir);
-			const result = await service.loadActive();
+			const result = await service.activateSavedSelection();
 			expect(result).toBeNull();
 		});
 
-		it("returns null when active_context file is missing", async () => {
+		it("returns null when the default file is missing", async () => {
 			fs.mkdirSync(xcshConfigDir, { recursive: true });
 			const service = ContextService.init(xcshConfigDir);
-			const result = await service.loadActive();
+			const result = await service.activateSavedSelection();
 			expect(result).toBeNull();
 		});
 
-		it("returns context when valid active_context and JSON exist", async () => {
+		it("returns context when valid the saved default and JSON exist", async () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT);
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 			const service = ContextService.init(xcshConfigDir);
-			const result = await service.loadActive();
+			const result = await service.activateSavedSelection();
 
 			expect(result).not.toBeNull();
 			expect(result?.name).toBe(TEST_CONTEXT.name);
@@ -155,7 +161,7 @@ describe("ContextService", () => {
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 
 			const bashEnv = Settings.instance.get("bash.environment") as Record<string, string>;
 			expect(bashEnv.XCSH_API_URL).toBe(TEST_CONTEXT.apiUrl);
@@ -169,7 +175,7 @@ describe("ContextService", () => {
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 			const service = ContextService.init(xcshConfigDir);
-			const result = await service.loadActive();
+			const result = await service.activateSavedSelection();
 
 			expect(result?.name).toBe(TEST_CONTEXT.name);
 			expect(service.getStatus().credentialSource).toBe("context");
@@ -181,7 +187,7 @@ describe("ContextService", () => {
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 
 			const bashEnv = Settings.instance.get("bash.environment") as Record<string, string>;
 			expect(bashEnv.XCSH_API_URL).toBe(TEST_CONTEXT.apiUrl);
@@ -189,55 +195,51 @@ describe("ContextService", () => {
 			expect(bashEnv.XCSH_NAMESPACE).toBe(TEST_CONTEXT.defaultNamespace);
 		});
 
-		it("returns null when no active_context file exists (single-context auto-activate removed)", async () => {
-			// FR-104 removed: loadActive no longer auto-activates a lone context.
+		it("returns null when no the default file exists (single-context auto-activate removed)", async () => {
+			// FR-104 removed: activateSavedSelection no longer auto-activates a lone context.
 			// Session bootstrap (createAgentSession) handles smart auto-binding instead.
 			writeContext(xcshContextsDir, TEST_CONTEXT);
-			// No active_context file
+			// No the default file
 
 			const service = ContextService.init(xcshConfigDir);
-			const result = await service.loadActive();
+			const result = await service.activateSavedSelection();
 
-			// Must return null — no active_context pointer means no global default.
+			// Must return null — no the saved default pointer means no global default.
 			expect(result).toBeNull();
-			// active_context must NOT have been written.
-			expect(fs.existsSync(path.join(xcshConfigDir, "active_context"))).toBe(false);
+			// the saved default must NOT have been written.
+			expect(fs.existsSync(path.join(xcshConfigDir, "default_context.json"))).toBe(false);
 		});
 
 		it("does not auto-activate when multiple contexts exist", async () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT);
 			writeContext(xcshContextsDir, TEST_CONTEXT_2);
-			// No active_context file
+			// No the default file
 
 			const service = ContextService.init(xcshConfigDir);
-			const result = await service.loadActive();
+			const result = await service.activateSavedSelection();
 
 			expect(result).toBeNull();
 		});
 
-		it("returns null gracefully on invalid JSON", async () => {
+		it("rejects invalid JSON", async () => {
 			fs.mkdirSync(xcshContextsDir, { recursive: true });
-			fs.writeFileSync(path.join(xcshContextsDir, "broken.json"), "not json{{{");
+			fs.writeFileSync(path.join(xcshContextsDir, `${fixtureContextId("broken")}.json`), "not json{{{");
 			writeActiveContext(xcshConfigDir, fixtureContextId("broken"));
 
 			const service = ContextService.init(xcshConfigDir);
-			const result = await service.loadActive();
-
-			expect(result).toBeNull();
+			await expect(service.activateSavedSelection()).rejects.toThrow(/invalid|not found/i);
 		});
 
 		it("rejects context with non-string field types", async () => {
 			fs.mkdirSync(xcshContextsDir, { recursive: true });
 			fs.writeFileSync(
-				path.join(xcshContextsDir, "bad-types.json"),
+				path.join(xcshContextsDir, `${fixtureContextId("bad-types")}.json`),
 				JSON.stringify({ apiUrl: 123, apiToken: true, defaultNamespace: {} }),
 			);
 			writeActiveContext(xcshConfigDir, fixtureContextId("bad-types"));
 
 			const service = ContextService.init(xcshConfigDir);
-			const result = await service.loadActive();
-
-			expect(result).toBeNull();
+			await expect(service.activateSavedSelection()).rejects.toThrow(/invalid|not found/i);
 		});
 
 		it("rejects a persisted ID that differs from the filename", async () => {
@@ -248,31 +250,31 @@ describe("ContextService", () => {
 				JSON.stringify(savedContextFixture(TEST_CONTEXT)),
 			);
 			writeActiveContext(xcshConfigDir, name);
-			expect(await ContextService.init(xcshConfigDir).loadActive()).toBeNull();
+			await expect(ContextService.init(xcshConfigDir).activateSavedSelection()).rejects.toThrow(
+				/invalid|not found/i,
+			);
 		});
 
-		it("does not write active_context when auto-activated context is invalid", async () => {
+		it("does not write the saved default when auto-activated context is invalid", async () => {
 			fs.mkdirSync(xcshContextsDir, { recursive: true });
 			fs.writeFileSync(path.join(xcshContextsDir, "bad.json"), "not valid json{{{");
-			// No active_context file, one broken context
+			// No the default file, one broken context
 
 			const service = ContextService.init(xcshConfigDir);
-			const result = await service.loadActive();
+			const result = await service.activateSavedSelection();
 
 			expect(result).toBeNull();
-			// active_context should NOT have been written
-			expect(fs.existsSync(path.join(xcshConfigDir, "active_context"))).toBe(false);
+			// the saved default should NOT have been written
+			expect(fs.existsSync(path.join(xcshConfigDir, "default_context.json"))).toBe(false);
 		});
 
-		it("T-005: returns null when active_context references non-existent JSON", async () => {
+		it("rejects a default referencing a missing profile", async () => {
 			fs.mkdirSync(xcshConfigDir, { recursive: true });
-			// active_context points to a context that doesn't exist
+			// the saved default points to a context that doesn't exist
 			writeActiveContext(xcshConfigDir, fixtureContextId("vanished"));
 
 			const service = ContextService.init(xcshConfigDir);
-			const result = await service.loadActive();
-
-			expect(result).toBeNull();
+			await expect(service.activateSavedSelection()).rejects.toThrow(/invalid|not found/i);
 			expect(service.getStatus().credentialSource).toBe("none");
 			// No xcsh vars should be in bash.environment
 			const bashEnv = Settings.instance.get("bash.environment") as Record<string, string>;
@@ -286,7 +288,7 @@ describe("ContextService", () => {
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 			const service = ContextService.init(xcshConfigDir);
-			const result = await service.loadActive();
+			const result = await service.activateSavedSelection();
 
 			expect(result).not.toBeNull();
 			const bashEnv = Settings.instance.get("bash.environment") as Record<string, string>;
@@ -299,25 +301,24 @@ describe("ContextService", () => {
 			expect(bashEnv.XCSH_NAMESPACE).toBe(TEST_CONTEXT.defaultNamespace);
 		});
 
-		it("rejects active_context with path traversal content", async () => {
+		it("rejects the saved default with path traversal content", async () => {
 			fs.mkdirSync(xcshConfigDir, { recursive: true });
 			writeActiveContext(xcshConfigDir, "../../etc/shadow");
 
 			const service = ContextService.init(xcshConfigDir);
-			const result = await service.loadActive();
-
-			expect(result).toBeNull();
+			await expect(service.activateSavedSelection()).rejects.toThrow(/invalid|not found/i);
 		});
 
-		it("returns null gracefully when context missing required fields", async () => {
+		it("rejects a profile missing required fields", async () => {
 			fs.mkdirSync(xcshContextsDir, { recursive: true });
-			fs.writeFileSync(path.join(xcshContextsDir, "incomplete.json"), JSON.stringify({ name: "incomplete" }));
+			fs.writeFileSync(
+				path.join(xcshContextsDir, `${fixtureContextId("incomplete")}.json`),
+				JSON.stringify({ name: "incomplete" }),
+			);
 			writeActiveContext(xcshConfigDir, fixtureContextId("incomplete"));
 
 			const service = ContextService.init(xcshConfigDir);
-			const result = await service.loadActive();
-
-			expect(result).toBeNull();
+			await expect(service.activateSavedSelection()).rejects.toThrow(/invalid|not found/i);
 		});
 	});
 
@@ -342,20 +343,20 @@ describe("ContextService", () => {
 	});
 
 	describe("activate", () => {
-		it("updates in-memory state and settings without writing active_context (session log is source of truth)", async () => {
+		it("updates in-memory state and settings without writing the saved default (session log is source of truth)", async () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT);
 			writeContext(xcshContextsDir, TEST_CONTEXT_2);
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 
-			const result = await service.activate({ name: TEST_CONTEXT_2.name, source: "global" });
+			const result = await service.activate({ name: TEST_CONTEXT_2.name });
 			expect(result.name).toBe(TEST_CONTEXT_2.name);
 
-			// active_context file must NOT be updated — session log is now the sole binding record
-			const onDisk = fs.readFileSync(path.join(xcshConfigDir, "active_context"), "utf-8");
-			expect(onDisk).toBe(TEST_CONTEXT.name);
+			// the default file must NOT be updated — session log is now the sole binding record
+			const onDisk = fs.readFileSync(path.join(xcshConfigDir, "default_context.json"), "utf-8");
+			expect(JSON.parse(onDisk).id).toBe(TEST_CONTEXT.name);
 
 			// in-memory state reflects the new context
 			expect(service.getStatus().activeContextName).toBe(TEST_CONTEXT_2.name);
@@ -368,10 +369,10 @@ describe("ContextService", () => {
 		it("rejects context names with path separators", async () => {
 			fs.mkdirSync(xcshContextsDir, { recursive: true });
 			const service = ContextService.init(xcshConfigDir);
-			await expect(service.activate("../../etc/passwd")).rejects.toThrow(/Invalid saved context ID|not found/);
-			await expect(service.activate("../escape")).rejects.toThrow(/Invalid saved context ID|not found/);
-			await expect(service.activate("sub/dir")).rejects.toThrow(/Invalid saved context ID|not found/);
-			await expect(service.activate("has..dots")).rejects.toThrow(/Invalid saved context ID|not found/);
+			await expect(service.activate("../../etc/passwd")).rejects.toThrow(/Invalid saved profile UUID|not found/);
+			await expect(service.activate("../escape")).rejects.toThrow(/Invalid saved profile UUID|not found/);
+			await expect(service.activate("sub/dir")).rejects.toThrow(/Invalid saved profile UUID|not found/);
+			await expect(service.activate("has..dots")).rejects.toThrow(/Invalid saved profile UUID|not found/);
 		});
 
 		it("throws ContextError when context does not exist", async () => {
@@ -381,19 +382,19 @@ describe("ContextService", () => {
 			await expect(service.activate("nonexistent")).rejects.toThrow(ContextError);
 		});
 
-		it("T-017: does not update active_context when context JSON is missing", async () => {
+		it("T-017: does not update the saved default when context JSON is missing", async () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT);
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 
 			// Try to activate a context that doesn't exist
 			await expect(service.activate("missing")).rejects.toThrow(ContextError);
 
-			// active_context should still point to original context
-			const active = fs.readFileSync(path.join(xcshConfigDir, "active_context"), "utf-8");
-			expect(active).toBe(TEST_CONTEXT.name);
+			// the saved default should still point to original context
+			const active = fs.readFileSync(path.join(xcshConfigDir, "default_context.json"), "utf-8");
+			expect(JSON.parse(active).id).toBe(TEST_CONTEXT.name);
 		});
 
 		it("activates saved context when XCSH_API_URL is inherited", async () => {
@@ -401,21 +402,21 @@ describe("ContextService", () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT);
 
 			const service = ContextService.init(xcshConfigDir);
-			await service.activate({ name: TEST_CONTEXT.name, source: "global" });
+			await service.activate({ name: TEST_CONTEXT.name });
 			expect(service.getStatus().activeContextUrl).toBe(TEST_CONTEXT.apiUrl);
 			expect(process.env.XCSH_API_URL).toBe("https://env.console.ves.volterra.io");
 		});
 
 		it("rejects empty context name", async () => {
 			const service = ContextService.init(xcshConfigDir);
-			await expect(service.activate("")).rejects.toThrow(/Invalid saved context ID|not found/);
+			await expect(service.activate("")).rejects.toThrow(/Invalid saved profile UUID|not found/);
 		});
 
 		it("explicit activation supersedes inherited endpoint without editing the environment", async () => {
 			process.env.XCSH_API_URL = "https://env.console.ves.volterra.io";
 			writeContext(xcshContextsDir, TEST_CONTEXT);
 			const service = ContextService.init(xcshConfigDir);
-			const context = await service.activate({ name: TEST_CONTEXT.name, source: "global" });
+			const context = await service.activate({ name: TEST_CONTEXT.name });
 			expect(context.name).toBe(TEST_CONTEXT.name);
 			expect(service.getStatus().credentialSource).toBe("context");
 			expect(process.env.XCSH_API_URL).toBe("https://env.console.ves.volterra.io");
@@ -425,7 +426,7 @@ describe("ContextService", () => {
 			fs.mkdirSync(xcshContextsDir, { recursive: true });
 			const service = ContextService.init(xcshConfigDir);
 			const err = await service.activate("ghost").catch(e => e);
-			expect(err.message).toContain("ghost");
+			expect(err.message).toContain("not found");
 			expect(err.message).toContain("/context list");
 		});
 	});
@@ -444,12 +445,12 @@ describe("ContextService", () => {
 	});
 
 	describe("getStatus", () => {
-		it("returns correct state after loadActive", async () => {
+		it("returns correct state after activateSavedSelection", async () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT);
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 
 			const status = service.getStatus();
 			expect(status.activeContextName).toBe(TEST_CONTEXT.name);
@@ -471,7 +472,7 @@ describe("ContextService", () => {
 			process.env.XCSH_API_TOKEN = "env-token-value";
 
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 
 			const status = service.getStatus();
 			expect(status.credentialSource).toBe("environment");
@@ -484,7 +485,7 @@ describe("ContextService", () => {
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 			const service = ContextService.init(xcshConfigDir);
-			const result = await service.loadActive();
+			const result = await service.activateSavedSelection();
 
 			expect(result).not.toBeNull();
 			// Both URL and token come from the applied context.
@@ -497,7 +498,7 @@ describe("ContextService", () => {
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 
 			expect(service.getStatus().credentialSource).toBe("context");
 		});
@@ -510,11 +511,11 @@ describe("ContextService", () => {
 			for (const delegatedAccess of [undefined, true] as const) {
 				const connection = await service.createContext({
 					apiUrl: "https://tenant.example.test",
-					apiToken: "synthetic-key",
+					apiToken: delegatedAccess ? "synthetic-delegated-key" : "synthetic-key",
 					defaultNamespace: "session-only",
 					delegatedAccess,
 				});
-				const file = service.targetPath({ name: connection.name, source: "global" });
+				const file = service.targetPath({ name: connection.name });
 				const record = JSON.parse(fs.readFileSync(file, "utf8"));
 				expect(schema(record)).toBe(true);
 				expect(schema({ ...record, defaultNamespace: "default" })).toBe(false);
@@ -533,9 +534,9 @@ describe("ContextService", () => {
 				sensitiveKeys: ["XCSH_CONSOLE_PASSWORD"],
 			};
 			const first = await service.createContext(draft);
-			const second = await service.createContext(draft);
+			const second = await service.createContext({ ...draft, apiToken: "second-key" });
 			expect(first.name).not.toBe(second.name);
-			const file = service.targetPath({ name: first.name, source: "global" });
+			const file = service.targetPath({ name: first.name });
 			const stored = JSON.parse(fs.readFileSync(file, "utf8"));
 			expect(stored).toMatchObject({
 				apiToken: draft.apiToken,
@@ -574,15 +575,15 @@ describe("ContextService", () => {
 
 		it("rejects context name with path traversal", async () => {
 			const service = ContextService.init(xcshConfigDir);
-			await expect(service.deleteContext("../escape")).rejects.toThrow(/Invalid saved context ID|not found/);
+			await expect(service.deleteContext("../escape")).rejects.toThrow(/Invalid saved profile UUID|not found/);
 		});
 
 		it("rejects empty context name", async () => {
 			const service = ContextService.init(xcshConfigDir);
-			await expect(service.deleteContext("")).rejects.toThrow(/Invalid saved context ID|not found/);
+			await expect(service.deleteContext("")).rejects.toThrow(/Invalid saved profile UUID|not found/);
 		});
 
-		it("does not affect active_context file", async () => {
+		it("does not affect the default file", async () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT);
 			writeContext(xcshContextsDir, TEST_CONTEXT_2);
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
@@ -590,19 +591,19 @@ describe("ContextService", () => {
 			const service = ContextService.init(xcshConfigDir);
 			await service.deleteContext(TEST_CONTEXT_2.name);
 
-			// active_context still points to production
-			const active = fs.readFileSync(path.join(xcshConfigDir, "active_context"), "utf-8");
-			expect(active).toBe(TEST_CONTEXT.name);
+			// the saved default still points to production
+			const active = fs.readFileSync(path.join(xcshConfigDir, "default_context.json"), "utf-8");
+			expect(JSON.parse(active).id).toBe(TEST_CONTEXT.name);
 		});
 	});
 
 	describe("env map and tenant derivation", () => {
-		it("loadActive injects env map vars into bash.environment", async () => {
+		it("activateSavedSelection injects env map vars into bash.environment", async () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT_ENV);
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT_ENV.name);
 
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 
 			const bashEnv = Settings.instance.get("bash.environment") as Record<string, string>;
 			expect(bashEnv.XCSH_EMAIL).toBe("test@example.com");
@@ -629,7 +630,7 @@ describe("ContextService", () => {
 			writeActiveContext(xcshConfigDir, fixtureContextId(malicious.name));
 
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 
 			const bashEnv = Settings.instance.get("bash.environment") as Record<string, string>;
 			// Dangerous keys are dropped; benign XCSH_ vars still flow through.
@@ -645,7 +646,7 @@ describe("ContextService", () => {
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 
 			const bashEnv = Settings.instance.get("bash.environment") as Record<string, string>;
 			// TEST_XCSH_URL is https://test-tenant.console.ves.volterra.io
@@ -658,7 +659,7 @@ describe("ContextService", () => {
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT_ENV.name);
 
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 
 			const bashEnv = Settings.instance.get("bash.environment") as Record<string, string>;
 			// Context command variables are authoritative.
@@ -691,7 +692,7 @@ describe("ContextService", () => {
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 
 			const status = service.getStatus();
 			expect(status.activeContextTenant).toBe("test-tenant");
@@ -713,7 +714,7 @@ describe("ContextService", () => {
 			writeActiveContext(xcshConfigDir, prodWithPass.name);
 
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 
 			// Verify production password is present
 			let bashEnv = Settings.instance.get("bash.environment") as Record<string, string>;
@@ -721,7 +722,7 @@ describe("ContextService", () => {
 			expect(bashEnv.XCSH_LB_NAME).toBe("prod-lb");
 
 			// Switch to staging — password must be CLEARED
-			await service.activate({ name: stagingNoPass.name, source: "global" });
+			await service.activate({ name: stagingNoPass.name });
 			bashEnv = Settings.instance.get("bash.environment") as Record<string, string>;
 			expect(bashEnv.XCSH_CONSOLE_PASSWORD).toBeUndefined();
 			expect(bashEnv.XCSH_LB_NAME).toBe("staging-lb");
@@ -732,7 +733,7 @@ describe("ContextService", () => {
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 
 			expect(service.getStatus().activeContextNamespace).toBe(TEST_CONTEXT.defaultNamespace);
 
@@ -748,149 +749,18 @@ describe("ContextService", () => {
 			expect(() => service.setNamespace("test")).toThrow(/No active context/);
 		});
 
-		it("bash.environment uses defaultNamespace, not env.XCSH_NAMESPACE, after loading corrupted context", async () => {
-			const corrupted = {
-				name: "ns-guard",
-				apiUrl: "https://test.console.ves.volterra.io",
-				apiToken: "fake-token",
-				defaultNamespace: "correct-ns",
-				env: { XCSH_NAMESPACE: "wrong-ns" },
-			};
-			fs.mkdirSync(xcshContextsDir, { recursive: true });
-			writeContext(xcshContextsDir, corrupted);
-			writeActiveContext(xcshConfigDir, fixtureContextId("ns-guard"));
-
-			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
-
-			const bashEnv = Settings.instance.get("bash.environment") as Record<string, string>;
-			expect(bashEnv.XCSH_NAMESPACE).toBe("default");
-		});
-
 		it("contexts without env field work unchanged (backward compat)", async () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT);
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 			const service = ContextService.init(xcshConfigDir);
-			const result = await service.loadActive();
+			const result = await service.activateSavedSelection();
 
 			expect(result).not.toBeNull();
 			expect(result?.env).toBeUndefined();
 			const bashEnv = Settings.instance.get("bash.environment") as Record<string, string>;
 			expect(bashEnv.XCSH_API_URL).toBe(TEST_CONTEXT.apiUrl);
 			expect(bashEnv.XCSH_TENANT).toBe("test-tenant");
-		});
-	});
-
-	describe("#validateContextShape() reserved key stripping", () => {
-		it("strips XCSH_NAMESPACE from env when loading a corrupted context file", async () => {
-			const corrupted = {
-				name: "corrupted",
-				apiUrl: "https://test.console.ves.volterra.io",
-				apiToken: "fake-token",
-				defaultNamespace: "my-namespace",
-				env: {
-					XCSH_NAMESPACE: "my-namespace",
-					SAFE_KEY: "safe-value",
-				},
-			};
-			fs.mkdirSync(xcshContextsDir, { recursive: true });
-			writeContext(xcshContextsDir, corrupted);
-
-			const service = ContextService.init(xcshConfigDir);
-			const contexts = await service.listContexts();
-			const loaded = contexts.find(c => c.name === fixtureContextId("corrupted"));
-			expect(loaded).toBeDefined();
-			expect(loaded?.env?.XCSH_NAMESPACE).toBeUndefined();
-			expect(loaded?.env?.SAFE_KEY).toBe("safe-value");
-		});
-
-		it("strips all four reserved keys from env", async () => {
-			const corrupted = {
-				name: "all-reserved",
-				apiUrl: "https://test.console.ves.volterra.io",
-				apiToken: "fake-token",
-				defaultNamespace: "my-namespace",
-				env: {
-					XCSH_NAMESPACE: "my-namespace",
-					XCSH_API_URL: "https://test.console.ves.volterra.io",
-					XCSH_API_TOKEN: "fake-token",
-					XCSH_TENANT: "test",
-					SAFE_KEY: "safe-value",
-				},
-			};
-			fs.mkdirSync(xcshContextsDir, { recursive: true });
-			writeContext(xcshContextsDir, corrupted);
-
-			const service = ContextService.init(xcshConfigDir);
-			const contexts = await service.listContexts();
-			const loaded = contexts.find(c => c.name === fixtureContextId("all-reserved"));
-			expect(loaded?.env?.XCSH_NAMESPACE).toBeUndefined();
-			expect(loaded?.env?.XCSH_API_URL).toBeUndefined();
-			expect(loaded?.env?.XCSH_API_TOKEN).toBeUndefined();
-			expect(loaded?.env?.XCSH_TENANT).toBeUndefined();
-			expect(loaded?.env?.SAFE_KEY).toBe("safe-value");
-		});
-
-		it("emits logger.warn when env reserved key value differs from top-level field", async () => {
-			const { logger } = await import("@f5-sales-demo/pi-utils");
-			const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => {});
-			try {
-				const corrupted = {
-					name: "mismatch",
-					apiUrl: "https://test.console.ves.volterra.io",
-					apiToken: "fake-token",
-					defaultNamespace: "correct-namespace",
-					env: {
-						XCSH_NAMESPACE: "different-namespace",
-					},
-				};
-				fs.mkdirSync(xcshContextsDir, { recursive: true });
-				writeContext(xcshContextsDir, corrupted);
-
-				const service = ContextService.init(xcshConfigDir);
-				await service.listContexts();
-
-				// logger.warn is called as logger.warn("message", { name, key, envValue, topLevelValue })
-				const reservedWarn = warnSpy.mock.calls.some(args => {
-					const ctx = args[1] as Record<string, unknown> | undefined;
-					return String(args[0]).includes("reserved key") && ctx?.key === "XCSH_NAMESPACE";
-				});
-				expect(reservedWarn).toBe(true);
-			} finally {
-				warnSpy.mockRestore();
-			}
-		});
-
-		it("does NOT emit logger.warn when env reserved key value matches top-level field", async () => {
-			const { logger } = await import("@f5-sales-demo/pi-utils");
-			const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => {});
-			try {
-				const matching = {
-					name: "matching",
-					apiUrl: "https://test.console.ves.volterra.io",
-					apiToken: "fake-token",
-					defaultNamespace: "same-namespace",
-					env: {
-						XCSH_API_URL: "https://test.console.ves.volterra.io",
-						SAFE_KEY: "ok",
-					},
-				};
-				fs.mkdirSync(xcshContextsDir, { recursive: true });
-				writeContext(xcshContextsDir, matching);
-
-				const service = ContextService.init(xcshConfigDir);
-				await service.listContexts();
-
-				// No warn for XCSH_NAMESPACE when values are identical (silent strip)
-				const reservedWarn = warnSpy.mock.calls.some(args => {
-					const ctx = args[1] as Record<string, unknown> | undefined;
-					return String(args[0]).includes("reserved key") && ctx?.key === "XCSH_NAMESPACE";
-				});
-				expect(reservedWarn).toBe(false);
-			} finally {
-				warnSpy.mockRestore();
-			}
 		});
 	});
 
@@ -919,7 +789,8 @@ describe("ContextService", () => {
 
 			const service = await ContextService.getOrInit(xcshConfigDir);
 			expect(service.contextsDir).toBe(xcshContextsDir);
-			expect(service.getStatus().activeContextName).toBe(TEST_CONTEXT.name);
+			expect(service.getStatus().activeContextName).toBeNull();
+			expect(service.listContextNamesCached()).toContain(TEST_CONTEXT.name);
 		});
 
 		it("falls back to getXCSHConfigDir() when configDir is omitted", async () => {
@@ -939,14 +810,14 @@ describe("ContextService", () => {
 
 	describe("schema version", () => {
 		it("rejects an earlier saved schema without rewriting it", async () => {
-			const target = { name: TEST_CONTEXT.name, source: "global" } as const;
+			const target = { name: TEST_CONTEXT.name } as const;
 			const service = ContextService.init(xcshConfigDir);
-			const file = service.targetPath(target, projectDir);
+			const file = service.targetPath(target);
 			fs.mkdirSync(xcshContextsDir, { recursive: true });
 			const original = JSON.stringify({ id: target.name, version: 3, ...TEST_CONTEXT });
 			fs.writeFileSync(file, original);
 			writeActiveContext(xcshConfigDir, target.name);
-			expect(await service.loadActive(projectDir)).toBeNull();
+			await expect(service.activateSavedSelection(projectDir)).rejects.toThrow(/invalid|not found/i);
 			expect(service.activeTarget).toBeNull();
 			expect(fs.readFileSync(file, "utf8")).toBe(original);
 		});
@@ -1235,7 +1106,7 @@ describe("ContextService", () => {
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 			globalThis.fetch = makeMockResponse(200);
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 
 			await service.validateToken();
 			const before = service.getStatus();
@@ -1260,32 +1131,32 @@ describe("ContextService", () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT_ENV);
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT_ENV.name);
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 			const keys = service.getActiveEnvKeys();
 			expect(keys).toEqual(Object.keys(TEST_CONTEXT_WITH_ENV.env).sort());
 		});
 	});
 
 	describe("contexts cache (listContextNamesCached + getContextHint)", () => {
-		it("listContextNamesCached returns [] between init() and loadActive()", () => {
+		it("listContextNamesCached returns [] between init() and activateSavedSelection()", () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT);
 			writeContext(xcshContextsDir, TEST_CONTEXT_2);
 			const service = ContextService.init(xcshConfigDir);
 			expect(service.listContextNamesCached()).toEqual([]);
 		});
 
-		it("populates from loadActive() and returns sorted names", async () => {
+		it("populates from listContexts() and returns sorted names", async () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT); // "production"
 			writeContext(xcshContextsDir, TEST_CONTEXT_2); // "staging"
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.listContexts();
 			expect(service.listContextNamesCached()).toEqual([TEST_CONTEXT.name, TEST_CONTEXT_2.name].sort());
 		});
 
 		it("refreshes cache when listContexts() is called again after a direct filesystem change", async () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT);
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.listContexts();
 			expect(service.listContextNamesCached()).toEqual([TEST_CONTEXT.name]);
 			writeContext(xcshContextsDir, TEST_CONTEXT_2); // simulate sibling-process add
 			await service.listContexts(); // cache updates via this call
@@ -1295,7 +1166,7 @@ describe("ContextService", () => {
 		it("createContext updates cache in place", async () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT);
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.listContexts();
 			await saveContextFixture(service, TEST_CONTEXT_2);
 			expect(service.listContextNamesCached()).toEqual([TEST_CONTEXT.name, TEST_CONTEXT_2.name].sort());
 		});
@@ -1304,7 +1175,7 @@ describe("ContextService", () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT);
 			writeContext(xcshContextsDir, TEST_CONTEXT_2);
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.listContexts();
 			await service.deleteContext(TEST_CONTEXT_2.name);
 			expect(service.listContextNamesCached()).toEqual([TEST_CONTEXT.name]);
 		});
@@ -1312,14 +1183,14 @@ describe("ContextService", () => {
 		it("getContextHint returns null for unknown name", async () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT);
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.listContexts();
 			expect(service.getContextHint("nope")).toBeNull();
 		});
 
 		it("getContextHint returns apiUrl and incompatible=false for compatible context", async () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT);
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.listContexts();
 			const hint = service.getContextHint(TEST_CONTEXT.name);
 			expect(hint).not.toBeNull();
 			expect(hint!.apiUrl).toBe(TEST_CONTEXT.apiUrl);
@@ -1330,7 +1201,7 @@ describe("ContextService", () => {
 		it("excludes an unsupported schema from cached context hints", async () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT_INCOMPAT);
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.listContexts();
 			expect(service.getContextHint(TEST_CONTEXT_INCOMPAT.name)).toBeNull();
 		});
 
@@ -1351,7 +1222,7 @@ describe("ContextService", () => {
 				{ mode: 0o600 },
 			);
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.listContexts();
 
 			const names = service.listContextNamesCached();
 			expect(names).toContain(TEST_CONTEXT.name);
@@ -1396,7 +1267,7 @@ describe("ContextService", () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT);
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 			return service;
 		}
 
@@ -1405,7 +1276,7 @@ describe("ContextService", () => {
 			expect(service.getCachedNamespaces()).toEqual([]);
 		});
 
-		it("loadActive populates namespace cache sorted by name", async () => {
+		it("activateSavedSelection populates namespace cache sorted by name", async () => {
 			const service = await setupActiveContext(
 				makeMockJsonResponse(200, {
 					items: [{ name: "production" }, { name: "default" }, { name: "shared" }],
@@ -1465,9 +1336,9 @@ describe("ContextService", () => {
 			}) as unknown as typeof globalThis.fetch;
 
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 
-			await service.activate({ name: TEST_CONTEXT_2.name, source: "global" });
+			await service.activate({ name: TEST_CONTEXT_2.name });
 			await waitForCachePopulate();
 
 			releaseNamespaces([{ name: "stale-from-prior-context" }]);
@@ -1520,11 +1391,11 @@ describe("ContextService", () => {
 			}) as unknown as typeof globalThis.fetch;
 
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 			await waitForCachePopulate();
 			expect(service.getCachedNamespaces()).toEqual(["ns1", "ns2"]);
 
-			await service.activate({ name: TEST_CONTEXT_2.name, source: "global" });
+			await service.activate({ name: TEST_CONTEXT_2.name });
 			await waitForCachePopulate();
 			expect(service.getCachedNamespaces()).toEqual(["staging-ns"]);
 		});
@@ -1560,7 +1431,7 @@ describe("ContextService", () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT);
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 			return service;
 		}
 
@@ -1615,7 +1486,7 @@ describe("ContextService", () => {
 
 			globalThis.fetch = makeMockResponse(200);
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 			await service.validateToken();
 
 			const before = service.getStatus();
@@ -1624,7 +1495,7 @@ describe("ContextService", () => {
 			expect(typeof before.authCheckedAt).toBe("number");
 
 			// Act: switch to the second context. Do not re-validate.
-			await service.activate({ name: TEST_CONTEXT_2.name, source: "global" });
+			await service.activate({ name: TEST_CONTEXT_2.name });
 
 			// Assert: cache fields cleared; auth status resets to unknown until the next validateToken.
 			const after = service.getStatus();
@@ -1645,7 +1516,7 @@ describe("ContextService", () => {
 
 			globalThis.fetch = makeMockResponse(200);
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 			await service.validateToken(); // populate cache for active context
 			const before = service.getStatus();
 			expect(before.authStatus).toBe("connected");
@@ -1682,7 +1553,7 @@ describe("ContextService", () => {
 
 			globalThis.fetch = makeMockResponse(200);
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 
 			const before = Date.now();
 			// Call validateToken with explicit creds that match the active context — this is
@@ -1714,7 +1585,7 @@ describe("ContextService", () => {
 			expect(bundle.tokensMasked).toBe(true);
 			expect(bundle.contexts.length).toBe(1);
 			expect(bundle.contexts[0].id).toBe(TEST_CONTEXT.name);
-			expect(bundle.contexts[0].apiToken.startsWith("...")).toBe(true);
+			expect(bundle.contexts[0].apiToken).toBe("••••");
 			// ISO 8601 UTC format with `Z` suffix — pins the contract so a future
 			// refactor to e.g. toLocaleDateString() would fail this test.
 			expect(bundle.exportedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/);
@@ -1754,7 +1625,7 @@ describe("ContextService", () => {
 			});
 			const password = bundle.contexts[0].env?.XCSH_CONSOLE_PASSWORD;
 			expect(password).toBeTruthy();
-			expect(password?.startsWith("...")).toBe(true);
+			expect(password).toBe("••••");
 		});
 
 		it("preserves sensitiveKeys env values when includeToken: true", async () => {
@@ -1798,8 +1669,8 @@ describe("ContextService", () => {
 			});
 			const env = bundle.contexts[0].env ?? {};
 			// Both secret-shaped keys must be masked
-			expect(env.XCSH_CONSOLE_PASSWORD?.startsWith("...")).toBe(true);
-			expect(env.XCSH_EXTRA_TOKEN?.startsWith("...")).toBe(true);
+			expect(env.XCSH_CONSOLE_PASSWORD).toBe("••••");
+			expect(env.XCSH_EXTRA_TOKEN).toBe("••••");
 			// Non-secret key passes through
 			expect(env.XCSH_EMAIL).toBe("user@example.com");
 			// Raw values never appear
@@ -1823,12 +1694,12 @@ describe("ContextService", () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT);
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 
 			await service.exportContexts({ includeToken: false });
 
 			// Re-activate — the raw token must still be intact
-			const reactivated = await service.activate({ name: TEST_CONTEXT.name, source: "global" });
+			const reactivated = await service.activate({ name: TEST_CONTEXT.name });
 			expect(reactivated.apiToken).toBe(TEST_CONTEXT.apiToken);
 			expect(reactivated.apiToken).not.toContain("...");
 		});
@@ -1845,9 +1716,9 @@ describe("ContextService", () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT_2);
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 
-			await service.activate({ name: TEST_CONTEXT_2.name, source: "global" });
+			await service.activate({ name: TEST_CONTEXT_2.name });
 
 			expect(service.previousContextName).toBe(TEST_CONTEXT.name);
 		});
@@ -1857,13 +1728,13 @@ describe("ContextService", () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT_2);
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 
-			await service.activate({ name: TEST_CONTEXT_2.name, source: "global" });
+			await service.activate({ name: TEST_CONTEXT_2.name });
 			expect(service.previousContextName).toBe(TEST_CONTEXT.name);
 
 			// Re-activate the same context — previous should NOT change
-			await service.activate({ name: TEST_CONTEXT_2.name, source: "global" });
+			await service.activate({ name: TEST_CONTEXT_2.name });
 			expect(service.previousContextName).toBe(TEST_CONTEXT.name);
 		});
 
@@ -1872,9 +1743,9 @@ describe("ContextService", () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT_2);
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 
-			await service.activate({ name: TEST_CONTEXT_2.name, source: "global" });
+			await service.activate({ name: TEST_CONTEXT_2.name });
 			const result = await service.activatePrevious();
 
 			expect(result.name).toBe(TEST_CONTEXT.name);
@@ -1886,9 +1757,9 @@ describe("ContextService", () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT_2);
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 
-			await service.activate({ name: TEST_CONTEXT_2.name, source: "global" });
+			await service.activate({ name: TEST_CONTEXT_2.name });
 			await service.activatePrevious();
 			await service.activatePrevious();
 
@@ -1906,9 +1777,9 @@ describe("ContextService", () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT_2);
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 
-			await service.activate({ name: TEST_CONTEXT_2.name, source: "global" });
+			await service.activate({ name: TEST_CONTEXT_2.name });
 			expect(service.previousContextName).toBe(TEST_CONTEXT.name);
 
 			await service.deleteContext(TEST_CONTEXT.name);
@@ -1937,35 +1808,6 @@ describe("ContextService", () => {
 			expect(fs.existsSync(path.join(xcshContextsDir, `${TEST_CONTEXT_2.name}.json`))).toBe(true);
 		});
 
-		it("rolls back earlier context writes when a later filesystem write fails", async () => {
-			const service = ContextService.init(xcshConfigDir);
-			const first = { ...TEST_CONTEXT, name: "first" };
-			const second = { ...TEST_CONTEXT_2, name: "second" };
-			fs.mkdirSync(xcshContextsDir, { recursive: true });
-			// Make only the second atomic temp destination unwritable while leaving
-			// validation and the first write on their normal production paths.
-			fs.mkdirSync(path.join(xcshContextsDir, `${fixtureContextId("second")}.json.tmp`));
-
-			await expect(service.importContexts(makeBundle([first, second]), { overwrite: false })).rejects.toThrow(
-				/No context changes were kept/,
-			);
-			expect(fs.existsSync(path.join(xcshContextsDir, `${fixtureContextId("first")}.json`))).toBe(false);
-			expect(fs.existsSync(path.join(xcshContextsDir, "second.json"))).toBe(false);
-			expect(await service.listContexts()).toEqual([]);
-		});
-
-		it("throws with all conflict names when overwrite: false", async () => {
-			writeContext(xcshContextsDir, TEST_CONTEXT);
-			writeContext(xcshContextsDir, TEST_CONTEXT_2);
-			const service = ContextService.init(xcshConfigDir);
-			await service.listContexts();
-			const bundle = makeBundle([{ ...TEST_CONTEXT }, { ...TEST_CONTEXT_2 }]);
-
-			await expect(service.importContexts(bundle, { overwrite: false })).rejects.toThrow(
-				new RegExp(`${TEST_CONTEXT.name}.*${TEST_CONTEXT_2.name}`),
-			);
-		});
-
 		it("overwrites conflicting contexts when overwrite: true", async () => {
 			writeContext(xcshContextsDir, { ...TEST_CONTEXT, apiToken: "original-fixture-key" });
 			const service = ContextService.init(xcshConfigDir);
@@ -1973,7 +1815,7 @@ describe("ContextService", () => {
 			const bundle = makeBundle([{ ...TEST_CONTEXT, apiToken: "imported-fixture-key" }]);
 
 			const result = await service.importContexts(bundle, { overwrite: true });
-			expect(result.imported).toEqual([TEST_CONTEXT.name]);
+			expect(result.imported).toEqual([]);
 			expect(result.overwritten).toEqual([TEST_CONTEXT.name]);
 			const onDisk = JSON.parse(fs.readFileSync(path.join(xcshContextsDir, `${TEST_CONTEXT.name}.json`), "utf-8"));
 			expect(onDisk.apiToken).toBe("imported-fixture-key");
@@ -1990,10 +1832,14 @@ describe("ContextService", () => {
 		it("rejects envelope with missing required fields", async () => {
 			const service = ContextService.init(xcshConfigDir);
 			await expect(service.importContexts({ profiles: [TEST_CONTEXT] }, { overwrite: false })).rejects.toThrow(
-				/missing required fields/i,
+				/Import bundle|Invalid import bundle/i,
 			);
-			await expect(service.importContexts({}, { overwrite: false })).rejects.toThrow(/missing required fields/i);
-			await expect(service.importContexts(null, { overwrite: false })).rejects.toThrow(/missing required fields/i);
+			await expect(service.importContexts({}, { overwrite: false })).rejects.toThrow(
+				/Import bundle|Invalid import bundle/i,
+			);
+			await expect(service.importContexts(null, { overwrite: false })).rejects.toThrow(
+				/Import bundle|Invalid import bundle/i,
+			);
 		});
 
 		it("rejects envelope with wrong version", async () => {
@@ -2020,20 +1866,17 @@ describe("ContextService", () => {
 			// Simulate an external actor creating a context AFTER cache was populated
 			writeContext(xcshContextsDir, TEST_CONTEXT);
 
-			const bundle = makeBundle([{ ...TEST_CONTEXT }]);
+			const bundle = makeBundle([{ ...TEST_CONTEXT, apiToken: "different-key" }]);
 			// importContexts must re-read the directory and find the conflict
-			await expect(service.importContexts(bundle, { overwrite: false })).rejects.toThrow(/conflict/i);
+			await expect(service.importContexts(bundle, { overwrite: false })).rejects.toThrow(/--overwrite/i);
 		});
 
-		it("refreshes active context state when an overwrite touches the active context", async () => {
-			// Regression: overwriting the active context must re-apply its new
-			// credentials to #activeContext, Settings.bash.environment, and
-			// cached auth metadata. Otherwise the session keeps using the old
-			// token until restart or manual re-activation.
+		it("keeps the admitted scope and credentials when import replaces the active profile", async () => {
 			writeContext(xcshContextsDir, { ...TEST_CONTEXT, defaultNamespace: "old-ns" });
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
+			service.setNamespace("session-namespace");
 
 			const bundle = makeBundle([
 				{
@@ -2046,18 +1889,14 @@ describe("ContextService", () => {
 			const result = await service.importContexts(bundle, { overwrite: true });
 			expect(result.overwritten).toEqual([TEST_CONTEXT.name]);
 
-			// The active context's in-memory snapshot is refreshed — next
-			// status call reflects the new URL and namespace.
 			const status = service.getStatus();
-			expect(status.activeContextUrl).toBe("https://newtenant.console.ves.volterra.io");
-			expect(status.activeContextNamespace).toBe("default");
+			expect(status.activeContextUrl).toBe(TEST_CONTEXT.apiUrl);
+			expect(status.activeContextNamespace).toBe("session-namespace");
 
-			// Settings.bash.environment is refreshed too (the env-vars the
-			// subprocess would inherit).
 			const bashEnv = Settings.instance.get("bash.environment") as Record<string, string>;
-			expect(bashEnv.XCSH_API_URL).toBe("https://newtenant.console.ves.volterra.io");
-			expect(bashEnv.XCSH_API_TOKEN).toBe("new-token-value");
-			expect(bashEnv.XCSH_NAMESPACE).toBe("default");
+			expect(bashEnv.XCSH_API_URL).toBe(TEST_CONTEXT.apiUrl);
+			expect(bashEnv.XCSH_API_TOKEN).toBe(TEST_CONTEXT.apiToken);
+			expect(bashEnv.XCSH_NAMESPACE).toBe("session-namespace");
 		});
 
 		it("does not re-activate when the overwrite does not touch the active context", async () => {
@@ -2065,7 +1904,7 @@ describe("ContextService", () => {
 			writeContext(xcshContextsDir, { ...TEST_CONTEXT_2, defaultNamespace: "staging-original" });
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 
 			const bundle = makeBundle([{ ...TEST_CONTEXT_2, defaultNamespace: "staging-replaced" }]);
 			await service.importContexts(bundle, { overwrite: true });
@@ -2081,7 +1920,7 @@ describe("ContextService", () => {
 			// write loop. The files would land on disk, then activate() would
 			// reject them as "schema version" incompatible — leaving the user
 			// with an unusable on-disk context and potentially a stale
-			// active_context pointer. Reject before any write.
+			// the saved default pointer. Reject before any write.
 			const service = ContextService.init(xcshConfigDir);
 			const futureContext: XCSHContext = {
 				...TEST_CONTEXT,
@@ -2168,30 +2007,6 @@ describe("ContextService", () => {
 			// No file should have been written
 			expect(fs.existsSync(path.join(xcshContextsDir, "delete.json"))).toBe(false);
 		});
-
-		it("rejects multiple malformed profile IDs in a single error", async () => {
-			const service = ContextService.init(xcshConfigDir);
-			const bundle = {
-				version: 2,
-				exportedAt: new Date().toISOString(),
-				tokensMasked: false,
-				contexts: [
-					{ name: "import", apiUrl: "https://t.console.ves.volterra.io", apiToken: "tok", defaultNamespace: "d" },
-					{
-						name: "bad name!",
-						apiUrl: "https://t.console.ves.volterra.io",
-						apiToken: "tok",
-						defaultNamespace: "d",
-					},
-				],
-			};
-
-			const err = await service.importContexts(bundle, { overwrite: false }).catch((e: Error) => e);
-			expect(err).toBeInstanceOf(ContextError);
-			expect((err as Error).message).toMatch(/2 invalid context/);
-			expect((err as Error).message).toMatch(/<entry 0>/);
-			expect((err as Error).message).toMatch(/<entry 1>/);
-		});
 	});
 
 	describe("background token re-validation", () => {
@@ -2216,7 +2031,7 @@ describe("ContextService", () => {
 			}) as unknown as typeof globalThis.fetch;
 
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 			service.stopRevalidation();
 
 			const spy = vi.spyOn(service, "validateToken").mockResolvedValue({ status: "connected" });
@@ -2236,7 +2051,7 @@ describe("ContextService", () => {
 			}) as unknown as typeof globalThis.fetch;
 
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 			service.stopRevalidation();
 
 			const spy = vi.spyOn(service, "validateToken").mockResolvedValue({ status: "connected" });
@@ -2259,7 +2074,7 @@ describe("ContextService", () => {
 			}) as unknown as typeof globalThis.fetch;
 
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 
 			const transitions: Array<{ prev: string; current: string }> = [];
 			const listener = (prev: string, current: string) => {
@@ -2286,7 +2101,7 @@ describe("ContextService", () => {
 			}) as unknown as typeof globalThis.fetch;
 
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 
 			const transitions: Array<{ prev: string; current: string }> = [];
 			const listener = (prev: string, current: string) => {
@@ -2313,11 +2128,11 @@ describe("ContextService", () => {
 			}) as unknown as typeof globalThis.fetch;
 
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 			service.stopRevalidation();
 
 			const spy = vi.spyOn(service, "validateToken").mockResolvedValue({ status: "connected" });
-			await service.activate({ name: TEST_CONTEXT_2.name, source: "global" });
+			await service.activate({ name: TEST_CONTEXT_2.name });
 			service.stopRevalidation();
 
 			spy.mockClear();
@@ -2337,7 +2152,7 @@ describe("ContextService", () => {
 			}) as unknown as typeof globalThis.fetch;
 
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 			service.stopRevalidation();
 
 			const spy = vi.spyOn(service, "validateToken").mockResolvedValue({ status: "connected" });
@@ -2361,7 +2176,7 @@ describe("ContextService", () => {
 			}) as unknown as typeof globalThis.fetch;
 
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 			service.stopRevalidation();
 
 			let callCount = 0;

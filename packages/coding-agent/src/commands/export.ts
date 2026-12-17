@@ -28,6 +28,7 @@ export default class Export extends Command {
 			name: args.name,
 			all: flags.all,
 			namespace: flags.namespace,
+			context: flags.context,
 			outputFormat: flags.output as "json" | "yaml" | "table" | "wide",
 			resultFile: flags["result-file"],
 			outputFile: flags.file,

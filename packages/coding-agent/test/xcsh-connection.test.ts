@@ -2,7 +2,6 @@ import { afterEach, beforeEach, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { getLocalXCSHContextsDir, newContextId } from "@f5-sales-demo/pi-utils";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { ContextService } from "../src/services/xcsh-context";
 import { SessionManager } from "../src/session/session-manager";
@@ -50,14 +49,14 @@ it("uses one connection for operating and managed scopes and rejects a reused ro
 		apiToken,
 		defaultNamespace: "default",
 	});
-	const target = { name: connection.name, source: "global" } as const;
-	const file = svc.targetPath(target, project);
+	const target = { name: connection.name } as const;
+	const file = svc.targetPath(target);
 	const saved = fs.readFileSync(file, "utf8");
 	expect(JSON.parse(saved)).toMatchObject({ kind: "connection", version: 4, id: target.name, apiUrl, apiToken });
 	expect(JSON.parse(saved)).not.toHaveProperty("delegatedTenant");
 	expect(JSON.parse(saved)).not.toHaveProperty("defaultNamespace");
-	expect(svc.selectTarget("operating", project)).toEqual(target);
-	expect(svc.selectTarget(apiUrl, project)).toEqual(target);
+	expect(svc.selectTarget("operating")).toEqual(target);
+	expect(svc.selectTarget(apiUrl)).toEqual(target);
 
 	await svc.activate(target, undefined, project);
 	const operating = svc.getStatus().activeContextBinding;
@@ -73,7 +72,7 @@ it("uses one connection for operating and managed scopes and rejects a reused ro
 	expect(fs.readFileSync(file, "utf8")).toBe(saved);
 });
 
-it("keeps journal ownership across link selection, key rotation, route rename, and namespace changes", async () => {
+it("keeps journal ownership across key rotation, route rename, and namespace changes", async () => {
 	const connection = await svc.createContext({
 		kind: "connection",
 		delegatedAccess: true,
@@ -81,30 +80,22 @@ it("keeps journal ownership across link selection, key rotation, route rename, a
 		apiToken,
 		defaultNamespace: "default",
 	});
-	const global = { name: connection.name, source: "global" } as const;
-	const link = { name: newContextId(), source: "local" } as const;
-	fs.mkdirSync(getLocalXCSHContextsDir(project), { recursive: true, mode: 0o700 });
-	await svc.writePointer(
-		link,
-		{ id: link.name, profileId: connection.name, overrides: { env: { XCSH_FIXTURE: "linked" } } },
-		null,
-		project,
-	);
-	await svc.activate(link, { scope }, project);
+	const global = { name: connection.name } as const;
+	await svc.activate(global, { scope }, project);
 	const owner = svc.getStatus().activeContextBinding!;
 	expect(owner.profileId).toBe(connection.name);
 	expect(svc.getStatus().activeContextNamespace).toBe("default");
 	svc.setNamespace("linked");
 	expect(svc.getStatus().activeContextNamespace).toBe("linked");
-	expect(svc.resolveTarget(link, project).defaultNamespace).toBe("default");
+	expect(svc.resolveTarget(global).defaultNamespace).toBe("default");
 
 	const session = SessionManager.create(project, path.join(root, "sessions"));
-	session.appendContextChange(link.name, "operating", "linked", "local", apiUrl, {
+	session.appendContextChange(global.name, "operating", "linked", apiUrl, {
 		owner,
 		managedRoute: scope.routeName,
 	});
-	const file = svc.targetPath(global, project);
-	await svc.saveTarget(global, { ...connection, apiToken: "rotated-key" }, fs.readFileSync(file, "utf8"), project);
+	const file = svc.targetPath(global);
+	await svc.saveTarget(global, { ...connection, apiToken: "rotated-key" }, fs.readFileSync(file, "utf8"));
 
 	const renamed = { ...scope, routeName: "renamed" };
 	await svc.activate(
@@ -114,7 +105,7 @@ it("keeps journal ownership across link selection, key rotation, route rename, a
 	);
 	const renamedOwner = svc.getStatus().activeContextBinding!;
 	expect(renamedOwner).toEqual(owner);
-	session.appendContextChange(global.name, "operating", "new-namespace", "global", apiUrl, {
+	session.appendContextChange(global.name, "operating", "new-namespace", apiUrl, {
 		owner: renamedOwner,
 		managedRoute: renamed.routeName,
 	});
@@ -128,10 +119,11 @@ it("keeps journal ownership across link selection, key rotation, route rename, a
 	expect(reopened.getContextBinding()).toEqual(owner);
 	const restored = reopened.buildSessionContext();
 	expect(restored).toMatchObject({ activeContextBinding: owner, activeContextRoute: "renamed" });
-	const { target, ...identity } = svc.restoreSavedTarget(
-		{ name: restored.activeContextName!, owner: restored.activeContextBinding, route: restored.activeContextRoute },
-		project,
-	);
+	const { target, ...identity } = svc.restoreSavedTarget({
+		name: restored.activeContextName!,
+		owner: restored.activeContextBinding,
+		route: restored.activeContextRoute,
+	});
 	await svc.activate(target, { ...identity, restore: { namespace: restored.activeContextNamespace } }, project);
 	expect(svc.getStatus()).toMatchObject({ activeContextBinding: owner, activeManagedTenant: "renamed" });
 
@@ -145,21 +137,20 @@ it("keeps journal ownership across link selection, key rotation, route rename, a
 		kind: "connection",
 		delegatedAccess: true,
 		apiUrl,
-		apiToken,
+		apiToken: "other-key",
 		defaultNamespace: "default",
 	});
-	const otherTarget = { name: replacement.name, source: "global" } as const;
+	const otherTarget = { name: replacement.name } as const;
 	await expect(svc.activate(otherTarget, { ...identity }, project)).rejects.toThrow("no longer matches");
 	await svc.saveTarget(
 		global,
-		{ ...connection, apiUrl: "https://replacement.example.test" },
+		{ ...connection, apiUrl: "https://replacement.example.test", apiToken: "replacement-key" },
 		fs.readFileSync(file, "utf8"),
-		project,
 	);
 	await expect(svc.activate(target, { ...identity }, project)).rejects.toThrow("no longer matches");
 
 	await svc.activate(global, undefined, project);
-	session.appendContextChange(global.name, "operating", "default", "global", apiUrl, {
+	session.appendContextChange(global.name, "operating", "default", apiUrl, {
 		owner: svc.getStatus().activeContextBinding!,
 	});
 	expect(session.getHeader()?.contextBinding).toEqual(owner);

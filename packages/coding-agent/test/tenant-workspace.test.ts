@@ -105,7 +105,7 @@ test("scoped journals cannot cross tenant bindings or be forked without selectin
 		const journalB = await SessionManager.forTenantWorkspace(b, false);
 		try {
 			journalA.appendCustomEntry("fixture-marker", "tenant-a-history");
-			journalA.appendContextChange(connection, "operator", "ns-a", "global", undefined, {
+			journalA.appendContextChange(connection, "operator", "ns-a", undefined, {
 				owner: a.binding,
 				managedRoute: first.routeName,
 			});
@@ -122,7 +122,7 @@ test("scoped journals cannot cross tenant bindings or be forked without selectin
 			);
 			expect(journalB.getSessionId()).toBe(current);
 			expect(() =>
-				journalB.appendContextChange(connection, "operator", "ns-a", "global", undefined, {
+				journalB.appendContextChange(connection, "operator", "ns-a", undefined, {
 					owner: a.binding,
 				}),
 			).toThrow("does not belong");
@@ -162,17 +162,13 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 		const settings = await Settings.init({ cwd: project, agentDir, inMemory: true });
 		settings.override("memories.enabled", true);
 		const svc = ContextService.init(path.join(agentDir, "config"));
-		const saved = await svc.createContext(
-			{
-				apiUrl: origin,
-				apiToken: "synthetic",
-				defaultNamespace: "default",
-				delegatedAccess: true,
-			},
-			"global",
-			project,
-		);
-		const target = { name: saved.name, source: "global" } as const;
+		const saved = await svc.createContext({
+			apiUrl: origin,
+			apiToken: "synthetic",
+			defaultNamespace: "default",
+			delegatedAccess: true,
+		});
+		const target = { name: saved.name } as const;
 		globalThis.fetch = (async input => {
 			const route = String(input).includes(first.routeName) ? first : second;
 			return Response.json({ items: [{ tenant: route.tenantId, name: "default" }] });
@@ -217,6 +213,7 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 			await bJournal.close();
 			({ session: agent } = await createAgentSession({
 				agentDir,
+				contextService: svc,
 				sessionManager: journal,
 				interactiveStartup: "restore",
 				model,

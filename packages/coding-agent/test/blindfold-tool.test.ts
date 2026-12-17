@@ -152,7 +152,7 @@ describe("Blindfold admitted tenant snapshot", () => {
 			apiToken: "synthetic-a",
 			defaultNamespace: "example-a",
 		});
-		await service.activate({ name: profile.name, source: "global" }, undefined, root);
+		await service.activate({ name: profile.name }, undefined, root);
 		const admitted = captureContextExecution(settings);
 		const priorUrl = process.env.XCSH_API_URL,
 			priorToken = process.env.XCSH_API_TOKEN;
@@ -205,7 +205,7 @@ test("mismatched scope or a context change blocks online work", async () => {
 		return Response.json({ items: [] });
 	}) as typeof fetch;
 	try {
-		await service.activate({ name: profile.name, source: "global" }, undefined, root);
+		await service.activate({ name: profile.name }, undefined, root);
 		const admitted = captureContextExecution(settings);
 		await runWithContextExecution(admitted, async () => {
 			await expect(

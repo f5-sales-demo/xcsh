@@ -11,21 +11,28 @@ import { contextlessCliFixture } from "./helpers/contextless-cli";
 
 const contextless = contextlessCliFixture();
 describe("resource CLI automation contract", () => {
-	test("uses a verified project selection for standalone reads and export", async () => {
+	test("uses the saved default and an explicit selector for standalone reads and export", async () => {
 		const project = join(contextless.cwd, "delegated");
 		const local = join(project, ".xcsh", "contexts");
-		const global = join(project, "config", "xcsh", "contexts");
+		const config = join(project, "config", "xcsh");
+		const contexts = join(config, "contexts");
 		mkdirSync(local, { recursive: true });
-		mkdirSync(global, { recursive: true });
-		const linkId = "c2f60c9f-720e-46c7-89b9-443c97b8fe3d";
+		mkdirSync(contexts, { recursive: true });
+		const localId = "c2f60c9f-720e-46c7-89b9-443c97b8fe3d";
 		const globalId = "dc7f2fa8-c295-4529-a1b1-1ff068ae8c85";
-		writeFileSync(join(local, "active_context"), linkId);
+		writeFileSync(join(local, "active_context"), localId);
 		writeFileSync(
-			join(local, `${linkId}.json`),
-			JSON.stringify({ id: linkId, profileId: globalId, overrides: { env: { XCSH_FIXTURE: "project" } } }),
+			join(local, `${localId}.json`),
+			JSON.stringify({
+				id: localId,
+				kind: "connection",
+				version: 4,
+				apiUrl: "https://project.example.invalid",
+				apiToken: "synthetic-local-token",
+			}),
 		);
 		writeFileSync(
-			join(global, `${globalId}.json`),
+			join(contexts, `${globalId}.json`),
 			JSON.stringify({
 				id: globalId,
 				apiUrl: "https://operating.example.invalid",
@@ -34,6 +41,10 @@ describe("resource CLI automation contract", () => {
 				kind: "connection",
 				delegatedAccess: true,
 			}),
+		);
+		writeFileSync(
+			join(config, "default_context.json"),
+			JSON.stringify({ id: globalId, origin: "https://operating.example.invalid" }),
 		);
 		const resourceModule = new URL("../src/cli/resource-cli.ts", import.meta.url).pathname;
 		const readModule = new URL("../src/cli/read-cli.ts", import.meta.url).pathname;
@@ -55,7 +66,8 @@ describe("resource CLI automation contract", () => {
 				await runResourceCli({
 					operation: process.argv[1],
 					kind: "app_firewall",
-					namespace: process.argv[2] === "override" ? "explicit-ns" : undefined,
+					namespace: process.argv[2] === "explicit" ? "explicit-ns" : undefined,
+					context: process.argv[2] === "explicit" ? "operating" : undefined,
 					outputFormat: "json",
 					outputFile: "report.json",
 				});
@@ -63,9 +75,9 @@ describe("resource CLI automation contract", () => {
 			console.log(JSON.stringify(calls));
 		`;
 		for (const [operation, mode, namespace] of [
-			["get", "linked", "default"],
-			["export", "override", "explicit-ns"],
-			["read", "linked", "default"],
+			["get", "default", "default"],
+			["export", "explicit", "explicit-ns"],
+			["read", "default", "default"],
 		] as const) {
 			const result = Bun.spawn({
 				cmd: [process.execPath, "--no-env-file", "--eval", probe, "--", operation, mode],

@@ -2,7 +2,15 @@ import { Container, Input, Spacer, Text } from "@f5-sales-demo/pi-tui";
 import { newContextId, SAVED_CONNECTION_VERSION } from "@f5-sales-demo/pi-utils";
 import { normalizeXcshCredentialInput } from "@f5-sales-demo/pi-utils/xcsh-auth";
 import { canRetainConnectionToken, verifyConnectionCredentials } from "../../services/context-operations";
-import type { TokenValidationResult, XCSHContext } from "../../services/xcsh-context";
+import { savedContextOrigin } from "../../services/saved-context-schema";
+import {
+	ContextError,
+	type ContextTarget,
+	contextSelector,
+	DuplicateContextError,
+	type TokenValidationResult,
+	type XCSHContext,
+} from "../../services/xcsh-context";
 import { XCSH_API_TOKEN, XCSH_API_URL, type XCSH_CONSOLE_PASSWORD, type XCSH_USERNAME } from "../../services/xcsh-env";
 import { theme } from "../theme/theme";
 import { matchesAppInterrupt } from "../utils/keybinding-matchers";
@@ -34,23 +42,12 @@ export function normalizeWizardCredential(value: string, expectedKey: WizardCred
 export function normalizeWizardUrl(value: string): string | null {
 	const normalized = normalizeWizardCredential(value, XCSH_API_URL);
 	if (normalized === null || validateWizardUrl(normalized)) return null;
-	return new URL(normalized).origin;
+	return savedContextOrigin(normalized) ?? null;
 }
 
 export function validateWizardUrl(url: string): string | null {
 	if (!url.trim()) return "URL is required";
-	try {
-		const parsed = new URL(url);
-		if (parsed.protocol !== "https:") return "URL must use HTTPS";
-		if (parsed.username || parsed.password) return "URL must not include credentials";
-		const labels = parsed.hostname.replace(/\.$/, "").split(".");
-		if (labels.length < 2 || labels.some(l => l.length === 0)) {
-			return "URL must include a full domain (e.g., tenant.console.ves.volterra.io)";
-		}
-		return null;
-	} catch {
-		return "Invalid URL format";
-	}
+	return savedContextOrigin(url) ? null : "Enter a valid HTTPS endpoint without embedded credentials.";
 }
 
 function prefill(input: Input, value: string): void {
@@ -125,7 +122,9 @@ export class ContextAddWizard extends Container {
 	#closed = false;
 	#initial?: XCSHContext;
 	#activate: boolean;
-	#scope = "Global saved configuration";
+	#scope = "Saved profile";
+	#duplicates?: DuplicateContextError["profiles"];
+	#onExisting?: (target: ContextTarget) => void;
 	#onCancelCallback: () => void;
 	#onRenderCallback: () => void;
 
@@ -133,13 +132,19 @@ export class ContextAddWizard extends Container {
 		onComplete: (context: XCSHContext, activate: boolean) => void | Promise<void>,
 		onCancel: () => void,
 		onRender: () => void,
-		options?: { initial?: XCSHContext; scope?: string; activate?: boolean },
+		options?: {
+			initial?: XCSHContext;
+			scope?: string;
+			activate?: boolean;
+			onExisting?: (target: ContextTarget) => void;
+		},
 	) {
 		super();
 		this.#onCompleteCallback = onComplete;
 		this.#onCancelCallback = onCancel;
 		this.#onRenderCallback = onRender;
 		this.#initial = options?.initial;
+		this.#onExisting = options?.onExisting;
 		this.#activate = options?.activate ?? !this.#initial;
 		this.#scope = options?.scope ?? this.#scope;
 		if (this.#initial)
@@ -261,7 +266,9 @@ export class ContextAddWizard extends Container {
 			this.#contentContainer.addChild(new Spacer(1));
 			if (this.#showDetails && this.#validationDetails)
 				this.#contentContainer.addChild(new Text(this.#validationDetails, 0, 0));
-			const options = ["Retry", "Edit URL", "Edit token", this.#showDetails ? "Hide details" : "Show details"];
+			const options = this.#duplicates
+				? [...this.#duplicates.map(profile => `Open ${contextSelector(profile)}`), "Return to draft"]
+				: ["Retry", "Edit URL", "Edit token", this.#showDetails ? "Hide details" : "Show details"];
 			for (let i = 0; i < options.length; i++) {
 				const isSelected = i === this.#selectedIndex;
 				const prefix = isSelected ? theme.fg("chromeAccent", `${theme.nav.cursor} `) : "  ";
@@ -286,6 +293,10 @@ export class ContextAddWizard extends Container {
 			const service = await ContextService.getOrInit();
 			const { url, token } = this.#state;
 			if (this.#closed) return;
+			if (this.#initial && url !== this.#initial.apiUrl && token === this.#initial.apiToken)
+				throw new ContextError("Provide a new API token when changing the tenant endpoint.");
+			const duplicate = service.checkConnectionCredentials(url, token, this.#initial?.name);
+			if (duplicate.length) throw new DuplicateContextError(duplicate);
 			const { validation: result, delegatedAccess } = await verifyConnectionCredentials(
 				service,
 				url,
@@ -314,6 +325,8 @@ export class ContextAddWizard extends Container {
 			if (this.#closed) return;
 			this.#validationFailed = true;
 			this.#selectedIndex = 0;
+			this.#duplicates =
+				!this.#initial && this.#onExisting && error instanceof DuplicateContextError ? error.profiles : undefined;
 			this.#validationError = error instanceof Error ? error.message : "Validation request failed";
 			this.#validationDetails = `Endpoint: ${this.#state.url}/api/web/namespaces`;
 			this.#renderStep();
@@ -426,6 +439,21 @@ export class ContextAddWizard extends Container {
 	#selectCurrentOption(): void {
 		switch (this.#currentStep) {
 			case "validating": {
+				if (this.#duplicates) {
+					const selected = this.#duplicates[this.#selectedIndex];
+					this.#duplicates = undefined;
+					if (selected) {
+						this.#closed = true;
+						this.#onExisting?.({ name: selected.name });
+					} else {
+						this.#validationFailed = false;
+						this.#validationError = null;
+						this.#currentStep = "token";
+						this.#renderStep();
+						this.#requestRender();
+					}
+					return;
+				}
 				if (this.#selectedIndex === 3) {
 					this.#showDetails = !this.#showDetails;
 					this.#renderStep();
@@ -467,7 +495,16 @@ export class ContextAddWizard extends Container {
 			await this.#onCompleteCallback(next, this.#activate);
 			this.#closed = true;
 		} catch (error) {
-			this.#saveError = error instanceof Error ? error.message : "Save failed; check file permissions and retry";
+			if (error instanceof DuplicateContextError) {
+				this.#currentStep = "validating";
+				this.#validationFailed = true;
+				this.#selectedIndex = 0;
+				this.#validationError = error.message;
+				this.#duplicates = !this.#initial && this.#onExisting ? error.profiles : undefined;
+			} else {
+				this.#saveError =
+					error instanceof ContextError ? error.message : "Save failed; check file permissions and retry";
+			}
 		} finally {
 			this.#saving = false;
 			this.#renderStep();
@@ -483,6 +520,6 @@ export class ContextAddWizard extends Container {
 	}
 
 	#getMaxIndexForCurrentStep(): number {
-		return this.#currentStep === "validating" ? 3 : 0;
+		return this.#currentStep === "validating" ? (this.#duplicates?.length ?? 3) : 0;
 	}
 }

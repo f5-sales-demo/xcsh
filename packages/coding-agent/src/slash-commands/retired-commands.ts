@@ -66,7 +66,7 @@ export function retiredSlashCommandReplacement(
 			if (envAction) return `/context env ${envAction}`;
 			if (args.trim() === "-") return undefined;
 			if (/^[a-z_][a-z0-9_]*=/.test(action)) return "/context env set KEY=VALUE";
-			if (/^[a-z0-9_-]{1,64}$/.test(action)) return "/context activate NAME [--source local|global]";
+			if (/^[a-z0-9_-]{1,64}$/.test(action)) return "/context activate NAME";
 		}
 	}
 	return replacements.get(name);

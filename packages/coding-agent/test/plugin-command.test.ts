@@ -65,7 +65,7 @@ describe("Plugin command scope parsing", () => {
 			expect(result.exitCode).toBe(0);
 			expect(JSON.parse(result.stdout.toString())).toEqual({ integrations: [] });
 			expect(result.stdout.toString()).not.toContain("test-token-do-not-print");
-			expect(await Bun.file(path.join(xdgConfig, "xcsh", "active_context")).exists()).toBe(false);
+			expect(await Bun.file(path.join(xdgConfig, "xcsh", "default_context.json")).exists()).toBe(false);
 
 			const missing = await $`${process.execPath} ${cli} plugin status --context missing --json`
 				.env(env)

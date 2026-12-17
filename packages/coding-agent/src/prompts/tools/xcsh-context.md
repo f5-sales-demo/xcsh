@@ -1,9 +1,9 @@
 Inspect or select an F5 XC tenant context.
 
-- `list`: saved selectors, sources, endpoints, and Delegated Access support.
+- `list`: saved selectors, endpoints, and Delegated Access support.
 - `status`: active scope and cached connectivity.
-- `validate` with the exact selector and source: check connectivity in place.
-- `activate` with selector and optional source: select and validate connectivity.
+- `validate` with the exact selector: check connectivity in place.
+- `activate` with a selector: select and validate connectivity.
 
 For requests to switch contexts, use the exact selector or unique scope. If ambiguous, list choices and ask which. Never substitute a remembered target, search for credentials, or send slash commands to bash.
 
