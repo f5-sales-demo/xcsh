@@ -163,11 +163,13 @@ import {
 	SessionCitationRegistry,
 } from "../internal-urls/public-citations";
 import { runTerraformPreflight, type TerraformPreflightOptions } from "../internal-urls/terraform-preflight";
+import { pythonBackend } from "../ipy/bundled-python";
 import {
 	disposeKernelSessionsByOwner,
 	executePython as executePythonCommand,
 	type PythonResult,
 } from "../ipy/executor";
+import { executeOneShotPython } from "../ipy/one-shot";
 import { getCurrentThemeName, theme } from "../modes/theme/theme";
 import type { PlanModeState } from "../plan-mode/state";
 import autoHandoffThresholdFocusPrompt from "../prompts/system/auto-handoff-threshold-focus.md" with { type: "text" };
@@ -3714,14 +3716,6 @@ export class AgentSession {
 		if (this.settings.get("context.loadingMode") === "progressive") {
 			this.sessionManager.appendToolSelection(validToolNames);
 		}
-	}
-
-	/** Make Bash available for the next call when the session permits it. */
-	async enablePythonBashFallback(bash: AgentTool): Promise<void> {
-		if (this.isDisposing || !this.#toolAllowed("bash") || !this.#toolAllowed("python")) return;
-		if (!this.#toolRegistry.has("bash")) this.#toolRegistry.set("bash", bash);
-		this.#discoverableToolSearchIndex = null;
-		await this.#applyActiveToolsByName([...this.getActiveToolNames().filter(name => name !== "python"), "bash"]);
 	}
 
 	/**
@@ -8546,8 +8540,8 @@ export class AgentSession {
 	// =========================================================================
 
 	/**
-	 * Execute Python code in the shared kernel.
-	 * Uses the same kernel session as the agent's Python tool, allowing collaborative editing.
+	 * Execute Python code using the configured backend.
+	 * Jupyter shares the agent's kernel session for collaborative editing.
 	 * @param code The Python code to execute
 	 * @param onChunk Optional streaming callback for output
 	 * @param options.excludeFromContext If true, execution won't be sent to LLM ($$ prefix)
@@ -8580,15 +8574,18 @@ export class AgentSession {
 			// Use the same session ID as the Python tool for kernel sharing
 			const sessionFile = this.sessionManager.getSessionFile();
 			const sessionId = sessionFile ? `session:${sessionFile}:cwd:${cwd}` : `cwd:${cwd}`;
-			const result = await executePythonCommand(code, {
-				cwd,
-				sessionId,
-				kernelOwnerId: this.#pythonKernelOwnerId,
-				kernelMode: this.settings.get("python.kernelMode"),
-				useSharedGateway: this.settings.get("python.sharedGateway"),
-				onChunk,
-				signal: abortController.signal,
-			});
+			const result =
+				pythonBackend(this.settings.get("python.backend")) === "one-shot"
+					? await executeOneShotPython(code, cwd, abortController.signal, onChunk)
+					: await executePythonCommand(code, {
+							cwd,
+							sessionId,
+							kernelOwnerId: this.#pythonKernelOwnerId,
+							kernelMode: this.settings.get("python.kernelMode"),
+							useSharedGateway: this.settings.get("python.sharedGateway"),
+							onChunk,
+							signal: abortController.signal,
+						});
 			this.recordPythonResult(code, result, options);
 			return result;
 		})();

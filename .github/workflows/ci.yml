@@ -1206,7 +1206,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, xcode-27, windows-latest]
+        os: [ubuntu-22.04, ubuntu-24.04-arm, xcode-27, windows-latest]
     runs-on: >-
       ${{ matrix.os == 'xcode-27' &&
           github.repository == 'f5-sales-demo/xcsh' &&
@@ -1265,6 +1265,13 @@ jobs:
             .schemaVersion == 2 and .version == $version and .executablePath == $executable
           ' "$receipt" >/dev/null
           "$binary" self-update --check --force
+          smoke_dir=$(mktemp -d "$RUNNER_TEMP/xcsh-python.XXXXXX")
+          trap 'rm -rf "$smoke_dir"' EXIT
+          (
+            cd "$smoke_dir"
+            HOME="$smoke_dir" PI_CODING_AGENT_DIR="$smoke_dir" XDG_CACHE_HOME="$smoke_dir" PATH="" \
+              "$binary" --xcsh-python-smoke
+          )
       - name: Install, refresh, and recheck the published Windows artifact
         if: runner.os == 'Windows'
         env:
@@ -1287,6 +1294,20 @@ jobs:
           }
           & $binary self-update --check --force
           if ($LASTEXITCODE -ne 0) { throw "Repeated Windows update check failed" }
+          $smokeDir = Join-Path $env:RUNNER_TEMP ("xcsh-python-" + [guid]::NewGuid())
+          New-Item -ItemType Directory -Path $smokeDir | Out-Null
+          Push-Location $smokeDir
+          try {
+            $env:HOME = $smokeDir
+            $env:USERPROFILE = $smokeDir
+            $env:PI_CODING_AGENT_DIR = $smokeDir
+            $env:PATH = Join-Path $env:SystemRoot "System32"
+            & $binary --xcsh-python-smoke
+            if ($LASTEXITCODE -ne 0) { throw "Packaged Python smoke failed" }
+          } finally {
+            Pop-Location
+            Remove-Item -LiteralPath $smokeDir -Recurse -Force
+          }
 
   # Verify npm install works end-to-end after publishing
       - name: Release task-owned toolchain installations

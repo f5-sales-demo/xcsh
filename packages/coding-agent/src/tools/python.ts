@@ -1,4 +1,5 @@
 import type * as fs from "node:fs";
+import { realpath } from "node:fs/promises";
 import * as path from "node:path";
 import type {
 	AgentTool,
@@ -9,17 +10,21 @@ import type {
 import type { ImageContent } from "@f5-sales-demo/pi-ai";
 import type { Component } from "@f5-sales-demo/pi-tui";
 import { Markdown, Text } from "@f5-sales-demo/pi-tui";
-import { getProjectDir, prompt } from "@f5-sales-demo/pi-utils";
+import { $env, getProjectDir, prompt } from "@f5-sales-demo/pi-utils";
 import { type Static, Type } from "@sinclair/typebox";
 import type { RenderResultOptions } from "../extensibility/custom-tools/types";
+import { bundledJupyterPython, bundledOneShotPython, pythonBackend } from "../ipy/bundled-python";
 import { executePython, getPreludeDocs, type PythonExecutorOptions, warmPythonEnvironment } from "../ipy/executor";
-import { checkPythonKernelAvailability, type PreludeHelper, type PythonStatusEvent } from "../ipy/kernel";
+import type { PreludeHelper, PythonStatusEvent } from "../ipy/kernel";
+import { startOneShotPython } from "../ipy/one-shot";
 import { truncateToVisualLines } from "../modes/components/visual-truncate";
 import { getMarkdownTheme, type Theme } from "../modes/theme/theme";
 import pythonDescription from "../prompts/tools/python.md" with { type: "text" };
+import { fenceVerdict } from "../sandbox/containment";
+import { resolveSessionFence } from "../sandbox/session-fence";
 import { DEFAULT_MAX_BYTES, OutputSink, type OutputSummary, TailBuffer } from "../session/streaming-output";
 import { getTreeBranch, getTreeContinuePrefix, renderCodeCell } from "../tui";
-import type { ToolSession } from ".";
+import type { PythonToolMode, ToolSession } from ".";
 import { formatStyledTruncationWarning, type OutputMeta } from "./output-meta";
 import { resolveToCwd } from "./path-utils";
 import { formatTitle, replaceTabs, shortenPath, truncateToWidth, wrapBrackets } from "./render-utils";
@@ -55,11 +60,11 @@ export const pythonSchema = Type.Object({
 			code: Type.String({ description: "Python code to execute" }),
 			title: Type.Optional(Type.String({ description: "Cell label, e.g. 'imports', 'helper'" })),
 		}),
-		{ description: "Cells to execute sequentially in persistent kernel" },
+		{ description: "Cells to execute sequentially with shared state within the call" },
 	),
 	timeout: Type.Optional(Type.Number({ description: "Timeout in seconds (default: 30)" })),
 	cwd: Type.Optional(Type.String({ description: "Working directory (default: cwd)" })),
-	reset: Type.Optional(Type.Boolean({ description: "Restart kernel before execution" })),
+	reset: Type.Optional(Type.Boolean({ description: "Restart the kernel before execution in Jupyter mode" })),
 });
 export type PythonToolParams = Static<typeof pythonSchema>;
 
@@ -143,6 +148,34 @@ export function getPythonToolDescription(): string {
 	return prompt.render(pythonDescription, { categories });
 }
 
+/**
+ * Parse PI_PY environment variable to determine Python tool mode.
+ * Returns null if not set or invalid.
+ *
+ * Values:
+ * - "0" or "bash" → bash-only
+ * - "1" or "py" → ipy-only
+ * - "mix" or "both" → both
+ */
+export function getPythonModeFromEnv(): PythonToolMode | null {
+	const value = $env.PI_PY?.toLowerCase();
+	if (!value) return null;
+
+	switch (value) {
+		case "0":
+		case "bash":
+			return "bash-only";
+		case "1":
+		case "py":
+			return "ipy-only";
+		case "mix":
+		case "both":
+			return "both";
+		default:
+			return null;
+	}
+}
+
 export interface PythonToolOptions {
 	proxyExecutor?: PythonProxyExecutor;
 }
@@ -151,14 +184,45 @@ export class PythonTool implements AgentTool<typeof pythonSchema> {
 	readonly name = "python";
 	readonly label = "Python";
 	get description(): string {
-		return getPythonToolDescription();
+		return this.session && pythonBackend(this.session.settings.get("python.backend")) === "one-shot"
+			? "Run Python standard-library code in an isolated process. Cells share state within this call. Each call starts fresh."
+			: getPythonToolDescription();
 	}
 	readonly parameters = pythonSchema;
 	readonly concurrency = "exclusive";
 	readonly strict = true;
 
-	#checkedRuntimeCwd?: string;
 	readonly #proxyExecutor?: PythonProxyExecutor;
+
+	static async create(session: ToolSession, explicit = false): Promise<PythonTool | null> {
+		try {
+			if ((getPythonModeFromEnv() ?? session.settings.get("python.toolMode")) === "bash-only")
+				throw Error("Python is disabled by python.toolMode.");
+			if (pythonBackend(session.settings.get("python.backend")) === "one-shot") await bundledOneShotPython();
+			else {
+				await bundledJupyterPython();
+				if (session.forcePythonWarmup && !session.skipPythonPreflight) {
+					const file = session.getSessionFile() ?? undefined;
+					const id = file ? `session:${file}:cwd:${session.cwd}` : `cwd:${session.cwd}`;
+					const controller = new AbortController();
+					const warmup = warmPythonEnvironment(
+						session.cwd,
+						id,
+						session.settings.get("python.sharedGateway"),
+						file,
+						session.getPythonKernelOwnerId?.() ?? undefined,
+						controller.signal,
+					);
+					await (session.trackPythonExecution?.(warmup, controller) ?? warmup);
+				}
+			}
+			return new PythonTool(session);
+		} catch (error) {
+			if (explicit)
+				throw new ToolError(`Python unavailable. ${error instanceof Error ? error.message : String(error)}`);
+			return null;
+		}
+	}
 
 	constructor(
 		private readonly session: ToolSession | null,
@@ -182,6 +246,9 @@ export class PythonTool implements AgentTool<typeof pythonSchema> {
 			throw new ToolError("Python tool requires a session when not using proxy executor");
 		}
 
+		if ((getPythonModeFromEnv() ?? this.session.settings.get("python.toolMode")) === "bash-only")
+			throw new ToolError("Python is disabled by python.toolMode.");
+
 		// Reject early if session disposal has already started
 		this.session.assertPythonExecutionAllowed?.();
 
@@ -195,6 +262,7 @@ export class PythonTool implements AgentTool<typeof pythonSchema> {
 		let outputSink: OutputSink | undefined;
 		let outputSummary: OutputSummary | undefined;
 		let outputDumped = false;
+		let worker: ReturnType<typeof startOneShotPython> | undefined;
 		const finalizeOutput = async (): Promise<OutputSummary | undefined> => {
 			if (outputDumped || !outputSink) return outputSummary;
 			outputSummary = await outputSink.dump();
@@ -218,18 +286,24 @@ export class PythonTool implements AgentTool<typeof pythonSchema> {
 				throw new ToolError(`Working directory is not a directory: ${commandCwd}`);
 			}
 
-			if (!this.session.skipPythonPreflight && this.#checkedRuntimeCwd !== commandCwd) {
-				const availability = await checkPythonKernelAvailability(commandCwd, combinedSignal);
-				combinedSignal.throwIfAborted();
-				this.session.assertPythonExecutionAllowed?.();
-				if (!availability.ok) {
-					await this.session.onPythonUnavailable?.();
-					throw new ToolError(
-						availability.reason ?? "Python kernel unavailable. Check the configured Python runtime.",
-					);
-				}
-				this.#checkedRuntimeCwd = commandCwd;
+			if (cwd) {
+				const artifacts = this.session.getArtifactsDir?.();
+				const fence = resolveSessionFence(this.session.cwd, this.session.settings, {
+					extraRoots: artifacts ? [artifacts] : [],
+				});
+				const canonicalCwd = await realpath(commandCwd);
+				if (
+					fence &&
+					(fenceVerdict(fence, canonicalCwd, "read") === "deny" ||
+						fenceVerdict(fence, canonicalCwd, "write") === "deny")
+				)
+					throw new ToolError("Python working directory is outside the allowed workspace paths.");
 			}
+
+			const backend = pythonBackend(this.session.settings.get("python.backend"));
+			const runtime = backend === "one-shot" ? await bundledOneShotPython() : undefined;
+			combinedSignal.throwIfAborted();
+			this.session.assertPythonExecutionAllowed?.();
 
 			const tailBuffer = new TailBuffer(DEFAULT_MAX_BYTES * 2);
 			const jsonOutputs: unknown[] = [];
@@ -300,7 +374,7 @@ export class PythonTool implements AgentTool<typeof pythonSchema> {
 
 			const kernelOwnerId = this.session.getPythonKernelOwnerId?.() ?? undefined;
 
-			if (getPreludeDocs().length === 0) {
+			if (backend === "jupyter" && getPreludeDocs().length === 0) {
 				const warmupAbortController = new AbortController();
 				const warmupSignal = AbortSignal.any([combinedSignal, warmupAbortController.signal]);
 				const warmupExecution = warmPythonEnvironment(
@@ -339,6 +413,9 @@ export class PythonTool implements AgentTool<typeof pythonSchema> {
 				sessionFile: sessionFile ?? undefined,
 			};
 
+			const abortController = new AbortController();
+			const executionSignal = AbortSignal.any([combinedSignal, abortController.signal]);
+			if (runtime && cells.length) worker = startOneShotPython(runtime, commandCwd, executionSignal);
 			for (let i = 0; i < cells.length; i++) {
 				const cell = cells[i];
 				const isFirstCell = i === 0;
@@ -350,10 +427,6 @@ export class PythonTool implements AgentTool<typeof pythonSchema> {
 				cellResult.durationMs = undefined;
 				pushUpdate();
 
-				// Create abort controller first so trackPythonExecution can abort this specific execution
-				const abortController = new AbortController();
-				const executionSignal = AbortSignal.any([combinedSignal, abortController.signal]);
-
 				const executorOptions: PythonExecutorOptions = {
 					...baseExecutorOptions,
 					signal: executionSignal,
@@ -364,7 +437,9 @@ export class PythonTool implements AgentTool<typeof pythonSchema> {
 				};
 
 				const startTime = Date.now();
-				const executionPromise = executePython(cell.code, executorOptions);
+				const executionPromise = worker
+					? worker.execute(cell.code, executorOptions.onChunk!, executorOptions.maskSecrets || undefined)
+					: executePython(cell.code, executorOptions);
 				const result = await (this.session.trackPythonExecution
 					? this.session.trackPythonExecution(executionPromise, abortController)
 					: executionPromise);
@@ -467,7 +542,7 @@ export class PythonTool implements AgentTool<typeof pythonSchema> {
 					const combinedOutput = cellOutputs.join("\n\n");
 					const outputText =
 						cells.length > 1
-							? `${combinedOutput}\n\nCell ${i + 1} failed (exit code ${result.exitCode}). Earlier cells succeeded—their state persists. Fix only cell ${i + 1}.`
+							? `${combinedOutput}\n\nCell ${i + 1} failed (exit code ${result.exitCode}). ${backend === "jupyter" ? `Earlier cells succeeded and their state persists. Fix only cell ${i + 1}.` : "Run all required cells again after correcting the error."}`
 							: combinedOutput
 								? `${combinedOutput}\n\nCommand exited with code ${result.exitCode}`
 								: `Command exited with code ${result.exitCode}`;
@@ -550,6 +625,7 @@ export class PythonTool implements AgentTool<typeof pythonSchema> {
 
 			return resultBuilder.done();
 		} finally {
+			if (worker) await worker.close();
 			if (!outputDumped) {
 				try {
 					await finalizeOutput();

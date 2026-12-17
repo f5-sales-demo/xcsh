@@ -17,20 +17,9 @@ function createSession(overrides: Partial<ToolSession> = {}): ToolSession {
 	};
 }
 
-describe("createTools python fallback", () => {
-	it("falls back to bash when python is requested but disabled", async () => {
-		const previous = Bun.env.PI_PYTHON_SKIP_CHECK;
-		Bun.env.PI_PYTHON_SKIP_CHECK = "1";
-		const session = createSession();
-		const tools = await createTools(session, ["python"]);
-		const names = tools.map(tool => tool.name).sort();
-
-		expect(names).toEqual(["bash"]);
-
-		if (previous === undefined) {
-			delete Bun.env.PI_PYTHON_SKIP_CHECK;
-		} else {
-			Bun.env.PI_PYTHON_SKIP_CHECK = previous;
-		}
+describe("Python tool mode", () => {
+	it("does not silently substitute Bash when Python is explicitly disabled", async () => {
+		await expect(createTools(createSession(), ["python"])).rejects.toThrow("python.toolMode");
+		expect((await createTools(createSession(), ["bash"])).map(tool => tool.name)).toEqual(["bash"]);
 	});
 });

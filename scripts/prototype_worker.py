@@ -370,6 +370,34 @@ def compile_candidate(context: BuildContext) -> Path:
     return binary
 
 
+def stage_python(context: BuildContext, resources: Path) -> None:
+    """Stage and sign Python when the selected source ships its runtime."""
+    tree = context.tree
+    if (tree / "scripts/python-bundle.ts").exists():
+        payload = resources / "xcsh-python"
+        run(
+            [context.bun, "scripts/python-bundle.ts", "darwin", "arm64", payload],
+            cwd=tree,
+            env=context.env,
+        )
+        shutil.copyfile(
+            tree / "packages/coding-agent/src/ipy/one_shot_worker.py",
+            payload / "worker.py",
+        )
+        payload.chmod(0o755)
+        (payload / "python").chmod(0o755)
+        for candidate in sorted((payload / "python").rglob("*")):
+            if candidate.is_symlink():
+                continue
+            if candidate.is_dir():
+                candidate.chmod(0o755)
+                continue
+            if not candidate.is_file():
+                continue
+            if b"Mach-O" in run(["/usr/bin/file", "-b", candidate]):
+                sign(candidate, context.config)
+
+
 def stage_app(
     context: BuildContext, binary: Path, native_paths: list[Path]
 ) -> tuple[Path, str]:
@@ -416,6 +444,7 @@ def stage_app(
     resources = app / "Contents/Resources"
     resources.mkdir()
     atomic_json(resources / "prototype.json", identity)
+    stage_python(context, resources)
     sign(app, config, tree / "scripts/entitlements.plist")
     run(["codesign", "--verify", "--deep", "--strict", app])
     app_zip = root / "app-submission.zip"
