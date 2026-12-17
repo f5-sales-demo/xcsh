@@ -152,6 +152,7 @@ describe("createAgentSession context tracking", () => {
 				expect(read.details).toMatchObject({
 					status: 200,
 					url: endpoint,
+					contextScope: "operator:fixture-managed:default",
 					scope: { tenant: route, tenantWide: true },
 				});
 				expect(requests.at(-1)).toEqual({ url: endpoint, redirect: "error" });

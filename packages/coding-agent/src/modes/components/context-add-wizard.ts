@@ -100,6 +100,7 @@ type WizardStep =
 	| "validating"
 	| "discovering"
 	| "tenantScope"
+	| "confirmDirect"
 	| "managedTenant"
 	| "namespace"
 	| "username"
@@ -165,6 +166,7 @@ export class ContextAddWizard extends Container {
 	#firstManagedPage?: Extract<ManagedTenantPage, { kind: "available" }>;
 	#managedCursors: (string | undefined)[] = [undefined];
 	#managedError = "";
+	#discoveryNotice?: string;
 	#verifyingManaged = false;
 	#directNamespaces: string[] = [];
 	#namespaces: string[] = [];
@@ -285,6 +287,11 @@ export class ContextAddWizard extends Container {
 				this.#contentContainer.addChild(new Text("Choose profile tenant", 0, 0));
 				this.#renderOptions(["Use operating tenant", "Choose managed tenant"]);
 				break;
+			case "confirmDirect":
+				if (this.#discoveryNotice) this.#contentContainer.addChild(new Text(this.#discoveryNotice, 0, 0));
+				this.#contentContainer.addChild(new Text("Switch this saved profile to the operating tenant?", 0, 0));
+				this.#renderOptions(["Keep editing credentials", "Use operating tenant"]);
+				break;
 			case "namespace":
 				this.#renderNamespaceStep();
 				break;
@@ -359,6 +366,7 @@ export class ContextAddWizard extends Container {
 		this.#validationInFlight = true;
 		this.#managedPage = undefined;
 		this.#firstManagedPage = undefined;
+		this.#discoveryNotice = undefined;
 		try {
 			const { ContextService } = await import("../../services/xcsh-context");
 			const service = await ContextService.getOrInit();
@@ -446,22 +454,39 @@ export class ContextAddWizard extends Container {
 		this.#managedPage = undefined;
 		this.#renderStep();
 		this.#requestRender();
-		const result = await discoverManagedTenants(
-			this.#state.url,
-			this.#state.token,
-			search,
-			cursor,
-			controller.signal,
-		);
-		if (this.#managedLoad !== controller || this.#closed) return;
+		const discovering = this.#currentStep === "discovering";
+		const signal = discovering ? AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) : controller.signal;
+		const seen = new Set<string>();
+		let pageCursor = cursor;
+		let result: ManagedTenantPage;
+		for (;;) {
+			result = await discoverManagedTenants(this.#state.url, this.#state.token, search, pageCursor, signal);
+			if (this.#managedLoad !== controller || this.#closed) return;
+			if (!discovering || result.kind !== "available" || !result.next) break;
+			if (seen.has(result.next)) {
+				result = { kind: "error", message: "Managed tenant discovery repeated a page cursor." };
+				break;
+			}
+			if (result.tenants.length) break;
+			seen.add(result.next);
+			pageCursor = result.next;
+		}
 		this.#managedPage = result;
-		if (this.#currentStep === "discovering" && result.kind === "available") {
-			if (result.tenants.length || result.next) this.#firstManagedPage = result;
-			if (this.#firstManagedPage) {
+		if (discovering && result.kind !== "error") {
+			if (result.kind === "available" && result.tenants.length) {
+				this.#firstManagedPage = result;
 				this.#currentStep = "tenantScope";
+				// Keep a saved managed profile managed unless the user selects the operating tenant.
+				this.#selectedIndex = this.#initial?.delegatedTenant ? 1 : 0;
 			} else {
-				this.#showNamespaces(this.#directNamespaces);
-				return;
+				if (result.kind === "unavailable")
+					this.#discoveryNotice = "Delegated Access could not be listed for these credentials.";
+				if (this.#initial?.delegatedTenant) {
+					this.#currentStep = "confirmDirect";
+				} else {
+					this.#showNamespaces(this.#directNamespaces);
+					return;
+				}
 			}
 		}
 		this.#renderStep();
@@ -471,19 +496,12 @@ export class ContextAddWizard extends Container {
 	#managedOptions(): { label: string; select: () => void }[] {
 		const page = this.#managedPage;
 		if (!page || this.#verifyingManaged) return [];
-		const retry = { label: "Retry discovery", select: () => void this.#loadManagedPage() };
-		if (page.kind === "error") return [retry];
-		if (page.kind === "unavailable") {
-			return this.#initial?.delegatedTenant
-				? [retry]
-				: [
-						retry,
-						{
-							label: "Continue with operating tenant",
-							select: () => this.#showNamespaces(this.#directNamespaces),
-						},
-					];
-		}
+		if (page.kind !== "available")
+			return [
+				{ label: "Retry discovery", select: () => void this.#loadManagedPage() },
+				{ label: "Edit URL", select: () => this.#editDiscoveryCredentials("url") },
+				{ label: "Edit token", select: () => this.#editDiscoveryCredentials("token") },
+			];
 		const options = page.tenants.map(tenant => ({
 			label: tenant.routeName,
 			select: () => void this.#verifyManagedTenant(tenant),
@@ -508,6 +526,14 @@ export class ContextAddWizard extends Container {
 		return options;
 	}
 
+	#editDiscoveryCredentials(step: "url" | "token"): void {
+		this.#stopManagedRequest();
+		this.#managedError = "";
+		this.#currentStep = step;
+		this.#renderStep();
+		this.#requestRender();
+	}
+
 	#renderOptions(labels: string[]): void {
 		for (const [index, label] of labels.entries()) {
 			const selected = index === this.#selectedIndex;
@@ -527,7 +553,7 @@ export class ContextAddWizard extends Container {
 				: page.kind === "error"
 					? page.message
 					: page.kind === "unavailable"
-						? "Managed tenant discovery is unavailable for these credentials."
+						? "Delegated Access could not be listed for these credentials."
 						: !page.tenants.length
 							? "No managed tenants match this search."
 							: undefined;
@@ -581,6 +607,7 @@ export class ContextAddWizard extends Container {
 	}
 
 	#renderNamespaceStep(): void {
+		if (this.#discoveryNotice) this.#contentContainer.addChild(new Text(this.#discoveryNotice, 0, 0));
 		if (!this.#namespaces.length) {
 			this.#renderField("Default namespace", this.#state.namespace);
 			return;
@@ -827,6 +854,10 @@ export class ContextAddWizard extends Container {
 				if (this.#selectedIndex === 0) this.#showNamespaces(this.#directNamespaces);
 				else this.#openManagedPicker();
 				return;
+			case "confirmDirect":
+				if (this.#selectedIndex === 1) this.#showNamespaces(this.#directNamespaces);
+				else this.#editDiscoveryCredentials("token");
+				return;
 			case "discovering":
 			case "managedTenant":
 				this.#managedOptions()[this.#selectedIndex]?.select();
@@ -887,6 +918,7 @@ export class ContextAddWizard extends Container {
 	#getMaxIndexForCurrentStep(): number {
 		switch (this.#currentStep) {
 			case "tenantScope":
+			case "confirmDirect":
 				return 1;
 			case "discovering":
 			case "managedTenant":
@@ -913,6 +945,7 @@ export class ContextAddWizard extends Container {
 				break;
 			case "discovering":
 			case "tenantScope":
+			case "confirmDirect":
 				this.#stopManagedRequest();
 				this.#currentStep = "token";
 				break;
@@ -930,10 +963,8 @@ export class ContextAddWizard extends Container {
 				if (this.#firstManagedPage) {
 					this.#currentStep = "tenantScope";
 					this.#selectedIndex = this.#state.delegatedTenant ? 1 : 0;
-				} else if (this.#managedPage?.kind === "available" && this.#state.delegatedTenant) {
-					this.#currentStep = "managedTenant";
-				} else if (this.#managedPage?.kind === "unavailable" && !this.#initial?.delegatedTenant) {
-					this.#currentStep = "discovering";
+				} else if (this.#managedPage && this.#initial?.delegatedTenant) {
+					this.#currentStep = "confirmDirect";
 				} else {
 					this.#currentStep = "token";
 				}

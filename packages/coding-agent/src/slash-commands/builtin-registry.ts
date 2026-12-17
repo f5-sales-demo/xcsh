@@ -329,16 +329,19 @@ function savedContextCompletions(prefix: string, cwd?: string, globalOnly = fals
 	const lower = prefix.toLowerCase();
 	const listing = tryGetContextService()?.inspectChoices(cwd, globalOnly ? ["global"] : undefined);
 	if (!listing) return [];
-	return contextSelectionCommands(listing).flatMap(({ scope, value, exactValue, context, target, needsId }) => {
-		if (!exactValue.toLowerCase().startsWith(lower)) return [];
-		return [
-			{
-				value: prefix.includes("@") ? exactValue : value,
-				label: scope,
-				description: `${profileLocation(target.source)} · ${context.apiUrl}${needsId ? ` · ${context.name.slice(0, 8)}` : ""}`,
-			},
-		];
-	});
+	return contextSelectionCommands(listing).flatMap(
+		({ scope, value, exactValue, legacyExactValue, context, target, needsId }) => {
+			if (![value, exactValue, legacyExactValue].some(candidate => candidate.toLowerCase().startsWith(lower)))
+				return [];
+			return [
+				{
+					value: prefix.includes("@") ? exactValue : value,
+					label: scope,
+					description: `${profileLocation(target.source)} · ${context.apiUrl}${needsId ? ` · ${context.name.slice(0, 8)}` : ""}`,
+				},
+			];
+		},
+	);
 }
 
 const CONTEXT_SUBCOMMANDS: SubcommandDef[] = [

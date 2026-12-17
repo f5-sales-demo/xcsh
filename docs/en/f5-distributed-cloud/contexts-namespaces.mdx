@@ -24,17 +24,20 @@ Type `/context` followed by a space and press Tab to see subcommands and profile
 Use `/context activate -` to return to the previous selection.
 
 The picker and context notices show the scope. A direct scope has the form `<XC_TENANT>:<XC_NAMESPACE>`. A managed
-scope has the form `<MANAGED_TENANT>:<OPERATING_TENANT>:<XC_NAMESPACE>`. Completion uses the scope directly when it
-identifies one profile. If the scope is shared across project and global storage, completion adds a `--source`
-option. Profiles with the same scope in the same source use the exact selector with an `@<PROFILE_ID>` suffix.
+scope has the form `<OPERATING_TENANT>:<MANAGED_TENANT>:<XC_NAMESPACE>`. Commands also accept managed-first
+selectors. If either order refers to more than one profile, completion adds a `--source` option or an
+`@<PROFILE_ID>` suffix, using both when needed.
 
 ## Create or edit a context
 
 Run `/context wizard` or choose Create context. Enter the operating tenant's HTTPS API URL and masked API token. Failed credential validation offers retry or correction while retaining other draft values.
 
-If Delegated Access discovery finds managed tenants, the wizard highlights **Use operating tenant**.
-Select **Choose managed tenant** to search and select a managed tenant.
-Each namespace picker uses its tenant's namespaces. Press Escape from either picker to choose the tenant scope again.
+If Delegated Access discovery finds managed tenants, the wizard offers **Use operating tenant** and
+**Choose managed tenant**. Select **Choose managed tenant** to search and select a tenant. xcsh checks
+its tenant ID before displaying its namespaces. Press Escape from the namespace picker to choose the
+tenant scope again when both choices are available.
+The wizard opens the operating tenant's namespaces directly when the inventory is empty, or with a notice
+when Delegated Access returns HTTP 403 or 404. For other discovery failures, retry or edit the credentials.
 The review shows the selected tenant and namespace. Console credentials are optional and available from the review.
 
 ```mermaid
@@ -42,9 +45,8 @@ flowchart TD
     Verify["Verify operating tenant credentials"] --> Discover["Discover managed tenants"]
     Discover -->|Managed tenants available| Scope{"Choose profile tenant"}
     Discover -->|No managed tenants| Operating["Choose operating tenant namespace"]
-    Discover -->|HTTP 403 or 404| Continue["Continue with operating tenant"]
-    Discover -->|Discovery error| Retry["Retry discovery"]
-    Continue --> Operating
+    Discover -->|HTTP 403 or 404| Operating
+    Discover -->|Other discovery error| Retry["Retry discovery or edit credentials"]
     Retry --> Discover
     Scope -->|Use operating tenant| Operating
     Scope -->|Choose managed tenant| Managed["Search and select a managed tenant"]
@@ -60,7 +62,7 @@ The review starts on Cancel and offers Save and activate or Save only. No file i
 Run `/context edit SELECTOR` or select Edit in context actions. Saved values are prefilled.
 Leave token input empty to keep the saved token or enter a replacement.
 An existing managed profile keeps its tenant when the credentials stay the same.
-If you change the operating tenant URL or token, the wizard verifies the tenant you choose with the new credentials.
+If you change the operating tenant URL or token, the wizard verifies the tenant you choose with the new credentials. Choose **Use operating tenant** explicitly to convert a managed profile to a direct profile.
 Editing preserves the ID, metadata, environment, knowledge sources and skill configuration. Changes to saved scope update the selector. A credential replacement preserves the selector when the scope stays the same.
 
 ## Where is context data stored?

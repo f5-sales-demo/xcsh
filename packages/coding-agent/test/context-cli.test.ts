@@ -177,8 +177,8 @@ it("discovers a managed tenant by ID and links it through its global selector", 
 	);
 	expect(created.code).toBe(0);
 	const profile = JSON.parse(created.stdout);
-	expect(profile.selector).toBe(`managed-demo:operating:managed@${profile.target.name}`);
-	const linked = await invoke(["link", profile.selector]);
+	expect(profile.selector).toBe(`operating:managed-demo:managed@${profile.target.name}`);
+	const linked = await invoke(["link", `managed-demo:operating:managed@${profile.target.name}`]);
 	expect(linked.code).toBe(0);
 	const link = JSON.parse(linked.stdout);
 	expect(link.target.source).toBe("local");
