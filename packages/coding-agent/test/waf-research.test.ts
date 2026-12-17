@@ -342,12 +342,13 @@ test("parse standalone research, named protection and compound catalog filters",
 	const catalog = await new SignatureCatalog().refresh("test", async () => ({
 		version: "1",
 		attack_signatures: [
-			{ id: "1", name: "Match", accuracy: "High", risk: "Medium", attack_type: "SQL Injection" },
+			{ id: "1", name: "Match", accuracy: "High", risk: "Medium", attack_type: "SQL-Injection" },
+			{ id: "4", name: "Enum", accuracy: "High", risk: "Medium", attack_type: "ATTACK_TYPE_SQL_INJECTION" },
 			{ id: "2", name: "Wrong risk", accuracy: "High", risk: "High", attack_type: "SQL Injection" },
 			{ id: "3", name: "Wrong attack type", accuracy: "High", risk: "Medium", attack_type: "Other" },
 		],
 	}));
-	expect(catalog.find(filter.query).map(signature => signature.id)).toEqual(["1"]);
+	expect(catalog.find(filter.query).map(signature => signature.id)).toEqual(["1", "4"]);
 });
 
 test("research both published PHP2Shell IDs with configured discovery and evidence-backed F5 associations", async () => {
