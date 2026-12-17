@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -6,6 +6,7 @@ import { Agent } from "@f5-sales-demo/pi-agent-core";
 import { getBundledModel } from "@f5-sales-demo/pi-ai";
 import { Snowflake } from "@f5-sales-demo/pi-utils";
 import { Settings } from "../src/config/settings";
+import * as packagedPython from "../src/ipy/bundled-python";
 import * as pythonExecutor from "../src/ipy/executor";
 import type { PreludeHelper, PythonKernel as PythonKernelInstance } from "../src/ipy/kernel";
 import * as pythonKernel from "../src/ipy/kernel";
@@ -87,7 +88,7 @@ const createSession = async (
 			cwd,
 			agentDir: tempDir,
 			sessionManager: options.sessionManager ?? SessionManager.inMemory(cwd),
-			settings: Settings.isolated({ "python.kernelMode": "session" }),
+			settings: Settings.isolated({ "python.backend": "jupyter", "python.kernelMode": "session" }),
 			model: getModel(),
 			disableExtensionDiscovery: true,
 			extensions: options.extensions,
@@ -124,6 +125,10 @@ const createWarmupKernel = (docs: PreludeHelper[] = []) => {
 describe("AgentSession python cleanup", () => {
 	// skip: requires upstream executor lifecycle architecture
 	const tempDirs: string[] = [];
+
+	beforeEach(() => {
+		vi.spyOn(packagedPython, "bundledJupyterPython").mockResolvedValue("/packaged/python");
+	});
 
 	afterEach(async () => {
 		pythonExecutor.resetPreludeDocsCache();
@@ -165,7 +170,7 @@ describe("AgentSession python cleanup", () => {
 				cwd,
 				agentDir: tempDir,
 				sessionManager: SessionManager.inMemory(cwd),
-				settings: Settings.isolated({ "python.kernelMode": "session" }),
+				settings: Settings.isolated({ "python.backend": "jupyter", "python.kernelMode": "session" }),
 				model: getModel(),
 				disableExtensionDiscovery: true,
 				extensions: [throwingExtension],
@@ -239,7 +244,7 @@ describe("AgentSession python cleanup", () => {
 				cwd,
 				agentDir: tempDir,
 				sessionManager: SessionManager.inMemory(cwd),
-				settings: Settings.isolated({ "python.kernelMode": "session" }),
+				settings: Settings.isolated({ "python.backend": "jupyter", "python.kernelMode": "session" }),
 				model: getModel(),
 				disableExtensionDiscovery: true,
 				skills: [],
@@ -355,7 +360,7 @@ describe("AgentSession python cleanup", () => {
 				initialState: { model: getModel(), systemPrompt: "Test", tools: [], messages: [] },
 			}),
 			sessionManager: SessionManager.inMemory(cwd),
-			settings: Settings.isolated({ "python.kernelMode": "session" }),
+			settings: Settings.isolated({ "python.backend": "jupyter", "python.kernelMode": "session" }),
 			modelRegistry: {} as never,
 			asyncJobManager: {
 				dispose: vi.fn(async () => {

@@ -14,6 +14,7 @@ function createSession(cwd: string): ToolSession {
 		settings: Settings.isolated({
 			"lsp.formatOnWrite": true,
 			"bashInterceptor.enabled": true,
+			"python.backend": "jupyter",
 			"python.toolMode": "ipy-only",
 			"python.kernelMode": "per-call",
 		}),

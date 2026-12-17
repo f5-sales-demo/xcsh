@@ -1175,12 +1175,6 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			},
 			skipPythonPreflight: options.skipPythonPreflight,
 			forcePythonWarmup: options.forcePythonWarmup,
-			onPythonUnavailable: async () => {
-				const bash = wrapToolWithMetaNotice(wrapAsyncTool(new BashTool(toolSession), toolSession));
-				await session.enablePythonBashFallback(
-					extensionRunner ? new ExtensionToolWrapper(bash, extensionRunner) : bash,
-				);
-			},
 			contextFiles,
 			skills,
 			get preparedSystemPromptInputs() {
@@ -1328,7 +1322,10 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		);
 
 		// Create built-in tools (already wrapped with meta notice formatting)
-		const builtinTools = await logger.time("createAllTools", createTools, toolSession, options.toolNames);
+		const builtinTools =
+			options.toolNames?.length === 0
+				? []
+				: await logger.time("createAllTools", createTools, toolSession, options.toolNames);
 
 		profileMark("session: built-in tools registered");
 		const customTools: CustomTool[] = [];

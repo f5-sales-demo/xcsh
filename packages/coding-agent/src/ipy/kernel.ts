@@ -5,7 +5,7 @@ import { createCancellationError, getAbortReason, getExecutionCancellationError 
 import { acquireSharedGateway, releaseSharedGateway, shutdownSharedGateway } from "./gateway-coordinator";
 import { loadPythonModules } from "./modules";
 import { PYTHON_PRELUDE } from "./prelude";
-import { filterEnv, resolvePythonRuntime } from "./runtime";
+import { filterEnv, resolveJupyterRuntime } from "./runtime";
 
 const TEXT_ENCODER = new TextEncoder();
 const TEXT_DECODER = new TextDecoder();
@@ -27,7 +27,7 @@ interface ExternalGatewayConfig {
 }
 
 function getExternalGatewayConfig(): ExternalGatewayConfig | null {
-	const url = $env.PI_PYTHON_GATEWAY_URL;
+	const url = isBunTestRuntime() ? $env.PI_PYTHON_GATEWAY_URL : undefined;
 	if (!url) return null;
 	return {
 		url: url.replace(/\/$/, ""),
@@ -201,7 +201,7 @@ export async function checkPythonKernelAvailability(
 	cwd: string,
 	signal?: AbortSignal,
 ): Promise<PythonKernelAvailability> {
-	if (isBunTestRuntime() || $flag("PI_PYTHON_SKIP_CHECK")) {
+	if (isBunTestRuntime()) {
 		return { ok: true };
 	}
 
@@ -214,11 +214,11 @@ export async function checkPythonKernelAvailability(
 		const settings = await Settings.init();
 		const { env } = settings.getShellConfig();
 		const baseEnv = filterEnv(env);
-		const runtime = resolvePythonRuntime(cwd, baseEnv);
+		const runtime = await resolveJupyterRuntime(cwd, baseEnv);
 		const checkScript =
 			"import importlib.util,sys;sys.exit(0 if importlib.util.find_spec('kernel_gateway') and importlib.util.find_spec('ipykernel') else 1)";
 		signal?.throwIfAborted();
-		const child = Bun.spawn([runtime.pythonPath, "-c", checkScript], {
+		const child = Bun.spawn([runtime.pythonPath, "-I", "-B", "-c", checkScript], {
 			cwd,
 			env: runtime.env,
 			stdin: "ignore",
@@ -234,8 +234,7 @@ export async function checkPythonKernelAvailability(
 		return {
 			ok: false,
 			pythonPath: runtime.pythonPath,
-			reason:
-				"kernel_gateway (jupyter-kernel-gateway) or ipykernel not installed. Run: python -m pip install jupyter_kernel_gateway ipykernel",
+			reason: "The packaged Jupyter gateway or kernel could not be loaded.",
 		};
 	} catch (err: unknown) {
 		return { ok: false, reason: err instanceof Error ? err.message : String(err) };

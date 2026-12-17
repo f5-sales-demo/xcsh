@@ -285,6 +285,15 @@ for attempt in $(seq 1 "$max_attempts"); do
 done
 
 verify_current_install fresh
+if [[ "$homebrew_layout" == app ]]; then
+  python_smoke_dir=$(mktemp -d)
+  (
+    trap 'rm -rf "$python_smoke_dir"' EXIT
+    cd "$python_smoke_dir"
+    HOME="$python_smoke_dir" PI_CODING_AGENT_DIR="$python_smoke_dir" \
+      PATH="" "$installed_link" --xcsh-python-smoke
+  )
+fi
 
 # Exercise a real immutable-baseline upgrade after the independent fresh-install gate.
 brew uninstall --cask "$cask"

@@ -33,6 +33,7 @@ notarize() {
   return 1
 }
 bun scripts/ci-release-macos-app.ts stage --arch "$RELEASE_ARCH" --version "$version" --binaries-dir "$binaries" --root "$root"
+bash scripts/ci-stage-macos-python.sh "$RELEASE_ARCH" "$app" "$identity" "$KEYCHAIN_PATH"
 codesign --force --options runtime --entitlements scripts/entitlements.plist --sign "$identity" --timestamp "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 app_submission="$RUNNER_TEMP/xcsh-homebrew-app-$RELEASE_ARCH.notary.zip"

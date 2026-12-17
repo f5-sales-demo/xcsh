@@ -13,6 +13,10 @@ if (prototype && process.argv[2] !== "--xcsh-native-markit-worker" && process.en
 // Native document conversion runs without loading the main CLI's native addon.
 if (process.argv[2] === "--xcsh-native-markit-worker") {
 	await import("./utils/markit-worker");
+} else if (process.argv[2] === "--xcsh-python-smoke") {
+	const { smokePackagedPython } = await import("./ipy/packaged-smoke");
+	await smokePackagedPython();
+	process.exit(0);
 } else {
 	await import("./cli");
 }

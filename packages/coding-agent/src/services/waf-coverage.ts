@@ -194,11 +194,11 @@ function signatureAction(settings: PolicySettings, signature: Signature, action:
 	return { status: BLOCK, reason: "blocking policy and selected accuracy" };
 }
 
-function ruleEffect(rules: unknown[], s: Signature): Assessment | undefined {
+function ruleEffect(rules: unknown[], s: Signature, assessmentTime: number): Assessment | undefined {
 	let partial: Assessment | undefined;
 	for (const raw of rules) {
 		const rule = object(raw);
-		if (rule.expiration_timestamp && Date.parse(String(rule.expiration_timestamp)) <= Date.now()) continue;
+		if (rule.expiration_timestamp && Date.parse(String(rule.expiration_timestamp)) <= assessmentTime) continue;
 		const control = object(rule.app_firewall_detection_control);
 		const contexts = [
 			...array(control.exclude_signature_contexts)
@@ -350,6 +350,7 @@ export async function prepareApplicationAssessment(
 	catalogVersion?: string,
 	scope?: CoverageScope,
 	application?: string,
+	assessmentTime = Date.now(),
 ) {
 	if (!ns) throw Error("Select a default namespace before checking coverage.");
 	const warnings: string[] = [];
@@ -517,7 +518,7 @@ export async function prepareApplicationAssessment(
 							let result = signatureAction(settings, signature, action);
 							if (result.status === BLOCK || result.status === MONITOR)
 								result =
-									ruleEffect(rules, signature) ??
+									ruleEffect(rules, signature, assessmentTime) ??
 									(exclusionError ? { status: UNKNOWN, reason: "exclusion evidence unavailable" } : result);
 							if (result.status === BLOCK) {
 								const staged = stageResults.filter(r => r.ids.has(signature.id));
@@ -619,7 +620,16 @@ export async function assessApplications(
 	catalogVersion?: string,
 	scope?: CoverageScope,
 	application?: string,
+	assessmentTime?: number,
 ) {
-	const assess = await prepareApplicationAssessment(ns, read, signal, catalogVersion, scope, application);
+	const assess = await prepareApplicationAssessment(
+		ns,
+		read,
+		signal,
+		catalogVersion,
+		scope,
+		application,
+		assessmentTime,
+	);
 	return assess(signatures);
 }
