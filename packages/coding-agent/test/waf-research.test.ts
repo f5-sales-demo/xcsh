@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { cveCriteria, describeCriteria } from "../src/services/waf-cve-criteria";
+import { cveCriteria, describeCriteria, readNvd } from "../src/services/waf-cve-criteria";
 import { researchSignatures } from "../src/services/waf-research";
 import { parseSignatureIntent, publicVulnerabilityQuery, SignatureCatalog } from "../src/services/waf-signatures";
 import type { ToolSession } from "../src/tools";
@@ -506,6 +506,23 @@ test("named coverage stays bound across resume and reports application ambiguity
 		expect(ambiguous.details?.coverage?.rows).toEqual([]);
 		expect(ambiguous.details?.notes.join(" ")).toContain("Application name is ambiguous");
 		expect(reads).not.toContain(`${ns}http_loadbalancers/${shop}`);
+	} finally {
+		mock.mockRestore();
+	}
+});
+
+test("use NVD product identity for date-filtered PHP core discovery", async () => {
+	let search: URL | undefined;
+	const handler = async (input: Parameters<typeof fetch>[0]) => {
+		search = new URL(String(input));
+		return Response.json({ vulnerabilities: [], totalResults: 0 });
+	};
+	const mock = spyOn(globalThis, "fetch").mockImplementation(Object.assign(handler, { preconnect: fetch.preconnect }));
+	try {
+		await readNvd(cveCriteria("critical PHP CVEs published in October 2026"));
+		expect(search?.searchParams.get("virtualMatchString")).toBe("cpe:2.3:a:php:php");
+		expect(search?.searchParams.get("keywordSearch")).toBeNull();
+		expect(search?.searchParams.get("pubEndDate")).toBe("2026-10-31T23:59:59.999");
 	} finally {
 		mock.mockRestore();
 	}

@@ -362,9 +362,17 @@ function recordEvidence(criteria: CveCriteria, authority?: JsonObject, record?: 
 		if (matchedVersions.size) reason += ` includes version ${[...matchedVersions].join(", ")}`;
 	}
 	if (versions.length && !matchedVersions.size) unresolved.push("affected version");
-	const findings = versions.map(
-		v => `Version ${v}: ${matchedVersions.has(v) ? "affected (CVE Program)" : "affected status unverified"}`,
-	);
+	const onlyAffected =
+		/\bonly affects [a-z][a-z0-9 ._-]{0,70}?\b(\d+\.\d+\.\d+)(?=\s+and not\b|[.!?](?:\s|$)|$)/i.exec(
+			descriptions,
+		)?.[1];
+	const verifiedExclusive = onlyAffected && matchedVersions.has(onlyAffected);
+	const findings = versions.map(version => {
+		if (matchedVersions.has(version)) return `Version ${version}: affected (CVE Program)`;
+		if (verifiedExclusive)
+			return `Version ${version}: outside the sole affected version ${onlyAffected} (CVE Program)`;
+		return `Version ${version}: affected status unverified`;
+	});
 	return { score, reason, findings, unresolved };
 }
 
