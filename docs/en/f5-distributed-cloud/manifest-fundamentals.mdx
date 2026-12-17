@@ -21,3 +21,26 @@ Set metadata, namespace, and required specification fields explicitly; omit serv
 identifiers. Run local validation before any command that contacts the tenant, then run a live diff
 in the selected context. A clean local parse does not prove authorization, existence, or a safe
 remote change.
+
+Use the interactive `/backup` command with a saved F5 Distributed Cloud context.
+Choose a new output directory under an existing parent directory.
+
+```text
+/backup full --dry-run
+/backup full --output ./tenant-backup
+/backup partial --namespace apps --kind origin_pool --output ./pools --format yaml
+/backup resource dns_zone example.com --namespace system --output ./dns-zone
+/backup verify ./tenant-backup
+```
+
+Repeat `--namespace` and `--kind` to include multiple values. Exclusions take
+precedence. Use `--include-dependencies` with a partial or resource capture to
+follow documented references within the tenant.
+
+Read the bundle index for the capture window, specification pin, coverage,
+dependency order, and unsuccessful reads. Standard manifests are under
+`resources/`. Run `xcsh validate -f ./tenant-backup/resources -R` on that
+directory when present. Settings and fragments are available separately for
+manual review. Secret material is a separate recovery prerequisite. Verification
+checks the index, paths, hashes, and manifests locally. Capture and verification
+are the operations available in bundle version 1.

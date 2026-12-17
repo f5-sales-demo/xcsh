@@ -282,6 +282,7 @@ export const BUILTIN_TOOLS: Record<string, ToolFactory> = {
 };
 
 export const HIDDEN_TOOLS: Record<string, ToolFactory> = {
+	xcsh_backup: async s => new (await import("./xcsh-backup")).XcshBackupTool(s),
 	xcsh_ai_assistant: s => new XcshAIAssistantTool(s),
 	submit_result: s => new SubmitResultTool(s),
 	report_finding: () => reportFindingTool,

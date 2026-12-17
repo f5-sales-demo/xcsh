@@ -1,8 +1,8 @@
 import * as os from "node:os";
 import * as path from "node:path";
-
 import { type AutocompleteItem, Text } from "@f5-sales-demo/pi-tui";
 import { getConfigDirName, isEnoent, t } from "@f5-sales-demo/pi-utils";
+import { backupSubcommands, completeBackupArguments } from "../backup/request";
 import { clearCache as clearCapabilityFsCache, invalidate as invalidateFsCache } from "../capability/fs";
 import { parseModelString } from "../config/model-resolver";
 import {
@@ -2011,6 +2011,17 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		handle: async (command, runtime) => {
 			const { handleResourceCommand } = await import("./resource-commands");
 			await handleResourceCommand("get", command, runtime.ctx, runtime.historyCwd);
+		},
+	},
+	{
+		name: "backup",
+		description: "Capture and verify F5 XC tenant configuration backups",
+		allowArgs: true,
+		subcommands: backupSubcommands,
+		getArgumentCompletions: completeBackupArguments,
+		handle: async (command, runtime) => {
+			const { handleBackupCommand } = await import("./backup-command");
+			await handleBackupCommand(command, runtime.ctx, runtime.historyCwd);
 		},
 	},
 	{
