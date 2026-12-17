@@ -97,7 +97,7 @@ export interface InteractiveModeContext {
 	todoExpanded: boolean;
 	planModeEnabled: boolean;
 	syncPlanModeFromSession(): void;
-	canShowPlanReview(): boolean;
+	offerPlanReview(planId: string): boolean;
 	setRemoteCollaborationMode(mode: "plan" | "default"): Promise<void>;
 	hideThinkingBlock: boolean;
 	pendingImages: ImageContent[];

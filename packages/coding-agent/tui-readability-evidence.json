@@ -442,14 +442,14 @@
       "826f8668"
     ],
     "packages/coding-agent/src/modes/components/status-line.ts": [
-      "e1e521c0",
-      "657a1258",
-      "16ed2646",
-      "11e5d13c",
-      "e0feaf05",
-      "5a937076",
-      "0c6869de",
-      "5b9c2446"
+      "0eb0ea73",
+      "93de9b74",
+      "7976d118",
+      "7db9f8d6",
+      "ad014ce6",
+      "bf101d6e",
+      "5cece760",
+      "550c4cb3"
     ],
     "packages/coding-agent/src/modes/components/transcript-notice.ts": [
       "93ef3925",
@@ -1925,7 +1925,7 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/status-line.ts",
-      "line": 692,
+      "line": 702,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },

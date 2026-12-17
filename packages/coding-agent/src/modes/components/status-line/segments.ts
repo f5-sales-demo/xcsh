@@ -99,11 +99,15 @@ const planModeSegment: StatusLineSegment = {
 			return { content: "", visible: false };
 		}
 
-		const label = status.paused ? "Plan ⏸" : "Plan";
+		const label = status.paused ? "Plan paused" : "Plan";
 		const content = withIcon(theme.icon.plan, label);
 		const color = status.paused ? "warning" : "chromeAccent";
 		return {
 			content: theme.fg(color, content),
+			expandedContent:
+				status.enabled && status.reviewDeferred
+					? theme.fg(color, `${content}${theme.sep.dot}review with /plan`)
+					: undefined,
 			visible: true,
 			bg: theme.fgColorAsBg("statusLinePlanModeBg"),
 			fg: theme.getFgAnsi("statusLinePlanModeFg"),

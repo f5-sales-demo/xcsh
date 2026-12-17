@@ -62,7 +62,7 @@ export class StatusLineComponent implements Component {
 	#hookStatuses: Map<string, string> = new Map();
 	#subagentCount: number = 0;
 	#sessionStartTime: number = Date.now();
-	#planModeStatus: { enabled: boolean; paused: boolean } | null = null;
+	#planModeStatus: SegmentContext["planMode"] = null;
 	#cwd: string;
 	// Display text for a pending chord leader (e.g. "Ctrl+X-") or null when no
 	// chord is pending. Populated by the InputController's ChordDispatcher
@@ -120,7 +120,7 @@ export class StatusLineComponent implements Component {
 		this.#sessionStartTime = time;
 	}
 
-	setPlanModeStatus(status: { enabled: boolean; paused: boolean } | undefined): void {
+	setPlanModeStatus(status: SegmentContext["planMode"] | undefined): void {
 		this.#planModeStatus = status ?? null;
 	}
 
@@ -498,7 +498,7 @@ export class StatusLineComponent implements Component {
 		const defaultFg = theme.getFgAnsi("text");
 		const sepAnsi = theme.getFgAnsi("statusLineSep");
 
-		type SegPart = { id?: StatusLineSegmentId; content: string; bg: string; fg: string };
+		type SegPart = { id?: StatusLineSegmentId; content: string; expandedContent?: string; bg: string; fg: string };
 		const collectParts = (ids: readonly StatusLineSegmentId[]): SegPart[] => {
 			const parts: SegPart[] = [];
 			for (const id of ids) {
@@ -507,6 +507,7 @@ export class StatusLineComponent implements Component {
 					parts.push({
 						id,
 						content: rendered.content,
+						expandedContent: rendered.expandedContent,
 						bg: rendered.bg || defaultBg,
 						fg: rendered.fg || defaultFg,
 					});
@@ -658,6 +659,15 @@ export class StatusLineComponent implements Component {
 						group.rendered = measureGroup(group.parts, group.direction);
 					}
 				}
+			}
+		}
+
+		for (const group of [leftGroup, rightGroup]) {
+			for (const part of group.parts) {
+				if (!part.expandedContent) continue;
+				if (visibleWidth(part.expandedContent) - visibleWidth(part.content) > width - totalWidth()) continue;
+				part.content = part.expandedContent;
+				group.rendered = measureGroup(group.parts, group.direction);
 			}
 		}
 

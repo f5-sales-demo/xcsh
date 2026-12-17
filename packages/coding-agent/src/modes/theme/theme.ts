@@ -677,7 +677,7 @@ const ASCII_SYMBOLS: SymbolMap = {
 	"sep.pipe": " | ",
 	// Icons
 	"icon.model": "[M]",
-	"icon.plan": "plan",
+	"icon.plan": "",
 	"icon.folder": "[D]",
 	"icon.file": "[F]",
 	"icon.git": "git:",

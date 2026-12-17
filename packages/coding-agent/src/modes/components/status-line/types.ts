@@ -24,6 +24,7 @@ export interface SegmentContext {
 	planMode: {
 		enabled: boolean;
 		paused: boolean;
+		reviewDeferred: boolean;
 	} | null;
 	// Cached values for performance (computed once per render)
 	usageStats: {
@@ -58,6 +59,7 @@ export interface SegmentContext {
 
 export interface RenderedSegment {
 	content: string; // The segment text (may include ANSI color codes)
+	expandedContent?: string; // Optional detail when the layout has room for it
 	visible: boolean; // Whether to render (e.g., git hidden when not in repo)
 	bg?: string; // Optional per-segment background color (ANSI 256/true-color value)
 	fg?: string; // Optional per-segment foreground override
