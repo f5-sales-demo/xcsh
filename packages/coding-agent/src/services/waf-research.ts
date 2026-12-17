@@ -24,9 +24,10 @@ const searchLimit = 50;
 const verificationLimit = 8;
 const webLimit = 3;
 type KeywordPage = { records: unknown[]; total: number };
-type WebEvidence = Pick<SearchResponse, "sources" | "citations" | "answer"> & { partial?: boolean };
+type WebEvidence = Pick<SearchResponse, "sources" | "citations" | "answer"> & { partial?: boolean; error?: string };
 interface ResearchSources {
 	catalog: Promise<CatalogSnapshot>;
+	catalogConfigured?: boolean;
 	web(query: string): Promise<WebEvidence>;
 	keyword(query: string): Promise<KeywordPage>;
 	record(id: string): Promise<unknown>;
@@ -386,6 +387,17 @@ interface Lead {
 	aliasLinks: Set<string>;
 }
 
+function sourceFailure(source: string, reason: unknown): string {
+	const message = String(reason);
+	const status = /(?:HTTP |rejected the request \(|authorization failed \()(4\d\d|5\d\d)\b/i.exec(message)?.[1];
+	if (status) return `${source} failed (HTTP ${status}).`;
+	if (/\b(?:timed? out|timeout|deadline exceeded)\b/i.test(message)) return `${source} timed out.`;
+	if (/disabled/i.test(message)) return `${source} unavailable (disabled).`;
+	const mode = /does not support (?:web_search.mode=)?(indexed|cached|live)/i.exec(message)?.[1];
+	if (mode) return `${source} provider does not support ${mode} mode.`;
+	return `${source} unavailable.`;
+}
+
 export async function researchSignatures(query: string, sources: ResearchSources, signal?: AbortSignal) {
 	const criteria = cveCriteria(query);
 	const exact = criteria.ids.length > 0;
@@ -425,6 +437,7 @@ export async function researchSignatures(query: string, sources: ResearchSources
 	const nvd = nvdRead?.status === "fulfilled" ? nvdRead.value : undefined;
 	const kev = kevRead?.status === "fulfilled" ? kevRead.value : undefined;
 	const notes: string[] = [];
+	const limits: string[] = [];
 	const leads = new Map<string, Lead>();
 	const lead = (id: string) => {
 		const key = id.toUpperCase();
@@ -453,11 +466,10 @@ export async function researchSignatures(query: string, sources: ResearchSources
 			if (item) item.catalog = true;
 		}
 	}
-	notes.push(
-		catalog
-			? `F5 catalog ${catalog.version}: ${literal.length} literal matches`
-			: "F5 catalog unavailable. Signature associations are unknown.",
-	);
+	if (catalog) notes.push(`F5 catalog ${catalog.version}: ${literal.length} literal matches`);
+	else if (sources.catalogConfigured === false) notes.push("Select an F5 context to check signature associations.");
+	else if (catalogRead.status === "rejected")
+		notes.push(`${sourceFailure("F5 catalog", catalogRead.reason)} Signature associations are unknown.`);
 	for (const discovery of discoveries) for (const id of Object.keys(discovery ?? {})) lead(id);
 	if (familyRead?.status === "fulfilled") {
 		notes.push(...familyRead.value.notes);
@@ -471,10 +483,15 @@ export async function researchSignatures(query: string, sources: ResearchSources
 	if (nvd) {
 		for (const id of nvd.records.keys()) lead(id);
 		notes.push(`NVD: ${nvd.total} results`);
-		if (nvd.total > nvd.records.size)
-			notes.push(`NVD returned the first ${nvd.records.size} of ${nvd.total} results.`);
-	} else if (nvdNeeded) notes.push("NVD unavailable. Some criteria may be unresolved.");
-	if (criteria.kev && !kev) notes.push("CISA KEV unavailable. Membership could not be verified.");
+		if (nvd.total > nvd.records.size) limits.push(`NVD supplied ${nvd.records.size} of ${nvd.total} records.`);
+	} else if (nvdNeeded) {
+		const reason = nvdRead?.status === "rejected" ? nvdRead.reason : undefined;
+		notes.push(`${sourceFailure("NVD", reason)} Some criteria may be unresolved.`);
+	}
+	if (criteria.kev && !kev) {
+		const reason = kevRead?.status === "rejected" ? kevRead.reason : undefined;
+		notes.push(`${sourceFailure("CISA KEV", reason)} Membership could not be verified.`);
+	}
 
 	let page = keywordRead?.status === "fulfilled" ? keywordRead.value : undefined;
 	if (page && !page.total && keyword !== query) {
@@ -484,31 +501,28 @@ export async function researchSignatures(query: string, sources: ResearchSources
 	if (page) {
 		notes.push(`CVE Program: ${page.total} keyword results`);
 		if (page.total > page.records.length)
-			notes.push(`CVE Program returned the first ${page.records.length} of ${page.total} results.`);
+			limits.push(`CVE Program supplied ${page.records.length} of ${page.total} records.`);
 		for (const record of page.records) {
 			const id = object(object(record).cveMetadata).cveId;
 			const item = typeof id === "string" && lead(id);
 			if (item) item.keywordRecord = record;
 		}
-	} else if (keywordRead) notes.push("CVE Program keyword search unavailable.");
+	} else if (keywordRead) {
+		const reason = keywordRead.status === "rejected" ? keywordRead.reason : undefined;
+		notes.push(sourceFailure("CVE Program keyword search", reason));
+	}
 
 	const webLinks = new Set<string>();
 	for (const [index, result] of webReads.entries()) {
 		if (result.status === "rejected") {
-			const reason = String(result.reason);
-			const status = /(?:HTTP |rejected the request \()(4\d\d|5\d\d)\b/i.exec(reason)?.[1];
-			notes.push(
-				/disabled/i.test(reason)
-					? "Configured web search unavailable (disabled)."
-					: status
-						? `Configured web search failed (HTTP ${status}).`
-						: "Configured web search unavailable.",
-			);
-
+			notes.push(sourceFailure("Configured web search", result.reason));
 			continue;
 		}
 		const web = result.value;
-		if (web.partial) notes.push("Configured web search returned partial evidence.");
+		if (web.partial) {
+			const reason = /output token limit reached|content filter ended the response/i.exec(web.error ?? "")?.[0];
+			notes.push(`Configured web search returned partial evidence${reason ? ` (${reason})` : ""}.`);
+		}
 		notes.push(`Configured web search: ${web.sources.length} sources, ${web.citations?.length ?? 0} citations`);
 		const alias = aliasTerms[index] ?? criteria.term;
 		for (const item of [...web.sources, ...(web.citations ?? []).map(c => ({ ...c, snippet: c.citedText }))]) {
@@ -550,8 +564,7 @@ export async function researchSignatures(query: string, sources: ResearchSources
 	}
 	const ranked = [...leads.values()].sort((a, b) => rank.get(b.id)! - rank.get(a.id)!);
 	const limit = exact ? ranked.length : verificationLimit;
-	if (ranked.length > limit)
-		notes.push(`Discovery capped at ${limit} of ${ranked.length} candidate IDs. Results are partial.`);
+	if (ranked.length > limit) limits.push(`Checked up to ${limit} of ${ranked.length} discovered CVE IDs.`);
 	const advisoryReads = new Map<string, Promise<string>>();
 	const { results } = await mapWithConcurrencyLimit(
 		ranked.slice(0, limit),
@@ -626,9 +639,11 @@ export async function researchSignatures(query: string, sources: ResearchSources
 							? "Exact CVE requested"
 							: item.catalog
 								? "Matching F5 catalog record references this CVE"
-								: item.web
-									? "Configured web search returned this CVE (identity unverified)"
-									: "Public CVE search lead");
+								: matched
+									? "Matches the requested criteria"
+									: item.web
+										? "Configured web search returned this CVE (identity unverified)"
+										: "Public CVE search lead");
 			const findings = [
 				...evidence.findings,
 				...structured.findings,
@@ -660,8 +675,8 @@ export async function researchSignatures(query: string, sources: ResearchSources
 	if (!matched.length && !exact && webLinks.size) notes.push(`Web sources: ${[...webLinks].slice(0, 3).join(" ")}`);
 	if (candidates.some(c => c.findings.some(finding => finding.startsWith("Criterion unresolved"))))
 		notes.push("Some candidates lack evidence for all requested criteria.");
-	if (aliasTerms.filter(Boolean).length > webLimit)
-		notes.push(`Web discovery capped at ${webLimit} queries. Results are partial.`);
+	if (aliasTerms.filter(Boolean).length > webLimit) limits.push(`Ran up to ${webLimit} web queries.`);
+	if (limits.length) notes.push(`Results are partial. ${limits.join(" ")}`);
 	if (criteria.unresolved.length) notes.push(`Unresolved criteria: ${criteria.unresolved.join(", ")}.`);
 	const structuredList = nvdNeeded || criteria.versions.length || Boolean(criteria.term.includes(" "));
 	const knownFamily = family || (discoveries.every(Boolean) && discoveries.length > 0);
