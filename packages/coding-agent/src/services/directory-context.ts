@@ -1,8 +1,14 @@
-import type { ContextChangeEntry, SessionContext } from "../session/session-manager";
+import { getProjectDir } from "@f5-sales-demo/pi-utils";
+import type { ContextChangeEntry, SessionContext, SessionManager } from "../session/session-manager";
 import type { ContextChoice, ContextService, ContextTarget, TokenValidationResult, XCSHContext } from "./xcsh-context";
 
 export interface DirectoryContext extends ContextTarget {
 	origin: string;
+}
+
+/** Saved connection management stays rooted at the project that opened the tenant workspace. */
+export function getContextProjectRoot(manager?: Pick<SessionManager, "getCwd" | "tenantWorkspace">): string {
+	return manager?.tenantWorkspace?.binding.projectRoot ?? manager?.getCwd?.() ?? getProjectDir();
 }
 
 export function directoryContext(target: ContextTarget, context: XCSHContext): DirectoryContext {

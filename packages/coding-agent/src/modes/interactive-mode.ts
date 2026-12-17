@@ -21,7 +21,11 @@ import {
 	loadSlashCommands,
 } from "../extensibility/slash-commands";
 import { startSessionBridge } from "../remote-control/bridge";
-import { activateInteractiveStartupContext, validateInteractiveStartupContext } from "../services/directory-context";
+import {
+	activateInteractiveStartupContext,
+	getContextProjectRoot,
+	validateInteractiveStartupContext,
+} from "../services/directory-context";
 import type { TenantContextSelection } from "../services/tenant-session";
 import { ContextService, type TokenValidationResult } from "../services/xcsh-context";
 import type { AgentSession, AgentSessionEvent } from "../session/agent-session";
@@ -277,7 +281,9 @@ export class InteractiveMode implements InteractiveModeContext {
 
 		this.hideThinkingBlock = settings.get("hideThinkingBlock");
 
-		const builtinCommands = getBuiltinSlashCommandDiscoveryCandidates(() => this.sessionManager.getCwd());
+		const builtinCommands = getBuiltinSlashCommandDiscoveryCandidates(() =>
+			getContextProjectRoot(this.sessionManager),
+		);
 		const builtinCommandNames = new Set(builtinCommands.map(c => c.name));
 		const extensionCommands: SlashCommandDiscoveryCandidate[] = (
 			this.session.extensionRunner?.getRegisteredCommandEntries(builtinCommandNames) ?? []

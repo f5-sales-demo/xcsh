@@ -1,10 +1,14 @@
-import * as fs from "node:fs";
-import { getLocalXCSHActiveContextPath, getProjectDir, isContextId, t } from "@f5-sales-demo/pi-utils";
+import { getProjectDir, t } from "@f5-sales-demo/pi-utils";
 import { type ContextProfileList, listContextProfiles } from "../modes/components/context-profile-list";
 import { initTheme, theme } from "../modes/theme/theme";
-import { expandTilde } from "../tools/path-utils";
-import { executeContextOperation } from "./context-operations";
-import { ContextError, ContextService, type ContextTarget, contextProfileScope } from "./xcsh-context";
+import {
+	executeContextOperation,
+	parseSlashEnvAssignments,
+	parseSlashEnvKeys,
+	readContextImport,
+	updateContextEnvironment,
+} from "./context-operations";
+import { ContextError, ContextService, type ContextTarget, contextProfileScope, profileLocation } from "./xcsh-context";
 import {
 	AUTH_ENV_KEYS,
 	deriveTenantFromUrl,
@@ -72,7 +76,7 @@ export async function handleContextCommand(
 		case "delete":
 			return ctx.showError("Use /context delete SELECTOR --confirm.");
 		case "export":
-			return handleExport(ctx, service, rest);
+			return handleExport(ctx, service, rest, cwd);
 		case "import": {
 			// Pass the raw args string (everything after the "import" subcommand)
 			// rather than the whitespace-tokenized `rest`. Inline JSON values can
@@ -80,14 +84,14 @@ export async function handleContextCommand(
 			// spaces) that `command.args.trim().split(/\s+/).join(" ")` would
 			// collapse — corrupting the bytes before JSON.parse.
 			const rawImportArgs = command.args.trim().replace(/^\S+\s*/, "");
-			return handleImport(ctx, service, rawImportArgs);
+			return handleImport(ctx, service, rawImportArgs, cwd);
 		}
 		case "link":
 			return ctx.showError("Use /context link GLOBAL_SELECTOR.");
 		case "unlink":
 			return handleUnlink(ctx, service, cwd);
 		case "env":
-			return handleEnvSubcommand(ctx, service, rest);
+			return handleEnvSubcommand(ctx, service, rest, cwd);
 		default:
 			ctx.showError("Use /context to choose a saved context or /context activate SELECTOR to select it directly.");
 	}
@@ -109,14 +113,12 @@ function splitArgs(args: string[], knownFlags: Set<string>): { positionals: stri
 }
 
 async function handleUnlink(ctx: CommandContext, service: ContextService, cwd: string): Promise<void> {
-	const name = service.readProjectActive(cwd);
-	if (!name) return ctx.showError("No active project link.");
-	if (!isContextId(name)) {
-		fs.unlinkSync(getLocalXCSHActiveContextPath(cwd));
-		return ctx.showStatus("Removed the invalid project selection.");
+	try {
+		const result = await executeContextOperation(service, { action: "unlink" }, cwd);
+		ctx.showStatus("repaired" in result ? "Removed the invalid project selection." : "Removed the project link.");
+	} catch (error) {
+		ctx.showError(error instanceof Error ? error.message : String(error));
 	}
-	await executeContextOperation(service, { action: "unlink", target: { name, source: "local" } }, cwd);
-	ctx.showStatus("Removed the project link.");
 }
 
 async function handleActivate(ctx: CommandContext, service: ContextService, name: string, cwd: string): Promise<void> {
@@ -147,9 +149,11 @@ async function handleShow(
 	selected?: ContextTarget,
 ): Promise<void> {
 	let context: ReturnType<ContextService["resolveTarget"]>;
+	let target: ContextTarget;
 	try {
-		const target = selected ?? (name ? service.selectTarget(name, cwd) : service.activeTarget);
-		if (!target) return ctx.showError(t("context.show.noActive"));
+		const resolved = selected ?? (name ? service.selectTarget(name, cwd) : service.activeTarget);
+		if (!resolved) return ctx.showError(t("context.show.noActive"));
+		target = resolved;
 		context = service.resolveTarget(target, cwd);
 	} catch (error) {
 		if (error instanceof ContextError) return ctx.showError(error.message);
@@ -159,12 +163,15 @@ async function handleShow(
 	// Derive tenant from URL
 	const tenant = deriveTenantFromUrl(context.apiUrl) ?? "";
 
+	const active = !name && !selected ? service.getStatus() : undefined;
 	const auth = { status: "unknown" as const, latencyMs: undefined, errorClass: undefined };
 
 	// Build table rows — auth section first
 	const rows: TableRow[] = [
+		{ key: "Storage", value: profileLocation(target.source) },
 		{ key: XCSH_TENANT, value: sanitize(tenant) },
-		...(context.delegatedTenant ? [{ key: "Managed tenant", value: context.delegatedTenant.routeName }] : []),
+		...(active?.activeManagedTenant ? [{ key: "Managed tenant", value: sanitize(active.activeManagedTenant) }] : []),
+		...(active?.activeContextNamespace ? [{ key: "Namespace", value: sanitize(active.activeContextNamespace) }] : []),
 		{ key: XCSH_API_URL, value: sanitize(context.apiUrl) },
 		{ key: XCSH_API_TOKEN, value: service.maskToken(context.apiToken) },
 	];
@@ -256,12 +263,10 @@ async function handleValidate(
 		return;
 	}
 	try {
-		const context = service.resolveTarget(target ?? service.selectTarget(name, cwd), cwd);
-		const result = await service.validateToken({
-			apiUrl: context.apiUrl,
-			apiToken: context.apiToken,
-			delegatedTenant: context.delegatedTenant,
-		});
+		const selected = target ?? service.selectTarget(name, cwd);
+		const context = service.resolveTarget(selected, cwd);
+		const result = await executeContextOperation(service, { action: "validate", target: selected }, cwd);
+		if (!("status" in result)) throw new ContextError("Validation returned no status.");
 		const tenant = deriveTenantFromUrl(context.apiUrl) ?? "";
 		const rows: TableRow[] = [
 			{ key: XCSH_TENANT, value: sanitize(tenant) },
@@ -295,7 +300,7 @@ async function handleStatus(ctx: CommandContext, service: ContextService): Promi
 
 const EXPORT_KNOWN_FLAGS = new Set(["--include-token"]);
 
-async function handleExport(ctx: CommandContext, service: ContextService, args: string[]): Promise<void> {
+async function handleExport(ctx: CommandContext, service: ContextService, args: string[], cwd: string): Promise<void> {
 	const { positionals, flags } = splitArgs(args, EXPORT_KNOWN_FLAGS);
 	if (positionals.length > 1) {
 		ctx.showError(t("context.export.usage"));
@@ -303,70 +308,20 @@ async function handleExport(ctx: CommandContext, service: ContextService, args: 
 	}
 	const includeToken = flags.has("--include-token");
 	try {
-		const bundle = await service.exportContexts({
-			names: positionals.length === 1 ? [service.selectTarget(positionals[0], undefined, "global").name] : undefined,
-			includeToken,
-		});
+		const target = positionals[0] ? service.selectTarget(positionals[0], cwd, "global") : undefined;
+		const bundle = await executeContextOperation(service, { action: "export", target, includeToken }, cwd);
 		ctx.showStatus(JSON.stringify(bundle, null, 2));
 	} catch (err) {
 		ctx.showError(err instanceof ContextError ? err.message : String(err));
 	}
 }
 
-async function handleImport(ctx: CommandContext, service: ContextService, rawArgs: string): Promise<void> {
-	// Detect --overwrite at the leading or trailing edge of the raw args ONLY.
-	// Matching anywhere would falsely strip the literal "--overwrite" that could
-	// appear inside a JSON string value (e.g. `{"note":"--overwrite happened"}`).
-	// Leading/trailing is the natural CLI usage and leaves the source bytes
-	// intact for brace-balanced JSON parsing below.
-	let source = rawArgs.trim();
-	let overwrite = false;
-	if (source.startsWith("--overwrite")) {
-		const after = source.slice("--overwrite".length);
-		if (after === "" || /^\s/.test(after)) {
-			overwrite = true;
-			source = after.trimStart();
-		}
-	}
-	if (source.endsWith("--overwrite")) {
-		const before = source.slice(0, -"--overwrite".length);
-		if (before === "" || /\s$/.test(before)) {
-			overwrite = true;
-			source = before.trimEnd();
-		}
-	}
-	if (!source) {
-		ctx.showError(t("context.import.usage"));
-		return;
-	}
-
-	let parsed: unknown;
-	if (source.startsWith("{")) {
-		// Inline JSON
-		try {
-			parsed = JSON.parse(source);
-		} catch (err) {
-			ctx.showError(t("context.import.invalidJson", { message: err instanceof Error ? err.message : String(err) }));
-			return;
-		}
-	} else {
-		// File path — pass process.env.HOME so tests that mutate HOME are honoured
-		const filePath = expandTilde(source, process.env.HOME);
-		if (!fs.existsSync(filePath)) {
-			ctx.showError(t("context.import.fileNotFound", { path: source }));
-			return;
-		}
-		try {
-			const content = fs.readFileSync(filePath, "utf-8");
-			parsed = JSON.parse(content);
-		} catch (err) {
-			ctx.showError(t("context.import.invalidJson", { message: err instanceof Error ? err.message : String(err) }));
-			return;
-		}
-	}
-
+async function handleImport(ctx: CommandContext, service: ContextService, rawArgs: string, cwd: string): Promise<void> {
 	try {
-		const result = await service.importContexts(parsed, { overwrite });
+		const imported = readContextImport(rawArgs);
+		if (!imported) return ctx.showError(t("context.import.usage"));
+		const result = await executeContextOperation(service, { action: "import", ...imported }, cwd);
+		if (!("imported" in result)) throw new ContextError("Import returned no saved contexts.");
 		const bodyLines: string[] = [];
 		bodyLines.push(`Imported ${result.imported.length} context${result.imported.length === 1 ? "" : "s"}:`);
 		for (const name of result.imported) bodyLines.push(`  + ${name}`);
@@ -396,65 +351,39 @@ async function handleImport(ctx: CommandContext, service: ContextService, rawArg
 // Environment Variable Management
 // ═══════════════════════════════════════════════════════════════════════════
 
-/** Matches KEY=VALUE pairs in freeform text. Keys start with a letter or underscore. */
-const ENV_SET_PATTERN = /([A-Za-z_][A-Za-z0-9_]*)=(\S+)/g;
-
-function parseEnvPairs(text: string): Record<string, string> {
-	const vars: Record<string, string> = {};
-	ENV_SET_PATTERN.lastIndex = 0;
-	for (const match of text.matchAll(ENV_SET_PATTERN)) {
-		vars[match[1]] = match[2];
-	}
-	return vars;
-}
-
-/** Extract bare KEY names (uppercase env-var-style words) from text, filtering out common verbs. */
-const NOISE_WORDS = new Set([
-	"remove",
-	"unset",
-	"delete",
-	"clear",
-	"drop",
-	"env",
-	"environment",
-	"variable",
-	"variables",
-	"var",
-	"vars",
-	"from",
-	"my",
-	"context",
-	"the",
-]);
-
-function parseEnvKeys(text: string): string[] {
-	return text.split(/\s+/).filter(w => /^[A-Za-z_][A-Za-z0-9_]*$/.test(w) && !NOISE_WORDS.has(w.toLowerCase()));
-}
-
-async function handleEnvSubcommand(ctx: CommandContext, service: ContextService, args: string[]): Promise<void> {
+async function handleEnvSubcommand(
+	ctx: CommandContext,
+	service: ContextService,
+	args: string[],
+	cwd: string,
+): Promise<void> {
 	const [action, ...rest] = args;
 	const arg = rest.join(" ");
 	switch (action?.toLowerCase()) {
 		case "list":
-			return handleEnvList(ctx, service);
+			return handleEnvList(ctx, service, cwd);
 		case "set":
-			return handleEnvSet(ctx, service, arg);
+			return handleEnvSet(ctx, service, arg, cwd);
 		case "unset":
-			return handleEnvUnset(ctx, service, arg);
+			return handleEnvUnset(ctx, service, arg, cwd);
 		default:
 			ctx.showError(t("context.env.unknownAction", { action: action ?? "" }));
 	}
 }
 
-async function handleEnvList(ctx: CommandContext, service: ContextService): Promise<void> {
+async function handleEnvList(ctx: CommandContext, service: ContextService, cwd: string): Promise<void> {
 	const status = service.getStatus();
-	const contextName = status.activeContextName;
-	if (!contextName) {
+	const target = service.activeTarget;
+	if (!target) {
 		ctx.showError(t("context.env.noActive"));
 		return;
 	}
-	const contexts = await service.listContexts();
-	const context = contexts.find(p => p.name === contextName);
+	let context: ReturnType<ContextService["resolveTarget"]>;
+	try {
+		context = service.resolveTarget(target, cwd);
+	} catch (error) {
+		return ctx.showError(error instanceof ContextError ? error.message : String(error));
+	}
 	if (!context?.env || Object.keys(context.env).length === 0) {
 		ctx.showStatus(
 			renderContextMessage(`${status.activeContextScope ?? "Profile"} env`, "No custom environment variables."),
@@ -470,28 +399,29 @@ async function handleEnvList(ctx: CommandContext, service: ContextService): Prom
 	ctx.showStatus(renderXCSHTable(`${status.activeContextScope ?? "Profile"} env`, rows), { dim: false });
 }
 
-async function handleEnvSet(ctx: CommandContext, service: ContextService, args: string): Promise<void> {
-	const vars = parseEnvPairs(args);
+async function handleEnvSet(ctx: CommandContext, service: ContextService, args: string, cwd: string): Promise<void> {
+	const vars = parseSlashEnvAssignments(args);
 	const keys = Object.keys(vars);
 	if (keys.length === 0) {
 		ctx.showError(t("context.env.set.usage"));
 		return;
 	}
 	const status = service.getStatus();
-	const contextName = status.activeContextName;
-	if (!contextName) {
+	const target = service.activeTarget;
+	if (!target) {
 		ctx.showError(t("context.env.noActive"));
 		return;
 	}
 	try {
-		const result = await service.setEnvVars(contextName, vars);
+		const result = await updateContextEnvironment(service, target, { env: vars, allowLegacyEnvKeys: true }, cwd);
+		const sensitive = service.getActiveSensitiveKeys();
 		const bodyLines: string[] = [];
 		bodyLines.push(
 			`Set ${keys.length} variable${keys.length > 1 ? "s" : ""} on '${status.activeContextScope ?? "the selected profile"}':`,
 		);
 		for (const key of keys) {
 			const lock = result.sensitive.includes(key) ? " (auto-sensitive)" : "";
-			const displayValue = isSensitiveEnvKey(key) ? "***" : vars[key];
+			const displayValue = sensitive.has(key) || isSensitiveEnvKey(key) ? "***" : vars[key];
 			bodyLines.push(`  ${key}=${displayValue}${lock}`);
 		}
 		ctx.showStatus(renderContextMessage(status.activeContextScope ?? "Profile", bodyLines.join("\n")), {
@@ -503,20 +433,20 @@ async function handleEnvSet(ctx: CommandContext, service: ContextService, args: 
 	}
 }
 
-async function handleEnvUnset(ctx: CommandContext, service: ContextService, args: string): Promise<void> {
-	const keys = parseEnvKeys(args);
+async function handleEnvUnset(ctx: CommandContext, service: ContextService, args: string, cwd: string): Promise<void> {
+	const keys = parseSlashEnvKeys(args);
 	if (keys.length === 0) {
 		ctx.showError(t("context.env.unset.usage"));
 		return;
 	}
 	const status = service.getStatus();
-	const contextName = status.activeContextName;
-	if (!contextName) {
+	const target = service.activeTarget;
+	if (!target) {
 		ctx.showError(t("context.env.noActive"));
 		return;
 	}
 	try {
-		const result = await service.unsetEnvVars(contextName, keys);
+		const result = await updateContextEnvironment(service, target, { unset: keys }, cwd);
 		if (result.removed.length === 0) {
 			ctx.showStatus(renderContextMessage(status.activeContextScope ?? "Profile", "No matching variables found."), {
 				dim: false,

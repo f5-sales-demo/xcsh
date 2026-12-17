@@ -2,7 +2,12 @@ import * as fs from "node:fs";
 import { getProjectDir, getXCSHConfigDir } from "@f5-sales-demo/pi-utils";
 import { Args, CliUsageError, Command, Flags } from "@f5-sales-demo/pi-utils/cli";
 import { Settings } from "../config/settings";
-import { CONTEXT_ACTIONS, type ContextAction, executeContextOperation } from "../services/context-operations";
+import {
+	CONTEXT_ACTIONS,
+	type ContextAction,
+	executeContextOperation,
+	parseContextBundle,
+} from "../services/context-operations";
 import { ContextError, ContextService } from "../services/xcsh-context";
 
 export default class Context extends Command {
@@ -80,11 +85,7 @@ export default class Context extends Command {
 					args.target === "-"
 						? await new Response(Bun.stdin.stream()).text()
 						: fs.readFileSync(args.target!, "utf8");
-				try {
-					bundle = JSON.parse(bytes);
-				} catch {
-					throw new Error("Import must contain valid JSON.");
-				}
+				bundle = parseContextBundle(bytes);
 			}
 			const apiToken = flags["token-stdin"]
 				? (await new Response(Bun.stdin.stream()).text()).replace(/\r?\n$/, "")

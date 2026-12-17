@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "bf892f5b1cb0ab1233efffa07696d91052c00c1e",
-  "fingerprint": "b779071e7acf3ed8833c0ba7642b6d60d13763e2504b16c939472d8e57ea7bcb",
+  "revision": "23b8b7b793c5b640307951f121006b6487928731",
+  "fingerprint": "3ec7af643e8c68cc719a06332a79b4f184c4a7b43264de82f452fe8c21535b3e",
   "counts": {
     "total": 264,
     "components": 114,
@@ -2312,7 +2312,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "extensions",
-      "sha256": "2b04610e495bbbe4a529a3bb5d0d3a82bd63e921ea5a15184c37ab97a1932196",
+      "sha256": "f0e259defaf30d9bbf97af32f3ca4fdc9e80ada408c293d7e08fc32d4f2ef2e2",
       "exports": [
         "BUILTIN_SLASH_COMMANDS",
         "FileSlashCommand",
@@ -4005,7 +4005,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "connections",
-      "sha256": "a770a628cb7e246652b2efa4b93426ee2991b5cb15fc0f4abd37e23c54430285",
+      "sha256": "94b992a91c584836dba3ece9e01c9aa907aad011aa44a1c039d227775c61a10f",
       "exports": [
         "ContextAddWizard",
         "buildWizardContext",
@@ -4239,6 +4239,7 @@
         "packages/coding-agent/test/modes/components/status-line/hex-ansi.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-compact.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-dump.test.ts",
+        "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
         "packages/coding-agent/test/plan-mode-thinking-level.test.ts",
         "packages/coding-agent/test/plugin-integration-loading.test.ts",
@@ -8159,7 +8160,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "connections",
-      "sha256": "939ed8bf7d250813cf6da044c47b9b71c2ca52dabc4e4512a0387587fc710566",
+      "sha256": "0768de3c8b612e4f4c4d4a0636e11ab0c187b76d075abdfe06d11c2f5bb1bad2",
       "exports": [
         "ContextCommandController"
       ],
@@ -8958,7 +8959,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "e66a1d3f67ecb34daa841be24d295e19d3e708bb85455aa2f9b1efad93f2a3b2",
+      "sha256": "0b2c218ff51bc62499e0a66eacc7ef205fd86cae1f939ff9ffb0531d72dcafb4",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -9103,6 +9104,7 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/context-completion.test.ts",
         "packages/coding-agent/test/prompt-action-autocomplete.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/prompt-action-autocomplete.ts is individually classified as runtime-lifecycle in the reports domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
@@ -9356,6 +9358,7 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/context-completion.test.ts",
         "packages/coding-agent/test/slash-command-discovery.test.ts",
         "packages/coding-agent/test/slash-command-parity-ledger.test.ts"
       ],
@@ -9765,6 +9768,7 @@
         "packages/coding-agent/test/components/read-tool-group.test.ts",
         "packages/coding-agent/test/components/todo-reminder.test.ts",
         "packages/coding-agent/test/connected-provider-reload.test.ts",
+        "packages/coding-agent/test/context-completion.test.ts",
         "packages/coding-agent/test/context-picker.test.ts",
         "packages/coding-agent/test/custom-editor-keybindings.test.ts",
         "packages/coding-agent/test/debug/debug-selector-review.test.ts",
@@ -10759,6 +10763,7 @@
         "packages/coding-agent/test/compaction-hooks.test.ts",
         "packages/coding-agent/test/compaction-thinking-model.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
+        "packages/coding-agent/test/context-completion.test.ts",
         "packages/coding-agent/test/context-operations.test.ts",
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
         "packages/coding-agent/test/directory-context.test.ts",
@@ -10904,7 +10909,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "7d2f5031aeed6742ed697981e848c35fea9a82c2cd0593e20a98e70d30c569e8",
+      "sha256": "479629817b0c9872aff744614a9f22a043e5e74e85d5b73d5d87468526133c2e",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
@@ -15383,6 +15388,7 @@
         "packages/coding-agent/test/agent-session-routing-profile.test.ts",
         "packages/coding-agent/test/autocomplete-max-visible.test.ts",
         "packages/coding-agent/test/chat-handler-slash-commands.test.ts",
+        "packages/coding-agent/test/context-completion.test.ts",
         "packages/coding-agent/test/custom-editor-keybindings.test.ts",
         "packages/coding-agent/test/file-mentions.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
@@ -15663,6 +15669,7 @@
         "packages/coding-agent/test/component-boundary-contract.test.ts",
         "packages/coding-agent/test/config-spacing.test.ts",
         "packages/coding-agent/test/connected-provider-reload.test.ts",
+        "packages/coding-agent/test/context-completion.test.ts",
         "packages/coding-agent/test/custom-editor-keybindings.test.ts",
         "packages/coding-agent/test/first-run-provider-selector.test.ts",
         "packages/coding-agent/test/hook-editor.test.ts",
@@ -15979,6 +15986,7 @@
         "packages/coding-agent/test/context-add-wizard.test.ts",
         "packages/coding-agent/test/context-authority.test.ts",
         "packages/coding-agent/test/context-cli.test.ts",
+        "packages/coding-agent/test/context-completion.test.ts",
         "packages/coding-agent/test/context-operations.test.ts",
         "packages/coding-agent/test/context-picker.test.ts",
         "packages/coding-agent/test/context-profile.test.ts",
@@ -18897,6 +18905,7 @@
         "packages/coding-agent/test/components/read-tool-group.test.ts",
         "packages/coding-agent/test/components/todo-reminder.test.ts",
         "packages/coding-agent/test/connected-provider-reload.test.ts",
+        "packages/coding-agent/test/context-completion.test.ts",
         "packages/coding-agent/test/context-picker.test.ts",
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
         "packages/coding-agent/test/custom-editor-keybindings.test.ts",

@@ -97,6 +97,13 @@ it("creates and replaces tokens from stdin, validates failures and never prints 
 	expect(result.stdout).not.toContain("synthetic-private-token");
 	const selector = JSON.parse(result.stdout).selector;
 	expect(selector).toMatch(/^stdin-demo@/);
+	const otherEndpoint = await invoke(
+		["edit", "stdin-demo", "--url", "https://other.example.test", "--json"],
+		"",
+		mock,
+	);
+	expect(otherEndpoint.code).toBe(2);
+	expect(otherEndpoint.stderr).toContain("--token-stdin");
 	result = await invoke(["edit", "stdin-demo", "--token-stdin", "--json"], "synthetic-replacement-token\n", mock);
 	expect(result.code).toBe(0);
 	expect(result.stdout).not.toContain("synthetic-replacement-token");

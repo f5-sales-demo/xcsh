@@ -354,7 +354,11 @@ function completeSessionNamespace(prefix: string) {
 }
 
 const CONTEXT_SUBCOMMANDS: SubcommandDef[] = [
-	{ name: "edit", description: "Edit saved fields with masked credential replacement", usage: "[selector]" },
+	{
+		name: "edit",
+		description: "Edit saved fields with masked credential replacement",
+		usage: "[selector] [--source local|global]",
+	},
 	{ name: "list", description: t("commands.context.sub.list.description") },
 	{
 		name: "activate",
@@ -364,12 +368,12 @@ const CONTEXT_SUBCOMMANDS: SubcommandDef[] = [
 	{
 		name: "validate",
 		description: t("commands.context.sub.validate.description"),
-		usage: "<selector>",
+		usage: "[selector] [--source local|global]",
 	},
 	{
 		name: "show",
 		description: t("commands.context.sub.show.description"),
-		usage: "[selector]",
+		usage: "[selector] [--source local|global]",
 	},
 	{ name: "status", description: t("commands.context.sub.status.description") },
 	{
@@ -379,7 +383,7 @@ const CONTEXT_SUBCOMMANDS: SubcommandDef[] = [
 	{
 		name: "delete",
 		description: t("commands.context.sub.delete.description"),
-		usage: "<selector> --confirm",
+		usage: "<selector> [--source local|global] --confirm",
 	},
 	{
 		name: "export",
@@ -2600,7 +2604,30 @@ export async function executeBuiltinSlashCommand(
 	return remaining ?? true;
 }
 
-/** Complete with the active session directory supplied by the interactive editor. */
+function completeContextSelectorFlags(tail: string, allowConfirm: boolean): AutocompleteItem[] | null {
+	const tokens = tail.split(/\s+/);
+	const partial = tokens.pop() ?? "";
+	const previous = tokens.at(-1);
+	const head = tokens.join(" ");
+	if (previous === "--source") {
+		return ["local", "global"]
+			.filter(source => source.startsWith(partial))
+			.map(source => ({
+				value: `${head} ${source}`,
+				label: source,
+				description: source === "local" ? "Project context" : "Global context",
+			}));
+	}
+	const options = [
+		{ value: "--source", label: "--source", description: "Choose a storage source" },
+		...(allowConfirm ? [{ value: "--confirm", label: "--confirm", description: "Review deletion" }] : []),
+	];
+	return options
+		.filter(item => !tokens.includes(item.value) && item.value.startsWith(partial))
+		.map(item => ({ ...item, value: `${head} ${item.value}${item.value === "--source" ? " " : ""}` }));
+}
+
+/** Complete saved selectors in the project that opened the session. */
 export function completeContextArguments(argumentPrefix: string, cwd?: string): AutocompleteItem[] | null {
 	const prefix = argumentPrefix.trimStart();
 	const firstSpace = prefix.search(/\s/);
@@ -2618,11 +2645,7 @@ export function completeContextArguments(argumentPrefix: string, cwd?: string): 
 	let items: AutocompleteItem[] | null;
 	if (["activate", "show", "edit", "delete", "link", "validate"].includes(name)) {
 		if (/\s/.test(tail)) {
-			const [selector, ...flags] = tail.split(/\s+/);
-			items =
-				name === "delete" && "--confirm".startsWith(flags.join(" "))
-					? [{ value: `${selector} --confirm`, label: "--confirm", description: "Review deletion" }]
-					: null;
+			items = name === "link" ? null : completeContextSelectorFlags(tail, name === "delete");
 		} else {
 			items = savedContextCompletions(tail, cwd, name === "link");
 			if (name === "activate" && "-".startsWith(tail) && tryGetContextService()?.previousContextName)

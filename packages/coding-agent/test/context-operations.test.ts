@@ -53,15 +53,25 @@ afterEach(() => {
 	fs.rmSync(root, { recursive: true, force: true });
 });
 describe("shared context operations", () => {
-	it("edits retain token, metadata, skills and knowledge; stale writes fail without changes", async () => {
+	it("edits retain connection fields and reject stale writes or implicit cross-origin token reuse", async () => {
 		const target = globalTarget;
 		const before = service.resolveTarget(target);
+		await executeContextOperation(service, { action: "edit", target, apiUrl: before.apiUrl }, root);
+		expect(service.resolveTarget(target)).toEqual(before);
 		const raw = fs.readFileSync(service.targetPath(target), "utf8");
-		await executeContextOperation(service, { action: "edit", target, apiUrl: "https://updated.example.test" }, root);
+		await expect(
+			executeContextOperation(service, { action: "edit", target, apiUrl: "https://updated.example.test" }, root),
+		).rejects.toThrow("--token-stdin");
+		expect(fs.readFileSync(service.targetPath(target), "utf8")).toBe(raw);
+		await executeContextOperation(
+			service,
+			{ action: "edit", target, apiUrl: "https://updated.example.test", apiToken: "replacement" },
+			root,
+		);
 		const after = service.resolveTarget(target);
 		expect(contextSelector(after)).toBe(`updated@${target.name}`);
 		expect(() => service.selectTarget(contextSelector(before), root)).toThrow("not found");
-		expect(after.apiToken).toBe(before.apiToken);
+		expect(after.apiToken).toBe("replacement");
 		expect(after.metadata).toEqual(before.metadata);
 		expect(after.knowledgeSources).toEqual(before.knowledgeSources);
 		expect(after.includeSkills).toEqual(before.includeSkills);

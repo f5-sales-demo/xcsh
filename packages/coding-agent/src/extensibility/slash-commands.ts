@@ -106,11 +106,13 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<
 });
 
 /** Native slash-command candidates for the editor discovery menu. */
-export function getBuiltinSlashCommandDiscoveryCandidates(getCwd?: () => string): SlashCommandDiscoveryCandidate[] {
+export function getBuiltinSlashCommandDiscoveryCandidates(
+	getContextProject?: () => string,
+): SlashCommandDiscoveryCandidate[] {
 	return BUILTIN_SLASH_COMMANDS.map(command => ({
 		...command,
-		...(command.name === "context" && getCwd
-			? { getArgumentCompletions: (prefix: string) => completeContextArguments(prefix, getCwd()) }
+		...(command.name === "context" && getContextProject
+			? { getArgumentCompletions: (prefix: string) => completeContextArguments(prefix, getContextProject()) }
 			: {}),
 		caseInsensitive: true,
 		requiresExplicitSelection: command.name === "exit" || command.name === "logout",

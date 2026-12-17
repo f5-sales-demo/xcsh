@@ -1,10 +1,10 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://raw.githubusercontent.com/f5-sales-demo/xcsh/main/packages/coding-agent/src/config/context-schema.json",
-  "title": "F5 XC Context",
-  "description": "Schema for F5 XC context files stored in ~/.config/xcsh/contexts/<id>.json. Validated at load, create, and import time.",
+  "title": "F5 XC Saved Connection",
+  "description": "Saved F5 XC connection record. The session stores the namespace and selected managed tenant.",
   "type": "object",
-  "required": ["id", "apiUrl", "apiToken", "defaultNamespace", "version"],
+  "required": ["id", "kind", "apiUrl", "apiToken", "version"],
   "additionalProperties": false,
   "properties": {
     "$schema": {
@@ -27,25 +27,16 @@
       "minLength": 1,
       "description": "API token for authentication."
     },
-    "delegatedTenant": {
-      "type": "object",
-      "description": "Verified F5 XC Delegated Access tenant bound to the operating origin.",
-      "required": ["routeName", "tenantId"],
-      "additionalProperties": false,
-      "properties": {
-        "routeName": { "type": "string", "pattern": "^[a-z0-9](?:[-a-z0-9]{0,254}[a-z0-9])?$" },
-        "tenantId": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,255}$" }
-      }
+    "kind": {
+      "const": "connection"
     },
-    "defaultNamespace": {
-      "type": "string",
-      "minLength": 1,
-      "default": "default",
-      "description": "Default namespace for CRUD operations. Projected as XCSH_NAMESPACE in bash environment. Use /context namespace to change."
+    "delegatedAccess": {
+      "const": true,
+      "description": "The connection supports selecting managed tenants at runtime."
     },
     "env": {
       "type": "object",
-      "description": "Additional environment variables injected into bash sessions. Reserved keys that have dedicated top-level fields are forbidden.",
+      "description": "Additional environment variables injected into bash sessions. Reserved keys populated by the connection or session are forbidden.",
       "additionalProperties": {
         "type": "string"
       },
@@ -57,9 +48,9 @@
           },
           {
             "not": {
-              "enum": ["XCSH_NAMESPACE", "XCSH_API_URL", "XCSH_API_TOKEN", "XCSH_TENANT"]
+              "enum": ["XCSH_NAMESPACE", "XCSH_API_URL", "XCSH_API_TOKEN", "XCSH_TENANT", "XCSH_CONTEXT_NAME"]
             },
-            "description": "Reserved keys have dedicated top-level fields and must not appear in env."
+            "description": "Reserved keys are supplied by the connection or session and must not appear in env."
           }
         ]
       }
@@ -100,7 +91,7 @@
     },
     "version": {
       "type": "integer",
-      "const": 3,
+      "const": 4,
       "description": "Saved context schema version."
     },
     "metadata": {

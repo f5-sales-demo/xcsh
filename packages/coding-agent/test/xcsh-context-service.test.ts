@@ -3,6 +3,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { Snowflake } from "@f5-sales-demo/pi-utils";
+import Ajv from "ajv";
+import connectionSchema from "../src/config/context-schema.json";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { ContextError, ContextService, type XCSHContext } from "../src/services/xcsh-context";
 import { fixtureContextId, saveContextFixture, savedContextFixture, writeContextFixture } from "./context-fixture";
@@ -502,6 +504,25 @@ describe("ContextService", () => {
 	});
 
 	describe("createContext", () => {
+		it("validates saved v4 connections against the checked-in JSON schema", async () => {
+			const service = ContextService.init(xcshConfigDir);
+			const schema = new Ajv({ validateFormats: false }).compile(connectionSchema);
+			for (const delegatedAccess of [undefined, true] as const) {
+				const connection = await service.createContext({
+					apiUrl: "https://tenant.example.test",
+					apiToken: "synthetic-key",
+					defaultNamespace: "session-only",
+					delegatedAccess,
+				});
+				const file = service.targetPath({ name: connection.name, source: "global" });
+				const record = JSON.parse(fs.readFileSync(file, "utf8"));
+				expect(schema(record)).toBe(true);
+				expect(schema({ ...record, defaultNamespace: "default" })).toBe(false);
+				expect(schema({ ...record, delegatedTenant: { routeName: "managed", tenantId: "id" } })).toBe(false);
+				expect(schema({ ...record, version: 3 })).toBe(false);
+			}
+		});
+
 		it("allocates immutable IDs for profiles with the same scope", async () => {
 			const service = ContextService.init(xcshConfigDir);
 			const draft = {
@@ -954,7 +975,7 @@ describe("ContextService", () => {
 			await service.listContexts();
 			await expect(
 				service.setEnvVars(TEST_CONTEXT.name, { XCSH_API_URL: "https://other.example.com" }),
-			).rejects.toThrow(/managed by apiUrl/);
+			).rejects.toThrow(/Use \/context edit SELECTOR/);
 		});
 
 		it("throws ContextError for XCSH_API_TOKEN", async () => {
@@ -962,7 +983,7 @@ describe("ContextService", () => {
 			const service = ContextService.init(xcshConfigDir);
 			await service.listContexts();
 			await expect(service.setEnvVars(TEST_CONTEXT.name, { XCSH_API_TOKEN: "new-token" })).rejects.toThrow(
-				/managed by apiToken/,
+				/Use \/context edit SELECTOR/,
 			);
 		});
 
