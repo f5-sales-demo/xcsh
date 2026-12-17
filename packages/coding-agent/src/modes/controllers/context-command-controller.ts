@@ -9,6 +9,8 @@ import {
 } from "@f5-sales-demo/pi-utils";
 import { type ContextOperation, executeContextOperation } from "../../services/context-operations";
 import { directoryContext, suggestHistoricalContext } from "../../services/directory-context";
+import { recentTenantSelections } from "../../services/tenant-session";
+import type { XcTenantScope } from "../../services/tenant-session-binding";
 import type { ContextTarget, XCSHContext } from "../../services/xcsh-context";
 import {
 	ContextError,
@@ -19,11 +21,19 @@ import {
 	profileDirectoryWarnings,
 	profileLocation,
 } from "../../services/xcsh-context";
+import { discoverManagedTenants, findManagedTenantById } from "../../services/xcsh-delegated-access";
 import { isSensitiveEnvKey } from "../../services/xcsh-env";
 import { SessionManager } from "../../session/session-manager";
 import { expandTilde } from "../../tools/path-utils";
 import { ContextAddWizard, validationFailureMessage } from "../components/context-add-wizard";
-import { ContextInput, ContextMenu, ContextPicker, contextActionsKey } from "../components/context-picker";
+import {
+	ContextInput,
+	ContextMenu,
+	ContextPicker,
+	type ContextPickerChoice,
+	contextActionsKey,
+} from "../components/context-picker";
+import { ManagedTenantPicker } from "../components/managed-tenant-picker";
 import type { ActionReview } from "../components/reviewed-action";
 import { runReviewedAction } from "../components/reviewed-action-dialog";
 import { ReportDetailsComponent } from "../components/selector-frame";
@@ -90,10 +100,46 @@ export class ContextCommandController {
 		this.#ctx = ctx;
 	}
 
+	#launchProject(): string {
+		const manager = this.#ctx.sessionManager;
+		return manager?.tenantWorkspace?.binding.projectRoot ?? manager?.getCwd?.() ?? getProjectDir();
+	}
+
+	#activeScope(service: ContextService): XcTenantScope {
+		const status = service.getStatus();
+		const tenant = status.activeContextBinding?.tenant;
+		return tenant?.kind === "managed" && status.activeManagedTenant
+			? { kind: "managed", tenantId: tenant.tenantId, routeName: status.activeManagedTenant }
+			: { kind: "operating" };
+	}
+
+	async handleTenantResume(): Promise<void> {
+		const service = ContextService.instance;
+		const target = service.activeTarget;
+		const apply = this.#ctx.switchTenantContext;
+		if (!target || !apply) return;
+		const sessions = await this.#ctx.sessionManager.listTenantWorkspaceSessions();
+		const index = await this.#menu("Resume tenant session", [
+			"New session",
+			...sessions.map(session => session.name.replace(/[\p{Cc}]/gu, " ").slice(0, 100)),
+		]);
+		if (index === undefined) return;
+		try {
+			await apply({
+				target,
+				scope: this.#activeScope(service),
+				resume: false,
+				sessionFile: index > 0 ? sessions[index - 1]?.path : undefined,
+			});
+		} catch (error) {
+			this.#ctx.showError(error instanceof Error ? error.message : "Unable to resume the tenant session.");
+		}
+	}
+
 	async handleGuidedSetup(returnToDashboard = false): Promise<void> {
 		const service = await ContextService.getOrInit(undefined, getProjectDir());
 		if (!service.getStatus().activeContextName) {
-			const listing = service.inspectChoices(this.#ctx.sessionManager?.getCwd?.() ?? getProjectDir());
+			const listing = service.inspectChoices(this.#launchProject());
 			if (listing.choices.length || listing.unreadable.length) {
 				if (returnToDashboard || listing.unreadable.length || listing.choices.some(choice => choice.error))
 					return this.#picker();
@@ -116,7 +162,7 @@ export class ContextCommandController {
 	async handle(command: { name: string; args: string; text: string }): Promise<void> {
 		const tokens = command.args.trim().split(/\s+/);
 		const sub = tokens[0]?.toLowerCase();
-		const cwd = this.#ctx.sessionManager?.getCwd?.() ?? getProjectDir();
+		const cwd = this.#launchProject();
 		if (sub === "list") {
 			const { handleContextCommand } = await import("../../services/xcsh-context-command");
 			return handleContextCommand(command, this.#ctx, cwd);
@@ -230,7 +276,7 @@ export class ContextCommandController {
 		);
 	}
 	async #chooseTarget(sources?: readonly ContextTarget["source"][]): Promise<ContextTarget | undefined> {
-		const cwd = this.#ctx.sessionManager?.getCwd?.() ?? getProjectDir();
+		const cwd = this.#launchProject();
 		const service = await ContextService.getOrInit(undefined, cwd);
 		const listing = service.inspectChoices(cwd, sources);
 		for (const message of profileDirectoryWarnings(listing)) this.#ctx.showStatus(message);
@@ -248,7 +294,7 @@ export class ContextCommandController {
 		try {
 			const manager = this.#ctx.sessionManager;
 			const settings = this.#ctx.session?.settings;
-			const cwd = manager?.getCwd?.() ?? getProjectDir();
+			const cwd = this.#launchProject();
 			const service = await ContextService.getOrInit(undefined, cwd);
 			const history =
 				manager?.isPersisted?.() && !settings?.getStorage()?.getDirectoryContext(cwd)
@@ -261,7 +307,17 @@ export class ContextCommandController {
 			let state: import("../components/context-picker").ContextPickerState | undefined;
 			for (;;) {
 				const listing = service.inspectChoices(cwd);
-				const choices = listing.choices;
+				const choices: ContextPickerChoice[] = [...listing.choices];
+				if (this.#ctx.switchTenantContext && settings) {
+					for (const record of recentTenantSelections(cwd, settings.getAgentDir())) {
+						if (record.scope.kind !== "managed") continue;
+						const base = listing.choices.find(
+							choice =>
+								choice.target.name === record.target.name && choice.target.source === record.target.source,
+						);
+						if (base?.context?.delegatedAccess) choices.push({ ...base, scope: record.scope });
+					}
+				}
 				const result = await this.#ctx.showHookCustom<
 					import("../components/context-picker").ContextPickerResult | undefined
 				>((ui, _theme, _keys, done) => {
@@ -277,6 +333,9 @@ export class ContextCommandController {
 						() => ui.terminal.rows,
 						state,
 						profileDirectoryWarnings(listing),
+						this.#activeScope(service).kind === "managed"
+							? (service.getStatus().activeContextBinding?.tenant as { tenantId?: string })?.tenantId
+							: undefined,
 					);
 					void history?.then(entry => {
 						if (!open || settings?.getStorage()?.getDirectoryContext(cwd)) return;
@@ -287,7 +346,8 @@ export class ContextCommandController {
 				});
 				if (!result) return;
 				if (result.action === "activate") {
-					await this.#activate(result.target);
+					await this.#activate(result.target, false, true, result.scope);
+					if (this.#ctx.switchTenantContext && !this.#draftActivated) continue;
 					return;
 				}
 				if (result.action === "create") {
@@ -308,11 +368,49 @@ export class ContextCommandController {
 			this.#pickerActive = false;
 		}
 	}
-	async #activate(target?: ContextTarget, previous = false, reportOnly = true): Promise<void> {
+	async #activate(target?: ContextTarget, previous = false, reportOnly = true, scope?: XcTenantScope): Promise<void> {
 		try {
 			const manager = this.#ctx.sessionManager;
-			const cwd = manager?.getCwd?.() ?? getProjectDir();
+			const cwd = this.#launchProject();
 			const service = await ContextService.getOrInit(undefined, cwd);
+			const apply = this.#ctx.switchTenantContext;
+			if (apply) {
+				this.#draftActivated = false;
+				const recalled = previous ? service.previousTenantSelection() : undefined;
+				const selected = recalled?.target ?? target;
+				if (!selected) throw new ContextError("No previous context. Select a connection first.");
+				const connection = service.resolveTarget(selected, cwd);
+				let tenant = recalled?.scope ?? scope;
+				if (!tenant)
+					tenant = connection.delegatedAccess ? await this.#chooseTenantScope(connection) : { kind: "operating" };
+				if (!tenant) return;
+				for (;;) {
+					try {
+						await apply({ target: selected, scope: tenant });
+						this.#draftActivated = true;
+						return;
+					} catch (error) {
+						if (tenant.kind !== "managed") throw error;
+						this.#ctx.showError(error instanceof Error ? error.message : "Unable to apply the managed tenant.");
+						const recovery = await this.#menu("Managed tenant unavailable", [
+							"Search managed tenants",
+							"Retry this tenant",
+						]);
+						if (recovery === undefined) return;
+						if (recovery === 0) {
+							tenant = await this.#chooseTenantScope(connection);
+							if (!tenant) return;
+						} else {
+							const refreshed = await findManagedTenantById(
+								connection.apiUrl,
+								connection.apiToken,
+								tenant.tenantId,
+							);
+							if (refreshed) tenant = { kind: "managed", ...refreshed };
+						}
+					}
+				}
+			}
 			const oldTarget = service.activeTarget;
 			const oldStatus = service.getStatus();
 			const namespace =
@@ -361,8 +459,22 @@ export class ContextCommandController {
 			this.#ctx.showError(error instanceof Error ? error.message : "Selection failed");
 		}
 	}
+	async #chooseTenantScope(connection: XCSHContext): Promise<XcTenantScope | undefined> {
+		return this.#ctx.showHookCustom<XcTenantScope | undefined>(
+			(ui, _theme, _keys, done) =>
+				new ManagedTenantPicker(
+					`Use ${contextProfileScope(connection)}`,
+					(query, cursor, signal) =>
+						discoverManagedTenants(connection.apiUrl, connection.apiToken, query, cursor, signal),
+					done,
+					() => ui.requestRender(),
+					() => ui.terminal.rows,
+				),
+		);
+	}
+
 	async #actions(target: ContextTarget): Promise<void> {
-		const cwd = this.#ctx.sessionManager?.getCwd?.() ?? getProjectDir();
+		const cwd = this.#launchProject();
 		const service = await ContextService.getOrInit(undefined, cwd);
 		const label = `${contextProfileScope(service.resolveTarget(target, cwd))} · ${profileLocation(target.source)}`;
 		const index = await this.#menu(label, [
@@ -411,7 +523,7 @@ export class ContextCommandController {
 			await this.#guided(["", "", "delete", "link", "unlink", "env", "import", "export"][index]);
 	}
 	async #reviewOperation(op: ContextOperation): Promise<void> {
-		const cwd = this.#ctx.sessionManager?.getCwd?.() ?? getProjectDir();
+		const cwd = this.#launchProject();
 		const service = await ContextService.getOrInit(undefined, cwd);
 		const prepare = async () => {
 			const file = op.target ? service.targetPath(op.target, cwd) : undefined;
@@ -490,7 +602,7 @@ export class ContextCommandController {
 		});
 	}
 	async handleNamespace(args: string): Promise<void> {
-		const cwd = this.#ctx.sessionManager?.getCwd?.() ?? getProjectDir();
+		const cwd = this.#launchProject();
 		const service = await ContextService.getOrInit(undefined, cwd);
 		const status = service.getStatus();
 		if (!status.activeContextName) {
@@ -532,7 +644,7 @@ export class ContextCommandController {
 		this.#ctx.ui.requestRender();
 	}
 	async #guided(sub: string, args: string[] = [], selected?: ContextTarget): Promise<void> {
-		const cwd = this.#ctx.sessionManager?.getCwd?.() ?? getProjectDir();
+		const cwd = this.#launchProject();
 		const service = await ContextService.getOrInit(undefined, cwd);
 		if (sub === "import") {
 			const source = args[0] ?? (await this.#input("Import bundle", "Enter a file path or complete bundle JSON"));
@@ -593,7 +705,7 @@ export class ContextCommandController {
 		return this.#reviewOperation({ action: "env", target, env: { [key]: value } });
 	}
 	async #edit(selected?: ContextTarget): Promise<void> {
-		const cwd = this.#ctx.sessionManager?.getCwd?.() ?? getProjectDir();
+		const cwd = this.#launchProject();
 		const service = await ContextService.getOrInit(undefined, cwd);
 		let target = selected ?? (await this.#chooseTarget());
 		if (!target) return;
@@ -615,6 +727,8 @@ export class ContextCommandController {
 		const editTarget = target;
 		const active = service.activeTarget;
 		const applyEditedConnection = active?.name === target.name && active.source === target.source;
+		const activeScope = applyEditedConnection ? this.#activeScope(service) : undefined;
+		let applyAfterEdit = false;
 		let savedDraft: string | undefined;
 		await this.#openDraft(
 			context,
@@ -627,11 +741,13 @@ export class ContextCommandController {
 					original = fs.readFileSync(file, "utf8");
 				}
 				if (fs.readFileSync(file, "utf8") !== original) throw new Error("Saved context changed. Reopen Edit.");
-				if (activate) await this.#activate(editTarget, false, false);
+				if (activate && this.#ctx.switchTenantContext) applyAfterEdit = true;
+				else if (activate) await this.#activate(editTarget, false, false);
 				else this.#ctx.showStatus(`Saved ${contextProfileScope(draft)}`);
 			},
 			applyEditedConnection,
 		);
+		if (applyAfterEdit) await this.#activate(editTarget, false, true, activeScope);
 	}
 
 	#invalidateIntegrations(): void {
@@ -834,7 +950,7 @@ export class ContextCommandController {
 					new ContextAddWizard(
 						async (draft, activate) => {
 							await save(draft, activate);
-							this.#draftActivated = activate;
+							this.#draftActivated = activate && !this.#ctx.switchTenantContext;
 							this.#invalidateIntegrations();
 							done();
 						},
@@ -850,6 +966,7 @@ export class ContextCommandController {
 		const service = await ContextService.getOrInit();
 		let saved: string | undefined;
 		let savedDraft: string | undefined;
+		let applySaved: ContextTarget | undefined;
 		await this.#openDraft(undefined, "Global saved configuration", async (context, shouldActivate) => {
 			if (!saved)
 				await service.saveTarget(
@@ -864,9 +981,14 @@ export class ContextCommandController {
 			if (fs.readFileSync(service.targetPath({ name: context.name, source: "global" }), "utf8") !== saved)
 				throw new Error("Saved context changed. Reopen the editor.");
 			if (shouldActivate) {
-				await this.#activate({ name: context.name, source: "global" }, false, false);
-				this.#ctx.showStatus(`Connected to ${contextProfileScope(context)}`);
+				const target = { name: context.name, source: "global" } as const;
+				if (this.#ctx.switchTenantContext) applySaved = target;
+				else {
+					await this.#activate(target, false, false);
+					this.#ctx.showStatus(`Connected to ${contextProfileScope(context)}`);
+				}
 			}
 		});
+		if (applySaved) await this.#activate(applySaved);
 	}
 }

@@ -10,6 +10,7 @@ import type {
 	ExtensionWidgetOptions,
 } from "../extensibility/extensions";
 import type { CompactOptions } from "../extensibility/extensions/types";
+import type { TenantContextSelection } from "../services/tenant-session";
 import type { AgentSession, AgentSessionEvent } from "../session/agent-session";
 import type { HistoryStorage } from "../session/history-storage";
 import type { NewSessionOptions, SessionContext, SessionManager } from "../session/session-manager";
@@ -86,6 +87,7 @@ export interface InteractiveModeContext {
 	agent: AgentSession["agent"];
 	historyStorage?: HistoryStorage;
 	lspServers?: LspStartupServerInfo[];
+	switchTenantContext?: (selection: TenantContextSelection) => Promise<void>;
 
 	// State
 	isInitialized: boolean;

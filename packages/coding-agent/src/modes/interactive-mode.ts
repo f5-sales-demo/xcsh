@@ -3,7 +3,7 @@ import type { Agent, AgentMessage, ThinkingLevel } from "@f5-sales-demo/pi-agent
 import type { AssistantMessage, ImageContent, Message, UsageReport } from "@f5-sales-demo/pi-ai";
 import type { Component } from "@f5-sales-demo/pi-tui";
 import { Container, Loader, ProcessTerminal, Spacer, Text, TUI, visibleWidth } from "@f5-sales-demo/pi-tui";
-import { getProjectDir, hsvToRgb, logger, normalizePathForComparison, postmortem } from "@f5-sales-demo/pi-utils";
+import { hsvToRgb, logger, normalizePathForComparison, postmortem } from "@f5-sales-demo/pi-utils";
 import chalk from "chalk";
 import { KeybindingsManager } from "../config/keybindings";
 import { type Settings, settings } from "../config/settings";
@@ -22,6 +22,7 @@ import {
 } from "../extensibility/slash-commands";
 import { startSessionBridge } from "../remote-control/bridge";
 import { activateInteractiveStartupContext, validateInteractiveStartupContext } from "../services/directory-context";
+import type { TenantContextSelection } from "../services/tenant-session";
 import { ContextService, type TokenValidationResult } from "../services/xcsh-context";
 import type { AgentSession, AgentSessionEvent } from "../session/agent-session";
 import { HistoryStorage } from "../session/history-storage";
@@ -208,6 +209,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		setToolUIContext: (uiContext: ExtensionUIContext, hasUI: boolean) => void = () => {},
 		lspServers?: import("../tools").LspStartupServerInfo[],
 		eventBus?: EventBus,
+		readonly switchTenantContext?: (selection: TenantContextSelection) => Promise<void>,
 	) {
 		this.session = session;
 		this.sessionManager = session.sessionManager;
@@ -254,7 +256,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.ui.requestRender();
 		};
 		this.#syncEditorMaxHeight();
-		this.editor.setHistoryScope(normalizePathForComparison(getProjectDir()));
+		this.editor.setHistoryScope(normalizePathForComparison(this.sessionManager.getCwd()));
 		try {
 			this.historyStorage = HistoryStorage.open();
 			this.editor.setHistoryStorage(this.historyStorage);
