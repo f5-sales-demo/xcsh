@@ -336,6 +336,8 @@ test("R1 R3 R8 explicit and guided namespace commands immediately refresh the st
 		service.setNamespace("ns-old");
 		if (guided) process.env.XCSH_NAMESPACE = "ns-old";
 		const h = harness(guided ? [["\r"], ["\x01", "\x0b", "default", "\r"]] : [], true);
+		const ensureOnDisk = vi.fn(async () => {});
+		Object.assign(h.ctx, { sessionManager: { getCwd: () => directory, ensureOnDisk } });
 		expect(h.border()).toContain("tenant-a:ns-old");
 		await expect(
 			executeBuiltinSlashCommand(guided ? "/namespace" : "/namespace default", {
@@ -347,6 +349,7 @@ test("R1 R3 R8 explicit and guided namespace commands immediately refresh the st
 		expect(h.border()).toContain("tenant-a:default");
 		expect(h.border()).not.toContain("tenant-a:ns-old");
 		expect(service.getStatus().activeContextNamespace).toBe("default");
+		expect(ensureOnDisk).toHaveBeenCalledTimes(1);
 		expect(h.ctx.showStatus).not.toHaveBeenCalled();
 		expect(fs.readFileSync(join(directory, "contexts", `${fixtureContextId("context-a")}.json`), "utf8")).toBe(saved);
 		expect(fs.readFileSync(service.activeContextPath, "utf8")).toBe(fixtureContextId("context-a"));
