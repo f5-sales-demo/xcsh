@@ -342,7 +342,7 @@ jobs:
           {"os":"xcode-27","platform":"darwin","arch":"arm64","sandbox_check":true}
           ]') }}
     needs: [toolchains]
-    uses: f5-sales-demo/xcsh/.github/workflows/native-build.yml@5a88fab90ffe804334d07ff564514c598d7b8b48
+    uses: f5-sales-demo/xcsh/.github/workflows/native-build.yml@4e3838cff50e60f2b71bab07d6eadadf89808c84
     with:
       runner_label: >-
         ${{ matrix.os == 'macos-26-intel' &&

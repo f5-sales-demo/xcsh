@@ -136,13 +136,17 @@ def download_archive(url: str, destination: Path) -> None:
                 destination.open("wb") as output,
             ):
                 shutil.copyfileobj(response, output)
-        except urllib.error.HTTPError as error:
-            if (
-                error.code not in (429, 500, 502, 503, 504, 618)
-                or attempt == attempts - 1
-            ):
+        except (TimeoutError, urllib.error.URLError) as error:
+            if isinstance(error, urllib.error.HTTPError):
+                retryable = error.code in (429, 500, 502, 503, 504, 618)
+                error.close()
+            else:
+                retryable = isinstance(error, TimeoutError) or isinstance(
+                    error.reason, TimeoutError
+                )
+            if not retryable or attempt == attempts - 1:
                 raise
-            error.close()
+            print(f"Tool archive download attempt {attempt + 1} failed. Retrying.")
             time.sleep(2**attempt)
         else:
             return

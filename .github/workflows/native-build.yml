@@ -119,6 +119,12 @@ jobs:
           chmod 755 "$directory/make"
           "$directory/make" --version
           printf '%s\n' "$directory" >> "$GITHUB_PATH"
+      - name: Limit Cargo parallelism on self-hosted macOS
+        if: runner.os == 'macOS' && runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          echo "CARGO_BUILD_JOBS=2" >> "$GITHUB_ENV"
+          sysctl hw.logicalcpu vm.loadavg
       - name: "Build native addon(s): ${{ inputs.variants || 'default' }}"
         env:
           CROSS_TARGET: ${{ inputs.target }}

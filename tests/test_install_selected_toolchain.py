@@ -42,6 +42,27 @@ class SelectedInstallationTests(unittest.TestCase):
             self.assertEqual(opened.call_args_list[0].args[0].full_url, url)
             self.assertIn("xcsh_retry=", opened.call_args_list[1].args[0].full_url)
 
+    def test_socket_timeouts_retry_within_the_existing_attempt_limit(self):
+        url = "https://github.com/example/tool/releases/download/v1/tool.zip"
+        with tempfile.TemporaryDirectory(prefix="xcsh-fetch-test-") as temporary:
+            destination = Path(temporary) / "tool.zip"
+            with (
+                patch.object(
+                    MODULE.urllib.request,
+                    "urlopen",
+                    side_effect=[
+                        TimeoutError("read timed out"),
+                        urllib.error.URLError(TimeoutError("connection timed out")),
+                        io.BytesIO(b"verified bytes"),
+                    ],
+                ) as opened,
+                patch("time.sleep"),
+            ):
+                MODULE.download_archive(url, destination)
+            self.assertEqual(opened.call_count, 3)
+            self.assertEqual(destination.read_bytes(), b"verified bytes")
+            self.assertIn("xcsh_retry=", opened.call_args_list[-1].args[0].full_url)
+
     def test_permanent_download_failures_do_not_retry_or_publish(self):
         with tempfile.TemporaryDirectory(prefix="xcsh-fetch-test-") as temporary:
             destination = Path(temporary) / "tool.zip"
