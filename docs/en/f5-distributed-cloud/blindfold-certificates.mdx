@@ -100,12 +100,12 @@ xcsh blindfold encrypt --input secret.txt --public-key pubkey.json \
 
 Replace version `7` with an available tenant key version. `--key-version` accepts an unsigned 32-bit integer. Zero selects the server default; a positive request must return that exact version, with no fallback.
 
-For offline certificate preparation, supply the same public documents with the certificate inputs:
+For offline certificate preparation, supply the same public documents with the certificate inputs and an explicit resource namespace:
 
 ```bash
 xcsh blindfold certificate --cert chain.pem --key server-key.pem \
   --public-key pubkey.json --policy-document policy.yaml \
-  --name example-tls --output-file certificate.json
+  --name example-tls --namespace example-namespace --output-file certificate.json
 ```
 
 Canonical encrypted output uses `string:///`. Output artifacts require new destinations and are stored atomically with mode-0600 permissions. Keep public tenant documents and encrypted payloads in a private runtime directory. The assistant accepts file paths only; it does not read private inputs into model context.
@@ -177,9 +177,11 @@ Verify both named resources are absent. Remove your local private keys, bundles,
 
 ## Native task discovery
 
-Progressive sessions keep optional schemas deferred. Ask about custom certificates, bringing your own certificate (BYOC), protected PEM, PKCS#12, or encrypting a private key. The assistant identifies the native capability and can discover `xcsh_blindfold` with `search_tool_bm25` using `query: "xcsh_blindfold"` and `limit: 1`. The hint itself performs no operation.
+Progressive sessions keep optional schemas deferred. Ask about self-signed or custom certificates, bringing your own certificate (BYOC), protected PEM, PKCS#12, or encrypting a private key. The assistant identifies the native capability and can discover `xcsh_blindfold` with `search_tool_bm25` using `query: "xcsh_blindfold"` and `limit: 1`. The hint itself performs no operation.
 
-Read `xcsh://blindfold/` for the task index, `xcsh://blindfold/encrypt` for public material and offline encryption, `xcsh://blindfold/certificate` for certificate preparation and rotation, and `xcsh://blindfold/verify` for readiness and failure handling. These read-only routes use the native sections of this guide. Resource configuration continues through the existing API and Terraform guidance.
+Read `xcsh://blindfold/` for the task index, `xcsh://blindfold/encrypt` for public material and offline encryption, `xcsh://blindfold/certificate` for certificate preparation and named certificate management, and `xcsh://blindfold/verify` for readiness and failure handling.
+Each `xcsh://blindfold/operations/<operation>` route shows the native tool contract.
+Read `xcsh://cli/blindfold/certificate` for terminal command syntax or `xcsh://cli/context/validate` for saved-context validation help.
 
 ## Public references
 

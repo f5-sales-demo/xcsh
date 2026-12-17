@@ -208,6 +208,8 @@ export async function ensureBlindfold(
 		!label.test(namespace)
 	)
 		throw new Error("Invalid manifest resource identity");
+	runtime.checkNamespace?.(namespace);
+	if (typeof metadata.namespace === "string") runtime.checkNamespace?.(metadata.namespace);
 	metadata.namespace = namespace;
 	const { kindResolver } = await import("../resource-management/index");
 	const { ResourceClient, validateManifest } = await import("@f5-sales-demo/pi-resource-management");

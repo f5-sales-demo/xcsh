@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { Args, CliUsageError, Flags, parseCommandArgv } from "@f5-sales-demo/pi-utils/cli";
-import type { BlindfoldArgs, BlindfoldOperation } from "../services/blindfold";
+import type { BlindfoldArgs } from "../services/blindfold";
+import type { BlindfoldOperation } from "../services/blindfold-operations";
 
 export const blindfoldFlags = {
 	file: Flags.string({ char: "f", description: "Resource manifest with x-xcsh-blindfold version 1" }),
@@ -26,7 +27,15 @@ export const blindfoldFlags = {
 	json: Flags.boolean({ description: "Print public JSON report" }),
 };
 const aliases = { "get-public-key": "public-key", "get-policy-document": "policy", encrypt: "encrypt" } as const;
-const supported = ["public-key", "policy", "encrypt", "certificate", "create", "replace", "ensure"];
+export const BLINDFOLD_CLI_OPERATIONS = [
+	"public-key",
+	"policy",
+	"encrypt",
+	"certificate",
+	"create",
+	"replace",
+	"ensure",
+] as const;
 const common = ["context-name", "output-file", "result-file", "json"];
 export function flagsForBlindfold(operation: string, compatibility = false) {
 	const names =
@@ -47,6 +56,7 @@ export function flagsForBlindfold(operation: string, compatibility = false) {
 					: [
 							...common,
 							...(operation === "ensure" ? ["file"] : []),
+							...(operation === "certificate" ? ["public-key", "policy-document"] : []),
 							"cert",
 							"key",
 							"bundle",
@@ -67,7 +77,8 @@ export function parseBlindfoldCli(
 	if (compatibility && parts.shift() !== "secrets") throw new CliUsageError("Only request secrets is supported");
 	const selected = parts.shift();
 	const operation = compatibility ? aliases[selected as keyof typeof aliases] : selected;
-	if (!operation || !supported.includes(operation)) throw new CliUsageError("Unknown Blindfold operation");
+	if (!operation || !BLINDFOLD_CLI_OPERATIONS.some(value => value === operation))
+		throw new CliUsageError("Unknown Blindfold operation");
 	for (const arg of parts.slice(0, parts.includes("--") ? parts.indexOf("--") : undefined)) {
 		if (/^(--(?:config|server-urls|p12-bundle|cacert|cert|key|hw-key)(?:=|$)|-[acku])/.test(arg) && compatibility)
 			throw new CliUsageError("Legacy authentication is unsupported; configure xcsh context with xcsh context");
@@ -121,8 +132,10 @@ export function parseBlindfoldCli(
 		throw new CliUsageError("Artifact and report destinations must differ");
 	if (Boolean(args.publicKey) !== Boolean(args.policyDocument))
 		throw new CliUsageError("--public-key and --policy-document must be supplied together");
+	if (args.publicKey && operation === "certificate" && !args.namespace)
+		throw new CliUsageError("Offline certificate preparation requires --namespace");
 	if (args.publicKey && args.contextName)
-		throw new CliUsageError("Offline encryption does not select a context; omit --context-name");
+		throw new CliUsageError("Offline preparation does not select a context; omit --context-name");
 	if (args.json && (args.outputFile || args.output)) throw new CliUsageError("Conflicting output selections");
 	if (operation === "policy" && args.policy && (args.namespace !== undefined || args.name !== undefined))
 		throw new CliUsageError("Cannot combine --policy with --namespace or --name");

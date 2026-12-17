@@ -80,6 +80,13 @@ export function parseWebSearchError(input: unknown): WebSearchError {
 				raw: input,
 			};
 		}
+		if (input.status === 429) {
+			return {
+				status: 429,
+				userMessage: "Web search was rate limited (429). Wait before trying again.",
+				raw: input,
+			};
+		}
 	}
 
 	let bodyForFieldScan: unknown = input;

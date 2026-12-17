@@ -51,6 +51,10 @@ async function harness() {
 		],
 		sessionManager: { appendCustomEntry, ensureOnDisk, flush: sessionFlush },
 		setModelTemporary,
+		scheduleModelSelection: vi.fn(async (apply: () => Promise<void>): Promise<"applied" | "pending"> => {
+			await apply();
+			return "applied";
+		}),
 		getRoutingState: () => routingCoordinator.getStateMachine().getState(),
 		restoreRoutingState: vi.fn(),
 	};
@@ -156,6 +160,23 @@ test("one conversation choice persists once and preserves saved roles", async ()
 	expect(h.showStatus).toHaveBeenLastCalledWith(
 		"google-vertex/gemini-2.5-pro is already applied at this scope. Nothing changed.",
 	);
+});
+
+test("the picker acknowledges a pending conversation choice and returns to the editor", async () => {
+	const h = await harness();
+	h.session.scheduleModelSelection.mockResolvedValueOnce("pending");
+	h.chooseScope();
+	h.press(enter);
+	await Bun.sleep(0);
+
+	expect(h.isPickerOpen()).toBe(false);
+	expect(h.setModelTemporary).not.toHaveBeenCalled();
+	expect(h.showStatus.mock.calls).toEqual([["After this turn: google-vertex/gemini-2.5-pro · reasoning inherit"]]);
+
+	const [apply] = h.session.scheduleModelSelection.mock.calls[0];
+	await apply();
+	expect(h.session.model).toBe(h.target);
+	expect(h.sessionFlush).toHaveBeenCalledTimes(1);
 });
 
 test("one default choice saves the role and switches the conversation", async () => {

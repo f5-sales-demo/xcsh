@@ -62,7 +62,7 @@ describe("question TUI polish", () => {
 		for (const themeName of ["xcsh-dark", "xcsh-light"])
 			for (const symbols of ["unicode", "ascii"] as const)
 				for (const [columns, rows] of [
-					[60, 20],
+					[44, 20],
 					[80, 24],
 					[100, 32],
 					[140, 40],
@@ -79,9 +79,9 @@ describe("question TUI polish", () => {
 					const plain = Bun.stripANSI(lines.join("\n"));
 					expect(lines.length).toBeLessThanOrEqual(rows);
 					expect(lines.every(line => visibleWidth(line) === Math.min(columns, 100))).toBe(true);
-					expect(plain).toContain("Answer questions");
-					expect(plain).toContain("Question 1 of 2");
-					expect(plain).toContain("Scope");
+					expect(plain).toContain("Scope · 1 of 2");
+					expect(plain).not.toContain("unanswered");
+					expect(plain).toContain("Tab notes");
 					expect(plain).toContain("Montréal");
 					expect(plain).not.toContain("Complete\n   ");
 				}
@@ -109,7 +109,7 @@ describe("question TUI polish", () => {
 		expect(first).not.toContain("scroll choices");
 		component.handleInput("\r");
 		const second = Bun.stripANSI(component.render(60).join("\n"));
-		expect(second).toContain("Question 2 of 2");
+		expect(second).toContain("Credential · 2 of 2");
 		expect(second).toContain("Enter the temporary token");
 
 		const crowded = new RequestUserInputComponent(
@@ -180,6 +180,54 @@ describe("question TUI polish", () => {
 		expect(rendered).toContain("record the header as not triggered within its window");
 		expect(rendered).toContain("continue the remaining checks.");
 	});
+	test("uses the question fallback for a blank or duplicate heading", () => {
+		const prompt = "Choose a deployment scope?";
+		for (const header of ["", "  Choose a deployment scope?  "]) {
+			const component = new RequestUserInputComponent(
+				tui(44, 20),
+				[{ ...questions[0], header, question: prompt }, questions[1]],
+				vi.fn(),
+				new AbortController().signal,
+			);
+			const plain = Bun.stripANSI(component.render(44).join("\n"));
+			expect(plain).toContain("Question 1 of 2");
+			expect(plain.split(prompt)).toHaveLength(2);
+		}
+	});
+
+	test("pages a long prompt while retaining choices and controls", () => {
+		const description = "Write only the fixture report and leave the rest of the synthetic project untouched.";
+		const component = new RequestUserInputComponent(
+			tui(44, 20),
+			[
+				{
+					...questions[0],
+					options: [{ label: "Focused", description }, questions[0].options[1]],
+					question: `First prompt line.\n${"Read all of these requirements.\n".repeat(25)}Final prompt line.`,
+				},
+			],
+			vi.fn(),
+			new AbortController().signal,
+		);
+		const render = () => {
+			const lines = component.render(44);
+			expect(lines.length).toBeLessThanOrEqual(20);
+			const plain = Bun.stripANSI(lines.join("\n"));
+			expect(plain).toContain("1. Focused");
+			expect(plain).toContain("enter submit");
+			expect(
+				plain
+					.split("\n")
+					.map(line => line.slice(1, -1).trim())
+					.join(" "),
+			).toContain(description);
+			return plain;
+		};
+		expect(render()).toContain("First prompt line.");
+		for (let index = 0; index < 8; index++) component.handleInput("\x1b[6;3~");
+		expect(render()).toContain("Final prompt line.");
+	});
+
 	test("keeps notes and masked secrets inside the frame", async () => {
 		await setSymbolPreset("unicode");
 		const done = vi.fn();

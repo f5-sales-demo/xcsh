@@ -284,7 +284,10 @@ export function parseSignatureIntent(input: string): SignatureRequest | undefine
 	const publicLookup =
 		/^(?:which|what(?: is| are)?|find|look up|show|list|search for|compare)\b.*\bCVEs?\b/i.test(text) ||
 		exactCve.test(text);
-	if (!coverage && !lookup && !publicLookup) return;
+	// Public sources are a different request from a signature lookup or coverage check.
+	const asksForSources =
+		/\b(?:search (?:the )?web|web search|sources?|citations?|cite|according to)\b|https?:\/\/|\bsite:/i.test(text);
+	if (!coverage && !lookup && (!publicLookup || asksForSources)) return;
 	const scoped = { ...(scope && { scope }), ...(application && { application }) };
 	const accuracy = /\b(low|medium|high)[ -]accuracy\b/i.exec(text)?.[1];
 	const risk = /\b(low|medium|high)[ -]risk\b/i.exec(text)?.[1];

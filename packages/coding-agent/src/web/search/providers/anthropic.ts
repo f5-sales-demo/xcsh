@@ -173,7 +173,8 @@ async function callSearch(
 	if (toolConfig?.tool_version === "20260318") tool.response_inclusion = toolConfig.response_inclusion ?? "full";
 	if (toolConfig?.allowed_domains?.length) tool.allowed_domains = toolConfig.allowed_domains;
 	if (toolConfig?.blocked_domains?.length) tool.blocked_domains = toolConfig.blocked_domains;
-	tool.max_uses = toolConfig?.max_uses ?? DEFAULT_MAX_USES;
+	const maxUses = toolConfig?.max_uses ?? (context ? undefined : DEFAULT_MAX_USES);
+	if (maxUses !== undefined) tool.max_uses = maxUses;
 	if (toolConfig?.user_location) tool.user_location = toolConfig.user_location;
 
 	const body: Record<string, unknown> = {
@@ -454,11 +455,12 @@ export async function searchAnthropic(params: AnthropicSearchParams): Promise<Se
 
 	const model = params.context?.model.id ?? getModel();
 
-	const { cleanQuery, domains: siteDomains } = params.blocked_domains?.length
-		? { cleanQuery: params.query, domains: [] }
-		: extractSiteOperators(params.query);
-	const allAllowedDomains = Array.from(new Set([...(params.allowed_domains ?? []), ...siteDomains]));
-	const query = params.context ? params.query : cleanQuery;
+	const { cleanQuery, domains: siteDomains } =
+		params.context || params.allowed_domains?.length || params.blocked_domains?.length
+			? { cleanQuery: params.query, domains: [] }
+			: extractSiteOperators(params.query);
+	const allAllowedDomains = params.allowed_domains?.length ? params.allowed_domains : [...new Set(siteDomains)];
+	const query = cleanQuery;
 	const messages: AnthropicMessage[] = [{ role: "user", content: query }];
 	const toolConfig: WebSearchToolConfig = {
 		allowed_domains: allAllowedDomains.length > 0 ? allAllowedDomains : undefined,

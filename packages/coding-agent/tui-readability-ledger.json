@@ -324,12 +324,13 @@
       "surface": "terminal plan review",
       "source": "packages/coding-agent/src/modes/components/plan-review.ts",
       "sinks": [
-        "truncateToWidth"
+        "selectorFrame",
+        "selectorCompactRow"
       ],
       "category": "prose",
       "policy": "wrap",
       "reproductionWidth": 44,
-      "fixture": "Numbered actions with 89% context usage, aligned descriptions, and keyboard shortcuts.",
+      "fixture": "Numbered actions with 89% context usage, aligned or stacked details, and keyboard shortcuts.",
       "status": "verified",
       "issue": "#5528",
       "tests": [

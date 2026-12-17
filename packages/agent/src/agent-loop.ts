@@ -735,6 +735,17 @@ async function runLoop(
 		// Agent would stop here. Check for follow-up messages.
 		const followUpMessages = (await config.getFollowUpMessages?.()) || [];
 		if (followUpMessages.length > 0) {
+			const selection = await config.prepareFollowUp?.();
+			if (selection) {
+				if (
+					config.model.provider !== selection.model.provider ||
+					config.model.api !== selection.model.api ||
+					config.model.id !== selection.model.id
+				) {
+					completedTools.clear();
+				}
+				Object.assign(config, selection);
+			}
 			// Set as pending so inner loop processes them
 			pendingMessages = followUpMessages;
 			followUpTurn = true;

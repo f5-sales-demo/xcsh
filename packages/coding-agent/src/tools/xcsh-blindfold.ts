@@ -3,9 +3,13 @@ import { prompt } from "@f5-sales-demo/pi-utils";
 import { type Static, Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import template from "../prompts/tools/xcsh-blindfold.md" with { type: "text" };
-import { BLINDFOLD_OPERATIONS, BlindfoldService } from "../services/blindfold";
-import { captureContextExecution, currentContextExecution } from "../services/context-execution";
-import { ContextService } from "../services/xcsh-context";
+import { BlindfoldService } from "../services/blindfold";
+import {
+	BLINDFOLD_OPERATIONS,
+	blindfoldOperation,
+	validateBlindfoldToolArguments,
+} from "../services/blindfold-operations";
+import { captureNextContextExecution, captureXcshToolExecution } from "../services/context-execution";
 import type { ToolSession } from "./index";
 
 export const blindfoldSchema = Type.Object(
@@ -45,58 +49,44 @@ export class XcshBlindfoldTool implements AgentTool<typeof blindfoldSchema> {
 	): Promise<AgentToolResult<unknown>> {
 		if (!Value.Check(blindfoldSchema, args))
 			throw new Error("Invalid Blindfold arguments; supply file paths and a passphrase environment name only");
-		if ((args.operation === "encrypt" || args.operation === "certificate") && !args.outputFile)
-			throw new Error(
-				"Blindfold preparation requires outputFile so encrypted material is retained outside tool results",
-			);
-		if (args.operation === "encrypt" && (!args.input || args.input === "-"))
-			throw new Error("Assistant encryption requires an input file path");
-		if (Boolean(args.publicKey) !== Boolean(args.policyDocument))
-			throw new Error("Public key and policy document paths must be supplied together");
-		const offline = Boolean(args.publicKey && args.policyDocument);
-		const admitted = offline ? undefined : currentContextExecution();
-		const context =
-			offline || admitted
-				? undefined
-				: this.session.getContextService
-					? await this.session.getContextService()
-					: await ContextService.getOrInit(undefined, this.session.cwd);
+		const offline = validateBlindfoldToolArguments(args);
+		const definition = blindfoldOperation(args.operation);
+		const checkPlan = () => {
+			if (this.session.getPlanModeState?.()?.enabled && (definition.mutates || args.outputFile || args.resultFile))
+				throw new Error("Plan mode: Blindfold deployments and artifact writes are blocked");
+		};
+		checkPlan();
+		const admitted = offline ? undefined : captureXcshToolExecution(this.session.settings);
+		if (admitted?.delegatedTenant) throw new Error("Blindfold is unavailable in managed tenant contexts.");
+		const env = admitted?.environment ?? {};
+		const keys = ["XCSH_API_URL", "XCSH_CONTEXT_NAME", "XCSH_API_TOKEN", "XCSH_NAMESPACE"] as const;
+		const checkNamespace = (namespace: string) => {
+			if (!offline && namespace !== env.XCSH_NAMESPACE) throw new Error("Blindfold namespace mismatch");
+		};
+		if (definition.resource && args.namespace !== undefined) checkNamespace(args.namespace);
+		if (args.contextName && args.contextName !== env.XCSH_CONTEXT_NAME) throw new Error("Blindfold context mismatch");
+		const context = admitted?.authority === "context" ? await this.session.getContextService?.() : undefined;
 		const snapshot = context?.getStatus();
-		const env = offline
-			? {}
-			: admitted
-				? admitted.environment
-				: captureContextExecution(this.session.settings).environment;
-		const credentialSnapshot = env.XCSH_API_TOKEN;
-		const namespaceSnapshot = env.XCSH_NAMESPACE;
 		const guard = () => {
-			const current = context?.getStatus();
-			const now = offline
-				? {}
-				: admitted
-					? admitted.environment
-					: captureContextExecution(this.session.settings).environment;
-			if (now.XCSH_API_TOKEN !== credentialSnapshot || now.XCSH_NAMESPACE !== namespaceSnapshot)
-				throw new Error("Blindfold context credentials or namespace changed; retry against the selected context");
+			checkPlan();
+			if (!admitted) return;
+			const current = captureNextContextExecution(this.session.settings);
+			const status = context?.getStatus();
 			if (
-				current?.activeContextName !== snapshot?.activeContextName ||
-				current?.activeContextUrl !== snapshot?.activeContextUrl
+				current.source !== admitted.source ||
+				current.authority !== admitted.authority ||
+				current.delegatedTenant?.tenantId !== admitted.delegatedTenant?.tenantId ||
+				keys.some(key => current.environment[key] !== env[key]) ||
+				status?.activationGeneration !== snapshot?.activationGeneration ||
+				status?.contextRevision !== snapshot?.contextRevision
 			)
 				throw new Error("Blindfold context changed; retry against the selected context");
-			if (
-				this.session.getPlanModeState?.()?.enabled &&
-				(args.outputFile ||
-					args.resultFile ||
-					args.operation === "create" ||
-					args.operation === "replace" ||
-					args.operation === "ensure")
-			)
-				throw new Error("Plan mode: Blindfold deployments and artifact writes are blocked");
 		};
 		guard();
 		const report = await new BlindfoldService({ env, cwd: this.session.cwd }).run(args, {
 			signal,
 			guard,
+			checkNamespace,
 			planMode: this.session.getPlanModeState?.()?.enabled,
 		});
 		return { content: [{ type: "text", text: JSON.stringify(report) }], details: report };

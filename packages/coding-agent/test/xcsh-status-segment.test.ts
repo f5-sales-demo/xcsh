@@ -111,7 +111,7 @@ describe("context.xcsh status line segment", () => {
 			...TEST_CONTEXT,
 			name: "f5-sales-demo",
 			apiUrl: "https://f5-sales-demo.console.ves.volterra.io",
-			defaultNamespace: "multi-cloud-networking",
+			defaultNamespace: "default",
 		};
 		writeContext(xcshContextsDir, context);
 		writeActiveContext(xcshConfigDir, context.name);
@@ -123,6 +123,7 @@ describe("context.xcsh status line segment", () => {
 		const service = ContextService.init(xcshConfigDir);
 		await service.loadActive();
 
+		service.setNamespace("multi-cloud-networking");
 		expect(renderXCSHContextSegment().content).toBe("f5-sales-demo:multi-cloud-networking");
 	});
 });

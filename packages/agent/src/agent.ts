@@ -265,6 +265,7 @@ export class Agent {
 	#abortController?: AbortController;
 	#convertToLlm: (messages: AgentMessage[]) => Message[] | Promise<Message[]>;
 	#contextMessages?: AgentLoopConfig["getContextMessages"];
+	#applyFollowUpModelSelection?: () => Promise<boolean>;
 	#runConversationTurn?: AgentLoopConfig["runConversationTurn"];
 	#transformContext?: (messages: AgentMessage[], signal?: AbortSignal) => Promise<AgentMessage[]>;
 	#sessionContextTransform?: (messages: AgentMessage[]) => AgentMessage[];
@@ -593,6 +594,10 @@ export class Agent {
 	}
 
 	/** Install the owning session's model-context provider. It must not start work. */
+
+	setFollowUpModelSelectionHandler(apply: () => Promise<boolean>): void {
+		this.#applyFollowUpModelSelection = apply;
+	}
 
 	setConversationTurnScope(scope: AgentLoopConfig["runConversationTurn"]): void {
 		this.#runConversationTurn = scope;
@@ -943,6 +948,16 @@ export class Agent {
 					return this.#dequeueSteeringMessages();
 				},
 				getFollowUpMessages: async () => this.#dequeueFollowUpMessages(),
+				prepareFollowUp: this.#applyFollowUpModelSelection
+					? async () => {
+							if (!(await this.#applyFollowUpModelSelection?.()) || !this.#state.model) return undefined;
+							return {
+								...this.#anthropicControls,
+								model: this.#state.model,
+								reasoning: this.#state.thinkingLevel,
+							};
+						}
+					: undefined,
 				runConversationTurn: this.#runConversationTurn,
 			};
 

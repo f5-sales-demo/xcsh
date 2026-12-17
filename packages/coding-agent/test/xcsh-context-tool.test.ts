@@ -123,7 +123,9 @@ test("activation uses the slash-command service and the next existing API tool s
 
 test("unknown context leaves the previous target intact", async () => {
 	await service.activate("alpha");
-	await expect(tool.execute("missing", { action: "activate", selector: "absent" })).rejects.toThrow("not found");
+	await expect(tool.execute("missing", { action: "activate", selector: "absent:default" })).rejects.toThrow(
+		"not found",
+	);
 	expect(service.getStatus().activeContextName).toBe(ids.alpha);
 });
 
@@ -164,7 +166,6 @@ test("activation validates selected B while previously admitted API work retains
 
 test("a validated conversational switch admits subsequent calls while an in-flight read retains its scope", async () => {
 	await service.activate("alpha");
-	await service.setNamespace("example-alpha");
 	const admitted = captureContextExecution(settings);
 	const api = new XcshApiTool({ settings } as never, join(root, "cache"));
 	const pending = Promise.withResolvers<Response>();
@@ -173,7 +174,7 @@ test("a validated conversational switch admits subsequent calls while an in-flig
 	globalThis.fetch = (async (input, init) => {
 		const url = new URL(String(input));
 		requests.push({ url: url.href, authorization: new Headers(init?.headers).get("Authorization") });
-		if (url.pathname.endsWith("/example-alpha/app_firewalls")) {
+		if (url.hostname.startsWith("alpha.") && url.pathname.endsWith("/default/app_firewalls")) {
 			started.resolve();
 			return pending.promise;
 		}
@@ -203,7 +204,7 @@ test("a validated conversational switch admits subsequent calls while an in-flig
 			pending.resolve(Response.json({ items: [] }));
 			expect((await reading).details).toMatchObject({
 				contextName: ids.alpha,
-				url: "https://alpha.console.ves.volterra.io/api/config/namespaces/example-alpha/app_firewalls",
+				url: "https://alpha.console.ves.volterra.io/api/config/namespaces/default/app_firewalls",
 			});
 		}
 	});
@@ -383,3 +384,35 @@ test("tenant-wide discovery propagates denied namespace queries", async () => {
 });
 
 import { captureContextExecution, runWithContextExecution } from "../src/services/context-execution";
+
+test("validates one exact saved selector and source in place, including in Plan Mode", async () => {
+	await service.activate("alpha");
+	const before = service.getStatus();
+	const listed = await tool.execute("list", { action: "list" });
+	const scopes = JSON.parse((listed.content[0] as { text: string }).text).contexts as {
+		selector: string;
+		source: "global";
+	}[];
+	const beta = scopes.find(scope => scope.selector.endsWith(`@${ids.beta}`))!;
+	requests.length = 0;
+	plan = true;
+	const result = await tool.execute("validate", { action: "validate", selector: beta.selector, source: beta.source });
+	expect(result.details).toMatchObject({
+		selector: beta.selector,
+		source: "global",
+		namespace: "default",
+		authStatus: "connected",
+	});
+	expect(JSON.stringify(result)).not.toContain("synthetic-");
+	expect(service.getStatus()).toEqual(before);
+	expect(requests).toHaveLength(1);
+	expect(requests[0].authorization).toBe("APIToken synthetic-beta");
+	requests.length = 0;
+	await expect(tool.execute("validate", { action: "validate", selector: "beta", source: "global" })).rejects.toThrow(
+		"exact selector",
+	);
+	await expect(
+		tool.execute("validate", { action: "validate", selector: beta.selector, source: "local" }),
+	).rejects.toThrow("not found");
+	expect(requests).toHaveLength(0);
+});

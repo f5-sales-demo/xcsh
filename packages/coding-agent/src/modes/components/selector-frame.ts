@@ -34,6 +34,10 @@ interface RenderedBodyLine {
 export interface SelectorFrameOptions {
 	/** Index of the selected row in `body`; used to retain it when the frame is height-constrained. */
 	selectedBodyIndex?: number;
+	/** Last body row belonging to the selection when it spans several rows. */
+	selectedBodyEndIndex?: number;
+	/** Reports each visible body line's frame row and original body index. */
+	onBodyLine?: (frameRow: number, sourceIndex: number) => void;
 	/** Leading body rows, such as table headings, that remain visible while the choices scroll. */
 	stickyBodyRows?: number;
 	/** Receives the number of visible body rows excluding sticky headings. */
@@ -80,15 +84,17 @@ function wrapSection(values: string[], width: number): string[] {
 function windowBody(
 	body: RenderedBodyLine[],
 	visibleRows: number,
-	selectedIndex: number | undefined,
+	selectedIndex: number,
+	selectedEndIndex: number,
 	stickyRows: number,
 ): RenderedBodyLine[] {
 	if (visibleRows <= 0) return [];
 	if (body.length <= visibleRows) return body;
 	const stickyCount = Math.min(stickyRows, visibleRows - 1, body.length);
 	const capacity = visibleRows - stickyCount;
-	const selected = Math.max(stickyCount, Math.min(selectedIndex ?? stickyCount, body.length - 1));
-	const start = Math.max(stickyCount, Math.min(selected - capacity + 1, body.length - capacity));
+	const selected = Math.max(stickyCount, Math.min(selectedIndex, body.length - 1));
+	const selectedEnd = Math.max(selected, selectedEndIndex);
+	const start = Math.max(stickyCount, Math.min(selected, selectedEnd - capacity + 1, body.length - capacity));
 	return [...body.slice(0, stickyCount), ...body.slice(start, start + capacity)];
 }
 
@@ -166,6 +172,10 @@ export function selectorFrame(
 		return [{ content: value.content, selected: value.selected, sourceIndex }];
 	});
 	const selectedRenderedIndex = normalizedBody.findIndex(value => value.sourceIndex === selectedSourceIndex);
+	const selectedEndIndex =
+		options.selectedBodyEndIndex === undefined
+			? selectedRenderedIndex
+			: normalizedBody.findLastIndex(value => value.sourceIndex === options.selectedBodyEndIndex);
 
 	const gaps = {
 		headingToNavigation: navigationLines.length > 0,
@@ -194,7 +204,8 @@ export function selectorFrame(
 	let visibleBody = windowBody(
 		normalizedBody,
 		bodyRows,
-		selectedRenderedIndex >= 0 ? selectedRenderedIndex : undefined,
+		selectedRenderedIndex,
+		selectedEndIndex,
 		Math.max(0, options.stickyBodyRows ?? 0),
 	);
 
@@ -207,7 +218,8 @@ export function selectorFrame(
 		visibleBody = windowBody(
 			normalizedBody,
 			bodyRows,
-			selectedRenderedIndex >= 0 ? selectedRenderedIndex : undefined,
+			selectedRenderedIndex,
+			selectedEndIndex,
 			Math.max(0, options.stickyBodyRows ?? 0),
 		);
 	}
@@ -226,14 +238,20 @@ export function selectorFrame(
 	}
 
 	options.onBodyViewport?.(Math.max(0, visibleBody.length - (options.stickyBodyRows ?? 0)));
-	return [
+	const header = [
 		top,
 		...heading.map(value => line(value)),
 		...purposeLines.map(value => line(value)),
 		...(gaps.headingToNavigation ? [line("")] : []),
 		...navigationLines.map(value => line(value)),
 		divider,
-		...visibleBody.map(value => line(value.content, value.selected)),
+	];
+	return [
+		...header,
+		...visibleBody.map((value, index) => {
+			options.onBodyLine?.(header.length + index, value.sourceIndex);
+			return line(value.content, value.selected);
+		}),
 		...(gaps.bodyToDetails ? [line("")] : []),
 		...detailLines.map(value => line(value)),
 		...(gaps.detailsToFooter ? [line("")] : []),

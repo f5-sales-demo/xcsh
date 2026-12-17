@@ -523,6 +523,14 @@ export class InternalDocsProtocolHandler implements ProtocolHandler {
 			};
 		}
 
+		if (host === "cli") {
+			const pathname = url.rawPathname ?? url.pathname;
+			if (new URL(url.href).search || !/^\/(?:[a-z][a-z0-9-]*(?:\/[a-z][a-z0-9-]*)*)?\/?$/.test(pathname || "/"))
+				throw new Error("Invalid CLI help route. Read xcsh://cli/ for available commands.");
+			const { getBuiltInHelp } = await import("../cli/built-in-help");
+			const content = await getBuiltInHelp(pathname.split("/").filter(Boolean));
+			return { url: url.href, content, contentType: "text/plain", size: Buffer.byteLength(content) };
+		}
 		if (host === "blindfold") return resolveBlindfold(url, await this.#resolveBuildInfo());
 
 		if (host === API_SPEC_HOST) {
