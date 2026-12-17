@@ -41,6 +41,8 @@ export async function runSignatureCommand(
 			{ deliverAs: "nextTurn" },
 		);
 		ctx.rebuildChatFromMessages();
+		await session.sessionManager.ensureOnDisk();
+		await session.sessionManager.flush();
 	} catch (err) {
 		if (ctx.session === session && session.sessionId === sessionId)
 			ctx.showError(err instanceof Error ? err.message : "Signature lookup failed");

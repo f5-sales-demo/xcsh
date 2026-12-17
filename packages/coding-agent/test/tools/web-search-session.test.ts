@@ -625,6 +625,44 @@ it("keeps the HTTP identity on incomplete OpenAI search responses", async () => 
 	expect(result.details.response.sources).toHaveLength(1);
 });
 
+it("describes why an OpenAI search ended and retains partial evidence", async () => {
+	for (const [reason, label] of [
+		["max_output_tokens", "output token limit reached"],
+		["content_filter", "content filter ended the response"],
+	] as const) {
+		using _hook = hookFetch(() => Response.json(response({ status: "incomplete", incomplete_details: { reason } })));
+		const result = await runSearchQuery({ query: "Bun" }, undefined, session());
+		expect(result.isError).toBe(true);
+		expect(result.details.error).toContain(label);
+		expect(result.details.error).toContain("Partial evidence is retained");
+		expect(result.details.response.sources).toHaveLength(1);
+	}
+});
+
+it("keeps explicit OpenAI output caps and omits unrequested tool caps", async () => {
+	const budgets: (number | undefined)[] = [];
+	using _hook = hookFetch((_url, init) => {
+		budgets.push(JSON.parse(String(init?.body)).max_output_tokens);
+		return Response.json(response());
+	});
+	const args = { query: "Bun release", max_tokens: 1600 };
+	for (const content of [
+		"Search for the current Bun release.",
+		"Search for the current Bun release with at most 1600 output tokens.",
+	]) {
+		const ctx = session();
+		ctx.getSessionManager = () =>
+			({
+				getBranch: () => [{ type: "message", message: { role: "user", content } }],
+			}) as unknown as ReturnType<NonNullable<ToolSession["getSessionManager"]>>;
+		const result = await new SearchTool(ctx).execute("tool-call", args);
+		if (!content.includes("tokens"))
+			expect(result.details?.response.parameterNotice).toContain("Ignored model-supplied max_tokens");
+	}
+	await runSearchQuery(args, undefined, session());
+	expect(budgets).toEqual([undefined, 1600, 1600]);
+});
+
 it("reports the exhausted Responses tool cap and retains only completed evidence", async () => {
 	let requests = 0;
 	let body: any;

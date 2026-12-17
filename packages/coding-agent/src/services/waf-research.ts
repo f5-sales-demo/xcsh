@@ -1,10 +1,19 @@
 import { mapWithConcurrencyLimit } from "../task/parallel";
 import type { SearchResponse } from "../web/search/types";
 import {
+	type CveCriteria,
+	cveCriteria,
+	describeCriteria,
+	includesWords,
+	structuredEvidence,
+	words,
+} from "./waf-cve-criteria";
+import {
 	array,
 	type CatalogSnapshot,
 	exactCve,
 	type JsonObject,
+	log4jFamily,
 	object,
 	publishedCna,
 	type Signature,
@@ -12,7 +21,8 @@ import {
 
 const keywordUrl = "https://search.cve.org/search";
 const searchLimit = 50;
-const verificationLimit = searchLimit;
+const verificationLimit = 8;
+const webLimit = 3;
 type KeywordPage = { records: unknown[]; total: number };
 type WebEvidence = Pick<SearchResponse, "sources" | "citations" | "answer"> & { partial?: boolean };
 interface ResearchSources {
@@ -20,6 +30,10 @@ interface ResearchSources {
 	web(query: string): Promise<WebEvidence>;
 	keyword(query: string): Promise<KeywordPage>;
 	record(id: string): Promise<unknown>;
+	nvd?(criteria: CveCriteria): Promise<{ records: Map<string, JsonObject>; total: number }>;
+	kev?(): Promise<Set<string>>;
+	advisory?(url: string): Promise<string>;
+	family?(query: string, signal?: AbortSignal): Promise<{ ids: Map<string, Set<string>>; notes: string[] }>;
 }
 
 export interface Association {
@@ -34,6 +48,8 @@ export interface Candidate {
 	reason: string;
 	links: string[];
 	associations: Association[];
+	findings?: string[];
+	matched?: boolean;
 }
 
 const apacheVdr = "https://logging.apache.org/cyclonedx/vdr.xml";
@@ -56,12 +72,7 @@ function log4jVdrIds(xml: string): string[] {
 	return ids;
 }
 
-export async function researchLog4j(
-	query: string,
-	catalogRead: Promise<CatalogSnapshot>,
-	record: ResearchSources["record"],
-	signal?: AbortSignal,
-) {
+async function readLog4jDisclosures(query: string, signal?: AbortSignal) {
 	const sources = /log4j\s*2$/i.test(query) ? [apacheVdr] : [apacheVdr, log4j1Security];
 	const readSource = async (url: string) => {
 		const timeout = AbortSignal.timeout(8000);
@@ -81,10 +92,7 @@ export async function researchLog4j(
 		if (!ids.length) throw Error("Apache advisory index returned no CVE entries");
 		return { url, ids };
 	};
-	const [catalogResult, indexes] = await Promise.all([
-		catalogRead.catch(() => undefined),
-		Promise.allSettled(sources.map(readSource)),
-	]);
+	const indexes = await Promise.allSettled(sources.map(readSource));
 	signal?.throwIfAborted();
 	const ids = new Map<string, Set<string>>();
 	const notes: string[] = [];
@@ -99,72 +107,7 @@ export async function researchLog4j(
 			ids.set(id, links);
 		}
 	}
-	const candidates = await exactCandidates(ids, catalogResult, record, signal);
-	const literal = catalogResult?.find(query.replace(/^Apache\s+/i, "").replace(/\s+2$/i, "2")) ?? [];
-	return { candidates, catalog: catalogResult, literal, notes, clarify: false };
-}
-
-export async function researchExactCves(
-	ids: string[],
-	catalogRead: Promise<CatalogSnapshot>,
-	record: ResearchSources["record"],
-	signal?: AbortSignal,
-) {
-	const catalog = await catalogRead.catch(() => undefined);
-	const candidates = await exactCandidates(new Map(ids.map(id => [id, new Set<string>()])), catalog, record, signal);
-	return { candidates, catalog, literal: [], notes: [], clarify: false };
-}
-
-async function exactCandidates(
-	ids: Map<string, Set<string>>,
-	catalog: CatalogSnapshot | undefined,
-	record: ResearchSources["record"],
-	signal?: AbortSignal,
-): Promise<Candidate[]> {
-	const { results } = await mapWithConcurrencyLimit(
-		[...ids],
-		6,
-		async ([id, links]): Promise<Candidate> => {
-			const explicit = catalog?.find(id) ?? [];
-			const associations: Association[] = explicit.map(signature => ({
-				signature,
-				basis: "Explicit CVE reference",
-			}));
-			const authority =
-				!links.size || (catalog && !explicit.length)
-					? publishedCna(await record(id).catch(() => undefined), id)
-					: undefined;
-			signal?.throwIfAborted();
-			if (catalog && !explicit.length) {
-				const advisoryUrls = new Set(
-					array(authority?.references)
-						.map(ref => f5Advisory(object(ref).url))
-						.filter(Boolean),
-				);
-				if (advisoryUrls.size) {
-					for (const signature of catalog.entries) {
-						const url = signature.references.map(f5Advisory).find(ref => ref && advisoryUrls.has(ref));
-						if (url) associations.push({ signature, basis: "F5 advisory", url });
-					}
-				}
-			}
-			return {
-				id,
-				published: Boolean(links.size || authority),
-				reason: links.size ? "Listed by Apache Log4j security advisories" : "Exact CVE requested",
-				links: [...links, `https://www.cve.org/CVERecord?id=${id}`],
-				associations,
-			};
-		},
-		signal,
-	);
-	signal?.throwIfAborted();
-	return results
-		.filter((candidate): candidate is Candidate => candidate !== undefined)
-		.sort(
-			(a, b) =>
-				Number(Boolean(b.associations.length)) - Number(Boolean(a.associations.length)) || a.id.localeCompare(b.id),
-		);
+	return { ids, notes };
 }
 
 export async function searchCveKeywords(query: string, signal?: AbortSignal): Promise<KeywordPage> {
@@ -204,122 +147,308 @@ function f5Advisory(raw: unknown): string | undefined {
 		["support.f5.com", "my.f5.com", "techdocs.f5.com"].includes(url.hostname) &&
 		/\/(?:article|solutions?|security-advisories)\/[^/]+/i.test(url.pathname)
 	)
-		return link.split(/[?#]/)[0];
+		return `https://${url.hostname}${url.pathname.replace(/\/$/, "")}`;
 }
 
 function cveIds(text: string): string[] {
 	return [...new Set(text.toUpperCase().match(/\bCVE-\d{4}-\d{4,}\b/g) ?? [])];
 }
 
-function words(text: string): string[] {
-	return text.toLowerCase().match(/[\p{L}\p{N}]+(?:[.][\p{L}\p{N}]+)*/gu) ?? [];
-}
-
-function containsTerms(terms: string[], value: unknown): boolean {
-	const tokens = words(String(value ?? ""));
-	return terms.length > 0 && terms.every(term => tokens.includes(term));
-}
-
 function productWords(name: string): string[] {
 	return words(name).flatMap(word => [word, word.replace(/(?<=\p{L})\d+$/u, "")]);
 }
 
-function listsAffectedVersion(raw: unknown, version: string): boolean {
+function listsAffectedVersion(raw: unknown, version: string, product: string): boolean {
 	const range = object(raw);
-	if (range.status !== "affected" || array(range.changes).length) return false;
-	if (range.version === version) return true;
-	if (range.versionType !== "semver" || !/^\d+\.\d+\.\d+$/.test(version)) return false;
-	const upper = range.lessThan ?? range.lessThanOrEqual;
+	let first = range.version;
+	if (typeof first !== "string") return false;
+	if (!range.lessThan && !range.lessThanOrEqual) {
+		const prefix = new RegExp(`^${RegExp.escape(product)}\\s+`, "i");
+		first = first.replace(prefix, "");
+		const versions = String(first).split(/\s+/);
+		return (
+			range.status === "affected" &&
+			versions.at(-1) === version &&
+			versions.slice(0, -1).every(part => version.startsWith(`${part}.`))
+		);
+	}
+	const numeric = (value: unknown) => {
+		if (typeof value !== "string" || !/^\d+(?:\.\d+){0,2}(?:\.\*)?$/.test(value)) return;
+		return [...value.replace(/\.\*$/, "").split("."), "0", "0"].slice(0, 3).join(".");
+	};
+	if (range.versionType !== "semver") return false;
+	const current = numeric(version);
+	const lower = numeric(first);
+	const upper = numeric(range.lessThan ?? range.lessThanOrEqual);
 	if (
-		typeof range.version !== "string" ||
-		!/^\d+(\.\d+){0,2}$/.test(range.version) ||
-		typeof upper !== "string" ||
-		!/^\d+\.\d+\.\d+$/.test(upper)
+		!current ||
+		!lower ||
+		!upper ||
+		!Bun.semver.satisfies(current, `>=${lower} ${range.lessThan ? "<" : "<="}${upper}`)
 	)
 		return false;
-	const lower = [...range.version.split("."), "0", "0"].slice(0, 3).join(".");
-	return Bun.semver.satisfies(version, `>=${lower} ${range.lessThan ? "<" : "<="}${upper}`);
+	let status = range.status;
+	let latest = lower;
+	for (const change of array(range.changes).map(object)) {
+		const at = numeric(change.at);
+		if (!at) return false;
+		if (Bun.semver.order(at, current) <= 0 && Bun.semver.order(at, latest) >= 0) {
+			latest = at;
+			status = change.status;
+		}
+	}
+	return status === "affected";
 }
 
-function recordEvidence(query: string, authority?: JsonObject) {
-	const terms = words(query);
+const aliases: Record<string, Record<string, string[]>> = {
+	php2shell: {
+		"CVE-2026-109618": [
+			"https://www.wiz.io/blog/php2shell-php-rce",
+			"https://github.com/php/php-src/security/advisories/GHSA-w8hw-w9fx-j79w",
+		],
+		"CVE-2026-109619": [
+			"https://www.wiz.io/blog/php2shell-php-rce",
+			"https://github.com/php/php-src/security/advisories/GHSA-6wmf-4rv5-p3rp",
+		],
+	},
+	log4shell: { "CVE-2021-44228": ["https://logging.apache.org/log4j/2.x/security.html#CVE-2021-44228"] },
+	react2shell: {
+		"CVE-2025-55182": [
+			"https://react.dev/blog/2025/12/03/critical-security-vulnerability-in-react-server-components",
+		],
+	},
+	regresshion: { "CVE-2024-6387": ["https://www.qualys.com/regresshion-cve-2024-6387/"] },
+	"xz utils backdoor": { "CVE-2024-3094": ["https://www.openwall.com/lists/oss-security/2024/03/29/4"] },
+};
+
+const securityPublishers = [
+	"cisa.gov",
+	"cert.org",
+	"cert.europa.eu",
+	"ncsc.gov.uk",
+	"jpcert.or.jp",
+	"redhat.com",
+	"microsoft.com",
+	"google.com",
+	"cloudflare.com",
+	"wiz.io",
+	"sophos.com",
+	"qualys.com",
+	"rapid7.com",
+	"tenable.com",
+	"trendmicro.com",
+	"paloaltonetworks.com",
+	"akamai.com",
+	"openwall.com",
+	"bleepingcomputer.com",
+];
+
+function webIdentity(description: string, refs: Set<string>, webLinks: Set<string>): string[] {
+	if (!description) return [];
+	const agreeing = [...webLinks].filter(link => refs.has(link));
+	if (agreeing.length) return agreeing;
+	const publishers = new Map<string, string>();
+	for (const link of webLinks) {
+		const host = new URL(link).hostname;
+		const publisher = securityPublishers.find(domain => host === domain || host.endsWith(`.${domain}`));
+		if (publisher) publishers.set(publisher, link);
+	}
+	return publishers.size >= 2 ? [...publishers.values()] : [];
+}
+
+export async function readF5Advisory(link: string, signal?: AbortSignal): Promise<string> {
+	if (f5Advisory(link) !== link) throw Error("Expected a verified F5 advisory URL");
+	const timeout = AbortSignal.timeout(5000);
+	const response = await fetch(link, {
+		redirect: "error",
+		signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
+	});
+	if (!response.ok || !response.body) throw Error("F5 advisory unavailable");
+	const reader = response.body.getReader();
+	let size = 0;
+	const decoder = new TextDecoder();
+	let text = "";
+	try {
+		for (;;) {
+			const chunk = await reader.read();
+			if (chunk.done) break;
+			size += chunk.value.byteLength;
+			if (size > 512 * 1024) throw Error("F5 advisory exceeds its size limit");
+			text += decoder.decode(chunk.value, { stream: true });
+		}
+		text += decoder.decode();
+	} finally {
+		await reader.cancel();
+	}
+	return text
+		.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+		.replace(/<[^>]*>/g, " ")
+		.replace(/\s+/g, " ");
+}
+
+function advisoryMapsSignature(text: string, id: string, signature: string, linked: boolean): boolean {
+	const ids = cveIds(text);
+	if (!ids.includes(id)) return false;
+	if (ids.length === 1 && (linked || new RegExp(`\\b${signature}\\b`).test(text))) return true;
+	return text
+		.split(/[.!?]/)
+		.some(
+			sentence =>
+				cveIds(sentence).length === 1 &&
+				cveIds(sentence)[0] === id &&
+				new RegExp(`\\b${signature}\\b`).test(sentence),
+		);
+}
+
+function recordEvidence(criteria: CveCriteria, authority?: JsonObject, record?: unknown) {
 	const title = String(authority?.title ?? "");
 	const descriptions = array(authority?.descriptions)
 		.map(d => String(object(d).value ?? ""))
 		.join(" ");
-	const alias = new RegExp(
-		`\\b(?:known as|called|nicknamed|dubbed|aka)\\s+["'“]?${RegExp.escape(query)}(?![\\w-])`,
-		"iu",
+	const { term, products, versions } = criteria;
+	const terms = words(term);
+	const alias =
+		term && new RegExp(`\\b(?:known as|called|nicknamed|dubbed|aka)\\s+["'“]?${RegExp.escape(term)}(?![\\w-])`, "iu");
+	const named = Boolean(
+		alias &&
+			(alias.test(`${title} ${descriptions}`) ||
+				array(authority?.references).some(ref => alias.test(String(object(ref).name ?? "")))),
 	);
-	if (
-		alias.test(`${title} ${descriptions}`) ||
-		array(authority?.references).some(r => alias.test(String(object(r).name ?? "")))
-	)
-		return { score: 90, reason: `CVE record names “${query}”` };
-	const version = terms.find(v => /^\d+(?:\.\d+)+$/.test(v));
+	const published = new Date(String(object(object(record).cveMetadata).datePublished ?? ""));
+	const publicationTerms = Number.isNaN(published.getTime())
+		? ""
+		: published.toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+	const text = `${title} ${descriptions} ${publicationTerms}`;
+	let score = named ? 90 : includesWords(text, terms) ? 40 : 0;
+	let reason = named ? `CVE record names “${term}”` : score ? "CVE description matches the search terms" : "";
+	const matchedVersions = new Set<string>();
+	const matchedProducts: string[] = [];
+	const unresolved: string[] = [];
 	for (const raw of array(authority?.affected)) {
 		const affected = object(raw);
 		const product = String(affected.product ?? "");
 		if (!product || /^(?:n\/a|unknown|unspecified)$/i.test(product)) continue;
-		const productTerms = productWords(`${affected.vendor ?? ""} ${product}`);
-		const productTokens = productWords(product);
-		const named = terms.filter(t => t !== version && t !== "version");
-		const match =
-			named.some(t => productTokens.includes(t)) &&
-			(named.every(t => productTerms.includes(t)) || words(product).every(t => terms.includes(t)));
-		if (!match) continue;
-		if (version && array(affected.versions).some(raw => listsAffectedVersion(raw, version)))
-			return { score: 80, reason: `Affected product ${product} includes version ${version}` };
-		if (terms.every(t => productTerms.includes(t))) return { score: 55, reason: `Affected product: ${product}` };
-		if (containsTerms(terms, `${title} ${descriptions}`))
-			return { score: 50, reason: `Affected product: ${product}; description matches the search terms` };
+		const fields = {
+			vendor: affected.vendor,
+			product,
+			component: [
+				...array(affected.modules),
+				...array(affected.programFiles),
+				...array(affected.programRoutines).map(r => object(r).name),
+			].join(" "),
+		};
+		if (
+			!Object.entries(products).every(([key, value]) =>
+				includesWords(fields[key as keyof typeof fields], words(value)),
+			)
+		)
+			continue;
+		const tokens = productWords(`${fields.vendor ?? ""} ${product}`);
+		const productMentioned = productWords(product).some(token => terms.includes(token));
+		const confirmed =
+			Object.keys(products).length > 0 ||
+			(productMentioned && terms.every(token => tokens.includes(token) || words(text).includes(token)));
+		if (!confirmed) continue;
+		matchedProducts.push(product);
+		for (const version of versions)
+			if (array(affected.versions).some(raw => listsAffectedVersion(raw, version, product)))
+				matchedVersions.add(version);
 	}
-	if (containsTerms(terms, title)) return { score: 45, reason: `CVE title: ${title}` };
-	if (containsTerms(terms, descriptions)) return { score: 35, reason: "CVE description contains the search terms" };
-	return { score: 0, reason: "" };
+	if (Object.keys(products).length && !matchedProducts.length)
+		unresolved.push("affected vendor, product or component");
+	if (matchedProducts.length) {
+		score = Math.max(score, matchedVersions.size ? 80 : 55);
+		if (!named) reason = `Affected product: ${[...new Set(matchedProducts)].join(", ")}`;
+		if (matchedVersions.size) reason += ` includes version ${[...matchedVersions].join(", ")}`;
+	}
+	if (versions.length && !matchedVersions.size) unresolved.push("affected version");
+	const onlyAffected =
+		/\bonly affects [a-z][a-z0-9 ._-]{0,70}?\b(\d+\.\d+\.\d+)(?=\s+and not\b|[.!?](?:\s|$)|$)/i.exec(
+			descriptions,
+		)?.[1];
+	const verifiedExclusive = onlyAffected && matchedVersions.has(onlyAffected);
+	const findings = versions.map(version => {
+		if (matchedVersions.has(version)) return `Version ${version}: affected (CVE Program)`;
+		if (verifiedExclusive)
+			return `Version ${version}: outside the sole affected version ${onlyAffected} (CVE Program)`;
+		return `Version ${version}: affected status unverified`;
+	});
+	return { score, reason, findings, unresolved };
 }
 
 interface Lead {
 	id: string;
-	authority?: JsonObject;
-	keyword?: boolean;
+	keywordRecord?: unknown;
 	catalog?: boolean;
-	knownExploited?: boolean;
+	index?: boolean;
 	web?: boolean;
-	links: Set<string>;
-	advised: Map<string, string>;
+	advisories: Set<string>;
+	aliasLinks: Set<string>;
 }
 
 export async function researchSignatures(query: string, sources: ResearchSources, signal?: AbortSignal) {
-	const [catalogRead, webRead, keywords] = await Promise.allSettled([
-		sources.catalog,
-		sources.web(query),
-		sources.keyword(query),
+	const criteria = cveCriteria(query);
+	const exact = criteria.ids.length > 0;
+	const family = log4jFamily.test(criteria.term);
+	const aliasTerms = criteria.term.split(/\s+or\s+/i);
+	const discoveries = aliasTerms.map(
+		term => aliases[term.toLowerCase().replace(/^(?:the |apache (?=log4shell))/, "")],
+	);
+	const simpleTerm = [criteria.term, ...Object.values(criteria.products)].filter(Boolean).join(" ");
+	const keyword = simpleTerm || criteria.advisories.join(" ");
+	const webQueries = [
+		...aliasTerms.filter(Boolean).map(term => (term === criteria.term ? query : term)),
+		...(!aliasTerms.some(Boolean) && !exact ? [query] : []),
+	]
+		.filter(Boolean)
+		.slice(0, webLimit);
+	const nvdNeeded = Boolean(
+		criteria.cvss ||
+			criteria.cwe ||
+			criteria.published ||
+			criteria.kev ||
+			criteria.advisories.length ||
+			criteria.versions.length ||
+			Object.keys(criteria.products).length,
+	);
+	const settle = <T>(promise: Promise<T>) => Promise.allSettled([promise]).then(([result]) => result!);
+	const [catalogRead, webReads, keywordRead, familyRead, nvdRead, kevRead] = await Promise.all([
+		settle(sources.catalog),
+		Promise.allSettled(webQueries.map(term => sources.web(term))),
+		keyword && !exact && !family ? settle(sources.keyword(query)) : undefined,
+		family ? settle((sources.family ?? readLog4jDisclosures)(criteria.term, signal)) : undefined,
+		nvdNeeded && sources.nvd ? settle(sources.nvd(criteria)) : undefined,
+		criteria.kev && sources.kev ? settle(sources.kev()) : undefined,
 	]);
 	signal?.throwIfAborted();
 	const catalog = catalogRead.status === "fulfilled" ? catalogRead.value : undefined;
+	const nvd = nvdRead?.status === "fulfilled" ? nvdRead.value : undefined;
+	const kev = kevRead?.status === "fulfilled" ? kevRead.value : undefined;
 	const notes: string[] = [];
-	const terms = words(query);
-	const literal = catalog?.find(query) ?? [];
 	const leads = new Map<string, Lead>();
-	const exact = exactCve.test(query);
 	const lead = (id: string) => {
 		const key = id.toUpperCase();
-		if (!exactCve.test(key) || (exact && key !== query.toUpperCase())) return;
+		if (!exactCve.test(key) || (exact && !criteria.ids.includes(key))) return;
 		let item = leads.get(key);
 		if (!item) {
-			item = { id: key, links: new Set(), advised: new Map() };
+			item = { id: key, advisories: new Set(), aliasLinks: new Set() };
 			leads.set(key, item);
 		}
 		return item;
 	};
-	if (exact) lead(query);
-	const catalogText = exact
-		? []
-		: (catalog?.entries.filter(s => containsTerms(terms, [s.name, s.description ?? "", ...s.systems].join(" "))) ??
-			[]);
-	for (const s of new Set([...literal, ...catalogText])) {
-		for (const id of catalog?.signatureCves.get(s.id) ?? []) {
+	for (const id of criteria.ids) lead(id);
+	const literal = exact ? [] : (catalog?.find(query) ?? []);
+	const catalogText =
+		exact || !keyword
+			? []
+			: (catalog?.entries.filter(signature =>
+					includesWords(
+						[signature.name, signature.description, signature.attack_type, ...signature.systems].join(" "),
+						words(keyword),
+					),
+				) ?? []);
+	for (const signature of new Set([...literal, ...catalogText])) {
+		for (const id of catalog?.signatureCves.get(signature.id) ?? []) {
 			const item = lead(id);
 			if (item) item.catalog = true;
 		}
@@ -327,167 +456,227 @@ export async function researchSignatures(query: string, sources: ResearchSources
 	notes.push(
 		catalog
 			? `F5 catalog ${catalog.version}: ${literal.length} literal matches`
-			: "F5 catalog unavailable; signature counts unknown.",
+			: "F5 catalog unavailable. Signature associations are unknown.",
 	);
-	if (keywords.status === "fulfilled") {
-		let page = keywords.value;
-		const product = query.replace(/\s+(?:version\s+)?v?\d+(?:\.\d+)+$/i, "").trim();
-		if (!page.total && product && product !== query) {
-			notes.push(`CVE Program: 0 keyword results for ${query}; also searched ${product}.`);
-			try {
-				page = await sources.keyword(product);
-			} catch {
-				signal?.throwIfAborted();
-				notes.push("Product keyword search unavailable.");
-			}
+	for (const discovery of discoveries) for (const id of Object.keys(discovery ?? {})) lead(id);
+	if (familyRead?.status === "fulfilled") {
+		notes.push(...familyRead.value.notes);
+		for (const [id, links] of familyRead.value.ids) {
+			const item = lead(id);
+			if (!item) continue;
+			item.index = true;
+			for (const link of links) item.aliasLinks.add(link);
 		}
-		const { records, total } = page;
-		notes.push(
-			`CVE Program: ${total} keyword results${total > records.length ? ` (searched first ${records.length})` : ""}`,
-		);
-		for (const record of records) {
+	} else if (family) notes.push("Apache family disclosure unavailable. Family results are incomplete.");
+	if (nvd) {
+		for (const id of nvd.records.keys()) lead(id);
+		notes.push(`NVD: ${nvd.total} results`);
+		if (nvd.total > nvd.records.size)
+			notes.push(`NVD returned the first ${nvd.records.size} of ${nvd.total} results.`);
+	} else if (nvdNeeded) notes.push("NVD unavailable. Some criteria may be unresolved.");
+	if (criteria.kev && !kev) notes.push("CISA KEV unavailable. Membership could not be verified.");
+
+	let page = keywordRead?.status === "fulfilled" ? keywordRead.value : undefined;
+	if (page && !page.total && keyword !== query) {
+		notes.push(`CVE Program: 0 keyword results for ${query}; also searched ${keyword}.`);
+		page = await sources.keyword(keyword).catch(() => undefined);
+	}
+	if (page) {
+		notes.push(`CVE Program: ${page.total} keyword results`);
+		if (page.total > page.records.length)
+			notes.push(`CVE Program returned the first ${page.records.length} of ${page.total} results.`);
+		for (const record of page.records) {
 			const id = object(object(record).cveMetadata).cveId;
 			const item = typeof id === "string" && lead(id);
-			if (item) {
-				item.keyword = true;
-				item.authority = publishedCna(record, item.id);
-				item.knownExploited = array(object(object(record).containers).adp).some(adp =>
-					array(object(adp).metrics).some(metric => object(object(metric).other).type === "kev"),
-				);
-			}
+			if (item) item.keywordRecord = record;
 		}
-	} else notes.push("CVE Program keyword search unavailable.");
-	if (webRead.status === "fulfilled") {
-		const web = webRead.value;
-		const evidence = [...web.sources, ...(web.citations ?? []).map(c => ({ ...c, snippet: c.citedText }))];
+	} else if (keywordRead) notes.push("CVE Program keyword search unavailable.");
+
+	const webLinks = new Set<string>();
+	for (const [index, result] of webReads.entries()) {
+		if (result.status === "rejected") {
+			const reason = String(result.reason);
+			const status = /(?:HTTP |rejected the request \()(4\d\d|5\d\d)\b/i.exec(reason)?.[1];
+			notes.push(
+				/disabled/i.test(reason)
+					? "Configured web search unavailable (disabled)."
+					: status
+						? `Configured web search failed (HTTP ${status}).`
+						: "Configured web search unavailable.",
+			);
+
+			continue;
+		}
+		const web = result.value;
 		if (web.partial) notes.push("Configured web search returned partial evidence.");
 		notes.push(`Configured web search: ${web.sources.length} sources, ${web.citations?.length ?? 0} citations`);
-		for (const s of [...evidence, { title: web.answer ?? "", url: "", snippet: "" }]) {
-			const ids = cveIds(`${s.title} ${s.snippet ?? ""} ${s.url}`);
-			for (const id of ids) {
-				const item = lead(id);
-				if (!item) continue;
-				item.web = true;
-				const link = publicLink(s.url);
-				if (link) item.links.add(link);
+		const alias = aliasTerms[index] ?? criteria.term;
+		for (const item of [...web.sources, ...(web.citations ?? []).map(c => ({ ...c, snippet: c.citedText }))]) {
+			const link = publicLink(item.url);
+			if (!link) continue;
+			webLinks.add(link);
+			const text = `${item.title} ${item.snippet ?? ""}`;
+			for (const id of cveIds(`${text} ${link}`)) {
+				const entry = lead(id);
+				if (!entry) continue;
+				entry.web = true;
 				const advisory = f5Advisory(link);
-				if (advisory && ids.length === 1) {
-					const cited = `${s.title} ${s.snippet ?? ""}`;
-					for (const entry of cited.matchAll(
-						/\bsignature(?:\s+IDs?)?s?\s*[:#(]?\s*(\d{9}(?:(?:\s*[,/]\s*|\s+and\s+)\d{9})*)/gi,
-					))
-						for (const signatureId of entry[1]!.match(/\d{9}/g) ?? []) item.advised.set(signatureId, advisory);
-				}
+				if (advisory) entry.advisories.add(advisory);
+				if (!family && includesWords(text, words(alias))) entry.aliasLinks.add(link);
 			}
 		}
-	} else
-		notes.push(
-			/disabled/i.test(String(webRead.reason))
-				? "Configured web search unavailable (disabled)."
-				: "Configured web search unavailable.",
+		for (const id of cveIds(web.answer ?? "")) {
+			const item = lead(id);
+			if (item) item.web = true;
+		}
+	}
+
+	const aliasDisclosures = (id: string) => discoveries.flatMap(entry => entry?.[id] ?? []);
+	const citedAlias = (item: Lead) => item.index || aliasDisclosures(item.id).length > 0;
+	const rank = new Map<string, number>();
+	for (const item of leads.values()) {
+		const metadata = nvd?.records.get(item.id);
+		const record = item.keywordRecord;
+		const structured = structuredEvidence(item.id, criteria, record, metadata, kev);
+		rank.set(
+			item.id,
+			(citedAlias(item) ? 300 : 0) +
+				recordEvidence(criteria, publishedCna(record, item.id), record).score +
+				structured.findings.length * 15 +
+				(metadata ? 30 : 0) +
+				(item.catalog ? 20 : 0) +
+				(item.web ? 10 : 0),
 		);
-	// Product and advisory evidence identifies the vulnerability. Prefer a catalog mapping among comparable candidates.
-	const rank = (item: Lead, authority = item.authority) =>
-		recordEvidence(query, authority).score +
-		(catalog?.byCve.has(item.id) ? 20 : 0) +
-		(item.web ? 12 : 0) +
-		(item.knownExploited ? 5 : 0) +
-		(item.catalog && !authority ? 15 : 0);
-	const ranked = [...leads.values()]
-		.map(item => ({ item, score: rank(item) }))
-		.sort((a, b) => b.score - a.score || a.item.id.localeCompare(b.item.id));
-	if (ranked.length > verificationLimit)
-		notes.push(`Checked publication for the leading ${verificationLimit} of ${ranked.length} candidate IDs.`);
+	}
+	const ranked = [...leads.values()].sort((a, b) => rank.get(b.id)! - rank.get(a.id)!);
+	const limit = exact ? ranked.length : verificationLimit;
+	if (ranked.length > limit)
+		notes.push(`Discovery capped at ${limit} of ${ranked.length} candidate IDs. Results are partial.`);
+	const advisoryReads = new Map<string, Promise<string>>();
 	const { results } = await mapWithConcurrencyLimit(
-		ranked.slice(0, verificationLimit),
+		ranked.slice(0, limit),
 		4,
-		async ({ item }) => {
-			let authority: JsonObject | undefined;
-			let verificationFailed = false;
+		async item => {
+			let record: unknown;
 			try {
-				const record = await sources.record(item.id);
-				authority = publishedCna(record, item.id);
-				if (!authority) return;
+				record = await sources.record(item.id);
 			} catch {
 				signal?.throwIfAborted();
-				verificationFailed = true;
 			}
-			const evidence = recordEvidence(query, authority ?? item.authority);
+			const authority = publishedCna(record, item.id);
+			const evidence = recordEvidence(criteria, authority, record);
+			const structured = structuredEvidence(item.id, criteria, record, nvd?.records.get(item.id), kev);
 			const refs = array(authority?.references).map(object);
-			const advisoryUrls = new Set(refs.map(r => f5Advisory(r.url)).filter((v): v is string => !!v));
-			const links = new Set([`https://www.cve.org/CVERecord?id=${item.id}`, ...item.links]);
+			const refUrls = new Set(refs.map(ref => publicLink(ref.url)).filter((url): url is string => Boolean(url)));
+			const confirmedLinks = item.index
+				? [...item.aliasLinks]
+				: [...new Set([...aliasDisclosures(item.id), ...webIdentity(criteria.term, refUrls, item.aliasLinks)])];
+			const identityConfirmed = Boolean(
+				exact || confirmedLinks.length || evidence.score || item.catalog || !criteria.term,
+			);
+			const unresolved = [...new Set([...structured.unresolved, ...evidence.unresolved])];
+			const matched = Boolean(authority && identityConfirmed && !unresolved.length);
+			const links = new Set([`https://www.cve.org/CVERecord?id=${item.id}`, ...confirmedLinks, ...structured.links]);
+			const advisoryUrls = new Set([...refUrls].map(f5Advisory).filter((url): url is string => Boolean(url)));
 			for (const ref of refs) {
-				const url = publicLink(ref.url);
-				if (url && (array(ref.tags).includes("vendor-advisory") || advisoryUrls.has(url))) links.add(url);
+				const link = publicLink(ref.url);
+				if (link && (array(ref.tags).includes("vendor-advisory") || advisoryUrls.has(link))) links.add(link);
 			}
+			const associations: Association[] = [];
 			const explicit = catalog?.find(item.id) ?? [];
-			const associations: Association[] = explicit.map(signature => ({
-				signature,
-				basis: "Explicit CVE reference",
-			}));
-			const linked = new Set(explicit.map(s => s.id));
-			for (const [id, url] of item.advised) {
-				const signature = catalog?.byId.get(id);
-				if (signature && !linked.has(id)) {
-					associations.push({ signature, basis: "F5 advisory", url });
-					linked.add(id);
-				}
-			}
-			if (advisoryUrls.size)
-				for (const signature of catalog?.entries ?? []) {
-					if (linked.has(signature.id)) continue;
-					const url = signature.references.map(f5Advisory).find(url => url && advisoryUrls.has(url));
-					if (url) {
-						associations.push({ signature, basis: "F5 advisory", url });
-						linked.add(signature.id);
+			for (const signature of explicit) associations.push({ signature, basis: "Explicit CVE reference" });
+			if (catalog && authority && sources.advisory) {
+				for (const url of [...new Set([...advisoryUrls, ...item.advisories])].slice(0, 3)) {
+					if (!advisoryReads.has(url) && advisoryReads.size < verificationLimit)
+						advisoryReads.set(
+							url,
+							sources.advisory(url).catch(() => ""),
+						);
+					const text = await advisoryReads.get(url);
+					if (!text || !cveIds(text).includes(item.id)) continue;
+					const candidates = new Set([
+						...catalog.entries.filter(signature => signature.references.some(ref => f5Advisory(ref) === url)),
+						...[...text.matchAll(/\b\d{9}\b/g)]
+							.map(match => catalog.byId.get(match[0]))
+							.filter((s): s is Signature => Boolean(s)),
+					]);
+					for (const signature of candidates) {
+						if (associations.some(entry => entry.signature.id === signature.id)) continue;
+						const linked = signature.references.some(ref => f5Advisory(ref) === url);
+						if (advisoryMapsSignature(text, item.id, signature.id, linked)) {
+							associations.push({ signature, basis: "F5 advisory", url });
+							links.add(url);
+						}
 					}
 				}
+			}
 			for (const signature of catalogText) {
-				if (!linked.has(signature.id) && !catalog?.signatureCves.get(signature.id)?.length)
+				if (
+					!catalog?.signatureCves.get(signature.id)?.length &&
+					!associations.some(entry => entry.signature.id === signature.id)
+				)
 					associations.push({ signature, basis: "Catalog text" });
 			}
-			const reason =
-				evidence.reason ||
-				(item.catalog
-					? "Matching F5 catalog record references this CVE"
-					: item.web
-						? "Configured web search returned this CVE"
-						: item.keyword
-							? "CVE Program keyword match"
-							: "Requested CVE");
+			const reason = item.index
+				? "Listed by Apache Log4j security advisories"
+				: confirmedLinks.length
+					? "Alias identified by public disclosure"
+					: evidence.reason ||
+						(exact
+							? "Exact CVE requested"
+							: item.catalog
+								? "Matching F5 catalog record references this CVE"
+								: item.web
+									? "Configured web search returned this CVE (identity unverified)"
+									: "Public CVE search lead");
+			const findings = [
+				...evidence.findings,
+				...structured.findings,
+				...unresolved.map(criterion => `Criterion unresolved: ${criterion}`),
+			];
 			return {
 				candidate: {
 					id: item.id,
-					published: !verificationFailed,
+					published: Boolean(authority),
 					reason,
 					links: [...links],
 					associations,
+					findings,
+					matched,
 				} satisfies Candidate,
-				score: rank(item, authority),
+				score: Number(matched) * 1000 + rank.get(item.id)! + evidence.score + Number(explicit.length > 0),
 			};
 		},
 		signal,
 	);
 	signal?.throwIfAborted();
-	if (results.some(r => r === undefined))
-		notes.push("CVE Services did not confirm publication for one or more proposed IDs.");
+	if (results.some(result => !result?.candidate.published))
+		notes.push("CVE Services did not confirm publication for one or more candidate IDs.");
 	const candidates = results
-		.filter(r => r !== undefined)
+		.filter(result => result !== undefined)
 		.sort((a, b) => b.score - a.score || a.candidate.id.localeCompare(b.candidate.id))
-		.map(r => r.candidate);
-	if (!candidates.length && webRead.status === "fulfilled") {
-		const links = [...webRead.value.sources, ...(webRead.value.citations ?? [])]
-			.map(source => publicLink(source.url))
-			.filter(Boolean);
-		if (links.length) notes.push(`Web sources: ${[...new Set(links)].slice(0, 3).join(" ")}`);
-	}
-	if (candidates.some(c => !c.published))
-		notes.push("CVE Services unavailable for some candidates; publication unverified.");
+		.map(result => result.candidate);
+	const matched = candidates.filter(c => c.matched);
+	if (!matched.length && !exact && webLinks.size) notes.push(`Web sources: ${[...webLinks].slice(0, 3).join(" ")}`);
+	if (candidates.some(c => c.findings.some(finding => finding.startsWith("Criterion unresolved"))))
+		notes.push("Some candidates lack evidence for all requested criteria.");
+	if (aliasTerms.filter(Boolean).length > webLimit)
+		notes.push(`Web discovery capped at ${webLimit} queries. Results are partial.`);
+	if (criteria.unresolved.length) notes.push(`Unresolved criteria: ${criteria.unresolved.join(", ")}.`);
+	const structuredList = nvdNeeded || criteria.versions.length || Boolean(criteria.term.includes(" "));
+	const knownFamily = family || (discoveries.every(Boolean) && discoveries.length > 0);
 	const clarify =
 		!exact &&
-		(!candidates.length ||
-			candidates.length > 1 ||
-			!candidates[0]?.published ||
-			!candidates[0].reason.startsWith("CVE record names"));
-	return { candidates, literal, notes, catalog, clarify };
+		!knownFamily &&
+		!structuredList &&
+		(matched.length > 1 || (matched.length === 0 && candidates.some(candidate => candidate.published)));
+	return {
+		candidates,
+		literal,
+		notes: [...new Set(notes)],
+		catalog,
+		clarify,
+		criteria: describeCriteria(criteria),
+		family,
+	};
 }

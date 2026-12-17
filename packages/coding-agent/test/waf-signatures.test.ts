@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { Container, setTerminalHyperlinks, TERMINAL, type TUI, visibleWidth } from "@f5-sales-demo/pi-tui";
+import { TempDir } from "@f5-sales-demo/pi-utils";
 import { PluginViewComponent } from "../src/modes/components/plugin-view";
 import { ToolExecutionComponent } from "../src/modes/components/tool-execution";
 import { initTheme, theme } from "../src/modes/theme/theme";
@@ -8,6 +9,8 @@ import { UiHelpers } from "../src/modes/utils/ui-helpers";
 import { assessApplications, policySettings } from "../src/services/waf-coverage";
 import { researchSignatures } from "../src/services/waf-research";
 import { parseSignatureCommand, parseSignatureIntent, SignatureCatalog } from "../src/services/waf-signatures";
+import { SessionManager } from "../src/session/session-manager";
+import { runSignatureCommand } from "../src/slash-commands/signatures";
 import { type SignatureReport, signatureView } from "../src/tools/waf-signatures";
 import { xcshApiToolRenderer } from "../src/tools/xcsh-api-renderer";
 
@@ -763,4 +766,48 @@ test("inherited service policies and shared legacy rule reads preserve uncertain
 	const result = await assessApplications("demo", [first], async path => fixtures[path]);
 	expect(result.rows[0]?.status).toBe("Unknown");
 	expect(result.rows[0]?.evidence.join(" ")).toContain("Service policy policy");
+});
+
+test("persist and restore a completed WAF report before the first assistant turn", async () => {
+	using workspace = TempDir.createSync("xcsh-waf-resume-");
+	const manager = SessionManager.create(workspace.path(), workspace.path());
+	const report: SignatureReport = { summary: "Published CVE record", notes: [], signatures: [], show: false };
+	const errors: string[] = [];
+	try {
+		const ctx = {
+			settings: { get: () => undefined },
+			session: {
+				sessionId: manager.getSessionId(),
+				sessionManager: manager,
+				getActiveToolNames: () => ["waf_signatures"],
+				getToolByName: () => ({
+					execute: async () => ({ content: [{ type: "text", text: report.summary }], details: report }),
+				}),
+				sendCustomMessage: async (message: {
+					customType: string;
+					content: string;
+					display: boolean;
+					details: SignatureReport;
+				}) =>
+					manager.appendCustomMessageEntry(message.customType, message.content, message.display, message.details),
+			},
+			editor: { addToHistory() {}, setText() {} },
+			rebuildChatFromMessages() {},
+			showError: (message: string) => errors.push(message),
+		} as unknown as InteractiveModeContext;
+		await runSignatureCommand(ctx, "Which CVEs are called ExampleShell?", { query: "ExampleShell", nickname: true });
+		expect(errors).toEqual([]);
+		const restored = await SessionManager.open(manager.getSessionFile()!);
+		try {
+			expect(restored.getBranch().at(-1)).toMatchObject({
+				type: "custom_message",
+				customType: "WAF signatures",
+				details: report,
+			});
+		} finally {
+			await restored.close();
+		}
+	} finally {
+		await manager.close();
+	}
 });
