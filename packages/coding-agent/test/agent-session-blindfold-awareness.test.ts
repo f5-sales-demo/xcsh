@@ -30,6 +30,7 @@ async function create(available = true, active = false) {
 			}) satisfies AgentTool,
 	);
 	const requests: Message[][] = [];
+	const apiPreflights: string[] = [];
 	const agent = new Agent({
 		getApiKey: () => "synthetic-key",
 		initialState: { model, systemPrompt: "Test", tools: tools.filter(t => active || t.name !== "xcsh_blindfold") },
@@ -64,11 +65,14 @@ async function create(available = true, active = false) {
 		settings: Settings.isolated({ "compaction.enabled": false }),
 		modelRegistry: new ModelRegistry(auth),
 		toolRegistry: new Map(tools.map(t => [t.name, t])),
-		apiCatalogPreflight: async () => null,
+		apiCatalogPreflight: async text => {
+			apiPreflights.push(text);
+			return null;
+		},
 		terraformPreflight: async () => null,
 	});
 	cleanup.push(() => session.dispose());
-	return { session, requests };
+	return { session, requests, apiPreflights };
 }
 function hints(messages: Message[]) {
 	return messages.filter(m => JSON.stringify(m).includes("Native Blindfold capability"));
@@ -152,4 +156,19 @@ describe("shared runtime Blindfold awareness", () => {
 		await session.prompt("Explain blindfold");
 		expect(hints(requests.at(-1)!)).toHaveLength(1);
 	});
+});
+
+it("prioritizes available native Blindfold over generic API preflight", async () => {
+	const { session, apiPreflights } = await create();
+	await session.prompt("Create a self-signed TLS certificate in F5 Distributed Cloud");
+	await session.prompt("Now inspect it");
+	await session.prompt("Now delete it");
+	expect(apiPreflights).toEqual([]);
+	await session.prompt("Rotate my managed certificate");
+	await session.prompt("Configure the load balancer");
+	expect(apiPreflights).toEqual(["Rotate my managed certificate", "Configure the load balancer"]);
+
+	const restricted = await create(false);
+	await restricted.session.prompt("Create a self-signed TLS certificate in F5 Distributed Cloud");
+	expect(restricted.apiPreflights).toHaveLength(1);
 });

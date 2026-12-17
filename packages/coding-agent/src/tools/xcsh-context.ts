@@ -15,7 +15,12 @@ import type { ToolSession } from "./index";
 
 const schema = Type.Object(
 	{
-		action: Type.Union([Type.Literal("list"), Type.Literal("status"), Type.Literal("activate")]),
+		action: Type.Union([
+			Type.Literal("list"),
+			Type.Literal("status"),
+			Type.Literal("activate"),
+			Type.Literal("validate"),
+		]),
 		selector: Type.Optional(Type.String({ minLength: 1, maxLength: 8192 })),
 		source: Type.Optional(Type.Union([Type.Literal("local"), Type.Literal("global")])),
 	},
@@ -39,9 +44,11 @@ export class XcshContextTool implements AgentTool<typeof schema> {
 		_onUpdate?: AgentToolUpdateCallback,
 		context?: AgentToolContext,
 	): Promise<AgentToolResult<unknown>> {
-		if (!Value.Check(schema, args) || (args.action === "activate" && !args.selector)) {
-			throw new Error("Invalid context operation; activation requires a saved context selector");
-		}
+		if (!Value.Check(schema, args)) throw new Error("Invalid context operation");
+		if ((args.action === "activate" || args.action === "validate") && !args.selector)
+			throw new Error("Context activation and validation require a saved context selector");
+		if (args.action === "validate" && !args.source)
+			throw new Error("Context validation requires the exact saved selector and source");
 		const guard = () => {
 			if (signal?.aborted) throw new Error("Context selection cancelled");
 			if (this.session.getPlanModeState?.()?.enabled) throw new Error("Plan mode: context selection cannot change");
@@ -53,6 +60,10 @@ export class XcshContextTool implements AgentTool<typeof schema> {
 				: ContextService.initialized
 					? ContextService.instance
 					: ContextService.init(getXCSHConfigDir());
+			if (args.action === "validate") {
+				const scope = await service.validateSavedContext(args.selector!, args.source!, this.session.cwd, signal);
+				return { content: [{ type: "text", text: JSON.stringify(scope) }], details: scope };
+			}
 			if (args.action === "list") {
 				const contexts = (await service.listChoices(this.session.cwd)).flatMap(({ context: value, target }) =>
 					value

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { evaluateToolCall } from "../src/sandbox/enforce";
+import { captureContextExecution, runWithContextExecution } from "../src/services/context-execution";
 import { ContextService } from "../src/services/xcsh-context";
 import { XcshBlindfoldTool } from "../src/tools/xcsh-blindfold";
 
@@ -70,6 +71,26 @@ describe("Blindfold assistant boundary", () => {
 		expect(JSON.stringify(result)).not.toContain(artifact.trim());
 		expect(JSON.stringify(result)).not.toContain("synthetic-private-marker");
 		expect(result.details).toMatchObject({ materialSource: "supplied" });
+		writeFileSync(join(root, "cert.pem"), Buffer.from(fixture["rsa.pem"], "base64"));
+		writeFileSync(join(root, "key.pem"), Buffer.from(fixture["rsa-key.pem"], "base64"), { mode: 0o600 });
+		const prepared = await adapter.execute("offline certificate", {
+			operation: "certificate",
+			cert: "cert.pem",
+			key: "key.pem",
+			name: "example",
+			namespace: "example-ns",
+			publicKey: "pub",
+			policyDocument: "policy",
+			outputFile: "certificate.json",
+		});
+		const manifest = JSON.parse(readFileSync(join(root, "certificate.json"), "utf8"));
+		expect(manifest.metadata).toMatchObject({ name: "example", namespace: "example-ns" });
+		expect(prepared.details).toMatchObject({
+			status: "prepared",
+			materialSource: "supplied",
+			fingerprint: expect.any(String),
+		});
+		expect(JSON.stringify(prepared)).not.toContain(manifest.spec.private_key.blindfold_secret_info.location);
 	});
 	test("preparation requires a retained output path", async () => {
 		await expect(tool().execute("call", { operation: "encrypt", input: "input" })).rejects.toThrow(
@@ -125,8 +146,14 @@ describe("Blindfold assistant boundary", () => {
 });
 
 describe("Blindfold admitted tenant snapshot", () => {
-	test("uses admitted A despite ambient B and never consults mutable context", async () => {
-		const { runWithContextExecution } = await import("../src/services/context-execution");
+	test("uses admitted saved A despite ambient B", async () => {
+		const profile = await service.createContext({
+			apiUrl: "https://a.console.ves.volterra.io",
+			apiToken: "synthetic-a",
+			defaultNamespace: "example-a",
+		});
+		await service.activate({ name: profile.name, source: "global" }, undefined, root);
+		const admitted = captureContextExecution(settings);
 		const priorUrl = process.env.XCSH_API_URL,
 			priorToken = process.env.XCSH_API_TOKEN;
 		process.env.XCSH_API_URL = "https://b.console.ves.volterra.io";
@@ -139,29 +166,11 @@ describe("Blindfold admitted tenant snapshot", () => {
 				data: { tenant: "example-tenant", key_version: 1, modulus_base64: "AQ==", public_exponent_base64: "AQAB" },
 			});
 		}) as typeof fetch;
-		const adapter = new XcshBlindfoldTool({
-			cwd: root,
-			settings,
-			getContextService: async () => {
-				throw new Error("mutable context must not be consulted");
-			},
-		} as never);
 		try {
-			const result = await runWithContextExecution(
-				{
-					environment: Object.freeze({
-						XCSH_API_URL: "https://a.console.ves.volterra.io",
-						XCSH_API_TOKEN: "synthetic-a",
-						XCSH_CONTEXT_NAME: "a",
-						XCSH_NAMESPACE: "example-a",
-					}),
-					sensitiveKeys: [],
-					source: "global",
-					authority: "context",
-				},
-				() => adapter.execute("admitted", { operation: "public-key", contextName: "a" }),
+			const result = await runWithContextExecution(admitted, () =>
+				tool().execute("admitted", { operation: "public-key", contextName: profile.name }),
 			);
-			expect(seen).toEqual([
+			expect(seen.filter(request => request.url.endsWith("/get_public_key"))).toEqual([
 				{
 					url: "https://a.console.ves.volterra.io/api/secret_management/get_public_key",
 					token: "APIToken synthetic-a",
@@ -176,4 +185,54 @@ describe("Blindfold admitted tenant snapshot", () => {
 			else process.env.XCSH_API_TOKEN = priorToken;
 		}
 	});
+});
+
+test("mismatched scope or a context change blocks online work", async () => {
+	const profile = await service.createContext({
+		apiUrl: "https://a.console.ves.volterra.io",
+		apiToken: "synthetic-a",
+		defaultNamespace: "example-a",
+	});
+	const originalFetch = globalThis.fetch;
+	const requests: string[] = [];
+	globalThis.fetch = (async url => {
+		const urlText = String(url);
+		if (urlText.includes("/get_public_key")) {
+			requests.push(urlText);
+			service.setNamespace("example-b");
+			return Response.json({});
+		}
+		return Response.json({ items: [] });
+	}) as typeof fetch;
+	try {
+		await service.activate({ name: profile.name, source: "global" }, undefined, root);
+		const admitted = captureContextExecution(settings);
+		await runWithContextExecution(admitted, async () => {
+			await expect(
+				tool().execute("wrong namespace", {
+					operation: "inspect",
+					name: "example",
+					namespace: "example-b",
+					contextName: profile.name,
+				}),
+			).rejects.toThrow("namespace mismatch");
+			await expect(
+				tool().execute("wrong context", {
+					operation: "delete",
+					name: "example",
+					contextName: "wrong-context",
+				}),
+			).rejects.toThrow("context mismatch");
+			expect(requests).toHaveLength(0);
+			await expect(tool().execute("change", { operation: "public-key", contextName: profile.name })).rejects.toThrow(
+				"context changed",
+			);
+			expect(requests).toHaveLength(1);
+			await expect(tool().execute("stale", { operation: "inspect", name: "example" })).rejects.toThrow(
+				"context changed",
+			);
+		});
+	} finally {
+		globalThis.fetch = originalFetch;
+	}
 });

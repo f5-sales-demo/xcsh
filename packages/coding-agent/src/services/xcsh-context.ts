@@ -1580,12 +1580,40 @@ export class ContextService {
 		return { removed };
 	}
 
+	/** Check the exact saved profile and return public scope without changing runtime selection. */
+	async validateSavedContext(selector: string, source: ContextTarget["source"], cwd: string, signal?: AbortSignal) {
+		const review = this.prepareActivation(selector, cwd, source);
+		if (review.name !== selector) throw new ContextError("Validation requires an exact selector from context list");
+		const context = this.resolveTarget(review.target, cwd);
+		const validation = await this.validateToken({
+			apiUrl: context.apiUrl,
+			apiToken: context.apiToken,
+			delegatedTenant: context.delegatedTenant,
+			timeoutMs: 5000,
+			signal,
+			updateCache: false,
+		});
+		if (signal?.aborted) throw new ContextError("Context validation cancelled");
+		if (this.prepareActivation(selector, cwd, source).revision !== review.revision)
+			throw new ContextError("Saved context changed during validation; retry against the intended profile");
+		return {
+			selector,
+			source,
+			apiUrl: review.apiUrl,
+			namespace: review.namespace,
+			managedTenant: review.managedTenant,
+			authStatus: validation.status,
+			latencyMs: validation.latencyMs,
+		};
+	}
+
 	async validateToken(options?: {
 		timeoutMs?: number;
 		apiUrl?: string;
 		apiToken?: string;
 		delegatedTenant?: DelegatedTenant;
 		signal?: AbortSignal;
+		updateCache?: boolean;
 	}): Promise<TokenValidationResult> {
 		// Readiness belongs to the selected context; API work validates its own admitted credentials.
 		const environment = this.#effectiveEnvironment();
@@ -1647,6 +1675,7 @@ export class ContextService {
 		const result: TokenValidationResult = { ...shared, ...(errorClass ? { errorClass } : {}) };
 		const current = this.#effectiveEnvironment();
 		if (
+			options?.updateCache !== false &&
 			!adHoc &&
 			epoch === this.#activationEpoch &&
 			current[XCSH_API_URL] === effectiveUrl &&

@@ -32,6 +32,7 @@ import { todoWriteToolRenderer } from "./todo-write";
 import { writeToolRenderer } from "./write";
 import { xcshAIAssistantRenderer } from "./xcsh-ai-assistant-renderer";
 import { xcshApiToolRenderer } from "./xcsh-api-renderer";
+import { xcshContextToolRenderer } from "./xcsh-context-renderer";
 
 type ToolRenderer = {
 	renderCall: (args: unknown, options: RenderResultOptions, theme: Theme) => Component;
@@ -76,5 +77,6 @@ export const toolRenderers: Record<string, ToolRenderer> = {
 	web_search: webSearchToolRenderer as ToolRenderer,
 	write: writeToolRenderer as ToolRenderer,
 	xcsh_api: xcshApiToolRenderer as ToolRenderer,
+	xcsh_context: xcshContextToolRenderer,
 	xcsh_ai_assistant: xcshAIAssistantRenderer as ToolRenderer,
 };

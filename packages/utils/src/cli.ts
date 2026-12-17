@@ -281,7 +281,7 @@ export function parseCommandArgv(argv: readonly string[], command: CommandSyntax
 // ---------------------------------------------------------------------------
 
 /** Render full root help: header, default command details, subcommand list. */
-export function renderRootHelp(config: CliConfig): void {
+export function formatRootHelp(config: CliConfig): string {
 	const { bin, version, commands } = config;
 	const lines: string[] = [];
 	lines.push(`${bin} v${version}\n`);
@@ -306,11 +306,15 @@ export function renderRootHelp(config: CliConfig): void {
 		lines.push("");
 	}
 
-	writeCliOutput(process.stdout, lines.join("\n"));
+	return lines.join("\n");
+}
+
+export function renderRootHelp(config: CliConfig): void {
+	writeCliOutput(process.stdout, formatRootHelp(config));
 }
 
 /** Render help for a single command. */
-export function renderCommandHelp(bin: string, id: string, Cmd: CommandCtor): void {
+export function formatCommandHelp(bin: string, id: string, Cmd: CommandCtor): string {
 	const lines: string[] = [];
 	if (Cmd.description) lines.push(`${Cmd.description}\n`);
 	lines.push("USAGE");
@@ -319,7 +323,11 @@ export function renderCommandHelp(bin: string, id: string, Cmd: CommandCtor): vo
 	const hasFlags = Object.keys(Cmd.flags ?? {}).length > 0;
 	lines.push(`  $ ${bin} ${id}${argStr}${hasFlags ? " [FLAGS]" : ""}\n`);
 	renderCommandBody(lines, Cmd);
-	writeCliOutput(process.stdout, lines.join("\n"));
+	return lines.join("\n");
+}
+
+export function renderCommandHelp(bin: string, id: string, Cmd: CommandCtor): void {
+	writeCliOutput(process.stdout, formatCommandHelp(bin, id, Cmd));
 }
 
 function renderCommandBody(lines: string[], Cmd: CommandCtor): void {
@@ -395,7 +403,7 @@ export interface RunOptions {
 }
 
 /** Find a command entry by exact name or alias. */
-function findEntry(commands: CommandEntry[], id: string): CommandEntry | undefined {
+export function findEntry(commands: readonly CommandEntry[], id: string): CommandEntry | undefined {
 	return commands.find(e => e.name === id) ?? commands.find(e => e.aliases?.includes(id));
 }
 
@@ -466,7 +474,7 @@ export async function run(opts: RunOptions): Promise<void> {
 }
 
 /** Resolve all command loaders for help/alias display. */
-async function loadAllCommands(opts: RunOptions): Promise<CliConfig> {
+export async function loadAllCommands(opts: RunOptions): Promise<CliConfig> {
 	const commands = new Map<string, CommandCtor>();
 	const loaded = await Promise.all(opts.commands.map(async e => [e.name, await e.load()] as const));
 	for (const [name, Cmd] of loaded) {
