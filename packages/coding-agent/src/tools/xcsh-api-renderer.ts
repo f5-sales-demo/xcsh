@@ -204,9 +204,6 @@ export const xcshApiToolRenderer = {
 			}
 		}
 		const path = xcshPathname(resolvedPath ?? args?.path ?? "…");
-		const contextLabel =
-			details?.contextScope ?? (isContextId(details?.contextName) ? undefined : details?.contextName);
-		const context = contextLabel ? `Context ${displayApiText(contextLabel)}` : undefined;
 		const telemetry = xcshTelemetryKind(method, path);
 		const namespace = xcshPathNamespace(path);
 		let scope = details?.scope;
@@ -214,6 +211,15 @@ export const xcshApiToolRenderer = {
 			if (namespace) scope = { ...scope, namespaces: [namespace], tenantWide: false };
 			else if (xcshPathIsTenantWide(path)) scope = { ...scope, namespaces: [], tenantWide: true };
 		}
+		const contextLabel =
+			details?.contextScope ?? (isContextId(details?.contextName) ? undefined : details?.contextName);
+		const requestNamespace = scope?.namespaces[0];
+		const requestSelector =
+			scope?.tenant && scope.tenantWide === false && scope.namespaces.length === 1 && requestNamespace
+				? [scope.tenant, requestNamespace].map(part => encodeURIComponent(part.toWellFormed())).join(":")
+				: undefined;
+		const context =
+			contextLabel && contextLabel !== requestSelector ? `Context ${displayApiText(contextLabel)}` : undefined;
 		const scopeLines = [scope ? formatXcshRequestScope(scope) : undefined, context]
 			.filter((line): line is string => line !== undefined)
 			.map(line => displayApiText(line, 400));
