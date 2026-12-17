@@ -489,6 +489,7 @@ export function signatureView(report: SignatureReport, expanded: boolean, applic
 	const readDiagnostics = new Set<string>();
 	const webSourceUrls: string[] = [];
 	const candidates = report.candidates ?? [];
+	const hasVerifiedMatches = candidates.some(candidate => candidate.matched);
 	const coverage = report.coverage;
 	const coverageReports = [coverage, ...candidates.map(candidate => candidate.coverage)];
 	if (
@@ -552,7 +553,8 @@ export function signatureView(report: SignatureReport, expanded: boolean, applic
 		const id = exactCve.test(candidate.id)
 			? urlHyperlink(`https://www.cve.org/CVERecord?id=${candidate.id}`, candidate.id)
 			: candidate.id;
-		sections.push(
+		const target = hasVerifiedMatches && candidate.matched === false ? diagnostics : sections;
+		target.push(
 			fields(
 				{
 					Match: candidate.reason,
@@ -598,7 +600,10 @@ export function signatureView(report: SignatureReport, expanded: boolean, applic
 			),
 		);
 	if (report.clarification) sections.push({ kind: "code", text: report.clarification });
-	if (report.catalogUnavailable && ![...warnings].some(warning => /F5 catalog unavailable/i.test(warning)))
+	if (
+		report.catalogUnavailable &&
+		![...warnings].some(warning => /F5 catalog|F5 context to check signature associations/i.test(warning))
+	)
 		warnings.add("F5 catalog unavailable; signature counts unknown.");
 	if (searchEvidence.size) diagnostics.unshift(referenceList("Search evidence", [...searchEvidence]));
 	if (readDiagnostics.size) diagnostics.unshift(referenceList("Inventory read diagnostics", [...readDiagnostics]));
@@ -867,15 +872,26 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 				term || query.toUpperCase(),
 				{
 					catalog: snapshot,
+					catalogConfigured: Boolean(url && transport),
 					web: async publicQuery => {
 						if (this.session.getToolDefinition && !this.session.getToolDefinition("web_search"))
 							throw Error("Web search disabled in this session");
 						const { runSearchQuery } = await import("../web/search");
-						const result = await runSearchQuery({ query: publicQuery, limit: 8 }, signal, this.session);
+						const deadline = AbortSignal.timeout(45_000);
+						const searchSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+						const result = await runSearchQuery(
+							{ query: publicQuery, limit: 8 },
+							searchSignal,
+							this.session,
+						).catch(error => {
+							signal?.throwIfAborted();
+							if (deadline.aborted) throw Error("Web search deadline exceeded");
+							throw error;
+						});
 						const response = result.details.response;
 						if (!response || (result.isError && !response.sources.length && !response.citations?.length))
 							throw Error(result.details.error ?? "Web search unavailable");
-						return { ...response, partial: result.isError };
+						return { ...response, partial: result.isError, error: result.details.error };
 					},
 					keyword: publicQuery => searchCveKeywords(publicQuery, signal),
 					record: id => publishedRecord(id, signal),
@@ -889,8 +905,11 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 			const candidates: CandidateReport[] = research.candidates;
 			const pages = Math.max(1, Math.ceil(research.literal.length / size));
 			if (page > pages) throw Error(`Page ${page} is outside the available range (1–${pages}).`);
+			const label = term || query;
+			const onlyId = matched === 1 ? candidates.find(candidate => candidate.matched)?.id : undefined;
+			const resultLabel = onlyId ?? (matched ? `${matched} verified CVE matches` : "No verified CVE matches");
 			const report: SignatureReport = {
-				summary: `${term || query} · ${matched ? (matched === 1 ? research.candidates.find(candidate => candidate.matched)!.id : `${matched} verified CVE matches`) : "No verified CVE matches"}`,
+				summary: onlyId === label.toUpperCase() ? `${onlyId} · Published` : `${label} · ${resultLabel}`,
 				notes: research.notes,
 				signatures: research.literal.slice((page - 1) * size, page * size),
 				show: Boolean(args.show),

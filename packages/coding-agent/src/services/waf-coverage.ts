@@ -1,5 +1,13 @@
 import { mapWithConcurrencyLimit } from "../task/parallel";
-import { array, type CoverageScope, type JsonObject, object, type ReadApi, type Signature } from "./waf-signatures";
+import {
+	array,
+	type CoverageScope,
+	type JsonObject,
+	normalizeAttackType,
+	object,
+	type ReadApi,
+	type Signature,
+} from "./waf-signatures";
 
 const BLOCK = "Configured to block";
 const MONITOR = "Monitoring or staged";
@@ -62,13 +70,6 @@ function aggregate(statuses: string[]): string {
 	const known = new Set(statuses.filter(s => s !== UNKNOWN));
 	if (known.size > 1 || known.has(MIXED)) return MIXED;
 	return statuses.includes(UNKNOWN) || !known.size ? UNKNOWN : statuses[0]!;
-}
-
-function attackName(value: unknown): string {
-	return String(value)
-		.toUpperCase()
-		.replace(/^ATTACK_TYPE_/, "")
-		.replace(/[^A-Z0-9]+/g, "_");
 }
 
 function choices(value: JsonObject, keys: string[]): string[] {
@@ -183,7 +184,7 @@ function signatureAction(settings: PolicySettings, signature: Signature, action:
 	if (settings.attackTypes === "Unknown") return { status: UNKNOWN, reason: "unresolved attack type selection" };
 	if (settings.disabledTypes.length && !signature.attack_type)
 		return { status: UNKNOWN, reason: "missing signature attack type" };
-	if (settings.disabledTypes.some(t => attackName(t) === attackName(signature.attack_type)))
+	if (settings.disabledTypes.some(t => normalizeAttackType(t) === normalizeAttackType(signature.attack_type)))
 		return { status: OFF, reason: "excluded attack type" };
 	if (action === "SIG_IGNORE") return { status: OFF, reason: "accuracy excluded" };
 	if (action === "SIG_REPORT") return { status: MONITOR, reason: "signature action is report only" };
@@ -205,7 +206,7 @@ function ruleEffect(rules: unknown[], s: Signature): Assessment | undefined {
 				.filter(v => ["0", s.id].includes(String(v.signature_id))),
 			...array(control.exclude_attack_type_contexts)
 				.map(object)
-				.filter(v => attackName(v.exclude_attack_type) === attackName(s.attack_type)),
+				.filter(v => normalizeAttackType(v.exclude_attack_type) === normalizeAttackType(s.attack_type)),
 		];
 		if (!rule.waf_skip_processing && !contexts.length) continue;
 		const whole = Boolean(

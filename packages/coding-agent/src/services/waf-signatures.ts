@@ -13,6 +13,13 @@ function strings(value: unknown): string[] {
 	return array(value).filter((item): item is string => typeof item === "string");
 }
 
+export function normalizeAttackType(value: unknown): string {
+	return String(value)
+		.toUpperCase()
+		.replace(/^ATTACK_TYPE_/, "")
+		.replace(/[^A-Z0-9]+/g, "_");
+}
+
 export interface Signature {
 	id: string;
 	name: string;
@@ -97,6 +104,8 @@ export class CatalogSnapshot {
 					.replace(/^["']|["']$/g, "");
 				if (!value) return false;
 				if (key === "risk" || key === "accuracy") return signature[key].toLowerCase() === value;
+				if (key?.startsWith("attack"))
+					return normalizeAttackType(signature.attack_type).includes(normalizeAttackType(value));
 				const values =
 					key === "name"
 						? [signature.name]
@@ -104,9 +113,7 @@ export class CatalogSnapshot {
 							? [signature.description ?? ""]
 							: key?.startsWith("system")
 								? signature.systems
-								: key?.startsWith("reference")
-									? signature.references
-									: [signature.attack_type];
+								: signature.references;
 				return values.some(item => item.toLowerCase().replaceAll("_", " ").includes(value.replaceAll("_", " ")));
 			});
 		});
@@ -339,7 +346,10 @@ export function vulnerabilityDescription(input: string): string {
 			/\s+(?:(?:in|on|for|at|within|under)\s+(?:(?:my|our|the|this|a)\s+)?(?:namespace|tenant|context|application|app|load balancer|cluster|site|environment)\b|(?:in|on|at)\s+(?:my|our)\b|--(?:app|namespace)\b)/i,
 		)[0]!
 		.replace(/^the\s+/i, "")
-		.replace(/(?:\s+(?:vuln?erabil(?:ity|ty|lity|tiy)|vuln|CVE|exploit|attack)s?)+$/i, "")
+		.replace(
+			/(?:\s+(?:vulnerability|vulnerabilities|vuln?erabil(?:ty|lity|tiy)s?|vulns?|CVEs?|exploits?|attacks?))+$/i,
+			"",
+		)
 		.replace(/^["'“]|["'”]$/g, "")
 		.trim();
 	return terms.length <= 200 && /^[\p{L}\p{N}][\p{L}\p{N} .,()_+:>='-]*$/u.test(terms) ? terms : "";

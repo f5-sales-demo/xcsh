@@ -342,18 +342,23 @@ test("parse standalone research, named protection and compound catalog filters",
 	const catalog = await new SignatureCatalog().refresh("test", async () => ({
 		version: "1",
 		attack_signatures: [
-			{ id: "1", name: "Match", accuracy: "High", risk: "Medium", attack_type: "SQL Injection" },
+			{ id: "1", name: "Match", accuracy: "High", risk: "Medium", attack_type: "SQL-Injection" },
+			{ id: "4", name: "Enum", accuracy: "High", risk: "Medium", attack_type: "ATTACK_TYPE_SQL_INJECTION" },
 			{ id: "2", name: "Wrong risk", accuracy: "High", risk: "High", attack_type: "SQL Injection" },
 			{ id: "3", name: "Wrong attack type", accuracy: "High", risk: "Medium", attack_type: "Other" },
 		],
 	}));
-	expect(catalog.find(filter.query).map(signature => signature.id)).toEqual(["1"]);
+	expect(catalog.find(filter.query).map(signature => signature.id)).toEqual(["1", "4"]);
 });
 
 test("research both published PHP2Shell IDs with configured discovery and evidence-backed F5 associations", async () => {
 	const php = ["CVE-2026-109618", "CVE-2026-109619"];
 	const queries: string[] = [];
-	const result = await researchSignatures("PHP2Shell", {
+	const request = parseSignatureIntent(
+		"Is this synthetic-app-lb load balancer protected against php2shell CVE vulnerabilities?",
+	);
+	expect(request).toMatchObject({ query: "php2shell", application: "synthetic-app-lb", coverage: true });
+	const result = await researchSignatures(request!.query, {
 		catalog: new SignatureCatalog().refresh("test", async () => ({
 			version: "test-version",
 			attack_signatures: php.map((id, index) => ({ id: String(index), name: "PHP signature", references: [id] })),
@@ -365,7 +370,7 @@ test("research both published PHP2Shell IDs with configured discovery and eviden
 		keyword: async () => ({ total: 0, records: [] }),
 		record: async cve => published(cve, "PHP"),
 	});
-	expect(queries).toEqual(["PHP2Shell"]);
+	expect(queries).toEqual(["php2shell"]);
 	expect(result.literal).toHaveLength(0);
 	expect(result.candidates.map(candidate => candidate.id)).toEqual(php);
 	expect(
@@ -523,7 +528,71 @@ test("use NVD product identity for date-filtered PHP core discovery", async () =
 		expect(search?.searchParams.get("virtualMatchString")).toBe("cpe:2.3:a:php:php");
 		expect(search?.searchParams.get("keywordSearch")).toBeNull();
 		expect(search?.searchParams.get("pubEndDate")).toBe("2026-10-31T23:59:59.999");
+		await readNvd(cveCriteria("known-exploited CWE-22 CVEs"));
+		expect(search?.searchParams.get("resultsPerPage")).toBe("200");
+		expect(search?.searchParams.has("hasKev")).toBe(true);
 	} finally {
 		mock.mockRestore();
 	}
+});
+
+test("show source failures and one partial-result notice while retaining independent matches", async () => {
+	const ids = Array.from({ length: 77 }, (_, i) => `CVE-2025-${6100 + i}`);
+	const metadata = {
+		metrics: { cvssMetricV31: [{ source: "test", cvssData: { version: "3.1", baseScore: 9 } }] },
+		weaknesses: [{ description: [{ value: "CWE-22" }] }],
+	};
+	const sources = {
+		catalog: Promise.reject<never>(Error("No context")),
+		catalogConfigured: false,
+		web: async () => {
+			throw Error("Web search deadline exceeded");
+		},
+		keyword: async () => ({ total: 0, records: [] }),
+		record: async (id: string) => published(id, "River Server"),
+		nvd: async () => ({ records: new Map(ids.map(id => [id, metadata])), total: 77 }),
+		kev: async () => new Set(ids),
+	};
+	const query = "known-exploited CWE-22 CVEs with a CVSS v3.1 base score of at least 7.0";
+	const result = await researchSignatures(query, sources);
+	expect(result.candidates.filter(candidate => candidate.matched)).toHaveLength(8);
+	expect(result.notes).toContain("Select an F5 context to check signature associations.");
+	expect(result.notes).toContain("Configured web search timed out.");
+	expect(result.notes.filter(note => note.startsWith("Results are partial."))).toEqual([
+		"Results are partial. Checked up to 8 of 77 discovered CVE IDs.",
+	]);
+	const failed = await researchSignatures(query, {
+		...sources,
+		catalog: Promise.reject(Error("F5 read failed for a private path (HTTP 403)")),
+		catalogConfigured: true,
+		web: async () => ({
+			sources: [],
+			partial: true,
+			error: "Responses search did not complete (output token limit reached).",
+		}),
+	});
+	expect(failed.notes).toContain("F5 catalog failed (HTTP 403). Signature associations are unknown.");
+	expect(failed.notes).toContain("Configured web search returned partial evidence (output token limit reached).");
+	expect(failed.notes.join(" ")).not.toContain("private path");
+});
+
+test("prioritize verified CVEs on first render and keep other leads on expansion", () => {
+	const report = {
+		summary: "One verified CVE match",
+		notes: ["Select an F5 context to check signature associations."],
+		signatures: [],
+		show: false,
+		criteria: ["River Server"],
+		catalogUnavailable: true,
+		candidates: [
+			{ id, matched: true, published: true, reason: "Affected product", associations: [], links: [] },
+			{ id: other, matched: false, published: true, reason: "Unverified lead", associations: [], links: [] },
+		],
+	};
+	const preview = signatureView(report, false);
+	expect(JSON.stringify(preview.sections)).toContain(id);
+	expect(JSON.stringify(preview.sections)).not.toContain(other);
+	expect(preview.warnings).toEqual(["Select an F5 context to check signature associations."]);
+	expect(preview.hasHiddenDetails).toBe(true);
+	expect(JSON.stringify(signatureView(report, true).sections)).toContain(other);
 });
