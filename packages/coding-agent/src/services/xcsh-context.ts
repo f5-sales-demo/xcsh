@@ -1255,8 +1255,8 @@ export class ContextService {
 		context: Omit<XCSHContext, "metadata" | "version" | "name">,
 		source: ContextTarget["source"] = "global",
 		cwd = getProjectDir(),
+		name = newContextId(),
 	): Promise<XCSHContext> {
-		const name = newContextId();
 		const target = { name, source };
 		await this.saveTarget(target, { ...context, name, metadata: { createdAt: new Date().toISOString() } }, null, cwd);
 		return this.resolveTarget(target, cwd);

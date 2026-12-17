@@ -509,6 +509,36 @@ test("context unlink renews a stale pointer proposal and cancellation preserves 
 	await pending;
 });
 
+test("a changed import bundle requires another review before writing", async () => {
+	const service = ContextService.instance;
+	const bundleFile = join(directory, "import.json");
+	const makeBundle = (key: string) =>
+		JSON.stringify({
+			version: 2,
+			tokensMasked: false,
+			contexts: [
+				savedContextFixture({
+					name: "import-fixture",
+					apiUrl: "https://import.example.invalid",
+					apiToken: key,
+					defaultNamespace: "default",
+				}),
+			],
+		});
+	fs.writeFileSync(bundleFile, makeBundle("original-fixture-key"));
+	const h = harness([]);
+	const pending = h.controller.handle({ name: "context", args: `import ${bundleFile}`, text: "/context import" });
+	await waitFor(() => h.screens.length === 1);
+	expect(h.screens[0]).not.toContain("original-fixture-key");
+	fs.writeFileSync(bundleFile, makeBundle("edited-fixture-key"));
+	h.input("\x1b[B");
+	h.input("\r");
+	await waitFor(() => h.text().includes("proposal changed"));
+	expect(await service.listContexts()).toEqual([]);
+	h.input("\r");
+	await pending;
+});
+
 test("wizard validates and connects after entering the key", async () => {
 	discoveryMock = withoutManagedTenants();
 	const service = ContextService.instance;

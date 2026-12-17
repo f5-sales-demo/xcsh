@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
+import { isContextId, isPointerContext, t } from "@f5-sales-demo/pi-utils";
 import {
-	getLocalXCSHActiveContextPath,
-	getLocalXCSHContextPath,
-	isContextId,
-	isPointerContext,
-} from "@f5-sales-demo/pi-utils";
-import { type ContextOperation, executeContextOperation } from "../../services/context-operations";
+	type ContextOperation,
+	executeContextOperation,
+	parseSlashEnvAssignments,
+	parseSlashEnvKeys,
+	readContextImport,
+	saveVerifiedConnection,
+} from "../../services/context-operations";
 import { directoryContext, getContextProjectRoot, suggestHistoricalContext } from "../../services/directory-context";
 import { recentTenantSelections } from "../../services/tenant-session";
 import type { XcTenantScope } from "../../services/tenant-session-binding";
@@ -23,7 +25,6 @@ import {
 import { discoverManagedTenants, findManagedTenantById } from "../../services/xcsh-delegated-access";
 import { isSensitiveEnvKey } from "../../services/xcsh-env";
 import { SessionManager } from "../../session/session-manager";
-import { expandTilde } from "../../tools/path-utils";
 import { ContextAddWizard, validationFailureMessage } from "../components/context-add-wizard";
 import {
 	ContextInput,
@@ -33,14 +34,9 @@ import {
 	contextActionsKey,
 } from "../components/context-picker";
 import { ManagedTenantPicker } from "../components/managed-tenant-picker";
-import type { ActionReview } from "../components/reviewed-action";
 import { runReviewedAction } from "../components/reviewed-action-dialog";
 import { ReportDetailsComponent } from "../components/selector-frame";
 import type { InteractiveModeContext } from "../types";
-
-interface ContextReviewTarget {
-	command: { name: string; args: string; text: string };
-}
 
 function digest(value: unknown): string {
 	return createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -49,45 +45,6 @@ function digest(value: unknown): string {
 function contextSummary(context: XCSHContext | undefined): string {
 	if (!context) return "Absent";
 	return `${context.apiUrl}${context.delegatedTenant ? ` → ${context.delegatedTenant.routeName}` : ""} · credential masked`;
-}
-
-function parseEnvAssignments(text: string): Record<string, string> {
-	const result: Record<string, string> = {};
-	for (const match of text.matchAll(/([A-Za-z_][A-Za-z0-9_]*)=(\S+)/g)) result[match[1]] = match[2];
-	return result;
-}
-
-function parseEnvNames(text: string): string[] {
-	return text.split(/\s+/).filter(value => /^[A-Za-z_][A-Za-z0-9_]*$/.test(value));
-}
-
-function displayEnvValue(context: XCSHContext | undefined, key: string, value: string | undefined): string {
-	if (value === undefined) return "Absent";
-	if (isSensitiveEnvKey(key) || context?.sensitiveKeys?.includes(key)) return "•••• (masked)";
-	return value;
-}
-
-function importSource(rawArgs: string): { parsed: unknown; overwrite: boolean; source: string } | undefined {
-	let source = rawArgs.trim();
-	let overwrite = false;
-	if (source.startsWith("--overwrite")) {
-		const after = source.slice("--overwrite".length);
-		if (after === "" || /^\s/.test(after)) {
-			overwrite = true;
-			source = after.trimStart();
-		}
-	}
-	if (source.endsWith("--overwrite")) {
-		const before = source.slice(0, -"--overwrite".length);
-		if (before === "" || /\s$/.test(before)) {
-			overwrite = true;
-			source = before.trimEnd();
-		}
-	}
-	if (!source) return undefined;
-	if (source.startsWith("{")) return { parsed: JSON.parse(source), overwrite, source: "inline JSON" };
-	const filePath = expandTilde(source, process.env.HOME);
-	return { parsed: JSON.parse(fs.readFileSync(filePath, "utf8")), overwrite, source: filePath };
 }
 
 export class ContextCommandController {
@@ -214,54 +171,40 @@ export class ContextCommandController {
 					target: service.selectTarget(tokens[1], cwd, "global"),
 				});
 			}
+			if (sub === "unlink") return await this.#reviewProjectUnlink();
+			if (sub === "import" && tokens.length > 1)
+				return await this.#reviewImport(command.args.trim().replace(/^\S+\s*/, ""));
 			if (["validate", "import", "export", "env"].includes(sub) && tokens.length === 1) return this.#guided(sub);
-		} catch (error) {
-			this.#ctx.showError(error instanceof Error ? error.message : String(error));
-			return;
-		}
-		if (sub === "env") {
-			const action = tokens[1]?.toLowerCase();
-			const activeTarget = service.activeTarget;
-			if (action === "set" || action === "unset") {
-				const values = tokens.slice(2);
-				if (!values.length) return this.#guided(action);
-				if (activeTarget?.source === "local") {
-					return this.#reviewOperation({
-						action: "env",
-						target: activeTarget,
-						...(action === "set" ? { env: parseEnvAssignments(values.join(" ")) } : { unset: values }),
+			if (sub === "env") {
+				const action = tokens[1]?.toLowerCase();
+				if (action === "set" || action === "unset") {
+					const values = tokens.slice(2);
+					if (!values.length) return this.#guided(action);
+					const change =
+						action === "set"
+							? { env: parseSlashEnvAssignments(values.join(" ")) }
+							: { unset: parseSlashEnvKeys(values.join(" ")) };
+					if (Object.keys(change.env ?? {}).length === 0 && !change.unset?.length)
+						throw new ContextError(t(action === "set" ? "context.env.set.usage" : "context.env.unset.usage"));
+					if (!service.activeTarget) throw new ContextError(t("context.env.noActive"));
+					return await this.#reviewOperation(() => {
+						const target = service.activeTarget;
+						if (!target) return undefined;
+						return {
+							action: "env",
+							target,
+							...change,
+							allowLegacyEnvKeys: target.source === "global" ? true : undefined,
+						};
 					});
 				}
 			}
-			if (action === "list" && activeTarget?.source === "local") {
-				const result = await executeContextOperation(service, { action: "env", target: activeTarget }, cwd);
-				this.#ctx.showStatus(JSON.stringify(result, null, 2));
-				return;
-			}
-		}
-		const { handleContextCommand } = await import("../../services/xcsh-context-command");
-		let prepared: { review: ActionReview; target: ContextReviewTarget } | undefined;
-		try {
-			prepared = await this.#prepareMutation(command);
 		} catch (error) {
 			this.#ctx.showError(error instanceof Error ? error.message : String(error));
 			return;
 		}
-		if (!prepared) {
-			if (this.#isReportCommand(command.args))
-				await this.#runReportCommand(command, (input, ctx) => handleContextCommand(input, ctx, cwd));
-			else await handleContextCommand(command, this.#ctx, cwd);
-			return;
-		}
-		const outcome = await runReviewedAction(this.#ctx, "context change", {
-			review: prepared.review,
-			resolve: () => this.#prepareMutation(command),
-			execute: async target => handleContextCommand(target.command, this.#ctx, cwd),
-		});
-		if (outcome === "succeeded") this.#invalidateIntegrations();
-		else if (outcome === "busy") this.#ctx.showStatus("Another reviewed action is already open.");
-		else if (outcome === "unresolved")
-			this.#ctx.showError("The context change remains unresolved. Reopen /context to review and retry it.");
+		const { handleContextCommand } = await import("../../services/xcsh-context-command");
+		await this.#runReportCommand(command, (input, ctx) => handleContextCommand(input, ctx, cwd));
 	}
 
 	async #input(title: string, detail = "", value = "", masked = false): Promise<string | undefined> {
@@ -521,25 +464,33 @@ export class ContextCommandController {
 		if (index !== undefined)
 			await this.#guided(["", "", "delete", "link", "unlink", "env", "import", "export"][index]);
 	}
-	async #reviewOperation(op: ContextOperation): Promise<void> {
+	async #reviewOperation(operation: ContextOperation | (() => ContextOperation | undefined)): Promise<void> {
 		const cwd = this.#launchProject();
 		const service = await ContextService.getOrInit(undefined, cwd);
 		const prepare = async () => {
+			const op = typeof operation === "function" ? operation() : operation;
+			if (!op) return undefined;
+			const contexts = op.action === "import" ? await service.listContexts() : undefined;
+			const current = op.action === "env" && op.target ? service.resolveTarget(op.target, cwd) : undefined;
 			const file = op.target ? service.targetPath(op.target, cwd) : undefined;
 			const raw = file && fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
 			return {
 				target: op,
 				review: {
-					identity: `context:${op.target?.source ?? "global"}:${op.target?.name ?? op.action}`,
+					identity:
+						op.expectedProjectSelection !== undefined
+							? `context-link:${op.target?.name ?? digest(op.expectedProjectSelection).slice(0, 12)}`
+							: `context:${op.target?.source ?? "global"}:${op.target?.name ?? op.action}`,
 					scope:
-						op.target?.source === "local"
+						op.target?.source === "local" || op.action === "unlink"
 							? `Project-local configuration · ${cwd}`
 							: "Global context configuration",
 					revision: digest({
 						raw,
+						current,
 						op,
 						active: op.action === "link" ? service.readProjectActive(cwd) : undefined,
-						contexts: op.action === "import" ? await service.listContexts() : undefined,
+						contexts,
 					}),
 					changes: [
 						...(op.action === "delete" && op.target
@@ -564,42 +515,102 @@ export class ContextCommandController {
 							field: key,
 							before: "Saved value",
 							after:
-								isSensitiveEnvKey(key) ||
-								(op.target && service.resolveTarget(op.target, cwd).sensitiveKeys?.includes(key))
-									? "Masked replacement"
-									: value,
+								isSensitiveEnvKey(key) || current?.sensitiveKeys?.includes(key) ? "Masked replacement" : value,
 						})),
 						...(op.unset ?? []).map(key => ({ field: key, before: "Saved value", after: "Removed" })),
-						...(op.action === "import"
+						...(op.action === "import" ? this.#importChanges(op.bundle, contexts ?? [], op.overwrite) : []),
+						...(op.action === "unlink" && op.expectedProjectSelection !== undefined
 							? [
-									{
-										field: "Bundle",
-										before: "Current global contexts",
-										after: "Import global contexts; conflicting IDs require explicit overwrite",
-									},
+									...(op.target
+										? [{ field: "Local context pointer", before: op.target.name, after: "Removed" }]
+										: []),
+									{ field: "Local active context", before: "Saved selection", after: "Removed" },
 								]
 							: []),
 					],
-					consequence: "Applies only the specified saved change. Credentials remain masked.",
+					consequence:
+						op.action === "unlink" && !op.target
+							? "Repairs a corrupt project-local active-context file by removing only that file. No path is derived from the invalid contents, and global contexts remain saved."
+							: "Applies only the specified saved change. Credentials remain masked.",
 				},
 			};
 		};
 		const prepared = await prepare();
-		await runReviewedAction(this.#ctx, "context change", {
+		if (!prepared) return;
+		const outcome = await runReviewedAction(this.#ctx, "context change", {
 			review: prepared.review,
 			resolve: prepare,
 			execute: async operation => {
 				const result = await executeContextOperation(service, operation, cwd);
 				if (result && typeof result === "object" && "status" in result && result.status !== "connected")
 					throw new Error("Credential validation failed; saved configuration is unchanged.");
-				const label =
-					result && typeof result === "object" && "selector" in result && typeof result.selector === "string"
-						? result.selector.split("@", 1)[0]
-						: op.action;
-				this.#ctx.showStatus(`Saved ${label}`);
+				if (operation.action === "unlink") {
+					this.#ctx.showStatus(
+						"repaired" in result ? "Removed the invalid project selection." : "Removed the project link.",
+					);
+				} else if ("imported" in result) {
+					this.#ctx.showStatus(`Imported ${result.imported.length} saved context(s).`);
+				} else {
+					const label =
+						"selector" in result && result.selector ? result.selector.split("@", 1)[0] : operation.action;
+					this.#ctx.showStatus(`Saved ${label}`);
+				}
 			},
 		});
+		if (outcome === "succeeded") {
+			this.#invalidateIntegrations();
+			this.#ctx.statusLine?.invalidate();
+			this.#ctx.updateEditorTopBorder?.();
+			this.#ctx.ui.requestRender();
+		} else if (outcome === "busy") this.#ctx.showStatus("Another reviewed action is already open.");
+		else if (outcome === "unresolved")
+			this.#ctx.showError("The context change remains unresolved. Reopen /context to review and retry it.");
 	}
+
+	#importChanges(bundle: unknown, saved: XCSHContext[], overwrite?: boolean) {
+		const records = (bundle as { contexts?: unknown } | null)?.contexts;
+		const ids = Array.isArray(records)
+			? records.map((record: { id?: unknown } | null) => record?.id).filter(isContextId)
+			: [];
+		return [
+			{
+				field: "Bundle",
+				before: "Current global contexts",
+				after: overwrite ? "Import with replacement" : "Import new records",
+			},
+			...ids.map(id => ({
+				field: `Context ${id}`,
+				before: contextSummary(saved.find(context => context.name === id)),
+				after: overwrite ? "Save imported record" : "Add if absent",
+			})),
+		];
+	}
+
+	async #reviewProjectUnlink(): Promise<void> {
+		const cwd = this.#launchProject();
+		const service = await ContextService.getOrInit(undefined, cwd);
+		await this.#reviewOperation(() => {
+			const name = service.readProjectActive(cwd);
+			if (!name) {
+				this.#ctx.showError("No active project link.");
+				return undefined;
+			}
+			return {
+				action: "unlink",
+				target: isContextId(name) ? { name, source: "local" } : undefined,
+				expectedProjectSelection: name,
+			};
+		});
+	}
+
+	async #reviewImport(source: string): Promise<void> {
+		await this.#reviewOperation(() => {
+			const imported = readContextImport(source);
+			if (!imported) throw new ContextError(t("context.import.usage"));
+			return { action: "import", ...imported };
+		});
+	}
+
 	async handleNamespace(args: string): Promise<void> {
 		const cwd = this.#launchProject();
 		const service = await ContextService.getOrInit(undefined, cwd);
@@ -651,14 +662,12 @@ export class ContextCommandController {
 		if (sub === "import") {
 			const source = args[0] ?? (await this.#input("Import bundle", "Enter a file path or complete bundle JSON"));
 			if (!source) return;
-			let bundle: unknown;
 			try {
-				bundle = JSON.parse(source.startsWith("{") ? source : fs.readFileSync(expandTilde(source), "utf8"));
-			} catch {
-				this.#ctx.showError("Import must contain valid JSON.");
-				return;
+				await this.#reviewImport(source);
+			} catch (error) {
+				this.#ctx.showError(error instanceof Error ? error.message : "Unable to import contexts.");
 			}
-			return this.#reviewOperation({ action: "import", bundle });
+			return;
 		}
 		if (sub === "export") {
 			const target = selected ?? (await this.#chooseTarget(["global"]));
@@ -742,7 +751,7 @@ export class ContextCommandController {
 			async (draft, activate) => {
 				if (savedDraft && savedDraft !== digest(draft)) throw new Error("Draft changed after saving. Reopen Edit.");
 				if (!savedDraft) {
-					await service.saveTarget(editTarget, draft, original, cwd);
+					await saveVerifiedConnection(service, editTarget, draft, original, cwd);
 					savedDraft = digest(draft);
 					original = fs.readFileSync(file, "utf8");
 				}
@@ -759,27 +768,6 @@ export class ContextCommandController {
 	#invalidateIntegrations(): void {
 		for (const handle of this.#ctx.session?.extensionRunner?.getAllRegisteredIntegrations() ?? [])
 			handle.invalidate();
-	}
-
-	#isReportCommand(args: string): boolean {
-		const [sub = "", nested = ""] = args.trim().toLowerCase().split(/\s+/);
-		if (["", "show", "status", "validate", "export"].includes(sub)) return true;
-		if (sub === "env" && ["", "list"].includes(nested)) return true;
-		const knownMutation = [
-			"create",
-			"delete",
-			"import",
-			"link",
-			"unlink",
-			"set",
-			"add",
-			"unset",
-			"remove",
-			"clear",
-			"activate",
-			"-",
-		];
-		return !knownMutation.includes(sub) && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(args.trim());
 	}
 
 	async #runReportCommand(
@@ -826,126 +814,6 @@ export class ContextCommandController {
 		);
 	}
 
-	async #prepareMutation(command: {
-		name: string;
-		args: string;
-		text: string;
-	}): Promise<{ review: ActionReview; target: ContextReviewTarget } | undefined> {
-		const raw = command.args.trim();
-		const [subRaw = "", ...rest] = raw.split(/\s+/);
-		const sub = subRaw.toLowerCase();
-		const cwd = this.#launchProject();
-		const service = await ContextService.getOrInit(undefined, cwd);
-		const contexts = await service.listContexts();
-		const byName = new Map(contexts.map(context => [context.name, context]));
-		const status = service.getStatus();
-		const revision = (proposal: unknown) => digest({ contexts, status, proposal });
-		const target = { command };
-
-		const envAction = sub === "env" ? rest[0]?.toLowerCase() : undefined;
-		const envTail = rest.slice(1).join(" ");
-		if (envAction === "set") {
-			const vars = parseEnvAssignments(envTail);
-			if (!Object.keys(vars).length || !status.activeContextName) return undefined;
-			const active = service.activeTarget;
-			if (!active) return undefined;
-			const current = service.resolveTarget(active, cwd);
-			return {
-				target,
-				review: {
-					identity: `context:${active.source}:${active.name}`,
-					scope: `${profileLocation(active.source)} F5 XC context · saved environment`,
-					revision: revision({ active, current, vars }),
-					changes: Object.entries(vars).map(([key, value]) => ({
-						field: `Environment ${key}`,
-						before: displayEnvValue(current, key, current.env?.[key]),
-						after: displayEnvValue(current, key, value),
-					})),
-					consequence:
-						"Persists these environment values for future commands; secret-looking values remain masked in this review.",
-				},
-			};
-		}
-		if (envAction === "unset") {
-			const keys = parseEnvNames(envTail);
-			if (!keys.length || !status.activeContextName) return undefined;
-			const active = service.activeTarget;
-			if (!active) return undefined;
-			const current = service.resolveTarget(active, cwd);
-			const present = keys.filter(key => current.env?.[key] !== undefined);
-			if (!present.length) return undefined;
-			return {
-				target,
-				review: {
-					identity: `context:${active.source}:${active.name}`,
-					scope: `${profileLocation(active.source)} F5 XC context · saved environment`,
-					revision: revision({ active, current, keys: present }),
-					changes: present.map(key => ({
-						field: `Environment ${key}`,
-						before: displayEnvValue(current, key, current.env?.[key]),
-						after: "Removed",
-					})),
-					consequence: "Removes only the listed saved environment values from the active context.",
-				},
-			};
-		}
-
-		if (sub === "import") {
-			const imported = importSource(raw.replace(/^import\s*/i, ""));
-			if (!imported) return undefined;
-			const value = imported.parsed as { contexts?: unknown };
-			const records = Array.isArray(value?.contexts) ? (value.contexts as Array<Record<string, unknown>>) : [];
-			const names = records.map(record => String(record.id ?? "(missing ID)"));
-			return {
-				target,
-				review: {
-					identity: `context-import:${names.join(",") || "bundle"}`,
-					scope: "Global F5 XC context configuration",
-					revision: revision({ imported: imported.parsed, overwrite: imported.overwrite }),
-					changes: records.map(record => {
-						const name = String(record.id ?? "(missing ID)");
-						return {
-							field: `Context ${name}`,
-							before: contextSummary(byName.get(name)),
-							after: `${String(record.apiUrl ?? "(invalid endpoint)")} · credential masked`,
-						};
-					}),
-					consequence: `Imports ${records.length} credential-bearing context file(s) from ${imported.source}${imported.overwrite ? "; existing profile IDs will be replaced" : "; conflicts will fail without replacement"}.`,
-				},
-			};
-		}
-
-		if (sub === "unlink") {
-			const activePath = getLocalXCSHActiveContextPath(cwd);
-			if (!fs.existsSync(activePath)) return undefined;
-			const name = fs.readFileSync(activePath, "utf8").trim();
-			const safeName = isContextId(name);
-			const pointerPath = safeName ? getLocalXCSHContextPath(name, cwd) : undefined;
-			const proposal = {
-				name,
-				active: fs.readFileSync(activePath, "utf8"),
-				pointer: pointerPath && fs.existsSync(pointerPath) ? fs.readFileSync(pointerPath, "utf8") : null,
-			};
-			return {
-				target,
-				review: {
-					identity: `context-link:${name}`,
-					scope: `Project-local context pointers · ${cwd}`,
-					revision: revision(proposal),
-					changes: [
-						...(safeName ? [{ field: "Local context pointer", before: name, after: "Removed" }] : []),
-						{ field: "Local active context", before: name, after: "Removed" },
-					],
-					consequence: safeName
-						? "Removes only project-local pointer files; the global context and credential remain saved."
-						: "Repairs a corrupt project-local active-context file by removing only that file. No path is derived from the invalid contents, and global contexts remain saved.",
-				},
-			};
-		}
-
-		return undefined;
-	}
-
 	async #openDraft(
 		initial: XCSHContext | undefined,
 		scope: string,
@@ -972,17 +840,14 @@ export class ContextCommandController {
 	}
 
 	async #handleWizard(): Promise<void> {
-		const service = await ContextService.getOrInit();
+		const cwd = this.#launchProject();
+		const service = await ContextService.getOrInit(undefined, cwd);
 		let saved: string | undefined;
 		let savedDraft: string | undefined;
 		let applySaved: ContextTarget | undefined;
 		await this.#openDraft(undefined, "Global saved configuration", async (context, shouldActivate) => {
 			if (!saved)
-				await service.saveTarget(
-					{ name: context.name, source: "global" },
-					{ ...context, version: context.version ?? 1, metadata: { createdAt: new Date().toISOString() } },
-					null,
-				);
+				await saveVerifiedConnection(service, { name: context.name, source: "global" }, context, null, cwd);
 			if (savedDraft && savedDraft !== digest(context))
 				throw new Error("Draft changed after saving. Reopen Edit to review the saved context.");
 			savedDraft ??= digest(context);

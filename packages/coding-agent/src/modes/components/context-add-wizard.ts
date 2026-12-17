@@ -1,8 +1,8 @@
 import { Container, Input, Spacer, Text } from "@f5-sales-demo/pi-tui";
 import { newContextId, SAVED_CONNECTION_VERSION } from "@f5-sales-demo/pi-utils";
 import { normalizeXcshCredentialInput } from "@f5-sales-demo/pi-utils/xcsh-auth";
+import { canRetainConnectionToken, verifyConnectionCredentials } from "../../services/context-operations";
 import type { TokenValidationResult, XCSHContext } from "../../services/xcsh-context";
-import { hasDiscoverableManagedTenants } from "../../services/xcsh-delegated-access";
 import { XCSH_API_TOKEN, XCSH_API_URL, type XCSH_CONSOLE_PASSWORD, type XCSH_USERNAME } from "../../services/xcsh-env";
 import { theme } from "../theme/theme";
 import { matchesAppInterrupt } from "../utils/keybinding-matchers";
@@ -241,7 +241,7 @@ export class ContextAddWizard extends Container {
 	}
 
 	#canKeepSavedToken(): boolean {
-		return !!this.#initial && normalizeWizardUrl(this.#initial.apiUrl) === this.#state.url;
+		return !!this.#initial && canRetainConnectionToken(this.#initial.apiUrl, this.#state.url);
 	}
 
 	#renderTokenStep(): void {
@@ -286,16 +286,14 @@ export class ContextAddWizard extends Container {
 			const service = await ContextService.getOrInit();
 			const { url, token } = this.#state;
 			if (this.#closed) return;
-			const result = await service.validateToken({
-				apiUrl: url,
-				apiToken: token,
-				timeoutMs: 5000,
-				signal: validation.signal,
-			});
+			const { validation: result, delegatedAccess } = await verifyConnectionCredentials(
+				service,
+				url,
+				token,
+				validation.signal,
+			);
 			if (this.#closed) return;
 			if (result.status === "connected") {
-				const delegatedAccess = await hasDiscoverableManagedTenants(url, token, validation.signal);
-				if (this.#closed) return;
 				this.#state.delegatedAccess = delegatedAccess;
 				await this.#save();
 				return;

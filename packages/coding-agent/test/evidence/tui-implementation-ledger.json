@@ -10598,6 +10598,25 @@
     },
     {
       "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/managed-tenant-picker.ts",
+        "source": "packages/coding-agent/src/modes/components/managed-tenant-picker.ts",
+        "kind": "component"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
         "id": "source:packages/coding-agent/src/modes/components/media-message.ts",
         "source": "packages/coding-agent/src/modes/components/media-message.ts",
         "kind": "component"

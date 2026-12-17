@@ -298,6 +298,13 @@ gh pr merge --auto --squash
 
 ## Architecture overview
 
+### Saved XC connections
+
+Use [context-operations.ts](packages/coding-agent/src/services/context-operations.ts) for saved connection
+operations shared by `/context` and `xcsh context`. Put credential verification, bundle handling, and environment
+changes there so both entry points apply the same rules. `ContextService` owns record validation and persistence.
+Command adapters own input syntax, reviews, and presentation. Tenant and namespace changes use the session APIs.
+
 ### Boot sequence
 
 ```text
