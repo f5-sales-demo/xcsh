@@ -2362,9 +2362,11 @@ class CodexWebSocketConnection {
 	#onHandshakeHeaders?: (headers: Headers) => void;
 	#onClose?: () => void;
 	#socket: WebSocket | null = null;
-	#queue: Array<Record<string, unknown> | Error | null> = [];
-	#waiters: Array<() => void> = [];
+	#queue: Array<Record<string, unknown> | Error> = [];
+	#wakeReader?: () => void;
 	#connectPromise?: Promise<void>;
+	#finishConnect?: (error?: Error) => void;
+	#closedError?: Error;
 	#activeRequest = false;
 	#steeringUnsupported = false;
 	#steerWaiters = new Map<string, { resolve: (ack: CodexSteerAck) => void; reject: (error: Error) => void }>();
@@ -2386,21 +2388,35 @@ class CodexWebSocketConnection {
 		return this.#headers.authorization === headers.authorization;
 	}
 
-	close(reason = "done"): void {
-		if (
-			this.#socket &&
-			(this.#socket.readyState === WebSocket.OPEN || this.#socket.readyState === WebSocket.CONNECTING)
-		) {
-			this.#socket.close(1000, reason);
-		}
+	close(reason = "done", error?: Error): void {
+		const socket = this.#socket;
+		if (!socket) return;
 		this.#socket = null;
-		this.#onClose?.();
+		const connecting = this.#finishConnect !== undefined;
+		this.#closedError =
+			error ??
+			createCodexWebSocketTransportError(
+				reason === "aborted"
+					? "request was aborted"
+					: connecting
+						? `websocket closed before open (${reason})`
+						: `websocket closed (${reason})`,
+				connecting ? "connection" : "stream",
+			);
+		this.#finishConnect?.(this.#closedError);
+		this.#wakeReader?.();
+
 		for (const waiter of this.#steerWaiters.values()) waiter.reject(new Error("Steering socket closed"));
 		this.#steerWaiters.clear();
+		this.#onClose?.();
+		if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) {
+			socket.close(1000, reason);
+		}
 	}
 
 	async connect(signal?: AbortSignal): Promise<void> {
 		if (this.isOpen()) return;
+		if (this.#closedError) throw this.#closedError;
 		if (this.#connectPromise) {
 			logger.time("codexWs:awaitSharedHandshake");
 			await this.#connectPromise;
@@ -2409,46 +2425,26 @@ class CodexWebSocketConnection {
 		const WebSocketWithHeaders = WebSocket as unknown as {
 			new (url: string, options?: { headers?: Record<string, string> }): WebSocket;
 		};
-		const { promise, resolve, reject } = Promise.withResolvers<void>();
-		this.#connectPromise = promise;
 		const socket = new WebSocketWithHeaders(this.#url, { headers: this.#headers });
+		const { promise, resolve, reject } = Promise.withResolvers<void>();
 		this.#socket = socket;
-		let settled = false;
-		let timeout: NodeJS.Timeout | undefined;
-		const onAbort = () => {
-			socket.close(1000, "aborted");
-			if (!settled) {
-				settled = true;
-				reject(createCodexWebSocketTransportError("request was aborted"));
-			}
-		};
-		if (signal) {
-			if (signal.aborted) {
-				onAbort();
-			} else {
-				signal.addEventListener("abort", onAbort, { once: true });
-			}
-		}
-		const clearPending = () => {
-			if (timeout) clearTimeout(timeout);
-			if (signal) signal.removeEventListener("abort", onAbort);
-		};
-		timeout = setTimeout(() => {
-			socket.close(1000, "connect-timeout");
-			if (!settled) {
-				settled = true;
-				reject(createCodexWebSocketTransportError("connection timeout", "connection"));
-			}
+		this.#connectPromise = promise;
+		const onAbort = () => this.close("aborted");
+		const timeout = setTimeout(() => {
+			this.close("connect-timeout", createCodexWebSocketTransportError("connection timeout", "connection"));
 		}, CODEX_WEBSOCKET_CONNECT_TIMEOUT_MS);
+		this.#finishConnect = error => {
+			this.#finishConnect = undefined;
+			clearTimeout(timeout);
+			signal?.removeEventListener("abort", onAbort);
+			if (error) reject(error);
+			else resolve();
+		};
 
 		socket.addEventListener("open", event => {
-			if (this.#socket !== socket) return;
-			if (!settled) {
-				settled = true;
-				clearPending();
-				this.#captureHandshakeHeaders(socket, event);
-				resolve();
-			}
+			if (this.#socket !== socket || !this.#finishConnect) return;
+			this.#captureHandshakeHeaders(socket, event);
+			this.#finishConnect();
 		});
 		socket.addEventListener("error", event => {
 			if (this.#socket !== socket) return;
@@ -2459,28 +2455,21 @@ class CodexWebSocketConnection {
 				String(event.type);
 			const error = createCodexWebSocketTransportError(
 				`websocket error: ${detail}`,
-				settled ? "stream" : "connection",
+				this.#finishConnect ? "connection" : "stream",
 				eventRecord.error,
 			);
-			if (!settled) {
-				settled = true;
-				clearPending();
-				reject(error);
-				return;
-			}
-			this.#push(error);
+			this.close("error", error);
 		});
 		socket.addEventListener("close", event => {
 			if (this.#socket !== socket) return;
-			this.close("closed");
-			if (!settled) {
-				settled = true;
-				clearPending();
-				reject(createCodexWebSocketTransportError(`websocket closed before open (${event.code})`, "connection"));
-				return;
-			}
-			this.#push(createCodexWebSocketTransportError(`websocket closed (${event.code})`));
-			this.#push(null);
+			const connecting = this.#finishConnect !== undefined;
+			this.close(
+				"closed",
+				createCodexWebSocketTransportError(
+					`${(connecting ? "websocket closed before open (" : "websocket closed (") + event.code})`,
+					connecting ? "connection" : "stream",
+				),
+			);
 		});
 		socket.addEventListener("message", event => {
 			if (this.#socket !== socket) return;
@@ -2538,6 +2527,9 @@ class CodexWebSocketConnection {
 			}
 		});
 
+		if (signal?.aborted) onAbort();
+		else signal?.addEventListener("abort", onAbort, { once: true });
+
 		logger.time("codexWs:awaitTcpHandshake");
 		try {
 			await promise;
@@ -2565,16 +2557,13 @@ class CodexWebSocketConnection {
 		state?: CodexWebSocketSessionState,
 	): AsyncGenerator<Record<string, unknown>> {
 		if (!this.#socket || this.#socket.readyState !== WebSocket.OPEN) {
-			throw createCodexWebSocketTransportError("websocket connection is unavailable");
+			throw this.#closedError ?? createCodexWebSocketTransportError("websocket connection is unavailable");
 		}
 		if (this.#activeRequest) {
 			throw createCodexWebSocketTransportError("websocket request already in progress");
 		}
 		this.#activeRequest = true;
-		const onAbort = () => {
-			this.close("aborted");
-			this.#push(createCodexWebSocketTransportError("request was aborted"));
-		};
+		const onAbort = () => this.close("aborted");
 		if (signal) {
 			if (signal.aborted) {
 				onAbort();
@@ -2603,9 +2592,6 @@ class CodexWebSocketConnection {
 				);
 				if (next instanceof Error) {
 					throw next;
-				}
-				if (next === null) {
-					throw createCodexWebSocketTransportError("websocket closed before response completion");
 				}
 				sawFirstEvent = true;
 				if (next.type === "response.created") {
@@ -2648,35 +2634,23 @@ class CodexWebSocketConnection {
 		this.#onHandshakeHeaders(headers);
 	}
 
-	#push(item: Record<string, unknown> | Error | null): void {
+	#push(item: Record<string, unknown> | Error): void {
 		this.#queue.push(item);
-		const waiter = this.#waiters.shift();
-		if (waiter) waiter();
+		this.#wakeReader?.();
 	}
 
-	async #nextMessage(timeoutMs: number, timeoutReason: string): Promise<Record<string, unknown> | Error | null> {
-		while (this.#queue.length === 0) {
+	async #nextMessage(timeoutMs: number, timeoutReason: string): Promise<Record<string, unknown> | Error> {
+		if (this.#queue.length === 0 && !this.#closedError) {
 			const { promise, resolve } = Promise.withResolvers<void>();
-			this.#waiters.push(resolve);
-			let timedOut = false;
-			let timeout: NodeJS.Timeout | undefined;
-			if (timeoutMs > 0) {
-				timeout = setTimeout(() => {
-					timedOut = true;
-					const waiterIndex = this.#waiters.indexOf(resolve);
-					if (waiterIndex >= 0) {
-						this.#waiters.splice(waiterIndex, 1);
-					}
-					resolve();
-				}, timeoutMs);
-			}
+			const timer = setTimeout(() => this.#wakeReader?.(), timeoutMs);
+			this.#wakeReader = () => {
+				this.#wakeReader = undefined;
+				clearTimeout(timer);
+				resolve();
+			};
 			await promise;
-			if (timeout) clearTimeout(timeout);
-			if (timedOut && this.#queue.length === 0) {
-				return createCodexWebSocketTransportError(timeoutReason);
-			}
 		}
-		return this.#queue.shift() ?? null;
+		return this.#queue.shift() ?? this.#closedError ?? createCodexWebSocketTransportError(timeoutReason);
 	}
 }
 

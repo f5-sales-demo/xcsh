@@ -7,6 +7,7 @@ import {
 } from "@f5-sales-demo/pi-ai/providers/openai-codex-responses";
 import type { Context, Model, ProviderSessionState } from "@f5-sales-demo/pi-ai/types";
 import { getAgentDir, setAgentDir, TempDir } from "@f5-sales-demo/pi-utils";
+import { RecoveryState } from "../src/utils/recovery";
 
 const originalFetch = global.fetch;
 const originalAgentDir = getAgentDir();
@@ -2772,5 +2773,143 @@ describe("openai-codex streaming", () => {
 
 		expect(requestTurnStates[0]).toBeNull();
 		expect(requestTurnStates[1]).toBe("turn-state-1");
+	});
+});
+
+describe("Codex WebSocket teardown", () => {
+	const token =
+		"test." +
+		Buffer.from(
+			JSON.stringify({
+				"https://api.openai.com/auth": { chatgpt_account_id: "synthetic" },
+			}),
+		).toBase64() +
+		".test";
+	const model: Model<"openai-codex-responses"> = {
+		id: "gpt-6.1-sol",
+		name: "Sol",
+		api: "openai-codex-responses",
+		provider: "openai-codex",
+		baseUrl: "https://fixture.invalid/backend-api",
+		reasoning: true,
+		input: ["text"],
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		contextWindow: 272000,
+		maxTokens: 128000,
+	};
+
+	function fixture(open = true) {
+		const constructed = Promise.withResolvers<void>();
+		const sent = Promise.withResolvers<void>();
+		const close = vi.fn();
+		class FixtureSocket extends EventTarget {
+			static CONNECTING = 0;
+			static OPEN = 1;
+			readyState = FixtureSocket.CONNECTING;
+			constructor() {
+				super();
+				constructed.resolve();
+				if (open)
+					queueMicrotask(() => {
+						this.readyState = FixtureSocket.OPEN;
+						this.dispatchEvent(new Event("open"));
+					});
+			}
+			send() {
+				this.dispatchEvent(
+					new MessageEvent("message", {
+						data: JSON.stringify({ type: "response.created", response: { id: "fixture" } }),
+					}),
+				);
+				sent.resolve();
+			}
+			close() {
+				close();
+				this.readyState = 3;
+				// A local close must settle even if the runtime never emits "close".
+			}
+		}
+		global.WebSocket = FixtureSocket as unknown as typeof WebSocket;
+		const providerSessionState = new Map<string, ProviderSessionState>();
+		const options = { apiKey: token, sessionId: "teardown-fixture", preferWebsockets: true, providerSessionState };
+		return {
+			options,
+			constructed: constructed.promise,
+			sent: sent.promise,
+			close,
+			dispose: () => providerSessionState.get("openai-codex-responses")!.close(),
+			stream: (signal?: AbortSignal) =>
+				streamOpenAICodexResponses(
+					model,
+					{
+						messages: [{ role: "user", content: "Synthetic request", timestamp: 0 }],
+					},
+					{ ...options, signal, recovery: new RecoveryState({ enabled: false }) },
+				).result(),
+		};
+	}
+
+	async function promptly<T>(result: Promise<T>): Promise<T> {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			return await Promise.race([
+				result,
+				new Promise<never>((_, reject) => {
+					timer = setTimeout(() => reject(new Error("WebSocket teardown did not settle promptly")), 500);
+				}),
+			]);
+		} finally {
+			clearTimeout(timer);
+		}
+	}
+
+	it("settles a closed handshake and clears its connect timer", async () => {
+		const f = fixture(false);
+		const set = vi.spyOn(globalThis, "setTimeout");
+		const clear = vi.spyOn(globalThis, "clearTimeout");
+		const pending = prewarmOpenAICodexResponses(model, f.options).catch(error => error);
+		await f.constructed;
+		const timer = set.mock.results[set.mock.calls.findIndex(([, delay]) => delay === 15000)]?.value;
+		expect(timer).toBeDefined();
+		f.dispose();
+		f.dispose();
+		expect(await promptly(pending)).toMatchObject({
+			message: expect.stringContaining("websocket closed before open"),
+			recoveryFailure: { stage: "connection", kind: "connection" },
+		});
+		expect(clear).toHaveBeenCalledWith(timer);
+		expect(f.close).toHaveBeenCalledTimes(1);
+	});
+
+	it.each(["dispose", "abort"] as const)("settles a pending response read after %s", async action => {
+		Bun.env.PI_CODEX_WEBSOCKET_IDLE_TIMEOUT_MS = "600";
+		Bun.env.PI_CODEX_WEBSOCKET_FIRST_EVENT_TIMEOUT_MS = "2000";
+		const f = fixture();
+		const controller = new AbortController();
+		const set = vi.spyOn(globalThis, "setTimeout");
+		const clear = vi.spyOn(globalThis, "clearTimeout");
+		const result = f.stream(controller.signal);
+		await f.sent;
+		await Bun.sleep(0);
+		const timer = set.mock.results[set.mock.calls.findIndex(([, delay]) => delay === 600)]?.value;
+		expect(timer).toBeDefined();
+		if (action === "abort") controller.abort();
+		else f.dispose();
+		const message = await promptly(result);
+		expect(message.stopReason).toBe(action === "abort" ? "aborted" : "error");
+		expect(message.errorMessage).not.toContain("timeout");
+		expect(clear).toHaveBeenCalledWith(timer);
+		expect(f.close).toHaveBeenCalledTimes(1);
+	});
+
+	it("still times out if an open socket becomes idle after its first event", async () => {
+		Bun.env.PI_CODEX_WEBSOCKET_IDLE_TIMEOUT_MS = "30";
+		const f = fixture();
+		const message = await promptly(f.stream());
+		expect(message).toMatchObject({
+			stopReason: "error",
+			errorMessage: expect.stringContaining("idle timeout waiting for websocket"),
+		});
+		f.dispose();
 	});
 });

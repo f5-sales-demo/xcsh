@@ -845,16 +845,29 @@ export class SelectorController {
 						this.ctx.showStatus(`${selection.selector} is already applied at this scope. Nothing changed.`);
 						return false;
 					}
-					await applyModelSelection(session, prepared.target, isSelectedSession);
-					this.ctx.statusLine.invalidate();
-					this.ctx.updateEditorBorderColor();
+					const result = await applyModelSelection(
+						session,
+						prepared.target,
+						isSelectedSession,
+						error => {
+							if (isSelectedSession())
+								this.ctx.showError(error instanceof Error ? error.message : String(error));
+						},
+						() => {
+							if (!isSelectedSession()) return;
+							this.ctx.statusLine.invalidate();
+							this.ctx.updateEditorBorderColor();
+							this.ctx.ui.requestRender();
+						},
+					);
 					const scope =
 						selection.scope === "conversation"
 							? "This conversation"
 							: selection.scope === "default"
 								? "Saved default"
 								: `Role ${selection.role}`;
-					this.ctx.showStatus(`${scope}: ${selection.selector} · reasoning ${selection.thinkingLevel}`);
+					const label = result === "pending" ? "After this turn" : scope;
+					this.ctx.showStatus(`${label}: ${selection.selector} · reasoning ${selection.thinkingLevel}`);
 					if (selection.scope !== "role") {
 						selector.dispose();
 						done();

@@ -772,6 +772,8 @@ export class AgentSession {
 	#streamingEditPrecheckedToolCallIds = new Set<string>();
 
 	#streamingEditFileCache = new Map<string, string>();
+	#pendingModelSelection?: { apply: () => Promise<void>; onError?: (error: unknown) => void };
+	#applyingModelSelection?: Promise<void>;
 	#promptInFlightCount = 0;
 	#obfuscator: SecretObfuscator | undefined;
 	#checkpointState: CheckpointState | undefined = undefined;
@@ -998,6 +1000,7 @@ export class AgentSession {
 			);
 		}
 
+		this.agent.setFollowUpModelSelectionHandler?.(() => this.#applyPendingModelSelection());
 		this.agent.setConversationTurnScope?.(async (action, followUp) => {
 			if (followUp) this.#executionSnapshot = captureNextContextExecution(this.settings);
 			const snapshot = this.#executionSnapshot ?? captureContextExecution(this.settings);
@@ -2240,6 +2243,7 @@ export class AgentSession {
 				if (this.#postPromptTaskIds.size === 0) {
 					this.#resolvePostPromptTasks();
 					this.#publishSettledPlan();
+					void this.#settleModelSelectionWhenIdle();
 				}
 			});
 	}
@@ -3244,11 +3248,13 @@ export class AgentSession {
 		scope?: SessionTransitionScope,
 	): Promise<T> {
 		return this.#sessionTransitions.run(async owner => {
+			this.#pendingModelSelection = undefined;
 			try {
 				this.#recaps.dispose();
 				this.userInteractions.cancelAll("superseded");
 				this.conversationPlans.invalidate();
 				await this.abort();
+				if (this.#applyingModelSelection) await this.#applyingModelSelection.catch(() => {});
 				await this.#settleToolExecutionsForTransition();
 				await this.#settleBackgroundJobsForTransition();
 				return await change(owner);
@@ -3363,6 +3369,7 @@ export class AgentSession {
 			controller.abort(new Error("Terraform preflight cancelled"));
 		this.#pythonExecutionDisposing = true;
 		this.#sessionTransitions.beginClose();
+		this.#pendingModelSelection = undefined;
 	}
 
 	dispose(): Promise<void> {
@@ -3386,6 +3393,7 @@ export class AgentSession {
 		this.#beforeUserInputHooks.clear();
 		await this.abort();
 		await this.#sessionTransitions.waitForIdle();
+		if (this.#applyingModelSelection) await this.#applyingModelSelection.catch(() => {});
 		try {
 			if (this.#extensionRunner?.hasHandlers("session_shutdown")) {
 				await this.#extensionRunner.emit({ type: "session_shutdown" });
@@ -3506,6 +3514,8 @@ export class AgentSession {
 	async waitForIdle(): Promise<void> {
 		await this.agent.waitForIdle();
 		await this.#waitForPostPromptRecovery();
+		const selection = this.#settleModelSelectionWhenIdle();
+		if (selection) await selection;
 	}
 
 	/** Most recent assistant message in agent state. */
@@ -4199,6 +4209,11 @@ export class AgentSession {
 			return;
 		}
 
+		const modelSelection = this.#settleModelSelectionWhenIdle();
+		if (modelSelection) {
+			await modelSelection;
+			if (!this.#isPromptCurrent(generation)) return;
+		}
 		this.#executionSnapshot = captureContextExecution(this.settings);
 		return runWithContextExecution(this.#executionSnapshot, async () => {
 			if (
@@ -4619,6 +4634,8 @@ export class AgentSession {
 			await this.sessionManager.flush();
 		} finally {
 			settle();
+			const selection = this.#settleModelSelectionWhenIdle();
+			if (selection) await selection;
 		}
 	}
 
@@ -5003,6 +5020,8 @@ export class AgentSession {
 				this.#promptWithMessage(message, expandedText, options),
 			);
 		}
+		const modelSelection = this.#settleModelSelectionWhenIdle();
+		if (modelSelection) await modelSelection;
 		this.#sessionTransitions.assertAvailable();
 		if (this.#planDecisionInFlight && !options?.beforeAdmission) throw new AgentBusyError();
 		this.#promptInFlightCount++;
@@ -5240,6 +5259,8 @@ export class AgentSession {
 				this.#turnPhase.settle("aborted");
 			if (generation === this.#promptGeneration) {
 				this.#promptInFlightCount = Math.max(0, this.#promptInFlightCount - 1);
+				const selection = this.#settleModelSelectionWhenIdle();
+				if (selection) await selection;
 				this.#publishSettledPlan();
 			}
 			this.#recaps.refresh();
@@ -5940,6 +5961,8 @@ export class AgentSession {
 		// block runs, but nested prompt setup/finalizers may still be unwinding. Without this,
 		// a subsequent prompt() can incorrectly observe the session as busy after an abort.
 		this.#promptInFlightCount = 0;
+		const selection = this.#settleModelSelectionWhenIdle();
+		if (selection) await selection;
 		// Safety net: if the agent loop aborted without producing an assistant
 		// message (e.g. failed before the first stream), the in-flight yield was
 		// never resolved or rejected by the normal message_end path. Reject it now
@@ -6151,6 +6174,76 @@ export class AgentSession {
 	// =========================================================================
 	// Model Management
 	// =========================================================================
+
+	/** A new picker selection can replace an earlier choice even when it matches the active model. */
+	get hasPendingModelSelection(): boolean {
+		return !!(this.#pendingModelSelection || this.#applyingModelSelection);
+	}
+
+	async scheduleModelSelection(
+		apply: () => Promise<void>,
+		onError?: (error: unknown) => void,
+	): Promise<"applied" | "pending"> {
+		this.#sessionTransitions.assertAvailable();
+		if (this.isStreaming || this.isRetrying || this.#applyingModelSelection) {
+			this.#pendingModelSelection = { apply, onError };
+			return "pending";
+		}
+		this.#pendingModelSelection = undefined;
+		try {
+			await this.#runModelSelection(apply);
+		} finally {
+			const selection = this.#settleModelSelectionWhenIdle();
+			if (selection) await selection;
+		}
+		return "applied";
+	}
+
+	#runModelSelection(apply: () => Promise<void>): Promise<void> {
+		const applying = Promise.resolve()
+			.then(apply)
+			.finally(() => {
+				this.#applyingModelSelection = undefined;
+			});
+		this.#applyingModelSelection = applying;
+		return applying;
+	}
+
+	async #applyPendingModelSelection(): Promise<boolean> {
+		const current = this.#configurationGuard();
+		let applied = false;
+		while (current()) {
+			if (this.#applyingModelSelection) {
+				await this.#applyingModelSelection.catch(() => {});
+				continue;
+			}
+			const selection = this.#pendingModelSelection;
+			if (!selection) break;
+			this.#pendingModelSelection = undefined;
+			try {
+				await this.#runModelSelection(selection.apply);
+				applied = true;
+			} catch (error) {
+				if (!current()) break;
+				logger.warn("Deferred model selection failed", { error: String(error) });
+				selection.onError?.(error);
+			}
+		}
+		return applied && current();
+	}
+
+	#settleModelSelectionWhenIdle(): Promise<boolean> | undefined {
+		if (
+			!this.hasPendingModelSelection ||
+			this.isStreaming ||
+			this.isRetrying ||
+			this.#postPromptTasksPromise ||
+			this.isDisposing ||
+			this.isSessionChanging
+		)
+			return undefined;
+		return this.#applyPendingModelSelection();
+	}
 
 	#resolveTargetThinkingLevel(
 		model: Model,
@@ -6884,6 +6977,8 @@ export class AgentSession {
 				]);
 			} finally {
 				this.#promptInFlightCount = Math.max(0, this.#promptInFlightCount - 1);
+				const selection = this.#settleModelSelectionWhenIdle();
+				if (selection) await selection;
 				this.#recaps.refresh();
 			}
 			await completionPromise;

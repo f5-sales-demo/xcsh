@@ -1,4 +1,5 @@
 import type {
+	AnthropicRequestControls,
 	AssistantMessage,
 	AssistantMessageEvent,
 	AssistantMessageEventStream,
@@ -116,6 +117,10 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 	 * continues with another turn.
 	 */
 	getFollowUpMessages?: () => Promise<AgentMessage[]>;
+	/** Apply a manual model selection at the boundary before a queued user turn. */
+	prepareFollowUp?: () => Promise<
+		(AnthropicRequestControls & Pick<AgentLoopConfig, "model" | "reasoning">) | undefined
+	>;
 	/** Scope one admitted user turn, including all tool continuations and retries. */
 	runConversationTurn?: <T>(action: () => Promise<T>, followUp: boolean) => Promise<T>;
 
