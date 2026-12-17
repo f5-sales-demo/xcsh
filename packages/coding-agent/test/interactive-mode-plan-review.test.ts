@@ -12,7 +12,7 @@ import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { AssistantMessageComponent } from "../src/modes/components/assistant-message";
 import { EventController } from "../src/modes/controllers/event-controller";
 import { InteractiveMode } from "../src/modes/interactive-mode";
-import { initTheme } from "../src/modes/theme/theme";
+import { initTheme, theme } from "../src/modes/theme/theme";
 import defaultModePrompt from "../src/prompts/system/default-mode-active.md" with { type: "text" };
 import { AgentSession } from "../src/session/agent-session";
 import { AuthStorage } from "../src/session/auth-storage";
@@ -148,7 +148,7 @@ describe("InteractiveMode plan review rendering", () => {
 		return lines.map(line => Bun.stripANSI(line).trimEnd());
 	}
 
-	it("renders the reference picker at 80 columns and keeps every description at 44", async () => {
+	it("frames and aligns the implementation actions, then stacks details at 44 columns", async () => {
 		await mode.handlePlanModeCommand();
 		proposalTokens = 90_000;
 		session.agent.setModel({
@@ -157,31 +157,28 @@ describe("InteractiveMode plan review rendering", () => {
 			effectiveContextWindow: undefined,
 		});
 		const { selector } = await showReview("Write report.json");
-		expect(plain(selector.render(80))).toEqual([
-			"  Implement this plan?",
-			"",
-			"",
-			"› 1. Yes, implement this plan          Switch to Default and start coding",
-			"  2. Yes, clear context and implement  Start a fresh thread (current context:",
-			"                                       89% used)",
-			"  3. No, stay in Plan mode             Continue planning with the model",
-			"",
-			"  enter select · esc back",
-		]);
-		const narrow = selector.render(44);
-		expect(narrow.every(line => visibleWidth(line) <= 44)).toBe(true);
-		const descriptions = plain(narrow)
-			.slice(3, -2)
-			.map(line => line.slice(28).trim())
-			.filter(Boolean)
-			.join(" ");
-		expect(descriptions).toBe(
-			"Switch to Default and start coding Start a fresh thread (current context: 89% used) Continue planning with the model",
+		const wide = selector.render(80);
+		const wideText = plain(wide);
+		expect(wideText[0]).toStartWith("╭─");
+		expect(wideText.at(-1)).toEndWith("─╯");
+		expect(wide.every(line => visibleWidth(line) === 80)).toBe(true);
+		const first = wideText.find(line => line.includes("1. Implement here"))!;
+		const second = wideText.find(line => line.includes("2. Implement in a fresh thread"))!;
+		expect(first.indexOf("Switch to Default mode")).toBeGreaterThan(0);
+		expect(second.indexOf("Current context: 89% used")).toBe(first.indexOf("Switch to Default mode"));
+		const narrow = plain(selector.render(44));
+		expect(narrow.findIndex(line => line.includes("Switch to Default mode"))).toBe(
+			narrow.findIndex(line => line.includes("1. Implement here")) + 1,
 		);
+		expect(narrow.findIndex(line => line.includes("Current context: 89% used"))).toBe(
+			narrow.findIndex(line => line.includes("2. Implement in a fresh thread")) + 1,
+		);
+		expect(narrow.join("\n")).toContain("3. Stay in Plan mode");
+		expect(narrow.join("\n")).toContain("Esc");
 		selector.handleInput?.("\x1b[A");
-		expect(plain(selector.render(80))[6]).toStartWith("› 3.");
+		expect(plain(selector.render(80)).find(line => line.includes("3. Stay"))).toContain(theme.nav.cursor);
 		selector.handleInput?.("\x1b[B");
-		expect(plain(selector.render(80))[3]).toStartWith("› 1.");
+		expect(plain(selector.render(80)).find(line => line.includes("1. Implement"))).toContain(theme.nav.cursor);
 		selector.handleInput?.("\x03");
 		await Bun.sleep(0);
 		expect(mode.editorContainer.children[0]).toBe(mode.editor);
@@ -189,10 +186,10 @@ describe("InteractiveMode plan review rendering", () => {
 	});
 
 	it.each([
-		[0, 0, "Fresh thread with this plan"],
-		[12_100, 1_000_000, "Fresh thread with this plan"],
-		[123_000, 0, "Start a fresh thread (current context: 123K used)"],
-		[200_000, 100_000, "Start a fresh thread (current context: 100% used)"],
+		[0, 0, undefined],
+		[12_100, 1_000_000, undefined],
+		[123_000, 0, "Current context: 123K used"],
+		[200_000, 100_000, "Current context: 100% used"],
 	] as const)(
 		"formats proposal context used with %s tokens and a %s token window",
 		async (tokens, contextWindow, copy) => {
@@ -204,29 +201,15 @@ describe("InteractiveMode plan review rendering", () => {
 				effectiveContextWindow: undefined,
 			});
 			const { selector } = await showReview("Write report.json");
-			expect(plain(selector.render(146)).find(line => line.includes("2. Yes"))).toEndWith(copy);
+			const line = plain(selector.render(146)).find(line => line.includes("2. Implement in a fresh thread"))!;
+			expect(line).toContain(copy ?? "2. Implement in a fresh thread");
+			if (!copy) expect(line).not.toContain("Current context");
 			selector.handleInput?.("3");
 			await Bun.sleep(0);
 			expect(mode.editorContainer.children[0]).toBe(mode.editor);
 			expect(mode.getRemoteCollaborationMode()).toBe("plan");
 		},
 	);
-
-	it("uses the last terminal column for the picker description", async () => {
-		await mode.handlePlanModeCommand();
-		proposalTokens = 12_545;
-		session.agent.setModel({
-			...session.model!,
-			contextWindow: 100_000,
-			effectiveContextWindow: undefined,
-		});
-		const { selector } = await showReview("Write report.json");
-		expect(plain(selector.render(80)).slice(4, 6)).toEqual([
-			"  2. Yes, clear context and implement  Start a fresh thread (current context: 1%",
-			"                                       used)",
-		]);
-		selector.handleInput?.("\x1b");
-	});
 
 	it("keeps the proposed plan between assistant prose during streaming and replay", () => {
 		const before = "Before the proposal.";

@@ -1,7 +1,18 @@
-import { type Component, Editor, getKeybindings, matchesKey, type TUI, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
+import {
+	type Component,
+	Editor,
+	getKeybindings,
+	matchesKey,
+	type TUI,
+	truncateToWidth,
+	visibleWidth,
+	wrapTextWithAnsi,
+} from "@f5-sales-demo/pi-tui";
+import { formatKeyHints } from "../../config/keybindings";
 import { INPUT_COPY, type InputQuestion, type InputResponse } from "../../shared-interactions/contract";
 import { QuestionForm } from "../../shared-interactions/question-form";
 import { getEditorTheme, theme } from "../theme/theme";
+import { matchesAppInterrupt } from "../utils/keybinding-matchers";
 import { keyHint, rawKeyHint } from "./keybinding-hints";
 import {
 	matchesSelectorKey,
@@ -33,6 +44,8 @@ export class RequestUserInputComponent implements Component {
 	readonly form: QuestionForm;
 	#editor = new Editor(getEditorTheme());
 	#confirmation = 0;
+	#promptOffset = 0;
+	#promptPageSize = 0;
 	#closed = false;
 	#abort: () => void;
 	#timer?: ReturnType<typeof setInterval>;
@@ -79,7 +92,6 @@ export class RequestUserInputComponent implements Component {
 		if (this.form.confirming) {
 			const body: SelectorFrameLine[] = [
 				selectorRow([`1. ${INPUT_COPY.proceed}`], [inner - 2], this.#confirmation === 0),
-				selectorProse(theme.fg("muted", `   Submit with unanswered questions.`)),
 				selectorRow([`2. ${INPUT_COPY.back}`], [inner - 2], this.#confirmation === 1),
 				selectorProse(theme.fg("muted", `   ${INPUT_COPY.backDescription}`)),
 			];
@@ -91,13 +103,17 @@ export class RequestUserInputComponent implements Component {
 				[],
 				body,
 				[],
-				[`${keyHint("tui.select.confirm", "choose")} · ${selectorCancelHint("return")}`],
-				{ selectedBodyIndex: this.#confirmation * 2 },
+				[
+					`${selectorKeys("up")}/${selectorKeys("down")} move · ${keyHint("tui.select.confirm", "choose")} · ${selectorCancelHint("return")}`,
+				],
 			);
 		}
+		const { header, question, options } = this.form.question;
+		const formOptions = this.form.options;
 		const body: SelectorFrameLine[] = [];
 		let selectedBodyIndex: number | undefined;
-		for (const [index, option] of this.form.options.entries()) {
+		let selectedBodyEndIndex: number | undefined;
+		for (const [index, option] of formOptions.entries()) {
 			const highlighted = index === this.form.draft.highlighted;
 			if (highlighted) selectedBodyIndex = body.length;
 			const committed = highlighted && this.form.draft.committed;
@@ -108,53 +124,87 @@ export class RequestUserInputComponent implements Component {
 					highlighted,
 				),
 			);
-			if (option.description.trim())
+			if (index < (options?.length ?? 0) && option.description.trim())
 				body.push(
 					...readOnlyTextLines(option.description, inner - 3).map(content =>
 						selectorProse(theme.fg("muted", `   ${content}`)),
 					),
 				);
+			if (highlighted) selectedBodyEndIndex = body.length - 1;
 		}
-		const details: string[] = [];
-		if (this.form.notesVisible) {
-			details.push(theme.bold(this.form.options.length ? INPUT_COPY.notes : INPUT_COPY.answer));
-			this.#editor.setMaxHeight(Math.max(1, height - 12));
-			details.push(
-				...(this.form.question.isSecret
-					? maskedEditorLines(this.#editor.getText(), inner)
-					: this.#editor.render(inner)),
-			);
-		}
+		const notesVisible = this.form.notesVisible;
+		const hasOptions = formOptions.length > 0;
+		const keybindings = getKeybindings();
 		const submitLabel =
 			this.form.index === this.form.questions.length - 1 && this.form.questions.length > 1 ? "submit all" : "submit";
-		const interruptKeys = getKeybindings().getKeys("app.interrupt").join("/") || "Ctrl+C";
 		const footer = [
 			[
-				...(this.form.options.length
-					? [rawKeyHint(`1–${Math.min(9, this.form.options.length)}`, "answer"), rawKeyHint("Space", "commit")]
+				...(hasOptions && !notesVisible
+					? [rawKeyHint(`1–${Math.min(9, formOptions.length)}`, "answer"), rawKeyHint("Space", "commit")]
 					: []),
-				rawKeyHint("Tab", this.form.notesVisible ? "clear notes" : "notes"),
+				...(hasOptions
+					? [
+							rawKeyHint(
+								formatKeyHints(keybindings.getKeys("tui.input.tab")),
+								notesVisible ? "clear notes" : "notes",
+							),
+						]
+					: []),
 				keyHint("tui.select.confirm", submitLabel),
-				...(this.form.questions.length > 1 && !this.form.notesVisible ? [rawKeyHint("←/→", "question")] : []),
-				this.form.notesVisible ? rawKeyHint(interruptKeys, "interrupt") : selectorCancelHint("interrupt"),
+				...(this.form.questions.length > 1 && !notesVisible ? [rawKeyHint("←/→", "question")] : []),
+				notesVisible
+					? rawKeyHint(formatKeyHints(keybindings.getKeys("app.interrupt")), "interrupt")
+					: selectorCancelHint("interrupt"),
 			].join(" · "),
 		];
 		const countdown = this.form.countdown(Date.now());
 		if (countdown !== undefined) footer.push(`Continuing automatically in ${countdown}s`);
+
+		const position = this.form.questions.length > 1 ? `${this.form.index + 1} of ${this.form.questions.length}` : "";
+		const shortHeading = header.trim().replace(/\s+/g, " ");
+		const distinct =
+			shortHeading && shortHeading.toLowerCase() !== question.trim().replace(/\s+/g, " ").toLowerCase();
+		let title = distinct ? shortHeading : "Question";
+		if (position) {
+			title = distinct
+				? `${truncateToWidth(title, Math.max(1, inner - visibleWidth(position) - 3))} · ${position}`
+				: `Question ${position}`;
+		}
+		const prompt = readOnlyTextLines(question, inner);
+		// Leave space for the frame, the highlighted choice and the controls at small heights.
+		const promptCapacity = Math.max(1, Math.floor(height / 2) - 4);
+		const pagedPrompt = prompt.length > promptCapacity;
+		this.#promptPageSize = pagedPrompt ? promptCapacity : 0;
+		this.#promptOffset = Math.min(this.#promptOffset, Math.max(0, prompt.length - promptCapacity));
+		if (pagedPrompt) footer.push("Alt+PageUp/Alt+PageDown read prompt");
+
+		const details: string[] = [];
+		if (notesVisible) {
+			details.push(theme.bold(hasOptions ? INPUT_COPY.notes : INPUT_COPY.answer));
+			const footerHeight = footer.reduce((count, line) => count + wrapTextWithAnsi(line, inner).length, 0);
+			const editorHeight = Math.max(
+				1,
+				Math.min(height - 12, height - Math.min(prompt.length, promptCapacity) - footerHeight - 8),
+			);
+			this.#editor.setMaxHeight(editorHeight);
+			details.push(
+				...(this.form.question.isSecret
+					? maskedEditorLines(this.#editor.getText(), inner).slice(0, editorHeight)
+					: this.#editor.render(inner)),
+			);
+		}
 		return selectorFrame(
 			width,
 			height,
-			"Answer questions",
-			`Question ${this.form.index + 1} of ${this.form.questions.length} · ${this.form.unanswered} unanswered`,
-			[
-				...readOnlyTextLines(this.form.question.header, inner).map(line => theme.fg("contentAccent", line)),
-				...readOnlyTextLines(this.form.question.question, inner),
-			],
+			title,
+			"",
+			prompt.slice(this.#promptOffset, this.#promptOffset + promptCapacity),
 			body,
 			details,
 			footer,
 			{
 				selectedBodyIndex,
+				selectedBodyEndIndex,
 				overflowHint: `${selectorKeys("up")}/${selectorKeys("down")}: scroll choices`,
 			},
 		);
@@ -175,18 +225,21 @@ export class RequestUserInputComponent implements Component {
 			else if (enter) {
 				if (this.#confirmation === 0) this.#finish(this.form.finish());
 				else this.form.goBack();
-			} else if (matchesKey(data, "up") || matchesKey(data, "down") || data === "j" || data === "k")
+			} else if (matchesSelectorKey(data, "up") || matchesSelectorKey(data, "down") || data === "j" || data === "k")
 				this.#confirmation = 1 - this.#confirmation;
 			else if (data === "1" || data === "2") this.#confirmation = Number(data) - 1;
 		} else if (matchesSelectorKey(data, "cancel")) {
 			if (this.form.escape() === "interrupted") this.#finish(undefined);
 			this.#restore();
-		} else if (keys.matches(data, "app.interrupt")) {
+		} else if (matchesAppInterrupt(data)) {
 			if (this.form.notesVisible && this.form.draft.notes) {
 				this.form.editNotes("");
 				this.#restore();
 			} else this.#finish(undefined);
-		} else if (matchesKey(data, "tab")) {
+		} else if (this.#promptPageSize && (matchesKey(data, "alt+pageUp") || matchesKey(data, "alt+pageDown"))) {
+			const direction = matchesKey(data, "alt+pageUp") ? -1 : 1;
+			this.#promptOffset = Math.max(0, this.#promptOffset + direction * this.#promptPageSize);
+		} else if (keys.matches(data, "tui.input.tab")) {
 			this.form.toggleNotes();
 			this.#restore();
 		} else if (!this.form.notesVisible && data === " ") this.form.commitSelection();
@@ -200,6 +253,7 @@ export class RequestUserInputComponent implements Component {
 			(!this.form.notesVisible && (matchesKey(data, "left") || data === "h"))
 		) {
 			this.form.moveQuestion(-1);
+			this.#promptOffset = 0;
 			this.#restore();
 		} else if (
 			matchesKey(data, "ctrl+n") ||
@@ -207,6 +261,7 @@ export class RequestUserInputComponent implements Component {
 			(!this.form.notesVisible && (matchesKey(data, "right") || data === "l"))
 		) {
 			this.form.moveQuestion(1);
+			this.#promptOffset = 0;
 			this.#restore();
 		} else if (this.form.notesVisible) this.#editor.handleInput(data);
 		else if (matchesSelectorKey(data, "up")) this.form.moveOption(-1);
@@ -220,6 +275,7 @@ export class RequestUserInputComponent implements Component {
 	#submit(): void {
 		const result = this.form.submit();
 		if (result.kind === "submitted") this.#finish(result.response);
+		if (result.kind === "next") this.#promptOffset = 0;
 		this.#restore();
 	}
 }
