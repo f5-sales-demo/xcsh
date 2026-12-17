@@ -33,6 +33,7 @@ import { renderStatusLine } from "../tui";
 import { CachedOutputBlock } from "../tui/output-block";
 import { getImageLineMask } from "../utils/image-passthrough";
 import type { ToolSession } from ".";
+import { findXcshHelpRoutes } from "./bash-cli-help";
 import { type BashInteractiveResult, runInteractiveBashPty } from "./bash-interactive";
 import { checkBashInterception } from "./bash-interceptor";
 import { applyHeadTail } from "./bash-normalize";
@@ -671,6 +672,12 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		onUpdate?: AgentToolUpdateCallback<BashToolDetails>,
 		ctx?: AgentToolContext,
 	): Promise<AgentToolResult<BashToolDetails>> {
+		const helpRoutes = findXcshHelpRoutes(rawCommand);
+		if (helpRoutes.length) {
+			throw new ToolError(
+				`xcsh help is available through read. No shell command ran. Read ${helpRoutes.join(", ")}.`,
+			);
+		}
 		let command = rawCommand;
 		const requestedEnv = normalizeBashEnv(rawEnv);
 

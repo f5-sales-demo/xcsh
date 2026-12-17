@@ -1,3 +1,4 @@
+import { X509Certificate } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import {
@@ -15,17 +16,8 @@ import {
 	serializeBlindfoldDocument,
 } from "./blindfold-documents";
 import { ensureBlindfold } from "./blindfold-ensure";
+import { BLINDFOLD_OPERATIONS, type BlindfoldOperation } from "./blindfold-operations";
 
-export const BLINDFOLD_OPERATIONS = [
-	"public-key",
-	"policy",
-	"encrypt",
-	"certificate",
-	"create",
-	"replace",
-	"ensure",
-] as const;
-export type BlindfoldOperation = (typeof BLINDFOLD_OPERATIONS)[number];
 export interface BlindfoldArgs {
 	operation: BlindfoldOperation;
 	file?: string;
@@ -50,7 +42,7 @@ export interface BlindfoldArgs {
 	dryRun?: "client";
 }
 export interface BlindfoldReport {
-	status: "material-retrieved" | "prepared" | "dry-run" | "accepted" | "unchanged";
+	status: "material-retrieved" | "prepared" | "dry-run" | "accepted" | "unchanged" | "present" | "absent" | "deleted";
 	operation: BlindfoldOperation;
 	materialSource?: "retrieved" | "supplied";
 	target: { apiUrl?: string; tenant: string; namespace?: string; name?: string; contextName?: string };
@@ -65,6 +57,7 @@ export interface BlindfoldRuntime {
 	signal?: AbortSignal;
 	planMode?: boolean;
 	guard?: () => void;
+	checkNamespace?: (namespace: string) => void;
 }
 export interface BlindfoldOptions {
 	emit?: (content: string) => void;
@@ -132,7 +125,10 @@ export class BlindfoldService {
 		if (!BLINDFOLD_OPERATIONS.includes(args.operation)) throw new Error("Invalid Blindfold operation");
 		if (
 			runtime.planMode &&
-			(args.outputFile || args.outfile || args.resultFile || ["create", "replace"].includes(args.operation))
+			(args.outputFile ||
+				args.outfile ||
+				args.resultFile ||
+				["create", "replace", "delete"].includes(args.operation))
 		)
 			throw new Error("Plan mode: Blindfold deployments and artifact writes are blocked");
 		if (
@@ -152,9 +148,9 @@ export class BlindfoldService {
 		const offline = Boolean(args.publicKey && args.policyDocument);
 		if (Boolean(args.publicKey) !== Boolean(args.policyDocument))
 			throw new Error("Public key and policy document files must be supplied together");
-		if ((args.publicKey || args.policyDocument) && args.operation !== "encrypt")
-			throw new Error("Supplied public material is supported only for encrypt");
-		if (offline && args.contextName) throw new Error("Offline encryption does not select a context");
+		if ((args.publicKey || args.policyDocument) && !["encrypt", "certificate"].includes(args.operation))
+			throw new Error("Supplied public material is supported only for encrypt and certificate preparation");
+		if (offline && args.contextName) throw new Error("Offline preparation does not select a context");
 		if (args.output && !["public-key", "policy"].includes(args.operation))
 			throw new Error("Output format applies only to public material retrieval");
 		if (args.output && !["json", "yaml"].includes(args.output))
@@ -196,13 +192,48 @@ export class BlindfoldService {
 					},
 					body: body ? JSON.stringify(body) : undefined,
 				});
-				const parsed = response.ok ? await readBlindfoldResponse(response) : {};
+				const parsed = response.ok && method !== "DELETE" ? await readBlindfoldResponse(response) : {};
 				guard();
 				return { httpStatus: response.status, body: parsed as Record<string, unknown> };
 			} catch {
 				guard();
 				throw new Error("Blindfold network request failed");
 			}
+		};
+		const certificateClient = async (namespace: string) => {
+			const { ResourceClient } = await import("@f5-sales-demo/pi-resource-management");
+			const { kindResolver } = await import("../resource-management/index");
+			// One transport attempt for writes: ResourceClient never sees an echoed server error or retries a mutation.
+			const transport: HttpTransport = {
+				request: async req => {
+					try {
+						const url = new URL(req.url);
+						if (req.method === "GET" && /\/certificates\/[^/]+$/.test(url.pathname))
+							url.searchParams.set("response_format", "2");
+						const r = await request(req.method, url.toString(), req.body);
+						const body = (r.body.replace_form ?? r.body) as Record<string, unknown>;
+						return {
+							httpStatus: r.httpStatus,
+							body:
+								r.httpStatus >= 200 && r.httpStatus < 300
+									? body
+									: { message: `Blindfold tenant request failed (HTTP ${r.httpStatus})` },
+						};
+					} catch {
+						guard();
+						return { httpStatus: 0, body: { message: "Blindfold tenant request outcome is uncertain" } };
+					}
+				},
+			};
+			return {
+				resolved: kindResolver.resolveKind("certificate"),
+				client: new ResourceClient({
+					apiUrl: apiUrl!,
+					apiToken: token!,
+					namespace,
+					transport,
+				}),
+			};
 		};
 		const get = async (url: string) => {
 			const value = await request("GET", url);
@@ -223,7 +254,57 @@ export class BlindfoldService {
 		const policyUrl = `${apiUrl}/api/secret_management/namespaces/${policyNamespace}/secret_policys/${policyName}/get_policy_document`;
 		let artifact: string | Uint8Array | undefined;
 		let report: BlindfoldReport;
-		if (args.operation === "public-key" || args.operation === "policy") {
+		if (args.operation === "inspect" || args.operation === "delete") {
+			if (
+				args.outputFile ||
+				args.dryRun ||
+				args.cert ||
+				args.key ||
+				args.bundle ||
+				args.passphraseEnv ||
+				args.input ||
+				args.policy ||
+				args.file
+			)
+				throw new Error("Named certificate inspection and deletion accept only target and report arguments");
+			const name = identity(args.name, "certificate name");
+			const namespace = identity(args.namespace ?? env.XCSH_NAMESPACE, "certificate namespace");
+			runtime.checkNamespace?.(namespace);
+			Object.assign(target, { name, namespace });
+			const { client, resolved } = await certificateClient(namespace);
+			const existing = await client.get(resolved, name, namespace);
+			guard();
+			report = { operation: args.operation, status: "absent", target, artifacts: [] };
+			if (existing.error?.kind !== "not_found") {
+				const metadata = existing.resource?.metadata as Record<string, unknown> | undefined;
+				if (!existing.resource || metadata?.name !== name || metadata.namespace !== namespace)
+					throw new Error("Cannot verify the identity of the named certificate");
+				if (args.operation === "delete") {
+					const deletion = await client.delete("certificate", name, resolved, namespace);
+					const verify = await client.get(resolved, name, namespace);
+					guard();
+					if (verify.error?.kind !== "not_found")
+						throw new Error(
+							"Certificate deletion outcome unresolved; inspect the named certificate before retrying",
+						);
+					report.status = "deleted";
+					report.reconciled = deletion.status === "error";
+				} else {
+					report.status = "present";
+					const spec = existing.resource.spec as Record<string, unknown> | undefined;
+					const certificateUrl = spec?.certificate_url;
+					if (typeof certificateUrl === "string" && certificateUrl.startsWith("string:///")) {
+						try {
+							const leaf = new X509Certificate(Buffer.from(certificateUrl.slice("string:///".length), "base64"));
+							report.fingerprint = leaf.fingerprint256.replaceAll(":", "").toLowerCase();
+							report.expiresAt = new Date(leaf.validTo).toISOString();
+						} catch {
+							throw new Error("Cannot parse the named certificate chain");
+						}
+					}
+				}
+			}
+		} else if (args.operation === "public-key" || args.operation === "policy") {
 			if (
 				args.input ||
 				args.cert ||
@@ -265,6 +346,7 @@ export class BlindfoldService {
 					throw new Error("Use either --bundle FILE or --cert FILE and --key FILE");
 				target.name = identity(args.name, "certificate name");
 				target.namespace = identity(args.namespace ?? env.XCSH_NAMESPACE, "certificate namespace");
+				runtime.checkNamespace?.(target.namespace);
 			}
 			const publicKey = offline
 				? await readBlindfoldDocument(resolve(args.publicKey)!, "public-key")
@@ -318,43 +400,19 @@ export class BlindfoldService {
 					? Buffer.from(base64, "base64")
 					: `${(args.encoding ?? (args.compatibility ? "base64" : "location")) === "base64" ? base64 : prepared.location}\n`;
 			} else {
-				const { ResourceClient, validateManifest } = await import("@f5-sales-demo/pi-resource-management");
+				const { validateManifest } = await import("@f5-sales-demo/pi-resource-management");
 				const { kindResolver } = await import("../resource-management/index");
 				const spec: Record<string, unknown> = {
 					certificate_url: prepared.certificateUrl,
 					private_key: { blindfold_secret_info: { location: prepared.location } },
 				};
 				let metadata: Record<string, unknown> = { name: target.name, namespace: target.namespace };
-				const resolved = kindResolver.resolveKind("certificate");
-				// One transport attempt for writes: ResourceClient never sees an echoed server error or retries a mutation.
-				const transport: HttpTransport = {
-					request: async req => {
-						try {
-							const url = new URL(req.url);
-							if (req.method === "GET" && /\/certificates\/[^/]+$/.test(url.pathname))
-								url.searchParams.set("response_format", "2");
-							const r = await request(req.method, url.toString(), req.body);
-							const body = (r.body.replace_form ?? r.body) as Record<string, unknown>;
-							return {
-								httpStatus: r.httpStatus,
-								body:
-									r.httpStatus >= 200 && r.httpStatus < 300
-										? body
-										: { message: `Blindfold tenant request failed (HTTP ${r.httpStatus})` },
-							};
-						} catch {
-							guard();
-							return { httpStatus: 0, body: { message: "Blindfold tenant request outcome is uncertain" } };
-						}
-					},
-				};
-				const client = new ResourceClient({
-					apiUrl: apiUrl!,
-					apiToken: token!,
-					namespace: target.namespace!,
-					transport,
-				});
-				if (args.operation === "create" || args.operation === "replace") {
+				const deployment =
+					args.operation === "create" || args.operation === "replace"
+						? await certificateClient(target.namespace!)
+						: undefined;
+				if (deployment) {
+					const { client, resolved } = deployment;
 					const existing = await client.get(resolved, target.name, target.namespace);
 					guard();
 					if (existing.error && existing.error.kind !== "not_found")
@@ -386,7 +444,8 @@ export class BlindfoldService {
 				});
 				if (!validation.result.valid) throw new Error("Blindfold certificate manifest failed validation");
 				artifact = `${JSON.stringify(rawObject, null, 2)}\n`;
-				if ((args.operation === "create" || args.operation === "replace") && !args.dryRun) {
+				if (deployment && !args.dryRun) {
+					const { client, resolved } = deployment;
 					guard();
 					const result =
 						args.operation === "create"

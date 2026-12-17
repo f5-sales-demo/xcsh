@@ -63,6 +63,8 @@ describe("Blindfold user task intent", () => {
 			"Renew with ACME protocol",
 			"Inspect the public certificate",
 			"TLS handshake error",
+			"Diagnose the TLS handshake error with my self-signed certificate",
+			"Configure an HTTP load balancer with my custom certificate",
 			"Encrypt a disk",
 			"Explain AES encryption",
 			"Inspect a public certificate and explain encryption",

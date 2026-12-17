@@ -4,11 +4,11 @@ import { APP_NAME, initI18n, MIN_BUN_VERSION, registerLocales, t, VERSION } from
  * CLI entry point — registers all commands explicitly and delegates to the
  * lightweight CLI runner from pi-utils.
  */
-import { CliUsageError, type CommandEntry, run } from "@f5-sales-demo/pi-utils/cli";
+import { CliUsageError, run } from "@f5-sales-demo/pi-utils/cli";
 import { installCliOutputHandlers, writeCliOutput } from "@f5-sales-demo/pi-utils/cli-output";
+import { commands } from "./cli/built-in-commands";
 import { validateInlineFlagSyntax } from "./cli/flag-spec";
 import { findPrefixedCommand, launchFlagScopeMessage } from "./cli/root-command-routing";
-import { sandboxArgs, sandboxFlags, validateSandboxInvocation } from "./cli/sandbox-spec";
 import { locales } from "./locales/index";
 
 installCliOutputHandlers();
@@ -52,62 +52,9 @@ if (Bun.stringWidth("\x1b[0m\x1b]8;;\x07") !== 0) {
 
 process.title = APP_NAME;
 
-const commands: CommandEntry[] = [
-	{ name: "f5-core", load: () => import("./commands/f5-core").then(m => m.default) },
-	{ name: "context", load: () => import("./commands/context").then(m => m.default) },
-	{ name: "request", load: () => import("./commands/request").then(m => m.default) },
-	{ name: "blindfold", load: () => import("./commands/blindfold").then(m => m.default) },
-	{ name: "remote-control", load: () => import("./commands/remote-control").then(m => m.default) },
-	{ name: "apply", load: () => import("./commands/apply").then(m => m.default) },
-	{ name: "launch", load: () => import("./commands/launch").then(m => m.default) },
-	{ name: "resume", load: () => import("./commands/launch").then(m => m.Resume) },
-	{ name: "agents", load: () => import("./commands/agents").then(m => m.default) },
-	{ name: "commit", load: () => import("./commands/commit").then(m => m.default) },
-	{ name: "create", load: () => import("./commands/create").then(m => m.default) },
-	{ name: "delete", load: () => import("./commands/delete").then(m => m.default) },
-	{ name: "diff", load: () => import("./commands/diff").then(m => m.default) },
-	{ name: "export", load: () => import("./commands/export").then(m => m.default) },
-	{ name: "get", load: () => import("./commands/get").then(m => m.default) },
-	{ name: "config", load: () => import("./commands/config").then(m => m.default) },
-	{ name: "chrome", load: () => import("./commands/chrome").then(m => m.default) },
-	{ name: "chrome-host", load: () => import("./commands/native-host").then(m => m.default) },
-	{ name: "grep", load: () => import("./commands/grep").then(m => m.default) },
-	{ name: "herdr", load: () => import("./commands/herdr").then(m => m.default) },
-	{ name: "grievances", load: () => import("./commands/grievances").then(m => m.default) },
-	{ name: "read", load: () => import("./commands/read").then(m => m.default) },
-	{
-		name: "sandbox",
-		load: () => import("./commands/sandbox").then(m => m.default),
-		validate: argv => validateSandboxInvocation(argv, APP_NAME),
-		syntax: { args: sandboxArgs, flags: sandboxFlags },
-	},
-	{ name: "jupyter", load: () => import("./commands/jupyter").then(m => m.default) },
-	{ name: "lifecycle", load: () => import("./commands/lifecycle").then(m => m.default) },
-	{ name: "login", load: () => import("./commands/login").then(m => m.default) },
-	{ name: "manager", load: () => import("./commands/manager").then(m => m.default) },
-	{ name: "models", load: () => import("./commands/models").then(m => m.default) },
-	{ name: "office", load: () => import("./commands/office").then(m => m.default) },
-	{ name: "plugin", load: () => import("./commands/plugin").then(m => m.default) },
-	{ name: "profile", load: () => import("./commands/profile").then(m => m.default) },
-	{ name: "setup", load: () => import("./commands/setup").then(m => m.default) },
-	{ name: "shell", load: () => import("./commands/shell").then(m => m.default) },
-	{ name: "ssh", load: () => import("./commands/ssh").then(m => m.default) },
-	{ name: "stats", load: () => import("./commands/stats").then(m => m.default) },
-	{ name: "update", load: () => import("./commands/update").then(m => m.default) },
-	{ name: "worker", load: () => import("./commands/worker").then(m => m.default) },
-	{ name: "search", load: () => import("./commands/web-search").then(m => m.default), aliases: ["q", "web-search"] },
-	{ name: "self-update", load: () => import("./commands/self-update").then(m => m.default) },
-	{ name: "validate", load: () => import("./commands/validate").then(m => m.default) },
-];
-
 async function showHelp(config: import("@f5-sales-demo/pi-utils/cli").CliConfig): Promise<void> {
-	const { renderRootHelp } = await import("@f5-sales-demo/pi-utils/cli");
-	const { getExtraHelpText } = await import("./cli/args");
-	renderRootHelp(config);
-	const extra = getExtraHelpText();
-	if (extra.trim().length > 0) {
-		writeCliOutput(process.stdout, `\n${extra}\n`);
-	}
+	const { formatXcshRootHelp } = await import("./cli/built-in-help");
+	writeCliOutput(process.stdout, await formatXcshRootHelp(config));
 }
 
 /**
@@ -129,6 +76,11 @@ function requestsHelp(args: readonly string[]): boolean {
 
 /** Run the CLI with the given argv (no `process.argv` prefix). */
 export function runCli(argv: string[]): Promise<void> {
+	if (argv[0] === "context" && argv[1] === "validate" && requestsHelp(argv.slice(2))) {
+		return import("./cli/built-in-help").then(async m => {
+			writeCliOutput(process.stdout, await m.getBuiltInHelp(["context", "validate"]));
+		});
+	}
 	if (["blindfold", "request"].includes(argv[0] ?? "")) {
 		if (requestsHelp(argv.slice(1)))
 			return import("./commands/blindfold-help").then(m => m.showBlindfoldHelp(argv, APP_NAME));

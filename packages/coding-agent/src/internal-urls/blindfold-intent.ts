@@ -30,7 +30,8 @@ export function classifyBlindfoldIntent(text: string, previous: boolean): boolea
 		return false;
 	if (/\b(?:blindfold(?:ing)?|xcsh blindfold|blindfold secret info)\b/.test(task)) return true;
 	const custom =
-		/\b(?:custom|byoc|bring (?:your|my|our) own)\b/.test(task) && /\b(?:certificates?|certs?|byoc)\b/.test(task);
+		/\bbyoc\b/.test(task) ||
+		(/\b(?:custom|self signed|bring (?:your|my|our) own)\b/.test(task) && /\b(?:certificates?|certs?)\b/.test(task));
 	const formatInput = /\b(?:protected|encrypted) pem\b|\bpkcs\s*#?\s*12\b/.test(task);
 	const privateInput =
 		/\b(?:protected|encrypted) pem\b|\bpkcs\s*#?\s*12\b|\bcertificate\s*(?:and\s*)?key pair\b|\bprivate keys?\b/.test(
@@ -43,6 +44,12 @@ export function classifyBlindfoldIntent(text: string, previous: boolean): boolea
 	const owned =
 		/\b(?:my|our|your|owned|existing|own)\b/.test(task) &&
 		/\b(?:certificates?|certs?|secrets?|keys?|inputs?)\b/.test(task);
+	// A resource configuration or handshake task can mention an existing certificate as input.
+	const certificateAction =
+		/\b(?:prepare|import|create|inspect|rotate|replace|delete|remove|upload|encrypt)\s+(?:(?:a|an|the|my|our|its|named|new|existing|self signed|custom|byoc|tls)\s+)*(?:certificates?|certs?|private keys?)\b/;
+	const otherTask =
+		/\b(?:configure|create|update|check|diagnose|troubleshoot)\b.{0,60}\b(?:load balancers?|tls handshake|https readiness)\b/;
+	if (otherTask.test(task) && !certificateAction.test(task) && !formatInput) return false;
 	if (custom || formatInput || (privateInput && operation)) return true;
 	if (/\bsecrets?\b/.test(task) && /\bencrypt(?:ed|ing|ion)?\b/.test(task)) return true;
 	if (
@@ -53,9 +60,9 @@ export function classifyBlindfoldIntent(text: string, previous: boolean): boolea
 	if (owned && operation) return true;
 	if (!previous) return false;
 	return (
-		/^(?:now |also |then |please )?(?:prepare|encrypt|import|upload|rotate|verify|validate|inspect|use|keep|continue|explain|how|what|can|yes|no)\b/.test(
+		/^(?:now |also |then |please )?(?:prepare|encrypt|import|upload|create|rotate|replace|delete|remove|verify|validate|inspect|check|use|keep|continue|explain|how|what|can|yes|no)\b/.test(
 			task,
-		) && /\b(?:it|that|this|same|them|those|offline|key pair|passphrase|bundle)\b/.test(task)
+		) && /\b(?:it|that|this|same|them|those|offline|certificates?|certs?|key pair|passphrase|bundle)\b/.test(task)
 	);
 }
 
@@ -82,6 +89,10 @@ export class BlindfoldTaskIntent {
 		this.#tasks.set(message, this.#previous);
 	}
 
+	isAdmitted(message: AgentMessage, sessionId: string): boolean {
+		return sessionId === this.#sessionId && this.#tasks.get(message) === true;
+	}
+
 	context(messages: AgentMessage[], sessionId: string, active: boolean, available: boolean): AgentMessage[] {
 		if (!available || sessionId !== this.#sessionId) return messages;
 		let index = messages.length - 1;
@@ -95,7 +106,7 @@ export class BlindfoldTaskIntent {
 			}
 			index--;
 		}
-		if (index < 0 || !this.#tasks.get(messages[index])) return messages;
+		if (index < 0 || !this.isAdmitted(messages[index], sessionId)) return messages;
 		const hint: AgentMessage = {
 			role: "custom",
 			customType: "blindfold-awareness",
