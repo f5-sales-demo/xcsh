@@ -1,7 +1,10 @@
 """Execute one xcsh tool call using a single isolated CPython process."""
 
+# ruff: noqa: INP001
+
 import ast
 import codeop
+import io
 import json
 import os
 import sys
@@ -11,7 +14,7 @@ import traceback
 output = os.fdopen(os.dup(1), "wb", buffering=0)
 os.dup2(1, 2)
 requests = sys.stdin.buffer
-sys.stdin = open(os.devnull, encoding="utf-8")
+sys.stdin = io.StringIO()
 marker = requests.readline().strip()
 scope = {"__name__": "__main__"}
 compiler = codeop.Compile()
@@ -24,9 +27,11 @@ for request in requests:
         last = tree.body[-1] if tree.body else None
         if isinstance(last, ast.Expr):
             tree.body.pop()
-        exec(compiler(tree, "<xcsh cell>", "exec"), scope)
+        # The tool call explicitly supplies the Python source to execute.
+        exec(compiler(tree, "<xcsh cell>", "exec"), scope)  # noqa: S102
         if isinstance(last, ast.Expr):
-            result = eval(compiler(ast.Expression(last.value), "<xcsh cell>", "eval"), scope)
+            expression = compiler(ast.Expression(last.value), "<xcsh cell>", "eval")
+            result = eval(expression, scope)  # noqa: S307
             if result is not None:
                 sys.displayhook(result)
     except BaseException:

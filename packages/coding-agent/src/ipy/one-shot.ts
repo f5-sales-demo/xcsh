@@ -8,7 +8,7 @@ import { filterEnv } from "./runtime";
 export function startOneShotPython(runtime: OneShotRuntime, cwd: string, signal: AbortSignal) {
 	const token = randomBytes(16).toString("hex");
 	const marker = `\x1e${token}`;
-	const child = Bun.spawn([runtime.executable, "-I", "-B", "-u", runtime.worker], {
+	const child = Bun.spawn([runtime.executable, "-I", "-B", "-u", "-X", "utf8", runtime.worker], {
 		cwd,
 		env: Object.fromEntries(
 			Object.entries(filterEnv(process.env)).filter(([key]) => !/^(?:PI_|PYTHON|CONDA_|VIRTUAL_ENV)/i.test(key)),

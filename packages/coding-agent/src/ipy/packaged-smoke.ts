@@ -18,9 +18,9 @@ export async function smokePackagedPython(): Promise<void> {
 		result.content.map(part => (part.type === "text" ? part.text : "")).join("\n");
 	const first = await run([
 		"import json, sqlite3; _xcsh_probe = sqlite3.connect(':memory:').execute('select 42').fetchone()[0]",
-		"print(json.dumps({'sqlite': _xcsh_probe}))",
+		"print(json.dumps({'sqlite': _xcsh_probe, 'utf8': 'é'}, ensure_ascii=False))",
 	]);
-	if (first.details?.isError || !text(first).includes('{"sqlite": 42}'))
+	if (first.details?.isError || !text(first).includes('{"sqlite": 42, "utf8": "é"}'))
 		throw Error("The packaged Python tool did not preserve SQLite and JSON state between cells.");
 	const second = await run(["print('state=' + str(globals().get('_xcsh_probe', 'fresh')))"]);
 	if (second.details?.isError || !text(second).includes(backend === "jupyter" ? "state=42" : "state=fresh"))
