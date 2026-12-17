@@ -311,9 +311,7 @@ export class InputController {
 				if (snapshot && this.ctx.imageDraft) originalDraft = this.ctx.imageDraft.snapshot(snapshot);
 				text = text.trim();
 				const userTaskText = text;
-				const assistantInput =
-					admitAIAssistantQuestion(userTaskText, { followUp: this.ctx.session.canFollowUpAIAssistant }).kind !==
-					"other";
+				const assistantInput = admitAIAssistantQuestion(userTaskText).kind !== "other";
 				const media = [...this.#mediaDraft].filter(
 					([label, draft]) => draft.owner === submittedSession && text.includes(label),
 				);

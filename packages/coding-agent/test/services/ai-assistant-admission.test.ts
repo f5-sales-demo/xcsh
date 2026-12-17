@@ -20,12 +20,11 @@ import prompts from "../fixtures/ai-assistant-prompts.json";
 
 for (const { name, steps } of prompts) {
 	test(`prompt matrix admission: ${name}`, () => {
-		for (const [index, step] of steps.entries()) {
+		for (const step of steps) {
 			if (step.route === "details" || step.route === "reset") continue;
 			const explicit = step.prompt.startsWith("/ai-assistant ");
 			const result = admitAIAssistantQuestion(explicit ? step.prompt.slice("/ai-assistant ".length) : step.prompt, {
 				explicit,
-				followUp: name === "event-then-referential-follow-up" && index === 1,
 			});
 			expect<string>(result.kind).toBe(step.route);
 			if (result.kind === "ask" && step.request) {
@@ -117,13 +116,38 @@ test("ordinary XC reads reach the primary agent without secondary Assistant dele
 	).toBe("live");
 });
 
-test("ordinary configuration requests stay with the primary tools after an Assistant answer", () => {
-	expect(admitAIAssistantQuestion("What are the settings of that load balancer?", { followUp: true }).kind).toBe(
-		"other",
-	);
-	expect(admitAIAssistantQuestion("Why was that request blocked?", { followUp: true })).toMatchObject({
+test("requires delegation for a follow-up even if its wording refers to an earlier answer", () => {
+	expect(admitAIAssistantQuestion("Why was it blocked?")).toEqual({ kind: "other" });
+	expect(admitAIAssistantQuestion("Ask the AI Assistant why it was blocked.")).toMatchObject({
+		kind: "ask",
+		question: "why it was blocked.",
+		family: "follow-up",
+	});
+	expect(admitAIAssistantQuestion("Ask the AI Assistant: Why was that request blocked?")).toMatchObject({
 		kind: "ask",
 		family: "follow-up",
 		referenceFamily: "explanation",
 	});
+});
+
+test("admits only affirmative direct requests or a delegated clause in an XC task", () => {
+	const example = "Find a blocked WAF request and ask the AI Assistant why it was blocked.";
+	for (const prompt of [
+		`"${example}"`,
+		`Find the WAF request in the log entry "${example}"`,
+		`Find the WAF request in the log entry “${example}”`,
+		`Find the WAF request in the log entry '${example}'`,
+		`Find the WAF request in the log entry \`${example}\``,
+		`Here is a transcript:\nUser: ${example}\nAssistant: Checking.`,
+		`User: ${example}`,
+		`Ask the AI Assistant why it was blocked.\nAssistant: Checking.`,
+		`Explain the example: ${example}`,
+		"Find a blocked WAF request and don't ask the AI Assistant why it was blocked.",
+		"Do not find a blocked WAF request and ask the AI Assistant why it was blocked.",
+		"Ask the AI Assistant why it was blocked, but do not send the question.",
+		"Find a blocked WAF request without using the AI Assistant, and ask the AI Assistant why it was blocked.",
+	]) {
+		expect(admitAIAssistantQuestion(prompt)).toEqual({ kind: "other" });
+	}
+	expect(admitAIAssistantQuestion(example)).toEqual({ kind: "live", question: example });
 });

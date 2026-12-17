@@ -663,7 +663,7 @@ def verify(
             raise AssertionError(
                 "ordinary response used an unexpected provider or model"
             )
-        return None
+        return prior
     if (
         "assistantError" in step
         and outcome.get("details", {}).get("failed") != step["assistantError"]
@@ -919,9 +919,9 @@ def main() -> int:
             "Verify the selected executable digest before running the live matrix."
         )
     cases = json.loads(MATRIX.read_text(encoding="utf-8"))
-    if len(cases) != 52 or sum(case["heldOut"] for case in cases) != 8:
+    if len(cases) != 54 or sum(case["heldOut"] for case in cases) != 8:
         parser.error(
-            "The matrix must include its 52 conversations and eight held-out paraphrases."
+            "The matrix must include its 54 conversations and eight held-out paraphrases."
         )
     cases = [
         case

@@ -41,7 +41,7 @@ describe("AI Assistant live training conversations", () => {
 				if (step.route === "slash") continue;
 				const prompt = step.prompt.replace(/\{(\w+)\}/g, (_, key: string) => inputs[key]!);
 				const eventFollowUp = "operation" in step && step.operation === "event";
-				const admitted = admitAIAssistantQuestion(prompt, { followUp: eventFollowUp });
+				const admitted = admitAIAssistantQuestion(prompt);
 				const expected = eventFollowUp ? "ask" : step.route === "ordinary" ? "other" : step.route;
 				expect<string>(admitted.kind).toBe(expected);
 			}

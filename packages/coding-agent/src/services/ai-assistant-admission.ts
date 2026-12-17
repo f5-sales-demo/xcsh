@@ -18,6 +18,14 @@ const DELEGATION =
 	/^(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:ask\s+(?:the\s+)?(?:f5\s+(?:xc|distributed cloud)\s+)?ai\s+assistant(?:\s+(?:to|about)\b)?|use\s+xcsh_ai_assistant\s+to\s+answer(?:\s+this\s+(?:f5\s+xc\s+)?question)?)\b\s*[:,-]?\s*/i;
 const INLINE_DELEGATION =
 	/\b(?:and(?:\s+then)?|then)\s+(?:please\s+)?ask\s+(?:the\s+)?(?:f5\s+(?:xc|distributed cloud)\s+)?ai\s+assistant\b/i;
+const DISCOVERY =
+	/^(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:find|look up|inspect|show|list|identify|which)\b/i;
+const QUOTED_TEXT =
+	/`+[^`]*`*|"(?:\\.|[^"\\])*(?:"|$)|“[^”]*(?:”|$)|(?<![\p{L}\p{N}])'(?:\\.|[^'\\])*(?:'|$)|‘[^’]*(?:’|$)/gu;
+const TRANSCRIPT_LINE =
+	/(?:^|[\r\n\u2028\u2029])[ \t]*(?:>|(?:user|human|assistant|system|developer|tool|agent|chatgpt|codex)(?: said)?[ \t]*:)/i;
+const NEGATED_DELEGATION =
+	/\b(?:do\s+not|don['’]t|never|without|not\s+to|rather\s+than)\s+(?:(?:please|also|actually)\s+)?(?:ask(?:ing)?|consult(?:ing)?|contact(?:ing)?|us(?:e|ing)|send(?:ing)?|call(?:ing)?|query(?:ing)?|submit(?:ting)?)\s+(?:(?:the|this|any|a)\s+)?(?:(?:f5\s+(?:xc|distributed cloud)\s+)?ai\s+assistant|xcsh_ai_assistant|question|query|request to\s+(?:the\s+)?ai\s+assistant)\b/i;
 const CODING =
 	/\b(?:implement|refactor|parser|unit tests?|source code|(?:write|generate|produce)\b[^.!?;\n]{0,80}\b(?:code|script|function|command|program|module|typescript|python|curl)|(?:api|json) schema|openapi|endpoint|manifest|resource inventory)\b/i;
 const CHANGE =
@@ -29,7 +37,8 @@ const GUIDANCE =
 	/^(?:how (?:do|can|should|would) (?:i|we)\b|(?:what|which)\s+(?:is|are)\b|(?:explain|describe|tell me about)\b)/i;
 const XC_TOPIC =
 	/\b(?:f5 xc|distributed cloud|xc|waap|waf|mcn|multi[- ]cloud networking|(?:http )?request logs?|load balancers?|security events?)\b/i;
-const EXPLANATION = /\b(?:explain|investigate|analy[sz]e|describe|what happened (?:to|in)|why (?:was|did))\b/i;
+const EXPLANATION =
+	/\b(?:explain|investigate|analy[sz]e|describe|what happened (?:to|in)|why (?:was|did|it (?:was|did)))\b/i;
 const ID_LABEL = /\b(?:request|(?:security )?event|incident)\b/i;
 const RESOURCE_ID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 const REFERENCE =
@@ -44,7 +53,7 @@ const FOLLOW_UP_FAMILIES = new Map<string, AIAssistantFamily>([
 	["guidance", "guidance"],
 ]);
 const IMPLICIT_REFERENCE =
-	/^(?:why (?:was|is|did) (?:it|that|they)\b|what (?:does (?:it|that) mean|happened to it)\b)/i;
+	/^(?:explain\s+)?(?:why (?:(?:was|is|did) (?:it|that|they)|(?:it|that|they) (?:was|were|is|did))\b|what (?:does (?:it|that) mean|happened to it)\b)/i;
 const NAME = /^["'`]?([a-z0-9][a-z0-9_.-]*[a-z0-9]|[a-z0-9])["'`]?(?=[\s,?.!;:]|$)/i;
 const NON_NAMES = new Set([
 	"the",
@@ -116,57 +125,53 @@ export function conflictingAIAssistantScope(question: string, tenant: string, na
 }
 
 function liveOperationCandidate(question: string, completeEvent: boolean, completeFilter: boolean): boolean {
-	if (completeEvent || completeFilter || !LIVE_RESOURCE.test(question) || !LIVE_READ.test(question)) return false;
+	if (completeEvent || completeFilter || !LIVE_READ.test(question)) return false;
+	if (!LIVE_RESOURCE.test(question) && !(TRAFFIC.test(question) && LIVE_EVENT.test(question))) return false;
 	if (/^(?:how (?:do|can|should|would) (?:i|we)\b|what (?:is|are) (?:an? )?\b)/i.test(question)) return false;
 	if (LIVE_CONFIG.test(question)) return true;
 	return LIVE_EVENT.test(question) && /\b(?:example|applied|attached|find|which)\b/i.test(question);
 }
 
-/** Admit only the human-authored clause. Keep its resource and query constraints verbatim. */
+/** The primary agent may answer a referential turn while the Assistant reference remains available. */
+export function isAIAssistantFollowUp(question: string): boolean {
+	const reference = question.match(REFERENCE)?.[1]?.toLowerCase();
+	return (
+		IMPLICIT_REFERENCE.test(question) ||
+		(!!reference &&
+			reference !== "site" &&
+			reference !== "load balancer" &&
+			/^(?:what|why|how|which|explain|tell me)\b/i.test(question))
+	);
+}
+
+/** Admit only the human-authored instruction. Keep its resource and query constraints verbatim. */
 export function admitAIAssistantQuestion(
 	input: string,
-	options?: { explicit?: boolean; attachments?: boolean; followUp?: boolean },
+	options?: { explicit?: boolean; attachments?: boolean },
 ): AIAssistantAdmission {
 	const text = input.trim();
+	if (TRANSCRIPT_LINE.test(text)) return { kind: "other" };
+	const instruction = text.replace(QUOTED_TEXT, quote => " ".repeat(quote.length));
+	if (text && !instruction.trim()) return { kind: "other" };
 	const delegation = text.match(DELEGATION);
-	const explicit = options?.explicit || !!delegation || INLINE_DELEGATION.test(text);
-	let question = delegation ? text.slice(delegation[0].length).trim() : text;
-	if (!question)
-		return explicit ? clarify("What question would you like to ask the F5 XC AI Assistant?") : { kind: "other" };
-	if (
-		!explicit &&
-		(/^[!/$]/.test(question) || /\b(?:use|call|run)\s+(?:the\s+)?(?:built-in\s+)?`?xcsh_api\b/i.test(question))
-	) {
+	const inline = instruction.split(/[\r\n\u2028\u2029]/u, 1)[0]?.match(INLINE_DELEGATION);
+	const lookup = inline && instruction.slice(0, inline.index);
+	const compound = !!lookup && DISCOVERY.test(lookup) && (LIVE_RESOURCE.test(lookup) || TRAFFIC.test(lookup));
+	if (NEGATED_DELEGATION.test(instruction) || (!options?.explicit && !delegation && !compound)) {
 		return { kind: "other" };
 	}
+	let question = delegation ? text.slice(delegation[0].length).trim() : text;
+	if (!question) return clarify("What question would you like to ask the F5 XC AI Assistant?");
 	const comparison = delegation ? question.match(COMPARISON) : null;
 	const synthesis = comparison?.[1]?.trim();
 	if (comparison) question = question.slice(0, comparison.index).trim();
 	if (delegation && /[.!?]\s+then\s+(?:read|review|write|draft)\b/i.test(question))
 		return clarify("Which standalone question should the F5 XC AI Assistant answer first?");
-	const unsupported = () =>
-		explicit
-			? clarify("Ask a read-only XC guidance, WAAP, or MCN question. See /ai-assistant help.")
-			: { kind: "other" as const };
+	const unsupported = () => clarify("Ask a read-only XC guidance, WAAP, or MCN question. See /ai-assistant help.");
 	if (CODING.test(question) || CHANGE.test(question)) return unsupported();
 	if (LIVE_CONFIG.test(question) && CREATOR_FILTER.test(question)) return unsupported();
 	const reference = question.match(REFERENCE)?.[1]?.toLowerCase();
 	const referenceFamily = reference ? FOLLOW_UP_FAMILIES.get(reference) : undefined;
-	if (!explicit) {
-		const refersToAnswer =
-			/^(?:what|why|how|which|explain|tell me)\b/i.test(question) &&
-			reference &&
-			reference !== "site" &&
-			reference !== "load balancer";
-		if (
-			!options?.followUp ||
-			options.attachments ||
-			(!refersToAnswer && !IMPLICIT_REFERENCE.test(question)) ||
-			/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(question)
-		)
-			return { kind: "other" };
-		return { kind: "ask", question, family: "follow-up", referenceFamily };
-	}
 	if (
 		delegation &&
 		!synthesis &&

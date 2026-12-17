@@ -35,6 +35,32 @@ describe("XcshApiTool", () => {
 		expect(tool.label).toBe("API");
 	});
 
+	it("keeps Assistant query endpoints in the dedicated command without making network requests", async () => {
+		process.env.XCSH_API_URL = "https://fixture.example.test";
+		process.env.XCSH_API_TOKEN = "fixture-token";
+		const fetcher = spyOn(globalThis, "fetch").mockResolvedValue(Response.json({}));
+		try {
+			const tool = new XcshApiTool(mockSession());
+			const query = "/api/gen-ai/namespaces/{namespace}/query";
+			const attempts: Parameters<XcshApiTool["execute"]>[1][] = [
+				{ method: "POST", path: query, params: { namespace: "example" } },
+				{ method: "POST", path: "/api/gen-ai/namespaces/example/eval_query" },
+				{ method: "POST", path: "/api/gen-ai/namespaces/example/query_feedback" },
+				{ method: "POST", path: "/api/config/../gen-ai/namespaces/example/%71uery/?x=1" },
+				{ method: "POST", path: "/api/{service}/namespaces/example/query", params: { service: "gen-ai" } },
+				{ method: "GET", paths: ["/api/web/namespaces", query] },
+			];
+			for (const params of attempts) {
+				const result = await tool.execute("reserved", params);
+				expect(result.isError).toBe(true);
+				expect(result.content.find(content => content.type === "text")?.text).toContain("/ai-assistant");
+			}
+			expect(fetcher).not.toHaveBeenCalled();
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
 	it("rejects when XCSH_API_URL is missing", async () => {
 		const originalUrl = process.env.XCSH_API_URL;
 		const originalToken = process.env.XCSH_API_TOKEN;

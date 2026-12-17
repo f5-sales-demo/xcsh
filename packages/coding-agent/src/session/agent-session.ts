@@ -15,6 +15,7 @@ import {
 	type AIAssistantAdmission,
 	type AIAssistantFamily,
 	admitAIAssistantQuestion,
+	isAIAssistantFollowUp,
 } from "../services/ai-assistant-admission";
 import {
 	AI_ASSISTANT_OPERATION_PROMPT,
@@ -4104,13 +4105,13 @@ export class AgentSession {
 			const humanText = options?.userTaskText ?? text;
 			const attachments = !!(options?.images?.length || options?.responseMedia?.length);
 			const conversation = getAIAssistantConversation(this.sessionManager);
-			let admitted = admitAIAssistantQuestion(humanText, { attachments, followUp: conversation.canFollowUp });
+			let admitted = admitAIAssistantQuestion(humanText, { attachments });
 			const prior = conversation.operationReference;
 			if (!attachments && prior && admitted.kind === "ask" && admitted.family === "follow-up")
 				admitted = { kind: "live", question: admitted.question };
 			if (admitted.kind !== "other") return this.#runAIAssistant(humanText, admitted, options);
 			if (this.#assistantRequest) throw new AgentBusyError();
-			this.endAIAssistantCarryover();
+			if (attachments || !isAIAssistantFollowUp(humanText.trim())) conversation.endCarryover();
 		}
 		if (options?.responseMedia?.length) {
 			if (this.isStreaming || this.isCompacting) throw new AgentBusyError();
@@ -4251,10 +4252,6 @@ export class AgentSession {
 		});
 	}
 
-	get canFollowUpAIAssistant(): boolean {
-		return getAIAssistantConversation(this.sessionManager).canFollowUp;
-	}
-
 	endAIAssistantCarryover(): void {
 		getAIAssistantConversation(this.sessionManager).endCarryover();
 	}
@@ -4268,7 +4265,12 @@ export class AgentSession {
 			getAIAssistantConversation(this.sessionManager).operationReference
 		)
 			admission = { kind: "live", question: admission.question };
-		if (admission.kind !== "other") await this.#runAIAssistant(question, admission);
+		await this.#runAIAssistant(
+			question,
+			admission.kind === "other"
+				? { kind: "clarify", message: "Enter one read-only XC question. See /ai-assistant help." }
+				: admission,
+		);
 	}
 
 	async #resolveLiveAIAssistant(
