@@ -172,7 +172,7 @@ export class RequestUserInputComponent implements Component {
 		}
 		const prompt = readOnlyTextLines(question, inner);
 		// Leave space for the frame, the highlighted choice and the controls at small heights.
-		const promptCapacity = Math.max(1, Math.floor(height / 2) - (notesVisible ? 4 : 2));
+		const promptCapacity = Math.max(1, Math.floor(height / 2) - 4);
 		const pagedPrompt = prompt.length > promptCapacity;
 		this.#promptPageSize = pagedPrompt ? promptCapacity : 0;
 		this.#promptOffset = Math.min(this.#promptOffset, Math.max(0, prompt.length - promptCapacity));

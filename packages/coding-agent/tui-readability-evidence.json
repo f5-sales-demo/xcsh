@@ -342,14 +342,14 @@
       "d0924d43"
     ],
     "packages/coding-agent/src/modes/components/request-user-input.ts": [
-      "0959f045",
-      "d0a2d2d4",
-      "0c0d099d",
-      "480d8e06",
-      "16d03142",
-      "6ab62bc4",
-      "4a6b96c2",
-      "5ccf8b51"
+      "c15e8dbd",
+      "1e2090f4",
+      "9c9a00b5",
+      "26d5176e",
+      "b462e75f",
+      "d0e6039b",
+      "91bf2a4e",
+      "63daa583"
     ],
     "packages/coding-agent/src/modes/components/reviewed-action-dialog.ts": [
       "02405756",

@@ -196,11 +196,13 @@ describe("question TUI polish", () => {
 	});
 
 	test("pages a long prompt while retaining choices and controls", () => {
+		const description = "Write only the fixture report and leave the rest of the synthetic project untouched.";
 		const component = new RequestUserInputComponent(
 			tui(44, 20),
 			[
 				{
 					...questions[0],
+					options: [{ label: "Focused", description }, questions[0].options[1]],
 					question: `First prompt line.\n${"Read all of these requirements.\n".repeat(25)}Final prompt line.`,
 				},
 			],
@@ -213,6 +215,12 @@ describe("question TUI polish", () => {
 			const plain = Bun.stripANSI(lines.join("\n"));
 			expect(plain).toContain("1. Focused");
 			expect(plain).toContain("enter submit");
+			expect(
+				plain
+					.split("\n")
+					.map(line => line.slice(1, -1).trim())
+					.join(" "),
+			).toContain(description);
 			return plain;
 		};
 		expect(render()).toContain("First prompt line.");
