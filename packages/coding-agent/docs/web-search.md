@@ -95,7 +95,9 @@ current user request does not call for a provider budget. Answer length and sour
 or image counts do not imply a provider budget. Explicit user-requested caps and
 CLI caps remain exact, including partial-budget errors. Explicit zero and
 fractional caps are rejected. A single provider search action can submit
-multiple query strings.
+multiple query strings. The qualified LiteLLM Sol route uses an effective
+minimum output cap of 16 tokens. Explicit smaller requests are rejected before
+dispatch so the provider cannot raise the budget.
 
 ### Anthropic Messages controls
 

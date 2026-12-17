@@ -1028,3 +1028,22 @@ it("distinguishes multiple query strings from one completed Responses action", a
 	expect(result.content[0].text).toContain("Completed provider search actions: 1");
 	expect(result.content[0].text).toContain("Search query strings: 3");
 });
+
+it("rejects an explicit budget below the effective LiteLLM Sol output floor", async () => {
+	const ctx = session({ ...model(), id: "gpt-6.2-sol" });
+	const tool = new SearchTool(ctx);
+	expect(tool.parameters.properties.max_tokens.description).toContain("At least 16 tokens");
+	const caps: number[] = [];
+	using _hook = hookFetch((_url, init) => {
+		caps.push(JSON.parse(String(init?.body)).max_output_tokens);
+		return Response.json(response());
+	});
+	const rejected = await runSearchQuery({ query: "Bun", max_tokens: 15 }, undefined, ctx);
+	expect(rejected.details.status).toBe("rejected");
+	expect(rejected.details.error).toContain("at least 16 output tokens");
+	expect(rejected.content[0].text).toContain("No provider search ran");
+	expect(caps).toEqual([]);
+	for (const max_tokens of [16, 17])
+		expect((await runSearchQuery({ query: "Bun", max_tokens }, undefined, ctx)).details.status).toBe("completed");
+	expect(caps).toEqual([16, 17]);
+});

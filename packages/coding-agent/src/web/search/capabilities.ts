@@ -44,6 +44,12 @@ export function unsupportedSearchControls(
 	return [...openAIControls, ...anthropicControls, ...nativeScope];
 }
 
+/** The qualified gateway raises Sol requests below this output budget. */
+export function effectiveMinimumOutputTokens(selection: SearchSelection): number | undefined {
+	const { provider, model } = selection;
+	return provider === "openai" && model?.provider === "litellm" && model.id === "gpt-6.2-sol" ? 16 : undefined;
+}
+
 export function validateSearchCapabilities(
 	selection: SearchSelection,
 	params: WebSearchInputParams,
@@ -74,6 +80,11 @@ export function validateSearchCapabilities(
 	)
 		fail(`${label} supports either allowed_domains or blocked_domains in one request.`);
 	if (provider === "openai") {
+		const minimum = effectiveMinimumOutputTokens(selection);
+		if (minimum !== undefined && params.max_tokens !== undefined && params.max_tokens < minimum)
+			fail(
+				`The selected OpenAI Responses search requires at least ${minimum} output tokens. Its gateway raises smaller budgets.`,
+			);
 		if (params.no_location_default && params.user_location)
 			fail("no_location_default cannot be combined with a populated user_location.");
 		for (const field of ["allowed_domains", "blocked_domains"] as const) {

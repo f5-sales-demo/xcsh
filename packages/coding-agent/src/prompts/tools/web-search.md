@@ -9,7 +9,7 @@ Searches the web for up-to-date information using the current session model's pr
 - Use `limit` for the requested number of displayed sources. For exclusive source restrictions such as “only NASA”, populate `allowed_domains`. For exclusions such as “exclude Wikipedia”, populate `blocked_domains` when available. Keep these restrictions through any correction.
 - Set `max_tokens` only for an explicit provider output budget. Answer length, source count, and image count do not set a provider output budget.
 - In strict tool calls, use null to omit optional fields. Leave sampling, context size, tool version, and return-token controls unset unless the user requests them.
-- If a request fails validation, correct it at most once while preserving the requested scope. If a necessary constraint is unsupported, explain it and ask before widening the search. Describe partial results as partial in the final answer.
+- If a request fails validation, correct it at most once while preserving the requested scope. If a necessary constraint is unsupported, explain it and ask before widening the search. Describe partial results as partial in the final answer. Cite a source as retrieved or verified only when the tool returned that evidence.
 - You **MUST** include links for cited sources in the final response
 </instruction>
 

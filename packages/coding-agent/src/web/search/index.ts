@@ -24,7 +24,7 @@ import webSearchDescription from "../../prompts/tools/web-search.md" with { type
 import type { ReadonlySessionManager } from "../../session/session-manager";
 import type { ToolSession } from "../../tools";
 import { formatAge } from "../../tools/render-utils";
-import { unsupportedSearchControls, validateSearchCapabilities } from "./capabilities";
+import { effectiveMinimumOutputTokens, unsupportedSearchControls, validateSearchCapabilities } from "./capabilities";
 import {
 	authenticateSearchSelection,
 	getSearchSelection,
@@ -148,7 +148,18 @@ function searchToolSchema(session: SearchSessionContext | undefined): SearchTool
 		// The execution path reports unavailable or invalid search configuration.
 		return Type.Pick(webSearchSchema, ["query", "limit"]) as SearchToolSchema;
 	}
-	return Type.Omit(webSearchSchema, unsupportedSearchControls(selection, "tool")) as SearchToolSchema;
+	const schema = Type.Omit(webSearchSchema, unsupportedSearchControls(selection, "tool")) as SearchToolSchema;
+	const minimum = effectiveMinimumOutputTokens(selection);
+	if (minimum !== undefined) {
+		schema.properties = {
+			...schema.properties,
+			max_tokens: {
+				...webSearchSchema.properties.max_tokens,
+				description: `Explicit provider output budget. At least ${minimum} tokens on this route.`,
+			},
+		};
+	}
+	return schema;
 }
 
 export type SearchToolParams = WebSearchInputParams;
@@ -515,11 +526,17 @@ async function executeSearch(
 			response.images = response.images.slice(0, params.image_settings.max_results);
 		const hasPartial = response.sources.length > 0 || Boolean(response.images?.length || response.citations?.length);
 		if (dateGuidance && hasPartial) response.dateGuidance = dateGuidance;
+		const status = hasPartial ? "partial" : searchStart === undefined ? "rejected" : "failed";
+		const evidence = hasPartial
+			? `\n\nPartial results:\n${formatForLLM(response, params.limit)}`
+			: status === "rejected"
+				? "\nThe search was rejected before dispatch. No provider search ran."
+				: "";
 		return {
 			content: [
 				{
 					type: "text",
-					text: `Error: ${message}${hasPartial ? `\n\nPartial results:\n${formatForLLM(response, params.limit)}` : ""}`,
+					text: `Error: ${message}${evidence}`,
 				},
 			],
 			isError: true,
@@ -527,7 +544,7 @@ async function executeSearch(
 				response,
 				error: message,
 				sourceLimit: params.limit,
-				status: hasPartial ? "partial" : searchStart === undefined ? "rejected" : "failed",
+				status,
 			},
 		};
 	}
