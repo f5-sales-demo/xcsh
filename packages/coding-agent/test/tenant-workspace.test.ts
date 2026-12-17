@@ -1,0 +1,284 @@
+import { expect, test } from "bun:test";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { getBundledModel } from "@f5-sales-demo/pi-ai";
+import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
+import { ModelRegistry } from "../src/config/model-registry";
+import { _resetSettingsForTest, Settings } from "../src/config/settings";
+import { getMemoryRoot } from "../src/memories";
+import { createAgentSession } from "../src/sdk";
+import { prepareTenantSession } from "../src/services/tenant-session";
+import { createTenantSessionBinding } from "../src/services/tenant-session-binding";
+import { prepareTenantWorkspace, resolveTenantWorkspacePath } from "../src/services/tenant-workspace";
+import { ContextService } from "../src/services/xcsh-context";
+import { AuthStorage } from "../src/session/auth-storage";
+import { SessionManager } from "../src/session/session-manager";
+
+const origin = "https://operator.example.test";
+const connection = "613d9e06-1dd0-427d-866e-a3c5e1047d07";
+const first = { kind: "managed", routeName: "first-customer", tenantId: "customer-A" } as const;
+const second = { kind: "managed", routeName: "second-customer", tenantId: "customer-B" } as const;
+
+async function withProject(run: (project: string, state: string) => void | Promise<void>): Promise<void> {
+	const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "xcsh-tenant-workspace-")));
+	try {
+		const project = path.join(root, "project");
+		fs.mkdirSync(project);
+		await run(project, path.join(root, "agent"));
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+}
+
+test("creates empty, distinct workspaces that survive route renames", () => {
+	return withProject((project, agentDir) => {
+		const bind = (scope: typeof first | typeof second | { kind: "operating" }) =>
+			createTenantSessionBinding(project, connection, origin, scope);
+		const a = prepareTenantWorkspace(bind(first), { agentDir, delegated: true, label: first.routeName });
+		const b = prepareTenantWorkspace(bind(second), { agentDir, delegated: true, label: second.routeName });
+		const op = prepareTenantWorkspace(bind({ kind: "operating" }), {
+			agentDir,
+			delegated: true,
+			label: "operator",
+		});
+		expect(path.basename(a.cwd)).toMatch(/^first-customer--[0-9a-f]{24}$/);
+		expect(new Set([a.cwd, b.cwd, op.cwd]).size).toBe(3);
+		expect(new Set([a.stateDir, b.stateDir, op.stateDir]).size).toBe(3);
+		for (const scope of [a, b, op]) {
+			expect(path.dirname(scope.cwd)).toBe(path.join(project, "tenants"));
+			expect(fs.readdirSync(scope.cwd)).toEqual([]);
+		}
+		fs.writeFileSync(path.join(a.cwd, "marker"), "tenant A");
+		const renamed = prepareTenantWorkspace(bind(first), { agentDir, delegated: true, label: "renamed" });
+		expect(renamed.cwd).toBe(a.cwd);
+		expect(fs.readFileSync(path.join(renamed.cwd, "marker"), "utf8")).toBe("tenant A");
+	});
+});
+
+test("uses the launch project for a standalone connection and excludes all tenant folders", () => {
+	return withProject((project, agentDir) => {
+		const binding = createTenantSessionBinding(project, connection, origin, { kind: "operating" });
+		const workspace = prepareTenantWorkspace(binding, { agentDir, delegated: false, label: "standalone" });
+		expect(workspace.cwd).toBe(project);
+		expect(fs.readdirSync(project)).toEqual([]);
+		expect(resolveTenantWorkspacePath(workspace, "ordinary.txt")).toBe(path.join(project, "ordinary.txt"));
+		expect(() => resolveTenantWorkspacePath(workspace, "tenants/customer/marker")).toThrow("outside");
+	});
+});
+
+test("rejects access to a parent, sibling, or a symlink target and rejects a symlinked tenant root", () => {
+	return withProject((project, agentDir) => {
+		const binding = createTenantSessionBinding(project, connection, origin, first);
+		const outside = path.join(agentDir, "outside");
+		fs.mkdirSync(outside, { recursive: true });
+		const tenants = path.join(project, "tenants");
+		fs.symlinkSync(outside, tenants, "dir");
+		const prepare = () => prepareTenantWorkspace(binding, { agentDir, delegated: true, label: first.routeName });
+		expect(prepare).toThrow("real directory");
+		fs.unlinkSync(tenants);
+		const workspace = prepare();
+		fs.symlinkSync(path.join(outside, "missing"), path.join(workspace.cwd, "link"));
+		fs.symlinkSync(outside, path.join(workspace.cwd, "dir-link"), "dir");
+		expect(resolveTenantWorkspacePath(workspace, "new/subdir/file")).toBe(
+			path.join(workspace.cwd, "new/subdir/file"),
+		);
+		for (const invalid of ["../sibling/file", "../../parent.txt", outside, "link", "dir-link/nested"]) {
+			expect(() => resolveTenantWorkspacePath(workspace, invalid)).toThrow("outside");
+		}
+	});
+});
+
+test("scoped journals cannot cross tenant bindings or be forked without selecting their workspace", async () => {
+	await withProject(async (project, agentDir) => {
+		const a = prepareTenantWorkspace(createTenantSessionBinding(project, connection, origin, first), {
+			agentDir,
+			delegated: true,
+			label: first.routeName,
+		});
+		const b = prepareTenantWorkspace(createTenantSessionBinding(project, connection, origin, second), {
+			agentDir,
+			delegated: true,
+			label: second.routeName,
+		});
+		const journalA = await SessionManager.forTenantWorkspace(a, false);
+		const journalB = await SessionManager.forTenantWorkspace(b, false);
+		try {
+			journalA.appendCustomEntry("fixture-marker", "tenant-a-history");
+			journalA.appendContextChange(connection, "operator", "ns-a", "global", undefined, {
+				owner: a.binding,
+				managedRoute: first.routeName,
+			});
+			journalB.appendCustomEntry("fixture-marker", "tenant-b-history");
+			await Promise.all([journalA.ensureOnDisk(), journalB.ensureOnDisk()]);
+
+			const fileA = journalA.getSessionFile()!;
+			const current = journalB.getSessionId();
+			await expect(journalB.setSessionFile(fileA)).rejects.toThrow("outside the active tenant workspace");
+			await expect(SessionManager.open(fileA)).rejects.toThrow("Select the session's verified tenant");
+			await expect(SessionManager.forkFrom(fileA, b.cwd)).rejects.toThrow("Select the session's verified tenant");
+			await expect(SessionManager.inMemoryForkFrom(fileA, b.cwd)).rejects.toThrow(
+				"Select the session's verified tenant",
+			);
+			expect(journalB.getSessionId()).toBe(current);
+			expect(() =>
+				journalB.appendContextChange(connection, "operator", "ns-a", "global", undefined, {
+					owner: a.binding,
+				}),
+			).toThrow("does not belong");
+
+			const resumed = await SessionManager.forTenantWorkspace(a);
+			try {
+				expect(resumed.getSessionId()).toBe(journalA.getSessionId());
+				expect(resumed.buildSessionContext().activeContextNamespace).toBe("ns-a");
+				expect(JSON.stringify(resumed.getEntries())).toContain("tenant-a-history");
+				expect(JSON.stringify(resumed.getEntries())).not.toContain("tenant-b-history");
+			} finally {
+				await resumed.close();
+			}
+		} finally {
+			await Promise.all([journalA.close(), journalB.close()]);
+		}
+	});
+});
+
+test("scoped agent instructions, conversation, and tools admit only the verified tenant", async () => {
+	await withProject(async (project, agentDir) => {
+		const originalFetch = globalThis.fetch;
+		_resetSettingsForTest();
+		ContextService._resetForTest();
+		const settings = await Settings.init({ cwd: project, agentDir, inMemory: true });
+		settings.override("memories.enabled", true);
+		const svc = ContextService.init(path.join(agentDir, "config"));
+		const saved = await svc.createContext(
+			{
+				apiUrl: origin,
+				apiToken: "synthetic",
+				defaultNamespace: "default",
+				delegatedAccess: true,
+			},
+			"global",
+			project,
+		);
+		const target = { name: saved.name, source: "global" } as const;
+		globalThis.fetch = (async input => {
+			const route = String(input).includes(first.routeName) ? first : second;
+			return Response.json({ items: [{ tenant: route.tenantId, name: "default" }] });
+		}) as typeof fetch;
+
+		const auth = await AuthStorage.create(path.join(agentDir, "test-auth.db"));
+		const model = getBundledModel("openai", "gpt-5.4");
+		if (!model) throw new Error("Expected the bundled OpenAI test model");
+		auth.setRuntimeApiKey(model.provider, "synthetic-test-key");
+		let agent: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
+		try {
+			await svc.activate(target, { scope: first }, project);
+			const a = prepareTenantWorkspace(svc.getStatus().activeContextBinding!, {
+				agentDir,
+				delegated: true,
+				label: first.routeName,
+			});
+			const b = prepareTenantWorkspace(createTenantSessionBinding(project, saved.name, origin, second), {
+				agentDir,
+				delegated: true,
+				label: second.routeName,
+			});
+			fs.writeFileSync(path.join(project, "AGENTS.md"), "parent instruction marker");
+			fs.writeFileSync(path.join(a.cwd, "AGENTS.md"), "tenant-a-instruction marker");
+			fs.writeFileSync(path.join(b.cwd, "AGENTS.md"), "tenant-b-instruction marker");
+			fs.writeFileSync(path.join(a.cwd, "inside.txt"), "tenant-a-file marker");
+			fs.writeFileSync(path.join(b.cwd, "outside.txt"), "tenant-b-file marker");
+			fs.symlinkSync(path.join(b.cwd, "outside.txt"), path.join(a.cwd, "link.txt"));
+			for (const [workspace, label] of [
+				[a, "a"],
+				[b, "b"],
+			] as const) {
+				const root = getMemoryRoot(workspace.stateDir, workspace.cwd);
+				fs.mkdirSync(root, { recursive: true });
+				fs.writeFileSync(path.join(root, "memory_summary.md"), `tenant-${label}-memory marker`);
+			}
+			const journal = await SessionManager.forTenantWorkspace(a, false);
+			journal.appendMessage({ role: "user", content: "tenant-a-journal marker", timestamp: Date.now() });
+			const bJournal = await SessionManager.forTenantWorkspace(b, false);
+			bJournal.appendMessage({ role: "user", content: "tenant-b-journal marker", timestamp: Date.now() });
+			await bJournal.ensureOnDisk();
+			await bJournal.close();
+			({ session: agent } = await createAgentSession({
+				agentDir,
+				sessionManager: journal,
+				interactiveStartup: "restore",
+				model,
+				authStorage: auth,
+				modelRegistry: new ModelRegistry(auth),
+				toolNames: ["read", "write", "xcsh_api", "bash", "xcsh_context", "python"],
+			}));
+			const prompt = agent.state.systemPrompt;
+			expect(prompt).toContain("tenant-a-instruction marker");
+			expect(prompt).not.toContain("tenant-b-instruction marker");
+			expect(prompt).not.toContain("parent instruction marker");
+			for (const name of ["bash", "xcsh_context", "python"]) expect(agent.getToolByName(name)).toBeUndefined();
+			const read = agent.getToolByName("read")!;
+			expect(JSON.stringify((await read.execute("allowed", { path: "inside.txt" })).content)).toContain(
+				"tenant-a-file marker",
+			);
+			for (const forbidden of [path.join(project, "AGENTS.md"), path.join(b.cwd, "outside.txt"), "link.txt"]) {
+				await expect(read.execute("denied", { path: forbidden })).rejects.toThrow(
+					"outside the active tenant workspace",
+				);
+			}
+			const requests: string[] = [];
+			agent.agent.streamFn = (requestModel, context) => {
+				requests.push(JSON.stringify(context));
+				const stream = new AssistantMessageEventStream();
+				queueMicrotask(() =>
+					stream.push({
+						type: "done",
+						reason: "stop",
+						message: {
+							role: "assistant",
+							content: [{ type: "text", text: "Synthetic response" }],
+							api: requestModel.api,
+							provider: requestModel.provider,
+							model: requestModel.id,
+							usage: {
+								input: 0,
+								output: 0,
+								cacheRead: 0,
+								cacheWrite: 0,
+								totalTokens: 0,
+								cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+							},
+							stopReason: "stop",
+							timestamp: Date.now(),
+						},
+					}),
+				);
+				return stream;
+			};
+			await agent.prompt(`Read @inside.txt @${path.join(b.cwd, "outside.txt")} @link.txt`);
+			expect(requests).toHaveLength(1);
+			for (const marker of ["tenant-a-instruction", "tenant-a-journal", "tenant-a-memory", "tenant-a-file"]) {
+				expect(requests[0]).toContain(marker);
+			}
+			expect(requests[0]).not.toMatch(/tenant-b-(instruction|journal|memory|file)|parent instruction marker/);
+
+			const next = await prepareTenantSession({ service: svc, target, scope: second, project, agentDir });
+			expect(next.sessionManager.getContextBinding()).toEqual(b.binding);
+			expect(svc.getStatus().activeContextBinding).toEqual(a.binding);
+			try {
+				await agent.transitionTenantWorkspace(async () => next.commit());
+			} finally {
+				await next.sessionManager.close();
+			}
+			await expect(read.execute("stale", { path: "inside.txt" })).rejects.toThrow(
+				"does not own this tenant session",
+			);
+		} finally {
+			await agent?.dispose();
+			auth.close();
+			globalThis.fetch = originalFetch;
+			ContextService._resetForTest();
+			_resetSettingsForTest();
+		}
+	});
+});

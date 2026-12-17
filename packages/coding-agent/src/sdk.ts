@@ -1,3 +1,4 @@
+import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
@@ -114,6 +115,8 @@ import {
 	SecretObfuscator,
 } from "./secrets";
 import { createContextEnv } from "./services/context-env";
+import { sameTenantSessionBinding } from "./services/tenant-session-binding";
+import { loadTenantInstructions, resolveTenantWorkspacePath } from "./services/tenant-workspace";
 import { buildActiveModelSnapshot, type ModelResolutionSource } from "./session/active-model";
 import { AgentSession } from "./session/agent-session";
 import { AuthStorage } from "./session/auth-storage";
@@ -635,20 +638,75 @@ function createCustomToolsExtension(tools: CustomTool[]): ExtensionFactory {
  * ```
  */
 export async function createAgentSession(options: CreateAgentSessionOptions = {}): Promise<CreateAgentSessionResult> {
+	const workspace = options.sessionManager?.tenantWorkspace;
+	const assertWorkspaceContext = workspace
+		? async () => {
+				const { ContextService } = await import("./services/xcsh-context");
+				if (
+					!sameTenantSessionBinding(workspace.binding, ContextService.instance.getStatus().activeContextBinding)
+				) {
+					throw new Error("The selected XC context does not own this tenant session.");
+				}
+			}
+		: undefined;
+	if (workspace) {
+		await assertWorkspaceContext!();
+		const allowed = ["read", "write", "xcsh_api"];
+		options = {
+			...options,
+			cwd: workspace.cwd,
+			preparedSystemPromptInputs: undefined,
+			toolNames: options.toolNames ? allowed.filter(name => options.toolNames!.includes(name)) : allowed,
+			disableExtensionDiscovery: true,
+			preloadedExtensions: undefined,
+			additionalExtensionPaths: [],
+			bundledExtensions: [],
+			extensions: [],
+			customTools: [],
+			promptTemplates: [],
+			slashCommands: [],
+			skills: [],
+			rules: [],
+			enableLsp: false,
+			providerSessionId: undefined,
+		};
+	}
+	const preparePromptInputs: typeof prepareSystemPromptInputs = (promptOptions, dependencies) =>
+		prepareSystemPromptInputs(
+			promptOptions,
+			workspace
+				? {
+						resolvePromptInput: async text => text,
+						loadSystemPromptFiles: async signal =>
+							(await loadTenantInstructions(workspace, ["SYSTEM.md"], signal))[0]?.content ?? null,
+						loadProjectContextFiles: signal =>
+							loadTenantInstructions(workspace, ["AGENTS.md", "XCSH.md", ".xcsh/AGENTS.md"], signal),
+						buildAgentsMdSearch: async () => ({ scopePath: ".", limit: 0, pattern: "", files: [] }),
+						loadPluginSummaries: async () => ({ summaries: [], cacheStatus: "completed" }),
+						getEnvironmentInfo: async () => [],
+						resolveStartFolder: async () => ({ kind: "plain" }),
+					}
+				: dependencies,
+		);
+
 	const cwd = options.cwd ?? getProjectDir();
 	if (options.preparedSystemPromptInputs) {
 		assertPreparedSystemPromptCwd(options.preparedSystemPromptInputs, cwd);
 	}
-	const agentDir = options.agentDir ?? getDefaultAgentDir();
+	const operatorAgentDir = options.agentDir ?? getDefaultAgentDir();
+	const agentDir = workspace?.stateDir ?? operatorAgentDir;
 	const eventBus = options.eventBus ?? new EventBus();
 
 	registerSshCleanup();
 	registerPythonCleanup();
 
-	const settings = options.settings ?? (await logger.time("settings", Settings.init, { cwd, agentDir }));
+	const settings = workspace
+		? Settings.instance
+		: (options.settings ?? (await logger.time("settings", Settings.init, { cwd, agentDir })));
 
 	// Use provided or create AuthStorage and ModelRegistry
-	const authStorage = options.authStorage ?? (await logger.time("discoverModels", discoverAuthStorage, agentDir));
+	const authStorage =
+		options.authStorage ?? (await logger.time("discoverModels", discoverAuthStorage, operatorAgentDir));
 	const modelRegistry =
 		options.modelRegistry ??
 		new ModelRegistry(authStorage, undefined, {
@@ -695,6 +753,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		const { resolveAutoBind, chooseSessionContext, activateTenantContext, shouldRunSessionContextBootstrap } =
 			await import("./services/session-context-binding");
 		if (
+			!workspace &&
 			!currentContextExecution() &&
 			shouldRunSessionContextBootstrap({ XCSH_WORKER_SPARE: process.env.XCSH_WORKER_SPARE })
 		) {
@@ -975,11 +1034,11 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 
 	let preparedSystemPromptInputs =
 		options.preparedSystemPromptInputs ??
-		(await logger.time("prepareSystemPromptInputs", prepareSystemPromptInputs, {
+		(await logger.time("prepareSystemPromptInputs", preparePromptInputs, {
 			cwd,
 			customPrompt: typeof options.systemPrompt === "string" ? options.systemPrompt : undefined,
 			skills: options.skills,
-			contextFiles: options.contextFiles,
+			contextFiles: workspace ? undefined : options.contextFiles,
 			skillsSettings,
 			disabledExtensions: disabledExtensionIds,
 		}));
@@ -1293,14 +1352,16 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 
 		// Discover and load custom tools from .omp/tools/, .xcsh/tools/, etc.
 		const builtInToolNames = builtinTools.map(t => t.name);
-		const discoveredCustomTools = await logger.time(
-			"discoverAndLoadCustomTools",
-			discoverAndLoadCustomTools,
-			[],
-			cwd,
-			builtInToolNames,
-			action => queueResolveHandler(toolSession, action),
-		);
+		const discoveredCustomTools = workspace
+			? { tools: [], errors: [] }
+			: await logger.time(
+					"discoverAndLoadCustomTools",
+					discoverAndLoadCustomTools,
+					[],
+					cwd,
+					builtInToolNames,
+					action => queueResolveHandler(toolSession, action),
+				);
 		for (const { path, error } of discoveredCustomTools.errors) {
 			logger.error("Custom tool load failed", { path, error });
 		}
@@ -1309,7 +1370,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		}
 
 		const inlineExtensions: ExtensionFactory[] = options.extensions ? [...options.extensions] : [];
-		inlineExtensions.push(createAutoresearchExtension);
+		if (!workspace) inlineExtensions.push(createAutoresearchExtension);
 		if (customTools.length > 0) {
 			inlineExtensions.push(createCustomToolsExtension(customTools));
 		}
@@ -1531,7 +1592,31 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		// All built-in tools are active (conditional tools like git/ask return null from factory if disabled)
 		const toolRegistry = new Map<string, Tool>();
 		for (const tool of builtinTools) {
-			toolRegistry.set(tool.name, tool);
+			if (workspace) {
+				const execute: typeof tool.execute = async (id, params, ...rest) => {
+					await assertWorkspaceContext!();
+					if (tool.name === "xcsh_api") return tool.execute(id, params, ...rest);
+					const input = params.path;
+					if (typeof input !== "string" || input.includes("::") || input.includes("://")) {
+						throw new Error("Provide a file path in the active tenant workspace.");
+					}
+					const file = resolveTenantWorkspacePath(workspace, input);
+					if (tool.name === "read" && !fs.lstatSync(file).isFile()) {
+						throw new Error("The scoped read tool requires a regular file.");
+					}
+					return tool.execute(id, { ...params, path: file }, ...rest);
+				};
+				toolRegistry.set(
+					tool.name,
+					new Proxy(tool, {
+						get(target, property) {
+							return property === "execute" ? execute : Reflect.get(target, property, target);
+						},
+					}),
+				);
+			} else {
+				toolRegistry.set(tool.name, tool);
+			}
 		}
 		for (const tool of wrappedExtensionTools) {
 			toolRegistry.set(tool.name, wrapAsyncTool(tool, toolSession));
@@ -1574,11 +1659,11 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		const prepareCurrentSystemPromptInputs = async (): Promise<PreparedSystemPromptInputs> => {
 			const currentCwd = getEffectivePromptCwd();
 			const relocated = path.resolve(preparedSystemPromptInputs.cwd) !== path.resolve(currentCwd);
-			preparedSystemPromptInputs = await prepareSystemPromptInputs({
+			preparedSystemPromptInputs = await preparePromptInputs({
 				cwd: currentCwd,
 				customPrompt: typeof options.systemPrompt === "string" ? options.systemPrompt : undefined,
 				skills: relocated ? undefined : options.skills,
-				contextFiles: relocated ? undefined : options.contextFiles,
+				contextFiles: workspace || relocated ? undefined : options.contextFiles,
 				skillsSettings: settings.getGroup("skills"),
 				disabledExtensions: settings.get("disabledExtensions") ?? [],
 			});
@@ -1952,6 +2037,15 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				return key;
 			},
 			streamFn: (requestModel, context, requestOptions) => {
+				if (
+					workspace &&
+					!sameTenantSessionBinding(
+						workspace.binding,
+						contextServiceRef?.instance.getStatus().activeContextBinding,
+					)
+				) {
+					throw new Error("The selected XC context does not own this tenant session.");
+				}
 				const providerContext = obfuscateProviderContext(obfuscator, context);
 				if (requestModel.provider !== "google-vertex") {
 					return streamSimple(requestModel, providerContext, requestOptions);
@@ -1966,7 +2060,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 					location: "global",
 				});
 			},
-			cursorExecHandlers,
+			cursorExecHandlers: workspace ? undefined : cursorExecHandlers,
 			transformToolCallArguments: (args, _toolName) => {
 				let result = args;
 				const maxTimeout = settings.get("tools.maxTimeout");
