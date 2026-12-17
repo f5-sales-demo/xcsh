@@ -346,7 +346,10 @@ export function vulnerabilityDescription(input: string): string {
 			/\s+(?:(?:in|on|for|at|within|under)\s+(?:(?:my|our|the|this|a)\s+)?(?:namespace|tenant|context|application|app|load balancer|cluster|site|environment)\b|(?:in|on|at)\s+(?:my|our)\b|--(?:app|namespace)\b)/i,
 		)[0]!
 		.replace(/^the\s+/i, "")
-		.replace(/(?:\s+(?:vulnerabilit(?:y|ies)|vuln?erabil(?:ty|lity|tiy)s?|vulns?|CVEs?|exploits?|attacks?))+$/i, "")
+		.replace(
+			/(?:\s+(?:vulnerability|vulnerabilities|vuln?erabil(?:ty|lity|tiy)s?|vulns?|CVEs?|exploits?|attacks?))+$/i,
+			"",
+		)
 		.replace(/^["'“]|["'”]$/g, "")
 		.trim();
 	return terms.length <= 200 && /^[\p{L}\p{N}][\p{L}\p{N} .,()_+:>='-]*$/u.test(terms) ? terms : "";
