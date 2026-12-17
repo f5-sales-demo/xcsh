@@ -281,6 +281,15 @@ function userRequestedActionCap(request: string): boolean {
 	);
 }
 
+function userRequestedOutputCap(request: string): boolean {
+	return (
+		/\bmax_(?:output_)?tokens\b/i.test(request) ||
+		/\b(?:cap|limit|budget|at most|no more than|under)\b[^.?!\n]{0,70}\b(?:output |answer |response )?tokens\b/i.test(
+			request,
+		)
+	);
+}
+
 /** Execute web search using one session-selected adapter. */
 async function executeSearch(
 	origin: "tool" | "query",
@@ -322,7 +331,7 @@ async function executeSearch(
 		);
 		params = { ...params, max_uses: undefined };
 	}
-	const parameterNotice = parameterNotices.join(" ") || undefined;
+	let parameterNotice = parameterNotices.join(" ") || undefined;
 	const explicitEmptyLocation =
 		params.user_location?.type === "approximate" &&
 		Object.values(params.user_location).every(
@@ -337,6 +346,19 @@ async function executeSearch(
 		if (!validation.valid) throw new Error(`web_search invalid parameter: ${validation.error}`);
 		execution = await resolveSearchExecution(session, params.provider, params.searchModel, params.mode);
 		const provider = getSearchProvider(execution.provider);
+		if (
+			provider.id === "openai" &&
+			origin === "tool" &&
+			params.max_tokens !== undefined &&
+			userRequestText !== undefined &&
+			!userRequestedOutputCap(userRequestText)
+		) {
+			parameterNotices.push(
+				`Ignored model-supplied max_tokens=${params.max_tokens}; the user did not request an output cap.`,
+			);
+			parameterNotice = parameterNotices.join(" ");
+			params = { ...params, max_tokens: undefined };
+		}
 		if (!execution.hosted && !(await provider.isAvailable(session)))
 			throw new SearchProviderError(
 				provider.id,

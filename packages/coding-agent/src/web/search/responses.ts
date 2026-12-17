@@ -174,10 +174,22 @@ export function parseResponsesSearch(
 	};
 	if (response.status !== "completed" || failedCall || response.error) {
 		const error = asRecord(response.error);
-		const code = typeof error?.code === "string" ? error.code : (outputErrorCode ?? response.status);
+		const reason = response.status === "incomplete" ? asRecord(response.incomplete_details)?.reason : undefined;
+		const incompleteReason =
+			reason === "max_output_tokens"
+				? "output token limit reached"
+				: reason === "content_filter"
+					? "content filter ended the response"
+					: undefined;
+		const code =
+			typeof error?.code === "string" ? error.code : (outputErrorCode ?? incompleteReason ?? response.status);
 		const message = budgetReached
 			? `Responses search reached max_uses=${maxToolCalls}; uncompleted tool attempts remain after the requested cap. Partial evidence is retained.`
-			: `Responses search did not complete (${String(code)}).`;
+			: `Responses search did not complete (${String(code)}).${
+					response.status === "incomplete" && (sources.length > 0 || images.length > 0 || citations.length > 0)
+						? " Partial evidence is retained."
+						: ""
+				}`;
 		throw new SearchProviderError(provider, message, 502, result);
 	}
 	if (typeof response.id !== "string" || !response.id)
