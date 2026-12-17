@@ -25,7 +25,7 @@ const QUOTED_TEXT =
 const TRANSCRIPT_LINE =
 	/(?:^|[\r\n\u2028\u2029])[ \t]*(?:>|(?:user|human|assistant|system|developer|tool|agent|chatgpt|codex)(?: said)?[ \t]*:)/i;
 const NEGATED_DELEGATION =
-	/\b(?:do\s+not|don['’]t|never|without|not\s+to|rather\s+than)\s+(?:(?:please|also|actually)\s+)?(?:ask(?:ing)?|consult(?:ing)?|contact(?:ing)?|us(?:e|ing)|send(?:ing)?|call(?:ing)?|query(?:ing)?|submit(?:ting)?)\s+(?:(?:the|this|any|a)\s+)?(?:(?:f5\s+(?:xc|distributed cloud)\s+)?ai\s+assistant|xcsh_ai_assistant|question|query|request to\s+(?:the\s+)?ai\s+assistant)\b/i;
+	/\b(?:do\s+not|don['’]t|never|without|not\s+to|rather\s+than)\s+(?:(?:please|also|actually)\s+)?(?:ask(?:ing)?|consult(?:ing)?|contact(?:ing)?|us(?:e|ing)|send(?:ing)?|call(?:ing)?|query(?:ing)?|submit(?:ting)?)\s+(?:(?:the|this|any|a)\s+)?(?:(?:f5\s+(?:xc|distributed cloud)\s+)?ai\s+assistant|xcsh_ai_assistant|(?:it|this)(?=[.!?,;]|$)|question|query|request to\s+(?:the\s+)?ai\s+assistant)\b/i;
 const CODING =
 	/\b(?:implement|refactor|parser|unit tests?|source code|(?:write|generate|produce)\b[^.!?;\n]{0,80}\b(?:code|script|function|command|program|module|typescript|python|curl)|(?:api|json) schema|openapi|endpoint|manifest|resource inventory)\b/i;
 const CHANGE =

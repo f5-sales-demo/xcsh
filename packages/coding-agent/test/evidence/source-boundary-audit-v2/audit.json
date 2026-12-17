@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "bbe94fc6f5ef8031120e8d9907cd5748659cb9f3",
+  "revision": "f831314d6df69091a22dd9d1751a78a3a914c107",
   "fingerprint": "a567ae9a3314f1799233fff1488bf8073716932c7caa4a7649ca1e40d164b0f7",
   "counts": {
     "total": 262,
@@ -34,6 +34,7 @@
         "packages/coding-agent/test/marketplace/recommended.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
+        "packages/coding-agent/test/services/ai-assistant-admission.test.ts",
         "packages/coding-agent/test/services/ai-assistant.test.ts",
         "packages/tui/test/editor.test.ts"
       ],

@@ -145,9 +145,15 @@ test("admits only affirmative direct requests or a delegated clause in an XC tas
 		"Find a blocked WAF request and don't ask the AI Assistant why it was blocked.",
 		"Do not find a blocked WAF request and ask the AI Assistant why it was blocked.",
 		"Ask the AI Assistant why it was blocked, but do not send the question.",
+		"Ask the AI Assistant why it was blocked, but don't send it.",
 		"Find a blocked WAF request without using the AI Assistant, and ask the AI Assistant why it was blocked.",
 	]) {
 		expect(admitAIAssistantQuestion(prompt)).toEqual({ kind: "other" });
 	}
 	expect(admitAIAssistantQuestion(example)).toEqual({ kind: "live", question: example });
+	expect(
+		admitAIAssistantQuestion(
+			"Ask the AI Assistant: How do I investigate XC request logs without using this dashboard?",
+		),
+	).toMatchObject({ kind: "ask", family: "guidance" });
 });

@@ -47,6 +47,8 @@ describe("XcshApiTool", () => {
 				{ method: "POST", path: "/api/gen-ai/namespaces/example/eval_query" },
 				{ method: "POST", path: "/api/gen-ai/namespaces/example/query_feedback" },
 				{ method: "POST", path: "/api/config/../gen-ai/namespaces/example/%71uery/?x=1" },
+				{ method: "POST", path: String.raw`\api\gen-ai\namespaces\example\query` },
+				{ method: "POST", path: "/api//gen-ai/namespaces/example/query" },
 				{ method: "POST", path: "/api/{service}/namespaces/example/query", params: { service: "gen-ai" } },
 				{ method: "GET", paths: ["/api/web/namespaces", query] },
 			];
@@ -55,6 +57,13 @@ describe("XcshApiTool", () => {
 				expect(result.isError).toBe(true);
 				expect(result.content.find(content => content.type === "text")?.text).toContain("/ai-assistant");
 			}
+			process.env.XCSH_API_URL = "https://fixture.example.test/api";
+			const withBasePath = await tool.execute("base-path", {
+				method: "POST",
+				path: "/gen-ai/namespaces/example/query",
+			});
+			expect(withBasePath.isError).toBe(true);
+			expect(withBasePath.content.find(content => content.type === "text")?.text).toContain("/ai-assistant");
 			expect(fetcher).not.toHaveBeenCalled();
 		} finally {
 			fetcher.mockRestore();

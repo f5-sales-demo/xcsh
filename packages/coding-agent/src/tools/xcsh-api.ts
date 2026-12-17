@@ -1187,7 +1187,12 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		const effectivePaths = params.paths?.filter(p => p.trim().length > 0);
 		const requestPaths = effectivePaths?.length ? effectivePaths : params.path ? [params.path] : [];
 		const resolvePath = (path: string) => this.#contextEnv.resolvePath(path, params.params);
-		if (requestPaths.some(path => isXcshAssistantQueryPath(path) || isXcshAssistantQueryPath(resolvePath(path))))
+		const [apiBase, apiToken] = this.#resolveCredentials();
+		if (
+			requestPaths.some(
+				path => isXcshAssistantQueryPath(path) || isXcshAssistantQueryPath(resolvePath(path), apiBase || undefined),
+			)
+		)
 			return this.#errorResult("Use /ai-assistant <question> to ask the F5 XC AI Assistant.");
 		const admitted = captureContextExecution(this.session.settings);
 		const contextLabel = contextExecutionScope(admitted);
@@ -1229,7 +1234,6 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		} catch {
 			return this.#errorResult(WHOAMI_NAMESPACE_GUIDANCE);
 		}
-		const [apiBase, apiToken] = this.#resolveCredentials();
 		if (tenant) {
 			try {
 				for (const path of requestPaths) {
