@@ -15,11 +15,17 @@ import { Ellipsis, getStateBgColor, Hasher, padToWidth, truncateToWidth } from "
  */
 export const F5_TOOL_BORDER_COLOR: ThemeColor = "border";
 
+export interface OutputBlockSection {
+	label?: string;
+	lines: string[];
+	structured?: boolean;
+}
+
 export interface OutputBlockOptions {
 	header?: string;
 	headerMeta?: string;
 	state?: State;
-	sections?: Array<{ label?: string; lines: string[]; structured?: boolean }>;
+	sections?: OutputBlockSection[];
 	width: number;
 	applyBg?: boolean;
 	/** Override the state-derived border color. Always takes precedence, including on error. Use for branded core tools. */

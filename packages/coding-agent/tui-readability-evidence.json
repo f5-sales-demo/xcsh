@@ -662,14 +662,14 @@
       "823b9507"
     ],
     "packages/coding-agent/src/tui/output-block.ts": [
-      "8f107436",
-      "e84a3423",
-      "ab2b1d5b",
-      "b2aa30d6",
-      "fcbf0712",
-      "d51aec1a",
-      "2f047696",
-      "2ad37863"
+      "9ba70ab1",
+      "4472a535",
+      "0aaf150d",
+      "ae3cd2c4",
+      "1f33402d",
+      "35cede3a",
+      "417d9b0d",
+      "15d9e8e6"
     ],
     "packages/coding-agent/src/vim/render.ts": [
       "8344ac34",
@@ -2529,13 +2529,13 @@
     },
     {
       "file": "packages/coding-agent/src/tui/output-block.ts",
-      "line": 78,
+      "line": 84,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/tui/output-block.ts",
-      "line": 117,
+      "line": 123,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },

@@ -74,8 +74,8 @@ const severityRank = { high: 0, medium: 1, info: 2 };
 
 type Section = NonNullable<PluginView["sections"]>[number];
 
-function fields(values: Record<string, string>, title?: string): Section {
-	return { kind: "fields", title, values, previewFields: "all", layout: "plain" };
+function fields(values: Record<string, string>, title?: string, titleStyle?: Section["titleStyle"]): Section {
+	return { kind: "fields", title, titleStyle, values, previewFields: "all", layout: "plain" };
 }
 
 type AuditRow = { address: string; values: Record<string, string> };
@@ -116,12 +116,15 @@ function presentTlsSummary(
 	report: TlsAuditReport,
 	summary: ReturnType<typeof summarizeTlsAudit>,
 	width: number,
+	interactive = false,
 ): Section[] {
 	const sections: Section[] = [];
 	const { listener, config, origin, upstream } = summary;
+	const titleStyle = interactive ? "divider" : undefined;
 	const addLive = (live: NonNullable<typeof listener>, showHeadline = false) => {
+		const result = interactive ? [live.pqcVerdict, ...live.observations].join(" · ") : live.headline;
 		sections.push(
-			fields(showHeadline ? { Result: live.headline, ...live.values } : live.values, live.title),
+			fields(interactive || showHeadline ? { Result: result, ...live.values } : live.values, live.title, titleStyle),
 			...auditRows(live.addresses, "Address", ["PQC", "TLS versions"], width),
 		);
 		if (live.gaps.length) sections.push({ kind: "list", title: "Coverage gaps", items: live.gaps });
@@ -135,15 +138,15 @@ function presentTlsSummary(
 			values.Scope = formatXcshRequestScope(report.configurationScope);
 			values["Load balancer read"] = status ? `HTTP ${status}` : "No HTTP response";
 		}
-		sections.push(
-			fields(values, config.title),
-			...auditRows(config.pools, "Origin pool", ["TLS", "Server verification"], width),
-		);
+		sections.push(fields(values, config.title, titleStyle));
+		if (interactive && config.pools.length) sections.push(fields({}, "Origin pools"));
+		sections.push(...auditRows(config.pools, "Origin pool", ["TLS", "Server verification"], width));
 		if (config.gaps.length) sections.push({ kind: "list", title: "Coverage gaps", items: config.gaps });
 		sections.push(...findingsSection(config.findings));
 	}
 	if (origin) addLive(origin, !!listener);
-	if (upstream) sections.push(fields({ Verification: "Unverified", Evidence: upstream.reason }, upstream.scope));
+	if (upstream)
+		sections.push(fields({ Verification: "Unverified", Evidence: upstream.reason }, upstream.scope, titleStyle));
 	return sections;
 }
 
@@ -163,8 +166,9 @@ function auditSummaryText(report: TlsAuditReport): string {
 
 export function tlsAuditView(report: TlsAuditReport, expanded: boolean, width = 0): PluginView {
 	const summary = summarizeTlsAudit(report);
-	const sections = presentTlsSummary(report, summary, width);
+	const sections = presentTlsSummary(report, summary, width, true);
 	if (expanded) {
+		const evidenceStart = sections.length;
 		if (report.configurationRequests?.length) {
 			sections.push({
 				kind: "list",
@@ -175,7 +179,8 @@ export function tlsAuditView(report: TlsAuditReport, expanded: boolean, width = 
 			});
 		}
 		for (const live of report.live) {
-			sections.push(fields({ Coverage: live.coverage }, `${live.scope} technical evidence`));
+			const title = live.scope === "Client to listener" ? "Listener probes" : "Direct origin probes";
+			sections.push(fields({ Coverage: live.coverage }, title));
 			for (const address of live.addresses) {
 				sections.push(
 					fields({ SNI: address.sni ?? "IP literal · absent", OpenSSL: address.client }, address.address),
@@ -242,7 +247,7 @@ export function tlsAuditView(report: TlsAuditReport, expanded: boolean, width = 
 					{
 						Schema: config.schemaVersion,
 					},
-					"XC configuration technical evidence",
+					"XC policy details",
 				),
 			);
 			if (config.listener.length)
@@ -272,9 +277,11 @@ export function tlsAuditView(report: TlsAuditReport, expanded: boolean, width = 
 			}
 		}
 		if (report.references.length) sections.push({ kind: "list", title: "References", items: report.references });
+		if (sections.length > evidenceStart)
+			sections.splice(evidenceStart, 0, fields({}, "Technical evidence", "divider"));
 	}
 	return {
-		summary: summary.headline,
+		summary: summary.listener || summary.origin ? undefined : summary.headline,
 		sections,
 		showExpandHint: false,
 		expandedEvidence: "provided",

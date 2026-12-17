@@ -1,17 +1,19 @@
 /** Data-only presentation contract. Plugins do not import a renderer at runtime. */
-export type PluginSection =
+export type PluginSection = {
+	title?: string;
+	/** Join the enclosing tool frame at this title. Other surfaces use a local heading. */
+	titleStyle?: "divider";
+} & (
 	| {
 			kind: "fields";
-			title?: string;
 			values: Readonly<Record<string, unknown>>;
 			previewFields?: number | "all";
 			/** Plain fields start at the section margin. The default adds a tree leader. */
 			layout?: "plain";
 	  }
-	| { kind: "list"; title?: string; items: readonly string[] }
+	| { kind: "list"; items: readonly string[] }
 	| {
 			kind: "table";
-			title?: string;
 			columns: readonly {
 				key: string;
 				label?: string;
@@ -26,8 +28,9 @@ export type PluginSection =
 			layout?: "frameless" | "spans";
 			spanRows?: readonly { label: string; text?: string; items?: readonly string[] }[];
 	  }
-	| { kind: "markdown"; title?: string; text: string }
-	| { kind: "code"; title?: string; text: string; language?: string; argv?: readonly string[] };
+	| { kind: "markdown"; text: string }
+	| { kind: "code"; text: string; language?: string; argv?: readonly string[] }
+);
 
 export interface PluginView {
 	/** Whether an adapter has more evidence to show when expanded. */
