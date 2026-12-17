@@ -63,6 +63,7 @@ export function prepareModelSelection(session: AgentSession, selection: ModelSel
 	return {
 		target,
 		hasChanges:
+			session.hasPendingModelSelection ||
 			changesContext ||
 			changesRole ||
 			changesThinkingDisplay ||
@@ -76,7 +77,9 @@ export async function applyModelSelection(
 	session: AgentSession,
 	selection: ModelSelection,
 	isSelectedSession: () => boolean = () => true,
-): Promise<void> {
+	onDeferredError?: (error: unknown) => void,
+	onApplied?: () => void,
+): Promise<"applied" | "pending"> {
 	const sessionId = session.sessionId;
 	const isCurrent = () =>
 		isSelectedSession() && session.sessionId === sessionId && !session.isSessionChanging && !session.isDisposing;
@@ -84,6 +87,22 @@ export async function applyModelSelection(
 		if (!isCurrent()) throw new Error("The conversation changed. Reopen the model picker to apply a selection.");
 	};
 	assertCurrent();
+	const apply = async () => {
+		assertCurrent();
+		await commitModelSelection(session, selection, isCurrent, assertCurrent);
+		onApplied?.();
+	};
+	if (selection.scope !== "role") return session.scheduleModelSelection(apply, onDeferredError);
+	await apply();
+	return "applied";
+}
+
+async function commitModelSelection(
+	session: AgentSession,
+	selection: ModelSelection,
+	isCurrent: () => boolean,
+	assertCurrent: () => void,
+): Promise<void> {
 	const { model, thinkingLevel, selector, scope } = selection;
 	const previousModel = session.model;
 	const previousThinking = session.thinkingLevel;
@@ -97,7 +116,7 @@ export async function applyModelSelection(
 	const role = scope === "default" ? "default" : selection.role;
 	if (scope === "role" && !role) throw new Error("A role is required");
 	// Validate the exact transport before changing saved assignments or conversation state.
-	if (!(await session.modelRegistry.getApiKey(model, sessionId))) {
+	if (!(await session.modelRegistry.getApiKey(model, session.sessionId))) {
 		throw new Error(`No API key for ${selector}`);
 	}
 	assertCurrent();

@@ -2,9 +2,11 @@ import { afterEach, expect, test, vi } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Agent, ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
-import type { AssistantMessage } from "@f5-sales-demo/pi-ai";
+import { Agent, type AgentTool, ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
+import type { AssistantMessage, Model } from "@f5-sales-demo/pi-ai";
+import { streamOpenAICodexResponses } from "@f5-sales-demo/pi-ai/providers/openai-codex-responses";
 import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
+import { Type } from "@sinclair/typebox";
 import { ModelRegistry } from "../src/config/model-registry";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { applyModelSelection, prepareModelSelection } from "../src/modes/controllers/model-selection";
@@ -17,7 +19,11 @@ afterEach(async () => {
 	for (const close of cleanups.splice(0).reverse()) await close();
 	_resetSettingsForTest();
 });
-async function harness(options?: { persistentSession?: boolean }) {
+const codexToken = `test.${Buffer.from(
+	JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "synthetic" } }),
+).toBase64()}.test`;
+
+async function harness(options?: { persistentSession?: boolean; codexEndpoint?: string; tools?: AgentTool[] }) {
 	_resetSettingsForTest();
 	const dir = mkdtempSync(join(tmpdir(), "model-selection-session-"));
 	cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -45,15 +51,43 @@ async function harness(options?: { persistentSession?: boolean }) {
 		registry.find("ollama", "uat-local")!,
 		registry.find("openai-codex", "gpt-6-sol")!,
 	];
+	if (options?.codexEndpoint) {
+		registry.registerProvider(
+			"openai-codex",
+			{
+				baseUrl: options.codexEndpoint,
+				apiKey: codexToken,
+				models: ["gpt-6.1-sol", "gpt-6.2-sol"].map(id => ({
+					...models[3]!,
+					id,
+					name: id,
+					baseUrl: options.codexEndpoint,
+				})),
+			},
+			"fixture",
+		);
+	}
 	const settings = await Settings.init({ cwd: dir, agentDir: dir });
 	settings.set("modelRoles", { default: "anthropic/claude-sonnet-4-5:low" });
 	settings.set("routing.mode", "auto");
 	settings.set("compaction.enabled", false);
+	settings.set("retry.enabled", false);
 	await settings.flush({ throwOnError: true });
 	const requests: { selector: string; messages: number }[] = [];
 	const agent = new Agent({
-		initialState: { model: models[0], tools: [], systemPrompt: "Test", messages: [] },
-		streamFn: (model, context) => {
+		initialState: { model: models[0], tools: options?.tools ?? [], systemPrompt: "Test", messages: [] },
+		preferWebsockets: !!options?.codexEndpoint,
+		streamFn: (model, context, streamOptions) => {
+			if (options?.codexEndpoint && model.api === "openai-codex-responses") {
+				return streamOpenAICodexResponses(model as Model<"openai-codex-responses">, context, {
+					...streamOptions,
+					apiKey: codexToken,
+					maxRetries: 0,
+					fetch: (() => {
+						throw new Error("Unexpected SSE request");
+					}) as unknown as typeof fetch,
+				});
+			}
 			requests.push({ selector: `${model.provider}/${model.id}`, messages: context.messages.length });
 			const stream = new AssistantMessageEventStream();
 			const message: AssistantMessage = {
@@ -82,12 +116,14 @@ async function harness(options?: { persistentSession?: boolean }) {
 	});
 	const session = new AgentSession({
 		agent,
+		toolRegistry: new Map(options?.tools?.map(tool => [tool.name, tool])),
 		modelRegistry: registry,
 		settings,
 		sessionManager: options?.persistentSession
 			? SessionManager.create(dir, join(dir, "sessions"))
 			: SessionManager.inMemory(dir),
 	});
+	if (options?.codexEndpoint) agent.sessionId = session.sessionId;
 	cleanups.push(() => session.dispose());
 	return { session, settings, models, requests, dir };
 }
@@ -347,3 +383,148 @@ test("role-only assignments preserve the active conversation thinking display", 
 	expect(settings.get("anthropic.thinkingDisplay")).toBe("summarized");
 	expect(session.agent.anthropicControls.thinkingDisplay).toBe("summarized");
 });
+
+function codexFixture() {
+	type Request = {
+		model: string;
+		input: { role?: string; type?: string }[];
+		reasoning?: { effort: string };
+	};
+	const requests: Request[] = [];
+	let pending = Promise.withResolvers<(events: object[]) => void>();
+	const server = Bun.serve({
+		hostname: "127.0.0.1",
+		port: 0,
+		fetch(request, server) {
+			if (server.upgrade(request)) return;
+			return new Response("Expected a WebSocket", { status: 400 });
+		},
+		websocket: {
+			message(socket, raw) {
+				const request = JSON.parse(String(raw));
+				if (request.type !== "response.create") return;
+				requests.push(request);
+				const id = `response-${requests.length}`;
+				const send = (event: object) => socket.send(JSON.stringify(event));
+				send({ type: "response.created", response: { id } });
+				const current = pending;
+				pending = Promise.withResolvers();
+				current.resolve(events => {
+					for (const event of events) send(event);
+					if (!events.some(event => "type" in event && event.type === "error")) {
+						send({
+							type: "response.completed",
+							response: {
+								id,
+								status: "completed",
+								usage: { input_tokens: 2, output_tokens: 1 },
+							},
+						});
+					}
+				});
+			},
+		},
+	});
+	cleanups.push(() => server.stop(true));
+	return { url: server.url.origin, requests, next: () => pending.promise };
+}
+
+async function codexSession(tools?: AgentTool[]) {
+	const fixture = codexFixture();
+	const { session } = await harness({ codexEndpoint: fixture.url, tools });
+	const models = ["gpt-6.1-sol", "gpt-6.2-sol"].map(id => session.modelRegistry.find("openai-codex", id)!);
+	const select = (model: Model, thinkingLevel: ThinkingLevel = ThinkingLevel.High) =>
+		applyModelSelection(session, {
+			scope: "conversation",
+			model,
+			selector: `openai-codex/${model.id}`,
+			thinkingLevel,
+		});
+	await select(models[0], ThinkingLevel.Low);
+	return { session, fixture, models, select };
+}
+
+test("a queued follow-up uses the latest selection after Codex completes its tools and response", async () => {
+	const execute = vi.fn(async () => ({ content: [{ type: "text" as const, text: "tool result" }], details: {} }));
+	const {
+		session,
+		fixture,
+		models: [sol61, sol62],
+		select,
+	} = await codexSession([
+		{
+			name: "fixture_tool",
+			label: "Fixture",
+			description: "Synthetic tool",
+			parameters: Type.Object({}),
+			execute,
+		},
+	]);
+	const firstFrame = fixture.next();
+	const turn = session.prompt("First synthetic question.");
+	const finishFirst = await Promise.race([
+		firstFrame,
+		turn.then(() => {
+			throw new Error(`First turn ended early: ${session.getLastAssistantMessage()?.errorMessage}`);
+		}),
+	]);
+	expect(await select(sol62, ThinkingLevel.Medium)).toBe("pending");
+	expect(await select(sol62, ThinkingLevel.High)).toBe("pending");
+	expect(session.model?.id).toBe(sol61.id);
+	expect(session.thinkingLevel).toBe(ThinkingLevel.Low);
+	await session.prompt("Queued synthetic question.", { streamingBehavior: "followUp" });
+	const toolContinuation = fixture.next();
+	const toolCall = {
+		type: "function_call",
+		id: "fc_fixture",
+		call_id: "call_fixture",
+		name: "fixture_tool",
+		arguments: "{}",
+	};
+	finishFirst([
+		{ type: "response.output_item.added", item: { ...toolCall, arguments: "" } },
+		{ type: "response.output_item.done", item: toolCall },
+	]);
+	const finishContinuation = await toolContinuation;
+	expect(execute).toHaveBeenCalledTimes(1);
+	const followUp = fixture.next();
+	finishContinuation([]);
+	const finishFollowUp = await followUp;
+	finishFollowUp([]);
+	await turn;
+	expect(fixture.requests.map(request => request.model)).toEqual([sol61.id, sol61.id, sol62.id]);
+	expect(fixture.requests.map(request => request.reasoning?.effort)).toEqual(["low", "low", "high"]);
+	expect(fixture.requests[0].input.filter(item => item.role === "user")).toHaveLength(1);
+	expect(fixture.requests[1].input.filter(item => item.type === "function_call_output")).toHaveLength(1);
+	expect(session.messages.filter(message => message.role === "user")).toHaveLength(2);
+	expect(execute).toHaveBeenCalledTimes(1);
+	expect(session.sessionManager.buildSessionContext().models.default).toBe("openai-codex/gpt-6.2-sol");
+	expect(session.sessionManager.getBranch().filter(entry => entry.type === "model_change")).toHaveLength(2);
+});
+
+test.each(["success", "error", "abort", "replace", "dispose"] as const)(
+	"settles a pending conversation selection after %s",
+	async outcome => {
+		const {
+			session,
+			fixture,
+			models: [sol61, sol62],
+			select,
+		} = await codexSession();
+		const firstFrame = fixture.next();
+		const turn = session.prompt("Synthetic question.");
+		const finish = await firstFrame;
+		await select(sol62);
+		expect(session.model?.id).toBe(sol61.id);
+		if (outcome === "success") finish([]);
+		if (outcome === "error") finish([{ type: "error", code: "invalid_request_error", message: "fixture failure" }]);
+		if (outcome === "abort") await session.abort();
+		if (outcome === "replace") await session.newSession();
+		if (outcome === "dispose") await session.dispose();
+		await turn;
+		expect(session.model?.id).toBe(outcome === "dispose" || outcome === "replace" ? sol61.id : sol62.id);
+		expect(fixture.requests.map(request => request.model)).toEqual([sol61.id]);
+		if (outcome === "error" || outcome === "abort")
+			expect(session.getLastAssistantMessage()?.stopReason).toBe(outcome === "error" ? "error" : "aborted");
+	},
+);
