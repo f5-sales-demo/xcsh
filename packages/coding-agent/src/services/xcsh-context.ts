@@ -1173,6 +1173,10 @@ export class ContextService {
 		return undefined;
 	}
 
+	get requiresContextSelection(): boolean {
+		return this.#requiresContextSelection;
+	}
+
 	/** A failed selection requires explicit recovery before F5 credentials can be used. */
 	clearRestoredContext(selectionUnavailable = false): void {
 		if (!this.#activeContext && this.#requiresContextSelection === selectionUnavailable) return;

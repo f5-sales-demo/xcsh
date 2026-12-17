@@ -1146,10 +1146,6 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 		sessionOptions.contextName = undefined;
 		sessionOptions.contextSource = undefined;
 	}
-	if (startupTenantUnavailable) {
-		sessionOptions.interactiveStartup = undefined;
-		notifs.push({ kind: "warn", message: "Saved tenant unavailable. Run /context to choose a connection." });
-	}
 
 	const {
 		session,
