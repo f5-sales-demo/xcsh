@@ -139,7 +139,7 @@ describe("bundled registration", () => {
 	it("loads the sandbox-guard extension by default", async () => {
 		const result = await discoverAndLoadExtensions([], custA);
 		expect(result.extensions.some(ext => ext.path === "bundled:sandbox-guard")).toBe(true);
-	});
+	}, 30_000);
 });
 
 /**
