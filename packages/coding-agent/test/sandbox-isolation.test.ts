@@ -8,6 +8,7 @@ import {
 	getConfigRootDir,
 	getMemoriesDir,
 	getPluginsDir,
+	logger,
 	setAgentDir,
 	TempDir,
 } from "@f5-sales-demo/pi-utils";
@@ -137,8 +138,14 @@ describe("memory isolation (belt-and-suspenders)", () => {
 
 describe("bundled registration", () => {
 	it("loads the sandbox-guard extension by default", async () => {
-		const result = await discoverAndLoadExtensions([], custA);
-		expect(result.extensions.some(ext => ext.path === "bundled:sandbox-guard")).toBe(true);
+		logger.startTiming();
+		try {
+			const result = await discoverAndLoadExtensions([], custA, undefined, [], home);
+			expect(result.extensions.some(ext => ext.path === "bundled:sandbox-guard")).toBe(true);
+		} finally {
+			logger.printTimings();
+			logger.endTiming();
+		}
 	}, 30_000);
 });
 

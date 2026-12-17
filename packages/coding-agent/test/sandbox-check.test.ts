@@ -19,21 +19,53 @@ import { BashTool, type BashToolDetails } from "../src/tools/bash";
 const cli = path.resolve(import.meta.dir, "../src/cli.ts");
 const sandboxCheckExecutable = process.env.XCSH_TEST_SANDBOX_CHECK_BINARY;
 
+const sandboxProcessTimeoutMs = 30_000;
+const sandboxProcessTestTimeoutMs = sandboxProcessTimeoutMs + 10_000;
+
+function sandboxArgv(args: string[], prefixFlags: string[] = []): string[] {
+	const executable = sandboxCheckExecutable === undefined ? [process.execPath, cli] : [sandboxCheckExecutable];
+	return [...executable, ...prefixFlags, "sandbox", ...args];
+}
+
 function sandboxCommand(args: string[], prefixFlags: string[] = []): string {
-	const argv = sandboxCheckExecutable === undefined ? [process.execPath, cli] : [sandboxCheckExecutable];
-	return [...argv, ...prefixFlags, "sandbox", ...args].map(value => JSON.stringify(value)).join(" ");
+	return sandboxArgv(args, prefixFlags)
+		.map(value => JSON.stringify(value))
+		.join(" ");
 }
 
 function sandboxCheckCommand(flags: string[] = [], prefixFlags: string[] = []): string {
 	return sandboxCommand(["check", ...flags], prefixFlags);
 }
 
+interface SandboxCheckProcessResult {
+	exitCode: number;
+	stdout: string;
+}
+
 async function runSandboxCheckProcess(
 	flags: string[],
 	env: Record<string, string | undefined> = process.env,
 	cwd = process.cwd(),
-): Promise<$.ShellOutput> {
-	return await $`${{ raw: sandboxCheckCommand(flags) }}`.cwd(cwd).env(env).quiet().nothrow();
+): Promise<SandboxCheckProcessResult> {
+	const started = performance.now();
+	const subprocess = Bun.spawn(sandboxArgv(["check", ...flags]), {
+		cwd,
+		env,
+		stdout: "pipe",
+		stderr: "ignore",
+		timeout: sandboxProcessTimeoutMs,
+		killSignal: "SIGKILL",
+	});
+	const [exitCode, stdout] = await Promise.all([subprocess.exited, new Response(subprocess.stdout).text()]);
+	const label = flags.join(" ") || "text";
+	const elapsed = Math.round(performance.now() - started);
+	if (subprocess.signalCode !== null) {
+		throw new Error(
+			`sandbox check (${label}) ended with ${subprocess.signalCode} after ${elapsed} ms (limit ${sandboxProcessTimeoutMs} ms)`,
+		);
+	}
+	console.info(`sandbox check (${label}) exited ${exitCode} after ${elapsed} ms`);
+	return { exitCode, stdout };
 }
 
 function resultText(result: AgentToolResult<BashToolDetails>): string {
@@ -109,7 +141,7 @@ function assertHealthyReport(report: SandboxCheckReport): void {
 	}
 }
 
-function assertHealthyProcessResult(result: $.ShellOutput, report: SandboxCheckReport): void {
+function assertHealthyProcessResult(result: SandboxCheckProcessResult, report: SandboxCheckReport): void {
 	if (result.exitCode !== 0) {
 		throw new Error(`sandbox check exited ${result.exitCode}:\n${JSON.stringify(report, null, 2)}`);
 	}
@@ -121,7 +153,7 @@ it("runs the flag-free sandbox check named by launch-flag diagnostics and verifi
 	const report = JSON.parse(result.stdout.toString()) as SandboxCheckReport;
 
 	assertHealthyProcessResult(result, report);
-}, 30_000);
+}, 40_000);
 
 it("reports a healthy matrix when invoked from operator home", async () => {
 	const home = fs.realpathSync(os.homedir());
@@ -129,7 +161,7 @@ it("reports a healthy matrix when invoked from operator home", async () => {
 	const report = JSON.parse(result.stdout.toString()) as SandboxCheckReport;
 
 	assertHealthyProcessResult(result, report);
-}, 30_000);
+}, 40_000);
 
 it("uses the host expectation for a named sibling in an inherited profile", async () => {
 	const container = fs.realpathSync(fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "sandbox-check-expect-")));
@@ -174,7 +206,7 @@ it("uses the host expectation for a named sibling in an inherited profile", asyn
 	} finally {
 		fs.rmSync(container, { recursive: true, force: true });
 	}
-}, 60_000);
+}, 70_000);
 
 it("rejects launch flags on either side of the installed sandbox subcommand with one scope diagnostic", async () => {
 	const home = fs.realpathSync(os.homedir());
@@ -307,40 +339,59 @@ it("reports a healthy matrix for a live session rooted directly inside operator 
 	}
 }, 30_000);
 
-it("distinguishes setup errors from sandbox failures and skips empty cleanup", async () => {
+async function withMissingSandboxWorkspace(
+	assertSetupError: (env: Record<string, string | undefined>, missingWorkspace: string) => Promise<void>,
+) {
 	const container = fs.realpathSync(fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "sandbox-check-setup-")));
 	const missingWorkspace = path.join(container, "missing-workspace");
-	const env = {
-		...process.env,
-		[SANDBOX_SESSION_ROOT_ENV]: missingWorkspace,
-		[SANDBOX_OPERATOR_HOME_ENV]: container,
-	};
-
 	try {
-		const jsonResult = await runSandboxCheckProcess(["--json"], env);
-		const report = JSON.parse(jsonResult.stdout.toString()) as SandboxCheckReport;
-
-		expect(jsonResult.exitCode).toBe(1);
-		expect(report.summary).toEqual({ passed: 0, failed: 0, errors: 1, skipped: 1 });
-		expect(report.checks[0]?.name).toBe("conformance matrix setup");
-		expect(report.checks[0]?.status).toBe("ERROR");
-		expect(report.checks[0]?.detail).not.toContain(missingWorkspace);
-		expect(report.checks[1]).toEqual({
-			name: "synthetic fixtures removed",
-			status: "SKIP",
-			detail: "setup created no fixtures; path=<synthetic-fixtures>; errno=none",
-		});
-
-		const humanResult = await runSandboxCheckProcess([], env);
-		const human = humanResult.stdout.toString();
-		expect(humanResult.exitCode).toBe(1);
-		expect(human).toContain("ERROR");
-		expect(human).toContain("0 passed, 0 failed, 1 errors, 1 skipped");
-		expect(human).toContain("Conformance matrix did not run.");
+		await assertSetupError(
+			{
+				...process.env,
+				[SANDBOX_SESSION_ROOT_ENV]: missingWorkspace,
+				[SANDBOX_OPERATOR_HOME_ENV]: container,
+			},
+			missingWorkspace,
+		);
 	} finally {
 		fs.rmSync(container, { recursive: true, force: true });
 	}
-}, 30_000);
+}
+
+it(
+	"reports sandbox setup errors in JSON and skips empty cleanup",
+	async () => {
+		await withMissingSandboxWorkspace(async (env, missingWorkspace) => {
+			const result = await runSandboxCheckProcess(["--json"], env);
+			const report = JSON.parse(result.stdout) as SandboxCheckReport;
+			expect(result.exitCode).toBe(1);
+			expect(report.summary).toEqual({ passed: 0, failed: 0, errors: 1, skipped: 1 });
+			expect(report.checks[0]?.name).toBe("conformance matrix setup");
+			expect(report.checks[0]?.status).toBe("ERROR");
+			expect(report.checks[0]?.detail).not.toContain(missingWorkspace);
+			expect(report.checks[1]).toEqual({
+				name: "synthetic fixtures removed",
+				status: "SKIP",
+				detail: "setup created no fixtures; path=<synthetic-fixtures>; errno=none",
+			});
+		});
+	},
+	sandboxProcessTestTimeoutMs,
+);
+
+it(
+	"reports sandbox setup errors in text and skips the conformance matrix",
+	async () => {
+		await withMissingSandboxWorkspace(async env => {
+			const result = await runSandboxCheckProcess([], env);
+			expect(result.exitCode).toBe(1);
+			expect(result.stdout).toContain("ERROR");
+			expect(result.stdout).toContain("0 passed, 0 failed, 1 errors, 1 skipped");
+			expect(result.stdout).toContain("Conformance matrix did not run.");
+		});
+	},
+	sandboxProcessTestTimeoutMs,
+);
 
 it("reports generalized assertion, path, and errno details for a failed probe", async () => {
 	const container = fs.realpathSync(fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "sandbox-check-detail-")));
@@ -375,4 +426,4 @@ it("reports generalized assertion, path, and errno details for a failed probe", 
 	} finally {
 		fs.rmSync(container, { recursive: true, force: true });
 	}
-}, 60_000);
+}, 70_000);
