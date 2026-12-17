@@ -58,6 +58,11 @@ export default class Json extends Command {
 	};
 
 	async run(): Promise<void> {
+		for (let index = 0; index < this.argv.length && this.argv[index] !== "--"; index++) {
+			const value = this.argv[index + 1];
+			if (this.argv[index] === "--equals" && value && /^-\d/.test(value))
+				this.argv.splice(index, 2, `--equals=${value}`);
+		}
 		const { args, flags } = await this.parse(Json);
 		const expected = parseJson(flags.equals!, "--equals");
 		const text = args.file && args.file !== "-" ? await readFile(args.file, "utf8") : await Bun.stdin.text();
