@@ -81,6 +81,16 @@ describe("generated-content sanitization", () => {
 		expect(sanitizeAcmePlaceholders(source)).toBe(source);
 	});
 
+	it("preserves the upstream ACME issuer endpoint and its service identifier", async () => {
+		const registry = await Bun.file(
+			new URL("../../src/backup/upstream-endpoints.generated.json", import.meta.url),
+		).json();
+		const source = JSON.stringify({ acme_issuer: registry.resources.acme_issuer });
+		expect(countAcmePlaceholderOccurrences(source)).toBe(0);
+		expect(sanitizeAcmePlaceholders(source)).toBe(source);
+		expect(countAcmePlaceholderOccurrences(source + "\nACME tenant")).toBe(1);
+	});
+
 	it("counts placeholders without counting RFC 8555 terms in the same document", () => {
 		const source = ["ACME tenant", "ACME account", "_acme-challenge", "RFC 8555 (ACME)"].join("\n");
 

@@ -281,6 +281,7 @@ describe("createTools", () => {
 			"resolve",
 			"submit_result",
 			"xcsh_ai_assistant",
+			"xcsh_backup",
 		]);
 	});
 });
