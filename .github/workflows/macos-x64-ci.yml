@@ -45,7 +45,7 @@ jobs:
       - name: Bind the shared build toolchains
         uses: $/.github/actions/setup-toolchains
         with:
-          tools: ${{ inputs.suite == 'image' && 'bun,rust' || 'bun,zig' }}
+          tools: ${{ inputs.suite == 'image' && 'bun,rust' || 'bun' }}
       - name: Verify image and worker runtime
         if: inputs.suite == 'image'
         env:

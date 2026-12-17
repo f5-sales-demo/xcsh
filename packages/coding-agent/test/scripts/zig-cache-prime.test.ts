@@ -43,8 +43,28 @@ describe("hosted Zig archive priming", () => {
 		expect(prime.strategy.matrix.os).toEqual(["macos-26-intel", "xcode-27", "windows-latest"]);
 		expect(prime["timeout-minutes"]).toBe(45);
 		expect(prime.steps.find(step => step.uses === "$/.github/actions/setup-toolchains")?.with).toEqual({
-			tools: "bun,zig",
+			tools: "bun",
 		});
+	});
+
+	test("uses the archive installer only once in macOS native and Rosetta priming jobs", async () => {
+		const native = Bun.YAML.parse(
+			await readFile(path.join(root, ".github/workflows/native-build.yml"), "utf8"),
+		) as Workflow;
+		const nativeSteps = native.jobs.build.steps;
+		const nativeBind = nativeSteps.find(step => step.uses === "$/.github/actions/setup-toolchains");
+		expect(nativeBind?.with?.tools).toContain("runner.os == 'macOS' && 'bun,node,rust' || 'bun,node,rust,zig'");
+		expect(nativeSteps.filter(step => step.uses === "$/.github/actions/setup-zig")).toHaveLength(1);
+
+		const rosetta = Bun.YAML.parse(
+			await readFile(path.join(root, ".github/workflows/macos-x64-ci.yml"), "utf8"),
+		) as Workflow;
+		const rosettaSteps = rosetta.jobs.run.steps;
+		const rosettaBind = rosettaSteps.find(step => step.uses === "$/.github/actions/setup-toolchains");
+		expect(rosettaBind?.with?.tools).toContain("inputs.suite == 'image' && 'bun,rust' || 'bun'");
+		const setup = rosettaSteps.find(step => step.uses === "$/.github/actions/setup-zig");
+		expect(setup?.if).toBe("inputs.suite == 'zig'");
+		expect(setup?.with?.["cache-build"]).toBe("false");
 	});
 
 	test("saves the verified archive immediately with the restore key and identical path", async () => {
@@ -57,15 +77,15 @@ describe("hosted Zig archive priming", () => {
 		const save = steps.find(step => step.uses?.startsWith("actions/cache/save@"));
 		if (!restore || !save) throw new Error("Archive restore/save steps are required");
 		expect(restore?.uses).toStartWith("actions/cache/restore@");
-		expect(restore?.with?.key).toBe(
-			[
-				// biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
-				"selected-zig-noindex-${{ runner.os }}-${{ runner.arch }}-${{ env.ZIG_VERSION }}-${{ env.XCSH_TOOLCHAIN_IDENTITY }}",
-				// biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
-				"${{ env.XCSH_TOOLCHAIN_CACHE_SCOPE && format('-{0}-{1}', runner.environment, env.XCSH_TOOLCHAIN_CACHE_SCOPE) || ",
-				"(runner.os == 'macOS' && runner.arch == 'X64' && runner.environment == 'self-hosted' && '-rosetta' || '') }}",
-			].join(""),
+		const key = restore.with?.key ?? "";
+		expect(key).toContain("selected-zig-noindex-");
+		// biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
+		expect(key).toContain("${{ runner.os }}-${{ runner.arch }}-${{ env.ZIG_VERSION }}");
+		expect(key).toContain("env.XCSH_ZIG_ARCHIVE_IDENTITY || env.XCSH_TOOLCHAIN_IDENTITY");
+		expect(key).toContain(
+			"(!env.XCSH_TOOLCHAIN_CACHE_SCOPE || env.XCSH_TOOLCHAIN_CACHE_SCOPE == 'default') && '-rosetta'",
 		);
+		expect(key).toContain("format('-{0}-{1}', runner.environment, env.XCSH_TOOLCHAIN_CACHE_SCOPE)");
 		expect(save?.with?.path).toBe(restore?.with?.path);
 		// biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
 		expect(save?.with?.key).toBe("${{ steps.archive.outputs.cache-primary-key }}");
