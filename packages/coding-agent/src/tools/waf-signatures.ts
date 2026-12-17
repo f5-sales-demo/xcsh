@@ -905,8 +905,11 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 			const candidates: CandidateReport[] = research.candidates;
 			const pages = Math.max(1, Math.ceil(research.literal.length / size));
 			if (page > pages) throw Error(`Page ${page} is outside the available range (1–${pages}).`);
+			const label = term || query;
+			const onlyId = matched === 1 ? candidates.find(candidate => candidate.matched)?.id : undefined;
+			const resultLabel = onlyId ?? (matched ? `${matched} verified CVE matches` : "No verified CVE matches");
 			const report: SignatureReport = {
-				summary: `${term || query} · ${matched ? (matched === 1 ? research.candidates.find(candidate => candidate.matched)!.id : `${matched} verified CVE matches`) : "No verified CVE matches"}`,
+				summary: onlyId === label.toUpperCase() ? `${onlyId} · Published` : `${label} · ${resultLabel}`,
 				notes: research.notes,
 				signatures: research.literal.slice((page - 1) * size, page * size),
 				show: Boolean(args.show),

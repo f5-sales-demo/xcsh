@@ -353,7 +353,11 @@ test("parse standalone research, named protection and compound catalog filters",
 test("research both published PHP2Shell IDs with configured discovery and evidence-backed F5 associations", async () => {
 	const php = ["CVE-2026-109618", "CVE-2026-109619"];
 	const queries: string[] = [];
-	const result = await researchSignatures("PHP2Shell", {
+	const request = parseSignatureIntent(
+		"Is this synthetic-app-lb load balancer protected against php2shell CVE vulnerabilities?",
+	);
+	expect(request).toMatchObject({ query: "php2shell", application: "synthetic-app-lb", coverage: true });
+	const result = await researchSignatures(request!.query, {
 		catalog: new SignatureCatalog().refresh("test", async () => ({
 			version: "test-version",
 			attack_signatures: php.map((id, index) => ({ id: String(index), name: "PHP signature", references: [id] })),
@@ -365,7 +369,7 @@ test("research both published PHP2Shell IDs with configured discovery and eviden
 		keyword: async () => ({ total: 0, records: [] }),
 		record: async cve => published(cve, "PHP"),
 	});
-	expect(queries).toEqual(["PHP2Shell"]);
+	expect(queries).toEqual(["php2shell"]);
 	expect(result.literal).toHaveLength(0);
 	expect(result.candidates.map(candidate => candidate.id)).toEqual(php);
 	expect(
