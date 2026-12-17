@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "0d2813c775c4229ae0b6c408092c26261e61f94e",
+  "revision": "bf892f5b1cb0ab1233efffa07696d91052c00c1e",
   "fingerprint": "b779071e7acf3ed8833c0ba7642b6d60d13763e2504b16c939472d8e57ea7bcb",
   "counts": {
     "total": 264,
@@ -12195,6 +12195,7 @@
         "packages/coding-agent/test/tools/web-search-session.test.ts",
         "packages/coding-agent/test/ttft-report.test.ts",
         "packages/coding-agent/test/tui-source-boundary-audit.test.ts",
+        "packages/coding-agent/test/update-cli.test.ts",
         "packages/coding-agent/test/user-message.test.ts",
         "packages/coding-agent/test/waf-evidence.test.ts",
         "packages/coding-agent/test/waf-research.test.ts",
