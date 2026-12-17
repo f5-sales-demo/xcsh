@@ -27,7 +27,7 @@ beforeEach(async () => {
 		name: target.name,
 		apiUrl: origin,
 		apiToken: standardToken,
-		defaultNamespace: "example-namespace",
+		defaultNamespace: "default",
 	});
 	requests = [];
 	scimStatus = 200;
@@ -98,6 +98,7 @@ import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { captureContextExecution, runWithContextExecution } from "../src/services/context-execution";
 
 it("normalizes whoami within explicit batches and preserves ordinary namespace substitution", async () => {
+	service.setNamespace("example-namespace");
 	const inventory = "/api/config/namespaces/{namespace}/http_loadbalancers";
 	const result = await tool.execute("batch", {
 		method: "GET",
