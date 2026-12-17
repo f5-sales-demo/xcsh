@@ -110,6 +110,9 @@ export interface Component extends Partial<MouseRoutable> {
 	 */
 	wantsKeyRelease?: boolean;
 
+	/** Enable mouse reports when this focused component is rendered in the normal screen. */
+	inlineMouseTracking?: boolean;
+
 	/**
 	 * Invalidate any cached rendering state.
 	 * Called when theme changes or when component needs to re-render from scratch.
@@ -304,6 +307,12 @@ export interface OverlayHandle {
 	isHidden(): boolean;
 }
 
+interface RenderedComponent {
+	component: Component;
+	start: number;
+	end: number;
+}
+
 /**
  * Container - a component that contains other components
  */
@@ -337,12 +346,19 @@ export class Container implements Component {
 		}
 	}
 
-	render(width: number): string[] {
+	render(width: number, tracked?: RenderedComponent, offset = 0): string[] {
 		width = Math.max(1, width);
 		const lines: string[] = [];
 		for (const child of this.children) {
 			try {
-				lines.push(...child.render(width));
+				const start = offset + lines.length;
+				lines.push(
+					...(tracked && child instanceof Container ? child.render(width, tracked, start) : child.render(width)),
+				);
+				if (tracked?.component === child) {
+					tracked.start = start;
+					tracked.end = offset + lines.length;
+				}
 			} catch {
 				// Swallow render errors from individual children to prevent process crash
 			}
@@ -383,6 +399,7 @@ export class TUI extends Container {
 	#stopped = false;
 	#fullscreenActive = false;
 	#mouseTrackingActive = false;
+	#inlineMouseTarget?: RenderedComponent;
 	#fullscreenLines: string[] = [];
 	#fullscreenWidth = 0;
 	#fullscreenHeight = 0;
@@ -765,6 +782,8 @@ export class TUI extends Container {
 		this.#clearSixelProbeState();
 		this.#stopped = true;
 		this.#leaveFullscreen();
+		this.#setMouseTracking(false);
+		this.#inlineMouseTarget = undefined;
 		// Move cursor to the end of the content to prevent overwriting/artifacts on exit
 		if (this.#previousLines.length > 0) {
 			const targetRow = this.#previousLines.length; // Line after the last content
@@ -864,7 +883,26 @@ export class TUI extends Container {
 			focusedComponent &&
 			typeof routeMouse === "function" &&
 			routeSgrMouseInput(data, event => {
-				routeMouse.call(focusedComponent, event, event.row, event.col);
+				if (this.#fullscreenActive) {
+					routeMouse.call(focusedComponent, event, event.row, event.col);
+					return true;
+				}
+				const target = this.#inlineMouseTarget;
+				const row = this.#viewportTopRow + event.row;
+				if (
+					target?.component === focusedComponent &&
+					this.#previousWidth === this.terminal.columns &&
+					this.#previousHeight === this.terminal.rows &&
+					event.row >= 0 &&
+					event.row < this.terminal.rows &&
+					event.col >= 0 &&
+					event.col < this.terminal.columns &&
+					row >= target.start &&
+					row < target.end
+				) {
+					const localRow = row - target.start;
+					routeMouse.call(focusedComponent, { ...event, row: localRow }, localRow, event.col);
+				}
 				return true;
 			})
 		) {
@@ -1232,15 +1270,14 @@ export class TUI extends Container {
 		if (wantFullscreen && topOverlay) {
 			const wantMouse = topOverlay.options?.mouseTracking ?? typeof topOverlay.component.routeMouse === "function";
 			if (!this.#fullscreenActive) {
+				this.#setMouseTracking(false);
+				this.#inlineMouseTarget = undefined;
 				this.terminal.write(`\x1b[?1049h${wantMouse ? MOUSE_TRACKING_ON : ""}`);
 				setAlternateScreenActive(true);
 				this.#fullscreenActive = true;
 				this.#mouseTrackingActive = wantMouse;
 				this.#fullscreenLines = [];
-			} else if (wantMouse !== this.#mouseTrackingActive) {
-				this.terminal.write(wantMouse ? MOUSE_TRACKING_ON : MOUSE_TRACKING_OFF);
-				this.#mouseTrackingActive = wantMouse;
-			}
+			} else this.#setMouseTracking(wantMouse);
 			this.#renderFullscreen(topOverlay.component, width, height);
 			return;
 		}
@@ -1257,8 +1294,16 @@ export class TUI extends Container {
 			return targetScreenRow - currentScreenRow;
 		};
 
-		// Render all components to get new lines
-		let newLines = this.render(width);
+		// Track the focused inline component in content coordinates so
+		// subsequent viewport scrolling can be accounted for at input time.
+		const focused = this.#focusedComponent;
+		const tracked =
+			!topOverlay && focused?.inlineMouseTracking && focused.routeMouse
+				? { component: focused, start: 0, end: 0 }
+				: undefined;
+		let newLines = this.render(width, tracked);
+		this.#inlineMouseTarget = tracked && tracked.end > tracked.start ? tracked : undefined;
+		this.#setMouseTracking(this.#inlineMouseTarget !== undefined);
 		this.#updateViewportObservers(newLines, height);
 
 		// Clamp any oversized lines before dirty-checking so the truncated form
@@ -1569,6 +1614,12 @@ export class TUI extends Container {
 		this.#fullscreenLines = frame;
 		this.#fullscreenWidth = width;
 		this.#fullscreenHeight = height;
+	}
+
+	#setMouseTracking(enabled: boolean): void {
+		if (enabled === this.#mouseTrackingActive) return;
+		this.terminal.write(enabled ? MOUSE_TRACKING_ON : MOUSE_TRACKING_OFF);
+		this.#mouseTrackingActive = enabled;
 	}
 
 	#leaveFullscreen(): void {

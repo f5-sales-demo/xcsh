@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { Editor } from "../src/components/editor";
 import type { SgrMouseEvent } from "../src/mouse";
 import type { Terminal, TerminalAppearance } from "../src/terminal";
-import { type Component, TUI } from "../src/tui";
+import { type Component, Container, TUI } from "../src/tui";
 import { defaultEditorTheme } from "./test-themes";
 
 class RecordingTerminal implements Terminal {
@@ -214,4 +214,50 @@ describe("fullscreen overlay lifecycle", () => {
 		expect(restored).not.toContain("\x1b[3J");
 		tui.stop();
 	});
+});
+
+it("routes inline mouse reports relative to visible rows after a resize and restores normal input", async () => {
+	const terminal = new RecordingTerminal();
+	const tui = new TUI(terminal);
+	const before = new Container();
+	const after = new Container();
+	const component = new (class extends MouseComponent {
+		readonly inlineMouseTracking = true;
+		override render(width?: number): string[] {
+			return width && width >= 40 ? ["actions", "second action"] : ["actions", "second action", "wrapped detail"];
+		}
+	})();
+	tui.addChild({ render: () => Array.from({ length: 10 }, () => "transcript"), invalidate() {} });
+	before.addChild(component);
+	tui.addChild(before);
+	after.addChild({ render: () => ["footer"], invalidate() {} });
+	tui.addChild(after);
+	tui.setFocus(component);
+	tui.start();
+	try {
+		await Bun.sleep(0);
+		const output = terminal.writes.join("");
+		expect(output).toContain("[?1006h");
+		expect(output).not.toContain("[?1049h");
+		terminal.input?.("[<0;3;5M"); // Transcript.
+		terminal.input?.("[<0;3;7M"); // Second action.
+		terminal.input?.("[<0;3;8M"); // Footer.
+		expect(component.events.map(event => event.row)).toEqual([1]);
+
+		terminal.columns = 32;
+		terminal.rows = 6;
+		terminal.resize?.();
+		terminal.input?.("[<0;3;5M"); // The old map is stale.
+		await Bun.sleep(0);
+		terminal.input?.("[<0;3;5M"); // Wrapped detail.
+		expect(component.events.map(event => event.row)).toEqual([1, 2]);
+
+		before.removeChild(component);
+		tui.setFocus(null);
+		tui.requestRender();
+		await Bun.sleep(0);
+		expect(terminal.writes.join("")).toContain("[?1006l");
+	} finally {
+		tui.stop();
+	}
 });
