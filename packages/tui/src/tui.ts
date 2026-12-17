@@ -1468,11 +1468,10 @@ export class TUI extends Container {
 			return;
 		}
 
-		// Check if firstChanged is above what was previously visible
-		// Use previousLines.length (not maxLinesRendered) to avoid false positives after content shrinks
-		const previousContentViewportTop = Math.max(0, this.#previousLines.length - height);
+		// A shrink can leave the terminal scrolled past the start of the new content.
+		// Repaint before addressing a row above the physical viewport.
+		const previousContentViewportTop = Math.max(prevViewportTop, this.#previousLines.length - height);
 		if (firstChanged < previousContentViewportTop) {
-			// First change is above previous viewport - need full re-render
 			logRedraw(`firstChanged < viewportTop (${firstChanged} < ${previousContentViewportTop})`);
 			fullRender(true);
 			return;

@@ -261,3 +261,37 @@ it("routes inline mouse reports relative to visible rows after a resize and rest
 		tui.stop();
 	}
 });
+
+it("repaints when a row above the physical viewport changes after a shrink", async () => {
+	const terminal = new RecordingTerminal();
+	const tui = new TUI(terminal);
+	tui.setClearOnShrink(false);
+	let spinner = "Working";
+	let bodyRows = 8;
+	tui.addChild({
+		render: () => [
+			...Array.from({ length: 8 }, () => "transcript"),
+			spinner,
+			"frame top",
+			...Array.from({ length: bodyRows - 1 }, () => "frame body"),
+		],
+		invalidate() {},
+	});
+	tui.start();
+	try {
+		await Bun.sleep(0);
+		bodyRows = 4;
+		tui.requestRender();
+		await Bun.sleep(0);
+		terminal.writes.length = 0;
+		spinner = "Still working";
+		tui.requestRender();
+		await Bun.sleep(0);
+		const repaint = terminal.writes.join("");
+		expect(repaint).toContain("Still working");
+		expect(repaint).toContain("frame top");
+		expect(repaint).toContain("\x1b[2J");
+	} finally {
+		tui.stop();
+	}
+});
