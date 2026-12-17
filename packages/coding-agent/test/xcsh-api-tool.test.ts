@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { QUOTA_USAGE_PATH } from "@f5-sales-demo/xcsh-f5-core";
 import { XcshApiTool } from "../src/tools/xcsh-api";
 
 function mockSession(bashEnv?: Record<string, string>, authority = "environment"): any {
@@ -69,6 +70,59 @@ describe("XcshApiTool", () => {
 			fetcher.mockRestore();
 		}
 	});
+
+	it.each([
+		[200, 0, "Tenant quota exhausted for healthcheck", 0],
+		[200, 2, "quota limit exceeded", 1],
+		[403, 0, "API rate limit exceeded", 1],
+	] as const)(
+		"checks canonical create once with usage HTTP %i and %i slots",
+		async (status, maximum, verdict, posts) => {
+			const requestPath = "/api/config/namespaces/demo/healthchecks";
+			const calls: string[] = [];
+			const fetcher = spyOn(globalThis, "fetch").mockImplementation(
+				Object.assign(
+					async (url: string | URL | Request, init?: RequestInit) => {
+						const request = new URL(String(url)).pathname;
+						if (request === QUOTA_USAGE_PATH) {
+							calls.push(`GET ${request}`);
+							return Response.json(
+								{ objects: { healthcheck: { usage: { current: 0 }, limit: { maximum } } } },
+								{ status },
+							);
+						}
+						calls.push(`${init?.method} ${request}`);
+						return Response.json(
+							{ code: 8, message: status === 200 ? "quota limit exceeded" : "slow down" },
+							{ status: 429 },
+						);
+					},
+					{ preconnect: () => {} },
+				),
+			);
+			try {
+				const tool = new XcshApiTool(
+					mockSession({ XCSH_API_URL: "https://fixture.example.invalid", XCSH_API_TOKEN: "synthetic" }),
+				);
+				const result = await tool.execute("quota", {
+					method: "POST",
+					path: requestPath,
+					payload: { metadata: { name: "fixture" } },
+				});
+				expect(result.isError).toBe(true);
+				const display = result.content.find(item => item.type === "text")?.text;
+				expect(display).toContain(verdict);
+				if (status === 200) expect(display).not.toContain("API rate limit exceeded");
+				expect(calls).toEqual([
+					"HEAD /api/web/namespaces",
+					`GET ${QUOTA_USAGE_PATH}`,
+					...(posts ? [`POST ${requestPath}`] : []),
+				]);
+			} finally {
+				fetcher.mockRestore();
+			}
+		},
+	);
 
 	it("rejects when XCSH_API_URL is missing", async () => {
 		const originalUrl = process.env.XCSH_API_URL;

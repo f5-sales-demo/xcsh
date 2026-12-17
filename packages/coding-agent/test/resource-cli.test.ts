@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { QUOTA_USAGE_PATH } from "@f5-sales-demo/xcsh-f5-core";
 import {
 	exitCodeForResourceReport,
 	formatResourceCliOutput,
@@ -167,6 +168,70 @@ describe("resource CLI automation contract", () => {
 			results: [{ error: { kind: "validation", message: "API credentials are required for this operation." } }],
 		});
 	}, 40_000);
+
+	test.each(["create", "apply"] as const)(
+		"standalone %s reports exhaustion without a create POST",
+		async operation => {
+			const cwd = join(contextless.cwd, `quota-${operation}`);
+			mkdirSync(cwd, { recursive: true });
+			const mock = join(cwd, "mock-api.ts");
+			writeFileSync(
+				mock,
+				`
+			const calls = [];
+			globalThis.fetch = async (input, init) => {
+				const pathname = new URL(String(input)).pathname;
+				calls.push([init?.method ?? "GET", pathname]);
+				if (pathname === "${QUOTA_USAGE_PATH}") {
+					return Response.json({ objects: { http_loadbalancer: { usage: { current: 2 }, limit: { maximum: 2 } } } });
+				}
+				return Response.json({ code: 5, message: "not found" }, { status: 404 });
+			};
+			process.on("exit", () => Bun.write("${join(cwd, "calls.json")}", JSON.stringify(calls)));
+		`,
+			);
+			const processResult = Bun.spawn({
+				cmd: [
+					process.execPath,
+					"--no-env-file",
+					"--preload",
+					mock,
+					new URL("../src/cli.ts", import.meta.url).pathname,
+					operation,
+					"-f",
+					new URL("./fixtures/resource-manifest.yaml", import.meta.url).pathname,
+					"-o",
+					"json",
+				],
+				cwd,
+				env: {
+					...process.env,
+					...contextless.env,
+					XCSH_API_URL: "https://fixture.example.invalid",
+					XCSH_API_TOKEN: "synthetic-only",
+					XCSH_NAMESPACE: "example-namespace",
+				},
+				stdout: "pipe",
+				stderr: "pipe",
+			});
+			const [exit, stdout, stderr] = await Promise.all([
+				processResult.exited,
+				new Response(processResult.stdout).text(),
+				new Response(processResult.stderr).text(),
+			]);
+			expect(stderr).not.toContain("synthetic-only");
+			expect(exit).toBe(1);
+			expect(JSON.parse(stdout)).toMatchObject({
+				success: false,
+				operation,
+				results: [{ status: "error", error: { message: expect.stringContaining("Tenant quota exhausted") } }],
+			});
+			const calls = (await Bun.file(join(cwd, "calls.json")).json()) as [string, string][];
+			expect(calls.filter(([, pathname]) => pathname === QUOTA_USAGE_PATH)).toEqual([["GET", QUOTA_USAGE_PATH]]);
+			expect(calls.some(([method]) => method === "POST")).toBe(false);
+		},
+		40_000,
+	);
 
 	test("maps validation failures to usage exit code 2", () => {
 		expect(

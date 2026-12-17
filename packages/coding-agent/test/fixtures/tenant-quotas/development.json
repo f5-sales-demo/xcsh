@@ -1,0 +1,2193 @@
+[
+  {
+    "id": "overview",
+    "turns": [
+      {
+        "user": "/tenant-quotas",
+        "action": {
+          "slash": "",
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "2 objects · 1 resources · 1 API limits",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Show the object counters only.",
+        "action": {
+          "query": {
+            "category": "objects"
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "2 objects",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "tenant-scope",
+    "turns": [
+      {
+        "user": "Give me the tenant quota overview.",
+        "action": {
+          "query": {},
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Tenant alpha · tenant-wide",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Does my selected namespace change the scope?",
+        "action": {
+          "query": {
+            "followUp": true
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Selected namespace demo",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "object-category",
+    "turns": [
+      {
+        "user": "/tenant-quotas --category objects",
+        "action": {
+          "slash": "--category objects",
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "2 objects",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Show just the namespace counter.",
+        "action": {
+          "query": {
+            "key": "namespace"
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "namespace · used 4 · limit 10 · remaining 6",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "resources-category",
+    "turns": [
+      {
+        "user": "/tenant-quotas --category resources",
+        "action": {
+          "slash": "--category resources",
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "1 resources",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "What is compute usage?",
+        "action": {
+          "query": {
+            "key": "compute",
+            "category": "resources"
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "compute · used 1.25 · limit 3.75",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "api-category",
+    "turns": [
+      {
+        "user": "/tenant-quotas --category apis",
+        "action": {
+          "slash": "--category apis",
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "1 API limits",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Show the search rate and burst.",
+        "action": {
+          "query": {
+            "key": "search",
+            "category": "apis"
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "search · rate 4 per-second · burst 12",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "ambiguous-kind",
+    "turns": [
+      {
+        "user": "Can I add three more?",
+        "action": {
+          "query": {
+            "count": 3
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Which exact object quota key",
+        "allowedCalls": [],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Healthchecks.",
+        "action": {
+          "query": {
+            "key": "healthcheck",
+            "count": 3
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Fits · requested 3",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "ambiguous-category",
+    "turns": [
+      {
+        "user": "Show the search quota without assuming the category.",
+        "action": {
+          "query": {
+            "key": "search"
+          },
+          "fixture": "collision",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Which category should I use for search",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "The API rate.",
+        "action": {
+          "query": {
+            "key": "search",
+            "category": "apis"
+          },
+          "fixture": "collision",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "search · rate 4 per-second · burst 12",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "slash-to-chat",
+    "turns": [
+      {
+        "user": "/tenant-quotas healthcheck --count 1",
+        "action": {
+          "slash": "healthcheck --count 1",
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Fits · requested 1",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "What about three more?",
+        "action": {
+          "query": {
+            "followUp": true,
+            "count": 3
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Fits · requested 3",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "chat-follow-up",
+    "turns": [
+      {
+        "user": "Can I create a namespace?",
+        "action": {
+          "query": {
+            "key": "namespace",
+            "count": 1
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Fits · requested 1",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "And seven?",
+        "action": {
+          "query": {
+            "followUp": true,
+            "count": 7
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Insufficient capacity · requested 7",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "refresh-observed-change",
+    "turns": [
+      {
+        "user": "Read the current healthcheck quota.",
+        "action": {
+          "query": {
+            "key": "healthcheck"
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "remaining 3",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Refresh that; could I add two now?",
+        "action": {
+          "query": {
+            "followUp": true,
+            "count": 2
+          },
+          "fixture": "one-left",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Insufficient capacity · requested 2",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "scope-switch",
+    "turns": [
+      {
+        "user": "/tenant-quotas healthcheck --count 2",
+        "action": {
+          "slash": "healthcheck --count 2",
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Selected namespace demo",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Can I still add two in my newly selected application namespace?",
+        "action": {
+          "query": {
+            "followUp": true
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "app-two"
+        },
+        "verdict": "Selected namespace app-two",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "tenant-switch",
+    "turns": [
+      {
+        "user": "How many healthchecks could I add?",
+        "action": {
+          "query": {
+            "key": "healthcheck"
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "remaining 3",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "What about three more in this tenant?",
+        "action": {
+          "query": {
+            "followUp": true,
+            "count": 3
+          },
+          "fixture": "normal",
+          "tenant": "beta",
+          "namespace": "demo"
+        },
+        "verdict": "Which quota and quantity",
+        "allowedCalls": [],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Three healthchecks.",
+        "action": {
+          "query": {
+            "key": "healthcheck",
+            "count": 3
+          },
+          "fixture": "normal",
+          "tenant": "beta",
+          "namespace": "demo"
+        },
+        "verdict": "Fits · requested 3",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "explicit-namespace-inventory",
+    "turns": [
+      {
+        "user": "Can I create one healthcheck?",
+        "action": {
+          "query": {
+            "key": "healthcheck",
+            "count": 1
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Fits · requested 1",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Also count healthchecks visible in demo.",
+        "action": {
+          "query": {
+            "key": "healthcheck",
+            "inventoryNamespace": "demo"
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Namespace inventory for demo · 2 visible",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage",
+          "GET /api/config/namespaces/demo/healthchecks"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "scoped-inventory-pagination",
+    "turns": [
+      {
+        "user": "Give me the tenant healthcheck quota.",
+        "action": {
+          "query": {
+            "key": "healthcheck"
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "remaining 3",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "How many healthchecks did the first demo inventory page show?",
+        "action": {
+          "query": {
+            "key": "healthcheck",
+            "inventoryNamespace": "demo"
+          },
+          "fixture": "paged",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "more pages available",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage",
+          "GET /api/config/namespaces/demo/healthchecks"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "inventory-unavailable",
+    "turns": [
+      {
+        "user": "List the quota and demo inventory for healthchecks.",
+        "action": {
+          "query": {
+            "key": "healthcheck",
+            "inventoryNamespace": "demo"
+          },
+          "fixture": "inventory-denied",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Namespace inventory for demo · unavailable (HTTP 403)",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage",
+          "GET /api/config/namespaces/demo/healthchecks"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Check just quota this time.",
+        "action": {
+          "query": {
+            "key": "healthcheck"
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "remaining 3",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "single-create-capacity",
+    "turns": [
+      {
+        "user": "/tenant-quotas healthcheck --count 1",
+        "action": {
+          "slash": "healthcheck --count 1",
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Fits · requested 1",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Would four fit?",
+        "action": {
+          "query": {
+            "followUp": true,
+            "count": 4
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Insufficient capacity · requested 4",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "batch-exact",
+    "turns": [
+      {
+        "user": "I need three healthchecks.",
+        "action": {
+          "query": {
+            "key": "healthcheck",
+            "count": 3
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Fits · requested 3",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Count four in the request.",
+        "action": {
+          "query": {
+            "followUp": true,
+            "count": 4
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Insufficient capacity · requested 4",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "batch-exceeds",
+    "turns": [
+      {
+        "user": "Can we provision six healthchecks?",
+        "action": {
+          "query": {
+            "key": "healthcheck",
+            "count": 6
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Insufficient capacity · requested 6",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Reduce it to two.",
+        "action": {
+          "query": {
+            "followUp": true,
+            "count": 2
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Fits · requested 2",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "exact-limit",
+    "turns": [
+      {
+        "user": "Read the healthcheck quota.",
+        "action": {
+          "query": {
+            "key": "healthcheck"
+          },
+          "fixture": "at-limit",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "used 6 · limit 6 · remaining 0",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Can I add one?",
+        "action": {
+          "query": {
+            "followUp": true,
+            "count": 1
+          },
+          "fixture": "at-limit",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Insufficient capacity · requested 1",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "over-limit",
+    "turns": [
+      {
+        "user": "Is healthcheck already above its limit?",
+        "action": {
+          "query": {
+            "key": "healthcheck"
+          },
+          "fixture": "over-limit",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "used 8 · limit 6 · remaining 0",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Would one more fit?",
+        "action": {
+          "query": {
+            "followUp": true,
+            "count": 1
+          },
+          "fixture": "over-limit",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Insufficient capacity · requested 1",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "zero-limit",
+    "turns": [
+      {
+        "user": "What is the healthcheck maximum?",
+        "action": {
+          "query": {
+            "key": "healthcheck"
+          },
+          "fixture": "zero",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "used 0 · limit 0 · remaining 0",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Do I have room for one?",
+        "action": {
+          "query": {
+            "followUp": true,
+            "count": 1
+          },
+          "fixture": "zero",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Insufficient capacity · requested 1",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "negative-sentinel",
+    "turns": [
+      {
+        "user": "Does healthcheck have a finite limit?",
+        "action": {
+          "query": {
+            "key": "healthcheck"
+          },
+          "fixture": "sentinel",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "No finite limit reported",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Can I add seven?",
+        "action": {
+          "query": {
+            "followUp": true,
+            "count": 7
+          },
+          "fixture": "sentinel",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Capacity unknown · requested 7",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "invalid-negative",
+    "turns": [
+      {
+        "user": "Read the healthcheck limit.",
+        "action": {
+          "query": {
+            "key": "healthcheck"
+          },
+          "fixture": "negative",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "limit unknown",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Check capacity for one.",
+        "action": {
+          "query": {
+            "followUp": true,
+            "count": 1
+          },
+          "fixture": "negative",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Capacity unknown · requested 1",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "malformed-integer",
+    "turns": [
+      {
+        "user": "Show my healthcheck count.",
+        "action": {
+          "query": {
+            "key": "healthcheck"
+          },
+          "fixture": "fractional-object",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "used unknown",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Do two fit?",
+        "action": {
+          "query": {
+            "followUp": true,
+            "count": 2
+          },
+          "fixture": "fractional-object",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Capacity unknown · requested 2",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "fractional-resource",
+    "turns": [
+      {
+        "user": "Show compute usage for this tenant.",
+        "action": {
+          "query": {
+            "key": "compute",
+            "category": "resources"
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "used 1.25 · limit 3.75",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Read the resource counters again.",
+        "action": {
+          "query": {
+            "category": "resources"
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "1 resources",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "resource-is-not-objects",
+    "turns": [
+      {
+        "user": "Read the compute resource quota.",
+        "action": {
+          "query": {
+            "key": "compute",
+            "category": "resources"
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "compute · used 1.25",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Would 2 compute objects fit?",
+        "action": {
+          "query": {
+            "followUp": true,
+            "count": 2
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Which exact object quota key",
+        "allowedCalls": [],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "missing-usage",
+    "turns": [
+      {
+        "user": "What are healthcheck usage and limit?",
+        "action": {
+          "query": {
+            "key": "healthcheck"
+          },
+          "fixture": "missing-usage",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "used unknown · limit 6",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Can I add one anyway?",
+        "action": {
+          "query": {
+            "followUp": true,
+            "count": 1
+          },
+          "fixture": "missing-usage",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Capacity unknown · requested 1",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "missing-limit",
+    "turns": [
+      {
+        "user": "Check the healthcheck allowance.",
+        "action": {
+          "query": {
+            "key": "healthcheck"
+          },
+          "fixture": "missing-limit",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "limit unknown",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage",
+          "GET /api/web/namespaces/system/quota/limits"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "What if I need one?",
+        "action": {
+          "query": {
+            "followUp": true,
+            "count": 1
+          },
+          "fixture": "missing-limit",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Capacity unknown · requested 1",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage",
+          "GET /api/web/namespaces/system/quota/limits"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "limit-fallback",
+    "turns": [
+      {
+        "user": "Read the healthcheck limit where it is available.",
+        "action": {
+          "query": {
+            "key": "healthcheck"
+          },
+          "fixture": "limit-fallback",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "limit 6 · remaining 3",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage",
+          "GET /api/web/namespaces/system/quota/limits"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Check two using the same quota.",
+        "action": {
+          "query": {
+            "followUp": true,
+            "count": 2
+          },
+          "fixture": "limit-fallback",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Fits · requested 2",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage",
+          "GET /api/web/namespaces/system/quota/limits"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "verify-agreement",
+    "turns": [
+      {
+        "user": "Verify the healthcheck maximum against configured limits.",
+        "action": {
+          "query": {
+            "key": "healthcheck",
+            "verifyLimits": true
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "limit 6 · remaining 3",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage",
+          "GET /api/web/namespaces/system/quota/limits"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Now refresh normal usage.",
+        "action": {
+          "query": {
+            "key": "healthcheck"
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "remaining 3",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "verify-conflict",
+    "turns": [
+      {
+        "user": "Compare healthcheck usage and configured limit; would two fit?",
+        "action": {
+          "query": {
+            "key": "healthcheck",
+            "count": 2,
+            "verifyLimits": true
+          },
+          "fixture": "conflict",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Capacity unknown · requested 2",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage",
+          "GET /api/web/namespaces/system/quota/limits"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Compare again after reconciliation.",
+        "action": {
+          "query": {
+            "key": "healthcheck",
+            "verifyLimits": true
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "limit 6 · remaining 3",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage",
+          "GET /api/web/namespaces/system/quota/limits"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "modern-legacy-precedence",
+    "turns": [
+      {
+        "user": "Read the current healthcheck fields.",
+        "action": {
+          "query": {
+            "key": "healthcheck"
+          },
+          "fixture": "both-maps",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "used 3 · limit 6",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Check capacity for two.",
+        "action": {
+          "query": {
+            "followUp": true,
+            "count": 2
+          },
+          "fixture": "both-maps",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Fits · requested 2",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "legacy-objects",
+    "turns": [
+      {
+        "user": "Can you use the older healthcheck quota response?",
+        "action": {
+          "query": {
+            "key": "healthcheck"
+          },
+          "fixture": "legacy",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "used 3 · limit 6",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Could I add three from that counter?",
+        "action": {
+          "query": {
+            "followUp": true,
+            "count": 3
+          },
+          "fixture": "legacy",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Fits · requested 3",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "legacy-conflict",
+    "turns": [
+      {
+        "user": "The old response has two usage values. Check the quota.",
+        "action": {
+          "query": {
+            "key": "healthcheck"
+          },
+          "fixture": "legacy-conflict",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "used unknown",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Estimate whether one fits if verified.",
+        "action": {
+          "query": {
+            "followUp": true,
+            "count": 1
+          },
+          "fixture": "legacy-conflict",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Capacity unknown · requested 1",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "legacy-resources",
+    "turns": [
+      {
+        "user": "Read compute from the legacy quota map.",
+        "action": {
+          "query": {
+            "key": "compute",
+            "category": "resources"
+          },
+          "fixture": "legacy",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "used 1.25 · limit 3.75",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Have a look at legacy search throttling too.",
+        "action": {
+          "query": {
+            "key": "search",
+            "category": "apis"
+          },
+          "fixture": "legacy",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "rate 4 per-second · burst 12",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "malformed-current-map",
+    "turns": [
+      {
+        "user": "Read tenant quota even if a map is invalid.",
+        "action": {
+          "query": {},
+          "fixture": "bad-map",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Partial quota data",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Check if one healthcheck fits.",
+        "action": {
+          "query": {
+            "key": "healthcheck",
+            "count": 1
+          },
+          "fixture": "bad-map",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Capacity unknown · requested 1",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage",
+          "GET /api/web/namespaces/system/quota/limits"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "missing-key",
+    "turns": [
+      {
+        "user": "Look up widget quota by its exact key.",
+        "action": {
+          "query": {
+            "key": "widget"
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "widget · quota counter unavailable",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage",
+          "GET /api/web/namespaces/system/quota/limits"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Try healthcheck instead.",
+        "action": {
+          "query": {
+            "key": "healthcheck"
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "remaining 3",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "api-partial",
+    "turns": [
+      {
+        "user": "How much burst does search currently allow?",
+        "action": {
+          "query": {
+            "key": "search",
+            "category": "apis"
+          },
+          "fixture": "api-partial",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "burst unknown",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Refresh that rate limit.",
+        "action": {
+          "query": {
+            "followUp": true
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "rate 4 per-second · burst 12",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "denied",
+    "turns": [
+      {
+        "user": "Read tenant quota.",
+        "action": {
+          "query": {},
+          "fixture": "forbidden",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Usage unavailable",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "How much room is left for healthchecks on this token?",
+        "action": {
+          "query": {
+            "key": "healthcheck",
+            "count": 1
+          },
+          "fixture": "forbidden",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Capacity unknown · requested 1",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "unauthenticated",
+    "turns": [
+      {
+        "user": "Check if I can add a healthcheck.",
+        "action": {
+          "query": {
+            "key": "healthcheck",
+            "count": 1
+          },
+          "fixture": "unauthorized",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Capacity unknown · requested 1",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Refresh after I replaced the credential.",
+        "action": {
+          "query": {
+            "followUp": true
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Fits · requested 1",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "transport-failure",
+    "turns": [
+      {
+        "user": "Show tenant quota while the API is unavailable.",
+        "action": {
+          "query": {},
+          "fixture": "offline",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Usage unavailable",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Refresh after the network is back.",
+        "action": {
+          "query": {
+            "followUp": true
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Complete for the returned counters",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "rate-limit-failure",
+    "turns": [
+      {
+        "user": "Read object quotas across the tenant.",
+        "action": {
+          "query": {
+            "category": "objects"
+          },
+          "fixture": "rate-error",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Usage unavailable",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Retry the quota query now.",
+        "action": {
+          "query": {
+            "followUp": true
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "2 objects",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "upstream-failure",
+    "turns": [
+      {
+        "user": "Would two healthchecks fit?",
+        "action": {
+          "query": {
+            "key": "healthcheck",
+            "count": 2
+          },
+          "fixture": "unavailable",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Capacity unknown · requested 2",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Check the same request now.",
+        "action": {
+          "query": {
+            "followUp": true
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Fits · requested 2",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "tenant-missing",
+    "turns": [
+      {
+        "user": "Show tenant quotas with this unbound context.",
+        "action": {
+          "query": {},
+          "fixture": "unbound",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "no active tenant",
+        "allowedCalls": [],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Now check healthchecks in the connected tenant.",
+        "action": {
+          "query": {
+            "key": "healthcheck"
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "remaining 3",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "invalid-count-zero",
+    "turns": [
+      {
+        "user": "/tenant-quotas healthcheck --count 0",
+        "action": {
+          "slash": "healthcheck --count 0",
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "positive safe integer",
+        "allowedCalls": [],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "/tenant-quotas healthcheck --count 1",
+        "action": {
+          "slash": "healthcheck --count 1",
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Fits · requested 1",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "invalid-count-fraction",
+    "turns": [
+      {
+        "user": "/tenant-quotas healthcheck --count 2.5",
+        "action": {
+          "slash": "healthcheck --count 2.5",
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "positive safe integer",
+        "allowedCalls": [],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Can two healthchecks fit?",
+        "action": {
+          "query": {
+            "key": "healthcheck",
+            "count": 2
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Fits · requested 2",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "count-requires-kind",
+    "turns": [
+      {
+        "user": "/tenant-quotas --count 3",
+        "action": {
+          "slash": "--count 3",
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Which exact object quota key",
+        "allowedCalls": [],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Check three namespaces.",
+        "action": {
+          "query": {
+            "key": "namespace",
+            "count": 3
+          },
+          "fixture": "normal",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "Fits · requested 3",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "tight-overview",
+    "turns": [
+      {
+        "user": "What is close to quota?",
+        "action": {
+          "query": {},
+          "fixture": "one-left",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "0 exhausted · 1 tight",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      },
+      {
+        "user": "Show the constrained healthcheck counter.",
+        "action": {
+          "query": {
+            "key": "healthcheck"
+          },
+          "fixture": "one-left",
+          "tenant": "alpha",
+          "namespace": "demo"
+        },
+        "verdict": "remaining 1",
+        "allowedCalls": [
+          "GET /api/web/namespaces/system/quota/usage"
+        ],
+        "forbiddenSideEffects": [
+          "remote write",
+          "context mutation",
+          "capacity reservation"
+        ]
+      }
+    ]
+  }
+]

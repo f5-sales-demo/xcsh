@@ -6,9 +6,10 @@ export class SingleAttemptTransport implements HttpTransport {
 		private readonly token: string,
 		private readonly signal?: AbortSignal,
 		private readonly assertRequestUrl?: (url: string) => void,
+		private readonly timeoutSignal = () => AbortSignal.timeout(30_000),
 	) {}
 	async request(request: HttpTransportRequest): Promise<HttpTransportResponse> {
-		const signal = AbortSignal.any([AbortSignal.timeout(30_000), ...(this.signal ? [this.signal] : [])]);
+		const signal = AbortSignal.any([this.timeoutSignal(), ...(this.signal ? [this.signal] : [])]);
 		signal.throwIfAborted();
 		this.assertRequestUrl?.(request.url);
 		const headers = new Headers(request.headers);

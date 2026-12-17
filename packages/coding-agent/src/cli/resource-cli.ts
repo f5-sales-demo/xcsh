@@ -9,7 +9,7 @@ import {
 	runResourceOperation,
 } from "@f5-sales-demo/pi-resource-management";
 import { getProjectDir, getXCSHConfigDir } from "@f5-sales-demo/pi-utils";
-import { SingleAttemptTransport } from "@f5-sales-demo/xcsh-f5-core";
+import { CreateQuotaPreflight, quotaReadSignal, SingleAttemptTransport } from "@f5-sales-demo/xcsh-f5-core";
 import { kindResolver } from "../resource-management/index";
 import {
 	captureContextExecution,
@@ -104,19 +104,19 @@ export async function runResourceCli(args: ResourceCliArgs): Promise<void> {
 			];
 		}
 
-		const client =
-			requiresApi && env.apiUrl && env.apiToken
-				? new ResourceClient({
-						apiUrl: env.apiUrl,
-						apiToken: env.apiToken,
-						transport: new SingleAttemptTransport(
-							env.apiToken,
-							undefined,
-							tenant ? url => assertDelegatedRequest(env.apiUrl!, url) : undefined,
-						),
-						namespace: env.defaultNamespace ?? "",
-					})
-				: undefined;
+		let client: ResourceClient | undefined;
+		if (requiresApi && env.apiUrl && env.apiToken) {
+			const apiUrl = env.apiUrl;
+			const assertUrl = tenant ? (url: string) => assertDelegatedRequest(apiUrl, url) : undefined;
+			const transport = new SingleAttemptTransport(env.apiToken, undefined, assertUrl);
+			const quotaTransport = new SingleAttemptTransport(env.apiToken, undefined, assertUrl, quotaReadSignal);
+			client = new ResourceClient({
+				apiUrl,
+				apiToken: env.apiToken,
+				namespace: env.defaultNamespace ?? "",
+				transport: new CreateQuotaPreflight(apiUrl, quotaTransport).wrap(transport),
+			});
+		}
 
 		report = await runResourceOperation({
 			operation: args.operation,

@@ -1,0 +1,269 @@
+import {
+	kindResolver,
+	QUOTA_CATEGORIES,
+	type QuotaCategory,
+	type QuotaEndpoint,
+	type QuotaRow,
+	quotaHeadroom,
+	readTenantQuotas,
+	SingleAttemptTransport,
+} from "@f5-sales-demo/xcsh-f5-core";
+import type { ContextExecutionSnapshot } from "./context-execution";
+import { assertDelegatedRequest } from "./xcsh-delegated-access";
+import { deriveTenantFromUrl, XCSH_API_TOKEN, XCSH_API_URL, XCSH_NAMESPACE } from "./xcsh-env";
+
+export interface TenantQuotaQuery {
+	key?: string;
+	category?: QuotaCategory;
+	count?: number;
+	followUp?: boolean;
+	verifyLimits?: boolean;
+	inventoryNamespace?: string;
+}
+
+interface QuotaSession {
+	getSessionId(): string;
+}
+
+const lastQueries = new WeakMap<QuotaSession, { owner: string; scope: string; query: TenantQuotaQuery }>();
+const keyPattern = /^[A-Za-z0-9_./:{}-]+$/;
+
+export interface TenantQuotaReport {
+	tenant: string;
+	targetNamespace?: string;
+	observedAt: string;
+	completeness: string;
+	rows: QuotaRow[];
+	usage: QuotaEndpoint;
+	limits?: QuotaEndpoint;
+	count?: number;
+	key?: string;
+	category?: QuotaCategory;
+	inventory?: { namespace: string; count?: number; more?: boolean; status?: number };
+}
+
+export function validateTenantQuotaQuery(query: TenantQuotaQuery): string | undefined {
+	if (query.key !== undefined && !keyPattern.test(query.key)) return "Which exact quota key should I check?";
+	if (query.category !== undefined && !QUOTA_CATEGORIES.includes(query.category))
+		return "Choose objects, resources, or apis for the quota category.";
+	if (query.count !== undefined && (!Number.isSafeInteger(query.count) || query.count < 1))
+		return "Use a positive safe integer for the requested object count.";
+	if (!query.followUp && query.count !== undefined && (!query.key || (query.category && query.category !== "objects")))
+		return "Which exact object quota key should I check for that quantity?";
+	if (query.inventoryNamespace !== undefined && (!query.key || !/^[\w.-]+$/.test(query.inventoryNamespace)))
+		return "Provide an exact object kind and one namespace for the inventory lookup.";
+}
+
+export async function queryTenantQuotas(
+	snapshot: ContextExecutionSnapshot,
+	input: TenantQuotaQuery,
+	owner?: QuotaSession,
+	signal?: AbortSignal,
+): Promise<{ report: TenantQuotaReport } | { clarification: string }> {
+	const invalidInput = validateTenantQuotaQuery(input);
+	if (invalidInput) return { clarification: invalidInput };
+
+	const env = snapshot.environment;
+	const apiBase = env[XCSH_API_URL]?.replace(/\/+$/, "") ?? "";
+	const token = env[XCSH_API_TOKEN];
+	const origin = URL.canParse(apiBase) ? new URL(apiBase).origin : "";
+	const delegated = snapshot.delegatedTenant;
+	const scope = JSON.stringify([origin, delegated?.tenantId]);
+	const sessionId = owner?.getSessionId();
+	const previous = owner && lastQueries.get(owner);
+	let query = input;
+	if (previous && (previous.owner !== sessionId || previous.scope !== scope)) lastQueries.delete(owner!);
+	else if (input.followUp && previous) {
+		const { key, category, count } = previous.query;
+		query = { key, category, count, ...input, followUp: false };
+	}
+	if (query.followUp) return { clarification: "Which quota and quantity should I check in the active tenant?" };
+	if (query.count !== undefined) query = { ...query, category: query.category ?? "objects" };
+	if (query.inventoryNamespace !== undefined) query = { ...query, category: query.category ?? "objects" };
+	const invalidQuery = validateTenantQuotaQuery(query);
+	if (invalidQuery) return { clarification: invalidQuery };
+
+	let inventoryPath: string | undefined;
+	if (query.inventoryNamespace !== undefined) {
+		try {
+			if (query.category === "objects" && query.key) {
+				const path = kindResolver.resolveKind(query.key).paths.list;
+				if (path.includes("{namespace}"))
+					inventoryPath = path.replaceAll("{namespace}", encodeURIComponent(query.inventoryNamespace));
+			}
+		} catch {
+			// Inventory requires a verified namespaced catalog route.
+		}
+		if (!inventoryPath) return { clarification: "Which namespaced catalog object kind should I list for inventory?" };
+	}
+
+	const transport =
+		origin && token
+			? new SingleAttemptTransport(
+					token,
+					signal,
+					delegated ? url => assertDelegatedRequest(apiBase, url) : undefined,
+				)
+			: undefined;
+	const evidence = await readTenantQuotas(apiBase, transport, { ...query, signal });
+	signal?.throwIfAborted();
+	const categories = query.category ? [query.category] : QUOTA_CATEGORIES;
+	const rows = categories.flatMap(category =>
+		[...evidence.rows[category].values()]
+			.filter(row => query.key === undefined || row.key === query.key)
+			.sort((a, b) => a.key.localeCompare(b.key)),
+	);
+	if (query.key && !query.category && new Set(rows.map(row => row.category)).size > 1)
+		return {
+			clarification: `Which category should I use for ${query.key}: ${rows.map(row => row.category).join(", ")}?`,
+		};
+
+	let inventory: TenantQuotaReport["inventory"];
+	if (query.inventoryNamespace && inventoryPath) {
+		inventory = { namespace: query.inventoryNamespace };
+		try {
+			const response = await transport?.request({ method: "GET", url: apiBase + inventoryPath });
+			inventory.status = response?.httpStatus;
+			if (response?.httpStatus === 200 && Array.isArray(response.body?.items)) {
+				inventory.count = response.body.items.length;
+				inventory.more = Boolean(response.body.next_page_token || response.body.continue || response.body.has_more);
+			}
+		} catch {
+			signal?.throwIfAborted();
+		}
+	}
+
+	const unknown = rows.filter(row =>
+		row.category === "apis"
+			? row.rate == null || row.burst == null || row.unit == null
+			: row.used == null || row.maximum == null,
+	).length;
+	const absent = evidence.missingCategories.filter(category => categories.includes(category));
+	const completeness =
+		evidence.usage.status !== 200
+			? "Usage unavailable"
+			: absent.length || unknown || (query.key && rows.length === 0)
+				? "Partial quota data"
+				: "Complete for the returned counters";
+	if (owner && sessionId && origin && owner.getSessionId() === sessionId)
+		lastQueries.set(owner, { owner: sessionId, scope, query });
+	return {
+		report: {
+			tenant:
+				delegated?.tenantId ??
+				deriveTenantFromUrl(apiBase) ??
+				(origin ? new URL(origin).hostname : "no active tenant"),
+			targetNamespace: env[XCSH_NAMESPACE],
+			observedAt: evidence.observedAt,
+			completeness,
+			rows,
+			usage: evidence.usage,
+			limits: evidence.limits,
+			count: query.count,
+			key: query.key,
+			category: query.category,
+			inventory,
+		},
+	};
+}
+
+function showNumber(value?: number | null): string {
+	return value == null ? "unknown" : String(value);
+}
+
+function formatRow(row: QuotaRow): string {
+	if (row.category === "apis")
+		return `${row.key} · rate ${showNumber(row.rate)} ${row.unit ?? "(unit unknown)"} · burst ${showNumber(row.burst)}`;
+	const limit = row.maximum === -1 ? "No finite limit reported" : showNumber(row.maximum);
+	const used = `${row.key} · used ${showNumber(row.used)} · limit ${limit}`;
+	return row.category === "objects" ? `${used} · remaining ${showNumber(quotaHeadroom(row))}` : used;
+}
+
+function endpointStatus(endpoint: QuotaEndpoint): string {
+	return endpoint.status !== undefined ? `HTTP ${endpoint.status}` : (endpoint.failure ?? "unknown");
+}
+
+export function formatTenantQuotaDetails(report: TenantQuotaReport): string {
+	const lines = [
+		`Usage endpoint · ${endpointStatus(report.usage)}`,
+		...(report.limits ? [`Limits endpoint · ${endpointStatus(report.limits)}`] : []),
+	];
+	for (const category of QUOTA_CATEGORIES) {
+		const rows = report.rows.filter(row => row.category === category);
+		if (rows.length) lines.push("", category[0].toUpperCase() + category.slice(1), ...rows.map(formatRow));
+	}
+	return lines.join("\n");
+}
+
+export function formatTenantQuotaSummary(report: TenantQuotaReport): string {
+	const lines = [
+		`Tenant ${report.tenant} · tenant-wide`,
+		...(report.targetNamespace ? [`Selected namespace ${report.targetNamespace}`] : []),
+		`Observed ${report.observedAt} · ${report.completeness}`,
+	];
+	if (report.key) {
+		const row = report.rows[0];
+		if (report.count !== undefined) {
+			const remaining = quotaHeadroom(row);
+			const verdict =
+				remaining === undefined ? "Capacity unknown" : remaining >= report.count ? "Fits" : "Insufficient capacity";
+			lines.push(`${verdict} · requested ${report.count}`);
+		}
+		lines.push(row ? formatRow(row) : `${report.key} · quota counter unavailable`);
+	} else {
+		lines.push(
+			QUOTA_CATEGORIES.filter(category => !report.category || report.category === category)
+				.map(
+					category =>
+						`${report.rows.filter(row => row.category === category).length} ${category === "apis" ? "API limits" : category}`,
+				)
+				.join(" · "),
+		);
+		const tight = report.rows
+			.flatMap(row => {
+				const remaining = quotaHeadroom(row);
+				return remaining !== undefined && (remaining <= 2 || remaining <= row.maximum! * 0.1)
+					? [{ row, remaining }]
+					: [];
+			})
+			.sort((a, b) => a.remaining - b.remaining || a.row.key.localeCompare(b.row.key));
+		if (tight.length) {
+			lines.push(
+				`${tight.filter(item => item.remaining === 0).length} exhausted · ${tight.filter(item => item.remaining > 0).length} tight`,
+			);
+			lines.push(...tight.slice(0, 4).map(item => formatRow(item.row)));
+		}
+	}
+	if (report.inventory) {
+		const { namespace, count, more, status } = report.inventory;
+		lines.push(
+			count === undefined
+				? `Namespace inventory for ${namespace} · unavailable${status ? ` (HTTP ${status})` : ""}`
+				: `Namespace inventory for ${namespace} · ${count} visible on the returned page${more ? " · more pages available" : ""}`,
+		);
+	}
+	return lines.join("\n");
+}
+
+export function parseTenantQuotaArgs(args: string): TenantQuotaQuery {
+	const tokens = args.trim().split(/\s+/).filter(Boolean);
+	const query: TenantQuotaQuery = {};
+	for (let index = 0; index < tokens.length; index++) {
+		const part = tokens[index];
+		switch (part) {
+			case "--category":
+				query.category = (tokens[++index] ?? "") as QuotaCategory;
+				break;
+			case "--count": {
+				const raw = tokens[++index] ?? "";
+				query.count = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+				break;
+			}
+			default:
+				if (query.key || part.startsWith("-"))
+					throw new Error("Usage: /tenant-quotas [KEY] [--category objects|resources|apis] [--count N]");
+				query.key = part;
+		}
+	}
+	return query;
+}

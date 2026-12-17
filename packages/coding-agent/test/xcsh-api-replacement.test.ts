@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { QUOTA_USAGE_PATH } from "@f5-sales-demo/xcsh-f5-core";
 import { XcshApiTool } from "../src/tools/xcsh-api";
 
 const endpoint = "/api/config/namespaces/demo-app/http_loadbalancers/demo";
@@ -63,6 +64,10 @@ beforeEach(async () => {
 	globalThis.fetch = Object.assign(
 		async (url: any, init: any) => {
 			const method = init?.method ?? "GET";
+			if (String(url).endsWith(QUOTA_USAGE_PATH)) {
+				methods.push("QUOTA");
+				return Response.json({ objects: { http_loadbalancer: { usage: { current: 1 }, limit: { maximum: 1 } } } });
+			}
 			if (!String(url).includes("http_loadbalancers")) return new Response("{}", { status: 200 });
 			methods.push(method);
 			if (method === "GET") {
@@ -108,6 +113,12 @@ afterEach(async () => {
 });
 const invoke = (p: any) => tool.execute("test", { method: "PUT", path: endpoint, ...p });
 describe("HTTP LB replacement safety", () => {
+	it("reuses the deleted object slot even when the quota counter still reports exhaustion", async () => {
+		const result = await invoke({ payload: payload("https"), onImmutableSelectionChange: "recreate" });
+		expect(result.isError).toBeFalsy();
+		expect(methods.filter(method => ["QUOTA", "DELETE", "POST"].includes(method))).toEqual(["DELETE", "POST"]);
+	});
+
 	it("observes a committed POST after a lost response without duplicate create", async () => {
 		lostPost = true;
 		const r = await invoke({ payload: payload("https_auto_cert"), onImmutableSelectionChange: "recreate" });
