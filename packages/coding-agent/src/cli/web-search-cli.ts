@@ -246,6 +246,19 @@ export async function runSearchCommand(cmd: SearchCommandArgs): Promise<void> {
 		process.exit(1);
 	}
 
+	for (const [flag, value] of [
+		["--location-city", cmd.locationCity],
+		["--location-region", cmd.locationRegion],
+		["--location-country", cmd.locationCountry],
+		["--location-timezone", cmd.locationTimezone],
+	] as const) {
+		if (value !== undefined && !value.trim()) {
+			process.stderr.write(`Error: ${flag} must be a non-empty string.\n`);
+			process.exitCode = 1;
+			return;
+		}
+	}
+
 	await initTheme();
 
 	const params: SearchQueryParams = {

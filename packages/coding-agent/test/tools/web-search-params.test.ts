@@ -310,3 +310,17 @@ describe("normalizeUserLocation", () => {
 		expect(input.country).toBe("jp");
 	});
 });
+
+it("allows only positive safe integer counts at the input boundary", () => {
+	for (const field of ["limit", "max_tokens", "max_uses", "num_search_results"] as const) {
+		for (const value of [1, Number.MAX_SAFE_INTEGER]) expectValid({ query: "test", [field]: value });
+		for (const value of [0, Number.MAX_SAFE_INTEGER + 1]) expectInvalid({ query: "test", [field]: value }, field);
+	}
+	for (const max_results of [1, Number.MAX_SAFE_INTEGER])
+		expectValid({ query: "test", search_content_types: ["image"], image_settings: { max_results } });
+	for (const max_results of [0, Number.MAX_SAFE_INTEGER + 1])
+		expectInvalid(
+			{ query: "test", search_content_types: ["image"], image_settings: { max_results } },
+			"image_settings.max_results",
+		);
+});

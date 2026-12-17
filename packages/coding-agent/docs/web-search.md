@@ -99,7 +99,9 @@ multiple query strings.
 
 ### Anthropic Messages controls
 
-Hosted Anthropic requests omit the action cap by default.
+Hosted Anthropic requests omit the action cap by default. For `20250305`,
+approximate location city and region accept up to 255 characters. Use a
+two-letter country code and an IANA timezone when supplying those fields.
 `web_search.anthropic.tool_version` defaults to `20250305`. Set it to
 `20260209` or `20260318` to select newer tools. Newer versions explicitly send
 `allowed_callers: ["direct"]` by default. Set

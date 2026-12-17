@@ -85,6 +85,21 @@ export function validateSearchCapabilities(
 	}
 	if (provider === "anthropic") {
 		const version = params.anthropic_tool_version ?? "20250305";
+		if (version === "20250305" && params.user_location) {
+			for (const field of ["city", "region", "timezone"] as const) {
+				const value = params.user_location[field];
+				if (value && Array.from(value).length > 255)
+					fail(`user_location.${field} accepts at most 255 characters on Anthropic web_search_20250305.`);
+			}
+			const timezone = params.user_location.timezone;
+			if (timezone) {
+				try {
+					new Intl.DateTimeFormat("en", { timeZone: timezone });
+				} catch {
+					fail("user_location.timezone must be a valid IANA timezone on Anthropic web_search_20250305.");
+				}
+			}
+		}
 		if (params.anthropic_dynamic_filtering && version === "20250305")
 			fail("Anthropic dynamic filtering requires web_search_20260209 or later.");
 		if (params.anthropic_response_inclusion !== undefined && version !== "20260318")

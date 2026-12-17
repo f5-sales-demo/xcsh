@@ -595,3 +595,29 @@ it("rejects missing or null Anthropic completion markers while retaining partial
 		expect(result.details.response.sources).toHaveLength(1);
 	}
 });
+
+it("enforces Anthropic 20250305 location boundaries before hosted dispatch", async () => {
+	const ctx = context("anthropic");
+	let requests = 0;
+	using _hook = hookFetch(() => {
+		requests++;
+		return Response.json(anthropic([useBlock, { ...resultBlock, tool_use_id: "srv_test" }, textBlock]));
+	});
+	for (const field of ["city", "region"] as const) {
+		const query = (value: string) =>
+			runSearchQuery({ query: "Bun", user_location: { type: "approximate", [field]: value } }, undefined, ctx);
+		expect((await query("a")).details.status).toBe("completed");
+		expect((await query("a".repeat(255))).details.status).toBe("completed");
+		const invalid = await query("a".repeat(256));
+		expect(invalid.details.status).toBe("rejected");
+		expect(invalid.details.error).toContain(`user_location.${field} accepts at most 255 characters`);
+	}
+	const badZone = await runSearchQuery(
+		{ query: "Bun", user_location: { type: "approximate", timezone: "A".repeat(63) } },
+		undefined,
+		ctx,
+	);
+	expect(badZone.details.status).toBe("rejected");
+	expect(badZone.details.error).toContain("IANA timezone");
+	expect(requests).toBe(4);
+});
