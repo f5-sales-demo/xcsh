@@ -26,7 +26,12 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 MATRIX = Path(__file__).resolve().parents[1] / "test/fixtures/ai-assistant-prompts.json"
+ASSISTANT_PROFILE_ID = "10000000-0000-4000-8000-000000000001"
+LEGACY_PROFILE_VERSION = 2
+IMMUTABLE_PROFILE_VERSION = 3
+CONTEXT_IDS_RELEASE = (26, 13)
 ANSWER_TYPE = "f5-xc-ai-assistant"
+QUERY_LIMIT = 2048
 ANSWERS = {
     "guidance": ("generic_response", "Inspect the request log."),
     "event": ("explain_log", "The fixture event was blocked."),
@@ -76,11 +81,13 @@ class FixtureServer(ThreadingHTTPServer):
 
     daemon_threads = True
 
-    def __init__(self, root: Path) -> None:
+    def __init__(
+        self, root: Path, handler: type[BaseHTTPRequestHandler] | None = None
+    ) -> None:
         self.fixture = ""
         self.posts: list[tuple[str, dict[str, str]]] = []
         self.lock = threading.Lock()
-        super().__init__(("127.0.0.1", 0), FixtureHandler)
+        super().__init__(("127.0.0.1", 0), handler or FixtureHandler)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         self.trust = root / "fixture.crt"
         key = root / "fixture.key"
@@ -177,7 +184,122 @@ def herdr(*args: str) -> str:
 
 def screen(pane: str) -> str:
     """Read only the visible part of the dedicated case pane."""
-    return herdr("pane", "read", pane, "--source", "visible", "--lines", "60")
+    raw = herdr(
+        "pane", "read", pane, "--source", "visible", "--format", "text", "--raw"
+    )
+    return re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", raw)
+
+
+def capture(
+    evidence: Callable[[dict], None] | None,
+    pane: str,
+    label: str,
+    stage: str,
+    **facts: object,
+) -> None:
+    """Bind rendered and unwrapped terminal output to the observed step."""
+    if evidence is None:
+        return
+    evidence(
+        {
+            "time": time.time(),
+            "case": label,
+            "stage": stage,
+            "visible": screen(pane),
+            "unwrapped": herdr(
+                "pane",
+                "read",
+                pane,
+                "--source",
+                "recent-unwrapped",
+                "--lines",
+                "60",
+                "--raw",
+            ),
+            **(
+                {
+                    "ansi": herdr(
+                        "pane", "read", pane, "--source", "visible", "--ansi", "--raw"
+                    )
+                }
+                if stage in {"settled", "failure"}
+                else {}
+            ),
+            **facts,
+        }
+    )
+
+
+def extra_cases() -> list[dict]:
+    """Exercise the UTF-8 limit and a cross-family comparison in the terminal."""
+    cases = []
+    prefix = "How do I investigate HTTP request logs? "
+    for size in (QUERY_LIMIT - 1, QUERY_LIMIT, QUERY_LIMIT + 1):
+        pairs, remainder = divmod(size - len(prefix.encode()), len("é".encode()))
+        prompt = prefix + "é" * pairs + "x" * remainder
+        accepted = size <= QUERY_LIMIT
+        step = {
+            "prompt": f"Ask the F5 XC AI Assistant: {prompt}",
+            "route": "ask",
+            "postCount": int(accepted),
+            "state": "success" if accepted else "error",
+            "required": "Inspect the request log."
+            if accepted
+            else "2048-byte query limit",
+            "forbidden": [],
+            "fixture": "guidance",
+        }
+        if accepted:
+            step["request"] = {"namespace": "example-lab", "current_query": prompt}
+        cases.append(
+            {
+                "name": f"utf8-{size}",
+                "context": {
+                    "tenant": "example-lab",
+                    "namespace": "example-lab",
+                    "model": None,
+                },
+                "steps": [step],
+            }
+        )
+    filter_question = (
+        "Show blocked POST requests for load balancer example-lb in the last 24 hours"
+    )
+    cases.append(
+        {
+            "name": "cross-family-comparison-without-model",
+            "context": {
+                "tenant": "example-lab",
+                "namespace": "example-lab",
+                "model": None,
+            },
+            "steps": [
+                {
+                    "prompt": f"Ask the F5 XC AI Assistant: {filter_question}, and compare the answer with MCN site posture.",
+                    "route": "ask",
+                    "postCount": 1,
+                    "state": "success",
+                    "required": "Connect a chat model with /login to compare",
+                    "forbidden": ["The fixture site is healthy."],
+                    "fixture": "filter",
+                    "request": {
+                        "namespace": "example-lab",
+                        "current_query": filter_question,
+                    },
+                }
+            ],
+        }
+    )
+    return cases
+
+
+def pane_geometry(pane: str) -> dict:
+    """Use the attached client's actual layout and preserve its focus."""
+    layout = json.loads(herdr("pane", "layout", "--pane", pane))["result"]["layout"]
+    geometry = next(item for item in layout["panes"] if item["pane_id"] == pane)
+    if geometry["focused"]:
+        raise AssertionError("fixture pane took focus")
+    return geometry["rect"]
 
 
 def pane_shows(pane: str, text: str) -> bool:
@@ -262,24 +384,94 @@ def visible_text(text: str) -> str:
     return " ".join(text.split())
 
 
+def executable_version(executable: Path) -> str:
+    """Read the version from the signed binary selected for the fixture."""
+    return subprocess.run(
+        [str(executable), "--version"],
+        capture_output=True,
+        check=True,
+        text=True,
+        timeout=15,
+    ).stdout.strip()
+
+
+def context_profile_version(version: str) -> int:
+    """Choose the profile contract implemented by the selected release."""
+    match = re.fullmatch(r"xcsh/(\d+)\.(\d+)\.\d+(?:[-+][^\s]+)?", version)
+    if not match:
+        raise AssertionError("installed xcsh returned an unrecognized version")
+    return (
+        IMMUTABLE_PROFILE_VERSION
+        if tuple(map(int, match.groups())) >= CONTEXT_IDS_RELEASE
+        else LEGACY_PROFILE_VERSION
+    )
+
+
+def write_fixture_profile(
+    directory: Path, identifier: str, version: int, fields: dict[str, object]
+) -> None:
+    """Write a synthetic profile in the selected release's saved format."""
+    directory.mkdir(parents=True, mode=0o700, exist_ok=True)
+    identity_field = "id" if version == IMMUTABLE_PROFILE_VERSION else "name"
+    profile = {**fields, identity_field: identifier, "version": version}
+    (directory / f"{identifier}.json").write_text(json.dumps(profile), encoding="utf-8")
+
+
+def fixture_selectors(
+    executable: Path, root: Path, version: int, identifiers: tuple[str, ...]
+) -> dict[str, str]:
+    """Read the public selectors for the isolated saved profiles."""
+    if version == LEGACY_PROFILE_VERSION:
+        return {identifier: identifier for identifier in identifiers}
+    env = {
+        "HOME": str(root),
+        "PATH": os.environ["PATH"],
+        "PI_CODING_AGENT_DIR": str(root / "agent"),
+        **{
+            f"XDG_{kind.upper()}_HOME": str(root / kind)
+            for kind in ("config", "cache", "data", "state")
+        },
+    }
+    output = subprocess.run(
+        [str(executable), "context", "list", "--json"],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        check=True,
+        timeout=15,
+        text=True,
+    ).stdout
+    available = {
+        row["target"]["name"]: row["selector"]
+        for row in json.loads(output)
+        if row.get("selector")
+    }
+    return {identifier: available[identifier] for identifier in identifiers}
+
+
 def launch_case(
-    pane: str, executable: Path, root: Path, fixture: FixtureServer, case: dict
+    pane: str,
+    executable: Path,
+    root: Path,
+    fixture: FixtureServer,
+    case: dict,
+    profile_version: int,
 ) -> Path:
     """Launch the installed executable with isolated fixture configuration."""
     case_root = root / case["name"]
     config = case_root / "config"
     contexts = config / "xcsh/contexts"
-    contexts.mkdir(parents=True, mode=0o700)
+    case_root.mkdir(mode=0o700)
     sessions = case_root / "sessions"
     sessions.mkdir()
     profile = {
-        "name": "assistant-fixture",
         "apiUrl": fixture.url,
         "apiToken": "fixture-only",
         "defaultNamespace": case["context"]["namespace"],
     }
-    (contexts / "assistant-fixture.json").write_text(
-        json.dumps(profile), encoding="utf-8"
+    write_fixture_profile(contexts, ASSISTANT_PROFILE_ID, profile_version, profile)
+    selectors = fixture_selectors(
+        executable, case_root, profile_version, (ASSISTANT_PROFILE_ID,)
     )
     env = {
         "HOME": str(case_root),
@@ -297,7 +489,7 @@ def launch_case(
         *(f"{k}={v}" for k, v in env.items()),
         "TERM=xterm-256color",
         str(executable),
-        "--context=assistant-fixture",
+        f"--context={selectors[ASSISTANT_PROFILE_ID]}",
         f"--session-dir={sessions}",
         "--no-extensions",
         "--no-skills",
@@ -320,10 +512,16 @@ def has_new_post(fixture: FixtureServer, first_post: int) -> bool:
 
 
 def run_case(  # pylint: disable=too-many-locals
-    pane: str, executable: Path, root: Path, fixture: FixtureServer, case: dict
+    pane: str,
+    executable: Path,
+    root: Path,
+    fixture: FixtureServer,
+    case: dict,
+    evidence: Callable[[dict], None] | None,
+    profile_version: int,
 ) -> None:
     """Match each submitted turn against both independent evidence sources."""
-    sessions = launch_case(pane, executable, root, fixture, case)
+    sessions = launch_case(pane, executable, root, fixture, case, profile_version)
     wait_for(
         lambda: any(
             marker in screen(pane)
@@ -333,11 +531,16 @@ def run_case(  # pylint: disable=too-many-locals
         "no-model startup did not reach the editor",
     )
     previous_answers = 0
-    for step in case["steps"]:
+    for turn, step in enumerate(case["steps"], 1):
+        label = case["name"]
         with fixture.lock:
             first_post = len(fixture.posts)
             fixture.fixture = step.get("fixture", "")
-        herdr("pane", "run", pane, step["prompt"])
+        capture(evidence, pane, label, "composer", turn=turn)
+        herdr("pane", "send-text", pane, step["prompt"])
+        capture(evidence, pane, label, "draft", turn=turn, input=["send-text"])
+        herdr("pane", "send-keys", pane, "enter")
+        capture(evidence, pane, label, "submitted", turn=turn, input=["enter"])
         if control := step.get("afterPost"):
             wait_for(
                 partial(has_new_post, fixture, first_post),
@@ -345,8 +548,26 @@ def run_case(  # pylint: disable=too-many-locals
                 "fixture did not receive the pending POST",
             )
             if key := control.get("key"):
+                capture(
+                    evidence,
+                    pane,
+                    label,
+                    "in-flight",
+                    turn=turn,
+                    posts=1,
+                    next_input=[key],
+                )
                 herdr("pane", "send-keys", pane, key)
             else:
+                capture(
+                    evidence,
+                    pane,
+                    label,
+                    "in-flight",
+                    turn=turn,
+                    posts=1,
+                    next_input=["submit scope change"],
+                )
                 herdr("pane", "run", pane, control["prompt"])
         is_answer = step["route"] in {"ask", "clarify"}
         required = step["required"]
@@ -368,6 +589,10 @@ def run_case(  # pylint: disable=too-many-locals
             42 if step.get("fixture") == "timeout" else 15,
             f"missing {step['route']} outcome: {required}",
         )
+        if step.get("fixture") == "delayed":
+            # Allow the fixture's late result to arrive before counting logical answers.
+            time.sleep(4.1)
+            displayed = screen(pane)
         entries = transcript(sessions)
         if len(entries) != previous_answers + int(is_answer):
             raise AssertionError("unexpected logical answer count")
@@ -382,6 +607,17 @@ def run_case(  # pylint: disable=too-many-locals
         previous_answers = len(entries)
         with fixture.lock:
             posts = fixture.posts[first_post:]
+        capture(
+            evidence,
+            pane,
+            label,
+            "settled",
+            turn=turn,
+            posts=len(posts),
+            journal_answers=len(entries),
+            journal_answer=entries[-1]["content"] if is_answer else None,
+            request_paths=[path for path, _ in posts],
+        )
         expected = step.get("request")
         expected_posts = (
             []
@@ -413,6 +649,10 @@ def main() -> int:  # pylint: disable=too-many-locals
     parser.add_argument(
         "--case", action="append", help="Run a named case. Repeat to select more cases."
     )
+    parser.add_argument("--direction", choices=("right", "down"), default="right")
+    parser.add_argument(
+        "--evidence", type=Path, help="Write a new private JSONL terminal trace."
+    )
     args = parser.parse_args()
     if os.environ.get("HERDR_ENV") != "1":
         parser.error("Run from an authorized Herdr pane.")
@@ -420,19 +660,31 @@ def main() -> int:  # pylint: disable=too-many-locals
     executable = supplied.resolve(strict=True)
     with executable.open("rb") as binary:
         digest = hashlib.file_digest(binary, "sha256").hexdigest()
-    version = subprocess.run(
-        [str(supplied), "--version"],
-        capture_output=True,
-        check=True,
-        text=True,
-        timeout=15,
-    ).stdout.strip()
+    version = executable_version(supplied)
+    profile_version = context_profile_version(version)
     print(f"{version} · SHA256 {digest} · {executable}", flush=True)
-    cases = json.loads(MATRIX.read_text(encoding="utf-8"))
+    cases = json.loads(MATRIX.read_text(encoding="utf-8")) + extra_cases()
     names = {case["name"] for case in cases}
     if args.case and set(args.case) - names:
         parser.error("Unknown case name.")
     failures = 0
+
+    def record(event: dict) -> None:
+        if args.evidence:
+            with args.evidence.open("a", encoding="utf-8") as trace:
+                trace.write(json.dumps(event, ensure_ascii=False) + "\n")
+
+    if args.evidence:
+        fd = os.open(args.evidence, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        os.close(fd)
+        record(
+            {
+                "stage": "artifact",
+                "version": version,
+                "sha256": digest,
+                "direction": args.direction,
+            }
+        )
     with tempfile.TemporaryDirectory(prefix="xcsh-assistant-herdr-") as directory:
         root = Path(directory)
         shell_ready = "xcsh assistant fixture shell ready"
@@ -457,7 +709,7 @@ def main() -> int:  # pylint: disable=too-many-locals
                             "split",
                             "--current",
                             "--direction",
-                            "right",
+                            args.direction,
                             "--cwd",
                             directory,
                             "--no-focus",
@@ -471,9 +723,31 @@ def main() -> int:  # pylint: disable=too-many-locals
                                 20,
                                 "the dedicated fixture shell did not reach its ready marker",
                             )
-                        run_case(pane, supplied, root, fixture, case)
+                        record(
+                            {
+                                "stage": "layout",
+                                "case": case["name"],
+                                **pane_geometry(pane),
+                            }
+                        )
+                        run_case(
+                            pane,
+                            supplied,
+                            root,
+                            fixture,
+                            case,
+                            record if args.evidence else None,
+                            profile_version,
+                        )
                     except AssertionError as error:
                         failures += 1
+                        capture(
+                            record if args.evidence else None,
+                            pane,
+                            case["name"],
+                            "failure",
+                            error=str(error),
+                        )
                         print(f"FAIL {case['name']} / {error}", flush=True)
                     finally:
                         herdr("pane", "close", pane)

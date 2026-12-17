@@ -15,6 +15,7 @@ it("reports unknown lifecycle and distinguishes text-only routes from agent rout
 	let entries = [
 		{ id: "deepseek-agent", mode: "chat", status: "active", owned_by: "openai" },
 		{ id: "deepseek-text", mode: "chat", status: "active" },
+		{ id: "deepseek-prose", mode: "chat", status: "active" },
 		{ id: "kimi-pending", mode: "chat" },
 		{ id: "retired", mode: "chat", deprecated: true },
 		{ id: "embedding", mode: "embedding" },
@@ -27,6 +28,11 @@ it("reports unknown lifecycle and distinguishes text-only routes from agent rout
 			const body = JSON.parse(String(init?.body));
 			const last = body.messages.at(-1);
 			const text = typeof last.content === "string" ? last.content : last.content?.[0]?.text;
+			const codeAnswers: Record<string, string> = {
+				"deepseek-agent": '"3,5"',
+				"deepseek-text": "`3,5`",
+				"deepseek-prose": "The answer is 3,5.",
+			};
 			const answer =
 				last.role === "tool"
 					? "WILLOW_83"
@@ -35,7 +41,7 @@ it("reports unknown lifecycle and distinguishes text-only routes from agent rout
 						: text.includes("Passage:")
 							? "June 13"
 							: text.includes("filter(")
-								? "3,5"
+								? (codeAnswers[body.model] ?? "3,5")
 								: "No tools";
 			const invoke = body.model === "deepseek-agent" && last.role === "user" && !!body.tools;
 			const delta = invoke
@@ -73,11 +79,13 @@ it("reports unknown lifecycle and distinguishes text-only routes from agent rout
 		const results = await auditLiteLLM(dir, gateway);
 		expect(results.map(({ id, lifecycle, status }) => [id, lifecycle, status])).toEqual([
 			["deepseek-agent", "active", "agent"],
+			["deepseek-prose", "active", "failed"],
 			["deepseek-text", "active", "chat"],
 			["embedding", "unconfirmed", "non-chat"],
 			["kimi-pending", "unconfirmed", "chat"],
 			["retired", "deprecated", "skipped"],
 		]);
+		expect(results.find(result => result.id === "deepseek-prose")?.failedCheck).toBe("code reading");
 		const catalog = await fetchLiteLLMCatalog(gateway);
 		const qualified = await loadQualifiedLiteLLMModels(dir, gateway, catalog);
 		expect(qualified.map(model => [model.id, model.litellmAudit?.capability])).toEqual([

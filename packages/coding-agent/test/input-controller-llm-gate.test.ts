@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "bun:test";
-import { registerLocales } from "@f5-sales-demo/pi-utils";
+import * as path from "node:path";
+import { registerLocales, TempDir } from "@f5-sales-demo/pi-utils";
 import { locales } from "../src/locales";
 import { InputController } from "../src/modes/controllers/input-controller";
 import type { InteractiveModeContext } from "../src/modes/types";
@@ -144,6 +145,51 @@ describe("InputController LLM readiness gate", () => {
 		expect(spies.showWarning).toHaveBeenCalledTimes(1);
 		expect(spies.prompt).not.toHaveBeenCalled();
 	});
+});
+
+it("keeps media local when the model is incompatible or a stream is active", async () => {
+	const directory = TempDir.createSync("@xcsh-media-draft-");
+	try {
+		const file = path.join(directory.path(), "test audio.wav");
+		await Bun.write(file, "fixture");
+		const { ctx, editor, spies } = createContext({ hasProvider: true });
+		const showStatus = vi.fn();
+		const showError = vi.fn();
+		Object.assign(ctx, { keybindings: { getKeys: () => [] }, showStatus, showError });
+		Object.assign(ctx.sessionManager, { getCwd: () => directory.path(), getSessionId: () => "fixture" });
+		Object.assign(editor, {
+			setActionKeys: vi.fn(),
+			clearCustomKeyHandlers: vi.fn(),
+			insertText: (fragment: string) => editor.setText(editor.getText() + fragment),
+		});
+		const controller = new InputController(ctx);
+		controller.setupKeyHandlers();
+		controller.setupEditorSubmitHandler();
+		expect(ctx.editor.onPaste?.(JSON.stringify(file))).toBe(true);
+		expect(showStatus).toHaveBeenCalledWith("Switch to GPT-6.3 Astra on the OpenAI API to attach WAV, MP3, or MP4.");
+		expect(editor.getText()).toBe("");
+
+		Object.assign(ctx.session, {
+			model: {
+				api: "openai-responses",
+				provider: "openai",
+				id: "gpt-6.3-astra",
+				baseUrl: "https://api.openai.com/v1",
+			},
+			isStreaming: true,
+		});
+		editor.setText("Describe the attachment. ");
+		expect(ctx.editor.onPaste?.(JSON.stringify(file))).toBe(true);
+		const draft = editor.getText();
+		expect(draft).toContain("[Audio #1: test audio.wav]");
+		await editor.onSubmit?.(draft);
+		expect(showError).toHaveBeenCalledWith("Send media attachments in a model message when the session is idle.");
+		expect(editor.getText()).toBe(draft);
+		expect(spies.onInputCallback).not.toHaveBeenCalled();
+		expect(spies.prompt).not.toHaveBeenCalled();
+	} finally {
+		await directory.remove();
+	}
 });
 
 const marketplaceRetirements = ["marketplace", "plugins"].flatMap(command =>

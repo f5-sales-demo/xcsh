@@ -47,6 +47,9 @@ const textChecks = [
 		"code reading",
 		"What does [2, 4, 7].filter(x => x % 2 === 0).map(x => x + 1).join(',') return? Reply with the value only.",
 		"3,5",
+		'"3,5"',
+		"'3,5'",
+		"`3,5`",
 	],
 ] as const;
 const lookup: Tool = {
@@ -261,23 +264,25 @@ export async function auditLiteLLM(
 						maxRetries: 0,
 						signal: AbortSignal.timeout(35_000),
 					});
-				const exact = async (context: Context, answer: string) => {
+				const exact = async (context: Context, ...answers: string[]) => {
 					const message = await ask(context);
 					return (
 						message.stopReason === "stop" &&
 						message.content.every(block => block.type !== "toolCall") &&
-						message.content
-							.flatMap(block => (block.type === "text" ? [block.text] : []))
-							.join("")
-							.trim() === answer
+						answers.includes(
+							message.content
+								.flatMap(block => (block.type === "text" ? [block.text] : []))
+								.join("")
+								.trim(),
+						)
 					);
 				};
 				let failedCheck = "tool round trip";
 				let textPassed = result.status === "chat";
 				try {
-					for (const [check, prompt, answer] of textChecks) {
+					for (const [check, prompt, ...answers] of textChecks) {
 						failedCheck = check;
-						if (!(await exact({ messages: [user(prompt)] }, answer))) throw new Error(check);
+						if (!(await exact({ messages: [user(prompt)] }, ...answers))) throw new Error(check);
 					}
 					textPassed = true;
 					failedCheck = "tool round trip";
