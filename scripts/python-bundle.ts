@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, realpath, rm, stat, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import { Readable } from "node:stream";
 import type { BunPlugin } from "bun";
 import { unpackTarGzip } from "../packages/coding-agent/src/host/tar-gzip";
@@ -61,9 +61,28 @@ export async function withPythonBundle<T>(
 	}
 }
 
+async function regularizeApplicationFiles(directory: string): Promise<void> {
+	// The application receipt admits regular files only. The pinned archive's aliases
+	// resolve to files inside the same payload and must remain executable after copying.
+	const root = await realpath(join(directory, "python"));
+	for (const entry of await pythonInventory(root)) {
+		if (!("link" in entry)) continue;
+		const alias = join(root, entry.file);
+		const target = await realpath(alias);
+		const within = relative(root, target);
+		const metadata = await stat(target);
+		if (!within || within.startsWith("..") || isAbsolute(within) || !metadata.isFile())
+			throw Error("Unexpected link in macOS Python application payload.");
+		await unlink(alias);
+		await copyFile(target, alias);
+		await chmod(alias, metadata.mode & 0o777);
+	}
+}
+
 if (import.meta.main) {
 	const [platform, arch, directory, libc] = process.argv.slice(2);
 	if (!platform || !arch || !directory) throw Error("Expected platform, architecture, and staging directory");
 	await mkdir(directory, { recursive: true });
 	await stagePython(platform, arch, directory, libc === "musl");
+	if (platform === "darwin") await regularizeApplicationFiles(directory);
 }
