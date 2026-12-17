@@ -51,7 +51,7 @@ jobs:
       - name: Bind the shared build toolchains
         uses: $/.github/actions/setup-toolchains
         with:
-          tools: "bun,zig"
+          tools: "bun"
       - name: Prime verified selected Zig archive
         uses: $/.github/actions/setup-zig
         with:

@@ -316,12 +316,32 @@ class GithubEnvironmentTests(unittest.TestCase):
             "zig": "0.17.1",
             "nextest": "0.9.152",
             "identity": "a" * 64,
+            "assets": {"zig": {"aarch64-macos": {"sha256": "b" * 64}}},
         }
         with tempfile.TemporaryDirectory(prefix="xcsh-env-test-") as temporary:
             environment = MODULE.github_environment(
                 selection, Path(temporary) / "selection.json"
             )
         self.assertEqual(environment["BUN_VERSION"], "1.4.5")
+        cache_identity = environment["XCSH_ZIG_ARCHIVE_IDENTITY"]
+        selection_path = Path("selection.json")
+        newer_bun = {**selection, "bun": "1.4.6", "identity": "c" * 64}
+        self.assertEqual(
+            MODULE.github_environment(newer_bun, selection_path)[
+                "XCSH_ZIG_ARCHIVE_IDENTITY"
+            ],
+            cache_identity,
+        )
+        different_archive = {
+            **selection,
+            "assets": {"zig": {"aarch64-macos": {"sha256": "d" * 64}}},
+        }
+        self.assertNotEqual(
+            MODULE.github_environment(different_archive, selection_path)[
+                "XCSH_ZIG_ARCHIVE_IDENTITY"
+            ],
+            cache_identity,
+        )
         self.assertEqual(
             environment["XCSH_TOOLCHAIN_SCRIPTS_ROOT"], str(SOURCE.parent.parent)
         )

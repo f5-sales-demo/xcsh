@@ -50,7 +50,8 @@ jobs:
       - name: Bind the shared build toolchains
         uses: $/.github/actions/setup-toolchains
         with:
-          tools: "bun,node,rust,zig"
+          # macOS installs Zig with its archive and compilation caches below.
+          tools: ${{ runner.os == 'macOS' && 'bun,node,rust' || 'bun,node,rust,zig' }}
       - name: Verify Rosetta translation and x64 toolchains
         if: inputs.runner_label == 'xcsh-imac-x64'
         shell: bash

@@ -316,6 +316,11 @@ def github_environment(
     }
     environment = {name: selection[key] for key, name in names.items()}
     environment["XCSH_TOOLCHAIN_IDENTITY"] = selection["identity"]
+    environment["XCSH_ZIG_ARCHIVE_IDENTITY"] = hashlib.sha256(
+        json.dumps(
+            selection["assets"]["zig"], sort_keys=True, separators=(",", ":")
+        ).encode()
+    ).hexdigest()
     environment["XCSH_TOOLCHAIN_SELECTION"] = str(selection_path.resolve())
     environment["XCSH_TOOLCHAIN_SCRIPTS_ROOT"] = str(
         Path(__file__).resolve().parent.parent
