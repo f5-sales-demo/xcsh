@@ -194,3 +194,84 @@ test("cancellation aborts the request without retaining a follow-up", async () =
 		fetcher.mockRestore();
 	}
 });
+
+test("a bare relative quantity uses the slash-command selection despite a blank model key", async () => {
+	const owner = { getSessionId: () => "relative" };
+	let humanQuestion = "What about three more? Check capacity only.";
+	const tool = new XcshTenantQuotasTool({
+		settings: { get: () => undefined },
+		getSessionManager: () => owner,
+		getActiveHumanQuestion: () => humanQuestion,
+	} as unknown as ToolSession);
+	const calls: string[] = [];
+	const fetcher = spyOn(globalThis, "fetch").mockImplementation(
+		Object.assign(
+			async (input: string | URL | Request, init?: RequestInit) => {
+				const { hostname, pathname } = new URL(String(input));
+				calls.push(`${hostname} ${init?.method} ${pathname}`);
+				return mockQuotaResponse("normal", pathname);
+			},
+			{ preconnect: () => {} },
+		),
+	);
+	try {
+		const first = snapshot("alpha", "demo", "normal");
+		await queryTenantQuotas(first, parseTenantQuotaArgs("healthcheck --count 1"), owner);
+		const modelArgs = { key: "", category: "objects", count: 3, followUp: true, inventoryNamespace: "" } as const;
+		const result = await runWithContextExecution(first, () => tool.execute("same-tenant", modelArgs));
+		expect(result.details).toMatchObject({ key: "healthcheck", count: 3 });
+
+		const changed = snapshot("beta", "another-app", "normal");
+		const unknown = await runWithContextExecution(changed, () => tool.execute("new-tenant", modelArgs));
+		expect(unknown.details).toBeUndefined();
+		expect(unknown.content).toEqual([
+			{ type: "text", text: "Which quota and quantity should I check in the active tenant?" },
+		]);
+
+		humanQuestion = "What about two more namespaces?";
+		const explicit = await runWithContextExecution(changed, () =>
+			tool.execute("explicit", { key: "namespace", count: 2 }),
+		);
+		expect(explicit.details).toMatchObject({ key: "namespace", count: 2 });
+		expect(calls).toEqual([
+			`alpha.example.invalid GET ${QUOTA_USAGE_PATH}`,
+			`alpha.example.invalid GET ${QUOTA_USAGE_PATH}`,
+			`beta.example.invalid GET ${QUOTA_USAGE_PATH}`,
+		]);
+	} finally {
+		fetcher.mockRestore();
+	}
+});
+
+test("an empty optional inventory namespace does not turn an explicit limit verification into an inventory lookup", async () => {
+	const tool = new XcshTenantQuotasTool({
+		settings: { get: () => undefined },
+	} as unknown as ToolSession);
+	const calls: string[] = [];
+	const fetcher = spyOn(globalThis, "fetch").mockImplementation(
+		Object.assign(
+			async (input: string | URL | Request) => {
+				const pathname = new URL(String(input)).pathname;
+				calls.push(pathname);
+				return mockQuotaResponse("normal", pathname);
+			},
+			{ preconnect: () => {} },
+		),
+	);
+	try {
+		const bound = snapshot("alpha", "demo", "normal");
+		const result = await runWithContextExecution(bound, () =>
+			tool.execute("verify", {
+				key: "healthcheck",
+				category: "objects",
+				verifyLimits: true,
+				inventoryNamespace: "",
+			}),
+		);
+		expect(result.details).toMatchObject({ key: "healthcheck", limits: { status: 200 } });
+		expect(result.details?.inventory).toBeUndefined();
+		expect(calls).toEqual([QUOTA_USAGE_PATH, QUOTA_LIMITS_PATH]);
+	} finally {
+		fetcher.mockRestore();
+	}
+});
