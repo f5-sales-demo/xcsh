@@ -5038,12 +5038,17 @@ export class AgentSession {
 				this.#terraformPreflightContext = terraformPreflight !== null;
 				this.#terraformPreflightSessionId = this.sessionId;
 				try {
-					apiCatalogPreflight = terraformPreflight
-						? null
-						: await this.#apiCatalogPreflight(expandedText, {
-								toolsEnabled: this.getActiveToolNames().includes("read"),
-								previousResource: this.#apiCatalogPreflightContext,
-							});
+					const nativeBlindfold =
+						this.#blindfoldTaskIntent.isAdmitted(message, this.sessionId) &&
+						this.getDiscoverableTools().some(tool => tool.name === "xcsh_blindfold") &&
+						this.getActiveToolNames().some(name => name === "xcsh_blindfold" || name === "search_tool_bm25");
+					apiCatalogPreflight =
+						terraformPreflight || nativeBlindfold
+							? null
+							: await this.#apiCatalogPreflight(expandedText, {
+									toolsEnabled: this.getActiveToolNames().includes("read"),
+									previousResource: this.#apiCatalogPreflightContext,
+								});
 				} catch (error) {
 					this.#apiCatalogPreflightContext = undefined;
 					throw error;

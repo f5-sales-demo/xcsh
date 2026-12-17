@@ -195,3 +195,47 @@ describe("Blindfold output and API response safety", () => {
 		}
 	});
 });
+
+test("named inspect derives public fingerprint and deletion verifies absence", async () => {
+	const { X509Certificate } = await import("node:crypto");
+	const fixture = await Bun.file(
+		new URL("../../natives/test/fixtures/blindfold-synthetic.json", import.meta.url),
+	).json();
+	const chain = fixture["rsa.pem"];
+	const fingerprint = new X509Certificate(Buffer.from(chain, "base64")).fingerprint256
+		.replaceAll(":", "")
+		.toLowerCase();
+	const requests: string[] = [];
+	let present = true;
+	const service = new BlindfoldService({
+		env,
+		fetch: async (input, init) => {
+			const url = new URL(input);
+			expect(url.pathname).toBe("/api/config/namespaces/example-ns/certificates/example-cert");
+			requests.push(init?.method ?? "GET");
+			if (init?.method === "DELETE") {
+				present = false;
+				return new Response(null, { status: 204 });
+			}
+			expect(url.searchParams.get("response_format")).toBe("2");
+			return present
+				? Response.json({
+						replace_form: {
+							metadata: { name: "example-cert", namespace: "example-ns" },
+							spec: {
+								certificate_url: `string:///${chain}`,
+								private_key: { blindfold_secret_info: { location: "encrypted-marker" } },
+							},
+						},
+					})
+				: Response.json({}, { status: 404 });
+		},
+	});
+	const inspected = await service.run({ operation: "inspect", name: "example-cert" });
+	expect(inspected).toMatchObject({ status: "present", fingerprint });
+	expect(JSON.stringify(inspected)).not.toContain("encrypted-marker");
+	expect(JSON.stringify(inspected)).not.toContain(chain);
+	expect(await service.run({ operation: "delete", name: "example-cert" })).toMatchObject({ status: "deleted" });
+	expect(await service.run({ operation: "inspect", name: "example-cert" })).toMatchObject({ status: "absent" });
+	expect(requests).toEqual(["GET", "GET", "DELETE", "GET", "GET"]);
+});

@@ -141,3 +141,10 @@ export default class Context extends Command {
 		}
 	}
 }
+
+export class ContextValidateHelp extends Command {
+	static description = "Check connectivity of a saved context without switching the active context";
+	static args = { selector: Context.args.target };
+	static flags = { source: Context.flags.source, json: Context.flags.json };
+	async run(): Promise<void> {}
+}
