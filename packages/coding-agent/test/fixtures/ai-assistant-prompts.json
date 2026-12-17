@@ -82,7 +82,7 @@
 				"fixture": "event"
 			},
 			{
-				"prompt": "What action was taken for that event?",
+				"prompt": "Ask the F5 XC AI Assistant: What action was taken for that event?",
 				"route": "ask",
 				"postCount": 1,
 				"state": "success",

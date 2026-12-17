@@ -66,3 +66,12 @@ export function xcshDisplayPath(path: string): string {
 export function xcshPathname(path: string): string {
 	return xcshDisplayPath(path).replace(/\/+$/, "");
 }
+
+/** Match reserved Assistant routes after the same URL normalization used for API requests. */
+export function isXcshAssistantQueryPath(path: string, base = "https://xcsh.invalid"): boolean {
+	const pathname = URL.parse(`${base}${path}`)?.pathname;
+	if (!pathname) return false;
+	// Decode ASCII escapes without depending on the validity of a namespace's UTF-8.
+	const decoded = pathname.replace(/%([0-7][\da-f])/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+	return /^\/api\/gen-ai\/namespaces\/[^/]+\/(?:eval_)?query(?:_feedback)?\/?$/i.test(decoded.replace(/[/\\]+/g, "/"));
+}

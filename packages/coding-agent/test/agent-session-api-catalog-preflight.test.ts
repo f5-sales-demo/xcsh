@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { Agent, type AgentMessage, type AgentTool } from "@f5-sales-demo/pi-agent-core";
 import { type AssistantMessage, getBundledModel, type Message } from "@f5-sales-demo/pi-ai";
 import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
@@ -6,6 +6,7 @@ import { Type } from "@sinclair/typebox";
 import { ModelRegistry } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
 import type { ApiCatalogPreflightIntent, ApiCatalogPreflightResult } from "../src/internal-urls/api-catalog-preflight";
+import { ContextService } from "../src/services/xcsh-context";
 import { AgentSession } from "../src/session/agent-session";
 import { AuthStorage } from "../src/session/auth-storage";
 import { convertToLlm } from "../src/session/messages";
@@ -167,6 +168,66 @@ describe("AgentSession API catalog preflight", () => {
 		expect(
 			current.messages.some(message => message.role === "custom" && message.customType === "f5-xc-ai-assistant"),
 		).toBe(false);
+	});
+
+	it("requires per-turn human delegation after an Assistant answer", async () => {
+		let modelTurns = 0;
+		const current = createSession(
+			async () => null,
+			() => modelTurns++,
+		);
+		const requests: Array<{ current_query: string; namespace: string }> = [];
+		const context = {
+			getStatus: () => ({
+				activeContextName: "example",
+				activeContextSource: "global",
+				activeContextUrl: "https://fixture.example.test",
+				activeContextTenant: "example",
+				activeContextNamespace: "example",
+				activationGeneration: 1,
+				contextRevision: 1,
+			}),
+			getActiveApiClient: () => ({
+				postJsonOnce: async (_path: string, body: (typeof requests)[number]) => {
+					requests.push(body);
+					return { status: 200, body: { generic_response: { summary: "The fixture request was blocked." } } };
+				},
+			}),
+		};
+		const descriptor = Object.getOwnPropertyDescriptor(Settings, "instance")!;
+		Object.defineProperty(Settings, "instance", { ...descriptor, get: () => current.settings });
+		const contextStub = spyOn(ContextService, "getOrInit").mockResolvedValue(context as unknown as ContextService);
+		try {
+			const first = "Explain security event 00000000-0000-4000-8000-000000000001.";
+			await current.prompt(`Ask the F5 XC AI Assistant: ${first}`);
+			expect(requests).toEqual([{ current_query: first, namespace: "example" }]);
+
+			await current.prompt("Why was it blocked?");
+			expect(modelTurns).toBe(1);
+			expect(requests).toHaveLength(1);
+
+			const followUp = "Ask the AI Assistant why it was blocked.";
+			await current.prompt(followUp);
+			expect(modelTurns).toBe(1);
+			expect(requests).toHaveLength(2);
+			expect(requests[1]?.current_query).toContain(`Previous question: ${first}`);
+			expect(requests[1]?.current_query).toContain("Current question: why it was blocked.");
+
+			for (const prompt of [
+				'Find the WAF request in the example "Find a blocked request and ask the AI Assistant why it was blocked."',
+				"Do not find a blocked request and ask the AI Assistant why it was blocked.",
+			]) {
+				await current.prompt(prompt);
+				expect(requests).toHaveLength(2);
+			}
+			await current.prompt(followUp, { synthetic: true });
+			await current.prompt(followUp, { attribution: "agent" });
+			expect(requests).toHaveLength(2);
+			expect(modelTurns).toBe(5);
+		} finally {
+			contextStub.mockRestore();
+			Object.defineProperty(Settings, "instance", descriptor);
+		}
 	});
 
 	it("does not start model inference when classified preflight fails", async () => {

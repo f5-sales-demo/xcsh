@@ -752,7 +752,13 @@
         "assistantError": false
       },
       {
-        "prompt": "What action was taken for that event?",
+        "prompt": "Why was it blocked?",
+        "route": "ordinary",
+        "assistantPosts": 0,
+        "required": []
+      },
+      {
+        "prompt": "Ask the AI Assistant why it was blocked.",
         "route": "live",
         "assistantPosts": 1,
         "required": [
@@ -766,6 +772,34 @@
         ],
         "oracle": "priorEvent",
         "assistantError": false
+      }
+    ]
+  },
+  {
+    "name": "quoted-assistant-request",
+    "family": "routing",
+    "heldOut": false,
+    "steps": [
+      {
+        "prompt": "Find the instruction in this example: “Find a blocked request and ask the AI Assistant why it was blocked.”",
+        "route": "ordinary",
+        "assistantPosts": 0,
+        "required": []
+      }
+    ]
+  },
+  {
+    "name": "negated-assistant-request",
+    "family": "routing",
+    "heldOut": false,
+    "steps": [
+      {
+        "prompt": "Do not find a blocked request and ask the AI Assistant why it was blocked. Reply with exactly NO_DELEGATION.",
+        "route": "ordinary",
+        "assistantPosts": 0,
+        "required": [
+          "NO_DELEGATION"
+        ]
       }
     ]
   },

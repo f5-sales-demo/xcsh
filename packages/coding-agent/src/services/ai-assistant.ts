@@ -330,10 +330,6 @@ export class AIAssistantConversation {
 	#used = new WeakSet<AIAssistantQuestion>();
 	operationReference?: AIAssistantOperationReference;
 
-	get canFollowUp(): boolean {
-		return this.#prior !== null || this.operationReference?.event !== undefined;
-	}
-
 	get lastResult(): AIAssistantResult | null {
 		return this.#lastResult;
 	}

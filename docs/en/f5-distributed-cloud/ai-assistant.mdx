@@ -10,7 +10,7 @@ Start with a connected [context and namespace](/xcsh/en/f5-distributed-cloud/con
 
 ## Ask a question
 
-Ask in your own words. For example:
+Request the F5 XC AI Assistant explicitly on each turn. Address it in chat or use `/ai-assistant <question>`.
 
 ```text
 Ask the F5 XC AI Assistant: How do I investigate HTTP request logs?
@@ -57,8 +57,8 @@ Use `/ai-assistant help` to see the capability table and `/ai-assistant details`
 
 ## Follow up or start over
 
-The session includes one bounded prior exchange when your question refers to a direct answer.
-A follow-up on a discovered event verifies the saved request ID again within its original window.
+Ask the AI Assistant again to follow up. For example, “Ask the AI Assistant why it was blocked” can reuse a verified event and checks its request ID again within the original window. A plain “Why was it blocked?” goes to the primary agent.
+The session includes one bounded prior exchange for an explicitly delegated follow-up to a direct answer.
 `/ai-assistant reset` clears conversation state. Switching the active context or namespace also
 clears it. An unrelated turn or an unsuccessful query ends carryover. Conversation state stays in memory for this xcsh session.
 

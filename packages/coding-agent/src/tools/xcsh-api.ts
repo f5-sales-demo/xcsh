@@ -18,7 +18,12 @@ import {
 	currentContextExecution,
 	runWithContextExecution,
 } from "../services/context-execution";
-import { resolveWhoamiPath, WHOAMI_NAMESPACE_GUIDANCE, xcshTelemetryKind } from "../services/xcsh-api-paths";
+import {
+	isXcshAssistantQueryPath,
+	resolveWhoamiPath,
+	WHOAMI_NAMESPACE_GUIDANCE,
+	xcshTelemetryKind,
+} from "../services/xcsh-api-paths";
 import { ContextError } from "../services/xcsh-context";
 import { assertDelegatedRequest, delegatedFetch, validateDelegatedNamespaces } from "../services/xcsh-delegated-access";
 import {
@@ -1179,6 +1184,16 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 	}
 
 	async #execute(params: XcshApiParams, validateAdmitted: boolean, signal?: AbortSignal): Promise<XcshApiResult> {
+		const effectivePaths = params.paths?.filter(p => p.trim().length > 0);
+		const requestPaths = effectivePaths?.length ? effectivePaths : params.path ? [params.path] : [];
+		const resolvePath = (path: string) => this.#contextEnv.resolvePath(path, params.params);
+		const [apiBase, apiToken] = this.#resolveCredentials();
+		if (
+			requestPaths.some(
+				path => isXcshAssistantQueryPath(path) || isXcshAssistantQueryPath(resolvePath(path), apiBase || undefined),
+			)
+		)
+			return this.#errorResult("Use /ai-assistant <question> to ask the F5 XC AI Assistant.");
 		const admitted = captureContextExecution(this.session.settings);
 		const contextLabel = contextExecutionScope(admitted);
 		const profileNote = contextLabel ? ` This request uses \`${contextLabel}\`.` : "";
@@ -1198,9 +1213,6 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			return this.#errorResult("SCIM and connected-account filtering are unavailable in managed tenant contexts.");
 		if (params.creator !== undefined) return this.#executeConnectedAccount(params, signal);
 		if (params.auth === "scim") return this.#executeScim(params, signal);
-		const effectivePaths = params.paths?.filter(p => p.trim().length > 0);
-		const requestPaths = effectivePaths?.length ? effectivePaths : params.path ? [params.path] : [];
-		const resolvePath = (path: string) => this.#contextEnv.resolvePath(path, params.params);
 		if (requestPaths.some(path => /^xcsh:\/\//i.test(path.trim()))) {
 			return this.#errorResult(
 				"Open xcsh:// catalog URLs with the read tool. Pass a documented /api/ endpoint to xcsh_api.",
@@ -1222,7 +1234,6 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		} catch {
 			return this.#errorResult(WHOAMI_NAMESPACE_GUIDANCE);
 		}
-		const [apiBase, apiToken] = this.#resolveCredentials();
 		if (tenant) {
 			try {
 				for (const path of requestPaths) {
