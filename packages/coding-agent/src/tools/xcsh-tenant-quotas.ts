@@ -14,18 +14,12 @@ import type { ToolSession } from "./index";
 
 const schema = Type.Object(
 	{
-		key: Type.Optional(Type.String({ description: "Exact quota counter key." })),
+		key: Type.Optional(Type.String()),
 		category: Type.Optional(Type.Union([Type.Literal("objects"), Type.Literal("resources"), Type.Literal("apis")])),
 		count: Type.Optional(Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })),
-		followUp: Type.Optional(
-			Type.Boolean({ description: "Reuse the previous quota selection in this session and tenant." }),
-		),
-		verifyLimits: Type.Optional(
-			Type.Boolean({ description: "Independently verify configured limits when requested." }),
-		),
-		inventoryNamespace: Type.Optional(
-			Type.String({ description: "Set only for an explicitly requested scoped inventory read." }),
-		),
+		followUp: Type.Optional(Type.Boolean()),
+		verifyLimits: Type.Optional(Type.Boolean()),
+		inventoryNamespace: Type.Optional(Type.String()),
 	},
 	{ additionalProperties: false },
 );
@@ -64,11 +58,7 @@ export class XcshTenantQuotasTool implements AgentTool<typeof schema> {
 	readonly name = "xcsh_tenant_quotas";
 	readonly label = "Tenant quotas";
 	readonly description =
-		"Read fresh tenant-wide F5 XC quota, consumption, remaining object slots, or API rate and burst. " +
-		"Use exact counter keys, such as healthcheck or namespace. Use count for a capacity question. " +
-		"Use followUp for references to the previous quota question, including after /tenant-quotas. " +
-		"Ask a focused question if the key or scope is ambiguous. Only specify inventoryNamespace for explicit inventory requests. " +
-		"The result is displayed to the user. Avoid repeating its figures or claiming the observation reserves capacity.";
+		"Read F5 quotas using exact keys. Use count for capacity, followUp after /tenant-quotas or chat, and inventoryNamespace on request.";
 	readonly parameters = schema;
 	readonly strict = false;
 	readonly concurrency = "exclusive";

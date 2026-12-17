@@ -6937,6 +6937,75 @@
     },
     {
       "surface": {
+        "id": "/tenant-quotas",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "command"
+      },
+      "status": "in-progress",
+      "adapter": "Direct quota lookup opens a compact summary and expandable details without a model request.",
+      "reviewPolicy": "Reads system quota for the active tenant. One namespace inventory read can be requested explicitly through the tool.",
+      "states": [
+        "loading",
+        "cancelled",
+        "summary",
+        "expanded-detail",
+        "partial-data"
+      ],
+      "tests": [
+        "packages/coding-agent/test/tenant-quotas.test.ts",
+        "packages/f5-core/test/tenant-quotas.test.ts"
+      ],
+      "persistence": [
+        "The latest query is carried in memory for follow-ups in the same session and tenant."
+      ],
+      "captures": [
+        "Issue #5966 records signed candidate Herdr observations and live read-only verification."
+      ],
+      "visualVerdicts": [
+        "Compact summary, loading and cancellation at 74 columns, and paged detail at 154 columns on the iMac."
+      ],
+      "fingerprint": null,
+      "notes": [
+        "Managed MacBook smoke stopped before feature acceptance."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/tenant-quotas <arguments>",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "typed-arguments",
+        "parent": "/tenant-quotas"
+      },
+      "status": "in-progress",
+      "adapter": "Validates an exact counter key, optional category, and positive object quantity before the quota read.",
+      "reviewPolicy": "Reads system quota for the active tenant. One namespace inventory read can be requested explicitly through the tool.",
+      "states": [
+        "loading",
+        "cancelled",
+        "summary",
+        "expanded-detail",
+        "partial-data"
+      ],
+      "tests": [
+        "packages/coding-agent/test/tenant-quotas.test.ts",
+        "packages/f5-core/test/tenant-quotas.test.ts"
+      ],
+      "persistence": [
+        "The latest query is carried in memory for follow-ups in the same session and tenant."
+      ],
+      "captures": [
+        "Issue #5966 records signed candidate Herdr observations and live read-only verification."
+      ],
+      "visualVerdicts": [
+        "Compact summary, loading and cancellation at 74 columns, and paged detail at 154 columns on the iMac."
+      ],
+      "fingerprint": null,
+      "notes": [
+        "Managed MacBook smoke stopped before feature acceptance."
+      ]
+    },
+    {
+      "surface": {
         "id": "/tools",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "command"
@@ -16361,6 +16430,40 @@
     },
     {
       "surface": {
+        "id": "source:packages/coding-agent/src/slash-commands/tenant-quotas.ts",
+        "source": "packages/coding-agent/src/slash-commands/tenant-quotas.ts",
+        "kind": "integration"
+      },
+      "status": "in-progress",
+      "adapter": "Cancellable loader and paged ReportDetailsComponent render the tenant quota report.",
+      "reviewPolicy": "Reads system quota for the active tenant. One namespace inventory read can be requested explicitly through the tool.",
+      "states": [
+        "loading",
+        "cancelled",
+        "summary",
+        "expanded-detail",
+        "partial-data"
+      ],
+      "tests": [
+        "packages/coding-agent/test/tenant-quotas.test.ts",
+        "packages/f5-core/test/tenant-quotas.test.ts"
+      ],
+      "persistence": [
+        "The latest query is carried in memory for follow-ups in the same session and tenant."
+      ],
+      "captures": [
+        "Issue #5966 records signed candidate Herdr observations and live read-only verification."
+      ],
+      "visualVerdicts": [
+        "Compact summary, loading and cancellation at 74 columns, and paged detail at 154 columns on the iMac."
+      ],
+      "fingerprint": null,
+      "notes": [
+        "Managed MacBook smoke stopped before feature acceptance."
+      ]
+    },
+    {
+      "surface": {
         "id": "source:packages/coding-agent/src/task/render.ts",
         "source": "packages/coding-agent/src/task/render.ts",
         "kind": "integration"
@@ -18021,6 +18124,40 @@
       "fingerprint": null,
       "notes": [
         "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/tools/xcsh-tenant-quotas.ts",
+        "source": "packages/coding-agent/src/tools/xcsh-tenant-quotas.ts",
+        "kind": "integration"
+      },
+      "status": "in-progress",
+      "adapter": "The quota tool renders the same report and switches to endpoint evidence when expanded.",
+      "reviewPolicy": "Reads system quota for the active tenant. One namespace inventory read can be requested explicitly through the tool.",
+      "states": [
+        "loading",
+        "cancelled",
+        "summary",
+        "expanded-detail",
+        "partial-data"
+      ],
+      "tests": [
+        "packages/coding-agent/test/tenant-quotas.test.ts",
+        "packages/f5-core/test/tenant-quotas.test.ts"
+      ],
+      "persistence": [
+        "The latest query is carried in memory for follow-ups in the same session and tenant."
+      ],
+      "captures": [
+        "Issue #5966 records signed candidate Herdr observations and live read-only verification."
+      ],
+      "visualVerdicts": [
+        "Compact summary, loading and cancellation at 74 columns, and paged detail at 154 columns on the iMac."
+      ],
+      "fingerprint": null,
+      "notes": [
+        "Managed MacBook smoke stopped before feature acceptance."
       ]
     },
     {
