@@ -55,7 +55,7 @@ function fail(error: string): ValidationResult {
 }
 
 function isPositiveInteger(value: number): boolean {
-	return Number.isInteger(value) && value > 0;
+	return Number.isSafeInteger(value) && value > 0;
 }
 
 function validatePositiveInteger(name: string, value: number | undefined): ValidationResult | null {
@@ -68,6 +68,7 @@ function validatePositiveInteger(name: string, value: number | undefined): Valid
 
 function validateDomainList(name: string, list: string[] | undefined): ValidationResult | null {
 	if (list === undefined) return null;
+	if (!Array.isArray(list)) return fail(`${name} must be a list of domains`);
 	for (const entry of list) {
 		if (typeof entry !== "string" || entry.trim().length === 0) {
 			return fail(`${name} must not contain empty or whitespace-only entries`);

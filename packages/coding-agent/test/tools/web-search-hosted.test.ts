@@ -55,6 +55,22 @@ const textBlock = {
 };
 
 describe("hosted search transports", () => {
+	it("keeps literal site operators from expanding an explicit native allowlist", async () => {
+		let body: any;
+		using _hook = hookFetch((_url, init) => {
+			body = JSON.parse(String(init?.body));
+			return Response.json(anthropic([useBlock, { ...resultBlock, tool_use_id: "srv_test" }, textBlock]));
+		});
+		const result = await runSearchQuery(
+			{ query: "Bun site:other.example", allowed_domains: ["bun.sh", "BUN.SH"] },
+			undefined,
+			context("anthropic"),
+		);
+		expect(result.isError).not.toBe(true);
+		expect(body.tools[0].allowed_domains).toEqual(["bun.sh"]);
+		expect(body.tools[0].max_uses).toBeUndefined();
+		expect(body.messages[0].content).toBe("Bun site:other.example");
+	});
 	it("uses the exact Anthropic model, gateway, headers and effort", async () => {
 		let request: any;
 		using _hook = hookFetch((url, init) => {
@@ -578,4 +594,30 @@ it("rejects missing or null Anthropic completion markers while retaining partial
 		expect(result.details.error).toContain("did not complete");
 		expect(result.details.response.sources).toHaveLength(1);
 	}
+});
+
+it("enforces Anthropic 20250305 location boundaries before hosted dispatch", async () => {
+	const ctx = context("anthropic");
+	let requests = 0;
+	using _hook = hookFetch(() => {
+		requests++;
+		return Response.json(anthropic([useBlock, { ...resultBlock, tool_use_id: "srv_test" }, textBlock]));
+	});
+	for (const field of ["city", "region"] as const) {
+		const query = (value: string) =>
+			runSearchQuery({ query: "Bun", user_location: { type: "approximate", [field]: value } }, undefined, ctx);
+		expect((await query("a")).details.status).toBe("completed");
+		expect((await query("a".repeat(255))).details.status).toBe("completed");
+		const invalid = await query("a".repeat(256));
+		expect(invalid.details.status).toBe("rejected");
+		expect(invalid.details.error).toContain(`user_location.${field} accepts at most 255 characters`);
+	}
+	const badZone = await runSearchQuery(
+		{ query: "Bun", user_location: { type: "approximate", timezone: "A".repeat(63) } },
+		undefined,
+		ctx,
+	);
+	expect(badZone.details.status).toBe("rejected");
+	expect(badZone.details.error).toContain("IANA timezone");
+	expect(requests).toBe(4);
 });

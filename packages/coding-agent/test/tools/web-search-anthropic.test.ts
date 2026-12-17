@@ -195,7 +195,7 @@ describe("searchAnthropic headers", () => {
 		expect((body?.tools as any[])?.[0]?.allowed_domains).toEqual(["example.com"]);
 	});
 
-	it("merges site: operator domains with explicit allowed_domains", async () => {
+	it("preserves the literal site operator with explicit allowed_domains", async () => {
 		process.env.ANTHROPIC_SEARCH_API_KEY = "sk-ant-api-test";
 		using _hook = mockFetch(makeAnthropicResponse());
 
@@ -205,7 +205,10 @@ describe("searchAnthropic headers", () => {
 		});
 
 		const tools = capturedRequest?.body?.tools as any[];
-		expect(tools?.[0]?.allowed_domains).toEqual(["example.com", "docs.example.com"]);
+		expect(tools?.[0]?.allowed_domains).toEqual(["example.com"]);
+		expect(capturedRequest?.body?.messages).toEqual([
+			{ role: "user", content: "site:docs.example.com search terms" },
+		]);
 	});
 
 	it("deduplicates identical explicit allowed_domains and site: domain", async () => {

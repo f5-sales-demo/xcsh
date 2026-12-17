@@ -692,14 +692,14 @@
       "66cbd678"
     ],
     "packages/coding-agent/src/web/search/render.ts": [
-      "97952628",
-      "71a5a63a",
-      "b3c769bf",
-      "2a4afac4",
-      "8a5b688c",
-      "0fd13bad",
-      "f7838977",
-      "c60db620"
+      "2f5036cb",
+      "9fa01484",
+      "8b0bb1f7",
+      "ca680bdc",
+      "fe77287e",
+      "96b4d8cb",
+      "b4a28cc0",
+      "4569a1cd"
     ],
     "packages/tui/src/components/editor.ts": [
       "919b4003",
@@ -2587,49 +2587,49 @@
     },
     {
       "file": "packages/coding-agent/src/web/search/render.ts",
-      "line": 201,
+      "line": 222,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/web/search/render.ts",
-      "line": 203,
+      "line": 224,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/web/search/render.ts",
-      "line": 269,
+      "line": 293,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/web/search/render.ts",
-      "line": 271,
+      "line": 295,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/web/search/render.ts",
-      "line": 280,
+      "line": 304,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/web/search/render.ts",
-      "line": 311,
+      "line": 335,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/web/search/render.ts",
-      "line": 430,
+      "line": 454,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/web/search/render.ts",
-      "line": 436,
+      "line": 460,
       "sink": "truncateToWidth",
       "entry": "coding-agent-previews"
     },

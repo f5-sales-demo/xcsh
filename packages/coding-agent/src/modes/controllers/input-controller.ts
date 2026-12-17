@@ -25,6 +25,7 @@ import { executeBuiltinSlashCommand, warnRetiredSlashCommand } from "../../slash
 import { isRetiredSlashCommandName } from "../../slash-commands/retired-commands";
 import { runSignatureCommand } from "../../slash-commands/signatures";
 import { resolveReadPath, resolveToCwd } from "../../tools/path-utils";
+import { WAF_SIGNATURE_TOOL_NAME } from "../../tools/waf-signatures";
 import { readImageFromClipboard } from "../../utils/clipboard";
 import { getEditorCommand, openInEditor } from "../../utils/external-editor";
 import { ensureSupportedImageInput, loadImageInput } from "../../utils/image-loading";
@@ -394,7 +395,7 @@ export class InputController {
 				if (!text && !inputImages?.length) return;
 				const signatureRequest =
 					!inputImages?.length && !this.ctx.session.isStreaming && parseSignatureIntent(text);
-				if (signatureRequest) {
+				if (signatureRequest && this.ctx.session.getActiveToolNames().includes(WAF_SIGNATURE_TOOL_NAME)) {
 					await runSignatureCommand(this.ctx, text, signatureRequest, historyCwd);
 					return;
 				}

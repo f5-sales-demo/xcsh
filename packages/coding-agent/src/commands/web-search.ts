@@ -29,6 +29,8 @@ export default class Search extends Command {
 		"allow-domain": Flags.string({ description: "Allow search results from a domain", multiple: true }),
 		"block-domain": Flags.string({ description: "Block search results from a domain", multiple: true }),
 		"max-uses": Flags.string({ description: "Maximum hosted search tool actions" }),
+		"max-output-tokens": Flags.integer({ description: "Maximum provider output tokens" }),
+		temperature: Flags.string({ description: "Sampling temperature on compatible search models" }),
 		"location-city": Flags.string({ description: "Approximate search city" }),
 		"location-region": Flags.string({ description: "Approximate search region" }),
 		"location-country": Flags.string({ description: "Approximate search country (ISO alpha-2)" }),
@@ -78,6 +80,9 @@ export default class Search extends Command {
 			recency: flags.recency as SearchCommandArgs["recency"],
 			limit: flags.limit,
 			maxUses: flags["max-uses"] === undefined ? undefined : Number(flags["max-uses"]),
+			maxOutputTokens: flags["max-output-tokens"],
+			temperature:
+				flags.temperature === undefined ? undefined : flags.temperature.trim() ? Number(flags.temperature) : NaN,
 			allowedDomains: flags["allow-domain"],
 			blockedDomains: flags["block-domain"],
 			locationCity: flags["location-city"],

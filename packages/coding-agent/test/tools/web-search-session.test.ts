@@ -78,6 +78,31 @@ function response(overrides: Record<string, unknown> = {}) {
 afterEach(() => vi.restoreAllMocks());
 
 describe("session-aware web search", () => {
+	it("omits incidental invalid output and inactive image settings before validating a natural text search", async () => {
+		const ctx = session();
+		const manager = {
+			getBranch: () => [
+				{ id: "turn", type: "message", message: { role: "user", content: "Give me two official sources." } },
+			],
+		};
+		(ctx as any).getSessionManager = () => manager;
+		let body: any;
+		using _hook = hookFetch((_url, init) => {
+			body = JSON.parse(String(init?.body));
+			return Response.json(response());
+		});
+		const result = await new SearchTool(ctx).execute("search", {
+			query: "Bun releases",
+			limit: 2,
+			allowed_domains: ["bun.sh"],
+			max_tokens: 0,
+			image_settings: { max_results: 0, caption: false },
+		});
+		expect(body.max_output_tokens).toBeUndefined();
+		expect(body.tools[0].image_settings).toBeUndefined();
+		expect(body.tools[0].filters.allowed_domains).toEqual(["bun.sh"]);
+		expect(result.details?.sourceLimit).toBe(2);
+	});
 	for (const entry of ["built-in", "SDK custom"] as const) {
 		it(`advertises only supported OpenAI controls on the ${entry} tool after model changes`, () => {
 			const ctx = session();
@@ -877,3 +902,148 @@ for (const path of ["built-in", "SDK custom"] as const) {
 		});
 	}
 }
+
+it("rejects an oversized distinct Responses domain list before authentication or dispatch", async () => {
+	const ctx = session();
+	const lookups = vi.spyOn(ctx.modelRegistry!, "getApiKey");
+	let requests = 0;
+	using _hook = hookFetch(() => {
+		requests++;
+		return Response.json(response());
+	});
+	const domains = Array.from({ length: 101 }, (_, index) => `site${index}.example`);
+	const result = await runSearchQuery({ query: "test", allowed_domains: domains }, undefined, ctx);
+	expect(result.details.status).toBe("rejected");
+	expect(result.details.error).toContain("at most 100 distinct domains");
+	expect(requests).toBe(0);
+	expect(lookups).not.toHaveBeenCalled();
+	expect(
+		(
+			await runSearchQuery(
+				{ query: "test", allowed_domains: [...domains.slice(0, 100), "SITE0.EXAMPLE"] },
+				undefined,
+				ctx,
+			)
+		).isError,
+	).toBeUndefined();
+	expect(requests).toBe(1);
+});
+
+it("rejects scope-changing corrections and resets the rejection on the next user turn", async () => {
+	const ctx = session(model("anthropic", "anthropic-messages"));
+	let id = "turn-with-conflict";
+	const manager = {
+		getBranch: () => [{ id, type: "message", message: { role: "user", content: "Only Bun and exclude Wikipedia." } }],
+	};
+	(ctx as any).getSessionManager = () => manager;
+	const tool = new SearchTool(ctx);
+	let requests = 0;
+	using _hook = hookFetch(() => {
+		requests++;
+		return Response.json(response());
+	});
+	const allowed = { query: "Bun", allowed_domains: ["bun.sh"] };
+	await expect(tool.execute("first", { ...allowed, blocked_domains: ["wikipedia.org"] })).rejects.toThrow("either");
+	await expect(tool.execute("correction", allowed)).rejects.toThrow("changed the original search scope");
+	await expect(tool.execute("repeat", allowed)).rejects.toThrow("already rejected a correction");
+	expect(requests).toBe(0);
+	id = "next-user-turn";
+	(ctx as any).setModel(model());
+	expect((await tool.execute("next", allowed)).details?.status).toBe("completed");
+	expect(requests).toBe(1);
+});
+
+it("reports a completed text search as partial when requested images are missing", async () => {
+	using _hook = hookFetch(() => Response.json(response()));
+	const result = await runSearchQuery(
+		{ query: "Two pictures", search_content_types: ["image", "text"] },
+		undefined,
+		session(),
+	);
+	expect(result.details.status).toBe("partial");
+	expect(result.details.error).toContain("no structured image results");
+	expect(result.content[0].text).toContain("Partial results:");
+});
+
+it("reports throttling after one request and accepts the next valid search", async () => {
+	let requests = 0;
+	using _hook = hookFetch(() => {
+		requests++;
+		return requests === 1
+			? Response.json({ error: { message: "quota", code: "rate_limit" } }, { status: 429 })
+			: Response.json(response());
+	});
+	const ctx = session();
+	const result = await runSearchQuery({ query: "Bun" }, undefined, ctx);
+	expect(result.details.status).toBe("failed");
+	expect(result.details.error).toContain("rate limited (429)");
+	expect(requests).toBe(1);
+	expect((await runSearchQuery({ query: "Bun" }, undefined, ctx)).details.status).toBe("completed");
+	expect(requests).toBe(2);
+});
+
+it("does not dispatch a repeat of an upstream-invalid tool request in the same turn", async () => {
+	const ctx = session();
+	let id = "invalid-turn";
+	const manager = {
+		getBranch: () => [
+			{ id, type: "message", message: { role: "user", content: "Find Bun releases only on bun.sh." } },
+		],
+	};
+	(ctx as any).getSessionManager = () => manager;
+	const tool = new SearchTool(ctx);
+	let requests = 0;
+	using _hook = hookFetch(() => {
+		requests++;
+		return requests === 1
+			? Response.json({ error: { message: "invalid tool options", code: "invalid_request" } }, { status: 400 })
+			: Response.json(response());
+	});
+	const args = { query: "Bun releases", allowed_domains: ["bun.sh"] };
+	await expect(tool.execute("first", args)).rejects.toThrow("rejected the request");
+	await expect(tool.execute("repeat", args)).rejects.toThrow("already rejected these parameters");
+	expect(requests).toBe(1);
+	id = "later-turn";
+	expect((await tool.execute("later", args)).details?.status).toBe("completed");
+	expect(requests).toBe(2);
+});
+
+it("reports the explicit output cap when an incomplete Responses envelope omits its stop reason", async () => {
+	using _hook = hookFetch(() => Response.json(response({ status: "incomplete" })));
+	const result = await runSearchQuery({ query: "Bun", max_tokens: 1 }, undefined, session());
+	expect(result.details.status).toBe("partial");
+	expect(result.details.error).toContain("did not complete (incomplete)");
+	expect(result.details.error).toContain("Requested max_output_tokens=1");
+	expect(result.details.error).not.toContain("output token limit reached");
+});
+
+it("distinguishes multiple query strings from one completed Responses action", async () => {
+	using _hook = hookFetch(() => {
+		const payload = response();
+		payload.output[0].action!.queries = ["Bun release date", "Bun release notes", "Bun release status"];
+		return Response.json(payload);
+	});
+	const result = await runSearchQuery({ query: "Bun", max_uses: 1 }, undefined, session());
+	expect(result.details.status).toBe("completed");
+	expect(result.content[0].text).toContain("Completed provider search actions: 1");
+	expect(result.content[0].text).toContain("Search query strings: 3");
+});
+
+it("rejects an explicit budget below the effective LiteLLM Sol output floor", async () => {
+	const ctx = session({ ...model(), id: "gpt-6.2-sol" });
+	const tool = new SearchTool(ctx);
+	expect(tool.parameters.properties.max_tokens.description).toContain("At least 16 tokens");
+	const caps: number[] = [];
+	using _hook = hookFetch((_url, init) => {
+		caps.push(JSON.parse(String(init?.body)).max_output_tokens);
+		return Response.json(response());
+	});
+	const rejected = await runSearchQuery({ query: "Bun", max_tokens: 15 }, undefined, ctx);
+	expect(rejected.details.status).toBe("rejected");
+	expect(rejected.details.error).toContain("at least 16 output tokens");
+	expect(rejected.content[0].text).toContain("No provider search ran");
+	expect(caps).toEqual([]);
+	for (const max_tokens of [16, 17])
+		expect((await runSearchQuery({ query: "Bun", max_tokens }, undefined, ctx)).details.status).toBe("completed");
+	expect(caps).toEqual([16, 17]);
+});

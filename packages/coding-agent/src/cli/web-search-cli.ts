@@ -29,6 +29,8 @@ export interface SearchCommandArgs {
 	recency?: "day" | "week" | "month" | "year";
 	limit?: number;
 	maxUses?: number;
+	maxOutputTokens?: number;
+	temperature?: number;
 	allowedDomains?: string[];
 	blockedDomains?: string[];
 	locationCity?: string;
@@ -84,6 +86,10 @@ export function parseSearchArgs(args: string[]): SearchCommandArgs | undefined {
 			result.limit = Number(args[++i]);
 		} else if (arg === "--max-uses") {
 			result.maxUses = Number(args[++i]);
+		} else if (arg === "--max-output-tokens") {
+			result.maxOutputTokens = Number(args[++i]);
+		} else if (arg === "--temperature") {
+			result.temperature = Number(args[++i]);
 		} else if (arg === "--allow-domain") {
 			result.allowedDomains ??= [];
 			result.allowedDomains.push(args[++i]);
@@ -240,6 +246,19 @@ export async function runSearchCommand(cmd: SearchCommandArgs): Promise<void> {
 		process.exit(1);
 	}
 
+	for (const [flag, value] of [
+		["--location-city", cmd.locationCity],
+		["--location-region", cmd.locationRegion],
+		["--location-country", cmd.locationCountry],
+		["--location-timezone", cmd.locationTimezone],
+	] as const) {
+		if (value !== undefined && !value.trim()) {
+			process.stderr.write(`Error: ${flag} must be a non-empty string.\n`);
+			process.exitCode = 1;
+			return;
+		}
+	}
+
 	await initTheme();
 
 	const params: SearchQueryParams = {
@@ -250,6 +269,8 @@ export async function runSearchCommand(cmd: SearchCommandArgs): Promise<void> {
 		recency: cmd.recency,
 		limit: cmd.limit,
 		max_uses: cmd.maxUses,
+		max_tokens: cmd.maxOutputTokens,
+		temperature: cmd.temperature,
 		allowed_domains: cmd.allowedDomains,
 		blocked_domains: cmd.blockedDomains,
 		user_location: [cmd.locationCity, cmd.locationRegion, cmd.locationCountry, cmd.locationTimezone].some(
@@ -290,6 +311,7 @@ export async function runSearchCommand(cmd: SearchCommandArgs): Promise<void> {
 
 		if (
 			cmd.synthesize &&
+			!result.isError &&
 			result.details?.response &&
 			(result.details.response.sources.length > 0 || result.details.response.images?.length)
 		) {
@@ -338,6 +360,8 @@ ${chalk.bold("Options:")}
   --allow-domain <d>  Allow a result domain (repeatable)
   --block-domain <d>  Block a result domain (repeatable)
   --max-uses <n>      Hosted search tool-action cap
+  --max-output-tokens <n>  Provider output-token cap
+  --temperature <n>   Sampling temperature on compatible models
   --location-city/--location-region/--location-country/--location-timezone <value>
   --no-location-default  Suppress OpenAI's default approximate location
   --search-context-size <low|medium|high>

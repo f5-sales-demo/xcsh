@@ -28,6 +28,12 @@ export interface SearchExecution {
 	mode: Exclude<SearchMode, "disabled">;
 	hosted?: HostedSearchContext;
 }
+export interface SearchSelection {
+	provider: SearchProviderId;
+	mode: SearchExecution["mode"];
+	model?: Model;
+	thinking?: string;
+}
 export function searchAdapterForModel(model: Model): SearchProviderId {
 	if (isAbliterationRoute(model.provider)) return "abliteration";
 	if (model.api === "openai-codex-responses") return "codex";
@@ -48,7 +54,7 @@ export function getSearchSelection(
 	providerOverride?: SearchProviderId | "auto",
 	searchModelOverride?: string,
 	modeOverride?: SearchMode,
-): { provider: SearchProviderId; mode: SearchExecution["mode"]; model?: Model; thinking?: string } {
+): SearchSelection {
 	const settings = session?.settings;
 	const configuredMode = settings?.get("web_search.mode") ?? "live";
 	if (settings?.get("web_search.enabled") === false || configuredMode === "disabled" || modeOverride === "disabled")
@@ -98,12 +104,17 @@ export async function resolveSearchExecution(
 	searchModelOverride?: string,
 	modeOverride?: SearchMode,
 ): Promise<SearchExecution> {
-	const {
-		provider: adapter,
-		mode,
-		model: selectedModel,
-		thinking,
-	} = getSearchSelection(session, providerOverride, searchModelOverride, modeOverride);
+	return authenticateSearchSelection(
+		session,
+		getSearchSelection(session, providerOverride, searchModelOverride, modeOverride),
+	);
+}
+
+export async function authenticateSearchSelection(
+	session: SearchSessionContext | undefined,
+	selection: SearchSelection,
+): Promise<SearchExecution> {
+	const { provider: adapter, mode, model: selectedModel, thinking } = selection;
 	if (!selectedModel) return { provider: adapter, mode };
 	const registry = session?.modelRegistry;
 	if (!registry)

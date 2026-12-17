@@ -811,3 +811,14 @@ test("persist and restore a completed WAF report before the first assistant turn
 		await manager.close();
 	}
 });
+
+test("leaves source-directed public CVE requests to web search", () => {
+	expect(parseSignatureIntent("Find Log4Shell CVE-2021-44228 from Apache, CISA, and NVD sources.")).toBeUndefined();
+	expect(parseSignatureIntent(`Find ${cve} and cite official advisories.`)).toBeUndefined();
+	expect(parseSignatureIntent(`Search the web for ${cve}.`)).toBeUndefined();
+	expect(parseSignatureIntent(`Find WAF signatures for ${cve} and cite sources.`)).toMatchObject({ query: cve });
+	expect(
+		parseSignatureIntent(`Are our applications protected from ${cve} according to the configured WAF policy?`),
+	).toMatchObject({ query: cve, coverage: true });
+	expect(parseSignatureIntent(cve)).toMatchObject({ query: cve });
+});

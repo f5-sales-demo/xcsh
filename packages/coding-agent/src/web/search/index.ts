@@ -24,7 +24,13 @@ import webSearchDescription from "../../prompts/tools/web-search.md" with { type
 import type { ReadonlySessionManager } from "../../session/session-manager";
 import type { ToolSession } from "../../tools";
 import { formatAge } from "../../tools/render-utils";
-import { getSearchSelection, resolveSearchExecution, type SearchSessionContext } from "./context";
+import { effectiveMinimumOutputTokens, unsupportedSearchControls, validateSearchCapabilities } from "./capabilities";
+import {
+	authenticateSearchSelection,
+	getSearchSelection,
+	type SearchSelection,
+	type SearchSessionContext,
+} from "./context";
 import { parseWebSearchError } from "./errors";
 import {
 	normalizeUserLocation,
@@ -132,51 +138,28 @@ export const webSearchSchema = Type.Object({
 	),
 });
 
-const openAIWebSearchSchema = Type.Omit(webSearchSchema, [
-	"num_search_results",
-	"anthropic_tool_version",
-	"anthropic_dynamic_filtering",
-	"anthropic_response_inclusion",
-]);
-const openAIReasoningWebSearchSchema = Type.Omit(openAIWebSearchSchema, ["temperature"]);
-const openAINonReasoningWebSearchSchema = Type.Omit(openAIWebSearchSchema, ["return_token_budget"]);
-const anthropicWebSearchSchema = Type.Omit(webSearchSchema, [
-	"search_context_size",
-	"return_token_budget",
-	"search_content_types",
-	"image_settings",
-	"no_location_default",
-]);
-const genericWebSearchSchema = Type.Omit(webSearchSchema, [
-	"search_context_size",
-	"return_token_budget",
-	"search_content_types",
-	"image_settings",
-	"no_location_default",
-	"anthropic_tool_version",
-	"anthropic_dynamic_filtering",
-	"anthropic_response_inclusion",
-]);
-
-type SearchToolSchema =
-	| typeof webSearchSchema
-	| typeof openAIWebSearchSchema
-	| typeof openAIReasoningWebSearchSchema
-	| typeof openAINonReasoningWebSearchSchema
-	| typeof anthropicWebSearchSchema
-	| typeof genericWebSearchSchema;
+type SearchToolSchema = typeof webSearchSchema;
 
 function searchToolSchema(session: SearchSessionContext | undefined): SearchToolSchema {
+	let selection: SearchSelection;
 	try {
-		const selection = getSearchSelection(session);
-		if (selection.provider === "openai") {
-			return selection.model?.reasoning ? openAIReasoningWebSearchSchema : openAINonReasoningWebSearchSchema;
-		}
-		if (selection.provider === "anthropic") return anthropicWebSearchSchema;
+		selection = getSearchSelection(session);
 	} catch {
 		// The execution path reports unavailable or invalid search configuration.
+		return Type.Pick(webSearchSchema, ["query", "limit"]) as SearchToolSchema;
 	}
-	return genericWebSearchSchema;
+	const schema = Type.Omit(webSearchSchema, unsupportedSearchControls(selection, "tool")) as SearchToolSchema;
+	const minimum = effectiveMinimumOutputTokens(selection);
+	if (minimum !== undefined) {
+		schema.properties = {
+			...schema.properties,
+			max_tokens: {
+				...webSearchSchema.properties.max_tokens,
+				description: `Explicit provider output budget. At least ${minimum} tokens on this route.`,
+			},
+		};
+	}
+	return schema;
 }
 
 export type SearchToolParams = WebSearchInputParams;
@@ -198,7 +181,7 @@ function formatCount(label: string, count: number): string {
 }
 
 /** Format response for LLM consumption */
-function formatForLLM(response: SearchResponse): string {
+function formatForLLM(response: SearchResponse, sourceLimit?: number): string {
 	const parts: string[] = [];
 	if (response.parameterNotice) parts.push(response.parameterNotice);
 	if (response.dateGuidance) parts.push(formatDateGuidance(response.dateGuidance));
@@ -230,10 +213,13 @@ function formatForLLM(response: SearchResponse): string {
 		}
 	}
 
-	if (response.citations && response.citations.length > 0) {
+	const sourceUrls = new Set([...response.sources, ...(response.citations ?? [])].map(item => item.url));
+	const visibleUrls = new Set([...sourceUrls].slice(0, sourceLimit));
+	const citations = response.citations?.filter(citation => visibleUrls.has(citation.url));
+	if (citations?.length) {
 		parts.push("\n## Citations");
-		parts.push(formatCount("citation", response.citations.length));
-		for (const [i, citation] of response.citations.entries()) {
+		parts.push(formatCount("citation", citations.length));
+		for (const [i, citation] of citations.entries()) {
 			const title = citation.title || citation.url;
 			parts.push(`[${i + 1}] ${title}\n    ${citation.url}`);
 			if (citation.citedText) {
@@ -250,8 +236,13 @@ function formatForLLM(response: SearchResponse): string {
 		}
 	}
 
+	const actions = response.searchCallIds?.length ?? response.usage?.searchRequests;
+	if (actions !== undefined) parts.push(`Completed provider search actions: ${actions}`);
+
 	if (response.searchQueries && response.searchQueries.length > 0) {
-		parts.push(`Search queries: ${response.searchQueries.length}`);
+		parts.push(
+			`Search query strings: ${response.searchQueries.length} (one search action can submit multiple query strings)`,
+		);
 		for (const query of response.searchQueries.slice(0, 3)) {
 			parts.push(`- ${truncateText(query, 120)}`);
 		}
@@ -260,17 +251,22 @@ function formatForLLM(response: SearchResponse): string {
 	return parts.join("\n");
 }
 
-/** Use only the active branch's latest user request; never infer a budget from answer length. */
-function latestUserRequest(manager?: Pick<ReadonlySessionManager, "getBranch">): string | undefined {
+type SearchTurnManager = Pick<ReadonlySessionManager, "getBranch">;
+type SearchTurn = { id: string; text: string; manager: SearchTurnManager };
+type SearchRejection = { id: string; scope: string; request?: string; attemptedCorrection: boolean };
+const searchRejections = new WeakMap<SearchTurnManager, SearchRejection>();
+
+/** Read the active branch from newest to oldest without changing the returned entries. */
+function latestUserRequest(manager?: SearchTurnManager): SearchTurn | undefined {
 	if (!manager || typeof manager.getBranch !== "function") return undefined;
-	for (const entry of manager.getBranch().reverse()) {
-		if (entry.type !== "message" || entry.message.role !== "user") continue;
-		const content = entry.message.content;
-		return typeof content === "string"
+	const entry = manager.getBranch().findLast(entry => entry.type === "message" && entry.message.role === "user");
+	if (entry?.type !== "message" || entry.message.role !== "user") return undefined;
+	const content = entry.message.content;
+	const text =
+		typeof content === "string"
 			? content
 			: content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n");
-	}
-	return undefined;
+	return { id: entry.id, text, manager };
 }
 
 function userRequestedActionCap(request: string): boolean {
@@ -284,10 +280,38 @@ function userRequestedActionCap(request: string): boolean {
 function userRequestedOutputCap(request: string): boolean {
 	return (
 		/\bmax_(?:output_)?tokens\b/i.test(request) ||
-		/\b(?:cap|limit|budget|at most|no more than|under)\b[^.?!\n]{0,70}\b(?:output |answer |response )?tokens\b/i.test(
-			request,
-		)
+		/\b(?:cap|limit|budget|at most|no more than|under)\b[^.?!\n]{0,40}\boutput tokens\b/i.test(request) ||
+		(/\b(?:provider|search tool|backend)\b/i.test(request) && /\b(?:output |generation )?tokens?\b/i.test(request))
 	);
+}
+
+function searchScope(params: SearchQueryParams): string {
+	return JSON.stringify([
+		typeof params.query === "string" ? params.query.trim() : params.query,
+		params.provider,
+		params.mode,
+		params.searchModel,
+		params.recency,
+		params.limit,
+		params.max_uses,
+		params.max_tokens,
+		Array.isArray(params.allowed_domains) ? params.allowed_domains.toSorted() : params.allowed_domains,
+		Array.isArray(params.blocked_domains) ? params.blocked_domains.toSorted() : params.blocked_domains,
+		params.user_location,
+		params.no_location_default,
+		params.search_content_types,
+		params.image_settings?.max_results,
+		params.image_settings?.caption,
+		params.anthropic_tool_version,
+		params.anthropic_dynamic_filtering,
+		params.anthropic_response_inclusion,
+	]);
+}
+
+function normalizeDomains(domains?: string[]): string[] | undefined {
+	return domains?.length
+		? [...new Set(domains.map(domain => domain.trim().replace(/^[^/]+/, host => host.toLowerCase())))]
+		: undefined;
 }
 
 /** Execute web search using one session-selected adapter. */
@@ -296,163 +320,122 @@ async function executeSearch(
 	params: SearchQueryParams,
 	signal?: AbortSignal,
 	session?: SearchSessionContext,
-	userRequestText?: string,
+	turn?: SearchTurn,
 ): Promise<{ content: Array<{ type: "text"; text: string }>; details: SearchRenderDetails; isError?: boolean }> {
 	signal?.throwIfAborted();
-	// A text-only tool call is authoritative when a model also fills inactive image options.
-	// Keep the CLI validation strict, and disclose the ignored options to the model and user.
-	const inactiveImageSettings =
-		origin === "tool" &&
-		params.search_content_types?.length === 1 &&
-		params.search_content_types[0] === "text" &&
-		params.image_settings !== undefined;
 	const parameterNotices: string[] = [];
-	if (inactiveImageSettings) {
-		parameterNotices.push(
-			"Ignored image_settings for a text-only search. Include image in search_content_types to request images.",
-		);
-		params = { ...params, image_settings: undefined };
-	}
-	if (origin === "tool" && params.max_uses === 0) {
-		parameterNotices.push(
-			"Ignored max_uses=0; no provider action cap was applied. Use a positive cap when requested.",
-		);
-		params = { ...params, max_uses: undefined };
-	}
-	if (
-		origin === "tool" &&
-		params.max_uses !== undefined &&
-		params.max_uses > 0 &&
-		userRequestText !== undefined &&
-		!userRequestedActionCap(userRequestText)
-	) {
-		parameterNotices.push(
-			`Ignored model-supplied max_uses=${params.max_uses}; the user did not request a provider action cap.`,
-		);
-		params = { ...params, max_uses: undefined };
-	}
-	let parameterNotice = parameterNotices.join(" ") || undefined;
 	const explicitEmptyLocation =
+		origin === "query" &&
 		params.user_location?.type === "approximate" &&
 		Object.values(params.user_location).every(
 			value => value === "approximate" || value === null || value === "" || value === undefined,
 		);
 	params = { ...params, user_location: normalizeUserLocation(params.user_location) };
-	const validation = validateWebSearchParams(params);
-	let execution: Awaited<ReturnType<typeof resolveSearchExecution>> | undefined;
+	let selection: SearchSelection | undefined;
+	let execution: Awaited<ReturnType<typeof authenticateSearchSelection>> | undefined;
 	let searchStart: number | undefined;
+	let requestSignal: AbortSignal | undefined;
 	let dateGuidance: WebSearchRecency | undefined;
+	let validationComplete = false;
+	let request: string | undefined;
 	try {
-		if (!validation.valid) throw new Error(`web_search invalid parameter: ${validation.error}`);
-		execution = await resolveSearchExecution(session, params.provider, params.searchModel, params.mode);
-		const provider = getSearchProvider(execution.provider);
-		if (
-			provider.id === "openai" &&
-			origin === "tool" &&
-			params.max_tokens !== undefined &&
-			userRequestText !== undefined &&
-			!userRequestedOutputCap(userRequestText)
-		) {
-			parameterNotices.push(
-				`Ignored model-supplied max_tokens=${params.max_tokens}; the user did not request an output cap.`,
-			);
-			parameterNotice = parameterNotices.join(" ");
-			params = { ...params, max_tokens: undefined };
+		const previous = turn?.id ? searchRejections.get(turn.manager) : undefined;
+		const correcting = previous?.id === turn?.id ? previous : undefined;
+		if (correcting) {
+			if (correcting.attemptedCorrection)
+				throw new Error(
+					"Web search already rejected a correction this turn. Explain the limitation and wait for the user's direction.",
+				);
+			correcting.attemptedCorrection = true;
 		}
+		if (origin === "query") {
+			const validation = validateWebSearchParams(params);
+			if (!validation.valid) throw new Error(`web_search invalid parameter: ${validation.error}`);
+		}
+		selection = getSearchSelection(session, params.provider, params.searchModel, params.mode);
+		if (origin === "tool") {
+			const omit = (
+				field:
+					| "image_settings"
+					| "max_uses"
+					| "max_tokens"
+					| "num_search_results"
+					| "temperature"
+					| "return_token_budget",
+				reason: string,
+			) => {
+				parameterNotices.push(
+					`Ignored ${field}${typeof params[field] === "number" ? `=${params[field]}` : ""}; ${reason}`,
+				);
+				delete params[field];
+			};
+			if (params.image_settings !== undefined && !params.search_content_types?.includes("image"))
+				omit("image_settings", "image results were not selected.");
+			if (params.max_uses !== undefined && (turn ? !userRequestedActionCap(turn.text) : params.max_uses === 0)) {
+				if (params.max_uses > 0)
+					parameterNotices.push(
+						`Ignored model-supplied max_uses=${params.max_uses}; the user did not request a provider action cap.`,
+					);
+				else parameterNotices.push(`Ignored max_uses=${params.max_uses}; no provider action cap was applied.`);
+				delete params.max_uses;
+			}
+			if (params.max_tokens !== undefined && turn && !userRequestedOutputCap(turn.text)) {
+				parameterNotices.push(
+					`Ignored model-supplied max_tokens=${params.max_tokens}; the user did not request an output cap.`,
+				);
+				delete params.max_tokens;
+			}
+			const unsupported = unsupportedSearchControls(selection, origin);
+			if (params.num_search_results !== undefined && unsupported.includes("num_search_results"))
+				omit("num_search_results", "use limit for the number of displayed sources.");
+			if (
+				params.temperature !== undefined &&
+				unsupported.includes("temperature") &&
+				!/\btemperature\b/i.test(turn?.text ?? "")
+			)
+				omit("temperature", "the selected search model does not support it.");
+			if (params.return_token_budget === "default" && unsupported.includes("return_token_budget"))
+				omit("return_token_budget", "the selected search model uses its default budget.");
+		}
+		if (selection.provider === "anthropic") {
+			params.anthropic_tool_version ??= session?.settings?.get("web_search.anthropic.tool_version");
+			params.anthropic_dynamic_filtering ??= session?.settings?.get("web_search.anthropic.dynamic_filtering");
+			params.anthropic_response_inclusion ??= session?.settings?.get("web_search.anthropic.response_inclusion");
+		}
+		if (origin === "tool") {
+			const validation = validateWebSearchParams(params);
+			if (!validation.valid) throw new Error(`web_search invalid parameter: ${validation.error}`);
+		}
+		params.allowed_domains = normalizeDomains(params.allowed_domains);
+		params.blocked_domains = normalizeDomains(params.blocked_domains);
+		if (correcting && correcting.scope !== searchScope(params))
+			throw new Error(
+				"Web search correction changed the original search scope. Ask the user before changing the scope.",
+			);
+		validateSearchCapabilities(selection, params, origin);
+		if (turn?.id) {
+			request = JSON.stringify([
+				selection.provider,
+				selection.model?.id,
+				params.temperature,
+				params.search_context_size,
+				params.return_token_budget,
+				searchScope(params),
+			]);
+			if (correcting?.request === request)
+				throw new Error(
+					"Web search already rejected these parameters. Explain the limitation before trying a different search.",
+				);
+		}
+		validationComplete = true;
+		execution = await authenticateSearchSelection(session, selection);
+		const provider = getSearchProvider(execution.provider);
 		if (!execution.hosted && !(await provider.isAvailable(session)))
 			throw new SearchProviderError(
 				provider.id,
 				`${provider.label} is not configured. Configure this adapter or choose another explicitly.`,
 			);
 		dateGuidance = origin === "tool" && provider.id === "openai" ? params.recency : undefined;
-		const openAIOptions =
-			params.search_context_size !== undefined ||
-			params.return_token_budget !== undefined ||
-			params.search_content_types !== undefined ||
-			params.image_settings !== undefined ||
-			params.no_location_default === true ||
-			(provider.id === "openai" && explicitEmptyLocation);
-		const anthropicOptions =
-			params.anthropic_tool_version !== undefined ||
-			params.anthropic_dynamic_filtering !== undefined ||
-			params.anthropic_response_inclusion !== undefined;
-		if (execution.hosted) {
-			if (
-				provider.id !== "anthropic" &&
-				provider.id !== "abliteration" &&
-				provider.id !== "openai" &&
-				params.blocked_domains?.length
-			)
-				throw new SearchProviderError(
-					provider.id,
-					`${provider.label} does not support blocked_domains. Use allowed_domains or include constraints in the query.`,
-				);
-			if (params.recency !== undefined && dateGuidance === undefined)
-				throw new SearchProviderError(
-					provider.id,
-					`${provider.label} does not support the recency parameter. Include the desired dates in the literal query.`,
-				);
-			if (params.num_search_results !== undefined)
-				throw new SearchProviderError(
-					provider.id,
-					`${provider.label} does not support num_search_results. Use limit to control displayed sources.`,
-				);
-			if (provider.id === "anthropic" && params.allowed_domains?.length && params.blocked_domains?.length)
-				throw new SearchProviderError(
-					provider.id,
-					"Anthropic supports either allowed_domains or blocked_domains in one request.",
-				);
-			if (provider.id === "openai" && params.allowed_domains?.length && params.blocked_domains?.length)
-				throw new SearchProviderError(
-					provider.id,
-					"OpenAI supports either allowed_domains or blocked_domains in one request.",
-				);
-			if (provider.id !== "openai" && openAIOptions)
-				throw new SearchProviderError(
-					provider.id,
-					`${provider.label} does not support OpenAI image, context, token-budget or location-default controls.`,
-				);
-			if (provider.id !== "anthropic" && anthropicOptions)
-				throw new SearchProviderError(
-					provider.id,
-					`${provider.label} does not support Anthropic tool-version controls.`,
-				);
-			if (provider.id === "openai" && params.return_token_budget !== undefined && !execution.hosted.model.reasoning)
-				throw new SearchProviderError(
-					provider.id,
-					"return_token_budget requires an OpenAI reasoning search model.",
-				);
-			if (provider.id === "openai" && params.no_location_default && params.user_location)
-				throw new SearchProviderError(
-					provider.id,
-					"no_location_default cannot be combined with a populated user_location.",
-				);
-			if (
-				provider.id === "codex" &&
-				(params.max_uses !== undefined || params.max_tokens !== undefined || params.temperature !== undefined)
-			)
-				throw new SearchProviderError(
-					provider.id,
-					"Codex search does not support these domain/location/budget/output constraints. Remove unsupported fields; the selected provider will remain Codex.",
-				);
-			if (provider.id === "openai" && execution.hosted.model.reasoning && params.temperature !== undefined)
-				throw new SearchProviderError(
-					provider.id,
-					"The selected reasoning model does not support web search temperature.",
-				);
-		} else if (
-			params.allowed_domains?.length ||
-			params.blocked_domains?.length ||
-			params.user_location ||
-			params.max_uses !== undefined ||
-			openAIOptions ||
-			anthropicOptions
-		) {
-			throw new SearchProviderError(
-				provider.id,
-				`${provider.label} does not support these domain/location/budget constraints.`,
-			);
-		}
 		const systemPrompt = dateGuidance
 			? `${webSearchSystemPrompt.trimEnd()}\n\n${prompt.render(webSearchDateGuidance, {
 					period: dateGuidance,
@@ -460,7 +443,7 @@ async function executeSearch(
 				})}`
 			: webSearchSystemPrompt;
 		const timeout = AbortSignal.timeout(120000);
-		const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+		requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
 		searchStart = performance.now();
 		const response = await provider.search({
 			signal: requestSignal,
@@ -475,38 +458,54 @@ async function executeSearch(
 			blockedDomains: params.blocked_domains,
 			maxUses: params.max_uses,
 			userLocation: params.user_location as WebSearchUserLocation | undefined,
-			noLocationDefault: params.no_location_default || explicitEmptyLocation,
+			noLocationDefault: params.no_location_default || (provider.id === "openai" && explicitEmptyLocation),
 			searchContextSize: params.search_context_size,
 			returnTokenBudget: params.return_token_budget,
 			searchContentTypes: params.search_content_types,
 			imageSettings: params.image_settings,
-			anthropicToolVersion:
-				params.anthropic_tool_version ?? session?.settings?.get("web_search.anthropic.tool_version"),
-			anthropicDynamicFiltering:
-				params.anthropic_dynamic_filtering ?? session?.settings?.get("web_search.anthropic.dynamic_filtering"),
-			anthropicResponseInclusion:
-				params.anthropic_response_inclusion ?? session?.settings?.get("web_search.anthropic.response_inclusion"),
+			anthropicToolVersion: params.anthropic_tool_version,
+			anthropicDynamicFiltering: params.anthropic_dynamic_filtering,
+			anthropicResponseInclusion: params.anthropic_response_inclusion,
 			context: execution.hosted,
 			session,
 			mode: execution.mode,
 		});
 		requestSignal.throwIfAborted();
+		if (params.search_content_types?.includes("image") && !response.images?.length)
+			throw new SearchProviderError(
+				provider.id,
+				"Search returned no structured image results.",
+				undefined,
+				response,
+			);
+		if (correcting && turn && searchRejections.get(turn.manager) === correcting)
+			searchRejections.delete(turn.manager);
 		response.durationMs = performance.now() - searchStart;
 		response.mode = execution.mode;
-		if (parameterNotice) response.parameterNotice = parameterNotice;
+		if (parameterNotices.length) response.parameterNotice = parameterNotices.join(" ");
 		if (dateGuidance) response.dateGuidance = dateGuidance;
 		if (params.limit !== undefined) response.sources = response.sources.slice(0, params.limit);
 		if (params.image_settings?.max_results !== undefined && response.images)
 			response.images = response.images.slice(0, params.image_settings.max_results);
 		return {
-			content: [{ type: "text", text: formatForLLM(response) }],
-			details: { response, sourceLimit: params.limit },
+			content: [{ type: "text", text: formatForLLM(response, params.limit) }],
+			details: { response, sourceLimit: params.limit, status: "completed" },
 		};
 	} catch (error) {
-		if (signal?.aborted || (error instanceof Error && ["AbortError", "ToolAbortError"].includes(error.name)))
-			throw error;
-		const message =
-			error instanceof SearchProviderError
+		signal?.throwIfAborted();
+		const timedOut = requestSignal?.reason instanceof Error && requestSignal.reason.name === "TimeoutError";
+		if (!timedOut && error instanceof Error && ["AbortError", "ToolAbortError"].includes(error.name)) throw error;
+		const rejectedByProvider = error instanceof SearchProviderError && (error.status === 400 || error.status === 422);
+		if ((!validationComplete || rejectedByProvider) && turn?.id && searchRejections.get(turn.manager)?.id !== turn.id)
+			searchRejections.set(turn.manager, {
+				id: turn.id,
+				scope: searchScope(params),
+				request: rejectedByProvider ? request : undefined,
+				attemptedCorrection: false,
+			});
+		const message = timedOut
+			? "Web search timed out."
+			: error instanceof SearchProviderError
 				? parseWebSearchError(error).userMessage
 				: error instanceof Error
 					? error.message
@@ -514,28 +513,39 @@ async function executeSearch(
 		const response =
 			error instanceof SearchProviderError && error.partialResponse
 				? error.partialResponse
-				: { provider: execution?.provider ?? ("none" as const), sources: [] };
-		if (execution) {
-			response.mode = execution.mode;
-			response.model ??= execution.hosted?.model.id;
-			response.authMode ??= execution.hosted?.authMode;
+				: { provider: selection?.provider ?? ("none" as const), sources: [] };
+		if (selection) {
+			response.mode = selection.mode;
+			response.model ??= selection.model?.id;
+			response.authMode ??= execution?.hosted?.authMode;
 		}
 		if (searchStart !== undefined) response.durationMs = performance.now() - searchStart;
-		if (parameterNotice) response.parameterNotice = parameterNotice;
+		if (parameterNotices.length) response.parameterNotice = parameterNotices.join(" ");
 		if (params.limit !== undefined) response.sources = response.sources.slice(0, params.limit);
 		if (params.image_settings?.max_results !== undefined && response.images)
 			response.images = response.images.slice(0, params.image_settings.max_results);
 		const hasPartial = response.sources.length > 0 || Boolean(response.images?.length || response.citations?.length);
 		if (dateGuidance && hasPartial) response.dateGuidance = dateGuidance;
+		const status = hasPartial ? "partial" : searchStart === undefined ? "rejected" : "failed";
+		const evidence = hasPartial
+			? `\n\nPartial results:\n${formatForLLM(response, params.limit)}`
+			: status === "rejected"
+				? "\nThe search was rejected before dispatch. No provider search ran."
+				: "";
 		return {
 			content: [
 				{
 					type: "text",
-					text: `Error: ${message}${hasPartial ? `\n\nPartial results:\n${formatForLLM(response)}` : ""}`,
+					text: `Error: ${message}${evidence}`,
 				},
 			],
 			isError: true,
-			details: { response, error: message, sourceLimit: params.limit },
+			details: {
+				response,
+				error: message,
+				sourceLimit: params.limit,
+				status,
+			},
 		};
 	}
 }
