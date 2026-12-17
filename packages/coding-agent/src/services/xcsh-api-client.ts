@@ -103,6 +103,12 @@ export class XCSHApiClient {
 		throw new Error("Unsupported XC Assistant read path.");
 	}
 
+	/** Read a configuration endpoint selected from the pinned backup registry. */
+	readBackupConfiguration(path: string, signal: AbortSignal) {
+		if (!/^\/api\/(?:config|web|report)\//.test(path)) throw new Error("Unsupported backup read path.");
+		return this.#jsonOnce(path, "GET", undefined, signal, 16 * 1024 * 1024, this.#timeoutMs);
+	}
+
 	async #jsonOnce(
 		path: string,
 		method: "GET" | "POST",
@@ -110,7 +116,7 @@ export class XCSHApiClient {
 		signal: AbortSignal | undefined,
 		limit: number,
 		timeoutMs: number,
-	): Promise<{ status: number; body: unknown; invalidBody?: boolean }> {
+	): Promise<{ status: number; body: unknown; invalidBody?: boolean; retryAfter?: string }> {
 		const requestSignal = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]);
 		const url = `${this.#apiUrl}${path}`;
 		if (this.#delegatedTenant) assertDelegatedRequest(this.#apiUrl, url);
@@ -127,7 +133,7 @@ export class XCSHApiClient {
 		});
 		if (!response.ok) {
 			await response.body?.cancel().catch(() => {});
-			return { status: response.status, body: null };
+			return { status: response.status, body: null, retryAfter: response.headers.get("retry-after") ?? undefined };
 		}
 		const reader = response.body?.getReader();
 		if (!reader) return { status: response.status, body: null, invalidBody: true };

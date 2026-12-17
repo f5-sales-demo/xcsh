@@ -337,6 +337,209 @@
     },
     {
       "surface": {
+        "id": "/backup",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "command"
+      },
+      "status": "in-progress",
+      "adapter": "Native slash command with the shared backup service, interruptible loader, and report pager.",
+      "reviewPolicy": "Read-only tenant capture. Writes only to a new local bundle directory.",
+      "states": [
+        "help",
+        "preview",
+        "capturing",
+        "cancelled",
+        "complete",
+        "partial",
+        "verified",
+        "failure"
+      ],
+      "tests": [
+        "test/backup.test.ts",
+        "test/slash-command-tui-inventory.test.ts"
+      ],
+      "persistence": [
+        "Private bundle staging and atomic directory publication."
+      ],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Interactive signed-candidate acceptance remains pending."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/backup <arguments>",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "typed-arguments",
+        "parent": "/backup"
+      },
+      "status": "in-progress",
+      "adapter": "Native slash command with the shared backup service, interruptible loader, and report pager.",
+      "reviewPolicy": "Read-only tenant capture. Writes only to a new local bundle directory.",
+      "states": [
+        "help",
+        "preview",
+        "capturing",
+        "cancelled",
+        "complete",
+        "partial",
+        "verified",
+        "failure"
+      ],
+      "tests": [
+        "test/backup.test.ts",
+        "test/slash-command-tui-inventory.test.ts"
+      ],
+      "persistence": [
+        "Private bundle staging and atomic directory publication."
+      ],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Interactive signed-candidate acceptance remains pending."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/backup full",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "subcommand",
+        "parent": "/backup"
+      },
+      "status": "in-progress",
+      "adapter": "Native slash command with the shared backup service, interruptible loader, and report pager.",
+      "reviewPolicy": "Read-only tenant capture. Writes only to a new local bundle directory.",
+      "states": [
+        "help",
+        "preview",
+        "capturing",
+        "cancelled",
+        "complete",
+        "partial",
+        "verified",
+        "failure"
+      ],
+      "tests": [
+        "test/backup.test.ts",
+        "test/slash-command-tui-inventory.test.ts"
+      ],
+      "persistence": [
+        "Private bundle staging and atomic directory publication."
+      ],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Interactive signed-candidate acceptance remains pending."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/backup partial",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "subcommand",
+        "parent": "/backup"
+      },
+      "status": "in-progress",
+      "adapter": "Native slash command with the shared backup service, interruptible loader, and report pager.",
+      "reviewPolicy": "Read-only tenant capture. Writes only to a new local bundle directory.",
+      "states": [
+        "help",
+        "preview",
+        "capturing",
+        "cancelled",
+        "complete",
+        "partial",
+        "verified",
+        "failure"
+      ],
+      "tests": [
+        "test/backup.test.ts",
+        "test/slash-command-tui-inventory.test.ts"
+      ],
+      "persistence": [
+        "Private bundle staging and atomic directory publication."
+      ],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Interactive signed-candidate acceptance remains pending."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/backup resource",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "subcommand",
+        "parent": "/backup"
+      },
+      "status": "in-progress",
+      "adapter": "Native slash command with the shared backup service, interruptible loader, and report pager.",
+      "reviewPolicy": "Read-only tenant capture. Writes only to a new local bundle directory.",
+      "states": [
+        "help",
+        "preview",
+        "capturing",
+        "cancelled",
+        "complete",
+        "partial",
+        "verified",
+        "failure"
+      ],
+      "tests": [
+        "test/backup.test.ts",
+        "test/slash-command-tui-inventory.test.ts"
+      ],
+      "persistence": [
+        "Private bundle staging and atomic directory publication."
+      ],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Interactive signed-candidate acceptance remains pending."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/backup verify",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "subcommand",
+        "parent": "/backup"
+      },
+      "status": "in-progress",
+      "adapter": "Native slash command with the shared backup service, interruptible loader, and report pager.",
+      "reviewPolicy": "Read-only tenant capture. Writes only to a new local bundle directory.",
+      "states": [
+        "help",
+        "preview",
+        "capturing",
+        "cancelled",
+        "complete",
+        "partial",
+        "verified",
+        "failure"
+      ],
+      "tests": [
+        "test/backup.test.ts",
+        "test/slash-command-tui-inventory.test.ts"
+      ],
+      "persistence": [
+        "Private bundle staging and atomic directory publication."
+      ],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Interactive signed-candidate acceptance remains pending."
+      ]
+    },
+    {
+      "surface": {
         "id": "/branch",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "command"
@@ -7528,6 +7731,39 @@
         "Individually classified from current source SHA-256 32d2926c741fb5f67246e5e3eaa57d537192376d3abf501d860dd698bb8619e3.",
         "Ownership: tool-authority-boundary; domain: extensions; direct tests: 1.",
         "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/backup/request.ts",
+        "source": "packages/coding-agent/src/backup/request.ts",
+        "kind": "integration"
+      },
+      "status": "in-progress",
+      "adapter": "Native slash command with the shared backup service, interruptible loader, and report pager.",
+      "reviewPolicy": "Read-only tenant capture. Writes only to a new local bundle directory.",
+      "states": [
+        "help",
+        "preview",
+        "capturing",
+        "cancelled",
+        "complete",
+        "partial",
+        "verified",
+        "failure"
+      ],
+      "tests": [
+        "test/backup.test.ts",
+        "test/slash-command-tui-inventory.test.ts"
+      ],
+      "persistence": [
+        "Private bundle staging and atomic directory publication."
+      ],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Interactive signed-candidate acceptance remains pending."
       ]
     },
     {
@@ -15713,6 +15949,39 @@
         "Individually classified from current source SHA-256 5f1a900f8147c0b5480fc0c0a0b0292fd41dd7022eaa3b4acfb5c4e4660c048d.",
         "Ownership: runtime-lifecycle; domain: sessions; direct tests: 20.",
         "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/slash-commands/backup-command.ts",
+        "source": "packages/coding-agent/src/slash-commands/backup-command.ts",
+        "kind": "integration"
+      },
+      "status": "in-progress",
+      "adapter": "Native slash command with the shared backup service, interruptible loader, and report pager.",
+      "reviewPolicy": "Read-only tenant capture. Writes only to a new local bundle directory.",
+      "states": [
+        "help",
+        "preview",
+        "capturing",
+        "cancelled",
+        "complete",
+        "partial",
+        "verified",
+        "failure"
+      ],
+      "tests": [
+        "test/backup.test.ts",
+        "test/slash-command-tui-inventory.test.ts"
+      ],
+      "persistence": [
+        "Private bundle staging and atomic directory publication."
+      ],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Interactive signed-candidate acceptance remains pending."
       ]
     },
     {
