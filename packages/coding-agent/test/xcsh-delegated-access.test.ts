@@ -99,14 +99,9 @@ test("wizard saves one credential record and leaves managed tenant and namespace
 			: namespaceResponse(),
 	);
 	const wizard = openWizard();
-	await waitFor(() => wizard.screen().includes("Review connection"));
-	expect(wizard.screen()).toContain("Managed tenants are available");
-	expect(wizard.screen()).not.toContain(token);
-	expect(wizard.screen()).not.toContain(tenant.routeName);
-	wizard.send("\x1b[B", "\x1b[B", "\r");
 	await waitFor(() => wizard.complete.mock.calls.length === 1);
 	const [draft, activate] = wizard.complete.mock.calls[0]!;
-	expect(activate).toBe(false);
+	expect(activate).toBe(true);
 	expect(draft).toMatchObject({ apiUrl: origin, delegatedAccess: true });
 	const saved = { ...draft, name: selection.name };
 	await service.saveTarget(selection, saved, null, temp);
@@ -132,9 +127,6 @@ test.each([200, 403, 404])(
 				: namespaceResponse(),
 		);
 		const wizard = openWizard();
-		await waitFor(() => wizard.screen().includes("Review connection"));
-		expect(wizard.screen()).not.toContain("Managed tenants are available");
-		wizard.send("\x1b[B", "\x1b[B", "\r");
 		await waitFor(() => wizard.complete.mock.calls.length === 1);
 		expect(wizard.complete.mock.calls[0]?.[0].delegatedAccess).toBeUndefined();
 	},

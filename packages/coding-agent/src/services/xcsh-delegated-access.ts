@@ -147,8 +147,12 @@ export async function discoverManagedTenants(
 	}
 }
 
-export async function hasDiscoverableManagedTenants(apiUrl: string, apiToken: string): Promise<true | undefined> {
-	const page = await discoverManagedTenants(apiUrl, apiToken, "", undefined, AbortSignal.timeout(5000));
+export async function hasDiscoverableManagedTenants(
+	apiUrl: string,
+	apiToken: string,
+	signal: AbortSignal = AbortSignal.timeout(5000),
+): Promise<true | undefined> {
+	const page = await discoverManagedTenants(apiUrl, apiToken, "", undefined, signal);
 	if (page.kind === "error") throw new Error(page.message);
 	return page.kind === "available" && (page.tenants.length > 0 || page.next !== undefined) ? true : undefined;
 }

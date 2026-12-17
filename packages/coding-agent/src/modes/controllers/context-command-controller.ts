@@ -313,9 +313,18 @@ export class ContextCommandController {
 			const manager = this.#ctx.sessionManager;
 			const cwd = manager?.getCwd?.() ?? getProjectDir();
 			const service = await ContextService.getOrInit(undefined, cwd);
+			const oldTarget = service.activeTarget;
+			const oldStatus = service.getStatus();
+			const namespace =
+				target &&
+				oldTarget?.name === target.name &&
+				oldTarget.source === target.source &&
+				service.resolveTarget(target, cwd).apiUrl === oldStatus.activeContextUrl
+					? oldStatus.activeContextNamespace
+					: undefined;
 			const context = previous
 				? await service.activatePrevious(cwd)
-				: await service.activate(target!, undefined, cwd);
+				: await service.activate(target!, namespace ? { restore: { namespace } } : undefined, cwd);
 			const active = service.activeTarget;
 			if (active && manager?.isPersisted?.()) {
 				try {
@@ -604,6 +613,8 @@ export class ContextCommandController {
 		}
 		const context = service.resolveTarget(target, cwd);
 		const editTarget = target;
+		const active = service.activeTarget;
+		const applyEditedConnection = active?.name === target.name && active.source === target.source;
 		let savedDraft: string | undefined;
 		await this.#openDraft(
 			context,
@@ -619,6 +630,7 @@ export class ContextCommandController {
 				if (activate) await this.#activate(editTarget, false, false);
 				else this.#ctx.showStatus(`Saved ${contextProfileScope(draft)}`);
 			},
+			applyEditedConnection,
 		);
 	}
 
@@ -813,26 +825,24 @@ export class ContextCommandController {
 		initial: XCSHContext | undefined,
 		scope: string,
 		save: (draft: XCSHContext, activate: boolean) => Promise<void>,
+		activate = true,
 	): Promise<void> {
 		this.#draftActivated = false;
 		await this.#ctx
-			.showHookCustom<boolean>(
+			.showHookCustom<void>(
 				(ui, _theme, _keys, done) =>
 					new ContextAddWizard(
 						async (draft, activate) => {
 							await save(draft, activate);
 							this.#draftActivated = activate;
 							this.#invalidateIntegrations();
-							done(!activate);
+							done();
 						},
-						() => done(false),
+						() => done(),
 						() => ui.requestRender(),
-						{ initial, scope },
+						{ initial, scope, activate },
 					),
 			)
-			.then(savedOnly => {
-				if (savedOnly && !this.#pickerActive) void this.#picker();
-			})
 			.catch(error => this.#ctx.showError(error instanceof Error ? error.message : "Draft failed"));
 	}
 
@@ -853,8 +863,10 @@ export class ContextCommandController {
 			saved ??= fs.readFileSync(service.targetPath({ name: context.name, source: "global" }), "utf8");
 			if (fs.readFileSync(service.targetPath({ name: context.name, source: "global" }), "utf8") !== saved)
 				throw new Error("Saved context changed. Reopen the editor.");
-			if (shouldActivate) await this.#activate({ name: context.name, source: "global" }, false, false);
-			else this.#ctx.showStatus(`Saved ${contextProfileScope(context)}`);
+			if (shouldActivate) {
+				await this.#activate({ name: context.name, source: "global" }, false, false);
+				this.#ctx.showStatus(`Connected to ${contextProfileScope(context)}`);
+			}
 		});
 	}
 }

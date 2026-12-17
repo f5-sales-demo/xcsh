@@ -11,9 +11,6 @@ const BASE_STATE = {
 	url: "https://example-corp.console.ves.volterra.io",
 	token: "tok-abc-1234",
 	name: "5a185142-fe6a-4140-a3c8-f8ae3785d4c2",
-	namespace: "system",
-	username: "",
-	password: "",
 };
 
 describe("validateWizardUrl", () => {
@@ -89,35 +86,5 @@ describe("buildWizardContext", () => {
 		expect(ctx.defaultNamespace).toBe("default");
 		expect(ctx.env).toBeUndefined();
 		expect(ctx.sensitiveKeys).toBeUndefined();
-	});
-
-	it("stores username + console password as env and auto-marks the password sensitive", () => {
-		const ctx = buildWizardContext({
-			...BASE_STATE,
-			username: "console-user@example.com",
-			password: "s3cret-console-pass",
-		});
-		expect(ctx.env).toEqual({
-			XCSH_USERNAME: "console-user@example.com",
-			XCSH_CONSOLE_PASSWORD: "s3cret-console-pass",
-		});
-		expect(ctx.sensitiveKeys).toEqual(["XCSH_CONSOLE_PASSWORD"]);
-	});
-
-	it("stores username alone without marking anything sensitive", () => {
-		const ctx = buildWizardContext({ ...BASE_STATE, username: "console-user@example.com" });
-		expect(ctx.env).toEqual({ XCSH_USERNAME: "console-user@example.com" });
-		expect(ctx.sensitiveKeys).toBeUndefined();
-	});
-
-	it("stores password alone and marks it sensitive", () => {
-		const ctx = buildWizardContext({ ...BASE_STATE, password: "s3cret-console-pass" });
-		expect(ctx.env).toEqual({ XCSH_CONSOLE_PASSWORD: "s3cret-console-pass" });
-		expect(ctx.sensitiveKeys).toEqual(["XCSH_CONSOLE_PASSWORD"]);
-	});
-
-	it("preserves a password exactly (no trimming)", () => {
-		const ctx = buildWizardContext({ ...BASE_STATE, password: "  padded  " });
-		expect(ctx.env?.XCSH_CONSOLE_PASSWORD).toBe("  padded  ");
 	});
 });

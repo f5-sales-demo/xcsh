@@ -1,15 +1,9 @@
 import { Container, Input, Spacer, Text } from "@f5-sales-demo/pi-tui";
 import { newContextId, SAVED_CONNECTION_VERSION } from "@f5-sales-demo/pi-utils";
 import { normalizeXcshCredentialInput } from "@f5-sales-demo/pi-utils/xcsh-auth";
-import { contextProfileScope, type TokenValidationResult, type XCSHContext } from "../../services/xcsh-context";
+import type { TokenValidationResult, XCSHContext } from "../../services/xcsh-context";
 import { hasDiscoverableManagedTenants } from "../../services/xcsh-delegated-access";
-import {
-	isSensitiveEnvKey,
-	XCSH_API_TOKEN,
-	XCSH_API_URL,
-	XCSH_CONSOLE_PASSWORD,
-	XCSH_USERNAME,
-} from "../../services/xcsh-env";
+import { XCSH_API_TOKEN, XCSH_API_URL, type XCSH_CONSOLE_PASSWORD, type XCSH_USERNAME } from "../../services/xcsh-env";
 import { theme } from "../theme/theme";
 import { matchesAppInterrupt } from "../utils/keybinding-matchers";
 import {
@@ -89,29 +83,17 @@ export function validationFailureMessage(reason: TokenValidationResult["failureR
 	}
 }
 
-type WizardStep = "url" | "token" | "validating" | "username" | "password" | "confirm";
+type WizardStep = "url" | "token" | "validating" | "saving";
 
 interface WizardState {
 	url: string;
 	token: string;
 	name: string;
 	delegatedAccess?: true;
-	/** Web-console login username (optional) — stored as the XCSH_USERNAME env var. */
-	username: string;
-	/** Web-console login password (optional) — stored as the XCSH_CONSOLE_PASSWORD env var. */
-	password: string;
 }
 
-/**
- * Build the XCSHContext the wizard will persist from its collected state.
- *
- * The optional web-console credentials become generic env vars (XCSH_USERNAME /
- * XCSH_CONSOLE_PASSWORD); any secret-looking key (the password) is auto-marked
- * sensitive so it is masked in `/context show` and redacted on export. Exported
- * so the persistence shape is unit-testable without driving the TUI.
- */
 export function buildWizardContext(state: WizardState): XCSHContext {
-	const context: XCSHContext = {
+	return {
 		name: state.name,
 		apiUrl: state.url,
 		apiToken: state.token,
@@ -120,29 +102,19 @@ export function buildWizardContext(state: WizardState): XCSHContext {
 		defaultNamespace: "default",
 		version: SAVED_CONNECTION_VERSION,
 	};
-	const env: Record<string, string> = {};
-	if (state.username) env[XCSH_USERNAME] = state.username;
-	if (state.password) env[XCSH_CONSOLE_PASSWORD] = state.password;
-	if (Object.keys(env).length > 0) {
-		context.env = env;
-		const sensitiveKeys = Object.keys(env).filter(isSensitiveEnvKey);
-		if (sensitiveKeys.length > 0) context.sensitiveKeys = sensitiveKeys;
-	}
-	return context;
 }
 
 export class ContextAddWizard extends Container {
 	#currentStep: WizardStep = "url";
-	#state: WizardState = { url: "", token: "", name: newContextId(), username: "", password: "" };
+	#state: WizardState = { url: "", token: "", name: newContextId() };
 	#contentContainer: Container;
 	#inputField: Input | null = null;
 	#selectedIndex = 0;
 	#validationError: string | null = null;
 	#validationFailed = false;
-	#validationInFlight = false;
+	#validation?: AbortController;
 	#validationDetails: string | null = null;
 	#showDetails = false;
-	#drafts: Partial<Record<WizardStep, string>> = {};
 	#pageOffset = 0;
 	#pageCapacity = 1;
 	#bodyLength = 0;
@@ -152,6 +124,7 @@ export class ContextAddWizard extends Container {
 	#saveError = "";
 	#closed = false;
 	#initial?: XCSHContext;
+	#activate: boolean;
 	#scope = "Global saved configuration";
 	#onCancelCallback: () => void;
 	#onRenderCallback: () => void;
@@ -160,13 +133,14 @@ export class ContextAddWizard extends Container {
 		onComplete: (context: XCSHContext, activate: boolean) => void | Promise<void>,
 		onCancel: () => void,
 		onRender: () => void,
-		options?: { initial?: XCSHContext; scope?: string },
+		options?: { initial?: XCSHContext; scope?: string; activate?: boolean },
 	) {
 		super();
 		this.#onCompleteCallback = onComplete;
 		this.#onCancelCallback = onCancel;
 		this.#onRenderCallback = onRender;
 		this.#initial = options?.initial;
+		this.#activate = options?.activate ?? !this.#initial;
 		this.#scope = options?.scope ?? this.#scope;
 		if (this.#initial)
 			this.#state = {
@@ -174,8 +148,6 @@ export class ContextAddWizard extends Container {
 				token: this.#initial.apiToken,
 				name: this.#initial.name,
 				delegatedAccess: this.#initial.delegatedAccess,
-				username: this.#initial.env?.[XCSH_USERNAME] ?? "",
-				password: this.#initial.env?.[XCSH_CONSOLE_PASSWORD] ?? "",
 			};
 
 		this.#contentContainer = new Container();
@@ -197,25 +169,21 @@ export class ContextAddWizard extends Container {
 			this.#pageOffset = Math.max(0, Math.min(selected, body.length - this.#pageCapacity));
 		this.#pageOffset = Math.max(0, Math.min(this.#pageOffset, Math.max(0, body.length - this.#pageCapacity)));
 		const visibleBody = body.slice(this.#pageOffset, this.#pageOffset + this.#pageCapacity);
-		const pending = this.#saving || (this.#currentStep === "validating" && !this.#validationFailed);
-		const footer = pending
-			? []
-			: [
-					this.#inputField
-						? `${selectorKeys("confirm")}: continue`
-						: `${selectorKeys("up")}/${selectorKeys("down")}: navigate · ${selectorKeys("confirm")}: select`,
-					selectorCancelHint(this.#currentStep === "url" ? "cancel wizard" : "back"),
-				];
+		const footer = this.#saving ? [] : [selectorCancelHint("cancel setup")];
+		if (this.#inputField) {
+			const action = this.#currentStep === "url" ? "continue" : this.#activate ? "connect" : "save";
+			footer.unshift(`${selectorKeys("confirm")}: ${action}`);
+		} else if (this.#saveError) {
+			footer.unshift(`${selectorKeys("confirm")}: retry`);
+		} else if (this.#validationFailed) {
+			footer.unshift(`${selectorKeys("up")}/${selectorKeys("down")}: navigate · ${selectorKeys("confirm")}: select`);
+		}
 		if (!this.#saving && body.length > this.#pageCapacity)
 			footer.push(`${selectorKeys("pageUp")}/${selectorKeys("pageDown")}: wizard details`);
 		return selectorFrame(
 			width,
 			rows,
-			this.#currentStep === "confirm"
-				? "Review connection"
-				: this.#initial
-					? "Edit connection"
-					: "Create connection",
+			this.#initial ? "Edit connection" : "Create connection",
 			this.#scope,
 			[],
 			visibleBody,
@@ -245,14 +213,8 @@ export class ContextAddWizard extends Container {
 			case "validating":
 				this.#renderValidatingStep();
 				break;
-			case "username":
-				this.#renderUsernameStep();
-				break;
-			case "password":
-				this.#renderPasswordStep();
-				break;
-			case "confirm":
-				this.#renderConfirmStep();
+			case "saving":
+				if (this.#saving) this.#contentContainer.addChild(new Text("Saving connection…", 0, 0));
 				break;
 		}
 	}
@@ -262,13 +224,13 @@ export class ContextAddWizard extends Container {
 		if (hint) this.#contentContainer.addChild(new Text(hint, 0, 0));
 		this.#inputField = new Input();
 		this.#inputField.setMasked(masked);
-		prefill(this.#inputField, this.#drafts[this.#currentStep] ?? value);
+		prefill(this.#inputField, value);
 		this.#protectCredentialPaste();
 		this.#contentContainer.addChild(this.#inputField);
 	}
 
 	#protectCredentialPaste(): void {
-		if (this.#inputField && (this.#currentStep === "url" || this.#currentStep === "username")) {
+		if (this.#inputField && this.#currentStep === "url") {
 			const value = this.#inputField.getValue();
 			this.#inputField.setMasked(/(?:XCSH_(?:API_TOKEN|CONSOLE_PASSWORD)\s*=|:\/\/[^/\s]*@)/i.test(value));
 		}
@@ -305,29 +267,33 @@ export class ContextAddWizard extends Container {
 			this.#contentContainer.addChild(new Spacer(1));
 			return;
 		}
-		this.#contentContainer.addChild(new Text(theme.fg("contentAccent", "Checking credentials")));
+		this.#contentContainer.addChild(new Text(theme.fg("contentAccent", "Checking credentials and delegated access")));
 		this.#contentContainer.addChild(new Spacer(1));
 
-		if (!this.#validationInFlight) void this.#runValidation();
+		if (!this.#validation) void this.#runValidation();
 	}
 
 	async #runValidation(): Promise<void> {
-		if (this.#validationInFlight || this.#closed) return;
-		this.#validationInFlight = true;
+		if (this.#validation || this.#closed) return;
+		const validation = new AbortController();
+		this.#validation = validation;
 		try {
 			const { ContextService } = await import("../../services/xcsh-context");
 			const service = await ContextService.getOrInit();
 			const { url, token } = this.#state;
-			const result = await service.validateToken({ apiUrl: url, apiToken: token, timeoutMs: 5000 });
+			if (this.#closed) return;
+			const result = await service.validateToken({
+				apiUrl: url,
+				apiToken: token,
+				timeoutMs: 5000,
+				signal: validation.signal,
+			});
 			if (this.#closed) return;
 			if (result.status === "connected") {
-				const delegatedAccess = await hasDiscoverableManagedTenants(url, token);
+				const delegatedAccess = await hasDiscoverableManagedTenants(url, token, validation.signal);
 				if (this.#closed) return;
 				this.#state.delegatedAccess = delegatedAccess;
-				this.#currentStep = "confirm";
-				this.#selectedIndex = 0;
-				this.#renderStep();
-				this.#requestRender();
+				await this.#save();
 				return;
 			}
 			this.#validationFailed = true;
@@ -343,6 +309,7 @@ export class ContextAddWizard extends Container {
 			this.#renderStep();
 			this.#requestRender();
 		} catch (error) {
+			if (this.#closed) return;
 			this.#validationFailed = true;
 			this.#selectedIndex = 0;
 			this.#validationError = error instanceof Error ? error.message : "Validation request failed";
@@ -350,49 +317,8 @@ export class ContextAddWizard extends Container {
 			this.#renderStep();
 			this.#requestRender();
 		} finally {
-			this.#validationInFlight = false;
+			this.#validation = undefined;
 		}
-	}
-
-	#renderUsernameStep(): void {
-		this.#renderField("Console username", this.#state.username, "Leave blank to skip.");
-	}
-
-	#renderPasswordStep(): void {
-		this.#renderField("Console password", this.#state.password, "Leave blank to skip.", true);
-	}
-
-	#renderConfirmStep(): void {
-		if (this.#saving) {
-			this.#contentContainer.addChild(new Text("Saving profile…", 0, 0));
-			return;
-		}
-
-		// Summary table
-		this.#contentContainer.addChild(
-			new Text(`Profile: ${theme.fg("contentAccent", contextProfileScope(buildWizardContext(this.#state)))}`, 0, 0),
-		);
-		this.#contentContainer.addChild(new Text(`Operating tenant: ${this.#state.url}`, 0, 0));
-		if (this.#state.delegatedAccess) this.#contentContainer.addChild(new Text("Managed tenants are available", 0, 0));
-		const masked = "••••";
-		this.#contentContainer.addChild(new Text(`Token: ${masked}`, 0, 0));
-		if (this.#state.username) {
-			this.#contentContainer.addChild(new Text(`Username: ${this.#state.username}`, 0, 0));
-		}
-		if (this.#state.password) {
-			this.#contentContainer.addChild(new Text(`Console Password: ${"*".repeat(8)}`, 0, 0));
-		}
-		this.#contentContainer.addChild(new Spacer(1));
-
-		const options = ["Cancel", "Save and activate", "Save only", "Optional console credentials"];
-		for (let i = 0; i < options.length; i++) {
-			const isSelected = i === this.#selectedIndex;
-			const prefix = isSelected ? theme.fg("chromeAccent", `${theme.nav.cursor} `) : "  ";
-			const text = isSelected ? theme.fg("contentAccent", options[i]) : options[i];
-			this.#contentContainer.addChild(new Text(prefix + text, 0, 0));
-		}
-
-		this.#contentContainer.addChild(new Spacer(1));
 	}
 
 	handleInput(keyData: string): void {
@@ -408,25 +334,10 @@ export class ContextAddWizard extends Container {
 			return;
 		}
 
-		// Handle the configured selector Back binding.
 		if (matchesSelectorKey(keyData, "cancel")) {
-			if (this.#currentStep === "url") {
-				this.#closed = true;
-				this.#onCancelCallback();
-				return;
-			}
-			if (this.#currentStep === "validating" && !this.#validationFailed) {
-				return;
-			}
-			if (this.#currentStep === "validating" && this.#validationFailed) {
-				this.#validationFailed = false;
-				this.#validationError = null;
-				this.#currentStep = "url";
-				this.#renderStep();
-				this.#requestRender();
-				return;
-			}
-			this.#goBack();
+			this.#closed = true;
+			this.#validation?.abort();
+			this.#onCancelCallback();
 			return;
 		}
 
@@ -468,7 +379,6 @@ export class ContextAddWizard extends Container {
 		if (!this.#inputField) return;
 
 		const rawValue = this.#inputField.getValue();
-		delete this.#drafts[this.#currentStep];
 
 		switch (this.#currentStep) {
 			case "url": {
@@ -500,29 +410,6 @@ export class ContextAddWizard extends Container {
 				this.#validationError = null;
 				this.#state.token = normalizedToken || this.#state.token || this.#initial?.apiToken || "";
 				this.#currentStep = "validating";
-				this.#selectedIndex = 0;
-				break;
-			}
-			case "username": {
-				const username = normalizeWizardCredential(rawValue, XCSH_USERNAME);
-				if (username === null) {
-					this.#validationError = "Username must be a raw value or XCSH_USERNAME assignment";
-					this.#requestRender();
-					return;
-				}
-				this.#state.username = username;
-				this.#currentStep = "password";
-				break;
-			}
-			case "password": {
-				const password = normalizeWizardCredential(rawValue, XCSH_CONSOLE_PASSWORD);
-				if (password === null) {
-					this.#validationError = "Password must be a raw value or XCSH_CONSOLE_PASSWORD assignment";
-					this.#requestRender();
-					return;
-				}
-				this.#state.password = password;
-				this.#currentStep = "confirm";
 				this.#selectedIndex = 0;
 				break;
 			}
@@ -558,36 +445,22 @@ export class ContextAddWizard extends Container {
 				}
 				return;
 			}
-			case "confirm": {
-				if (this.#selectedIndex === 0) {
-					this.#closed = true;
-					this.#onCancelCallback();
-				} else if (this.#selectedIndex === 3) {
-					this.#currentStep = "username";
-					this.#renderStep();
-				} else void this.#save(this.#selectedIndex === 1);
+			case "saving":
+				void this.#save();
 				return;
-			}
 		}
 	}
 
-	async #save(activate: boolean): Promise<void> {
+	async #save(): Promise<void> {
 		if (this.#saving || this.#closed) return;
+		this.#currentStep = "saving";
 		this.#saving = true;
 		this.#saveError = "";
 		this.#renderStep();
 		this.#requestRender();
-		const draft = buildWizardContext(this.#state);
-		const next: XCSHContext = this.#initial
-			? {
-					...this.#initial,
-					...draft,
-					env: { ...this.#initial.env, ...draft.env },
-					sensitiveKeys: [...new Set([...(this.#initial.sensitiveKeys ?? []), ...(draft.sensitiveKeys ?? [])])],
-				}
-			: draft;
+		const next = { ...this.#initial, ...buildWizardContext(this.#state) };
 		try {
-			await this.#onCompleteCallback(next, activate);
+			await this.#onCompleteCallback(next, this.#activate);
 			this.#closed = true;
 		} catch (error) {
 			this.#saveError = error instanceof Error ? error.message : "Save failed; check file permissions and retry";
@@ -606,36 +479,6 @@ export class ContextAddWizard extends Container {
 	}
 
 	#getMaxIndexForCurrentStep(): number {
-		switch (this.#currentStep) {
-			case "validating":
-				return 3;
-			case "confirm":
-				return 3;
-			default:
-				return 0;
-		}
-	}
-
-	#goBack(): void {
-		if (this.#inputField) this.#drafts[this.#currentStep] = this.#inputField.getValue();
-		this.#validationError = null;
-		this.#selectedIndex = 0;
-
-		switch (this.#currentStep) {
-			case "token":
-				this.#currentStep = "url";
-				break;
-			case "username":
-				this.#currentStep = "confirm";
-				break;
-			case "password":
-				this.#currentStep = "username";
-				break;
-			case "confirm":
-				this.#currentStep = "token";
-				break;
-		}
-
-		this.#renderStep();
+		return this.#currentStep === "validating" ? 3 : 0;
 	}
 }
