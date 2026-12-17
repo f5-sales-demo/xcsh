@@ -287,6 +287,58 @@ test("adapter fields can show all values or a chosen preview without hiding cons
 	}
 });
 
+test("opt-in section dividers share the tool frame and resolve the adapter once per render", async () => {
+	const calls: Array<{ width?: number; expanded: boolean }> = [];
+	const c = await component({
+		presentation: {
+			result: (_result: unknown, options: { width?: number; expanded: boolean }) => {
+				calls.push({ width: options.width, expanded: options.expanded });
+				return {
+					expandedEvidence: "provided",
+					sections: [
+						{ kind: "fields", title: "First scope", titleStyle: "divider", values: { Count: 0 } },
+						{ kind: "list", title: "Local heading", items: ["fixture detail"] },
+						...(options.expanded
+							? [{ kind: "code", title: "Evidence", titleStyle: "divider", text: "expanded detail" }]
+							: []),
+					],
+				};
+			},
+		},
+	});
+	c.updateResult({ content: [{ type: "text", text: "fixture fallback" }] });
+	for (const preset of ["ascii", "unicode"] as const) {
+		await initTheme(false, preset);
+		for (const [width, expanded] of [
+			[44, false],
+			[108, true],
+			[44, true],
+			[75, false],
+		] as const) {
+			c.setExpanded(expanded);
+			const before = calls.length;
+			const lines = c.render(width);
+			expect(calls.slice(before)).toEqual([{ width: width - 3, expanded }]);
+			expect(lines.every(line => visibleWidth(line) === width)).toBe(true);
+			const { horizontal, topLeft, bottomLeft, teeRight, teeLeft, vertical } = theme.boxSharp;
+			const rows = plain(lines).split("\n");
+			const dividers = rows
+				.slice(1, -1)
+				.filter(row => row.startsWith(teeRight + horizontal) && row.endsWith(horizontal + teeLeft))
+				.map(row => row.trim().split(" ").slice(1, -1).join(" "));
+			expect(dividers).toEqual(expanded ? ["Arguments", "First scope", "Evidence"] : ["First scope"]);
+			expect(
+				rows.filter(row => row.startsWith(topLeft + horizontal) && row.includes("Fixture plugin")),
+			).toHaveLength(1);
+			expect(rows.at(-1)?.startsWith(bottomLeft + horizontal)).toBe(true);
+			expect(rows.find(row => row.includes("Local heading"))).toStartWith(`${vertical} `);
+			expect(rows.join("\n")).toContain("fixture detail");
+			expect(rows.join("\n")).not.toContain("fixture fallback");
+			expect(rows.some(row => row.includes("expanded detail"))).toBe(expanded);
+		}
+	}
+});
+
 test("provided expanded evidence appears once while shared Arguments remain", async () => {
 	const c = await component({
 		presentation: {

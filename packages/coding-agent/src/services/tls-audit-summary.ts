@@ -153,7 +153,7 @@ function summarizeLive(audit: LiveAudit, checks: TlsAuditReport["checks"]) {
 			`${unsampled} resolved address${unsampled === 1 ? "" : "es"} unsampled${limited ? " (sampling limit)" : ""}.`,
 		);
 	const target = /:\d+$/.test(audit.target) ? audit.target : `${audit.target}:443`;
-	const pqcHeadline =
+	const verdict =
 		pqc.hybrid && pqc.absent
 			? "Mixed hybrid PQC results"
 			: pqc.hybrid
@@ -165,19 +165,20 @@ function summarizeLive(audit: LiveAudit, checks: TlsAuditReport["checks"]) {
 				: pqc.absent
 					? "Hybrid PQC not observed"
 					: "Hybrid PQC unverified";
-	const lead: string[] = [];
+	const observations: string[] = [];
 	if (checks?.mtls && addresses.length) {
 		const outcomes = new Set(addresses.map(({ values }) => values.mTLS));
 		const [outcome] = outcomes;
-		lead.push(outcomes.size > 1 ? "Mixed anonymous-client outcomes" : `mTLS · ${outcome}`);
+		observations.push(outcomes.size > 1 ? "Mixed anonymous-client outcomes" : `mTLS · ${outcome}`);
 	}
 	if (checks?.headers && audit.addresses.some(({ certificate }) => certificate && certificateFailed(certificate)))
-		lead.push("Certificate validation failed");
-	lead.push(pqcHeadline);
-	if (pqc.unverified && (pqc.hybrid || pqc.absent)) lead.push("Partial PQC coverage");
+		observations.push("Certificate validation failed");
+	const pqcVerdict = pqc.unverified && (pqc.hybrid || pqc.absent) ? `${verdict} · Partial PQC coverage` : verdict;
 	return {
 		title: audit.scope,
-		headline: lead.join(" · "),
+		headline: [...observations, pqcVerdict].join(" · "),
+		pqcVerdict,
+		observations,
 		values: { Endpoint: target, Coverage: coverage },
 		addresses,
 		gaps,

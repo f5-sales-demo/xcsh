@@ -10,6 +10,7 @@ import {
 	wrapTextWithAnsi,
 } from "@f5-sales-demo/pi-tui";
 import { presentation } from "../../extensibility/presentation";
+import type { OutputBlockSection } from "../../tui/output-block";
 import { renderStructuredRow } from "../../tui/tree-list";
 import { getMarkdownTheme, getSymbolTheme, theme } from "../theme/theme";
 import { copyableCommand } from "./copyable-command";
@@ -56,16 +57,26 @@ export class PluginViewComponent implements Component {
 	) {}
 	invalidate(): void {}
 	render(width: number): string[] {
+		return this.renderSections(width).flatMap(section => section.lines);
+	}
+	renderSections(width: number, framed = false): OutputBlockSection[] {
 		const view = this.view(width);
 		if (!view || (!view.summary && !view.warnings?.length && !view.sections?.length))
-			return this.fallback?.render(width) ?? [];
-		const lines: string[] = [];
+			return [{ lines: this.fallback?.render(width) ?? [] }];
+		let lines: string[] = [];
+		const sections: OutputBlockSection[] = [{ lines }];
 		const wrapped = (text: string) => wrapTextWithAnsi(text, Math.max(1, width));
 		if (view.summary) lines.push(...wrapped(theme.fg("toolTitle", theme.bold(view.summary))));
 		for (const warning of view.warnings ?? []) lines.push(...wrapped(theme.fg("warning", warning)));
 		for (const section of view.sections ?? []) {
-			if (section.title && !(section.kind === "table" && section.layout === "spans"))
+			const divider =
+				framed && section.titleStyle === "divider" ? section.title?.replace(/\s+/g, " ").trim() : undefined;
+			if (divider) {
+				lines = [];
+				sections.push({ label: theme.fg("toolTitle", divider), lines });
+			} else if (section.title && !(section.kind === "table" && section.layout === "spans")) {
 				lines.push(...wrapped(theme.fg("dim", section.title)));
+			}
 			if (section.kind === "fields") {
 				const entries = Object.entries(section.values);
 				const shown =
@@ -118,7 +129,7 @@ export class PluginViewComponent implements Component {
 								values,
 								width,
 								tableTheme,
-								section.title ?? "",
+								divider ? "" : (section.title ?? ""),
 								section.spanRows ?? [],
 								alignment,
 								section.columns,
@@ -148,6 +159,6 @@ export class PluginViewComponent implements Component {
 				if (text !== section.text) lines.push(...wrapped(theme.fg("dim", "more content in expanded view")));
 			}
 		}
-		return lines;
+		return sections;
 	}
 }

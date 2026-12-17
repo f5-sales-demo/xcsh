@@ -3,7 +3,7 @@ import type { TlsAuditHandshake } from "@f5-sales-demo/pi-natives";
 import { ResourceClient } from "@f5-sales-demo/pi-resource-management";
 import { type TUI, visibleWidth } from "@f5-sales-demo/pi-tui";
 import { ToolExecutionComponent } from "../src/modes/components/tool-execution";
-import { initTheme } from "../src/modes/theme/theme";
+import { initTheme, theme } from "../src/modes/theme/theme";
 import {
 	auditListenerConfiguration,
 	auditOriginConfiguration,
@@ -274,7 +274,7 @@ test("renders complete saved audit decisions and technical expansion across F5 R
 			],
 			gaps: [],
 		},
-		configurationScope: { tenant: "fixture-tenant", namespaces: ["demo"], tenantWide: false },
+		configurationScope: { tenant: "example-tenant", namespaces: ["demo"], tenantWide: false },
 		configurationRequests: [{ path: "/api/config/namespaces/demo/http_loadbalancers/audit", status: 200 }],
 		upstreamTelemetry: {
 			scope: "XC to origin",
@@ -326,7 +326,7 @@ test("renders complete saved audit decisions and technical expansion across F5 R
 		"Review HSTS",
 		"Review client compatibility",
 		"Configured TLS policy",
-		"Tenant fixture-tenant",
+		"Tenant example-tenant",
 		"Namespace demo",
 		"Load balancer read: HTTP 200",
 		"High",
@@ -343,15 +343,36 @@ test("renders complete saved audit decisions and technical expansion across F5 R
 		"XC to origin",
 		"Correlated origin telemetry",
 	];
-	for (const appearance of ["dark", "light"] as const) {
-		await initTheme(false, "ascii", false, undefined, undefined, appearance);
+	for (const { appearance, preset } of [
+		{ appearance: "dark", preset: "ascii" },
+		{ appearance: "light", preset: "ascii" },
+		{ appearance: "dark", preset: "unicode" },
+		{ appearance: "light", preset: "unicode" },
+	] as const) {
+		await initTheme(false, preset, false, undefined, undefined, appearance);
+		const { horizontal, teeRight, teeLeft } = theme.boxSharp;
+		const dividerTitles = (rows: string[]) =>
+			rows
+				.slice(1, -1)
+				.map(Bun.stripANSI)
+				.filter(row => row.startsWith(teeRight + horizontal) && row.endsWith(horizontal + teeLeft))
+				.map(row => row.split(" ").slice(1, -1).join(" "));
+		const scopes = ["Client to listener", "XC configuration", "Direct origin", "XC to origin"];
 		const component = new ToolExecutionComponent("tls_audit", {}, {}, undefined, {
 			requestRender() {},
 		} as TUI);
 		component.updateResult({ content: [{ type: "text", text: "Audit" }], details: report });
-		for (const width of [44, 75, 108, 44]) {
+		for (const width of [44, 75, 108, 154, 44]) {
 			component.setExpanded(false);
 			const preview = component.render(width);
+			expect(dividerTitles(preview)).toEqual(scopes);
+			const previewRows = preview.map(Bun.stripANSI);
+			const listenerIndex = previewRows.findIndex(row => row.includes("Client to listener"));
+			expect(previewRows[listenerIndex + 1]).toContain("Result: Mixed hybrid PQC results");
+			expect(previewRows.filter(row => row.includes("Client to listener"))).toHaveLength(1);
+			const poolIndex = previewRows.findIndex(row => row.includes("Origin pools"));
+			expect(poolIndex).toBeGreaterThan(previewRows.findIndex(row => row.includes("XC configuration")));
+			expect(poolIndex).toBeLessThan(previewRows.findIndex(row => row.includes("Direct origin")));
 			expect(preview.every(line => visibleWidth(line) === width)).toBe(true);
 			const compact = Bun.stripANSI(preview.join("\n"))
 				.replace(/^[|│] ?|[|│]$/gm, "")
@@ -362,7 +383,10 @@ test("renders complete saved audit decisions and technical expansion across F5 R
 				/Ctrl\+O|more rows|Handshake matrix|OpenSSL|spec\.default_route_pools|fixture-schema|\/api\/config\//,
 			);
 			component.setExpanded(true);
-			const full = Bun.stripANSI(component.render(width).join("\n"));
+			const expanded = component.render(width);
+			expect(dividerTitles(expanded)).toEqual(["Arguments", ...scopes, "Technical evidence"]);
+			expect(expanded.every(line => visibleWidth(line) === width)).toBe(true);
+			const full = Bun.stripANSI(expanded.join("\n"));
 			for (const token of [
 				"Handshake matrix",
 				"116",
@@ -370,6 +394,9 @@ test("renders complete saved audit decisions and technical expansion across F5 R
 				"fixture-schema",
 				"References",
 				"Configuration requests",
+				"Served chain (wire order)",
+				"Trust path (leaf to anchor)",
+				"spec.default_route_pools",
 			])
 				expect(full).toContain(token);
 		}
@@ -382,6 +409,32 @@ test("renders complete saved audit decisions and technical expansion across F5 R
 		expect(configOnly).toContain("Configuration only");
 		expect(configOnly).toContain("XC configuration");
 		expect(configOnly).not.toMatch(/Client to listener|Direct origin/);
+		expect(dividerTitles(component.render(108))).toEqual(["XC configuration", "XC to origin"]);
+
+		const renderReport = (details: TlsAuditReport) => {
+			component.updateResult({ content: [{ type: "text", text: "Audit" }], details });
+			const rows = component.render(44);
+			return { dividers: dividerTitles(rows), text: Bun.stripANSI(rows.join("\n")) };
+		};
+		const direct = renderReport({
+			...report,
+			live: [report.live[1]!],
+			configuration: undefined,
+			upstreamTelemetry: undefined,
+		});
+		expect(direct.dividers).toEqual(["Direct origin"]);
+		expect(direct.text).toContain("Result: Hybrid PQC");
+		const unavailable = renderReport({ schemaVersion: 1, live: [], findings: [], references: [] });
+		expect(unavailable.dividers).toEqual([]);
+		expect(unavailable.text).toContain("TLS audit unavailable");
+		const selection = renderReport({
+			...report,
+			live: [],
+			clarification: "Which listener?",
+			upstreamTelemetry: undefined,
+		});
+		expect(selection.dividers).toEqual(["XC configuration"]);
+		expect(selection.text).toContain("Listener selection required");
 	}
 });
 
@@ -608,12 +661,14 @@ describe("human TLS target binding", () => {
 
 	test("accepts a repeated active namespace and requires evidence for any other namespace", () => {
 		const question = "Just tell me what TLS policy shop is configured to use.";
-		const args = { loadBalancer: "shop", namespace: "apps", activeNamespace: "apps" };
+		const args = { loadBalancer: "shop", namespace: "example-apps", activeNamespace: "example-apps" };
 		expect(clarifyTlsAuditTarget(question, [], args)).toBeUndefined();
-		expect(clarifyTlsAuditTarget(question, [], { ...args, namespace: "other" })).toContain("Which XC load balancer");
-		expect(clarifyTlsAuditTarget("Check shop in namespace other.", [], args)).toContain("namespace");
+		expect(clarifyTlsAuditTarget(question, [], { ...args, namespace: "example-other" })).toContain(
+			"Which XC load balancer",
+		);
+		expect(clarifyTlsAuditTarget("Check shop in namespace example-other.", [], args)).toContain("namespace");
 		const manager = SessionManager.inMemory();
-		record(manager, "I’m looking at shop in namespace other.");
+		record(manager, "I’m looking at shop in namespace example-other.");
 		expect(clarifyTlsAuditTarget("Is my load balancer PQC enabled?", manager.getBranch(), args)).toContain(
 			"namespace",
 		);
@@ -625,12 +680,15 @@ describe("human TLS target binding", () => {
 			settings: {
 				get(key: string) {
 					if (key === "xcsh.contextAuthority") return "context";
-					if (key === "bash.environment") return { XCSH_NAMESPACE: "apps" };
+					if (key === "bash.environment") return { XCSH_NAMESPACE: "example-apps" };
 				},
 			},
 			getActiveHumanQuestion: () => "Just tell me what TLS policy shop is configured to use.",
 		} as unknown as ToolSession;
-		const result = await new TlsAuditTool(session).execute("audit", { loadBalancer: "shop", namespace: "apps" });
+		const result = await new TlsAuditTool(session).execute("audit", {
+			loadBalancer: "shop",
+			namespace: "example-apps",
+		});
 		expect(result.details?.clarification).toBeUndefined();
 		expect(result.details?.configuration).toMatchObject({ target: "shop", coverage: "unavailable" });
 		expect(result.details?.live).toEqual([]);
@@ -638,10 +696,10 @@ describe("human TLS target binding", () => {
 
 	test("does not use a repeated active namespace to bypass context-change confirmation", () => {
 		const manager = SessionManager.inMemory();
-		manager.appendContextChange("first", "tenant-a", "apps");
-		record(manager, "I’m looking at shop in apps.");
-		manager.appendContextChange("second", "tenant-a", "next");
-		const args = { loadBalancer: "shop", namespace: "next", activeNamespace: "next" };
+		manager.appendContextChange("first", "example-tenant", "example-apps");
+		record(manager, "I’m looking at shop in example-apps.");
+		manager.appendContextChange("second", "example-tenant", "example-next");
+		const args = { loadBalancer: "shop", namespace: "example-next", activeNamespace: "example-next" };
 		expect(clarifyTlsAuditTarget("Check that same load balancer again.", manager.getBranch(), args)).toContain(
 			"current XC context",
 		);
@@ -666,16 +724,16 @@ describe("human TLS target binding", () => {
 
 	test("uses a single user-named load balancer from the active branch until its XC context changes", () => {
 		const manager = SessionManager.inMemory();
-		manager.appendContextChange("lab", "tenant-a", "apps");
-		const binding = record(manager, "I'm looking at shop in apps.");
+		manager.appendContextChange("lab", "example-tenant", "example-apps");
+		const binding = record(manager, "I'm looking at shop in example-apps.");
 		record(manager, "Is my load balancer PQC enabled?");
-		const args = { loadBalancer: "shop", namespace: "apps" };
+		const args = { loadBalancer: "shop", namespace: "example-apps" };
 		expect(clarifyTlsAuditTarget("Is my load balancer PQC enabled?", manager.getBranch(), args)).toBeUndefined();
-		manager.appendContextChange("lab-new", "tenant-a", "next");
+		manager.appendContextChange("lab-new", "example-tenant", "example-next");
 		expect(clarifyTlsAuditTarget("Check that same load balancer again.", manager.getBranch(), args)).toContain(
 			"current XC context",
 		);
-		expect(clarifyTlsAuditTarget("Check shop in apps.", manager.getBranch(), args)).toBeUndefined();
+		expect(clarifyTlsAuditTarget("Check shop in example-apps.", manager.getBranch(), args)).toBeUndefined();
 		manager.branch(binding);
 		expect(clarifyTlsAuditTarget("Is my load balancer PQC enabled?", manager.getBranch(), args)).toBeUndefined();
 	});

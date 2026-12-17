@@ -26,6 +26,9 @@ A view contains a summary, warnings, and sections:
 - `markdown`: Markdown text, rendered by xcsh.
 - `code`: literal text and an optional language.
 
+A titled section can set `titleStyle: "divider"` to join the borders of the tool result frame.
+The divider begins a group that includes following sections up to the next divider.
+
 Explicit component renderers take precedence, followed by the descriptor and the themed fallback.
 An absent, empty or failed renderer retains readable output. Callbacks receive copied data;
 presentation does not change execution, model-facing content or stored results.

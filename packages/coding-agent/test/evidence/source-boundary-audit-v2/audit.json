@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "3c41d6b642ff169b6dbb9aed57eeb745933c51cf",
-  "fingerprint": "33b53ecce5d905b58d16cf9db86477d7ecbd408431eaf189364c4907d4ff2add",
+  "revision": "2eb8fe45c4e501182b77a9479c52c4bce3a85b2c",
+  "fingerprint": "0cd5d865e06823aca4bb13e2f76fd3dfa96650cb31dde07d6e73a70b68cb9956",
   "counts": {
     "total": 262,
     "components": 113,
@@ -5798,7 +5798,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "settings",
-      "sha256": "216a06ce54571b42ac01ccb01e453a0584ddc2eb4338b01b1a9cb94dfd131829",
+      "sha256": "46d8e3839d2e46d8b9ede55af50938f03b0716ab4d9c787f1d8c8ee566253c34",
       "exports": [
         "PluginViewComponent",
         "dataSections",
@@ -7800,7 +7800,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "6443a3677eb9d50aa6b49d6523923d79849257736a9de3aaeb3ee4032047876a",
+      "sha256": "fe4e2f9e79efe5dc2b86345e955e774003e2f6ee67b47cd42b5fead946428c09",
       "exports": [
         "ToolExecutionComponent",
         "ToolExecutionHandle",
@@ -12035,6 +12035,7 @@
         "packages/coding-agent/test/plugin-extensions-discovery.test.ts",
         "packages/coding-agent/test/plugin-lifecycle-presentation.test.ts",
         "packages/coding-agent/test/plugin-link-cli.test.ts",
+        "packages/coding-agent/test/plugin-presentation.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
         "packages/coding-agent/test/prompt-action-autocomplete.test.ts",
         "packages/coding-agent/test/python-execution-outcome.test.ts",
@@ -13310,6 +13311,7 @@
         "packages/coding-agent/test/plugin-doctor-cli.test.ts",
         "packages/coding-agent/test/plugin-extensions-discovery.test.ts",
         "packages/coding-agent/test/plugin-link-cli.test.ts",
+        "packages/coding-agent/test/plugin-presentation.test.ts",
         "packages/coding-agent/test/plugin-settings-drafts.test.ts",
         "packages/coding-agent/test/presentation-package-export.test.ts",
         "packages/coding-agent/test/profile-builder.test.ts",
@@ -14329,11 +14331,12 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "8f107436e84a3423ab2b1d5bb2aa30d6fcbf0712d51aec1a2f0476962ad37863",
+      "sha256": "9ba70ab14472a5350aaf150dae3cd2c41f33402d35cede3a417d9b0d15d9e8e6",
       "exports": [
         "CachedOutputBlock",
         "F5_TOOL_BORDER_COLOR",
         "OutputBlockOptions",
+        "OutputBlockSection",
         "renderOutputBlock"
       ],
       "interactionSignals": [
@@ -15506,6 +15509,7 @@
         "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/streaming-edit-abort.test.ts",
         "packages/coding-agent/test/system-prompt-workspace-boundary.test.ts",
+        "packages/coding-agent/test/tls-audit.test.ts",
         "packages/coding-agent/test/tool-result-errors.test.ts",
         "packages/coding-agent/test/tools/bash-skill-urls.test.ts",
         "packages/coding-agent/test/tools/inspect-image.test.ts",

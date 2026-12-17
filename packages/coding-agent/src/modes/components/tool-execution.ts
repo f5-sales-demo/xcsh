@@ -11,6 +11,7 @@ import {
 	Spacer,
 	Text,
 	type TUI,
+	visibleWidth,
 } from "@f5-sales-demo/pi-tui";
 import { getProjectDir, logger } from "@f5-sales-demo/pi-utils";
 import { computeEditDiff, computeHashlineDiff, computePatchDiff, type DiffError, type DiffResult } from "../../edit";
@@ -29,7 +30,7 @@ import {
 	WAF_SIGNATURE_TOOL_NAME,
 	wafSignaturePresentation,
 } from "../../tools/waf-signatures";
-import { F5_TOOL_BORDER_COLOR, renderOutputBlock, renderStatusLine } from "../../tui";
+import { F5_TOOL_BORDER_COLOR, type OutputBlockSection, renderOutputBlock, renderStatusLine } from "../../tui";
 import { sanitizeWithImagePassthrough } from "../../utils/image-passthrough";
 import { AnswerRecapComponent } from "./answer-recap";
 import { renderDiff } from "./diff";
@@ -697,76 +698,66 @@ export class ToolExecutionComponent extends Container {
 	}
 
 	#resultView(): Component {
-		const result = this.#result!;
-		const adapter: { view?: PluginView } = {};
-		const providedEvidence = () => adapter.view?.expandedEvidence === "provided";
-		const hasHiddenDetails = () => adapter.view?.hasHiddenDetails;
-		const showExpandHint = () => adapter.view?.showExpandHint;
-		const fallbackView = new PluginViewComponent(
-			() => fallbackResultView(result),
-			this.#expanded,
-			Boolean(result.isError),
-		);
-		const fallback: Component = {
-			invalidate: () => fallbackView.invalidate(),
-			render: width => {
-				adapter.view = undefined;
-				return fallbackView.render(width);
-			},
-		};
-		const descriptor = this.#presentation;
-		const presented = descriptor?.result
-			? guardedComponent(
-					() =>
-						new PluginViewComponent(
-							width => {
-								const view = descriptor.result!(
-									structuredClone(result),
-									{
-										expanded: this.#expanded,
-										isPartial: this.#isPartial,
-										width,
-										spinnerFrame: this.#spinnerFrame,
-									},
-									structuredClone(this.#args),
-								);
-								adapter.view = usablePluginView(view) ? view : undefined;
-								return adapter.view;
-							},
-							this.#expanded,
-							Boolean(result.isError),
-							fallback,
-						),
-					fallback,
-				)
-			: fallback;
 		return {
-			invalidate: () => presented.invalidate(),
-			render: width => {
-				adapter.view = undefined;
-				const lines = presented.render(width);
-				const appendEvidence = !providedEvidence();
-				// Retain every source field, argument, error and advisory for transcript inspection.
-				if (descriptor?.result && this.#expanded && appendEvidence) {
-					lines.push(...fallback.render(width));
-				}
-				if (this.#expanded && result.details !== undefined && appendEvidence) {
-					lines.push(
-						...new PluginViewComponent(
-							() => ({ sections: dataSections(result.details, "Details") }),
-							true,
-						).render(width),
-					);
-				}
-				const hidden = hasHiddenDetails();
-				if (!this.#expanded && hidden !== false && showExpandHint() !== false) {
-					const action = "app.tools.expand";
-					const key = hidden && getKeybindings().getDefinition(action) ? editorKey(action) : "Ctrl+O";
-					if (key) lines.push(formatExpandHint(theme, false, true, `(${key} for details)`));
-				}
-				return lines;
-			},
+			invalidate() {},
+			render: width => this.#renderResultSections(width).flatMap(section => section.lines),
 		};
+	}
+
+	#renderResultSections(width: number, framed = false): OutputBlockSection[] {
+		const result = this.#result!;
+		const descriptor = this.#presentation;
+		const complete = Boolean(result.isError);
+		let view: PluginView | undefined;
+		let sections: OutputBlockSection[] | undefined;
+		if (descriptor?.result) {
+			try {
+				const candidate = descriptor.result(
+					structuredClone(result),
+					{
+						expanded: this.#expanded,
+						isPartial: this.#isPartial,
+						width,
+						spinnerFrame: this.#spinnerFrame,
+					},
+					structuredClone(this.#args),
+				);
+				if (usablePluginView(candidate)) {
+					const rendered = new PluginViewComponent(() => candidate, this.#expanded, complete).renderSections(
+						width,
+						framed,
+					);
+					if (rendered.some(section => section.lines.some(line => visibleWidth(sanitizeText(line).trim()) > 0))) {
+						view = candidate;
+						sections = rendered;
+					}
+				}
+			} catch {
+				/* Output must survive adapter and renderer failures. */
+			}
+		}
+		const fallback = () =>
+			new PluginViewComponent(() => fallbackResultView(result), this.#expanded, complete).render(width);
+		sections ??= [{ lines: fallback() }];
+		const lines = sections[sections.length - 1]!.lines;
+		// Retain every source field, argument, error and advisory for transcript inspection.
+		if (this.#expanded && view?.expandedEvidence !== "provided") {
+			if (view) lines.push(...fallback());
+			if (result.details !== undefined) {
+				lines.push(
+					...new PluginViewComponent(() => ({ sections: dataSections(result.details, "Details") }), true).render(
+						width,
+					),
+				);
+			}
+		}
+		const hidden = view?.hasHiddenDetails;
+		if (!this.#expanded && hidden !== false && view?.showExpandHint !== false) {
+			const action = "app.tools.expand";
+			const key = hidden && getKeybindings().getDefinition(action) ? editorKey(action) : "Ctrl+O";
+			if (key) lines.push(formatExpandHint(theme, false, true, `(${key} for details)`));
+		}
+		return sections;
 	}
 
 	/** Render tables at the frame's inner width so borders never wrap a preformatted row. */
@@ -776,11 +767,11 @@ export class ToolExecutionComponent extends Container {
 			!this.#result?.isError &&
 			hasSingleSignatureTable(this.#result?.details)
 		)
-			return this.#resultView().render(width);
+			return this.#renderResultSections(width).flatMap(section => section.lines);
 		const innerWidth = Math.max(1, width - 3);
 		const pending = !this.#result || this.#isPartial;
 		const isError = Boolean(this.#result?.isError);
-		const sections: Array<{ label?: string; lines: string[] }> = [];
+		const sections: OutputBlockSection[] = [];
 		if (
 			!this.#result ||
 			(this.#expanded && this.#args !== undefined && (this.#toolName !== WAF_SIGNATURE_TOOL_NAME || isError))
@@ -792,7 +783,7 @@ export class ToolExecutionComponent extends Container {
 			if (callLines.length)
 				sections.push({ label: this.#result ? theme.fg("toolTitle", "Arguments") : undefined, lines: callLines });
 		}
-		if (this.#result) sections.push({ lines: this.#resultView().render(innerWidth) });
+		if (this.#result) sections.push(...this.#renderResultSections(innerWidth, true));
 		return renderOutputBlock(
 			{
 				header: renderStatusLine(
