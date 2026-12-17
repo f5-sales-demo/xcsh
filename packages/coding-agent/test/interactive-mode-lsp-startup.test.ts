@@ -165,7 +165,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		await mode.init(StartupContextGuidance.create(service, cwd, {}));
 		const start = render();
 		const startupLines = start.split("\n");
-		const heading = startupLines.findIndex(line => line.includes("Default namespace"));
+		const heading = startupLines.findIndex(line => line.includes("Connection") && line.includes("API URL"));
 		expect(heading).toBeGreaterThan(0);
 		const tableLines = startupLines.slice(heading - 1, heading + 4);
 		expect(tableLines[3]).toContain("https://demo.example.test");
@@ -497,7 +497,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 				name: "demo",
 				apiUrl: "https://demo.example.test",
 				apiToken: "fixture",
-				defaultNamespace: "saved-team",
+				defaultNamespace: "default",
 			});
 			await service.activate({ name: fixtureContextId("demo"), source: "global" }, undefined, cwd);
 			await mode.init(StartupContextGuidance.create(service, cwd, {}));
@@ -511,7 +511,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 				expect(view.match(/Run \/context to select a profile\./g)).toHaveLength(1);
 			} else {
 				expect(view).toContain("/context activate <selector>");
-				expect(view).toContain("saved-team");
+				expect(view).toContain("https://demo.example.test");
 				expect(view).not.toContain("is unavailable.");
 			}
 			mode.editor.handleInput("/help");

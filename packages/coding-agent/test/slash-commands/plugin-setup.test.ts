@@ -166,7 +166,9 @@ describe("/plugins setup", () => {
 		expect(children.at(-1)?.constructor.name).toBe("ContextAddWizard");
 		expect(setFocus).toHaveBeenCalledWith(children.at(-1));
 		(children.at(-1) as { handleInput(input: string): void }).handleInput("\x1b");
-		await expect(hookResult).resolves.toBe(false);
+		await expect(hookResult).resolves.toBeUndefined();
+		expect(ContextService.instance.inspectChoices(contextDirectory).choices).toHaveLength(0);
+		expect(ContextService.instance.getStatus().activeContextName).toBeNull();
 		expect(showError).not.toHaveBeenCalled();
 	});
 });

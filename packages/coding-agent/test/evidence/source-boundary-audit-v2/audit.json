@@ -1,12 +1,12 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "b96e46bd1ed32ebacee0cd99b4fb6baf032dca58",
-  "fingerprint": "e524ad2afd11ed3a63a008a48ff45597f1148ffc2ac24528b731e3c5bd4e00c4",
+  "revision": "bf892f5b1cb0ab1233efffa07696d91052c00c1e",
+  "fingerprint": "b779071e7acf3ed8833c0ba7642b6d60d13763e2504b16c939472d8e57ea7bcb",
   "counts": {
-    "total": 262,
-    "components": 113,
-    "integrations": 149
+    "total": 264,
+    "components": 114,
+    "integrations": 150
   },
   "audits": [
     {
@@ -790,6 +790,7 @@
         "packages/coding-agent/test/reviewed-action-dialog.test.ts",
         "packages/coding-agent/test/selector-contextual-bindings.test.ts",
         "packages/coding-agent/test/settings-chordtimeout.test.ts",
+        "packages/coding-agent/test/xcsh-context-renderer.test.ts",
         "packages/tui/test/cancellable-loader.test.ts",
         "packages/tui/test/editor.test.ts",
         "packages/tui/test/keybindings-chord.test.ts",
@@ -1242,6 +1243,7 @@
         "packages/coding-agent/test/hyperlink-settings-side-effects.test.ts",
         "packages/coding-agent/test/markdown-component-fidelity.test.ts",
         "packages/coding-agent/test/mermaid-renderer.test.ts",
+        "packages/coding-agent/test/modes/controllers/event-controller-completed-tools.test.ts",
         "packages/coding-agent/test/pending-glyph-sweep.test.ts",
         "packages/coding-agent/test/plugin-presentation.test.ts",
         "packages/coding-agent/test/registered-tool-renderer.test.ts",
@@ -2363,6 +2365,7 @@
         "packages/coding-agent/test/slash-commands/route.test.ts",
         "packages/coding-agent/test/slash-commands/session.test.ts",
         "packages/coding-agent/test/tools/xcsh-ai-assistant.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/tui/test/select-list.test.ts"
       ],
       "classification": "packages/coding-agent/src/extensibility/slash-commands.ts is individually classified as runtime-lifecycle in the extensions domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
@@ -2454,6 +2457,7 @@
         "packages/coding-agent/test/bash-executor.test.ts",
         "packages/coding-agent/test/bash-result-preview.test.ts",
         "packages/coding-agent/test/bench-routing-matrix.test.ts",
+        "packages/coding-agent/test/blindfold-certificate-routing.test.ts",
         "packages/coding-agent/test/blindfold-interchangeability.test.ts",
         "packages/coding-agent/test/blindfold-process.test.ts",
         "packages/coding-agent/test/blindfold-tool.test.ts",
@@ -3143,6 +3147,7 @@
         "packages/coding-agent/test/bash-execution-outcome.test.ts",
         "packages/coding-agent/test/bash-executor.test.ts",
         "packages/coding-agent/test/bash-result-preview.test.ts",
+        "packages/coding-agent/test/blindfold-certificate-routing.test.ts",
         "packages/coding-agent/test/blindfold-intent.test.ts",
         "packages/coding-agent/test/bordered-loader.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
@@ -3385,10 +3390,12 @@
         "packages/coding-agent/test/user-message.test.ts",
         "packages/coding-agent/test/visual-truncate.test.ts",
         "packages/coding-agent/test/waf-evidence.test.ts",
+        "packages/coding-agent/test/waf-research.test.ts",
         "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/xcsh-context-command.test.ts",
+        "packages/coding-agent/test/xcsh-context-renderer.test.ts",
         "packages/coding-agent/test/xcsh-delegated-access.test.ts",
         "packages/coding-agent/test/xcsh-status-segment.test.ts",
         "packages/coding-agent/test/xcsh-table.test.ts",
@@ -4026,11 +4033,12 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "connections",
-      "sha256": "118f5cf27eb827bda3e4fccd1e054efd3a188fa773138faa354b0fa9e0586846",
+      "sha256": "27d59aee735822664c4beef38fd480fbd160017ab784eb50fa1f9cf8635c6b79",
       "exports": [
         "ContextInput",
         "ContextMenu",
         "ContextPicker",
+        "ContextPickerChoice",
         "ContextPickerResult",
         "ContextPickerState",
         "contextActionsKey"
@@ -4969,7 +4977,8 @@
         "packages/coding-agent/test/remote-control/voice-diagnostics.test.ts",
         "packages/coding-agent/test/sanitize-error-message.test.ts",
         "packages/coding-agent/test/selector-contextual-bindings.test.ts",
-        "packages/coding-agent/test/tools/vim.test.ts"
+        "packages/coding-agent/test/tools/vim.test.ts",
+        "packages/tui/test/fullscreen-overlay.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/footer.ts is individually classified as read-only-renderer in the reports domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -5578,6 +5587,23 @@
       "classification": "packages/coding-agent/src/modes/components/login-prompt-input.ts is individually classified as read-only-renderer in the foundation domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
+      "source": "packages/coding-agent/src/modes/components/managed-tenant-picker.ts",
+      "kind": "component",
+      "ownership": "caller-owned-draft",
+      "domain": "core",
+      "sha256": "a5ecee92743126d1ee7eb3a8a61b34efc220ccc5aef7991808a539dc2bb5e940",
+      "exports": [
+        "ManagedTenantPicker"
+      ],
+      "interactionSignals": [
+        "render",
+        "keyboard-input"
+      ],
+      "persistenceSignals": [],
+      "testCandidates": [],
+      "classification": "packages/coding-agent/src/modes/components/managed-tenant-picker.ts is individually classified as caller-owned-draft in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
       "source": "packages/coding-agent/src/modes/components/media-message.ts",
       "kind": "component",
       "ownership": "read-only-renderer",
@@ -5703,7 +5729,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "0277af7a9f92a7555f607567987403e32790f0854d58555ff8468e3d7d62a327",
+      "sha256": "015c1ab0ddade564d42710875c145d0235dd1b59f8f2a8ffd67dcc90ca0f45ef",
       "exports": [
         "PlanReviewComponent",
         "getPlanReviewContext"
@@ -6471,6 +6497,7 @@
         "packages/coding-agent/test/modes/controllers/command-controller-open.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-reports.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
+        "packages/coding-agent/test/modes/controllers/event-controller-completed-tools.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-copy.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-oauth-login.test.ts",
         "packages/coding-agent/test/modes/print-mode-required-tool.test.ts",
@@ -6732,7 +6759,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "d04fc52050ad067347eb287739b6cb0e6450489565de3d0e73d65a1dd06d09d8",
+      "sha256": "c15e8dbd1e2090f49c9a00b526d5176eb462e75fd0e6039b91bf2a4e63daa583",
       "exports": [
         "RequestUserInputComponent"
       ],
@@ -6824,7 +6851,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "8c9adafcfcbc0259af41e45e888daed9adfa0d5ea306252d77ee51e1600a4e13",
+      "sha256": "1614784812489b87a3252d9554c4b0cf46e5e737776b7a148590154456fa0f40",
       "exports": [
         "ConnectionChoiceComponent",
         "ConnectionInputComponent",
@@ -7816,6 +7843,7 @@
         "packages/coding-agent/test/bash-result-preview.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
         "packages/coding-agent/test/marketplace-presentation.test.ts",
+        "packages/coding-agent/test/modes/controllers/event-controller-completed-tools.test.ts",
         "packages/coding-agent/test/pending-glyph-sweep.test.ts",
         "packages/coding-agent/test/plugin-presentation.test.ts",
         "packages/coding-agent/test/presentation-helpers.test.ts",
@@ -7825,7 +7853,8 @@
         "packages/coding-agent/test/tool-image-previews.test.ts",
         "packages/coding-agent/test/tools/read-path-identity.test.ts",
         "packages/coding-agent/test/tools/vim.test.ts",
-        "packages/coding-agent/test/waf-signatures.test.ts"
+        "packages/coding-agent/test/waf-signatures.test.ts",
+        "packages/coding-agent/test/xcsh-context-renderer.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/tool-execution.ts is individually classified as read-only-renderer in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -8130,7 +8159,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "connections",
-      "sha256": "aeee4a91064bdc541194621cfb03c925d6b8d979d3aeba2ee23290fe8853b28c",
+      "sha256": "939ed8bf7d250813cf6da044c47b9b71c2ca52dabc4e4512a0387587fc710566",
       "exports": [
         "ContextCommandController"
       ],
@@ -8266,7 +8295,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "29aa5733bbdc916df25ae7b23f47e0770869ebcfd96f6535d39c2eac48d7fc9d",
+      "sha256": "f0f23d5468bf5cd950472ff654dc591a4baef40b337f307d1a9bc39c6611f206",
       "exports": [
         "InputController"
       ],
@@ -8407,7 +8436,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "foundation",
-      "sha256": "16a214b1965501ba0ae152eb4d1941774e88741091e9c1d111eb757c28bbca26",
+      "sha256": "de7204ce622f3c487d1899619d53a86de092c74456322c2c74215cf3e1d2aa58",
       "exports": [
         "applyModelSelection",
         "prepareModelSelection"
@@ -8464,7 +8493,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "78ee6f60dd6b45d950c88fd4ec3b232e441bdfa283e8f5df9e3e6a10555b6013",
+      "sha256": "16a82c10e6c8566ac3e8b8fec11ebc0434e66207c21ee5be76ab13fd68df8116",
       "exports": [
         "SelectorController"
       ],
@@ -8929,7 +8958,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "cf9b4b7602dfaf2b5ace6043deb16e3cb885627bca56e66dc8bc518bc05c44f7",
+      "sha256": "e66a1d3f67ecb34daa841be24d295e19d3e708bb85455aa2f9b1efad93f2a3b2",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -9904,6 +9933,7 @@
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/xcsh-context-indicators.test.ts",
+        "packages/coding-agent/test/xcsh-context-renderer.test.ts",
         "packages/coding-agent/test/xcsh-delegated-access.test.ts",
         "packages/coding-agent/test/xcsh-table.test.ts",
         "packages/tui/test/code-presentation.test.ts",
@@ -9926,7 +9956,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "5f58be6a98337e5a7a0b74c9234a7d25ab793984b066bb2552630b7ff1494bd4",
+      "sha256": "0f7aecdffdd14d927c27b8e5245e055e3dbe8c790466eb746dbefb8fb4af3a4a",
       "exports": [
         "CompactionQueuedMessage",
         "InteractiveModeContext",
@@ -10298,6 +10328,7 @@
       ],
       "testCandidates": [
         "packages/coding-agent/test/interactive-mode-status.test.ts",
+        "packages/coding-agent/test/modes/controllers/event-controller-completed-tools.test.ts",
         "packages/coding-agent/test/modes/utils/ui-helpers-rebuild-spacing.test.ts",
         "packages/coding-agent/test/question-transcript.test.ts",
         "packages/coding-agent/test/read-group-outcome-aggregator.test.ts",
@@ -10310,7 +10341,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "21f059ca4b63eae16cf6a1f8162dfdb61656c02741bcebe19cf4f135ed3b4505",
+      "sha256": "9707d8fc043e8df405eac91d492cab35b79abe24688a0958b6aca4bd09da7265",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -10633,7 +10664,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "sessions",
-      "sha256": "5cf9279462f9727a3a9ce8b9aeb496e88d0f8e7fa2e4f4f77a303da15031fa05",
+      "sha256": "d1d584e348fe147c4df8bd3807d4de399927dd6bbf66b32d643cba0dd03213eb",
       "exports": [
         "AssistantCheckpointEntry",
         "AutomaticTitleState",
@@ -10762,6 +10793,7 @@
         "packages/coding-agent/test/modes/controllers/command-controller-new.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-rename.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
+        "packages/coding-agent/test/modes/controllers/event-controller-completed-tools.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-branch.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-copy.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-model-selection.test.ts",
@@ -10843,6 +10875,8 @@
         "packages/coding-agent/test/tools/web-search-hosted.test.ts",
         "packages/coding-agent/test/tools/web-search-session.test.ts",
         "packages/coding-agent/test/tools/xcsh-ai-assistant.test.ts",
+        "packages/coding-agent/test/waf-research.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/xcsh-connection.test.ts"
       ],
       "classification": "packages/coding-agent/src/session/session-manager.ts is individually classified as runtime-lifecycle in the sessions domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
@@ -10870,7 +10904,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "8f7477562eeddc0bd442415a5435854fcb099782d7781068bce3ecd736f456ea",
+      "sha256": "7d2f5031aeed6742ed697981e848c35fea9a82c2cd0593e20a98e70d30c569e8",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
@@ -11053,7 +11087,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "11bb019d78622f89a8675ac4623394386632dab930a23bbaf175d69b8c50f6d8",
+      "sha256": "2734271aebb5344d4b4a680a45c281b6f8577960888819d4c23b13e68d27f089",
       "exports": [
         "runSignatureCommand"
       ],
@@ -11100,6 +11134,7 @@
         "packages/coding-agent/test/bash-execution-outcome.test.ts",
         "packages/coding-agent/test/bash-executor.test.ts",
         "packages/coding-agent/test/bash-result-preview.test.ts",
+        "packages/coding-agent/test/blindfold-certificate-routing.test.ts",
         "packages/coding-agent/test/blindfold-intent.test.ts",
         "packages/coding-agent/test/bordered-loader.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
@@ -11342,10 +11377,12 @@
         "packages/coding-agent/test/user-message.test.ts",
         "packages/coding-agent/test/visual-truncate.test.ts",
         "packages/coding-agent/test/waf-evidence.test.ts",
+        "packages/coding-agent/test/waf-research.test.ts",
         "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/xcsh-context-command.test.ts",
+        "packages/coding-agent/test/xcsh-context-renderer.test.ts",
         "packages/coding-agent/test/xcsh-delegated-access.test.ts",
         "packages/coding-agent/test/xcsh-status-segment.test.ts",
         "packages/coding-agent/test/xcsh-table.test.ts",
@@ -11490,7 +11527,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "6fa26ff53b7da049f98bc1dc6a14aa46d91a77bf31c74880534e350ce58f8c1c",
+      "sha256": "3fd01de25b87d6c2e3927a58aadb7c0f294fa73cfa2a72b6be7a29c47ccd6437",
       "exports": [
         "BASH_DEFAULT_PREVIEW_LINES",
         "BashTool",
@@ -11524,6 +11561,7 @@
         "packages/coding-agent/test/bash-execution-sixel.test.ts",
         "packages/coding-agent/test/bash-executor.test.ts",
         "packages/coding-agent/test/bash-result-preview.test.ts",
+        "packages/coding-agent/test/blindfold-certificate-routing.test.ts",
         "packages/coding-agent/test/blindfold-native-guard.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
         "packages/coding-agent/test/browser/host-profiles.test.ts",
@@ -11811,6 +11849,7 @@
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
         "packages/coding-agent/test/marketplace/manager.test.ts",
         "packages/coding-agent/test/model-registry.test.ts",
+        "packages/coding-agent/test/model-selection-session.test.ts",
         "packages/coding-agent/test/model-selector-provider-tabs.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-reports.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
@@ -11921,6 +11960,7 @@
         "packages/coding-agent/test/bash-execution-outcome.test.ts",
         "packages/coding-agent/test/bench-instant-extension.test.ts",
         "packages/coding-agent/test/bench-routing-matrix.test.ts",
+        "packages/coding-agent/test/blindfold-certificate-routing.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
         "packages/coding-agent/test/browser/acquire-helpers.test.ts",
         "packages/coding-agent/test/browser/bridge-cert.test.ts",
@@ -12155,6 +12195,7 @@
         "packages/coding-agent/test/tools/web-search-session.test.ts",
         "packages/coding-agent/test/ttft-report.test.ts",
         "packages/coding-agent/test/tui-source-boundary-audit.test.ts",
+        "packages/coding-agent/test/update-cli.test.ts",
         "packages/coding-agent/test/user-message.test.ts",
         "packages/coding-agent/test/waf-evidence.test.ts",
         "packages/coding-agent/test/waf-research.test.ts",
@@ -12423,6 +12464,7 @@
         "packages/coding-agent/test/autoresearch-tools.test.ts",
         "packages/coding-agent/test/bash-execution-outcome.test.ts",
         "packages/coding-agent/test/bash-executor.test.ts",
+        "packages/coding-agent/test/blindfold-certificate-routing.test.ts",
         "packages/coding-agent/test/blindfold-intent.test.ts",
         "packages/coding-agent/test/blindfold-interchangeability.test.ts",
         "packages/coding-agent/test/blindfold-native-guard.test.ts",
@@ -12896,6 +12938,7 @@
         "packages/coding-agent/test/tools/terraform-read-envelope.test.ts",
         "packages/coding-agent/test/tools/web-scrapers/documentation.test.ts",
         "packages/coding-agent/test/tools/web-scrapers/youtube.test.ts",
+        "packages/coding-agent/test/tools/web-search-session.test.ts",
         "packages/coding-agent/test/tools/xcsh-ai-assistant.test.ts",
         "packages/coding-agent/test/tools/xcsh-api-renderer.test.ts",
         "packages/coding-agent/test/truncate-to-width.test.ts",
@@ -12909,6 +12952,7 @@
         "packages/coding-agent/test/vllm-config.test.ts",
         "packages/coding-agent/test/vllm-login-transaction.test.ts",
         "packages/coding-agent/test/waf-evidence.test.ts",
+        "packages/coding-agent/test/waf-research.test.ts",
         "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/waiting-registration.test.ts",
         "packages/coding-agent/test/web-search-cli.test.ts",
@@ -12928,6 +12972,7 @@
         "packages/coding-agent/test/xcsh-delegated-access.test.ts",
         "packages/coding-agent/test/xcsh-integration.test.ts",
         "packages/tui/test/ansi-width-invariants.test.ts",
+        "packages/tui/test/fullscreen-overlay.test.ts",
         "packages/tui/test/horizontal-split.test.ts",
         "packages/tui/test/image-preview.test.ts",
         "packages/tui/test/image-render.test.ts",
@@ -13023,7 +13068,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "e41370543108f47bd1c063510b39a8b46fb4e3044815f9b8e7e2f65a8863f78a",
+      "sha256": "87d190327f066ecf772e89b4e1485bdd890210ba7f2b39b446d1eb29338d3ae7",
       "exports": [
         "toolRenderers"
       ],
@@ -13094,6 +13139,7 @@
         "packages/coding-agent/test/autoresearch-dashboard-dialog.test.ts",
         "packages/coding-agent/test/background-terminal.test.ts",
         "packages/coding-agent/test/bench-routing-matrix.test.ts",
+        "packages/coding-agent/test/blindfold-certificate-routing.test.ts",
         "packages/coding-agent/test/blindfold-process.test.ts",
         "packages/coding-agent/test/blindfold-service.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
@@ -13551,6 +13597,7 @@
         "packages/coding-agent/test/utils/open.test.ts",
         "packages/coding-agent/test/vertex-login-flow.test.ts",
         "packages/coding-agent/test/waf-evidence.test.ts",
+        "packages/coding-agent/test/waf-research.test.ts",
         "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/waiting-registration.test.ts",
         "packages/coding-agent/test/welcome-checks.test.ts",
@@ -13728,6 +13775,7 @@
         "packages/coding-agent/test/tools/vim.test.ts",
         "packages/coding-agent/test/transcript-prose-readability.test.ts",
         "packages/coding-agent/test/tui-tree-list-collapsed-lines.test.ts",
+        "packages/coding-agent/test/waf-research.test.ts",
         "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/tui/test/image-preview.test.ts",
         "packages/tui/test/image-render.test.ts",
@@ -13980,7 +14028,6 @@
         "packages/coding-agent/test/interactive-mode-status-line-resize.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-discovery.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-production-runtime.test.ts",
-        "packages/coding-agent/test/internal-urls/blindfold.test.ts",
         "packages/coding-agent/test/internal-urls/documentation-repository.test.ts",
         "packages/coding-agent/test/internal-urls/documentation-snapshot.test.ts",
         "packages/coding-agent/test/internal-urls/fleet-resolve.test.ts",
@@ -14300,6 +14347,22 @@
       "classification": "packages/coding-agent/src/tools/xcsh-api-renderer.ts is individually classified as tool-authority-boundary in the tools domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
+      "source": "packages/coding-agent/src/tools/xcsh-context-renderer.ts",
+      "kind": "integration",
+      "ownership": "tool-authority-boundary",
+      "domain": "connections",
+      "sha256": "3361253e29b0568b4b08dbc6948f7420136215921e4fa19fbf85850cf3ece350",
+      "exports": [
+        "xcshContextToolRenderer"
+      ],
+      "interactionSignals": [
+        "render"
+      ],
+      "persistenceSignals": [],
+      "testCandidates": [],
+      "classification": "packages/coding-agent/src/tools/xcsh-context-renderer.ts is individually classified as tool-authority-boundary in the connections domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
       "source": "packages/coding-agent/src/tui/hyperlink.ts",
       "kind": "integration",
       "ownership": "runtime-lifecycle",
@@ -14519,6 +14582,7 @@
         "packages/coding-agent/test/modes/controllers/command-controller-open.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-reports.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
+        "packages/coding-agent/test/modes/controllers/event-controller-completed-tools.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-copy.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-oauth-login.test.ts",
         "packages/coding-agent/test/modes/print-mode-required-tool.test.ts",
@@ -14709,6 +14773,7 @@
         "packages/coding-agent/test/bash-execution-outcome.test.ts",
         "packages/coding-agent/test/bash-executor.test.ts",
         "packages/coding-agent/test/bash-result-preview.test.ts",
+        "packages/coding-agent/test/blindfold-certificate-routing.test.ts",
         "packages/coding-agent/test/blindfold-intent.test.ts",
         "packages/coding-agent/test/bordered-loader.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
@@ -14951,10 +15016,12 @@
         "packages/coding-agent/test/user-message.test.ts",
         "packages/coding-agent/test/visual-truncate.test.ts",
         "packages/coding-agent/test/waf-evidence.test.ts",
+        "packages/coding-agent/test/waf-research.test.ts",
         "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/xcsh-context-command.test.ts",
+        "packages/coding-agent/test/xcsh-context-renderer.test.ts",
         "packages/coding-agent/test/xcsh-delegated-access.test.ts",
         "packages/coding-agent/test/xcsh-status-segment.test.ts",
         "packages/coding-agent/test/xcsh-table.test.ts",
@@ -14991,7 +15058,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "tools",
-      "sha256": "9795262871a5a63ab3c769bf2a4afac48a5b688c0fd13badf7838977c60db620",
+      "sha256": "2f5036cb9fa014848b0bb1f7ca680bdcfe77287e96b4d8cbb4a28cc04569a1cd",
       "exports": [
         "SearchRenderDetails",
         "renderSearchCall",
@@ -15013,6 +15080,7 @@
         "packages/coding-agent/test/bash-execution-outcome.test.ts",
         "packages/coding-agent/test/bash-executor.test.ts",
         "packages/coding-agent/test/bash-result-preview.test.ts",
+        "packages/coding-agent/test/blindfold-certificate-routing.test.ts",
         "packages/coding-agent/test/blindfold-intent.test.ts",
         "packages/coding-agent/test/bordered-loader.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
@@ -15255,10 +15323,12 @@
         "packages/coding-agent/test/user-message.test.ts",
         "packages/coding-agent/test/visual-truncate.test.ts",
         "packages/coding-agent/test/waf-evidence.test.ts",
+        "packages/coding-agent/test/waf-research.test.ts",
         "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/xcsh-context-command.test.ts",
+        "packages/coding-agent/test/xcsh-context-renderer.test.ts",
         "packages/coding-agent/test/xcsh-delegated-access.test.ts",
         "packages/coding-agent/test/xcsh-status-segment.test.ts",
         "packages/coding-agent/test/xcsh-table.test.ts",
@@ -15470,6 +15540,7 @@
         "packages/coding-agent/test/mermaid-matrix.test.ts",
         "packages/coding-agent/test/mermaid-renderer.test.ts",
         "packages/coding-agent/test/model-registry.test.ts",
+        "packages/coding-agent/test/model-selection-session.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
         "packages/coding-agent/test/modes/print-mode-required-tool.test.ts",
         "packages/coding-agent/test/native-api-masking.test.ts",
@@ -15530,6 +15601,7 @@
         "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/windows-drive-containment.uat.test.ts",
         "packages/coding-agent/test/xcsh-context-indicators.test.ts",
+        "packages/coding-agent/test/xcsh-context-renderer.test.ts",
         "packages/coding-agent/test/xcsh-context-tool.test.ts",
         "packages/tui/test/box.test.ts",
         "packages/tui/test/code-presentation.test.ts",
@@ -15664,6 +15736,7 @@
         "packages/coding-agent/test/tools/web-scrapers/standards.test.ts",
         "packages/coding-agent/test/tools/xcsh-ai-assistant.test.ts",
         "packages/coding-agent/test/user-message.test.ts",
+        "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/xcsh-context-command-local.test.ts",
         "packages/coding-agent/test/xcsh-context-command.test.ts",
         "packages/coding-agent/test/xcsh-security.test.ts",
@@ -15878,6 +15951,7 @@
         "packages/coding-agent/test/blindfold-offline.test.ts",
         "packages/coding-agent/test/blindfold-process.test.ts",
         "packages/coding-agent/test/blindfold-producer-matrix.test.ts",
+        "packages/coding-agent/test/blindfold-service.test.ts",
         "packages/coding-agent/test/blindfold-tool.test.ts",
         "packages/coding-agent/test/bordered-loader.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
@@ -15959,7 +16033,6 @@
         "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/interactive-mode-status-line-resize.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-production-runtime.test.ts",
-        "packages/coding-agent/test/internal-urls/blindfold.test.ts",
         "packages/coding-agent/test/internal-urls/plugin-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/provider-documentation.test.ts",
         "packages/coding-agent/test/internal-urls/registry-resolve.test.ts",
@@ -16558,7 +16631,6 @@
         "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/autoresearch-tools.test.ts",
         "packages/coding-agent/test/bash-execution-sixel.test.ts",
-        "packages/coding-agent/test/blindfold-tool.test.ts",
         "packages/coding-agent/test/browser/dom-context.test.ts",
         "packages/coding-agent/test/browser/dt-context.test.ts",
         "packages/coding-agent/test/browser/host-profiles.test.ts",
@@ -16572,6 +16644,7 @@
         "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/context-cli.test.ts",
         "packages/coding-agent/test/context-completion.test.ts",
+        "packages/coding-agent/test/context-picker.test.ts",
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
         "packages/coding-agent/test/core/chunk-tree.test.ts",
         "packages/coding-agent/test/core/python-kernel-ws.test.ts",
@@ -16850,6 +16923,7 @@
         "packages/coding-agent/test/bash-result-preview.test.ts",
         "packages/coding-agent/test/bench-instant-extension.test.ts",
         "packages/coding-agent/test/bench-routing-matrix.test.ts",
+        "packages/coding-agent/test/blindfold-certificate-routing.test.ts",
         "packages/coding-agent/test/blindfold-cli.test.ts",
         "packages/coding-agent/test/blindfold-ensure.test.ts",
         "packages/coding-agent/test/blindfold-intent.test.ts",
@@ -17531,6 +17605,7 @@
         "packages/coding-agent/test/xcsh-context-display.test.ts",
         "packages/coding-agent/test/xcsh-context-indicators.test.ts",
         "packages/coding-agent/test/xcsh-context-knowledge.test.ts",
+        "packages/coding-agent/test/xcsh-context-renderer.test.ts",
         "packages/coding-agent/test/xcsh-context-resolver-integration.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
         "packages/coding-agent/test/xcsh-context-tool.test.ts",
@@ -17644,6 +17719,7 @@
         "packages/coding-agent/test/interaction-parity.test.ts",
         "packages/coding-agent/test/internal-urls/console-field-metadata.test.ts",
         "packages/coding-agent/test/internal-urls/fleet-resolve.test.ts",
+        "packages/coding-agent/test/model-selection-session.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-oauth-login.test.ts",
         "packages/coding-agent/test/modes/print-mode-json-events.test.ts",
         "packages/coding-agent/test/modes/print-mode-json-header.test.ts",
@@ -18143,6 +18219,7 @@
         "packages/coding-agent/test/searchable-select-list.test.ts",
         "packages/coding-agent/test/selector-contextual-bindings.test.ts",
         "packages/coding-agent/test/settings-chordtimeout.test.ts",
+        "packages/coding-agent/test/xcsh-context-renderer.test.ts",
         "packages/tui/test/cancellable-loader.test.ts",
         "packages/tui/test/editor.test.ts",
         "packages/tui/test/keybindings-chord.test.ts",
@@ -18723,6 +18800,7 @@
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/xcsh-context-indicators.test.ts",
+        "packages/coding-agent/test/xcsh-context-renderer.test.ts",
         "packages/tui/test/ansi-width-invariants.test.ts",
         "packages/tui/test/cursor-position.test.ts",
         "packages/tui/test/editor.test.ts",
@@ -18775,7 +18853,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "abdd71c69d4d7cdf76f8d7be74c5ce4ab71b4eb9e3cb77dd5c3ccfb8591d31ab",
+      "sha256": "27f31cc5a7b7d51472327f801b4d51a1077e93e27360481f400bffd55de40b6b",
       "exports": [
         "CURSOR_MARKER",
         "Component",
@@ -18963,6 +19041,7 @@
         "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
+        "packages/coding-agent/test/xcsh-context-renderer.test.ts",
         "packages/coding-agent/test/xcsh-security.test.ts",
         "packages/tui/test/ansi-width-invariants.test.ts",
         "packages/tui/test/autocomplete.test.ts",
@@ -19179,6 +19258,7 @@
         "packages/coding-agent/test/modes/controllers/command-controller-open.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-reports.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
+        "packages/coding-agent/test/modes/controllers/event-controller-completed-tools.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-copy.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-oauth-login.test.ts",
         "packages/coding-agent/test/modes/print-mode-required-tool.test.ts",
@@ -19339,6 +19419,7 @@
         "packages/coding-agent/test/xcsh-context-command-local.test.ts",
         "packages/coding-agent/test/xcsh-context-command.test.ts",
         "packages/coding-agent/test/xcsh-context-knowledge.test.ts",
+        "packages/coding-agent/test/xcsh-context-renderer.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
         "packages/coding-agent/test/xcsh-integration.test.ts",
         "packages/coding-agent/test/xcsh-knowledge.test.ts",
