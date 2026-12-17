@@ -131,6 +131,7 @@ function renderFallbackText(contentText: string, expanded: boolean, theme: Theme
 export interface SearchRenderDetails {
 	response: SearchResponse;
 	error?: string;
+	status?: "completed" | "partial" | "rejected" | "failed";
 	/** Requested cap for displayed text-source groups, including citation-derived groups. */
 	sourceLimit?: number;
 }
@@ -151,6 +152,16 @@ export function renderSearchResult(
 	// Handle error case
 	if (details?.error) {
 		const errorText = new Text(theme.fg("error", `Error: ${details.error}`), 0, 0);
+		const label = details.status === "partial" ? "Partial results" : undefined;
+		const notice = !options.expanded ? details.response.parameterNotice : undefined;
+		const summary = new Text(
+			[label, notice]
+				.filter(Boolean)
+				.map(line => theme.fg("warning", line!))
+				.join("\n"),
+			0,
+			0,
+		);
 		if (
 			!options.expanded ||
 			!(
@@ -160,7 +171,10 @@ export function renderSearchResult(
 				details.response.answer
 			)
 		)
-			return errorText;
+			return {
+				render: width => [...errorText.render(width), ...(label || notice ? summary.render(width) : [])],
+				invalidate() {},
+			};
 		const partial = renderSearchResult(
 			{
 				...result,
@@ -171,7 +185,14 @@ export function renderSearchResult(
 			theme,
 			args,
 		);
-		return { render: (width: number) => [...errorText.render(width), ...partial.render(width)], invalidate() {} };
+		return {
+			render: width => [
+				...errorText.render(width),
+				...(label ? summary.render(width) : []),
+				...partial.render(width),
+			],
+			invalidate() {},
+		};
 	}
 
 	const rawText = result.content?.find(block => block.type === "text")?.text?.trim() ?? "";
@@ -205,7 +226,10 @@ export function renderSearchResult(
 				const header = queryPreview ? `Web Search("${queryPreview}")` : "Web Search";
 				const provider = response.provider !== "none" ? getSearchProvider(response.provider).label : "None";
 				const summary = `  \u23BF  Did ${searches} search${plural}${dur ? ` in ${dur}` : ""} (${provider} · ${response.mode ?? "live"})`;
-				return [theme.fg("text", header), theme.fg("dim", summary)];
+				const notice = response.parameterNotice
+					? wrapTextWithAnsi(theme.fg("warning", response.parameterNotice), width)
+					: [];
+				return [theme.fg("text", header), theme.fg("dim", summary), ...notice];
 			},
 			invalidate() {},
 		};

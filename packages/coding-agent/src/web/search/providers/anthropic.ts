@@ -454,11 +454,12 @@ export async function searchAnthropic(params: AnthropicSearchParams): Promise<Se
 
 	const model = params.context?.model.id ?? getModel();
 
-	const { cleanQuery, domains: siteDomains } = params.blocked_domains?.length
-		? { cleanQuery: params.query, domains: [] }
-		: extractSiteOperators(params.query);
-	const allAllowedDomains = Array.from(new Set([...(params.allowed_domains ?? []), ...siteDomains]));
-	const query = params.context ? params.query : cleanQuery;
+	const { cleanQuery, domains: siteDomains } =
+		params.context || params.allowed_domains?.length || params.blocked_domains?.length
+			? { cleanQuery: params.query, domains: [] }
+			: extractSiteOperators(params.query);
+	const allAllowedDomains = params.allowed_domains?.length ? params.allowed_domains : [...new Set(siteDomains)];
+	const query = cleanQuery;
 	const messages: AnthropicMessage[] = [{ role: "user", content: query }];
 	const toolConfig: WebSearchToolConfig = {
 		allowed_domains: allAllowedDomains.length > 0 ? allAllowedDomains : undefined,

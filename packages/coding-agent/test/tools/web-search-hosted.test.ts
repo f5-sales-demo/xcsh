@@ -55,6 +55,21 @@ const textBlock = {
 };
 
 describe("hosted search transports", () => {
+	it("keeps literal site operators from expanding an explicit native allowlist", async () => {
+		let body: any;
+		using _hook = hookFetch((_url, init) => {
+			body = JSON.parse(String(init?.body));
+			return Response.json(anthropic([useBlock, { ...resultBlock, tool_use_id: "srv_test" }, textBlock]));
+		});
+		const result = await runSearchQuery(
+			{ query: "Bun site:other.example", allowed_domains: ["bun.sh", "BUN.SH"] },
+			undefined,
+			context("anthropic"),
+		);
+		expect(result.isError).not.toBe(true);
+		expect(body.tools[0].allowed_domains).toEqual(["bun.sh"]);
+		expect(body.messages[0].content).toBe("Bun site:other.example");
+	});
 	it("uses the exact Anthropic model, gateway, headers and effort", async () => {
 		let request: any;
 		using _hook = hookFetch((url, init) => {

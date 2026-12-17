@@ -53,7 +53,9 @@ Messages accept either an allowlist or a blocklist in a request, approximate
 location and a tool-call budget. OpenAI blocklists use
 `filters.blocked_domains`, as documented in the web-search guide. The generated
 OpenAI SDK type omits this field, so gateway support is verified through wire
-fixtures and live responses. Unsupported combinations produce an explicit error.
+fixtures and live responses. Unsupported combinations produce an explicit error. OpenAI Responses accepts up
+to 100 distinct domains per list. The harness deduplicates domain names and
+preserves literal `site:` clauses without expanding an explicit allowlist.
 `limit` trims displayed text sources; it does not alter image results or a
 backend budget. Query text, including historical dates, is preserved.
 
@@ -88,10 +90,11 @@ OpenAI maps `max_uses` to `max_tool_calls`, which counts searches, page opens an
 find-in-page calls together. If completed calls reach that cap and later tool
 attempts remain uncompleted, xcsh reports a partial budget error. It retains
 completed evidence and does not count ignored attempts as searches or sources.
-An agent-supplied `max_uses: 0` is treated as no cap with a visible note; the CLI
-rejects zero. Agent-supplied positive caps are also ignored with a visible note
-when the current user request did not ask for a provider action cap. Explicit
-user-requested caps and CLI caps remain exact, including partial-budget errors.
+Agent-supplied action and output caps are omitted with a visible note when the
+current user request does not call for a provider budget. Answer length and source
+or image counts do not imply a provider budget. Explicit user-requested caps and
+CLI caps remain exact, including partial-budget errors. Explicit zero and
+fractional caps are rejected.
 
 ### Anthropic Messages controls
 
@@ -111,11 +114,11 @@ show a completed search. xcsh sends the same tool choices on a paused turn,
 resends assistant blocks unchanged (including encrypted content), carries the
 container ID when supplied and allows at most three continuations within the
 original two-minute deadline. Completed sources survive a later error. A
-`site:` operator stays literal when a native blocklist is present, avoiding
-conflicting allow and block lists. Anthropic `page_age` is labeled _last updated_.
+`site:` operator stays literal on the registered Anthropic route, including
+when a native allowlist or blocklist is present. Anthropic `page_age` is labeled _last updated_.
 
 A successful hosted result requires actual search activity and a completed
-response. Results preserve sources, citations, usage, selected model and request
+response. A request for images also requires structured image results. Results preserve sources, citations, usage, selected model and request
 identity. `max_uses_exceeded` remains an error with any partial results retained;
 xcsh never raises the requested budget or changes providers automatically.
 
@@ -137,7 +140,7 @@ xcsh web-search --allow-domain docs.example.com --location-country CA --max-uses
 model; synthesis otherwise uses the active model configuration.
 
 Both command names also accept repeatable `--allow-domain` and `--block-domain`,
-`--max-uses`, `--search-context-size`, `--return-token-budget`, repeatable
+`--max-uses`, `--max-output-tokens`, `--temperature`, `--search-context-size`, `--return-token-budget`, repeatable
 `--search-content-type`, `--image-max-results`, `--image-caption` or
 `--no-image-caption`, `--location-city`, `--location-region`,
 `--location-country`, `--location-timezone`, `--no-location-default`,
