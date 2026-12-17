@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { Component } from "@f5-sales-demo/pi-tui";
+import { QUOTA_USAGE_PATH } from "@f5-sales-demo/xcsh-f5-core";
 import { _resetSettingsForTest, Settings } from "../../src/config/settings";
 import { getThemeByName, setThemeInstance } from "../../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../../src/modes/types";
@@ -142,6 +143,38 @@ test("confirmed resource create revalidates then reports the observed backing wr
 	expect(h.screens.at(-1)).toContain("Resource create complete");
 	expect(h.screens.at(-1)).toContain("1 succeeded, 0 failed, 1 total");
 });
+
+test.each(["create", "apply"] as const)(
+	"confirmed /%s stops a mapped create before POST on exhaustion",
+	async operation => {
+		const h = await fixture([]);
+		const urls: string[] = [];
+		globalThis.fetch = (async (input, init) => {
+			const pathname = new URL(String(input)).pathname;
+			urls.push(`${init?.method} ${pathname}`);
+			if (pathname === QUOTA_USAGE_PATH)
+				return Response.json({ objects: { http_loadbalancer: { usage: { current: 1 }, limit: { maximum: 1 } } } });
+			return Response.json({ code: 5, message: "not found" }, { status: 404 });
+		}) as typeof fetch;
+		const pending = handleResourceCommand(
+			operation,
+			{ name: operation, args: `-f ${h.manifest}`, text: `/${operation} -f ${h.manifest}` },
+			h.ctx,
+		);
+		await waitFor(() => h.screens.length === 1);
+		expect(urls).not.toContain(`GET ${QUOTA_USAGE_PATH}`);
+		h.input("\x1b[B");
+		h.input("\r");
+		await waitFor(() => h.text().includes("Close unresolved result"));
+		h.input("\x1b");
+		await waitFor(() => h.text().includes("partially failed"));
+		expectTerminalValue(h.text(), "Tenant quota exhausted for http_loadbalancer");
+		h.input("\x1b");
+		await pending;
+		expect(urls.filter(url => url.endsWith(QUOTA_USAGE_PATH))).toEqual([`GET ${QUOTA_USAGE_PATH}`]);
+		expect(urls.some(url => url.startsWith("POST "))).toBe(false);
+	},
+);
 
 test("manifest file export reviews overwrite effects and cancellation leaves the destination absent", async () => {
 	const h = await fixture([["\r"]], "present");

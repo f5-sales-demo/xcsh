@@ -651,7 +651,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		: undefined;
 	if (workspace) {
 		await assertWorkspaceContext!();
-		const allowed = ["read", "write", "xcsh_api"];
+		const allowed = ["read", "write", "xcsh_api", "xcsh_tenant_quotas"];
 		options = {
 			...options,
 			cwd: workspace.cwd,
@@ -1599,7 +1599,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			if (workspace) {
 				const execute: typeof tool.execute = async (id, params, ...rest) => {
 					await assertWorkspaceContext!();
-					if (tool.name === "xcsh_api") return tool.execute(id, params, ...rest);
+					if (tool.name === "xcsh_api" || tool.name === "xcsh_tenant_quotas")
+						return tool.execute(id, params, ...rest);
 					const input = params.path;
 					if (typeof input !== "string" || input.includes("::") || input.includes("://")) {
 						throw new Error("Provide a file path in the active tenant workspace.");
@@ -1870,6 +1871,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			"write",
 			"xcsh_api",
 			"xcsh_context",
+			"xcsh_tenant_quotas",
 			"tls_audit",
 			"waf_signatures",
 			"search_tool_bm25",

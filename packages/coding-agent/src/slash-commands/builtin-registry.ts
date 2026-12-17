@@ -2076,6 +2076,18 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		},
 	},
 	{
+		name: "tenant-quotas",
+		description: "Show tenant-wide quota usage and available object capacity",
+		inlineHint: "[KEY] [--category objects|resources|apis] [--count N]",
+		allowArgs: true,
+		handle: async (command, runtime) => {
+			runtime.ctx.editor.addToHistory(command.text, runtime.historyCwd);
+			runtime.ctx.editor.setText("");
+			const { handleTenantQuotas } = await import("./tenant-quotas");
+			await handleTenantQuotas(command.args, runtime.ctx);
+		},
+	},
+	{
 		name: "ai-assistant",
 		description: "Ask the F5 XC AI Assistant in the active context",
 		inlineHint: "<question> | help | reset | details",

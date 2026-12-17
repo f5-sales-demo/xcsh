@@ -5,7 +5,7 @@ import type {
 	ResourceOperationReport,
 } from "@f5-sales-demo/pi-resource-management";
 import type { AutocompleteItem } from "@f5-sales-demo/pi-tui";
-import { SingleAttemptTransport } from "@f5-sales-demo/xcsh-f5-core";
+import { CreateQuotaPreflight, quotaReadSignal, SingleAttemptTransport } from "@f5-sales-demo/xcsh-f5-core";
 import type { ActionReview } from "../modes/components/reviewed-action";
 import { runReviewedAction } from "../modes/components/reviewed-action-dialog";
 import { ReportDetailsComponent } from "../modes/components/selector-frame";
@@ -117,6 +117,7 @@ export async function handleResourceCommand(
 	const {
 		parseResourceArgs,
 		ResourceClient,
+		FetchTransport,
 		readManifestInputs,
 		runResourceOperation,
 		formatResourceOperationReport,
@@ -138,7 +139,7 @@ export async function handleResourceCommand(
 	const { createContextEnv } = await import("../services/context-env");
 	const { settings } = await import("../config/settings");
 
-	const loadConnection = () => {
+	const loadConnection = (batchQuotas?: Map<string, CreateQuotaPreflight>) => {
 		let svc: typeof ContextService.prototype;
 		try {
 			svc = ContextService.instance;
@@ -153,17 +154,30 @@ export async function handleResourceCommand(
 		const apiToken = contextEnv.get("XCSH_API_TOKEN");
 		const defaultNamespace = contextEnv.get("XCSH_NAMESPACE") ?? "";
 		if (!apiUrl || !apiToken) throw new Error("Missing API credentials. Check your context configuration.");
+		const credentialRevision = digest({ apiUrl, apiToken, defaultNamespace, status });
+		const transport = delegatedTenant
+			? new SingleAttemptTransport(apiToken, undefined, url => assertDelegatedRequest(apiUrl, url))
+			: new FetchTransport(apiToken);
+		let preflight = batchQuotas?.get(credentialRevision);
+		if (batchQuotas && !preflight) {
+			const quotaTransport = new SingleAttemptTransport(
+				apiToken,
+				undefined,
+				delegatedTenant ? url => assertDelegatedRequest(apiUrl, url) : undefined,
+				quotaReadSignal,
+			);
+			preflight = new CreateQuotaPreflight(apiUrl, quotaTransport);
+			batchQuotas.set(credentialRevision, preflight);
+		}
 		return {
 			apiUrl,
 			defaultNamespace,
-			credentialRevision: digest({ apiUrl, apiToken, defaultNamespace, status }),
+			credentialRevision,
 			client: new ResourceClient({
 				apiUrl,
 				apiToken,
 				namespace: defaultNamespace,
-				transport: delegatedTenant
-					? new SingleAttemptTransport(apiToken, undefined, url => assertDelegatedRequest(apiUrl, url))
-					: undefined,
+				transport: preflight?.wrap(transport) ?? transport,
 				resolvePayloadVars: (json: string) => contextEnv.resolvePayloadVars(json),
 			}),
 		};
@@ -216,9 +230,10 @@ export async function handleResourceCommand(
 
 		const completed = new Set<string>();
 		const observed = new Map<string, ResourceOperationItem>();
+		const batchQuotas = new Map<string, CreateQuotaPreflight>();
 		let latestReport: ResourceOperationReport | undefined;
 		const prepare = async () => {
-			const connection = loadConnection();
+			const connection = loadConnection(batchQuotas);
 			const freshInputs = await readManifestInputs(parsed.filenames, parsed.recursive);
 			const sourceInputs = parsed.filenames.length > 0 ? freshInputs : inputs;
 			const pending = sourceInputs.filter(

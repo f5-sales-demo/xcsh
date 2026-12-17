@@ -5,6 +5,7 @@ import * as path from "node:path";
 import type { AgentTool, AgentToolResult } from "@f5-sales-demo/pi-agent-core";
 import { prompt } from "@f5-sales-demo/pi-utils";
 import { validateXcshApiCredentials } from "@f5-sales-demo/pi-utils/xcsh-auth";
+import { CreateQuotaPreflight, quotaReadSignal, SingleAttemptTransport } from "@f5-sales-demo/xcsh-f5-core";
 import { type Static, Type } from "@sinclair/typebox";
 import { mutationContract, objectValue } from "../internal-urls/immutable-selection";
 import xcshApiDescription from "../prompts/tools/xcsh-api.md" with { type: "text" };
@@ -1407,6 +1408,15 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				"Immutable replacement options require the original PUT resource path; no mutation was sent.",
 			);
 		try {
+			if (params.method === "POST") {
+				const transport = new SingleAttemptTransport(
+					apiToken,
+					quotaReadSignal(signal),
+					tenant ? target => assertDelegatedRequest(apiBase, target) : undefined,
+				);
+				const { message } = await new CreateQuotaPreflight(apiBase, transport, signal).check(resolvedPath);
+				if (message) return this.#errorResult(message);
+			}
 			let response = await this.#fetch(apiBase, url, init);
 
 			// Auto-retry idempotent GET on transient 429/503
@@ -1465,6 +1475,13 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				telemetry &&
 				(response.status === 400 || response.status === 422 || response.status >= 500) &&
 				reversedTelemetryTimeRange(resolvedPayload);
+			const quotaRejected =
+				params.method === "POST" &&
+				!response.ok &&
+				/\bquota\b.{0,100}\b(exceed(?:ed|s)?|exhaust(?:ed|ion)?|reached)\b|\b(exceed(?:ed|s)?|exhaust(?:ed|ion)?|reached)\b.{0,100}\bquota\b/i.test(
+					bodyText,
+				);
+			if (quotaRejected) return this.#errorResult(`${statusLine}\n\n${bodyText}`, detail);
 			const guidance = invalidWindow
 				? "Set start_time at or before end_time."
 				: this.#statusGuidance(response.status, resolvedDisplayPath, params.method === "GET" || !!telemetry);
