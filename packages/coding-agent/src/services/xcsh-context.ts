@@ -211,6 +211,15 @@ interface RestoreContextOptions {
 	restore?: { namespace?: string | null };
 }
 
+type ContextActivationOptions = { revision: string; beforeCommit: () => void } | RestoreContextOptions;
+
+interface PreparedTenantContext {
+	readonly binding: TenantSessionBinding;
+	readonly delegated: boolean;
+	readonly label: string;
+	commit(options?: { namespace?: string; restore?: boolean }): XCSHContext;
+}
+
 export function contextRestoreIdentity(context: XCSHContext): string {
 	return context.delegatedTenant
 		? delegatedRestoreIdentity(context.apiUrl, context.delegatedTenant)
@@ -1008,9 +1017,28 @@ export class ContextService {
 
 	async activate(
 		nameOrTarget: string | ContextTarget,
-		options?: { revision: string; beforeCommit: () => void } | RestoreContextOptions,
+		options?: ContextActivationOptions,
 		cwd = getProjectDir(),
 	): Promise<XCSHContext> {
+		const prepared = await this.#prepareContextActivation(nameOrTarget, options, cwd);
+		return prepared.commit();
+	}
+
+	/** Verify the destination without applying it to the active session. */
+	async prepareTenantContext(
+		target: ContextTarget,
+		scope: XcTenantScope,
+		cwd: string,
+	): Promise<PreparedTenantContext> {
+		return this.#prepareContextActivation(target, { scope }, cwd, true);
+	}
+
+	async #prepareContextActivation(
+		nameOrTarget: string | ContextTarget,
+		options: ContextActivationOptions | undefined,
+		cwd: string,
+		verifyOperating = false,
+	): Promise<PreparedTenantContext> {
 		const target: ContextTarget =
 			typeof nameOrTarget === "string" ? this.selectTarget(nameOrTarget, cwd) : nameOrTarget;
 		const name = target.name;
@@ -1050,36 +1078,58 @@ export class ContextService {
 			throw new ContextError("Saved connection no longer matches this tenant session. Select a connection.");
 		}
 
+		const revision = this.#activationRevision(saved.context, saved.file);
 		if (context.delegatedTenant) {
-			const epoch = this.#activationEpoch;
-			const revision = this.#activationRevision(saved.context, saved.file);
 			await this.#verifyDelegatedActivation(context);
-			const latest = this.#resolveSavedTarget(target, cwd);
-			if (epoch !== this.#activationEpoch || this.#activationRevision(latest.context, latest.file) !== revision)
-				throw new ContextError("Context selection changed during verification. Inspect and retry the selection.");
-			if (options && "revision" in options) options.beforeCommit();
+		} else if (verifyOperating) {
+			const result = await this.validateToken({
+				apiUrl: context.apiUrl,
+				apiToken: context.apiToken,
+				timeoutMs: 5000,
+			});
+			if (result.status !== "connected") throw new ContextError("Unable to verify the operating tenant.");
 		}
-		const restore = selection?.restore;
-		this.#activeContextSelector = contextSelector(context);
-		if (restore?.namespace !== undefined && restore.namespace !== null)
-			context = { ...context, defaultNamespace: restore.namespace };
-		if (
-			this.#activeContext &&
-			(this.#activeContext.name !== name ||
-				this.#activeTarget?.source !== target.source ||
-				!sameTenantSessionBinding(binding, this.#activeContextBinding))
-		) {
-			this.#rememberPreviousContext();
-		}
-		this.#activeContext = context;
-		this.#activeTarget = target;
-		this.#activeContextCwd = cwd;
-		this.#activeContextBinding = binding;
-		this.#resetActivation();
-		this.#refreshApiClient(context);
-		this.#applyToSettings(context, true, Boolean(restore));
 
-		return context;
+		const verifyCurrentSelection = () => {
+			const latest = this.#resolveSavedTarget(target, cwd);
+			if (latest.profileId !== saved.profileId || this.#activationRevision(latest.context, latest.file) !== revision)
+				throw new ContextError("Context selection changed during verification. Inspect and retry the selection.");
+		};
+		verifyCurrentSelection();
+		const restore = selection?.restore;
+		const verified = context;
+		return {
+			binding,
+			delegated: verified.delegatedAccess === true,
+			label:
+				verified.delegatedTenant?.routeName ??
+				deriveTenantFromUrl(verified.apiUrl) ??
+				new URL(verified.apiUrl).hostname,
+			commit: adoption => {
+				verifyCurrentSelection();
+				if ((verified.delegatedTenant || verifyOperating) && options && "revision" in options)
+					options.beforeCommit();
+				const namespace = adoption?.namespace ?? restore?.namespace;
+				const selected = namespace == null ? verified : { ...verified, defaultNamespace: namespace };
+				if (
+					this.#activeContext &&
+					(this.#activeContext.name !== name ||
+						this.#activeTarget?.source !== target.source ||
+						!sameTenantSessionBinding(binding, this.#activeContextBinding))
+				) {
+					this.#rememberPreviousContext();
+				}
+				this.#activeContext = selected;
+				this.#activeContextSelector = contextSelector(selected);
+				this.#activeTarget = target;
+				this.#activeContextCwd = cwd;
+				this.#activeContextBinding = binding;
+				this.#resetActivation();
+				this.#refreshApiClient(selected);
+				this.#applyToSettings(selected, true, adoption?.restore ?? Boolean(restore));
+				return selected;
+			},
+		};
 	}
 
 	/** A failed selection requires explicit recovery before F5 credentials can be used. */
@@ -1600,14 +1650,13 @@ export class ContextService {
 		return { context, status, latencyMs, errorClass };
 	}
 
-	setNamespace(namespace: string): void {
+	setNamespace(namespace: string, options?: { restored?: boolean }): void {
 		if (!this.#activeContext) {
 			throw new ContextError("No active context. Run `/context activate SELECTOR` to select one.");
 		}
 		if (this.#activeContext.defaultNamespace === namespace) return;
 		this.#activeContext = { ...this.#activeContext, defaultNamespace: namespace };
-		// Re-apply settings with the new namespace
-		this.#applyToSettings(this.#activeContext);
+		this.#applyToSettings(this.#activeContext, false, options?.restored);
 	}
 
 	#effectiveEnvironment(): Record<string, string> {

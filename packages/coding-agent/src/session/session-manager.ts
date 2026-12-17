@@ -29,6 +29,7 @@ import {
 import type { MediaMessage } from "../media/types";
 import type { ImageDraftSnapshot } from "../modes/components/image-draft";
 import { sameTenantSessionBinding, type TenantSessionBinding } from "../services/tenant-session-binding";
+import type { TenantWorkspace } from "../services/tenant-workspace";
 import { MAX_IMAGE_SOURCE_BYTES, normalizeImageAttachment } from "../utils/image-loading";
 import { ArtifactManager } from "./artifacts";
 import {
@@ -73,9 +74,32 @@ export interface SessionHeader {
 	timestamp: string;
 	cwd: string;
 	contextBinding?: TenantSessionBinding;
+	tenantWorkspace?: true;
 	parentSession?: string;
 	forkedFromId?: string;
 	remoteThreadId?: string;
+}
+
+function sessionWorkspaceMatches(entries: readonly FileEntry[], workspace?: TenantWorkspace): boolean {
+	const header = entries[0];
+	if (!workspace) return header?.type !== "session" || header.tenantWorkspace !== true;
+	if (
+		header?.type !== "session" ||
+		header.tenantWorkspace !== true ||
+		header.cwd !== workspace.cwd ||
+		!sameTenantSessionBinding(header.contextBinding, workspace.binding)
+	) {
+		return false;
+	}
+	return entries.every(
+		entry => entry.type !== "context_change" || sameTenantSessionBinding(entry.contextBinding, workspace.binding),
+	);
+}
+
+function assertSessionWorkspace(entries: readonly FileEntry[], workspace?: TenantWorkspace): void {
+	if (!sessionWorkspaceMatches(entries, workspace)) {
+		throw new Error("Select the session's verified tenant workspace before loading this history.");
+	}
 }
 
 export interface NewSessionOptions {
@@ -1628,8 +1652,9 @@ export class SessionManager {
 		private readonly persist: boolean,
 		private readonly storage: SessionStorage,
 		private readonly explicitSessionDir = false,
+		readonly tenantWorkspace?: TenantWorkspace,
 	) {
-		this.#blobStore = new BlobStore(getBlobsDir());
+		this.#blobStore = new BlobStore(tenantWorkspace ? path.join(tenantWorkspace.stateDir, "blobs") : getBlobsDir());
 		if (persist && sessionDir) {
 			this.storage.ensureDirSync(sessionDir);
 		}
@@ -1702,9 +1727,10 @@ export class SessionManager {
 		expected?: Pick<SessionInfo, "id" | "fileIdentity">,
 		loadedEntries?: FileEntry[],
 	): Promise<void> {
-		this.#titleRevision++;
-		await this.#closePersistWriter();
 		const filePath = path.resolve(sessionFile);
+		if (this.tenantWorkspace && !pathIsWithin(this.sessionDir, filePath)) {
+			throw new Error("The session file is outside the active tenant workspace.");
+		}
 		const checkIdentity = () => {
 			if (!expected?.fileIdentity) return;
 			if (
@@ -1716,12 +1742,16 @@ export class SessionManager {
 		};
 		checkIdentity();
 		const entries = loadedEntries ?? (await loadEntriesFromFile(filePath, this.storage));
+		assertSessionWorkspace(entries, this.tenantWorkspace);
 		if (expected) {
 			if (entries[0]?.type !== "session" || entries[0].id !== expected.id) {
 				throw new Error(`Session changed or is no longer available: ${filePath}`);
 			}
 			checkIdentity();
 		}
+		this.#titleRevision++;
+		await this.#closePersistWriter();
+		checkIdentity();
 		this.#persistError = undefined;
 		this.#persistErrorReported = false;
 		this.#sessionFile = filePath;
@@ -1870,6 +1900,7 @@ export class SessionManager {
 			timestamp,
 			cwd: this.cwd,
 			contextBinding: this.getContextBinding(),
+			tenantWorkspace: this.tenantWorkspace ? true : undefined,
 			parentSession: oldSessionId,
 		};
 		this.#sessionName = newHeader.title;
@@ -1924,6 +1955,7 @@ export class SessionManager {
 	}
 
 	async moveTo(newCwd: string): Promise<void> {
+		if (this.tenantWorkspace) throw new Error("Tenant workspace sessions have a fixed working directory.");
 		await this.#moveTo(newCwd);
 	}
 	async #moveTo(newCwd: string, noOverwrite = false): Promise<void> {
@@ -2044,6 +2076,8 @@ export class SessionManager {
 			id: this.#sessionId,
 			timestamp,
 			cwd: this.cwd,
+			contextBinding: this.tenantWorkspace?.binding,
+			tenantWorkspace: this.tenantWorkspace ? true : undefined,
 			title: this.#sessionName,
 			titleSource: this.#titleSource,
 			parentSession: options?.parentSession,
@@ -2965,6 +2999,10 @@ export class SessionManager {
 		origin?: string,
 		binding?: { owner: TenantSessionBinding; managedRoute?: string },
 	): string {
+		const owner = this.tenantWorkspace?.binding;
+		if (owner && !sameTenantSessionBinding(owner, binding?.owner)) {
+			throw new Error("The applied context does not belong to this tenant workspace.");
+		}
 		const header = this.getHeader();
 		if (
 			binding &&
@@ -3461,6 +3499,7 @@ export class SessionManager {
 			timestamp,
 			cwd: this.cwd,
 			contextBinding: this.getContextBinding(),
+			tenantWorkspace: this.tenantWorkspace ? true : undefined,
 			parentSession: this.persist ? previousSessionFile : undefined,
 		};
 
@@ -3557,6 +3596,24 @@ export class SessionManager {
 		return manager;
 	}
 
+	/** Open a session in the private journal directory of an already verified workspace. */
+	static async forTenantWorkspace(workspace: TenantWorkspace, resume = true): Promise<SessionManager> {
+		const storage = new FileSessionStorage();
+		const dir = path.join(workspace.stateDir, "sessions");
+		const manager = new SessionManager(workspace.cwd, dir, true, storage, true, workspace);
+		if (resume) {
+			for (const candidate of await getSortedSessions(dir, storage, workspace.cwd)) {
+				if (!pathIsWithin(dir, candidate.path)) continue;
+				const entries = await loadEntriesFromFile(candidate.path, storage);
+				if (!sessionWorkspaceMatches(entries, workspace)) continue;
+				await manager.#setSessionFile(candidate.path, undefined, entries);
+				return manager;
+			}
+		}
+		manager.#initNewSession();
+		return manager;
+	}
+
 	/**
 	 * Fork a session into the current project directory.
 	 * Copies history from another session file while creating a new session file in the current sessionDir.
@@ -3570,6 +3627,7 @@ export class SessionManager {
 		const dir = sessionDir ?? SessionManager.getDefaultSessionDir(cwd, undefined, storage);
 		const manager = new SessionManager(cwd, dir, true, storage, sessionDir !== undefined);
 		const forkEntries = structuredClone(await loadEntriesFromFile(sourcePath, storage)) as FileEntry[];
+		assertSessionWorkspace(forkEntries);
 		migrateToCurrentVersion(forkEntries);
 		await resolveBlobRefsInEntries(forkEntries, manager.#blobStore);
 		const sourceHeader = forkEntries.find(e => e.type === "session") as SessionHeader | undefined;
@@ -3601,6 +3659,7 @@ export class SessionManager {
 	): Promise<SessionManager> {
 		const manager = new SessionManager(cwd, "", false, new MemorySessionStorage());
 		const forkEntries = structuredClone(await loadEntriesFromFile(sourcePath, storage)) as FileEntry[];
+		assertSessionWorkspace(forkEntries);
 		migrateToCurrentVersion(forkEntries);
 		await resolveBlobRefsInEntries(forkEntries, manager.#blobStore);
 		const sourceHeader = forkEntries.find(entry => entry.type === "session") as SessionHeader | undefined;

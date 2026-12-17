@@ -31,6 +31,8 @@ import {
 	currentContextExecution,
 	runWithContextExecution,
 } from "../services/context-execution";
+import { sameTenantSessionBinding } from "../services/tenant-session-binding";
+import { resolveTenantWorkspacePath } from "../services/tenant-workspace";
 import type { ContextService } from "../services/xcsh-context";
 import { coordinateSessionTitle } from "../utils/title-generator";
 import { resolveAnthropicSessionControls } from "./anthropic-controls";
@@ -2809,7 +2811,7 @@ export class AgentSession {
 				rename?: string;
 		  }
 		| undefined {
-		if (event.type !== "message_update") return undefined;
+		if (event.type !== "message_update" || this.sessionManager.tenantWorkspace) return undefined;
 		if (event.message.role !== "assistant") return undefined;
 
 		const contentIndex = event.assistantMessageEvent.contentIndex ?? 0;
@@ -3255,6 +3257,14 @@ export class AgentSession {
 				if (!this.isDisposing) this.#reconnectToAgent();
 			}
 		}, scope);
+	}
+
+	/** Settle work and flush the current journal before adopting a prepared tenant session. */
+	async transitionTenantWorkspace<T>(adopt: () => Promise<T>): Promise<T> {
+		return this.#withSessionTransition(async () => {
+			await this.sessionManager.flush();
+			return adopt();
+		});
 	}
 
 	get isSessionChanging(): boolean {
@@ -4084,7 +4094,17 @@ export class AgentSession {
 	 * @throws Error if streaming and no streamingBehavior specified
 	 * @throws Error if no model selected or no API key available (when not streaming)
 	 */
+	async #assertTenantWorkspaceContext(): Promise<void> {
+		const workspace = this.sessionManager.tenantWorkspace;
+		if (!workspace) return;
+		const { ContextService } = await import("../services/xcsh-context");
+		if (!sameTenantSessionBinding(workspace.binding, ContextService.instance.getStatus().activeContextBinding)) {
+			throw new Error("The selected XC context does not own this tenant session.");
+		}
+	}
+
 	async prompt(text: string, options?: PromptOptions): Promise<void> {
+		await this.#assertTenantWorkspaceContext();
 		if (!this.#planModeState?.enabled) return this.#submitPrompt(text, options);
 		this.#pendingPlanInputs++;
 		try {
@@ -5118,9 +5138,11 @@ export class AgentSession {
 			// Auto-read @filepath mentions
 			const fileMentions = extractFileMentions(expandedText);
 			if (fileMentions.length > 0) {
+				const workspace = this.sessionManager.tenantWorkspace;
 				const fileMentionMessages = await generateFileMentionMessages(fileMentions, this.sessionManager.getCwd(), {
 					autoResizeImages: this.settings.get("images.autoResize"),
 					useHashLines: resolveFileDisplayMode(this).hashLines,
+					resolveWorkspaceFile: workspace ? input => resolveTenantWorkspacePath(workspace, input) : undefined,
 				});
 				messages.push(...fileMentionMessages);
 			}
@@ -8743,6 +8765,16 @@ export class AgentSession {
 					: configuredServiceTier === "none"
 						? undefined
 						: configuredServiceTier;
+
+				const workspace = this.sessionManager.tenantWorkspace;
+				if (workspace) {
+					const { ContextService } = await import("../services/xcsh-context");
+					const service = ContextService.instance;
+					if (!sameTenantSessionBinding(workspace.binding, service.getStatus().activeContextBinding)) {
+						throw new Error("The selected XC context does not own this tenant session.");
+					}
+					service.setNamespace(sessionContext.activeContextNamespace ?? "default", { restored: true });
+				}
 
 				this.#reconnectToAgent();
 				await this.#emitInteractionSnapshot();

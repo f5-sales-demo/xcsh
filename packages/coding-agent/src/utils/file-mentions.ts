@@ -277,7 +277,7 @@ export function extractFileMentions(text: string): string[] {
 export async function generateFileMentionMessages(
 	filePaths: string[],
 	cwd: string,
-	options?: { autoResizeImages?: boolean; useHashLines?: boolean },
+	options?: { autoResizeImages?: boolean; useHashLines?: boolean; resolveWorkspaceFile?: (input: string) => string },
 ): Promise<AgentMessage[]> {
 	if (filePaths.length === 0) return [];
 
@@ -291,14 +291,19 @@ export async function generateFileMentionMessages(
 	};
 
 	for (const filePath of filePaths) {
-		const resolvedPath = await resolveMentionPath(filePath, cwd, getMentionCandidates);
+		const resolvedPath = options?.resolveWorkspaceFile
+			? filePath
+			: await resolveMentionPath(filePath, cwd, getMentionCandidates);
 		if (!resolvedPath) {
 			continue;
 		}
-		const absolutePath = resolveReadPath(resolvedPath, cwd);
 		try {
+			const absolutePath = options?.resolveWorkspaceFile
+				? options.resolveWorkspaceFile(resolvedPath)
+				: resolveReadPath(resolvedPath, cwd);
 			const stat = await Bun.file(absolutePath).stat();
 			if (stat.isDirectory()) {
+				if (options?.resolveWorkspaceFile) continue;
 				const { output, lineCount } = await buildDirectoryListing(absolutePath);
 				files.push({ path: resolvedPath, content: output, lineCount });
 				continue;
