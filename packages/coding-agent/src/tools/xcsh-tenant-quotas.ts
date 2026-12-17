@@ -77,7 +77,9 @@ export class XcshTenantQuotasTool implements AgentTool<typeof schema> {
 
 	async execute(_id: string, params: Static<typeof schema>, signal?: AbortSignal): Promise<QuotaToolResult> {
 		const count = bareRelativeCount(this.session.getActiveHumanQuestion?.());
-		const query = count === undefined ? params : { count, followUp: true };
+		const query: Static<typeof schema> = count === undefined ? { ...params } : { count, followUp: true };
+		if (query.key === "") delete query.key;
+		if (query.inventoryNamespace === "") delete query.inventoryNamespace;
 		if (!Value.Check(schema, query))
 			throw new Error("Provide an exact quota key and a positive safe integer quantity.");
 		const result = await queryTenantQuotas(
