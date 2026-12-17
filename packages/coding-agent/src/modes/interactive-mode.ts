@@ -31,6 +31,7 @@ import { ContextService, type TokenValidationResult } from "../services/xcsh-con
 import type { AgentSession, AgentSessionEvent } from "../session/agent-session";
 import { HistoryStorage } from "../session/history-storage";
 import type { NewSessionOptions, SessionContext, SessionManager } from "../session/session-manager";
+import type { PlanAction } from "../shared-interactions/conversation-plan";
 import { profileMark } from "../startup-profile";
 import { STTController, type SttState } from "../stt";
 import { applyHyperlinkSetting } from "../tui/hyperlink";
@@ -52,6 +53,7 @@ import {
 	submittedImageSourceRecords,
 } from "./components/image-source-records";
 import { hasUsablePickerModel } from "./components/model-selector";
+import { getPlanReviewContext, PlanReviewComponent } from "./components/plan-review";
 import type { PythonExecutionComponent } from "./components/python-execution";
 import {
 	StartupContextGuidance,
@@ -92,6 +94,8 @@ const EDITOR_MAX_HEIGHT_MAX = 18;
 const EDITOR_RESERVED_ROWS = 12;
 
 const EDITOR_FALLBACK_ROWS = 24;
+
+type PendingPlanReview = { id: string; state: "deferred" | "opening" | "open" };
 
 /** Options for creating an InteractiveMode instance (for future API use) */
 export interface InteractiveModeOptions {
@@ -182,6 +186,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	#signalTeardown?: SessionTeardown;
 	readonly #version: string;
 	#planModeHasEntered = false;
+	#pendingPlanReview?: PendingPlanReview;
 	#planTransition: Promise<void> = Promise.resolve();
 	lspServers?: import("../tools").LspStartupServerInfo[];
 	readonly #toolUiContextSetter: (uiContext: ExtensionUIContext, hasUI: boolean) => void;
@@ -924,6 +929,7 @@ export class InteractiveMode implements InteractiveModeContext {
 				? {
 						enabled: this.planModeEnabled,
 						paused: this.planModePaused,
+						reviewDeferred: this.#pendingPlanReview?.state === "deferred",
 					}
 				: undefined;
 		this.statusLine.setPlanModeStatus(status);
@@ -943,23 +949,76 @@ export class InteractiveMode implements InteractiveModeContext {
 		const mode = this.sessionManager.buildSessionContext().mode;
 		this.planModeEnabled = mode === "plan";
 		this.planModePaused = mode === "plan_paused";
+		if (this.#pendingPlanReview && !this.session.isPlanReviewAvailable(this.#pendingPlanReview.id))
+			this.#pendingPlanReview = undefined;
 		this.#planModeHasEntered = this.sessionManager
 			.getBranch()
 			.some(entry => entry.type === "mode_change" && entry.mode === "plan");
 		this.#updatePlanModeStatus();
 	}
 
-	canShowPlanReview(): boolean {
+	#canShowPlanReview(): boolean {
 		return (
 			this.editorContainer.children.length === 1 &&
 			this.editorContainer.children[0] === this.editor &&
+			this.editor.focused &&
 			!this.editor.inlineQuestion &&
+			!this.editor.isShowingAutocomplete() &&
 			!this.ui.hasOverlay() &&
 			!this.editor.getText().trim() &&
 			!this.pendingImages.length &&
 			!this.compactionQueuedMessages.length &&
 			!(this.#pendingSubmittedInput && !this.#pendingSubmittedInput.accepted)
 		);
+	}
+
+	offerPlanReview(planId: string): boolean {
+		if (!this.session.isPlanReviewAvailable(planId)) return false;
+		if (this.#pendingPlanReview?.id === planId && this.#pendingPlanReview.state !== "deferred") return true;
+		const review: PendingPlanReview = {
+			id: planId,
+			state: this.#canShowPlanReview() ? "opening" : "deferred",
+		};
+		this.#pendingPlanReview = review;
+		this.#updatePlanModeStatus();
+		if (review.state === "deferred") return false;
+
+		void this.#extensionUiController
+			.showHookCustom<PlanAction | undefined>(
+				(tui, _theme, _keys, done) => {
+					const context = getPlanReviewContext(this.session.messages, this.session.model);
+					const unsubscribe = this.session.subscribe(event => {
+						if ((event.type === "plan_resolved" && event.planId === planId) || event.type === "agent_start")
+							done(undefined);
+					});
+					return new PlanReviewComponent(tui, context, done, unsubscribe);
+				},
+				{
+					beforeMount: done => {
+						const available = this.session.isPlanReviewAvailable(planId);
+						if (this.#pendingPlanReview === review) {
+							if (!available) this.#pendingPlanReview = undefined;
+							else review.state = this.#canShowPlanReview() ? "open" : "deferred";
+							this.#updatePlanModeStatus();
+						}
+						if (review.state !== "open") done(undefined);
+					},
+				},
+			)
+			.then(async action => {
+				if (review.state !== "open") return;
+				if (this.#pendingPlanReview === review) this.#pendingPlanReview = undefined;
+				if (action) await this.session.decidePlan(planId, action);
+				else this.session.dismissPlanReview(planId);
+			})
+			.catch(error => {
+				if (this.#pendingPlanReview === review) {
+					review.state = "deferred";
+					this.syncPlanModeFromSession();
+				}
+				this.showError(String(error));
+			});
+		return true;
 	}
 
 	async #restoreModeFromSession(): Promise<void> {
@@ -979,14 +1038,12 @@ export class InteractiveMode implements InteractiveModeContext {
 		if (!options?.preserveModel) await this.#applyPlanModeModel();
 		this.sessionManager.appendModeChange("plan");
 		this.syncPlanModeFromSession();
-		this.showStatus("Plan mode enabled.");
 	}
 
 	async #exitPlanMode(): Promise<void> {
 		if (!this.session.getPlanModeState()?.enabled && !this.planModePaused) return;
 		await this.session.leavePlanMode();
 		this.syncPlanModeFromSession();
-		this.showStatus("Plan mode disabled.");
 	}
 
 	#enqueuePlanTransition(operation: () => Promise<void>): Promise<void> {
@@ -996,12 +1053,16 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	async handlePlanModeCommand(initialPrompt?: string): Promise<void> {
-		if (this.session.isStreaming || this.session.isSessionChanging) {
+		const warnIfBusy = () => {
+			if (!this.session.isStreaming && !this.session.isSessionChanging) return false;
 			this.showWarning("Wait for the current turn to finish before using /plan.");
-			return;
-		}
+			return true;
+		};
+		if (warnIfBusy()) return;
 		await this.#enqueuePlanTransition(async () => {
-			if (this.session.isStreaming || this.session.isSessionChanging) return;
+			if (warnIfBusy()) return;
+			if (!initialPrompt?.trim() && this.#pendingPlanReview && this.offerPlanReview(this.#pendingPlanReview.id))
+				return;
 			await this.#enterPlanMode();
 			if (initialPrompt?.trim()) await this.session.prompt(initialPrompt);
 		});

@@ -63,6 +63,7 @@ describe("InteractiveMode plan review rendering", () => {
 			toolRegistry,
 		});
 		mode = new InteractiveMode(session, "test");
+		mode.ui.setFocus(mode.editor);
 	});
 
 	afterEach(async () => {
@@ -131,13 +132,19 @@ describe("InteractiveMode plan review rendering", () => {
 		}
 	}
 
-	async function showReview(markdown: string) {
+	function subscribeToReviews() {
 		mode.isInitialized = true;
 		const controller = new EventController(mode);
 		const unsubscribe = session.subscribe(event => {
-			if (event.type === "plan_available" || event.type === "plan_resolved") return controller.handleEvent(event);
+			if (event.type === "plan_available" || event.type === "plan_resolved" || event.type === "interaction_snapshot")
+				return controller.handleEvent(event);
 		});
 		session.addBeforeDisposeHook(unsubscribe);
+		return controller;
+	}
+
+	async function showReview(markdown: string) {
+		subscribeToReviews();
 		const plan = await offer(markdown);
 		const selector = mode.editorContainer.children[0];
 		expect(selector).not.toBe(mode.editor);
@@ -249,10 +256,104 @@ describe("InteractiveMode plan review rendering", () => {
 		expect(text).not.toContain("Proposed Plan");
 	});
 
-	it("selects Plan on every /plan invocation", async () => {
+	it("selects Plan without a transcript notice and preserves the draft when toggled", async () => {
+		const status = vi.spyOn(mode, "showStatus");
+		mode.editor.setText("Keep typing");
+		await mode.togglePlanMode();
+		expect(mode.getRemoteCollaborationMode()).toBe("plan");
+		await mode.togglePlanMode();
+		expect(mode.getRemoteCollaborationMode()).toBe("default");
+		expect(mode.editor.getText()).toBe("Keep typing");
+		expect(mode.editor.focused).toBe(true);
 		await mode.handlePlanModeCommand();
 		await mode.handlePlanModeCommand();
 		expect(mode.getRemoteCollaborationMode()).toBe("plan");
+		expect(status).not.toHaveBeenCalled();
+	});
+
+	it("warns about a busy /plan command while a typed planning request is streaming", async () => {
+		const provider = new AssistantMessageEventStream();
+		const providerStarted = Promise.withResolvers<void>();
+		const warning = vi.spyOn(mode, "showWarning");
+		session.agent.streamFn = () => {
+			providerStarted.resolve();
+			return provider;
+		};
+		const turn = mode.handlePlanModeCommand("Make a plan");
+		try {
+			await providerStarted.promise;
+			const busy = mode.handlePlanModeCommand();
+			expect(warning).toHaveBeenCalledWith("Wait for the current turn to finish before using /plan.");
+			await busy;
+		} finally {
+			provider.push({ type: "done", reason: "stop", message: answer("Write report.json") });
+			await turn;
+		}
+	});
+
+	it.each(["\x1b", "\x03", "3"])("reopens a deferred review once and clears it after %j", async key => {
+		await mode.handlePlanModeCommand();
+		subscribeToReviews();
+		mode.editor.setText("A draft");
+		const plan = await offer("Write report.json");
+		expect(mode.editor.getText()).toBe("A draft");
+		expect(mode.editor.focused).toBe(true);
+		expect(plain([mode.statusLine.getTopBorder(146).content])[0]).toContain("review with /plan");
+
+		mode.editor.setText("");
+		expect(mode.editor.focused).toBe(true);
+		await Promise.all([mode.handlePlanModeCommand(), mode.handlePlanModeCommand()]);
+		const selector = mode.editorContainer.children[0];
+		expect(selector).not.toBe(mode.editor);
+		expect(plain(selector.render(80)).join("\n")).toContain("1. Implement here");
+		expect(plain([mode.statusLine.getTopBorder(146).content])[0]).not.toContain("review with /plan");
+		selector.handleInput?.(key);
+		await Bun.sleep(0);
+		expect(mode.editor.focused).toBe(true);
+		expect(session.isPlanReviewAvailable(plan.id)).toBe(false);
+		await mode.handlePlanModeCommand();
+		expect(mode.editorContainer.children).toEqual([mode.editor]);
+	});
+
+	it("checks composer eligibility again before mounting the review", async () => {
+		await mode.handlePlanModeCommand();
+		subscribeToReviews();
+		const unsubscribe = session.subscribe(event => {
+			if (event.type === "plan_available") mode.editor.setText("A draft arrived");
+		});
+		try {
+			const plan = await offer("Write report.json");
+			expect(mode.editor.getText()).toBe("A draft arrived");
+			expect(mode.editor.focused).toBe(true);
+			expect(session.isPlanReviewAvailable(plan.id)).toBe(true);
+			mode.editor.setText("");
+			await mode.handlePlanModeCommand();
+			expect(mode.editorContainer.children[0]).not.toBe(mode.editor);
+		} finally {
+			unsubscribe();
+		}
+	});
+
+	it.each(["prompt", "session"] as const)("clears a deferred review on a new %s", async change => {
+		await mode.handlePlanModeCommand();
+		subscribeToReviews();
+		mode.editor.setText("A draft");
+		const plan = await offer("Write report.json");
+		expect(plain([mode.statusLine.getTopBorder(146).content])[0]).toContain("review with /plan");
+		mode.editor.setText("");
+		if (change === "prompt") {
+			session.agent.streamFn = () => complete(assistant([{ type: "text", text: "No proposal yet." }]));
+			await mode.handlePlanModeCommand("Revise the proposal");
+			expect(session.messages.findLast(message => message.role === "user")).toMatchObject({
+				content: [{ type: "text", text: "Revise the proposal" }],
+			});
+		} else {
+			expect(await session.newSession()).toBe(true);
+		}
+		await mode.handlePlanModeCommand();
+		expect(session.isPlanReviewAvailable(plan.id)).toBe(false);
+		expect(mode.editorContainer.children).toEqual([mode.editor]);
+		expect(plain([mode.statusLine.getTopBorder(146).content])[0]).not.toContain("review with /plan");
 	});
 
 	it("offers the plan only after the live turn settles", async () => {

@@ -23,9 +23,7 @@ import { ReadGroupOutcomeAggregator } from "../../modes/utils/read-group-outcome
 import type { AgentSessionEvent } from "../../session/agent-session";
 import { calculatePromptTokens } from "../../session/compaction/compaction";
 import { unseenAnswerRecap } from "../../shared-interactions/answer-recap";
-import type { PlanAction } from "../../shared-interactions/conversation-plan";
 import { setSessionTerminalTitle, subscribeSessionTitle } from "../../utils/title-generator";
-import { getPlanReviewContext, PlanReviewComponent } from "../components/plan-review";
 
 export class EventController {
 	#terminalRecoveryErrors = new Set<string>();
@@ -230,27 +228,9 @@ export class EventController {
 				);
 				this.ctx.ui.requestRender();
 				break;
-			case "plan_available": {
-				if (!this.ctx.session.isPlanReviewAvailable(event.plan.id) || !this.ctx.canShowPlanReview()) break;
-				void this.ctx
-					.showHookCustom<PlanAction | undefined>((tui, _theme, _keys, done) => {
-						const context = getPlanReviewContext(this.ctx.session.messages, this.ctx.session.model);
-						const unsubscribe = this.ctx.session.subscribe(next => {
-							if (
-								(next.type === "plan_resolved" && next.planId === event.plan.id) ||
-								next.type === "agent_start"
-							)
-								done(undefined);
-						});
-						return new PlanReviewComponent(tui, context, done, unsubscribe);
-					})
-					.then(async action => {
-						if (action) await this.ctx.session.decidePlan(event.plan.id, action);
-						else this.ctx.session.dismissPlanReview(event.plan.id);
-					})
-					.catch(error => this.ctx.showError(String(error)));
+			case "plan_available":
+				this.ctx.offerPlanReview(event.plan.id);
 				break;
-			}
 			case "turn_phase":
 				this.ctx.statusLine.setTurnPhase(event.phase);
 				this.ctx.ui.requestRender();

@@ -6,7 +6,7 @@ import { TempDir } from "@f5-sales-demo/pi-utils";
 import { ModelRegistry } from "../src/config/model-registry";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { InteractiveMode } from "../src/modes/interactive-mode";
-import { initTheme, theme } from "../src/modes/theme/theme";
+import { initTheme, setSymbolPreset, theme } from "../src/modes/theme/theme";
 import { ContextService } from "../src/services/xcsh-context";
 import { AgentSession } from "../src/session/agent-session";
 import { AuthStorage } from "../src/session/auth-storage";
@@ -73,6 +73,26 @@ describe("interactive input status line", () => {
 	function topBorder(): string {
 		return Bun.stripANSI(mode.editor.render(columns)[0]);
 	}
+
+	it("expands the configured Plan segment only when the review hint fits", async () => {
+		await setSymbolPreset("ascii");
+		try {
+			mode.statusLine.updateSettings({ preset: "custom", leftSegments: ["plan_mode"], rightSegments: [] });
+			mode.statusLine.setPlanModeStatus({ enabled: true, paused: false, reviewDeferred: true });
+			expect(Bun.stripANSI(mode.statusLine.getTopBorder(80).content)).toContain("Plan - review with /plan");
+			const narrow = Bun.stripANSI(mode.statusLine.getTopBorder(16).content);
+			expect(narrow).toContain(" Plan ");
+			expect(narrow).not.toContain("plan Plan");
+			expect(narrow).not.toContain("/plan");
+			mode.statusLine.updateSettings({ preset: "custom", leftSegments: [], rightSegments: [] });
+			expect(Bun.stripANSI(mode.statusLine.getTopBorder(80).content)).not.toContain("Plan");
+			mode.statusLine.updateSettings({ preset: "custom", leftSegments: ["plan_mode"], rightSegments: [] });
+			mode.statusLine.setPlanModeStatus({ enabled: false, paused: true, reviewDeferred: false });
+			expect(Bun.stripANSI(mode.statusLine.getTopBorder(80).content)).toContain("Plan paused");
+		} finally {
+			await setSymbolPreset("unicode");
+		}
+	});
 
 	for (const phase of ["idle", "tool_call"] as const) {
 		it(`keeps ${phase} aligned on a 120 → 119 → 120 resize without input`, () => {
@@ -150,7 +170,7 @@ describe("interactive input status line", () => {
 				Reflect.deleteProperty(styledTheme, "sep");
 			};
 			mode.statusLine.updateSettings({ preset: "xcsh", separator });
-			mode.statusLine.setPlanModeStatus({ enabled: true, paused: false });
+			mode.statusLine.setPlanModeStatus({ enabled: true, paused: false, reviewDeferred: false });
 
 			const { horizontal } = theme.boxRound;
 			const wide = mode.statusLine.getTopBorder(120);
