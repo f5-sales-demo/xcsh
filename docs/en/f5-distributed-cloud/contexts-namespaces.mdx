@@ -33,9 +33,9 @@ The wizard masks the key and checks it against the endpoint. It also checks whet
 managed tenants. If discovery fails, retry or edit the credentials. An empty inventory or unavailable
 Delegated Access creates a standalone connection.
 
-The review starts on Cancel. Choose Save and activate to use the operating tenant, or Save only to
-leave the current connection active. Cancel leaves saved connections as they were. Optional console
-credentials are available from the review.
+Press Enter on the API key to connect. After validation and discovery succeed, xcsh saves the
+connection and applies the operating tenant. Press Escape before saving to cancel the setup.
+Use the connection's Environment action to manage optional console credentials.
 
 Run `/context edit SELECTOR` or select Edit in the context actions. Leave the API key empty to retain
 it or enter a replacement. Editing an endpoint changes its selector. Key rotation preserves the

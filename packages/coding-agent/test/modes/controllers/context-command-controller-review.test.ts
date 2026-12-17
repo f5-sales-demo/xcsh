@@ -482,7 +482,7 @@ test("context unlink renews a stale pointer proposal and cancellation preserves 
 	await pending;
 });
 
-test("wizard has one Cancel-first review and saves and activates once", async () => {
+test("wizard validates and connects after entering the key", async () => {
 	discoveryMock = withoutManagedTenants();
 	const service = ContextService.instance;
 	service.validateToken = vi.fn(async () => ({ status: "connected" as const, latencyMs: 1 }));
@@ -491,14 +491,8 @@ test("wizard has one Cancel-first review and saves and activates once", async ()
 	h.input("https://demo.example.invalid");
 	h.input("\r");
 	h.input("token-value");
-	h.input("\r");
-	await waitFor(() => h.text().includes("Review connection"));
-
-	expect(h.text()).toContain("Review connection");
-	expect(h.text()).toContain("Save and activate");
 	expect(h.text()).not.toContain("token-value");
 	expect(await service.listContexts()).toHaveLength(0);
-	h.input("\x1b[B");
 	h.input("\r");
 	await waitFor(() => service.getStatus().activeContextScope === "demo:default");
 	expect(h.screens.filter(screen => screen.includes("Review connection"))).toHaveLength(0);
@@ -633,25 +627,8 @@ test("wizard preserves rejected drafts, masks misplaced tokens, and shows each p
 	expect(screen().match(/Checking credentials/g)).toHaveLength(1);
 	expect(screen()).not.toMatch(/Validating credentials|Esc: back|Enter: select/);
 	validation.resolve({ status: "connected" });
-	await waitFor(() => screen().includes("Review connection"));
-	expect(screen().match(/Review connection/g)).toHaveLength(1);
-	for (let n = 0; n < 3; n++) wizard.handleInput("\x1b[B");
-	enter();
-	replace("XCSH_API_URL=fixture");
-	enter();
-	expect(screen()).toContain("Username must be");
-	replace("demo-user");
-	enter();
-	replace("XCSH_API_URL=fixture");
-	enter();
-	expect(screen()).toContain("Password must be");
-	replace("example-password");
-	enter();
-	expect(screen()).not.toContain("example-password");
-	wizard.handleInput("\x1b[B");
-	enter();
-	expect(screen()).toContain("Saving profile");
-	expect(screen()).not.toMatch(/Enter: select|Esc: back/);
+	await waitFor(() => screen().includes("Saving connection"));
+	expect(screen()).not.toMatch(/Enter: select|Review connection/);
 	save.reject(new Error("Synthetic save failure"));
 	await waitFor(() => screen().includes("Synthetic save failure"));
 	expect(screen().match(/Synthetic save failure/g)).toHaveLength(1);
@@ -676,16 +653,20 @@ test("picker retains the global profile beside an unreadable project directory",
 test("wizard cancellation writes nothing and saved editing retains unrelated fields", async () => {
 	discoveryMock = withoutManagedTenants();
 	const service = ContextService.instance;
-	service.validateToken = vi.fn(async () => ({ status: "connected" as const }));
+	const pending = Promise.withResolvers<Awaited<ReturnType<ContextService["validateToken"]>>>();
+	const validate = vi.spyOn(service, "validateToken").mockResolvedValue({ status: "connected" });
+	validate.mockReturnValueOnce(pending.promise);
 	const cancelled = harness([]);
 	await cancelled.controller.handle({ name: "context", args: "create", text: "/context create" });
 	cancelled.input("https://draft.example.test");
 	cancelled.input("\r");
 	cancelled.input("synthetic-token");
 	cancelled.input("\r");
-	await waitFor(() => cancelled.text().includes("Review connection"));
-
-	cancelled.input("\r");
+	await waitFor(() => validate.mock.calls.length === 1);
+	cancelled.input("\x1b");
+	expect(validate.mock.calls[0]?.[0]?.signal?.aborted).toBe(true);
+	pending.resolve({ status: "connected" });
+	await pending.promise;
 	expect((await service.listContexts()).length).toBe(0);
 	await saveContextFixture(service, {
 		name: "demo",
@@ -701,12 +682,8 @@ test("wizard cancellation writes nothing and saved editing retains unrelated fie
 	editor.input("\r");
 	expect(editor.text()).not.toContain("synthetic-original");
 	editor.input("\r");
-	await waitFor(() => editor.text().includes("Review connection"));
-
-	editor.input("\x1b[B");
-	editor.input("\x1b[B");
-	editor.input("\r");
-	await waitFor(() => !editor.text().includes("Saving"));
+	await waitFor(() => editor.invalidateIntegration.mock.calls.length > 0);
+	expect(service.activeTarget).toBeNull();
 	const after = service.resolveTarget({ name: fixtureContextId("demo"), source: "global" });
 	expect(after.apiToken).toBe(before.apiToken);
 	expect(after.env).toEqual(before.env);
@@ -731,10 +708,6 @@ test("save and activate retries only activation after partial failure", async ()
 	h.input("\r");
 	h.input("synthetic-token");
 	h.input("\r");
-	await waitFor(() => h.text().includes("Review connection"));
-
-	h.input("\x1b[B");
-	h.input("\r");
 	await waitFor(() => h.text().includes("synthetic activation failure"));
 	const [draft] = await service.listContexts();
 	const file = service.targetPath({ name: draft!.name, source: "global" });
@@ -753,12 +726,6 @@ const accountUuid = "00000000-0000-4000-8000-8e0133588d70";
 const account = { type: "USER", name: accountEmail, user_uuid: accountUuid };
 const syntheticToken = "synthetic-waf-context-token";
 
-function serviceHasWaf(): boolean {
-	return ContextService.instance
-		.inspectChoices(directory, ["global"])
-		.choices.some(choice => choice.context?.apiUrl === "https://waf.example.test");
-}
-
 function wafApi() {
 	const tool = new XcshApiTool({ cwd: directory, settings: Settings.instance } as never, directory);
 	return (filtered = true) =>
@@ -770,7 +737,7 @@ function wafApi() {
 		});
 }
 
-async function reviewWafContext() {
+async function prepareWafContext() {
 	const h = harness([]);
 	const cwd = getProjectDir();
 	const storage = await AgentStorage.open(join(directory, "directory-memory.db"));
@@ -782,14 +749,11 @@ async function reviewWafContext() {
 	h.input("https://waf.example.test");
 	h.input("\r");
 	h.input(syntheticToken);
-	h.input("\r");
-	await waitFor(() => h.text().includes("Review connection"));
-
-	expect(h.text()).toContain("Save and activate");
+	expect(h.text()).not.toContain(syntheticToken);
 	return { ...h, remembered: () => storage.getDirectoryContext(cwd) };
 }
 
-test("the first creator-filtered WAF request joins discovery started by Save and activate", async () => {
+test("the first creator-filtered WAF request joins discovery started by connection setup", async () => {
 	const original = globalThis.fetch;
 	const discovery = Promise.withResolvers<Response>();
 	const requests: string[] = [];
@@ -831,9 +795,8 @@ test("the first creator-filtered WAF request joins discovery started by Save and
 		return new Response(null, { status: 403 });
 	}) as typeof fetch;
 	try {
-		const h = await reviewWafContext();
+		const h = await prepareWafContext();
 		expect(requests).toEqual([]);
-		h.input("\x1b[B");
 		h.input("\r");
 		await waitFor(() => ContextService.instance.getStatus().authStatus === "connected");
 		expect(h.remembered()).toEqual({
@@ -874,7 +837,7 @@ test("the first creator-filtered WAF request joins discovery started by Save and
 	}
 });
 
-test("Cancel and Save only never discover an account", async () => {
+test("Escape before saving skips account discovery", async () => {
 	const original = globalThis.fetch;
 	const requests: string[] = [];
 	globalThis.fetch = (async (input: string) => {
@@ -883,16 +846,11 @@ test("Cancel and Save only never discover an account", async () => {
 		return Response.json(pathname.endsWith("/managed_tenants_by_user") ? { access_config: [] } : { items: [] });
 	}) as typeof fetch;
 	try {
-		const canceled = await reviewWafContext();
-		canceled.input("\r");
+		const canceled = await prepareWafContext();
+		canceled.input("\x1b");
 		expect(await ContextService.instance.listContexts()).toHaveLength(0);
-		const saved = await reviewWafContext();
-		saved.input("\x1b[B");
-		saved.input("\x1b[B");
-		saved.input("\r");
-		await waitFor(() => serviceHasWaf());
 		expect(ContextService.instance.getStatus().activeContextName).toBeNull();
-		expect(saved.remembered()).toBeUndefined();
+		expect(canceled.remembered()).toBeUndefined();
 		expect(requests).not.toContain(WHOAMI_PATH);
 	} finally {
 		globalThis.fetch = original;
@@ -923,8 +881,7 @@ test.each([
 			: Response.json({ items: [{ name: "unfiltered-resource", namespace: wafNamespace }] });
 	}) as typeof fetch;
 	try {
-		const h = await reviewWafContext();
-		h.input("\x1b[B");
+		const h = await prepareWafContext();
 		h.input("\r");
 		await waitFor(() => ContextService.instance.getStatus().authStatus === "connected");
 		const query = wafApi();

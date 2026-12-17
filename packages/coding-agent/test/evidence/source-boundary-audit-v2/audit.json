@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "3c41d6b642ff169b6dbb9aed57eeb745933c51cf",
-  "fingerprint": "33b53ecce5d905b58d16cf9db86477d7ecbd408431eaf189364c4907d4ff2add",
+  "revision": "70f8437ef340ebfe1d38c4de9276faee68c1dbd8",
+  "fingerprint": "59a3f12a95b7c0c3c5dcec57f2fba68965b571b9710d0cdf9f4a5415a41c8e6a",
   "counts": {
     "total": 262,
     "components": 113,
@@ -3996,7 +3996,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "connections",
-      "sha256": "19b9054a3986e1ed2b2af59154652b7dc53b26afba0fdb77fa9e7d69cfaffc4d",
+      "sha256": "a770a628cb7e246652b2efa4b93426ee2991b5cb15fc0f4abd37e23c54430285",
       "exports": [
         "ContextAddWizard",
         "buildWizardContext",
@@ -4008,12 +4008,9 @@
       "interactionSignals": [
         "render",
         "keyboard-input",
-        "cancellation-callback",
-        "terminal-control"
+        "cancellation-callback"
       ],
-      "persistenceSignals": [
-        "session-persistence"
-      ],
+      "persistenceSignals": [],
       "testCandidates": [
         "packages/coding-agent/test/context-add-wizard.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
@@ -8130,7 +8127,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "connections",
-      "sha256": "871a05aa2d00842c968e3738218995b4071f2223ce0121c420a247ca81d164f9",
+      "sha256": "aeee4a91064bdc541194621cfb03c925d6b8d979d3aeba2ee23290fe8853b28c",
       "exports": [
         "ContextCommandController"
       ],
