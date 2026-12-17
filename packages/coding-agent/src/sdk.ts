@@ -656,6 +656,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			...options,
 			cwd: workspace.cwd,
 			preparedSystemPromptInputs: undefined,
+			systemPrompt: undefined,
+			profileDiscovery: false,
 			toolNames: options.toolNames ? allowed.filter(name => options.toolNames!.includes(name)) : allowed,
 			disableExtensionDiscovery: true,
 			preloadedExtensions: undefined,

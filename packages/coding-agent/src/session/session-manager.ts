@@ -3596,16 +3596,39 @@ export class SessionManager {
 		return manager;
 	}
 
+	async *#tenantWorkspaceSessions() {
+		const workspace = this.tenantWorkspace;
+		if (!workspace) return;
+		for (const candidate of await getSortedSessions(this.sessionDir, this.storage, workspace.cwd)) {
+			if (!pathIsWithin(this.sessionDir, candidate.path)) continue;
+			const entries = await loadEntriesFromFile(candidate.path, this.storage);
+			const header = entries[0];
+			if (header?.type !== "session" || !sessionWorkspaceMatches(entries, workspace)) continue;
+			const marker = sessionArchivePath(candidate.path);
+			if (
+				this.storage.existsSync(marker) &&
+				(await this.storage.readTextPrefix(marker, 256).catch(() => "")) === header.id
+			)
+				continue;
+			yield { candidate, entries };
+		}
+	}
+
+	async listTenantWorkspaceSessions(): Promise<{ path: string; name: string }[]> {
+		const sessions = [];
+		for await (const { candidate } of this.#tenantWorkspaceSessions()) {
+			sessions.push({ path: candidate.path, name: candidate.fullName });
+		}
+		return sessions;
+	}
+
 	/** Open a session in the private journal directory of an already verified workspace. */
 	static async forTenantWorkspace(workspace: TenantWorkspace, resume = true): Promise<SessionManager> {
 		const storage = new FileSessionStorage();
 		const dir = path.join(workspace.stateDir, "sessions");
 		const manager = new SessionManager(workspace.cwd, dir, true, storage, true, workspace);
 		if (resume) {
-			for (const candidate of await getSortedSessions(dir, storage, workspace.cwd)) {
-				if (!pathIsWithin(dir, candidate.path)) continue;
-				const entries = await loadEntriesFromFile(candidate.path, storage);
-				if (!sessionWorkspaceMatches(entries, workspace)) continue;
+			for await (const { candidate, entries } of manager.#tenantWorkspaceSessions()) {
 				await manager.#setSessionFile(candidate.path, undefined, entries);
 				return manager;
 			}

@@ -156,3 +156,24 @@ export async function hasDiscoverableManagedTenants(
 	if (page.kind === "error") throw new Error(page.message);
 	return page.kind === "available" && (page.tenants.length > 0 || page.next !== undefined) ? true : undefined;
 }
+
+/** Refresh a remembered route by its exact immutable ID. */
+export async function findManagedTenantById(
+	apiUrl: string,
+	apiToken: string,
+	tenantId: string,
+): Promise<DelegatedTenant | undefined> {
+	const signal = AbortSignal.timeout(15000);
+	const seen = new Set<string>();
+	let cursor: string | undefined;
+	do {
+		const page = await discoverManagedTenants(apiUrl, apiToken, tenantId, cursor, signal);
+		if (page.kind !== "available") return undefined;
+		const tenant = page.tenants.find(item => item.tenantId === tenantId);
+		if (tenant) return tenant;
+		cursor = page.next;
+		if (!cursor || seen.has(cursor)) return undefined;
+		seen.add(cursor);
+	} while (!signal.aborted);
+	return undefined;
+}

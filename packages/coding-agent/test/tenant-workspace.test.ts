@@ -136,6 +136,18 @@ test("scoped journals cannot cross tenant bindings or be forked without selectin
 			} finally {
 				await resumed.close();
 			}
+			expect(await journalA.listTenantWorkspaceSessions()).toEqual([{ path: fileA, name: journalA.getSessionId() }]);
+			const archiveDir = path.join(fileA.slice(0, -6));
+			fs.mkdirSync(archiveDir, { recursive: true });
+			fs.writeFileSync(path.join(archiveDir, ".archived"), journalA.getSessionId());
+			expect(await journalA.listTenantWorkspaceSessions()).toEqual([]);
+			const fresh = await SessionManager.forTenantWorkspace(a);
+			try {
+				expect(fresh.getSessionId()).not.toBe(journalA.getSessionId());
+				expect(fresh.buildSessionContext().activeContextNamespace).toBeUndefined();
+			} finally {
+				await fresh.close();
+			}
 		} finally {
 			await Promise.all([journalA.close(), journalB.close()]);
 		}

@@ -25,22 +25,32 @@ describe("context picker", () => {
 		const frame = Bun.stripANSI(picker.render(100).join("\n"));
 		expect(frame).not.toContain("synthetic-private");
 		expect(frame.match(/https:\/\/global\.example\.test/g)).toHaveLength(1);
-		expect(frame).toContain("namespace global");
-		expect(frame).toContain("global:global · Global · active");
+		expect(frame).not.toContain("namespace global");
+		expect(frame).toContain("global · Global · active");
 		expect(frame).not.toContain("@demo");
 		picker.handleInput("\r");
 		expect(result).toEqual({ target: { name: "demo", source: "global" }, action: "activate" });
 	});
-	it("shows the operating tenant first for managed profiles", () => {
+	it("selects a remembered managed tenant by its distinct identity", () => {
 		const [choice] = choices;
+		const scope = { kind: "managed", routeName: "managed", tenantId: "immutable-id" } as const;
+		let result: unknown;
 		const picker = new ContextPicker(
-			[{ ...choice, context: { ...choice.context, delegatedTenant: { routeName: "managed", tenantId: "id" } } }],
-			null,
-			() => {},
+			[choice, { ...choice, scope }],
+			choice.target,
+			value => {
+				result = value;
+			},
+			undefined,
+			undefined,
+			undefined,
+			scope.tenantId,
 		);
 		const frame = Bun.stripANSI(picker.render(100).join("\n"));
-		expect(frame).toContain("local:managed:local · Project");
-		expect(frame).not.toContain("@demo");
+		expect(frame).toContain("managed · local · Project · active");
+		expect(frame).not.toContain("│  local · Project · active");
+		picker.handleInput("\r");
+		expect(result).toEqual({ target: choice.target, action: "activate", scope });
 	});
 
 	it("marks the historical source without moving the current focus", () => {
@@ -51,8 +61,8 @@ describe("context picker", () => {
 		const before = picker.state;
 		picker.setSuggestedTarget({ name: "demo", source: "global" });
 		const output = Bun.stripANSI(picker.render(120).join("\n"));
-		expect(output).toContain("global:global · Global · From an earlier session");
-		expect(output).not.toContain("local:local · Project · From an earlier session");
+		expect(output).toContain("global · Global · From an earlier session");
+		expect(output).not.toContain("local · Project · From an earlier session");
 		expect(picker.state).toEqual(before);
 		picker.handleInput("\r");
 		expect(result).toEqual({ target: { name: "demo", source: "local" }, action: "activate" });

@@ -1017,9 +1017,15 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 	{
 		name: "resume",
 		description: t("commands.resume.description"),
-		handle: (_command, runtime) => {
-			runtime.ctx.showSessionSelector();
-			runtime.ctx.editor.setText("");
+		handle: async (_command, runtime) => {
+			const { ctx } = runtime;
+			ctx.editor.setText("");
+			if (ctx.sessionManager?.tenantWorkspace) {
+				const { ContextCommandController } = await import("../modes/controllers/context-command-controller");
+				await new ContextCommandController(ctx).handleTenantResume();
+			} else {
+				ctx.showSessionSelector();
+			}
 		},
 	},
 	{

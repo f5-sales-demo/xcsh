@@ -1132,6 +1132,47 @@ export class ContextService {
 		};
 	}
 
+	/** Keep a rollback for the terminal transition until its new runtime is ready. */
+	checkpointTenantContext(): () => void {
+		const context = this.#activeContext;
+		const selector = this.#activeContextSelector;
+		const target = this.#activeTarget;
+		const cwd = this.#activeContextCwd;
+		const binding = this.#activeContextBinding;
+		const previousTarget = this.#previousTarget;
+		const previousName = this.#previousContextName;
+		const previousScope = this.#previousScope;
+		const unavailable = this.#requiresContextSelection;
+		return () => {
+			this.#activeContext = context;
+			this.#activeContextSelector = selector;
+			this.#activeTarget = target;
+			this.#activeContextCwd = cwd;
+			this.#activeContextBinding = binding;
+			this.#previousTarget = previousTarget;
+			this.#previousContextName = previousName;
+			this.#previousScope = previousScope;
+			this.#requiresContextSelection = unavailable;
+			this.#resetActivation();
+			if (context) {
+				this.#refreshApiClient(context);
+			} else {
+				this.#apiClient = null;
+				this.#cacheClient = null;
+				this.#lastTokenHealth = "ok";
+				this.stopRevalidation();
+			}
+			this.#applyToSettings(context ?? undefined, true, true);
+		};
+	}
+
+	previousTenantSelection(): { target: ContextTarget; scope: XcTenantScope } | undefined {
+		if (this.#previousTarget && this.#previousScope) {
+			return { target: { ...this.#previousTarget }, scope: { ...this.#previousScope } };
+		}
+		return undefined;
+	}
+
 	/** A failed selection requires explicit recovery before F5 credentials can be used. */
 	clearRestoredContext(selectionUnavailable = false): void {
 		if (!this.#activeContext && this.#requiresContextSelection === selectionUnavailable) return;

@@ -79,6 +79,12 @@ import {
 	createAgentSession,
 	discoverAuthStorage,
 } from "./sdk";
+import {
+	prepareTenantSession,
+	recentTenantSelections,
+	rememberTenantSelection,
+	type TenantContextSelection,
+} from "./services/tenant-session";
 import { ContextService } from "./services/xcsh-context";
 import { deriveTenantEnv } from "./services/xcsh-env";
 import type { AgentSession } from "./session/agent-session";
@@ -220,13 +226,25 @@ async function runInteractiveMode(
 		CreateAgentSessionResult,
 		"startupContextUnavailable" | "startupUnavailableProfile" | "startupContextValidation"
 	>,
-	initialMessage?: string,
-	initialImages?: ImageContent[],
-	initialImageSources?: ImageContent[],
-): Promise<void> {
+	initialMessage: string | undefined,
+	initialImages: ImageContent[] | undefined,
+	initialImageSources: ImageContent[] | undefined,
+	prepareSwitch: (session: AgentSession, selection: TenantContextSelection) => Promise<CreateAgentSessionResult>,
+): Promise<CreateAgentSessionResult> {
 	profileMark("interactive: enter runInteractiveMode");
 
-	const mode = new InteractiveMode(session, version, setExtensionUIContext, lspServers, eventBus);
+	const replacement = Promise.withResolvers<CreateAgentSessionResult>();
+	let switching = false;
+	const mode = new InteractiveMode(session, version, setExtensionUIContext, lspServers, eventBus, async selection => {
+		if (switching) throw new Error("A tenant switch is already in progress.");
+		switching = true;
+		try {
+			replacement.resolve(await prepareSwitch(session, selection));
+		} catch (error) {
+			switching = false;
+			throw error;
+		}
+	});
 
 	const contextService = ContextService.instance;
 	const guidance =
@@ -307,10 +325,17 @@ async function runInteractiveMode(
 
 	profileMark("interactive: READY — awaiting first input");
 	profileDump();
-	while (true) {
-		await submitInteractiveInput(mode, session, await nextInput);
-		nextInput = mode.getUserInput();
-	}
+	const forwardInput = async () => {
+		for (;;) {
+			const input = await nextInput;
+			if (!switching) await submitInteractiveInput(mode, session, input);
+			nextInput = mode.getUserInput();
+		}
+	};
+	const next = await Promise.race([forwardInput(), replacement.promise]);
+	mode.stop();
+	await session.dispose();
+	return next;
 }
 
 function normalizePathForComparison(value: string): string {
@@ -464,9 +489,13 @@ async function buildSessionOptions(
 	};
 
 	// Auto-discover SYSTEM.md if no CLI system prompt provided
-	const systemPromptSource = parsed.systemPrompt ?? discoverSystemPromptFile();
+	const systemPromptSource = sessionManager?.tenantWorkspace
+		? undefined
+		: (parsed.systemPrompt ?? discoverSystemPromptFile());
 	const resolvedSystemPrompt = await resolvePromptInput(systemPromptSource, "system prompt");
-	const appendPromptSource = parsed.appendSystemPrompt ?? discoverAppendSystemPromptFile();
+	const appendPromptSource = sessionManager?.tenantWorkspace
+		? undefined
+		: (parsed.appendSystemPrompt ?? discoverAppendSystemPromptFile());
 	const resolvedAppendPrompt = await resolvePromptInput(appendPromptSource, "append system prompt");
 
 	if (sessionManager) {
@@ -682,6 +711,8 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 	let registeredFlagNames = new Map<string, string>();
 	let startupResume: StartupResume | undefined;
 	let bootstrapArgs: Args | undefined;
+	let startupTenantSession: SessionManager | undefined;
+	let startupTenantUnavailable = false;
 	const resolved = await resolveLaunchArgs(
 		rawArgs,
 		async bootstrap => {
@@ -726,6 +757,39 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 				profileMark("startup: visible feedback");
 			}
 			initializeWithSettings(settings);
+
+			if (
+				isInteractiveTerminal(bootstrapArgs) &&
+				!startupResume &&
+				!bootstrapArgs.continue &&
+				!bootstrapArgs.fork &&
+				!bootstrapArgs.noSession
+			) {
+				const agentDir = settings.getAgentDir();
+				const remembered = recentTenantSelections(cwd, agentDir)[0];
+				const explicit = bootstrapArgs.context;
+				if (explicit || remembered) {
+					const service = ContextService.init(getXCSHConfigDir());
+					const selected = explicit
+						? {
+								target: service.selectTarget(explicit, cwd, bootstrapArgs.contextSource),
+								scope: { kind: "operating" as const },
+							}
+						: remembered!;
+					let staged: Awaited<ReturnType<typeof prepareTenantSession>> | undefined;
+					try {
+						staged = await prepareTenantSession({ ...selected, service, project: cwd, agentDir });
+						staged.commit();
+						startupTenantSession = staged.sessionManager;
+						return new Map();
+					} catch (error) {
+						await staged?.sessionManager.close();
+						if (explicit) throw error;
+						service.clearRestoredContext(true);
+						startupTenantUnavailable = true;
+					}
+				}
+			}
 
 			const home = os.homedir();
 			if (bootstrap.pluginDirs.length > 0) {
@@ -842,7 +906,7 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 	const cwd = getProjectDir();
 
 	// The SDK applies the session's selected context before constructing the prompt.
-	ContextService.init(getXCSHConfigDir());
+	if (!startupTenantSession && !startupTenantUnavailable) ContextService.init(getXCSHConfigDir());
 
 	if (parsedArgs.mode === "rpc") {
 		applyRpcDefaultSettingOverrides();
@@ -925,9 +989,11 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 	}
 
 	// Prepare the target before project discovery, then revalidate it at the point of activation.
-	const sessionManager = startupResume
-		? await logger.time("openStartupSession", startupResume.open)
-		: await logger.time("createSessionManager", createSessionManager, parsedArgs, cwd);
+	const sessionManager =
+		startupTenantSession ??
+		(startupResume
+			? await logger.time("openStartupSession", startupResume.open)
+			: await logger.time("createSessionManager", createSessionManager, parsedArgs, cwd));
 
 	profileMark("startup: scope and target session resolved");
 	const { options: sessionOptions } = await logger.time(
@@ -1072,6 +1138,15 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 	// Trusted process configuration can disable automatic discovery (for isolated CLI tests or embedding).
 	sessionOptions.profileDiscovery = process.env.XCSH_PROFILE_DISCOVERY !== "0";
 
+	if (startupTenantSession) {
+		sessionOptions.contextName = undefined;
+		sessionOptions.contextSource = undefined;
+	}
+	if (startupTenantUnavailable) {
+		sessionOptions.interactiveStartup = undefined;
+		notifs.push({ kind: "warn", message: "Saved tenant unavailable. Run /context to choose a connection." });
+	}
+
 	const {
 		session,
 		setToolUIContext,
@@ -1172,24 +1247,91 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 		}
 
 		logger.endTiming();
-		await runInteractiveMode(
+		const launchProject = cwd;
+		const operatorAgentDir = sessionOptions.agentDir ?? session.settings.getAgentDir();
+		const switchTenant = async (current: AgentSession, selection: TenantContextSelection) => {
+			const service = ContextService.instance;
+			const staged = await prepareTenantSession({
+				...selection,
+				service,
+				project: launchProject,
+				agentDir: operatorAgentDir,
+			});
+			try {
+				const next = await current.transitionTenantWorkspace(async () => {
+					const file = staged.sessionManager.getSessionFile();
+					if (file && current.sessionManager.getSessionFile() === file) {
+						await staged.sessionManager.setSessionFile(file);
+					}
+					const rollback = service.checkpointTenantContext();
+					try {
+						staged.commit();
+						return await createAgentSession({
+							...sessionOptions,
+							cwd: staged.sessionManager.getCwd(),
+							sessionManager: staged.sessionManager,
+							contextName: undefined,
+							contextSource: undefined,
+							inputReady: undefined,
+							preloadedExtensions: undefined,
+							eventBus: undefined,
+							model: undefined,
+							modelPattern: sessionOptions.startupModelSelector,
+							modelRegistry: undefined,
+						});
+					} catch (error) {
+						rollback();
+						throw error;
+					}
+				});
+				try {
+					rememberTenantSelection(launchProject, operatorAgentDir, selection);
+				} catch (error) {
+					logger.warn("Could not remember the applied tenant selection", { error: String(error) });
+				}
+				return { ...next, startupContextValidation: service.validateToken() };
+			} catch (error) {
+				await staged.sessionManager.close();
+				throw error;
+			}
+		};
+		let view: Pick<
+			CreateAgentSessionResult,
+			| "session"
+			| "setToolUIContext"
+			| "lspServers"
+			| "eventBus"
+			| "startupContextUnavailable"
+			| "startupUnavailableProfile"
+			| "startupContextValidation"
+		> = {
 			session,
-			VERSION,
-			notifs,
-			inputReady,
-			parsedArgs.messages,
 			setToolUIContext,
 			lspServers,
 			eventBus,
-			{
-				startupContextUnavailable,
-				startupUnavailableProfile,
-				startupContextValidation,
-			},
-			initialMessage,
-			initialImages,
-			fileImageSources,
-		);
+			startupContextUnavailable,
+			startupUnavailableProfile,
+			startupContextValidation,
+		};
+		let first = true;
+		for (;;) {
+			view = await runInteractiveMode(
+				view.session,
+				VERSION,
+				first ? notifs : [],
+				first ? inputReady : Promise.withResolvers<void>(),
+				first ? parsedArgs.messages : [],
+				view.setToolUIContext,
+				view.lspServers,
+				view.eventBus,
+				view,
+				first ? initialMessage : undefined,
+				first ? initialImages : undefined,
+				first ? fileImageSources : undefined,
+				switchTenant,
+			);
+			first = false;
+		}
 	} else {
 		// Non-interactive (--print, piped, --mode json): force temperature=0 for
 		// deterministic HCL generation. Interactive mode keeps its configured value.

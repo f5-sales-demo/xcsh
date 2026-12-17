@@ -1,5 +1,6 @@
 import { Container, getKeybindings, Input, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
 import { formatKeyHints } from "../../config/keybindings";
+import type { XcTenantScope } from "../../services/tenant-session-binding";
 import {
 	type ContextChoice,
 	type ContextTarget,
@@ -7,7 +8,6 @@ import {
 	contextSelector,
 	profileLocation,
 } from "../../services/xcsh-context";
-import { sessionKeyFromUrl } from "../../services/xcsh-env";
 import {
 	matchesSelectorKey,
 	selectorCancelHint,
@@ -18,10 +18,16 @@ import {
 	selectorProse,
 } from "./selector-frame";
 
+export interface ContextPickerChoice extends ContextChoice {
+	scope?: Extract<XcTenantScope, { kind: "managed" }>;
+}
+
 export type ContextPickerResult =
-	| { target: ContextTarget; action: "activate" | "actions" }
+	| { target: ContextTarget; action: "activate" | "actions"; scope?: XcTenantScope }
 	| { action: "create" | "manage" };
 const identity = (target: ContextTarget) => `${target.source}:${target.name}`;
+const choiceIdentity = (choice: ContextPickerChoice) =>
+	choice.scope ? `${identity(choice.target)}:${choice.scope.tenantId}` : identity(choice.target);
 const clean = (value: string) => value.replace(/[\x00-\x1f\x7f]/g, "");
 
 export function contextActionsKey(): string {
@@ -43,22 +49,24 @@ export class ContextPicker extends Container {
 	#detailCapacity = 2;
 	#suggestedTarget?: ContextTarget;
 	constructor(
-		private choices: ContextChoice[],
+		private choices: ContextPickerChoice[],
 		private active: ContextTarget | null,
 		private done: (value?: ContextPickerResult) => void,
 		private rows: () => number = () => process.stdout.rows || 24,
 		state?: ContextPickerState,
 		private readonly directoryWarnings: string[] = [],
+		private readonly activeManagedTenantId?: string,
 	) {
 		super();
 		if (state) this.#search.setValue(state.search);
+		const current =
+			active &&
+			choices.find(
+				choice =>
+					identity(choice.target) === identity(active) && choice.scope?.tenantId === this.activeManagedTenantId,
+			);
 		this.#selected =
-			state?.selected ??
-			(active && choices.some(choice => identity(choice.target) === identity(active))
-				? identity(active)
-				: choices[0]
-					? identity(choices[0].target)
-					: "create");
+			state?.selected ?? (current ? choiceIdentity(current) : choices[0] ? choiceIdentity(choices[0]) : "create");
 	}
 	get state(): ContextPickerState {
 		return { search: this.#search.getValue(), selected: this.#selected };
@@ -66,11 +74,11 @@ export class ContextPicker extends Container {
 	setSuggestedTarget(target: ContextTarget | undefined): void {
 		this.#suggestedTarget = target;
 	}
-	refresh(choices: ContextChoice[]): void {
+	refresh(choices: ContextPickerChoice[]): void {
 		this.choices = choices;
 		this.#ensureSelection();
 	}
-	#filtered(): ContextChoice[] {
+	#filtered(): ContextPickerChoice[] {
 		const query = this.#search.getValue().toLowerCase();
 		return this.choices.filter(choice =>
 			[
@@ -78,12 +86,13 @@ export class ContextPicker extends Container {
 				choice.target.source,
 				profileLocation(choice.target.source),
 				choice.context?.apiUrl ?? "",
+				choice.scope?.routeName ?? "",
 			].some(value => value.toLowerCase().includes(query)),
 		);
 	}
 	#ids(): string[] {
 		return [
-			...this.#filtered().map(choice => identity(choice.target)),
+			...this.#filtered().map(choiceIdentity),
 			"create",
 			"manage",
 			...(this.#search.getValue() ? ["clear"] : []),
@@ -96,16 +105,20 @@ export class ContextPicker extends Container {
 	override render(width: number): string[] {
 		this.#ensureSelection();
 		const filtered = this.#filtered();
-		const selected = filtered.find(choice => identity(choice.target) === this.#selected);
+		const selected = filtered.find(choice => choiceIdentity(choice) === this.#selected);
 		this.#pageSize = Math.max(1, this.rows() - 14);
 		const body = [
 			selectorProse(`Search: ${clean(this.#search.getValue())}`),
 			...this.directoryWarnings.map(message => selectorProse(clean(message))),
 			...filtered.map(choice => {
-				const active = this.active && identity(this.active) === identity(choice.target);
+				const active =
+					this.active &&
+					identity(this.active) === identity(choice.target) &&
+					this.activeManagedTenantId === choice.scope?.tenantId;
 				const suggested = this.#suggestedTarget && identity(this.#suggestedTarget) === identity(choice.target);
-				const label = `${clean(choice.context ? contextProfileScope(choice.context) : choice.target.name)} · ${profileLocation(choice.target.source)}${active ? " · active" : ""}${suggested ? " · From an earlier session" : ""}${choice.error ? " · unavailable" : ""}`;
-				return selectorCompactRow(label, identity(choice.target) === this.#selected, label);
+				const connection = choice.context ? contextProfileScope(choice.context) : choice.target.name;
+				const label = `${clean(choice.scope ? `${choice.scope.routeName} · ${connection}` : connection)} · ${profileLocation(choice.target.source)}${active ? " · active" : ""}${suggested ? " · From an earlier session" : ""}${choice.error ? " · unavailable" : ""}`;
+				return selectorCompactRow(label, choiceIdentity(choice) === this.#selected, label);
 			}),
 			...(!filtered.length && this.#search.getValue() ? [selectorProse("No matches")] : []),
 			...["Create profile", "Manage profiles", ...(this.#search.getValue() ? ["Clear search"] : [])].map(
@@ -119,7 +132,7 @@ export class ContextPicker extends Container {
 						.join("\n")
 				: "") ||
 				(selected?.context
-					? `${clean(selected.context.apiUrl)}${selected.context.delegatedAccess ? " · Managed tenants available" : ""}${sessionKeyFromUrl(selected.context.apiUrl) ? "" : " · Tenant not identified from URL"}`
+					? `${clean(selected.context.apiUrl)}${selected.context.delegatedAccess ? " · Managed tenants available" : ""}${selected.scope ? ` · ${selected.scope.routeName}` : ""}`
 					: ""),
 			selectorFrameContentWidth(width),
 		);
@@ -187,10 +200,10 @@ export class ContextPicker extends Container {
 			? keys.matches(data, "app.context.actions")
 			: data === "\x0f";
 		if (matchesSelectorKey(data, "confirm") || actions) {
-			const choice = this.#filtered().find(choice => identity(choice.target) === this.#selected);
+			const choice = this.#filtered().find(choice => choiceIdentity(choice) === this.#selected);
 			if (choice) {
 				if (choice.error) return;
-				this.done({ target: choice.target, action: actions ? "actions" : "activate" });
+				this.done({ target: choice.target, action: actions ? "actions" : "activate", scope: choice.scope });
 			} else if (actions) return;
 			else if (this.#selected === "clear") {
 				this.#search.setValue("");
