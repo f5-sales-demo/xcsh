@@ -326,7 +326,7 @@ describe("backup bundles", () => {
 	});
 
 	test("pinned registry qualifies DNS and categorizes secret prerequisites", () => {
-		expect(backupCoverage.get("dns_zone")).toMatchObject({ scope: "system", disposition: "full" });
+		expect(backupCoverage.get("dns_zone")).toMatchObject({ scope: "system", disposition: "partial" });
 		expect(backupCoverage.get("cloud_credentials")?.disposition).toBe("manual prerequisite");
 		expect(backupCoverage.get("tenant_configuration")?.disposition).toBe("excluded");
 	});

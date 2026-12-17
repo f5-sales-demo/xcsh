@@ -77,6 +77,14 @@ const secretBearing = new Set([
 	"code_base_integration",
 	"ticket_tracking_system",
 ]);
+const liveGaps: Record<string, string> = {
+	app_firewall: "Some create forms diverge from the pinned write schema.",
+	dns_zone: "Some configured record groups fail pinned schema validation.",
+	http_loadbalancer:
+		"The standard manifest validator requires a legacy origin_pools field absent from the create schema.",
+	origin_pool: "Some origin configurations differ from the pinned write contract.",
+};
+
 const systemKinds = new Set([
 	"dns_zone",
 	"dns_domain",
@@ -121,6 +129,7 @@ function classify(kind: string, get: string, list: string, write: string, form: 
 		return ["unverified", "Endpoint family has not been qualified for backup."];
 	if (!form || !readContracts.has(get) || !readContracts.has(list) || !writeContracts.has(write))
 		return ["unverified", "Create-form and matching read/write contracts are required."];
+	if (liveGaps[kind]) return ["partial", liveGaps[kind]];
 	return secretBearing.has(kind)
 		? ["partial", "Secret material is a manual prerequisite whenever present."]
 		: [
@@ -138,7 +147,12 @@ const resources = Object.entries(upstream.resources).map(([kind, row]): Coverage
 		scope: kind === "namespace" ? "tenant" : systemKinds.has(kind) ? "system" : "namespace",
 		disposition,
 		reason,
-		evidence: [service, "upstream OpenAPI", "xcsh enriched catalog"],
+		evidence: [
+			service,
+			"upstream OpenAPI",
+			"xcsh enriched catalog",
+			...(liveGaps[kind] ? ["Demo tenant create-form probe"] : []),
+		],
 		list: normalPath(list),
 		get: normalPath(get),
 		write,
@@ -166,7 +180,9 @@ const settings: Coverage[] = [
 		disposition: writeContracts.has(write) && readContracts.has(get!) ? "partial" : "unverified",
 		evidence: ["Dedicated OpenAPI GET and write contract"],
 		reason:
-			"Writable settings only. External identity infrastructure and platform state require separate recovery steps.",
+			kind === "active_service_policies"
+				? "Policy assignments captured in application namespaces. The demo tenant returned HTTP 400 in system."
+				: "Writable settings only. External identity infrastructure and platform state require separate recovery steps.",
 	};
 });
 
