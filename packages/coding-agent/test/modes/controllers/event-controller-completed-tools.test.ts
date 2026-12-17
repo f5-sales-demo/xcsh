@@ -3,9 +3,11 @@ import type { AssistantMessage, ToolCall } from "@f5-sales-demo/pi-ai";
 import { Container } from "@f5-sales-demo/pi-tui";
 import { _resetSettingsForTest, Settings } from "../../../src/config/settings";
 import { DisposableContainer, GutterBlock } from "../../../src/modes/components/gutter-block";
+import { ToolExecutionComponent } from "../../../src/modes/components/tool-execution";
 import { EventController } from "../../../src/modes/controllers/event-controller";
 import { initTheme } from "../../../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../../../src/modes/types";
+import { UiHelpers } from "../../../src/modes/utils/ui-helpers";
 import type { AgentSessionEvent } from "../../../src/session/agent-session";
 
 function call(id: string, name = "xcsh_context"): ToolCall {
@@ -47,7 +49,8 @@ function fixture() {
 		ensureLoadingAnimation: vi.fn(),
 		flushPendingModelSwitch: async () => {},
 		editor: { getText: () => "" },
-		sessionManager: { getCwd: () => "/test-project", getSessionName: () => undefined },
+		sessionManager: { getCwd: () => "/test-project", getSessionName: () => undefined, getBranch: () => [] },
+		addMessageToChat: vi.fn(),
 		session: {
 			getToolByName: (name: string) => ({ name, label: name === "xcsh_context" ? "Tenant context" : name }),
 			isTtsrAbortPending: false,
@@ -79,12 +82,21 @@ async function end(
 	tool: ToolCall,
 	options: { isError?: boolean; isWarning?: boolean; asyncState?: string } = {},
 ) {
+	const text =
+		tool.name === "xcsh_context" && !options.isError
+			? JSON.stringify({
+					authStatus: options.isWarning ? "offline" : "connected",
+					isConfigured: true,
+					activeContextTenant: tool.id,
+					activeContextNamespace: "default",
+				})
+			: `completed ${tool.id}`;
 	await f.controller.handleEvent({
 		type: "tool_execution_end",
 		toolCallId: tool.id,
 		toolName: tool.name,
 		result: {
-			content: [{ type: "text", text: `completed ${tool.id}` }],
+			content: [{ type: "text", text }],
 			details: options.asyncState ? { async: { state: options.asyncState } } : {},
 		},
 		isError: options.isError ?? false,
@@ -136,7 +148,14 @@ describe("EventController completed streamed tool calls", () => {
 			await end(f, first, { isError: outcome === "error", isWarning: outcome === "warning" });
 			expect(setDone).toHaveBeenCalledWith(outcome);
 			const completed = gutter.render(120);
-			expect(Bun.stripANSI(completed.join("\n"))).toContain("completed first");
+			const summary =
+				outcome === "error"
+					? "Tool error"
+					: outcome === "warning"
+						? "Offline · first:default"
+						: "Connected (last check) · first:default";
+			expect(completed).toHaveLength(1);
+			expect(Bun.stripANSI(completed[0]!)).toContain(`Tenant context: ${summary}`);
 			expect(gutter.state).toBe("done");
 			const childCount = f.chat.children.length;
 			await update(f, [first, second]);
@@ -151,6 +170,48 @@ describe("EventController completed streamed tool calls", () => {
 			expect(Bun.stripANSI(f.chat.render(120).join("\n"))).not.toContain("[running]");
 		});
 	}
+
+	it("rebuilds a saved tenant-context result through the same renderer", () => {
+		const f = fixture();
+		fixtures.push(f);
+		const tool = call("saved");
+		new UiHelpers(f.context).renderSessionContext({
+			models: {},
+			injectedTtsrRules: [],
+			mode: "normal",
+			usedTokens: 0,
+			messages: [
+				message([tool]),
+				{
+					role: "toolResult",
+					toolCallId: tool.id,
+					toolName: tool.name,
+					content: [
+						{
+							type: "text",
+							text: JSON.stringify({
+								authStatus: "connected",
+								isConfigured: true,
+								activeContextTenant: "tenant-a",
+								activeContextNamespace: "default",
+							}),
+						},
+					],
+					isError: false,
+					timestamp: Date.now(),
+				},
+			],
+		});
+		expect(f.pending.size).toBe(0);
+		const gutter = f.chat.children.find(child => child instanceof GutterBlock);
+		expect(gutter).toBeInstanceOf(GutterBlock);
+		expect(Bun.stripANSI(gutter!.render(120).join("\n"))).toContain(
+			"Tenant context: Connected (last check) · tenant-a:default",
+		);
+		expect(gutter?.child).toBeInstanceOf(ToolExecutionComponent);
+		(gutter!.child as ToolExecutionComponent).setExpanded(true);
+		expect(Bun.stripANSI(gutter!.render(120).join("\n"))).toContain("Connection check");
+	});
 
 	it("keeps a completed grouped read removed while its sibling finishes", async () => {
 		const f = fixture();
