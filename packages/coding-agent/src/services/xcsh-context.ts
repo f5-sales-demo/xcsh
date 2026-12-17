@@ -150,27 +150,43 @@ export function contextSelector(context: XCSHContext): string {
 	return `${contextScope(context)}@${context.name}`;
 }
 
+function contextMatchesSelector(context: XCSHContext, selector: string): boolean {
+	const suffix = selector.includes("@") ? `@${context.name}` : "";
+	return [contextScope(context), contextScope(context, "managed-first")].some(
+		scope => `${scope}${suffix}` === selector,
+	);
+}
+
 /** Use the shortest command selector that still identifies the selected profile. */
 export function contextSelectionCommands({ choices, unreadable }: ContextChoiceListing) {
 	const counts = new Map<string, { local: number; global: number }>();
 	const available = choices.flatMap(({ context, target }) => {
 		if (!context) return [];
 		const scope = contextScope(context);
-		const count = counts.get(scope) ?? { local: 0, global: 0 };
-		count[target.source]++;
-		counts.set(scope, count);
-		return [{ context, target, scope, count }];
+		const legacyScope = contextScope(context, "managed-first");
+		const exact = `${scope}@${context.name}`;
+		const legacyExact = `${legacyScope}@${context.name}`;
+		for (const selector of new Set([scope, legacyScope, exact, legacyExact])) {
+			const count = counts.get(selector) ?? { local: 0, global: 0 };
+			count[target.source]++;
+			counts.set(selector, count);
+		}
+		return [{ context, target, scope, exact, legacyExact }];
 	});
-	return available.map(({ context, target, scope, count }) => {
-		const sourceFlag = (count.local && count.global) || unreadable.length ? ` --source ${target.source}` : "";
-		const exact = contextSelector(context);
-		const needsId = count[target.source] > 1;
+	const sourceFlag = (selector: string, source: ContextTarget["source"]) => {
+		const count = counts.get(selector)!;
+		return (count.local && count.global) || unreadable.length ? ` --source ${source}` : "";
+	};
+	return available.map(({ context, target, scope, exact, legacyExact }) => {
+		const needsId = counts.get(scope)![target.source] > 1;
+		const exactValue = `${exact}${sourceFlag(exact, target.source)}`;
 		return {
 			context,
 			target,
 			scope,
-			value: `${needsId ? exact : scope}${sourceFlag}`,
-			exactValue: `${exact}${sourceFlag}`,
+			value: needsId ? exactValue : `${scope}${sourceFlag(scope, target.source)}`,
+			exactValue,
+			legacyExactValue: `${legacyExact}${sourceFlag(legacyExact, target.source)}`,
 			needsId,
 		};
 	});
@@ -770,14 +786,13 @@ export class ContextService {
 		const listing = this.inspectChoices(cwd, source ? [source] : undefined);
 		if (listing.unreadable.length)
 			throw new ContextError(`Cannot read ${contextDirectoryLabel(listing.unreadable)}.`);
-		const matches = listing.choices.filter(
-			({ context }) =>
-				context &&
-				(selector.includes("@") ? contextSelector(context) === selector : contextScope(context) === selector),
-		);
+		const matches = listing.choices.filter(({ context }) => context && contextMatchesSelector(context, selector));
 		if (matches.length > 1) {
+			const commands = contextSelectionCommands(source ? this.inspectChoices(cwd) : listing).filter(
+				({ context, target }) => (!source || target.source === source) && contextMatchesSelector(context, selector),
+			);
 			throw new ContextError(
-				`Ambiguous context '${selector}'. Choose ${contextSelectionCommands({ choices: matches, unreadable: [] })
+				`Ambiguous context '${selector}'. Choose ${commands
 					.map(
 						({ target, value, exactValue }) =>
 							`${selector.includes("@") ? exactValue : value} (${profileLocation(target.source)})`,

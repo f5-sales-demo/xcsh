@@ -31,6 +31,18 @@ describe("context picker", () => {
 		picker.handleInput("\r");
 		expect(result).toEqual({ target: { name: "demo", source: "global" }, action: "activate" });
 	});
+	it("shows the operating tenant first for managed profiles", () => {
+		const [choice] = choices;
+		const picker = new ContextPicker(
+			[{ ...choice, context: { ...choice.context, delegatedTenant: { routeName: "managed", tenantId: "id" } } }],
+			null,
+			() => {},
+		);
+		const frame = Bun.stripANSI(picker.render(100).join("\n"));
+		expect(frame).toContain("local:managed:local · Project");
+		expect(frame).not.toContain("@demo");
+	});
+
 	it("marks the historical source without moving the current focus", () => {
 		let result: unknown;
 		const picker = new ContextPicker(choices, null, value => {

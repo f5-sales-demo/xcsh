@@ -696,7 +696,7 @@ describe("/context mixed completions", () => {
 		writeContext(xcshContextsDir, managed);
 		const service = ContextService.init(xcshConfigDir);
 		const scope = contextScope(managed);
-		expect(scope).toBe(`managed-route:${prod}`);
+		expect(scope).toBe(prod.replace(":", ":managed-route:"));
 		expect(getContextTopLevelCompletions("activate managed-")).toMatchObject([
 			{ value: `activate ${scope}`, label: scope },
 		]);
@@ -711,6 +711,62 @@ describe("/context mixed completions", () => {
 				name: context.name,
 				source: "global",
 			});
+		}
+	});
+
+	it("disambiguates reversed tenant roles in both selector orders and chooses the shortest completion", () => {
+		const previousDir = getProjectDir();
+		setProjectDir(projectDir);
+		try {
+			const managed = {
+				...TEST_CONTEXT,
+				apiUrl: "https://test-tenant.example.test",
+				defaultNamespace: "collision-ns",
+				name: fixtureContextId("managed"),
+				delegatedTenant: { routeName: "managed-route", tenantId: "managed-id" },
+			};
+			const reversed = {
+				...managed,
+				apiUrl: "https://managed-route.example.test",
+				name: fixtureContextId("reversed"),
+				delegatedTenant: { routeName: "test-tenant", tenantId: "operating-id" },
+			};
+			writeContext(xcshContextsDir, managed);
+			const service = ContextService.init(xcshConfigDir);
+			const scope = "test-tenant:managed-route:collision-ns";
+			const legacy = "managed-route:test-tenant:collision-ns";
+			const target = { name: managed.name, source: "global" } as const;
+			expect(service.selectTarget(scope, projectDir)).toEqual(target);
+			expect(service.selectTarget(legacy, projectDir)).toEqual(target);
+			expect(service.selectTarget(`${legacy}@${managed.name}`, projectDir)).toEqual(target);
+			expect(getContextTopLevelCompletions(`activate ${legacy}`)).toMatchObject([
+				{ value: `activate ${scope}`, label: scope },
+			]);
+			const localContexts = getLocalXCSHContextsDir(projectDir);
+			writeContext(localContexts, reversed);
+			for (const selector of [scope, legacy]) {
+				expect(() => service.selectTarget(selector, projectDir)).toThrow("Ambiguous context");
+				expect(service.selectTarget(selector, projectDir, "global")).toEqual(target);
+				expect(service.selectTarget(selector, projectDir, "local")).toEqual({
+					name: reversed.name,
+					source: "local",
+				});
+			}
+			expect(
+				getContextTopLevelCompletions("activate ")
+					?.find(item => item.label === scope)
+					?.value.trim(),
+			).toBe(`activate ${scope} --source global`);
+			writeContext(xcshContextsDir, reversed);
+			expect(
+				getContextTopLevelCompletions("activate ")
+					?.find(item => item.label === scope)
+					?.value.trim(),
+			).toBe(`activate ${scope}@${managed.name}`);
+			expect(service.selectTarget(`${legacy}@${managed.name}`, projectDir)).toEqual(target);
+			expect(() => service.selectTarget(`${scope}@${reversed.name}`, projectDir)).toThrow("Ambiguous context");
+		} finally {
+			setProjectDir(previousDir);
 		}
 	});
 
