@@ -1,10 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import { type SettingPath, Settings } from "../../src/config/settings";
 import { getDefault } from "../../src/config/settings-schema";
+import * as packagedPython from "../../src/ipy/bundled-python";
 import { createTools, HIDDEN_TOOLS, type ToolSession } from "../../src/tools";
 import { buildDiscoverableToolSearchIndex } from "../../src/tools/discoverable-tool-metadata";
-
-Bun.env.PI_PYTHON_SKIP_CHECK = "1";
 
 function createTestSession(overrides: Partial<ToolSession> = {}): ToolSession {
 	return {
@@ -54,8 +53,7 @@ describe("createTools", () => {
 		const tools = await createTools(session);
 		const names = tools.map(t => t.name);
 
-		// Core tools should always be present
-		expect(names).toContain("python");
+		expect(names).not.toContain("python");
 		expect(names).toContain("bash");
 		expect(names).toContain("read");
 		expect(names).toContain("edit");
@@ -87,6 +85,10 @@ describe("createTools", () => {
 	});
 
 	it("includes bash and python when python mode is both", async () => {
+		vi.spyOn(packagedPython, "bundledOneShotPython").mockResolvedValue({
+			executable: "/packaged/python",
+			worker: "/packaged/worker.py",
+		});
 		const session = createTestSession({
 			settings: createSettingsWithOverrides({
 				"python.toolMode": "both",
@@ -112,19 +114,16 @@ describe("createTools", () => {
 		expect(names).not.toContain("python");
 	});
 
-	it("registers a requested Python tool without probing its runtime", async () => {
+	it("verifies a requested Python tool without adding Bash", async () => {
 		const session = createTestSession();
-		const probe = vi.spyOn(await import("../../src/ipy/kernel"), "checkPythonKernelAvailability").mockResolvedValue({
-			ok: false,
-			reason: "missing python",
+		const verify = vi.spyOn(packagedPython, "bundledOneShotPython").mockResolvedValue({
+			executable: "/packaged/python",
+			worker: "/packaged/worker.py",
 		});
 		const tools = await createTools(session, ["python"]);
-		const names = tools.map(t => t.name);
 
-		expect(probe).not.toHaveBeenCalled();
-		expect(names).not.toContain("bash");
-		expect(names).not.toContain("exit_plan_mode");
-		expect(names).toContain("python");
+		expect(verify).toHaveBeenCalledTimes(1);
+		expect(tools.map(tool => tool.name)).toEqual(["python"]);
 	});
 
 	it("includes lsp tool when LSP is explicitly enabled", async () => {
