@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { getNativesDir } from "@f5-sales-demo/pi-utils";
 import { unpackTarGzip } from "../host/tar-gzip";
-import workerSource from "./one-shot-worker.py" with { type: "text" };
+import workerSource from "./one_shot_worker.py" with { type: "text" };
 import { fileSha256, pythonInventory } from "./python-inventory";
 import { embeddedPythonPayload, type PythonPayload } from "./python-payload";
 

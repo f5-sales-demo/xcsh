@@ -424,7 +424,7 @@ def stage_app(
             env=env,
         )
         shutil.copyfile(
-            tree / "packages/coding-agent/src/ipy/one-shot-worker.py",
+            tree / "packages/coding-agent/src/ipy/one_shot_worker.py",
             payload / "worker.py",
         )
         payload.chmod(0o755)

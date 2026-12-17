@@ -86,7 +86,7 @@ test("CVE research uses public record evidence and can replay it without network
 		.mockResolvedValueOnce(
 			Response.json({
 				cveMetadata: { cveId: id, state: "PUBLISHED" },
-				containers: { cna: { title: "Fixture CVE" } },
+				containers: { cna: { title: "Fixture CVE" } }, // codespell:ignore cna
 			}),
 		)
 		.mockRejectedValue(Error("network disabled"));

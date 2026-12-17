@@ -1,6 +1,8 @@
 """Execute one xcsh tool call using a single isolated CPython process."""
 
 # ruff: noqa: INP001
+# pylint: disable=exec-used,eval-used,broad-exception-caught
+# This standalone worker executes cells and reports all cell-level failures.
 
 import ast
 import codeop
@@ -30,8 +32,10 @@ for request in requests:
         # The tool call explicitly supplies the Python source to execute.
         exec(compiler(tree, "<xcsh cell>", "exec"), scope)  # noqa: S102
         if isinstance(last, ast.Expr):
-            expression = compiler(ast.Expression(last.value), "<xcsh cell>", "eval")
-            result = eval(expression, scope)  # noqa: S307
+            expression = ast.Expression(last.value)
+            # Compile also accepts an AST and preserves __future__ flags.
+            compiled = compiler(expression, "<xcsh cell>", "eval")  # type: ignore[arg-type]
+            result = eval(compiled, scope)  # noqa: S307
             if result is not None:
                 sys.displayhook(result)
     except BaseException:

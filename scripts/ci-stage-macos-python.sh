@@ -10,7 +10,7 @@ payload="$app/Contents/Resources/xcsh-python"
 test ! -e "$payload"
 bun scripts/python-bundle.ts darwin "$arch" "$payload"
 /usr/bin/find "$payload" -type d -exec /bin/chmod 755 {} +
-cp packages/coding-agent/src/ipy/one-shot-worker.py "$payload/worker.py"
+cp packages/coding-agent/src/ipy/one_shot_worker.py "$payload/worker.py"
 while IFS= read -r -d '' candidate; do
   if /usr/bin/file -b "$candidate" | /usr/bin/grep -q 'Mach-O'; then
     /usr/bin/codesign --force --sign "$identity" --keychain "$keychain" \
