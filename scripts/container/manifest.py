@@ -76,7 +76,16 @@ manifest = {
         )
     ),
     "azurePython": command(["/opt/cloud-cli/bin/pip", "freeze"]),
-    "managedPython": command(["/opt/xcsh/python-env/bin/pip", "freeze"]),
+    "managedPython": command(
+        [
+            "/opt/xcsh/python-jupyter/python/bin/python3.14",
+            "-I",
+            "-B",
+            "-m",
+            "pip",
+            "freeze",
+        ]
+    ),
     "osPackages": command(["dpkg-query", "-W"])
     if shutil.which("dpkg-query")
     else command(["apk", "info", "-v"]),

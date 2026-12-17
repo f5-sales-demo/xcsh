@@ -1,6 +1,8 @@
 #!/usr/bin/env bun
 
+import { withPythonBundle } from "./python-bundle";
 import * as fs from "node:fs/promises";
+import * as os from "node:os";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { $ } from "bun";
@@ -95,15 +97,16 @@ async function buildBinary(target: BinaryTarget): Promise<void> {
 		return;
 	}
 
-	const result = await Bun.build({
+	const buildDefines = await prototypeBuildDefines();
+	const result = await withPythonBundle(target.platform, target.arch, false, python => Bun.build({
 		entrypoints: [path.join(repoRoot, entrypoint)],
 		compile: { target: target.target, outfile: path.join(repoRoot, target.outfile) },
 		root: repoRoot,
-		plugins: [markitNativeBundlePlugin(target.platform, target.arch)],
+		plugins: [python, markitNativeBundlePlugin(target.platform, target.arch)],
 		external: ["mupdf", "node-llama-cpp", "@node-llama-cpp/*"],
-		define: { PI_COMPILED: "true", ...vertexBuildDefines(Bun.env, true), ...(await prototypeBuildDefines()) },
+		define: { PI_COMPILED: "true", ...vertexBuildDefines(Bun.env, true), ...buildDefines },
 		throw: false,
-	});
+	}));
 	if (!result.success) {
 		for (const log of result.logs) console.error(String(log));
 		throw new Error(`Failed to compile ${target.outfile}`);
@@ -192,6 +195,29 @@ async function smokeTestHostBinary(): Promise<void> {
 		console.error(stderr);
 		throw new Error("Compiled binary smoke test failed — native addon loading error detected");
 	}
+	const pythonHome = await fs.mkdtemp(path.join(os.tmpdir(), "xcsh-python-smoke-"));
+	try {
+		const python = Bun.spawn([binaryPath, "--xcsh-python-smoke"], {
+			cwd: pythonHome,
+			stdout: "inherit",
+			stderr: "inherit",
+			env: {
+				...Bun.env,
+				HOME: pythonHome,
+				USERPROFILE: pythonHome,
+				PI_CODING_AGENT_DIR: pythonHome,
+				XDG_CACHE_HOME: pythonHome,
+				PI_DEV: "1",
+				XCSH_CONTAINER: undefined,
+				PATH: "",
+			},
+			signal: AbortSignal.timeout(90_000),
+		});
+		if (await python.exited) throw Error("Compiled binary Python smoke failed");
+	} finally {
+		await fs.rm(pythonHome, { recursive: true, force: true });
+	}
+
 	const specResult = Bun.spawnSync([binaryPath], {
 		stdout: "pipe",
 		stderr: "pipe",

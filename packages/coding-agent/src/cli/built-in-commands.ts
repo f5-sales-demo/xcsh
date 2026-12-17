@@ -3,6 +3,8 @@ import type { CommandEntry } from "@f5-sales-demo/pi-utils/cli";
 import { sandboxArgs, sandboxFlags, validateSandboxInvocation } from "./sandbox-spec";
 
 export const commands: CommandEntry[] = [
+	{ name: "cve", load: () => import("../commands/cve").then(m => m.default) },
+	{ name: "waf", load: () => import("../commands/waf").then(m => m.default) },
 	{ name: "f5-core", load: () => import("../commands/f5-core").then(m => m.default) },
 	{ name: "context", load: () => import("../commands/context").then(m => m.default) },
 	{ name: "request", load: () => import("../commands/request").then(m => m.default) },
@@ -31,6 +33,7 @@ export const commands: CommandEntry[] = [
 		validate: argv => validateSandboxInvocation(argv, APP_NAME),
 		syntax: { args: sandboxArgs, flags: sandboxFlags },
 	},
+	{ name: "json", load: () => import("../commands/json").then(m => m.default) },
 	{ name: "jupyter", load: () => import("../commands/jupyter").then(m => m.default) },
 	{ name: "lifecycle", load: () => import("../commands/lifecycle").then(m => m.default) },
 	{ name: "login", load: () => import("../commands/login").then(m => m.default) },

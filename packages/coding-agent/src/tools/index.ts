@@ -1,14 +1,12 @@
 import type { AgentTool } from "@f5-sales-demo/pi-agent-core";
 import type { ToolChoice } from "@f5-sales-demo/pi-ai";
-import { $env, $flag, isBunTestRuntime, logger } from "@f5-sales-demo/pi-utils";
+import { logger } from "@f5-sales-demo/pi-utils";
 import type { AsyncJobManager } from "../async";
 import type { PromptTemplate } from "../config/prompt-templates";
 import type { Settings } from "../config/settings";
 import { EditTool } from "../edit";
 import type { Skill } from "../extensibility/skills";
 import type { InternalUrlRouter } from "../internal-urls";
-import { getPreludeDocs, resetPreludeDocsCache, warmPythonEnvironment } from "../ipy/executor";
-import { checkPythonKernelAvailability } from "../ipy/kernel";
 import { LspTool } from "../lsp";
 import type { PlanModeState } from "../plan-mode/state";
 import type { CustomMessage } from "../session/messages";
@@ -39,7 +37,7 @@ import { NotebookTool } from "./notebook";
 import { wrapToolWithMetaNotice } from "./output-meta";
 import { PersonProfileTool } from "./person-profile";
 import { PollTool } from "./poll-tool";
-import { PythonTool } from "./python";
+import { getPythonModeFromEnv, PythonTool } from "./python";
 import { ReadTool } from "./read";
 import { RenderMapTool } from "./render-map";
 import { RenderMermaidTool } from "./render-mermaid";
@@ -135,7 +133,6 @@ export interface ToolSession {
 	skipPythonPreflight?: boolean;
 	/** Force Python prelude warmup even when test env would normally skip it */
 	forcePythonWarmup?: boolean;
-	onPythonUnavailable?: () => Promise<void>;
 	/** Pre-loaded context files (XCSH.md, etc) */
 	contextFiles?: ContextFileEntry[];
 	/** Pre-loaded skills */
@@ -253,7 +250,7 @@ export const BUILTIN_TOOLS: Record<string, ToolFactory> = {
 	request_user_input_async: s => new RequestUserInputAsyncTool(s),
 	bash: s => new BashTool(s),
 	debug: DebugTool.createIf,
-	python: s => new PythonTool(s),
+	python: s => PythonTool.create(s),
 	calc: s => new CalculatorTool(s),
 	ssh: loadSshTool,
 	edit: s => new EditTool(s),
@@ -297,113 +294,16 @@ export type ToolName = keyof typeof BUILTIN_TOOLS;
 export type PythonToolMode = "ipy-only" | "bash-only" | "both";
 
 /**
- * Parse PI_PY environment variable to determine Python tool mode.
- * Returns null if not set or invalid.
- *
- * Values:
- * - "0" or "bash" → bash-only
- * - "1" or "py" → ipy-only
- * - "mix" or "both" → both
- */
-function getPythonModeFromEnv(): PythonToolMode | null {
-	const value = $env.PI_PY?.toLowerCase();
-	if (!value) return null;
-
-	switch (value) {
-		case "0":
-		case "bash":
-			return "bash-only";
-		case "1":
-		case "py":
-			return "ipy-only";
-		case "mix":
-		case "both":
-			return "both";
-		default:
-			return null;
-	}
-}
-
-/**
  * Create tools from BUILTIN_TOOLS registry.
  */
 export async function createTools(session: ToolSession, toolNames?: string[]): Promise<Tool[]> {
 	const includeSubmitResult = session.requireSubmitResultTool === true;
 	const enableLsp = session.enableLsp ?? true;
-	const requestedTools =
-		toolNames && toolNames.length > 0 ? [...new Set(toolNames.map(name => name.toLowerCase()))] : undefined;
+	const requestedTools = toolNames?.length ? [...new Set(toolNames.map(name => name.toLowerCase()))] : undefined;
 	const pythonMode = getPythonModeFromEnv() ?? session.settings.get("python.toolMode");
-	const skipPythonPreflight = session.skipPythonPreflight === true;
-	let pythonAvailable = true;
-	const shouldCheckPython =
-		session.forcePythonWarmup === true &&
-		!skipPythonPreflight &&
-		pythonMode !== "bash-only" &&
-		(requestedTools === undefined || requestedTools.includes("python"));
-	const isTestEnv = isBunTestRuntime();
-	const forcePythonWarmup = session.forcePythonWarmup === true;
-	const skipPythonWarm = (isTestEnv && !forcePythonWarmup) || $flag("PI_PYTHON_SKIP_CHECK");
-	const cachedPreludeDocs = getPreludeDocs();
-	const shouldWarmPython = !skipPythonWarm && (forcePythonWarmup || cachedPreludeDocs.length === 0);
-	if (shouldCheckPython) {
-		const availability = await logger.time("createTools:pythonCheck", checkPythonKernelAvailability, session.cwd);
-		pythonAvailable = availability.ok;
-		if (!availability.ok) {
-			logger.warn("Python kernel unavailable, falling back to bash", {
-				reason: availability.reason,
-			});
-		} else if (shouldWarmPython) {
-			const sessionFile = session.getSessionFile?.() ?? undefined;
-			const kernelOwnerId = session.getPythonKernelOwnerId?.() ?? undefined;
-			const warmSessionId = sessionFile ? `session:${sessionFile}:cwd:${session.cwd}` : `cwd:${session.cwd}`;
-			const warmupAbortController = new AbortController();
-			try {
-				session.assertPythonExecutionAllowed?.();
-				if (forcePythonWarmup && cachedPreludeDocs.length > 0) {
-					resetPreludeDocsCache();
-				}
-				const warmupExecution = session.trackPythonExecution
-					? logger.time(
-							"createTools:warmPython",
-							warmPythonEnvironment,
-							session.cwd,
-							warmSessionId,
-							session.settings.get("python.sharedGateway"),
-							sessionFile,
-							kernelOwnerId,
-							warmupAbortController.signal,
-						)
-					: logger.time(
-							"createTools:warmPython",
-							warmPythonEnvironment,
-							session.cwd,
-							warmSessionId,
-							session.settings.get("python.sharedGateway"),
-							sessionFile,
-							kernelOwnerId,
-						);
-				await (session.trackPythonExecution?.(warmupExecution, warmupAbortController) ?? warmupExecution);
-				session.assertPythonExecutionAllowed?.();
-			} catch (err) {
-				logger.warn("Failed to warm Python environment", {
-					error: err instanceof Error ? err.message : String(err),
-				});
-			}
-		}
-	}
-
-	const effectiveMode = pythonAvailable ? pythonMode : "bash-only";
-	const allowBash = effectiveMode !== "ipy-only";
-	const allowPython = effectiveMode !== "bash-only";
-	if (
-		requestedTools &&
-		allowBash &&
-		!allowPython &&
-		requestedTools.includes("python") &&
-		!requestedTools.includes("bash")
-	) {
-		requestedTools.push("bash");
-	}
+	const allowBash = pythonMode !== "ipy-only";
+	const allowPython = pythonMode !== "bash-only";
+	if (!allowPython && requestedTools?.includes("python")) throw Error("Python is disabled by python.toolMode.");
 
 	// Auto-include AST counterparts when their text-based sibling is present
 	if (requestedTools) {
@@ -464,7 +364,11 @@ export async function createTools(session: ToolSession, toolNames?: string[]): P
 
 	const baseResults = await Promise.all(
 		baseEntries.map(async ([name, factory]) => {
-			const tool = await logger.time(`createTools:${name}`, factory, session);
+			const tool = await logger.time(
+				`createTools:${name}`,
+				name === "python" ? () => PythonTool.create(session, requestedTools?.includes("python")) : factory,
+				session,
+			);
 			return tool ? wrapToolWithMetaNotice(wrapAsyncTool(tool, session)) : null;
 		}),
 	);

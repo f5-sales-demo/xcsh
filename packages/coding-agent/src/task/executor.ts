@@ -22,6 +22,7 @@ import { SessionManager } from "../session/session-manager";
 import type { PreparedSystemPromptInputs } from "../system-prompt";
 import { type ContextFileEntry, truncateTail } from "../tools";
 import { jtdToJsonSchema } from "../tools/jtd-to-json-schema";
+import { PythonTool } from "../tools/python";
 import { ToolAbortError } from "../tools/tool-errors";
 import type { EventBus } from "../utils/event-bus";
 import { buildNamedToolChoice } from "../utils/tool-choice";
@@ -466,13 +467,19 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 	const pythonToolMode = settings.get("python.toolMode") ?? "both";
 	if (toolNames?.includes("exec")) {
 		const expanded = toolNames.filter(name => name !== "exec");
-		if (pythonToolMode === "bash-only") {
-			expanded.push("bash");
-		} else if (pythonToolMode === "ipy-only") {
+		if (pythonToolMode !== "ipy-only") expanded.push("bash");
+		if (
+			pythonToolMode === "ipy-only" ||
+			(pythonToolMode === "both" &&
+				(await PythonTool.create({
+					cwd,
+					hasUI: false,
+					settings: subagentSettings,
+					getSessionFile: () => null,
+					getSessionSpawns: () => null,
+				})))
+		)
 			expanded.push("python");
-		} else {
-			expanded.push("python", "bash");
-		}
 		toolNames = Array.from(new Set(expanded));
 	}
 

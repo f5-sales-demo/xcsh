@@ -1,13 +1,14 @@
 import * as fs from "node:fs";
 import { createServer } from "node:net";
 import * as path from "node:path";
-import { getAgentDir, isEnoent, logger, procmgr } from "@f5-sales-demo/pi-utils";
+import { getAgentDir, isBunTestRuntime, isEnoent, logger, procmgr } from "@f5-sales-demo/pi-utils";
 import type { Subprocess } from "bun";
 import { Settings } from "../config/settings";
 import { getOrCreateSnapshot } from "../utils/shell-snapshot";
-import { filterEnv, resolvePythonRuntime } from "./runtime";
+import { bundledJupyterPython } from "./bundled-python";
+import { filterEnv, resolveJupyterRuntime } from "./runtime";
 
-const GATEWAY_DIR_NAME = "python-gateway";
+const GATEWAY_DIR_NAME = "python-jupyter-gateway";
 const GATEWAY_INFO_FILE = "gateway.json";
 const GATEWAY_LOCK_FILE = "gateway.lock";
 const GATEWAY_STARTUP_TIMEOUT_MS = 30000;
@@ -230,7 +231,7 @@ async function startGatewayProcess(
 	const settings = await Settings.init();
 	const { shell, env } = settings.getShellConfig();
 	const filteredEnv = filterEnv(env);
-	const runtime = resolvePythonRuntime(cwd, filteredEnv);
+	const runtime = await resolveJupyterRuntime(cwd, filteredEnv);
 	const snapshotPath = await getOrCreateSnapshot(shell, env).catch((err: unknown) => {
 		logger.warn("Failed to resolve shell snapshot for shared Python gateway", {
 			error: err instanceof Error ? err.message : String(err),
@@ -250,6 +251,9 @@ async function startGatewayProcess(
 	const gatewayProcess = Bun.spawn(
 		[
 			runtime.pythonPath,
+			"-I",
+			"-B",
+			"-u",
 			"-m",
 			"kernel_gateway",
 			"--KernelGatewayApp.ip=127.0.0.1",
@@ -315,7 +319,10 @@ export async function acquireSharedGateway(cwd: string): Promise<AcquireResult |
 		return await withGatewayLock(async () => {
 			const existingInfo = await logger.time("acquireSharedGateway:readInfo", readGatewayInfo);
 			if (existingInfo) {
-				if (await logger.time("acquireSharedGateway:isAlive", isGatewayAlive, existingInfo)) {
+				if (
+					(isBunTestRuntime() || existingInfo.pythonPath === (await bundledJupyterPython())) &&
+					(await logger.time("acquireSharedGateway:isAlive", isGatewayAlive, existingInfo))
+				) {
 					localGatewayUrl = existingInfo.url;
 					isCoordinatorInitialized = true;
 					logger.debug("Reusing global Python gateway", { url: existingInfo.url });

@@ -1428,6 +1428,13 @@ export const SETTINGS_SCHEMA = {
 	"bashInterceptor.patterns": { type: "array", default: DEFAULT_BASH_INTERCEPTOR_RULES },
 
 	// Python
+	"python.backend": {
+		type: "enum",
+		values: ["one-shot", "jupyter"] as const,
+		default: process.env.XCSH_CONTAINER === "1" ? "jupyter" : "one-shot",
+		ui: { tab: "editing", label: "Python Backend", description: "Isolated process or packaged persistent Jupyter" },
+	},
+
 	"python.toolMode": {
 		type: "enum",
 		values: ["ipy-only", "bash-only", "both"] as const,

@@ -4,8 +4,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { Snowflake } from "@f5-sales-demo/pi-utils";
 import { type SettingPath, Settings } from "../src/config/settings";
+import * as packagedPython from "../src/ipy/bundled-python";
 import * as pythonExecutor from "../src/ipy/executor";
-import * as pythonKernel from "../src/ipy/kernel";
 import { createTools, type ToolSession } from "../src/tools";
 import { PythonTool } from "../src/tools/python";
 
@@ -23,7 +23,7 @@ function createSession(
 		getSessionSpawns: () => null,
 		getPythonKernelOwnerId: () => kernelOwnerId ?? null,
 		forcePythonWarmup,
-		settings: Settings.isolated({ "python.toolMode": "ipy-only", ...overrides }),
+		settings: Settings.isolated({ "python.backend": "jupyter", "python.toolMode": "ipy-only", ...overrides }),
 	};
 }
 
@@ -42,27 +42,11 @@ describe("python tool settings", () => {
 	});
 
 	it("exposes python tool when kernel is available", async () => {
-		vi.spyOn(pythonKernel, "checkPythonKernelAvailability").mockResolvedValue({ ok: true });
+		vi.spyOn(packagedPython, "bundledJupyterPython").mockResolvedValue("/packaged/python");
 		const sessionFile = path.join(testDir, "session.jsonl");
 		const tools = await createTools(createSession(testDir, sessionFile), ["python"]);
 
 		expect(tools.map(tool => tool.name).sort()).toEqual(["python"]);
-	});
-
-	it("checks availability on first use and signals Bash fallback without executing the input", async () => {
-		const check = vi.spyOn(pythonKernel, "checkPythonKernelAvailability").mockResolvedValue({
-			ok: false,
-			reason: "missing",
-		});
-		const sessionFile = path.join(testDir, "session.jsonl");
-		const session = createSession(testDir, sessionFile);
-		const fallback = vi.fn(async () => {});
-		session.onPythonUnavailable = fallback;
-		const [python] = await createTools(session, ["python"]);
-		expect(check).not.toHaveBeenCalled();
-		expect(python.name).toBe("python");
-		await expect(python.execute("call", { cells: [{ code: "pass" }] })).rejects.toThrow("missing");
-		expect(fallback).toHaveBeenCalledTimes(1);
 	});
 
 	it("passes kernel owner and kernel mode from settings to executor", async () => {
@@ -106,32 +90,11 @@ describe("python tool settings", () => {
 		);
 	});
 
-	it("passes kernel owner into createTools warmup without changing session ids", async () => {
-		vi.spyOn(pythonKernel, "checkPythonKernelAvailability").mockResolvedValue({ ok: true });
-		vi.spyOn(pythonExecutor, "getPreludeDocs").mockReturnValue([]);
-		const warmupSpy = vi.spyOn(pythonExecutor, "warmPythonEnvironment").mockResolvedValue({ ok: true, docs: [] });
-
+	it("registers verified Jupyter without starting a kernel", async () => {
+		vi.spyOn(packagedPython, "bundledJupyterPython").mockResolvedValue("/packaged/python");
+		const warmup = vi.spyOn(pythonExecutor, "warmPythonEnvironment");
 		const sessionFile = path.join(testDir, "session-create-tools.jsonl");
-		const kernelOwnerId = "owner-create-tools";
-		const previousSkipCheck = Bun.env.PI_PYTHON_SKIP_CHECK;
-
-		delete Bun.env.PI_PYTHON_SKIP_CHECK;
-		try {
-			await createTools(createSession(testDir, sessionFile, undefined, kernelOwnerId, true), ["python"]);
-
-			expect(warmupSpy).toHaveBeenCalledWith(
-				testDir,
-				`session:${sessionFile}:cwd:${testDir}`,
-				true,
-				sessionFile,
-				kernelOwnerId,
-			);
-		} finally {
-			if (previousSkipCheck === undefined) {
-				delete Bun.env.PI_PYTHON_SKIP_CHECK;
-			} else {
-				Bun.env.PI_PYTHON_SKIP_CHECK = previousSkipCheck;
-			}
-		}
+		await createTools(createSession(testDir, sessionFile), ["python"]);
+		expect(warmup).not.toHaveBeenCalled();
 	});
 });

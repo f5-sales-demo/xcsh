@@ -6,7 +6,8 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { $env, $which, getPythonEnvDir } from "@f5-sales-demo/pi-utils";
+import { $env, $which, getPythonEnvDir, isBunTestRuntime } from "@f5-sales-demo/pi-utils";
+import { bundledJupyterPython } from "./bundled-python";
 
 const DEFAULT_ENV_ALLOWLIST = new Set([
 	"PATH",
@@ -217,5 +218,25 @@ export function resolvePythonRuntime(cwd: string, baseEnv: Record<string, string
 	return {
 		pythonPath: resolveWindowlessPython(pythonPath),
 		env,
+	};
+}
+
+export async function resolveJupyterRuntime(
+	cwd: string,
+	baseEnv: Record<string, string | undefined>,
+): Promise<PythonRuntime> {
+	if (isBunTestRuntime()) return resolvePythonRuntime(cwd, baseEnv);
+	const pythonPath = await bundledJupyterPython();
+	return {
+		pythonPath,
+		env: {
+			...baseEnv,
+			VIRTUAL_ENV: undefined,
+			PYTHONPATH: undefined,
+			PYTHONDONTWRITEBYTECODE: "1",
+			JUPYTER_PREFER_ENV_PATH: "1",
+			JUPYTER_NO_CONFIG: "1",
+			IPYTHONDIR: undefined,
+		},
 	};
 }

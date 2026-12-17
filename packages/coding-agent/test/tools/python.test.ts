@@ -1,24 +1,19 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "bun:test";
 import { TempDir } from "@f5-sales-demo/pi-utils";
 import { Settings } from "../../src/config/settings";
+import * as packagedPython from "../../src/ipy/bundled-python";
 import * as pythonExecutor from "../../src/ipy/executor";
 import { createTools, type ToolSession } from "../../src/tools";
 import { PythonTool } from "../../src/tools/python";
 
-let previousSkipCheck: string | undefined;
 let tempDir: TempDir;
 beforeAll(() => {
 	tempDir = TempDir.createSync("@xcsh-python-test-");
-	previousSkipCheck = Bun.env.PI_PYTHON_SKIP_CHECK;
-	Bun.env.PI_PYTHON_SKIP_CHECK = "1";
+	vi.spyOn(packagedPython, "bundledJupyterPython").mockResolvedValue("/packaged/python");
 });
 
 afterAll(() => {
-	if (previousSkipCheck === undefined) {
-		delete Bun.env.PI_PYTHON_SKIP_CHECK;
-		return;
-	}
-	Bun.env.PI_PYTHON_SKIP_CHECK = previousSkipCheck;
+	vi.restoreAllMocks();
 	tempDir.removeSync();
 });
 
@@ -28,7 +23,7 @@ function createSession(overrides: Partial<ToolSession> = {}): ToolSession {
 		hasUI: false,
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
-		settings: Settings.isolated(),
+		settings: Settings.isolated({ "python.backend": "jupyter" }),
 		...overrides,
 	};
 }
@@ -37,6 +32,7 @@ function createSettings(toolMode: "ipy-only" | "bash-only" | "both"): Settings {
 	return Settings.isolated({
 		"lsp.formatOnWrite": true,
 		"bashInterceptor.enabled": true,
+		"python.backend": "jupyter",
 		"python.toolMode": toolMode,
 	});
 }

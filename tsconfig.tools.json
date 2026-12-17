@@ -5,6 +5,10 @@
 		"noEmit": true,
 		"emitDeclarationOnly": false
 	},
-	"include": ["scripts"],
+	"include": [
+		"scripts",
+		"packages/coding-agent/src/host/tar-gzip.ts",
+		"packages/coding-agent/src/ipy/python-inventory.ts"
+	],
 	"exclude": ["node_modules"]
 }
