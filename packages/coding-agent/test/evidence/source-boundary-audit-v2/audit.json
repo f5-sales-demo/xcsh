@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "f831314d6df69091a22dd9d1751a78a3a914c107",
-  "fingerprint": "a567ae9a3314f1799233fff1488bf8073716932c7caa4a7649ca1e40d164b0f7",
+  "revision": "815393dace8bc7b5ea4e6054269d6b4a317f7e38",
+  "fingerprint": "83b023cc5bea9b47a00cd1cce0020ec4bbd62274d4b7f50dcaf98743d335c3dc",
   "counts": {
     "total": 262,
     "components": 113,
@@ -3995,7 +3995,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "connections",
-      "sha256": "33cf938028182ece4332c6191365de7b2fc30e0271490b2976c6696bca8eca97",
+      "sha256": "97016eb482a3f008c4e180b4125aa837f740cf071812fc2524a1b97124d8fe78",
       "exports": [
         "ContextAddWizard",
         "buildWizardContext",
@@ -4312,6 +4312,7 @@
         "packages/coding-agent/test/workflow-action-pins.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
         "packages/coding-agent/test/xcsh-context-tool.test.ts",
+        "packages/coding-agent/test/xcsh-delegated-access.test.ts",
         "packages/tui/test/ansi-width-invariants.test.ts",
         "packages/tui/test/editor.test.ts",
         "packages/tui/test/keys.test.ts",
@@ -10870,7 +10871,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "0d727076cf3e6d0711e55a7328cd64829e6390991e8af0e4b8c67a03fb42b374",
+      "sha256": "4c7d12e0a561bd194a04255f4233fb2cc87c849fd9ea36e9688363b018ee9139",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
