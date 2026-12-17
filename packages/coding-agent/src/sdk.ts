@@ -754,7 +754,9 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		contextServiceRef = ContextService;
 		const { resolveAutoBind, chooseSessionContext, activateTenantContext, shouldRunSessionContextBootstrap } =
 			await import("./services/session-context-binding");
-		if (
+		if (!workspace && svc.requiresContextSelection) {
+			startupContextUnavailable = true;
+		} else if (
 			!workspace &&
 			!currentContextExecution() &&
 			shouldRunSessionContextBootstrap({ XCSH_WORKER_SPARE: process.env.XCSH_WORKER_SPARE })
