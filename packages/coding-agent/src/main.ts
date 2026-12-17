@@ -238,9 +238,12 @@ async function runInteractiveMode(
 	const mode = new InteractiveMode(session, version, setExtensionUIContext, lspServers, eventBus, async selection => {
 		if (switching) throw new Error("A tenant switch is already in progress.");
 		switching = true;
+		const submitAttempt = mode.editor.onSubmitAttempt;
+		mode.editor.onSubmitAttempt = () => false;
 		try {
 			replacement.resolve(await prepareSwitch(session, selection));
 		} catch (error) {
+			mode.editor.onSubmitAttempt = submitAttempt;
 			switching = false;
 			throw error;
 		}
@@ -335,6 +338,7 @@ async function runInteractiveMode(
 	const next = await Promise.race([forwardInput(), replacement.promise]);
 	mode.stop();
 	await session.dispose();
+	mode.ui.terminal.clearScreen();
 	return next;
 }
 
@@ -1141,10 +1145,6 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 	if (startupTenantSession) {
 		sessionOptions.contextName = undefined;
 		sessionOptions.contextSource = undefined;
-	}
-	if (startupTenantUnavailable) {
-		sessionOptions.interactiveStartup = undefined;
-		notifs.push({ kind: "warn", message: "Saved tenant unavailable. Run /context to choose a connection." });
 	}
 
 	const {

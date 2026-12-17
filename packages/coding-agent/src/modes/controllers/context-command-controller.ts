@@ -628,20 +628,23 @@ export class ContextCommandController {
 			this.#ctx.showStatus("The active context changed. Run /namespace again.", { dim: false });
 			return;
 		}
-		this.#selectNamespace(service, value);
+		if (this.#selectNamespace(service, value) && value !== status.activeContextNamespace) {
+			await this.#ctx.sessionManager?.ensureOnDisk?.();
+		}
 	}
 
-	#selectNamespace(service: ContextService, value: string): void {
+	#selectNamespace(service: ContextService, value: string): boolean {
 		try {
 			service.setNamespace(value);
 		} catch (error) {
 			if (!(error instanceof ContextError)) throw error;
 			this.#ctx.showStatus(error.message, { dim: false });
-			return;
+			return false;
 		}
 		this.#ctx.statusLine?.invalidate();
 		this.#ctx.updateEditorTopBorder?.();
 		this.#ctx.ui.requestRender();
+		return true;
 	}
 	async #guided(sub: string, args: string[] = [], selected?: ContextTarget): Promise<void> {
 		const cwd = this.#launchProject();
