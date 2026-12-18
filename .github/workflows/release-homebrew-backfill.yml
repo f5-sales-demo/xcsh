@@ -169,6 +169,18 @@ jobs:
           persist-credentials: false
           path: .controller
 
+      - name: Detect bundled Python smoke support in the tagged source
+        shell: bash
+        run: |
+          set -euo pipefail
+          status=0
+          git grep -qF -e '"--xcsh-python-smoke"' HEAD -- packages/coding-agent/src/cli-bootstrap.ts || status=$?
+          case "$status" in
+            0) echo 'XCSH_RELEASE_HAS_PYTHON_SMOKE=true' >>"$GITHUB_ENV" ;;
+            1) echo 'XCSH_RELEASE_HAS_PYTHON_SMOKE=false' >>"$GITHUB_ENV" ;;
+            *) exit "$status" ;;
+          esac
+
       - name: Verify the cask in an isolated Homebrew installation
         if: runner.environment == 'self-hosted'
         env:
@@ -213,6 +225,7 @@ jobs:
             EXPECTED_VERSION="$EXPECTED_VERSION" \
             RELEASE_ARCH="$RELEASE_ARCH" \
             PUBLISHED_TAP_COMMIT="$PUBLISHED_TAP_COMMIT" \
+            XCSH_RELEASE_HAS_PYTHON_SMOKE="$XCSH_RELEASE_HAS_PYTHON_SMOKE" \
             HOMEBREW_NO_AUTO_UPDATE="$HOMEBREW_NO_AUTO_UPDATE" \
             TMPDIR="$UAT_HOME/tmp" \
             PATH="$UAT_BREW_PREFIX/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
