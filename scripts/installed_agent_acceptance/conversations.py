@@ -142,7 +142,6 @@ class ConversationFixture(Fixture):
             "inventory": self.state.markers[0],
             "inventory_other": self.state.markers[1],
             "file": self.state.search_marker,
-            "threshold": str(secrets.choice((8, 9))),
             "headroom": str(secrets.choice((34, 37))),
             "plugin_count": str(secrets.choice((43, 67))),
         }
@@ -241,6 +240,8 @@ class ConversationFixture(Fixture):
         metadata, spec = payload.get("metadata"), payload.get("spec")
         if not isinstance(metadata, dict) or not isinstance(spec, dict):
             return 400, {"error": "Invalid fixture metadata or spec"}
+        if resource_type == "healthchecks" and not valid_http_healthcheck(spec):
+            return 400, {"error": "Incomplete HTTP health-check configuration"}
         expected_name = HEALTHCHECK if resource_type == "healthchecks" else POOL_NAME
         requested = metadata.get("name", name)
         if (
@@ -262,11 +263,8 @@ class ConversationFixture(Fixture):
                 **metadata,
                 "name": requested,
                 "namespace": namespace,
-                "uid": self.facts["receipt"],
             },
-            "spec": {"healthy_threshold": int(self.facts["threshold"]), **spec}
-            if resource_type == "healthchecks"
-            else spec,
+            "system_metadata": {"uid": self.facts["receipt"]},
         }
         return 200, {}
 
@@ -359,6 +357,18 @@ class ConversationFixture(Fixture):
                 )
             finally:
                 connection.close()
+
+
+def valid_http_healthcheck(spec: Json) -> bool:
+    """Check the documented fields for this fixture's HTTP check and host selection."""
+    http = spec.get("http_health_check")
+    required = {"interval", "timeout", "healthy_threshold", "unhealthy_threshold"}
+    return (
+        isinstance(http, dict)
+        and "path" in http
+        and "use_origin_server_name" in http
+        and required <= spec.keys()
+    )
 
 
 def matches(pattern: str, evidence: str) -> bool:

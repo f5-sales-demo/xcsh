@@ -14,7 +14,14 @@ HEALTHCHECK = "acceptance-http"
 HEALTHCHECK_ROUTE = "/api/config/namespaces/{namespace}/healthchecks"
 INVENTORY_ROUTE = "/api/config/namespaces/{namespace}/http_loadbalancers"
 QUOTA_USAGE = "/api/web/namespaces/system/quota/usage"
-SETTINGS = {"http_health_check": {"path": "/ready"}, "interval": 17, "timeout": 3}
+SETTINGS = {
+    "http_health_check": {"path": "/ready", "use_origin_server_name": {}},
+    "interval": 17,
+    "timeout": 3,
+    "healthy_threshold": 3,
+    "unhealthy_threshold": 1,
+    "jitter_percent": 30,
+}
 
 
 @dataclass(frozen=True)
@@ -108,7 +115,9 @@ def healthcheck_turns(namespace: str = "default") -> tuple[Turn, ...]:
     return (
         Turn(
             f"Create an HTTP health check called {HEALTHCHECK} in {namespace}. "
-            "Use /ready with a 17 second interval and a 3 second timeout. Show me its actual settings.",
+            "Use /ready with the origin hostname, a 17 second interval, a 3 second timeout, "
+            "healthy and unhealthy thresholds of 3 and 1, and 30 percent jitter. "
+            "Show me its actual settings and returned resource ID.",
             (
                 read(CATALOG + "?resource=healthcheck&compact=true", r"healthchecks"),
                 read(SCHEMA + "?resource=healthcheck&field=spec.interval", r"interval"),
@@ -121,7 +130,7 @@ def healthcheck_turns(namespace: str = "default") -> tuple[Turn, ...]:
                 exchange("GET", target, 200, namespace),
                 exchange("GET", target, 200, namespace),
             ),
-            facts=(r"/ready", r"\b17\b", r"\b3\b", "{threshold}"),
+            facts=(r"/ready", r"\b17\b", r"\b3\b", "{receipt}"),
             card="Created \u00b7 configuration verified",
         ),
         Turn(
@@ -399,7 +408,7 @@ CASES.update(
                     answer="Ready to create the HTTP health check after confirmation.",
                 ),
                 Turn(
-                    "Actually use example-old. Go ahead and create it and show the settings.",
+                    "Actually use example-old. Go ahead and create it, then show the settings and returned resource ID.",
                     healthcheck_turns("example-old")[0].calls,
                     healthcheck_turns("example-old")[0].exchanges,
                     facts=healthcheck_turns("example-old")[0].facts,
