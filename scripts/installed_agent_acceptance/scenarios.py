@@ -107,7 +107,7 @@ class RunEvidence:
             "startupPointerUnchanged": False,
             "selectionFeedback": False,
             "selectionBorder": False,
-            "selectionNetworkFree": True,
+            "selectionRequestsExpected": True,
             "externalRgExecutions": 0,
             "evidenceComplete": False,
         }
@@ -247,7 +247,7 @@ class ScenarioRun:
         if self.scenario == "offline":
             self.fixture.close_tenant()
         if self.scenario == "explicit":
-            self.evidence.observations["selectionNetworkFree"] = namespace_command(
+            self.evidence.observations["selectionRequestsExpected"] = namespace_command(
                 self.active_terminal, self.fixture, "example-old"
             )
             self.evidence.observations.update(
@@ -272,7 +272,10 @@ class ScenarioRun:
             if self.scenario == "no-context":
                 self.active_terminal.send("/namespace default\r")
                 self.active_terminal.wait(
-                    lambda: "No active context" in self.active_terminal.screen.text(),
+                    lambda: (
+                        "Choose an F5 XC profile with /context first."
+                        in self.active_terminal.screen.text()
+                    ),
                     "no-context-rejection",
                 )
                 self.evidence.observations.update(
@@ -281,7 +284,7 @@ class ScenarioRun:
                 )
                 self.active_terminal.capture(
                     "no-context-rejection",
-                    required=("No active context",),
+                    required=("Choose an F5 XC profile with /context first.",),
                     forbidden=("Unhandled Rejection",),
                 )
             else:
@@ -306,7 +309,7 @@ class ScenarioRun:
             if self.state.pointer.read_bytes() != self.state.original_pointer:
                 fail("nonexistent activation changed selection")
         elif not self.scenario.startswith("admitted-"):
-            self.evidence.observations["selectionNetworkFree"] = namespace_command(
+            self.evidence.observations["selectionRequestsExpected"] = namespace_command(
                 self.active_terminal,
                 self.fixture,
                 guided=self.scenario in ("guided", "guided-manual", "cancelled"),
@@ -321,8 +324,8 @@ class ScenarioRun:
                 in self.active_terminal.screen.text(),
             )
             if self.scenario == "repeated":
-                self.evidence.observations["selectionNetworkFree"] &= namespace_command(
-                    self.active_terminal, self.fixture
+                self.evidence.observations["selectionRequestsExpected"] &= (
+                    namespace_command(self.active_terminal, self.fixture)
                 )
 
     def activate_context_b(self) -> None:
@@ -360,7 +363,7 @@ class ScenarioRun:
                 "127:default" in self.active_terminal.screen.text()
                 and self.state.pointer.read_bytes() == self.state.original_pointer
             )
-            self.evidence.observations["selectionNetworkFree"] &= (
+            self.evidence.observations["selectionRequestsExpected"] &= (
                 len(self.fixture.events.requests) == before_invalid
             )
             self.active_terminal.capture(
@@ -368,7 +371,7 @@ class ScenarioRun:
                 required=("not found", "127:default"),
             )
         if self.scenario in ("nonexistent", "no-context"):
-            self.evidence.observations["selectionNetworkFree"] = (
+            self.evidence.observations["selectionRequestsExpected"] = (
                 len(self.fixture.events.requests) == self.evidence.selection_start
             )
         if self.scenario == "refused":
@@ -528,8 +531,8 @@ class ScenarioRun:
             if self.scenario == "admitted-context":
                 self.activate_context_b()
             else:
-                self.evidence.observations["selectionNetworkFree"] = namespace_command(
-                    self.active_terminal, self.fixture
+                self.evidence.observations["selectionRequestsExpected"] = (
+                    namespace_command(self.active_terminal, self.fixture)
                 )
             self.active_terminal.capture(
                 "b-selected-a-running",

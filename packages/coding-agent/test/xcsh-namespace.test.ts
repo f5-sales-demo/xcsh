@@ -191,7 +191,7 @@ describe("namespace commands and inventory", () => {
 		expect((await current.controller.complete("use d"))?.map(item => item.value)).toEqual(["use default"]);
 	});
 
-	it("labels current and built-in names, filters as the user types, and closes with Escape", () => {
+	it("labels current and built-in names, clears search before closing with Escape", () => {
 		const done = mock();
 		const picker = new NamespacePicker(["app", "default", "shared"], "default", true, done, () => 24);
 		const render = () =>
@@ -203,6 +203,9 @@ describe("namespace commands and inventory", () => {
 		picker.handleInput("app");
 		expect(render()).toContain("app");
 		expect(render()).not.toContain("shared · Built-in");
+		picker.handleInput("\x1b");
+		expect(done).not.toHaveBeenCalled();
+		expect(render()).toContain("shared · Built-in");
 		picker.handleInput("\x1b");
 		expect(done).toHaveBeenCalledTimes(1);
 	});

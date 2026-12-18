@@ -171,6 +171,7 @@ export async function handleResourceCommand(
 		}
 		return {
 			apiUrl,
+			tenant: delegatedTenant?.tenantId ?? status.activeContextTenant ?? new URL(apiUrl).hostname,
 			defaultNamespace,
 			credentialRevision,
 			client: new ResourceClient({
@@ -190,7 +191,7 @@ export async function handleResourceCommand(
 		name?: string,
 	) => {
 		const connection = loadConnection();
-		return runResourceOperation({
+		const report = await runResourceOperation({
 			operation,
 			inputs,
 			kind,
@@ -200,6 +201,10 @@ export async function handleResourceCommand(
 			namespaceOverride: parsed.namespace,
 			defaultNamespace: connection.defaultNamespace,
 		});
+		return {
+			report,
+			scope: `Tenant ${connection.tenant} · namespace selection ${parsed.namespace ?? (connection.defaultNamespace || "default")}`,
+		};
 	};
 
 	const runBatch = async (
@@ -394,7 +399,7 @@ export async function handleResourceCommand(
 					ctx.showStatus("Usage: /describe <kind> <name> [-n namespace] [-o json|yaml]");
 					return;
 				}
-				const report = await runReadOnly("get", undefined, kind, name);
+				const { report, scope } = await runReadOnly("get", undefined, kind, name);
 				const result = report.results[0];
 				if (result?.error) {
 					ctx.showError(result.error.message);
@@ -404,7 +409,7 @@ export async function handleResourceCommand(
 					await showResourceReport(
 						ctx,
 						`${kind}/${name}`,
-						`Resolved remote resource · namespace ${parsed.namespace ?? (loadConnection().defaultNamespace || "default")}`,
+						scope,
 						formatResourceDetail(result.resource, kind, parsed.outputFormat),
 					);
 				}
@@ -425,7 +430,7 @@ export async function handleResourceCommand(
 					ctx.showStatus("Usage: /get <kind> [name] [-n namespace] [-o json|yaml|table]");
 					return;
 				}
-				const report = await runReadOnly("get", undefined, parsed.kind, parsed.name);
+				const { report, scope } = await runReadOnly("get", undefined, parsed.kind, parsed.name);
 				const result = report.results[0];
 				if (result?.error) {
 					ctx.showError(result.error.message);
@@ -435,14 +440,14 @@ export async function handleResourceCommand(
 					await showResourceReport(
 						ctx,
 						`${parsed.kind} resources`,
-						`Remote list · namespace ${parsed.namespace ?? (loadConnection().defaultNamespace || "default")}`,
+						`${scope} · ${result.items.length} returned`,
 						formatResourceList(result.items, parsed.kind, parsed.outputFormat),
 					);
 				} else if (result?.resource) {
 					await showResourceReport(
 						ctx,
 						`${parsed.kind}/${parsed.name}`,
-						`Resolved remote resource · namespace ${parsed.namespace ?? (loadConnection().defaultNamespace || "default")}`,
+						scope,
 						formatResourceDetail(result.resource, parsed.kind, parsed.outputFormat),
 					);
 				}

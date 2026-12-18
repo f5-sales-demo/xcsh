@@ -498,7 +498,14 @@ export class StatusLineComponent implements Component {
 		const defaultFg = theme.getFgAnsi("text");
 		const sepAnsi = theme.getFgAnsi("statusLineSep");
 
-		type SegPart = { id?: StatusLineSegmentId; content: string; expandedContent?: string; bg: string; fg: string };
+		type SegPart = {
+			id?: StatusLineSegmentId;
+			activity?: boolean;
+			content: string;
+			expandedContent?: string;
+			bg: string;
+			fg: string;
+		};
 		const collectParts = (ids: readonly StatusLineSegmentId[]): SegPart[] => {
 			const parts: SegPart[] = [];
 			for (const id of ids) {
@@ -532,6 +539,7 @@ export class StatusLineComponent implements Component {
 
 		right.push({
 			content: theme.fg("statusLineContext", this.#turnPhase),
+			activity: this.#turnPhase !== "idle",
 			bg: defaultBg,
 			fg: defaultFg,
 		});
@@ -629,7 +637,17 @@ export class StatusLineComponent implements Component {
 			const { dropOrder } = getPreset(effectiveSettings.preset ?? "default");
 			if (dropOrder) {
 				const dropQueue = [leftGroup, rightGroup].flatMap(group =>
-					group.parts.map(part => ({ group, part, priority: part.id ? dropOrder.indexOf(part.id) : -1 })),
+					group.parts.map(part => ({
+						group,
+						part,
+						priority: part.activity
+							? dropOrder.length + 1
+							: part.id === "context_xcsh" && this.#turnPhase !== "idle"
+								? dropOrder.length
+								: part.id
+									? dropOrder.indexOf(part.id)
+									: -1,
+					})),
 				);
 				dropQueue.sort((a, b) => a.priority - b.priority);
 
@@ -653,11 +671,15 @@ export class StatusLineComponent implements Component {
 					group.rendered = measureGroup(group.parts, group.direction);
 				}
 			} else {
-				for (const group of [rightGroup, leftGroup]) {
-					while (totalWidth() > width && group.parts.length > 0) {
-						group.parts.pop();
-						group.rendered = measureGroup(group.parts, group.direction);
-					}
+				const groups = [rightGroup, leftGroup];
+				const priority = (part: SegPart) => (part.activity ? 2 : part.id === "context_xcsh" ? 1 : 0);
+				const candidates = groups
+					.flatMap(group => group.parts.toReversed().map(part => ({ group, part })))
+					.sort((a, b) => priority(a.part) - priority(b.part));
+				for (const { group, part } of candidates) {
+					if (totalWidth() <= width) break;
+					group.parts.splice(group.parts.indexOf(part), 1);
+					group.rendered = measureGroup(group.parts, group.direction);
 				}
 			}
 		}

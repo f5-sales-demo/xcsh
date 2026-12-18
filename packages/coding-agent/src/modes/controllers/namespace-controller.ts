@@ -174,9 +174,18 @@ export class NamespaceController {
 					const inventory = await this.#loadInventory(scope, true);
 					this.#assertCurrent(scope);
 					if (!inventory) throw new Error("Namespace inventory is unavailable. Retry with /namespace list.");
-					this.ctx.showStatus(inventory.names.join("\n") || "No namespaces returned by the active tenant.", {
-						dim: false,
-					});
+					const status = service.getStatus();
+					const tenant = status.activeContextTenant ?? scope.binding.origin;
+					this.ctx.showStatus(
+						[
+							`Namespace inventory · tenant ${tenant}`,
+							`${inventory.names.length} namespaces visible to the active connection · complete response`,
+							...inventory.names.map(name =>
+								name === status.activeContextNamespace ? `${name} · selected` : name,
+							),
+						].join("\n"),
+						{ dim: false },
+					);
 					break;
 				}
 				case "get": {

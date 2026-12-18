@@ -73,7 +73,7 @@ export async function handleBackupCommand(
 			(ui, _theme, _keys, done) =>
 				new ReportDetailsComponent(
 					"Tenant backup",
-					report.status === "verified" ? "Offline verification" : "Configuration capture",
+					`Tenant ${report.tenant} · ${report.status === "verified" ? "Offline verification" : `${report.selection.mode} capture`} · ${report.status}`,
 					backupReport(report),
 					() => done(),
 					() => ui.terminal.rows,

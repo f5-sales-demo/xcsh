@@ -1,5 +1,5 @@
 /** TUI presentation for the xcsh_api tool. */
-import { type Component, renderTable, Text } from "@f5-sales-demo/pi-tui";
+import { type Component, renderTable, Text, truncateToWidth } from "@f5-sales-demo/pi-tui";
 import { isContextId } from "@f5-sales-demo/pi-utils";
 import type { RenderResultOptions } from "../extensibility/custom-tools/types";
 import { getSymbolTheme, type Theme, type ThemeColor } from "../modes/theme/theme";
@@ -64,11 +64,14 @@ function resultComponent(
 						...sections,
 						{
 							label: theme.fg("toolTitle", collection.label),
-							lines: renderTable(collection.headers, collection.rows, Math.max(1, width - 3), {
-								symbols: getSymbolTheme().table,
-								bold: value => theme.bold(value),
-								compact: true,
-							}),
+							lines: renderTable(
+								collection.headers,
+								collection.rows,
+								Math.max(1, width - 3),
+								{ symbols: getSymbolTheme().table, bold: value => theme.bold(value), compact: true },
+								["left", "left"],
+								[{ minWidth: 10 }, { minWidth: collection.headers[1].length }],
+							),
 						},
 					]
 				: sections;
@@ -347,20 +350,24 @@ export const xcshApiToolRenderer = {
 			const items = fields.items;
 			const limit = expanded ? 60 : 10;
 			const inventory = path === "/api/web/namespaces";
-			addSection("Result", [statusLine(items.length === 0 ? "No items found." : `Returned: ${items.length}`)]);
-			if (fields.next_page || fields.next_page_token) addSection("Pagination", ["More pages available."]);
+			const morePages = Boolean(fields.next_page || fields.next_page_token || fields.continue || fields.has_more);
+			addSection("Result", [
+				statusLine(items.length === 0 ? "No items returned." : `Returned: ${items.length}`),
+				...(morePages ? ["More pages available. Counts cover the returned page."] : []),
+			]);
 			if (Array.isArray(fields.errors) && fields.errors.length)
 				addSection("Inventory", [`Incomplete · ${fields.errors.length} reported errors.`]);
 			const rows = items.slice(0, limit).map(item => {
 				const entry = apiFields(item);
 				const meta = apiFields(entry?.metadata);
-				const name = displayApiText(String(entry?.name ?? meta?.name ?? "Unavailable"));
+				const fullName = displayApiText(String(entry?.name ?? meta?.name ?? "Unavailable"));
+				const name = expanded ? fullName : truncateToWidth(fullName, 32);
 				const state = entry?.state ?? entry?.status;
 				const disabled = entry?.disabled ?? meta?.disable;
 				return [
 					name,
 					inventory
-						? name === scope?.activeNamespace
+						? fullName === scope?.activeNamespace
 							? "Active"
 							: ""
 						: typeof state === "string"

@@ -1251,7 +1251,7 @@
         "kind": "command"
       },
       "status": "in-progress",
-      "adapter": "Source-aware ContextPicker and single-review ContextAddWizard; shared context operations and per-turn execution snapshots",
+      "adapter": "Context picker disambiguates saved profiles and clears active search before exit",
       "reviewPolicy": "Selection and runtime namespace are immediate. Saved mutations require one Cancel-first review; draft cancellation writes nothing.",
       "states": [
         "list",
@@ -1267,7 +1267,10 @@
         "success",
         "failure",
         "empty",
-        "reopen"
+        "reopen",
+        "browse",
+        "search",
+        "resize"
       ],
       "tests": [
         "test/context-add-wizard.test.ts",
@@ -1275,7 +1278,8 @@
         "test/xcsh-context-command.test.ts",
         "test/xcsh-context-service.test.ts",
         "scripts/terminal-uat-walkthrough.ts --connections-fixture",
-        "scripts/terminal-uat-matrix.ts --connections-fixture"
+        "scripts/terminal-uat-matrix.ts --connections-fixture",
+        "test/context-picker.test.ts"
       ],
       "persistence": [
         "test/evidence/terminal-connections-final-v1/matrix.json · 16/16 isolated storage/process/loopback receipts prove cancellation, successful writes, stale-target preservation, saved-vs-runtime boundaries, and independent reopen"
@@ -1284,7 +1288,8 @@
       "visualVerdicts": [],
       "fingerprint": null,
       "notes": [
-        "Issue #4754 supersedes the prior navigation and wizard acceptance. Historical terminal captures do not qualify this implementation. See context-picker-4754.md for current evidence and open criteria."
+        "Issue #4754 supersedes the prior navigation and wizard acceptance. Historical terminal captures do not qualify this implementation. See context-picker-4754.md for current evidence and open criteria.",
+        "Current implementation and candidate acceptance are tracked in #6075. Earlier capture evidence applies to the source it identifies."
       ]
     },
     {
@@ -2325,8 +2330,8 @@
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "command"
       },
-      "status": "verified",
-      "adapter": "handleResourceCommand → fresh target resolution/preflight → runReviewedAction → per-resource execution/result report",
+      "status": "in-progress",
+      "adapter": "Cancel-first deletion review names the action and shows consequences ahead of paths",
       "reviewPolicy": "Read-only diff and client dry-run do not mutate. Apply/create/delete resolve endpoint, namespace, exact identity, remote before state, manifest digest, and consequences before Cancel-first review; confirmation re-resolves credentials, files, and remote targets; duplicate submission is rejected and retry includes only unresolved resources.",
       "states": [
         "discovery-provenance",
@@ -2340,7 +2345,9 @@
         "success",
         "partial-failure",
         "unresolved-only-retry",
-        "unavailable"
+        "unavailable",
+        "applying",
+        "unresolved"
       ],
       "tests": [
         "test/resource-commands.test.ts",
@@ -2348,7 +2355,8 @@
         "test/slash-command-discovery.test.ts",
         "test/extensions-runner.test.ts",
         "scripts/terminal-uat-walkthrough.ts --resources-fixture",
-        "scripts/terminal-uat-matrix.ts --resources-fixture"
+        "scripts/terminal-uat-matrix.ts --resources-fixture",
+        "test/reviewed-action-dialog.test.ts"
       ],
       "persistence": [
         "test/evidence/terminal-resources-artifacts-final-v1/matrix.json · 16/16 isolated remote-resource and manifest-file receipts prove cancel/no-write, dry-run/no-PUT, persisted create/apply/export, failure preservation, unresolved-only retry, final deletion, and unchanged saved context"
@@ -2362,7 +2370,8 @@
       "fingerprint": "8e5c5387c18cf01b3b1cb5d0c4f007dbd47c0f98d77cf85eec608d06708b812f",
       "notes": [
         "Typed and discovered command paths share the same implementation adapter. Full complete-candidate acceptance remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
+        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass.",
+        "Current implementation and candidate acceptance are tracked in #6075. Earlier capture evidence applies to the source it identifies."
       ]
     },
     {
@@ -4108,8 +4117,8 @@
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "command"
       },
-      "status": "verified",
-      "adapter": "SelectorController.showModelSelector / ModelSelector / prepareModelSelection / reviewModelSelection / applyModelSelection",
+      "status": "in-progress",
+      "adapter": "Model picker confines saved role warnings to the affected provider",
       "reviewPolicy": "Browsing, scope and reasoning choices are read-only; conversation, saved-default and specialist-role mutations share exact model identity, scope-specific Cancel-first review, stale-target renewal and persistence-before-success.",
       "states": [
         "browse",
@@ -4128,7 +4137,8 @@
         "stale-target",
         "unresolved-save",
         "success",
-        "no-change"
+        "no-change",
+        "provider-warning"
       ],
       "tests": [
         "packages/coding-agent/test/model-selection-scope.test.ts",
@@ -4138,7 +4148,8 @@
         "packages/coding-agent/test/model-selector-registry-integration.test.ts",
         "packages/coding-agent/test/commit-model-selection-role-thinking.test.ts",
         "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --foundation-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --foundation-fixture"
+        "packages/coding-agent/scripts/terminal-uat-matrix.ts --foundation-fixture",
+        "test/model-selector-registry-integration.test.ts"
       ],
       "persistence": [
         "packages/coding-agent/test/evidence/terminal-foundation-login-model-final-v1/matrix.json"
@@ -4152,7 +4163,8 @@
       "fingerprint": "cab2030cff07244c81c82dbc146ec40ec63b2e21ce7d3a396c871c5e8589fb89",
       "notes": [
         "Fresh-session selection is materialized before success, rollback is persisted, saved role writes merge one role under the file lock, and exact no-ops do not write. The actual-terminal matrix passed 16/16 variants with reopened conversation pin, default, sibling role, Cancel/no-write and no-op byte proof. Complete-candidate convergence remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
+        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass.",
+        "Current implementation and candidate acceptance are tracked in #6075. Earlier capture evidence applies to the source it identifies."
       ]
     },
     {
@@ -4256,17 +4268,26 @@
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "command"
       },
-      "status": "required",
-      "adapter": null,
+      "status": "in-progress",
+      "adapter": "Namespace picker and scoped inventory report",
       "reviewPolicy": null,
-      "states": [],
-      "tests": [],
+      "states": [
+        "selection",
+        "manual",
+        "cancelled",
+        "unbound",
+        "inventory"
+      ],
+      "tests": [
+        "test/xcsh-namespace.test.ts"
+      ],
       "persistence": [],
       "captures": [],
       "visualVerdicts": [],
       "fingerprint": null,
       "notes": [
-        "Unverified. Source discovery is not implementation or acceptance evidence."
+        "Unverified. Source discovery is not implementation or acceptance evidence.",
+        "Current implementation and candidate acceptance are tracked in #6075. Earlier capture evidence applies to the source it identifies."
       ]
     },
     {
@@ -5906,8 +5927,8 @@
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "command"
       },
-      "status": "verified",
-      "adapter": "SessionSelectorComponent → SelectorController.handleResumeSession → runReviewedAction → SessionManager.open",
+      "status": "in-progress",
+      "adapter": "Resume picker keeps startup navigation outside the session list",
       "reviewPolicy": "Searchable identity-qualified session selection preserves parent query/position; actual runtime versus recorded cwd and active-work consequences are reviewed.",
       "states": [
         "browse",
@@ -5919,7 +5940,8 @@
         "success",
         "stale-review",
         "failure",
-        "empty"
+        "empty",
+        "preview"
       ],
       "tests": [
         "test/modes/controllers/selector-controller-branch.test.ts",
@@ -5944,7 +5966,8 @@
       "fingerprint": "2c0a727f61919b8fe78bd24fbcff1b147b557f292fe07abb986a53081ef3bb52",
       "notes": [
         "Focused sessions regression: 135 passed, 13 skipped end-to-end prerequisites, 0 failed, 497 assertions. Full complete-candidate acceptance remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
+        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass.",
+        "Current implementation and candidate acceptance are tracked in #6075. Earlier capture evidence applies to the source it identifies."
       ]
     },
     {
@@ -6427,8 +6450,8 @@
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "command"
       },
-      "status": "verified",
-      "adapter": "SettingsSelectorComponent/settings editors → retained cross-tab drafts → combined runReviewedAction save",
+      "status": "in-progress",
+      "adapter": "Settings browser shows the active value and selected draft",
       "reviewPolicy": "Draft changes persist across tabs; dirty exit is Keep editing first; one combined exact old→new review precedes atomic save; previews roll back on discard.",
       "states": [
         "browse",
@@ -6465,7 +6488,8 @@
       "fingerprint": "269b71c268fd7f50d054309db4acb66cc47b6673b4430a79b2f21dc40d715090",
       "notes": [
         "Full complete-candidate acceptance remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
+        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass.",
+        "Current implementation and candidate acceptance are tracked in #6075. Earlier capture evidence applies to the source it identifies."
       ]
     },
     {
@@ -7013,21 +7037,33 @@
         "kind": "command"
       },
       "status": "in-progress",
-      "adapter": "Direct quota lookup opens a compact summary and expandable details without a model request.",
-      "reviewPolicy": "Reads system quota for the active tenant. One namespace inventory read can be requested explicitly through the tool.",
+      "adapter": "Responsive report and counter browser for captured tenant evidence",
+      "reviewPolicy": "Captured quota evidence is read-only. Local CSV and JSON export uses Cancel-first review and revalidates the chosen file before writing.",
       "states": [
         "loading",
         "cancelled",
         "summary",
         "expanded-detail",
-        "partial-data"
+        "partial-data",
+        "overview",
+        "details",
+        "search",
+        "sort",
+        "filter",
+        "inspection",
+        "export",
+        "unavailable"
       ],
       "tests": [
         "packages/coding-agent/test/tenant-quotas.test.ts",
-        "packages/f5-core/test/tenant-quotas.test.ts"
+        "packages/f5-core/test/tenant-quotas.test.ts",
+        "test/tenant-quota-report.test.ts",
+        "test/tenant-quotas.test.ts",
+        "test/tenant-quota-transcript.test.ts"
       ],
       "persistence": [
-        "The latest query is carried in memory for follow-ups in the same session and tenant."
+        "The latest query is carried in memory for follow-ups in the same session and tenant.",
+        "Chat evidence remains in the original session journal. Explicit exports use the entire current observation."
       ],
       "captures": [
         "Issue #5966 records signed candidate Herdr observations and live read-only verification."
@@ -7037,7 +7073,8 @@
       ],
       "fingerprint": null,
       "notes": [
-        "Managed MacBook smoke stopped before feature acceptance."
+        "Managed MacBook smoke stopped before feature acceptance.",
+        "Current implementation and candidate acceptance are tracked in #6075. Earlier capture evidence applies to the source it identifies."
       ]
     },
     {
@@ -7048,21 +7085,27 @@
         "parent": "/tenant-quotas"
       },
       "status": "in-progress",
-      "adapter": "Validates an exact counter key, optional category, and positive object quantity before the quota read.",
-      "reviewPolicy": "Reads system quota for the active tenant. One namespace inventory read can be requested explicitly through the tool.",
+      "adapter": "Quota intent and read-only transport with /tenant-quotas --last for the current conversation",
+      "reviewPolicy": "Captured quota evidence is read-only. Local CSV and JSON export uses Cancel-first review and revalidates the chosen file before writing.",
       "states": [
         "loading",
         "cancelled",
         "summary",
         "expanded-detail",
-        "partial-data"
+        "partial-data",
+        "typed-query",
+        "invalid",
+        "reopened-observation"
       ],
       "tests": [
         "packages/coding-agent/test/tenant-quotas.test.ts",
-        "packages/f5-core/test/tenant-quotas.test.ts"
+        "packages/f5-core/test/tenant-quotas.test.ts",
+        "test/tenant-quotas.test.ts",
+        "test/tenant-quota-transcript.test.ts"
       ],
       "persistence": [
-        "The latest query is carried in memory for follow-ups in the same session and tenant."
+        "The latest query is carried in memory for follow-ups in the same session and tenant.",
+        "Chat evidence remains in the original session journal. Explicit exports use the entire current observation."
       ],
       "captures": [
         "Issue #5966 records signed candidate Herdr observations and live read-only verification."
@@ -7072,7 +7115,8 @@
       ],
       "fingerprint": null,
       "notes": [
-        "Managed MacBook smoke stopped before feature acceptance."
+        "Managed MacBook smoke stopped before feature acceptance.",
+        "Current implementation and candidate acceptance are tracked in #6075. Earlier capture evidence applies to the source it identifies."
       ]
     },
     {
@@ -7081,18 +7125,23 @@
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "command"
       },
-      "status": "verified",
-      "adapter": "CommandController.handleToolsCommand → buildToolsMarkdown → shared ReportDetailsComponent",
+      "status": "in-progress",
+      "adapter": "Searchable reference list with paged tool descriptions",
       "reviewPolicy": "Read-only active-model tool inventory; no review and no user-requested persistence",
       "states": [
         "available",
         "long-description",
-        "paged"
+        "paged",
+        "browse",
+        "search",
+        "inspect",
+        "empty"
       ],
       "tests": [
         "packages/coding-agent/test/modes/controllers/command-controller-reports.test.ts",
         "packages/coding-agent/scripts/terminal-uat-walkthrough.ts",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts"
+        "packages/coding-agent/scripts/terminal-uat-matrix.ts",
+        "test/slash-command-tui-inventory.test.ts"
       ],
       "persistence": [
         "packages/coding-agent/test/evidence/terminal-reports-v1/matrix.json"
@@ -7106,7 +7155,8 @@
       "fingerprint": "f4947a4302438378bb6dcdc79d6ce660847b85fe4a792c02767170918df64ea1",
       "notes": [
         "The active tool inventory now uses responsive Markdown inside a bounded, pageable frame. The actual terminal exercises real model tool descriptions across all variants; richer provenance and configuration classification remain part of the wider inventory milestone and complete-candidate acceptance.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
+        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass.",
+        "Current implementation and candidate acceptance are tracked in #6075. Earlier capture evidence applies to the source it identifies."
       ]
     },
     {
@@ -7115,8 +7165,8 @@
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "command"
       },
-      "status": "verified",
-      "adapter": "TreeSelectorComponent → SelectorController tree lifecycle → runReviewedAction for mutating navigation/labels",
+      "status": "in-progress",
+      "adapter": "Session tree presents readable event labels and retains full text on inspection",
       "reviewPolicy": "Hierarchical identity-qualified tree browse preserves folds/query/position; branch switches and labels use exact reviews while read-only expansion does not.",
       "states": [
         "browse",
@@ -7128,7 +7178,9 @@
         "success",
         "stale-review",
         "failure",
-        "empty"
+        "empty",
+        "tree",
+        "inspect"
       ],
       "tests": [
         "test/modes/controllers/selector-controller-branch.test.ts",
@@ -7153,7 +7205,8 @@
       "fingerprint": "2c0a727f61919b8fe78bd24fbcff1b147b557f292fe07abb986a53081ef3bb52",
       "notes": [
         "Focused sessions regression: 135 passed, 13 skipped end-to-end prerequisites, 0 failed, 497 assertions. Full complete-candidate acceptance remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
+        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass.",
+        "Current implementation and candidate acceptance are tracked in #6075. Earlier capture evidence applies to the source it identifies."
       ]
     },
     {
@@ -11913,6 +11966,33 @@
     },
     {
       "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/reference-report.ts",
+        "source": "packages/coding-agent/src/modes/components/reference-report.ts",
+        "kind": "component"
+      },
+      "status": "in-progress",
+      "adapter": "Shared report frame with editable search and a paged reference description",
+      "reviewPolicy": null,
+      "states": [
+        "browse",
+        "search",
+        "inspect",
+        "empty"
+      ],
+      "tests": [
+        "test/slash-command-tui-inventory.test.ts"
+      ],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence.",
+        "Current implementation and candidate acceptance are tracked in #6075. Earlier capture evidence applies to the source it identifies."
+      ]
+    },
+    {
+      "surface": {
         "id": "source:packages/coding-agent/src/modes/components/request-user-input.ts",
         "source": "packages/coding-agent/src/modes/components/request-user-input.ts",
         "kind": "component"
@@ -13091,6 +13171,36 @@
         "Individually classified from current source SHA-256 f728977278d24d61e599fe5616e4dd57a370e6795adf8e4181a38bec310709a8.",
         "Ownership: read-only-renderer; domain: reports; direct tests: 20.",
         "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/tenant-quota-report.ts",
+        "source": "packages/coding-agent/src/modes/components/tenant-quota-report.ts",
+        "kind": "component"
+      },
+      "status": "in-progress",
+      "adapter": "Quota report frame with a responsive table and narrow records",
+      "reviewPolicy": "Captured quota evidence is read-only. Local CSV and JSON export uses Cancel-first review and revalidates the chosen file before writing.",
+      "states": [
+        "overview",
+        "browsing",
+        "inspection",
+        "search",
+        "export"
+      ],
+      "tests": [
+        "test/tenant-quota-report.test.ts"
+      ],
+      "persistence": [
+        "Chat evidence remains in the original session journal. Explicit exports use the entire current observation."
+      ],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence.",
+        "Current implementation and candidate acceptance are tracked in #6075. Earlier capture evidence applies to the source it identifies."
       ]
     },
     {

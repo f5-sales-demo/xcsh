@@ -279,6 +279,18 @@ export class SelectList implements Component, MouseRoutable {
 				? `\x1b[1m${name.slice(0, matched.length)}\x1b[22m${name.slice(matched.length)}`
 				: name;
 		const description = item.description ? sanitizeSingleLine(item.description) : "";
+		if (width < 50) {
+			const available = Math.max(0, width - prefixWidth);
+			const label = truncateToWidth(styledName, available);
+			const gap = "  ";
+			const remaining = available - visibleWidth(label) - gap.length;
+			const preview =
+				remaining >= 12 && description
+					? `${gap}${this.theme.description(truncateToWidth(description, remaining))}`
+					: "";
+			const line = `${prefix}${label}${preview}`;
+			return [isSelected ? this.theme.selectedText(line) : line];
+		}
 		const inline =
 			description &&
 			visibleWidth(name) <= nameColumnWidth - 2 &&

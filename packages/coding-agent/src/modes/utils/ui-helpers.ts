@@ -368,7 +368,7 @@ export class UiHelpers {
 			}
 			// Assistant messages need special handling for tool calls
 			if (message.role === "assistant") {
-				tenantQuotaTranscript.onAssistantReply(message);
+				if (tenantQuotaTranscript.onAssistantReply(message)) continue;
 				this.ctx.addMessageToChat(message);
 				const lastChild = this.ctx.chatContainer.children[this.ctx.chatContainer.children.length - 1];
 				const unwrapped = lastChild instanceof GutterBlock ? lastChild.child : lastChild;

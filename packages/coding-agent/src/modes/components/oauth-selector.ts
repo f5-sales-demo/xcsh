@@ -311,6 +311,15 @@ export class OAuthSelectorComponent extends Container {
 					? [
 							`${selected.id} · ${presentation?.access}`,
 							this.#getStatusText(selected),
+							...(this.#detailsProvider
+								? []
+								: [
+										this.#mode === "logout"
+											? "Disconnect connection"
+											: this.#canManage(selected)
+												? "Manage connection"
+												: "Connect provider",
+									]),
 							selected.description ?? presentation?.description,
 						].filter((value): value is string => Boolean(value))
 					: [];

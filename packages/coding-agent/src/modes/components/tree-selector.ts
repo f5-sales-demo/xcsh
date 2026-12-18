@@ -53,9 +53,33 @@ function normalized(value: string): string {
 
 function entryRole(node: SessionTreeNode): string {
 	const entry = node.entry;
-	if (entry.type === "message") return entry.message.role;
-	if (entry.type === "custom_message") return entry.customType;
-	return entry.type.replaceAll("_", " ");
+	if (entry.type === "message") {
+		const role = entry.message.role;
+		return (
+			(
+				{
+					user: "You",
+					assistant: "Assistant",
+					toolResult: "Tool result",
+					bashExecution: "Shell command",
+					custom: "Session note",
+				} as Record<string, string>
+			)[role] ?? "Session message"
+		);
+	}
+	return (
+		(
+			{
+				custom_message: "Session note",
+				custom: "Session event",
+				branch_summary: "Branch summary",
+				compaction: "Context condensed",
+				model_change: "Model changed",
+				thinking_level_change: "Reasoning changed",
+				label: "Label changed",
+			} as Record<string, string>
+		)[entry.type] ?? "Session event"
+	);
 }
 
 function entryText(node: SessionTreeNode, full = false): string {
@@ -81,7 +105,7 @@ function entryText(node: SessionTreeNode, full = false): string {
 	if (entry.type === "model_change") return entry.model;
 	if (entry.type === "thinking_level_change") return entry.thinkingLevel ?? "off";
 	if (entry.type === "label") return entry.label ?? "label cleared";
-	if (entry.type === "custom") return entry.customType;
+	if (entry.type === "custom") return "Recorded by xcsh or an extension";
 	return "";
 }
 
@@ -257,12 +281,16 @@ export class TreeSelectorComponent extends Container implements MouseRoutable {
 			const active = this.#activePath.has(item.node.entry.id) ? `${theme.md.bullet} ` : "  ";
 			const label = item.node.label ? `[${item.node.label}] ` : "";
 			const lead = `${this.#prefix(item)}${active}${label}${entryRole(item.node)}:`;
+			const preview = entryText(item.node);
+			const leadWidth = Math.min(32, Math.ceil(inner * 0.38));
 			body.push(
-				selectorRow(
-					[lead, entryText(item.node), item.node.entry.id.slice(-8)],
-					[Math.min(30, Math.max(12, Math.floor(inner * 0.34))), Math.max(8, inner - 44), 10],
-					index === this.#selected,
-				),
+				inner >= 70
+					? selectorRow(
+							[lead, preview, item.node.entry.id.slice(-8)],
+							[leadWidth, inner - leadWidth - 14, 8],
+							index === this.#selected,
+						)
+					: selectorRow([`${lead} ${preview}`], [inner - 2], index === this.#selected),
 			);
 		}
 		return body;

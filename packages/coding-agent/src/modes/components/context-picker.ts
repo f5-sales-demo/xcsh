@@ -91,7 +91,7 @@ function profileRows(choices: ContextPickerChoice[]): ProfileRow[] {
 		return {
 			choice,
 			key: JSON.stringify([target.name, scope?.kind, route?.tenantId]),
-			label,
+			label: command?.needsId ? `${command.idPrefix} · ${label}` : label,
 			search: [label, id, command?.exactValue ?? "", origin ?? "", url ?? ""].map(value => value.toLowerCase()),
 			details,
 		};
@@ -245,7 +245,7 @@ export class ContextPicker extends Container {
 		const commandsHeight = commands.length + 1;
 		const mainHeight = height - 4 - commandsHeight;
 		const hints = [
-			`${selectorKeys("up")}/${selectorKeys("down")} · Tab · ${selectorCancelHint("close")}`,
+			`${selectorKeys("up")}/${selectorKeys("down")} · Tab · ${selectorCancelHint(this.#search.getValue() ? "clear search" : "close")}`,
 			`${selectorKeys("confirm")}: select · ${contextActionsKey()}: actions`,
 			`${selectorKeys("pageUp").replace(/pageup/gi, "PgUp")}/${selectorKeys("pageDown").replace(/pagedown/gi, "PgDn")} · Ctrl+N/P details`,
 		].flatMap(hint => wrapTextWithAnsi(hint, inner));
@@ -297,7 +297,11 @@ export class ContextPicker extends Container {
 
 	handleInput(data: string): void {
 		if (matchesSelectorKey(data, "cancel")) {
-			this.done();
+			if (this.#search.getValue()) {
+				this.#search.setValue("");
+				this.#selection.focus = "profiles";
+				this.#reconcileSelection();
+			} else this.done();
 			return;
 		}
 		const nextDetails = matchesKey(data, "ctrl+n");

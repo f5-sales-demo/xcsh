@@ -264,6 +264,27 @@ def chat_turn(
     }
 
 
+def slash_verdict_matches(expected: str, visible: str) -> bool:
+    """Recognize the same decision and category counts in structured report sections."""
+    if verdict_matches(expected, visible):
+        return True
+    text = normalized(visible.replace("|", " ").replace("│", " "))
+    capacity = re.fullmatch(
+        r"(Fits|Insufficient capacity|Capacity unknown) · requested (\d+)", expected
+    )
+    if capacity:
+        return capacity[1] in text and f"Requested {capacity[2]}" in text
+    counts = re.findall(r"(\d+) (objects|resources|API limits)", expected)
+    category = {
+        "objects": "Object quotas",
+        "resources": "Resource quotas",
+        "API limits": "API limits",
+    }
+    return bool(counts) and all(
+        f"{category[kind]} {count} captured" in text for count, kind in counts
+    )
+
+
 def slash_turn(terminal: Terminal, turn: Json) -> Json:
     """Run a slash report and return to the editor before the next turn."""
     terminal.settle(0.08)
@@ -271,10 +292,8 @@ def slash_turn(terminal: Terminal, turn: Json) -> Json:
     terminal.send(turn["user"] + "\r")
     terminal.wait(
         lambda: (
-            verdict_matches(
-                turn["verdict"], terminal.raw[old_size:].replace("\x1b[", " ")
-            )
-            and verdict_matches(turn["verdict"], terminal.screen.text())
+            len(terminal.raw) > old_size
+            and slash_verdict_matches(turn["verdict"], terminal.screen.text())
         ),
         "quota-slash-verdict",
         seconds=15,

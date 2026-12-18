@@ -338,3 +338,25 @@ it("previews short IDs and expiry while excluding credential fields and unsafe U
 	picker.handleInput("password-private");
 	expect(plainFrame(picker, 120)).toContain("No matches");
 });
+
+it("distinguishes duplicate tenant labels and clears search before closing", () => {
+	const duplicate = { ...beta, context: { ...beta.context, apiUrl: alpha.context.apiUrl } };
+	let closes = 0;
+	const picker = new ContextPicker(
+		[alpha, duplicate],
+		beta.target,
+		() => {
+			closes++;
+		},
+		() => 26,
+	);
+	const narrow = plainFrame(picker, 40);
+	expect(narrow).toContain("10000000");
+	expect(narrow).toContain("10000001");
+	picker.handleInput("10000001");
+	picker.handleInput("\x1b");
+	expect(picker.state.search).toBe("");
+	expect(closes).toBe(0);
+	picker.handleInput("\x1b");
+	expect(closes).toBe(1);
+});
