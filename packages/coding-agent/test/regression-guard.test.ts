@@ -690,11 +690,12 @@ describe("protected CI enforces the macOS sibling-customer boundary", () => {
 	it("runs the real Seatbelt isolation probes after building the native addon", async () => {
 		const workflow = await fs.readFile(path.join(import.meta.dir, "../../../.github/workflows/ci.yml"), "utf8");
 		const native = workflow.match(/\n {2}native:\n[\s\S]*?(?=\n {2}[a-z][a-z-]+:\n)/)?.[0] ?? "";
-		const matrices = [...native.matchAll(/fromJSON\('([\s\S]*?)'\)/g)].map(
-			match =>
-				JSON.parse(match[1]) as Array<{ os: string; platform: string; arch: string; sandbox_check?: boolean }>,
-		);
-		expect(matrices).toHaveLength(2);
+		const full = native.match(/fromJSON\(format\('\[\{0\},\{1\}\]',\s*'([\s\S]*?)',/);
+		const ordinary = native.match(/fromJSON\('([\s\S]*?)'\)/);
+		if (!full || !ordinary) throw new Error("Expected both native build matrices");
+		const matrices = [JSON.parse(`[${full[1]}]`), JSON.parse(ordinary[1])] as Array<
+			Array<{ os: string; platform: string; arch: string; sandbox_check?: boolean }>
+		>;
 		for (const matrix of matrices) {
 			expect(matrix.filter(row => row.platform === "darwin" && row.arch === "arm64")).toEqual([
 				{ os: "xcode-27", platform: "darwin", arch: "arm64", sandbox_check: true },

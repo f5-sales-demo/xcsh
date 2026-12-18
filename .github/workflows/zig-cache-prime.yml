@@ -98,7 +98,7 @@ jobs:
           vars.XCSH_ROSETTA_X64_CI == 'true' &&
           (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     needs: [toolchains]
-    uses: f5-sales-demo/xcsh/.github/workflows/macos-x64-ci.yml@a8f278548e63744de15e974d1477c6c4b98b4994
+    uses: f5-sales-demo/xcsh/.github/workflows/macos-x64-ci.yml@94fa551ca2f47973ee0a4d7b8e41c4fd2413e613
     with:
       suite: zig
     permissions:

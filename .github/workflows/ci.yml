@@ -194,7 +194,7 @@ jobs:
            (github.event_name == 'pull_request' &&
             github.event.pull_request.head.repo.full_name == github.repository)) }}
     needs: [toolchains, image-runtime-paths]
-    uses: f5-sales-demo/xcsh/.github/workflows/macos-x64-ci.yml@a8f278548e63744de15e974d1477c6c4b98b4994
+    uses: f5-sales-demo/xcsh/.github/workflows/macos-x64-ci.yml@94fa551ca2f47973ee0a4d7b8e41c4fd2413e613
     with:
       suite: image
     permissions:
@@ -401,7 +401,7 @@ jobs:
           {"os":"xcode-27","platform":"darwin","arch":"arm64","sandbox_check":true}
           ]') }}
     needs: [toolchains]
-    uses: f5-sales-demo/xcsh/.github/workflows/native-build.yml@a8f278548e63744de15e974d1477c6c4b98b4994
+    uses: f5-sales-demo/xcsh/.github/workflows/native-build.yml@94fa551ca2f47973ee0a4d7b8e41c4fd2413e613
     with:
       runner_label: >-
         ${{ matrix.os == 'xcode-27' &&
