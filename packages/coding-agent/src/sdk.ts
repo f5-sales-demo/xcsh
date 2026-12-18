@@ -2128,6 +2128,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			settings,
 			pythonKernelOwnerId,
 			scopedModels,
+			allowSavedRoutingFamily: !hasExplicitModel && !options.startupScopePatterns && taskDepth === 0,
 			promptTemplates,
 			slashCommands,
 			extensionRunner,

@@ -9,6 +9,7 @@ export interface ResolveTierResult {
 }
 
 export interface ResolveTierOptions {
+	minimumAvailableTiers?: number;
 	contextEstimate?: { usedTokens: number; contextWindow: number; reserveTokens?: number };
 	getModelContextWindow?: (modelId: string) => number;
 }
@@ -92,7 +93,7 @@ export function resolveTierModel(
 
 	const availableCount = Object.values(availableTiers).filter(Boolean).length;
 
-	if (availableCount < 2) {
+	if (availableCount < (options?.minimumAvailableTiers ?? 2)) {
 		return { degraded: true, availableTiersCount: availableCount };
 	}
 

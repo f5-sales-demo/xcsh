@@ -1,10 +1,11 @@
-import type { RoutingTier } from "./types";
+import type { RoutingPoolTiers, RoutingTier } from "./types";
 
 export interface RoutingState {
 	currentTier?: RoutingTier;
 	downshiftStreak: number;
 	escalationFloor?: RoutingTier;
 	manualPin?: string;
+	liteLLMOpenAITiers?: RoutingPoolTiers;
 }
 
 const TIER_RANK: Record<RoutingTier, number> = {
@@ -22,6 +23,7 @@ export class RoutingStateMachine {
 			downshiftStreak: initialState?.downshiftStreak ?? 0,
 			escalationFloor: initialState?.escalationFloor,
 			manualPin: initialState?.manualPin,
+			liteLLMOpenAITiers: initialState?.liteLLMOpenAITiers,
 		};
 	}
 
@@ -30,7 +32,8 @@ export class RoutingStateMachine {
 	}
 
 	public restoreState(state: Partial<RoutingState>): void {
-		if (state.currentTier) this.state.currentTier = state.currentTier;
+		if ("currentTier" in state) this.state.currentTier = state.currentTier;
+		if ("liteLLMOpenAITiers" in state) this.state.liteLLMOpenAITiers = state.liteLLMOpenAITiers;
 		if (typeof state.downshiftStreak === "number") this.state.downshiftStreak = state.downshiftStreak;
 		this.state.escalationFloor = state.escalationFloor;
 		this.state.manualPin = state.manualPin;
