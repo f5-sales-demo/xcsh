@@ -1,5 +1,6 @@
 ---
 name: Rehearse macOS release verification
+run-name: Rehearse ${{ inputs.tag }} with ${{ inputs.concurrent_downloads && 'concurrent' || 'sequential' }} downloads
 
 on:
   workflow_dispatch:
@@ -12,6 +13,11 @@ on:
         description: Original CI tag run with signed artifacts
         required: true
         type: string
+
+      concurrent_downloads:
+        description: Download both signed artifacts concurrently
+        type: boolean
+        default: false
 
 permissions:
   actions: read # Read the original tag run and its signed artifacts.
@@ -29,11 +35,12 @@ jobs:
       contents: read
   verify-macos-release:
     needs: [toolchains]
-    uses: f5-sales-demo/xcsh/.github/workflows/macos-release-verification.yml@bc2c45bc2d2cd6c8f8d7a962e650d6eff247bb34
+    uses: f5-sales-demo/xcsh/.github/workflows/macos-release-verification.yml@a8f278548e63744de15e974d1477c6c4b98b4994
     with:
       tag: ${{ inputs.tag }}
       source_run_id: ${{ inputs.source_run_id }}
       rehearsal: true
+      concurrent_downloads: ${{ inputs.concurrent_downloads }}
   compare-immutable-release:
     name: Compare with the immutable release
     needs: [verify-macos-release]
