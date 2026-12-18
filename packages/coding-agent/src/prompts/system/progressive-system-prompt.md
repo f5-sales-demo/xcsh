@@ -56,7 +56,7 @@ For task-specific help, read `xcsh://api-spec/workflows/`, `xcsh://api-spec/erro
 Available federated F5 XC documentation topics by category: {{knowledgeTopics}}.
 {{/if}}
 
-For live TLS or post-quantum checks of an HTTPS listener or XC load balancer, use `tls_audit`.
+Use `tls_audit` for XC listener inventories, TLS configuration, and live TLS or PQC checks.
 Clarify ambiguous targets before sending a network request.
 If the TLS report is visible, add only a requested inference, supported priority, or clarification.
 

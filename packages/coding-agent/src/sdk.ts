@@ -2058,6 +2058,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			},
 			intentTracing: !!intentField,
 			getToolChoice: () => session?.nextToolChoice(),
+			getPreparedToolCall: () => session?.toolChoiceQueue.peekPreparedToolCall(),
 		});
 
 		cursorEventEmitter = event => agent.emitExternalEvent(event);

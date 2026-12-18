@@ -59,6 +59,33 @@ pub struct TlsAuditAddressOptions {
 	pub port: u16,
 	pub headers: bool,
 	pub trust_pem: String,
+	pub request: Option<TlsAuditRequest>,
+}
+
+#[napi(object)]
+pub struct TlsAuditRequest {
+	pub path: String,
+	pub id: String,
+}
+
+impl TlsAuditRequest {
+	fn valid(&self) -> bool {
+		let valid_path = self.path.starts_with('/')
+			&& !self.path.starts_with("//")
+			&& self.path.len() <= 256
+			&& self.path.bytes().all(|byte| {
+				byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'_' | b'.' | b'-' | b'~')
+			});
+		let valid_id = self.id.len() == 36
+			&& self.id.bytes().enumerate().all(|(index, byte)| {
+				if matches!(index, 8 | 13 | 18 | 23) {
+					byte == b'-'
+				} else {
+					byte.is_ascii_hexdigit()
+				}
+			});
+		valid_path && valid_id
+	}
 }
 
 #[napi(object)]
@@ -69,6 +96,7 @@ pub struct TlsAddressAudit {
 	pub handshakes: Vec<TlsAuditHandshake>,
 	pub certificate: Option<TlsAuditCertificate>,
 	pub headers: Option<TlsAuditHeaders>,
+	pub request: Option<TlsAuditHeaders>,
 }
 
 #[napi(object)]
@@ -482,8 +510,18 @@ fn inspect_certificate(
 fn headers(
 	stream: &mut (impl Read + Write),
 	authority: &str,
+	request: Option<&TlsAuditRequest>,
 ) -> Option<(u16, bool, Option<String>)> {
-	write!(stream, "HEAD / HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n").ok()?;
+	if let Some(request) = request {
+		write!(
+			stream,
+			"GET {} HTTP/1.1\r\nHost: {authority}\r\nX-Xcsh-Tls-Probe-Id: {}\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n",
+			request.path, request.id
+		)
+		.ok()?;
+	} else {
+		write!(stream, "HEAD / HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n").ok()?;
+	}
 	let mut response = Vec::new();
 	let mut bytes = [0; 1024];
 	let end = loop {
@@ -542,6 +580,7 @@ fn check_headers(
 	stream: &mut SslStream<TimedSocket<'_>>,
 	target: &Target<'_>,
 	certificate: Option<&TlsAuditCertificate>,
+	request: Option<&TlsAuditRequest>,
 ) -> TlsAuditHeaders {
 	let mut result = TlsAuditHeaders {
 		status: "unavailable".to_owned(),
@@ -560,18 +599,18 @@ fn check_headers(
 	} else {
 		format!("{}:{}", target.authority_host, target.address.port())
 	};
-	let Some((status, hsts, _)) = headers(stream, &authority) else {
+	let Some((status, hsts, _)) = headers(stream, &authority, request) else {
 		return result;
 	};
 	"observed".clone_into(&mut result.status);
 	result.https_status = Some(status);
 	result.hsts = hsts;
-	if target.address.port() == 443 {
+	if target.address.port() == 443 && request.is_none() {
 		let deadline = target.deadline.min(Instant::now() + HANDSHAKE_LIMIT);
 		let address = SocketAddr::new(target.address.ip(), 80);
 		TimedSocket::connect(address, target.cancel, deadline)
 			.ok()
-			.and_then(|mut socket| headers(&mut socket, &authority))
+			.and_then(|mut socket| headers(&mut socket, &authority, None))
 			.map_or("HTTP response unavailable", |(status, _, location)| {
 				if !matches!(status, 301 | 302 | 303 | 307 | 308) {
 					return "redirect absent";
@@ -609,6 +648,7 @@ struct Target<'a> {
 	cancel: &'a CancelToken,
 	deadline: Instant,
 	anchors: &'a [X509],
+	request: Option<&'a TlsAuditRequest>,
 }
 
 fn probe(
@@ -650,7 +690,7 @@ fn probe(
 				None
 			};
 			let http_result = if http {
-				Some(check_headers(&mut stream, target, certificate.as_ref()))
+				Some(check_headers(&mut stream, target, certificate.as_ref(), target.request))
 			} else {
 				if (inspect || offer.name == TLS13.name)
 					&& messages.certificate_requested != 0
@@ -730,6 +770,7 @@ pub fn tls_audit_address(
 			|| options.host.len() > 253
 			|| options.host.is_empty()
 			|| options.trust_pem.len() > 1024 * 1024
+			|| !options.request.as_ref().is_none_or(TlsAuditRequest::valid)
 			|| (options.host.parse::<IpAddr>().is_err()
 				&& !options
 					.host
@@ -751,6 +792,7 @@ pub fn tls_audit_address(
 			cancel: &cancel,
 			deadline: Instant::now() + ADDRESS_LIMIT,
 			anchors: &anchors,
+			request: None,
 		};
 		let mut report = TlsAddressAudit {
 			address: options.address,
@@ -763,7 +805,22 @@ pub fn tls_audit_address(
 			handshakes: Vec::new(),
 			certificate: None,
 			headers: None,
+			request: None,
 		};
+		if let Some(request) = &options.request {
+			let request_target = Target { request: Some(request), ..target };
+			let (row, certificate, result) = probe(
+				&request_target,
+				Offer { name: "Authenticated HTTPS request", ..MODERN },
+				true,
+				true,
+			);
+			report.handshakes.push(row);
+			report.certificate = certificate;
+			report.request = result;
+			cancel.heartbeat()?;
+			return Ok(report);
+		}
 		for &offer in OFFERS {
 			cancel.heartbeat()?;
 			let inspect = report.certificate.is_none();

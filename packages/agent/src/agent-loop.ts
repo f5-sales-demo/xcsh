@@ -226,6 +226,28 @@ function sanitizedForcedToolMessage(
 	};
 }
 
+function presentPreparedToolCall(
+	context: AgentContext,
+	model: AgentLoopConfig["model"],
+	call: import("@f5-sales-demo/pi-ai").ToolCall,
+	stream: EventStream<AgentEvent, AgentMessage[]>,
+): AssistantMessage {
+	const message: AssistantMessage = {
+		role: "assistant",
+		content: [call],
+		api: model.api,
+		provider: model.provider,
+		model: model.id,
+		usage: emptyUsage(),
+		stopReason: "toolUse",
+		timestamp: Date.now(),
+	};
+	context.messages.push(message);
+	stream.push({ type: "message_start", message });
+	stream.push({ type: "message_end", message });
+	return message;
+}
+
 async function bufferAssistantResponse(
 	response: Awaited<ReturnType<StreamFn>>,
 	model: AgentLoopConfig["model"],
@@ -405,6 +427,7 @@ async function runLoop(
 		const runTurn = config.runConversationTurn ?? (async <T>(action: () => Promise<T>) => action());
 		const stopped = await runTurn(async () => {
 			let hasMoreToolCalls = true;
+			let preparedAnswer = false;
 
 			// Inner loop: process tool calls and steering messages
 			while (hasMoreToolCalls || pendingMessages.length > 0) {
@@ -416,6 +439,7 @@ async function runLoop(
 
 				// Process pending messages (inject before next assistant response)
 				if (pendingMessages.length > 0) {
+					if (pendingMessages.some(message => message.role === "user")) preparedAnswer = false;
 					for (const message of pendingMessages) {
 						stream.push({ type: "message_start", message });
 						stream.push({ type: "message_end", message });
@@ -434,11 +458,12 @@ async function runLoop(
 				const chatOnly = config.model.litellmAudit?.capability === "chat";
 				const toolsDisabled = hostedVideo || chatOnly;
 				if (toolsDisabled) currentContext.tools = [];
-				const selectedToolChoice = toolsDisabled
+				const queuedChoice = toolsDisabled
 					? undefined
 					: recoveryToolChoice
 						? recoveryToolChoice.value
 						: (config.getToolChoice?.() ?? config.toolChoice);
+				const selectedToolChoice = preparedAnswer ? "none" : queuedChoice;
 				const recoveryOptions = config.getRecoveryOptions?.() ?? config.recoveryOptions;
 				recovery ??= new RecoveryState({
 					...recoveryOptions,
@@ -490,27 +515,36 @@ async function runLoop(
 				let message: AssistantMessage;
 				let lastCheckpoint: AssistantMessage | undefined;
 				try {
-					message = await streamAssistantResponse(
-						currentContext,
-						newMessages,
-						{
-							...config,
-							...(live ? { liveSteering: live } : {}),
-							onAssistantCheckpoint: async checkpoint => {
-								await config.onAssistantCheckpoint?.(checkpoint);
-								lastCheckpoint = checkpoint;
+					const prepared =
+						exactToolName(selectedToolChoice) && !recoveryToolChoice && config.getPreparedToolCall?.();
+					responseSignal.throwIfAborted();
+					if (prepared && prepared.name === exactToolName(selectedToolChoice)) {
+						message = presentPreparedToolCall(currentContext, config.model, prepared, stream);
+						preparedAnswer = true;
+					} else {
+						message = await streamAssistantResponse(
+							currentContext,
+							newMessages,
+							{
+								...config,
+								...(live ? { liveSteering: live } : {}),
+								onAssistantCheckpoint: async checkpoint => {
+									await config.onAssistantCheckpoint?.(checkpoint);
+									lastCheckpoint = checkpoint;
+								},
+								getToolChoice: undefined,
+								toolChoice: selectedToolChoice,
+								recovery,
+								maxRetries: Math.max(0, recovery.options.maxRetries - recovery.counters.stream),
+								onRecoveryStatus: status => stream.push({ type: "recovery_status", status }),
 							},
-							getToolChoice: undefined,
-							toolChoice: selectedToolChoice,
-							recovery,
-							maxRetries: Math.max(0, recovery.options.maxRetries - recovery.counters.stream),
-							onRecoveryStatus: status => stream.push({ type: "recovery_status", status }),
-						},
-						responseSignal,
-						stream,
-						streamFn,
-						streamingDispatch ? (partial, call) => scheduler.admit(partial, [call]) : undefined,
-					);
+							responseSignal,
+							stream,
+							streamFn,
+							streamingDispatch ? (partial, call) => scheduler.admit(partial, [call]) : undefined,
+							preparedAnswer,
+						);
+					}
 				} catch (error) {
 					responseController.abort();
 					const prior =
@@ -775,6 +809,7 @@ async function streamAssistantResponse(
 		message: AssistantMessage,
 		call: Extract<AssistantMessage["content"][number], { type: "toolCall" }>,
 	) => void,
+	preparedAnswer = false,
 ): Promise<AssistantMessage> {
 	// Apply context transform if configured (AgentMessage[] → AgentMessage[])
 	let messages = context.messages;
@@ -843,6 +878,7 @@ async function streamAssistantResponse(
 
 	const dynamicToolChoice = config.getToolChoice?.();
 	const selectedToolChoice = dynamicToolChoice ?? config.toolChoice;
+	if (preparedAnswer) llmContext.tools = undefined;
 	const requiredToolName = exactToolName(selectedToolChoice);
 	if (requiredToolName) {
 		// A named choice is a safety boundary, not a hint. Keep each attempt private until the
@@ -952,10 +988,33 @@ async function streamAssistantResponse(
 		streamFunction(config.model, llmContext, {
 			...config,
 			apiKey: resolvedApiKey,
-			toolChoice: selectedToolChoice,
+			toolChoice: preparedAnswer ? undefined : selectedToolChoice,
 			signal,
 		}),
 	);
+	if (preparedAnswer) {
+		const { message, events } = await bufferAssistantResponse(response, config.model, signal);
+		const content = message.content.filter(block => block.type !== "toolCall");
+		if (content.length !== message.content.length) {
+			const textOnly = {
+				...message,
+				content,
+				providerPayload: undefined,
+				stopReason: message.stopReason === "toolUse" ? ("stop" as const) : message.stopReason,
+			};
+			context.messages.push(textOnly);
+			stream.push({ type: "message_start", message: textOnly });
+			stream.push({ type: "message_end", message: textOnly });
+			return textOnly;
+		}
+		context.messages.push(message);
+		for (const event of events) {
+			if (event.type === "message_update")
+				config.onAssistantMessageEvent?.(event.message as AssistantMessage, event.assistantMessageEvent);
+			stream.push(event);
+		}
+		return message;
+	}
 	const tAfterStream = performance.now();
 
 	let partialMessage: AssistantMessage | null = null;

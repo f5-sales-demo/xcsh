@@ -1412,6 +1412,7 @@ export interface TlsAddressAudit {
   handshakes: Array<TlsAuditHandshake>
   certificate?: TlsAuditCertificate
   headers?: TlsAuditHeaders
+  request?: TlsAuditHeaders
 }
 
 export declare function tlsAuditAddress(options: TlsAuditAddressOptions, signal?: AbortSignal): Promise<TlsAddressAudit>
@@ -1422,6 +1423,7 @@ export interface TlsAuditAddressOptions {
   port: number
   headers: boolean
   trustPem: string
+  request?: TlsAuditRequest
 }
 
 export interface TlsAuditCertificate {
@@ -1463,6 +1465,11 @@ export interface TlsAuditHeaders {
   httpsStatus?: number
   hsts: boolean
   redirect: string
+}
+
+export interface TlsAuditRequest {
+  path: string
+  id: string
 }
 
 /**

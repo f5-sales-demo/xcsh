@@ -1,5 +1,6 @@
 import type { ContextChangeEntry, SessionEntry } from "../session/session-manager";
-import { type Endpoint, parseAuditEndpoint, type TlsAuditReport } from "./tls-audit";
+import { type Endpoint, parseAuditEndpoint, type TlsAuditReport, validAuditRoutePath } from "./tls-audit";
+import type { InventoryIntent } from "./tls-audit-inventory";
 
 export const tlsListenerSelectionQuestion =
 	"Which concrete HTTPS URL or DNS name and port should I verify for this load balancer?";
@@ -7,6 +8,330 @@ export const tlsListenerSelectionQuestion =
 const chooseTarget = "Which HTTPS URL, DNS name, or XC load balancer should I audit?";
 const chooseLoadBalancer = "Which XC load balancer should I audit?";
 const confirmContext = "Which load balancer and namespace should I audit in the current XC context?";
+export const inventoryScopeQuestion =
+	"Which HTTPS listeners should I verify live: the public ones, all HTTPS listeners, or specific hostnames?";
+export const inventoryContextQuestion = "Should I start a new load balancer inventory in the current XC context?";
+
+function writesConfiguration(question: string): boolean {
+	return /(?:^|[.!?]\s+|\b(?:and|then)\s+)(?:please\s+)?(?:create|delete|remove|update|change|replace|disable|enable|configure|set|apply|deploy)\s/i.test(
+		question,
+	);
+}
+
+export function inventoryTlsIntent(question: string, hasInventory: boolean): InventoryIntent | undefined {
+	if (writesConfiguration(question)) return;
+	const inventory = /\b(?:load balancers|(?:https|tls) listeners)\b/i.test(question);
+	const pqc = /\b(?:pqc|post[- ]quantum|ml[- ]?kem|hybrid key)\b/i.test(question);
+	const live = /\b(?:verify|test|probe|check live|measure|handshake on)\b/i.test(question);
+	if (
+		hasInventory &&
+		/^(?:(?:now |please )?continue(?: with the rest)?|test the remaining(?: listeners)?|verify the rest)[.!? ]*$/i.test(
+			question,
+		)
+	)
+		return "continue";
+	if (
+		hasInventory &&
+		/^(?:what(?:'s| is) left|what remains|show (?:me )?the remaining(?: listeners)?)[.!? ]*$/i.test(question)
+	)
+		return "remaining";
+	if (
+		!tlsConfigurationOnly(question) &&
+		(hasInventory || inventory) &&
+		(live ||
+			(hasInventory &&
+				/^(?:the )?(?:public|all) (?:https )?(?:ones|listeners|load balancers)[.!? ]*$/i.test(question))) &&
+		!endpointsIn(question).size
+	) {
+		if (/\bpublic (?:https )?(?:ones|listeners|load balancers)\b/i.test(question)) return "verify-public";
+		if (
+			/\b(?:all|every) (?:the )?(?:eligible |remaining )?(?:https (?:ones|listeners|load balancers)|of (?:them|those))\b/i.test(
+				question,
+			)
+		)
+			return "verify-all";
+	}
+	if (
+		pqc &&
+		(inventory || (hasInventory && /\b(?:which|ones|those|them)\b/i.test(question))) &&
+		!endpointsIn(question).size
+	)
+		return "assess";
+	if (
+		inventory &&
+		/\b(?:list|inventory|show|what(?: are the)?|which(?: are the)?)\b/i.test(question) &&
+		/\b(?:load balancers|listeners)(?:\s+(?:are there|do (?:we|i) have))?(?:\s+in (?:my |the )?(?:current |active )?namespace)?[.!? ]*$/i.test(
+			question,
+		) &&
+		!/\b(?:created by|owned by|across|label|all namespaces|my load balancers|tenant)\b/i.test(question)
+	)
+		return "list";
+}
+
+export function previousTlsInventory(branch: readonly SessionEntry[], question?: string) {
+	const userIndex = branch.findLastIndex(entry => userText(entry) !== undefined);
+	const end = userIndex >= 0 && userText(branch[userIndex]!)?.trim() === question?.trim() ? userIndex : branch.length;
+	const transitions: ContextChangeEntry[] = [];
+	for (let index = end - 1; index >= 0; index--) {
+		const entry = branch[index]!;
+		if (entry.type === "context_change") transitions.push(entry);
+		if (userText(entry) !== undefined) break;
+		if (entry.type !== "message" || entry.message.role !== "toolResult" || entry.message.isError) continue;
+		const { toolName, details } = entry.message;
+		const context = branch.slice(0, index).findLast(entry => entry.type === "context_change");
+		const changed = transitions.some(later => !context || !sameContext(context, later));
+		if (toolName === "tls_audit") {
+			const report = details as TlsAuditReport | undefined;
+			if (report?.schemaVersion === 1 && report.inventory) {
+				return {
+					changed,
+					scope: report.configurationScope,
+					inventory: report.inventory,
+					batch: report.inventoryBatch,
+					asked: report.inventoryScopeAsked === true,
+				};
+			}
+		} else if (toolName === "xcsh_api") {
+			const result = details as
+				| {
+						method?: string;
+						status?: number;
+						resolvedPath?: string;
+						url?: string;
+						scope?: TlsAuditReport["configurationScope"];
+				  }
+				| undefined;
+			const path =
+				result?.resolvedPath ?? (result?.url && URL.canParse(result.url) ? new URL(result.url).pathname : "");
+			const namespace = /^\/api\/config\/namespaces\/([a-z0-9.-]+)\/http_loadbalancers$/.exec(path)?.[1];
+			if (result?.method === "GET" && result.status === 200 && namespace)
+				return {
+					changed,
+					scope: result.scope ?? { namespaces: [namespace], tenantWide: false },
+					inventory: undefined,
+					batch: undefined,
+					asked: false,
+				};
+		}
+	}
+}
+
+export function requestsTlsAudit(question: string, branch: readonly SessionEntry[]): boolean {
+	if (requestsTlsGroupTelemetry(question)) return true;
+	if (
+		writesConfiguration(question) ||
+		(/^what is (?:pqc|post[- ]quantum|tls|mtls)\b/i.test(question) &&
+			!endpointsIn(question).size &&
+			!/\b(?:load balancer|listener|origin|configured)\b/i.test(question)) ||
+		/\b(?:how do I|write (?:a |an )?(?:script|program)|example command|cipher alone|cipher tell us)\b/i.test(question)
+	)
+		return false;
+	if (inventoryTlsIntent(question, !!previousTlsInventory(branch))) return true;
+	const prior = precedingTlsAudit(branch, undefined, true);
+	if (prior && requestsOtherTlsListener(question)) return true;
+	const authorities = endpointsIn(question);
+	if (
+		prior &&
+		authorities.size === 1 &&
+		(/^(?:what about|what can we verify|i meant|use)\b/i.test(question) || !!prior.clarification)
+	)
+		return true;
+	if (
+		prior?.live.length &&
+		/\b(?:every address|classical client|anonymous client|what does .* negotiate)\b/i.test(question)
+	)
+		return true;
+	const task = /\b(?:check|verify|test|probe|audit|is|does|can|what|which|show)\b/i.test(question);
+	if (
+		task &&
+		prior?.configuration &&
+		/\b(?:same load balancer|same listener|check (?:it|that) again)\b/i.test(question)
+	)
+		return true;
+	if (
+		task &&
+		/\b(?:route|pool|origin|what happens)\b/i.test(question) &&
+		(routePathFromQuestion(question) || prior?.configuration?.route)
+	)
+		return true;
+	const diagnostic =
+		/\b(?:tls|pqc|post[- ]quantum|ml[- ]?kem|mtls|certificate|hsts|key agreement|cipher|handshake)\b/i.test(question);
+	const target =
+		/\b(?:load balancer|listener|origin|endpoint|its|this|it)\b/i.test(question) || endpointsIn(question).size > 0;
+	return task && diagnostic && (target || !!prior);
+}
+
+export function requestsTlsGroupTelemetry(question: string): boolean {
+	return (
+		!writesConfiguration(question) &&
+		/\b(?:pqc|post[- ]quantum|ml[- ]?kem|tls[_ ]?group|key agreement group)\b/i.test(question) &&
+		/\b(?:visitors?|aggregate|telemetry|usage|how many clients|access logs)\b/i.test(question)
+	);
+}
+
+export function preparedTlsAuditArguments(question: string, branch: readonly SessionEntry[]): Record<string, unknown> {
+	if (requestsTlsGroupTelemetry(question)) return { clientTelemetry: true };
+	const inventory = inventoryTlsIntent(question, !!previousTlsInventory(branch));
+	if (inventory) return { inventory };
+
+	const candidate = otherTlsAuthority(question, branch) ?? explicitTlsAuthority(question);
+	const candidates = namedBalancersIn(question);
+	if (!candidate && !candidates.size) {
+		for (const match of question.matchAll(/`([a-z0-9][a-z0-9-]{0,252})`/g)) candidates.add(match[1]!);
+	}
+	if (candidates.size > 1 || mentionsAlternatives(question) || endpointsIn(question).size > 1) return {};
+	const prior = priorTlsTarget(question, branch);
+	const loadBalancer =
+		[...candidates][0] ?? (candidate ? undefined : (prior.loadBalancer ?? previousNamedBalancer(question, branch)));
+	const route = tlsRouteIntent(question, branch);
+	if (route && loadBalancer)
+		return {
+			loadBalancer,
+			namespace: explicitNamespace(question) ?? prior.namespace,
+			routePath: route.path,
+			...(route.verify ? { verifyUpstream: true } : {}),
+		};
+	const endpoint = candidate ? parseAuditEndpoint(`https://${candidate}`) : prior.endpoint;
+	if (endpoint && !loadBalancer) {
+		const value = `https://${endpoint.authority}`;
+		return {
+			...(identifiesDirectTlsOrigin(question, endpoint) ? { originEndpoint: value } : { endpoint: value }),
+			...(/\b(?:hsts|redirect(?:s|ion)?)\b/i.test(question) ? { headers: true } : {}),
+			...(/\b(?:mtls|anonymous|client certificate|client without a certificate)\b/i.test(question)
+				? { mtls: true }
+				: {}),
+		};
+	}
+	if (loadBalancer) {
+		const verify =
+			!tlsConfigurationOnly(question) &&
+			/\b(?:pqc|post[- ]quantum|ml[- ]?kem|verify|probe|test|handshake|negotiat\w*)\b/i.test(question) &&
+			!/\b(?:origin|upstream)\b/i.test(question);
+		return {
+			loadBalancer,
+			namespace: explicitNamespace(question) ?? prior.namespace,
+			...(verify ? { verifyListener: true } : {}),
+		};
+	}
+	return {};
+}
+
+function previousNamedBalancer(question: string, branch: readonly SessionEntry[]): string | undefined {
+	if (!/\b(?:it|its|that|the|my|same|again)\b/i.test(question)) return;
+	for (let index = branch.length - 1; index >= 0; index--) {
+		const entry = branch[index]!;
+		if (entry.type === "context_change") return;
+		const text = userText(entry);
+		if (!text) continue;
+		if (mentionsAlternatives(text) || endpointsIn(text).size) return;
+		const names = namedBalancersIn(text);
+		if (names.size === 1) return [...names][0];
+		if (names.size > 1) return;
+	}
+}
+
+function routePathFromQuestion(question: string): string | undefined {
+	const paths = [
+		...new Set(
+			[...question.matchAll(/(?:^|[\s`"'“‘])(\/(?!\/)[/a-zA-Z0-9._~-]*)(?=$|[\s`"'”’?!,])/g)]
+				.map(match => match[1]!)
+				.filter(validAuditRoutePath),
+		),
+	];
+	if (paths.length === 1) return paths[0];
+}
+
+export function tlsRouteIntent(question: string, branch: readonly SessionEntry[]) {
+	const route = /\b(?:route|pool|origin|what happens)\b/i.test(question);
+	if (!route) return;
+	const path = routePathFromQuestion(question) ?? precedingTlsAudit(branch, question)?.configuration?.route?.path;
+	if (!path) return;
+	const verify =
+		/\b(?:prove|verify|probe|test|measure|send)\b/i.test(question) &&
+		/\b(?:origin|upstream)\b/i.test(question) &&
+		!tlsConfigurationOnly(question);
+	return { path, verify };
+}
+
+function precedingTlsAudit(
+	branch: readonly SessionEntry[],
+	currentQuestion?: string,
+	allowContextChange = false,
+): TlsAuditReport | undefined {
+	const userIndex = branch.findLastIndex(entry => userText(entry) !== undefined);
+	const end =
+		userIndex >= 0 && userText(branch[userIndex]!)?.trim() === currentQuestion?.trim() ? userIndex : branch.length;
+	for (let index = end - 1; index >= 0; index--) {
+		const entry = branch[index]!;
+		if ((!allowContextChange && entry.type === "context_change") || userText(entry) !== undefined) return;
+		if (entry.type !== "message" || entry.message.role !== "toolResult" || entry.message.isError) continue;
+		if (entry.message.toolName === "tls_audit") {
+			const report = entry.message.details as TlsAuditReport | undefined;
+			if (report?.schemaVersion === 1) return report;
+		}
+	}
+}
+
+export function explicitTlsAuthority(question: string): string | undefined {
+	const authorities = endpointsIn(question);
+	if (authorities.size === 1) return [...authorities][0];
+}
+
+function requestsOtherTlsListener(question: string): boolean {
+	return /^(?:actually[, ]+)?(?:i meant|use|check|test) (?:the )?other (?:one|listener|hostname)[.!? ]*$/i.test(
+		question,
+	);
+}
+
+/** An explicit correction can choose the other member of a human-authored HTTPS pair. */
+export function otherTlsAuthority(question: string, branch: readonly SessionEntry[]): string | undefined {
+	if (!requestsOtherTlsListener(question)) return;
+	const recent = precedingTlsAudit(branch, question)?.live.filter(row => row.scope === "Client to listener");
+	if (recent?.length !== 1) return;
+	const selected = recent[0]!.target;
+	for (const entry of [...branch].reverse()) {
+		if (entry.type === "context_change") return;
+		const text = userText(entry);
+		if (!text) continue;
+		const candidates = endpointsIn(text);
+		if (candidates.size <= 1) continue;
+		if (candidates.size === 2 && candidates.delete(selected)) return [...candidates][0];
+		return;
+	}
+}
+
+export function tlsConfigurationOnly(question: string): boolean {
+	if (
+		/\b(?:configuration only|configured only)\b/i.test(question) ||
+		/\b(?:do not|don't|don’t|never|without|no)\s+(?:(?:send|run|perform|make|any|a|live|network)\s+)*(?:probes?|probing|tests?|testing|verify|verification|checks?|requests?)\b/i.test(
+			question,
+		)
+	)
+		return true;
+	return (
+		/\b(?:configured to use|in (?:its|the) configuration|without (?:a |any )?(?:live|network)|configured (?:tls|policy|options|settings)|(?:configuration|policy) predict)\b/i.test(
+			question,
+		) && !/\b(?:and|then) (?:test|probe|verify|check live)\b/i.test(question)
+	);
+}
+
+export function priorTlsTarget(question: string, branch: readonly SessionEntry[]): RequestedTargets {
+	const prior = precedingTlsAudit(branch, question);
+	if (!prior || prior.inventory || prior.clarification) return {};
+	if (
+		!/\b(?:it|its|same|again|still|which cipher|configured|what about|every address|tls version|which pool|to (?:the )?origin|what happens)\b/i.test(
+			question,
+		)
+	)
+		return {};
+	const config = prior.configuration;
+	const target = config?.target.split("/");
+	const [namespace, loadBalancer] = target?.length === 2 ? target : [];
+	const live = prior.live.filter(row => row.scope === "Client to listener");
+	if (live.length === 1 && !tlsConfigurationOnly(question) && !tlsRouteIntent(question, branch))
+		return { endpoint: parseAuditEndpoint(`https://${live[0]!.target}`) };
+	return loadBalancer ? { loadBalancer, namespace } : {};
+}
 
 type RequestedTargets = {
 	endpoint?: Endpoint;
@@ -127,6 +452,19 @@ export function clarifyTlsAuditTarget(
 	{ endpoint, origin, loadBalancer, namespace, activeNamespace }: RequestedTargets,
 ): string | undefined {
 	const current = endpointsIn(question);
+	if (requestsOtherTlsListener(question))
+		return endpoint && !loadBalancer && !origin && endpoint.authority === otherTlsAuthority(question, branch)
+			? undefined
+			: chooseTarget;
+	if (
+		!current.size &&
+		!loadBalancer &&
+		!origin &&
+		/\b(?:same|it|that)\b/i.test(question) &&
+		!precedingTlsAudit(branch, question) &&
+		precedingTlsAudit(branch, question, true)?.configuration
+	)
+		return confirmContext;
 	const effectiveNamespace = loadBalancer ? (namespace ?? activeNamespace) : undefined;
 	const statedNamespace = loadBalancer ? explicitNamespace(question) : undefined;
 	if (statedNamespace && statedNamespace !== effectiveNamespace) return confirmContext;
@@ -145,6 +483,14 @@ export function clarifyTlsAuditTarget(
 	const currentNamespace = !namespace || namespace === activeNamespace || mentions(question, namespace);
 	if ((!endpoint || currentListener) && (!loadBalancer || currentBalancer) && currentNamespace)
 		return endpoint || loadBalancer || origin ? undefined : chooseTarget;
+	if (!origin && !current.size) {
+		const bound = priorTlsTarget(question, branch);
+		if (
+			(endpoint && !loadBalancer && bound.endpoint?.authority === endpoint.authority) ||
+			(!endpoint && loadBalancer && bound.loadBalancer === loadBalancer && bound.namespace === effectiveNamespace)
+		)
+			return;
+	}
 	if (!/\b(?:it|its|my|this|that|same|again|the)\b/i.test(question) && !currentBalancer) return chooseTarget;
 
 	const history: { text: string; context?: ContextChangeEntry; index: number }[] = [];

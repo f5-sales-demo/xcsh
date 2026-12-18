@@ -199,7 +199,11 @@ function policy(evidence: ConfigurationAudit["listener"]): string | undefined {
 			? [profiles[key]]
 			: [];
 	});
-	if (!selected.length) return evidence.find(({ path }) => path.endsWith(".tls_config"))?.value;
+	if (!selected.length)
+		return (
+			evidence.find(({ path }) => path.endsWith(".tls_config.effective_policy"))?.value ??
+			evidence.find(({ path }) => path.endsWith(".tls_config"))?.value
+		);
 	const bounds = evidence.flatMap(({ path, value }) => {
 		if (path.endsWith(".min_version") || path.endsWith(".max_version")) {
 			const bound = path.endsWith(".min_version") ? "minimum" : "maximum";
@@ -217,6 +221,13 @@ function summarizeConfiguration(config: ConfigurationAudit) {
 	const listener = config.listener;
 	const tlsPolicy = policy(listener);
 	if (tlsPolicy) values["Configured TLS policy"] = tlsPolicy;
+	const tls13 = listener.find(({ path }) => path.endsWith(".tls_config.tls13_policy"))?.value;
+	if (tls13) values["Configured TLS 1.3"] = tls13;
+	const coalescing = listener.find(
+		({ path, value }) => path.includes(".coalescing_options.") && value === "Configured",
+	);
+	if (coalescing)
+		values["Configured TLS coalescing"] = coalescing.path.endsWith(".strict_coalescing") ? "Strict" : "Default";
 	const ports = listener.filter(({ path }) => /^spec\.https(?:_auto_cert)?\.(?:port|port_ranges)$/.test(path));
 	if (ports.length) values["Configured HTTPS ports"] = ports.map(({ value }) => value).join(" · ");
 	if (config.configurationDomains?.length) values["Configured domains"] = config.configurationDomains.join(", ");

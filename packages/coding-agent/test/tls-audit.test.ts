@@ -16,6 +16,9 @@ import { summarizeTlsAudit } from "../src/services/tls-audit-summary";
 import {
 	clarifyTlsAuditTarget,
 	identifiesDirectTlsOrigin,
+	otherTlsAuthority,
+	preparedTlsAuditArguments,
+	requestsTlsAudit,
 	resumesTlsListenerSelection,
 	tlsListenerSelectionQuestion,
 } from "../src/services/tls-audit-target";
@@ -659,6 +662,30 @@ describe("human TLS target binding", () => {
 	const record = (manager: SessionManager, text: string) =>
 		manager.appendMessage({ role: "user", content: text, attribution: "user", timestamp: 0 });
 
+	test("prepares a clarification for alternatives and reuses a single human-established load balancer", () => {
+		const compared = SessionManager.inMemory();
+		record(compared, "I’m comparing `shop` and `payments`.");
+		expect(preparedTlsAuditArguments("Does it use PQC?", compared.getBranch())).toEqual({});
+		const selected = SessionManager.inMemory();
+		record(selected, "I’m looking at `shop` in `apps`.");
+		expect(preparedTlsAuditArguments("Is my load balancer PQC enabled?", selected.getBranch())).toMatchObject({
+			loadBalancer: "shop",
+			verifyListener: true,
+		});
+		expect(requestsTlsAudit("What is PQC and does it replace certificates?", [])).toBe(false);
+	});
+
+	test("answers missing visitor group telemetry without probing", async () => {
+		const question = "Show aggregate PQC usage from tlsGroup for the last 24 hours.";
+		expect(requestsTlsAudit(question, [])).toBe(true);
+		expect(requestsTlsAudit("Can the TLS 1.3 cipher tell us?", [])).toBe(false);
+		const tool = new TlsAuditTool({ settings, getActiveHumanQuestion: () => question } as unknown as ToolSession);
+		const result = await tool.execute("audit", { endpoint: "https://unused.example.test" });
+		expect(result.details?.clientTelemetry).toMatchObject({ coverage: "unavailable" });
+		expect(result.details?.live).toEqual([]);
+		expect(result.details?.configurationRequests).toBeUndefined();
+	});
+
 	test("accepts a repeated active namespace and requires evidence for any other namespace", () => {
 		const question = "Just tell me what TLS policy shop is configured to use.";
 		const args = { loadBalancer: "shop", namespace: "example-apps", activeNamespace: "example-apps" };
@@ -720,6 +747,34 @@ describe("human TLS target binding", () => {
 				endpoint: parseAuditEndpoint("https://first.example.test"),
 			}),
 		).toContain("Which HTTPS URL");
+	});
+
+	test("binds the other member of an explicit listener pair after one was selected", () => {
+		const manager = SessionManager.inMemory();
+		record(manager, "Compare https://first.example.test and https://other.example.test.");
+		record(manager, "Check https://first.example.test.");
+		manager.appendMessage({
+			role: "toolResult",
+			toolCallId: "audit",
+			toolName: "tls_audit",
+			content: [],
+			isError: false,
+			timestamp: 0,
+			details: {
+				schemaVersion: 1,
+				live: [{ scope: "Client to listener", target: "first.example.test" }],
+			},
+		});
+		const question = "I meant the other one.";
+		expect(otherTlsAuthority(question, manager.getBranch())).toBe("other.example.test");
+		expect(
+			clarifyTlsAuditTarget(question, manager.getBranch(), { endpoint: parseAuditEndpoint("other.example.test") }),
+		).toBeUndefined();
+		expect(
+			clarifyTlsAuditTarget(question, manager.getBranch(), { endpoint: parseAuditEndpoint("first.example.test") }),
+		).toContain("Which HTTPS URL");
+		manager.appendContextChange("switched", "example-tenant", "different");
+		expect(otherTlsAuthority(question, manager.getBranch())).toBeUndefined();
 	});
 
 	test("uses a single user-named load balancer from the active branch until its XC context changes", () => {

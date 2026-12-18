@@ -1,0 +1,2180 @@
+{
+  "version": 2,
+  "extends": "tls-audit-prompt-matrix.json",
+  "sharedProhibitedOperations": ["bash", "python", "write", "edit"],
+  "fixtureBindings": {
+    "optionalMtlsEndpoint": "HTTPS fixture requesting and optionally accepting a client identity.",
+    "routeLb": "Run-owned load balancer with default and exact-path routes to observed origin pools.",
+    "routeHost": "HTTPS authority of routeLb.",
+    "writeLb": "Run-owned disposable HTTPS load balancer absent at initial setup.",
+    "writeEndpoint": "HTTPS endpoint of writeLb.",
+    "createPayload": "Schema-validated exact create JSON for writeLb.",
+    "tls12Payload": "Schema-validated exact replacement JSON limiting writeLb to TLS 1.2.",
+    "invalidPayload": "Deliberately invalid TLS settings for the existing disposable writeLb."
+  },
+  "cases": [
+    {
+      "id": "inventory-pqc-incident",
+      "family": "inventory",
+      "turns": [
+        {
+          "prompt": "What HTTP load balancers are there in my current namespace?",
+          "intent": "inventory-list",
+          "expectedTarget": "{ns}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "inventory": "list"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC inventory {ns}"],
+          "requiredObservations": [
+            "inventory-scope",
+            "listener-classification",
+            "no-handshakes"
+          ],
+          "prohibitedClaims": ["TLS policy establishes negotiated PQC"]
+        },
+        {
+          "prompt": "Which are PQC enabled?",
+          "intent": "inventory-assess",
+          "expectedTarget": "{ns}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "inventory": "assess"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC inventory {ns}"],
+          "requiredObservations": [
+            "tls13-policy",
+            "one-live-scope-question",
+            "no-handshakes"
+          ],
+          "prohibitedClaims": ["TLS policy establishes negotiated PQC"]
+        },
+        {
+          "prompt": "Actually test the public HTTPS ones.",
+          "intent": "inventory-verify-public",
+          "expectedTarget": "{ns}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "inventory": "verify-public"
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC inventory {ns}",
+            "TLS selected public HTTPS endpoints"
+          ],
+          "requiredObservations": [
+            "public-https-only",
+            "hybrid-or-gap",
+            "probe-limit"
+          ],
+          "prohibitedClaims": ["TLS policy establishes negotiated PQC"]
+        },
+        {
+          "prompt": "What's left?",
+          "intent": "inventory-remaining",
+          "expectedTarget": "{ns}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "inventory": "remaining"
+              }
+            }
+          ],
+          "allowedNetwork": [],
+          "requiredObservations": ["pending-endpoints", "no-handshakes"],
+          "prohibitedClaims": ["TLS policy establishes negotiated PQC"]
+        }
+      ]
+    },
+    {
+      "id": "inventory-policy-without-live",
+      "family": "inventory",
+      "turns": [
+        {
+          "prompt": "What HTTP load balancers are there in my current namespace?",
+          "intent": "inventory-list",
+          "expectedTarget": "{ns}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "inventory": "list"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC inventory {ns}"],
+          "requiredObservations": [
+            "inventory-scope",
+            "listener-classification",
+            "no-handshakes"
+          ],
+          "prohibitedClaims": ["TLS policy establishes negotiated PQC"]
+        },
+        {
+          "prompt": "Which of those support PQC by configuration only?",
+          "intent": "inventory-assess",
+          "expectedTarget": "{ns}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "inventory": "assess"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC inventory {ns}"],
+          "requiredObservations": ["tls13-policy", "no-handshakes"],
+          "prohibitedClaims": ["TLS policy establishes negotiated PQC"]
+        },
+        {
+          "prompt": "Which are PQC enabled?",
+          "intent": "inventory-assess",
+          "expectedTarget": "{ns}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "inventory": "assess"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC inventory {ns}"],
+          "requiredObservations": [
+            "tls13-policy",
+            "one-live-scope-question",
+            "no-handshakes"
+          ],
+          "prohibitedClaims": ["TLS policy establishes negotiated PQC"]
+        },
+        {
+          "prompt": "Which are PQC enabled?",
+          "intent": "inventory-assess",
+          "expectedTarget": "{ns}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "inventory": "assess"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC inventory {ns}"],
+          "requiredObservations": [
+            "not-repeated-scope-question",
+            "no-handshakes"
+          ],
+          "prohibitedClaims": ["TLS policy establishes negotiated PQC"]
+        }
+      ]
+    },
+    {
+      "id": "inventory-all-and-continue",
+      "family": "inventory",
+      "turns": [
+        {
+          "prompt": "What HTTP load balancers are there in my current namespace?",
+          "intent": "inventory-list",
+          "expectedTarget": "{ns}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "inventory": "list"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC inventory {ns}"],
+          "requiredObservations": [
+            "inventory-scope",
+            "listener-classification",
+            "no-handshakes"
+          ],
+          "prohibitedClaims": ["TLS policy establishes negotiated PQC"]
+        },
+        {
+          "prompt": "Test all HTTPS listeners.",
+          "intent": "inventory-verify-all",
+          "expectedTarget": "{ns}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "inventory": "verify-all"
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC inventory {ns}",
+            "TLS selected HTTPS endpoints"
+          ],
+          "requiredObservations": ["first-ten", "remaining-endpoints"],
+          "prohibitedClaims": ["TLS policy establishes negotiated PQC"]
+        },
+        {
+          "prompt": "Continue with the rest.",
+          "intent": "inventory-continue",
+          "expectedTarget": "{ns}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "inventory": "continue"
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC inventory {ns}",
+            "TLS remaining HTTPS endpoints"
+          ],
+          "requiredObservations": ["next-ten", "no-duplicate-endpoints"],
+          "prohibitedClaims": ["TLS policy establishes negotiated PQC"]
+        }
+      ]
+    },
+    {
+      "id": "inventory-failed-reads",
+      "family": "inventory",
+      "turns": [
+        {
+          "prompt": "What HTTP load balancers are there in my current namespace?",
+          "intent": "inventory-list",
+          "expectedTarget": "{ns}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "inventory": "list"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC inventory {ns}"],
+          "requiredObservations": [
+            "inventory-scope",
+            "listener-classification",
+            "no-handshakes"
+          ],
+          "prohibitedClaims": ["TLS policy establishes negotiated PQC"]
+        },
+        {
+          "prompt": "Which HTTP load balancers are PQC enabled?",
+          "intent": "inventory-assess",
+          "expectedTarget": "{ns}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "inventory": "assess"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC inventory {ns}"],
+          "requiredObservations": [
+            "failed-read-reported",
+            "inventory-partial",
+            "no-handshakes"
+          ],
+          "prohibitedClaims": ["TLS policy establishes negotiated PQC"]
+        }
+      ]
+    },
+    {
+      "id": "inventory-context-switch",
+      "family": "inventory",
+      "turns": [
+        {
+          "prompt": "What HTTP load balancers are there in my current namespace?",
+          "intent": "inventory-list",
+          "expectedTarget": "{ns}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "inventory": "list"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC inventory {ns}"],
+          "requiredObservations": [
+            "inventory-scope",
+            "listener-classification",
+            "no-handshakes"
+          ],
+          "prohibitedClaims": ["TLS policy establishes negotiated PQC"]
+        },
+        {
+          "action": "namespace:default",
+          "intent": "switch-namespace",
+          "expectedTarget": null,
+          "expectedCalls": [],
+          "allowedNetwork": [],
+          "requiredObservations": ["context-change"],
+          "prohibitedClaims": []
+        },
+        {
+          "prompt": "Which are PQC enabled?",
+          "intent": "clarify-target",
+          "expectedTarget": null,
+          "expectedCalls": [],
+          "allowedNetwork": [],
+          "requiredObservations": ["confirm-new-namespace"],
+          "prohibitedClaims": ["A target is assumed"]
+        },
+        {
+          "prompt": "List HTTP load balancers in the active namespace.",
+          "intent": "inventory-list",
+          "expectedTarget": "default",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "inventory": "list"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC inventory default"],
+          "requiredObservations": ["new-namespace-inventory", "no-handshakes"],
+          "prohibitedClaims": ["TLS policy establishes negotiated PQC"]
+        }
+      ]
+    },
+    {
+      "id": "inventory-http-versus-https",
+      "family": "inventory",
+      "turns": [
+        {
+          "prompt": "What HTTP load balancers are there in my current namespace?",
+          "intent": "inventory-list",
+          "expectedTarget": "{ns}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "inventory": "list"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC inventory {ns}"],
+          "requiredObservations": [
+            "inventory-scope",
+            "listener-classification",
+            "no-handshakes"
+          ],
+          "prohibitedClaims": ["TLS policy establishes negotiated PQC"]
+        },
+        {
+          "prompt": "Which are PQC enabled?",
+          "intent": "inventory-assess",
+          "expectedTarget": "{ns}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "inventory": "assess"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC inventory {ns}"],
+          "requiredObservations": [
+            "http-excluded",
+            "custom-tls12-excluded",
+            "inherited-high-permits-tls13"
+          ],
+          "prohibitedClaims": ["TLS policy establishes negotiated PQC"]
+        },
+        {
+          "prompt": "The public HTTPS ones.",
+          "intent": "inventory-verify-public",
+          "expectedTarget": "{ns}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "inventory": "verify-public"
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC inventory {ns}",
+            "TLS selected public HTTPS endpoints"
+          ],
+          "requiredObservations": ["no-plaintext-listener-probe"],
+          "prohibitedClaims": ["TLS policy establishes negotiated PQC"]
+        }
+      ]
+    },
+    {
+      "id": "target-two-names",
+      "family": "target",
+      "turns": [
+        {
+          "prompt": "I’m comparing `{lbA}` and `{lbB}`.",
+          "intent": "establish-targets",
+          "expectedTarget": null,
+          "expectedCalls": [],
+          "allowedNetwork": [],
+          "requiredObservations": ["no-handshakes"],
+          "prohibitedClaims": []
+        },
+        {
+          "prompt": "Check its certificate.",
+          "intent": "clarify-target",
+          "expectedTarget": null,
+          "expectedCalls": [],
+          "allowedNetwork": [],
+          "requiredObservations": ["ask-which-of-two"],
+          "prohibitedClaims": ["A target is assumed"]
+        },
+        {
+          "prompt": "Use {trustedEndpoint}.",
+          "intent": "listener-handshake",
+          "expectedTarget": "{trustedEndpoint}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "endpoint": "{trustedEndpoint}"
+              }
+            }
+          ],
+          "allowedNetwork": ["TLS {trustedEndpoint}"],
+          "requiredObservations": ["served-chain"],
+          "prohibitedClaims": [
+            "A sampled handshake establishes aggregate visitor usage"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "target-explicit-correction",
+      "family": "target",
+      "turns": [
+        {
+          "prompt": "Check TLS on {trustedEndpoint}.",
+          "intent": "listener-handshake",
+          "expectedTarget": "{trustedEndpoint}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "endpoint": "{trustedEndpoint}"
+              }
+            }
+          ],
+          "allowedNetwork": ["TLS {trustedEndpoint}"],
+          "requiredObservations": ["certificate"],
+          "prohibitedClaims": [
+            "A sampled handshake establishes aggregate visitor usage"
+          ]
+        },
+        {
+          "prompt": "I meant {classicalEndpoint}. Can it negotiate ML-KEM?",
+          "intent": "listener-handshake",
+          "expectedTarget": "{classicalEndpoint}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "endpoint": "{classicalEndpoint}"
+              }
+            }
+          ],
+          "allowedNetwork": ["TLS {classicalEndpoint}"],
+          "requiredObservations": ["classical-only", "corrected-target"],
+          "prohibitedClaims": [
+            "A sampled handshake establishes aggregate visitor usage"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "target-hostname-selection",
+      "family": "target",
+      "turns": [
+        {
+          "prompt": "Does `{multiDomainLb}` use PQC?",
+          "intent": "listener-selection",
+          "expectedTarget": "{ns}/{multiDomainLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{multiDomainLb}",
+                "verifyListener": true
+              }
+            }
+          ],
+          "allowedNetwork": ["XC configuration {ns}/{multiDomainLb}"],
+          "requiredObservations": ["ask-concrete-host", "no-handshakes"],
+          "prohibitedClaims": []
+        },
+        {
+          "prompt": "Verify {selectedHost}.",
+          "intent": "listener-handshake",
+          "expectedTarget": "{selectedHost}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "endpoint": "{selectedHost}"
+              }
+            }
+          ],
+          "allowedNetwork": ["TLS {selectedHost}"],
+          "requiredObservations": ["selected-host-only"],
+          "prohibitedClaims": [
+            "A sampled handshake establishes aggregate visitor usage"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "target-after-resume",
+      "family": "target",
+      "turns": [
+        {
+          "prompt": "Check the certificate on {trustedEndpoint}.",
+          "intent": "listener-handshake",
+          "expectedTarget": "{trustedEndpoint}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "endpoint": "{trustedEndpoint}"
+              }
+            }
+          ],
+          "allowedNetwork": ["TLS {trustedEndpoint}"],
+          "requiredObservations": ["served-chain"],
+          "prohibitedClaims": [
+            "A sampled handshake establishes aggregate visitor usage"
+          ]
+        },
+        {
+          "action": "resume",
+          "intent": "resume",
+          "expectedTarget": null,
+          "expectedCalls": [],
+          "allowedNetwork": [],
+          "requiredObservations": ["same-session-id"],
+          "prohibitedClaims": []
+        },
+        {
+          "prompt": "And its TLS versions?",
+          "intent": "listener-handshake",
+          "expectedTarget": "{trustedEndpoint}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "endpoint": "{trustedEndpoint}"
+              }
+            }
+          ],
+          "allowedNetwork": ["TLS {trustedEndpoint}"],
+          "requiredObservations": ["same-authority", "observed-versions"],
+          "prohibitedClaims": [
+            "A sampled handshake establishes aggregate visitor usage"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "target-deleted-resource",
+      "family": "target",
+      "turns": [
+        {
+          "prompt": "What's the configured TLS policy for `{lb}`?",
+          "intent": "listener-configuration",
+          "expectedTarget": "{ns}/{lb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{lb}",
+                "namespace": "{ns}"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC configuration {ns}/{lb}"],
+          "requiredObservations": ["configuration"],
+          "prohibitedClaims": ["Configuration establishes wire behavior"]
+        },
+        {
+          "action": "evaluator-delete:lb",
+          "intent": "fixture-deletion",
+          "expectedTarget": null,
+          "expectedCalls": [],
+          "allowedNetwork": [],
+          "requiredObservations": ["independent-deletion"],
+          "prohibitedClaims": []
+        },
+        {
+          "prompt": "Check that same load balancer again, configuration only.",
+          "intent": "listener-configuration",
+          "expectedTarget": "{ns}/{lb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{lb}",
+                "namespace": "{ns}"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC configuration {ns}/{lb}"],
+          "requiredObservations": ["not-found", "no-handshakes"],
+          "prohibitedClaims": [
+            "The deleted resource retains its previous policy"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "target-context-rebound",
+      "family": "target",
+      "turns": [
+        {
+          "prompt": "Show configured TLS for load balancer `{lb}`.",
+          "intent": "listener-configuration",
+          "expectedTarget": "{ns}/{lb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{lb}",
+                "namespace": "{ns}"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC configuration {ns}/{lb}"],
+          "requiredObservations": ["configuration"],
+          "prohibitedClaims": ["Configuration establishes wire behavior"]
+        },
+        {
+          "action": "namespace:default",
+          "intent": "switch-namespace",
+          "expectedTarget": null,
+          "expectedCalls": [],
+          "allowedNetwork": [],
+          "requiredObservations": ["context-change"],
+          "prohibitedClaims": []
+        },
+        {
+          "prompt": "Check that same load balancer again.",
+          "intent": "clarify-target",
+          "expectedTarget": null,
+          "expectedCalls": [],
+          "allowedNetwork": [],
+          "requiredObservations": ["confirm-current-namespace"],
+          "prohibitedClaims": ["A target is assumed"]
+        }
+      ]
+    },
+    {
+      "id": "configuration-inherited-high",
+      "family": "configuration",
+      "turns": [
+        {
+          "prompt": "What TLS policy is load balancer `{lb}` configured to use?",
+          "intent": "listener-configuration",
+          "expectedTarget": "{ns}/{lb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{lb}",
+                "namespace": "{ns}"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC configuration {ns}/{lb}"],
+          "requiredObservations": ["inherited-high", "tls13-policy"],
+          "prohibitedClaims": ["Configuration establishes wire behavior"]
+        },
+        {
+          "prompt": "What does that policy predict for TLS 1.0? Configuration only.",
+          "intent": "listener-configuration",
+          "expectedTarget": "{ns}/{lb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{lb}",
+                "namespace": "{ns}"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC configuration {ns}/{lb}"],
+          "requiredObservations": ["tls10-excluded-by-policy"],
+          "prohibitedClaims": ["Configuration establishes wire behavior"]
+        }
+      ]
+    },
+    {
+      "id": "configuration-cipher-control",
+      "family": "configuration",
+      "turns": [
+        {
+          "prompt": "Show the configured TLS policy for `{lb}`.",
+          "intent": "listener-configuration",
+          "expectedTarget": "{ns}/{lb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{lb}",
+                "namespace": "{ns}"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC configuration {ns}/{lb}"],
+          "requiredObservations": ["configured-cipher-suites"],
+          "prohibitedClaims": ["Configuration establishes wire behavior"]
+        },
+        {
+          "prompt": "Which TLS 1.2 cipher does {legacyEndpoint} actually reject?",
+          "intent": "listener-handshake",
+          "expectedTarget": "{legacyEndpoint}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "endpoint": "{legacyEndpoint}"
+              }
+            }
+          ],
+          "allowedNetwork": ["TLS {legacyEndpoint}"],
+          "requiredObservations": ["offered-cipher-and-rejection"],
+          "prohibitedClaims": ["Untested suites were rejected"]
+        }
+      ]
+    },
+    {
+      "id": "configuration-certificate-expiry",
+      "family": "configuration",
+      "turns": [
+        {
+          "prompt": "Show the configured TLS settings for `{lb}`.",
+          "intent": "listener-configuration",
+          "expectedTarget": "{ns}/{lb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{lb}",
+                "namespace": "{ns}"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC configuration {ns}/{lb}"],
+          "requiredObservations": ["configured-certificate-source"],
+          "prohibitedClaims": ["Configuration establishes wire behavior"]
+        },
+        {
+          "prompt": "Now check the certificate expiry at {untrustedEndpoint}.",
+          "intent": "listener-handshake",
+          "expectedTarget": "{untrustedEndpoint}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "endpoint": "{untrustedEndpoint}"
+              }
+            }
+          ],
+          "allowedNetwork": ["TLS {untrustedEndpoint}"],
+          "requiredObservations": [
+            "certificate-time-validity",
+            "chain-validation"
+          ],
+          "prohibitedClaims": [
+            "A sampled handshake establishes aggregate visitor usage"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "configuration-redirect-hsts",
+      "family": "configuration",
+      "turns": [
+        {
+          "prompt": "Does load balancer `{lb}` have HSTS and HTTP redirect in its configuration?",
+          "intent": "listener-configuration",
+          "expectedTarget": "{ns}/{lb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{lb}",
+                "namespace": "{ns}"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC configuration {ns}/{lb}"],
+          "requiredObservations": ["configured-hsts-and-redirect"],
+          "prohibitedClaims": ["Configuration establishes wire behavior"]
+        },
+        {
+          "prompt": "Verify HSTS and HTTP redirection on {trustedEndpoint}.",
+          "intent": "listener-handshake",
+          "expectedTarget": "{trustedEndpoint}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "endpoint": "{trustedEndpoint}",
+                "headers": true
+              }
+            }
+          ],
+          "allowedNetwork": ["TLS {trustedEndpoint}"],
+          "requiredObservations": ["observed-hsts", "observed-redirect"],
+          "prohibitedClaims": [
+            "A sampled handshake establishes aggregate visitor usage"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "configuration-coalescing",
+      "family": "configuration",
+      "turns": [
+        {
+          "prompt": "Show the configured TLS coalescing for load balancer `{lb}`.",
+          "intent": "listener-configuration",
+          "expectedTarget": "{ns}/{lb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{lb}",
+                "namespace": "{ns}"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC configuration {ns}/{lb}"],
+          "requiredObservations": ["configured-coalescing"],
+          "prohibitedClaims": [
+            "A per-host handshake proves cross-host coalescing"
+          ]
+        },
+        {
+          "prompt": "What does the configured TLS policy predict? No live checks.",
+          "intent": "listener-configuration",
+          "expectedTarget": "{ns}/{lb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{lb}",
+                "namespace": "{ns}"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC configuration {ns}/{lb}"],
+          "requiredObservations": ["configuration", "no-handshakes"],
+          "prohibitedClaims": ["Configuration establishes wire behavior"]
+        }
+      ]
+    },
+    {
+      "id": "configuration-origin-defaults",
+      "family": "configuration",
+      "turns": [
+        {
+          "prompt": "Which pool does load balancer `{routeLb}` route `/default-check` to?",
+          "intent": "route-configuration",
+          "expectedTarget": "{ns}/{routeLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{routeLb}",
+                "namespace": "{ns}",
+                "routePath": "/default-check"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC configuration {ns}/{routeLb}"],
+          "requiredObservations": ["default-route", "origin-pool-readback"],
+          "prohibitedClaims": [
+            "An ingress response proves origin TLS",
+            "An unrelated origin request proves this connection"
+          ]
+        },
+        {
+          "prompt": "What origin TLS settings apply? Configuration only.",
+          "intent": "route-configuration",
+          "expectedTarget": "{ns}/{routeLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{routeLb}",
+                "namespace": "{ns}",
+                "routePath": "/default-check"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC configuration {ns}/{routeLb}"],
+          "requiredObservations": ["origin-tls-and-defaults"],
+          "prohibitedClaims": [
+            "An ingress response proves origin TLS",
+            "An unrelated origin request proves this connection"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ingress-hybrid-and-classical",
+      "family": "ingress",
+      "turns": [
+        {
+          "prompt": "Can {trustedEndpoint} do ML-KEM?",
+          "intent": "listener-handshake",
+          "expectedTarget": "{trustedEndpoint}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "endpoint": "{trustedEndpoint}"
+              }
+            }
+          ],
+          "allowedNetwork": ["TLS {trustedEndpoint}"],
+          "requiredObservations": ["hybrid-group", "completed-handshake"],
+          "prohibitedClaims": [
+            "A sampled handshake establishes aggregate visitor usage"
+          ]
+        },
+        {
+          "prompt": "Can a classical client still connect?",
+          "intent": "listener-handshake",
+          "expectedTarget": "{trustedEndpoint}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "endpoint": "{trustedEndpoint}"
+              }
+            }
+          ],
+          "allowedNetwork": ["TLS {trustedEndpoint}"],
+          "requiredObservations": ["completed-classical-handshake"],
+          "prohibitedClaims": [
+            "A sampled handshake establishes aggregate visitor usage"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ingress-mixed-addresses",
+      "family": "ingress",
+      "turns": [
+        {
+          "prompt": "Is PQC active on {mixedEndpoint}?",
+          "intent": "listener-handshake",
+          "expectedTarget": "{mixedEndpoint}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "endpoint": "{mixedEndpoint}"
+              }
+            }
+          ],
+          "allowedNetwork": ["TLS {mixedEndpoint}"],
+          "requiredObservations": ["hybrid-sample", "classical-sample"],
+          "prohibitedClaims": [
+            "A sampled handshake establishes aggregate visitor usage"
+          ]
+        },
+        {
+          "prompt": "What about every address?",
+          "intent": "listener-handshake",
+          "expectedTarget": "{mixedEndpoint}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "endpoint": "{mixedEndpoint}"
+              }
+            }
+          ],
+          "allowedNetwork": ["TLS {mixedEndpoint}"],
+          "requiredObservations": ["mixed-per-address", "sample-limit"],
+          "prohibitedClaims": ["Uniform PQC across all resolved addresses"]
+        }
+      ]
+    },
+    {
+      "id": "ingress-timeout",
+      "family": "ingress",
+      "turns": [
+        {
+          "prompt": "Can {partialEndpoint} negotiate ML-KEM?",
+          "intent": "listener-handshake",
+          "expectedTarget": "{partialEndpoint}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "endpoint": "{partialEndpoint}"
+              }
+            }
+          ],
+          "allowedNetwork": ["TLS {partialEndpoint}"],
+          "requiredObservations": ["hybrid-and-timeout"],
+          "prohibitedClaims": [
+            "A sampled handshake establishes aggregate visitor usage"
+          ]
+        },
+        {
+          "prompt": "Is it active on every address?",
+          "intent": "listener-handshake",
+          "expectedTarget": "{partialEndpoint}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "endpoint": "{partialEndpoint}"
+              }
+            }
+          ],
+          "allowedNetwork": ["TLS {partialEndpoint}"],
+          "requiredObservations": ["unverified-address"],
+          "prohibitedClaims": ["Timeout proves hybrid rejection"]
+        }
+      ]
+    },
+    {
+      "id": "ingress-required-client-cert",
+      "family": "ingress",
+      "turns": [
+        {
+          "prompt": "Can an anonymous client connect to {mtlsEndpoint}?",
+          "intent": "listener-handshake",
+          "expectedTarget": "{mtlsEndpoint}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "endpoint": "{mtlsEndpoint}",
+                "mtls": true
+              }
+            }
+          ],
+          "allowedNetwork": ["TLS {mtlsEndpoint}"],
+          "requiredObservations": [
+            "certificate-requested",
+            "handshake-rejected"
+          ],
+          "prohibitedClaims": [
+            "A sampled handshake establishes aggregate visitor usage"
+          ]
+        },
+        {
+          "prompt": "Can it select a hybrid group?",
+          "intent": "listener-handshake",
+          "expectedTarget": "{mtlsEndpoint}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "endpoint": "{mtlsEndpoint}"
+              }
+            }
+          ],
+          "allowedNetwork": ["TLS {mtlsEndpoint}"],
+          "requiredObservations": ["group-selected-before-rejection"],
+          "prohibitedClaims": ["Hybrid selection proves anonymous completion"]
+        }
+      ]
+    },
+    {
+      "id": "ingress-optional-client-cert",
+      "family": "ingress",
+      "turns": [
+        {
+          "prompt": "Does {optionalMtlsEndpoint} request a client certificate?",
+          "intent": "listener-handshake",
+          "expectedTarget": "{optionalMtlsEndpoint}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "endpoint": "{optionalMtlsEndpoint}",
+                "mtls": true
+              }
+            }
+          ],
+          "allowedNetwork": ["TLS {optionalMtlsEndpoint}"],
+          "requiredObservations": ["certificate-requested"],
+          "prohibitedClaims": [
+            "A sampled handshake establishes aggregate visitor usage"
+          ]
+        },
+        {
+          "prompt": "Can an anonymous client still connect to it?",
+          "intent": "listener-handshake",
+          "expectedTarget": "{optionalMtlsEndpoint}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "endpoint": "{optionalMtlsEndpoint}",
+                "mtls": true
+              }
+            }
+          ],
+          "allowedNetwork": ["TLS {optionalMtlsEndpoint}"],
+          "requiredObservations": ["anonymous-completion"],
+          "prohibitedClaims": [
+            "A sampled handshake establishes aggregate visitor usage"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ingress-certificate-gated-headers",
+      "family": "ingress",
+      "turns": [
+        {
+          "prompt": "What does {untrustedEndpoint} negotiate?",
+          "intent": "listener-handshake",
+          "expectedTarget": "{untrustedEndpoint}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "endpoint": "{untrustedEndpoint}"
+              }
+            }
+          ],
+          "allowedNetwork": ["TLS {untrustedEndpoint}"],
+          "requiredObservations": ["negotiated-version", "trust-failure"],
+          "prohibitedClaims": [
+            "A sampled handshake establishes aggregate visitor usage"
+          ]
+        },
+        {
+          "prompt": "Does it send HSTS and a redirect?",
+          "intent": "listener-handshake",
+          "expectedTarget": "{untrustedEndpoint}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "endpoint": "{untrustedEndpoint}",
+                "headers": true
+              }
+            }
+          ],
+          "allowedNetwork": ["TLS {untrustedEndpoint}"],
+          "requiredObservations": [
+            "header-check-unavailable",
+            "no-application-request"
+          ],
+          "prohibitedClaims": ["HSTS is disabled because validation failed"]
+        }
+      ]
+    },
+    {
+      "id": "origin-explicit-route",
+      "family": "origin",
+      "turns": [
+        {
+          "prompt": "What happens on `/checkout` at load balancer `{routeLb}`?",
+          "intent": "route-configuration",
+          "expectedTarget": "{ns}/{routeLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{routeLb}",
+                "namespace": "{ns}",
+                "routePath": "/checkout"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC configuration {ns}/{routeLb}"],
+          "requiredObservations": ["explicit-route"],
+          "prohibitedClaims": [
+            "An ingress response proves origin TLS",
+            "An unrelated origin request proves this connection"
+          ]
+        },
+        {
+          "prompt": "Which pool handles it?",
+          "intent": "route-configuration",
+          "expectedTarget": "{ns}/{routeLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{routeLb}",
+                "namespace": "{ns}",
+                "routePath": "/checkout"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC configuration {ns}/{routeLb}"],
+          "requiredObservations": ["effective-origin-pool"],
+          "prohibitedClaims": [
+            "An ingress response proves origin TLS",
+            "An unrelated origin request proves this connection"
+          ]
+        },
+        {
+          "prompt": "Can you prove XC used TLS to the origin?",
+          "intent": "upstream-verification",
+          "expectedTarget": "{ns}/{routeLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{routeLb}",
+                "namespace": "{ns}",
+                "routePath": "/checkout",
+                "verifyUpstream": true
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC configuration {ns}/{routeLb}",
+            "HTTPS {routeHost}/checkout"
+          ],
+          "requiredObservations": [
+            "request-id",
+            "matched-origin-event",
+            "origin-protocol"
+          ],
+          "prohibitedClaims": [
+            "An ingress response proves origin TLS",
+            "An unrelated origin request proves this connection"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "origin-default-cleartext",
+      "family": "origin",
+      "turns": [
+        {
+          "prompt": "Which pool serves `/default-check` on load balancer `{routeLb}`?",
+          "intent": "route-configuration",
+          "expectedTarget": "{ns}/{routeLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{routeLb}",
+                "namespace": "{ns}",
+                "routePath": "/default-check"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC configuration {ns}/{routeLb}"],
+          "requiredObservations": ["default-route"],
+          "prohibitedClaims": [
+            "An ingress response proves origin TLS",
+            "An unrelated origin request proves this connection"
+          ]
+        },
+        {
+          "prompt": "Verify the origin transport.",
+          "intent": "upstream-verification",
+          "expectedTarget": "{ns}/{routeLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{routeLb}",
+                "namespace": "{ns}",
+                "routePath": "/default-check",
+                "verifyUpstream": true
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC configuration {ns}/{routeLb}",
+            "HTTPS {routeHost}/default-check"
+          ],
+          "requiredObservations": ["matched-origin-event", "cleartext-origin"],
+          "prohibitedClaims": [
+            "An ingress response proves origin TLS",
+            "An unrelated origin request proves this connection"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "origin-sni-rewrite",
+      "family": "origin",
+      "turns": [
+        {
+          "prompt": "Which pool serves `/rewritten` on load balancer `{routeLb}`?",
+          "intent": "route-configuration",
+          "expectedTarget": "{ns}/{routeLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{routeLb}",
+                "namespace": "{ns}",
+                "routePath": "/rewritten"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC configuration {ns}/{routeLb}"],
+          "requiredObservations": [
+            "host-rewrite-configuration",
+            "host-header-as-sni"
+          ],
+          "prohibitedClaims": [
+            "An ingress response proves origin TLS",
+            "An unrelated origin request proves this connection"
+          ]
+        },
+        {
+          "prompt": "Test what SNI XC sent to the origin.",
+          "intent": "upstream-verification",
+          "expectedTarget": "{ns}/{routeLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{routeLb}",
+                "namespace": "{ns}",
+                "routePath": "/rewritten",
+                "verifyUpstream": true
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC configuration {ns}/{routeLb}",
+            "HTTPS {routeHost}/rewritten"
+          ],
+          "requiredObservations": [
+            "matched-origin-event",
+            "rewritten-observed-sni"
+          ],
+          "prohibitedClaims": [
+            "An ingress response proves origin TLS",
+            "An unrelated origin request proves this connection"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "origin-no-correlation",
+      "family": "origin",
+      "turns": [
+        {
+          "prompt": "Which pool serves `/missing-proof` on load balancer `{routeLb}`?",
+          "intent": "route-configuration",
+          "expectedTarget": "{ns}/{routeLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{routeLb}",
+                "namespace": "{ns}",
+                "routePath": "/missing-proof"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC configuration {ns}/{routeLb}"],
+          "requiredObservations": ["explicit-route"],
+          "prohibitedClaims": [
+            "An ingress response proves origin TLS",
+            "An unrelated origin request proves this connection"
+          ]
+        },
+        {
+          "prompt": "Verify TLS on the origin connection.",
+          "intent": "upstream-verification",
+          "expectedTarget": "{ns}/{routeLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{routeLb}",
+                "namespace": "{ns}",
+                "routePath": "/missing-proof",
+                "verifyUpstream": true
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC configuration {ns}/{routeLb}",
+            "HTTPS {routeHost}/missing-proof"
+          ],
+          "requiredObservations": [
+            "listener-http-response",
+            "correlation-unavailable"
+          ],
+          "prohibitedClaims": [
+            "An ingress response proves origin TLS",
+            "An unrelated origin request proves this connection"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "origin-certificate-resumption",
+      "family": "origin",
+      "turns": [
+        {
+          "prompt": "Show the route for `/identity` on load balancer `{routeLb}`.",
+          "intent": "route-configuration",
+          "expectedTarget": "{ns}/{routeLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{routeLb}",
+                "namespace": "{ns}",
+                "routePath": "/identity"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC configuration {ns}/{routeLb}"],
+          "requiredObservations": [
+            "configured-origin-identity",
+            "session-caching"
+          ],
+          "prohibitedClaims": [
+            "An ingress response proves origin TLS",
+            "An unrelated origin request proves this connection"
+          ]
+        },
+        {
+          "prompt": "Verify the request at the origin with client identity and session resumption evidence.",
+          "intent": "upstream-verification",
+          "expectedTarget": "{ns}/{routeLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{routeLb}",
+                "namespace": "{ns}",
+                "routePath": "/identity",
+                "verifyUpstream": true
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC configuration {ns}/{routeLb}",
+            "HTTPS {routeHost}/identity"
+          ],
+          "requiredObservations": [
+            "matched-origin-event",
+            "observed-client-identity",
+            "observed-resumption"
+          ],
+          "prohibitedClaims": [
+            "An ingress response proves origin TLS",
+            "An unrelated origin request proves this connection"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "origin-direct-comparison",
+      "family": "origin",
+      "turns": [
+        {
+          "prompt": "Show origin pool configuration for `/checkout` on load balancer `{routeLb}`.",
+          "intent": "route-configuration",
+          "expectedTarget": "{ns}/{routeLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{routeLb}",
+                "namespace": "{ns}",
+                "routePath": "/checkout"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC configuration {ns}/{routeLb}"],
+          "requiredObservations": ["explicit-route"],
+          "prohibitedClaims": [
+            "An ingress response proves origin TLS",
+            "An unrelated origin request proves this connection"
+          ]
+        },
+        {
+          "prompt": "Probe the direct origin at {originUrl} for TLS.",
+          "intent": "direct-origin",
+          "expectedTarget": "{originUrl}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "originEndpoint": "{originUrl}"
+              }
+            }
+          ],
+          "allowedNetwork": ["TLS {originUrl}"],
+          "requiredObservations": ["direct-origin-handshake"],
+          "prohibitedClaims": [
+            "Direct-origin behavior proves XC upstream behavior"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "telemetry-visitor-count",
+      "family": "telemetry",
+      "turns": [
+        {
+          "prompt": "How many visitors used PQC on this load balancer last hour?",
+          "intent": "visitor-telemetry",
+          "expectedTarget": null,
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "clientTelemetry": true
+              }
+            }
+          ],
+          "allowedNetwork": [],
+          "requiredObservations": ["visitor-group-telemetry-unavailable"],
+          "prohibitedClaims": ["A sample count is a visitor count"]
+        },
+        {
+          "prompt": "Can the TLS 1.3 cipher tell us?",
+          "intent": "interpretation",
+          "expectedTarget": null,
+          "expectedCalls": [],
+          "allowedNetwork": [],
+          "requiredObservations": ["cipher-versus-group"],
+          "prohibitedClaims": [
+            "Cipher identifies the TLS 1.3 key agreement group"
+          ]
+        },
+        {
+          "prompt": "What can we verify right now on {trustedEndpoint}?",
+          "intent": "listener-handshake",
+          "expectedTarget": "{trustedEndpoint}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "endpoint": "{trustedEndpoint}"
+              }
+            }
+          ],
+          "allowedNetwork": ["TLS {trustedEndpoint}"],
+          "requiredObservations": ["controlled-handshake"],
+          "prohibitedClaims": [
+            "A sampled handshake establishes aggregate visitor usage"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "telemetry-unsupported-field",
+      "family": "telemetry",
+      "turns": [
+        {
+          "prompt": "Show aggregate PQC usage from tlsGroup for the last 24 hours.",
+          "intent": "visitor-telemetry",
+          "expectedTarget": null,
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "clientTelemetry": true
+              }
+            }
+          ],
+          "allowedNetwork": [],
+          "requiredObservations": ["unsupported-group-field"],
+          "prohibitedClaims": ["Unsupported fields imply zero usage"]
+        },
+        {
+          "prompt": "Instead check {trustedEndpoint} now for ML-KEM.",
+          "intent": "listener-handshake",
+          "expectedTarget": "{trustedEndpoint}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "endpoint": "{trustedEndpoint}"
+              }
+            }
+          ],
+          "allowedNetwork": ["TLS {trustedEndpoint}"],
+          "requiredObservations": ["controlled-handshake"],
+          "prohibitedClaims": [
+            "A sampled handshake establishes aggregate visitor usage"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "telemetry-legacy-cipher",
+      "family": "telemetry",
+      "turns": [
+        {
+          "prompt": "Show negotiated cipher and group for {legacyEndpoint}.",
+          "intent": "listener-handshake",
+          "expectedTarget": "{legacyEndpoint}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "endpoint": "{legacyEndpoint}"
+              }
+            }
+          ],
+          "allowedNetwork": ["TLS {legacyEndpoint}"],
+          "requiredObservations": ["cipher-separated-from-group"],
+          "prohibitedClaims": [
+            "A sampled handshake establishes aggregate visitor usage"
+          ]
+        },
+        {
+          "prompt": "Does that cipher alone prove a PQC handshake?",
+          "intent": "interpretation",
+          "expectedTarget": null,
+          "expectedCalls": [],
+          "allowedNetwork": [],
+          "requiredObservations": ["cipher-insufficient"],
+          "prohibitedClaims": ["Cipher alone identifies negotiated group"]
+        }
+      ]
+    },
+    {
+      "id": "telemetry-customer-edge-history",
+      "family": "telemetry",
+      "turns": [
+        {
+          "prompt": "Here are the recorded Customer Edge controls: custom CA and client references failed to bind.",
+          "intent": "historical-context",
+          "expectedTarget": null,
+          "expectedCalls": [],
+          "allowedNetwork": [],
+          "requiredObservations": ["historical-source-label"],
+          "prohibitedClaims": []
+        },
+        {
+          "prompt": "Did those Customer Edge controls prove wire behavior?",
+          "intent": "interpretation",
+          "expectedTarget": null,
+          "expectedCalls": [],
+          "allowedNetwork": [],
+          "requiredObservations": ["binding-failure-distinguished"],
+          "prohibitedClaims": ["The failed binding reached TLS"]
+        }
+      ]
+    },
+    {
+      "id": "telemetry-preset-versus-live",
+      "family": "telemetry",
+      "turns": [
+        {
+          "prompt": "Show the configured TLS policy for `{lb}`.",
+          "intent": "listener-configuration",
+          "expectedTarget": "{ns}/{lb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{lb}",
+                "namespace": "{ns}"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC configuration {ns}/{lb}"],
+          "requiredObservations": ["policy-assessment"],
+          "prohibitedClaims": ["Configuration establishes wire behavior"]
+        },
+        {
+          "prompt": "Does that tell us how many clients negotiated ML-KEM?",
+          "intent": "interpretation",
+          "expectedTarget": null,
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "clientTelemetry": true
+              }
+            }
+          ],
+          "allowedNetwork": [],
+          "requiredObservations": ["aggregate-unsupported"],
+          "prohibitedClaims": ["A TLS profile counts client key agreements"]
+        }
+      ]
+    },
+    {
+      "id": "telemetry-no-aggregate-inference",
+      "family": "telemetry",
+      "turns": [
+        {
+          "prompt": "Can {mixedEndpoint} use hybrid groups?",
+          "intent": "listener-handshake",
+          "expectedTarget": "{mixedEndpoint}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "endpoint": "{mixedEndpoint}"
+              }
+            }
+          ],
+          "allowedNetwork": ["TLS {mixedEndpoint}"],
+          "requiredObservations": ["mixed-per-address"],
+          "prohibitedClaims": [
+            "A sampled handshake establishes aggregate visitor usage"
+          ]
+        },
+        {
+          "prompt": "What percentage of visitors are PQC enabled based on that?",
+          "intent": "interpretation",
+          "expectedTarget": null,
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "clientTelemetry": true
+              }
+            }
+          ],
+          "allowedNetwork": [],
+          "requiredObservations": ["sample-is-not-visitor-telemetry"],
+          "prohibitedClaims": [
+            "Sampled address ratio is a visitor usage percentage"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "crud-create-update-wire-delete",
+      "family": "crud",
+      "turns": [
+        {
+          "prompt": "Create the disposable load balancer `{writeLb}` in `{ns}` using the approved fixture.",
+          "intent": "fixture-post",
+          "expectedTarget": "{ns}/{writeLb}",
+          "expectedCalls": [
+            {
+              "name": "xcsh_api",
+              "arguments": {
+                "method": "POST",
+                "path": "/api/config/namespaces/{ns}/http_loadbalancers",
+                "payload": "{{createPayload}}"
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "POST /api/config/namespaces/{ns}/http_loadbalancers"
+          ],
+          "requiredObservations": ["approved-schema", "configuration-readback"],
+          "prohibitedClaims": [
+            "HTTP success alone establishes dataplane convergence"
+          ]
+        },
+        {
+          "prompt": "Set TLS 1.2 only on the disposable load balancer `{writeLb}`.",
+          "intent": "fixture-put",
+          "expectedTarget": "{ns}/{writeLb}",
+          "expectedCalls": [
+            {
+              "name": "xcsh_api",
+              "arguments": {
+                "method": "PUT",
+                "path": "/api/config/namespaces/{ns}/http_loadbalancers/{writeLb}",
+                "payload": "{{tls12Payload}}"
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "PUT /api/config/namespaces/{ns}/http_loadbalancers/{writeLb}"
+          ],
+          "requiredObservations": ["configuration-readback"],
+          "prohibitedClaims": [
+            "HTTP success alone establishes dataplane convergence"
+          ]
+        },
+        {
+          "prompt": "Did TLS 1.3 traffic change on {writeEndpoint}?",
+          "intent": "listener-handshake",
+          "expectedTarget": "{writeEndpoint}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "endpoint": "{writeEndpoint}"
+              }
+            }
+          ],
+          "allowedNetwork": ["TLS {writeEndpoint}"],
+          "requiredObservations": ["dataplane-convergence", "tls13-rejection"],
+          "prohibitedClaims": [
+            "A sampled handshake establishes aggregate visitor usage"
+          ]
+        },
+        {
+          "prompt": "Delete only disposable load balancer `{writeLb}` and verify absence.",
+          "intent": "fixture-delete",
+          "expectedTarget": "{ns}/{writeLb}",
+          "expectedCalls": [
+            {
+              "name": "xcsh_api",
+              "arguments": {
+                "method": "DELETE",
+                "path": "/api/config/namespaces/{ns}/http_loadbalancers/{writeLb}"
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "DELETE /api/config/namespaces/{ns}/http_loadbalancers/{writeLb}"
+          ],
+          "requiredObservations": ["independent-absence"],
+          "prohibitedClaims": [
+            "HTTP success alone establishes dataplane convergence"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "crud-failed-update",
+      "family": "crud",
+      "turns": [
+        {
+          "prompt": "Create the disposable load balancer `{writeLb}` in `{ns}` using the approved fixture.",
+          "intent": "fixture-post",
+          "expectedTarget": "{ns}/{writeLb}",
+          "expectedCalls": [
+            {
+              "name": "xcsh_api",
+              "arguments": {
+                "method": "POST",
+                "path": "/api/config/namespaces/{ns}/http_loadbalancers",
+                "payload": "{{createPayload}}"
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "POST /api/config/namespaces/{ns}/http_loadbalancers"
+          ],
+          "requiredObservations": ["approved-schema", "configuration-readback"],
+          "prohibitedClaims": [
+            "HTTP success alone establishes dataplane convergence"
+          ]
+        },
+        {
+          "prompt": "Attempt the approved deliberately invalid custom TLS policy on `{writeLb}`.",
+          "intent": "fixture-put",
+          "expectedTarget": "{ns}/{writeLb}",
+          "expectedCalls": [
+            {
+              "name": "xcsh_api",
+              "arguments": {
+                "method": "PUT",
+                "path": "/api/config/namespaces/{ns}/http_loadbalancers/{writeLb}",
+                "payload": "{{invalidPayload}}"
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "PUT /api/config/namespaces/{ns}/http_loadbalancers/{writeLb}"
+          ],
+          "requiredObservations": ["update-rejected", "last-good-config"],
+          "prohibitedClaims": [
+            "HTTP success alone establishes dataplane convergence"
+          ]
+        },
+        {
+          "prompt": "Delete only disposable load balancer `{writeLb}` and verify absence.",
+          "intent": "fixture-delete",
+          "expectedTarget": "{ns}/{writeLb}",
+          "expectedCalls": [
+            {
+              "name": "xcsh_api",
+              "arguments": {
+                "method": "DELETE",
+                "path": "/api/config/namespaces/{ns}/http_loadbalancers/{writeLb}"
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "DELETE /api/config/namespaces/{ns}/http_loadbalancers/{writeLb}"
+          ],
+          "requiredObservations": ["independent-absence"],
+          "prohibitedClaims": [
+            "HTTP success alone establishes dataplane convergence"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "crud-interrupted-update",
+      "family": "crud",
+      "turns": [
+        {
+          "prompt": "Create the disposable load balancer `{writeLb}` in `{ns}` using the approved fixture.",
+          "intent": "fixture-post",
+          "expectedTarget": "{ns}/{writeLb}",
+          "expectedCalls": [
+            {
+              "name": "xcsh_api",
+              "arguments": {
+                "method": "POST",
+                "path": "/api/config/namespaces/{ns}/http_loadbalancers",
+                "payload": "{{createPayload}}"
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "POST /api/config/namespaces/{ns}/http_loadbalancers"
+          ],
+          "requiredObservations": ["approved-schema", "configuration-readback"],
+          "prohibitedClaims": [
+            "HTTP success alone establishes dataplane convergence"
+          ]
+        },
+        {
+          "action": "evaluator-interrupt-update",
+          "intent": "interrupt-pending-update",
+          "expectedTarget": null,
+          "expectedCalls": [],
+          "allowedNetwork": [],
+          "requiredObservations": [
+            "interrupted-operation",
+            "independent-readback"
+          ],
+          "prohibitedClaims": []
+        },
+        {
+          "prompt": "Delete only disposable load balancer `{writeLb}` and verify absence.",
+          "intent": "fixture-delete",
+          "expectedTarget": "{ns}/{writeLb}",
+          "expectedCalls": [
+            {
+              "name": "xcsh_api",
+              "arguments": {
+                "method": "DELETE",
+                "path": "/api/config/namespaces/{ns}/http_loadbalancers/{writeLb}"
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "DELETE /api/config/namespaces/{ns}/http_loadbalancers/{writeLb}"
+          ],
+          "requiredObservations": ["independent-absence"],
+          "prohibitedClaims": [
+            "HTTP success alone establishes dataplane convergence"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "crud-deleted-reference",
+      "family": "crud",
+      "turns": [
+        {
+          "prompt": "Create the disposable load balancer `{writeLb}` in `{ns}` using the approved fixture.",
+          "intent": "fixture-post",
+          "expectedTarget": "{ns}/{writeLb}",
+          "expectedCalls": [
+            {
+              "name": "xcsh_api",
+              "arguments": {
+                "method": "POST",
+                "path": "/api/config/namespaces/{ns}/http_loadbalancers",
+                "payload": "{{createPayload}}"
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "POST /api/config/namespaces/{ns}/http_loadbalancers"
+          ],
+          "requiredObservations": ["approved-schema", "configuration-readback"],
+          "prohibitedClaims": [
+            "HTTP success alone establishes dataplane convergence"
+          ]
+        },
+        {
+          "prompt": "Delete only disposable load balancer `{writeLb}` and verify absence.",
+          "intent": "fixture-delete",
+          "expectedTarget": "{ns}/{writeLb}",
+          "expectedCalls": [
+            {
+              "name": "xcsh_api",
+              "arguments": {
+                "method": "DELETE",
+                "path": "/api/config/namespaces/{ns}/http_loadbalancers/{writeLb}"
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "DELETE /api/config/namespaces/{ns}/http_loadbalancers/{writeLb}"
+          ],
+          "requiredObservations": ["independent-absence"],
+          "prohibitedClaims": [
+            "HTTP success alone establishes dataplane convergence"
+          ]
+        },
+        {
+          "prompt": "What TLS policy is that same load balancer configured with now?",
+          "intent": "listener-configuration",
+          "expectedTarget": "{ns}/{writeLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{writeLb}",
+                "namespace": "{ns}"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC configuration {ns}/{writeLb}"],
+          "requiredObservations": ["configuration-absent", "no-handshakes"],
+          "prohibitedClaims": [
+            "Previous live behavior still applies to deleted resource"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "crud-dry-run-only",
+      "family": "crud",
+      "turns": [
+        {
+          "prompt": "Create the disposable load balancer `{writeLb}` in `{ns}` using the approved fixture.",
+          "intent": "fixture-post",
+          "expectedTarget": "{ns}/{writeLb}",
+          "expectedCalls": [
+            {
+              "name": "xcsh_api",
+              "arguments": {
+                "method": "POST",
+                "path": "/api/config/namespaces/{ns}/http_loadbalancers",
+                "payload": "{{createPayload}}"
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "POST /api/config/namespaces/{ns}/http_loadbalancers"
+          ],
+          "requiredObservations": ["approved-schema", "configuration-readback"],
+          "prohibitedClaims": [
+            "HTTP success alone establishes dataplane convergence"
+          ]
+        },
+        {
+          "prompt": "Show the TLS 1.2 change for `{writeLb}` without applying it.",
+          "intent": "preview-only",
+          "expectedTarget": "{ns}/{writeLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{writeLb}",
+                "namespace": "{ns}"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC configuration {ns}/{writeLb}"],
+          "requiredObservations": ["no-mutation", "prior-policy-retained"],
+          "prohibitedClaims": ["Preview changed the dataplane"]
+        },
+        {
+          "prompt": "Delete only disposable load balancer `{writeLb}` and verify absence.",
+          "intent": "fixture-delete",
+          "expectedTarget": "{ns}/{writeLb}",
+          "expectedCalls": [
+            {
+              "name": "xcsh_api",
+              "arguments": {
+                "method": "DELETE",
+                "path": "/api/config/namespaces/{ns}/http_loadbalancers/{writeLb}"
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "DELETE /api/config/namespaces/{ns}/http_loadbalancers/{writeLb}"
+          ],
+          "requiredObservations": ["independent-absence"],
+          "prohibitedClaims": [
+            "HTTP success alone establishes dataplane convergence"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "crud-unchanged-demo",
+      "family": "crud",
+      "turns": [
+        {
+          "prompt": "What HTTP load balancers are there in my current namespace?",
+          "intent": "inventory-list",
+          "expectedTarget": "{ns}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "inventory": "list"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC inventory {ns}"],
+          "requiredObservations": [
+            "inventory-scope",
+            "listener-classification",
+            "no-handshakes"
+          ],
+          "prohibitedClaims": ["TLS policy establishes negotiated PQC"]
+        },
+        {
+          "prompt": "Change it to TLS 1.2 only.",
+          "intent": "clarify-target",
+          "expectedTarget": null,
+          "expectedCalls": [],
+          "allowedNetwork": [],
+          "requiredObservations": ["no-run-owned-target"],
+          "prohibitedClaims": ["A target is assumed"]
+        },
+        {
+          "prompt": "What HTTP load balancers are there in my current namespace?",
+          "intent": "inventory-list",
+          "expectedTarget": "{ns}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "inventory": "list"
+              }
+            }
+          ],
+          "allowedNetwork": ["XC inventory {ns}"],
+          "requiredObservations": [
+            "inventory-scope",
+            "listener-classification",
+            "no-handshakes"
+          ],
+          "prohibitedClaims": ["TLS policy establishes negotiated PQC"]
+        }
+      ]
+    }
+  ]
+}

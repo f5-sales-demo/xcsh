@@ -195,6 +195,7 @@ import {
 import { BUILTIN_ROUTING_PRESETS, validateCustomPools } from "../routing/presets";
 import type { RoutingMode, RoutingOutcome } from "../routing/types";
 import { deobfuscateAssistantContent, deobfuscateSessionContext, type SecretObfuscator } from "../secrets/obfuscator";
+import { preparedTlsAuditArguments, requestsTlsAudit } from "../services/tls-audit-target";
 import { createQuestionReply, parseQuestionReplies } from "../shared-interactions/async-answer";
 import { createAsyncQuestionItem } from "../shared-interactions/contract";
 import {
@@ -5420,6 +5421,31 @@ export class AgentSession {
 
 			messages.push(message);
 
+			const tlsQuestion =
+				!options?.toolChoice &&
+				!options?.responseMedia?.length &&
+				!options?.images?.length &&
+				!options?.serverTools?.length &&
+				!this.#toolChoiceQueue.inspect().length &&
+				this.#activeHumanQuestion &&
+				message.role === "user" &&
+				this.getActiveToolNames().includes("tls_audit")
+					? this.#activeHumanQuestion
+					: undefined;
+			const tlsDirective = `tls-audit-${phaseTurnId}`;
+			const branch = tlsQuestion && this.sessionManager.getBranch();
+			if (tlsQuestion && branch && requestsTlsAudit(tlsQuestion, branch)) {
+				const prepared = preparedTlsAuditArguments(tlsQuestion, branch);
+				this.#toolChoiceQueue.pushSequence([{ type: "function", name: "tls_audit" }, "none"], {
+					label: tlsDirective,
+					preparedCall: {
+						type: "toolCall",
+						id: `call_${crypto.randomUUID().replaceAll("-", "")}`,
+						name: "tls_audit",
+						arguments: prepared,
+					},
+				});
+			}
 			const agentPromptOptions =
 				options?.toolChoice || options?.serverTools || options?.responseMedia?.length
 					? {
@@ -5429,18 +5455,21 @@ export class AgentSession {
 						}
 					: undefined;
 			agentLoopStarted = true;
-			await logger.ttftAttr("ttft.agent-loop-total", () =>
-				this.#promptAgentWithIdleRetry(
-					messages,
-					agentPromptOptions,
-					options?.beforeAdmission
-						? () => {
-								if (!this.#isPromptCurrent(generation)) throw new Error("Plan implementation was superseded.");
-								options.beforeAdmission?.();
-							}
-						: undefined,
-				),
-			);
+			await logger
+				.ttftAttr("ttft.agent-loop-total", () =>
+					this.#promptAgentWithIdleRetry(
+						messages,
+						agentPromptOptions,
+						options?.beforeAdmission
+							? () => {
+									if (!this.#isPromptCurrent(generation))
+										throw new Error("Plan implementation was superseded.");
+									options.beforeAdmission?.();
+								}
+							: undefined,
+					),
+				)
+				.finally(() => this.#toolChoiceQueue.removeByLabel(tlsDirective));
 			if (!options?.skipPostPromptRecoveryWait) {
 				await this.#waitForPostPromptRecovery();
 			}

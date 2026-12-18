@@ -13,6 +13,40 @@ use openssl::{
 
 use super::*;
 
+#[test]
+fn sends_the_exact_route_and_probe_id() {
+	#[derive(Default)]
+	struct Connection {
+		written: Vec<u8>,
+		response: io::Cursor<&'static [u8]>,
+	}
+	impl Read for Connection {
+		fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+			self.response.read(bytes)
+		}
+	}
+	impl Write for Connection {
+		fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+			self.written.write(bytes)
+		}
+		fn flush(&mut self) -> io::Result<()> {
+			Ok(())
+		}
+	}
+	let mut connection = Connection {
+		response: io::Cursor::new(b"HTTP/1.1 204 No Content\r\n\r\n"),
+		..Default::default()
+	};
+	let request = TlsAuditRequest {
+		path: "/checkout".into(),
+		id: "742168e9-07a6-4316-8c6c-2c9ad6258417".into(),
+	};
+	assert_eq!(headers(&mut connection, "audit.test", Some(&request)), Some((204, false, None)));
+	let sent = String::from_utf8(connection.written).unwrap();
+	assert!(sent.starts_with("GET /checkout HTTP/1.1\r\nHost: audit.test\r\n"));
+	assert!(sent.contains(&format!("X-Xcsh-Tls-Probe-Id: {}\r\n", request.id)));
+}
+
 fn certificate(
 	name: &str,
 	serial: u32,
@@ -163,6 +197,7 @@ fn round_trip(
 		cancel: &cancel,
 		deadline: Instant::now() + ADDRESS_LIMIT,
 		anchors,
+		request: None,
 	};
 	let result = probe(&target, offer, true, http);
 	complete.join().unwrap();
@@ -301,6 +336,7 @@ fn times_out_a_stalled_peer_and_a_cancelled_socket() {
 		cancel: &cancel,
 		deadline: Instant::now() + IO_INTERVAL,
 		anchors: &[],
+		request: None,
 	};
 	let (observed, _, _) = probe(&target, MODERN, false, false);
 	assert_eq!(observed.status, "timeout");
