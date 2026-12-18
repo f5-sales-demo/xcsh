@@ -130,8 +130,21 @@ def main() -> int:
     ]
     if len(set(selected)) != len(selected) or not selected:
         parser.error("select distinct scenarios supported by this backend")
+    context_help = subprocess.run(  # noqa: S603 - resolved executable, read-only help
+        [str(args.executable), "context", "--help"],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    ).stdout
     options = RunOptions(
-        args.executable, args.output, args.backend, fingerprint, tls, token
+        args.executable,
+        args.output,
+        args.backend,
+        fingerprint,
+        tls,
+        token,
+        shared_profiles="--clear" in context_help.split(),
     )
     if args.startup_matrix:
         return run_startup_matrix(

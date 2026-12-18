@@ -180,10 +180,12 @@ export class Settings {
 	// Factory Methods
 	// ─────────────────────────────────────────────────────────────────────────
 
-	/**
-	 * Initialize the global singleton.
-	 * Call once at startup before accessing `settings`.
-	 */
+	/** Open independent runtime settings for an embedded session. */
+	static open(options: SettingsOptions = {}): Promise<Settings> {
+		return new Settings(options).#load();
+	}
+
+	/** Initialize the global singleton used by the terminal and its process services. */
 	static init(options: SettingsOptions = {}): Promise<Settings> {
 		if (globalInstancePromise) return globalInstancePromise;
 
@@ -237,7 +239,6 @@ export class Settings {
 		const execution = currentContextExecution();
 		if (execution && path === "bash.environment") return execution.environment as SettingValue<P>;
 		if (execution && path === "xcsh.sensitiveKeys") return execution.sensitiveKeys as SettingValue<P>;
-		if (execution && path === "xcsh.contextSource") return execution.source as SettingValue<P>;
 		if (execution && path === "xcsh.contextAuthority") return execution.authority as SettingValue<P>;
 		const segments = path.split(".");
 		const value = getByPath(this.#merged, segments);
@@ -438,6 +439,9 @@ export class Settings {
 			[role]: modelId,
 		});
 		this.#modified.add(`modelRoles.${role}`);
+		if (role === "default" && this.get("routing.defaultModelFamily") !== "none") {
+			this.set("routing.defaultModelFamily", "none");
+		}
 		this.#rebuildMerged();
 		this.#queueSave();
 	}

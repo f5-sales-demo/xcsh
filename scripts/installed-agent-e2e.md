@@ -75,6 +75,9 @@ flags. A namespace selection preserves the scope of an admitted request and its 
 A tenant workspace switch cancels the original turn and sends subsequent work through
 the newly selected connection. The tests seed v4 connections and use /namespace to
 select conversation scope. Reopening a tenant workspace restores its namespace and journal.
+The controller detects shared-profile support through the installed context command.
+It exercises project-linked selection on earlier v4 releases and shared-profile
+selection and conversation restoration on newer builds.
 
 ## Preserve and review evidence
 

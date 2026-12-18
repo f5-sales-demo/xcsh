@@ -2,6 +2,7 @@
 
 import base64
 import copy
+import hashlib
 import json
 import pathlib
 import sqlite3
@@ -204,6 +205,7 @@ class ProfileFixtureTests(unittest.TestCase):
         fixture = Mock(
             spec=Fixture,
             scenario="automatic-startup",
+            shared_profiles=False,
             urls={
                 "context-a": "https://tenant.example.test",
                 "inherited": "https://inherited.example.test",
@@ -233,6 +235,46 @@ class ProfileFixtureTests(unittest.TestCase):
             assert saved["kind"] == "connection"
             assert "defaultNamespace" not in saved
             assert "--context" not in args
+
+    def test_automatic_startup_remembers_shared_connection(self):
+        fixture = Mock(
+            spec=Fixture,
+            scenario="automatic-startup",
+            shared_profiles=True,
+            urls={
+                "context-a": "https://tenant.example.test",
+                "inherited": "https://inherited.example.test",
+            },
+            state=FixtureState("automatic-startup"),
+            provider_url="https://provider.example.test",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            profile, cwd, _env, args = make_profile(
+                root, fixture, root / "xcsh", "deterministic", root, None
+            )
+            assert not (cwd / ".xcsh/contexts").exists()
+            project_id = hashlib.sha256(str(cwd.resolve()).encode()).hexdigest()
+            recent = (
+                profile
+                / "config/agent/sessions/.tenant-workspaces"
+                / f"project-{project_id}.json"
+            )
+            assert json.loads(recent.read_text()) == [
+                {
+                    "target": {"name": CONTEXT_IDS["context-a"]},
+                    "origin": fixture.urls["context-a"],
+                    "scope": {"kind": "operating"},
+                }
+            ]
+            assert json.loads(
+                (profile / "xdg-config/xcsh/default_context.json").read_text()
+            ) == {
+                "id": CONTEXT_IDS["context-a"],
+                "origin": fixture.urls["context-a"],
+            }
+            assert "--context" not in args
+            assert "--session" not in args
 
 
 class EvidenceValidationTests(unittest.TestCase):

@@ -73,7 +73,6 @@ export class XcshBlindfoldTool implements AgentTool<typeof blindfoldSchema> {
 			const current = captureNextContextExecution(this.session.settings);
 			const status = context?.getStatus();
 			if (
-				current.source !== admitted.source ||
 				current.authority !== admitted.authority ||
 				current.delegatedTenant?.tenantId !== admitted.delegatedTenant?.tenantId ||
 				keys.some(key => current.environment[key] !== env[key]) ||

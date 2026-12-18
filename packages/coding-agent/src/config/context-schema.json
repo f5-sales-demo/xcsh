@@ -19,13 +19,13 @@
     "apiUrl": {
       "type": "string",
       "format": "uri",
-      "pattern": "^https://",
-      "description": "F5 XC console API URL (must be HTTPS)."
+      "pattern": "^[Hh][Tt][Tt][Pp][Ss]://",
+      "description": "F5 XC console HTTPS endpoint. xcsh stores its canonical origin."
     },
     "apiToken": {
       "type": "string",
-      "minLength": 1,
-      "description": "API token for authentication."
+      "pattern": "^[!-~]+$",
+      "description": "Raw API token for authentication."
     },
     "kind": {
       "const": "connection"
@@ -71,10 +71,12 @@
         "required": ["url"],
         "additionalProperties": false,
         "properties": {
-          "url": { "type": "string", "format": "uri" },
+          "url": { "type": "string", "minLength": 1 },
           "label": { "type": "string" },
           "type": { "type": "string", "enum": ["llms-txt", "skill-dir", "docs-site"] }
-        }
+        },
+        "if": { "required": ["type"], "properties": { "type": { "const": "skill-dir" } } },
+        "else": { "properties": { "url": { "type": "string", "format": "uri" } } }
       }
     },
     "includeSkills": {

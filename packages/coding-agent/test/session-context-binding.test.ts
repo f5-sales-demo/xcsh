@@ -12,25 +12,19 @@ import { ContextService } from "../src/services/xcsh-context";
 import { fixtureContextId, saveContextFixture } from "./context-fixture";
 
 describe("resolveAutoBind — cli", () => {
-	test("folder-linked context wins", () => {
-		expect(resolveAutoBind({ kind: "cli", availableContexts: ["a", "b"], folderContext: "b" })).toEqual({
-			kind: "bind",
-			contextName: "b",
-		});
-	});
 	test("exactly one context auto-binds", () => {
-		expect(resolveAutoBind({ kind: "cli", availableContexts: ["only"], folderContext: null })).toEqual({
+		expect(resolveAutoBind({ kind: "cli", availableContexts: ["only"] })).toEqual({
 			kind: "bind",
 			contextName: "only",
 		});
 	});
 	test("multiple contexts, no link → needsSelection", () => {
-		expect(resolveAutoBind({ kind: "cli", availableContexts: ["a", "b"], folderContext: null })).toEqual({
+		expect(resolveAutoBind({ kind: "cli", availableContexts: ["a", "b"] })).toEqual({
 			kind: "needsSelection",
 		});
 	});
 	test("no contexts → none", () => {
-		expect(resolveAutoBind({ kind: "cli", availableContexts: [], folderContext: null })).toEqual({ kind: "none" });
+		expect(resolveAutoBind({ kind: "cli", availableContexts: [] })).toEqual({ kind: "none" });
 	});
 });
 

@@ -12,6 +12,7 @@ export default class Create extends Command {
 			operation: "create",
 			filenames: flags.filename,
 			namespace: flags.namespace,
+			context: flags.context,
 			outputFormat: flags.output as "json" | "yaml" | "table" | "wide",
 			recursive: flags.recursive,
 			dryRun: flags["dry-run"] as "client" | undefined,

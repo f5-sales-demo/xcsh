@@ -1109,10 +1109,13 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		let credential: { origin: string; token: string };
 		try {
 			const service = await this.#getContextService();
-			credential = service.getScimCredential({ name: contextName, source: execution.source }, this.session.cwd, {
-				apiUrl,
-				apiToken,
-			});
+			credential = service.getScimCredential(
+				{ name: contextName },
+				{
+					apiUrl,
+					apiToken,
+				},
+			);
 		} catch (error) {
 			return this.#errorResult(
 				error instanceof ContextError ? error.message : "Unable to load the dedicated SCIM credential.",

@@ -25,7 +25,7 @@ const originalFetch = globalThis.fetch;
 const namespaceResponse = (tenantId = tenant.tenantId) =>
 	Response.json({ items: [{ name: "demo-app", tenant: tenantId }] });
 const row = (name: string, id: string) => ({ name: id, link: { name } });
-const selection = { name: "c65b1ecb-0a78-4aec-8b5e-97bec7b1a113", source: "global" } as const;
+const selection = { name: "c65b1ecb-0a78-4aec-8b5e-97bec7b1a113" } as const;
 let temp: string;
 let service: ContextService;
 let settings: Settings;
@@ -69,7 +69,6 @@ async function saveDelegated() {
 			delegatedAccess: true,
 		},
 		null,
-		temp,
 	);
 }
 
@@ -104,8 +103,8 @@ test("wizard saves one credential record and leaves managed tenant and namespace
 	expect(activate).toBe(true);
 	expect(draft).toMatchObject({ apiUrl: origin, delegatedAccess: true });
 	const saved = { ...draft, name: selection.name };
-	await service.saveTarget(selection, saved, null, temp);
-	const connection = await Bun.file(service.targetPath(selection, temp)).json();
+	await service.saveTarget(selection, saved, null);
+	const connection = await Bun.file(service.targetPath(selection)).json();
 	expect(connection).not.toHaveProperty("delegatedTenant");
 	expect(connection).not.toHaveProperty("defaultNamespace");
 	const bundle = await service.exportContexts({ includeToken: true });
@@ -234,14 +233,18 @@ test("reports each resolved batch path and preserves admitted scope through cach
 test("retains the scope of a direct read already in flight when the active profile switches", async () => {
 	const readPath = "/api/config/namespaces/{namespace}/app_firewalls";
 	const pending = Promise.withResolvers<Response>();
-	const direct = await service.createContext({ apiUrl: origin, apiToken: token, defaultNamespace: "direct-ns" });
+	const direct = await service.createContext({
+		apiUrl: origin,
+		apiToken: "synthetic-direct-key",
+		defaultNamespace: "direct-ns",
+	});
 	await saveDelegated();
 	useFetch(url => {
 		if (url.href === `${scoped}/api/web/namespaces`) return namespaceResponse();
 		if (url.pathname.endsWith("/direct-ns/app_firewalls")) return pending.promise;
 		return Response.json({ items: [] });
 	});
-	await service.activate({ name: direct.name, source: "global" }, undefined, temp);
+	await service.activate({ name: direct.name }, undefined, temp);
 	service.setNamespace("direct-ns");
 	const tool = new XcshApiTool({ cwd: temp, settings } as never, join(temp, "cache"));
 	const reading = tool.execute("direct", { method: "GET", path: readPath, expandDiscovery: false });
@@ -275,11 +278,11 @@ test("a changed saved managed identity requires reselection before inherited cre
 	try {
 		useFetch(() => namespaceResponse());
 		await saveDelegated();
-		const context = service.resolveTarget(selection, temp);
+		const context = service.resolveTarget(selection);
 		const unavailable = vi.fn();
 		const initial = {
 			activeContextName: context.name,
-			activeContextSource: "global",
+
 			activeContextRoute: tenant.routeName,
 			activeContextBinding: createTenantSessionBinding(temp, context.name, origin, {
 				kind: "managed",
@@ -299,7 +302,7 @@ test("a changed saved managed identity requires reselection before inherited cre
 
 		await expect(
 			activateInteractiveStartupContext(service, temp, {
-				explicit: { selector: contextSelector(context), source: "global" },
+				explicit: contextSelector(context),
 			}),
 		).resolves.toBe(true);
 		expect(captureContextExecution(settings).environment.XCSH_API_TOKEN).toBe(token);

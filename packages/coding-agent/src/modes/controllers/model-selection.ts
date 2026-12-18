@@ -68,6 +68,7 @@ export function prepareModelSelection(session: AgentSession, selection: ModelSel
 			changesRole ||
 			changesThinkingDisplay ||
 			currentModel !== selectedModel ||
+			(selection.scope === "default" && session.settings.get("routing.defaultModelFamily") !== "none") ||
 			session.getRoutingState().manualPin !== selector,
 	};
 }
@@ -108,6 +109,7 @@ async function commitModelSelection(
 	const previousThinking = session.thinkingLevel;
 	const previousAnthropicControls = structuredClone(session.agent.anthropicControls);
 	const previousThinkingDisplay = session.settings.get("anthropic.thinkingDisplay");
+	const previousFamily = session.settings.inspectScopes("routing.defaultModelFamily").userValue;
 	const previousRoles = { ...session.settings.get("modelRoles") };
 	const contextSetting = getContextSetting(selection);
 	const previousContextTier = contextSetting ? session.settings.get(contextSetting) : undefined;
@@ -163,6 +165,7 @@ async function commitModelSelection(
 			if (scope === "default" && selection.thinkingDisplay)
 				session.settings.set("anthropic.thinkingDisplay", previousThinkingDisplay);
 			session.settings.set("modelRoles", previousRoles);
+			if (scope === "default") session.settings.set("routing.defaultModelFamily", previousFamily);
 			if (contextSetting) session.settings.set(contextSetting, previousContextTier!);
 			await session.settings.flush({ throwOnError: true }).catch(() => {});
 		}

@@ -13,7 +13,7 @@ function setup() {
 	const context = {
 		getStatus: () => ({
 			activeContextName: "f5-lab",
-			activeContextSource: "global",
+
 			activeContextUrl: "https://lab.example.test",
 			activeContextTenant: "example-lab",
 			activeContextNamespace: "example-lab",

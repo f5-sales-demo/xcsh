@@ -48,7 +48,7 @@ class FixtureServer(http.server.ThreadingHTTPServer):
 class FixtureState:
     """Fresh withheld markers and synthetic endpoint credentials."""
 
-    def __init__(self, scenario: str) -> None:
+    def __init__(self, scenario: str, *, shared_profiles: bool = False) -> None:
         """Create independent oracle values for one profile."""
         self.markers = ["lb-" + uuid.uuid4().hex[:16] for _ in range(2)]
         self.search_marker = "search-" + uuid.uuid4().hex[:16]
@@ -59,6 +59,7 @@ class FixtureState:
             "environment": "synthetic-env-" + uuid.uuid4().hex,
             "inherited": "synthetic-inherited-" + uuid.uuid4().hex,
         }
+        self.shared_profiles = shared_profiles
         self.auth_status = 401 if scenario in ("auth-error", "offline") else 200
         self.model_status = 200
         self.model_ids = ["claude-sonnet-4-5"]
@@ -235,15 +236,24 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
 class Fixture:
     """Serve synthetic tenant endpoints and a separate scripted provider endpoint."""
 
-    def __init__(self, private: pathlib.Path, tls: pathlib.Path, scenario: str) -> None:
+    def __init__(
+        self,
+        private: pathlib.Path,
+        tls: pathlib.Path,
+        scenario: str,
+        *,
+        shared_profiles: bool = False,
+    ) -> None:
         """Observe init for the acceptance fixture."""
         self.private, self.scenario = private, scenario
         self.events = FixtureEvents()
-        self.state = FixtureState(scenario)
+        self.state = FixtureState(scenario, shared_profiles=shared_profiles)
         self.gates = FixtureGates()
         self.listeners: dict[str, tuple[FixtureServer, threading.Thread]] = {}
         self.urls: dict[str, str] = {}
-        self.workspace_active = scenario == "explicit"
+        self.workspace_active = scenario == "explicit" or (
+            shared_profiles and scenario == "automatic-startup"
+        )
         self.tenant_closed = False
         self.closed = False
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -262,6 +272,11 @@ class Fixture:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         self.listeners[label] = (server, thread)
         thread.start()
+
+    @property
+    def shared_profiles(self) -> bool:
+        """Return the saved-connection layout of the executable under test."""
+        return self.state.shared_profiles
 
     @property
     def provider_url(self) -> str:

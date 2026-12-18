@@ -138,7 +138,7 @@ function createOpenAIResponsesProviderSessionState(): OpenAIResponsesProviderSes
 	return state;
 }
 
-function getOpenAIResponsesProviderSessionStateKey(model: Model<"openai-responses">): string {
+export function getOpenAIResponsesProviderSessionStateKey(model: Pick<Model, "provider" | "id" | "baseUrl">): string {
 	return `${OPENAI_RESPONSES_PROVIDER_SESSION_STATE_PREFIX}${JSON.stringify([model.provider, model.id, model.baseUrl])}`;
 }
 
@@ -772,9 +772,14 @@ export function convertConversationMessages(
 			}
 		} else if (msg.role === "assistant") {
 			const assistantMsg = msg as AssistantMessage;
-			const providerPayload = shouldReplayNativeHistory
-				? getOpenAIResponsesHistoryPayload(assistantMsg.providerPayload, model.provider, assistantMsg.provider)
-				: undefined;
+			// LiteLLM's provider name covers different upstream models. Opaque reasoning
+			// belongs to the exact model and transport that generated it.
+			const sameLiteLLMRoute =
+				model.provider !== "litellm" || (assistantMsg.api === model.api && assistantMsg.model === model.id);
+			const providerPayload =
+				shouldReplayNativeHistory && sameLiteLLMRoute
+					? getOpenAIResponsesHistoryPayload(assistantMsg.providerPayload, model.provider, assistantMsg.provider)
+					: undefined;
 			const historyItems = providerPayload?.items;
 			if (historyItems) {
 				const sanitizedHistoryItems = sanitizeOpenAIResponsesHistoryItemsForReplay(historyItems);

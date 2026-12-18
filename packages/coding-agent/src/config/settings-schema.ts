@@ -611,6 +611,18 @@ export const SETTINGS_SCHEMA = {
 		},
 	},
 
+	"routing.defaultModelFamily": {
+		type: "enum",
+		values: ["none", "litellm/openai"] as const,
+		default: "none",
+	},
+
+	"routing.litellmOpenAiMode": {
+		type: "enum",
+		values: ["off", "shadow", "auto"] as const,
+		default: "auto",
+	},
+
 	"routing.profile": {
 		type: "enum",
 		values: ["none", "anthropic", "google-antigravity", "openai-codex"] as const,
@@ -2202,7 +2214,6 @@ export const SETTINGS_SCHEMA = {
 	"bash.environment": { type: "record", default: {} as Record<string, string> },
 
 	/** Sensitive env var key names from the active xcsh context (populated by ContextService) */
-	"xcsh.contextSource": { type: "enum", values: ["local", "global"] as const, default: "global" },
 	"xcsh.contextAuthority": { type: "enum", values: ["context", "environment"] as const, default: "environment" },
 	"xcsh.sensitiveKeys": { type: "array", default: [] as string[] },
 

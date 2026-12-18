@@ -84,6 +84,7 @@ class StartupJourney:
             self.private,
             self.options.tls,
             "environment" if env_case != self.case else "no-context",
+            shared_profiles=self.options.shared_profiles,
         )
         receipt = dict(
             self.options.fingerprint, scenario=self.case, columns=self.columns
@@ -122,7 +123,12 @@ class StartupJourney:
                 write_json(models_path, models)
                 if self.case == "startup-model-banner":
                     args.extend(["--thinking", "high"])
-            if self.case in ("startup-project", "startup-mixed", "startup-read-errors"):
+            project_cases = (
+                ("startup-project", "startup-mixed")
+                if fixture.shared_profiles
+                else ("startup-project", "startup-mixed", "startup-read-errors")
+            )
+            if self.case in project_cases:
                 local.mkdir(parents=True)
                 local_profile = json.loads(
                     (contexts / (CONTEXT_IDS["context-a"] + ".json")).read_text()
@@ -132,8 +138,9 @@ class StartupJourney:
             if self.case == "startup-project":
                 shutil.rmtree(contexts)
             if self.case == "startup-read-errors":
-                shutil.rmtree(local)
-                local.write_text("not a profile directory")
+                if not fixture.shared_profiles:
+                    shutil.rmtree(local)
+                    local.write_text("not a profile directory")
                 (contexts / "7cf1e44e-cc5c-4ff2-8bc0-81a0c0659173.json").write_text(
                     "invalid JSON"
                 )
@@ -220,20 +227,28 @@ class StartupJourney:
         ]
         if self.case != "startup-resume-unbound":
             applied = self.case == "startup-resume-applied"
-            if applied:
+            if applied and not fixture.shared_profiles:
                 local.mkdir(parents=True)
                 write_json(
                     local / (PROJECT_CONTEXT_ID + ".json"),
                     {"id": PROJECT_CONTEXT_ID, "profileId": CONTEXT_IDS["context-a"]},
                 )
+            if fixture.shared_profiles:
+                profile_id = CONTEXT_IDS["context-a"] if applied else PROJECT_CONTEXT_ID
+                target_fields = {"contextName": profile_id}
+            else:
+                profile_id = CONTEXT_IDS["context-a"]
+                target_fields = {
+                    "contextName": PROJECT_CONTEXT_ID if applied else "missing-profile",
+                    "source": "local" if applied else "global",
+                }
             entries.append(
                 {
                     "type": "context_change",
                     "id": "e0000002",
                     "parentId": "e0000001",
                     "timestamp": timestamp,
-                    "contextName": PROJECT_CONTEXT_ID if applied else "missing-profile",
-                    "source": "local" if applied else "global",
+                    **target_fields,
                     "tenant": "127",
                     "origin": fixture.urls["context-a"],
                     "namespace": "demo-app",
@@ -241,12 +256,12 @@ class StartupJourney:
                         {
                             "contextBinding": {
                                 "projectRoot": str(cwd.resolve()),
-                                "profileId": CONTEXT_IDS["context-a"],
+                                "profileId": profile_id,
                                 "origin": fixture.urls["context-a"],
                                 "tenant": {"kind": "operating"},
                             }
                         }
-                        if applied
+                        if applied or fixture.shared_profiles
                         else {}
                     ),
                 }
@@ -352,11 +367,21 @@ class StartupJourney:
             self.terminal.send(DOWN + "\r")
             self.capture_ready("resumed-unbound", "Fixture transcript", PROFILE)
         elif self.case == "startup-resume-missing":
-            self.capture_ready(
-                "missing-restore",
-                "Saved profile “missing-profile” is unavailable.",
-                PROFILE,
-            )
+            if fixture.shared_profiles:
+                self.capture("missing-restore-picker", "Choose a profile")
+                self.terminal.send("\x1b")
+                diagnostic = f"Savedprofile“{PROJECT_CONTEXT_ID}”isunavailable."
+                self.terminal.wait(
+                    lambda: diagnostic in re.sub(r"\s+", "", self.text()),
+                    "missing-restore-identity",
+                )
+                self.capture("missing-restore", "Saved profile", "is unavailable")
+            else:
+                self.capture_ready(
+                    "missing-restore",
+                    "Saved profile “missing-profile” is unavailable.",
+                    PROFILE,
+                )
         elif self.case == "startup-resume-applied":
             self.capture_ready(
                 "applied-restore",
@@ -383,14 +408,20 @@ class StartupJourney:
                 absent=(PROFILE, "Default namespace") if ready else (),
             )
         elif self.case == "startup-read-errors":
+            warnings = (
+                ("invalid v4 profile",)
+                if fixture.shared_profiles
+                else ("project profile directory", "Could not read global profile")
+            )
             self.capture_ready(
                 "read-errors",
                 "Inspect or choose a saved profile",
-                "project profile directory",
-                "Could not read global profile",
+                *warnings,
             )
             self.list_profiles()
             return
+        elif self.case == "startup-project" and fixture.shared_profiles:
+            self.capture_ready("project-files-ignored", WIZARD, absent=(PROFILE,))
         else:
             self.capture_ready("profiles", PROFILE, "API URL")
             self.list_profiles()
@@ -423,6 +454,11 @@ class StartupJourney:
             any("Connection" in row and "API URL" in row for row in after),
             "saved connection table is missing its endpoint header",
         )
+        if self.options.shared_profiles:
+            require(
+                not any("(Project)" in row or "(Global)" in row for row in after),
+                "shared profile table contains a storage badge",
+            )
         require(
             F5_RED + "+" in self.terminal.raw and F5_RED + "|" in self.terminal.raw,
             "F5-red frame or rule missing",

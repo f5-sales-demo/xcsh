@@ -172,6 +172,7 @@ export async function startHeadlessChatBridge(
 		if (kind === "worker") {
 			const create = () =>
 				deps.createAgentSession({
+					contextService: ContextService.initialized ? ContextService.instance : undefined,
 					cwd,
 					hasUI: false,
 					toolNames: [...new Set([...BROWSER_TOOL_NAMES, ...EXTENSION_AGENT_TOOL_NAMES])],

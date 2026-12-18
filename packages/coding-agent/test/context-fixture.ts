@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { isContextId, SAVED_CONNECTION_VERSION } from "@f5-sales-demo/pi-utils";
+import { getXCSHDefaultContextPath, isContextId, SAVED_CONNECTION_VERSION } from "@f5-sales-demo/pi-utils";
 import type { ContextService, XCSHContext } from "../src/services/xcsh-context";
 
 export function fixtureContextId(label: string): string {
@@ -29,7 +29,7 @@ export function writeContextFixture(directory: string, context: XCSHContext): vo
 export async function saveContextFixture(service: ContextService, context: XCSHContext): Promise<void> {
 	const name = fixtureContextId(context.name);
 	await service.saveTarget(
-		{ name, source: "global" },
+		{ name },
 		{
 			...context,
 			name,
@@ -37,4 +37,18 @@ export async function saveContextFixture(service: ContextService, context: XCSHC
 		},
 		null,
 	);
+}
+
+export function writeDefaultContextFixture(configDir: string, id: string): void {
+	const file = path.join(configDir, "contexts", `${id}.json`);
+	let origin = "https://fixture.example.test";
+	if (isContextId(id) && fs.existsSync(file)) {
+		try {
+			origin = new URL(JSON.parse(fs.readFileSync(file, "utf8")).apiUrl).origin;
+		} catch {
+			// Malformed records are intentional in failure tests.
+		}
+	}
+	fs.mkdirSync(configDir, { recursive: true });
+	fs.writeFileSync(getXCSHDefaultContextPath(configDir), JSON.stringify({ id, origin }), { mode: 0o600 });
 }

@@ -27,18 +27,17 @@ const unselected: ContextStatus = {
 	authStatus: "unknown",
 	isConfigured: false,
 };
-const demo = { name: "demo", source: "local" } as const;
-const staging = { name: "staging", source: "global" } as const;
+const demo = { name: "demo" } as const;
+const staging = { name: "staging" } as const;
 const selected: ContextStatus = {
 	...unselected,
 	activeContextName: demo.name,
-	activeContextSource: demo.source,
 	credentialSource: "context",
 	authStatus: "connected",
 	isConfigured: true,
 };
 
-function listing(targets: readonly ContextTarget[], failures: ContextChoiceListing["unreadable"] = []) {
+function listing(targets: readonly ContextTarget[], failures?: string) {
 	const choices: ContextChoiceListing["choices"] = targets.map(target => ({
 		target,
 		context: { name: target.name, apiUrl: "https://example.test", apiToken: "fixture", defaultNamespace: "system" },
@@ -71,22 +70,16 @@ const choose = ["Apply or create a new authentication profile", "/context activa
 const setup = ["Create an XC tenant authentication profile", "/context wizard"];
 
 describe("startup context guidance", () => {
-	it.each([
-		[[demo]],
-		[[staging]],
-		[[demo, staging]],
-		[[demo, { name: "sandbox", source: "local" }, { ...demo, source: "global" }, staging]],
-	] satisfies [ContextTarget[]][])("offers the shared profile list for %j", targets => {
+	it.each([[[demo]], [[staging]], [[demo, staging]], [[demo, { name: "sandbox" }, { ...demo }, staging]]] satisfies [
+		ContextTarget[],
+	][])("offers the shared profile list for %j", targets => {
 		const rows = listing(targets);
 		const list = new ContextProfileList(rows, unselected);
 		const output = lines(unselected, rows);
 		expect(output.slice(0, 2)).toEqual(choose);
 		expect(output.slice(2)).toEqual(list.render(100).map(line => Bun.stripANSI(line).trim()));
-		expect(output.slice(2).filter(line => /\((Project|Global)\)/.test(line))).toHaveLength(targets.length);
-		for (const target of targets) {
-			const name = `example (${target.source === "local" ? "Project" : "Global"})`;
-			expect(output.some(line => line.includes(name) && line.includes("https://example.test"))).toBe(true);
-		}
+		expect(output.join("\n")).not.toMatch(/Project|Global/);
+		expect(output.slice(2).filter(line => line.includes("https://example.test"))).toHaveLength(targets.length);
 	});
 
 	it("uses the F5 tool border on the frame and rules while styling headings separately", () => {
@@ -98,16 +91,16 @@ describe("startup context guidance", () => {
 		expect(rows[2]).toContain(brand + teeRight);
 		expect(rows[3].match(new RegExp(RegExp.escape(brand + vertical), "g"))).toHaveLength(3);
 		expect(rows.at(-1)).toContain(brand + bottomLeft);
-		expect(rows[3]).toContain("example (Project)");
+		expect(rows[3]).toContain("example · demo");
 		expect(rows[3]).not.toContain("@demo");
 	});
 
 	it("displays full saved URLs and identifies unreadable profiles separately", () => {
 		const rows = listing([demo, staging]);
 		rows.choices[1].context!.apiUrl = "https://192.0.2.1";
-		rows.choices.push({ target: { name: "broken", source: "local" }, error: "Unreadable" });
+		rows.choices.push({ target: { name: "broken" }, error: "Unreadable" });
 		const output = lines(unselected, rows).join("\n");
-		expect(output).toContain("Could not read project profile “broken”.");
+		expect(output).toContain("broken · Unreadable");
 		expect(output).toContain("https://example.test");
 		expect(output).toContain("https://192.0.2.1");
 		expect(output).not.toContain("fixture");
@@ -117,7 +110,7 @@ describe("startup context guidance", () => {
 		"renders zero context lines with an applied context and auth status %s",
 		authStatus => {
 			const status = { ...selected, authStatus };
-			expect(lines(status, listing([demo, { ...demo, source: "global" }, staging], ["local"]))).toEqual([]);
+			expect(lines(status, listing([demo, { ...demo }, staging], "/fixture/contexts"))).toEqual([]);
 		},
 	);
 
@@ -137,23 +130,25 @@ describe("startup context guidance", () => {
 	});
 
 	it("suppresses all XC hints for usable credentials even when profiles or restore errors exist", () => {
-		expect(lines(unselected, listing([demo], ["local"]), { environment: "usable", unavailable: true })).toEqual([]);
+		expect(
+			lines(unselected, listing([demo], "/fixture/contexts"), { environment: "usable", unavailable: true }),
+		).toEqual([]);
 		expect(lines(unselected, listing([]))).toEqual(setup);
 	});
 
 	it("shows the directory path and still offers profiles from the readable location", () => {
-		const rows = { ...listing([staging], ["local"]), unreadablePaths: { local: "/project/.xcsh/contexts" } };
+		const rows = { ...listing([staging], "/fixture/contexts"), unreadable: "/fixture/contexts" };
 		const output = lines(unselected, rows);
-		expect(output.join("\n")).toContain("/project/.xcsh/contexts");
-		expect(output.join("\n")).toContain("example (Global)");
+		expect(output.join("\n")).toContain("/fixture/contexts");
+		expect(output.join("\n")).toContain("example");
 		expect(output.slice(0, 2)).toEqual(["Inspect or choose a saved profile", "/context"]);
-		expect(lines(unselected, listing([], ["local", "global"]))).toContain("/context");
+		expect(lines(unselected, listing([], "/fixture/contexts"))).toContain("/context");
 	});
 
 	it("offers a single recovery message when a saved selection is unavailable", () => {
-		const choices = { choices: [{ target: demo, error: "Invalid profile" }], unreadable: [] };
+		const choices = { choices: [{ target: demo, error: "Invalid profile" }], unreadable: undefined };
 		const output = lines(unselected, choices, { unavailable: true, unavailableProfile: "staging" });
-		expect(output.join(" ")).toBe("Saved profile “staging” is unavailable. Run /context to select a profile.");
+		expect(output.join(" ")).toBe("Saved profile “staging” is unavailable. Choose a profile to continue with F5 XC.");
 	});
 
 	it("retires the picker hint when a saved context is applied", () => {
@@ -261,7 +256,7 @@ describe("startup context guidance", () => {
 	});
 
 	it("renders the wrapped collision table with F5-red borders at 36 columns", () => {
-		const table = new ContextProfileList(listing([demo, { ...demo, source: "global" }, staging]), unselected);
+		const table = new ContextProfileList(listing([demo, { ...demo }, staging]), unselected);
 		const rows = table.render(36);
 		const { topLeft, bottomLeft } = theme.boxSharp;
 		const brand = theme.getFgAnsi(F5_TOOL_BORDER_COLOR);

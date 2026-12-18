@@ -34,6 +34,7 @@ from .profiles import (
     namespace_command,
     observe_profile,
     session_files,
+    startup_pointer,
 )
 from .terminal import Terminal
 from .validation import validate_evidence
@@ -76,6 +77,7 @@ class RunOptions:
     fingerprint: Json
     tls: pathlib.Path
     token: str | None
+    shared_profiles: bool = False
 
 
 @dataclass
@@ -124,7 +126,9 @@ class ScenarioRun:
         self.run_name = scenario + "-" + str(repetition)
         self.private = options.output / "private" / self.run_name
         self.private.mkdir(parents=True, mode=0o700)
-        self.fixture = Fixture(self.private, options.tls, scenario)
+        self.fixture = Fixture(
+            self.private, options.tls, scenario, shared_profiles=options.shared_profiles
+        )
         self.terminal: Terminal | None = None
         self.state: ProfileState
         self.evidence = RunEvidence(
@@ -188,7 +192,9 @@ class ScenarioRun:
         )
         self.state = ProfileState(profile=profile, cwd=cwd, env=env, args=args)
         self.state.contexts = self.state.profile / "xdg-config/xcsh/contexts"
-        self.state.pointer = self.state.contexts.parent / "active_context"
+        self.state.pointer = startup_pointer(
+            self.state.contexts, self.fixture.shared_profiles
+        )
         self.state.saved = {
             p.name: p.read_bytes() for p in self.state.contexts.glob("*.json")
         }

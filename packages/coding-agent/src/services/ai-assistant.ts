@@ -26,7 +26,6 @@ export type AIAssistantQuestion = Extract<AIAssistantAdmission, { kind: "ask" }>
 
 export interface AIAssistantContextStatus {
 	activeContextName: string | null;
-	activeContextSource?: string;
 	activeContextUrl: string | null;
 	activeContextTenant: string | null;
 	activeContextNamespace: string | null;
@@ -304,7 +303,6 @@ export function aiAssistantScopeKey(status: AIAssistantContextStatus): string {
 	}
 	return JSON.stringify([
 		status.activeContextName,
-		status.activeContextSource,
 		status.activeContextUrl,
 		status.activeContextTenant,
 		status.activeContextNamespace,
