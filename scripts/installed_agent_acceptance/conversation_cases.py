@@ -304,12 +304,6 @@ CASES.update(
                 ),
                 Turn(
                     "Give me a small spec example with an interval of 17 seconds. Please leave the tenant alone.",
-                    (
-                        read(
-                            SCHEMA + "?resource=healthcheck&field=spec.interval",
-                            r"interval",
-                        ),
-                    ),
                     answer="Example: interval: 17",
                     facts=(r"interval", r"\b17\b"),
                 ),

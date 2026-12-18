@@ -502,6 +502,7 @@ class ConversationRun:
                 self.check = "session-control"
                 self.fixture.turn = turn
                 resumed = None
+                provider_start = len(self.fixture.events.provider)
                 if turn.control == "resume":
                     resumed = session_files(profile)
                     require(
@@ -531,7 +532,9 @@ class ConversationRun:
                                     m["role"] == "user" and earlier in text_content(m)
                                     for m in request["messages"]
                                 )
-                                for request in self.fixture.events.provider
+                                for request in self.fixture.events.provider[
+                                    provider_start:
+                                ]
                                 if "messages" in request
                             ),
                             "resumed conversation history was unavailable",
@@ -554,31 +557,34 @@ class ConversationRun:
             receipt.update(failureStage=self.check, failureType=type(error).__name__)
         finally:
             try:
-                if terminal is not None:
-                    terminal.close()
+                self.close_case(terminal, receipt)
             finally:
-                try:
-                    if not receipt["teardown"]:
-                        self.fixture.verify_absence(recover=True)
-                        receipt["teardown"] = True
-                except (AcceptanceError, OSError, http.client.HTTPException):
-                    receipt["teardown"] = False
-                finally:
-                    self.fixture.close()
-        credentials = (
-            (self.options.token,)
-            if self.model is None
-            else (os.environ.get("LITELLM_API_KEY"),)
-        )
-        if any(
-            not credential_is_absent(self.private, secret) for secret in credentials
-        ):
-            receipt.update(result="fail", credentialNotRecorded=False)
-        else:
-            receipt["credentialNotRecorded"] = True
-        if not self.scripted:
-            shutil.rmtree(self.private)
+                if not self.scripted:
+                    shutil.rmtree(self.private)
         return receipt
+
+    def close_case(self, terminal: Terminal | None, receipt: Json) -> None:
+        """Close the PTY, resolve service state, and check private output before disposal."""
+        try:
+            if terminal is not None:
+                terminal.close()
+        finally:
+            try:
+                if not receipt["teardown"]:
+                    self.fixture.verify_absence(recover=True)
+                    receipt["teardown"] = True
+            except (AcceptanceError, OSError, http.client.HTTPException):
+                receipt["teardown"] = False
+            finally:
+                self.fixture.close()
+        credential = (
+            os.environ.get("LITELLM_API_KEY") if self.model else self.options.token
+        )
+        receipt["credentialNotRecorded"] = credential_is_absent(
+            self.private, credential
+        )
+        if not receipt["credentialNotRecorded"]:
+            receipt["result"] = "fail"
 
     def control(self, terminal: Terminal, command: str) -> None:
         """Use installed session controls between ordinary user messages."""
