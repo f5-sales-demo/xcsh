@@ -185,7 +185,7 @@ class ScenarioRun:
         )
         self.state = ProfileState(profile=profile, cwd=cwd, env=env, args=args)
         self.state.contexts = self.state.profile / "xdg-config/xcsh/contexts"
-        self.state.pointer = self.state.contexts.parent / "active_context"
+        self.state.pointer = self.state.contexts.parent / "default_context.json"
         self.state.saved = {
             p.name: p.read_bytes() for p in self.state.contexts.glob("*.json")
         }

@@ -139,7 +139,7 @@ it("shows a readable Plan Mode rejection without dumping unrecognized error payl
 
 it("shows saved profile validation without presenting it as an active selection", async () => {
 	const theme = (await getThemeByName("xcsh-dark"))!;
-	const details = { selector: "test-tenant@profile", source: "global", namespace: "default", authStatus: "connected" };
+	const details = { selector: "test-tenant@profile", namespace: "default", authStatus: "connected" };
 	const result = toolRenderers.xcsh_context.renderResult(
 		{ content: [], details },
 		{ expanded: false, isPartial: false },

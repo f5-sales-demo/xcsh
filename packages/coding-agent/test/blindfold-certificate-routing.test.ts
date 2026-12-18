@@ -24,7 +24,9 @@ test("CLI help resources render leaf arguments and are read-only", async () => {
 	expect(cert.content).toContain("--policy-document");
 	const context = await router.resolve("xcsh://cli/context/validate");
 	expect(context.content).toContain("context validate");
-	expect(context.content).toContain("--source");
+	expect(context.content).toContain("[SELECTOR]");
+	expect(context.content).toContain("--json");
+	expect(context.content).not.toContain("--source");
 	await expect(router.resolve("xcsh://cli/context/validate?execute=1")).rejects.toThrow();
 });
 

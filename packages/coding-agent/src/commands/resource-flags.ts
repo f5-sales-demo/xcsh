@@ -1,5 +1,7 @@
 import { Flags } from "@f5-sales-demo/pi-utils/cli";
 
+export const contextFlag = Flags.string({ description: "Saved F5 XC profile selector" });
+
 export const manifestInputFlags = {
 	filename: Flags.string({ char: "f", description: "Manifest file, directory, or - for stdin", multiple: true }),
 	namespace: Flags.string({ char: "n", description: "Override the resource namespace" }),
@@ -15,10 +17,12 @@ export const manifestInputFlags = {
 
 export const manifestResourceFlags = {
 	...manifestInputFlags,
+	context: contextFlag,
 	"dry-run": Flags.string({ description: "Validate and calculate changes without mutation", options: ["client"] }),
 };
 
 export const targetResourceFlags = {
+	context: contextFlag,
 	namespace: Flags.string({ char: "n", description: "Override the resource namespace" }),
 	output: Flags.string({
 		char: "o",

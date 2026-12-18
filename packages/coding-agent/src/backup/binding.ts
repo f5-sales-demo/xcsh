@@ -26,8 +26,7 @@ export function bindBackup(
 		!apiToken ||
 		!context ||
 		namespace === undefined ||
-		status.activeContextName !== context ||
-		snapshot.source !== status.activeContextSource
+		status.activeContextName !== context
 	)
 		throw new Error("Select a saved F5 XC context before running /backup.");
 	const key = sessionKeyFromUrl(status.activeContextUrl ?? undefined);
@@ -44,7 +43,6 @@ export function bindBackup(
 		if (
 			latest.contextRevision !== status.contextRevision ||
 			latest.activationGeneration !== status.activationGeneration ||
-			current.source !== snapshot.source ||
 			current.authority !== "context" ||
 			current.environment.XCSH_CONTEXT_NAME !== context ||
 			current.environment.XCSH_API_URL !== apiUrl ||

@@ -149,7 +149,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 
 	function contextGuidance() {
 		const service = ContextService.init(path.join(tempDir.path(), "config"));
-		return StartupContextGuidance.create(service, tempDir.path(), {});
+		return StartupContextGuidance.create(service, {});
 	}
 
 	it("moves the startup profile table to the transcript without interrupting input", async () => {
@@ -162,7 +162,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 			defaultNamespace: "team",
 		});
 		const inspect = vi.spyOn(service, "inspectChoices");
-		await mode.init(StartupContextGuidance.create(service, cwd, {}));
+		await mode.init(StartupContextGuidance.create(service, {}));
 		const start = render();
 		const startupLines = start.split("\n");
 		const heading = startupLines.findIndex(line => line.includes("Connection") && line.includes("API URL"));
@@ -397,19 +397,18 @@ describe("InteractiveMode welcome banner status checks", () => {
 		expect(render()).not.toMatch(/Choose a model|Connect a model provider/);
 	});
 
-	it.each(["local", "global"] as const)("skips the saved-choice lookup with an applied %s context", async source => {
+	it.each(["local", "global"] as const)("skips the saved-choice lookup with an applied %s context", async _source => {
 		const service = ContextService.init(path.join(tempDir.path(), "config"));
 		vi.spyOn(service, "getStatus").mockReturnValue({
 			...service.getStatus(),
 			activeContextName: "demo",
-			activeContextSource: source,
 			activeContextTenant: "fixture",
 			activeContextNamespace: "system",
 			credentialSource: "context",
 			isConfigured: true,
 		});
 		const inspect = vi.spyOn(service, "inspectChoices");
-		const guidance = StartupContextGuidance.create(service, tempDir.path(), {});
+		const guidance = StartupContextGuidance.create(service, {});
 		expect(inspect).not.toHaveBeenCalled();
 		expect(guidance).toBeUndefined();
 		await mode.init(guidance);
@@ -430,7 +429,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 				defaultNamespace: "system",
 			});
 			const inspect = vi.spyOn(service, "inspectChoices");
-			await mode.init(StartupContextGuidance.create(service, tempDir.path(), {}));
+			await mode.init(StartupContextGuidance.create(service, {}));
 			expect(startupBanner()[0]).toStartWith(session.model!.name);
 			expect(inspect).not.toHaveBeenCalled();
 			expect(render()).not.toContain("/context");
@@ -446,8 +445,8 @@ describe("InteractiveMode welcome banner status checks", () => {
 		const service = ContextService.init(path.join(tempDir.path(), "config"));
 		fs.mkdirSync(path.dirname(service.contextsDir), { recursive: true });
 		fs.writeFileSync(service.contextsDir, "fixture");
-		await mode.init(StartupContextGuidance.create(service, tempDir.path(), {}));
-		expect(render()).toContain("global profile directory");
+		await mode.init(StartupContextGuidance.create(service, {}));
+		expect(render()).toContain("profile directory");
 		expect(render(240)).toContain(service.contextsDir);
 		expect(
 			render()
@@ -466,7 +465,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		const inputReady = Promise.withResolvers<void>();
 		try {
 			const validation = validateInteractiveStartupContext(service, inputReady.promise, () => false);
-			await mode.init(StartupContextGuidance.create(service, tempDir.path(), {}));
+			await mode.init(StartupContextGuidance.create(service, {}));
 			mode.watchStartupContextValidation(validation);
 			expect(request).not.toHaveBeenCalled();
 			expect(mode.editor.focused).toBe(true);
@@ -499,16 +498,17 @@ describe("InteractiveMode welcome banner status checks", () => {
 				apiToken: "fixture",
 				defaultNamespace: "default",
 			});
-			await service.activate({ name: fixtureContextId("demo"), source: "global" }, undefined, cwd);
-			await mode.init(StartupContextGuidance.create(service, cwd, {}));
+			await service.activate({ name: fixtureContextId("demo") }, undefined, cwd);
+			await mode.init(StartupContextGuidance.create(service, {}));
 			expect(render()).not.toContain("/context");
-			if (missing) session.sessionManager.appendContextChange("gone", "gone", "historical", "global");
+			if (missing) session.sessionManager.appendContextChange("gone", "gone", "historical");
+			const picker = vi.spyOn(mode, "openStartupContextPicker").mockResolvedValue();
 			await mode.restoreStartupContext();
 			expect(service.activeTarget).toBeNull();
 			const view = render(240);
 			if (missing) {
-				expect(view).toContain("Saved profile “gone” is unavailable. Run /context to select a profile.");
-				expect(view.match(/Run \/context to select a profile\./g)).toHaveLength(1);
+				expect(view).toContain("Saved profile “gone” is unavailable. Choose a profile to continue with F5 XC.");
+				expect(picker).toHaveBeenCalledTimes(1);
 			} else {
 				expect(view).toContain("/context activate <selector>");
 				expect(view).toContain("https://demo.example.test");

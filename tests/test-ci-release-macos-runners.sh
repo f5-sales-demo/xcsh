@@ -122,4 +122,22 @@ for mutation in "${mutations[@]}"; do
   fi
 done
 
+archiver="$repo_root/.github/actions/macos-cargo-dependencies/copy-dependencies.sh"
+primer_home="$test_root/primer/home/.cargo"
+build_home="$test_root/builder/home/custom-cargo"
+staging="$test_root/staging"
+mkdir -p "$primer_home"/{registry/index,registry/cache,git/db}
+printf 'index' >"$primer_home/registry/index/index"
+printf 'crate' >"$primer_home/registry/cache/crate"
+printf 'git' >"$primer_home/git/db/dependency"
+printf 'synthetic config' >"$primer_home/config.toml"
+printf 'synthetic secret' >"$primer_home/credentials.toml"
+bash "$archiver" "$primer_home" "$staging"
+bash "$archiver" "$staging" "$build_home"
+for directory in registry/index registry/cache git/db; do
+  diff -r "$primer_home/$directory" "$build_home/$directory"
+done
+test ! -e "$staging/config.toml" || fail "archived Cargo home configuration"
+test ! -e "$staging/credentials.toml" || fail "archived Cargo home credentials"
+
 echo "release macOS runner contract passed"

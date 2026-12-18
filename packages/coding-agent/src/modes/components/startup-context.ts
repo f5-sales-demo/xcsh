@@ -114,17 +114,13 @@ export class StartupContextGuidance implements Component {
 	#retired = false;
 	#profiles?: ContextProfileList;
 
-	static create(
-		service: ContextService,
-		cwd: string,
-		options: ContextGuidanceOptions,
-	): StartupContextGuidance | undefined {
+	static create(service: ContextService, options: ContextGuidanceOptions): StartupContextGuidance | undefined {
 		const status = service.getStatus();
 		if (status.activeContextName) return undefined;
 		return new StartupContextGuidance(
 			() => service.getStatus(),
 			status.activationGeneration,
-			() => listContextProfiles(service, cwd),
+			() => listContextProfiles(service),
 			options,
 			() => service.getEnvironmentCredentialState(),
 		);
@@ -169,7 +165,7 @@ export class StartupContextGuidance implements Component {
 			const reason = name
 				? `Saved profile “${name}” is unavailable.`
 				: "The saved profile selection could not be restored.";
-			notice(`${reason} Run /context to select a profile.`);
+			notice(`${reason} Choose a profile to continue with F5 XC.`);
 			return notices;
 		}
 		if (environment !== "none") notice(ENVIRONMENT_DIAGNOSTICS[environment]);

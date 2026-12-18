@@ -21,11 +21,7 @@ import {
 	loadSlashCommands,
 } from "../extensibility/slash-commands";
 import { startSessionBridge } from "../remote-control/bridge";
-import {
-	activateInteractiveStartupContext,
-	getContextProjectRoot,
-	validateInteractiveStartupContext,
-} from "../services/directory-context";
+import { activateInteractiveStartupContext, validateInteractiveStartupContext } from "../services/directory-context";
 import type { TenantContextSelection } from "../services/tenant-session";
 import { ContextService, type TokenValidationResult } from "../services/xcsh-context";
 import type { AgentSession, AgentSessionEvent } from "../session/agent-session";
@@ -286,9 +282,7 @@ export class InteractiveMode implements InteractiveModeContext {
 
 		this.hideThinkingBlock = settings.get("hideThinkingBlock");
 
-		const builtinCommands = getBuiltinSlashCommandDiscoveryCandidates(() =>
-			getContextProjectRoot(this.sessionManager),
-		);
+		const builtinCommands = getBuiltinSlashCommandDiscoveryCandidates();
 		const builtinCommandNames = new Set(builtinCommands.map(c => c.name));
 		const extensionCommands: SlashCommandDiscoveryCandidate[] = (
 			this.session.extensionRunner?.getRegisteredCommandEntries(builtinCommandNames) ?? []
@@ -558,13 +552,19 @@ export class InteractiveMode implements InteractiveModeContext {
 			},
 		});
 		this.#startupGuidance?.setContext(
-			StartupContextGuidance.create(service, cwd, { unavailable: !restored, unavailableProfile }),
+			StartupContextGuidance.create(service, { unavailable: !restored, unavailableProfile }),
 		);
 		this.watchStartupContextValidation(
 			validateInteractiveStartupContext(service, undefined, () => this.session.isDisposing),
 		);
 		this.updateEditorTopBorder();
 		await this.session.refreshBaseSystemPrompt();
+		if (!restored) await this.openStartupContextPicker();
+	}
+
+	async openStartupContextPicker(): Promise<void> {
+		const { ContextCommandController } = await import("./controllers/context-command-controller");
+		await new ContextCommandController(this).handle({ name: "context", args: "", text: "/context" });
 	}
 
 	/** Reload slash commands and autocomplete for the provided working directory. */

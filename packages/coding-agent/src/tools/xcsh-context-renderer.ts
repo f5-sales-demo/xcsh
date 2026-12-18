@@ -89,7 +89,6 @@ function statusTables(status: Fields, state: Auth): Table[] {
 		fields("Selection", [
 			["Profile", text(status.activeContextName)],
 			["Selector", selector(status.activeContextSelector)],
-			["Storage source", status.activeContextName ? text(status.activeContextSource) : undefined],
 			["Scope", text(status.activeContextScope)],
 			["Endpoint", endpoint(status.activeContextUrl)],
 			["Operating tenant", text(status.activeContextTenant)],
@@ -197,13 +196,13 @@ export const xcshContextToolRenderer = {
 					tables = [
 						{
 							label: "Saved profiles",
-							headers: ["Selector", "Storage source", "Endpoint", "Namespace", "Managed tenant"],
+							headers: ["Selector", "Endpoint", "Namespace", "Managed tenant", "Issue"],
 							rows: rows.map(profile => [
-								selector(profile.selector) ?? "—",
-								text(profile.source) ?? "—",
+								selector(profile.selector) ?? text(profile.id) ?? "—",
 								endpoint(profile.apiUrl) ?? "—",
 								text(profile.namespace) ?? "—",
 								text(profile.managedTenant) ?? "—",
+								text(profile.error) ?? (Array.isArray(profile.duplicates) ? "Duplicate credentials" : "—"),
 							]),
 						},
 					];
@@ -255,7 +254,6 @@ export const xcshContextToolRenderer = {
 		const requestTable = fields("Request", [
 			["Action", operation],
 			["Selector", requestedSelector],
-			["Storage source", request?.source === "local" || request?.source === "global" ? request.source : undefined],
 		]);
 		const block = new CachedOutputBlock();
 		return {
