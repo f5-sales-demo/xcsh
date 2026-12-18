@@ -219,6 +219,7 @@ RUN --mount=type=secret,id=corporate_ca \
     . /opt/build-trust.sh && runtime=/opt/xcsh/python-jupyter && \
     "$runtime/python/bin/python3.14" -I -B -m pip install --no-cache-dir --no-compile \
         --require-hashes --only-binary=:all: -r /opt/xcsh/jupyter-requirements.lock && \
+    chmod -R a+rX,go-w "$runtime" && \
     "$runtime/python/bin/python3.14" -I -B -c 'import ipykernel, kernel_gateway, sqlite3' && \
     cd /opt/xcsh && bun -e 'import {pythonInventory} from "./python-inventory.ts"; \
         await Bun.write("python-jupyter/inventory.json", JSON.stringify(await pythonInventory("python-jupyter/python")));' && \
