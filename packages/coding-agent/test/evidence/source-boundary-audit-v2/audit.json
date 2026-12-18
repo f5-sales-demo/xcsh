@@ -1,12 +1,12 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "79fc6f71047e48ba46db80565831af7192a5ecc2",
-  "fingerprint": "def031d53dafd42ebf3a9db1d33caaad4115d05d92ef6898787877ad77642cb9",
+  "revision": "827e338fd51399b1085af73b2c692850ff54250d",
+  "fingerprint": "6d5995c7d05e3e947c9c1ededd8b5a4713d2ff056c446d259380e51ab3e1943f",
   "counts": {
-    "total": 269,
-    "components": 114,
-    "integrations": 155
+    "total": 271,
+    "components": 115,
+    "integrations": 156
   },
   "audits": [
     {
@@ -6147,6 +6147,26 @@
       "classification": "packages/coding-agent/src/modes/components/model-selector.ts is individually classified as caller-owned-draft in the foundation domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
+      "source": "packages/coding-agent/src/modes/components/namespace-picker.ts",
+      "kind": "component",
+      "ownership": "caller-owned-draft",
+      "domain": "core",
+      "sha256": "35835be570c8f5b00ea6b1884cc78d99ccff17d68d437ab2a8b12098df8dd03d",
+      "exports": [
+        "NamespacePicker",
+        "NamespacePickerChoice"
+      ],
+      "interactionSignals": [
+        "render",
+        "keyboard-input"
+      ],
+      "persistenceSignals": [],
+      "testCandidates": [
+        "packages/coding-agent/test/xcsh-namespace.test.ts"
+      ],
+      "classification": "packages/coding-agent/src/modes/components/namespace-picker.ts is individually classified as caller-owned-draft in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
       "source": "packages/coding-agent/src/modes/components/oauth-selector.ts",
       "kind": "component",
       "ownership": "caller-owned-draft",
@@ -8941,6 +8961,24 @@
         "packages/coding-agent/test/sdk-model-selection.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/controllers/model-selection.ts is individually classified as runtime-lifecycle in the foundation domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
+      "source": "packages/coding-agent/src/modes/controllers/namespace-controller.ts",
+      "kind": "integration",
+      "ownership": "reviewed-mutation-adapter",
+      "domain": "core",
+      "sha256": "7e22ce13c92be0bc840ba3e4f32959e727ad3562410940c9952751650b58d3dc",
+      "exports": [
+        "NamespaceController",
+        "namespaceGuidance"
+      ],
+      "interactionSignals": [],
+      "persistenceSignals": [],
+      "testCandidates": [
+        "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
+        "packages/coding-agent/test/xcsh-namespace.test.ts"
+      ],
+      "classification": "packages/coding-agent/src/modes/controllers/namespace-controller.ts is individually classified as reviewed-mutation-adapter in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
       "source": "packages/coding-agent/src/modes/controllers/provider-connection-flow.ts",
