@@ -39,7 +39,12 @@ def final_answer(fixture: Fixture, messages: list[Json]) -> str:
             for c in content
         }
         context = json.loads(values.get("xcsh_context", "{}"))
-        report = {"namespace": context.get("activeContextNamespace")}
+        namespace = context.get("activeContextNamespace")
+        if fixture.workspace_active and "xcsh_api" in values:
+            path = re.search(r"· Namespace ([a-z0-9-]+)", values["xcsh_api"])
+            if path:
+                namespace = path[1]
+        report = {"namespace": namespace}
         if "xcsh_api" in values:
             api = values["xcsh_api"]
             match = re.match(r"(\d{3})\b", api)
@@ -126,6 +131,8 @@ def response(fixture: Fixture, body: Json) -> list[tuple[str, Json]]:
         "bash",
         "grep" if fixture.scenario.startswith("search-") else "xcsh_api",
     ]
+    if fixture.workspace_active:
+        tools = ["xcsh_api"]
     if fixture.scenario == "provider-missing-tool":
         tools = []
     name = next((name for name in tools if name not in used), None)

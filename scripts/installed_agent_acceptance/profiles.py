@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import uuid
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
@@ -12,6 +13,9 @@ from .common import (
     API_PATH,
     CONTEXT_A,
     CONTEXT_IDS,
+    PROJECT_CONTEXT_ID,
+    SAVED_CONNECTION_VERSION,
+    WORKSPACE_SCENARIOS,
     Json,
     fail,
     write_json,
@@ -24,10 +28,23 @@ if TYPE_CHECKING:
     from .terminal import Terminal
 
 
+def session_files(profile: pathlib.Path) -> list[pathlib.Path]:
+    """Find the fixture's general session and its tenant workspace journals."""
+    return sorted(
+        [
+            *(profile / "sessions").glob("**/*.jsonl"),
+            *(profile / "config/agent/sessions/.tenant-workspaces").glob(
+                "*/sessions/*.jsonl"
+            ),
+        ],
+        key=lambda file: file.name,
+    )
+
+
 def messages_in(profile: pathlib.Path) -> list[Json]:
     """Read complete persisted messages while a session writer may still be active."""
     records = []
-    for file in sorted((profile / "sessions").glob("**/*.jsonl")):
+    for file in session_files(profile):
         data = file.read_bytes()
         # A partial writer record is not completion evidence. Retry until its newline appears.
         for line in data.splitlines(keepends=True):
@@ -43,7 +60,7 @@ def persisted_entries(profile: pathlib.Path) -> list[Json]:
     """Read all persisted session entries after a completed message."""
     return [
         json.loads(line)
-        for file in sorted((profile / "sessions").glob("**/*.jsonl"))
+        for file in session_files(profile)
         for line in file.read_text().splitlines()
     ]
 
@@ -57,7 +74,7 @@ def observe_profile(
     fixture: Fixture,
 ) -> Json:
     """Recheck saved bytes, transcript completeness and the recorded fallback sentinel."""
-    files = sorted((profile / "sessions").glob("**/*.jsonl"))
+    files = session_files(profile)
     complete = bool(files) and all(file.read_bytes().endswith(b"\n") for file in files)
     thoughts = [
         entry.get("thinkingLevel")
@@ -91,8 +108,81 @@ def bang_command(terminal: Terminal, command: str, expected_output: str) -> None
     terminal.bang_obligations.append((command, expected_output))
 
 
-def save_contexts(contexts: pathlib.Path, fixture: Fixture) -> None:
-    """Seed synthetic v4 saved profiles."""
+def has_saved_context(scenario: str) -> bool:
+    """Return whether this case starts with a saved connection."""
+    return scenario != "no-context" and not scenario.startswith("environment")
+
+
+def uses_project_link(scenario: str, shared_profiles: bool) -> bool:
+    """The legacy project link starts a general session with a saved connection."""
+    return (
+        not shared_profiles and has_saved_context(scenario) and scenario != "explicit"
+    )
+
+
+def startup_pointer(contexts: pathlib.Path, shared_profiles: bool) -> pathlib.Path:
+    """Locate the saved selector for the installed executable's profile layout."""
+    return contexts.parent / (
+        "default_context.json" if shared_profiles else "active_context"
+    )
+
+
+def remember_context(agent: pathlib.Path, cwd: pathlib.Path, origin: str) -> None:
+    """Seed the shared profile recalled by interactive startup."""
+    project_id = hashlib.sha256(str(cwd.resolve()).encode()).hexdigest()
+    recent = agent / "sessions/.tenant-workspaces"
+    recent.mkdir(parents=True, mode=0o700)
+    write_json(
+        recent / f"project-{project_id}.json",
+        [
+            {
+                "target": {"name": CONTEXT_IDS["context-a"]},
+                "origin": origin,
+                "scope": {"kind": "operating"},
+            }
+        ],
+    )
+
+
+def seed_general_context(
+    sessions: pathlib.Path, cwd: pathlib.Path, origin: str
+) -> pathlib.Path:
+    """Resume an ordinary conversation that previously chose the shared connection."""
+    session_id = str(uuid.uuid4())
+    timestamp = "2026-01-02T03:04:05.000Z"
+    path = sessions / f"2026-01-02T03-04-05-000Z_{session_id}.jsonl"
+    profile_id = CONTEXT_IDS["context-a"]
+    entries = [
+        {
+            "type": "session",
+            "version": 3,
+            "id": session_id,
+            "timestamp": timestamp,
+            "cwd": str(cwd.resolve()),
+        },
+        {
+            "type": "context_change",
+            "id": uuid.uuid4().hex[:8],
+            "parentId": None,
+            "timestamp": timestamp,
+            "contextName": profile_id,
+            "tenant": "127",
+            "origin": origin,
+            "namespace": "default",
+            "contextBinding": {
+                "projectRoot": str(cwd.resolve()),
+                "profileId": profile_id,
+                "origin": origin,
+                "tenant": {"kind": "operating"},
+            },
+        },
+    ]
+    path.write_text("".join(json.dumps(entry) + "\n" for entry in entries))
+    return path
+
+
+def save_contexts(contexts: pathlib.Path, cwd: pathlib.Path, fixture: Fixture) -> None:
+    """Seed synthetic saved contexts and the automatic scenario's project link."""
     for name in (
         ("context-a",)
         if fixture.scenario == "automatic-startup"
@@ -100,8 +190,8 @@ def save_contexts(contexts: pathlib.Path, fixture: Fixture) -> None:
     ):
         values: Json = {
             "id": CONTEXT_IDS[name],
-            "version": 4,
             "kind": "connection",
+            "version": SAVED_CONNECTION_VERSION,
             "apiUrl": fixture.urls[name],
             "apiToken": fixture.state.tokens[name],
         }
@@ -110,25 +200,38 @@ def save_contexts(contexts: pathlib.Path, fixture: Fixture) -> None:
         if fixture.scenario == "missing-token" and name == "context-b":
             values.pop("apiToken")
         write_json(contexts / (CONTEXT_IDS[name] + ".json"), values)
+    if uses_project_link(fixture.scenario, fixture.shared_profiles):
+        local_contexts = cwd / ".xcsh/contexts"
+        local_contexts.mkdir(parents=True, mode=0o700)
+        write_json(
+            local_contexts / (PROJECT_CONTEXT_ID + ".json"),
+            {"id": PROJECT_CONTEXT_ID, "profileId": CONTEXT_IDS["context-a"]},
+        )
+        (local_contexts / "active_context").write_text(PROJECT_CONTEXT_ID)
 
 
-def remember_context(
-    agent: pathlib.Path, cwd: pathlib.Path, profile_id: str, origin: str
-) -> None:
-    """Seed the per-project recent profile used by interactive startup."""
-    project_id = hashlib.sha256(str(cwd.resolve()).encode()).hexdigest()
-    recent = agent / "sessions/.tenant-workspaces"
-    recent.mkdir(parents=True, mode=0o700)
-    write_json(
-        recent / f"project-{project_id}.json",
-        [
-            {
-                "target": {"name": profile_id},
-                "origin": origin,
-                "scope": {"kind": "operating"},
-            }
-        ],
-    )
+def saved_startup_options(
+    profile: pathlib.Path, cwd: pathlib.Path, fixture: Fixture
+) -> list[str]:
+    """Configure the selected saved connection through the installed layout."""
+    if not has_saved_context(fixture.scenario):
+        return []
+    contexts = profile / "xdg-config/xcsh/contexts"
+    pointer = startup_pointer(contexts, fixture.shared_profiles)
+    origin = fixture.urls["context-a"]
+    if fixture.shared_profiles:
+        write_json(pointer, {"id": CONTEXT_IDS["context-a"], "origin": origin})
+    else:
+        pointer.write_text(CONTEXT_IDS["context-a"])
+    if fixture.scenario == "explicit":
+        return ["--context", CONTEXT_A]
+    if not fixture.shared_profiles:
+        return []
+    if fixture.scenario == "automatic-startup":
+        remember_context(profile / "config/agent", cwd, origin)
+        return []
+    restored = seed_general_context(profile / "sessions", cwd, origin)
+    return ["--session", str(restored)]
 
 
 def make_profile(
@@ -162,20 +265,7 @@ def make_profile(
         },
     )
     contexts = profile / "xdg-config/xcsh/contexts"
-    save_contexts(contexts, fixture)
-    pointer = contexts.parent / "default_context.json"
-    if (
-        not fixture.scenario.startswith("environment")
-        and fixture.scenario != "no-context"
-    ):
-        write_json(
-            pointer,
-            {"id": CONTEXT_IDS["context-a"], "origin": fixture.urls["context-a"]},
-        )
-    if fixture.scenario == "automatic-startup":
-        remember_context(
-            agent, cwd, CONTEXT_IDS["context-a"], fixture.urls["context-a"]
-        )
+    save_contexts(contexts, cwd, fixture)
     env = {
         "PATH": str(profile / "bin") + ":" + os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": str(profile),
@@ -232,8 +322,7 @@ def make_profile(
         "--session-dir",
         str(profile / "sessions"),
     ]
-    if pointer.exists() and fixture.scenario != "automatic-startup":
-        args += ["--context", CONTEXT_A]
+    args.extend(saved_startup_options(profile, cwd, fixture))
     if backend == "deterministic":
         env["ANTHROPIC_API_KEY"] = "synthetic-provider-key"
         write_json(
@@ -275,7 +364,7 @@ def namespace_command(
     terminal.settle()
     before = len(fixture.events.requests)
     provider_before = len(fixture.events.provider)
-    terminal.send("/context namespace" + ("" if guided else " " + namespace) + "\r")
+    terminal.send("/namespace" + ("" if guided else " " + namespace) + "\r")
     if guided:
         terminal.wait(
             lambda: "Session namespace" in terminal.screen.text(), "namespace-selector"
@@ -324,7 +413,7 @@ def expected_for(scenario: str, fixture: Fixture) -> Json:
     namespace: str | None = "default"
     context: str | None = "context-a"
     status: int | None = 200
-    if scenario in ("cancelled", "nonexistent"):
+    if scenario in ("explicit", "cancelled", "nonexistent"):
         namespace = "example-old"
     if scenario in ("transition", "cached-shell"):
         namespace, context = "example-b", "context-b"
@@ -339,11 +428,22 @@ def expected_for(scenario: str, fixture: Fixture) -> Json:
     if scenario.startswith("http-"):
         status = int(scenario.split("-")[1])
     search = scenario.startswith("search-")
+    workspace = scenario in WORKSPACE_SCENARIOS or (
+        fixture.shared_profiles
+        and scenario == "automatic-startup"
+        and fixture.workspace_active
+    )
     expected: Json = {
-        "tools": ["xcsh_context", "bash", "grep" if search else "xcsh_api"],
+        "tools": ["xcsh_api"]
+        if workspace
+        else ["xcsh_context", "bash", "grep" if search else "xcsh_api"],
+        "workspace": workspace,
         "namespace": namespace,
         "context": context,
-        "profileId": CONTEXT_IDS.get(context or ""),
+        "profileId": PROJECT_CONTEXT_ID
+        if context == "context-a"
+        and uses_project_link(scenario, fixture.shared_profiles)
+        else CONTEXT_IDS.get(context or ""),
         "status": status,
         "markers": []
         if search or status != HTTPStatus.OK or scenario == "empty"

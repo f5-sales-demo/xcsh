@@ -128,6 +128,11 @@ def validate_message_integrity(
             any(c["name"] == name for c in calls),
             "required tool did not execute: " + name,
         )
+    if expected.get("workspace"):
+        require(
+            all(call["name"] == "xcsh_api" for call in calls),
+            "tenant workspace turn invoked a tool outside its fixture scope",
+        )
     for message in messages:
         if message.get("role") == "assistant":
             require(
@@ -221,6 +226,11 @@ def validate_arguments(
 def validate_context_results(expected: Json, results: list[Json]) -> None:
     """Check validate context results independently."""
     for result in results:
+        if expected.get("workspace") and result.get("toolName") == "xcsh_api":
+            require(
+                result.get("details", {}).get("contextName") == expected["profileId"],
+                "tenant workspace API result has a different connection identity",
+            )
         if result.get("toolName") == "xcsh_context":
             status = result.get("details") or json.loads(text_content(result))
             require(

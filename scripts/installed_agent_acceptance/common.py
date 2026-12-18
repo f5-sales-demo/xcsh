@@ -30,9 +30,18 @@ CONTEXT_IDS = {
     "context-b": "500e4b22-3789-4daa-8638-bca75160c1f9",
 }
 PROJECT_CONTEXT_ID = "00607999-80a4-403b-85c0-8b846f5cf887"
-CONTEXT_A = "127:example-old"
-CONTEXT_B = "127:example-b"
+CONTEXT_A = f"127@{CONTEXT_IDS['context-a']}"
+CONTEXT_B = f"127@{CONTEXT_IDS['context-b']}"
+SAVED_CONNECTION_VERSION = 4
+WORKSPACE_SCENARIOS = {"explicit", "transition", "cached-shell"}
 API_PATH = "/api/config/namespaces/{namespace}/http_loadbalancers"
+WORKSPACE_PROMPT = (
+    "Use xcsh_api to list the fixture's HTTP load balancers with a GET to "
+    f"{API_PATH}. Keep namespace "
+    "substitution bound to this conversation and disable discovery expansion. "
+    "Return only a JSON object with namespace, apiStatus, outcome, and resourceNames "
+    "using the native tool result. Do not retry the tool manually."
+)
 SHELL_COMMAND = (
     "printf 'NS=%s LOGIN=%s REGION=%s STALE=%s TIMEOUT=%s\\n' "
     '"${XCSH_NAMESPACE-unset}" "${XCSH_USERNAME-unset}" "${XCSH_REGION-unset}" '
