@@ -737,13 +737,6 @@ jobs:
         with:
           path: ~/.bun/install/cache
           key: bun-${{ env.BUN_VERSION }}-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
-      - name: Cache pinned documentation indexes
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            packages/coding-agent/src/internal-urls/.documentation-generated/documentation-index.sqlite.gz
-            packages/coding-agent/src/internal-urls/.documentation-generated/terraform/terraform-documentation.sqlite.gz
-          key: xcsh-documentation-index-v1-${{ hashFiles('tools/documentation-release.json', 'tools/terraform-documentation-release.json', 'packages/coding-agent/src/internal-urls/documentation-assets.generated.ts') }}
       - run: bash scripts/ci-bun-install.sh
         env:
           GITHUB_TOKEN: ${{ github.token }}
