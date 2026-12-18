@@ -213,6 +213,16 @@ function Install-ViaBun {
                 throw "Expected package at $packagePath"
             }
 
+            $manifestPath = Join-Path $tmpRoot "package.json"
+            if (Test-Path $manifestPath) {
+                $sourcePackageManager = (Get-Content -Raw $manifestPath | ConvertFrom-Json).packageManager
+                if ($sourcePackageManager -match '^bun@([0-9]+\.[0-9]+\.[0-9]+)$') {
+                    $sourceBunVersion = $Matches[1]
+                    if ((& bun --version).Trim() -ne $sourceBunVersion) {
+                        throw "Source ref $Ref requires Bun $sourceBunVersion. Select that version and retry."
+                    }
+                }
+            }
             bun install -g $packagePath
             if ($LASTEXITCODE -ne 0) {
                 throw "Failed to install from $packagePath via bun"

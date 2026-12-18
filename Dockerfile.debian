@@ -8,9 +8,6 @@ FROM ${ALPINE_IMAGE} AS tools
 SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
 
 ARG TARGETARCH
-ARG BUN_VERSION
-ARG BUN_AMD64_SHA256
-ARG BUN_ARM64_SHA256
 ARG GCLOUD_VERSION=583.0.0
 ARG GCLOUD_AMD64_SHA256=84c5e4798836bda13aa82c3e84fa1acd0c4e4ca5318f7141052e3a5a26a7cc97
 ARG GCLOUD_ARM64_SHA256=8ce6287e01e54b53d2e9618d124b62ac85efe5a093904ae027b17f2057030662
@@ -23,10 +20,15 @@ RUN apk add --no-cache ca-certificates curl jq python3 tar unzip xz
 
 COPY scripts/container/build-trust.sh /opt/build-trust.sh
 COPY scripts/resolve_toolchains.py /opt/resolve_toolchains.py
+COPY package.json /opt/xcsh-package.json
 RUN --mount=type=secret,id=corporate_ca --mount=type=secret,id=toolchain_selection \
     . /opt/build-trust.sh && \
-    if [ -f /run/secrets/toolchain_selection ]; then cp /run/secrets/toolchain_selection /opt/toolchain-selection.json; fi && \
-    python3 /opt/resolve_toolchains.py --output /opt/toolchain-selection.json
+    if [ -f /run/secrets/toolchain_selection ]; then \
+      cp /run/secrets/toolchain_selection /opt/toolchain-selection.json && set -- --require-existing; \
+    else \
+      set --; \
+    fi && \
+    python3 /opt/resolve_toolchains.py --package-json /opt/xcsh-package.json --output /opt/toolchain-selection.json "$@"
 
 WORKDIR /tmp/downloads
 

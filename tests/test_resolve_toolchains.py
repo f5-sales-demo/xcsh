@@ -20,6 +20,33 @@ SPEC.loader.exec_module(MODULE)
 
 
 class ToolchainSelectionTests(unittest.TestCase):
+    def test_bun_resolution_uses_the_requested_stable_tag(self):
+        release = {
+            "tag_name": "bun-v1.5.0",
+            "assets": [
+                {
+                    "name": "bun-linux-x64.zip",
+                    "browser_download_url": "https://example.invalid/bun.zip",
+                    "digest": "sha256:" + "a" * 64,
+                }
+            ],
+        }
+        fetch = MagicMock(return_value=json.dumps(release).encode())
+        self.assertEqual(
+            MODULE.resolve_bun(fetch, "1.5.0"),
+            {
+                "bun-linux-x64.zip": {
+                    "url": "https://example.invalid/bun.zip",
+                    "sha256": "a" * 64,
+                }
+            },
+        )
+        fetch.assert_called_once_with(
+            "https://api.github.com/repos/oven-sh/bun/releases/tags/bun-v1.5.0"
+        )
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            MODULE.resolve_bun(fetch, "1.5.1")
+
     def test_release_authentication_stays_on_the_github_api(self):
         response = MagicMock()
         response.__enter__.return_value.read.return_value = b"metadata"
@@ -30,7 +57,7 @@ class ToolchainSelectionTests(unittest.TestCase):
             ) as opened,
         ):
             MODULE.fetch_bytes(
-                "https://api.github.com/repos/oven-sh/bun/releases/latest"
+                "https://api.github.com/repos/oven-sh/bun/releases/tags/bun-v1.5.0"
             )
             self.assertEqual(
                 opened.call_args.args[0].get_header("Authorization"),
@@ -40,7 +67,7 @@ class ToolchainSelectionTests(unittest.TestCase):
             self.assertIsNone(opened.call_args.args[0].get_header("Authorization"))
 
     def test_github_rate_limit_retries_using_retry_after(self):
-        url = "https://api.github.com/repos/oven-sh/bun/releases/latest"
+        url = "https://api.github.com/repos/oven-sh/bun/releases/tags/bun-v1.5.0"
         headers = Message()
         headers["Retry-After"] = "1"
         limited = urllib.error.HTTPError(
@@ -63,7 +90,7 @@ class ToolchainSelectionTests(unittest.TestCase):
         slept.assert_called_once_with(1)
 
     def test_github_retry_after_is_bounded(self):
-        url = "https://api.github.com/repos/oven-sh/bun/releases/latest"
+        url = "https://api.github.com/repos/oven-sh/bun/releases/tags/bun-v1.5.0"
         headers = Message()
         headers["Retry-After"] = "600"
         limited = urllib.error.HTTPError(
@@ -85,7 +112,7 @@ class ToolchainSelectionTests(unittest.TestCase):
         slept.assert_called_once_with(300.0)
 
     def test_github_secondary_limit_body_retries_without_header(self):
-        url = "https://api.github.com/repos/oven-sh/bun/releases/latest"
+        url = "https://api.github.com/repos/oven-sh/bun/releases/tags/bun-v1.5.0"
         limited = urllib.error.HTTPError(
             url,
             403,
@@ -106,7 +133,7 @@ class ToolchainSelectionTests(unittest.TestCase):
         slept.assert_called_once_with(60.0)
 
     def test_public_github_permission_denial_falls_back_without_token(self):
-        url = "https://api.github.com/repos/oven-sh/bun/releases/latest"
+        url = "https://api.github.com/repos/oven-sh/bun/releases/tags/bun-v1.5.0"
         forbidden = urllib.error.HTTPError(
             url,
             403,
@@ -287,7 +314,20 @@ class ToolchainSelectionTests(unittest.TestCase):
             def forbidden(_url):
                 self.fail("A selected run must not query releases again")
 
-            self.assertEqual(MODULE.load_or_resolve(path, forbidden), selection)
+            self.assertEqual(
+                MODULE.load_or_resolve(path, forbidden, bun="1.4.5"), selection
+            )
+            with self.assertRaisesRegex(ValueError, "shared Bun selection differs"):
+                MODULE.load_or_resolve(
+                    path, forbidden, bun="1.5.0", require_existing=True
+                )
+            refreshed = {**selection, "bun": "1.5.0"}
+            with patch.object(MODULE, "resolve", return_value=refreshed) as resolve:
+                self.assertEqual(
+                    MODULE.load_or_resolve(path, forbidden, bun="1.5.0"), refreshed
+                )
+                resolve.assert_called_once_with(forbidden, "1.5.0")
+            self.assertEqual(json.loads(path.read_text()), refreshed)
 
     def test_modified_selection_is_rejected(self):
         with self.assertRaises(ValueError):

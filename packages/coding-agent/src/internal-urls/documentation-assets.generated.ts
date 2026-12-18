@@ -3,8 +3,8 @@ import indexGzipPath from "./.documentation-generated/documentation-index.sqlite
 import type { EmbeddedDocumentationAssets } from "./documentation-repository";
 export const EMBEDDED_DOCUMENTATION_ASSETS = {
 	indexGzipPath,
-	indexGzipSha256: "9d1834bc7555c6a4d7c852744e67250afd0f5cac13de00795b74c9b86c788e8c",
-	indexGzipSizeBytes: 13079611,
+	indexGzipSha256: "93634d448615322d1832cf5c33271f7f8c8d46c5987ef4ff29a819ac0d60bf60",
+	indexGzipSizeBytes: 12835537,
 	releaseTag: "content-20261110T194938Z",
 	sourceCommit: "891d28dd9af3a238c7abe1cdc8321882e52c40db",
 	archiveSha256: "623c64115529279811b606b2b64f840a2ece46dd59158a4f2f6805261f39b23b",

@@ -264,6 +264,14 @@ install_via_bun() {
       exit 1
     fi
 
+    manifest="$SOURCE_TMP_DIR/package.json"
+    if [ -f "$manifest" ]; then
+      source_bun_version=$(sed -nE 's/^[[:space:]]*"packageManager"[[:space:]]*:[[:space:]]*"bun@([0-9]+[.][0-9]+[.][0-9]+)".*$/\1/p' "$manifest")
+      if [ -n "$source_bun_version" ] && [ "$(bun --version)" != "$source_bun_version" ]; then
+        echo "Source ref $REF requires Bun $source_bun_version. Select that version and retry." >&2
+        exit 1
+      fi
+    fi
     (cd "$SOURCE_TMP_DIR" && bun install --frozen-lockfile) || {
       echo "Failed to install source workspace dependencies"
       exit 1
