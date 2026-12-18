@@ -9,6 +9,7 @@ import {
 	SingleAttemptTransport,
 } from "@f5-sales-demo/xcsh-f5-core";
 import type { ContextExecutionSnapshot } from "./context-execution";
+import { resolveTenantQuotaIntent, type TenantQuotaIntent } from "./tenant-quota-intent";
 import { assertDelegatedRequest } from "./xcsh-delegated-access";
 import { deriveTenantFromUrl, XCSH_API_TOKEN, XCSH_API_URL, XCSH_NAMESPACE } from "./xcsh-env";
 
@@ -25,7 +26,66 @@ interface QuotaSession {
 	getSessionId(): string;
 }
 
-const lastQueries = new WeakMap<QuotaSession, { owner: string; scope: string; query: TenantQuotaQuery }>();
+interface QuotaConversation {
+	sessionId: string;
+	scope: string;
+	last?: TenantQuotaQuery;
+	pendingCount?: number;
+	admitted?: { snapshot: ContextExecutionSnapshot; question: string; intent: TenantQuotaIntent | undefined };
+}
+
+const conversations = new WeakMap<QuotaSession, QuotaConversation>();
+
+function conversationFor(snapshot: ContextExecutionSnapshot, owner: QuotaSession): QuotaConversation {
+	const base = snapshot.environment[XCSH_API_URL];
+	const url = base && URL.canParse(base) ? new URL(base) : undefined;
+	const scope = JSON.stringify([
+		url ? url.origin + url.pathname.replace(/\/+$/, "") : "",
+		snapshot.delegatedTenant?.tenantId,
+	]);
+	const sessionId = owner.getSessionId();
+	const previous = conversations.get(owner);
+	if (previous?.sessionId === sessionId && previous.scope === scope) return previous;
+	const current = { sessionId, scope };
+	conversations.set(owner, current);
+	return current;
+}
+
+export function updateTenantQuotaScope(snapshot: ContextExecutionSnapshot, owner: QuotaSession): void {
+	if (conversations.has(owner)) conversationFor(snapshot, owner);
+}
+
+export function admitTenantQuotaIntent(
+	snapshot: ContextExecutionSnapshot,
+	owner: QuotaSession | undefined,
+	question: string,
+): TenantQuotaIntent | undefined {
+	const conversation = owner && conversationFor(snapshot, owner);
+	const intent = resolveTenantQuotaIntent(
+		question,
+		conversation?.last,
+		conversation?.pendingCount,
+		snapshot.environment[XCSH_NAMESPACE],
+	);
+	if (conversation) {
+		conversation.pendingCount = intent && "pendingCount" in intent ? intent.pendingCount : undefined;
+		conversation.admitted = { snapshot, question, intent };
+	}
+	return intent;
+}
+
+export function tenantQuotaToolIntent(
+	snapshot: ContextExecutionSnapshot,
+	owner: QuotaSession | undefined,
+	question: string,
+): TenantQuotaIntent | undefined {
+	const admitted = owner && conversationFor(snapshot, owner).admitted;
+	if (admitted?.snapshot === snapshot && admitted.question === question) return admitted.intent;
+	const intent = admitTenantQuotaIntent(snapshot, owner, question);
+	if (owner) conversationFor(snapshot, owner).admitted = undefined;
+	return intent;
+}
+
 const keyPattern = /^[A-Za-z0-9_./:{}-]+$/;
 
 export interface TenantQuotaReport {
@@ -36,6 +96,7 @@ export interface TenantQuotaReport {
 	rows: QuotaRow[];
 	usage: QuotaEndpoint;
 	limits?: QuotaEndpoint;
+	verifyLimits?: boolean;
 	count?: number;
 	key?: string;
 	category?: QuotaCategory;
@@ -68,14 +129,16 @@ export async function queryTenantQuotas(
 	const token = env[XCSH_API_TOKEN];
 	const origin = URL.canParse(apiBase) ? new URL(apiBase).origin : "";
 	const delegated = snapshot.delegatedTenant;
-	const scope = JSON.stringify([origin, delegated?.tenantId]);
-	const sessionId = owner?.getSessionId();
-	const previous = owner && lastQueries.get(owner);
+	const conversation = owner && conversationFor(snapshot, owner);
+	const previous = conversation?.last;
 	let query = input;
-	if (previous && (previous.owner !== sessionId || previous.scope !== scope)) lastQueries.delete(owner!);
-	else if (input.followUp && previous) {
-		const { key, category, count } = previous.query;
-		query = { key, category, count, ...input, followUp: false };
+	if (input.followUp && previous) {
+		const newSelection =
+			(input.key !== undefined && input.key !== previous.key) ||
+			(input.category !== undefined && input.category !== previous.category);
+		query = newSelection
+			? { ...input, followUp: false }
+			: { key: previous.key, category: previous.category, count: previous.count, ...input, followUp: false };
 	}
 	if (query.followUp) return { clarification: "Which quota and quantity should I check in the active tenant?" };
 	if (query.count !== undefined) query = { ...query, category: query.category ?? "objects" };
@@ -145,8 +208,16 @@ export async function queryTenantQuotas(
 			: absent.length || unknown || (query.key && rows.length === 0)
 				? "Partial quota data"
 				: "Complete for the returned counters";
-	if (owner && sessionId && origin && owner.getSessionId() === sessionId)
-		lastQueries.set(owner, { owner: sessionId, scope, query });
+	if (
+		owner &&
+		conversation &&
+		origin &&
+		conversations.get(owner) === conversation &&
+		owner.getSessionId() === conversation.sessionId
+	) {
+		conversation.last = query;
+		conversation.pendingCount = undefined;
+	}
 	return {
 		report: {
 			tenant:
@@ -159,6 +230,7 @@ export async function queryTenantQuotas(
 			rows,
 			usage: evidence.usage,
 			limits: evidence.limits,
+			verifyLimits: query.verifyLimits,
 			count: query.count,
 			key: query.key,
 			category: query.category,
@@ -209,13 +281,37 @@ function formatInventory(report: TenantQuotaReport): string[] {
 	];
 }
 
+function formatComparison(report: TenantQuotaReport): string[] {
+	if (!report.verifyLimits || !report.limits) return [];
+	const row = report.key ? report.rows[0] : undefined;
+	const comparison = row?.comparison;
+	const outcome =
+		comparison?.outcome === "agrees"
+			? "Comparison verified"
+			: comparison?.outcome === "conflict"
+				? "Comparison unverified · endpoints disagree"
+				: "Comparison unverified";
+	const withMaximum = row && row.category !== "apis";
+	const usage = withMaximum ? ` · maximum ${showNumber(comparison?.usageMaximum)}` : "";
+	const configured = withMaximum ? ` · maximum ${showNumber(comparison?.configuredMaximum)}` : "";
+	return [
+		outcome,
+		`Usage endpoint · ${endpointStatus(report.usage)}${usage}`,
+		`Limits endpoint · ${endpointStatus(report.limits)}${configured}`,
+	];
+}
+
 export function formatTenantQuotaDetails(report: TenantQuotaReport, includeScope = false): string {
 	const lines = [
 		...(includeScope
 			? [...formatTenantQuotaScope(report), ...formatCapacity(report), ...formatInventory(report), ""]
 			: []),
-		`Usage endpoint · ${endpointStatus(report.usage)}`,
-		...(report.limits ? [`Limits endpoint · ${endpointStatus(report.limits)}`] : []),
+		...(report.verifyLimits
+			? formatComparison(report)
+			: [
+					`Usage endpoint · ${endpointStatus(report.usage)}`,
+					...(report.limits ? [`Limits endpoint · ${endpointStatus(report.limits)}`] : []),
+				]),
 	];
 	for (const category of QUOTA_CATEGORIES) {
 		const rows = report.rows.filter(row => row.category === category);
@@ -229,7 +325,9 @@ export function formatTenantQuotaSummary(report: TenantQuotaReport): string {
 	if (report.key) {
 		const row = report.rows[0];
 		lines.push(...formatCapacity(report));
-		lines.push(row ? formatRow(row) : `${report.key} · quota counter unavailable`);
+		const unavailable = report.usage.status === 200 ? "quota counter unavailable" : "quota counter could not be read";
+		lines.push(row ? formatRow(row) : `${report.key} · ${unavailable}`);
+		lines.push(...formatComparison(report));
 	} else {
 		lines.push(
 			QUOTA_CATEGORIES.filter(category => !report.category || report.category === category)

@@ -138,25 +138,43 @@ def response(fixture: Fixture, body: Json) -> list[tuple[str, Json]]:
     name = next((name for name in tools if name not in used), None)
     if name and name not in available:
         fail("required production tool unavailable: " + name)
+    return message_events(
+        body["model"],
+        name=name,
+        arguments=tool_arguments(fixture, name) if name else None,
+        text=final_answer(fixture, messages) if not name else "",
+    )
+
+
+def message_events(
+    model: str,
+    *,
+    name: str | None = None,
+    arguments: Json | None = None,
+    text: str = "",
+) -> list[tuple[str, Json]]:
+    """Emit standard Anthropic SSE for one scripted assistant message."""
     if name:
-        args = tool_arguments(fixture, name)
         block = {
             "type": "tool_use",
             "id": "call_" + uuid.uuid4().hex,
             "name": name,
             "input": {},
         }
-        delta = {"type": "input_json_delta", "partial_json": json.dumps(args)}
+        delta = {
+            "type": "input_json_delta",
+            "partial_json": json.dumps(arguments or {}),
+        }
         stop = "tool_use"
     else:
         block = {"type": "text", "text": ""}
-        delta = {"type": "text_delta", "text": final_answer(fixture, messages)}
+        delta = {"type": "text_delta", "text": text}
         stop = "end_turn"
-    msg = {
+    msg: Json = {
         "id": "msg_" + uuid.uuid4().hex,
         "type": "message",
         "role": "assistant",
-        "model": body["model"],
+        "model": model,
         "content": [],
         "stop_reason": None,
         "stop_sequence": None,

@@ -31,6 +31,7 @@ import {
 	currentContextExecution,
 	runWithContextExecution,
 } from "../services/context-execution";
+import { admitTenantQuotaIntent } from "../services/tenant-quotas";
 import { sameTenantSessionBinding } from "../services/tenant-session-binding";
 import { resolveTenantWorkspacePath } from "../services/tenant-workspace";
 import type { ContextService } from "../services/xcsh-context";
@@ -5421,28 +5422,43 @@ export class AgentSession {
 
 			messages.push(message);
 
-			const tlsQuestion =
+			const quotaIntent =
+				message.role === "user" &&
+				this.#activeHumanQuestion &&
+				this.getActiveToolNames().includes("xcsh_tenant_quotas")
+					? admitTenantQuotaIntent(
+							captureContextExecution(this.settings),
+							this.sessionManager,
+							this.#activeHumanQuestion,
+						)
+					: undefined;
+			const humanQuestion =
 				!options?.toolChoice &&
 				!options?.responseMedia?.length &&
 				!options?.images?.length &&
 				!options?.serverTools?.length &&
 				!this.#toolChoiceQueue.inspect().length &&
 				this.#activeHumanQuestion &&
-				message.role === "user" &&
-				this.getActiveToolNames().includes("tls_audit")
+				message.role === "user"
 					? this.#activeHumanQuestion
 					: undefined;
-			const tlsDirective = `tls-audit-${phaseTurnId}`;
-			const branch = tlsQuestion && this.sessionManager.getBranch();
-			if (tlsQuestion && branch && requestsTlsAudit(tlsQuestion, branch)) {
-				const prepared = preparedTlsAuditArguments(tlsQuestion, branch);
-				this.#toolChoiceQueue.pushSequence([{ type: "function", name: "tls_audit" }, "none"], {
-					label: tlsDirective,
+			const directive = `prepared-tool-${phaseTurnId}`;
+			const quota =
+				humanQuestion && this.getActiveToolNames().includes("xcsh_tenant_quotas") ? quotaIntent : undefined;
+			const branch =
+				humanQuestion && this.getActiveToolNames().includes("tls_audit") && this.sessionManager.getBranch();
+			const prepared = quota
+				? { name: "xcsh_tenant_quotas", arguments: "query" in quota ? { ...quota.query } : {} }
+				: humanQuestion && branch && requestsTlsAudit(humanQuestion, branch)
+					? { name: "tls_audit", arguments: preparedTlsAuditArguments(humanQuestion, branch) }
+					: undefined;
+			if (prepared) {
+				this.#toolChoiceQueue.pushSequence([{ type: "function", name: prepared.name }, "none"], {
+					label: directive,
 					preparedCall: {
 						type: "toolCall",
 						id: `call_${crypto.randomUUID().replaceAll("-", "")}`,
-						name: "tls_audit",
-						arguments: prepared,
+						...prepared,
 					},
 				});
 			}
@@ -5469,7 +5485,7 @@ export class AgentSession {
 							: undefined,
 					),
 				)
-				.finally(() => this.#toolChoiceQueue.removeByLabel(tlsDirective));
+				.finally(() => this.#toolChoiceQueue.removeByLabel(directive));
 			if (!options?.skipPostPromptRecoveryWait) {
 				await this.#waitForPostPromptRecovery();
 			}
