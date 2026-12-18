@@ -53,6 +53,7 @@ export interface TlsAuditReport {
 	inventory?: InventoryAudit;
 	inventoryBatch?: InventoryProbeBatch;
 	inventoryScopeAsked?: boolean;
+	clientTelemetry?: { scope: "XC client traffic"; coverage: "unavailable"; reason: string };
 	configurationScope?: XcshRequestScope;
 	configurationRequests?: { path: string; status?: number }[];
 	upstreamTelemetry?: {

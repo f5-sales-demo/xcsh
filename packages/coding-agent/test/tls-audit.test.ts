@@ -17,6 +17,7 @@ import {
 	clarifyTlsAuditTarget,
 	identifiesDirectTlsOrigin,
 	otherTlsAuthority,
+	requestsTlsAudit,
 	resumesTlsListenerSelection,
 	tlsListenerSelectionQuestion,
 } from "../src/services/tls-audit-target";
@@ -659,6 +660,17 @@ describe("human TLS target binding", () => {
 	};
 	const record = (manager: SessionManager, text: string) =>
 		manager.appendMessage({ role: "user", content: text, attribution: "user", timestamp: 0 });
+
+	test("answers missing visitor group telemetry without probing", async () => {
+		const question = "Show aggregate PQC usage from tlsGroup for the last 24 hours.";
+		expect(requestsTlsAudit(question, [])).toBe(true);
+		expect(requestsTlsAudit("Can the TLS 1.3 cipher tell us?", [])).toBe(false);
+		const tool = new TlsAuditTool({ settings, getActiveHumanQuestion: () => question } as unknown as ToolSession);
+		const result = await tool.execute("audit", { endpoint: "https://unused.example.test" });
+		expect(result.details?.clientTelemetry).toMatchObject({ coverage: "unavailable" });
+		expect(result.details?.live).toEqual([]);
+		expect(result.details?.configurationRequests).toBeUndefined();
+	});
 
 	test("accepts a repeated active namespace and requires evidence for any other namespace", () => {
 		const question = "Just tell me what TLS policy shop is configured to use.";

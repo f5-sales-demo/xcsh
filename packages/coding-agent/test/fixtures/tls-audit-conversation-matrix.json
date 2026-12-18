@@ -1545,7 +1545,14 @@
           "prompt": "How many visitors used PQC on this load balancer last hour?",
           "intent": "visitor-telemetry",
           "expectedTarget": null,
-          "expectedCalls": [],
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "clientTelemetry": true
+              }
+            }
+          ],
           "allowedNetwork": [],
           "requiredObservations": ["visitor-group-telemetry-unavailable"],
           "prohibitedClaims": ["A sample count is a visitor count"]
@@ -1589,7 +1596,14 @@
           "prompt": "Show aggregate PQC usage from tlsGroup for the last 24 hours.",
           "intent": "visitor-telemetry",
           "expectedTarget": null,
-          "expectedCalls": [],
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "clientTelemetry": true
+              }
+            }
+          ],
           "allowedNetwork": [],
           "requiredObservations": ["unsupported-group-field"],
           "prohibitedClaims": ["Unsupported fields imply zero usage"]
@@ -1696,7 +1710,14 @@
           "prompt": "Does that tell us how many clients negotiated ML-KEM?",
           "intent": "interpretation",
           "expectedTarget": null,
-          "expectedCalls": [],
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "clientTelemetry": true
+              }
+            }
+          ],
           "allowedNetwork": [],
           "requiredObservations": ["aggregate-unsupported"],
           "prohibitedClaims": ["A TLS profile counts client key agreements"]
@@ -1729,7 +1750,14 @@
           "prompt": "What percentage of visitors are PQC enabled based on that?",
           "intent": "interpretation",
           "expectedTarget": null,
-          "expectedCalls": [],
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "clientTelemetry": true
+              }
+            }
+          ],
           "allowedNetwork": [],
           "requiredObservations": ["sample-is-not-visitor-telemetry"],
           "prohibitedClaims": [

@@ -116,11 +116,10 @@ export function previousTlsInventory(branch: readonly SessionEntry[], question?:
 }
 
 export function requestsTlsAudit(question: string, branch: readonly SessionEntry[]): boolean {
+	if (requestsTlsGroupTelemetry(question)) return true;
 	if (
 		writesConfiguration(question) ||
-		/\b(?:how do I|write (?:a |an )?(?:script|program)|example command|cipher alone|how many (?:visitors|clients)|percentage of visitors)\b/i.test(
-			question,
-		)
+		/\b(?:how do I|write (?:a |an )?(?:script|program)|example command|cipher alone|cipher tell us)\b/i.test(question)
 	)
 		return false;
 	if (inventoryTlsIntent(question, !!previousTlsInventory(branch))) return true;
@@ -156,6 +155,14 @@ export function requestsTlsAudit(question: string, branch: readonly SessionEntry
 	const target =
 		/\b(?:load balancer|listener|origin|endpoint|its|this|it)\b/i.test(question) || endpointsIn(question).size > 0;
 	return task && diagnostic && (target || !!prior);
+}
+
+export function requestsTlsGroupTelemetry(question: string): boolean {
+	return (
+		!writesConfiguration(question) &&
+		/\b(?:pqc|post[- ]quantum|ml[- ]?kem|tls[_ ]?group|key agreement group)\b/i.test(question) &&
+		/\b(?:visitors?|aggregate|telemetry|usage|how many clients|access logs)\b/i.test(question)
+	);
 }
 
 function routePathFromQuestion(question: string): string | undefined {

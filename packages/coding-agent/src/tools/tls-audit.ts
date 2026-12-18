@@ -31,6 +31,7 @@ import {
 	otherTlsAuthority,
 	previousTlsInventory,
 	priorTlsTarget,
+	requestsTlsGroupTelemetry,
 	resumesTlsListenerSelection,
 	tlsConfigurationOnly,
 	tlsListenerSelectionQuestion,
@@ -45,6 +46,12 @@ export const TLS_AUDIT_NAME = "tls_audit";
 export const TLS_AUDIT_TITLE = "TLS and PQC audit";
 const schema = Type.Object(
 	{
+		clientTelemetry: Type.Optional(
+			Type.Boolean({
+				description:
+					"Assess whether XC visitor telemetry can identify negotiated PQC groups. This does not send a probe.",
+			}),
+		),
 		inventory: Type.Optional(
 			Type.Union(
 				[
@@ -379,6 +386,17 @@ function auditSummaryText(report: TlsAuditReport): string {
 }
 
 export function tlsAuditView(report: TlsAuditReport, expanded: boolean, width = 0): PluginView {
+	if (report.clientTelemetry)
+		return {
+			sections: [
+				fields(
+					{ Coverage: report.clientTelemetry.coverage, Evidence: report.clientTelemetry.reason },
+					report.clientTelemetry.scope,
+					"divider",
+				),
+			],
+			hasHiddenDetails: false,
+		};
 	if (report.inventory)
 		return { sections: inventorySections(report, expanded), expandedEvidence: "provided", completeness: "provided" };
 	const summary = summarizeTlsAudit(report);
@@ -565,6 +583,20 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 		const execution = captureXcshToolExecution(this.session.settings);
 		const { environment } = execution;
 		const question = this.session.getActiveHumanQuestion?.()?.trim();
+		if (question ? requestsTlsGroupTelemetry(question) : args.clientTelemetry) {
+			const reason =
+				"The XC access-log and aggregation interfaces used by this audit do not expose a negotiated TLS group. A TLS 1.3 cipher does not identify that group. A controlled handshake can observe a selected listener but cannot measure visitor adoption.";
+			return {
+				content: [{ type: "text", text: reason }],
+				details: {
+					schemaVersion: 1,
+					clientTelemetry: { scope: "XC client traffic", coverage: "unavailable", reason },
+					live: [],
+					findings: [],
+					references: ["https://docs.f5.com/distributed-cloud/reference/access-logs-ref/"],
+				},
+			};
+		}
 		const branch = question ? (this.session.getSessionManager?.().getBranch() ?? []) : [];
 		const priorInventory = question ? previousTlsInventory(branch, question) : undefined;
 		const inventory = question ? inventoryTlsIntent(question, !!priorInventory) : args.inventory;
