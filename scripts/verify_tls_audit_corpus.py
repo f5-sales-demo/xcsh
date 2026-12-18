@@ -70,7 +70,8 @@ def _normalized(call: Json, namespace: str | None) -> Json:
     args = {
         key: value
         for key, value in call["arguments"].items()
-        if value is not None
+        if key != "_i"
+        and value is not None
         and value != ""
         and (key not in OPTIONAL_FLAGS or value is not False)
     }
@@ -82,6 +83,8 @@ def _normalized(call: Json, namespace: str | None) -> Json:
             args.pop("verifyListener", None)
         if "loadBalancer" in args:
             args.setdefault("namespace", namespace)
+        elif args.get("namespace") == namespace:
+            args.pop("namespace", None)
     if name == "xcsh_api" and isinstance(args.get("payload"), str):
         args["payload"] = json.loads(args["payload"])
     return {"name": name, "arguments": args}
