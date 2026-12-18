@@ -659,11 +659,11 @@ describe("installer receipt contract", () => {
 		);
 	});
 
-	it("qualifies published standalone installers on Linux, macOS, and Windows", () => {
+	it("qualifies published standalone installers on Linux x64 and ARM64, macOS, and Windows", () => {
 		const workflow = fs.readFileSync(new URL("../../../.github/workflows/ci.yml", import.meta.url), "utf8");
 		expect(workflow).toContain("verify-standalone-install:");
 		expect(workflow).toContain("needs: [toolchains, create-release, publish-npm]");
-		expect(workflow).toContain("os: [ubuntu-22.04, xcode-27, windows-latest]");
+		expect(workflow).toContain("os: [ubuntu-22.04, ubuntu-24.04-arm, xcode-27, windows-latest]");
 		expect(workflow).toContain('"$binary" self-update --force');
 		expect(workflow).toContain('"$binary" self-update --check --force');
 	});
