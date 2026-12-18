@@ -118,8 +118,8 @@ provider and gateway before enabling it.
 blocks consumed by completed code execution; usage and answer text can still
 show a completed search. xcsh sends the same tool choices on a paused turn,
 resends assistant blocks unchanged (including encrypted content), carries the
-container ID when supplied and allows at most three continuations within the
-original two-minute deadline. Completed sources survive a later error. A
+container ID when supplied, and continues within the original two-minute
+deadline. Completed sources survive a later error or deadline expiry. A
 `site:` operator stays literal on the registered Anthropic route, including
 when a native allowlist or blocklist is present. Anthropic `page_age` is labeled _last updated_.
 

@@ -21,7 +21,7 @@ import type {
 	SearchResponse,
 	SearchSource,
 } from "../../../web/search/types";
-import { SearchProviderError } from "../../../web/search/types";
+import { SearchProviderError, WEB_SEARCH_TIMEOUT_MS } from "../../../web/search/types";
 import type { HostedSearchContext } from "../context";
 import type { AnthropicResponseInclusion, AnthropicToolVersion } from "../params";
 import type { SearchParams } from "./base";
@@ -471,6 +471,7 @@ export async function searchAnthropic(params: AnthropicSearchParams): Promise<Se
 		dynamic_filtering: params.dynamic_filtering,
 		response_inclusion: params.response_inclusion,
 	};
+	const signal = params.signal ?? AbortSignal.timeout(WEB_SEARCH_TIMEOUT_MS);
 	const responses: AnthropicApiResponse[] = [];
 	let containerId: string | undefined;
 	let httpRequestId: string | undefined;
@@ -501,9 +502,10 @@ export async function searchAnthropic(params: AnthropicSearchParams): Promise<Se
 			return { provider: "anthropic", sources: [], model };
 		}
 	};
-	for (let continuation = 0; ; continuation++) {
+	for (;;) {
 		let response: AnthropicApiResponse;
 		try {
+			signal.throwIfAborted();
 			const result = await callSearch(
 				auth,
 				model,
@@ -513,7 +515,7 @@ export async function searchAnthropic(params: AnthropicSearchParams): Promise<Se
 				params.temperature,
 				toolConfig,
 				params.context,
-				params.signal,
+				signal,
 				messages,
 				containerId,
 			);
@@ -523,7 +525,7 @@ export async function searchAnthropic(params: AnthropicSearchParams): Promise<Se
 			const callerAbort =
 				error instanceof Error &&
 				error.name === "AbortError" &&
-				!(params.signal?.reason instanceof Error && params.signal.reason.name === "TimeoutError");
+				!(signal.reason instanceof Error && signal.reason.name === "TimeoutError");
 			if (responses.length && !callerAbort) {
 				const partial = partialResponse();
 				partial.httpRequestId =
@@ -561,13 +563,6 @@ export async function searchAnthropic(params: AnthropicSearchParams): Promise<Se
 			);
 		responses.push(response);
 		if (response.stop_reason !== "pause_turn") break;
-		if (continuation >= 3)
-			throw new SearchProviderError(
-				"anthropic",
-				"Anthropic search exceeded three pause_turn continuations.",
-				502,
-				partialResponse(),
-			);
 		messages.push({ role: "assistant", content: response.content });
 		containerId = response.container?.id ?? containerId;
 	}

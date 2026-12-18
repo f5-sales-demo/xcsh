@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { createThinkingConfig, type Model } from "@f5-sales-demo/pi-ai";
 import { hookFetch } from "@f5-sales-demo/pi-utils";
 import { runSearchQuery } from "../../src/web/search";
@@ -422,17 +422,76 @@ describe("hosted search transports", () => {
 		expect(result.details.response.usage?.searchRequests).toBe(0);
 		expect(result.details.response.searchQueries).toBeUndefined();
 	});
-	it("stops Anthropic pause continuation after three resumptions", async () => {
+	it("completes an Anthropic search after five pause turns", async () => {
+		const urls = Array.from({ length: 6 }, (_, index) => `https://bun.sh/docs/${index}`);
+		const parts = urls.map((url, index) => {
+			const id = `srv_pause_${index}`;
+			return [
+				{ ...useBlock, id },
+				{
+					...resultBlock,
+					tool_use_id: id,
+					content: [{ ...resultBlock.content[0], url }],
+				},
+			];
+		});
+		const requests: any[] = [];
+		const signals: (AbortSignal | null | undefined)[] = [];
+		using _hook = hookFetch((_url, init) => {
+			const index = requests.length;
+			requests.push(JSON.parse(String(init?.body)));
+			signals.push(init?.signal);
+			return Response.json(
+				anthropic(index === 5 ? [...parts[index], textBlock] : parts[index], {
+					stop_reason: index === 5 ? "end_turn" : "pause_turn",
+					container: { id: "container_test" },
+				}),
+			);
+		});
+		const result = await runSearchQuery(
+			{ query: "Bun", max_tokens: 512, max_uses: 6 },
+			undefined,
+			context("anthropic"),
+		);
+		expect(result.isError).not.toBe(true);
+		expect(result.details.response.usage?.searchRequests).toBe(6);
+		expect(result.details.response.sources.slice(0, urls.length).map(source => source.url)).toEqual(urls);
+		expect(result.details.response.citations?.[0]?.url).toBe("https://bun.sh");
+		expect(requests).toHaveLength(6);
+		expect(signals[0]).toBeInstanceOf(AbortSignal);
+		for (const [index, request] of requests.entries()) {
+			expect(request.max_tokens).toBe(512);
+			expect(request.tools).toEqual(requests[0].tools);
+			expect(request.tools[0].max_uses).toBe(6);
+			expect(signals[index]).toBe(signals[0]);
+			expect(request.messages.slice(1)).toEqual(
+				parts.slice(0, index).map(content => ({ role: "assistant", content })),
+			);
+			if (index > 0) expect(request.container).toBe("container_test");
+		}
+	});
+	it("stops at the shared search deadline and preserves completed Anthropic evidence", async () => {
+		const deadline = new AbortController();
+		const timeout = spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
 		let calls = 0;
 		using _hook = hookFetch(() => {
 			calls++;
-			return Response.json(anthropic([useBlock, resultBlock], { stop_reason: "pause_turn" }));
+			deadline.abort(new DOMException("fixture timeout", "TimeoutError"));
+			return Response.json(anthropic([useBlock, resultBlock], { stop_reason: "pause_turn" }), {
+				headers: { "request-id": "req_paused" },
+			});
 		});
-		const result = await runSearchQuery({ query: "Bun" }, undefined, context("anthropic"));
-		expect(result.isError).toBe(true);
-		expect(result.details.error).toContain("three pause_turn continuations");
-		expect(result.details.response.sources.length).toBeGreaterThan(0);
-		expect(calls).toBe(4);
+		try {
+			const result = await runSearchQuery({ query: "Bun" }, undefined, context("anthropic"));
+			expect(result.isError).toBe(true);
+			expect(result.details.error).toBe("Web search timed out.");
+			expect(result.details.status).toBe("partial");
+			expect(result.details.response.sources[0]?.url).toBe("https://bun.sh");
+			expect(result.details.response.httpRequestId).toBe("req_paused");
+			expect(calls).toBe(1);
+		} finally {
+			timeout.mockRestore();
+		}
 	});
 	it("preserves partial results and reports max_uses_exceeded without retry", async () => {
 		let requests = 0;
