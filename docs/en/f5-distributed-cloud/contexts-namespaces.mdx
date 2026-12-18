@@ -6,14 +6,28 @@ sidebar:
   label: "Contexts and namespaces"
 ---
 
-A context chooses the tenant endpoint and API credential. A namespace chooses the resource scope inside that tenant.
+A context chooses the saved operating endpoint and API credential. A tenant selection chooses the operating or managed scope for that profile. A namespace chooses the resource scope inside the active tenant.
 
 ## How do I prevent a scope mistake?
 
 Run `/context` to open the picker. Type to search by tenant, endpoint, or profile UUID. Use Up/Down and Page Up/Page Down to move, then Enter to select. The active context receives initial focus.
 
-Selection applies immediately to future turns.
-`Checking` means authentication is still running; `Connected` confirms it succeeded. A failed check retains the selection and offers recovery through context actions. Running work, retries and descendant jobs retain the context captured when their turn began. When a selection differs from running work, xcsh displays `Current work: A · Next turn: B`.
+A plain profile applies its operating tenant after verification. When a Delegated Access profile has managed
+tenants, xcsh opens the tenant picker. Type to search, use Next page and Previous page to browse, or choose
+Operating tenant. If discovery fails, choose Retry discovery or explicitly select Operating tenant. Escape
+returns to the profile picker. The current transcript stays available until the destination is verified and
+the session handoff succeeds.
+
+With a delegated profile applied, run `/tenant` to reopen the same picker from either scope. Use
+`/tenant --operating` to return to its operating tenant. A typed route must match one managed tenant.
+Type `/tenant` followed by a space, then use Tab to choose a live route completion. The inserted
+`ROUTE@TENANT_ID` binds the choice to its immutable ID. If the route has changed or been reassigned,
+select it again.
+
+Switching tenant settles active work and saves the outgoing session. xcsh resumes the destination's newest
+usable, unarchived transcript and namespace for this launch project and saved profile, or starts a dedicated
+session when no matching transcript exists. `/resume` chooses a particular conversation within the current
+workspace. Selecting the current verified scope through `/tenant` keeps its viewport and session.
 
 Use Ctrl+O for details, validation, editing, deletion, and environment actions.
 Customize this binding as `app.context.actions` in keybindings. Escape returns one level; at the root it closes the picker.
@@ -21,7 +35,8 @@ Customize this binding as `app.context.actions` in keybindings. Escape returns o
 
 Type `/context` followed by a space and press Tab to see subcommands and profiles. Completing a profile inserts
 `activate SELECTOR`. To see the same profiles, type `/context activate` followed by a space and press Tab.
-Use `/context activate -` to return to the previous selection. File operations use the selected tenant workspace.
+Use an Earlier session row or `/context activate -` to verify and return directly to a remembered scope.
+File operations use the selected tenant workspace.
 
 Use a tenant name or operating HTTPS origin when it matches a single profile. When several profiles have the same tenant name,
 the picker shows the endpoint and a distinguishing UUID prefix. Use a full UUID or the exact `tenant@UUID` selector from
@@ -35,7 +50,8 @@ managed tenants. If discovery fails, retry or edit the credentials. An empty inv
 Delegated Access creates a standalone connection.
 
 Press Enter on the API key to connect. After validation and discovery succeed, xcsh saves the
-connection and applies the operating tenant. Press Escape before saving to cancel the setup.
+connection and opens the tenant picker if managed tenants are available. Press Escape before saving to cancel
+the setup.
 Use the connection's Environment action to manage optional console credentials.
 
 Run `/context edit SELECTOR` or select Edit in the context actions. Leave the API key empty to retain

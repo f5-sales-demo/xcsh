@@ -66,7 +66,7 @@ describe("slash command discovery", () => {
 
 	it("reserves retired names and keeps case-insensitive built-in precedence", () => {
 		const builtins = getBuiltinSlashCommandDiscoveryCandidates();
-		expect(builtins).toHaveLength(58);
+		expect(builtins).toHaveLength(59);
 		const resolved = resolveSlashCommandDiscovery([
 			...builtins,
 			candidate("MODEL", "execution", "extension", "project"),
@@ -74,7 +74,7 @@ describe("slash command discovery", () => {
 			candidate("models", "execution", "extension", "project"),
 			candidate("plugin", "prompt expansion", "template", "project"),
 		]);
-		expect(resolved).toHaveLength(58);
+		expect(resolved).toHaveLength(59);
 		const model = resolved.find(command => command.name === "model") as SlashCommandDiscoveryCandidate;
 		expect(model.discovery).toMatchObject({
 			scope: "native",
@@ -82,9 +82,9 @@ describe("slash command discovery", () => {
 		});
 	});
 
-	it("completes nested marketplace actions from the canonical registry", () => {
+	it("completes nested marketplace actions from the canonical registry", async () => {
 		const plugins = getBuiltinSlashCommandDiscoveryCandidates().find(command => command.name === "plugins");
-		expect(plugins?.getArgumentCompletions?.("marketplace ")?.map(item => item.value)).toEqual(
+		expect((await plugins?.getArgumentCompletions?.("marketplace "))?.map(item => item.value)).toEqual(
 			["add", "remove", "update", "enable", "disable", "list"].map(action => `marketplace ${action} `),
 		);
 		expect(plugins?.getArgumentCompletions?.("marketplace rm")).toBeNull();

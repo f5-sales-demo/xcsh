@@ -69,6 +69,7 @@ import { InputController } from "./controllers/input-controller";
 import { applyModelSelection, prepareModelSelection } from "./controllers/model-selection";
 import { SelectorController } from "./controllers/selector-controller";
 import { SSHCommandController } from "./controllers/ssh-command-controller";
+import { TenantSelectionController } from "./controllers/tenant-selection-controller";
 import { OAuthManualInputManager } from "./oauth-manual-input";
 import { SessionObserverRegistry } from "./session-observer-registry";
 import { createSessionTeardown, type SessionTeardown } from "./session-teardown";
@@ -282,7 +283,7 @@ export class InteractiveMode implements InteractiveModeContext {
 
 		this.hideThinkingBlock = settings.get("hideThinkingBlock");
 
-		const builtinCommands = getBuiltinSlashCommandDiscoveryCandidates();
+		const builtinCommands = getBuiltinSlashCommandDiscoveryCandidates(TenantSelectionController.for(this));
 		const builtinCommandNames = new Set(builtinCommands.map(c => c.name));
 		const extensionCommands: SlashCommandDiscoveryCandidate[] = (
 			this.session.extensionRunner?.getRegisteredCommandEntries(builtinCommandNames) ?? []
@@ -369,6 +370,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#cleanupUnsubscribe = postmortem.register("session-teardown", () => this.#signalTeardown!());
 
 		this.#setSlashCommandState(this.session.slashCommands, this.sessionManager.getCwd());
+		TenantSelectionController.for(this).refreshAvailability();
 		profileMark("init: slash command state ready");
 
 		const startupQuiet = settings.get("startup.quiet");
@@ -558,6 +560,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			validateInteractiveStartupContext(service, undefined, () => this.session.isDisposing),
 		);
 		this.updateEditorTopBorder();
+		TenantSelectionController.for(this).refreshAvailability();
 		await this.session.refreshBaseSystemPrompt();
 		if (!restored) await this.openStartupContextPicker();
 	}
@@ -1088,6 +1091,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	stop(): void {
+		TenantSelectionController.for(this).dispose();
 		this.#stopRemoteBridge?.();
 		this.#stopRemoteBridge = undefined;
 		if (this.loadingAnimation) {

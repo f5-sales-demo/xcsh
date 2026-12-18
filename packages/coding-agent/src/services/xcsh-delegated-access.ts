@@ -162,8 +162,10 @@ export async function findManagedTenantById(
 	apiUrl: string,
 	apiToken: string,
 	tenantId: string,
+	cancellation?: AbortSignal,
 ): Promise<DelegatedTenant | undefined> {
-	const signal = AbortSignal.timeout(15000);
+	const timeout = AbortSignal.timeout(15000);
+	const signal = cancellation ? AbortSignal.any([cancellation, timeout]) : timeout;
 	const seen = new Set<string>();
 	let cursor: string | undefined;
 	do {

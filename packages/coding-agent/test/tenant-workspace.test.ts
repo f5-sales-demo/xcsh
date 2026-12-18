@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -135,6 +135,24 @@ test("scoped journals cannot cross tenant bindings or be forked without selectin
 				expect(JSON.stringify(resumed.getEntries())).not.toContain("tenant-b-history");
 			} finally {
 				await resumed.close();
+			}
+			const otherProject = path.join(path.dirname(project), "other-project");
+			fs.mkdirSync(otherProject);
+			const otherProfile = "818d9e61-5814-4d5d-8dd3-d300963042fa";
+			for (const otherBinding of [
+				createTenantSessionBinding(project, otherProfile, origin, first),
+				createTenantSessionBinding(otherProject, connection, origin, first),
+				createTenantSessionBinding(project, connection, "https://other-operator.example.test", first),
+			]) {
+				const other = prepareTenantWorkspace(otherBinding, { agentDir, delegated: true, label: first.routeName });
+				const otherJournal = await SessionManager.forTenantWorkspace(other);
+				try {
+					expect(otherJournal.getSessionId()).not.toBe(journalA.getSessionId());
+					expect(otherJournal.buildSessionContext().activeContextNamespace).toBeUndefined();
+					await expect(otherJournal.setSessionFile(fileA)).rejects.toThrow("outside the active tenant workspace");
+				} finally {
+					await otherJournal.close();
+				}
 			}
 			expect(await journalA.listTenantWorkspaceSessions()).toEqual([{ path: fileA, name: journalA.getSessionId() }]);
 			const archiveDir = path.join(fileA.slice(0, -6));
@@ -275,6 +293,16 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 			expect(next.sessionManager.getContextBinding()).toEqual(b.binding);
 			expect(svc.getStatus().activeContextBinding).toEqual(a.binding);
 			try {
+				const flush = spyOn(journal, "flush").mockRejectedValueOnce(new Error("fixture journal unavailable"));
+				try {
+					await expect(agent.transitionTenantWorkspace(async () => next.commit())).rejects.toThrow(
+						"fixture journal unavailable",
+					);
+					expect(svc.getStatus().activeContextBinding).toEqual(a.binding);
+					expect(agent.sessionManager.getSessionId()).toBe(journal.getSessionId());
+				} finally {
+					flush.mockRestore();
+				}
 				await agent.transitionTenantWorkspace(async () => next.commit());
 			} finally {
 				await next.sessionManager.close();

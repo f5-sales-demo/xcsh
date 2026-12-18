@@ -26,9 +26,15 @@ export class ManagedTenantPicker extends Container {
 		private readonly done: (scope?: XcTenantScope) => void,
 		private readonly requestRender: () => void,
 		private readonly rows: () => number,
+		initialPage: ManagedTenantPage,
 	) {
 		super();
-		void this.#load();
+		this.#page = initialPage;
+	}
+
+	dispose(): void {
+		this.#closed = true;
+		this.#pending?.abort();
 	}
 
 	async #load(): Promise<void> {
@@ -51,13 +57,12 @@ export class ManagedTenantPicker extends Container {
 	}
 
 	#select(scope?: XcTenantScope): void {
-		this.#closed = true;
-		this.#pending?.abort();
+		this.dispose();
 		this.done(scope);
 	}
 
 	#options(): { label: string; select: () => void }[] {
-		const options = [{ label: "Use operating tenant", select: () => this.#select({ kind: "operating" }) }];
+		const options = [{ label: "Operating tenant", select: () => this.#select({ kind: "operating" }) }];
 		const page = this.#page;
 		if (page?.kind === "available") {
 			for (const tenant of page.tenants) {

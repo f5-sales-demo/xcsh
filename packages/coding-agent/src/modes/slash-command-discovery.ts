@@ -52,6 +52,7 @@ export function resolveSlashCommandDiscovery(candidates: readonly SlashCommandDi
 		// Preserve provenance and collision data for diagnostics without placing
 		// it in every ordinary suggestion row.
 		discovery: { ...candidate.discovery, shadowed },
+		...(candidate.isAvailable ? { isAvailable: candidate.isAvailable } : {}),
 		...(candidate.getArgumentCompletions ? { getArgumentCompletions: candidate.getArgumentCompletions } : {}),
 		...(candidate.getInlineHint ? { getInlineHint: candidate.getInlineHint } : {}),
 	}));
