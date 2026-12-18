@@ -285,7 +285,7 @@ for attempt in $(seq 1 "$max_attempts"); do
 done
 
 verify_current_install fresh
-if [[ "$homebrew_layout" == app ]]; then
+if [[ "$homebrew_layout" == app && "${XCSH_RELEASE_HAS_PYTHON_SMOKE:-true}" != false ]]; then
   python_smoke_dir=$(mktemp -d)
   (
     trap 'rm -rf "$python_smoke_dir"' EXIT
