@@ -92,7 +92,6 @@ class ProfileState:
     original_pointer: bytes | None = None
     start: int = 0
     network_start: int = 0
-    provider_start: int = 0
 
 
 @dataclass
@@ -113,6 +112,7 @@ class RunEvidence:
     )
     evaluations: list[tuple[list[Json], list[Json], Json]] = field(default_factory=list)
     selection_start: int = 0
+    provider_start: int = 0
 
 
 class ScenarioRun:
@@ -447,7 +447,7 @@ class ScenarioRun:
         """Prompt one fresh installed acceptance scenario."""
         self.state.start = len(messages_in(self.state.profile))
         self.state.network_start = len(self.fixture.events.requests)
-        self.state.provider_start = len(self.fixture.events.provider)
+        self.evidence.provider_start = len(self.fixture.events.provider)
         prompt = WORKSPACE_PROMPT if self.fixture.workspace_active else PROMPT
         if self.scenario.startswith("search-"):
             pattern = (
@@ -605,15 +605,18 @@ class ScenarioRun:
             for r in requests
         ]
         if self.scenario == "admitted-context":
-            resource_requests = [
-                r for r in requests if "/http_loadbalancers" in r["path"]
+            admissions = [
+                (request["context"], request["credentialMatches"], request["path"])
+                for request in requests
+                if "/http_loadbalancers" in request["path"]
             ]
+            expected_admission = (
+                "context-a",
+                True,
+                API_PATH.replace("{namespace}", "example-old"),
+            )
             if (
-                len(resource_requests) != 1
-                or resource_requests[0]["context"] != "context-a"
-                or not resource_requests[0]["credentialMatches"]
-                or resource_requests[0]["path"]
-                != API_PATH.replace("{namespace}", "example-old")
+                admissions != [expected_admission]
                 or not messages
                 or messages[-1].get("stopReason") != "aborted"
             ):
@@ -689,7 +692,7 @@ class ScenarioRun:
         """Prove the configured provider actually received the restricted workspace surface."""
         if not expected.get("workspace"):
             return
-        provider_calls = self.fixture.events.provider[self.state.provider_start :]
+        provider_calls = self.fixture.events.provider[self.evidence.provider_start :]
         if self.options.backend == "deterministic":
             if not provider_calls or any(
                 {tool["name"] for tool in call.get("tools", [])} != {"xcsh_api"}
