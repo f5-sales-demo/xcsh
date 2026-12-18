@@ -22,7 +22,7 @@ Telemetry uses the requested namespace in `/api/data/namespaces/{namespace}/` an
 Report returned records, bucket counts, `total_hits`, missing fields, and failed calls separately.
 **List**: `{"items": […], "errors": []}` with names, namespaces and UIDs.
 **Single resource**: `{"metadata": {…}, "system_metadata": {…}, "spec": {…}}`.
-**Mutation**: Documented configuration writes with a named GET include readback in the same call. Report the verified outcome. If the API accepts a write but verification is inconclusive or finds a mismatch, inspect current state before attempting another mutation.
+**Mutation**: For configuration writes with a documented named GET, the same call checks the target before writing and verifies settings or absence afterward. Use the tool's preflight and readback evidence when reporting the outcome. An already-absent delete skips the write. If a write is accepted and readback is inconclusive, inspect current state before attempting another mutation.
 **Error**: `{"code": <int>, "message": "…"}` includes details.
 LB conversion: PUT with `onImmutableSelectionChange: "recreate"`, no extra approval. HTTPS is `https_auto_cert`. Explain downtime and UID/VIP changes. Resume with the same `replacementId` and corrected payload. Never DELETE again or restore. Require `replacement_complete` for success.
 

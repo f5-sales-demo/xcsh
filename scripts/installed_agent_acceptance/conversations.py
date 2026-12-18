@@ -272,7 +272,11 @@ class ConversationFixture(Fixture):
         """Model resource absence, delayed visibility, and authorization failure."""
         if key not in self.resources:
             return 404, {"error": "Synthetic object absent"}
-        if self.case.fault == "deny-readback" and not self.recovery:
+        if (
+            self.case.fault == "deny-readback"
+            and self.turn is self.case.turns[0]
+            and not self.recovery
+        ):
             return 403, {"error": "Readback denied"}
         if key in self.pending_readbacks:
             self.pending_readbacks.remove(key)

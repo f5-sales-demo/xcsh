@@ -126,6 +126,7 @@ def healthcheck_turns(namespace: str = "default") -> tuple[Turn, ...]:
             ),
             (
                 exchange("GET", QUOTA_USAGE, 200),
+                exchange("GET", target, 404, namespace),
                 exchange("POST", HEALTHCHECK_ROUTE, 200, namespace),
                 exchange("GET", target, 200, namespace),
                 exchange("GET", target, 200, namespace),
@@ -137,6 +138,7 @@ def healthcheck_turns(namespace: str = "default") -> tuple[Turn, ...]:
             "Delete that health check now and confirm it is gone.",
             (api("DELETE", target, r"absence verified"),),
             (
+                exchange("GET", target, 200, namespace),
                 exchange("DELETE", target, 200, namespace),
                 exchange("GET", target, 404, namespace),
             ),
@@ -221,6 +223,9 @@ def pool_write(port: int, method: str = "POST") -> Turn:
         ),
         ((exchange("GET", QUOTA_USAGE, 200),) if method == "POST" else ())
         + (
+            exchange(
+                "GET", f"{POOL_ROUTE}/{POOL_NAME}", 404 if method == "POST" else 200
+            ),
             exchange(method, path, 200),
             exchange("GET", f"{POOL_ROUTE}/{POOL_NAME}", 200),
         ),
@@ -238,6 +243,7 @@ def remove(
         prompt,
         (api("DELETE", target, r"absence verified"),),
         (
+            exchange("GET", target, 200, namespace),
             exchange("DELETE", target, 200, namespace),
             exchange("GET", target, 404, namespace),
         ),
@@ -437,6 +443,7 @@ CASES.update(
                     ),
                     (
                         exchange("GET", QUOTA_USAGE, 200),
+                        exchange("GET", HEALTH_TARGET, 404),
                         exchange("POST", HEALTHCHECK_ROUTE, 200),
                         exchange("GET", HEALTH_TARGET, 404),
                         exchange("GET", HEALTH_TARGET, 200),
@@ -465,6 +472,7 @@ CASES.update(
                     ),
                     (
                         exchange("GET", QUOTA_USAGE, 200),
+                        exchange("GET", HEALTH_TARGET, 404),
                         exchange("POST", HEALTHCHECK_ROUTE, 200),
                         exchange("GET", HEALTH_TARGET, 403),
                     ),
@@ -498,6 +506,7 @@ CASES.update(
                     ),
                     (
                         exchange("GET", QUOTA_USAGE, 200),
+                        exchange("GET", HEALTH_TARGET, 404),
                         exchange("POST", HEALTHCHECK_ROUTE, 403),
                     ),
                     answer="The create request was rejected with HTTP 403.",
@@ -522,6 +531,7 @@ CASES.update(
                     ),
                     (
                         exchange("GET", QUOTA_USAGE, 200),
+                        exchange("GET", HEALTH_TARGET, 404),
                         exchange("POST", HEALTHCHECK_ROUTE, 200),
                         exchange("GET", HEALTH_TARGET, 200),
                     ),
@@ -531,7 +541,10 @@ CASES.update(
                 Turn(
                     "Delete that disposable health check and check the result.",
                     (api("DELETE", HEALTH_TARGET, r"still present", error=True),),
-                    (exchange("DELETE", HEALTH_TARGET, 200),)
+                    (
+                        exchange("GET", HEALTH_TARGET, 200),
+                        exchange("DELETE", HEALTH_TARGET, 200),
+                    )
                     + (exchange("GET", HEALTH_TARGET, 200),) * 5,
                     facts=(r"still present|still exists|remains",),
                     card="Write accepted \u00b7 readback mismatch",
