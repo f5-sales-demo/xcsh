@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import * as os from "node:os";
 import * as path from "node:path";
-import { getXCSHActiveContextPath, getXCSHConfigDir, getXCSHContextPath, getXCSHContextsDir } from "../src/dirs";
+import { getXCSHConfigDir, getXCSHContextPath, getXCSHContextsDir, getXCSHDefaultContextPath } from "../src/dirs";
 
 describe("XCSH XDG path helpers", () => {
 	const originalXdgConfig = process.env.XDG_CONFIG_HOME;
@@ -25,6 +25,10 @@ describe("XCSH XDG path helpers", () => {
 			process.env.XDG_CONFIG_HOME = "/custom/config";
 			expect(getXCSHConfigDir()).toBe("/custom/config/xcsh");
 		});
+		it("ignores relative XDG_CONFIG_HOME so a project cannot relocate the store", () => {
+			process.env.XDG_CONFIG_HOME = "project-config";
+			expect(getXCSHConfigDir()).toBe(path.join(os.homedir(), ".config", "xcsh"));
+		});
 	});
 
 	describe("getXCSHContextsDir", () => {
@@ -35,11 +39,11 @@ describe("XCSH XDG path helpers", () => {
 		});
 	});
 
-	describe("getXCSHActiveContextPath", () => {
-		it("returns config dir + /active_context", () => {
+	describe("getXCSHDefaultContextPath", () => {
+		it("returns config dir + /default_context.json", () => {
 			delete process.env.XDG_CONFIG_HOME;
-			const expected = path.join(os.homedir(), ".config", "xcsh", "active_context");
-			expect(getXCSHActiveContextPath()).toBe(expected);
+			const expected = path.join(os.homedir(), ".config", "xcsh", "default_context.json");
+			expect(getXCSHDefaultContextPath()).toBe(expected);
 		});
 	});
 

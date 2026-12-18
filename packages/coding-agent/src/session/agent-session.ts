@@ -117,7 +117,7 @@ import {
 	resolveModelRoleValue,
 } from "../config/model-resolver";
 import { expandPromptTemplate, type PromptTemplate } from "../config/prompt-templates";
-import { Settings, type SkillsSettings } from "../config/settings";
+import type { Settings, SkillsSettings } from "../config/settings";
 import { type ContextProfile, ContextProfileCollector } from "../context/profile";
 import { normalizeDiff, normalizeToLF, ParseError, previewPatch, stripBom } from "../edit";
 import { type BashResult, executeBash as executeBashCommand } from "../exec/bash-executor";
@@ -381,6 +381,7 @@ export interface AgentSessionConfig {
 	agent: Agent;
 	sessionManager: SessionManager;
 	settings: Settings;
+	contextService?: ContextService;
 	/** Async background jobs launched by tools */
 	asyncJobManager?: AsyncJobManager;
 	/** Models to cycle through with Ctrl+P (from --models flag) */
@@ -637,6 +638,7 @@ export class AgentSession {
 	readonly agent: Agent;
 	readonly sessionManager: SessionManager;
 	readonly settings: Settings;
+	readonly contextService?: ContextService;
 	#powerAssertion: PowerAssertion | undefined;
 
 	readonly configWarnings: string[] = [];
@@ -842,6 +844,7 @@ export class AgentSession {
 		this.agent = config.agent;
 		this.sessionManager = config.sessionManager;
 		this.settings = config.settings;
+		this.contextService = config.contextService;
 		this.#startPowerAssertion();
 		this.#asyncJobManager = config.asyncJobManager;
 		this.#pythonKernelOwnerId = config.pythonKernelOwnerId ?? `agent-session:${Snowflake.next()}`;
@@ -4247,7 +4250,12 @@ export class AgentSession {
 		const workspace = this.sessionManager.tenantWorkspace;
 		if (!workspace) return;
 		const { ContextService } = await import("../services/xcsh-context");
-		if (!sameTenantSessionBinding(workspace.binding, ContextService.instance.getStatus().activeContextBinding)) {
+		if (
+			!sameTenantSessionBinding(
+				workspace.binding,
+				(this.contextService ?? ContextService.instance).getStatus().activeContextBinding,
+			)
+		) {
 			throw new Error("The selected XC context does not own this tenant session.");
 		}
 	}
@@ -4660,17 +4668,15 @@ export class AgentSession {
 				conversation.endCarryover();
 				answer = admission.message;
 			} else {
-				if (Settings.instance !== this.settings)
-					throw new Error("Select the active xcsh session context before asking.");
 				const { ContextService } = await import("../services/xcsh-context");
-				const context = await ContextService.getOrInit(undefined, this.sessionManager.getCwd());
+				const context = this.contextService ?? (await ContextService.getOrInit());
 				if (admission.kind === "live") {
 					const scope = aiAssistantScopeKey(context.getStatus());
 					const changed = new AbortController();
 					const onChange = () => {
 						if (!matchesAIAssistantScope(context, scope)) changed.abort();
 					};
-					ContextService.onContextChange(onChange);
+					context.onContextChange(onChange);
 					try {
 						const result = await this.#resolveLiveAIAssistant(
 							context,
@@ -4682,7 +4688,7 @@ export class AgentSession {
 						answer = result.answer;
 						failed = result.failed;
 					} finally {
-						ContextService.offContextChange(onChange);
+						context.offContextChange(onChange);
 					}
 				} else {
 					const result = await conversation.ask(context, admission, signal, trace.requests);
@@ -9091,7 +9097,7 @@ export class AgentSession {
 				const workspace = this.sessionManager.tenantWorkspace;
 				if (workspace) {
 					const { ContextService } = await import("../services/xcsh-context");
-					const service = ContextService.instance;
+					const service = this.contextService ?? ContextService.instance;
 					if (!sameTenantSessionBinding(workspace.binding, service.getStatus().activeContextBinding)) {
 						throw new Error("The selected XC context does not own this tenant session.");
 					}

@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { Snowflake } from "@f5-sales-demo/pi-utils";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { ContextService, type XCSHContext } from "../src/services/xcsh-context";
-import { fixtureContextId, writeContextFixture as writeContext } from "./context-fixture";
+import { fixtureContextId, writeContextFixture as writeContext, writeDefaultContextFixture } from "./context-fixture";
 
 const INTEGRATION_TEST_CONTEXT: XCSHContext = {
 	name: "production",
@@ -22,9 +22,7 @@ const INTEGRATION_TEST_CONTEXT_STAGING: XCSHContext = {
 };
 
 function writeActiveContext(configDir: string, name: string): void {
-	fs.writeFileSync(path.join(configDir, "active_context"), name.includes("/") ? name : fixtureContextId(name), {
-		mode: 0o644,
-	});
+	writeDefaultContextFixture(configDir, name.includes("/") ? name : fixtureContextId(name));
 }
 
 describe("ContextService API client integration", () => {
@@ -78,14 +76,14 @@ describe("ContextService API client integration", () => {
 		}
 	});
 
-	it("creates API client on loadActive", async () => {
+	it("creates API client on activateSavedSelection", async () => {
 		writeContext(xcshContextsDir, INTEGRATION_TEST_CONTEXT);
 		writeActiveContext(xcshConfigDir, INTEGRATION_TEST_CONTEXT.name);
 
 		const service = ContextService.init(xcshConfigDir);
 		expect(service.getApiClient()).toBeNull();
 
-		await service.loadActive();
+		await service.activateSavedSelection();
 		const client = service.getApiClient();
 		expect(client).not.toBeNull();
 	});
@@ -96,9 +94,9 @@ describe("ContextService API client integration", () => {
 		writeActiveContext(xcshConfigDir, INTEGRATION_TEST_CONTEXT.name);
 
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 
-		await service.activate({ name: fixtureContextId("staging"), source: "global" });
+		await service.activate({ name: fixtureContextId("staging") });
 		const client = service.getApiClient();
 		expect(client).not.toBeNull();
 	});
@@ -110,7 +108,7 @@ describe("ContextService API client integration", () => {
 		process.env.XCSH_API_TOKEN = "env-override-token";
 
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 
 		let capturedAuthHeader = "";
 		const originalFetch = globalThis.fetch;
@@ -138,8 +136,8 @@ describe("ContextService API client integration", () => {
 		process.env.XCSH_API_TOKEN = "env-override-token";
 
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
-		await service.activate({ name: fixtureContextId("staging"), source: "global" });
+		await service.activateSavedSelection();
+		await service.activate({ name: fixtureContextId("staging") });
 
 		let capturedAuthHeader = "";
 		const originalFetch = globalThis.fetch;
@@ -164,7 +162,7 @@ describe("ContextService API client integration", () => {
 		writeActiveContext(xcshConfigDir, INTEGRATION_TEST_CONTEXT.name);
 
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 		expect(service.getApiClient()).not.toBeNull();
 
 		ContextService._resetForTest();

@@ -6,6 +6,7 @@
  */
 import * as path from "node:path";
 import { getXCSHConfigDir, t } from "@f5-sales-demo/pi-utils";
+import { CliUsageError } from "@f5-sales-demo/pi-utils/cli";
 import chalk from "chalk";
 import { Settings } from "../config/settings";
 import { formatChunkedRead, resolveAnchorStyle } from "../edit/modes/chunk";
@@ -20,6 +21,7 @@ import { ReadTool } from "../tools/read";
 export interface ReadCommandArgs {
 	path: string;
 	sel?: string;
+	context?: string;
 }
 
 function createCliReadSession(cwd: string, settings: Settings): ToolSession {
@@ -39,15 +41,18 @@ function createCliReadSession(cwd: string, settings: Settings): ToolSession {
 export async function runReadCommand(cmd: ReadCommandArgs): Promise<void> {
 	const cwd = process.cwd();
 	const parsedUrlTarget = parseReadUrlTarget(cmd.path, cmd.sel);
-	if (parsedUrlTarget || cmd.path.startsWith("xcsh://")) {
+	const location = parsedUrlTarget?.path ?? cmd.path;
+	const internal = /^xcsh:\/\//i.test(location) ? parseInternalUrl(location) : undefined;
+	const isInventory =
+		internal?.hostname === "api-catalog" &&
+		/^\/namespace-inventory\/?$/.test(internal.rawPathname ?? internal.pathname);
+	if (cmd.context !== undefined && !isInventory)
+		throw new CliUsageError("--context applies to XC namespace inventory reads.");
+	if (parsedUrlTarget || internal) {
 		const settings = await Settings.init({ cwd });
-		const location = parsedUrlTarget?.path ?? cmd.path;
-		if (/^xcsh:\/\//i.test(location)) {
-			const url = parseInternalUrl(location);
-			if (url.hostname === "api-catalog" && /^\/namespace-inventory\/?$/.test(url.rawPathname ?? url.pathname)) {
-				const { ContextService } = await import("../services/xcsh-context");
-				await ContextService.init(getXCSHConfigDir()).activateSavedSelection(cwd);
-			}
+		if (isInventory) {
+			const { ContextService } = await import("../services/xcsh-context");
+			await ContextService.init(getXCSHConfigDir()).activateSavedSelection(cwd, cmd.context);
 		}
 		const tool = new ReadTool(createCliReadSession(cwd, settings));
 		const result = await tool.execute("cli-read", { path: cmd.path, sel: cmd.sel });

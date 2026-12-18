@@ -13,13 +13,14 @@ import { CreateQuotaPreflight, quotaReadSignal, SingleAttemptTransport } from "@
 import { kindResolver } from "../resource-management/index";
 import {
 	captureContextExecution,
+	currentContextExecution,
 	executionEnvironmentValue,
-	resolveContextExecution,
 } from "../services/context-execution";
 import { assertDelegatedRequest } from "../services/xcsh-delegated-access";
 
 export interface ResourceCliArgs {
 	operation: ResourceOperation;
+	context?: string;
 	filenames?: string[];
 	kind?: string;
 	name?: string;
@@ -68,13 +69,13 @@ export async function runResourceCli(args: ResourceCliArgs): Promise<void> {
 
 	try {
 		const requiresApi = args.operation !== "validate";
-		let snapshot = resolveContextExecution();
+		let snapshot = currentContextExecution();
 		if (requiresApi && !snapshot) {
 			const { Settings } = await import("../config/settings");
 			const { ContextService } = await import("../services/xcsh-context");
 			const cwd = getProjectDir();
 			const settings = await Settings.init({ cwd, inMemory: true });
-			await ContextService.init(getXCSHConfigDir()).activateSavedSelection(cwd);
+			await ContextService.init(getXCSHConfigDir()).activateSavedSelection(cwd, args.context);
 			snapshot = captureContextExecution(settings);
 		}
 		const env = resolveResourceEnvironment(snapshot?.environment);

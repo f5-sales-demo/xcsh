@@ -5,7 +5,7 @@ import * as path from "node:path";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "context-cli-"));
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
-async function invoke(args: string[], input = "", preload?: string) {
+async function invoke(args: string[], input = "", preload?: string, cwd = root) {
 	const child = Bun.spawn(
 		[
 			process.execPath,
@@ -15,7 +15,7 @@ async function invoke(args: string[], input = "", preload?: string) {
 			...args,
 		],
 		{
-			cwd: root,
+			cwd,
 			env: { ...process.env, XDG_CONFIG_HOME: root, XCSH_API_URL: "", XCSH_API_TOKEN: "" },
 			stdin: "pipe",
 			stdout: "pipe",
@@ -148,33 +148,32 @@ it("sets, validates and removes a dedicated SCIM token through the CLI", async (
 	expect((await invoke(["scim", "scim-demo", "validate"], "", mock)).code).toBe(1);
 }, 20_000);
 
-it("saves a delegated connection and links the operating selector", async () => {
-	const mock = path.join(root, "managed-fixture.ts");
-	fs.writeFileSync(
-		mock,
-		`globalThis.fetch = async url => {
-			const { pathname } = new URL(url);
-			if (pathname.endsWith("/managed_tenants_by_user"))
-				return Response.json({ access_config: [{ name: "example-immutable-id", link: { name: "managed-demo" } }] });
-			if (pathname === "/api/web/namespaces") return Response.json({ items: [] });
-			return new Response(null, { status: 403 });
-		};`,
-	);
-	const created = await invoke(["create", "https://operating.example.test", "--token-stdin"], "synthetic-token", mock);
-	expect(created.code).toBe(0);
-	const connection = JSON.parse(created.stdout);
-	expect(connection.selector).toBe(`operating@${connection.target.name}`);
-	const linked = await invoke(["link", connection.selector]);
-	expect(linked.code).toBe(0);
-	const link = JSON.parse(linked.stdout);
-	expect(link.target.source).toBe("local");
-	expect(link.target.name).not.toBe(connection.target.name);
-	expect((await invoke(["show", "operating"])).stderr).toContain("Ambiguous");
-	const result = await invoke(["show", "operating", "--source", "local", "--json"]);
-	expect(result.code).toBe(0);
-	const details = JSON.parse(result.stdout).context;
-	expect(details.delegatedAccess).toBe(true);
-	expect(details).not.toHaveProperty("defaultNamespace");
-	expect(details).not.toHaveProperty("delegatedTenant");
-	expect((await invoke(["show", "operating:managed-demo:default"])).code).toBe(1);
+it("serializes two CLI writers and exposes the shared default from another project", async () => {
+	const makeBundle = (id: string) =>
+		JSON.stringify({
+			version: 2,
+			tokensMasked: false,
+			contexts: [
+				{ id, kind: "connection", version: 4, apiUrl: "https://race.example.test", apiToken: "synthetic-race-key" },
+			],
+		});
+	const ids = ["5489cbe5-6831-4225-92e2-fb9cdf643aff", "2909dfea-5d98-4ec2-b217-eed545db15cf"];
+	const results = await Promise.all(ids.map(id => invoke(["import", "-", "--json"], makeBundle(id))));
+	expect(results.map(result => result.code).sort()).toEqual([0, 1]);
+	expect(results.find(result => result.code === 1)?.stderr).toContain("Duplicate credentials");
+	const selected = ids[results.findIndex(result => result.code === 0)];
+	expect((await invoke(["default", selected])).code).toBe(0);
+	const project = path.join(root, "another-project");
+	fs.mkdirSync(project);
+	const listed = await invoke(["list", "--json"], "", undefined, project);
+	expect(
+		JSON.parse(listed.stdout).filter((profile: { selector?: string }) => profile.selector?.startsWith("race@")),
+	).toHaveLength(1);
+	expect(listed.stdout).not.toContain('"source"');
+	const shown = await invoke(["default", "--json"], "", undefined, project);
+	expect(JSON.parse(shown.stdout)).toEqual({
+		default: { id: selected, selector: `race@${selected}`, origin: "https://race.example.test" },
+	});
+	expect((await invoke(["default", "--clear"])).code).toBe(0);
+	expect(JSON.parse((await invoke(["default", "--json"])).stdout)).toEqual({ default: null });
 }, 20_000);

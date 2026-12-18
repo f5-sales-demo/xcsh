@@ -7,29 +7,38 @@ import { getThemeByName, setThemeInstance } from "../src/modes/theme/theme";
 const originalKeys = getKeybindings();
 afterEach(() => setKeybindings(originalKeys));
 beforeAll(async () => setThemeInstance((await getThemeByName("xcsh-dark"))!));
-const choices = ["local", "global"].map(source => ({
-	target: { name: "demo", source: source as "local" | "global" },
-	context: {
-		name: "demo",
-		apiUrl: `https://${source}.example.test`,
-		apiToken: "synthetic-private",
-		defaultNamespace: source,
-	},
-}));
+const choices = ["alpha", "beta"].map((tenant, index) => {
+	const name = `1000000${index}-0000-4000-8000-000000000001`;
+	return {
+		target: { name },
+		context: {
+			name,
+			apiUrl: `https://${tenant}.example.test`,
+			apiToken: "synthetic-private",
+			defaultNamespace: "default",
+		},
+	};
+});
+const [alpha, beta] = choices;
+const resultFor = (choice: typeof alpha, action: "activate" | "actions") => ({
+	target: choice.target,
+	origin: choice.context.apiUrl,
+	action,
+});
 describe("context picker", () => {
-	it("Enter selects the active source and never shows secrets", () => {
+	it("Enter selects the active profile and never shows secrets", () => {
 		let result: unknown;
-		const picker = new ContextPicker(choices, { name: "demo", source: "global" }, value => {
+		const picker = new ContextPicker(choices, beta.target, value => {
 			result = value;
 		});
 		const frame = Bun.stripANSI(picker.render(100).join("\n"));
 		expect(frame).not.toContain("synthetic-private");
-		expect(frame.match(/https:\/\/global\.example\.test/g)).toHaveLength(1);
-		expect(frame).not.toContain("namespace global");
-		expect(frame).toContain("global · Global · active");
-		expect(frame).not.toContain("@demo");
+		expect(frame.match(/https:\/\/beta\.example\.test/g)).toHaveLength(1);
+		expect(frame).not.toContain("namespace beta");
+		expect(frame).toContain("beta · active");
+		expect(frame).not.toMatch(/Project|Global/);
 		picker.handleInput("\r");
-		expect(result).toEqual({ target: { name: "demo", source: "global" }, action: "activate" });
+		expect(result).toEqual(resultFor(beta, "activate"));
 	});
 	it("selects a remembered managed tenant by its distinct identity", () => {
 		const [choice] = choices;
@@ -47,35 +56,35 @@ describe("context picker", () => {
 			scope.tenantId,
 		);
 		const frame = Bun.stripANSI(picker.render(100).join("\n"));
-		expect(frame).toContain("managed · local · Project · active");
-		expect(frame).not.toContain("│  local · Project · active");
+		expect(frame).toContain("managed · alpha · active");
+		expect(frame).not.toContain("│  alpha · active");
 		picker.handleInput("\r");
-		expect(result).toEqual({ target: choice.target, action: "activate", scope });
+		expect(result).toEqual({ ...resultFor(choice, "activate"), scope });
 	});
 
-	it("marks the historical source without moving the current focus", () => {
+	it("marks the historical profile without moving the current focus", () => {
 		let result: unknown;
 		const picker = new ContextPicker(choices, null, value => {
 			result = value;
 		});
 		const before = picker.state;
-		picker.setSuggestedTarget({ name: "demo", source: "global" });
+		picker.setSuggestedTarget(beta.target);
 		const output = Bun.stripANSI(picker.render(120).join("\n"));
-		expect(output).toContain("global · Global · From an earlier session");
-		expect(output).not.toContain("local · Project · From an earlier session");
+		expect(output).toContain("beta · From an earlier session");
+		expect(output).not.toContain("alpha · From an earlier session");
 		expect(picker.state).toEqual(before);
 		picker.handleInput("\r");
-		expect(result).toEqual({ target: { name: "demo", source: "local" }, action: "activate" });
+		expect(result).toEqual(resultFor(alpha, "activate"));
 	});
 	it("filters endpoint, retains identity across refresh, and opens actions", () => {
 		let result: unknown;
 		const picker = new ContextPicker(choices, null, value => {
 			result = value;
 		});
-		picker.handleInput("global");
+		picker.handleInput("beta");
 		picker.refresh([...choices].reverse());
 		picker.handleInput("\x0f");
-		expect(result).toEqual({ target: { name: "demo", source: "global" }, action: "actions" });
+		expect(result).toEqual(resultFor(beta, "actions"));
 	});
 	it.each([
 		[60, 20],
@@ -100,13 +109,9 @@ describe("context picker", () => {
 	});
 	it("empty results offer creation and clearing; unavailable targets cannot activate", () => {
 		let result: unknown;
-		const picker = new ContextPicker(
-			[{ target: { name: "bad", source: "global" }, error: "Upgrade required" }],
-			null,
-			value => {
-				result = value;
-			},
-		);
+		const picker = new ContextPicker([{ target: { name: "bad" }, error: "Upgrade required" }], null, value => {
+			result = value;
+		});
 		picker.handleInput("\r");
 		expect(result).toBeUndefined();
 		expect(Bun.stripANSI(picker.render(80).join("\n"))).toContain("Upgrade required");
@@ -117,10 +122,10 @@ describe("context picker", () => {
 	});
 });
 
-it("restores filtered source identity when returning from actions", () => {
+it("restores filtered profile identity when returning from actions", () => {
 	let result: unknown;
 	const picker = new ContextPicker(choices, null, () => {});
-	picker.handleInput("global");
+	picker.handleInput("beta");
 	const state = picker.state;
 	const reopened = new ContextPicker(
 		choices,
@@ -132,7 +137,7 @@ it("restores filtered source identity when returning from actions", () => {
 		state,
 	);
 	reopened.handleInput("\r");
-	expect(result).toEqual({ target: { name: "demo", source: "global" }, action: "activate" });
+	expect(result).toEqual(resultFor(beta, "activate"));
 });
 
 it("honors custom actions and navigation and renders both themes at each viewport", async () => {
@@ -144,7 +149,7 @@ it("honors custom actions and navigation and renders both themes at each viewpor
 	});
 	picker.handleInput("\x0a");
 	picker.handleInput("\x18");
-	expect(result).toEqual({ target: { name: "demo", source: "global" }, action: "actions" });
+	expect(result).toEqual(resultFor(beta, "actions"));
 	for (const name of ["xcsh-dark", "xcsh-light"]) {
 		setThemeInstance((await getThemeByName(name))!);
 		for (const [width, height] of [

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from http import HTTPStatus
@@ -11,7 +12,6 @@ from .common import (
     API_PATH,
     CONTEXT_A,
     CONTEXT_IDS,
-    PROJECT_CONTEXT_ID,
     Json,
     fail,
     write_json,
@@ -91,8 +91,8 @@ def bang_command(terminal: Terminal, command: str, expected_output: str) -> None
     terminal.bang_obligations.append((command, expected_output))
 
 
-def save_contexts(contexts: pathlib.Path, cwd: pathlib.Path, fixture: Fixture) -> None:
-    """Seed synthetic saved contexts and the automatic scenario's project link."""
+def save_contexts(contexts: pathlib.Path, fixture: Fixture) -> None:
+    """Seed synthetic v4 saved profiles."""
     for name in (
         ("context-a",)
         if fixture.scenario == "automatic-startup"
@@ -100,24 +100,35 @@ def save_contexts(contexts: pathlib.Path, cwd: pathlib.Path, fixture: Fixture) -
     ):
         values: Json = {
             "id": CONTEXT_IDS[name],
-            "version": 3,
+            "version": 4,
+            "kind": "connection",
             "apiUrl": fixture.urls[name],
             "apiToken": fixture.state.tokens[name],
-            "defaultNamespace": "example-old" if name == "context-a" else "example-b",
         }
         if name == "context-a":
             values["env"] = {"XCSH_REGION": "region-a"}
         if fixture.scenario == "missing-token" and name == "context-b":
             values.pop("apiToken")
         write_json(contexts / (CONTEXT_IDS[name] + ".json"), values)
-    if fixture.scenario == "automatic-startup":
-        local_contexts = cwd / ".xcsh/contexts"
-        local_contexts.mkdir(parents=True, mode=0o700)
-        write_json(
-            local_contexts / (PROJECT_CONTEXT_ID + ".json"),
-            {"id": PROJECT_CONTEXT_ID, "profileId": CONTEXT_IDS["context-a"]},
-        )
-        (local_contexts / "active_context").write_text(PROJECT_CONTEXT_ID)
+
+
+def remember_context(
+    agent: pathlib.Path, cwd: pathlib.Path, profile_id: str, origin: str
+) -> None:
+    """Seed the per-project recent profile used by interactive startup."""
+    project_id = hashlib.sha256(str(cwd.resolve()).encode()).hexdigest()
+    recent = agent / "sessions/.tenant-workspaces"
+    recent.mkdir(parents=True, mode=0o700)
+    write_json(
+        recent / f"project-{project_id}.json",
+        [
+            {
+                "target": {"name": profile_id},
+                "origin": origin,
+                "scope": {"kind": "operating"},
+            }
+        ],
+    )
 
 
 def make_profile(
@@ -151,13 +162,20 @@ def make_profile(
         },
     )
     contexts = profile / "xdg-config/xcsh/contexts"
-    save_contexts(contexts, cwd, fixture)
-    pointer = contexts.parent / "active_context"
+    save_contexts(contexts, fixture)
+    pointer = contexts.parent / "default_context.json"
     if (
         not fixture.scenario.startswith("environment")
         and fixture.scenario != "no-context"
     ):
-        pointer.write_text(CONTEXT_IDS["context-a"])
+        write_json(
+            pointer,
+            {"id": CONTEXT_IDS["context-a"], "origin": fixture.urls["context-a"]},
+        )
+    if fixture.scenario == "automatic-startup":
+        remember_context(
+            agent, cwd, CONTEXT_IDS["context-a"], fixture.urls["context-a"]
+        )
     env = {
         "PATH": str(profile / "bin") + ":" + os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": str(profile),
@@ -325,9 +343,7 @@ def expected_for(scenario: str, fixture: Fixture) -> Json:
         "tools": ["xcsh_context", "bash", "grep" if search else "xcsh_api"],
         "namespace": namespace,
         "context": context,
-        "profileId": PROJECT_CONTEXT_ID
-        if scenario == "automatic-startup"
-        else CONTEXT_IDS.get(context or ""),
+        "profileId": CONTEXT_IDS.get(context or ""),
         "status": status,
         "markers": []
         if search or status != HTTPStatus.OK or scenario == "empty"

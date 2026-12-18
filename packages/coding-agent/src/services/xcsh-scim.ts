@@ -70,7 +70,15 @@ export function scimBinding(file: string, origin: string): ScimBinding | undefin
 		if (!stats.isFile()) return;
 		const fileKey = hash(fs.realpathSync(file));
 		const revision = hash(
-			[fileKey, origin, stats.dev, stats.ino, stats.birthtimeNs, stats.mtimeNs, stats.ctimeNs].join("\n"),
+			[
+				fileKey,
+				origin,
+				stats.dev,
+				stats.ino,
+				stats.birthtimeNs,
+				stats.mtimeNs,
+				hash(fs.readFileSync(file, "utf8")),
+			].join("\n"),
 		);
 		return { fileKey, revision, origin };
 	} catch {

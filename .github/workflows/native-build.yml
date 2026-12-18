@@ -33,7 +33,7 @@ jobs:
       ${{ inputs.runner_label != 'xcsh-imac-x64' ||
           (github.repository == 'f5-sales-demo/xcsh' &&
            inputs.platform == 'darwin' && inputs.arch == 'x64' &&
-           (inputs.variants == 'baseline' || inputs.variants == 'modern') &&
+           (inputs.variants == 'baseline' || inputs.variants == 'modern' || inputs.variants == 'baseline modern') &&
            (github.event_name == 'workflow_dispatch' ||
             (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')))) }}
     runs-on: >-
@@ -82,7 +82,11 @@ jobs:
       - name: Set up hosted selected Zig
         if: runner.environment != 'self-hosted' || runner.os != 'Linux'
         uses: $/.github/actions/setup-zig
+      - name: Restore locked macOS Cargo dependencies
+        if: runner.os == 'macOS'
+        uses: $/.github/actions/macos-cargo-dependencies
       - name: Restore exact Rust cache
+        if: runner.os != 'macOS'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -150,11 +154,30 @@ jobs:
         if: inputs.platform == 'win32'
         run: cargo test --manifest-path crates/brush-core-vendored/Cargo.toml --lib containment::tests::file_identity
       - name: Upload native addon(s)
+        if: inputs.variants != 'baseline modern'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pi-natives-${{ inputs.platform }}-${{ inputs.arch }}${{ inputs.variants && format('-{0}', inputs.variants) || '' }}
           path: packages/natives/native/pi_natives.${{ inputs.platform }}-${{ inputs.arch }}*.node
           if-no-files-found: error
+      # The build verifies both files before either upload. A rerun of this
+      # job may find one or both names from an earlier attempt of this run.
+      - name: Upload verified Intel baseline native
+        if: inputs.variants == 'baseline modern'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pi-natives-darwin-x64-baseline
+          path: packages/natives/native/pi_natives.darwin-x64-baseline.node
+          if-no-files-found: error
+          overwrite: true
+      - name: Upload verified Intel modern native
+        if: inputs.variants == 'baseline modern'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pi-natives-darwin-x64-modern
+          path: packages/natives/native/pi_natives.darwin-x64-modern.node
+          if-no-files-found: error
+          overwrite: true
       - name: Release task-owned toolchain installations
         if: always()
         shell: bash

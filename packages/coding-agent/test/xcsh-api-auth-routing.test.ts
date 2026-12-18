@@ -11,7 +11,7 @@ const whoami = "/api/web/custom/namespaces/system/whoami";
 const users = "/api/scim/namespaces/system/v2/Users";
 const standardToken = "synthetic-user-api-token";
 const scimToken = "synthetic-dedicated-bearer";
-const target = { name: fixtureContextId("fixture"), source: "global" } as const;
+const target = { name: fixtureContextId("fixture") } as const;
 const originalFetch = globalThis.fetch;
 let dir: string;
 let service: ContextService;
@@ -131,7 +131,7 @@ it("rejects conflicting WhoAmI namespaces before sending single calls or batches
 });
 
 it("routes an admitted SCIM read independently and redacts echoed credentials", async () => {
-	await service.manageScim(target, "set", dir, scimToken);
+	await service.manageScim(target, "set", scimToken);
 	const snapshot = captureContextExecution(Settings.instance);
 	const result = await runWithContextExecution(snapshot, () =>
 		tool.execute("scim", { method: "GET", path: users, auth: "scim", contextName: target.name }),
@@ -146,15 +146,15 @@ it("routes an admitted SCIM read independently and redacts echoed credentials", 
 	const credential = join(dir, "scim-credentials", entry!);
 	expect(statSync(credential).mode & 0o777).toBe(0o600);
 	expect(statSync(join(dir, "scim-credentials")).mode & 0o777).toBe(0o700);
-	expect(readFileSync(service.targetPath(target, dir), "utf8")).not.toContain(scimToken);
+	expect(readFileSync(service.targetPath(target), "utf8")).not.toContain(scimToken);
 });
 
 it("discards validation bodies and handles SCIM rotation, failures, redirects and removal", async () => {
-	await service.manageScim(target, "set", dir, scimToken);
-	expect(await service.manageScim(target, "validate", dir)).toEqual({ status: "connected", httpStatus: 200 });
+	await service.manageScim(target, "set", scimToken);
+	expect(await service.manageScim(target, "validate")).toEqual({ status: "connected", httpStatus: 200 });
 	expect(requests.at(-1)?.path).toBe(`${users}?count=1`);
 	expectedScimToken = "synthetic-rotated-bearer";
-	await service.manageScim(target, "set", dir, expectedScimToken);
+	await service.manageScim(target, "set", expectedScimToken);
 	for (const [status, guidance] of [
 		[401, "SCIM authentication failed"],
 		[403, "SCIM access was denied"],
@@ -169,13 +169,13 @@ it("discards validation bodies and handles SCIM rotation, failures, redirects an
 		expect(JSON.stringify(result)).not.toContain("elsewhere.example.test");
 		expect(requests.at(-1)?.authorization).toBe(`Bearer ${expectedScimToken}`);
 	}
-	await service.manageScim(target, "remove", dir);
+	await service.manageScim(target, "remove");
 	expect((await tool.execute("removed", { method: "GET", path: users, auth: "scim" })).isError).toBe(true);
 	expect(requests).toHaveLength(4);
 });
 
 it("rejects invalid SCIM requests, including standard auth and another context, before network I/O", async () => {
-	await service.manageScim(target, "set", dir, scimToken);
+	await service.manageScim(target, "set", scimToken);
 	for (const query of [
 		{ method: "GET", path: users },
 		{ method: "GET", paths: [users] },
@@ -192,44 +192,21 @@ it("rejects invalid SCIM requests, including standard auth and another context, 
 	expect(requests).toEqual([]);
 });
 
-it("uses the resolved pointer binding and rejects an admitted pointer after it is retargeted", async () => {
-	await service.manageScim(target, "set", dir, scimToken);
-	const pointer = { name: fixtureContextId("project"), source: "local" } as const;
-	await service.writePointer(pointer, { id: pointer.name, profileId: target.name }, null, dir);
-	await service.activate(pointer, undefined, dir);
-	expect((await tool.execute("pointer", { method: "GET", path: users, auth: "scim" })).details?.status).toBe(200);
-
-	const other = { ...target, name: fixtureContextId("other") };
-	await saveContextFixture(service, {
-		name: other.name,
-		apiUrl: origin,
-		apiToken: standardToken,
-		defaultNamespace: "example-namespace",
-	});
-	await service.manageScim(other, "set", dir, scimToken);
-	const oldPointer = readFileSync(service.targetPath(pointer, dir), "utf8");
-	await service.writePointer(pointer, { id: pointer.name, profileId: other.name }, oldPointer, dir);
-	const result = await tool.execute("retargeted", { method: "GET", path: users, auth: "scim" });
-	expect(result.isError).toBe(true);
-	expect(requests).toHaveLength(1);
-});
-
 it("invalidates bindings on replacement, origin changes and deletion", async () => {
-	await service.manageScim(target, "set", dir, scimToken);
-	const file = service.targetPath(target, dir);
-	const context = service.resolveTarget(target, dir);
-	const validate = () => service.manageScim(target, "validate", dir);
+	await service.manageScim(target, "set", scimToken);
+	const file = service.targetPath(target);
+	const context = service.resolveTarget(target);
+	const validate = () => service.manageScim(target, "validate");
 	await service.saveTarget(
 		target,
-		{ ...context, apiUrl: "https://other.example.test" },
+		{ ...context, apiUrl: "https://other.example.test", apiToken: "replacement-key" },
 		readFileSync(file, "utf8"),
-		dir,
 	);
 	await expect(validate()).rejects.toThrow("No SCIM credential");
-	await service.saveTarget(target, context, readFileSync(file, "utf8"), dir);
+	await service.saveTarget(target, context, readFileSync(file, "utf8"));
 	await expect(validate()).rejects.toThrow("No SCIM credential");
-	await service.manageScim(target, "set", dir, scimToken);
-	await service.manageScim(target, "set", dir, scimToken);
+	await service.manageScim(target, "set", scimToken);
+	await service.manageScim(target, "set", scimToken);
 	await service.deleteContext(target.name);
 	await saveContextFixture(service, context);
 	await expect(validate()).rejects.toThrow("No SCIM credential");

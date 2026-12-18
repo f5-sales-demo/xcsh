@@ -41,7 +41,7 @@ import { reviewClipboardAction } from "../modes/utils/clipboard-action";
 import { personProfileService } from "../person-profile/service";
 import { resolveRemoteThreadId } from "../remote-control/thread-identity";
 import { createContextEnv } from "../services/context-env";
-import { ContextService, contextSelectionCommands, profileLocation } from "../services/xcsh-context";
+import { ContextService, contextSelectionCommands } from "../services/xcsh-context";
 import { handleFastCommand } from "./fast-command";
 import {
 	parseMarketplaceInstallArgs,
@@ -325,17 +325,17 @@ const shutdownHandler = async (
 	}
 };
 
-function savedContextCompletions(prefix: string, cwd?: string, globalOnly = false): AutocompleteItem[] {
+function savedContextCompletions(prefix: string): AutocompleteItem[] {
 	const lower = prefix.toLowerCase();
-	const listing = tryGetContextService()?.inspectChoices(cwd, globalOnly ? ["global"] : undefined);
+	const listing = tryGetContextService()?.inspectChoices();
 	if (!listing) return [];
-	return contextSelectionCommands(listing).flatMap(({ scope, value, exactValue, context, target, needsId }) => {
+	return contextSelectionCommands(listing).flatMap(({ scope, value, exactValue, context, idPrefix, needsId }) => {
 		if (![value, exactValue].some(candidate => candidate.toLowerCase().startsWith(lower))) return [];
 		return [
 			{
 				value: prefix.includes("@") ? exactValue : value,
 				label: scope,
-				description: `${profileLocation(target.source)} · ${context.apiUrl}${needsId ? ` · ${context.name.slice(0, 8)}` : ""}`,
+				description: `${context.apiUrl}${needsId ? ` · ${idPrefix}` : ""}`,
 			},
 		];
 	});
@@ -357,23 +357,23 @@ const CONTEXT_SUBCOMMANDS: SubcommandDef[] = [
 	{
 		name: "edit",
 		description: "Edit saved fields with masked credential replacement",
-		usage: "[selector] [--source local|global]",
+		usage: "[selector]",
 	},
 	{ name: "list", description: t("commands.context.sub.list.description") },
 	{
 		name: "activate",
 		description: t("commands.context.sub.activate.description"),
-		usage: "<selector> [--source local|global]",
+		usage: "<selector>",
 	},
 	{
 		name: "validate",
 		description: t("commands.context.sub.validate.description"),
-		usage: "[selector] [--source local|global]",
+		usage: "[selector]",
 	},
 	{
 		name: "show",
 		description: t("commands.context.sub.show.description"),
-		usage: "[selector] [--source local|global]",
+		usage: "[selector]",
 	},
 	{ name: "status", description: t("commands.context.sub.status.description") },
 	{
@@ -383,7 +383,7 @@ const CONTEXT_SUBCOMMANDS: SubcommandDef[] = [
 	{
 		name: "delete",
 		description: t("commands.context.sub.delete.description"),
-		usage: "<selector> [--source local|global] --confirm",
+		usage: "<selector> --confirm",
 	},
 	{
 		name: "export",
@@ -414,7 +414,7 @@ const CONTEXT_SUBCOMMANDS: SubcommandDef[] = [
 
 			if (typedPositionalCount === 0)
 				items.push(
-					...savedContextCompletions(completingToken, undefined, true).map(item => ({
+					...savedContextCompletions(completingToken).map(item => ({
 						...item,
 						value: `${head}${item.value}`,
 					})),
@@ -445,12 +445,6 @@ const CONTEXT_SUBCOMMANDS: SubcommandDef[] = [
 		// their shell.
 	},
 
-	{
-		name: "link",
-		description: "Link a project to a saved global context",
-		usage: "<global-selector>",
-	},
-	{ name: "unlink", description: "Remove the project's local context link" },
 	{
 		name: "env",
 		description: t("commands.context.sub.env.description"),
@@ -2139,7 +2133,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 				return;
 			}
 			if (args === "details") {
-				const service = await ContextService.getOrInit(undefined, ctx.sessionManager.getCwd());
+				const service = await ContextService.getOrInit();
 				conversation.syncContext(service.getStatus());
 				const result = conversation.lastResult;
 				if (result) await showPanel("F5 XC AI Assistant details", formatAIAssistantResult(result, true));
@@ -2630,37 +2624,20 @@ export async function executeBuiltinSlashCommand(
 	return remaining ?? true;
 }
 
-function completeContextSelectorFlags(tail: string, allowConfirm: boolean): AutocompleteItem[] | null {
-	const tokens = tail.split(/\s+/);
-	const partial = tokens.pop() ?? "";
-	const previous = tokens.at(-1);
-	const head = tokens.join(" ");
-	if (previous === "--source") {
-		return ["local", "global"]
-			.filter(source => source.startsWith(partial))
-			.map(source => ({
-				value: `${head} ${source}`,
-				label: source,
-				description: source === "local" ? "Project context" : "Global context",
-			}));
-	}
-	const options = [
-		{ value: "--source", label: "--source", description: "Choose a storage source" },
-		...(allowConfirm ? [{ value: "--confirm", label: "--confirm", description: "Review deletion" }] : []),
-	];
-	return options
-		.filter(item => !tokens.includes(item.value) && item.value.startsWith(partial))
-		.map(item => ({ ...item, value: `${head} ${item.value}${item.value === "--source" ? " " : ""}` }));
+function completeContextDeleteConfirm(tail: string): AutocompleteItem[] | null {
+	const [selector, partial, ...extra] = tail.split(/\s+/);
+	return !extra.length && "--confirm".startsWith(partial ?? "")
+		? [{ value: `${selector} --confirm`, label: "--confirm", description: "Review deletion" }]
+		: null;
 }
 
-/** Complete saved selectors in the project that opened the session. */
-export function completeContextArguments(argumentPrefix: string, cwd?: string): AutocompleteItem[] | null {
+export function completeContextArguments(argumentPrefix: string): AutocompleteItem[] | null {
 	const prefix = argumentPrefix.trimStart();
 	const firstSpace = prefix.search(/\s/);
 	if (firstSpace === -1) {
 		const items = [
 			...(completeSubcommands(CONTEXT_SUBCOMMANDS, prefix) ?? []),
-			...savedContextCompletions(prefix, cwd).map(item => ({ ...item, value: `activate ${item.value}` })),
+			...savedContextCompletions(prefix).map(item => ({ ...item, value: `activate ${item.value}` })),
 		];
 		return items.length ? items : null;
 	}
@@ -2669,11 +2646,11 @@ export function completeContextArguments(argumentPrefix: string, cwd?: string): 
 	const sub = CONTEXT_SUBCOMMANDS.find(value => value.name === name);
 	if (!sub) return null;
 	let items: AutocompleteItem[] | null;
-	if (["activate", "show", "edit", "delete", "link", "validate"].includes(name)) {
+	if (["activate", "show", "edit", "delete", "validate"].includes(name)) {
 		if (/\s/.test(tail)) {
-			items = name === "link" ? null : completeContextSelectorFlags(tail, name === "delete");
+			items = name === "delete" ? completeContextDeleteConfirm(tail) : null;
 		} else {
-			items = savedContextCompletions(tail, cwd, name === "link");
+			items = savedContextCompletions(tail);
 			if (name === "activate" && "-".startsWith(tail) && tryGetContextService()?.previousContextName)
 				items.push({ value: "-", label: "-", description: "Switch to the previous context" });
 		}
