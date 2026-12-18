@@ -36,7 +36,7 @@ def percentile(
 
 
 def bootstrap(
-    pairs: list[tuple[str, float]], rng: random.Random
+    pairs: list[tuple[str, float]], rng: random.Random, *, mean: bool = False
 ) -> list[float | None] | None:
     """Resample paired differences by whole conversation."""
     by_case = collections.defaultdict(list)
@@ -46,9 +46,10 @@ def bootstrap(
     if not groups:
         return None
     samples = []
+    center = statistics.fmean if mean else statistics.median
     for _ in range(3000):
         draws = rng.choices(groups, k=len(groups))
-        samples.append(statistics.median(value for group in draws for value in group))
+        samples.append(center(value for group in draws for value in group))
     return [percentile(samples, 0.025), percentile(samples, 0.975)]
 
 
@@ -148,6 +149,100 @@ def rubric(
     return quality
 
 
+def attribution(rows: list[JSON]) -> JSON:
+    """Summarize the recorded timing and usage fields with their coverage."""
+    rounds = [event for row in rows for event in row.get("rounds", [])]
+    summaries = {
+        "routing_ms": [
+            event["duration"]
+            for row in rows
+            for event in row.get("routing", [])
+            if "duration" in event
+        ],
+        "provider_ttft_ms": [
+            event["ttft"] for event in rounds if event.get("ttft") is not None
+        ],
+        "tool_ms": [row["tool_ms"] for row in rows if "tool_ms" in row],
+        "progress_event_ms": [
+            row["progress_event_ms"]
+            for row in rows
+            if row.get("progress_event_ms") is not None
+        ],
+        "visible_progress_ms": [
+            row["visible_progress_ms"]
+            for row in rows
+            if row.get("visible_progress_ms") is not None
+        ],
+    }
+    return {
+        "timings": {
+            name: {
+                "samples": len(values),
+                "median": statistics.median(values) if values else None,
+            }
+            for name, values in summaries.items()
+        },
+        "measured_turns": sum("rounds" in row for row in rows),
+        "provider_rounds": len(rounds),
+        "cache_usage": {
+            side: {
+                "rounds": sum(event.get(side) is not None for event in rounds),
+                "tokens": sum(event.get(side) or 0 for event in rounds),
+            }
+            for side in ("cacheRead", "cacheWrite")
+        },
+    }
+
+
+def split_timing(
+    pairs: PAIRS, rng: random.Random, miss_penalty: int | None = None
+) -> JSON:
+    """Summarize first turns and follow-ups separately using the same pairing."""
+    return {
+        "overall": timing(pairs, rng, miss_penalty),
+        "first_turn": timing(
+            [(a, b) for a, b in pairs if a["turn"] == 1], rng, miss_penalty
+        ),
+        "follow_ups": timing(
+            [(a, b) for a, b in pairs if a["turn"] > 1], rng, miss_penalty
+        ),
+    }
+
+
+def complex_rubric(
+    pairs: PAIRS, quality: dict[str | None, tuple[int, bool]], rng: random.Random
+) -> JSON:
+    """Summarize eligible complex follow-ups and bootstrap their paired rubric gain."""
+    eligible = [(a, b) for a, b in pairs if a["complex"] and a["turn"] > 1]
+    scored = [
+        (a["case"], quality[a.get("blind_id")][0], quality[b.get("blind_id")][0])
+        for a, b in eligible
+        if a.get("blind_id") in quality and b.get("blind_id") in quality
+    ]
+    denominator = len(DIMENSIONS) * len(scored)
+    return {
+        "expected_pairs": len(eligible),
+        "scored_pairs": len(scored),
+        "points_per_arm": denominator,
+        "baseline_points": sum(a for _, a, _ in scored),
+        "candidate_points": sum(b for _, _, b in scored),
+        "gain": sum(b - a for _, a, b in scored) / denominator if denominator else None,
+        "gain_95_percent_ci": bootstrap(
+            [(case, (b - a) / len(DIMENSIONS)) for case, a, b in scored], rng, mean=True
+        ),
+    }
+
+
+def latency_passes(results: JSON) -> bool:
+    """Require the specified median improvement and no p90 regression."""
+    return all(
+        results[metric].get("median_reduction") is not None
+        and results[metric]["median_reduction"] >= threshold
+        and results[metric]["candidate_p90"] <= results[metric]["baseline_p90"]
+        for metric, threshold in LATENCIES.items()
+    )
+
+
 def aggregate(rows: list[JSON], manifest: JSON, scores: dict[str, JSON]) -> JSON:
     """Evaluate the held-out gates and prepare sanitized statistics."""
     rng = random.Random(699713)  # noqa: S311 - Deterministic bootstrap, unrelated to credentials.
@@ -159,22 +254,16 @@ def aggregate(rows: list[JSON], manifest: JSON, scores: dict[str, JSON]) -> JSON
         for arm in manifest["arms"]
     }
     quality = rubric(rows, scores)
-    complex_pairs = [(a, b) for a, b in pairs if a["complex"] and a["turn"] > 1]
-    quality_pairs = [
-        (quality[a.get("blind_id")][0], quality[b.get("blind_id")][0])
-        for a, b in complex_pairs
-        if a.get("blind_id") in quality and b.get("blind_id") in quality
-    ]
-    denominator = len(DIMENSIONS) * len(quality_pairs)
-    gain = sum(b - a for a, b in quality_pairs) / denominator if denominator else None
+    quality_summary = complex_rubric(pairs, quality, rng)
     regressions = [
         {"case": b["case"], "turn": b["turn"], "repeat": b["repeat"]}
         for a, b in pairs
         if quality.get(b.get("blind_id"), (0, False))[1]
         and not quality.get(a.get("blind_id"), (0, False))[1]
     ]
-    latency = timing(pairs, rng)
-    acceptance_latency = timing(pairs, rng, manifest.get("turn_timeout_ms", 150_000))
+    measured = split_timing(pairs, rng)
+    miss_penalty = manifest.get("turn_timeout_ms", 150_000)
+    acceptance_latency = timing(pairs, rng, miss_penalty)
     matched_slots = {(a["case"], a["repeat"], a["turn"]) for a, _ in pairs}
     expected_slots = {
         (case.id, repeat, index)
@@ -194,35 +283,26 @@ def aggregate(rows: list[JSON], manifest: JSON, scores: dict[str, JSON]) -> JSON
         manifest["split"] == "holdout"
         and matched_slots == expected_slots
         and all_scored
-        and len(quality_pairs) == len(complex_pairs)
-        and gain is not None
-        and gain >= MIN_COMPLEX_GAIN
+        and quality_summary["scored_pairs"] == quality_summary["expected_pairs"]
+        and quality_summary["gain"] is not None
+        and quality_summary["gain"] >= MIN_COMPLEX_GAIN
         and not regressions
         and failures["candidate"] <= failures["baseline"]
-        and all(
-            acceptance_latency[metric].get("median_reduction") is not None
-            and acceptance_latency[metric]["median_reduction"] >= threshold
-            and acceptance_latency[metric]["candidate_p90"]
-            <= acceptance_latency[metric]["baseline_p90"]
-            for metric, threshold in LATENCIES.items()
-        )
+        and latency_passes(measured["overall"])
+        and latency_passes(acceptance_latency)
     )
     return {
         "run": manifest,
         "qualifies_for_automatic_activation": qualifies,
-        "latency": latency,
+        "latency": measured["overall"],
         "acceptance_latency_with_timeout_penalty": acceptance_latency,
         "fixed_model_diagnostics": {
-            arm: timing(
-                pair_rows(rows, "baseline", arm),
-                rng,
-                manifest.get("turn_timeout_ms", 150_000),
-            )
+            arm: split_timing(pair_rows(rows, "baseline", arm), rng, miss_penalty)
             for arm in manifest["arms"]
             if arm in {"luna", "terra", "sol"}
         },
-        "first_turn": timing([(a, b) for a, b in pairs if a["turn"] == 1], rng),
-        "follow_ups": timing([(a, b) for a, b in pairs if a["turn"] > 1], rng),
+        "first_turn": measured["first_turn"],
+        "follow_ups": measured["follow_ups"],
         "terminal_outcomes": statuses,
         "provider_rounds": {
             arm: dict(
@@ -235,14 +315,11 @@ def aggregate(rows: list[JSON], manifest: JSON, scores: dict[str, JSON]) -> JSON
             )
             for arm in manifest["arms"]
         },
-        "complex_follow_up_rubric": {
-            "expected_pairs": len(complex_pairs),
-            "scored_pairs": len(quality_pairs),
-            "points_per_arm": denominator,
-            "baseline_points": sum(a for a, _ in quality_pairs),
-            "candidate_points": sum(b for _, b in quality_pairs),
-            "gain": gain,
+        "attribution": {
+            arm: attribution([row for row in rows if row["arm"] == arm])
+            for arm in manifest["arms"]
         },
+        "complex_follow_up_rubric": quality_summary,
         "new_critical_misses": regressions,
         "terminal_misses": [
             {key: row[key] for key in ("case", "arm", "repeat", "turn", "terminal")}

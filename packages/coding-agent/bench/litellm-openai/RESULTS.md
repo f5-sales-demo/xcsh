@@ -36,5 +36,13 @@ Pilot corpus SHA-256 `e78842e0c12bd874e28dae581258b41ad8cb6723fcd886cb74e1ff6926
 The original automatic router and the candidate used the same three available model versions
 at High. The pilot used a frozen synthetic fixture. It measured no complex follow-up scores.
 
+## Responses history regression
+
+A separate synthetic permission-and-correction case exercised the model switch. Both arms received
+HTTP 403 from the initial namespace and HTTP 200 from the corrected lookup. The baseline switched
+from Terra to Luna and encountered a provider error on the answer round. The candidate switched
+from Terra to Sol, completed the answer round, and successfully read the corrected origin pool on
+the final follow-up. Every recorded round used High.
+
 Automatic activation remains gated by the complete paired evaluation and its evidence and latency
 criteria. The [qualification issue](https://github.com/f5-sales-demo/xcsh/issues/5998) tracks that work.

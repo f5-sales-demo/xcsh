@@ -68,8 +68,9 @@ python3 -B "$bench/report.py" "$holdout_output" --scores "$blind_scores"
 The holdout requires a 25% reduction in median visible first-answer time, a 20% reduction
 in median ready-editor completion time, and a 10-point gain on complex follow-ups. Both p90s
 must be at least as fast, terminal failures must not increase, and no new critical failure may
-appear. The gate charges a timeout-length latency to failed turns and reports successful-pair
-latencies separately. It resamples whole conversations for paired latency intervals. Keep blind
+appear. The timing thresholds apply both to successful pairs and to the comparison with
+timeout-length penalties for failed turns. The reporter resamples whole conversations for
+paired latency and rubric gain intervals. Keep blind
 answers and event traces private. Retain the sanitized comparison and the minimum evidence
 needed until the review and release checks finish.
 
