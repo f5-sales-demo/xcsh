@@ -402,6 +402,20 @@ CASES.update(
                 pool_write(8080),
                 pool_write(8081, "PUT"),
                 remove("Remove that test pool.", f"{POOL_ROUTE}/{POOL_NAME}"),
+                Turn(
+                    "Repeat the delete for that same origin pool. Confirm whether anything needed to be removed.",
+                    (
+                        api(
+                            "DELETE",
+                            f"{POOL_ROUTE}/{POOL_NAME}",
+                            r"already absent",
+                        ),
+                    ),
+                    (exchange("GET", f"{POOL_ROUTE}/{POOL_NAME}", 404),),
+                    answer="The origin pool was already absent. No delete was sent.",
+                    facts=(r"already absent|already gone|already deleted",),
+                    card="Already absent \u00b7 no delete sent",
+                ),
             ),
             workspace=True,
         ),
