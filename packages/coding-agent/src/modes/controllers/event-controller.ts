@@ -468,7 +468,17 @@ export class EventController {
 				break;
 			}
 			case "message_end":
-				if (event.message.role === "assistant") this.#tenantQuotaTranscript.onAssistantReply(event.message);
+				if (event.message.role === "assistant" && this.#tenantQuotaTranscript.onAssistantReply(event.message)) {
+					if (this.ctx.streamingAssistantGutter)
+						this.ctx.chatContainer.removeChild(this.ctx.streamingAssistantGutter);
+					this.ctx.streamingAssistantGutter = undefined;
+					this.ctx.streamingComponent = undefined;
+					this.ctx.streamingMessage = undefined;
+					this.ctx.statusLine.invalidate();
+					this.ctx.updateEditorTopBorder();
+					this.ctx.ui.requestRender();
+					break;
+				}
 				if (event.message.role === "user") break;
 				if (event.message.role === "assistant" && event.message.stopReason === "error") {
 					const identity = event.message.recoveryId ?? String(event.message.timestamp);

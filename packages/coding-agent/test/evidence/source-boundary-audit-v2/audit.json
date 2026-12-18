@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "861bda6342152ebda878904d16912dc6c5ae90bb",
-  "fingerprint": "b595f92c1f9f83ca1344e00f7258221154e57ac7cc9fa049d3ca12d814b57dce",
+  "revision": "daf6343bb2a105341113391c1436f84903140e86",
+  "fingerprint": "e027fc4bfe806e3b343b3b133e7b00a5a224d61c617d1cd92fedf42b4842529c",
   "counts": {
-    "total": 271,
-    "components": 115,
+    "total": 273,
+    "components": 117,
     "integrations": 156
   },
   "audits": [
@@ -275,6 +275,7 @@
         "packages/coding-agent/test/task/task-output-summary.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
         "packages/coding-agent/test/task/worktree.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quotas.test.ts",
         "packages/coding-agent/test/terminal-capture.test.ts",
         "packages/coding-agent/test/terminal-restart-pty.test.ts",
@@ -715,6 +716,7 @@
         "packages/coding-agent/test/system-prompt-questions.test.ts",
         "packages/coding-agent/test/system-prompt-start-folder.test.ts",
         "packages/coding-agent/test/system-prompt-templates.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/tenant-quotas.test.ts",
         "packages/coding-agent/test/tenant-workspace.test.ts",
@@ -1463,6 +1465,7 @@
         "packages/coding-agent/test/task/task-output-summary.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
         "packages/coding-agent/test/task/worktree.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quotas.test.ts",
         "packages/coding-agent/test/terminal-capture.test.ts",
         "packages/coding-agent/test/terminal-restart-pty.test.ts",
@@ -1870,6 +1873,7 @@
         "packages/coding-agent/test/task/render-report-finding.test.ts",
         "packages/coding-agent/test/task/task-output-summary.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/tool-user-interactions.test.ts",
         "packages/coding-agent/test/tools/ast-edit.test.ts",
@@ -2425,6 +2429,7 @@
         "packages/coding-agent/test/task/render-report-finding.test.ts",
         "packages/coding-agent/test/task/task-output-summary.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/tool-result-errors.test.ts",
         "packages/coding-agent/test/tool-user-interactions.test.ts",
@@ -2703,6 +2708,7 @@
         "packages/coding-agent/test/task/render-report-finding.test.ts",
         "packages/coding-agent/test/task/task-output-summary.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/tool-user-interactions.test.ts",
         "packages/coding-agent/test/tools/ast-edit.test.ts",
@@ -3410,6 +3416,7 @@
         "packages/coding-agent/test/task/task-output-summary.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
         "packages/coding-agent/test/task/worktree.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/tenant-quotas.test.ts",
         "packages/coding-agent/test/tenant-workspace.test.ts",
@@ -3780,6 +3787,7 @@
         "packages/coding-agent/test/task/render-yield-shape.test.ts",
         "packages/coding-agent/test/task/task-output-summary.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/tls-audit.test.ts",
         "packages/coding-agent/test/tool-image-previews.test.ts",
@@ -4192,6 +4200,7 @@
         "packages/coding-agent/test/task/task-output-summary.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
         "packages/coding-agent/test/task/worktree.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quotas.test.ts",
         "packages/coding-agent/test/terminal-capture.test.ts",
         "packages/coding-agent/test/terminal-restart-pty.test.ts",
@@ -4483,7 +4492,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "connections",
-      "sha256": "ab144d68b453f8fc5174d68284ec97677027e7536ff65620d1e81e1df21ca0af",
+      "sha256": "bb4abaa49b1e84781fb6e3756f341af125210f9f169e7f369cf54ee125e6e7f5",
       "exports": [
         "ContextInput",
         "ContextMenu",
@@ -5053,6 +5062,7 @@
         "packages/coding-agent/test/task/task-output-summary.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
         "packages/coding-agent/test/task/worktree.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quotas.test.ts",
         "packages/coding-agent/test/terminal-capture.test.ts",
         "packages/coding-agent/test/terminal-restart-pty.test.ts",
@@ -5375,6 +5385,7 @@
         "packages/coding-agent/test/task/render-report-finding.test.ts",
         "packages/coding-agent/test/task/task-output-summary.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/tool-result-errors.test.ts",
         "packages/coding-agent/test/tool-user-interactions.test.ts",
@@ -5918,6 +5929,7 @@
         "packages/coding-agent/test/task/task-output-summary.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
         "packages/coding-agent/test/task/worktree.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quotas.test.ts",
         "packages/coding-agent/test/terminal-capture.test.ts",
         "packages/coding-agent/test/terminal-restart-pty.test.ts",
@@ -6103,7 +6115,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "foundation",
-      "sha256": "4a75a23480b4886f2d73ecd0f53f05798d10bc38dc6554dee15469973eb187f7",
+      "sha256": "0d8be205dd4e68a2bc2900d88711c00ee0a9aaf1345bae630779f0fbc033cd1f",
       "exports": [
         "DefaultPickerModelPresentation",
         "ModelItem",
@@ -6155,7 +6167,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "12340c2005ea6445f8507abf5c5799515977c420b4dbb6aa0a5b28fb9b538e3f",
+      "sha256": "ec19c31bc7b53a6e4df5bfec88156903b153a8ef9869e3fc36e1886ec7018cf4",
       "exports": [
         "NamespacePicker",
         "NamespacePickerChoice"
@@ -6176,7 +6188,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "foundation",
-      "sha256": "6cecb20a8c8bdc43765f193354801ad6f92c6f579720fe53e86eb420f63e5db5",
+      "sha256": "0480c5e2dbcf862c79c50d4909a01e57a9a48fa3b446e181605c24b057ba05e7",
       "exports": [
         "OAuthSelectorComponent"
       ],
@@ -6566,6 +6578,7 @@
         "packages/coding-agent/test/task/task-output-summary.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
         "packages/coding-agent/test/task/worktree.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quotas.test.ts",
         "packages/coding-agent/test/terminal-capture.test.ts",
         "packages/coding-agent/test/terminal-restart-pty.test.ts",
@@ -6827,6 +6840,7 @@
         "packages/coding-agent/test/task/render-report-finding.test.ts",
         "packages/coding-agent/test/task/task-output-summary.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/tool-user-interactions.test.ts",
         "packages/coding-agent/test/tools/ast-edit.test.ts",
@@ -7255,6 +7269,23 @@
       "classification": "packages/coding-agent/src/modes/components/recap-message.ts is individually classified as read-only-renderer in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
+      "source": "packages/coding-agent/src/modes/components/reference-report.ts",
+      "kind": "component",
+      "ownership": "caller-owned-draft",
+      "domain": "core",
+      "sha256": "d6a9f4a62b245ff55cb568c19718790a53cf74a7cc4a5aedb6b244785da7d073",
+      "exports": [
+        "ReferenceReportComponent"
+      ],
+      "interactionSignals": [
+        "render",
+        "keyboard-input"
+      ],
+      "persistenceSignals": [],
+      "testCandidates": [],
+      "classification": "packages/coding-agent/src/modes/components/reference-report.ts is individually classified as caller-owned-draft in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
       "source": "packages/coding-agent/src/modes/components/request-user-input.ts",
       "kind": "component",
       "ownership": "caller-owned-draft",
@@ -7286,7 +7317,7 @@
       "kind": "component",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "02405756022b9ed628bccaf1a8548ef81f70a78dded2a5a075eaea95a56deca0",
+      "sha256": "08071c706a2759d3d4ce6b2ddc4b4148bb1937d4d62432a005f8fdb0c5b948e8",
       "exports": [
         "ActionInterruptedError",
         "ReviewedAction",
@@ -7301,7 +7332,8 @@
       "persistenceSignals": [],
       "testCandidates": [
         "packages/coding-agent/test/modes/controllers/selector-controller-oauth-login.test.ts",
-        "packages/coding-agent/test/reviewed-action-dialog.test.ts"
+        "packages/coding-agent/test/reviewed-action-dialog.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/reviewed-action-dialog.ts is individually classified as reviewed-mutation-adapter in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -7320,7 +7352,8 @@
       "persistenceSignals": [],
       "testCandidates": [
         "packages/coding-agent/test/reviewed-action-dialog.test.ts",
-        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts"
+        "packages/coding-agent/test/slash-commands/plugin-reviewed-actions.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/reviewed-action.ts is individually classified as reviewed-mutation-adapter in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -7416,7 +7449,7 @@
       "kind": "component",
       "ownership": "reviewed-mutation-adapter",
       "domain": "sessions",
-      "sha256": "fbd234368191d0f8edc8bf8984b56e7da930357a326376873adb19d6f5f1d3e2",
+      "sha256": "77926e9c2b5f88ff2d27fbabf44e095b70a3d8cb57a09891f1be1ff88cc87238",
       "exports": [
         "SessionSelectorComponent",
         "SessionSelectorOptions"
@@ -7527,7 +7560,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "settings",
-      "sha256": "188c6bc644fa3ec64e961ffe326597d494d8d622acb525b72fefd04b826f8668",
+      "sha256": "85389818fcf72926e8921a682ecc0cc64f074e57f616ac0bddcf28b9494d8e41",
       "exports": [
         "SettingsCallbacks",
         "SettingsRuntimeContext",
@@ -7612,7 +7645,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "reports",
-      "sha256": "0eb0ea7393de9b747976d1187db9f8d6ad014ce6bf101d6e5cece760550c4cb3",
+      "sha256": "beeb2d4259d7a6c75c860e3dfa1d9e09f1133ca0e36b3bfe8b40c0b769edda92",
       "exports": [
         "StatusLineComponent",
         "StatusLineSegmentOptions",
@@ -7929,6 +7962,7 @@
         "packages/coding-agent/test/task/task-output-summary.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
         "packages/coding-agent/test/task/worktree.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quotas.test.ts",
         "packages/coding-agent/test/terminal-capture.test.ts",
         "packages/coding-agent/test/terminal-restart-pty.test.ts",
@@ -8241,6 +8275,7 @@
         "packages/coding-agent/test/task/render-report-finding.test.ts",
         "packages/coding-agent/test/task/task-output-summary.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/tool-user-interactions.test.ts",
         "packages/coding-agent/test/tools/ast-edit.test.ts",
@@ -8277,6 +8312,27 @@
         "packages/tui/test/markdown.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/status-line/types.ts is individually classified as read-only-renderer in the reports domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
+      "source": "packages/coding-agent/src/modes/components/tenant-quota-report.ts",
+      "kind": "component",
+      "ownership": "caller-owned-draft",
+      "domain": "core",
+      "sha256": "2191f0a853cbd2277e671847ed7065ea9686473905cd81140a17de33e1374775",
+      "exports": [
+        "TenantQuotaReportAction",
+        "TenantQuotaReportComponent",
+        "renderQuotaCard"
+      ],
+      "interactionSignals": [
+        "render",
+        "keyboard-input"
+      ],
+      "persistenceSignals": [],
+      "testCandidates": [
+        "packages/coding-agent/test/tenant-quota-report.test.ts"
+      ],
+      "classification": "packages/coding-agent/src/modes/components/tenant-quota-report.ts is individually classified as caller-owned-draft in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
       "source": "packages/coding-agent/src/modes/components/theme-selector.ts",
@@ -8394,7 +8450,7 @@
       "kind": "component",
       "ownership": "reviewed-mutation-adapter",
       "domain": "sessions",
-      "sha256": "022b32270124197ba71b40908dc84ed678b64b9b17f5003caabd789134ef7933",
+      "sha256": "deeec359482d894aeb5ffb6602a91885cd198987ce23f5c2aca03fe3e12b80a9",
       "exports": [
         "TreeSelectorComponent"
       ],
@@ -8623,7 +8679,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "6a2558e723fd76bc3469504042818894540c049062b37131cab074f4c47afeac",
+      "sha256": "42fc8271a44421a384f9ed916f4bcac2d5f08bb5898a6a3d7d083c1bcb92af02",
       "exports": [
         "CommandController",
         "renderProviderSection",
@@ -8751,7 +8807,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "7fe7b8220ae86b5155c46557b00af91fa461f401f8aee16e8c59a5aeb41f87cd",
+      "sha256": "6072ffbfc14f3e24be84539c6f9424f13720b85c311ad95868c57846346c96a3",
       "exports": [
         "EventController"
       ],
@@ -8972,7 +9028,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "1a8915a482a46145800f1bd3776b5e9dd05702fd1145cf54f944dc2ecd8e35ab",
+      "sha256": "78de4a9b7b71dc35861fbb148184b3fbe5e10dd32bbb2a2e28e8d45eabf979da",
       "exports": [
         "NamespaceController",
         "namespaceGuidance"
@@ -9024,7 +9080,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "749921c2bea32e143b04ec86a2ae50e2aa47691282f66e770cd9de45fb3cc03f",
+      "sha256": "f843e65c084b70be3589448523a1d643b211c0995ff7f359618847a4fb59f0ea",
       "exports": [
         "SelectorController"
       ],
@@ -9463,6 +9519,7 @@
         "packages/coding-agent/test/task/task-output-summary.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
         "packages/coding-agent/test/task/worktree.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/tenant-quotas.test.ts",
         "packages/coding-agent/test/terminal-capture.test.ts",
@@ -9597,6 +9654,7 @@
         "packages/coding-agent/test/slash-commands/resource-commands-review.test.ts",
         "packages/coding-agent/test/slash-commands/route.test.ts",
         "packages/coding-agent/test/slash-commands/session.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/xcsh-context-command.test.ts",
@@ -10168,6 +10226,7 @@
         "packages/coding-agent/test/task/task-output-summary.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
         "packages/coding-agent/test/task/worktree.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quotas.test.ts",
         "packages/coding-agent/test/terminal-capture.test.ts",
         "packages/coding-agent/test/terminal-restart-pty.test.ts",
@@ -10454,6 +10513,7 @@
         "packages/coding-agent/test/task/render-report-finding.test.ts",
         "packages/coding-agent/test/task/render-yield-shape.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/theme-auto-detection.test.ts",
         "packages/coding-agent/test/theme-context-xcsh-brand.test.ts",
@@ -10701,6 +10761,7 @@
         "packages/coding-agent/test/task/render-report-finding.test.ts",
         "packages/coding-agent/test/task/task-output-summary.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/tool-user-interactions.test.ts",
         "packages/coding-agent/test/tools/ast-edit.test.ts",
@@ -10893,7 +10954,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "34e5f76d0676ed5794648bc5f6647a47e46429fff145b37733d2aa4dc6a0df81",
+      "sha256": "4665f4f89c6dd8c08137bc1dc40bceb0ce361cc4f3292ad13e420e086fa81dfa",
       "exports": [
         "UiHelpers"
       ],
@@ -11152,6 +11213,7 @@
         "packages/coding-agent/test/system-prompt.plugin-pointer.test.ts",
         "packages/coding-agent/test/task/executor-subagent-reminders.test.ts",
         "packages/coding-agent/test/task/render-yield-shape.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/tenant-workspace.test.ts",
         "packages/coding-agent/test/tool-image-previews.test.ts",
@@ -11465,7 +11527,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "resources",
-      "sha256": "52a4cb4cdd9a4239b9b3f88edb5bf6363e1e3fa6a4a2b758ec90ab0837765703",
+      "sha256": "583f43cfe7f8741f267ab8ea30866b41d17e330b4459195a46aa67771d53af92",
       "exports": [
         "handleBackupCommand"
       ],
@@ -11497,7 +11559,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "952d36c93a9be1f1e782c596ab9fde12d180e698570ca4d4aec829c2df1cbaf6",
+      "sha256": "88c25f2d683cc4162e719bc25532b94903bb2ce80858d8426d4f2b48a99910b7",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
@@ -11646,7 +11708,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "resources",
-      "sha256": "ff13407898c3b9ed81b9b95b71c2bd5d8a27e8d305dfee99db4878599c10dcc5",
+      "sha256": "584406ecc7c4d84282c97a8cddab5bef8b396920eb6ba9dfa3e7e874fb7b40c3",
       "exports": [
         "getKindCompletions",
         "handleResourceCommand"
@@ -11706,17 +11768,17 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "adcf266d60acb73d3835658e4446e69b5ec6c22ce21f1d5460c37d0a49830a38",
+      "sha256": "c6da4492d107d7d9f98156e8edb210e955a4ad9852d7c7c9fea04bc88723b88d",
       "exports": [
         "handleTenantQuotas"
       ],
-      "interactionSignals": [
-        "keyboard-input"
-      ],
+      "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
-        "packages/coding-agent/test/tenant-quotas.test.ts"
+        "packages/coding-agent/test/tenant-quotas.test.ts",
+        "packages/tui/test/select-list.test.ts"
       ],
       "classification": "packages/coding-agent/src/slash-commands/tenant-quotas.ts is individually classified as runtime-lifecycle in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -11939,6 +12001,7 @@
         "packages/coding-agent/test/task/render-yield-shape.test.ts",
         "packages/coding-agent/test/task/task-output-summary.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/tls-audit.test.ts",
         "packages/coding-agent/test/tool-image-previews.test.ts",
@@ -13536,6 +13599,7 @@
         "packages/coding-agent/test/task/executor-subagent-reminders.test.ts",
         "packages/coding-agent/test/task/task-output-summary.test.ts",
         "packages/coding-agent/test/task/worktree.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-workspace.test.ts",
         "packages/coding-agent/test/terminal-restart-pty.test.ts",
         "packages/coding-agent/test/terraform-measurement.test.ts",
@@ -14176,6 +14240,7 @@
         "packages/coding-agent/test/system-prompt-workspace-boundary.test.ts",
         "packages/coding-agent/test/system-prompt.plugin-pointer.test.ts",
         "packages/coding-agent/test/task/render-yield-shape.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-workspace.test.ts",
         "packages/coding-agent/test/terminal-capture.test.ts",
         "packages/coding-agent/test/terminal-restart-pty.test.ts",
@@ -14403,6 +14468,7 @@
         "packages/coding-agent/test/task/render-report-finding.test.ts",
         "packages/coding-agent/test/task/render-yield-shape.test.ts",
         "packages/coding-agent/test/task/task-output-summary.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/theme-powerline-required-keys.test.ts",
         "packages/coding-agent/test/tls-audit.test.ts",
         "packages/coding-agent/test/tool-image-previews.test.ts",
@@ -14883,6 +14949,7 @@
         "packages/coding-agent/test/task/executor-subagent-reminders.test.ts",
         "packages/coding-agent/test/task/executor-warnings.test.ts",
         "packages/coding-agent/test/task/worktree.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-workspace.test.ts",
         "packages/coding-agent/test/terminal-capture.test.ts",
         "packages/coding-agent/test/terminal-restart-pty.test.ts",
@@ -14979,7 +15046,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "ac48b5738d1213af1fb96341dba743b8efb0f084e2a7e1cc61f5ba06b3f375e2",
+      "sha256": "2a6efff147a21c5129644d01b736fa85694ce71274997ded31891bb5cb2e4b4b",
       "exports": [
         "xcshApiToolRenderer"
       ],
@@ -15016,7 +15083,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "70f368b10754179185b880d479c63fb6d5c84157c255d868c90a43c9684ba73d",
+      "sha256": "d6fef5ecf82ecfb862e694fe8a557e8c78268f3fba10b1201c609baf0dc51748",
       "exports": [
         "TenantQuotaTranscript",
         "XcshTenantQuotasTool",
@@ -15633,6 +15700,7 @@
         "packages/coding-agent/test/task/render-yield-shape.test.ts",
         "packages/coding-agent/test/task/task-output-summary.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/tls-audit.test.ts",
         "packages/coding-agent/test/tool-image-previews.test.ts",
@@ -15945,6 +16013,7 @@
         "packages/coding-agent/test/task/render-yield-shape.test.ts",
         "packages/coding-agent/test/task/task-output-summary.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/tls-audit.test.ts",
         "packages/coding-agent/test/tool-image-previews.test.ts",
@@ -16933,6 +17002,7 @@
         "packages/coding-agent/test/system-prompt-templates.test.ts",
         "packages/coding-agent/test/system-prompt-workspace-boundary.test.ts",
         "packages/coding-agent/test/task/executor-subagent-reminders.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/tenant-quotas.test.ts",
         "packages/coding-agent/test/tenant-workspace.test.ts",
@@ -17202,7 +17272,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "a8978abc0863b7244b8774269c968e088f0270a62b2cab2c7ce6522aa7f79b10",
+      "sha256": "7bed36722490ce9eec5e6f8c4ceaf62f1ea9648d580cf015d3eec0c82b1ac944",
       "exports": [
         "SelectItem",
         "SelectList",
@@ -18162,6 +18232,7 @@
         "packages/coding-agent/test/task/task-output-summary.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
         "packages/coding-agent/test/task/worktree.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/tenant-quotas.test.ts",
         "packages/coding-agent/test/tenant-workspace.test.ts",
@@ -18826,6 +18897,7 @@
         "packages/coding-agent/test/task/task-output-summary.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
         "packages/coding-agent/test/task/worktree.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quotas.test.ts",
         "packages/coding-agent/test/terminal-capture.test.ts",
         "packages/coding-agent/test/terminal-restart-pty.test.ts",
@@ -19061,6 +19133,7 @@
         "packages/coding-agent/test/slash-commands/resource-commands-review.test.ts",
         "packages/coding-agent/test/slash-commands/route.test.ts",
         "packages/coding-agent/test/sweep/sweep-params.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/theme-powerline-required-keys.test.ts",
         "packages/coding-agent/test/tls-audit-inventory.test.ts",
         "packages/coding-agent/test/tools/catalog-workflow-runner-context.test.ts",
@@ -19474,6 +19547,7 @@
         "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/streaming-output.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/terminal-capture.test.ts",
         "packages/coding-agent/test/terminal-restart-pty.test.ts",
         "packages/coding-agent/test/terraform-snapshot-download.test.ts",
@@ -19730,6 +19804,7 @@
         "packages/coding-agent/test/status-line-cwd-watch.test.ts",
         "packages/coding-agent/test/streaming-output.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/terminal-restart-pty.test.ts",
         "packages/coding-agent/test/tls-audit.test.ts",
@@ -20081,6 +20156,7 @@
         "packages/coding-agent/test/task/executor-subagent-reminders.test.ts",
         "packages/coding-agent/test/task/task-output-summary.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/tenant-workspace.test.ts",
         "packages/coding-agent/test/title-generator.test.ts",
@@ -20394,6 +20470,7 @@
         "packages/coding-agent/test/task/task-output-summary.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
         "packages/coding-agent/test/task/worktree.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quotas.test.ts",
         "packages/coding-agent/test/terminal-capture.test.ts",
         "packages/coding-agent/test/terminal-restart-pty.test.ts",

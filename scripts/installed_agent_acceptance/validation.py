@@ -46,7 +46,7 @@ def validate_observations(expected: Json, metadata: Json, observations: Json) ->
         "startupPointerUnchanged",
         "selectionFeedback",
         "selectionBorder",
-        "selectionNetworkFree",
+        "selectionRequestsExpected",
         "evidenceComplete",
     ):
         require(observations.get(key) is True, "unproven observation: " + key)

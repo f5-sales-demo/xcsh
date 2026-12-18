@@ -1,16 +1,15 @@
 import type { AgentTool, AgentToolResult } from "@f5-sales-demo/pi-agent-core";
-import type { AssistantMessage } from "@f5-sales-demo/pi-ai";
+import type { AssistantMessage, ToolResultMessage } from "@f5-sales-demo/pi-ai";
 import { Text } from "@f5-sales-demo/pi-tui";
 import { quotaHeadroom } from "@f5-sales-demo/xcsh-f5-core";
 import { type Static, Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import type { RenderResultOptions } from "../extensibility/custom-tools/types";
+import { renderQuotaCard } from "../modes/components/tenant-quota-report";
 import type { ToolExecutionHandle } from "../modes/components/tool-execution";
 import { captureXcshToolExecution } from "../services/context-execution";
 import { constrainQuotaArguments } from "../services/tenant-quota-intent";
 import {
-	formatTenantQuotaDetails,
-	formatTenantQuotaScope,
 	formatTenantQuotaSummary,
 	queryTenantQuotas,
 	type TenantQuotaReport,
@@ -95,7 +94,7 @@ function replyRepeatsQuotaFigures(report: TenantQuotaReport, answer: string): bo
 
 /** Coordinates a quota result with a later assistant answer in the same user turn. */
 export class TenantQuotaTranscript {
-	#quota?: { card: ToolExecutionHandle; report: TenantQuotaReport };
+	#quota?: { card: ToolExecutionHandle; report: TenantQuotaReport; text: string };
 	#toolCount = 0;
 
 	reset(): void {
@@ -105,21 +104,31 @@ export class TenantQuotaTranscript {
 
 	onToolResult(
 		name: string,
-		result: { isError: boolean; details?: unknown },
+		result: Pick<ToolResultMessage, "content" | "details" | "isError">,
 		card: ToolExecutionHandle | undefined,
 	): void {
 		this.#toolCount++;
 		if (name === "xcsh_tenant_quotas" && !result.isError && result.details && card)
-			this.#quota = { card, report: result.details as TenantQuotaReport };
+			this.#quota = {
+				card,
+				report: result.details as TenantQuotaReport,
+				text: result.content
+					.flatMap(part => (part.type === "text" ? [part.text] : []))
+					.join(" ")
+					.trim(),
+			};
 	}
 
-	onAssistantReply(message: AssistantMessage): void {
+	onAssistantReply(message: AssistantMessage): boolean {
 		const quota = this.#quota;
-		if (!quota || this.#toolCount !== 1 || message.stopReason !== "stop") return;
-		if (message.content.some(part => part.type === "toolCall")) return;
+		if (!quota || this.#toolCount !== 1 || message.stopReason !== "stop") return false;
+		if (message.content.some(part => part.type === "toolCall")) return false;
 		const answer = message.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join(" ");
-		if (replyRepeatsQuotaFigures(quota.report, answer)) quota.card.setReportInDetails?.();
 		this.reset();
+		if (quota.text && answer.trim() === quota.text && message.content.every(part => part.type === "text"))
+			return true;
+		if (replyRepeatsQuotaFigures(quota.report, answer)) quota.card.setReportInDetails?.();
+		return false;
 	}
 }
 
@@ -132,10 +141,10 @@ export const xcshTenantQuotasRenderer = {
 			const content = result.content[0];
 			return new Text(content?.type === "text" ? content.text : "", 0, 0);
 		}
-		if (options.expanded) return new Text(formatTenantQuotaDetails(report, true), 0, 0);
-		const text = options.renderContext?.reportInDetails
-			? [...formatTenantQuotaScope(report), "Expand for quota report"].join("\n")
-			: formatTenantQuotaSummary(report);
-		return new Text(text, 0, 0);
+		return {
+			invalidate() {},
+			render: (width: number) =>
+				renderQuotaCard(report, width, options.expanded, Boolean(options.renderContext?.reportInDetails)),
+		};
 	},
 };

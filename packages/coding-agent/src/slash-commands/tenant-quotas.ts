@@ -1,16 +1,18 @@
+import { exportTenantQuotaReport } from "../export/tenant-quota";
 import { BorderedLoader } from "../modes/components/bordered-loader";
-import { matchesSelectorKey, ReportDetailsComponent, selectorKeys } from "../modes/components/selector-frame";
+import { ConnectionChoiceComponent } from "../modes/components/selector-frame";
+import { type TenantQuotaReportAction, TenantQuotaReportComponent } from "../modes/components/tenant-quota-report";
 import type { InteractiveModeContext } from "../modes/types";
 import { captureContextExecution } from "../services/context-execution";
+import type { QuotaExportFormat } from "../services/tenant-quota-report";
 import {
-	formatTenantQuotaDetails,
-	formatTenantQuotaSummary,
 	parseTenantQuotaArgs,
 	queryTenantQuotas,
 	type TenantQuotaQuery,
+	type TenantQuotaReport,
 } from "../services/tenant-quotas";
 
-export async function handleTenantQuotas(args: string, ctx: InteractiveModeContext): Promise<void> {
+async function collectReport(args: string, ctx: InteractiveModeContext): Promise<TenantQuotaReport | undefined> {
 	let query: TenantQuotaQuery;
 	try {
 		query = parseTenantQuotaArgs(args);
@@ -39,36 +41,83 @@ export async function handleTenantQuotas(args: string, ctx: InteractiveModeConte
 		ctx.showStatus(result.clarification);
 		return;
 	}
+	return result.report;
+}
 
-	const { report } = result;
-	const expand = await ctx.showHookCustom<boolean>(
-		(ui, _theme, _keys, done) => {
-			class QuotaSummary extends ReportDetailsComponent {
-				override handleInput(data: string): void {
-					if (matchesSelectorKey(data, "confirm")) done(true);
-					else super.handleInput(data);
-				}
-			}
-			return new QuotaSummary(
-				"Tenant quotas",
-				"",
-				`${formatTenantQuotaSummary(report)}\n\n${selectorKeys("confirm")} to open quota details`,
-				() => done(false),
+function lastChatReport(ctx: InteractiveModeContext): TenantQuotaReport | undefined {
+	for (const entry of ctx.sessionManager.getBranch().toReversed()) {
+		if (entry.type !== "message") continue;
+		const message = entry.message;
+		if (
+			message.role === "toolResult" &&
+			message.toolName === "xcsh_tenant_quotas" &&
+			!message.isError &&
+			message.details
+		)
+			return message.details as TenantQuotaReport;
+	}
+}
+
+async function chooseExport(
+	ctx: InteractiveModeContext,
+	report: TenantQuotaReport,
+	current: () => boolean,
+): Promise<string | undefined> {
+	const format = await ctx.showHookCustom<QuotaExportFormat | undefined>(
+		(ui, _theme, _keys, done) =>
+			new ConnectionChoiceComponent(
+				"Export quota report",
+				`Tenant ${report.tenant} · ${report.rows.length} captured counters`,
+				[
+					{ label: "CSV", description: "Counter rows for spreadsheets" },
+					{ label: "JSON", description: "Counters, scope, and endpoint evidence" },
+				],
+				index => done(index === 0 ? "csv" : "json"),
+				() => done(undefined),
 				() => ui.terminal.rows,
-			);
-		},
+			),
 		{ overlay: true, fullscreen: true },
 	);
-	if (expand)
-		await ctx.showHookCustom<void>(
-			(ui, _theme, _keys, done) =>
-				new ReportDetailsComponent(
-					"Tenant quota details",
-					`Tenant ${report.tenant} · observed ${report.observedAt}`,
-					formatTenantQuotaDetails(report),
-					() => done(),
-					() => ui.terminal.rows,
-				),
+	if (!format || !current()) return;
+	const path = (
+		await ctx.showHookInput(`Save quota report as ${format.toUpperCase()}`, `tenant-quotas.${format}`)
+	)?.trim();
+	if (!path || !current()) return;
+	return exportTenantQuotaReport(ctx, report, format, path);
+}
+
+export async function handleTenantQuotas(args: string, ctx: InteractiveModeContext): Promise<void> {
+	const fromChat = args.trim() === "--last";
+	const report = fromChat ? lastChatReport(ctx) : await collectReport(args, ctx);
+	if (!report) {
+		if (fromChat) ctx.showStatus("This conversation has no captured quota report.");
+		return;
+	}
+	const owner = ctx.sessionManager;
+	const id = owner.getSessionId();
+	const current = () => ctx.sessionManager === owner && owner.getSessionId() === id;
+	let complete: (action?: TenantQuotaReportAction) => void;
+	let rows = () => 24;
+	const component = new TenantQuotaReportComponent(
+		report,
+		action => complete(action),
+		() => rows(),
+	);
+	while (current()) {
+		const action = await ctx.showHookCustom<TenantQuotaReportAction | undefined>(
+			(ui, _theme, _keys, done) => {
+				complete = done;
+				rows = () => ui.terminal.rows;
+				return component;
+			},
 			{ overlay: true, fullscreen: true },
 		);
+		if (!action || !current()) return;
+		try {
+			const path = await chooseExport(ctx, report, current);
+			component.notice = path ? `Quota report saved · ${path}` : "";
+		} catch (error) {
+			component.notice = error instanceof Error ? error.message : String(error);
+		}
+	}
 }

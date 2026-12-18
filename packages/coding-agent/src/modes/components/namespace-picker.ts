@@ -64,15 +64,19 @@ export class NamespacePicker extends Container {
 			this.available ? [] : ["Namespace inventory is unavailable. Retry or enter a name."],
 			[
 				`${selectorKeys("up")}/${selectorKeys("down")}: navigate · ${selectorKeys("confirm")}: select`,
-				selectorCancelHint("back"),
+				selectorCancelHint(this.#search.getValue() ? "clear search" : "back"),
 			],
 			{ stickyBodyRows: 1, selectedBodyIndex: this.#selected + 1 },
 		);
 	}
 
 	handleInput(data: string): void {
-		if (matchesSelectorKey(data, "cancel")) this.done();
-		else if (matchesSelectorKey(data, "confirm")) this.done(this.#options()[this.#selected]?.value);
+		if (matchesSelectorKey(data, "cancel")) {
+			if (this.#search.getValue()) {
+				this.#search.setValue("");
+				this.#selected = 0;
+			} else this.done();
+		} else if (matchesSelectorKey(data, "confirm")) this.done(this.#options()[this.#selected]?.value);
 		else if (matchesSelectorKey(data, "up")) this.#selected = Math.max(0, this.#selected - 1);
 		else if (matchesSelectorKey(data, "down"))
 			this.#selected = Math.min(this.#options().length - 1, this.#selected + 1);

@@ -577,6 +577,22 @@ export class SettingsSelectorComponent extends Container implements MouseRoutabl
 				// Submenu types are handled in createSubmenu
 			},
 			() => this.#leave(),
+			{
+				details: item => {
+					const def = defs.find(candidate => candidate.path === item.id);
+					const draft = def && this.#drafts.get(def.path);
+					const format = (value: unknown) =>
+						def?.type === "submenu" ? this.#getSubmenuCurrentValue(def.path, value) : String(value ?? "");
+					return [
+						draft
+							? `Active ${format(draft.before)}\nDraft ${format(draft.after)}`
+							: `Active ${item.currentValue}`,
+						item.description,
+					]
+						.filter(Boolean)
+						.join("\n");
+				},
+			},
 		);
 		this.#browsers.set(tabId, this.#currentList);
 		this.addChild(this.#currentList);

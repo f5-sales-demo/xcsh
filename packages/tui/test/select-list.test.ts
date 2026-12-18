@@ -93,6 +93,25 @@ describe("SelectList", () => {
 		if (width === 75) expect(rows.length).toBeGreaterThan(2);
 	});
 
+	it("keeps a narrow slash completion to one line", () => {
+		const list = new SelectList(
+			[
+				{
+					value: "tenant-quotas",
+					label: "/tenant-quotas",
+					description: "Show tenant quota usage and available object capacity",
+				},
+			],
+			8,
+			testTheme,
+			{ presentation: "slash-commands" },
+		);
+		const rows = list.render(40);
+		expect(rows).toHaveLength(1);
+		expect(rows[0]).toContain("/tenant-quotas");
+		expect(visibleWidth(rows[0])).toBeLessThanOrEqual(40);
+	});
+
 	it("shows eight slash items, scrolls to selection, and fits a short viewport", () => {
 		const items = Array.from({ length: 12 }, (_, index) => ({
 			value: `command${index}`,

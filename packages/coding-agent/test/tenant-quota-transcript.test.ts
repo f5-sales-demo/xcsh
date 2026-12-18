@@ -97,8 +97,8 @@ test("live quota card moves repeated figures into expandable evidence", async ()
 
 	card.setExpanded(true);
 	const expanded = Bun.stripANSI(card.render(100).join("\n"));
-	expect(expanded).toContain("remaining 66");
-	expect(expanded).toContain("Fits · requested 3");
+	expect(expanded).toMatch(/healthcheck +14 +80 +66/);
+	expect(expanded).toContain("Requested 3 · Available 66 · Shortfall 0");
 	expect(expanded).toContain("Limits endpoint · HTTP 200");
 	expect(expanded).toContain("2 visible on the returned page");
 	expect(result.content[0]).toEqual({ type: "text", text: formatTenantQuotaSummary(report) });
@@ -134,4 +134,33 @@ test("a later user turn cannot collapse an earlier quota report", () => {
 	const transcript = Bun.stripANSI(children.flatMap(child => child.render(100)).join("\n"));
 	expect(transcript).toContain("remaining 66");
 	expect(transcript).not.toContain("Expand for quota report");
+});
+
+test("an exact comparison echo is omitted from restored display and preserved in the journal", () => {
+	const { ctx, children } = fixture();
+	const displayed: AssistantMessage[] = [];
+	ctx.addMessageToChat = message => {
+		if (message.role === "assistant") displayed.push(message);
+	};
+	const assistantCall: AssistantMessage = { ...makeReply(""), content: [call], stopReason: "toolUse", timestamp: 1 };
+	const comparison = {
+		...report,
+		verifyLimits: true,
+		rows: [
+			{
+				category: "objects" as const,
+				key: "healthcheck",
+				used: 14,
+				maximum: null,
+				comparison: { outcome: "conflict" as const, usageMaximum: 80, configuredMaximum: 60 },
+			},
+		],
+	};
+	const text = formatTenantQuotaSummary(comparison);
+	const echo = makeReply(text);
+	const journal = [assistantCall, { ...result, details: comparison, content: [{ type: "text", text }] }, echo];
+	new UiHelpers(ctx).renderSessionContext({ messages: journal } as SessionContext);
+	expect(displayed).toEqual([assistantCall]);
+	expect(Bun.stripANSI(children.flatMap(child => child.render(100)).join("\n"))).toContain("endpoints disagree");
+	expect(journal[2]).toEqual(echo);
 });

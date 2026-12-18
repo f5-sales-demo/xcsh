@@ -151,6 +151,10 @@ export interface SignatureRequest {
 	show?: boolean;
 	application?: string;
 	previous?: boolean;
+	publicOnly?: boolean;
+	defaultPolicy?: boolean;
+	applicationRequired?: boolean;
+	observed?: boolean;
 	page?: number;
 	size?: 10 | 50 | 100;
 	evidence?: EvidenceRequest;
@@ -237,13 +241,21 @@ export function parseSignatureCommand(args: string): SignatureRequest {
 }
 
 export function parseSignatureIntent(input: string): SignatureRequest | undefined {
-	const text = input.trim().replace(/[?!.]+$/, "");
+	const text = input
+		.trim()
+		.replace(/[?!.]+$/, "")
+		.replace(/\blaod(?= +balancers?\b)/gi, "load"); // codespell:ignore laod
 	if (
 		text.length > 360 ||
 		/[\n;]/.test(text) ||
 		/\b(?:git|gpg|email|function|method|commit|cryptographic|digital) signatures?\b/i.test(text)
 	)
 		return;
+	// Inventory and WAF attachment questions go through the ordinary XC inventory tools.
+	if (/^does (?:that|it|this) (?:change|differ) (?:on|by|across) (?:any |the )?routes?$/i.test(text))
+		return { query: "", coverage: true, previous: true, applicationRequired: true };
+	const observed = /^has (?:the )?WAF (?:actually )?blocked (?:this|that|it)(?: on ([a-z0-9_.-]+))?$/i.exec(text);
+	if (observed) return { query: "", observed: true, ...(observed[1] && { application: observed[1] }) };
 	const followup = /^what about (.+)$/i.exec(text)?.[1];
 	if (followup && /^(?:v?\d+(?:\.\d+)+|(?:the )?(?:whole )?(?:apache )?log4j(?:\s*2)?(?: family)?)$/i.test(followup))
 		return {
@@ -253,32 +265,51 @@ export function parseSignatureIntent(input: string): SignatureRequest | undefine
 		};
 
 	const resource = "([a-z0-9][a-z0-9_.-]*(?:/[a-z0-9][a-z0-9_.-]*)?)";
+	const listenerType = "(?:(HTTP|CDN)\\s+)?load[ -]balancers?";
+	const action = "(?:protected|block|detect|cover|report|monitor|log)";
+	const listenerAfterName = new RegExp(
+		`\\b(?:is|are|does|would|can)\\s+(?:(?:the|my|our|this|these)\\s+)*${resource}\\s+${listenerType}\\s+${action}\\b`,
+		"i",
+	).exec(text);
+	const listenerBeforeName = new RegExp(`\\b${listenerType}\\s+(?:named\\s+)?${resource}\\s+${action}\\b`, "i").exec(
+		text,
+	);
+	const listener = new RegExp(`\\b${listenerType}\\b`, "i").exec(text);
+	const comparison = /^compare WAF coverage on ([a-z0-9_.-]+(?:\/[a-z0-9_.-]+)?) for (.+)$/i.exec(text);
+	const policyQuestion = /\bwhat does that mean for (.+) on ([a-z0-9_.-]+(?:\/[a-z0-9_.-]+)?)$/i.exec(text);
+	const defaultPolicy =
+		/^which signatures cover (.+?)\?\s*(?:would|does) (?:our|the) default policy (?:pick them up|select them|include them)$/i.exec(
+			text,
+		);
+	if (defaultPolicy) {
+		const query = vulnerabilityDescription(defaultPolicy[1]!);
+		if (query) return { query, nickname: true, defaultPolicy: true };
+	}
 	const named =
-		new RegExp(
-			`\\b(?:is|are)\\s+(?:(?:the|my|our|this|these)\\s+)*${resource}\\s+(?:(?:HTTP|CDN)\\s+)?load[ -]balancers?\\s+protected\\b`,
-			"i",
-		).exec(text) ??
 		new RegExp(`^does\\s+(?:the\\s+)?${resource}\\s+(?:cover|protect|detect|block)\\b`, "i").exec(text) ??
 		new RegExp(`\\b(?:waf|coverage)\\s+(?:on|for)\\s+(?:the\\s+)?${resource}(?=\\s|$)`, "i").exec(text);
+	const name =
+		listenerAfterName?.[1] ?? listenerBeforeName?.[2] ?? comparison?.[1] ?? policyQuestion?.[2] ?? named?.[1];
 	const application =
-		named?.[1] && !/^(?:the|my|our|this|these|all|http|cdn|f5|xc|waf)$/i.test(named[1]) ? named[1] : undefined;
-	const listener = /\b(?:(HTTP|CDN)\s+)?load[ -]balancers?\s+protected\b/i.exec(text);
-	const scope: CoverageScope | undefined = listener
-		? listener[1]?.toLowerCase() === "http"
-			? "http"
-			: listener[1]?.toLowerCase() === "cdn"
-				? "cdn"
-				: "load-balancers"
-		: application && !application.includes("/")
-			? "load-balancers"
-			: undefined;
+		name && !/^(?:the|my|our|this|these|it|them|all|http|cdn|f5|xc|waf|load)$/i.test(name) ? name : undefined;
+	const kind = (listenerAfterName?.[2] ?? listenerBeforeName?.[1] ?? listener?.[1])?.toLowerCase();
+	const scope: CoverageScope | undefined =
+		kind === "http" || kind === "cdn"
+			? kind
+			: listener || (application && !application.includes("/"))
+				? "load-balancers"
+				: undefined;
 	const coverage =
-		Boolean(application || listener) ||
-		/\b(?:am I|are (?:we|my (?:apps|applications)|our (?:apps|applications))) protected\b|\b(?:my|our) (?:WAF|applications?|apps?) (?:protect|block)/i.test(
+		Boolean(application || (listener && new RegExp(`\\b${action}\\b`, "i").test(text))) ||
+		/\b(?:am I|are (?:we|my (?:apps|applications)|our (?:apps|applications))) (?:protected|covered)\b|\b(?:my|our) (?:WAF|applications?|apps?) (?:protect|block)/i.test(
 			text,
 		);
 	const lookup =
 		/^(?:which|is there|do (?:we|you|I) have|does (?:F5|XC|the WAF) have|find|look up|show|list|search for)\b.{0,80}\bsignatures?\b/i.test(
+			text,
+		);
+	const aliasQuestion =
+		/^which CVEs? (?:are |is )?(?:called|named|known as|concerns?) (.+?)(?:[?.]\s+|,\s*(?=(?:please\s+)?cite\b)|$)/i.exec(
 			text,
 		);
 	const publicLookup =
@@ -287,8 +318,13 @@ export function parseSignatureIntent(input: string): SignatureRequest | undefine
 	// Public sources are a different request from a signature lookup or coverage check.
 	const asksForSources =
 		/\b(?:search (?:the )?web|web search|sources?|citations?|cite|according to)\b|https?:\/\/|\bsite:/i.test(text);
-	if (!coverage && !lookup && (!publicLookup || asksForSources)) return;
-	const scoped = { ...(scope && { scope }), ...(application && { application }) };
+	if (!coverage && !lookup && (!publicLookup || (asksForSources && !aliasQuestion))) return;
+	const scoped = {
+		...(scope && { scope }),
+		...(application && { application }),
+		...(coverage && listener && !application && !/balancers$/i.test(listener[0]) && { applicationRequired: true }),
+	};
+	const publicOnly = !coverage && !lookup && publicLookup;
 	const accuracy = /\b(low|medium|high)[ -]accuracy\b/i.exec(text)?.[1];
 	const risk = /\b(low|medium|high)[ -]risk\b/i.exec(text)?.[1];
 	if (lookup && (accuracy || risk)) {
@@ -302,7 +338,7 @@ export function parseSignatureIntent(input: string): SignatureRequest | undefine
 	const ids = [...new Set(text.toUpperCase().match(cveTokens) ?? [])];
 	const id = ids.join(", ") || (lookup || coverage ? text.match(/\b\d{9}\b/)?.[0] : undefined);
 	if (id && id.length <= 200 && !/\b(?:CVSS|CWE[- ]\d+|KEV|published|known.exploited)\b/i.test(text))
-		return { query: id, coverage, ...(publicLookup && { nickname: true }), ...scoped };
+		return { query: id, coverage, ...(publicOnly && { publicOnly, nickname: true }), ...scoped };
 	if (
 		/^(?:am I protected|are we protected|is there a signature)(?: (?:against|for|from) (?:it|this|that))?$/i.test(
 			text,
@@ -312,16 +348,22 @@ export function parseSignatureIntent(input: string): SignatureRequest | undefine
 		return { query: "", coverage, previous: true, ...scoped };
 
 	const prefix = coverage
-		? /\b(?:protected|protects?|blocks?|detects?|covers?)\s+(?:(?:against|from|for)\s+)?(.+)$/i
+		? /\b(?:protected|protects?|blocks?|detects?|covers?|covered|reports?|monitors?|logs?)\s+(?:(?:against|from|for)\s+)?(.+)$/i
 		: /\bsignatures?\s+(?:available\s+)?(?:to\s+(?:block|detect|prevent)|for|against|about|called|named|cover)\s+(.+)$/i;
 	const publicTerms =
-		/^which CVEs? (?:are |is )?(?:called|named|known as|concerns?) (.+)$/i.exec(text)?.[1] ??
+		aliasQuestion?.[1] ??
 		text
 			.replace(/^(?:find|look up|show|list|search for|compare)\s+/i, "")
 			.replace(/^CVEs? for\s+/i, "")
 			.replace(/\s+and WAF coverage\s+(?:on|for)\s+.+$/i, "");
-	const target = vulnerabilityDescription(text.match(prefix)?.[1] ?? (publicLookup ? publicTerms : ""));
-	if (target) return { query: target, coverage, nickname: true, ...scoped };
+	const rawTarget =
+		comparison?.[2] ?? policyQuestion?.[1] ?? text.match(prefix)?.[1] ?? (publicLookup ? publicTerms : "");
+	const target = vulnerabilityDescription(
+		rawTarget
+			.replace(/\s+on\s+(?:(?:my|our|the)\s+)?(?:(?:http|cdn)\s+)?load[ -]balancers?\b.*$/i, "")
+			.replace(/\s+or\s+(?:just\s+)?(?:log|report|monitor)(?:\s+(?:it|this|that))?$/i, ""),
+	);
+	if (target) return { query: target, coverage, nickname: true, ...(publicOnly && { publicOnly }), ...scoped };
 	if (!coverage && lookup && /\bsignatures?$/i.test(text)) return { query: "" };
 }
 
