@@ -175,7 +175,7 @@ export function policySettings(policy: JsonObject): PolicySettings {
 	};
 }
 
-function configuredAction(settings: PolicySettings, signature: Signature): string {
+export function configuredAction(settings: PolicySettings, signature: Signature): string {
 	const level = signature.accuracy.toLowerCase() as Accuracy;
 	return settings.actions[level] ?? "Unknown";
 }

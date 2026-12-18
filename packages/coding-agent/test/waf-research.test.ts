@@ -4,6 +4,7 @@ import { researchSignatures } from "../src/services/waf-research";
 import { parseSignatureIntent, publicVulnerabilityQuery, SignatureCatalog } from "../src/services/waf-signatures";
 import type { ToolSession } from "../src/tools";
 import { signatureView, WafSignaturesTool } from "../src/tools/waf-signatures";
+import * as sessionSearch from "../src/web/search";
 
 const id = "CVE-2025-12001";
 const other = "CVE-2025-12002";
@@ -448,12 +449,269 @@ test("bound discovery calls and keep tenant data out of public queries", async (
 	expect(publicVulnerabilityQuery("PHP2Shell Bearer synthetic-secret", [])).toBe("");
 });
 
+const php = ["CVE-2026-109618", "CVE-2026-109619"];
+const apache = ["CVE-2021-41773", "CVE-2021-42013"];
+const log4shell = "CVE-2021-44228";
+const application = "demo-web";
+const privateNamespace = "private-ns";
+const tenant = "demo-tenant.test";
+const queryRoot = `/api/config/namespaces/${privateNamespace}/`;
+
+const wafPrompts = [
+	{
+		name: "three-turn inventory and misspelled PHP2Shell coverage",
+		inventory: ["What load balancers are there?", "Which load balancers have WAF enabled?"],
+		prompts: ["Is the laod balancer demo-web protected against the PHP2Shell CVE vulnerabilities?"],
+		findings: [
+			`${php[0]} · 200000001`,
+			`${php[1]} · 200000003`,
+			"High accuracy · configured SIG_BLOCK",
+			"Medium accuracy · configured SIG_REPORT",
+			"Low accuracy · configured SIG_IGNORE",
+		],
+	},
+	{
+		name: "exact CVE action with failed inherited exclusion read",
+		prompts: ["Would the WAF on demo-web block CVE-2026-109618 or just log it?"],
+		findings: [
+			"High accuracy · configured SIG_BLOCK",
+			"Medium accuracy · configured SIG_REPORT",
+			"exclusion evidence unavailable",
+		],
+	},
+	{
+		name: "casual scope and partial HTTP inventory",
+		prompts: ["Are we covered for Log4Shell on our HTTP load balancers?"],
+		findings: [log4shell, "http_loadbalancers inventory is incomplete", "WAF policy evidence unavailable"],
+		httpOnly: true,
+	},
+	{
+		name: "catalog signatures and documented default",
+		prompts: ["Which signatures cover PHP2Shell? Would our default policy pick them up?"],
+		findings: [
+			"High accuracy · default SIG_BLOCK",
+			"Medium accuracy · default SIG_BLOCK",
+			"Low accuracy · default SIG_IGNORE",
+			"Name the application",
+		],
+		catalogOnly: true,
+	},
+	{
+		name: "custom settings and a route follow-up",
+		prompts: [
+			"We set medium to report and low to ignore. What does that mean for PHP2Shell on demo-web?",
+			"Does that change on any route?",
+		],
+		findings: [
+			"Application scope: demo-web",
+			"Route 1",
+			"Medium accuracy · configured SIG_REPORT",
+			"Medium accuracy · configured SIG_BLOCK",
+		],
+	},
+	{
+		name: "Apache affected-version comparison",
+		prompts: ["Compare WAF coverage on demo-web for the Apache HTTP Server 2.4.49 and 2.4.50 path-traversal CVEs."],
+		findings: [...apache, "Version 2.4.49: affected", "Version 2.4.50: affected"],
+	},
+	{
+		name: "observed blocking with missing request ID",
+		prompts: ["Has the WAF actually blocked this on demo-web?"],
+		findings: ["exact F5 request UUID", "matching security event"],
+		noTenantReads: true,
+	},
+	{
+		name: "public research with advisory citations",
+		prompts: ["Which CVEs are called PHP2Shell? Cite the advisories."],
+		findings: [...php, "wiz.io"],
+		noTenantReads: true,
+	},
+	{
+		name: "completed public lookup with no verified match",
+		prompts: ["Which CVEs are called UnknownExampleShell?"],
+		findings: ["No verified CVE matches"],
+		noTenantReads: true,
+	},
+	{
+		name: "disabled discovery with no independent match",
+		prompts: ["Which CVEs are called UnknownExampleShell?"],
+		findings: ["No CVE match verified · incomplete evidence", "Configured web search unavailable (disabled)"],
+		noTenantReads: true,
+		disabled: true,
+	},
+	{
+		name: "partial web evidence with independent publication",
+		prompts: ["Is the HTTP load balancer demo-web protected against PHP2Shell?"],
+		findings: [...php, "Configured web search returned partial evidence"],
+		partial: true,
+		httpOnly: true,
+	},
+	{
+		name: "missing F5 context preserves public CVEs",
+		prompts: ["Does demo-web cover PHP2Shell?"],
+		findings: [...php, "Select an F5 context"],
+		noTenantReads: true,
+		noContext: true,
+	},
+	{
+		name: "missing application on a singular request",
+		prompts: ["Is the load balancer protected against PHP2Shell?"],
+		findings: ["Which application should I check?"],
+		noTenantReads: true,
+	},
+];
+
+test.each(wafPrompts)("WAF prompt matrix: $name", async scenario => {
+	const reads: string[] = [];
+	const search = spyOn(sessionSearch, "runSearchQuery").mockImplementation(async ({ query }) => {
+		expect(query).not.toMatch(/demo-web|private-ns|demo-tenant|private-token/);
+		const response = {
+			provider: "openai" as const,
+			sources: /php2shell/i.test(query) ? [{ url: advisory, title: "Unrelated public lead", snippet: id }] : [],
+		};
+		return scenario.partial
+			? { content: [], details: { response, error: "output token limit reached" }, isError: true }
+			: { content: [], details: { response } };
+	});
+	const applicationPolicy = {
+		blocking: {},
+		detection_settings: {
+			disable_staging: {},
+			disable_suppression: {},
+			signature_selection_setting: {
+				signature_settings_by_accuracy: {
+					high_accuracy_action: "SIG_BLOCK",
+					medium_accuracy_action: "SIG_REPORT",
+					low_accuracy_action: "SIG_IGNORE",
+				},
+			},
+		},
+	};
+	const bindings: [string, string][] = [
+		[php[0]!, "High"],
+		[php[0]!, "Medium"],
+		[php[1]!, "Low"],
+		[log4shell, "High"],
+		[apache[0]!, "Medium"],
+		[apache[1]!, "Low"],
+	];
+	const inventory: Record<string, unknown> = {
+		"/api/waf/attack-signatures": {
+			version: "fixture",
+			attack_signatures: bindings.map(([cve, accuracy], i) => ({
+				id: String(200000001 + i),
+				name: "Fixture signature",
+				accuracy,
+				references: [cve],
+			})),
+		},
+		[`${queryRoot}http_loadbalancers`]: {
+			items: [{ name: application }, { name: "unreadable" }],
+			next_page_token: "fixture",
+		},
+		[`${queryRoot}cdn_loadbalancers`]: { items: [] },
+		[`${queryRoot}virtual_hosts`]: { items: [] },
+		[`${queryRoot}http_loadbalancers/${application}`]: {
+			spec: {
+				app_firewall: { name: "custom" },
+				service_policies_from_namespace: {},
+				routes: [{ simple_route: { advanced_options: { app_firewall: { name: "preset" } } } }],
+			},
+		},
+		[`${queryRoot}http_loadbalancers/unreadable`]: { spec: { app_firewall: { name: "unreadable" } } },
+		[`${queryRoot}app_firewalls/custom`]: { spec: applicationPolicy },
+		[`${queryRoot}app_firewalls/preset`]: { spec: { blocking: {}, default_detection_settings: {} } },
+	};
+	const apacheRecord = (cve: string) => ({
+		cveMetadata: { cveId: cve, state: "PUBLISHED" },
+		containers: {
+			cna: {
+				// codespell:ignore cna
+				title: "Apache HTTP Server path-traversal",
+				affected: [
+					{
+						vendor: "Apache Software Foundation",
+						product: "Apache HTTP Server",
+						versions: [{ version: cve === apache[0] ? "2.4.49" : "2.4.50", status: "affected" }],
+					},
+				],
+			},
+		},
+	});
+	const handler = async (...[input, init]: Parameters<typeof fetch>) => {
+		const url = new URL(String(input));
+		if (url.host === tenant) {
+			reads.push(url.pathname);
+			const fixture = inventory[url.pathname];
+			return fixture ? Response.json(fixture) : new Response(null, { status: 404 });
+		}
+		expect(new Headers(init?.headers).has("Authorization")).toBe(false);
+		if (url.host === "search.cve.org") {
+			expect(String(init?.body)).not.toMatch(/demo-web|private-ns|demo-tenant|private-token/);
+			const records = String(init?.body).includes("Apache HTTP Server") ? apache.map(apacheRecord) : [];
+			return Response.json({ status: "ok", pagination: { totalResults: records.length }, records });
+		}
+		if (url.host === "services.nvd.nist.gov") return Response.json({ totalResults: 0, vulnerabilities: [] });
+		if (url.hostname === "my.f5.com") return new Response("");
+		expect(url.host).toBe("cveawg.mitre.org");
+		const cve = url.pathname.split("/").at(-1)!;
+		return Response.json(apache.includes(cve) ? apacheRecord(cve) : published(cve, "Published vulnerability"));
+	};
+	const mock = spyOn(globalThis, "fetch").mockImplementation(Object.assign(handler, { preconnect: fetch.preconnect }));
+	try {
+		const tool = new WafSignaturesTool({
+			getSessionId: () => scenario.name,
+			getToolDefinition: scenario.disabled ? () => undefined : undefined,
+			settings: {
+				get: (key: string) =>
+					key === "bash.environment" && !scenario.noContext
+						? {
+								XCSH_API_URL: `https://${tenant}`,
+								XCSH_API_TOKEN: "private-token",
+								XCSH_NAMESPACE: privateNamespace,
+							}
+						: key === "xcsh.contextAuthority"
+							? "context"
+							: undefined,
+			},
+		} as unknown as ToolSession);
+		for (const inventoryPrompt of scenario.inventory ?? [])
+			expect(parseSignatureIntent(inventoryPrompt)).toBeUndefined();
+		for (const [turn, prompt] of scenario.prompts.entries()) {
+			const request = parseSignatureIntent(prompt);
+			expect(request).toBeDefined();
+			const result = await tool.execute(String(turn), request!);
+			const model = JSON.stringify(result.content);
+			const card = JSON.stringify(signatureView(result.details!, false));
+			for (const finding of scenario.findings) {
+				expect(model).toContain(finding);
+				expect(card).toContain(finding);
+			}
+			if (scenario.inventory) {
+				expect(model).not.toContain(id);
+				expect(card).not.toContain(id);
+				expect(JSON.stringify(signatureView(result.details!, true))).toContain(id);
+			}
+		}
+		if (scenario.noTenantReads) expect(reads).toEqual([]);
+		if (scenario.catalogOnly) expect(reads).toEqual(["/api/waf/attack-signatures"]);
+		if (scenario.httpOnly) expect(reads).not.toContain(`${queryRoot}cdn_loadbalancers`);
+		if (scenario.partial) expect(search).toHaveBeenCalledTimes(1);
+	} finally {
+		mock.mockRestore();
+		search.mockRestore();
+	}
+});
+
 test("named coverage stays bound across resume and reports application ambiguity before reading policy", async () => {
 	const ns = "/api/config/namespaces/demo/";
 	const shop = "synthetic-app-lb";
 	const scope = { query: id, application: shop, scope: "load-balancers", coverage: true } as const;
 	const reads: string[] = [];
 	let namespace = "demo";
+	let sessionId = "resumable";
+	let contextChanged = false;
+	let modelLookup = false;
 	let duplicate = false;
 	let prior: unknown;
 	const handler = async (input: Parameters<typeof fetch>[0]) => {
@@ -476,9 +734,14 @@ test("named coverage stays bound across resume and reports application ambiguity
 	const mock = spyOn(globalThis, "fetch").mockImplementation(Object.assign(handler, { preconnect: fetch.preconnect }));
 	try {
 		const session = {
-			getSessionId: () => "resumable",
+			getSessionId: () => sessionId,
 			getSessionManager: () => ({
-				getBranch: () => [{ type: "custom_message", customType: "WAF signatures", details: prior }],
+				getBranch: () => [
+					modelLookup
+						? { type: "message", message: { role: "toolResult", toolName: "waf_signatures", details: prior } }
+						: { type: "custom_message", customType: "WAF signatures", details: prior },
+					...(contextChanged ? [{ type: "context_change", id: "new-binding" }] : []),
+				],
 			}),
 			settings: {
 				get: (key: string) =>
@@ -502,6 +765,15 @@ test("named coverage stays bound across resume and reports application ambiguity
 		expect(reads).not.toContain(`${ns}http_loadbalancers/other`);
 		const resumed = await new WafSignaturesTool(session).execute("resume", { previous: true });
 		expect(resumed.details?.coverage?.scope?.application).toBe(shop);
+		modelLookup = true;
+		const modelResumed = await new WafSignaturesTool(session).execute("resume-model", { previous: true });
+		expect(modelResumed.details?.coverage?.scope?.application).toBe(shop);
+		sessionId = "new-session";
+		await expect(tool.execute("new-session", { previous: true })).rejects.toThrow("Which CVE");
+		sessionId = "resumable";
+		contextChanged = true;
+		await expect(tool.execute("context-switch", { previous: true })).rejects.toThrow("Which CVE");
+		contextChanged = false;
 		namespace = "other";
 		await expect(new WafSignaturesTool(session).execute("changed", { previous: true })).rejects.toThrow("Which CVE");
 		namespace = "demo";

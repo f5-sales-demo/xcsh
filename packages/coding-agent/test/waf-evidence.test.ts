@@ -153,3 +153,22 @@ test("distinguishes missing, ambiguous and unavailable evidence without inferrin
 		),
 	).rejects.toThrow("UTC timestamps");
 });
+
+test("shows observed blocking when the exact owned request has a block action", async () => {
+	const evidence = await lookupWafEvidence(
+		namespace,
+		application,
+		request,
+		readConfig,
+		async () => ({
+			events: [{ ...event, action: "block", recommended_action: "report" }],
+			total_hits: 1,
+		}),
+		catalog,
+	);
+	expect(evidence.status).toBe("observed");
+	expect(evidence.event?.action).toBe("block");
+	expect(
+		JSON.stringify(signatureView({ summary: "Evidence", show: false, signatures: [], notes: [], evidence }, false)),
+	).toContain('"Actual action":"block"');
+});

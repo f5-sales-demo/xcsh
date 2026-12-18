@@ -94,6 +94,32 @@ test("routes load-balancer protection and follow-up questions before model infer
 	});
 });
 
+test.each([
+	["Would the CDN load balancer demo-web detect PHP2Shell?", "cdn"],
+	["Can our demo-web HTTP load balancer block PHP2Shell?", "http"],
+	["Is the demo-web load-balancer protected against PHP2Shell?", "load-balancers"],
+] as const)("recognizes named load balancer in %s", (prompt, scope) => {
+	expect(parseSignatureIntent(prompt)).toMatchObject({
+		scope,
+		query: "PHP2Shell",
+		application: "demo-web",
+		coverage: true,
+	});
+});
+
+test.each([
+	["default_signature_setting", "SIG_BLOCK", "SIG_IGNORE"],
+	["only_high_accuracy_signatures", "SIG_IGNORE", "SIG_IGNORE"],
+	["high_medium_accuracy_signatures", "SIG_BLOCK", "SIG_IGNORE"],
+	["high_medium_low_accuracy_signatures", "SIG_BLOCK", "SIG_BLOCK"],
+] as const)("evaluates the %s accuracy preset", (preset, medium, low) => {
+	expect(policySettings({ detection_settings: { signature_selection_setting: { [preset]: {} } } }).actions).toEqual({
+		high: "SIG_BLOCK",
+		medium,
+		low,
+	});
+});
+
 test("surfaces the actual accuracy settings, attack-type selection and AI threshold", () => {
 	const settings = policySettings({
 		blocking: {},
@@ -489,7 +515,13 @@ test("WAF and XC API use the same transcript frame across themes and terminal wi
 					const heading = previewRows.findIndex(line => line.startsWith(`${margin}${cve} · Published`));
 					expect(heading).toBeGreaterThan(0);
 					expect(innerText(previewRows[heading + 1]!)).toBe("Match: CVE names Example Server");
-					expect(innerText(previewRows[heading + 2]!)).toBe(`Explicit CVE reference: ${first.id}`);
+					expect(innerText(previewRows[heading + 2]!)).toStartWith(`Explicit CVE reference: ${first.id}`);
+					expect(
+						previewRows
+							.slice(heading + 2, heading + 4)
+							.map(innerText)
+							.join(" "),
+					).toContain(`${first.accuracy} accuracy`);
 					expect(text).toContain("Configured posture");
 					expect(text.match(/for details/g)).toHaveLength(1);
 					expect(text).toContain("Policy reasons");

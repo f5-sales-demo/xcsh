@@ -3,7 +3,7 @@ import type { AgentTool, AgentToolResult, PluginView } from "@f5-sales-demo/pi-a
 import { SingleAttemptTransport } from "@f5-sales-demo/xcsh-f5-core";
 import { type Static, Type } from "@sinclair/typebox";
 import { captureContextExecution } from "../services/context-execution";
-import { assessApplications, type CoverageReport } from "../services/waf-coverage";
+import { assessApplications, type CoverageReport, configuredAction, policySettings } from "../services/waf-coverage";
 import { cveCriteria, readKev, readNvd } from "../services/waf-cve-criteria";
 import { lookupWafEvidence, type WafEvidence } from "../services/waf-evidence";
 import { readF5Advisory, researchSignatures, searchCveKeywords } from "../services/waf-research";
@@ -40,6 +40,18 @@ const schema = Type.Object(
 		coverage: Type.Optional(
 			Type.Boolean({ description: "Check application configuration in the bound default namespace." }),
 		),
+		publicOnly: Type.Optional(
+			Type.Boolean({ description: "Verify public CVEs and cite advisories without reading the tenant." }),
+		),
+		defaultPolicy: Type.Optional(
+			Type.Boolean({ description: "Compare signatures with F5's documented default accuracy selection." }),
+		),
+		applicationRequired: Type.Optional(
+			Type.Boolean({ description: "Ask for an application when the request is about one unspecified target." }),
+		),
+		observed: Type.Optional(
+			Type.Boolean({ description: "Look for actual enforcement. Supply exact request evidence if available." }),
+		),
 		scope: Type.Optional(Type.Union([Type.Literal("http"), Type.Literal("cdn"), Type.Literal("load-balancers")])),
 		evidence: Type.Optional(
 			Type.Object(
@@ -72,8 +84,10 @@ const schema = Type.Object(
 
 interface PreviousLookup {
 	key: string;
+	contextChangeId?: string;
 	query: string;
 	nickname: boolean;
+	publicOnly?: boolean;
 	coverage?: boolean;
 	scope?: CoverageScope;
 	application?: string;
@@ -93,6 +107,16 @@ export interface SignatureReport {
 	criteria?: string[];
 	lookup?: PreviousLookup;
 	evidence?: WafEvidence;
+	defaultPolicy?: boolean;
+}
+
+const defaultAccuracy = policySettings({});
+
+function clarificationResult(clarification: string): AgentToolResult<SignatureReport> {
+	return {
+		content: [{ type: "text", text: clarification }],
+		details: { summary: clarification, notes: [], signatures: [], show: false },
+	};
 }
 
 function namespaceCoverage(report: ScopedCoverage): string | undefined {
@@ -121,27 +145,33 @@ function coverageSummary(report: ScopedCoverage): string[] {
 	return lines;
 }
 
-function signatureAssociations(c: CandidateReport, summarize = false): Array<[string, string]> {
+function signatureAssociations(c: CandidateReport, defaultPolicy?: boolean): Array<[string, string]> {
 	const groups = new Map<string, string[]>();
 	for (const { signature, basis } of c.associations) {
 		const ids = groups.get(basis) ?? [];
-		if (!ids.includes(signature.id)) ids.push(signature.id);
+		const selection =
+			defaultPolicy && basis !== "Catalog text" ? ` · default ${configuredAction(defaultAccuracy, signature)}` : "";
+		const label = `${signature.id} · ${signature.accuracy || "Unknown"} accuracy${selection}`;
+		if (!ids.includes(label)) ids.push(label);
 		groups.set(basis, ids);
 	}
-	return [...groups].map(([basis, ids]) => [
-		basis,
-		summarize && ids.length > 3 ? `${ids.length} signatures` : ids.join(", "),
-	]);
+	return [...groups].map(([basis, ids]) => [basis, ids.join(", ")]);
 }
 
-function candidateFinding(c: CandidateReport, unavailable?: boolean): string {
-	const mappings = signatureAssociations(c, true).map(([basis, ids]) => `${basis}: ${ids}`);
+function candidateFinding(c: CandidateReport, report: SignatureReport): string {
+	const mappings = signatureAssociations(c, report.defaultPolicy).map(([basis, ids]) => `${basis}: ${ids}`);
 	return [
 		c.reason,
-		c.published ? "Published CVE" : "Publication unverified",
+		c.published
+			? c.matched === false
+				? "Published CVE · Search lead only"
+				: "Published CVE"
+			: "Publication unverified",
 		...mappings,
 		...(c.findings ?? []),
-		...(mappings.length ? [] : [unavailable ? "F5 catalog unavailable" : "No F5 signature association found"]),
+		...(mappings.length || report.lookup?.publicOnly
+			? []
+			: [report.catalogUnavailable ? "F5 catalog unavailable" : "No F5 signature association found"]),
 		...(c.coverage
 			? [c.advisoryCoverage ? `Advisory-linked signatures: ${configuration(c.coverage)}` : configuration(c.coverage)]
 			: c.coverageUnknown
@@ -266,6 +296,7 @@ function coverageSections(
 	warnings: Set<string>,
 	diagnostics: Section[],
 	application?: string,
+	cves?: ReadonlyMap<string, string[]>,
 ): Section[] {
 	const sections: Section[] = [];
 	const selected = report.scope?.application ?? application;
@@ -317,12 +348,9 @@ function coverageSections(
 			sections.push(fields(routeFields(route), route.route));
 			if (route.signatures.length)
 				sections.push(
-					referenceList(
+					fields(
+						Object.fromEntries(route.signatures.map(finding => signatureActionFinding(finding, cves))),
 						"Signature applicability",
-						route.signatures.map(
-							({ signature, action, status, reason }) =>
-								`${signature.id} · ${signature.accuracy || "Unknown"} accuracy · ${signature.risk || "Unknown"} signature risk · ${signature.attack_type || "Unknown attack type"} · ${action} · ${status} (${reason})`,
-						),
 					),
 				);
 		}
@@ -358,15 +386,42 @@ function routeFields(route: NonNullable<CoverageReport["rows"][number]["routes"]
 	};
 }
 
-function scopeFindings(report: ScopedCoverage): string[] {
+type RouteSignature = NonNullable<CoverageReport["rows"][number]["routes"]>[number]["signatures"][number];
+
+function signatureActionFinding(
+	{ signature, action, status, reason }: RouteSignature,
+	cves?: ReadonlyMap<string, string[]>,
+): [string, string] {
+	return [
+		[...(cves?.get(signature.id) ?? []), signature.id].join(" · "),
+		`${signature.accuracy || "Unknown"} accuracy · configured ${action} · ${status} (${reason}) · ${signature.risk || "Unknown"} signature risk · ${signature.attack_type || "Unknown attack type"}`,
+	];
+}
+
+function cvesBySignature(candidates: CandidateReport[]): ReadonlyMap<string, string[]> {
+	const groups = new Map<string, string[]>();
+	for (const candidate of candidates) {
+		if (!candidate.published || candidate.matched === false) continue;
+		for (const { signature, basis } of candidate.associations) {
+			if (basis === "Catalog text") continue;
+			const group = groups.get(signature.id) ?? [];
+			if (!group.includes(candidate.id)) group.push(candidate.id);
+			groups.set(signature.id, group);
+		}
+	}
+	return groups;
+}
+
+function scopeFindings(report: ScopedCoverage, cves?: ReadonlyMap<string, string[]>): string[] {
 	return report.rows.flatMap(row => [
 		`${row.kind}/${row.name} · ${row.status}`,
-		...(row.routes ?? []).map(
-			route =>
-				`${route.route} · ${Object.entries(routeFields(route))
-					.map(([key, value]) => `${key}: ${value}`)
-					.join(" · ")}`,
-		),
+		...(row.policyReasons ?? []),
+		...(row.routes ?? []).flatMap(route => [
+			`${route.route} · ${Object.entries(routeFields(route))
+				.map(([key, value]) => `${key}: ${value}`)
+				.join(" · ")}`,
+			...route.signatures.map(finding => signatureActionFinding(finding, cves).join(" · ")),
+		]),
 	]);
 }
 
@@ -462,6 +517,7 @@ export function signatureView(report: SignatureReport, expanded: boolean, applic
 	const readDiagnostics = new Set<string>();
 	const webSourceUrls: string[] = [];
 	const candidates = report.candidates ?? [];
+	const cves = cvesBySignature(candidates);
 	const hasVerifiedMatches = candidates.some(candidate => candidate.matched);
 	const coverage = report.coverage;
 	const coverageReports = [coverage, ...candidates.map(candidate => candidate.coverage)];
@@ -517,7 +573,7 @@ export function signatureView(report: SignatureReport, expanded: boolean, applic
 
 	const signatures = new Map(report.signatures.map(signature => [signature.id, { signature, links: [] as string[] }]));
 	for (const candidate of candidates) {
-		const mappings = signatureAssociations(candidate);
+		const mappings = signatureAssociations(candidate, report.defaultPolicy);
 		const posture = candidate.coverage
 			? `${candidate.advisoryCoverage ? "Advisory-linked signatures: " : ""}${configuration(candidate.coverage)}`
 			: candidate.coverageUnknown
@@ -533,7 +589,7 @@ export function signatureView(report: SignatureReport, expanded: boolean, applic
 					Match: candidate.reason,
 					...(mappings.length
 						? Object.fromEntries(mappings)
-						: report.catalogUnavailable
+						: report.catalogUnavailable || report.lookup?.publicOnly
 							? {}
 							: { Signatures: "No F5 signature association found" }),
 					...(candidate.findings?.length ? { Evidence: candidate.findings.join(" · ") } : {}),
@@ -544,11 +600,13 @@ export function signatureView(report: SignatureReport, expanded: boolean, applic
 		);
 		if (candidate.links.length) {
 			const sources = referenceList(`Sources · ${candidate.id}`, candidate.links);
-			if (report.criteria) diagnostics.push(sources);
+			if (report.criteria && !(report.lookup?.publicOnly && candidate.matched)) diagnostics.push(sources);
 			else sections.push(sources);
 		}
 		if (candidate.coverage && !report.combinedCoverage)
-			sections.push(...coverageSections(candidate.coverage, warnings, diagnostics, application));
+			sections.push(
+				...coverageSections(candidate.coverage, warnings, diagnostics, application, cvesBySignature([candidate])),
+			);
 		for (const { signature, url } of candidate.associations) {
 			let entry = signatures.get(signature.id);
 			if (!entry) {
@@ -559,7 +617,7 @@ export function signatureView(report: SignatureReport, expanded: boolean, applic
 		}
 	}
 	if (coverage && report.combinedCoverage)
-		sections.push(...coverageSections(coverage, warnings, diagnostics, application));
+		sections.push(...coverageSections(coverage, warnings, diagnostics, application, cves));
 
 	for (const { signature, links } of signatures.values()) {
 		const target = report.criteria ? diagnostics : sections;
@@ -646,7 +704,8 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 	readonly label = WAF_SIGNATURE_TITLE;
 	readonly parameters = schema;
 	readonly description =
-		"Read F5 WAF signatures, effective CVE coverage, or exact request evidence in the bound namespace.";
+		"Use for F5 WAF signature selection, whether a vulnerability would be blocked, reported, or ignored, and route coverage. " +
+		"Pass only public vulnerability terms as query, and the named application and kind separately. For observed blocking supply the exact F5 request UUID and UTC window.";
 	private readonly catalog = new SignatureCatalog();
 	private previous?: PreviousLookup;
 	private invocation = 0;
@@ -691,49 +750,23 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 		};
 		const revision = ++this.invocation;
 		const notes: string[] = [];
-		if (args.evidence && (!args.query?.trim() || hasEvidenceValues(args.evidence))) {
-			if (!url || !token || !args.application)
-				throw Error("Select an F5 context and supply an application for request evidence.");
-			const api = new XCSHApiClient({ apiUrl: url, apiToken: token, delegatedTenant });
-			const evidence = await lookupWafEvidence(
-				ns,
-				args.application,
-				args.evidence,
-				read,
-				async (path, body) => {
-					const response = await api.readAssistantData(path, body, signal);
-					if (response.status < 200 || response.status >= 300)
-						throw Error(`F5 event query failed for ${path} (HTTP ${response.status})`);
-					return response.body;
-				},
-				() => this.catalog.refresh(catalogKey, read),
-				signal,
-			);
-			const summary = evidenceOutcomes[evidence.status];
-			const findings = Object.entries(evidenceFindings(evidence)).map(([label, value]) => `${label}: ${value}`);
-			return {
-				content: [{ type: "text", text: [summary, ...findings, ...matchedSignatures(evidence)].join("\n") }],
-				details: { summary, notes, signatures: [], show: false, evidence },
-			};
-		}
+		const branch = this.session.getSessionManager?.().getBranch() ?? [];
+		const contextChange = branch.findLastIndex(entry => entry.type === "context_change");
+		const contextChangeId = branch[contextChange]?.id;
 		let query = args.query?.trim() ?? "";
 		let scope = args.scope;
 		let application = args.application;
 		let nickname = args.nickname ?? Boolean(query && !isSignatureFilter.test(query));
 		let coverage = args.coverage;
+		let publicOnly = args.publicOnly;
 		if (args.previous) {
-			let previous = this.previous;
-			if (!previous) {
-				const entry = this.session
-					.getSessionManager?.()
-					.getBranch()
-					.findLast(
-						entry =>
-							entry.type === "custom_message" &&
-							entry.customType === WAF_SIGNATURE_TITLE &&
-							(entry.details as SignatureReport | undefined)?.lookup,
-					);
-				if (entry?.type === "custom_message") previous = (entry.details as SignatureReport).lookup;
+			let previous = this.previous?.contextChangeId === contextChangeId ? this.previous : undefined;
+			for (let i = branch.length - 1; !previous && i > contextChange; i--) {
+				const entry = branch[i]!;
+				if (entry.type === "custom_message" && entry.customType === WAF_SIGNATURE_TITLE)
+					previous = (entry.details as SignatureReport | undefined)?.lookup;
+				if (entry.type === "message" && entry.message.role === "toolResult" && entry.message.toolName === this.name)
+					previous = (entry.message.details as SignatureReport | undefined)?.lookup;
 			}
 			if (previous?.key !== key) throw Error("Which CVE, signature ID or vulnerability nickname should I look up?");
 			if (!query) {
@@ -753,7 +786,46 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 			scope ??= previous.scope;
 			application ??= previous.application;
 			coverage ??= previous.coverage;
+			publicOnly ??= !coverage && previous.publicOnly;
 		}
+		if (
+			args.observed &&
+			!(args.evidence?.requestId?.trim() && args.evidence.start?.trim() && args.evidence.end?.trim())
+		)
+			return clarificationResult(
+				`To verify actual blocking, provide ${application ? "" : "the application name and kind, "}the exact F5 request UUID, and the UTC start and end of its event window. Configured actions describe policy. Actual blocking requires a matching security event.`,
+			);
+		if (args.evidence && (args.observed || !args.query?.trim() || hasEvidenceValues(args.evidence))) {
+			if (!url || !token || !application)
+				throw Error("Select an F5 context and supply an application for request evidence.");
+			const api = new XCSHApiClient({ apiUrl: url, apiToken: token, delegatedTenant });
+			const evidence = await lookupWafEvidence(
+				ns,
+				application,
+				args.evidence,
+				read,
+				async (path, body) => {
+					const response = await api.readAssistantData(path, body, signal);
+					if (response.status < 200 || response.status >= 300)
+						throw Error(`F5 event query failed for ${path} (HTTP ${response.status})`);
+					return response.body;
+				},
+				() => this.catalog.refresh(catalogKey, read),
+				signal,
+			);
+			const summary = evidenceOutcomes[evidence.status];
+			const findings = Object.entries(evidenceFindings(evidence)).map(([label, value]) => `${label}: ${value}`);
+			return {
+				content: [{ type: "text", text: [summary, ...findings, ...matchedSignatures(evidence)].join("\n") }],
+				details: { summary, notes, signatures: [], show: false, evidence },
+			};
+		}
+		if (args.applicationRequired && !application)
+			return clarificationResult("Which application should I check? Specify HTTP or CDN if the name is shared.");
+		if (publicOnly && (coverage || args.defaultPolicy || application))
+			throw Error(
+				"A public CVE lookup accepts vulnerability terms only. Use coverage for application configuration.",
+			);
 		const page = args.page ?? 1,
 			size = args.size ?? 10;
 		if (!Number.isSafeInteger(page) || page < 1 || ![10, 50, 100].includes(size))
@@ -765,39 +837,45 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 			.every(id => exactCve.test(id));
 		const multiple = exact && query.includes(",");
 		const numeric = /^\d+$/.test(query);
+		const hostname = url && URL.canParse(url) ? new URL(url).hostname : undefined;
 		const term =
-			nickname && !numeric
+			(nickname || publicOnly) && !numeric
 				? publicVulnerabilityQuery(query, [
 						application,
 						ns,
 						url,
+						hostname,
+						hostname?.split(".")[0],
 						token,
 						environment.XCSH_CONTEXT_NAME,
 						delegatedTenant?.routeName,
 					])
 				: "";
-		if (nickname && query && !numeric && !term)
+		if ((nickname || publicOnly) && query && !numeric && !term)
 			throw Error("Supply vulnerability terms without private identifiers or URLs.");
-		const snapshot = this.catalog.refresh(catalogKey, read);
-		const publicLookup = Boolean(term && (!exact || coverage || multiple || args.nickname));
+		if (publicOnly && !term) throw Error("Supply public vulnerability terms for CVE research.");
+		const snapshot = publicOnly ? undefined : this.catalog.refresh(catalogKey, read);
+		const publicLookup = Boolean(
+			term && (!exact || coverage || multiple || args.nickname || publicOnly || args.defaultPolicy),
+		);
 		const catalog =
 			publicLookup || multiple
 				? undefined
-				: await snapshot.catch(error => {
+				: await snapshot?.catch(error => {
 						if (!exact) throw error;
 						return undefined;
 					});
 		const matches = catalog?.find(query) ?? [];
 		const lookup =
 			query && (term || exact || numeric)
-				? { key, query: term || query, nickname, scope, application, coverage }
+				? { key, contextChangeId, query: term || query, nickname, scope, application, coverage, publicOnly }
 				: undefined;
 		if (publicLookup || multiple || (exact && !matches.length)) {
 			const research = await researchSignatures(
 				term || query.toUpperCase(),
 				{
 					catalog: snapshot,
-					catalogConfigured: Boolean(url && transport),
+					catalogConfigured: publicOnly ? undefined : Boolean(url && transport),
 					web: async publicQuery => {
 						if (this.session.getToolDefinition && !this.session.getToolDefinition("web_search"))
 							throw Error("Web search disabled in this session");
@@ -832,7 +910,13 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 			if (page > pages) throw Error(`Page ${page} is outside the available range (1–${pages}).`);
 			const label = term || query;
 			const onlyId = matched === 1 ? candidates.find(candidate => candidate.matched)?.id : undefined;
-			const resultLabel = onlyId ?? (matched ? `${matched} verified CVE matches` : "No verified CVE matches");
+			const resultLabel =
+				onlyId ??
+				(matched
+					? `${matched} verified CVE matches`
+					: research.incomplete
+						? "No CVE match verified · incomplete evidence"
+						: "No verified CVE matches");
 			const report: SignatureReport = {
 				summary: onlyId === label.toUpperCase() ? `${onlyId} · Published` : `${label} · ${resultLabel}`,
 				notes: research.notes,
@@ -841,12 +925,17 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 				candidates,
 				criteria: research.criteria,
 				lookup,
+				defaultPolicy: args.defaultPolicy,
 				combinedCoverage: research.family || exact || Boolean(application),
-				catalogUnavailable: !research.catalog,
+				catalogUnavailable: !publicOnly && !research.catalog,
 				clarification: research.clarify
 					? "Which product, version or vendor advisory identifies the vulnerability?"
 					: undefined,
 			};
+			if (args.defaultPolicy)
+				report.notes.push(
+					"Documented default accuracy selection: High and Medium selected; Low excluded. Name the application to verify its attached policy.",
+				);
 			if (pages > 1) report.notes.push(`Literal matches page ${page}/${pages} (--page N).`);
 			if (coverage && ns && transport && url) {
 				await addResearchCoverage(
@@ -862,6 +951,7 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 			} else if (coverage)
 				report.notes.push("Select an F5 context and default namespace to check application configuration.");
 			if (lookup && revision === this.invocation) this.previous = lookup;
+			const cves = cvesBySignature(candidates);
 			return {
 				content: [
 					{
@@ -869,17 +959,16 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 						text: [
 							report.summary,
 							...(report.criteria?.length ? [`Criteria: ${report.criteria.join(" · ")}`] : []),
-							...candidates.map(
-								c =>
-									`${c.id} · ${candidateFinding(c, report.catalogUnavailable)}\n${c.links.slice(0, 2).join(" ")}`,
-							),
+							...candidates
+								.filter(c => !matched || c.matched !== false)
+								.map(c => `${c.id} · ${candidateFinding(c, report)}\n${c.links.slice(0, 2).join(" ")}`),
 							...report.notes,
 							...new Set(
 								[
 									report.coverage,
 									...(report.combinedCoverage ? [] : candidates.map(candidate => candidate.coverage)),
 								].flatMap(coverage =>
-									coverage ? [...coverageSummary(coverage), ...scopeFindings(coverage)] : [],
+									coverage ? [...coverageSummary(coverage), ...scopeFindings(coverage, cves)] : [],
 								),
 							),
 							...additionalSignatures(report, candidates).map(s => `${s.id} · ${s.name}`),
