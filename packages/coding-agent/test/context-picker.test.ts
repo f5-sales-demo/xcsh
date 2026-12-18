@@ -1,8 +1,8 @@
 import { afterEach, beforeAll, describe, expect, it } from "bun:test";
 import { getKeybindings, setKeybindings } from "@f5-sales-demo/pi-tui";
 import { KeybindingsManager } from "../src/config/keybindings";
-import { ContextPicker } from "../src/modes/components/context-picker";
-import { getThemeByName, setThemeInstance } from "../src/modes/theme/theme";
+import { ContextPicker, type ContextPickerChoice } from "../src/modes/components/context-picker";
+import { getThemeByName, setThemeInstance, theme } from "../src/modes/theme/theme";
 
 const originalKeys = getKeybindings();
 afterEach(() => setKeybindings(originalKeys));
@@ -35,7 +35,7 @@ describe("context picker", () => {
 		expect(frame).not.toContain("synthetic-private");
 		expect(frame.match(/https:\/\/beta\.example\.test/g)).toHaveLength(1);
 		expect(frame).not.toContain("namespace beta");
-		expect(frame).toContain("beta · active");
+		expect(frame).toMatch(/beta +Active/);
 		expect(frame).not.toMatch(/Project|Global/);
 		picker.handleInput("\r");
 		expect(result).toEqual(resultFor(beta, "activate"));
@@ -56,8 +56,12 @@ describe("context picker", () => {
 			scope.tenantId,
 		);
 		const frame = Bun.stripANSI(picker.render(100).join("\n"));
-		expect(frame).toContain("managed · alpha · active");
-		expect(frame).not.toContain("│  alpha · active");
+		expect(frame).toMatch(/managed · alpha +Active/);
+		expect(frame).not.toMatch(/│ +alpha +Active/);
+		expect(frame).toContain("https://alpha.example.test/managed_tenant/managed");
+		expect(frame).toContain("Operating connection: alpha");
+		expect(frame).toContain("Route: managed");
+		expect(frame).toContain("Tenant ID: immutable-id");
 		picker.handleInput("\r");
 		expect(result).toEqual({ ...resultFor(choice, "activate"), scope });
 	});
@@ -70,8 +74,8 @@ describe("context picker", () => {
 		const before = picker.state;
 		picker.setSuggestedTarget(beta.target);
 		const output = Bun.stripANSI(picker.render(120).join("\n"));
-		expect(output).toContain("beta · From an earlier session");
-		expect(output).not.toContain("alpha · From an earlier session");
+		expect(output).toMatch(/beta +Earlier session/);
+		expect(output).not.toMatch(/alpha +Earlier session/);
 		expect(picker.state).toEqual(before);
 		picker.handleInput("\r");
 		expect(result).toEqual(resultFor(alpha, "activate"));
@@ -81,44 +85,38 @@ describe("context picker", () => {
 		const picker = new ContextPicker(choices, null, value => {
 			result = value;
 		});
-		picker.handleInput("beta");
+		picker.handleInput("beta.example.test");
 		picker.refresh([...choices].reverse());
 		picker.handleInput("\x0f");
 		expect(result).toEqual(resultFor(beta, "actions"));
 	});
-	it.each([
-		[60, 20],
-		[80, 24],
-		[120, 40],
-	])("renders within %jx%j", (width, height) => {
-		const picker = new ContextPicker(
-			choices,
-			null,
-			() => {},
-			() => height,
-		);
-		const lines = picker.render(width);
-		expect(lines.length).toBeLessThanOrEqual(height);
-		for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(width);
-	});
 	it("opens an empty picker on the create action", () => {
 		const picker = new ContextPicker([], null, () => {});
 		const lines = Bun.stripANSI(picker.render(80).join("\n")).split("\n");
-		expect(lines.some(line => line.includes("Create profile"))).toBe(true);
-		expect(lines.some(line => line.includes("No saved"))).toBe(false);
+		expect(lines.some(line => line.includes(`${theme.nav.cursor} Create profile`))).toBe(true);
+		expect(lines.some(line => line.includes("No saved profiles"))).toBe(true);
 	});
 	it("empty results offer creation and clearing; unavailable targets cannot activate", () => {
 		let result: unknown;
-		const picker = new ContextPicker([{ target: { name: "bad" }, error: "Upgrade required" }], null, value => {
-			result = value;
-		});
+		const picker = new ContextPicker(
+			[{ target: { name: "bad" }, error: "Invalid profile filename. Expected a UUID." }],
+			null,
+			value => {
+				result = value;
+			},
+		);
 		picker.handleInput("\r");
 		expect(result).toBeUndefined();
-		expect(Bun.stripANSI(picker.render(80).join("\n"))).toContain("Upgrade required");
+		const unavailable = plainFrame(picker, 80);
+		expect(unavailable).toContain("Invalid profile filename.");
+		expect(unavailable).toContain("a UUID.");
 		picker.handleInput("missing");
 		const text = Bun.stripANSI(picker.render(80).join("\n"));
 		expect(text).toContain("Create profile");
-		expect(text).toContain("Clear search");
+		expect(text).toContain(`${theme.nav.cursor} Clear search`);
+		picker.handleInput("\r");
+		expect(picker.state.search).toBe("");
+		expect(Bun.stripANSI(picker.render(80).join("\n"))).toContain(`${theme.nav.cursor} bad`);
 	});
 });
 
@@ -140,7 +138,7 @@ it("restores filtered profile identity when returning from actions", () => {
 	expect(result).toEqual(resultFor(beta, "activate"));
 });
 
-it("honors custom actions and navigation and renders both themes at each viewport", async () => {
+it("honors custom actions and navigation", () => {
 	const keys = KeybindingsManager.inMemory({ "app.context.actions": "ctrl+x", "tui.select.down": "ctrl+j" });
 	setKeybindings(keys);
 	let result: unknown;
@@ -150,22 +148,193 @@ it("honors custom actions and navigation and renders both themes at each viewpor
 	picker.handleInput("\x0a");
 	picker.handleInput("\x18");
 	expect(result).toEqual(resultFor(beta, "actions"));
-	for (const name of ["xcsh-dark", "xcsh-light"]) {
+});
+
+const plainFrame = (picker: ContextPicker, width: number) => Bun.stripANSI(picker.render(width).join("\n"));
+const profiles = Array.from({ length: 50 }, (_, index) => {
+	const profile = `profile-${index.toString().padStart(2, "0")}`;
+	const name = `2000${index.toString().padStart(4, "0")}-0000-4000-8000-000000000001`;
+	return { target: { name }, context: { ...alpha.context, name, apiUrl: `https://${profile}.example.test` } };
+});
+
+it.each(["xcsh-dark", "xcsh-light"])(
+	"keeps headings and commands visible during scroll and resize in %s",
+	async name => {
 		setThemeInstance((await getThemeByName(name))!);
-		for (const [width, height] of [
-			[60, 20],
-			[80, 24],
-			[120, 40],
-		]) {
-			const frame = new ContextPicker(
-				choices,
+		try {
+			let height = 20;
+			const picker = new ContextPicker(
+				profiles,
 				null,
 				() => {},
 				() => height,
-			).render(width);
-			expect(frame.length).toBeLessThanOrEqual(height);
-			for (const line of frame) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(width);
+			);
+			picker.handleInput("profile");
+			for (let i = 0; i < 30; i++) picker.handleInput("\x1b[B");
+			const state = picker.state;
+			for (const [width, rows] of [
+				[36, 20],
+				[60, 20],
+				[80, 24],
+				[120, 40],
+				[36, 12],
+			]) {
+				height = rows;
+				const lines = picker.render(width);
+				expect(lines.length).toBeLessThanOrEqual(height);
+				for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(width);
+				const frame = Bun.stripANSI(lines.join("\n"));
+				expect(frame.replaceAll("\n", "")).not.toMatch(/\p{Cc}/u);
+				expect(frame.includes("Saved profiles") && frame.includes("Profile details")).toBe(true);
+				expect(lines.some(line => line.includes("Saved profiles") && line.includes("Profile details"))).toBe(
+					width >= 80,
+				);
+				expect(frame).toContain(`${theme.nav.cursor} profile-30`);
+				for (const text of ["Search", "Commands", "Create profile", "Manage profiles", "Clear search"]) {
+					expect(frame).toContain(text);
+				}
+				expect(picker.state).toEqual(state);
+			}
+		} finally {
+			setThemeInstance((await getThemeByName("xcsh-dark"))!);
 		}
+	},
+);
+
+it("pages by the visible table capacity and restores the last row in each section", () => {
+	let result: unknown;
+	const picker = new ContextPicker(
+		profiles,
+		null,
+		value => {
+			result = value;
+		},
+		() => 20,
+	);
+	const visible = plainFrame(picker, 60)
+		.split("\n")
+		.filter(line => /^│ +(?:\S )?profile-\d+/.test(line)).length;
+	expect(visible).toBeGreaterThan(1);
+	picker.handleInput("\x1b[6~");
+	expect(plainFrame(picker, 60)).toContain(`${theme.nav.cursor} profile-${String(visible).padStart(2, "0")}`);
+	picker.handleInput("\t");
+	expect(plainFrame(picker, 60)).toContain(`${theme.nav.cursor} Create profile`);
+	picker.handleInput("\x1b[B");
+	expect(plainFrame(picker, 60)).toContain(`${theme.nav.cursor} Manage profiles`);
+	picker.handleInput("\t");
+	picker.handleInput("\x1b[5~");
+	expect(plainFrame(picker, 60)).toContain(`${theme.nav.cursor} profile-00`);
+	picker.handleInput("\t");
+	picker.handleInput("\r");
+	expect(result).toEqual({ action: "manage" });
+	const reopened = new ContextPicker(
+		profiles,
+		null,
+		() => {},
+		() => 20,
+		picker.state,
+	);
+	expect(plainFrame(reopened, 60)).toContain(`${theme.nav.cursor} Manage profiles`);
+	reopened.handleInput("\t");
+	expect(plainFrame(reopened, 60)).toContain(`${theme.nav.cursor} profile-00`);
+});
+
+it("traverses the last profile and first command with Up/Down without confusing a malformed filename", () => {
+	let result: unknown;
+	const picker = new ContextPicker(
+		[{ target: { name: "create" }, error: "Invalid profile filename. Expected a UUID." }],
+		null,
+		value => {
+			result = value;
+		},
+	);
+	picker.handleInput("\r");
+	expect(result).toBeUndefined();
+	picker.handleInput("\x1b[B");
+	expect(plainFrame(picker, 80)).toContain(`${theme.nav.cursor} Create profile`);
+	picker.handleInput("\x1b[A");
+	expect(plainFrame(picker, 80)).toContain(`${theme.nav.cursor} create`);
+	picker.handleInput("\x1b[B");
+	picker.handleInput("\r");
+	expect(result).toEqual({ action: "create" });
+});
+
+it("pages long managed details and resets paging only when the previewed profile changes", () => {
+	const scope = {
+		kind: "managed",
+		routeName: `long-${"r".repeat(180)}-route-end`,
+		tenantId: "last-tenant-id",
+	} as const;
+	const managed = { ...alpha, scope };
+	const picker = new ContextPicker(
+		[managed, beta],
+		null,
+		() => {},
+		() => 20,
+	);
+	const first = plainFrame(picker, 36);
+	expect(first).toContain("API URL");
+	expect(first).not.toContain("last-tenant-id");
+	let frame = first;
+	for (let i = 0; i < 12 && !frame.includes("last-tenant-id"); i++) {
+		picker.handleInput("\x0e");
+		frame = plainFrame(picker, 36);
 	}
-	setThemeInstance((await getThemeByName("xcsh-dark"))!);
+	expect(frame).toContain("last-tenant-id");
+	picker.handleInput("\t");
+	expect(plainFrame(picker, 36)).toContain("last-tenant-id");
+	picker.handleInput("\t");
+	picker.handleInput("\x1b[B");
+	expect(plainFrame(picker, 36)).toContain("https://beta.example.test");
+	picker.handleInput("\x1b[A");
+	expect(plainFrame(picker, 36)).toBe(first);
+});
+
+it("previews short IDs and expiry while excluding credential fields and unsafe URL components", () => {
+	const duplicate: ContextPickerChoice = {
+		target: { name: "30000000-0000-4000-8000-000000000001" },
+		context: {
+			...alpha.context,
+			name: "30000000-0000-4000-8000-000000000001",
+			apiUrl: "https://alpha.other.test/path-private?query-private#fragment-private",
+			metadata: { expiresAt: "2030-01-01T00:00:00Z", createdAt: "creation-private" },
+			env: { XCSH_USERNAME: "environment-private" },
+			sensitiveKeys: ["XCSH_USERNAME"],
+		},
+		duplicates: ["peer-private"],
+	};
+	const unsafe = {
+		...beta,
+		context: { ...beta.context, apiUrl: "https://user-private:password-private@beta.example.test" },
+	};
+	const invalid: ContextPickerChoice = {
+		target: { name: "\x1b]0;osc-private\x07\u202Einvalid" },
+		error: "Invalid profile filename. Expected a UUID.",
+		file: "path-private.json",
+	};
+	const picker = new ContextPicker([alpha, duplicate, unsafe, invalid], duplicate.target, () => {});
+	const frame = plainFrame(picker, 120);
+	expect(frame).toContain("Profile ID: 30000000");
+	expect(frame).toContain("Credential expiry: 2030-01-01");
+	expect(frame).toContain("https://alpha.other.test");
+	expect(frame).toContain("Duplicate credentials");
+	for (const marker of [
+		"synthetic-private",
+		"environment-private",
+		"peer-private",
+		"path-private",
+		"query-private",
+		"fragment-private",
+		"creation-private",
+		"user-private",
+		"password-private",
+		"osc-private",
+		"\u202E",
+	]) {
+		expect(frame).not.toContain(marker);
+	}
+	picker.handleInput("\x1b[B");
+	expect(plainFrame(picker, 120)).toContain("API URL: Unavailable");
+	picker.handleInput("password-private");
+	expect(plainFrame(picker, 120)).toContain("No matches");
 });

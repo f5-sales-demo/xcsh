@@ -1,13 +1,19 @@
-import { Container, getKeybindings, Input, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
-import { formatKeyHints } from "../../config/keybindings";
-import type { XcTenantScope } from "../../services/tenant-session-binding";
 import {
-	type ContextChoice,
-	type ContextTarget,
-	contextProfileScope,
-	contextSelectionCommands,
-	contextSelector,
-} from "../../services/xcsh-context";
+	Container,
+	getKeybindings,
+	Input,
+	matchesKey,
+	truncateToWidth,
+	visibleWidth,
+	wrapTextWithAnsi,
+} from "@f5-sales-demo/pi-tui";
+import { isContextId } from "@f5-sales-demo/pi-utils";
+import { formatKeyHints } from "../../config/keybindings";
+import { savedContextOrigin } from "../../services/saved-context-schema";
+import type { XcTenantScope } from "../../services/tenant-session-binding";
+import { type ContextChoice, type ContextTarget, contextSelectionCommands } from "../../services/xcsh-context";
+import { delegatedApiBase, isDelegatedTenant } from "../../services/xcsh-delegated-access";
+import { theme } from "../theme/theme";
 import {
 	matchesSelectorKey,
 	selectorCancelHint,
@@ -15,211 +21,352 @@ import {
 	selectorFrame,
 	selectorFrameContentWidth,
 	selectorKeys,
-	selectorProse,
+	selectorRow,
 } from "./selector-frame";
 
 export interface ContextPickerChoice extends ContextChoice {
 	scope?: Extract<XcTenantScope, { kind: "managed" }>;
+	earlierSession?: boolean;
 }
+
+const commandLabels = { create: "Create profile", manage: "Manage profiles", clear: "Clear search" } as const;
+type PickerCommand = keyof typeof commandLabels;
 
 export type ContextPickerResult =
 	| { target: ContextTarget; action: "activate" | "actions"; scope?: XcTenantScope; origin?: string }
 	| { action: "create" | "manage" };
-const identity = (target: ContextTarget) => target.name;
-const choiceIdentity = (choice: ContextPickerChoice) =>
-	choice.scope ? `${identity(choice.target)}:${choice.scope.tenantId}` : identity(choice.target);
-const clean = (value: string) => value.replace(/[\x00-\x1f\x7f]/g, "");
+
+export interface ContextPickerState {
+	search: string;
+	focus: "profiles" | "commands";
+	profile?: string;
+	command: PickerCommand;
+}
+
+interface ProfileRow {
+	choice: ContextPickerChoice;
+	key: string;
+	label: string;
+	search: string[];
+	details: string[];
+}
+
+const clean = (value: string) => Bun.stripANSI(value).replace(/[\p{Cc}\p{Bidi_Control}]/gu, "");
+
+function profileRows(choices: ContextPickerChoice[]): ProfileRow[] {
+	const unique = new Map(
+		choices
+			.filter(({ target, context }) => context && isContextId(target.name) && savedContextOrigin(context.apiUrl))
+			.map(choice => [choice.target.name, choice]),
+	);
+	const commands = new Map(
+		contextSelectionCommands({ choices: [...unique.values()] }).map(entry => [entry.target.name, entry]),
+	);
+	return choices.map(choice => {
+		const { target, context, scope, error, duplicates } = choice;
+		const command = commands.get(target.name);
+		const origin = context && savedContextOrigin(context.apiUrl);
+		const route = isDelegatedTenant(scope) ? scope : undefined;
+		const url = origin && (!scope || route) ? delegatedApiBase(origin, route) : undefined;
+		const id = clean(target.name);
+		const name = command?.scope ?? id;
+		const label = route ? `${route.routeName} · ${name}` : name;
+		const expiry = context?.metadata?.expiresAt;
+		const expiresAt = expiry ? Date.parse(expiry) : Number.NaN;
+		// Saved origins and validated route identifiers are the only inputs to the displayed URL.
+		const details = [
+			`API URL: ${url ?? "Unavailable"}`,
+			...(route
+				? [`Operating connection: ${name}`, `Route: ${route.routeName}`, `Tenant ID: ${route.tenantId}`]
+				: []),
+			...(command?.needsId ? [`Profile ID: ${command.idPrefix}`] : []),
+			...(Number.isFinite(expiresAt) ? [`Credential expiry: ${new Date(expiresAt).toISOString()}`] : []),
+			...(error ? [clean(error)] : []),
+			...(duplicates?.length ? ["Duplicate credentials"] : []),
+		];
+		return {
+			choice,
+			key: JSON.stringify([target.name, scope?.tenantId]),
+			label,
+			search: [label, id, command?.exactValue ?? "", origin ?? "", url ?? ""].map(value => value.toLowerCase()),
+			details,
+		};
+	});
+}
 
 export function contextActionsKey(): string {
 	const keys = getKeybindings();
 	return keys.getDefinition("app.context.actions") ? formatKeyHints(keys.getKeys("app.context.actions")) : "Ctrl+O";
 }
 
-export interface ContextPickerState {
-	search: string;
-	selected: string;
-}
-
 export class ContextPicker extends Container {
 	#search = new Input();
-	#selected = "";
-	#pageSize = 5;
+	#profiles: ProfileRow[];
+	#selection: Omit<ContextPickerState, "search">;
+	#profileOffset = 0;
+	#pageSize = 1;
 	#detailOffset = 0;
 	#detailLength = 0;
-	#detailCapacity = 2;
+	#detailCapacity = 1;
 	#suggestedTarget?: ContextTarget;
+
 	constructor(
-		private choices: ContextPickerChoice[],
-		private active: ContextTarget | null,
-		private done: (value?: ContextPickerResult) => void,
-		private rows: () => number = () => process.stdout.rows || 24,
+		choices: ContextPickerChoice[],
+		private readonly active: ContextTarget | null,
+		private readonly done: (value?: ContextPickerResult) => void,
+		private readonly rows: () => number = () => process.stdout.rows || 24,
 		state?: ContextPickerState,
 		private readonly directoryWarnings: string[] = [],
 		private readonly activeManagedTenantId?: string,
 	) {
 		super();
-		if (state) this.#search.setValue(state.search);
-		const current =
-			active &&
-			choices.find(
-				choice =>
-					identity(choice.target) === identity(active) && choice.scope?.tenantId === this.activeManagedTenantId,
-			);
-		this.#selected =
-			state?.selected ?? (current ? choiceIdentity(current) : choices[0] ? choiceIdentity(choices[0]) : "create");
+		this.#profiles = profileRows(choices);
+		const profile = this.#profiles.find(row => this.#isActive(row.choice)) ?? this.#profiles[0];
+		this.#selection = state
+			? { focus: state.focus, profile: state.profile, command: state.command }
+			: { focus: "profiles", profile: profile?.key, command: "create" };
+		if (state) {
+			this.#search.setValue(state.search);
+			this.#search.setCursorToEnd();
+		}
+		this.#reconcileSelection();
 	}
+
 	get state(): ContextPickerState {
-		return { search: this.#search.getValue(), selected: this.#selected };
+		return { search: this.#search.getValue(), ...this.#selection };
 	}
+
 	setSuggestedTarget(target: ContextTarget | undefined): void {
 		this.#suggestedTarget = target;
 	}
+
 	refresh(choices: ContextPickerChoice[]): void {
-		this.choices = choices;
-		this.#ensureSelection();
+		this.#profiles = profileRows(choices);
+		this.#reconcileSelection();
 	}
-	#filtered(): ContextPickerChoice[] {
-		const query = this.#search.getValue().toLowerCase();
-		return this.choices.filter(choice =>
-			[
-				choice.context ? contextSelector(choice.context) : choice.target.name,
-				choice.context?.apiUrl ?? "",
-				choice.scope?.routeName ?? "",
-			].some(value => value.toLowerCase().includes(query)),
-		);
+
+	#isActive(choice: ContextPickerChoice): boolean {
+		return this.active?.name === choice.target.name && this.activeManagedTenantId === choice.scope?.tenantId;
 	}
-	#ids(): string[] {
-		return [
-			...this.#filtered().map(choiceIdentity),
-			"create",
-			"manage",
-			...(this.#search.getValue() ? ["clear"] : []),
-		];
+
+	#status(choice: ContextPickerChoice): string {
+		if (choice.error) return "Unavailable";
+		if (this.#isActive(choice)) return "Active";
+		if (choice.duplicates?.length) return "Duplicate credentials";
+		if (choice.earlierSession || choice.scope || this.#suggestedTarget?.name === choice.target.name)
+			return "Earlier session";
+		return "—";
 	}
-	#ensureSelection(): void {
-		const ids = this.#ids();
-		if (!ids.includes(this.#selected)) this.#selected = ids[0];
+
+	#filtered(): ProfileRow[] {
+		const query = clean(this.#search.getValue()).toLowerCase();
+		return this.#profiles.filter(row => row.search.some(value => value.includes(query)));
 	}
-	override render(width: number): string[] {
-		this.#ensureSelection();
+
+	#commands(): PickerCommand[] {
+		return this.#search.getValue() ? ["create", "manage", "clear"] : ["create", "manage"];
+	}
+
+	#rememberProfile(profile: ProfileRow): void {
+		if (this.#selection.profile !== profile.key) {
+			this.#selection.profile = profile.key;
+			this.#detailOffset = 0;
+		}
+	}
+
+	#reconcileSelection(): void {
 		const filtered = this.#filtered();
-		const selected = filtered.find(choice => choiceIdentity(choice) === this.#selected);
-		const unique = [...new Map(this.choices.map(choice => [choice.target.name, choice])).values()];
-		const commands = new Map(contextSelectionCommands({ choices: unique }).map(entry => [entry.target.name, entry]));
-		this.#pageSize = Math.max(1, this.rows() - 14);
-		const body = [
-			selectorProse(`Search: ${clean(this.#search.getValue())}`),
-			...this.directoryWarnings.map(message => selectorProse(clean(message))),
-			...filtered.map(choice => {
-				const active =
-					this.active &&
-					identity(this.active) === identity(choice.target) &&
-					this.activeManagedTenantId === choice.scope?.tenantId;
-				const suggested = this.#suggestedTarget && identity(this.#suggestedTarget) === identity(choice.target);
-				const connection = choice.context ? contextProfileScope(choice.context) : choice.target.name;
-				const command = commands.get(choice.target.name);
-				const collision = command?.needsId ? ` · ${command.context.apiUrl} · ${command.idPrefix}` : "";
-				const label = `${clean(choice.scope ? `${choice.scope.routeName} · ${connection}` : connection)}${collision}${active ? " · active" : ""}${suggested ? " · From an earlier session" : ""}${choice.error ? " · unavailable" : ""}${choice.duplicates?.length ? " · duplicate credentials" : ""}`;
-				return selectorCompactRow(label, choiceIdentity(choice) === this.#selected, label);
-			}),
-			...(!filtered.length && this.#search.getValue() ? [selectorProse("No matches")] : []),
-			...["Create profile", "Manage profiles", ...(this.#search.getValue() ? ["Clear search"] : [])].map(
-				(label, index) => selectorCompactRow(label, ["create", "manage", "clear"][index] === this.#selected),
-			),
-		];
-		const details = wrapTextWithAnsi(
-			(selected?.error
-				? [clean(selected.error), selected.file && `Check the profile file: ${clean(selected.file)}`]
-						.filter(Boolean)
-						.join("\n")
-				: "") ||
-				(selected?.context
-					? `${clean(selected.context.apiUrl)}${selected.context.delegatedAccess ? " · Managed tenants available" : ""}${selected.scope ? ` · ${selected.scope.routeName}` : ""}`
-					: ""),
-			selectorFrameContentWidth(width),
-		);
-		this.#detailCapacity = Math.max(2, Math.floor(this.rows() / 5));
-		this.#detailLength = details.length;
-		this.#detailOffset = Math.min(this.#detailOffset, Math.max(0, details.length - this.#detailCapacity));
-		return selectorFrame(
-			width,
-			this.rows(),
-			"Choose a profile",
-			"",
-			[],
-			body,
-			details.slice(this.#detailOffset, this.#detailOffset + this.#detailCapacity),
-			[
-				`${selectorKeys("up")}/${selectorKeys("down")}: navigate` +
-					(selected?.error ? "" : ` · ${selectorKeys("confirm")}: select`),
-				...(selected && !selected.error ? [`${contextActionsKey()}: actions`] : []),
-				...(details.length > this.#detailCapacity ? ["Ctrl+N/Ctrl+P: endpoint details"] : []),
-				selectorCancelHint("close"),
-			],
-			{
-				stickyBodyRows: 1 + this.directoryWarnings.length,
-				selectedBodyIndex: body.findIndex(row => row.kind === "compact-row" && row.selected),
-				minimumDetailRows: 2,
-			},
-		);
+		if (filtered.length && !filtered.some(row => row.key === this.#selection.profile)) {
+			this.#rememberProfile(filtered[0]);
+		}
+		if (!this.#search.getValue() && this.#selection.command === "clear") this.#selection.command = "create";
+		if (!filtered.length && this.#selection.focus === "profiles") {
+			this.#selection.focus = "commands";
+			this.#selection.command = this.#search.getValue() ? "clear" : "create";
+		}
 	}
+
+	override render(width: number): string[] {
+		const height = this.rows();
+		const inner = selectorFrameContentWidth(width);
+		const filtered = this.#filtered();
+		const commands = this.#commands();
+		const index = filtered.findIndex(row => row.key === this.#selection.profile);
+		const profile = filtered[index];
+		const profileFocused = this.#selection.focus === "profiles";
+		const commandRows = commands.map(command => {
+			const focused = !profileFocused && this.#selection.command === command;
+			const row = selectorRow([commandLabels[command]], [inner - 2], focused).content;
+			return focused ? theme.bg("selectedBg", row) : row;
+		});
+		const frame = (lines: string[]) =>
+			selectorFrame(
+				width,
+				height,
+				"Choose a profile",
+				"",
+				[],
+				lines.map(line => selectorCompactRow(line)),
+				[],
+				[],
+			);
+		if (width < 4 || height < 4) {
+			return height > 0 ? [truncateToWidth("Choose a profile", width)] : [];
+		}
+		if (inner < 14 || height < 12) {
+			const selected = profileFocused ? profile?.label : commandLabels[this.#selection.command];
+			return frame([
+				`${theme.nav.cursor} ${selected ?? ""}`,
+				...commandRows.filter((_, i) => profileFocused || commands[i] !== this.#selection.command),
+			]);
+		}
+
+		const wide = width >= 80;
+		const gap = "   ";
+		const tableWidth = wide ? Math.max(37, Math.floor((inner - gap.length) * 0.44)) : inner;
+		const detailsWidth = wide ? inner - tableWidth - gap.length : inner;
+		const statusWidth = Math.min(21, Math.max(6, tableWidth - 16));
+		const nameWidth = tableWidth - statusWidth - 4;
+		const tableRow = (name: string, status: string, focused = false, heading = false) => {
+			const label = status === "Duplicate credentials" && statusWidth < 21 ? "Duplicate creds" : status;
+			const row = selectorRow([name, label], [nameWidth, statusWidth], focused, heading ? "muted" : "text");
+			return focused ? theme.bg("selectedBg", row.content) : row.content;
+		};
+
+		// The frame uses four structural rows. Reserve section headings and commands before paging either pane.
+		const commandsHeight = commands.length + 1;
+		const mainHeight = height - 4 - commandsHeight;
+		const hints = [
+			`${selectorKeys("up")}/${selectorKeys("down")} · Tab · ${selectorCancelHint("close")}`,
+			`${selectorKeys("confirm")}: select · ${contextActionsKey()}: actions`,
+			`${selectorKeys("pageUp").replace(/pageup/gi, "PgUp")}/${selectorKeys("pageDown").replace(/pagedown/gi, "PgDn")} · Ctrl+N/P details`,
+		].flatMap(hint => wrapTextWithAnsi(hint, inner));
+		const headers = wide ? 2 : 3;
+		const warnings = this.directoryWarnings.slice(0, Math.max(0, mainHeight - headers - 2)).map(clean);
+		const showColumns = mainHeight > headers + warnings.length + 1;
+		const fixedRows = headers + warnings.length + Number(showColumns);
+		const visibleHints = hints.slice(0, Math.max(0, mainHeight - fixedRows - (wide ? 3 : 4)));
+		const available = mainHeight - fixedRows - visibleHints.length;
+
+		const details = (profile?.details ?? []).flatMap(line => wrapTextWithAnsi(line, detailsWidth));
+		this.#detailLength = details.length;
+		this.#detailCapacity = wide ? available : Math.min(details.length, Math.floor((available - 1) / 2));
+		this.#detailOffset = Math.min(this.#detailOffset, Math.max(0, details.length - this.#detailCapacity));
+		const preview = details.slice(this.#detailOffset, this.#detailOffset + this.#detailCapacity);
+		this.#pageSize = Math.max(1, wide ? available : available - preview.length);
+		this.#profileOffset = Math.max(
+			0,
+			Math.min(this.#profileOffset, index, filtered.length - this.#pageSize),
+			index - this.#pageSize + 1,
+		);
+
+		const search = theme.fg("muted", `Search: ${clean(this.#search.getValue())}`);
+		const table = [
+			theme.bold("Saved profiles"),
+			...(showColumns ? [tableRow(nameWidth >= 10 ? "Connection" : "Name", "Status", false, true)] : []),
+			...filtered
+				.slice(this.#profileOffset, this.#profileOffset + this.#pageSize)
+				.map(row => tableRow(row.label, this.#status(row.choice), profileFocused && row === profile)),
+			...(!filtered.length ? [theme.fg("muted", this.#search.getValue() ? "No matches" : "No saved profiles")] : []),
+		];
+		const detailLines = [theme.bold("Profile details"), ...preview];
+		const sections = wide
+			? Array.from({ length: Math.max(table.length, detailLines.length) }, (_, i) => {
+					const left = table[i] ?? "";
+					const padding = " ".repeat(Math.max(0, tableWidth - visibleWidth(left)));
+					return `${left}${padding}${gap}${detailLines[i] ?? ""}`;
+				})
+			: [...table, ...detailLines];
+		return frame([
+			search,
+			...warnings.map(warning => theme.fg("warning", warning)),
+			...sections,
+			theme.bold("Commands"),
+			...commandRows,
+			...visibleHints.map(hint => theme.fg("muted", hint)),
+		]);
+	}
+
 	handleInput(data: string): void {
 		if (matchesSelectorKey(data, "cancel")) {
 			this.done();
 			return;
 		}
-		if (data === "\x0e" || data === "\x10") {
+		const nextDetails = matchesKey(data, "ctrl+n");
+		if (nextDetails || matchesKey(data, "ctrl+p")) {
+			const step = Math.max(1, this.#detailCapacity);
 			this.#detailOffset = Math.max(
 				0,
-				Math.min(
-					this.#detailLength - this.#detailCapacity,
-					this.#detailOffset + (data === "\x0e" ? this.#detailCapacity : -this.#detailCapacity),
-				),
+				Math.min(this.#detailLength - step, this.#detailOffset + (nextDetails ? step : -step)),
 			);
 			return;
 		}
-		const ids = this.#ids();
-		const index = ids.indexOf(this.#selected);
-		if (
-			matchesSelectorKey(data, "up") ||
-			matchesSelectorKey(data, "down") ||
-			matchesSelectorKey(data, "pageUp") ||
-			matchesSelectorKey(data, "pageDown")
-		) {
-			const delta = matchesSelectorKey(data, "pageUp")
-				? -this.#pageSize
-				: matchesSelectorKey(data, "pageDown")
-					? this.#pageSize
-					: matchesSelectorKey(data, "up")
-						? -1
-						: 1;
-			this.#selected = ids[Math.max(0, Math.min(ids.length - 1, index + delta))];
-			this.#detailOffset = 0;
+
+		const profiles = this.#filtered();
+		const commands = this.#commands();
+		const profileIndex = profiles.findIndex(row => row.key === this.#selection.profile);
+		const profileFocused = this.#selection.focus === "profiles";
+		if (matchesKey(data, "tab") || matchesKey(data, "shift+tab")) {
+			if (profiles.length) this.#selection.focus = profileFocused ? "commands" : "profiles";
 			return;
 		}
+
+		const pageUp = matchesSelectorKey(data, "pageUp");
+		const pageDown = matchesSelectorKey(data, "pageDown");
+		if (pageUp || pageDown) {
+			if (profiles.length) {
+				const next = Math.max(
+					0,
+					Math.min(profiles.length - 1, profileIndex + (pageUp ? -this.#pageSize : this.#pageSize)),
+				);
+				this.#selection.focus = "profiles";
+				this.#rememberProfile(profiles[next]);
+			}
+			return;
+		}
+		const up = matchesSelectorKey(data, "up");
+		if (up || matchesSelectorKey(data, "down")) {
+			const index = profileFocused ? profileIndex : profiles.length + commands.indexOf(this.#selection.command);
+			const next = Math.max(0, Math.min(profiles.length + commands.length - 1, index + (up ? -1 : 1)));
+			if (next < profiles.length) {
+				this.#selection.focus = "profiles";
+				this.#rememberProfile(profiles[next]);
+			} else {
+				this.#selection.focus = "commands";
+				this.#selection.command = commands[next - profiles.length];
+			}
+			return;
+		}
+
 		const keys = getKeybindings();
 		const actions = keys.getDefinition("app.context.actions")
 			? keys.matches(data, "app.context.actions")
-			: data === "\x0f";
+			: matchesKey(data, "ctrl+o");
 		if (matchesSelectorKey(data, "confirm") || actions) {
-			const choice = this.#filtered().find(choice => choiceIdentity(choice) === this.#selected);
-			if (choice) {
-				if (choice.error) return;
+			if (profileFocused) {
+				const choice = profiles[profileIndex]?.choice;
+				if (!choice?.context || choice.error) return;
 				this.done({
 					target: choice.target,
 					action: actions ? "actions" : "activate",
 					scope: choice.scope,
-					origin: choice.context?.apiUrl,
+					origin: choice.context.apiUrl,
 				});
-			} else if (actions) return;
-			else if (this.#selected === "clear") {
-				this.#search.setValue("");
-				this.#ensureSelection();
-			} else this.done({ action: this.#selected as "create" | "manage" });
+			} else if (!actions) {
+				if (this.#selection.command === "clear") {
+					this.#search.setValue("");
+					this.#selection.focus = "profiles";
+					this.#reconcileSelection();
+				} else this.done({ action: this.#selection.command });
+			}
 			return;
 		}
+		const before = this.#search.getValue();
 		this.#search.handleInput(data);
-		this.#ensureSelection();
+		if (this.#search.getValue() !== before) {
+			this.#selection.focus = "profiles";
+			this.#reconcileSelection();
+		}
 	}
 }
 
