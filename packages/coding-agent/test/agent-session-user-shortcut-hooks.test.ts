@@ -7,7 +7,7 @@ import { ModelRegistry } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
 import * as bashExecutor from "../src/exec/bash-executor";
 import type { ExtensionRunner } from "../src/extensibility/extensions";
-import * as pythonExecutor from "../src/ipy/executor";
+import * as oneShotPython from "../src/ipy/one-shot";
 import { AgentSession } from "../src/session/agent-session";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";
@@ -52,7 +52,7 @@ describe("AgentSession user shortcut hooks", () => {
 		session = new AgentSession({
 			agent,
 			sessionManager: SessionManager.inMemory(),
-			settings: Settings.isolated({ "compaction.enabled": false }),
+			settings: Settings.isolated({ "compaction.enabled": false, "python.backend": "one-shot" }),
 			modelRegistry,
 			extensionRunner,
 		});
@@ -114,7 +114,7 @@ describe("AgentSession user shortcut hooks", () => {
 			hasHandlers: vi.fn((eventType: string) => eventType === "user_python"),
 			emitUserPython,
 		} as unknown as ExtensionRunner;
-		const executePythonSpy = vi.spyOn(pythonExecutor, "executePython");
+		const executePythonSpy = vi.spyOn(oneShotPython, "executeOneShotPython");
 
 		createSession(extensionRunner);
 		const result = await session.executePython("print('hi')", undefined, { excludeFromContext: true });
@@ -151,7 +151,7 @@ describe("AgentSession user shortcut hooks", () => {
 			outputLines: 1,
 			outputBytes: 13,
 		});
-		vi.spyOn(pythonExecutor, "executePython").mockResolvedValue({
+		vi.spyOn(oneShotPython, "executeOneShotPython").mockResolvedValue({
 			output: "python fallback",
 			exitCode: 0,
 			cancelled: false,
@@ -171,7 +171,13 @@ describe("AgentSession user shortcut hooks", () => {
 		expect(bashResult.output).toBe("bash fallback");
 		expect(pythonResult.output).toBe("python fallback");
 		expect(bashExecutor.executeBash).toHaveBeenCalledTimes(1);
-		expect(pythonExecutor.executePython).toHaveBeenCalledTimes(1);
+		expect(oneShotPython.executeOneShotPython).toHaveBeenCalledTimes(1);
+		expect(oneShotPython.executeOneShotPython).toHaveBeenCalledWith(
+			"1+1",
+			expect.any(String),
+			expect.any(AbortSignal),
+			undefined,
+		);
 		expect(
 			session.messages.some(message => message.role === "bashExecution" && message.excludeFromContext === true),
 		).toBe(true);
