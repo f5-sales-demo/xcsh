@@ -443,7 +443,10 @@ describe("CI invalidates stale release PRs before the full test matrix", () => {
 		// GITHUB_TOKEN must retain no repository permissions.
 		expect(job).toContain("permissions: {}");
 		expect(job).toContain("bun scripts/release.ts invalidate-stale");
-		expect(workflow).toContain("needs: [toolchains, check, native, test, install_methods]");
+		const releaseJob = workflow.match(/\n {2}auto-release:\n[\s\S]*?(?=\n {2}[a-z][a-z-]+:\n)/)?.[0] ?? "";
+		expect(releaseJob).toContain(
+			"needs: [toolchains, check, native, test, install_methods, prepare-documentation-index]",
+		);
 	});
 });
 
