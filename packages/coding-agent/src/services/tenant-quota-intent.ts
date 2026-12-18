@@ -109,10 +109,11 @@ function catalogQuotaKinds(text: string): { keys: string[]; ambiguous: boolean }
 }
 
 function requestedCategory(text: string): QuotaCategory | undefined {
-	if (/\b(?:api(?:s| limits?| rate)|rate (?:limits?|and burst)|throttling|burst)\b/.test(text)) return "apis";
-	if (/\bresources? (?:quota|counters?|limits?)\b|\b(?:quota|counters?) (?:for|of) resources\b/.test(text))
+	if (/\b(?:api(?:s| quotas?| counters?| limits?| rate)|rate (?:limits?|and burst)|throttling|burst)\b/.test(text))
+		return "apis";
+	if (/\bresources? (?:quotas?|counters?|limits?)\b|\b(?:quota|counters?) (?:for|of) resources\b/.test(text))
 		return "resources";
-	if (/\bobjects? (?:quota|counters?|capacity|limits?)\b/.test(text)) return "objects";
+	if (/\bobjects? (?:quotas?|counters?|capacity|limits?)\b/.test(text)) return "objects";
 }
 
 function namedInventory(text: string, selectedNamespace: string | undefined) {
@@ -173,7 +174,8 @@ export function resolveTenantQuotaIntent(
 	const { keys: kinds, ambiguous } = exactKey ? { keys: [exactKey], ambiguous: false } : catalogQuotaKinds(target);
 	const categoryHint = requestedCategory(text);
 	const verifyLimits =
-		/\bcompare again\b|\bboth (?:quota )?endpoints\b|\b(?:compare|verify)\b.*\bconfigured limits?\b/.test(text);
+		/\bcompare again\b|\bboth (?:quota )?endpoints\b|\b(?:compare|verify)\b.*\bconfigured limits?\b/.test(text) ||
+		/\busage (?:vs\.?|versus|against) (?:(?:its|the) )?configured limits?\b/.test(text);
 	const quota =
 		/\b(?:quota(?:s)?|counter(?:s)?|capacity|maximum|allowance|remaining|limits?|burst|rate|room|slots?)\b/.test(
 			text,
@@ -222,7 +224,7 @@ export function resolveTenantQuotaIntent(
 		verifyLimits ||
 		(relative && (last || kinds.length > 0 || /\b(?:add|fit|capacity|more)\b/.test(text))) ||
 		((refresh || counterOnly.test(text)) && last) ||
-		bareKind ||
+		(bareKind && (last || pendingCount !== undefined)) ||
 		((quota || capacity || /\binstead\b/.test(text)) && kinds.length > 0) ||
 		(quantifiedKind && numbers.length === 1);
 
@@ -271,6 +273,12 @@ export function constrainQuotaArguments(
 	const query = { ...input };
 	delete query.inventoryNamespace;
 	const text = question.toLowerCase();
+	const bare = text
+		.trim()
+		.replace(/[.?!]+$/g, "")
+		.replace(/^the | please$/g, "");
+	const canonical = names().exact.has(bare) ? [bare] : [...(names().aliases.get(bare.replace(/[_-]+/g, " ")) ?? [])];
+	if (canonical.length === 1 && query.key) return { key: canonical[0], category: "objects" };
 	const scope = inventoryRequest(text, selectedNamespace);
 	if (scope?.namespace && query.key && (!query.category || query.category === "objects")) {
 		const named = catalogQuotaKinds(quotaTarget(scope.target));

@@ -99,6 +99,12 @@ for (const conversation of [...development, ...heldOut]) {
 					question = usePrompt ? turn.user : undefined;
 					if (question) admitTenantQuotaIntent(bound, owner, question);
 					const result = await tool.execute("fixture", (action.query ?? {}) as TenantQuotaQuery);
+					if (result.details && action.query) {
+						for (const field of ["key", "category", "count", "verifyLimits"] as const) {
+							if (field in action.query)
+								expect(result.details[field]).toBe((action.query as TenantQuotaQuery)[field]);
+						}
+					}
 					return result.content[0]?.type === "text" ? result.content[0].text : "";
 				});
 				const verdict =
