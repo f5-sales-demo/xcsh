@@ -12,6 +12,8 @@ from .common import (
     CONTEXT_A,
     CONTEXT_IDS,
     PROJECT_CONTEXT_ID,
+    SAVED_CONNECTION_VERSION,
+    WORKSPACE_SCENARIOS,
     Json,
     fail,
     write_json,
@@ -24,10 +26,23 @@ if TYPE_CHECKING:
     from .terminal import Terminal
 
 
+def session_files(profile: pathlib.Path) -> list[pathlib.Path]:
+    """Find the fixture's general session and its tenant workspace journals."""
+    return sorted(
+        [
+            *(profile / "sessions").glob("**/*.jsonl"),
+            *(profile / "config/agent/sessions/.tenant-workspaces").glob(
+                "*/sessions/*.jsonl"
+            ),
+        ],
+        key=lambda file: file.name,
+    )
+
+
 def messages_in(profile: pathlib.Path) -> list[Json]:
     """Read complete persisted messages while a session writer may still be active."""
     records = []
-    for file in sorted((profile / "sessions").glob("**/*.jsonl")):
+    for file in session_files(profile):
         data = file.read_bytes()
         # A partial writer record is not completion evidence. Retry until its newline appears.
         for line in data.splitlines(keepends=True):
@@ -43,7 +58,7 @@ def persisted_entries(profile: pathlib.Path) -> list[Json]:
     """Read all persisted session entries after a completed message."""
     return [
         json.loads(line)
-        for file in sorted((profile / "sessions").glob("**/*.jsonl"))
+        for file in session_files(profile)
         for line in file.read_text().splitlines()
     ]
 
@@ -57,7 +72,7 @@ def observe_profile(
     fixture: Fixture,
 ) -> Json:
     """Recheck saved bytes, transcript completeness and the recorded fallback sentinel."""
-    files = sorted((profile / "sessions").glob("**/*.jsonl"))
+    files = session_files(profile)
     complete = bool(files) and all(file.read_bytes().endswith(b"\n") for file in files)
     thoughts = [
         entry.get("thinkingLevel")
@@ -91,6 +106,13 @@ def bang_command(terminal: Terminal, command: str, expected_output: str) -> None
     terminal.bang_obligations.append((command, expected_output))
 
 
+def uses_project_link(scenario: str) -> bool:
+    """The project-owned session retains the general context and shell tools."""
+    return scenario not in ("explicit", "no-context") and not scenario.startswith(
+        "environment"
+    )
+
+
 def save_contexts(contexts: pathlib.Path, cwd: pathlib.Path, fixture: Fixture) -> None:
     """Seed synthetic saved contexts and the automatic scenario's project link."""
     for name in (
@@ -100,17 +122,17 @@ def save_contexts(contexts: pathlib.Path, cwd: pathlib.Path, fixture: Fixture) -
     ):
         values: Json = {
             "id": CONTEXT_IDS[name],
-            "version": 3,
+            "kind": "connection",
+            "version": SAVED_CONNECTION_VERSION,
             "apiUrl": fixture.urls[name],
             "apiToken": fixture.state.tokens[name],
-            "defaultNamespace": "example-old" if name == "context-a" else "example-b",
         }
         if name == "context-a":
             values["env"] = {"XCSH_REGION": "region-a"}
         if fixture.scenario == "missing-token" and name == "context-b":
             values.pop("apiToken")
         write_json(contexts / (CONTEXT_IDS[name] + ".json"), values)
-    if fixture.scenario == "automatic-startup":
+    if uses_project_link(fixture.scenario):
         local_contexts = cwd / ".xcsh/contexts"
         local_contexts.mkdir(parents=True, mode=0o700)
         write_json(
@@ -214,7 +236,7 @@ def make_profile(
         "--session-dir",
         str(profile / "sessions"),
     ]
-    if pointer.exists() and fixture.scenario != "automatic-startup":
+    if fixture.scenario == "explicit":
         args += ["--context", CONTEXT_A]
     if backend == "deterministic":
         env["ANTHROPIC_API_KEY"] = "synthetic-provider-key"
@@ -257,7 +279,7 @@ def namespace_command(
     terminal.settle()
     before = len(fixture.events.requests)
     provider_before = len(fixture.events.provider)
-    terminal.send("/context namespace" + ("" if guided else " " + namespace) + "\r")
+    terminal.send("/namespace" + ("" if guided else " " + namespace) + "\r")
     if guided:
         terminal.wait(
             lambda: "Session namespace" in terminal.screen.text(), "namespace-selector"
@@ -306,7 +328,7 @@ def expected_for(scenario: str, fixture: Fixture) -> Json:
     namespace: str | None = "default"
     context: str | None = "context-a"
     status: int | None = 200
-    if scenario in ("cancelled", "nonexistent"):
+    if scenario in ("explicit", "cancelled", "nonexistent"):
         namespace = "example-old"
     if scenario in ("transition", "cached-shell"):
         namespace, context = "example-b", "context-b"
@@ -322,11 +344,14 @@ def expected_for(scenario: str, fixture: Fixture) -> Json:
         status = int(scenario.split("-")[1])
     search = scenario.startswith("search-")
     expected: Json = {
-        "tools": ["xcsh_context", "bash", "grep" if search else "xcsh_api"],
+        "tools": ["xcsh_api"]
+        if scenario in WORKSPACE_SCENARIOS
+        else ["xcsh_context", "bash", "grep" if search else "xcsh_api"],
+        "workspace": scenario in WORKSPACE_SCENARIOS,
         "namespace": namespace,
         "context": context,
         "profileId": PROJECT_CONTEXT_ID
-        if scenario == "automatic-startup"
+        if context == "context-a" and uses_project_link(scenario)
         else CONTEXT_IDS.get(context or ""),
         "status": status,
         "markers": []

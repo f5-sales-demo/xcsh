@@ -228,7 +228,10 @@ class ProfileFixtureTests(unittest.TestCase):
                 / "xdg-config/xcsh/contexts"
                 / f"{CONTEXT_IDS['context-a']}.json"
             )
-            assert global_context.is_file()
+            saved = json.loads(global_context.read_text())
+            assert saved["version"] == 4
+            assert saved["kind"] == "connection"
+            assert "defaultNamespace" not in saved
             assert "--context" not in args
 
 
@@ -241,6 +244,14 @@ class EvidenceValidationTests(unittest.TestCase):
         mutate(value)
         with expected_rejection():
             e2e.validate_evidence(*value)
+
+    def test_tenant_workspace_rejects_general_session_tools(self):
+        def workspace(mutation):
+            mutation[3]["workspace"] = True
+            mutation[3]["tools"] = ["xcsh_api"]
+            mutation[1][2]["details"]["contextName"] = CONTEXT_IDS["context-a"]
+
+        self._reject(workspace)
 
     def test_missing_tool_call(self):
         self._reject(lambda v: v[1][0]["content"].pop())

@@ -9,9 +9,9 @@ import uuid
 from typing import TYPE_CHECKING
 
 from .common import (
-    CONTEXT_A,
     CONTEXT_IDS,
     PROJECT_CONTEXT_ID,
+    SAVED_CONNECTION_VERSION,
     AcceptanceError,
     fail,
     require,
@@ -33,7 +33,7 @@ PROFILE = "/context activate <selector>"
 WIZARD = "/context wizard"
 DOWN = "\x1b[B"
 F5_RED = "\x1b[38;2;202;38;10m"
-TABLE_VERTICAL_BORDERS = 4
+TABLE_VERTICAL_BORDERS = 3
 WIDTHS = (36, 76, 120)
 STARTUP_CASES = (
     "startup-first-run",
@@ -234,9 +234,21 @@ class StartupJourney:
                     "timestamp": timestamp,
                     "contextName": PROJECT_CONTEXT_ID if applied else "missing-profile",
                     "source": "local" if applied else "global",
-                    "tenant": "example-corp",
+                    "tenant": "127",
                     "origin": fixture.urls["context-a"],
                     "namespace": "demo-app",
+                    **(
+                        {
+                            "contextBinding": {
+                                "projectRoot": str(cwd.resolve()),
+                                "profileId": CONTEXT_IDS["context-a"],
+                                "origin": fixture.urls["context-a"],
+                                "tenant": {"kind": "operating"},
+                            }
+                        }
+                        if applied
+                        else {}
+                    ),
                 }
             )
         target.write_text("".join(json.dumps(entry) + "\n" for entry in entries))
@@ -375,24 +387,23 @@ class StartupJourney:
                 "read-errors",
                 "Inspect or choose a saved profile",
                 "project profile directory",
-                "broken",
-                CONTEXT_A,
+                "Could not read global profile",
             )
             self.list_profiles()
             return
         else:
-            self.capture_ready("profiles", PROFILE, CONTEXT_A)
+            self.capture_ready("profiles", PROFILE, "API URL")
             self.list_profiles()
             return
         self.terminal.send("/help")
         self.capture("next-editor-input", "/help")
 
     def table(self) -> list[str]:
-        """Extract the three-column ASCII table, including wrapped cells and rules."""
+        """Extract the two-column ASCII table, including wrapped cells and rules."""
         return [
             line.strip()
             for line in self.terminal.screen.text().splitlines()
-            if re.fullmatch(r"\+(?:-+\+){3}", line.strip())
+            if re.fullmatch(r"\+(?:-+\+){2}", line.strip())
             or line.strip().count("|") == TABLE_VERTICAL_BORDERS
         ]
 
@@ -408,10 +419,9 @@ class StartupJourney:
             bool(after) and (not expect_startup_table or before == after),
             "automatic and explicit profile tables differ",
         )
-        namespaces = "".join(row.split("|")[3].strip() for row in after if "|" in row)
         require(
-            "example-old" in namespaces,
-            "saved default namespace missing from the table",
+            any("Connection" in row and "API URL" in row for row in after),
+            "saved connection table is missing its endpoint header",
         )
         require(
             F5_RED + "+" in self.terminal.raw and F5_RED + "|" in self.terminal.raw,
@@ -465,31 +475,23 @@ class StartupJourney:
             self.capture("model-review", review)
             self.terminal.send(DOWN + "\r")
         self.capture_ready("model-active", WIZARD, model=MODEL_ID)
-        self.terminal.send(WIZARD + "\r")
+        self.terminal.send("/context create\r")
         self.capture("wizard-url", "Operating tenant API URL")
         self.terminal.send(fixture.urls["context-a"] + "\r")
         self.capture("wizard-token", "API token")
         self.terminal.send(fixture.state.tokens["context-a"] + "\r")
-        operating_tenant = "Continue with operating tenant"
-        namespace_label = "Default namespace"
-        self.terminal.wait(
-            lambda: operating_tenant in self.text() or namespace_label in self.text(),
-            "wizard-tenant-or-namespace",
-        )
-        if operating_tenant in self.text():
-            self.capture("wizard-operating-tenant", "Retry discovery", operating_tenant)
-            self.terminal.send(DOWN + "\r")
-        self.capture("wizard-namespace", namespace_label)
-        self.terminal.send("\r")
-        self.capture("wizard-review", "Save and activate")
-        self.terminal.send(DOWN + "\r")
         self.capture("wizard-applied", "127:default", absent=(WIZARD,))
+        connections = [
+            json.loads(file.read_text())
+            for file in (profile / "xdg-config/xcsh/contexts").glob("*.json")
+        ]
         require(
-            any(
-                json.loads(file.read_text()).get("defaultNamespace") == "default"
-                for file in profile.glob("**/contexts/*.json")
-            ),
-            "wizard did not persist a synthetic profile",
+            len(connections) == 1
+            and connections[0].get("version") == SAVED_CONNECTION_VERSION
+            and connections[0].get("kind") == "connection"
+            and connections[0].get("apiUrl") == fixture.urls["context-a"]
+            and "defaultNamespace" not in connections[0],
+            "wizard did not persist the v4 connection",
         )
         self.terminal.send("/help")
         self.capture("next-editor-input", "/help")

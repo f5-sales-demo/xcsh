@@ -1,9 +1,10 @@
 # Installed-agent release acceptance
 
-The release harness runs the supplied executable through a real PTY with the production
-`xcsh_context`, `xcsh_api`, `bash`, and native `grep` tools. It checks actual tool results,
-recorded tenant requests, complete assistant turns, saved profile bytes, and fresh resource
-markers withheld from the prompt. A completion claim alone cannot pass.
+The release harness runs the supplied executable through a real PTY. General sessions
+exercise production `xcsh_context`, `xcsh_api`, `bash`, and native `grep`. Tenant workspace
+cases verify the restricted provider tool list and run `xcsh_api` against synthetic
+tenant endpoints. The harness checks actual tool results, tenant requests, conversation
+journals, saved connection bytes, and resource markers withheld from the prompt.
 
 The supported hosts are Linux and macOS. The controller needs Python's standard library
 and OpenSSL; it does not need Bun or external `rg`. xcsh ships its native search engine.
@@ -70,10 +71,10 @@ checks local API rejection with no saved-context authority or credential fallbac
 
 API requests retain unresolved `{namespace}` arguments with discovery expansion disabled.
 Requests are matched to actual tool-result request IDs, URL, method, status, and retry
-flags. Admitted A work and retries retain A; newly admitted work uses B. Namespace
-commands preserve saved profiles and startup pointers; deliberate context activation
-follows its existing persistence contract. Receipts distinguish successful local
-selection from a failed subsequent API call.
+flags. A namespace selection preserves the scope of an admitted request and its retries.
+A tenant workspace switch cancels the original turn and sends subsequent work through
+the newly selected connection. The tests seed v4 connections and use /namespace to
+select conversation scope. Reopening a tenant workspace restores its namespace and journal.
 
 ## Preserve and review evidence
 

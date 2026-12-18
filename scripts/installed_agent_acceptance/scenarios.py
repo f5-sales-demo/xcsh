@@ -17,6 +17,7 @@ from .common import (
     NEGATIVE_SCENARIOS,
     PROMPT,
     SHELL_COMMAND,
+    WORKSPACE_PROMPT,
     AcceptanceError,
     Json,
     digest,
@@ -32,6 +33,7 @@ from .profiles import (
     messages_in,
     namespace_command,
     observe_profile,
+    session_files,
 )
 from .terminal import Terminal
 from .validation import validate_evidence
@@ -90,6 +92,7 @@ class ProfileState:
     original_pointer: bytes | None = None
     start: int = 0
     network_start: int = 0
+    provider_start: int = 0
 
 
 @dataclass
@@ -212,26 +215,44 @@ class ScenarioRun:
         )
         if self.state.original_pointer:
             self.active_terminal.wait(
-                lambda: "127:example-old" in self.active_terminal.screen.text(),
+                lambda: "127:default" in self.active_terminal.screen.text(),
                 "startup-context",
             )
         self.active_terminal.settle(1.5)
         startup_text = (
-            ("127:example-old",)
+            ("127:default",)
             if self.state.original_pointer
             else ("127:example-env",)
             if self.scenario.startswith("environment")
             else ()
         )
         self.active_terminal.capture("startup", required=startup_text)
+        if self.scenario in (
+            "cancelled",
+            "nonexistent",
+            "admitted-context",
+            "admitted-namespace",
+        ) and not namespace_command(self.active_terminal, self.fixture, "example-old"):
+            fail("preparing the test namespace made a network request")
 
     def select(self) -> None:
         """Select one fresh installed acceptance scenario."""
         self.evidence.selection_start = len(self.fixture.events.requests)
         if self.scenario == "offline":
             self.fixture.close_tenant()
-        if self.scenario in ("transition", "cached-shell"):
+        if self.scenario == "explicit":
+            self.evidence.observations["selectionNetworkFree"] = namespace_command(
+                self.active_terminal, self.fixture, "example-old"
+            )
+            self.evidence.observations.update(
+                selectionFeedback=True, selectionBorder=True
+            )
+        elif self.scenario in ("transition", "cached-shell"):
             if self.scenario == "cached-shell":
+                if not namespace_command(
+                    self.active_terminal, self.fixture, "example-old"
+                ):
+                    fail("priming the shell namespace made a network request")
                 bang_command(
                     self.active_terminal,
                     "export XCSH_STALE=cached-stale XCSH_REGION=cached-region XCSH_PLUGIN_GIT_TIMEOUT_MS=1234; cat prime-marker.txt",
@@ -243,7 +264,7 @@ class ScenarioRun:
             )
         elif self.scenario.startswith("environment") or self.scenario == "no-context":
             if self.scenario == "no-context":
-                self.active_terminal.send("/context namespace default\r")
+                self.active_terminal.send("/namespace default\r")
                 self.active_terminal.wait(
                     lambda: "No active context" in self.active_terminal.screen.text(),
                     "no-context-rejection",
@@ -312,10 +333,13 @@ class ScenarioRun:
         )
         self.active_terminal.capture_selection(
             "context-b-selected",
-            "example-b",
+            "default",
             "Selected context-b",
             "Connected · context-b",
         )
+        if not namespace_command(self.active_terminal, self.fixture, "example-b"):
+            fail("selecting the second connection namespace made a network request")
+        self.fixture.workspace_active = True
 
     def reject_invalid(self) -> None:
         """Reject_invalid one fresh installed acceptance scenario."""
@@ -335,7 +359,7 @@ class ScenarioRun:
             )
             self.active_terminal.capture(
                 "invalid-required-profile",
-                required=("not found or invalid", "127:default"),
+                required=("not found", "127:default"),
             )
         if self.scenario in ("nonexistent", "no-context"):
             self.evidence.observations["selectionNetworkFree"] = (
@@ -393,7 +417,7 @@ class ScenarioRun:
                 is True
             )
             self.evidence.observations["pluginEffectiveContext"] = actual == {
-                "namespace": "example-b",
+                "namespace": "default",
                 "tokenMatches": True,
                 "loginAbsent": True,
                 "regionAbsent": True,
@@ -423,7 +447,8 @@ class ScenarioRun:
         """Prompt one fresh installed acceptance scenario."""
         self.state.start = len(messages_in(self.state.profile))
         self.state.network_start = len(self.fixture.events.requests)
-        prompt = PROMPT
+        self.state.provider_start = len(self.fixture.events.provider)
+        prompt = WORKSPACE_PROMPT if self.fixture.workspace_active else PROMPT
         if self.scenario.startswith("search-"):
             pattern = (
                 "needle"
@@ -530,7 +555,7 @@ class ScenarioRun:
             "example-b"
             if self.scenario in ("transition", "cached-shell", "admitted-context")
             else "example-old"
-            if self.scenario in ("cancelled", "nonexistent")
+            if self.scenario in ("explicit", "cancelled", "nonexistent")
             else "example-env"
             if self.scenario.startswith("environment")
             else None
@@ -579,7 +604,25 @@ class ScenarioRun:
             dict(r, context=None) if r["context"] == "environment" else r
             for r in requests
         ]
-        if self.scenario.startswith("admitted-"):
+        if self.scenario == "admitted-context":
+            resource_requests = [
+                r for r in requests if "/http_loadbalancers" in r["path"]
+            ]
+            if (
+                len(resource_requests) != 1
+                or resource_requests[0]["context"] != "context-a"
+                or not resource_requests[0]["credentialMatches"]
+                or resource_requests[0]["path"]
+                != API_PATH.replace("{namespace}", "example-old")
+                or not messages
+                or messages[-1].get("stopReason") != "aborted"
+            ):
+                fail(
+                    "tenant switch did not cancel the original turn under its admitted scope"
+                )
+            self.evidence.observations["previousTenantTurnCancelled"] = True
+            return
+        if self.scenario == "admitted-namespace":
             expected.update(
                 namespace="example-old",
                 context="context-a",
@@ -630,6 +673,7 @@ class ScenarioRun:
                 result="pass", agentOutcome="rejected", negativeControl=True
             )
         else:
+            self.check_workspace_surface(expected)
             self.evidence.evaluations.append((messages, requests, expected))
             self.evidence.receipt.update(
                 validate_evidence(
@@ -641,12 +685,25 @@ class ScenarioRun:
                 )
             )
 
+    def check_workspace_surface(self, expected: Json) -> None:
+        """Prove the configured provider actually received the restricted workspace surface."""
+        if not expected.get("workspace"):
+            return
+        provider_calls = self.fixture.events.provider[self.state.provider_start :]
+        if self.options.backend == "deterministic":
+            if not provider_calls or any(
+                {tool["name"] for tool in call.get("tools", [])} != {"xcsh_api"}
+                for call in provider_calls
+            ):
+                fail("tenant workspace exposed an unexpected tool set")
+            self.evidence.observations["tenantWorkspaceToolSetVerified"] = True
+
     def subsequent(self) -> None:
         """Subsequent one fresh installed acceptance scenario."""
-        if self.scenario.startswith("admitted-"):
-            self.state.start = len(messages_in(self.state.profile))
-            self.state.network_start = len(self.fixture.events.requests)
-            self.active_terminal.send(PROMPT + "\r")
+        if self.scenario == "explicit":
+            self.verify_workspace_resume()
+        elif self.scenario.startswith("admitted-"):
+            self.active_terminal.send(self.prompt() + "\r")
             self.active_terminal.wait(self.completed, "completed-b-turn", seconds=180)
             self.active_terminal.settle()
             self.active_terminal.capture(
@@ -658,7 +715,9 @@ class ScenarioRun:
                 ),
             )
             expected = expected_for(
-                "transition" if self.scenario == "admitted-context" else "explicit",
+                "transition"
+                if self.scenario == "admitted-context"
+                else "automatic-startup",
                 self.fixture,
             )
             self.evidence.observations.update(
@@ -673,6 +732,7 @@ class ScenarioRun:
             )
             second_messages = messages_in(self.state.profile)[self.state.start :]
             second_requests = self.fixture.events.requests[self.state.network_start :]
+            self.check_workspace_surface(expected)
             self.evidence.evaluations.append(
                 (second_messages, second_requests, expected)
             )
@@ -683,7 +743,46 @@ class ScenarioRun:
                 expected,
                 self.evidence.observations,
             )
+            if self.scenario == "admitted-context":
+                self.evidence.receipt.update(second)
             self.evidence.receipt["subsequentAdmission"] = second
+
+    def verify_workspace_resume(self) -> None:
+        """Reopen the same workspace and verify its selected namespace and journal."""
+        original = session_files(self.state.profile)
+        if len(original) != 1 or ".tenant-workspaces" not in original[0].parts:
+            fail("explicit tenant did not create one dedicated conversation journal")
+        self.active_terminal.close()
+        self.terminal = None
+        restart = self.private / "restart"
+        restart.mkdir()
+        self.terminal = Terminal(
+            self.state.args, self.state.env, self.state.cwd, restart
+        )
+        self.active_terminal.wait(
+            lambda: "\x1b[?2004h" in self.active_terminal.raw, "workspace-restart-input"
+        )
+        self.active_terminal.capture_selection(
+            "workspace-namespace-restored", "example-old"
+        )
+        self.active_terminal.send(self.prompt() + "\r")
+        self.active_terminal.wait(
+            self.completed, "workspace-restored-turn", seconds=180
+        )
+        if session_files(self.state.profile) != original:
+            fail("workspace restart created a different conversation journal")
+        expected = expected_for(self.scenario, self.fixture)
+        self.check_workspace_surface(expected)
+        completed = messages_in(self.state.profile)[self.state.start :]
+        requests = self.fixture.events.requests[self.state.network_start :]
+        self.evidence.evaluations.append((completed, requests, expected))
+        self.evidence.receipt["workspaceResume"] = validate_evidence(
+            self.evidence.receipt,
+            completed,
+            requests,
+            expected,
+            self.evidence.observations,
+        )
 
     def finalize(self) -> None:
         """Finalize one fresh installed acceptance scenario."""

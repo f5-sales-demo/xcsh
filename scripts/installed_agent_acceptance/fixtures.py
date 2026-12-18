@@ -243,6 +243,7 @@ class Fixture:
         self.gates = FixtureGates()
         self.listeners: dict[str, tuple[FixtureServer, threading.Thread]] = {}
         self.urls: dict[str, str] = {}
+        self.workspace_active = scenario == "explicit"
         self.tenant_closed = False
         self.closed = False
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
