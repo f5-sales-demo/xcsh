@@ -6,6 +6,8 @@
 
 import type { WebSearchRecency } from "./params";
 
+export const WEB_SEARCH_TIMEOUT_MS = 120_000;
+
 /** Supported web search providers */
 export type SearchProviderId =
 	| "abliteration"
