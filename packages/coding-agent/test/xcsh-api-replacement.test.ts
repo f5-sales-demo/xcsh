@@ -78,6 +78,11 @@ beforeEach(async () => {
 					headers: { "content-type": "application/json" },
 				});
 			}
+			if (method === "PUT") {
+				const body = JSON.parse(init.body);
+				current.spec = { ...current.spec, ...body.spec };
+				return new Response("{}");
+			}
 			if (method === "DELETE") {
 				if (failDelete) return new Response("denied", { status: 403 });
 				current = null;
@@ -170,8 +175,9 @@ describe("HTTP LB replacement safety", () => {
 					expect(current.system_metadata.uid).toBe("new");
 				});
 	it("keeps same-type child edits on PUT", async () => {
-		await invoke({ payload: { ...payload("http"), spec: { http: { port: 8080 } } } });
-		expect(methods).toEqual(["GET", "PUT"]);
+		const result = await invoke({ payload: { ...payload("http"), spec: { http: { port: 8080 } } } });
+		expect(result.details?.mutationReadback?.outcome).toBe("verified");
+		expect(methods).toEqual(["GET", "PUT", "GET"]);
 	});
 	it("requires recreation from direct callers", async () => {
 		const r = await invoke({ payload: payload("https_auto_cert") });

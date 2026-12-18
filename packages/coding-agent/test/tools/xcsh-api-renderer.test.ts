@@ -215,7 +215,7 @@ describe("xcshApiToolRenderer.renderResult", () => {
 		expect(rendered).toContain("Try:");
 	});
 
-	it("renders mutation success with glyph and verb", async () => {
+	it("keeps saved mutation results readable", async () => {
 		const theme = await getThemeByName("xcsh-dark");
 		const result = {
 			content: [
@@ -243,6 +243,53 @@ describe("xcshApiToolRenderer.renderResult", () => {
 		expect(rendered).toContain("Updated load balancer rm-headers");
 		expect(rendered).not.toContain("No verification GET");
 		expect(rendered).not.toContain("{}");
+	});
+
+	it.each([
+		{ outcome: "verified", status: 404, headline: "Deleted · absence verified", reason: undefined },
+		{
+			outcome: "mismatch",
+			status: 200,
+			headline: "Write accepted · readback mismatch",
+			reason: "The named resource was still present.",
+		},
+		{
+			outcome: "unavailable",
+			status: 403,
+			headline: "Write accepted · verification unavailable",
+			reason: "The named GET returned HTTP 403.",
+		},
+	] as const)("renders one delete card for $outcome", async ({ outcome, status, headline, reason }) => {
+		const theme = (await getThemeByName("xcsh-dark"))!;
+		const path = "/api/config/namespaces/demo/healthchecks/fixture";
+		const result = {
+			content: [{ type: "text" as const, text: "200 OK\n\n{}" }],
+			details: {
+				status: 200,
+				url: `https://api.example.com${path}`,
+				method: "DELETE",
+				requestId: "test-delete",
+				mutationVerb: "Deleted" as const,
+				resourceLabel: "healthcheck fixture",
+				scope: { tenant: "example", namespaces: ["demo"], tenantWide: false },
+				mutationReadback: { outcome, status, attempts: 2, reason },
+			},
+			isError: outcome !== "verified",
+		};
+		const render = (expanded: boolean) =>
+			stripAnsi(
+				xcshApiToolRenderer.renderResult(result, { expanded, isPartial: false }, theme).render(120).join("\n"),
+			);
+		const collapsed = render(false);
+		expect(collapsed.match(/XC-API:/g)).toHaveLength(1);
+		expect(collapsed).toContain("DELETE [200]");
+		expect(collapsed).toContain("Tenant example · Namespace demo");
+		expect(collapsed).toContain("healthcheck fixture");
+		expect(collapsed).toContain(headline);
+		expect(collapsed).not.toContain(`HTTP ${status}`);
+		const expanded = render(true);
+		expect(expanded).toContain(`HTTP ${status} · 2 attempts`);
+		if (reason) expect(expanded).toContain(reason);
 	});
 
 	it("renders GET single resource with glyph", async () => {

@@ -17,16 +17,12 @@ import type {
 	ApiCatalogOperation,
 } from "./api-catalog-types";
 import { API_SPEC_DATA } from "./api-spec-index.generated";
-import type { ApiSpecDomainResource, ApiSpecIndex } from "./api-spec-types";
+import { type ApiSpecDomainResource, type ApiSpecIndex, normalizeApiPath } from "./api-spec-types";
 import { formatImmutableGroups, mutationContract } from "./immutable-selection";
 import { formatMapConstraints, type MapConstraints } from "./map-constraints";
 import { PUBLIC_CITATION_SOURCES } from "./public-citation-destinations.generated";
 import { citationLine, publicCitationForApiOperation, publicCitationForInternalUri } from "./public-citations";
 import type { InternalResource, InternalUrl } from "./types";
-
-function normalizeApiPath(apiPath: string): string {
-	return apiPath.replace(/\{(?:metadata|system_metadata)\.(namespace|name)\}/g, "{$1}");
-}
 
 function operationTuple(op: Pick<ApiCatalogOperation, "method" | "path" | "operationId">): string {
 	return `${op.method.toUpperCase()} ${normalizeApiPath(op.path)} ${op.operationId}`;

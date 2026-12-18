@@ -284,7 +284,24 @@ export const xcshApiToolRenderer = {
 		const statusLine = (label: string, icon: "status.success" | "status.error" = "status.success") =>
 			`${theme.styledSymbol(icon, icon === "status.success" ? "chromeAccent" : "error")} ${label}`;
 
-		if (isError) {
+		const readback = details?.mutationReadback;
+		if (readback) {
+			const verified = readback.outcome === "verified";
+			const outcome = verified
+				? `${details.mutationVerb} · ${method === "DELETE" ? "absence" : "configuration"} verified`
+				: `Write accepted · ${readback.outcome === "mismatch" ? "readback mismatch" : "verification unavailable"}`;
+			addSection("Result", [
+				statusLine(outcome, verified ? "status.success" : "status.error"),
+				...(details.resourceLabel ? [displayApiText(details.resourceLabel)] : []),
+			]);
+			if (expanded) {
+				addSection("Readback", [
+					`${readback.status === undefined ? "No HTTP response" : `HTTP ${readback.status}`} · ${readback.attempts} ${readback.attempts === 1 ? "attempt" : "attempts"}`,
+					...(readback.reason ? [displayApiText(readback.reason, 420)] : []),
+				]);
+				if (value !== undefined) addSection("Write response", apiEvidence(value, MAX_RESPONSE_LINES));
+			}
+		} else if (isError) {
 			const apiMessage = fields?.message ?? apiFields(fields?.error)?.message ?? fields?.error;
 			const plainCause = value === undefined && !raw.startsWith("<") ? raw : undefined;
 			const cause =
