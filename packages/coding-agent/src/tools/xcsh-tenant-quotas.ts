@@ -58,7 +58,7 @@ export class XcshTenantQuotasTool implements AgentTool<typeof schema> {
 	readonly name = "xcsh_tenant_quotas";
 	readonly label = "Tenant quotas";
 	readonly description =
-		"Read F5 quotas using exact keys. Use count for capacity, followUp after /tenant-quotas or chat, and inventoryNamespace on request.";
+		"F5 quota by exact key. count for capacity. followUp after /tenant-quotas or chat. inventoryNamespace on request. Report shown. Avoid repetition.";
 	readonly parameters = schema;
 	readonly strict = false;
 	readonly concurrency = "exclusive";
