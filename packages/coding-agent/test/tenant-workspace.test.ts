@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -275,6 +275,16 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 			expect(next.sessionManager.getContextBinding()).toEqual(b.binding);
 			expect(svc.getStatus().activeContextBinding).toEqual(a.binding);
 			try {
+				const flush = spyOn(journal, "flush").mockRejectedValueOnce(new Error("fixture journal unavailable"));
+				try {
+					await expect(agent.transitionTenantWorkspace(async () => next.commit())).rejects.toThrow(
+						"fixture journal unavailable",
+					);
+					expect(svc.getStatus().activeContextBinding).toEqual(a.binding);
+					expect(agent.sessionManager.getSessionId()).toBe(journal.getSessionId());
+				} finally {
+					flush.mockRestore();
+				}
 				await agent.transitionTenantWorkspace(async () => next.commit());
 			} finally {
 				await next.sessionManager.close();

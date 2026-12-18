@@ -25,7 +25,7 @@ import {
 } from "./selector-frame";
 
 export interface ContextPickerChoice extends ContextChoice {
-	scope?: Extract<XcTenantScope, { kind: "managed" }>;
+	scope?: XcTenantScope;
 	earlierSession?: boolean;
 }
 
@@ -67,10 +67,14 @@ function profileRows(choices: ContextPickerChoice[]): ProfileRow[] {
 		const command = commands.get(target.name);
 		const origin = context && savedContextOrigin(context.apiUrl);
 		const route = isDelegatedTenant(scope) ? scope : undefined;
-		const url = origin && (!scope || route) ? delegatedApiBase(origin, route) : undefined;
+		const url = origin && (scope?.kind !== "managed" || route) ? delegatedApiBase(origin, route) : undefined;
 		const id = clean(target.name);
 		const name = command?.scope ?? id;
-		const label = route ? `${route.routeName} · ${name}` : name;
+		const label = route
+			? `${route.routeName} · ${name}`
+			: scope?.kind === "operating"
+				? `Operating tenant · ${name}`
+				: name;
 		const expiry = context?.metadata?.expiresAt;
 		const expiresAt = expiry ? Date.parse(expiry) : Number.NaN;
 		// Saved origins and validated route identifiers are the only inputs to the displayed URL.
@@ -86,7 +90,7 @@ function profileRows(choices: ContextPickerChoice[]): ProfileRow[] {
 		];
 		return {
 			choice,
-			key: JSON.stringify([target.name, scope?.tenantId]),
+			key: JSON.stringify([target.name, scope?.kind, route?.tenantId]),
 			label,
 			search: [label, id, command?.exactValue ?? "", origin ?? "", url ?? ""].map(value => value.toLowerCase()),
 			details,
@@ -146,7 +150,11 @@ export class ContextPicker extends Container {
 	}
 
 	#isActive(choice: ContextPickerChoice): boolean {
-		return this.active?.name === choice.target.name && this.activeManagedTenantId === choice.scope?.tenantId;
+		return (
+			this.active?.name === choice.target.name &&
+			choice.scope?.kind !== "operating" &&
+			this.activeManagedTenantId === (choice.scope?.kind === "managed" ? choice.scope.tenantId : undefined)
+		);
 	}
 
 	#status(choice: ContextPickerChoice): string {

@@ -11,6 +11,7 @@ import { ContextAddWizard } from "../../../src/modes/components/context-add-wiza
 import { CustomEditor } from "../../../src/modes/components/custom-editor";
 import { StatusLineComponent } from "../../../src/modes/components/status-line";
 import { ContextCommandController } from "../../../src/modes/controllers/context-command-controller";
+import { TenantSelectionController } from "../../../src/modes/controllers/tenant-selection-controller";
 import { getThemeByName, setThemeInstance } from "../../../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../../../src/modes/types";
 import { captureContextExecution, runWithContextExecution } from "../../../src/services/context-execution";
@@ -895,5 +896,158 @@ test("an account lookup is scoped to a single activation across switches and key
 	} finally {
 		obsolete.resolve(new Response(null, { status: 500 }));
 		globalThis.fetch = original;
+	}
+});
+
+test("context and tenant share the initial discovery page and cancel without a handoff", async () => {
+	const service = ContextService.instance;
+	const profile = await service.createContext({
+		apiUrl: "https://operator.example.test",
+		apiToken: "synthetic-delegation-key",
+		delegatedAccess: true,
+		defaultNamespace: "default",
+	});
+	const switchTenantContext = vi.fn(async () => {});
+	const h = harness([["\u001b"], ["\u001b"]]);
+	const sessionManager = SessionManager.create(getProjectDir(), join(directory, "sessions"));
+	Object.assign(h.ctx, { switchTenantContext, sessionManager });
+	const fetch = vi
+		.spyOn(globalThis, "fetch")
+		.mockImplementation((async input =>
+			String(input).includes("/managed_tenants_by_user")
+				? Response.json({ access_config: [{ name: "id-Alpha", link: { name: "alpha" } }], next_page: "second" })
+				: Response.json({ items: [] })) as typeof globalThis.fetch);
+	const discoveryCalls = () =>
+		fetch.mock.calls.filter(([input]) => String(input).includes("/managed_tenants_by_user")).length;
+	try {
+		await h.controller.handle({
+			name: "context",
+			args: `activate ${profile.name}`,
+			text: `/context activate ${profile.name}`,
+		});
+		expect(discoveryCalls()).toBe(1);
+		expect(h.screens[0]).toContain("Operating tenant");
+		expect(h.screens[0]).toContain("alpha");
+		expect(h.screens[0]).toContain("Next page");
+		expect(service.activeTarget).toBeNull();
+
+		await service.activate(profile.name);
+		await TenantSelectionController.for(h.ctx).handle("");
+		expect(discoveryCalls()).toBe(2);
+		expect(h.screens[1]).toBe(h.screens[0]);
+		expect(switchTenantContext).not.toHaveBeenCalled();
+	} finally {
+		fetch.mockRestore();
+		await sessionManager.close();
+	}
+});
+
+test("discovery failure offers retry and explicit operating selection while empty discovery applies operating", async () => {
+	const service = ContextService.instance;
+	const profile = await service.createContext({
+		apiUrl: "https://operator.example.test",
+		apiToken: "synthetic-delegation-key",
+		delegatedAccess: true,
+		defaultNamespace: "default",
+	});
+	const switchTenantContext = vi.fn(async () => {});
+	const h = harness([[]]);
+	Object.assign(h.ctx, { switchTenantContext });
+	const fetch = vi
+		.spyOn(globalThis, "fetch")
+		.mockResolvedValueOnce(new Response(null, { status: 503 }))
+		.mockResolvedValueOnce(Response.json({ access_config: [{ name: "alpha-id", link: { name: "alpha" } }] }))
+		.mockResolvedValueOnce(Response.json({ access_config: [] }));
+	try {
+		const controller = TenantSelectionController.for(h.ctx);
+		const target = { name: profile.name };
+		const apply = controller.applyProfile(service, target);
+		await waitFor(() => h.text().includes("Retry discovery"));
+		expect(h.text()).toContain("Operating tenant");
+		expect(switchTenantContext).not.toHaveBeenCalled();
+		h.input("\x1b[B");
+		h.input("\r");
+		await waitFor(() => h.text().includes("alpha"));
+		h.input("\x1b[B");
+		h.input("\r");
+		expect(await apply).toBe(true);
+		expect(switchTenantContext).toHaveBeenCalledWith({
+			target,
+			expectedOrigin: profile.apiUrl,
+			scope: { kind: "managed", routeName: "alpha", tenantId: "alpha-id" },
+		});
+
+		expect(await controller.applyProfile(service, target)).toBe(true);
+		expect(h.screens).toHaveLength(1);
+		expect(switchTenantContext).toHaveBeenLastCalledWith({
+			target,
+			expectedOrigin: profile.apiUrl,
+			scope: { kind: "operating" },
+		});
+	} finally {
+		fetch.mockRestore();
+	}
+});
+
+test("tenant routes require a unique live match and Tab pins the immutable ID", async () => {
+	const service = ContextService.instance;
+	const profile = await service.createContext({
+		apiUrl: "https://operator.example.test",
+		apiToken: "synthetic-delegation-key",
+		delegatedAccess: true,
+		defaultNamespace: "default",
+	});
+	await service.activate(profile.name);
+	const switchTenantContext = vi.fn(async () => {});
+	const h = harness([]);
+	const sessionManager = SessionManager.create(getProjectDir(), join(directory, "sessions"));
+	Object.assign(h.ctx, { switchTenantContext, sessionManager });
+	const controller = TenantSelectionController.for(h.ctx);
+	let id = "Alpha-1";
+	let ambiguous = false;
+	const fetch = vi.spyOn(globalThis, "fetch").mockImplementation((async input => {
+		const url = new URL(String(input));
+		if (url.pathname.endsWith("/managed_tenants_by_user")) {
+			const second = url.searchParams.has("page_start");
+			return Response.json({
+				access_config: [{ name: second ? "Other" : id, link: { name: "alpha" } }],
+				next_page: ambiguous && !second ? "second" : undefined,
+			});
+		}
+		return Response.json({ items: [] });
+	}) as typeof globalThis.fetch);
+	try {
+		expect(controller.available).toBe(false);
+		controller.refreshAvailability();
+		await waitFor(() => controller.available);
+		expect(await controller.complete("al")).toEqual([
+			{ label: "alpha", value: "alpha@Alpha-1", description: "Alpha-1", unselectedEnter: "submit-typed" },
+		]);
+
+		id = "Alpha-2";
+		await controller.handle("alpha@Alpha-1");
+		expect(h.ctx.showError).toHaveBeenLastCalledWith(expect.stringContaining("route changed"));
+		expect(switchTenantContext).not.toHaveBeenCalled();
+
+		ambiguous = true;
+		await controller.handle("alpha");
+		expect(h.ctx.showError).toHaveBeenLastCalledWith(expect.stringContaining("ambiguous"));
+		expect(switchTenantContext).not.toHaveBeenCalled();
+
+		ambiguous = false;
+		await controller.handle("alpha");
+		expect(switchTenantContext).toHaveBeenCalledTimes(1);
+		expect(switchTenantContext).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				scope: { kind: "managed", routeName: "alpha", tenantId: "Alpha-2" },
+			}),
+		);
+		await controller.handle("--operating");
+		expect(switchTenantContext).toHaveBeenCalledTimes(1);
+		expect(h.ctx.showStatus).toHaveBeenLastCalledWith("Already using this tenant.");
+	} finally {
+		controller.dispose();
+		fetch.mockRestore();
+		await sessionManager.close();
 	}
 });

@@ -234,3 +234,66 @@ describe("Editor progressive file completion", () => {
 		expect(editor.render(80).join("\n")).toContain("No matching files");
 	});
 });
+
+describe("Live slash argument completion", () => {
+	it("cancels stale results when input or focus changes", async () => {
+		const requests: Array<{
+			signal?: AbortSignal;
+			resolve: (items: AutocompleteItem[]) => void;
+		}> = [];
+		const editor = new Editor(defaultEditorTheme);
+		editor.focused = true;
+		editor.setAutocompleteProvider(
+			new CombinedAutocompleteProvider([
+				{
+					name: "tenant",
+					getArgumentCompletions: (_prefix, signal) => new Promise(resolve => requests.push({ resolve, signal })),
+				},
+			]),
+		);
+		editor.setText("/tenant a");
+		editor.handleInput("\t");
+		editor.handleInput("l");
+		expect(requests).toHaveLength(2);
+		expect(requests[0]?.signal?.aborted).toBe(true);
+		requests[0]?.resolve([{ label: "Stale route", value: "stale@ID" }]);
+		requests[1]?.resolve([{ label: "Alpha route", value: "alpha@ID", unselectedEnter: "submit-typed" }]);
+		await requireAutocompleteShown(editor, /Alpha route/);
+		expect(editor.render(80).join("\n")).not.toContain("Stale route");
+		editor.handleInput("\t");
+		expect(editor.getText()).toBe("/tenant alpha@ID");
+
+		editor.setText("/tenant b");
+		editor.handleInput("\t");
+		editor.focused = false;
+		expect(requests[2]?.signal?.aborted).toBe(true);
+		requests[2]?.resolve([{ label: "Beta route", value: "beta@ID" }]);
+		await Bun.sleep(0);
+		expect(editor.isShowingAutocomplete()).toBe(false);
+	});
+
+	it("submits a typed selector independently of the suggested row", async () => {
+		const editor = new Editor(defaultEditorTheme);
+		editor.setAutocompleteProvider(
+			new CombinedAutocompleteProvider([
+				{
+					name: "tenant",
+					getArgumentCompletions: () => [
+						{
+							label: "Alpha route",
+							value: "alpha@ID",
+							unselectedEnter: "submit-typed",
+						},
+					],
+				},
+			]),
+		);
+		const submitted: string[] = [];
+		editor.onSubmit = text => submitted.push(text);
+		editor.setText("/tenant alpha");
+		editor.handleInput("\t");
+		await requireAutocompleteShown(editor, /Alpha route/);
+		editor.handleInput("\r");
+		expect(submitted).toEqual(["/tenant alpha"]);
+	});
+});

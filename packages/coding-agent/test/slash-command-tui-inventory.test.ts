@@ -71,9 +71,9 @@ test("every built-in slash command is listed in the style-guide inventory", asyn
 	expect(reviewed.toSorted()).toEqual(BUILTIN_SLASH_COMMAND_DEFS.map(command => command.name).toSorted());
 });
 
-test("each of the 58 canonical commands reaches its registry handler boundary", async () => {
+test("each canonical command reaches its registry handler boundary", async () => {
 	const inventory = getBuiltinSlashCommandInventory();
-	expect(inventory).toHaveLength(58);
+	expect(inventory).toHaveLength(59);
 	for (const command of inventory) {
 		const reachedHandler = new Error(command.name);
 		await expect(

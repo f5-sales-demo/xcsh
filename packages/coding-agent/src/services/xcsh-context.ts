@@ -602,6 +602,13 @@ export class ContextService {
 		return this.#activeTarget ? { ...this.#activeTarget } : null;
 	}
 
+	/** The operating credentials of the applied profile, independent of managed route. */
+	get appliedDelegatedConnection(): Pick<XCSHContext, "name" | "apiUrl" | "apiToken"> | undefined {
+		if (!this.#activeTarget || !this.#activeContext?.delegatedAccess) return undefined;
+		const { name, apiUrl, apiToken } = this.#activeContext;
+		return { name, apiUrl, apiToken };
+	}
+
 	restoreSavedTarget(binding: {
 		name: string;
 		owner?: TenantSessionBinding;

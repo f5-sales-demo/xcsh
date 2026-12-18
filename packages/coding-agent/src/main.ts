@@ -232,19 +232,28 @@ async function runInteractiveMode(
 
 	const replacement = Promise.withResolvers<CreateAgentSessionResult>();
 	let switching = false;
-	const mode = new InteractiveMode(session, version, setExtensionUIContext, lspServers, eventBus, async selection => {
-		if (switching) throw new Error("A tenant switch is already in progress.");
-		switching = true;
-		const submitAttempt = mode.editor.onSubmitAttempt;
-		mode.editor.onSubmitAttempt = () => false;
-		try {
-			replacement.resolve(await prepareSwitch(session, selection));
-		} catch (error) {
-			mode.editor.onSubmitAttempt = submitAttempt;
-			switching = false;
-			throw error;
-		}
-	});
+	const mode = new InteractiveMode(
+		session,
+		version,
+		setExtensionUIContext,
+		lspServers,
+		eventBus,
+		session.sessionManager.isPersisted()
+			? async selection => {
+					if (switching) throw new Error("A tenant switch is already in progress.");
+					switching = true;
+					const submitAttempt = mode.editor.onSubmitAttempt;
+					mode.editor.onSubmitAttempt = () => false;
+					try {
+						replacement.resolve(await prepareSwitch(session, selection));
+					} catch (error) {
+						mode.editor.onSubmitAttempt = submitAttempt;
+						switching = false;
+						throw error;
+					}
+				}
+			: undefined,
+	);
 
 	const contextService = ContextService.instance;
 	const guidance =

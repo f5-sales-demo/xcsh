@@ -2057,6 +2057,18 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		},
 	},
 	{
+		name: "tenant",
+		description: "Switch tenant within the applied Delegated Access profile",
+		inlineHint: "[ROUTE | ROUTE@TENANT_ID | --operating]",
+		allowArgs: true,
+		handle: async (command, runtime) => {
+			runtime.ctx.editor.addToHistory(command.text, runtime.historyCwd);
+			runtime.ctx.editor.setText("");
+			const { TenantSelectionController } = await import("../modes/controllers/tenant-selection-controller");
+			await TenantSelectionController.for(runtime.ctx).handle(command.args);
+		},
+	},
+	{
 		name: "namespace",
 		description: t("commands.namespace.description"),
 		inlineHint: "[namespace]",

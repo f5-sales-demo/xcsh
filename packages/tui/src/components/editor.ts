@@ -351,7 +351,16 @@ export class Editor implements Component, Focusable {
 	};
 
 	/** Focusable interface - set by TUI when focus changes */
-	focused: boolean = false;
+	#focused = false;
+
+	get focused(): boolean {
+		return this.#focused;
+	}
+
+	set focused(focused: boolean) {
+		this.#focused = focused;
+		if (!focused) this.#autocompleteRequest?.abort();
+	}
 
 	#theme: EditorTheme;
 	#useTerminalCursor = false;
@@ -388,6 +397,7 @@ export class Editor implements Component, Focusable {
 	#autocompletePrefix: string = "";
 	#explicitAutocompleteSelection = false;
 	#autocompleteRequestId: number = 0;
+	#autocompleteRequest?: AbortController;
 	#fileMention?: FileMentionCompletion;
 	#autocompleteMaxVisible: number = 8;
 	#viewportRows?: number;
@@ -1153,7 +1163,7 @@ export class Editor implements Component, Focusable {
 		if (this.#fileMention && !this.#isCurrentFileMention(this.#fileMention)) {
 			this.#refreshFileMention();
 		}
-		if (this.#autocompleteState && kb.matches(data, "tui.select.cancel")) {
+		if ((this.#autocompleteState || this.#autocompleteRequest) && kb.matches(data, "tui.select.cancel")) {
 			this.#cancelAutocomplete(true);
 			return;
 		}
@@ -1184,6 +1194,13 @@ export class Editor implements Component, Focusable {
 						return;
 					}
 					const selected = this.#autocompleteList.getSelectedItem();
+					if (selected?.unselectedEnter === "submit-typed" && !this.#autocompletePrefix.startsWith("/")) {
+						const beforeCursor = line.slice(0, this.#state.cursorCol);
+						if (beforeCursor.slice(beforeCursor.indexOf(" ") + 1) !== this.#autocompletePrefix) {
+							void this.#updateAutocomplete();
+							return;
+						}
+					}
 					if (selected && this.#autocompleteProvider) {
 						const shouldChainAutocomplete =
 							this.#isSlashCommandNameAutocompleteSelection() || isDirectoryCompletionValue(selected.value);
@@ -1243,6 +1260,14 @@ export class Editor implements Component, Focusable {
 						this.#cancelAutocomplete();
 					}
 					// Don't return - fall through to submission logic
+				}
+				// Live selectors can submit the typed value without picking the default row.
+				else if (
+					autocompleteSubmit &&
+					!this.#explicitAutocompleteSelection &&
+					this.#autocompleteList.getSelectedItem()?.unselectedEnter === "submit-typed"
+				) {
+					this.#cancelAutocomplete();
 				}
 				// If Enter was pressed on a file path, apply completion
 				else if (autocompleteSubmit) {
@@ -2064,6 +2089,7 @@ export class Editor implements Component, Focusable {
 
 	#submitValue(removeTrailingBackslash = false): void {
 		if (this.onSubmitAttempt?.() === false) return;
+		this.#cancelAutocomplete();
 		if (removeTrailingBackslash) this.#handleBackspace();
 		this.#resetKillSequence();
 		this.#submittedSnapshot = this.getSnapshot();
@@ -2143,6 +2169,7 @@ export class Editor implements Component, Focusable {
 	 * Use this for all non-vertical cursor movements to reset sticky column behavior.
 	 */
 	#setCursorCol(col: number): void {
+		this.#autocompleteRequest?.abort();
 		this.#state.cursorCol = col;
 		this.#preferredVisualCol = null;
 	}
@@ -2889,6 +2916,7 @@ export class Editor implements Component, Focusable {
 		const line = this.#state.lines[0] ?? "";
 		const prefix = line.slice(0, this.#state.cursorCol);
 		if (!prefix.startsWith("/") || /\s/.test(prefix)) return false;
+		this.#autocompleteRequest?.abort();
 		++this.#autocompleteRequestId;
 		this.#setRegularSuggestions(provider.getSlashNameSuggestions(prefix));
 		return true;
@@ -2921,16 +2949,34 @@ export class Editor implements Component, Focusable {
 			}
 		}
 
+		await this.#requestRegularSuggestions();
+	}
+
+	async #requestRegularSuggestions(): Promise<void> {
+		const provider = this.#autocompleteProvider;
+		if (!provider) return;
+		this.#autocompleteRequest?.abort();
+		const request = new AbortController();
+		this.#autocompleteRequest = request;
 		const requestId = ++this.#autocompleteRequestId;
-
-		const suggestions = await this.#autocompleteProvider.getSuggestions(
-			this.#state.lines,
-			this.#state.cursorLine,
-			this.#state.cursorCol,
-		);
-		if (requestId !== this.#autocompleteRequestId) return;
-
-		this.#setRegularSuggestions(suggestions);
+		const { lines, cursorLine, cursorCol } = this.#state;
+		const snapshot = [...lines];
+		try {
+			const suggestions = await provider.getSuggestions(snapshot, cursorLine, cursorCol, request.signal);
+			if (
+				request.signal.aborted ||
+				requestId !== this.#autocompleteRequestId ||
+				this.#state.cursorLine !== cursorLine ||
+				this.#state.cursorCol !== cursorCol ||
+				this.#state.lines[cursorLine] !== snapshot[cursorLine]
+			)
+				return;
+			this.#setRegularSuggestions(suggestions);
+		} catch (error) {
+			if (!request.signal.aborted) logger.warn("Autocomplete failed", { error });
+		} finally {
+			if (this.#autocompleteRequest === request) this.#autocompleteRequest = undefined;
+		}
 	}
 
 	#createAutocompleteList(prefix: string, items: AutocompleteItem[]): SelectList {
@@ -2955,7 +3001,7 @@ export class Editor implements Component, Focusable {
 		}
 
 		// Check if we're in a slash command context
-		if (beforeCursor.trimStart().startsWith("/") && !beforeCursor.trimStart().includes(" ")) {
+		if (beforeCursor.startsWith("/")) {
 			this.#handleSlashCommandCompletion();
 		} else {
 			this.#forceFileAutocomplete(true);
@@ -3031,6 +3077,8 @@ https://github.com/EsotericSoftware/spine-runtimes/actions/runs/19536643416/job/
 		const wasAutocompleting = this.#autocompleteState !== null;
 		this.#clearAutocompleteTimeout();
 		this.#autocompleteRequestId += 1;
+		this.#autocompleteRequest?.abort();
+		this.#autocompleteRequest = undefined;
 		this.#fileMention?.controller.abort();
 		this.#fileMention = undefined;
 		this.#autocompleteState = null;
@@ -3062,21 +3110,12 @@ https://github.com/EsotericSoftware/spine-runtimes/actions/runs/19536643416/job/
 			return;
 		}
 
-		const requestId = ++this.#autocompleteRequestId;
-
-		const suggestions = await this.#autocompleteProvider.getSuggestions(
-			this.#state.lines,
-			this.#state.cursorLine,
-			this.#state.cursorCol,
-		);
-		if (requestId !== this.#autocompleteRequestId) return;
-
-		this.#setRegularSuggestions(suggestions);
+		await this.#requestRegularSuggestions();
 	}
 
 	#debouncedUpdateAutocomplete(): void {
 		if (this.#fileMention) return;
-		if (this.#autocompletePrefix.startsWith("/") || this.#isSlashCommandNameAutocompleteSelection()) {
+		if (this.#state.lines[this.#state.cursorLine]?.startsWith("/")) {
 			this.#clearAutocompleteTimeout();
 			void this.#updateAutocomplete();
 			return;
