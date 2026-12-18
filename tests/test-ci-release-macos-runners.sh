@@ -101,4 +101,25 @@ for conclusion in failure cancelled skipped; do
   fi
 done
 
+combined='Native build (xcsh-imac-x64, x64, baseline + modern)'
+split='Native build (macos-26-intel, x64)'
+jq --arg combined "$combined" --arg split "$split" '
+  .jobs |= map(select(.name != $split)) +
+    [{name: ($combined + " / Build and stage native addons"), conclusion: "success"}]
+' "$test_root/xcode27.json" >"$test_root/combined.json"
+jq -e -f "$validator" "$test_root/combined.json" >/dev/null || fail "combined Intel build was rejected"
+
+mutations=(
+  '.jobs |= map(select(.name | startswith($combined) | not))'
+  '.jobs += [.jobs[] | select(.name | startswith($combined))]'
+  '.jobs += [{name: $split, conclusion: "success"}]'
+  '(.jobs[] | select(.name | startswith($combined)) | .conclusion) = "failure"'
+)
+for mutation in "${mutations[@]}"; do
+  jq --arg combined "$combined" --arg split "$split" "$mutation" "$test_root/combined.json" >"$test_root/combined-invalid.json"
+  if jq -e -f "$validator" "$test_root/combined-invalid.json" >/dev/null; then
+    fail "invalid combined Intel job set was accepted: $mutation"
+  fi
+done
+
 echo "release macOS runner contract passed"

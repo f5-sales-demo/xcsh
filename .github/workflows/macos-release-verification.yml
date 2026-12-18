@@ -13,6 +13,9 @@ on:
       recovery_run_id:
         type: string
         default: ""
+      concurrent_downloads:
+        type: boolean
+        default: false
       rehearsal:
         type: boolean
         default: false
@@ -107,6 +110,7 @@ jobs:
         run: bash scripts/ci-qualify-release-source.sh "$GITHUB_REPOSITORY" "$SOURCE_RUN_ID" 1
 
       - name: Download signed Apple silicon assets from the original run
+        if: "!inputs.rehearsal"
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           github-token: ${{ github.token }}
@@ -130,6 +134,7 @@ jobs:
           printf 'controller_sha=%s\n' "$controller_sha" >> "$GITHUB_OUTPUT"
 
       - name: Download signed Intel assets from the selected run
+        if: "!inputs.rehearsal"
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           github-token: ${{ github.token }}
@@ -156,6 +161,79 @@ jobs:
         run: |
           set -euo pipefail
           bun scripts/release-recovery-binding.ts verify release-handoff/assets release-handoff/recovery/recovery-binding.json
+
+      - name: Select the exact rehearsal artifacts by ID
+        if: inputs.rehearsal
+        id: rehearsal-artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          RECOVERY_RUN_ID: ${{ inputs.recovery_run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$RECOVERY_RUN_ID"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID/artifacts?per_page=100" --slurp |
+            jq -er '
+              [.[].artifacts[]] as $artifacts |
+              ["arm64", "x64"][] as $arch |
+              ($artifacts | map(select(.name == "release-binaries-macos-\($arch)-signed"))) as $matches |
+              if ($matches | length) == 1 and $matches[0].expired == false and
+                 ($matches[0].id | tostring | test("^[1-9][0-9]*$")) then
+                "\($arch)=\($matches[0].id)"
+              else
+                error("Expected one available signed artifact for \($arch)")
+              end
+            ' >> "$GITHUB_OUTPUT"
+
+      - name: Start rehearsal download timer
+        if: inputs.rehearsal
+        id: download-start
+        shell: bash
+        run: printf 'epoch=%s\n' "$(date +%s)" >> "$GITHUB_OUTPUT"
+
+      - name: Download rehearsal Apple silicon artifact
+        if: inputs.rehearsal && !inputs.concurrent_downloads
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run_id }}
+          artifact-ids: ${{ steps.rehearsal-artifacts.outputs.arm64 }}
+          path: release-handoff/downloads/release-binaries-macos-arm64-signed
+
+      - name: Download rehearsal Intel artifact
+        if: inputs.rehearsal && !inputs.concurrent_downloads
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run_id }}
+          artifact-ids: ${{ steps.rehearsal-artifacts.outputs.x64 }}
+          path: release-handoff/downloads/release-binaries-macos-x64-signed
+
+      - name: Download both rehearsal artifacts concurrently
+        if: inputs.rehearsal && inputs.concurrent_downloads
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run_id }}
+          artifact-ids: ${{ steps.rehearsal-artifacts.outputs.arm64 }},${{ steps.rehearsal-artifacts.outputs.x64 }}
+          path: release-handoff/downloads
+          merge-multiple: false
+
+      - name: Record rehearsal download time and stage distinct assets
+        if: inputs.rehearsal
+        env:
+          DOWNLOAD_START: ${{ steps.download-start.outputs.epoch }}
+          DOWNLOAD_MODE: ${{ inputs.concurrent_downloads && 'concurrent' || 'sequential' }}
+          ARM64_ARTIFACT_ID: ${{ steps.rehearsal-artifacts.outputs.arm64 }}
+          X64_ARTIFACT_ID: ${{ steps.rehearsal-artifacts.outputs.x64 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          elapsed=$(( $(date +%s) - DOWNLOAD_START ))
+          printf 'Signed artifact downloads (%s, IDs %s and %s): %s s\n' \
+            "$DOWNLOAD_MODE" "$ARM64_ARTIFACT_ID" "$X64_ARTIFACT_ID" "$elapsed" | tee -a "$GITHUB_STEP_SUMMARY"
+          bash scripts/ci-stage-macos-rehearsal-assets.sh release-handoff/downloads release-handoff/assets
 
       - name: Assemble deterministic archives and verify both Mac architectures
         env:
