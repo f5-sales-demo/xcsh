@@ -11,11 +11,12 @@ import {
 	saveContextFixture,
 	savedContextFixture,
 	writeContextFixture as writeContext,
+	writeDefaultContextFixture,
 } from "./context-fixture";
 import { TEST_CONTEXT, TEST_CONTEXT_WITH_ENV, TEST_LONG_TOKEN } from "./xcsh-test-fixtures";
 
 function writeActiveContext(configDir: string, name: string): void {
-	fs.writeFileSync(path.join(configDir, "active_context"), name.includes("/") ? name : fixtureContextId(name));
+	writeDefaultContextFixture(configDir, name.includes("/") ? name : fixtureContextId(name));
 }
 
 function createMockCtx() {
@@ -100,7 +101,7 @@ describe("xcsh security: token never in output", () => {
 		writeActiveContext(xcshConfigDir, "long-tok");
 
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: "show", text: "/context show" }, ctx);
@@ -108,7 +109,7 @@ describe("xcsh security: token never in output", () => {
 		expect(ctx.messages[0].type).toBe("status");
 		expect(ctx.messages[0].text).not.toContain(TEST_LONG_TOKEN);
 		// Masked suffix should be present
-		expect(ctx.messages[0].text).toContain(`...${TEST_LONG_TOKEN.slice(-4)}`);
+		expect(ctx.messages[0].text).toContain("••••");
 	});
 
 	it("/context status output never contains full token", async () => {
@@ -116,7 +117,7 @@ describe("xcsh security: token never in output", () => {
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: "status", text: "/context status" }, ctx);
@@ -130,7 +131,7 @@ describe("xcsh security: token never in output", () => {
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: "list", text: "/context list" }, ctx);
@@ -150,7 +151,7 @@ describe("xcsh security: token never in output", () => {
 			if (e instanceof ContextError) errors.push(e.message);
 		}
 		try {
-			await service.activate({ name: fixtureContextId("nonexistent"), source: "global" });
+			await service.activate({ name: fixtureContextId("nonexistent") });
 		} catch (e) {
 			if (e instanceof ContextError) errors.push(e.message);
 		}
@@ -216,7 +217,7 @@ describe("xcsh security: sensitive env var masking", () => {
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT_WITH_ENV.name);
 
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: "show", text: "/context show" }, ctx);
@@ -225,7 +226,7 @@ describe("xcsh security: sensitive env var masking", () => {
 		// Full password must NOT appear
 		expect(output).not.toContain("test-console-pass");
 		// Masked suffix should be present
-		expect(output).toContain("...pass");
+		expect(output).toContain("••••");
 		// Non-sensitive env vars should appear in full
 		expect(output).toContain("test@example.com");
 		expect(output).toContain("test-lb");
@@ -236,7 +237,7 @@ describe("xcsh security: sensitive env var masking", () => {
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT_WITH_ENV.name);
 
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: "show", text: "/context show" }, ctx);
@@ -287,12 +288,12 @@ describe("xcsh security: TUI sanitization", () => {
 		}
 	});
 
-	it("/context show strips control characters from context fields", async () => {
+	it("/context show reports invalid context fields without control characters", async () => {
 		// Write context with embedded control characters via direct file write
 		const malicious = {
 			name: "evil",
 			apiUrl: "https://example.com",
-			apiToken: "tok123",
+			apiToken: "tok123\tinvalid",
 			defaultNamespace: "ns\ttab\nnewline",
 		};
 		fs.mkdirSync(xcshContextsDir, { recursive: true });
@@ -304,18 +305,15 @@ describe("xcsh security: TUI sanitization", () => {
 		writeActiveContext(xcshConfigDir, "evil");
 
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await expect(service.activateSavedSelection()).rejects.toThrow("invalid");
 
 		const ctx = createMockCtx();
-		await handleContextCommand({ name: "context", args: "show", text: "/context show" }, ctx);
+		await handleContextCommand({ name: "context", args: "show evil", text: "/context show evil" }, ctx);
 
 		const output = ctx.messages[0].text;
 		// Control characters should be stripped — no tabs or carriage returns
 		expect(output).not.toContain("\t");
-		expect(output).toContain("https://example.com");
-		const urlLine = output.split("\n").find((l: string) => l.includes("XCSH_API_URL"));
-		expect(urlLine).toBeDefined();
-		expect(urlLine).toContain("https://example.com");
+		expect(output).toContain("not found or invalid");
 	});
 
 	it("/context list strips control characters from context fields", async () => {
@@ -334,19 +332,15 @@ describe("xcsh security: TUI sanitization", () => {
 		writeActiveContext(xcshConfigDir, "evil");
 
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await expect(service.activateSavedSelection()).rejects.toThrow("invalid");
 
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: "list", text: "/context list" }, ctx);
 
 		const output = ctx.messages[0].text;
 		const plain = output.replace(/\x1b\[[0-9;]*m/g, "");
-		// \r\n stripped — "INJECTED" text remains inline but can't spoof a separate line.
-		// The display may normalize the URL to lowercase, so match case-insensitively.
-		expect(plain.toLowerCase()).toContain("https://evil.ioinjected");
-		// The URL and injected text stay on the same line within the frame
-		const contentLines = plain.split("\n").filter(l => l.includes("evil.io"));
-		expect(contentLines.length).toBe(1);
+		expect(plain.toLowerCase()).toContain("invalid v4 profile");
+		expect(plain).not.toMatch(/evil\.io|INJECTED/i);
 	});
 });
 
@@ -394,12 +388,8 @@ describe("xcsh security: path traversal prevention", () => {
 
 		for (const name of dangerous) {
 			await expect(
-				service.saveTarget(
-					{ name, source: "global" },
-					{ name, apiUrl: "https://x.io", apiToken: "t", defaultNamespace: "d" },
-					null,
-				),
-			).rejects.toThrow(/Invalid saved context ID|not found/);
+				service.saveTarget({ name }, { name, apiUrl: "https://x.io", apiToken: "t", defaultNamespace: "d" }, null),
+			).rejects.toThrow(/Invalid saved profile UUID|not found/);
 		}
 	});
 
@@ -408,7 +398,7 @@ describe("xcsh security: path traversal prevention", () => {
 		const dangerous = ["../escape", "sub/dir", "has spaces", ".hidden", "a".repeat(65)];
 
 		for (const name of dangerous) {
-			await expect(service.deleteContext(name)).rejects.toThrow(/Invalid saved context ID|not found/);
+			await expect(service.deleteContext(name)).rejects.toThrow(/Invalid saved profile UUID|not found/);
 		}
 	});
 
@@ -417,8 +407,6 @@ describe("xcsh security: path traversal prevention", () => {
 		writeActiveContext(xcshConfigDir, "../../etc/passwd");
 
 		const service = ContextService.init(xcshConfigDir);
-		const result = await service.loadActive();
-
-		expect(result).toBeNull();
+		await expect(service.activateSavedSelection()).rejects.toThrow("Saved default is invalid");
 	});
 });

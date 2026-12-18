@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from "bun:test";
 import * as fs from "node:fs";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { PtySession } from "@f5-sales-demo/pi-natives";
 import { getProjectDir, setProjectDir } from "@f5-sales-demo/pi-utils";
 import { withPluginContext } from "../src/cli/plugin-cli";
@@ -17,7 +17,7 @@ import {
 } from "../src/services/context-execution";
 import { ContextService } from "../src/services/xcsh-context";
 import { XcshApiTool } from "../src/tools/xcsh-api";
-import { fixtureContextId, saveContextFixture } from "./context-fixture";
+import { fixtureContextId, saveContextFixture, writeDefaultContextFixture } from "./context-fixture";
 
 let directory: string;
 let original: Record<string, string | undefined>;
@@ -80,9 +80,9 @@ function conflictingEnvironment(): void {
 
 test("R6 shell removes inherited and cached F5 values absent from context B", async () => {
 	process.env.XCSH_USERNAME = "inherited-login";
-	await ContextService.instance.activate({ name: fixtureContextId("a"), source: "global" });
+	await ContextService.instance.activate({ name: fixtureContextId("a") });
 	await executeBash("export XCSH_STALE=synthetic-stale", { cwd: directory });
-	await ContextService.instance.activate({ name: fixtureContextId("b"), source: "global" });
+	await ContextService.instance.activate({ name: fixtureContextId("b") });
 	const result = await executeBash(
 		`printf "%s|%s|%s" "\${XCSH_USERNAME-unset}" "\${XCSH_STALE-unset}" "\${XCSH_REGION-unset}"`,
 		{ cwd: directory },
@@ -91,18 +91,18 @@ test("R6 shell removes inherited and cached F5 values absent from context B", as
 });
 
 test("cached shell runtime controls survive context changes when absent from the parent environment", async () => {
-	await ContextService.instance.activate({ name: fixtureContextId("a"), source: "global" });
+	await ContextService.instance.activate({ name: fixtureContextId("a") });
 	await executeBash("export XCSH_PLUGIN_GIT_TIMEOUT_MS=1234", { cwd: directory });
-	await ContextService.instance.activate({ name: fixtureContextId("b"), source: "global" });
+	await ContextService.instance.activate({ name: fixtureContextId("b") });
 	const result = await executeBash('printf "%s" "$XCSH_PLUGIN_GIT_TIMEOUT_MS"', { cwd: directory });
 	expect(result.output).toBe("1234");
 });
 
 test("automatic saved context wins conflicting F5 inputs and preserves runtime controls", async () => {
-	fs.writeFileSync(ContextService.instance.activeContextPath, fixtureContextId("a"));
+	writeDefaultContextFixture(dirname(ContextService.instance.contextsDir), fixtureContextId("a"));
 	conflictingEnvironment();
 	const inherited = { ...process.env };
-	expect((await ContextService.instance.loadActive(directory))?.name).toBe(fixtureContextId("a"));
+	expect((await ContextService.instance.activateSavedSelection(directory))?.name).toBe(fixtureContextId("a"));
 	const snapshot = captureContextExecution(Settings.instance);
 	expect(snapshot.authority).toBe("context");
 	expect(snapshot.environment).toMatchObject({
@@ -130,7 +130,7 @@ test("automatic saved context wins conflicting F5 inputs and preserves runtime c
 test("explicit activation and preview ignore inherited F5 authority", async () => {
 	conflictingEnvironment();
 	expect(ContextService.instance.prepareActivation("tenant-b").namespace).toBe("default");
-	await ContextService.instance.activate({ name: fixtureContextId("b"), source: "global" });
+	await ContextService.instance.activate({ name: fixtureContextId("b") });
 	ContextService.instance.setNamespace("demo-app");
 	const env = createContextEnv(Settings.instance);
 	expect(env.get("XCSH_API_TOKEN")).toBe("synthetic-b");
@@ -178,7 +178,7 @@ test("matching environment values and supplied context name do not apply a saved
 	);
 	expect(result.isError).toBe(true);
 	expect(request).not.toHaveBeenCalled();
-	await ContextService.instance.activate({ name: fixtureContextId("a"), source: "global" });
+	await ContextService.instance.activate({ name: fixtureContextId("a") });
 	const next = captureContextExecution(Settings.instance);
 	expect(next.authority).toBe("context");
 	expect(next.environment).toEqual(snapshot.environment);
@@ -192,32 +192,9 @@ test("matching environment values and supplied context name do not apply a saved
 	expect(accepted.isError).not.toBe(true);
 });
 
-test("automatic local context resolves before conflicting inherited credentials", async () => {
-	conflictingEnvironment();
-	const local = join(directory, ".xcsh", "contexts");
-	fs.mkdirSync(local, { recursive: true });
-	fs.writeFileSync(
-		join(local, `${fixtureContextId("local")}.json`),
-		JSON.stringify({
-			id: fixtureContextId("local"),
-			version: 4,
-			kind: "connection",
-			apiUrl: "https://local.example.invalid",
-			apiToken: "synthetic-local",
-		}),
-	);
-	fs.writeFileSync(join(local, "active_context"), fixtureContextId("local"));
-	expect((await ContextService.instance.loadActive(directory))?.name).toBe(fixtureContextId("local"));
-	expect(ContextService.instance.getStatus()).toMatchObject({
-		activeContextSource: "local",
-		credentialSource: "context",
-		activeContextNamespace: "default",
-	});
-});
-
 test("actual API and PTY targeting use the applied context and command overrides stay isolated", async () => {
 	conflictingEnvironment();
-	await ContextService.instance.activate({ name: fixtureContextId("b"), source: "global" });
+	await ContextService.instance.activate({ name: fixtureContextId("b") });
 	ContextService.instance.setNamespace("demo-app");
 	const requests: Array<{ url: string; token: string | null }> = [];
 	globalThis.fetch = vi.fn(async (url, init) => {
@@ -262,14 +239,14 @@ test("actual API and PTY targeting use the applied context and command overrides
 });
 
 test("R5 fresh process preserves context authority for absent empty nonempty and dotenv inputs", async () => {
-	fs.writeFileSync(ContextService.instance.activeContextPath, fixtureContextId("b"));
+	writeDefaultContextFixture(dirname(ContextService.instance.contextsDir), fixtureContextId("b"));
 	const script = [
 		`import { Settings } from ${JSON.stringify(join(import.meta.dir, "../src/config/settings.ts"))};`,
 		`import { ContextService } from ${JSON.stringify(join(import.meta.dir, "../src/services/xcsh-context.ts"))};`,
 		`import { captureContextExecution } from ${JSON.stringify(join(import.meta.dir, "../src/services/context-execution.ts"))};`,
 		'globalThis.fetch = async () => new Response("{}");',
 		"await Settings.init({ cwd: process.cwd(), inMemory: true });",
-		"const service = ContextService.init(process.cwd()); await service.loadActive();",
+		"const service = ContextService.init(process.cwd()); await service.activateSavedSelection();",
 		"const env = captureContextExecution(Settings.instance).environment;",
 		"console.log(JSON.stringify({ namespace: env.XCSH_NAMESPACE, token: env.XCSH_API_TOKEN, missing: env.XCSH_USERNAME, authority: captureContextExecution(Settings.instance).authority }));",
 		"service.stopRevalidation();",
@@ -313,7 +290,7 @@ test("R5 fresh process preserves context authority for absent empty nonempty and
 
 test("R7 delayed retries and descendants keep A while namespace and context change", async () => {
 	conflictingEnvironment();
-	await ContextService.instance.activate({ name: fixtureContextId("a"), source: "global" });
+	await ContextService.instance.activate({ name: fixtureContextId("a") });
 	ContextService.instance.setNamespace("shared");
 	const admitted = captureContextExecution(Settings.instance);
 	let release!: () => void;
@@ -333,7 +310,7 @@ test("R7 delayed retries and descendants keep A while namespace and context chan
 	});
 	ContextService.instance.setNamespace("default");
 	expect(captureNextContextExecution(Settings.instance).environment.XCSH_NAMESPACE).toBe("default");
-	await ContextService.instance.activate({ name: fixtureContextId("b"), source: "global" });
+	await ContextService.instance.activate({ name: fixtureContextId("b") });
 	expect(captureNextContextExecution(Settings.instance).environment.XCSH_NAMESPACE).toBe("default");
 	release();
 	expect(await work).toEqual(["shared", "shared", "shared"]);
@@ -399,7 +376,7 @@ test.each(terraformRuntimeKeys)("plugin context preserves Terraform process runt
 test("Terraform runtime paths survive context changes in execution snapshots", async () => {
 	for (const key of terraformRuntimeKeys) process.env[key] = "/synthetic/process/path";
 	process.env.XCSH_TERRAFORM_API_TOKEN = "synthetic-inherited-terraform-token";
-	await ContextService.instance.activate({ name: fixtureContextId("a"), source: "global" });
+	await ContextService.instance.activate({ name: fixtureContextId("a") });
 	const first = captureNextContextExecution(Settings.instance);
 	for (const key of terraformRuntimeKeys) expect(first.environment[key]).toBe("/synthetic/process/path");
 	expect(first.environment.XCSH_TERRAFORM_API_TOKEN).toBeUndefined();
@@ -409,7 +386,7 @@ test("Terraform runtime paths survive context changes in execution snapshots", a
 		cached[key] = "/synthetic/cached/path";
 	}
 	Settings.instance.override("bash.environment", cached);
-	await ContextService.instance.activate({ name: fixtureContextId("b"), source: "global" });
+	await ContextService.instance.activate({ name: fixtureContextId("b") });
 	const second = captureNextContextExecution(Settings.instance);
 	for (const key of terraformRuntimeKeys) expect(second.environment[key]).toBe("/synthetic/cached/path");
 	expect(second.environment.XCSH_TERRAFORM_API_TOKEN).toBeUndefined();

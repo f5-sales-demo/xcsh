@@ -385,21 +385,20 @@ test("tenant-wide discovery propagates denied namespace queries", async () => {
 
 import { captureContextExecution, runWithContextExecution } from "../src/services/context-execution";
 
-test("validates one exact saved selector and source in place, including in Plan Mode", async () => {
+test("validates one exact saved selector in place, including in Plan Mode", async () => {
 	await service.activate("alpha");
 	const before = service.getStatus();
 	const listed = await tool.execute("list", { action: "list" });
 	const scopes = JSON.parse((listed.content[0] as { text: string }).text).contexts as {
 		selector: string;
-		source: "global";
 	}[];
 	const beta = scopes.find(scope => scope.selector.endsWith(`@${ids.beta}`))!;
 	requests.length = 0;
 	plan = true;
-	const result = await tool.execute("validate", { action: "validate", selector: beta.selector, source: beta.source });
+	const result = await tool.execute("validate", { action: "validate", selector: beta.selector });
 	expect(result.details).toMatchObject({
 		selector: beta.selector,
-		source: "global",
+
 		namespace: "default",
 		authStatus: "connected",
 	});
@@ -408,11 +407,9 @@ test("validates one exact saved selector and source in place, including in Plan 
 	expect(requests).toHaveLength(1);
 	expect(requests[0].authorization).toBe("APIToken synthetic-beta");
 	requests.length = 0;
-	await expect(tool.execute("validate", { action: "validate", selector: "beta", source: "global" })).rejects.toThrow(
-		"exact selector",
+	await expect(tool.execute("validate", { action: "validate", selector: "beta" })).rejects.toThrow("exact selector");
+	await expect(tool.execute("validate", { action: "validate", selector: `wrong@${ids.beta}` })).rejects.toThrow(
+		"not found",
 	);
-	await expect(
-		tool.execute("validate", { action: "validate", selector: beta.selector, source: "local" }),
-	).rejects.toThrow("not found");
 	expect(requests).toHaveLength(0);
 });

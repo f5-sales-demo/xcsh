@@ -22,6 +22,7 @@ export default class Get extends Command {
 			kind: args.kind,
 			name: args.name,
 			namespace: flags.namespace,
+			context: flags.context,
 			outputFormat: flags.output as "json" | "yaml" | "table" | "wide",
 			recursive: flags.recursive,
 			resultFile: flags["result-file"],

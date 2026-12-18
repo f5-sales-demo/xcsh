@@ -4,9 +4,8 @@ import {
 	type ContextChoiceListing,
 	type ContextService,
 	type ContextStatus,
-	contextProfileScope,
+	contextSelectionCommands,
 	profileDirectoryWarnings,
-	profileLocation,
 } from "../../services/xcsh-context";
 import { F5_TOOL_BORDER_COLOR } from "../../tui/output-block";
 import { sanitizeStatusText } from "../shared";
@@ -14,8 +13,8 @@ import { theme } from "../theme/theme";
 
 const HEADERS = ["Connection", "API URL"];
 
-export function listContextProfiles(service: ContextService, cwd: string): ContextProfileList {
-	return new ContextProfileList(service.inspectChoices(cwd), service.getStatus());
+export function listContextProfiles(service: ContextService): ContextProfileList {
+	return new ContextProfileList(service.inspectChoices(), service.getStatus());
 }
 
 export class ContextProfileList implements Component {
@@ -30,15 +29,17 @@ export class ContextProfileList implements Component {
 		const readable = listing.choices.filter(choice => choice.context && !choice.error);
 		this.#warnings = profileDirectoryWarnings(listing);
 		this.hasInvalidProfiles = readable.length !== listing.choices.length;
-		for (const { target, context, error } of listing.choices) {
+		const commands = new Map(contextSelectionCommands(listing).map(entry => [entry.target.name, entry]));
+		for (const { target, context, error, file, duplicates } of listing.choices) {
 			if (!context || error) {
-				const scope = profileLocation(target.source).toLowerCase();
-				const detail = error && !error.includes("Run /context list") ? ` ${error}` : "";
-				this.#warnings.push(`Could not read ${scope} profile “${target.name}”.${detail}`);
+				this.#warnings.push(`${file ?? target.name} · ${error ?? "Invalid profile."}`);
 				continue;
 			}
-			const name = `${contextProfileScope(context)} (${profileLocation(target.source)})`;
-			this.#rows.push([sanitizeStatusText(name), context.apiUrl.replace(/[\u0000-\u001f\u007f-\u009f]/g, "")]);
+			const command = commands.get(target.name)!;
+			const name = command.needsId ? `${command.scope} · ${command.idPrefix}` : command.scope;
+			this.#rows.push([sanitizeStatusText(name), context.apiUrl]);
+			if (duplicates?.length)
+				this.#warnings.push(`Duplicate credentials for ${command.exactValue} and ${duplicates.join(", ")}.`);
 		}
 		this.#profileColumnWidth = Math.min(
 			24,

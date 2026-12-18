@@ -4,6 +4,7 @@
 import { Args, Command, Flags } from "@f5-sales-demo/pi-utils/cli";
 import { type ReadCommandArgs, runReadCommand } from "../cli/read-cli";
 import { initTheme } from "../modes/theme/theme";
+import { contextFlag } from "./resource-flags";
 
 export default class Read extends Command {
 	static description = "Read a file as a chunk tree";
@@ -13,6 +14,7 @@ export default class Read extends Command {
 	};
 
 	static flags = {
+		context: contextFlag,
 		sel: Flags.string({
 			char: "s",
 			description: "Chunk selector or line range (e.g. class_Foo.fn_bar, L10-L20)",
@@ -25,6 +27,7 @@ export default class Read extends Command {
 		const cmd: ReadCommandArgs = {
 			path: args.path ?? "",
 			sel: flags.sel,
+			context: flags.context,
 		};
 
 		await initTheme();

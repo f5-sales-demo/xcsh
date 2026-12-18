@@ -31,12 +31,12 @@ describe("validateWizardUrl", () => {
 		expect(validateWizardUrl("")).not.toBeNull();
 	});
 
-	it("rejects incomplete hostname with trailing dot only", () => {
-		expect(validateWizardUrl("https://api.")).not.toBeNull();
+	it("accepts a hostname with a trailing dot", () => {
+		expect(validateWizardUrl("https://api.")).toBeNull();
 	});
 
-	it("rejects single-label hostname without domain", () => {
-		expect(validateWizardUrl("https://localhost")).not.toBeNull();
+	it("accepts a single-label HTTPS origin", () => {
+		expect(validateWizardUrl("https://localhost")).toBeNull();
 	});
 
 	it("accepts valid multi-label hostname", () => {

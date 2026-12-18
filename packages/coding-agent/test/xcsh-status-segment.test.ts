@@ -6,11 +6,11 @@ import { Snowflake } from "@f5-sales-demo/pi-utils";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { ContextService } from "../src/services/xcsh-context";
 import { renderXCSHContextSegment } from "../src/services/xcsh-context-segment";
-import { fixtureContextId, writeContextFixture as writeContext } from "./context-fixture";
+import { fixtureContextId, writeContextFixture as writeContext, writeDefaultContextFixture } from "./context-fixture";
 import { TEST_CONTEXT } from "./xcsh-test-fixtures";
 
 function writeActiveContext(configDir: string, name: string): void {
-	fs.writeFileSync(path.join(configDir, "active_context"), name.includes("/") ? name : fixtureContextId(name));
+	writeDefaultContextFixture(configDir, name.includes("/") ? name : fixtureContextId(name));
 }
 
 describe("context.xcsh status line segment", () => {
@@ -63,7 +63,7 @@ describe("context.xcsh status line segment", () => {
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 
 		const result = renderXCSHContextSegment();
 		expect(result.visible).toBe(true);
@@ -83,7 +83,7 @@ describe("context.xcsh status line segment", () => {
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 
 		const result = renderXCSHContextSegment();
 		expect(result.visible).toBe(true);
@@ -97,11 +97,11 @@ describe("context.xcsh status line segment", () => {
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 
 		expect(renderXCSHContextSegment().content).toBe("test-tenant:default");
 
-		await service.activate({ name: fixtureContextId("staging"), source: "global" });
+		await service.activate({ name: fixtureContextId("staging") });
 
 		expect(renderXCSHContextSegment().content).toBe("staging:default");
 	});
@@ -118,7 +118,7 @@ describe("context.xcsh status line segment", () => {
 		// An exported-but-empty value must not mask the selected session namespace.
 		process.env.XCSH_NAMESPACE = "";
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 		service.setNamespace("multi-cloud-networking");
 
 		expect(renderXCSHContextSegment().content).toBe("f5-sales-demo:multi-cloud-networking");

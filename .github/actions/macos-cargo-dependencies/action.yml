@@ -26,16 +26,27 @@ runs:
             fi
           done | shasum -a 256
         )
+        mkdir -- "$GITHUB_WORKSPACE/.xcsh-macos-cargo-dependencies"
         printf 'target=%s\nconfig_sha=%s\ncargo_home=%s\n' "$target" "${config_sha%% *}" "$cargo_home" >> "$GITHUB_OUTPUT"
+    # The cache archive records paths relative to GITHUB_WORKSPACE. The iMac
+    # slots have separate homes, so archive only a fixed workspace path.
     - name: Restore locked macOS Cargo dependencies
       id: restore
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
-          ${{ steps.cargo.outputs.cargo_home }}/registry/index/
-          ${{ steps.cargo.outputs.cargo_home }}/registry/cache/
-          ${{ steps.cargo.outputs.cargo_home }}/git/db/
-        key: cargo-deps-macos-v1-${{ steps.cargo.outputs.target }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ steps.cargo.outputs.config_sha }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', '**/.cargo/config', '**/.cargo/config.toml') }}
+          .xcsh-macos-cargo-dependencies/registry/index/
+          .xcsh-macos-cargo-dependencies/registry/cache/
+          .xcsh-macos-cargo-dependencies/git/db/
+        key: cargo-deps-macos-v2-${{ steps.cargo.outputs.target }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ steps.cargo.outputs.config_sha }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', '**/.cargo/config', '**/.cargo/config.toml') }}
+    - name: Install restored Cargo dependencies into this runner's Cargo home
+      if: steps.restore.outputs.cache-hit == 'true'
+      shell: bash
+      env:
+        ACTUAL_CARGO_HOME: ${{ steps.cargo.outputs.cargo_home }}
+      run: |
+        bash "$GITHUB_ACTION_PATH/copy-dependencies.sh" \
+          "$GITHUB_WORKSPACE/.xcsh-macos-cargo-dependencies" "$ACTUAL_CARGO_HOME"
     - name: Fetch locked macOS Cargo dependencies on cache miss
       if: inputs.prime == 'true' && steps.restore.outputs.cache-hit != 'true'
       shell: bash
@@ -53,12 +64,24 @@ runs:
         cargo fetch --locked --offline --target "$CARGO_FETCH_TARGET"
         printf 'Cargo dependencies for %s verified offline (cache hit: %s).\n' \
           "$CARGO_FETCH_TARGET" "${CARGO_CACHE_HIT:-false}" >> "$GITHUB_STEP_SUMMARY"
+    - name: Stage locked dependencies for the portable Cargo archive
+      if: inputs.prime == 'true' && steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        ACTUAL_CARGO_HOME: ${{ steps.cargo.outputs.cargo_home }}
+      run: |
+        bash "$GITHUB_ACTION_PATH/copy-dependencies.sh" \
+          "$ACTUAL_CARGO_HOME" "$GITHUB_WORKSPACE/.xcsh-macos-cargo-dependencies"
     - name: Save verified macOS Cargo dependencies
       if: inputs.prime == 'true' && steps.restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
-          ${{ steps.cargo.outputs.cargo_home }}/registry/index/
-          ${{ steps.cargo.outputs.cargo_home }}/registry/cache/
-          ${{ steps.cargo.outputs.cargo_home }}/git/db/
+          .xcsh-macos-cargo-dependencies/registry/index/
+          .xcsh-macos-cargo-dependencies/registry/cache/
+          .xcsh-macos-cargo-dependencies/git/db/
         key: ${{ steps.restore.outputs.cache-primary-key }}
+    - name: Remove the portable Cargo archive staging directory
+      if: always() && steps.cargo.outcome == 'success'
+      shell: bash
+      run: rm -rf -- "$GITHUB_WORKSPACE/.xcsh-macos-cargo-dependencies"

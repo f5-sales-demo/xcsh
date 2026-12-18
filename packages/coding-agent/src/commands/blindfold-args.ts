@@ -3,7 +3,10 @@ import { Args, CliUsageError, Flags, parseCommandArgv } from "@f5-sales-demo/pi-
 import type { BlindfoldArgs } from "../services/blindfold";
 import type { BlindfoldOperation } from "../services/blindfold-operations";
 
+import { contextFlag } from "./resource-flags";
+
 export const blindfoldFlags = {
+	context: contextFlag,
 	file: Flags.string({ char: "f", description: "Resource manifest with x-xcsh-blindfold version 1" }),
 	input: Flags.string({ description: "Secret filename or - for stdin" }),
 	"public-key": Flags.string({ description: "Public key JSON/YAML file; requires --policy-document (offline)" }),
@@ -36,7 +39,7 @@ export const BLINDFOLD_CLI_OPERATIONS = [
 	"replace",
 	"ensure",
 ] as const;
-const common = ["context-name", "output-file", "result-file", "json"];
+const common = ["context", "context-name", "output-file", "result-file", "json"];
 export function flagsForBlindfold(operation: string, compatibility = false) {
 	const names =
 		operation === "public-key"
@@ -72,7 +75,7 @@ export function parseBlindfoldCli(
 	argv: readonly string[],
 	compatibility: boolean,
 	stdinIsTTY: boolean,
-): BlindfoldArgs & { json?: boolean } {
+): BlindfoldArgs & { json?: boolean; context?: string } {
 	const parts = [...argv];
 	if (compatibility && parts.shift() !== "secrets") throw new CliUsageError("Only request secrets is supported");
 	const selected = parts.shift();
@@ -91,7 +94,7 @@ export function parseBlindfoldCli(
 	const f = parsed.flags;
 	if (f.input !== undefined && parsed.args.file !== undefined)
 		throw new CliUsageError("Select one secret input source");
-	const args: BlindfoldArgs & { json?: boolean } = {
+	const args: BlindfoldArgs & { json?: boolean; context?: string } = {
 		operation: operation as BlindfoldOperation,
 		file: f.file as string | undefined,
 		compatibility,
@@ -107,6 +110,7 @@ export function parseBlindfoldCli(
 		namespace: f.namespace as string | undefined,
 		policy: f.policy as string | undefined,
 		passphraseEnv: f["passphrase-env"] as string | undefined,
+		context: f.context as string | undefined,
 		contextName: f["context-name"] as string | undefined,
 		output: (f.output ?? (operation !== "encrypt" ? f.outfmt : undefined)) as "json" | "yaml" | undefined,
 		outputFile: f["output-file"] as string | undefined,
@@ -134,8 +138,8 @@ export function parseBlindfoldCli(
 		throw new CliUsageError("--public-key and --policy-document must be supplied together");
 	if (args.publicKey && operation === "certificate" && !args.namespace)
 		throw new CliUsageError("Offline certificate preparation requires --namespace");
-	if (args.publicKey && args.contextName)
-		throw new CliUsageError("Offline preparation does not select a context; omit --context-name");
+	if (args.publicKey && (args.context !== undefined || args.contextName))
+		throw new CliUsageError("Offline preparation does not select a context; omit --context and --context-name");
 	if (args.json && (args.outputFile || args.output)) throw new CliUsageError("Conflicting output selections");
 	if (operation === "policy" && args.policy && (args.namespace !== undefined || args.name !== undefined))
 		throw new CliUsageError("Cannot combine --policy with --namespace or --name");

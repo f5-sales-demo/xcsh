@@ -12,6 +12,7 @@ export default class Apply extends Command {
 			operation: "apply",
 			filenames: flags.filename,
 			namespace: flags.namespace,
+			context: flags.context,
 			outputFormat: flags.output as "json" | "yaml" | "table" | "wide",
 			recursive: flags.recursive,
 			dryRun: flags["dry-run"] as "client" | undefined,

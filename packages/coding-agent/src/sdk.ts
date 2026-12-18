@@ -184,9 +184,12 @@ export interface CreateAgentSessionOptions {
 	agentDir?: string;
 	/** Named F5 XC context to bind explicitly for this session. */
 	contextName?: string;
-	contextSource?: "local" | "global";
 	/** Startup context policy for an interactive terminal launch. */
 	interactiveStartup?: "fresh" | "restore";
+	/** Use the saved standalone default when no explicit selection or session binding applies. */
+	useDefaultContext?: boolean;
+	/** Context runtime already staged by a CLI tenant workspace or browser worker. */
+	contextService?: import("./services/xcsh-context").ContextService;
 	/** Manager-provided tenant binding. Default: XCSH_SESSION_TENANT. */
 	sessionTenant?: string;
 	/** Spawns to allow. Default: "*" */
@@ -641,9 +644,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	const workspace = options.sessionManager?.tenantWorkspace;
 	const assertWorkspaceContext = workspace
 		? async () => {
-				const { ContextService } = await import("./services/xcsh-context");
 				if (
-					!sameTenantSessionBinding(workspace.binding, ContextService.instance.getStatus().activeContextBinding)
+					!sameTenantSessionBinding(workspace.binding, options.contextService?.getStatus().activeContextBinding)
 				) {
 					throw new Error("The selected XC context does not own this tenant session.");
 				}
@@ -702,9 +704,11 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	registerSshCleanup();
 	registerPythonCleanup();
 
-	const settings = workspace
-		? Settings.instance
-		: (options.settings ?? (await logger.time("settings", Settings.init, { cwd, agentDir })));
+	const settings =
+		options.settings ??
+		(workspace || options.contextService
+			? Settings.instance
+			: await logger.time("settings", Settings.open, { cwd, agentDir }));
 
 	// Use provided or create AuthStorage and ModelRegistry
 	const authStorage =
@@ -743,17 +747,17 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	let session!: AgentSession;
 	const storedSessionContext = logger.time("loadSessionContext", () => sessionManager.buildSessionContext());
 
-	let contextServiceRef: typeof import("./services/xcsh-context").ContextService | null = null;
+	const { ContextService } = await import("./services/xcsh-context");
+	const contextServiceRef = options.contextService ?? ContextService.forSettings(settings);
 	let startupContextUnavailable = false;
 	let startupUnavailableProfile: string | undefined;
 	let startupContextValidation: CreateAgentSessionResult["startupContextValidation"];
-	let restoringProjectSelection = false;
+	let standalone = false;
 	try {
-		const { ContextService } = await import("./services/xcsh-context");
-		const svc = ContextService.instance;
-		contextServiceRef = ContextService;
-		const { resolveAutoBind, chooseSessionContext, activateTenantContext, shouldRunSessionContextBootstrap } =
-			await import("./services/session-context-binding");
+		const svc = contextServiceRef;
+		const { activateTenantContext, shouldRunSessionContextBootstrap } = await import(
+			"./services/session-context-binding"
+		);
 		if (!workspace && svc.requiresContextSelection) {
 			startupContextUnavailable = true;
 		} else if (
@@ -763,17 +767,16 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		) {
 			const bound = storedSessionContext.activeContextName;
 			const tenantKey = options.sessionTenant ?? process.env.XCSH_SESSION_TENANT;
-			const explicit = options.contextName
-				? { selector: options.contextName, source: options.contextSource }
-				: undefined;
+			const explicit = options.contextName;
 			if (options.interactiveStartup && (explicit || !tenantKey)) {
 				const { activateInteractiveStartupContext, validateInteractiveStartupContext } = await import(
 					"./services/directory-context"
 				);
 				const restored = options.interactiveStartup === "restore" ? storedSessionContext : undefined;
+				const { latestTenantSelection, rememberTenantSelection } = await import("./services/tenant-session");
 				const remembered =
 					!explicit && !restored && sessionManager.isPersisted()
-						? settings.getStorage()?.getDirectoryContext(cwd)
+						? latestTenantSelection(cwd, operatorAgentDir)
 						: undefined;
 				startupContextUnavailable = !(await activateInteractiveStartupContext(svc, cwd, {
 					explicit,
@@ -783,59 +786,51 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 						startupUnavailableProfile = name;
 					},
 				}));
+				if (explicit && sessionManager.isPersisted()) {
+					const status = svc.getStatus();
+					if (svc.activeTarget && status.activeContextUrl) {
+						try {
+							rememberTenantSelection(cwd, operatorAgentDir, {
+								target: svc.activeTarget,
+								origin: status.activeContextUrl,
+								scope: { kind: "operating" },
+							});
+						} catch {
+							logger.warn("Could not remember the applied tenant selection");
+						}
+					}
+				}
 				startupContextValidation = validateInteractiveStartupContext(
 					svc,
 					options.inputReady,
 					() => session?.isDisposing === true,
 				);
 			} else if (explicit) {
-				await svc.activate(svc.selectTarget(explicit.selector, cwd, explicit.source), undefined, cwd);
+				await svc.activate(explicit, undefined, cwd);
 				await svc.validateToken();
 			} else if (tenantKey) {
-				const activated = await activateTenantContext(tenantKey, bound, storedSessionContext, cwd);
+				const activated = await activateTenantContext(tenantKey, bound, storedSessionContext, cwd, svc);
 				if (bound && !activated) throw new Error("Saved context cannot be restored. Select a profile explicitly.");
-			} else {
-				const contexts = await svc.listContexts();
-				restoringProjectSelection = true;
-				const folderContext = svc.readProjectActive(cwd);
-				restoringProjectSelection = Boolean(folderContext);
-				const choice = chooseSessionContext(
-					bound,
-					resolveAutoBind({ kind: "cli", availableContexts: contexts.map(c => c.name), folderContext }),
+			} else if (bound) {
+				const { target, ...identity } = svc.restoreSavedTarget({
+					name: bound,
+					owner: storedSessionContext.activeContextBinding,
+					route: storedSessionContext.activeContextRoute,
+				});
+				await svc.activate(
+					target,
+					{ ...identity, restore: { namespace: storedSessionContext.activeContextNamespace } },
+					cwd,
 				);
-				if ("activate" in choice) {
-					if (bound) {
-						const { target, ...identity } = svc.restoreSavedTarget(
-							{
-								name: bound,
-								source: storedSessionContext.activeContextSource,
-								owner: storedSessionContext.activeContextBinding,
-								route: storedSessionContext.activeContextRoute,
-							},
-							cwd,
-						);
-						await svc.activate(
-							target,
-							{
-								...identity,
-								restore: { namespace: storedSessionContext.activeContextNamespace },
-							},
-							cwd,
-						);
-					} else {
-						await svc.activate(
-							{ name: choice.activate, source: folderContext ? "local" : "global" },
-							undefined,
-							cwd,
-						);
-					}
-					await svc.validateToken();
-				}
+				await svc.validateToken();
+			} else if (options.useDefaultContext) {
+				standalone = true;
+				if (await svc.activateSavedSelection(cwd)) await svc.validateToken();
 			}
 		}
 	} catch (error) {
-		if (options.contextName || storedSessionContext.activeContextName || restoringProjectSelection) {
-			contextServiceRef?.instance.clearRestoredContext(true);
+		if (options.contextName || storedSessionContext.activeContextName || standalone) {
+			contextServiceRef.clearRestoredContext(true);
 			throw error;
 		} else if (contextServiceRef) {
 			logger.warn("xcsh: session context bootstrap could not fully activate", { error: String(error) });
@@ -850,13 +845,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	let obfuscator: SecretObfuscator | undefined;
 	{
 		// The selected startup context is already applied.
-		let contextSensitiveValues: string[] | undefined;
-		try {
-			const { ContextService } = await import("./services/xcsh-context");
-			contextSensitiveValues = ContextService.getSensitiveContextValues();
-		} catch {
-			// ContextService not initialized — skip (SDK consumers, tests, etc.)
-		}
+		const contextSensitiveValues = contextServiceRef.getSensitiveContextValues();
 		// Scan both process.env AND bash.environment (context-injected values)
 		// for env vars matching sensitive name patterns.
 		const bashEnv = (settings.get("bash.environment") ?? {}) as Record<string, string>;
@@ -1240,12 +1229,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			},
 			settings: toolSettings,
 			getConnectedAccount: () => connectedAccountForExecution(settings),
-			getContextService: async () => {
-				// The CLI owns one context per process. Never select a different SDK session's settings.
-				if (Settings.instance !== settings) throw new Error("Context settings are not owned by this session");
-				const { ContextService } = await import("./services/xcsh-context");
-				return ContextService.initialized ? ContextService.instance : ContextService.init(getXCSHConfigDir());
-			},
+			getContextService: async () => contextServiceRef,
 			authStorage,
 			modelRegistry,
 			asyncJobManager,
@@ -1283,7 +1267,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				machineProfileService: deviceService,
 				getContextStatus: () => {
 					try {
-						return contextServiceRef?.instance?.getStatus() ?? null;
+						return contextServiceRef.getStatus() ?? null;
 					} catch {
 						// ContextService.instance throws if not initialized; ignore.
 						return null;
@@ -1723,7 +1707,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				  }
 				| undefined;
 			try {
-				const selectedStatus = contextServiceRef?.instance?.getStatus();
+				const selectedStatus = contextServiceRef.getStatus();
 				const admitted = currentContextExecution();
 				const status = admitted
 					? {
@@ -1754,7 +1738,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 					};
 					const sensitiveKeys = admitted
 						? new Set(admitted.sensitiveKeys)
-						: contextServiceRef?.instance?.getActiveSensitiveKeys();
+						: contextServiceRef.getActiveSensitiveKeys();
 					const ctxEnv = createContextEnv(settings, sensitiveKeys?.size ? { sensitiveKeys } : undefined);
 					const envVars = ctxEnv.getNonSensitiveVars();
 					if (Object.keys(envVars).length > 0) {
@@ -1772,8 +1756,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			let contextIncludeSkills: string[] | undefined;
 			let contextExcludeSkills: string[] | undefined;
 			try {
-				if (contextServiceRef?.instance) {
-					const skillConfig = contextServiceRef.instance.getActiveContextSkillConfig();
+				{
+					const skillConfig = contextServiceRef.getActiveContextSkillConfig();
 					if (skillConfig.skillDirs.length > 0) contextSkillDirs = skillConfig.skillDirs;
 					if (skillConfig.includeSkills.length > 0) contextIncludeSkills = skillConfig.includeSkills;
 					if (skillConfig.excludeSkills.length > 0) contextExcludeSkills = skillConfig.excludeSkills;
@@ -2042,10 +2026,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			streamFn: (requestModel, context, requestOptions) => {
 				if (
 					workspace &&
-					!sameTenantSessionBinding(
-						workspace.binding,
-						contextServiceRef?.instance.getStatus().activeContextBinding,
-					)
+					!sameTenantSessionBinding(workspace.binding, contextServiceRef.getStatus().activeContextBinding)
 				) {
 					throw new Error("The selected XC context does not own this tenant session.");
 				}
@@ -2098,13 +2079,12 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		}
 		// Persist the applied startup selection on new sessions and explicit overrides.
 		try {
-			const status = contextServiceRef?.instance.getStatus();
+			const status = contextServiceRef.getStatus();
 			if ((!hasExistingSession || options.contextName) && status?.activeContextName && status.activeContextTenant) {
 				sessionManager.appendContextChange(
 					status.activeContextName,
 					status.activeContextTenant,
 					status.activeContextNamespace ?? "default",
-					status.activeContextSource,
 					status.activeContextRestoreIdentity ?? status.activeContextUrl ?? undefined,
 					status.activeContextBinding && {
 						owner: status.activeContextBinding,
@@ -2117,6 +2097,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		}
 
 		session = new AgentSession({
+			contextService: contextServiceRef,
 			taskDepth,
 			questionToolNames: options.toolNames,
 			allowedToolNames: options.toolNames,
@@ -2163,21 +2144,17 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		// don't trip on .instance throwing. In those paths we skip listener registration
 		// entirely — there's no context to track.
 		try {
-			if (!contextServiceRef) throw new Error("no ContextService");
 			const service = contextServiceRef;
 
 			// Track both name and namespace — they both appear in the system-prompt anchor block
 			// and both affect F5 XC operation targeting, so either changing is an LLM-visible event.
 			// Seed from current state so re-activating the same context, or firing for env-only
 			// mutations, does not produce a spurious "Context switched" directive.
-			const seedStatus = service.instance.getStatus();
-			let lastEmittedContext:
-				| { name: string; namespace: string; source?: "local" | "global"; origin: string | null }
-				| undefined =
+			const seedStatus = service.getStatus();
+			let lastEmittedContext: { name: string; namespace: string; origin: string | null } | undefined =
 				seedStatus.activeContextName && seedStatus.activeContextTenant
 					? {
 							name: seedStatus.activeContextName,
-							source: seedStatus.activeContextSource,
 							origin: seedStatus.activeContextRestoreIdentity ?? seedStatus.activeContextUrl,
 							namespace: seedStatus.activeContextNamespace ?? "default",
 						}
@@ -2213,7 +2190,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				// ContextService.getStatus() gives the effective applied context consistently
 				// with session-start emission and future execution admission.
 				try {
-					const currentStatus = service.instance?.getStatus();
+					const currentStatus = service.getStatus();
 					const currentName = currentStatus?.activeContextName ?? undefined;
 					const currentTenant = currentStatus?.activeContextTenant ?? undefined;
 					const currentOrigin =
@@ -2223,7 +2200,6 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 							currentName && currentTenant
 								? {
 										name: currentName,
-										source: currentStatus.activeContextSource,
 										origin: currentOrigin,
 										namespace: currentStatus.activeContextNamespace ?? "default",
 									}
@@ -2236,7 +2212,6 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 					const changed =
 						!lastEmittedContext ||
 						currentName !== lastEmittedContext.name ||
-						currentStatus.activeContextSource !== lastEmittedContext.source ||
 						currentOrigin !== lastEmittedContext.origin ||
 						currentNamespace !== lastEmittedContext.namespace;
 					if (!changed) return;
@@ -2246,7 +2221,6 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 						currentName,
 						currentTenant,
 						currentNamespace,
-						currentStatus.activeContextSource,
 						currentOrigin ?? undefined,
 						currentStatus.activeContextBinding && {
 							owner: currentStatus.activeContextBinding,
@@ -2259,10 +2233,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 					// streaming vs non-streaming correctly (queues via steer/followUp/nextTurn
 					// when a turn is in flight).
 					const nameChanged = !lastEmittedContext || currentName !== lastEmittedContext.name;
-					const selectionChanged =
-						nameChanged ||
-						currentStatus.activeContextSource !== lastEmittedContext?.source ||
-						currentOrigin !== lastEmittedContext?.origin;
+					const selectionChanged = nameChanged || currentOrigin !== lastEmittedContext?.origin;
 					const prefix = selectionChanged
 						? currentStatus.activeContextScope
 							? `[Context switched to ${currentStatus.activeContextScope}]`
@@ -2285,7 +2256,6 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 					lastEmittedContext = {
 						name: currentName,
 						namespace: currentNamespace,
-						source: currentStatus.activeContextSource,
 						origin: currentOrigin,
 					};
 					if (!session.isStreaming && !session.isRetrying) void session.refreshBaseSystemPrompt();
@@ -2297,14 +2267,11 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 					// not block the context change notification.
 					void (async () => {
 						try {
-							const activationGeneration = service.instance.getStatus().activationGeneration;
-							const { status: authStatus, latencyMs } = await service.instance.validateToken({
+							const activationGeneration = service.getStatus().activationGeneration;
+							const { status: authStatus, latencyMs } = await service.validateToken({
 								timeoutMs: 5000,
 							});
-							if (
-								session.isDisposing ||
-								service.instance.getStatus().activationGeneration !== activationGeneration
-							)
+							if (session.isDisposing || service.getStatus().activationGeneration !== activationGeneration)
 								return;
 							const qualifier =
 								authStatus === "connected"
@@ -2330,10 +2297,11 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				}
 			};
 
+			if (!options.contextService) session.addDisposeHook(() => service.stopRevalidation());
 			service.onContextChange(listener);
 			session.addDisposeHook(() => service.offContextChange(listener));
 			const authListener = (prev: string, current: string) => {
-				if (prev === current || !service.instance.activeTarget) return;
+				if (prev === current || !service.activeTarget) return;
 				const isDegradation = current === "auth_error" || current === "offline";
 				if (!isDegradation && prev === "unknown") return;
 				const content = isDegradation
