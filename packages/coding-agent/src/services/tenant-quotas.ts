@@ -183,8 +183,37 @@ function endpointStatus(endpoint: QuotaEndpoint): string {
 	return endpoint.status !== undefined ? `HTTP ${endpoint.status}` : (endpoint.failure ?? "unknown");
 }
 
-export function formatTenantQuotaDetails(report: TenantQuotaReport): string {
+export function formatTenantQuotaScope(report: TenantQuotaReport): string[] {
+	return [
+		`Tenant ${report.tenant} · tenant-wide`,
+		...(report.targetNamespace ? [`Selected namespace ${report.targetNamespace}`] : []),
+		`Observed ${report.observedAt} · ${report.completeness}`,
+	];
+}
+
+function formatCapacity(report: TenantQuotaReport): string[] {
+	if (report.count === undefined) return [];
+	const remaining = quotaHeadroom(report.rows[0]);
+	const verdict =
+		remaining === undefined ? "Capacity unknown" : remaining >= report.count ? "Fits" : "Insufficient capacity";
+	return [`${verdict} · requested ${report.count}`];
+}
+
+function formatInventory(report: TenantQuotaReport): string[] {
+	if (!report.inventory) return [];
+	const { namespace, count, more, status } = report.inventory;
+	return [
+		count === undefined
+			? `Namespace inventory for ${namespace} · unavailable${status ? ` (HTTP ${status})` : ""}`
+			: `Namespace inventory for ${namespace} · ${count} visible on the returned page${more ? " · more pages available" : ""}`,
+	];
+}
+
+export function formatTenantQuotaDetails(report: TenantQuotaReport, includeScope = false): string {
 	const lines = [
+		...(includeScope
+			? [...formatTenantQuotaScope(report), ...formatCapacity(report), ...formatInventory(report), ""]
+			: []),
 		`Usage endpoint · ${endpointStatus(report.usage)}`,
 		...(report.limits ? [`Limits endpoint · ${endpointStatus(report.limits)}`] : []),
 	];
@@ -196,19 +225,10 @@ export function formatTenantQuotaDetails(report: TenantQuotaReport): string {
 }
 
 export function formatTenantQuotaSummary(report: TenantQuotaReport): string {
-	const lines = [
-		`Tenant ${report.tenant} · tenant-wide`,
-		...(report.targetNamespace ? [`Selected namespace ${report.targetNamespace}`] : []),
-		`Observed ${report.observedAt} · ${report.completeness}`,
-	];
+	const lines = formatTenantQuotaScope(report);
 	if (report.key) {
 		const row = report.rows[0];
-		if (report.count !== undefined) {
-			const remaining = quotaHeadroom(row);
-			const verdict =
-				remaining === undefined ? "Capacity unknown" : remaining >= report.count ? "Fits" : "Insufficient capacity";
-			lines.push(`${verdict} · requested ${report.count}`);
-		}
+		lines.push(...formatCapacity(report));
 		lines.push(row ? formatRow(row) : `${report.key} · quota counter unavailable`);
 	} else {
 		lines.push(
@@ -234,14 +254,7 @@ export function formatTenantQuotaSummary(report: TenantQuotaReport): string {
 			lines.push(...tight.slice(0, 4).map(item => formatRow(item.row)));
 		}
 	}
-	if (report.inventory) {
-		const { namespace, count, more, status } = report.inventory;
-		lines.push(
-			count === undefined
-				? `Namespace inventory for ${namespace} · unavailable${status ? ` (HTTP ${status})` : ""}`
-				: `Namespace inventory for ${namespace} · ${count} visible on the returned page${more ? " · more pages available" : ""}`,
-		);
-	}
+	lines.push(...formatInventory(report));
 	return lines.join("\n");
 }
 

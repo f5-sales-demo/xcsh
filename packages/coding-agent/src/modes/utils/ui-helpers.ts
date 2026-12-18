@@ -36,6 +36,7 @@ import { unseenAnswerRecap } from "../../shared-interactions/answer-recap";
 import type { AsyncQuestionItem } from "../../shared-interactions/contract";
 import { formatBytes, formatDuration } from "../../tools/render-utils";
 import { WAF_SIGNATURE_TITLE, WAF_SIGNATURE_TOOL_NAME } from "../../tools/waf-signatures";
+import { TenantQuotaTranscript } from "../../tools/xcsh-tenant-quotas";
 import { resolveRetainedImageSource } from "../components/image-source-records";
 
 type TextBlock = { type: "text"; text: string };
@@ -350,6 +351,7 @@ export class UiHelpers {
 		const readToolCallAssistantComponents = new Map<string, AssistantMessageComponent>();
 		const toolGutters = new Map<string, ReturnType<typeof createToolGutter>>();
 		const deferredMessages: AgentMessage[] = [];
+		const tenantQuotaTranscript = new TenantQuotaTranscript();
 		const recaps = readRecaps(this.ctx.sessionManager.getBranch());
 		let recapIndex = 0;
 		const addRecap = () => {
@@ -357,6 +359,7 @@ export class UiHelpers {
 			if (recap) this.ctx.chatContainer.addChild(new RecapMessageComponent(recap));
 		};
 		for (const message of sessionContext.messages) {
+			if (message.role === "user") tenantQuotaTranscript.reset();
 			while (recaps[recapIndex] && Date.parse(recaps[recapIndex]!.createdAt) <= message.timestamp) addRecap();
 			// Defer compaction summaries so they render at the bottom (visible after scroll)
 			if (message.role === "compactionSummary") {
@@ -365,6 +368,7 @@ export class UiHelpers {
 			}
 			// Assistant messages need special handling for tool calls
 			if (message.role === "assistant") {
+				tenantQuotaTranscript.onAssistantReply(message);
 				this.ctx.addMessageToChat(message);
 				const lastChild = this.ctx.chatContainer.children[this.ctx.chatContainer.children.length - 1];
 				const unwrapped = lastChild instanceof GutterBlock ? lastChild.child : lastChild;
@@ -474,6 +478,11 @@ export class UiHelpers {
 					}
 				}
 			} else if (message.role === "toolResult") {
+				tenantQuotaTranscript.onToolResult(
+					message.toolName,
+					message,
+					this.ctx.pendingTools.get(message.toolCallId),
+				);
 				if (message.toolName === "read") {
 					const assistantComponent = readToolCallAssistantComponents.get(message.toolCallId);
 					const images: ImageContent[] = message.content.filter(
