@@ -6849,6 +6849,45 @@
     },
     {
       "surface": {
+        "id": "/tenant",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "command"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/tenant <arguments>",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "typed-arguments",
+        "parent": "/tenant"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
         "id": "/tenant-quotas",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "command"
@@ -14446,6 +14485,25 @@
       "notes": [
         "Slice verified across the required 16 variants; complete-candidate convergence and release remain pending.",
         "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/modes/controllers/tenant-selection-controller.ts",
+        "source": "packages/coding-agent/src/modes/controllers/tenant-selection-controller.ts",
+        "kind": "integration"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
       ]
     },
     {

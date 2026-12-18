@@ -42,7 +42,7 @@ import {
 import { getSearchProvider } from "./provider";
 import { renderSearchCall, renderSearchResult, type SearchRenderDetails } from "./render";
 import type { SearchMode, SearchProviderId, SearchResponse } from "./types";
-import { SearchProviderError } from "./types";
+import { SearchProviderError, WEB_SEARCH_TIMEOUT_MS } from "./types";
 import { formatDateGuidance } from "./utils";
 
 function optionalLocationString(description: string) {
@@ -442,7 +442,7 @@ async function executeSearch(
 					today: new Date().toISOString().slice(0, 10),
 				})}`
 			: webSearchSystemPrompt;
-		const timeout = AbortSignal.timeout(120000);
+		const timeout = AbortSignal.timeout(WEB_SEARCH_TIMEOUT_MS);
 		requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
 		searchStart = performance.now();
 		const response = await provider.search({

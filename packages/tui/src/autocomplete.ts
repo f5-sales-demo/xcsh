@@ -168,9 +168,12 @@ export interface SlashCommand {
 	requiresExplicitSelection?: boolean;
 	/** Extra context for selected skill rows. */
 	detail?: string;
-	// Function to get argument completions for this command
-	// Returns null if no argument completion is available
-	getArgumentCompletions?(argumentPrefix: string): AutocompleteItem[] | null;
+	/** Commands can become available while an editor is open. */
+	isAvailable?(): boolean;
+	getArgumentCompletions?(
+		argumentPrefix: string,
+		signal?: AbortSignal,
+	): AutocompleteItem[] | null | Promise<AutocompleteItem[] | null>;
 	/** Return inline hint text for the current argument state (shown as dim ghost text after cursor) */
 	getInlineHint?(argumentText: string): string | null;
 }
@@ -240,6 +243,10 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 		return "name" in command ? command.name : command.value;
 	}
 
+	#isAvailable(command: SlashCommand | AutocompleteItem): boolean {
+		return !("name" in command) || command.isAvailable?.() !== false;
+	}
+
 	#findCommand(name: string): SlashCommand | AutocompleteItem | undefined {
 		return this.#commands.find(
 			command =>
@@ -253,14 +260,18 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 		const prefix = text.slice(1); // Remove the "/"
 		const lowerPrefix = prefix.toLowerCase();
 
-		const typedRetiredName = this.slashOptions.isRetiredName?.(prefix);
+		const exactCommand = this.#findCommand(prefix);
+		const submitTyped =
+			this.slashOptions.isRetiredName?.(prefix) || (exactCommand && !this.#isAvailable(exactCommand));
 		const usage = this.slashOptions.getUsage?.();
 		const matches = this.#commands
-			.filter(command => this.#commandName(command).toLowerCase().startsWith(lowerPrefix))
+			.filter(
+				command => this.#commandName(command).toLowerCase().startsWith(lowerPrefix) && this.#isAvailable(command),
+			)
 			.map(command => {
 				const name = this.#commandName(command);
 				const exact = name.toLowerCase() === lowerPrefix;
-				const unselectedEnter = typedRetiredName
+				const unselectedEnter = submitTyped
 					? "submit-typed"
 					: !exact && "requiresExplicitSelection" in command && command.requiresExplicitSelection
 						? "wait"
@@ -316,12 +327,17 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 				const argumentText = textBeforeCursor.slice(spaceIndex + 1); // Text after space
 
 				const command = this.#findCommand(commandName);
-				if (!command || !("getArgumentCompletions" in command) || !command.getArgumentCompletions) {
+				if (
+					!command ||
+					!this.#isAvailable(command) ||
+					!("getArgumentCompletions" in command) ||
+					!command.getArgumentCompletions
+				) {
 					return null; // No argument completion for this command
 				}
 
-				const argumentSuggestions = command.getArgumentCompletions(argumentText);
-				if (!argumentSuggestions || argumentSuggestions.length === 0) {
+				const argumentSuggestions = await command.getArgumentCompletions(argumentText, signal);
+				if (signal?.aborted || !this.#isAvailable(command) || !argumentSuggestions?.length) {
 					return null;
 				}
 
@@ -781,7 +797,7 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 
 		const command = this.#findCommand(commandName);
 
-		if (!command || !("getInlineHint" in command) || !command.getInlineHint) {
+		if (!command || !this.#isAvailable(command) || !("getInlineHint" in command) || !command.getInlineHint) {
 			return null;
 		}
 

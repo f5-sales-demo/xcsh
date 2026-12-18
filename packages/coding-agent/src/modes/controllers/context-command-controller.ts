@@ -20,7 +20,6 @@ import {
 	contextSelectionCommands,
 	profileDirectoryWarnings,
 } from "../../services/xcsh-context";
-import { discoverManagedTenants, findManagedTenantById } from "../../services/xcsh-delegated-access";
 import { isSensitiveEnvKey } from "../../services/xcsh-env";
 import { SessionManager } from "../../session/session-manager";
 import { ContextAddWizard, validationFailureMessage } from "../components/context-add-wizard";
@@ -31,10 +30,10 @@ import {
 	type ContextPickerChoice,
 	contextActionsKey,
 } from "../components/context-picker";
-import { ManagedTenantPicker } from "../components/managed-tenant-picker";
 import { runReviewedAction } from "../components/reviewed-action-dialog";
 import { ReportDetailsComponent } from "../components/selector-frame";
 import type { InteractiveModeContext } from "../types";
+import { activeTenantScope, TenantSelectionController } from "./tenant-selection-controller";
 
 function digest(value: unknown): string {
 	return createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -58,14 +57,6 @@ export class ContextCommandController {
 		return getContextProjectRoot(this.#ctx.sessionManager);
 	}
 
-	#activeScope(service: ContextService): XcTenantScope {
-		const status = service.getStatus();
-		const tenant = status.activeContextBinding?.tenant;
-		return tenant?.kind === "managed" && status.activeManagedTenant
-			? { kind: "managed", tenantId: tenant.tenantId, routeName: status.activeManagedTenant }
-			: { kind: "operating" };
-	}
-
 	async handleTenantResume(): Promise<void> {
 		const service = ContextService.instance;
 		const target = service.activeTarget;
@@ -80,7 +71,7 @@ export class ContextCommandController {
 		try {
 			await apply({
 				target,
-				scope: this.#activeScope(service),
+				scope: activeTenantScope(service),
 				expectedOrigin: service.getStatus().activeContextBinding?.origin,
 				resume: false,
 				sessionFile: index > 0 ? sessions[index - 1]?.path : undefined,
@@ -244,8 +235,8 @@ export class ContextCommandController {
 						);
 						const base = choices[index];
 						if (!base) continue;
-						if (record.scope.kind === "operating") choices[index] = { ...base, earlierSession: true };
-						else if (base.context?.delegatedAccess) choices.push({ ...base, scope: record.scope });
+						if (base.context?.delegatedAccess) choices.push({ ...base, scope: record.scope });
+						else if (record.scope.kind === "operating") choices[index] = { ...base, earlierSession: true };
 					}
 				}
 				const result = await this.#ctx.showHookCustom<
@@ -253,6 +244,7 @@ export class ContextCommandController {
 				>(
 					(ui, _theme, _keys, done) => {
 						let open = true;
+						const activeScope = activeTenantScope(service);
 						const picker = new ContextPicker(
 							choices,
 							service.activeTarget,
@@ -264,9 +256,7 @@ export class ContextCommandController {
 							() => ui.terminal.rows,
 							state,
 							profileDirectoryWarnings(listing),
-							this.#activeScope(service).kind === "managed"
-								? (service.getStatus().activeContextBinding?.tenant as { tenantId?: string })?.tenantId
-								: undefined,
+							activeScope.kind === "managed" ? activeScope.tenantId : undefined,
 						);
 						void history?.then(entry => {
 							if (!open) return;
@@ -312,46 +302,18 @@ export class ContextCommandController {
 			const manager = this.#ctx.sessionManager;
 			const cwd = this.#launchProject();
 			const service = await ContextService.getOrInit();
-			const apply = this.#ctx.switchTenantContext;
-			if (apply) {
+			if (this.#ctx.switchTenantContext) {
 				this.#draftActivated = false;
 				const recalled = previous ? service.previousTenantSelection() : undefined;
 				const selected = recalled?.target ?? target;
 				if (!selected) throw new ContextError("No previous context. Select a connection first.");
-				const connection = service.resolveTarget(selected);
-				const origin = recalled?.expectedOrigin ?? expectedOrigin ?? connection.apiUrl;
-				if (connection.apiUrl !== origin)
-					throw new ContextError("Saved profile endpoint changed. Select the intended profile again.");
-				let tenant = recalled?.scope ?? scope;
-				if (!tenant)
-					tenant = connection.delegatedAccess ? await this.#chooseTenantScope(connection) : { kind: "operating" };
-				if (!tenant) return;
-				for (;;) {
-					try {
-						await apply({ target: selected, scope: tenant, expectedOrigin: origin });
-						this.#draftActivated = true;
-						return;
-					} catch (error) {
-						if (tenant.kind !== "managed") throw error;
-						this.#ctx.showError(error instanceof Error ? error.message : "Unable to apply the managed tenant.");
-						const recovery = await this.#menu("Managed tenant unavailable", [
-							"Search managed tenants",
-							"Retry this tenant",
-						]);
-						if (recovery === undefined) return;
-						if (recovery === 0) {
-							tenant = await this.#chooseTenantScope(connection);
-							if (!tenant) return;
-						} else {
-							const refreshed = await findManagedTenantById(
-								connection.apiUrl,
-								connection.apiToken,
-								tenant.tenantId,
-							);
-							if (refreshed) tenant = { kind: "managed", ...refreshed };
-						}
-					}
-				}
+				this.#draftActivated = await TenantSelectionController.for(this.#ctx).applyProfile(
+					service,
+					selected,
+					recalled?.scope ?? scope,
+					recalled?.expectedOrigin ?? expectedOrigin,
+				);
+				return;
 			}
 			const oldTarget = service.activeTarget;
 			const oldStatus = service.getStatus();
@@ -376,7 +338,7 @@ export class ContextCommandController {
 						rememberTenantSelection(cwd, agentDir, {
 							target: active,
 							origin: context.apiUrl,
-							scope: this.#activeScope(service),
+							scope: activeTenantScope(service),
 						});
 				} catch {
 					this.#ctx.showStatus("Profile applied for this session. Could not remember it for this directory.");
@@ -408,20 +370,6 @@ export class ContextCommandController {
 			this.#ctx.showError(error instanceof Error ? error.message : "Selection failed");
 		}
 	}
-	async #chooseTenantScope(connection: XCSHContext): Promise<XcTenantScope | undefined> {
-		return this.#ctx.showHookCustom<XcTenantScope | undefined>(
-			(ui, _theme, _keys, done) =>
-				new ManagedTenantPicker(
-					`Use ${contextProfileScope(connection)}`,
-					(query, cursor, signal) =>
-						discoverManagedTenants(connection.apiUrl, connection.apiToken, query, cursor, signal),
-					done,
-					() => ui.requestRender(),
-					() => ui.terminal.rows,
-				),
-		);
-	}
-
 	async #actions(target: ContextTarget): Promise<void> {
 		const service = await ContextService.getOrInit();
 		const label = `${contextProfileScope(service.resolveTarget(target))} · ${target.name}`;
@@ -645,7 +593,7 @@ export class ContextCommandController {
 		const { context, raw: original } = service.reviewTarget(target);
 		const active = service.activeTarget;
 		const applyEditedConnection = active?.name === target.name;
-		const activeScope = applyEditedConnection ? this.#activeScope(service) : undefined;
+		const activeScope = applyEditedConnection ? activeTenantScope(service) : undefined;
 		let applyAfterEdit = false;
 		let savedDraft: string | undefined;
 		let savedRaw: string | undefined;
