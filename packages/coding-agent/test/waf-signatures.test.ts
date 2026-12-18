@@ -94,6 +94,54 @@ test("routes load-balancer protection and follow-up questions before model infer
 	});
 });
 
+test.each([
+	["Would the CDN load balancer demo-web detect PHP2Shell?", "cdn", "demo-web"],
+	["Can our demo-web HTTP load balancer block PHP2Shell?", "http", "demo-web"],
+	["Is the demo-web load-balancer protected against PHP2Shell?", "load-balancers", "demo-web"],
+	["Would the HTTP load balancer laod-balancer detect PHP2Shell?", "http", "laod-balancer"], // codespell:ignore laod
+] as const)("recognizes named load balancer in %s", (prompt, scope, application) => {
+	expect(parseSignatureIntent(prompt)).toMatchObject({
+		scope,
+		query: "PHP2Shell",
+		application,
+		coverage: true,
+	});
+});
+
+test.each([
+	["default_signature_setting", "SIG_BLOCK", "SIG_IGNORE"],
+	["only_high_accuracy_signatures", "SIG_IGNORE", "SIG_IGNORE"],
+	["high_medium_accuracy_signatures", "SIG_BLOCK", "SIG_IGNORE"],
+	["high_medium_low_accuracy_signatures", "SIG_BLOCK", "SIG_BLOCK"],
+] as const)("evaluates the %s accuracy preset", (preset, medium, low) => {
+	expect(policySettings({ detection_settings: { signature_selection_setting: { [preset]: {} } } }).actions).toEqual({
+		high: "SIG_BLOCK",
+		medium,
+		low,
+	});
+});
+
+test.each([
+	["SIG_BLOCK", "SIG_BLOCK"],
+	["SIG_REPORT", "Unknown"],
+])("multiple returned accuracy selections keep actions they agree on (%s)", (customMedium, expectedMedium) => {
+	const settings = policySettings({
+		detection_settings: {
+			signature_selection_setting: {
+				high_medium_low_accuracy_signatures: {},
+				signature_settings_by_accuracy: {
+					high_accuracy_action: "SIG_BLOCK",
+					medium_accuracy_action: customMedium,
+					low_accuracy_action: "SIG_BLOCK",
+				},
+			},
+		},
+	});
+	expect(settings.selection).toBe("Multiple selections");
+	expect(settings.actions).toEqual({ high: "SIG_BLOCK", medium: expectedMedium, low: "SIG_BLOCK" });
+	expect(settings.warnings).toContain("Multiple accuracy selections returned. Only agreed actions are known.");
+});
+
 test("surfaces the actual accuracy settings, attack-type selection and AI threshold", () => {
 	const settings = policySettings({
 		blocking: {},
@@ -489,7 +537,13 @@ test("WAF and XC API use the same transcript frame across themes and terminal wi
 					const heading = previewRows.findIndex(line => line.startsWith(`${margin}${cve} · Published`));
 					expect(heading).toBeGreaterThan(0);
 					expect(innerText(previewRows[heading + 1]!)).toBe("Match: CVE names Example Server");
-					expect(innerText(previewRows[heading + 2]!)).toBe(`Explicit CVE reference: ${first.id}`);
+					expect(innerText(previewRows[heading + 2]!)).toStartWith(`Explicit CVE reference: ${first.id}`);
+					expect(
+						previewRows
+							.slice(heading + 2, heading + 4)
+							.map(innerText)
+							.join(" "),
+					).toContain(`${first.accuracy} accuracy`);
 					expect(text).toContain("Configured posture");
 					expect(text.match(/for details/g)).toHaveLength(1);
 					expect(text).toContain("Policy reasons");

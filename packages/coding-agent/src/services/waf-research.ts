@@ -26,7 +26,7 @@ const webLimit = 3;
 type KeywordPage = { records: unknown[]; total: number };
 type WebEvidence = Pick<SearchResponse, "sources" | "citations" | "answer"> & { partial?: boolean; error?: string };
 export interface ResearchSources {
-	catalog: Promise<CatalogSnapshot>;
+	catalog?: Promise<CatalogSnapshot>;
 	catalogConfigured?: boolean;
 	web?(query: string): Promise<WebEvidence>;
 	keyword(query: string): Promise<KeywordPage>;
@@ -425,7 +425,7 @@ export async function researchSignatures(query: string, sources: ResearchSources
 	);
 	const settle = <T>(promise: Promise<T>) => Promise.allSettled([promise]).then(([result]) => result!);
 	const [catalogRead, webReads, keywordRead, familyRead, nvdRead, kevRead] = await Promise.all([
-		settle(sources.catalog),
+		sources.catalog && settle(sources.catalog),
 		Promise.allSettled(sources.web ? webQueries.map(term => sources.web!(term)) : []),
 		keyword && !exact && !family ? settle(sources.keyword(query)) : undefined,
 		family ? settle((sources.family ?? readLog4jDisclosures)(criteria.term, signal)) : undefined,
@@ -433,7 +433,7 @@ export async function researchSignatures(query: string, sources: ResearchSources
 		criteria.kev && sources.kev ? settle(sources.kev()) : undefined,
 	]);
 	signal?.throwIfAborted();
-	const catalog = catalogRead.status === "fulfilled" ? catalogRead.value : undefined;
+	const catalog = catalogRead?.status === "fulfilled" ? catalogRead.value : undefined;
 	const nvd = nvdRead?.status === "fulfilled" ? nvdRead.value : undefined;
 	const kev = kevRead?.status === "fulfilled" ? kevRead.value : undefined;
 	const notes: string[] = [];
@@ -469,7 +469,7 @@ export async function researchSignatures(query: string, sources: ResearchSources
 	if (catalog) notes.push(`F5 catalog ${catalog.version}: ${literal.length} literal matches`);
 	else if (sources.catalogConfigured === false) {
 		if (sources.web) notes.push("Select an F5 context to check signature associations.");
-	} else if (catalogRead.status === "rejected")
+	} else if (catalogRead?.status === "rejected")
 		notes.push(`${sourceFailure("F5 catalog", catalogRead.reason)} Signature associations are unknown.`);
 	for (const discovery of discoveries) for (const id of Object.keys(discovery ?? {})) lead(id);
 	if (familyRead?.status === "fulfilled") {
@@ -494,10 +494,13 @@ export async function researchSignatures(query: string, sources: ResearchSources
 		notes.push(`${sourceFailure("CISA KEV", reason)} Membership could not be verified.`);
 	}
 
+	let keywordFailure = keywordRead?.status === "rejected" ? keywordRead.reason : undefined;
 	let page = keywordRead?.status === "fulfilled" ? keywordRead.value : undefined;
 	if (page && !page.total && keyword !== query) {
 		notes.push(`CVE Program: 0 keyword results for ${query}; also searched ${keyword}.`);
-		page = await sources.keyword(keyword).catch(() => undefined);
+		const fallback = await settle(sources.keyword(keyword));
+		page = fallback.status === "fulfilled" ? fallback.value : undefined;
+		if (fallback.status === "rejected") keywordFailure = fallback.reason;
 	}
 	if (page) {
 		notes.push(`CVE Program: ${page.total} keyword results`);
@@ -509,8 +512,7 @@ export async function researchSignatures(query: string, sources: ResearchSources
 			if (item) item.keywordRecord = record;
 		}
 	} else if (keywordRead) {
-		const reason = keywordRead.status === "rejected" ? keywordRead.reason : undefined;
-		notes.push(sourceFailure("CVE Program keyword search", reason));
+		notes.push(sourceFailure("CVE Program keyword search", keywordFailure));
 	}
 
 	const webLinks = new Set<string>();
@@ -567,6 +569,7 @@ export async function researchSignatures(query: string, sources: ResearchSources
 	const limit = exact ? ranked.length : verificationLimit;
 	if (ranked.length > limit) limits.push(`Checked up to ${limit} of ${ranked.length} discovered CVE IDs.`);
 	const selected = ranked.slice(0, limit);
+	let publicationUnavailable = false;
 	const { results: records } = await mapWithConcurrencyLimit(
 		selected,
 		4,
@@ -575,6 +578,7 @@ export async function researchSignatures(query: string, sources: ResearchSources
 				return await sources.record(item.id);
 			} catch {
 				signal?.throwIfAborted();
+				publicationUnavailable = true;
 				return undefined;
 			}
 		},
@@ -707,5 +711,16 @@ export async function researchSignatures(query: string, sources: ResearchSources
 		clarify,
 		criteria: describeCriteria(criteria),
 		family,
+		incomplete:
+			Boolean(
+				limits.length ||
+					criteria.unresolved.length ||
+					publicationUnavailable ||
+					catalogRead?.status === "rejected" ||
+					(keywordRead && !page) ||
+					(family && (familyRead?.status !== "fulfilled" || familyRead.value.notes.length)) ||
+					(nvdNeeded && !nvd) ||
+					(criteria.kev && !kev),
+			) || webReads.some(result => result.status === "rejected" || result.value.partial),
 	};
 }
