@@ -15,6 +15,9 @@ export const credentials = {
 	wizard: "fixture-wizard-key",
 	rotated: "fixture-rotated-key",
 };
+export const modelIds = ["west-text", "east-text"];
+export const modelKey = "fixture-model-key";
+
 export const profileIds = {
 	delegated: "00000000-0000-4000-8000-000000000001",
 	plain: "00000000-0000-4000-8000-000000000002",
@@ -33,7 +36,12 @@ export function namespaceFixture(cert: string, key: string) {
 	const objects = new Map(
 		Object.entries(routes).map(([route, { id, only }]) => [
 			route,
-			new Map(["default", "shared", "system", only, "app-common", "list"].map(name => [name, namespace(name, id)])),
+			new Map(
+				["default", "shared", "system", only, "app-common", "list", "west", "west-internal", "east"].map(name => [
+					name,
+					namespace(name, id),
+				]),
+			),
 		]),
 	);
 	const requests: {
@@ -46,6 +54,7 @@ export function namespaceFixture(cert: string, key: string) {
 		credential: string;
 	}[] = [];
 	const failures: string[] = [];
+	const modelRequests: { method: string; path: string; model?: string }[] = [];
 	const options = {
 		discovery: "normal" as "normal" | "empty" | "denied" | "malformed" | "offline" | "paged",
 		inventory: "normal" as "normal" | "empty" | "builtins" | "partial" | "denied" | "malformed",
@@ -59,6 +68,29 @@ export function namespaceFixture(cert: string, key: string) {
 		tls: { cert: Bun.file(cert), key: Bun.file(key) },
 		async fetch(request: Request) {
 			const url = new URL(request.url);
+			if (url.pathname.startsWith("/v1/")) {
+				if (request.headers.get("authorization") !== `Bearer ${modelKey}`)
+					return new Response(null, { status: 401 });
+				if (request.method === "GET" && url.pathname === "/v1/models") {
+					modelRequests.push({ method: request.method, path: url.pathname });
+					return Response.json({ object: "list", data: modelIds.map(id => ({ id, object: "model" })) });
+				}
+				if (request.method === "POST" && url.pathname === "/v1/chat/completions") {
+					const { model } = (await request.json()) as { model: string };
+					modelRequests.push({ method: request.method, path: url.pathname, model });
+					if (!modelIds.includes(model)) return new Response(null, { status: 400 });
+					const choice = {
+						index: 0,
+						delta: { role: "assistant", content: "AUDIT_ROUTE_OK" },
+						finish_reason: "stop",
+					};
+					const response = { id: "audit-completion", object: "chat.completion.chunk", model, choices: [choice] };
+					return new Response(`data: ${JSON.stringify(response)}\n\ndata: [DONE]\n\n`, {
+						headers: { "Content-Type": "text/event-stream" },
+					});
+				}
+				return new Response(null, { status: 404 });
+			}
 			const [, routeName = "operating", path = url.pathname] =
 				/^\/managed_tenant\/([^/]+)(\/api\/.*)$/.exec(url.pathname) ?? [];
 			const credential =
@@ -175,6 +207,7 @@ export function namespaceFixture(cert: string, key: string) {
 		startEndpoint: () => Bun.serve(transport),
 		options,
 		requests,
+		modelRequests,
 		failures,
 		objects,
 	};

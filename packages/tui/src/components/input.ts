@@ -72,7 +72,7 @@ export class Input implements Component, Focusable {
 
 	/** The string to render: the real value, or one MASK_CHAR per grapheme when masked. */
 	#displayValue(): string {
-		if (!this.#masked) return this.#value;
+		if (!this.#masked) return this.#value.replace(/[\p{Cc}]/gu, "");
 		let count = 0;
 		for (const _seg of segmenter.segment(this.#value)) count++;
 		return MASK_CHAR.repeat(count);
@@ -80,7 +80,7 @@ export class Input implements Component, Focusable {
 
 	/** Cursor offset within #displayValue(): grapheme count before the real cursor when masked. */
 	#displayCursor(): number {
-		if (!this.#masked) return this.#cursor;
+		if (!this.#masked) return this.#value.slice(0, this.#cursor).replace(/[\p{Cc}]/gu, "").length;
 		let count = 0;
 		for (const _seg of segmenter.segment(this.#value.slice(0, this.#cursor))) count++;
 		return count;
@@ -403,13 +403,11 @@ export class Input implements Component, Focusable {
 		// No cached state to invalidate currently
 	}
 
-	render(width: number): string[] {
-		// Calculate visible window
-		const prompt = "> ";
-		const availableWidth = width - prompt.length;
+	render(width: number, prompt = "> "): string[] {
+		const availableWidth = width - visibleWidth(prompt);
 
 		if (availableWidth <= 0) {
-			return [prompt];
+			return [sliceWithWidth(prompt, 0, Math.max(0, width), true).text];
 		}
 
 		const value = this.#displayValue();
