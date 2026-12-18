@@ -1,5 +1,6 @@
 import { classifyTaskHybrid } from "./classifier";
 import { resolveRoutingEffort } from "./effort";
+import { type LiteLLMOpenAITurnContext, profileLiteLLMOpenAITurn } from "./litellm-openai-profiler";
 import { resolveModelPool } from "./presets";
 import { resolveTierModel } from "./resolver";
 import { type RoutingState, RoutingStateMachine } from "./state-machine";
@@ -12,6 +13,7 @@ export interface CoordinatorOptions {
 export interface EvaluateTurnOptions {
 	anchorModel: string;
 	mode: RoutingMode;
+	family?: { pool: RoutingPoolConfig; context: LiteLLMOpenAITurnContext };
 	prompt: string;
 	contextEstimate?: {
 		usedTokens: number;
@@ -86,12 +88,14 @@ export class RoutingCoordinator {
 		}
 
 		// 3. Pool lookup
-		const pool = resolveModelPool(
-			options.anchorModel,
-			options.customPools ?? {},
-			options.disabledPresets ?? [],
-			options.familyPolicy,
-		);
+		const pool =
+			options.family?.pool ??
+			resolveModelPool(
+				options.anchorModel,
+				options.customPools ?? {},
+				options.disabledPresets ?? [],
+				options.familyPolicy,
+			);
 		if (!pool) {
 			return {
 				epochId,
@@ -104,7 +108,7 @@ export class RoutingCoordinator {
 		}
 
 		// 4. Task profiling
-		const taskProfile = await classifyTaskHybrid({
+		const profileInput = {
 			prompt: options.prompt,
 			contextEstimate: options.contextEstimate,
 			hasImages: options.hasImages,
@@ -113,7 +117,10 @@ export class RoutingCoordinator {
 			pool,
 			profilerMode: options.profilerMode ?? "hybrid",
 			runRoutingClassifier: options.runRoutingClassifier,
-		});
+		};
+		const taskProfile = options.family
+			? profileLiteLLMOpenAITurn(profileInput, options.family.context)
+			: await classifyTaskHybrid(profileInput);
 
 		// Determine anchor model tier
 		let anchorTier: RoutingTier = "balanced";
@@ -148,10 +155,14 @@ export class RoutingCoordinator {
 		if (targetSm.getState().currentTier === undefined || !targetSm.getState().currentTier) {
 			targetSm.restoreState({ currentTier: anchorTier });
 		}
-		const { effectiveTier } = targetSm.evaluateNextTurn(taskProfile.desiredTier, options.downshiftAfterTurns ?? 2);
+		const { effectiveTier } = targetSm.evaluateNextTurn(
+			taskProfile.desiredTier,
+			options.family ? 1 : (options.downshiftAfterTurns ?? 2),
+		);
 
 		// 6. Resolve pool tier model with context window eligibility
 		const resolved = resolveTierModel(pool, effectiveTier, options.availableModels, {
+			minimumAvailableTiers: options.family ? 1 : undefined,
 			contextEstimate: options.contextEstimate,
 			getModelContextWindow: options.getModelContextWindow,
 		});
@@ -178,7 +189,7 @@ export class RoutingCoordinator {
 			pool.effortPolicy,
 			options.tierEffort,
 		);
-		if (!isShadow) {
+		if (!isShadow && !options.family) {
 			// Commit state machine transition only on successful non-degraded resolution
 			this.stateMachine.restoreState(targetSm.getState());
 		}
@@ -199,8 +210,10 @@ export class RoutingCoordinator {
 			selectedModel: resolved.selectedModel,
 			selectedEffort: effort.effort,
 			effortReason: effort.reason,
-			source: options.profilerMode === "rules" ? "rules" : "hybrid",
+			source: options.family || options.profilerMode === "rules" ? "rules" : "hybrid",
 			applied,
+			nextState:
+				applied && options.family ? { ...targetSm.getState(), currentTier: resolved.effectiveTier } : undefined,
 			reasons,
 			delegation: taskProfile.delegation,
 			routingUsage: taskProfile.routingUsage,
