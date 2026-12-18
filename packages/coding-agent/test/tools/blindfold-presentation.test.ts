@@ -150,3 +150,17 @@ it("shows saved profile validation without presenting it as an active selection"
 	expect(rendered).toContain("Saved profile verified");
 	expect(rendered).toContain("test-tenant@profile");
 });
+
+it("explains the native leaf and key mismatch", async () => {
+	const theme = (await getThemeByName("xcsh-light"))!;
+	const rendered = toolRenderers.xcsh_blindfold
+		.renderResult(
+			{ content: [{ type: "text", text: "Certificate must match exactly one leaf" }], isError: true },
+			{ expanded: false, isPartial: false },
+			theme,
+		)
+		.render(60);
+	expect(strip(rendered.join("\n")).replace(/[│\s]+/g, " ")).toContain(
+		"Supply a private key that matches exactly one leaf certificate.",
+	);
+});

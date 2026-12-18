@@ -54,17 +54,35 @@ function publicText(value: unknown): string | undefined {
 	return displayApiText(value, Infinity) || undefined;
 }
 
+const PUBLIC_FAILURES = new Set([
+	"Plan mode: Blindfold deployments and artifact writes are blocked",
+	"Blindfold namespace mismatch",
+	"Blindfold context mismatch",
+	"Blindfold requires tenant API credentials",
+	"Blindfold operation cancelled",
+	"Public key and policy document paths must be supplied together",
+	"Public key and policy document files must be supplied together",
+	"Cannot verify the identity of the named certificate",
+	"Passphrase environment variable is unavailable",
+	"Invalid PEM private key or passphrase",
+	"Invalid PKCS#12 bundle or passphrase",
+]);
+
 function failureText(text: string): string {
 	const message = text.replace(/^(?:Error|ToolError):\s*/, "").trim();
-	if (
-		/^(?:Plan mode: Blindfold deployments and artifact writes are blocked|Blindfold (?:namespace|context) mismatch|Blindfold requires tenant API credentials|Blindfold operation cancelled|Blindfold context changed; retry against the selected context|Public key and policy document paths must be supplied together|Public key and policy document files must be supplied together|Cannot verify the identity of the named certificate|Certificate already exists; use explicit replace to rotate|Certificate does not exist; use create)$/i.test(
-			message,
-		)
-	)
-		return message;
-	if (/^(?:Certificate and private key do not match|Private key does not match certificate)$/i.test(message))
-		return message;
-	return "Review the Blindfold inputs and selected context before retrying.";
+	if (PUBLIC_FAILURES.has(message)) return message;
+	switch (message) {
+		case "Certificate must match exactly one leaf":
+			return "Supply a private key that matches exactly one leaf certificate.";
+		case "Blindfold context changed; retry against the selected context":
+			return "The selected context changed. Verify the active context before retrying.";
+		case "Certificate already exists; use explicit replace to rotate":
+			return "The certificate already exists. Use replace to rotate it.";
+		case "Certificate does not exist; use create":
+			return "The certificate is absent. Use create to deploy it.";
+		default:
+			return "Review the Blindfold inputs and selected context before retrying.";
+	}
 }
 
 type Result = { content: Array<{ type: string; text?: string }>; details?: unknown; isError?: boolean };
@@ -90,7 +108,7 @@ export const xcshBlindfoldRenderer = {
 			if (text) lines.push(`${theme.fg("dim", label)} ${theme.fg("toolOutput", text)}`);
 		};
 		if (report) {
-			add(summary, "Certificate", target?.name);
+			add(summary, report.operation === "ensure" ? "Resource" : "Certificate", target?.name);
 			add(summary, "Tenant", target?.tenant);
 			add(summary, "Namespace", target?.namespace);
 			if (
