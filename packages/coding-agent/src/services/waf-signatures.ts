@@ -244,7 +244,7 @@ export function parseSignatureIntent(input: string): SignatureRequest | undefine
 	const text = input
 		.trim()
 		.replace(/[?!.]+$/, "")
-		.replace(/\blaod(?=[ -]balancers?\b)/gi, "load"); // codespell:ignore laod
+		.replace(/\blaod(?= +balancers?\b)/gi, "load"); // codespell:ignore laod
 	if (
 		text.length > 360 ||
 		/[\n;]/.test(text) ||

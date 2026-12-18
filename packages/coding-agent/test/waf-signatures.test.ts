@@ -95,14 +95,15 @@ test("routes load-balancer protection and follow-up questions before model infer
 });
 
 test.each([
-	["Would the CDN load balancer demo-web detect PHP2Shell?", "cdn"],
-	["Can our demo-web HTTP load balancer block PHP2Shell?", "http"],
-	["Is the demo-web load-balancer protected against PHP2Shell?", "load-balancers"],
-] as const)("recognizes named load balancer in %s", (prompt, scope) => {
+	["Would the CDN load balancer demo-web detect PHP2Shell?", "cdn", "demo-web"],
+	["Can our demo-web HTTP load balancer block PHP2Shell?", "http", "demo-web"],
+	["Is the demo-web load-balancer protected against PHP2Shell?", "load-balancers", "demo-web"],
+	["Would the HTTP load balancer laod-balancer detect PHP2Shell?", "http", "laod-balancer"], // codespell:ignore laod
+] as const)("recognizes named load balancer in %s", (prompt, scope, application) => {
 	expect(parseSignatureIntent(prompt)).toMatchObject({
 		scope,
 		query: "PHP2Shell",
-		application: "demo-web",
+		application,
 		coverage: true,
 	});
 });
