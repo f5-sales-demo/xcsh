@@ -16,7 +16,11 @@ from unittest.mock import Mock
 from scripts import installed_agent_acceptance as e2e
 from scripts.installed_agent_acceptance.common import CONTEXT_IDS, PROJECT_CONTEXT_ID
 from scripts.installed_agent_acceptance.conversation_cases import CASES, Call, Turn
-from scripts.installed_agent_acceptance.conversations import check_calls, check_payload
+from scripts.installed_agent_acceptance.conversations import (
+    ConversationFixture,
+    check_calls,
+    check_payload,
+)
 from scripts.installed_agent_acceptance.fixtures import Fixture, FixtureState
 from scripts.installed_agent_acceptance.profiles import make_profile
 from scripts.installed_agent_acceptance.terminal import Screen, Terminal
@@ -57,6 +61,29 @@ def expected_rejection():
 
 
 class ConversationAcceptanceTest(unittest.TestCase):
+    def test_fixture_rejects_the_incomplete_healthcheck_payload_before_writing(self):
+        fixture = ConversationFixture.__new__(ConversationFixture)
+        fixture.case = CASES["healthcheck-lifecycle"]
+        fixture.resources = {}
+        fixture.mutations = set()
+        fixture.pending_readbacks = set()
+        fixture.facts = {"receipt": "synthetic-uid"}
+        key = ("context-a", "/api/config/namespaces/default/healthchecks")
+        payload = {
+            "metadata": {"name": "acceptance-http", "namespace": "default"},
+            "spec": {
+                "http_health_check": {"path": "/ready"},
+                "interval": 17,
+                "timeout": 3,
+            },
+        }
+        status, _ = fixture.save_resource(
+            key, ("default", "healthchecks", None), payload
+        )
+        assert status == 400
+        assert not fixture.resources
+        assert not fixture.mutations
+
     def test_all_workflow_families_have_independent_cases_and_a_representative(self):
         families = Counter(case.family for case in CASES.values())
         assert len(families) == 8
