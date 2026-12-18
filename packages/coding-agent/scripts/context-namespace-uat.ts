@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -68,8 +67,15 @@ async function waitFor<T>(
 	throw new Error(`Timed out waiting for ${label}`);
 }
 
-function terminalSession(profile: Profile, flags: string[]) {
-	const args = executable ? [executable, ...profile.args.slice(2), ...flags] : [...profile.args, ...flags];
+function terminalSession(profile: Profile, flags: string[], resume?: string[]) {
+	const args = executable ? [executable] : profile.args.slice(0, 2);
+	const common = profile.args.slice(2);
+	if (resume) {
+		args.push("resume", ...resume);
+		const sessionDir = common.indexOf("--session-dir");
+		common.splice(sessionDir, 2);
+	}
+	args.push(...common, ...flags);
 	const command = ["env", "-i", ...Object.entries(profile.env).map(([k, v]) => `${k}=${v}`), ...args]
 		.map(quote)
 		.join(" ");
@@ -105,7 +111,7 @@ function terminalSession(profile: Profile, flags: string[]) {
 			return match(screen());
 		}, label);
 	const send = (...keys: string[]) => {
-		for (const key of keys) pty.write(key);
+		for (const key of keys) pty.write(key === esc ? "\x1b[27u" : key);
 	};
 	return {
 		screen,
@@ -392,7 +398,11 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 		app.send(esc);
 		await app.wait("Search all providers");
 		app.send(esc);
-		await app.wait("clear model search", view => !view.includes("> west"));
+		await app.wait("clear model search", view => {
+			const lines = view.split("\n");
+			const search = lines.findIndex(line => line.includes("Search all providers"));
+			return search >= 0 && !lines[search + 1]?.includes("> west");
+		});
 		app.send(esc);
 		await app.wait("closed model", view => !view.includes("Search all providers"));
 
@@ -413,12 +423,17 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 			fixture.modelRequests.filter(request => request.method === "POST"),
 			[{ method: "POST", path: "/v1/chat/completions", model: "west-text" }],
 		);
-		await app.wait("journaled west-text", () =>
-			[...new Bun.Glob("sessions/**/*.jsonl").scanSync({ cwd: profile.root })].some(path => {
-				const content = readFileSync(join(profile.root, path), "utf8");
-				return content.includes('"model":"interaction-audit/west-text"') && content.includes("AUDIT_ROUTE_OK");
-			}),
-		);
+		await waitFor(async () => {
+			for (const { file } of await journals(profile.root)) {
+				const content = await readFile(join(profile.root, file), "utf8");
+				if (content.includes('"model":"interaction-audit/west-text"') && content.includes("AUDIT_ROUTE_OK"))
+					return true;
+			}
+			return false;
+		}, "journaled west-text");
+	} catch (cause) {
+		steps.push({ failure: cause instanceof Error ? cause.message : String(cause), observed: await observe() });
+		throw cause;
 	} finally {
 		await app.close();
 		await Bun.write(
@@ -807,15 +822,43 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			},
 		],
 		[
-			"startup recall restores alpha journal after process restart",
+			"bare launch starts a new journal while CLI resume and tenant switches reopen saved journals",
 			async () => {
-				const before = await journal("alpha", "default");
+				await selectNamespace("west");
+				const old = await journal("alpha", "west");
 				const after = requests.length;
 				await replay();
 				await app.wait("alpha:default");
 				await list("alpha", "alpha-only");
+				await selectNamespace("east");
+				const fresh = await journal("alpha", "east");
+				assert.notEqual(fresh.header.id, old.header.id);
+				assert.equal((await journal("alpha", "west")).header.id, old.header.id);
 				assert(routeRequests(after, "alpha").length >= 2);
-				assert.equal((await journal("alpha", "default")).header.id, before.header.id);
+
+				await app.close();
+				app = terminalSession(profile, [], []);
+				await app.wait("Resume a previous session");
+				app.send(old.header.id);
+				await app.wait(`Search: ${old.header.id}`);
+				app.send(enter);
+				await app.wait("alpha:west");
+				await selectNamespace("west-internal");
+				assert.equal((await journal("alpha", "west-internal")).header.id, old.header.id);
+
+				await switchTenant("bravo", "bravo", "bravo-only");
+				await switchTenant("alpha", "alpha", "west-internal");
+				await selectNamespace("default");
+				assert.equal((await journal("alpha", "default")).header.id, old.header.id);
+
+				await app.close();
+				app = terminalSession(profile, [], [join(profile.root, fresh.file)]);
+				await app.wait("alpha:east");
+				await selectNamespace("app-common");
+				assert.equal((await journal("alpha", "app-common")).header.id, fresh.header.id);
+				await switchTenant("bravo", "bravo", "bravo-only");
+				await switchTenant("alpha", "alpha", "app-common");
+				await selectNamespace("default");
 			},
 		],
 		[
@@ -984,7 +1027,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				);
 				const after = requests.length;
 				await replay("--context", profileIds.delegated, "--provider", "anthropic", "--model", "claude-sonnet-4-5");
-				await app.wait(":operating-only");
+				await app.wait("127:default");
 				assert.equal(
 					requests.slice(after).some(request => request.route !== "operating"),
 					false,

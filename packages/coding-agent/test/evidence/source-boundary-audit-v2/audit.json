@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "testCoverageVerified": false,
   "revision": "861bda6342152ebda878904d16912dc6c5ae90bb",
-  "fingerprint": "aad332f752667b342c2ec4691a6af34a6d89c58326782c5857a6d6884f5a1c26",
+  "fingerprint": "b595f92c1f9f83ca1344e00f7258221154e57ac7cc9fa049d3ca12d814b57dce",
   "counts": {
     "total": 271,
     "components": 115,
@@ -11241,7 +11241,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "sessions",
-      "sha256": "6e63c136bec34e013bc212d716978528770860f63f2be439189ff2ac5da71d8c",
+      "sha256": "eb3ef991ef7278eb57f1d42b716bdc4c5a36ab1ab721d5ce1475486287a0f5d2",
       "exports": [
         "AssistantCheckpointEntry",
         "AutomaticTitleState",

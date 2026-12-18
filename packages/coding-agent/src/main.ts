@@ -783,39 +783,50 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 			}
 			initializeWithSettings(settings);
 
+			const tenantResume = startupResume?.kind === "resume" ? startupResume.tenant : undefined;
 			if (
-				isInteractiveTerminal(bootstrapArgs) &&
-				!startupResume &&
-				!bootstrapArgs.continue &&
-				!bootstrapArgs.fork &&
-				!bootstrapArgs.noSession
+				tenantResume ||
+				(isInteractiveTerminal(bootstrapArgs) &&
+					!startupResume &&
+					!bootstrapArgs.continue &&
+					!bootstrapArgs.fork &&
+					!bootstrapArgs.noSession)
 			) {
 				const agentDir = settings.getAgentDir();
 				const remembered = latestTenantSelection(cwd, agentDir);
 				const explicit = bootstrapArgs.context;
-				if (explicit || remembered !== undefined) {
+				if (tenantResume || explicit || remembered !== undefined) {
 					const service = ContextService.init(getXCSHConfigDir());
 					const profile = explicit ? service.selectProfile(explicit) : undefined;
-					const selected = profile
+					if (tenantResume && profile && tenantResume.target.name !== profile.name)
+						throw new CliUsageError("The selected tenant session belongs to a different saved profile.");
+					const recalled = profile
 						? { target: { name: profile.name }, origin: profile.apiUrl, scope: { kind: "operating" as const } }
 						: remembered;
+					const selected =
+						tenantResume ??
+						(recalled && {
+							target: recalled.target,
+							scope: recalled.scope,
+							expectedOrigin: recalled.origin,
+							resume: settings.get("autoResume") && bootstrapArgs.sessionDir === undefined,
+						});
 					let staged: Awaited<ReturnType<typeof prepareTenantSession>> | undefined;
 					try {
 						if (!selected) throw new Error("Saved profile selection is invalid.");
 						staged = await prepareTenantSession({
 							...selected,
-							expectedOrigin: selected.origin,
 							service,
 							project: cwd,
 							agentDir,
 						});
 						staged.commit();
 						startupTenantSession = staged.sessionManager;
-						if (explicit) startupTenantSelection = staged.selection;
+						if (explicit || tenantResume) startupTenantSelection = staged.selection;
 						return new Map();
 					} catch (error) {
 						await staged?.sessionManager.close();
-						if (explicit) throw error;
+						if (explicit || tenantResume) throw error;
 						service.clearRestoredContext(true);
 						startupTenantUnavailable = true;
 					}

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { getSessionsDir, isContextId, normalizePathForComparison } from "@f5-sales-demo/pi-utils";
-import { SessionManager } from "../session/session-manager";
+import { type SessionInfo, SessionManager } from "../session/session-manager";
 import { savedContextOrigin } from "./saved-context-schema";
 import type { XcTenantScope } from "./tenant-session-binding";
 import { prepareTenantWorkspace } from "./tenant-workspace";
@@ -14,6 +14,7 @@ export interface TenantContextSelection {
 	readonly scope: XcTenantScope;
 	readonly resume?: boolean;
 	readonly sessionFile?: string;
+	readonly expectedSession?: Pick<SessionInfo, "id" | "fileIdentity">;
 	readonly expectedOrigin?: string;
 }
 
@@ -97,7 +98,7 @@ export async function prepareTenantSession(options: PrepareTenantSessionOptions)
 	const sessionManager = await SessionManager.forTenantWorkspace(workspace, options.sessionFile ? false : resume);
 	if (options.sessionFile) {
 		try {
-			await sessionManager.setSessionFile(options.sessionFile);
+			await sessionManager.setSessionFile(options.sessionFile, options.expectedSession);
 		} catch (error) {
 			await sessionManager.close();
 			throw error;

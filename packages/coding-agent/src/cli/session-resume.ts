@@ -1,8 +1,16 @@
 import * as os from "node:os";
 import * as path from "node:path";
-import { normalizePathForComparison } from "@f5-sales-demo/pi-utils";
+import { isContextId, normalizePathForComparison } from "@f5-sales-demo/pi-utils";
 import { CliUsageError } from "@f5-sales-demo/pi-utils/cli";
-import { resolveResumableSession, type SessionInfo, SessionManager } from "../session/session-manager";
+import type { TenantContextSelection } from "../services/tenant-session";
+import { isDelegatedTenant } from "../services/xcsh-delegated-access";
+import {
+	loadEntriesFromFile,
+	resolveResumableSession,
+	type SessionInfo,
+	SessionManager,
+} from "../session/session-manager";
+import { FileSessionStorage } from "../session/session-storage";
 import type { Args } from "./args";
 import { chooseResumeDirectory, selectSession } from "./session-picker";
 
@@ -13,17 +21,78 @@ export type StartupResume =
 			cwd: string;
 			sessionDir?: string;
 			open: () => Promise<SessionManager>;
+			tenant?: TenantContextSelection;
 	  };
+
+async function tenantResume(file: string, expected?: Pick<SessionInfo, "id" | "fileIdentity">) {
+	const storage = new FileSessionStorage();
+	if (!storage.existsSync(file)) return undefined;
+	const { fileIdentity } = storage.statSync(file);
+	const [header, ...entries] = await loadEntriesFromFile(file, storage);
+	if (header?.type !== "session" || !header.tenantWorkspace) return undefined;
+	if (
+		(expected && (header.id !== expected.id || fileIdentity !== expected.fileIdentity)) ||
+		storage.statSync(file).fileIdentity !== fileIdentity
+	) {
+		throw new CliUsageError("The selected tenant session changed. Select it again.");
+	}
+	const binding = header.contextBinding;
+	if (
+		!binding ||
+		!isContextId(binding.profileId) ||
+		typeof binding.projectRoot !== "string" ||
+		!path.isAbsolute(binding.projectRoot) ||
+		typeof binding.origin !== "string"
+	) {
+		throw new CliUsageError("The saved tenant session has an invalid profile binding.");
+	}
+	const routeName = entries.findLast(entry => entry.type === "context_change")?.managedRoute;
+	const managed = {
+		kind: "managed" as const,
+		routeName,
+		tenantId: binding.tenant?.kind === "managed" ? binding.tenant.tenantId : undefined,
+	};
+	const scope =
+		binding.tenant?.kind === "operating"
+			? { kind: "operating" as const }
+			: isDelegatedTenant(managed)
+				? { ...managed, kind: "managed" as const }
+				: undefined;
+	if (!scope) throw new CliUsageError("The saved tenant session has no verified route.");
+	return {
+		project: binding.projectRoot,
+		selection: {
+			target: { name: binding.profileId },
+			scope,
+			expectedOrigin: binding.origin,
+			sessionFile: file,
+			expectedSession: { id: header.id, fileIdentity },
+		} satisfies TenantContextSelection,
+	};
+}
 
 export async function prepareSessionResume(args: Args, cwd: string): Promise<StartupResume> {
 	const sessionDir = args.sessionDir ? path.resolve(cwd, args.sessionDir) : undefined;
 	const hasTerminal = Boolean(process.stdin.isTTY && process.stdout.isTTY);
-	const explicitPath = (filePath: string): StartupResume => ({
-		kind: "resume",
-		cwd,
-		sessionDir,
-		open: () => SessionManager.open(filePath, sessionDir, undefined, args.cwd === undefined ? undefined : cwd),
-	});
+	const selectTenant = async (filePath: string, expected?: SessionInfo) => {
+		const saved = await tenantResume(filePath, expected);
+		if (!saved) return undefined;
+		if (args.cwd !== undefined && normalizePathForComparison(cwd) !== normalizePathForComparison(saved.project))
+			throw new CliUsageError(
+				"A tenant session must resume in its saved project. Remove --cd or select that project.",
+			);
+		return saved;
+	};
+	const explicitPath = async (filePath: string): Promise<StartupResume> => {
+		const saved = await selectTenant(filePath);
+		return {
+			kind: "resume",
+			cwd: saved?.project ?? cwd,
+			sessionDir,
+			tenant: saved?.selection,
+			open: () => SessionManager.open(filePath, sessionDir, undefined, args.cwd === undefined ? undefined : cwd),
+		};
+	};
 	let target: SessionInfo | undefined;
 	if (typeof args.resume === "string") {
 		const name = args.resume;
@@ -58,8 +127,10 @@ export async function prepareSessionResume(args: Args, cwd: string): Promise<Sta
 	if (!target) {
 		return { kind: "fresh", cwd, sessionDir, open: async () => SessionManager.create(cwd, sessionDir) };
 	}
-	let runtimeCwd = cwd;
+	const saved = await selectTenant(target.path, target);
+	let runtimeCwd = saved?.project ?? cwd;
 	if (
+		!saved &&
 		args.cwd === undefined &&
 		target.cwd &&
 		normalizePathForComparison(target.cwd) !== normalizePathForComparison(cwd)
@@ -76,6 +147,7 @@ export async function prepareSessionResume(args: Args, cwd: string): Promise<Sta
 		kind: "resume",
 		cwd: runtimeCwd,
 		sessionDir,
+		tenant: saved?.selection,
 		open: () => SessionManager.openExisting(selected, runtimeCwd, sessionDir),
 	};
 }
