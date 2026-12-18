@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { getSessionsDir, isContextId, normalizePathForComparison } from "@f5-sales-demo/pi-utils";
 import { SessionManager } from "../session/session-manager";
+import { savedContextOrigin } from "./saved-context-schema";
 import type { XcTenantScope } from "./tenant-session-binding";
 import { prepareTenantWorkspace } from "./tenant-workspace";
 import type { ContextService, ContextTarget } from "./xcsh-context";
@@ -13,6 +14,7 @@ export interface TenantContextSelection {
 	readonly scope: XcTenantScope;
 	readonly resume?: boolean;
 	readonly sessionFile?: string;
+	readonly expectedOrigin?: string;
 }
 
 function recentFile(project: string, agentDir: string): string {
@@ -20,30 +22,45 @@ function recentFile(project: string, agentDir: string): string {
 	return path.join(getSessionsDir(agentDir), ".tenant-workspaces", `project-${projectId}.json`);
 }
 
-function isTenantSelection(value: unknown): value is Pick<TenantContextSelection, "target" | "scope"> {
+export type RecentTenantSelection = Pick<TenantContextSelection, "target" | "scope"> & { origin: string };
+
+function isTenantSelection(value: unknown): value is RecentTenantSelection {
 	if (!value || typeof value !== "object") return false;
-	const { target, scope } = value as Partial<TenantContextSelection>;
+	const { target, scope, origin } = value as Partial<RecentTenantSelection>;
 	return (
 		isContextId(target?.name) &&
-		(target?.source === "global" || target?.source === "local") &&
+		typeof origin === "string" &&
+		savedContextOrigin(origin) === origin &&
 		(scope?.kind === "operating" || (scope?.kind === "managed" && isDelegatedTenant(scope)))
 	);
 }
 
-export function recentTenantSelections(project: string, agentDir: string): TenantContextSelection[] {
+function readRecentSelections(project: string, agentDir: string): unknown[] | null | undefined {
 	try {
 		const records: unknown = JSON.parse(fs.readFileSync(recentFile(project, agentDir), "utf8"));
-		return Array.isArray(records) ? records.filter(isTenantSelection) : [];
-	} catch {
-		return [];
+		return Array.isArray(records) ? records : null;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "ENOENT" ? undefined : null;
 	}
 }
 
-export function rememberTenantSelection(project: string, agentDir: string, selection: TenantContextSelection): void {
-	const { target, scope } = selection;
+/** An invalid newest entry requires a selection even when older entries remain valid. */
+export function latestTenantSelection(project: string, agentDir: string): RecentTenantSelection | null | undefined {
+	const records = readRecentSelections(project, agentDir);
+	if (!records) return records;
+	if (!records.length) return undefined;
+	return isTenantSelection(records[0]) ? records[0] : null;
+}
+
+export function recentTenantSelections(project: string, agentDir: string): RecentTenantSelection[] {
+	return readRecentSelections(project, agentDir)?.filter(isTenantSelection) ?? [];
+}
+
+export function rememberTenantSelection(project: string, agentDir: string, selection: RecentTenantSelection): void {
+	const { target, scope, origin } = selection;
 	const file = recentFile(project, agentDir);
 	const records = recentTenantSelections(project, agentDir).filter(record => {
-		if (record.target.name !== target.name || record.target.source !== target.source) return true;
+		if (record.target.name !== target.name) return true;
 		if (record.scope.kind === "managed") {
 			return scope.kind !== "managed" || record.scope.tenantId !== scope.tenantId;
 		}
@@ -52,7 +69,10 @@ export function rememberTenantSelection(project: string, agentDir: string, selec
 	fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
 	const temporary = `${file}-${randomUUID()}.tmp`;
 	try {
-		fs.writeFileSync(temporary, JSON.stringify([{ target, scope }, ...records]), { mode: 0o600, flag: "wx" });
+		fs.writeFileSync(temporary, JSON.stringify([{ target: { name: target.name }, scope, origin }, ...records]), {
+			mode: 0o600,
+			flag: "wx",
+		});
 		fs.renameSync(temporary, file);
 	} finally {
 		fs.rmSync(temporary, { force: true });
@@ -68,7 +88,7 @@ interface PrepareTenantSessionOptions extends TenantContextSelection {
 /** Stage tenant verification and journal loading while the current session remains active. */
 export async function prepareTenantSession(options: PrepareTenantSessionOptions) {
 	const { service, target, scope, project, agentDir, resume } = options;
-	const prepared = await service.prepareTenantContext(target, scope, project);
+	const prepared = await service.prepareTenantContext(target, scope, project, options.expectedOrigin);
 	const workspace = prepareTenantWorkspace(prepared.binding, {
 		agentDir,
 		delegated: prepared.delegated,
@@ -84,6 +104,7 @@ export async function prepareTenantSession(options: PrepareTenantSessionOptions)
 		}
 	}
 	return {
+		selection: { target, scope, origin: prepared.binding.origin },
 		sessionManager,
 		commit: () =>
 			prepared.commit({ namespace: sessionManager.buildSessionContext().activeContextNamespace, restore: true }),

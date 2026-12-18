@@ -47,6 +47,58 @@ describe("createAgentSession context tracking", () => {
 		ContextService.init(configDir);
 	});
 
+	it("keeps different explicitly selected profiles and namespaces in concurrent embedded sessions", async () => {
+		const xdg = path.dirname(configDir);
+		const inheritedXdg = process.env.XDG_CONFIG_HOME;
+		process.env.XDG_CONFIG_HOME = xdg;
+		const store = ContextService.forSettings(Settings.isolated(), path.join(xdg, "xcsh"));
+		const fetch = spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ items: [] }));
+		const sessions: Awaited<ReturnType<typeof createAgentSession>>["session"][] = [];
+		try {
+			await Promise.all(
+				["one", "two"].map(name =>
+					saveContextFixture(store, {
+						name,
+						apiUrl: `https://${name}.example.invalid`,
+						apiToken: `synthetic-${name}`,
+						defaultNamespace: "default",
+					}),
+				),
+			);
+			await Promise.all(
+				["one", "two"].map(async name => {
+					const { session } = await createAgentSession({
+						cwd,
+						agentDir,
+						settings: Settings.isolated(),
+						contextName: name,
+						disableExtensionDiscovery: true,
+						enableLsp: false,
+						sessionManager: SessionManager.inMemory(cwd),
+					});
+					sessions.push(session);
+					session.contextService!.setNamespace(`ns-${name}`);
+				}),
+			);
+			for (const session of sessions) {
+				const status = session.contextService!.getStatus();
+				const tenant = status.activeContextTenant;
+				expect(tenant === "one" || tenant === "two").toBe(true);
+				expect(status.activeContextNamespace).toBe(`ns-${tenant}`);
+				expect(session.settings.get("bash.environment")).toMatchObject({
+					XCSH_API_TOKEN: `synthetic-${tenant}`,
+					XCSH_NAMESPACE: `ns-${tenant}`,
+				});
+			}
+			expect(ContextService.instance.getStatus().activeContextName).toBeNull();
+		} finally {
+			await Promise.all(sessions.map(session => session.dispose()));
+			fetch.mockRestore();
+			if (inheritedXdg === undefined) delete process.env.XDG_CONFIG_HOME;
+			else process.env.XDG_CONFIG_HOME = inheritedXdg;
+		}
+	});
+
 	it("namespace-only notices preserve cached authentication without starting validation", async () => {
 		await saveContextFixture(ContextService.instance, {
 			name: "fixture-a",
@@ -66,11 +118,12 @@ describe("createAgentSession context tracking", () => {
 		);
 		let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
 		try {
-			await ContextService.instance.activate({ name: fixtureContextId("fixture-a"), source: "global" });
+			await ContextService.instance.activate({ name: fixtureContextId("fixture-a") });
 			({ session } = await createAgentSession({
 				cwd,
 				agentDir,
 				settings,
+				contextService: ContextService.instance,
 				disableExtensionDiscovery: true,
 				skills: [],
 				contextFiles: [],
@@ -121,6 +174,7 @@ describe("createAgentSession context tracking", () => {
 			await saveContextFixture(service, { ...profile, name: "operating" });
 			await saveContextFixture(service, {
 				...profile,
+				apiToken: "synthetic-managed-token",
 				name: "managed",
 				delegatedAccess: true,
 			});
@@ -128,12 +182,13 @@ describe("createAgentSession context tracking", () => {
 				cwd,
 				agentDir,
 				settings,
+				contextService: ContextService.instance,
 				disableExtensionDiscovery: true,
 				enableLsp: false,
 				toolNames: ["xcsh_context", "xcsh_api"],
 			}));
 			await service.activate(
-				{ name: fixtureContextId("managed"), source: "global" },
+				{ name: fixtureContextId("managed") },
 				{ scope: { kind: "managed", routeName: route, tenantId } },
 				cwd,
 			);
@@ -186,11 +241,12 @@ describe("createAgentSession context tracking", () => {
 				cwd,
 				agentDir,
 				settings,
+				contextService: ContextService.instance,
 				disableExtensionDiscovery: true,
 				enableLsp: false,
 				toolNames: ["xcsh_api"],
 			}));
-			await service.activate({ name: fixtureContextId("fixture-account"), source: "global" });
+			await service.activate({ name: fixtureContextId("fixture-account") });
 			service.setNamespace(namespace);
 			const tool = session.getToolByName("xcsh_api");
 			expect(tool).toBeDefined();
@@ -242,12 +298,13 @@ describe("createAgentSession context tracking", () => {
 			apiToken: "tok",
 			defaultNamespace: "production",
 		});
-		await ContextService.instance.activate({ name: fixtureContextId("prod"), source: "global" });
+		await ContextService.instance.activate({ name: fixtureContextId("prod") });
 
 		const { session } = await createAgentSession({
 			cwd,
 			agentDir,
 			settings,
+			contextService: ContextService.instance,
 			disableExtensionDiscovery: true,
 			skills: [],
 			contextFiles: [],
@@ -280,6 +337,7 @@ describe("createAgentSession context tracking", () => {
 			cwd,
 			agentDir,
 			settings,
+			contextService: ContextService.instance,
 			disableExtensionDiscovery: true,
 			skills: [],
 			contextFiles: [],
@@ -310,12 +368,13 @@ describe("createAgentSession context tracking", () => {
 			apiToken: "tok2",
 			defaultNamespace: "staging",
 		});
-		await ContextService.instance.activate({ name: fixtureContextId("prod"), source: "global" });
+		await ContextService.instance.activate({ name: fixtureContextId("prod") });
 
 		const { session } = await createAgentSession({
 			cwd,
 			agentDir,
 			settings,
+			contextService: ContextService.instance,
 			disableExtensionDiscovery: true,
 			skills: [],
 			contextFiles: [],
@@ -327,7 +386,7 @@ describe("createAgentSession context tracking", () => {
 		try {
 			const entriesBefore = session.sessionManager.getEntries().length;
 
-			await ContextService.instance.activate({ name: fixtureContextId("staging"), source: "global" });
+			await ContextService.instance.activate({ name: fixtureContextId("staging") });
 
 			const entriesAfter = session.sessionManager.getEntries();
 			const added = entriesAfter.slice(entriesBefore);
@@ -379,6 +438,7 @@ describe("createAgentSession context tracking", () => {
 			cwd,
 			agentDir,
 			settings,
+			contextService: ContextService.instance,
 			disableExtensionDiscovery: true,
 			skills: [],
 			contextFiles: [],
@@ -390,7 +450,7 @@ describe("createAgentSession context tracking", () => {
 		try {
 			const entriesBefore = session.sessionManager.getEntries().length;
 
-			await ContextService.instance.activate({ name: fixtureContextId("prod"), source: "global" });
+			await ContextService.instance.activate({ name: fixtureContextId("prod") });
 
 			const entriesAfter = session.sessionManager.getEntries();
 			const added = entriesAfter.slice(entriesBefore);
@@ -430,12 +490,13 @@ describe("createAgentSession context tracking", () => {
 			apiToken: "tok",
 			defaultNamespace: "production",
 		});
-		await ContextService.instance.activate({ name: fixtureContextId("prod"), source: "global" });
+		await ContextService.instance.activate({ name: fixtureContextId("prod") });
 
 		const { session } = await createAgentSession({
 			cwd,
 			agentDir,
 			settings,
+			contextService: ContextService.instance,
 			disableExtensionDiscovery: true,
 			skills: [],
 			contextFiles: [],
@@ -448,7 +509,7 @@ describe("createAgentSession context tracking", () => {
 			const entriesBefore = session.sessionManager.getEntries().length;
 
 			// Re-activate the same context. Listener fires, but name hasn't changed.
-			await ContextService.instance.activate({ name: fixtureContextId("prod"), source: "global" });
+			await ContextService.instance.activate({ name: fixtureContextId("prod") });
 
 			const added = session.sessionManager.getEntries().slice(entriesBefore);
 			const contextChanges = added.filter(e => e.type === "context_change");
@@ -480,12 +541,13 @@ describe("createAgentSession context tracking", () => {
 			apiToken: "tok2",
 			defaultNamespace: "staging",
 		});
-		await ContextService.instance.activate({ name: fixtureContextId("prod"), source: "global" });
+		await ContextService.instance.activate({ name: fixtureContextId("prod") });
 
 		const { session } = await createAgentSession({
 			cwd,
 			agentDir,
 			settings,
+			contextService: ContextService.instance,
 			disableExtensionDiscovery: true,
 			skills: [],
 			contextFiles: [],
@@ -497,7 +559,7 @@ describe("createAgentSession context tracking", () => {
 		try {
 			const messagesBefore = session.state.messages.length;
 
-			await ContextService.instance.activate({ name: fixtureContextId("staging"), source: "global" });
+			await ContextService.instance.activate({ name: fixtureContextId("staging") });
 
 			// Give the fire-and-forget sendCustomMessage promise a microtask to run.
 			await Promise.resolve();
@@ -536,13 +598,14 @@ describe("createAgentSession context tracking", () => {
 			apiToken: "tok2",
 			defaultNamespace: "staging",
 		});
-		await ContextService.instance.activate({ name: fixtureContextId("prod"), source: "global" });
+		await ContextService.instance.activate({ name: fixtureContextId("prod") });
 
 		// Create and immediately dispose session A — capture sessionManager ref for later inspection.
 		const { session: sessionA } = await createAgentSession({
 			cwd,
 			agentDir,
 			settings,
+			contextService: ContextService.instance,
 			disableExtensionDiscovery: true,
 			skills: [],
 			contextFiles: [],
@@ -556,14 +619,14 @@ describe("createAgentSession context tracking", () => {
 
 		// Activate another context. If the listener still leaked, it would fire and append entries
 		// to sessionAManager's in-memory #fileEntries.
-		await ContextService.instance.activate({ name: fixtureContextId("staging"), source: "global" });
+		await ContextService.instance.activate({ name: fixtureContextId("staging") });
 		await Promise.resolve();
 
 		// sessionAManager should be untouched since its listener was unregistered on dispose.
 		expect(sessionAManager.getEntries()).toHaveLength(sessionAEntryCountAtDispose);
 	});
 
-	it("bootstrap: fresh session with exactly one context auto-binds it (not pre-activated)", async () => {
+	it("bootstrap: fresh session with a sole profile stays unbound without an explicit choice or default", async () => {
 		await saveContextFixture(ContextService.instance, {
 			name: "solo",
 			apiUrl: "https://solo-corp.console.ves.volterra.io/api",
@@ -575,6 +638,7 @@ describe("createAgentSession context tracking", () => {
 			cwd,
 			agentDir,
 			settings,
+			contextService: ContextService.instance,
 			disableExtensionDiscovery: true,
 			skills: [],
 			contextFiles: [],
@@ -583,7 +647,7 @@ describe("createAgentSession context tracking", () => {
 			enableLsp: false,
 		});
 		try {
-			expect(ContextService.instance.getStatus().activeContextName).toBe(fixtureContextId("solo"));
+			expect(ContextService.instance.getStatus().activeContextName).toBeNull();
 		} finally {
 			await session.dispose();
 		}
@@ -601,6 +665,7 @@ describe("createAgentSession context tracking", () => {
 			cwd,
 			agentDir,
 			settings,
+			contextService: ContextService.instance,
 			disableExtensionDiscovery: true,
 			skills: [],
 			contextFiles: [],
@@ -626,7 +691,7 @@ describe("createAgentSession context tracking", () => {
 				defaultNamespace: "default",
 			});
 		const sm = SessionManager.create(cwd, SessionManager.getDefaultSessionDir(cwd, agentDir));
-		sm.appendContextChange(fixtureContextId("beta"), "beta", "selected", "global", undefined, {
+		sm.appendContextChange(fixtureContextId("beta"), "beta", "selected", undefined, {
 			owner: createTenantSessionBinding(cwd, fixtureContextId("beta"), "https://beta.console.ves.volterra.io", {
 				kind: "operating",
 			}),
@@ -635,6 +700,7 @@ describe("createAgentSession context tracking", () => {
 			cwd,
 			agentDir,
 			settings,
+			contextService: ContextService.instance,
 			sessionManager: sm,
 			disableExtensionDiscovery: true,
 			skills: [],
@@ -663,12 +729,13 @@ describe("createAgentSession context tracking", () => {
 			apiToken: "tok",
 			defaultNamespace: "production",
 		});
-		await ContextService.instance.activate({ name: fixtureContextId("prod"), source: "global" });
+		await ContextService.instance.activate({ name: fixtureContextId("prod") });
 
 		const { session } = await createAgentSession({
 			cwd,
 			agentDir,
 			settings,
+			contextService: ContextService.instance,
 			disableExtensionDiscovery: true,
 			skills: [],
 			contextFiles: [],
@@ -721,6 +788,7 @@ describe("createAgentSession context tracking", () => {
 				cwd,
 				agentDir,
 				settings,
+				contextService: ContextService.instance,
 				disableExtensionDiscovery: true,
 				skills: [],
 				contextFiles: [],
@@ -753,6 +821,7 @@ describe("createAgentSession context tracking", () => {
 			cwd,
 			agentDir,
 			settings,
+			contextService: ContextService.instance,
 			sessionManager,
 			contextName: "staging",
 			sessionTenant: "prod|production",
@@ -776,6 +845,7 @@ describe("createAgentSession context tracking", () => {
 				cwd,
 				agentDir,
 				settings,
+				contextService: ContextService.instance,
 				contextName: "missing",
 				disableExtensionDiscovery: true,
 				skills: [],
@@ -784,7 +854,7 @@ describe("createAgentSession context tracking", () => {
 				slashCommands: [],
 				enableLsp: false,
 			}),
-		).rejects.toThrow("Context 'missing' not found");
+		).rejects.toThrow("Context not found");
 	});
 
 	it("bootstrap: XCSH_SESSION_TENANT with no matching context → contextless (unbound)", async () => {
@@ -800,6 +870,7 @@ describe("createAgentSession context tracking", () => {
 				cwd,
 				agentDir,
 				settings,
+				contextService: ContextService.instance,
 				disableExtensionDiscovery: true,
 				skills: [],
 				contextFiles: [],

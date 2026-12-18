@@ -4,7 +4,12 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { registerLocales, Snowflake } from "@f5-sales-demo/pi-utils";
 import { locales } from "../src/locales/index";
-import { fixtureContextId, savedContextFixture, writeContextFixture as writeContext } from "./context-fixture";
+import {
+	fixtureContextId,
+	savedContextFixture,
+	writeContextFixture as writeContext,
+	writeDefaultContextFixture,
+} from "./context-fixture";
 
 registerLocales(locales);
 
@@ -13,7 +18,6 @@ import {
 	ContextService,
 	CURRENT_SCHEMA_VERSION,
 	contextProfileScope as contextScope,
-	type XCSHContext,
 } from "../src/services/xcsh-context";
 import { handleContextCommand } from "../src/services/xcsh-context-command";
 import { formatAuthIndicator, formatExpiration, formatRelativeTime, renderXCSHTable } from "../src/services/xcsh-table";
@@ -142,7 +146,7 @@ describe("renderXCSHTable", () => {
 });
 
 function writeActiveContext(configDir: string, name: string): void {
-	fs.writeFileSync(path.join(configDir, "active_context"), name.includes("/") ? name : fixtureContextId(name));
+	writeDefaultContextFixture(configDir, name.includes("/") ? name : fixtureContextId(name));
 }
 
 /** Minimal mock of InteractiveModeContext for slash command testing */
@@ -223,7 +227,7 @@ describe("/context slash command handler", () => {
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 		service.setNamespace("session-only");
 
 		const ctx = createMockCtx();
@@ -257,7 +261,7 @@ describe("/context slash command handler", () => {
 		process.env.XCSH_API_URL = "https://example-corp.console.ves.volterra.io";
 		process.env.XCSH_API_TOKEN = "FAKE-TOKEN";
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: "list", text: "/context list" }, ctx);
@@ -273,7 +277,7 @@ describe("/context slash command handler", () => {
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 
 		const ctx = createMockCtx();
 		await handleContextCommand(
@@ -303,14 +307,14 @@ describe("/context slash command handler", () => {
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 		const service = ContextService.init(xcshConfigDir);
-		const loaded = await service.loadActive();
+		const loaded = await service.activateSavedSelection();
 		expect(loaded).not.toBeNull(); // Ensure context actually loaded
 
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: "show", text: "/context show" }, ctx);
 
 		expect(ctx.messages[0].type).toBe("status");
-		expect(ctx.messages[0].text).toContain(`...${TEST_CONTEXT.apiToken.slice(-4)}`);
+		expect(ctx.messages[0].text).toContain("••••");
 		// Full token must NEVER appear in output
 		expect(ctx.messages[0].text).not.toContain(TEST_CONTEXT.apiToken);
 	});
@@ -320,7 +324,7 @@ describe("/context slash command handler", () => {
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: "status", text: "/context status" }, ctx);
@@ -348,7 +352,7 @@ describe("/context slash command handler", () => {
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: "", text: "/context" }, ctx);
@@ -359,7 +363,7 @@ describe("/context slash command handler", () => {
 		expect(plain).toContain(contextScope(TEST_CONTEXT));
 	});
 
-	it("/context activate unknown shows a create suggestion", async () => {
+	it("/context activate unknown points to the saved profile list", async () => {
 		ContextService.init(xcshConfigDir);
 
 		const ctx = createMockCtx();
@@ -367,7 +371,7 @@ describe("/context slash command handler", () => {
 
 		expect(ctx.messages[0].type).toBe("error");
 		expect(ctx.messages[0].text).toContain("not found");
-		expect(ctx.messages[0].text).toContain("/context create");
+		expect(ctx.messages[0].text).toContain("/context list");
 	});
 
 	it("/context list reports an unavailable profile file", async () => {
@@ -395,8 +399,7 @@ describe("/context slash command handler", () => {
 
 		expect(ctx.messages[0].type).toBe("status");
 		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
-		expect(plain).toContain("Could not read global profile “future”.");
-		expect(plain).toContain("Invalid connection filename. Create a connection with /context.");
+		expect(plain).toContain('"future.json" · Invalid profile filename.');
 	});
 
 	describe("error message actionability", () => {
@@ -422,7 +425,7 @@ describe("/context slash command handler", () => {
 			const ctx = createMockCtx();
 			await handleContextCommand({ name: "context", args: "show ghost", text: "/context show ghost" }, ctx);
 			expect(ctx.messages[0].type).toBe("error");
-			expect(ctx.messages[0].text).toContain("ghost");
+			expect(ctx.messages[0].text).toContain("not found");
 			expect(ctx.messages[0].text).toContain("/context list");
 		});
 	});
@@ -447,7 +450,7 @@ describe("/context slash command handler", () => {
 			writeActiveContext(xcshConfigDir, "meta-test");
 
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 
 			const ctx = createMockCtx();
 			await handleContextCommand({ name: "context", args: "show", text: "/context show" }, ctx);
@@ -465,7 +468,7 @@ describe("/context slash command handler", () => {
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 
 			const ctx = createMockCtx();
 			await handleContextCommand({ name: "context", args: "show", text: "/context show" }, ctx);
@@ -487,7 +490,7 @@ describe("/context slash command handler", () => {
 			writeActiveContext(xcshConfigDir, "min-meta");
 
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 
 			const ctx = createMockCtx();
 			await handleContextCommand({ name: "context", args: "show", text: "/context show" }, ctx);
@@ -533,7 +536,7 @@ describe("/context slash command handler", () => {
 			expect(plain).toContain("validation only");
 			expect(plain).toContain("XCSH_API_URL");
 			expect(plain).toContain("XCSH_API_TOKEN");
-			expect(plain).toContain(`...${TEST_CONTEXT.apiToken.slice(-4)}`);
+			expect(plain).toContain("••••");
 		} finally {
 			globalThis.fetch = savedFetch;
 		}
@@ -560,21 +563,21 @@ describe("/context slash command handler", () => {
 	it("/context export emits a masked bundle by default", async () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: "export", text: "/context export" }, ctx);
 		expect(ctx.messages[0].type).toBe("status");
 		const parsed = JSON.parse(ctx.messages[0].text);
 		expect(parsed.version).toBe(2);
 		expect(parsed.tokensMasked).toBe(true);
-		expect(parsed.contexts[0].apiToken.startsWith("...")).toBe(true);
+		expect(parsed.contexts[0].apiToken).toBe("••••");
 	});
 
 	it("/context export <name> filters to one context", async () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		writeContext(xcshContextsDir, TEST_CONTEXT_2);
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: `export ${contextScope(TEST_CONTEXT)}`, text: "" }, ctx);
 		const parsed = JSON.parse(ctx.messages[0].text);
@@ -585,7 +588,7 @@ describe("/context slash command handler", () => {
 	it("/context export --include-token emits unmasked tokens", async () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: "export --include-token", text: "" }, ctx);
 		const parsed = JSON.parse(ctx.messages[0].text);
@@ -596,7 +599,7 @@ describe("/context slash command handler", () => {
 	it("/context export surfaces not-found errors", async () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: "export nonexistent", text: "" }, ctx);
 		expect(ctx.messages[0].type).toBe("error");
@@ -673,23 +676,23 @@ describe("/context slash command handler", () => {
 	it("/context import surfaces conflict error without --overwrite", async () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 		const inline = JSON.stringify({
 			version: 2,
 			exportedAt: "",
 			tokensMasked: false,
-			contexts: [savedContextFixture(TEST_CONTEXT)],
+			contexts: [savedContextFixture({ ...TEST_CONTEXT, apiToken: "replacement-key" })],
 		});
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: `import ${inline}`, text: "" }, ctx);
 		expect(ctx.messages[0].type).toBe("error");
-		expect(ctx.messages[0].text).toMatch(/conflict/i);
+		expect(ctx.messages[0].text).toMatch(/--overwrite/i);
 	});
 
 	it("/context import --overwrite replaces conflicting contexts", async () => {
 		writeContext(xcshContextsDir, { ...TEST_CONTEXT, apiToken: "old-fixture-key" });
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 		const inline = JSON.stringify({
 			version: 2,
 			exportedAt: "",
@@ -703,16 +706,11 @@ describe("/context slash command handler", () => {
 		expect(plain).toMatch(/overwrote/i);
 	});
 
-	it("/context import --overwrite refreshes TUI chrome when the active context is touched", async () => {
-		// Regression: importContexts re-activates the active context when an
-		// overwrite touches it, mutating #activeContext, bash.environment, and
-		// cached auth. Without invalidating statusLine + updateEditorTopBorder
-		// + ui.requestRender, the TUI's context chrome advertises the old
-		// tenant until an unrelated command triggers a refresh.
+	it("/context import --overwrite preserves the running session when a saved profile is replaced", async () => {
 		writeContext(xcshContextsDir, { ...TEST_CONTEXT, apiToken: "old-fixture-key" });
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 		const inline = JSON.stringify({
 			version: 2,
 			exportedAt: "",
@@ -722,9 +720,9 @@ describe("/context slash command handler", () => {
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: `import ${inline} --overwrite`, text: "" }, ctx);
 		expect(ctx.messages[0].type).toBe("status");
-		expect(ctx.calls.invalidate).toBeGreaterThanOrEqual(1);
-		expect(ctx.calls.updateEditorTopBorder).toBeGreaterThanOrEqual(1);
-		expect(ctx.calls.requestRender).toBeGreaterThanOrEqual(1);
+		expect(ctx.calls.invalidate).toBe(0);
+		expect(ctx.calls.updateEditorTopBorder).toBe(0);
+		expect(ctx.calls.requestRender).toBe(0);
 	});
 
 	it("/context import --overwrite does NOT refresh TUI chrome when the active context is untouched", async () => {
@@ -734,7 +732,7 @@ describe("/context slash command handler", () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 		// Overwrite the *staging* context — active is production.
 		writeContext(xcshContextsDir, { ...TEST_CONTEXT_2, apiToken: "original-fixture-key" });
 		const inline = JSON.stringify({
@@ -790,10 +788,10 @@ describe("/context slash command handler", () => {
 		// with single spaces, collapsing multi-space runs inside string values.
 		// A token/password like "foo   bar" would become "foo bar" before JSON.parse,
 		// importing a corrupted credential.
-		const weirdToken = "token\twith   embedded\t\twhitespace";
+		const value = "password\twith   embedded\t\twhitespace";
 		const contextWithWhitespace = {
 			...TEST_CONTEXT,
-			apiToken: weirdToken,
+			env: { XCSH_CONSOLE_PASSWORD: value },
 		};
 		const inline = JSON.stringify({
 			version: 2,
@@ -805,16 +803,16 @@ describe("/context slash command handler", () => {
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: `import ${inline}`, text: "" }, ctx);
 		expect(ctx.messages[0].type).toBe("status");
-		// The imported context on disk must have the original token bytes intact.
+		// The imported context on disk must have the original environment value intact.
 		const onDiskPath = path.join(xcshContextsDir, `${fixtureContextId(TEST_CONTEXT.name)}.json`);
 		const onDisk = JSON.parse(fs.readFileSync(onDiskPath, "utf-8"));
-		expect(onDisk.apiToken).toBe(weirdToken);
+		expect(onDisk.env.XCSH_CONSOLE_PASSWORD).toBe(value);
 	});
 
 	it("/context import accepts --overwrite as a leading flag", async () => {
 		writeContext(xcshContextsDir, { ...TEST_CONTEXT, apiToken: "original-fixture-key" });
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 		const inline = JSON.stringify({
 			version: 2,
 			exportedAt: "",
@@ -834,7 +832,7 @@ describe("/context slash command handler", () => {
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 
 		const ctx = createMockCtx();
 		await handleContextCommand(
@@ -855,7 +853,7 @@ describe("/context slash command handler", () => {
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 
 		const ctx = createMockCtx();
 		await handleContextCommand(
@@ -874,8 +872,8 @@ describe("/context slash command handler", () => {
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
-		await service.activate({ name: fixtureContextId(TEST_CONTEXT_2.name), source: "global" });
+		await service.activateSavedSelection();
+		await service.activate({ name: fixtureContextId(TEST_CONTEXT_2.name) });
 
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: "activate -", text: "/context activate -" }, ctx);
@@ -890,7 +888,7 @@ describe("/context slash command handler", () => {
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: "activate -", text: "/context activate -" }, ctx);
@@ -905,7 +903,7 @@ describe("/context slash command handler", () => {
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: "list", text: "/context list" }, ctx);
@@ -922,7 +920,7 @@ describe("/context slash command handler", () => {
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 
 		const ctx = createMockCtx();
 		await handleContextCommand({ name: "context", args: "", text: "/context" }, ctx);
@@ -939,7 +937,7 @@ describe("/context slash command handler", () => {
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 
 		const ctx = createMockCtx();
 		await handleContextCommand(
@@ -953,40 +951,13 @@ describe("/context slash command handler", () => {
 		expect(plain).toContain("MY_VAR");
 	});
 
-	describe("/context show reserved key deduplication", () => {
-		it("does not display XCSH_NAMESPACE twice when it is present in context.env", async () => {
-			const corrupted: XCSHContext = {
-				name: "dedup-test",
-				apiUrl: "https://test.console.ves.volterra.io",
-				apiToken: "fake-token",
-				defaultNamespace: "my-namespace",
-				env: { XCSH_NAMESPACE: "my-namespace", SAFE_KEY: "safe-value" },
-			};
-			writeContext(xcshContextsDir, corrupted);
-			writeActiveContext(xcshConfigDir, "dedup-test");
-
-			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
-
-			const ctx = createMockCtx();
-			await handleContextCommand({ name: "context", args: "show", text: "/context show" }, ctx);
-
-			const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
-			// The connection display contains no session namespace.
-			const occurrences = (plain.match(/XCSH_NAMESPACE/g) ?? []).length;
-			expect(occurrences).toBe(0);
-			// SAFE_KEY should still appear
-			expect(plain).toContain("SAFE_KEY");
-		});
-	});
-
 	describe("/context env set reserved key enforcement", () => {
 		it("/context env set XCSH_NAMESPACE=x shows rejection message", async () => {
 			writeContext(xcshContextsDir, TEST_CONTEXT);
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 
 			const ctx = createMockCtx();
 			await handleContextCommand(
@@ -1003,7 +974,7 @@ describe("/context slash command handler", () => {
 			writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 
 			const service = ContextService.init(xcshConfigDir);
-			await service.loadActive();
+			await service.activateSavedSelection();
 
 			const ctx = createMockCtx();
 			await handleContextCommand(

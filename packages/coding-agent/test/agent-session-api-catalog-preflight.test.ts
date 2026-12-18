@@ -180,7 +180,7 @@ describe("AgentSession API catalog preflight", () => {
 		const context = {
 			getStatus: () => ({
 				activeContextName: "example",
-				activeContextSource: "global",
+
 				activeContextUrl: "https://fixture.example.test",
 				activeContextTenant: "example",
 				activeContextNamespace: "example",

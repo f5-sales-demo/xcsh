@@ -8,7 +8,7 @@ import type { ContextStatus } from "../src/services/xcsh-context";
 const connected: ContextStatus = {
 	activeContextName: "profile-id",
 	activeContextSelector: "tenant-a",
-	activeContextSource: "global",
+
 	activeContextScope: "tenant-a:default",
 	activeContextRestoreIdentity: "https://tenant-a.example.test",
 	activeContextUrl: "https://tenant-a.example.test",
@@ -30,7 +30,7 @@ const connected: ContextStatus = {
 	},
 };
 
-type Args = { action: "status" | "list" | "activate"; selector?: string; source?: "local" | "global" };
+type Args = { action: "status" | "list" | "activate"; selector?: string };
 
 function tool(args: Args): ToolExecutionComponent {
 	return new ToolExecutionComponent("xcsh_context", args, {}, undefined, { requestRender() {} } as TUI);
@@ -56,7 +56,7 @@ test.each([
 	["activate", "Verified", "Applied the saved profile and checked the connection."],
 	["status", "Connected (last check)", "Read the active selection and its cached connection check."],
 ] as const)("%s renders one line and expands complete context details", (action, status, description) => {
-	const component = tool(action === "activate" ? { action, selector: "tenant-a", source: "global" } : { action });
+	const component = tool(action === "activate" ? { action, selector: "tenant-a" } : { action });
 	result(component, connected, action === "activate" ? connected : undefined);
 	const collapsed = plain(component);
 	expect(collapsed).toHaveLength(1);
@@ -73,7 +73,6 @@ test.each([
 		"tenant-a:default",
 		"https://tenant-a.example.test",
 		"default",
-		"global",
 		"42 ms",
 		"2025-",
 		"Token health",
@@ -93,7 +92,6 @@ test.each([
 test("list keeps all saved profiles inside one red frame and reflows at narrow widths", async () => {
 	const contexts = Array.from({ length: 12 }, (_, i) => ({
 		selector: `profile-${i}`,
-		source: i % 2 ? "global" : "local",
 		apiUrl: `https://tenant-${i}.example.test`,
 		namespace: `namespace-${i}`,
 		managedTenant: i === 11 ? "managed-b" : undefined,
@@ -117,15 +115,7 @@ test("list keeps all saved profiles inside one red frame and reflows at narrow w
 				expect(expanded.at(-1)).toStartWith(theme.boxSharp.bottomLeft);
 				expect(expanded.some(line => /^│\s*[│|](?!$)/.test(line))).toBe(false);
 				const output = expanded.join("\n");
-				for (const label of [
-					"Request",
-					"Saved profiles",
-					"Selector",
-					"Storage source",
-					"Endpoint",
-					"Namespace",
-					"Managed tenant",
-				])
+				for (const label of ["Request", "Saved profiles", "Selector", "Endpoint", "Namespace", "Managed tenant"])
 					expect(output).toContain(label);
 				for (const profile of contexts) {
 					expect(output).toContain(profile.selector);
@@ -186,7 +176,7 @@ test.each([
 		activeContextUrl: "https://tenant-environment.example.test",
 		activeContextTenant: "tenant-environment",
 		activeContextNamespace: "example",
-		activeContextSource: "global",
+
 		credentialSource: "environment",
 		authStatus,
 	});

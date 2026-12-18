@@ -244,16 +244,16 @@ describe("bash tool secret masking (PR #77)", () => {
 
 // ─── F5 XC Context Auto-Loading ───────────────────────────────────────────
 
-// Session-scoped context: startup no longer calls loadActive() (FR-104 removed).
+// Session-scoped context: startup no longer calls activateSavedSelection() (FR-104 removed).
 // main.ts still inits the singleton so /context commands and the session bootstrap work,
 // but context loading is deferred to createAgentSession's bootstrap (new behaviour).
 describe("F5 XC context session-scoped init at CLI startup (PR #69 → session-scoped clean break)", () => {
-	it("main.ts imports and inits ContextService at startup (no loadActive)", async () => {
+	it("main.ts imports and inits ContextService at startup (no activateSavedSelection)", async () => {
 		const src = await fs.readFile(path.join(import.meta.dir, "../src/main.ts"), "utf8");
 		expect(src).toContain("xcsh-context");
 		expect(src).toContain("ContextService.init");
-		// loadActive is NOT called at startup — context is session-scoped and bootstrapped by createAgentSession.
-		expect(src).not.toContain("loadActive");
+		// activateSavedSelection is NOT called at startup — context is session-scoped and bootstrapped by createAgentSession.
+		expect(src).not.toContain("activateSavedSelection");
 	});
 
 	it("main.ts imports getXCSHConfigDir for context directory", async () => {

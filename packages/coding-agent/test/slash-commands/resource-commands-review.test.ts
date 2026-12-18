@@ -53,7 +53,7 @@ async function fixture(responses: string[][], getResult: "missing" | "present" =
 		apiToken: "secret-token-never-rendered",
 		defaultNamespace: "demo",
 	});
-	await service.activate({ name: fixtureContextId("fixture"), source: "global" });
+	await service.activate({ name: fixtureContextId("fixture") });
 	const manifest = path.join(root, "resource.yaml");
 	await fs.writeFile(
 		manifest,

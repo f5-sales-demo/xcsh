@@ -45,12 +45,9 @@ describe("foundation: bind decisions over real contexts", () => {
 		writeContext("solo", "https://solo.console.ves.volterra.io");
 		const svc = ContextService.init(cfg);
 		const available = (await svc.listContexts()).map(c => c.name);
-		const choice = chooseSessionContext(
-			undefined,
-			resolveAutoBind({ kind: "cli", availableContexts: available, folderContext: null }),
-		);
+		const choice = chooseSessionContext(undefined, resolveAutoBind({ kind: "cli", availableContexts: available }));
 		expect(choice).toEqual({ activate: fixtureContextId("solo") });
-		if ("activate" in choice) await svc.activate({ name: choice.activate, source: "global" });
+		if ("activate" in choice) await svc.activate({ name: choice.activate });
 		expect(svc.getStatus().activeContextName).toBe(fixtureContextId("solo"));
 	});
 
@@ -59,10 +56,7 @@ describe("foundation: bind decisions over real contexts", () => {
 		writeContext("b", "https://b.console.ves.volterra.io");
 		const svc = ContextService.init(cfg);
 		const available = (await svc.listContexts()).map(c => c.name);
-		const choice = chooseSessionContext(
-			undefined,
-			resolveAutoBind({ kind: "cli", availableContexts: available, folderContext: null }),
-		);
+		const choice = chooseSessionContext(undefined, resolveAutoBind({ kind: "cli", availableContexts: available }));
 		expect(choice).toEqual({ needsSelection: true });
 		expect(svc.getStatus().activeContextName ?? null).toBeNull();
 	});
@@ -76,11 +70,10 @@ describe("foundation: bind decisions over real contexts", () => {
 			resolveAutoBind({
 				kind: "cli",
 				availableContexts: (await svc.listContexts()).map(context => context.name),
-				folderContext: null,
 			}),
 		);
 		expect(choice).toEqual({ activate: fixtureContextId("b") });
-		if ("activate" in choice) await svc.activate({ name: choice.activate, source: "global" });
+		if ("activate" in choice) await svc.activate({ name: choice.activate });
 		expect(svc.getStatus().activeContextName).toBe(fixtureContextId("b"));
 	});
 
@@ -89,7 +82,7 @@ describe("foundation: bind decisions over real contexts", () => {
 		const choice = chooseSessionContext("ghost", { kind: "none" });
 		expect(choice).toEqual({ activate: "ghost" });
 		if ("activate" in choice) {
-			await expect(svc.activate({ name: choice.activate, source: "global" })).rejects.toThrow(); // caught + surfaced by the bootstrap
+			await expect(svc.activate({ name: choice.activate })).rejects.toThrow(); // caught + surfaced by the bootstrap
 		}
 		expect(svc.getStatus().activeContextName ?? null).toBeNull();
 	});

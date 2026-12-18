@@ -2,22 +2,17 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Editor } from "@f5-sales-demo/pi-tui";
-import { getLocalXCSHContextsDir, getProjectDir, Snowflake, setProjectDir } from "@f5-sales-demo/pi-utils";
-import { defaultEditorTheme } from "../../tui/test/test-themes";
+import { Snowflake } from "@f5-sales-demo/pi-utils";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
-import { BUILTIN_SLASH_COMMANDS, getBuiltinSlashCommandDiscoveryCandidates } from "../src/extensibility/slash-commands";
-import { PromptActionAutocompleteProvider } from "../src/modes/prompt-action-autocomplete";
-import { getContextProjectRoot } from "../src/services/directory-context";
+import { BUILTIN_SLASH_COMMANDS } from "../src/extensibility/slash-commands";
 import {
 	ContextService,
 	contextProfileScope as contextScope,
 	contextSelector,
 	type XCSHContext,
 } from "../src/services/xcsh-context";
-import type { SessionManager } from "../src/session/session-manager";
 import { BUILTIN_SLASH_COMMAND_DEFS } from "../src/slash-commands/builtin-registry";
-import { fixtureContextId, writeContextFixture as writeContext } from "./context-fixture";
+import { fixtureContextId, writeContextFixture as writeContext, writeDefaultContextFixture } from "./context-fixture";
 import {
 	TEST_CONTEXT_WITH_ENV as envFixture,
 	TEST_CONTEXT as prodFixture,
@@ -32,7 +27,7 @@ const prod = contextScope(TEST_CONTEXT);
 const staging = contextScope(TEST_CONTEXT_STAGING);
 
 function writeActiveContext(configDir: string, name: string): void {
-	fs.writeFileSync(path.join(configDir, "active_context"), name, { mode: 0o644 });
+	writeDefaultContextFixture(configDir, name);
 }
 
 function getContextSubcommand(name: string) {
@@ -87,7 +82,8 @@ describe("/context activate completion", () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		writeContext(xcshContextsDir, TEST_CONTEXT_STAGING);
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.listContexts();
+		await service.activateSavedSelection();
 
 		const items = getContextTopLevelCompletions("activate ");
 		expect(items).not.toBeNull();
@@ -103,7 +99,8 @@ describe("/context activate completion", () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		writeContext(xcshContextsDir, TEST_CONTEXT_STAGING);
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.listContexts();
+		await service.activateSavedSelection();
 
 		const items = getContextTopLevelCompletions("activate TEST-TENANT");
 		expect(items?.map(i => i.label)).toEqual([prod]);
@@ -112,7 +109,8 @@ describe("/context activate completion", () => {
 	it("incompatible profiles are excluded from activation completion", async () => {
 		writeContext(xcshContextsDir, { ...TEST_CONTEXT_INCOMPATIBLE, version: 30 });
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.listContexts();
+		await service.activateSavedSelection();
 
 		const items = getContextTopLevelCompletions("activate ");
 		expect(items).toBeNull();
@@ -121,19 +119,10 @@ describe("/context activate completion", () => {
 	it("returns null when no context name matches", async () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.listContexts();
+		await service.activateSavedSelection();
 
 		expect(getContextTopLevelCompletions("activate zz")).toBeNull();
-	});
-
-	it("offers a source flag after the selector", async () => {
-		writeContext(xcshContextsDir, TEST_CONTEXT);
-		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
-
-		expect(getContextTopLevelCompletions("activate production ")?.map(item => item.value)).toEqual([
-			"activate production --source ",
-		]);
 	});
 
 	it("returns null when ContextService is not initialized (no throw)", () => {
@@ -179,12 +168,13 @@ describe("/context env unset completion", () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT_WITH_ENV);
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT_WITH_ENV.name);
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.listContexts();
+		await service.activateSavedSelection();
 		return service;
 	}
 
 	it("returns null when there is no active context", () => {
-		ContextService.init(xcshConfigDir); // no loadActive()
+		ContextService.init(xcshConfigDir); // no activateSavedSelection()
 		const unset = getContextSubcommand("env unset");
 		expect(unset.getArgumentCompletions!("")).toBeNull();
 	});
@@ -289,7 +279,8 @@ describe("/context env unset completion", () => {
 		writeContext(xcshContextsDir, caseDistinctContext);
 		writeActiveContext(xcshConfigDir, fixtureContextId(caseDistinctContext.name));
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.listContexts();
+		await service.activateSavedSelection();
 
 		const unset = getContextSubcommand("env unset");
 		const items = unset.getArgumentCompletions!("foo B");
@@ -303,7 +294,7 @@ describe("/context env unset completion", () => {
 			env: { ...caseDistinctContext.env, Bar: "z" },
 		};
 		writeContext(xcshContextsDir, withBar);
-		await service.activate({ name: fixtureContextId(withBar.name), source: "global" });
+		await service.activate({ name: fixtureContextId(withBar.name) });
 
 		const items2 = unset.getArgumentCompletions!("foo B");
 		const pick = items2?.find(i => i.label === "Bar");
@@ -330,7 +321,8 @@ describe("/context env unset completion", () => {
 		writeContext(xcshContextsDir, caseDistinctContext);
 		writeActiveContext(xcshConfigDir, fixtureContextId(caseDistinctContext.name));
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.listContexts();
+		await service.activateSavedSelection();
 
 		const unset = getContextSubcommand("env unset");
 		// User typed exact-case Foo. Head must preserve it verbatim, FOO must
@@ -402,7 +394,8 @@ describe("/namespace completion", () => {
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 		globalThis.fetch = mockNamespaceFetch(namespaces);
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.listContexts();
+		await service.activateSavedSelection();
 		await service.validateToken(); // no explicit creds — active context path populates cache
 		await waitForCachePopulate();
 		return service;
@@ -498,7 +491,8 @@ describe("/context validate completion", () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		writeContext(xcshContextsDir, TEST_CONTEXT_STAGING);
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.listContexts();
+		await service.activateSavedSelection();
 
 		const items = getContextTopLevelCompletions("validate ");
 		expect(items).not.toBeNull();
@@ -509,20 +503,11 @@ describe("/context validate completion", () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		writeContext(xcshContextsDir, TEST_CONTEXT_STAGING);
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.listContexts();
+		await service.activateSavedSelection();
 
 		const items = getContextTopLevelCompletions("validate TEST-TENANT");
 		expect(items?.map(i => i.label)).toEqual([prod]);
-	});
-
-	it("offers a source flag after the selector", async () => {
-		writeContext(xcshContextsDir, TEST_CONTEXT);
-		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
-
-		expect(getContextTopLevelCompletions("validate production ")?.map(item => item.value)).toEqual([
-			"validate production --source ",
-		]);
 	});
 
 	it("returns null when ContextService is not initialized", () => {
@@ -567,7 +552,8 @@ describe("/context export completion", () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		writeContext(xcshContextsDir, TEST_CONTEXT_STAGING);
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.listContexts();
+		await service.activateSavedSelection();
 
 		const exportCmd = getContextSubcommand("export");
 		const items = exportCmd.getArgumentCompletions!("");
@@ -581,7 +567,8 @@ describe("/context export completion", () => {
 	it("offers only --include-token once a positional name is typed", async () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.listContexts();
+		await service.activateSavedSelection();
 
 		const exportCmd = getContextSubcommand("export");
 		const items = exportCmd.getArgumentCompletions!("production ");
@@ -599,7 +586,8 @@ describe("/context export completion", () => {
 		// the contract in SubcommandDef.getArgumentCompletions.
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.listContexts();
+		await service.activateSavedSelection();
 
 		const exportCmd = getContextSubcommand("export");
 		const items = exportCmd.getArgumentCompletions!("production ");
@@ -613,7 +601,8 @@ describe("/context export completion", () => {
 		// like "prod". Context-name completions must preserve the flag.
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.listContexts();
+		await service.activateSavedSelection();
 
 		const exportCmd = getContextSubcommand("export");
 		const items = exportCmd.getArgumentCompletions!("--include-token test-tenant");
@@ -628,7 +617,8 @@ describe("/context export completion", () => {
 		// appears when the typed prefix matches it.
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.listContexts();
+		await service.activateSavedSelection();
 
 		const exportCmd = getContextSubcommand("export");
 		const items = exportCmd.getArgumentCompletions!("--in");
@@ -639,7 +629,8 @@ describe("/context export completion", () => {
 	it("returns null when --include-token is already present", async () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.listContexts();
+		await service.activateSavedSelection();
 
 		const exportCmd = getContextSubcommand("export");
 		expect(exportCmd.getArgumentCompletions!("production --include-token ")).toBeNull();
@@ -678,65 +669,6 @@ describe("/context mixed completions", () => {
 		_resetSettingsForTest();
 	});
 
-	it("offers saved project and global targets on the first completion of a fresh session", () => {
-		const previousDir = getProjectDir();
-		setProjectDir(projectDir);
-		try {
-			writeContext(xcshContextsDir, TEST_CONTEXT);
-			writeContext(getLocalXCSHContextsDir(projectDir), TEST_CONTEXT);
-			ContextService.init(xcshConfigDir);
-			expect(getContextTopLevelCompletions("TEST-TENANT")?.map(item => item.label)).toEqual([prod, prod]);
-			for (const prefix of ["", "activate ", "activate TEST-TENANT"]) {
-				const items = getContextTopLevelCompletions(prefix)?.filter(item => item.label === prod);
-				expect(items).toHaveLength(2);
-				const values = items!.map(item => item.value.trim());
-				expect(values).toContain(`activate ${prod} --source local`);
-				expect(values).toContain(`activate ${prod} --source global`);
-				expect(items![0].description).toContain("Project");
-				expect(items![1].description).toContain("Global");
-			}
-		} finally {
-			setProjectDir(previousDir);
-		}
-	});
-
-	it("inserts a project selector with Tab inside a tenant workspace", async () => {
-		writeContext(getLocalXCSHContextsDir(projectDir), TEST_CONTEXT);
-		ContextService.init(xcshConfigDir);
-		const workspaceDir = path.join(testDir, "tenant-files");
-		fs.mkdirSync(workspaceDir);
-		const manager = {
-			getCwd: () => workspaceDir,
-			tenantWorkspace: { binding: { projectRoot: projectDir } },
-		} as SessionManager;
-		const candidates = getBuiltinSlashCommandDiscoveryCandidates(() => getContextProjectRoot(manager));
-		const editor = new Editor(defaultEditorTheme);
-		editor.setAutocompleteProvider(new PromptActionAutocompleteProvider(candidates, workspaceDir, []));
-		const input = `/context show ${prod}@`;
-		editor.setText(input);
-		const ready = Promise.withResolvers<void>();
-		editor.onAutocompleteUpdate = ready.resolve;
-		editor.handleInput("\t");
-		await ready.promise;
-		editor.handleInput("\t");
-		const expected = `/context show ${contextSelector(TEST_CONTEXT)}`;
-		expect(editor.getText()).toBe(expected);
-		const submit = Promise.withResolvers<string>();
-		editor.onSubmit = submit.resolve;
-		editor.handleInput("\r");
-		expect(await submit.promise).toBe(expected);
-	});
-
-	it("completes source arguments and deletion confirmation in sequence", () => {
-		expect(getContextTopLevelCompletions("edit demo --s")?.map(item => item.value)).toEqual(["edit demo --source "]);
-		expect(getContextTopLevelCompletions("edit demo --source l")?.map(item => item.value)).toEqual([
-			"edit demo --source local",
-		]);
-		expect(getContextTopLevelCompletions("delete demo --source local --c")?.map(item => item.value)).toEqual([
-			"delete demo --source local --confirm",
-		]);
-	});
-
 	it("keeps two connections to the same API origin selectable by their IDs", () => {
 		const first = { ...TEST_CONTEXT, delegatedAccess: true as const };
 		const second = { ...TEST_CONTEXT, name: fixtureContextId("separate-key"), apiToken: "other-fixture-key" };
@@ -748,11 +680,10 @@ describe("/context mixed completions", () => {
 		expect(items.map(item => item.value).sort()).toEqual(
 			[first, second].map(context => `activate ${contextSelector(context)}`).sort(),
 		);
-		expect(() => service.selectTarget(prod, projectDir)).toThrow("Ambiguous");
+		expect(() => service.selectTarget(prod)).toThrow("Ambiguous");
 		for (const context of [first, second]) {
-			expect(service.selectTarget(contextSelector(context), projectDir)).toEqual({
+			expect(service.selectTarget(contextSelector(context))).toEqual({
 				name: context.name,
-				source: "global",
 			});
 		}
 	});
@@ -761,7 +692,8 @@ describe("/context mixed completions", () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT_STAGING);
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.listContexts();
+		await service.activateSavedSelection();
 		await service.activate(staging);
 
 		expect(getContextTopLevelCompletions("-")).toBeNull();
@@ -773,7 +705,8 @@ describe("/context mixed completions", () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		writeActiveContext(xcshConfigDir, TEST_CONTEXT.name);
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.listContexts();
+		await service.activateSavedSelection();
 
 		expect(getContextTopLevelCompletions("activate -")).toBeNull();
 		expect(getContextTopLevelCompletions("")?.map(item => item.label)).toContain("list");
@@ -783,7 +716,8 @@ describe("/context mixed completions", () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		writeContext(xcshContextsDir, TEST_CONTEXT_STAGING);
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.listContexts();
+		await service.activateSavedSelection();
 
 		const items = getContextTopLevelCompletions("s");
 		expect(items).not.toBeNull();
@@ -801,7 +735,8 @@ describe("/context mixed completions", () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		writeContext(xcshContextsDir, TEST_CONTEXT_STAGING);
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.listContexts();
+		await service.activateSavedSelection();
 
 		const items = getContextTopLevelCompletions("activate ");
 		expect(items).not.toBeNull();

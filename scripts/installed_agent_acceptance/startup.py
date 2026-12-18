@@ -33,7 +33,7 @@ PROFILE = "/context activate <selector>"
 WIZARD = "/context wizard"
 DOWN = "\x1b[B"
 F5_RED = "\x1b[38;2;202;38;10m"
-TABLE_VERTICAL_BORDERS = 4
+TABLE_VERTICAL_BORDERS = 3
 WIDTHS = (36, 76, 120)
 STARTUP_CASES = (
     "startup-first-run",
@@ -122,7 +122,7 @@ class StartupJourney:
                 write_json(models_path, models)
                 if self.case == "startup-model-banner":
                     args.extend(["--thinking", "high"])
-            if self.case in ("startup-project", "startup-mixed", "startup-read-errors"):
+            if self.case in ("startup-project", "startup-mixed"):
                 local.mkdir(parents=True)
                 local_profile = json.loads(
                     (contexts / (CONTEXT_IDS["context-a"] + ".json")).read_text()
@@ -132,8 +132,6 @@ class StartupJourney:
             if self.case == "startup-project":
                 shutil.rmtree(contexts)
             if self.case == "startup-read-errors":
-                shutil.rmtree(local)
-                local.write_text("not a profile directory")
                 (contexts / "7cf1e44e-cc5c-4ff2-8bc0-81a0c0659173.json").write_text(
                     "invalid JSON"
                 )
@@ -141,7 +139,7 @@ class StartupJourney:
             if self.case == "startup-quiet":
                 args.append("--quiet-startup")
             if self.case.startswith("startup-resume-"):
-                target = self.seed_session(profile, cwd, fixture, local)
+                target = self.seed_session(profile, cwd, fixture)
                 if self.case != "startup-resume-unbound":
                     args.extend(["--session", str(target)])
             self._terminal = Terminal(
@@ -190,7 +188,6 @@ class StartupJourney:
         profile: pathlib.Path,
         cwd: pathlib.Path,
         fixture: Fixture,
-        local: pathlib.Path,
     ) -> pathlib.Path:
         """Create a previous conversation using the public saved session format."""
         timestamp = "2026-01-02T03:04:05.000Z"
@@ -220,20 +217,21 @@ class StartupJourney:
         ]
         if self.case != "startup-resume-unbound":
             applied = self.case == "startup-resume-applied"
-            if applied:
-                local.mkdir(parents=True)
-                write_json(
-                    local / (PROJECT_CONTEXT_ID + ".json"),
-                    {"id": PROJECT_CONTEXT_ID, "profileId": CONTEXT_IDS["context-a"]},
-                )
+            profile_id = CONTEXT_IDS["context-a"] if applied else PROJECT_CONTEXT_ID
+            binding = {
+                "profileId": profile_id,
+                "projectRoot": str(cwd.resolve()),
+                "origin": fixture.urls["context-a"],
+                "tenant": {"kind": "operating"},
+            }
             entries.append(
                 {
                     "type": "context_change",
                     "id": "e0000002",
                     "parentId": "e0000001",
                     "timestamp": timestamp,
-                    "contextName": PROJECT_CONTEXT_ID if applied else "missing-profile",
-                    "source": "local" if applied else "global",
+                    "contextName": profile_id,
+                    "contextBinding": binding,
                     "tenant": "example-corp",
                     "origin": fixture.urls["context-a"],
                     "namespace": "demo-app",
@@ -340,10 +338,11 @@ class StartupJourney:
             self.terminal.send(DOWN + "\r")
             self.capture_ready("resumed-unbound", "Fixture transcript", PROFILE)
         elif self.case == "startup-resume-missing":
-            self.capture_ready(
+            self.capture("missing-restore-picker", "Choose a profile")
+            self.terminal.send("\x1b")
+            self.capture(
                 "missing-restore",
-                "Saved profile “missing-profile” is unavailable.",
-                PROFILE,
+                f"Saved profile “{PROJECT_CONTEXT_ID}” is unavailable.",
             )
         elif self.case == "startup-resume-applied":
             self.capture_ready(
@@ -374,12 +373,13 @@ class StartupJourney:
             self.capture_ready(
                 "read-errors",
                 "Inspect or choose a saved profile",
-                "project profile directory",
-                "broken",
+                "invalid v4 profile",
                 CONTEXT_A,
             )
             self.list_profiles()
             return
+        elif self.case == "startup-project":
+            self.capture_ready("project-files-ignored", WIZARD, absent=(PROFILE,))
         else:
             self.capture_ready("profiles", PROFILE, CONTEXT_A)
             self.list_profiles()
@@ -408,10 +408,9 @@ class StartupJourney:
             bool(after) and (not expect_startup_table or before == after),
             "automatic and explicit profile tables differ",
         )
-        namespaces = "".join(row.split("|")[3].strip() for row in after if "|" in row)
         require(
-            "example-old" in namespaces,
-            "saved default namespace missing from the table",
+            not any("(Project)" in row or "(Global)" in row for row in after),
+            "profile table contains a storage badge",
         )
         require(
             F5_RED + "+" in self.terminal.raw and F5_RED + "|" in self.terminal.raw,

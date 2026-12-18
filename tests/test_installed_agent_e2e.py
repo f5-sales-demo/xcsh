@@ -2,6 +2,7 @@
 
 import base64
 import copy
+import hashlib
 import json
 import pathlib
 import sqlite3
@@ -12,7 +13,7 @@ from contextlib import closing, contextmanager
 from unittest.mock import Mock
 
 from scripts import installed_agent_acceptance as e2e
-from scripts.installed_agent_acceptance.common import CONTEXT_IDS, PROJECT_CONTEXT_ID
+from scripts.installed_agent_acceptance.common import CONTEXT_IDS
 from scripts.installed_agent_acceptance.fixtures import Fixture, FixtureState
 from scripts.installed_agent_acceptance.profiles import make_profile
 from scripts.installed_agent_acceptance.terminal import Screen, Terminal
@@ -200,7 +201,7 @@ class SelectionPromptTests(unittest.TestCase):
 
 
 class ProfileFixtureTests(unittest.TestCase):
-    def test_automatic_startup_links_saved_context_as_project_default(self):
+    def test_automatic_startup_recalls_shared_profile_for_project(self):
         fixture = Mock(
             spec=Fixture,
             scenario="automatic-startup",
@@ -217,18 +218,26 @@ class ProfileFixtureTests(unittest.TestCase):
                 root, fixture, root / "xcsh", "deterministic", root, None
             )
 
-            local = cwd / ".xcsh" / "contexts"
-            assert (local / "active_context").read_text() == PROJECT_CONTEXT_ID
-            assert json.loads((local / f"{PROJECT_CONTEXT_ID}.json").read_text()) == {
-                "id": PROJECT_CONTEXT_ID,
-                "profileId": CONTEXT_IDS["context-a"],
-            }
+            assert not (cwd / ".xcsh" / "contexts").exists()
+            project_id = hashlib.sha256(str(cwd.resolve()).encode()).hexdigest()
+            recent = (
+                profile
+                / "config/agent/sessions/.tenant-workspaces"
+                / f"project-{project_id}.json"
+            )
+            assert json.loads(recent.read_text()) == [
+                {
+                    "target": {"name": CONTEXT_IDS["context-a"]},
+                    "origin": "https://tenant.example.test",
+                    "scope": {"kind": "operating"},
+                }
+            ]
             global_context = (
                 profile
                 / "xdg-config/xcsh/contexts"
                 / f"{CONTEXT_IDS['context-a']}.json"
             )
-            assert global_context.is_file()
+            assert json.loads(global_context.read_text())["version"] == 4
             assert "--context" not in args
 
 

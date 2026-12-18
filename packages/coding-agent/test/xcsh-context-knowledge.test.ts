@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { Snowflake } from "@f5-sales-demo/pi-utils";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { ContextService, type XCSHContext } from "../src/services/xcsh-context";
-import { fixtureContextId, writeContextFixture as writeContext } from "./context-fixture";
+import { fixtureContextId, writeContextFixture as writeContext, writeDefaultContextFixture } from "./context-fixture";
 import {
 	TEST_CONTEXT as _TEST_CONTEXT,
 	TEST_CONTEXT_WITH_KNOWLEDGE as _TEST_CONTEXT_WITH_KNOWLEDGE,
@@ -15,9 +15,7 @@ const TEST_CONTEXT: XCSHContext = { ..._TEST_CONTEXT };
 const TEST_CONTEXT_WITH_KNOWLEDGE = structuredClone(_TEST_CONTEXT_WITH_KNOWLEDGE) as unknown as XCSHContext;
 
 function writeActiveContext(configDir: string, name: string): void {
-	fs.writeFileSync(path.join(configDir, "active_context"), name.includes("/") ? name : fixtureContextId(name), {
-		mode: 0o644,
-	});
+	writeDefaultContextFixture(configDir, name.includes("/") ? name : fixtureContextId(name));
 }
 
 describe("ContextService knowledge sources", () => {
@@ -99,7 +97,7 @@ describe("ContextService knowledge sources", () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT_WITH_KNOWLEDGE);
 		writeActiveContext(xcshConfigDir, "with-knowledge");
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 
 		const config = service.getActiveContextSkillConfig();
 		expect(config.skillDirs).toEqual(["/home/example/skills"]);
@@ -111,7 +109,7 @@ describe("ContextService knowledge sources", () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		writeActiveContext(xcshConfigDir, "production");
 		const service = ContextService.init(xcshConfigDir);
-		await service.loadActive();
+		await service.activateSavedSelection();
 
 		const config = service.getActiveContextSkillConfig();
 		expect(config.skillDirs).toEqual([]);
@@ -136,7 +134,7 @@ describe("ContextService knowledge sources", () => {
 		expect(ctx?.knowledgeSources).toHaveLength(3);
 	});
 
-	it("drops malformed knowledgeSources entries", async () => {
+	it("reports a profile with malformed knowledge sources", async () => {
 		const rawContext = {
 			...TEST_CONTEXT,
 			name: "bad-sources",
@@ -152,8 +150,8 @@ describe("ContextService knowledge sources", () => {
 		const service = ContextService.init(xcshConfigDir);
 		const contexts = await service.listContexts();
 		const ctx = contexts.find(c => c.name === fixtureContextId("bad-sources"));
-		expect(ctx?.knowledgeSources).toHaveLength(1);
-		expect(ctx?.knowledgeSources?.[0].url).toBe("https://valid.com/llms.txt");
+		expect(ctx).toBeUndefined();
+		expect(service.inspectChoices().choices[0]?.error).toContain("invalid v4 profile");
 	});
 
 	it("loads contexts without knowledgeSources unchanged (backward compat)", async () => {

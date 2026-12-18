@@ -7,9 +7,14 @@ import { parseArgs } from "../src/cli/args";
 import { shouldShowStartupFeedback } from "../src/cli/startup";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { activateInteractiveStartupContext, suggestHistoricalContext } from "../src/services/directory-context";
+import {
+	latestTenantSelection,
+	type RecentTenantSelection,
+	recentTenantSelections,
+	rememberTenantSelection,
+} from "../src/services/tenant-session";
 import { createTenantSessionBinding } from "../src/services/tenant-session-binding";
 import { ContextService } from "../src/services/xcsh-context";
-import { AgentStorage } from "../src/session/agent-storage";
 import { SessionManager } from "../src/session/session-manager";
 import { MemorySessionStorage } from "../src/session/session-storage";
 
@@ -30,21 +35,24 @@ describe("interactive startup feedback", () => {
 describe("directory context", () => {
 	let root: TempDir;
 	let cwd: string;
-	let db: AgentStorage;
 	let service: ContextService;
 	const global = {
 		name: "9cc1ced3-d402-40f2-8913-1cac4ffc5cfc",
-		source: "global",
+
 		origin: "https://global.example.test",
 	} as const;
 	const local = {
 		name: "e8b0f235-f23b-4211-b318-e876988a8700",
-		source: "local",
+
 		origin: "https://local.example.test",
 	} as const;
 
+	function recent(target: typeof global | typeof local): RecentTenantSelection {
+		return { target: { name: target.name }, origin: target.origin, scope: { kind: "operating" } };
+	}
+
 	function writeTarget(target: typeof global | typeof local): void {
-		const file = service.targetPath(target, cwd);
+		const file = service.targetPath(target);
 		fs.mkdirSync(path.dirname(file), { recursive: true });
 		fs.writeFileSync(
 			file,
@@ -62,7 +70,6 @@ describe("directory context", () => {
 		root = TempDir.createSync(path.join(os.tmpdir(), "xcsh-directory-context-"));
 		cwd = path.join(root.path(), "project");
 		fs.mkdirSync(cwd);
-		db = await AgentStorage.open(path.join(root.path(), "agent.db"));
 		await Settings.init({ cwd, inMemory: true });
 		service = ContextService.init(root.path());
 		writeTarget(global);
@@ -73,58 +80,61 @@ describe("directory context", () => {
 		root.removeSync();
 	});
 
-	test("a sole global context stays unbound", async () => {
-		await activateInteractiveStartupContext(service, cwd, { remembered: db.getDirectoryContext(cwd) });
+	test("a sole saved profile stays unbound without a recent selection", async () => {
+		await activateInteractiveStartupContext(service, cwd, {});
 		expect(service.activeTarget).toBeNull();
 	});
 
-	test("project-local default is used until an explicit choice is remembered", async () => {
+	test("recalls a distinct profile for each project and honors explicit selection", async () => {
 		writeTarget(local);
-		fs.writeFileSync(path.join(cwd, ".xcsh", "contexts", "active_context"), local.name);
-		await activateInteractiveStartupContext(service, cwd, {});
-		expect(service.activeTarget).toEqual({ name: local.name, source: "local" });
-		db.recordDirectoryContext(cwd, global);
-		await activateInteractiveStartupContext(service, cwd, { remembered: db.getDirectoryContext(cwd) });
-		expect(service.activeTarget).toEqual({ name: global.name, source: "global" });
-		await activateInteractiveStartupContext(service, cwd, {
-			remembered: db.getDirectoryContext(cwd),
-			explicit: { selector: "local", source: "local" },
-		});
-		expect(service.activeTarget).toEqual({ name: local.name, source: "local" });
+		const other = path.join(root.path(), "other");
+		fs.mkdirSync(other);
+		rememberTenantSelection(cwd, root.path(), recent(global));
+		rememberTenantSelection(other, root.path(), recent(local));
+		for (const [project, profile] of [
+			[cwd, global],
+			[other, local],
+		] as const) {
+			await activateInteractiveStartupContext(service, project, {
+				remembered: recentTenantSelections(project, root.path())[0],
+			});
+			expect(service.activeTarget).toEqual({ name: profile.name });
+		}
+		await activateInteractiveStartupContext(service, cwd, { remembered: recent(global), explicit: local.name });
+		expect(service.activeTarget).toEqual({ name: local.name });
 	});
 
-	test("--cd through a symlink reads and upserts the same row", () => {
+	test("a symlink reads and upserts the same project selection", () => {
 		const alias = path.join(root.path(), "alias");
 		fs.symlinkSync(cwd, alias, "dir");
-		const effectiveCwd = parseArgs(["--cd", alias]).cwd!;
-		db.recordDirectoryContext(cwd, global);
-		expect(db.getDirectoryContext(effectiveCwd)).toEqual(global);
-		db.recordDirectoryContext(effectiveCwd, local);
-		expect(db.getDirectoryContext(cwd)).toEqual(local);
-		expect(db.getDirectoryContext(root.path())).toBeUndefined();
+		rememberTenantSelection(cwd, root.path(), recent(global));
+		expect(recentTenantSelections(alias, root.path())[0]).toEqual(recent(global));
+		rememberTenantSelection(alias, root.path(), recent(local));
+		expect(recentTenantSelections(cwd, root.path())[0]).toEqual(recent(local));
+		expect(recentTenantSelections(root.path(), root.path())).toEqual([]);
 	});
 
-	test("reports a project default whose pointer target is missing", async () => {
-		writeTarget(local);
-		fs.writeFileSync(
-			service.targetPath(local, cwd),
-			JSON.stringify({ id: local.name, profileId: "9b3c0f0d-66c1-47b6-840a-2caaf6fc4b8e" }),
-		);
-		service.writeProjectActive(local.name, cwd);
-		expect(await activateInteractiveStartupContext(service, cwd, {})).toBe(false);
-		expect(service.activeTarget).toBeNull();
+	test("asks for selection when the newest record is invalid even if older history is usable", async () => {
+		const { createHash } = await import("node:crypto");
+		const { getSessionsDir, normalizePathForComparison } = await import("@f5-sales-demo/pi-utils");
+		rememberTenantSelection(cwd, root.path(), recent(global));
+		const project = createHash("sha256").update(normalizePathForComparison(cwd)).digest("hex");
+		const file = path.join(getSessionsDir(root.path()), ".tenant-workspaces", `project-${project}.json`);
+		fs.writeFileSync(file, JSON.stringify([{ target: { name: local.name } }, recent(global)]));
+		expect(latestTenantSelection(cwd, root.path())).toBeNull();
+		expect(
+			await activateInteractiveStartupContext(service, cwd, { remembered: latestTenantSelection(cwd, root.path()) }),
+		).toBe(false);
+		expect(service.requiresContextSelection).toBe(true);
+		expect(service.getApiClient()).toBeNull();
 	});
 
 	test("a removed or retargeted remembered context leaves the session unbound", async () => {
 		writeTarget(local);
-		fs.writeFileSync(path.join(cwd, ".xcsh", "contexts", "active_context"), local.name);
-		db.recordDirectoryContext(cwd, global);
-		fs.unlinkSync(service.targetPath(global, cwd));
-		expect(await activateInteractiveStartupContext(service, cwd, { remembered: db.getDirectoryContext(cwd) })).toBe(
-			false,
-		);
+		fs.unlinkSync(service.targetPath(global));
+		expect(await activateInteractiveStartupContext(service, cwd, { remembered: recent(global) })).toBe(false);
 		fs.writeFileSync(
-			service.targetPath(global, cwd),
+			service.targetPath(global),
 			JSON.stringify({
 				id: global.name,
 				version: 4,
@@ -133,38 +143,36 @@ describe("directory context", () => {
 				apiToken: "fixture",
 			}),
 		);
-		expect(await activateInteractiveStartupContext(service, cwd, { remembered: db.getDirectoryContext(cwd) })).toBe(
-			false,
-		);
+		expect(await activateInteractiveStartupContext(service, cwd, { remembered: recent(global) })).toBe(false);
 		expect(service.activeTarget).toBeNull();
 	});
 
-	test("resume and fork use their recorded source and namespace, including an unbound session", async () => {
+	test("resume and fork use their recorded profile and namespace, including an unbound session", async () => {
 		writeTarget(local);
 		const storage = new MemorySessionStorage();
 		const session = SessionManager.create(cwd, "/sessions", storage);
 		const unbound = session.buildSessionContext();
-		session.appendContextChange(local.name, "local", "custom", "local", local.origin, {
+		session.appendContextChange(local.name, "local", "custom", local.origin, {
 			owner: createTenantSessionBinding(cwd, local.name, local.origin, { kind: "operating" }),
 		});
 		await session.ensureOnDisk();
 		const file = session.getSessionFile()!;
 		const resumed = await SessionManager.open(file, "/sessions", storage);
 		const fork = await SessionManager.forkFrom(file, cwd, "/sessions", storage);
-		await activateInteractiveStartupContext(service, cwd, { restored: unbound, remembered: global });
+		await activateInteractiveStartupContext(service, cwd, { restored: unbound, remembered: recent(global) });
 		expect(service.activeTarget).toBeNull();
 		for (const manager of [resumed, fork]) {
 			const restored = manager.buildSessionContext();
-			await activateInteractiveStartupContext(service, cwd, { restored, remembered: global });
-			expect(service.getStatus()).toMatchObject({ activeContextSource: "local", activeContextNamespace: "custom" });
-			expect(service.resolveTarget(local, cwd)?.defaultNamespace).toBe("default");
+			await activateInteractiveStartupContext(service, cwd, { restored, remembered: recent(global) });
+			expect(service.getStatus()).toMatchObject({ activeContextName: local.name, activeContextNamespace: "custom" });
+			expect(service.resolveTarget(local)?.defaultNamespace).toBe("default");
 			await activateInteractiveStartupContext(service, cwd, {
 				restored,
-				explicit: { selector: "global", source: "global" },
+				explicit: "global",
 			});
-			expect(service.activeTarget).toEqual({ name: global.name, source: "global" });
+			expect(service.activeTarget).toEqual({ name: global.name });
 		}
-		await activateInteractiveStartupContext(service, cwd, { restored: unbound, remembered: global });
+		await activateInteractiveStartupContext(service, cwd, { restored: unbound, remembered: recent(global) });
 		expect(service.activeTarget).toBeNull();
 		expect(Settings.instance.get("xcsh.contextAuthority")).toBe("environment");
 		expect(Settings.instance.get("bash.environment")).not.toHaveProperty("XCSH_API_TOKEN");
@@ -175,29 +183,29 @@ describe("directory context", () => {
 		writeTarget(local);
 		const storage = new MemorySessionStorage();
 		const old = SessionManager.create(cwd, "/sessions", storage);
-		const recent = SessionManager.create(cwd, "/sessions", storage);
+		const newer = SessionManager.create(cwd, "/sessions", storage);
 		const neighbor = SessionManager.create(root.path(), "/sessions", storage);
-		old.appendContextChange(global.name, "global", "system", "global", global.origin, {
+		old.appendContextChange(global.name, "global", "system", global.origin, {
 			owner: createTenantSessionBinding(cwd, global.name, global.origin, { kind: "operating" }),
 		});
 		await Bun.sleep(5);
-		recent.appendContextChange(local.name, "local", "system", "local", local.origin, {
+		newer.appendContextChange(local.name, "local", "system", local.origin, {
 			owner: createTenantSessionBinding(cwd, local.name, local.origin, { kind: "operating" }),
 		});
 		await Bun.sleep(5);
-		neighbor.appendContextChange(global.name, "global", "system", "global", global.origin, {
+		neighbor.appendContextChange(global.name, "global", "system", global.origin, {
 			owner: createTenantSessionBinding(root.path(), global.name, global.origin, { kind: "operating" }),
 		});
-		await Promise.all([old.ensureOnDisk(), recent.ensureOnDisk(), neighbor.ensureOnDisk()]);
+		await Promise.all([old.ensureOnDisk(), newer.ensureOnDisk(), neighbor.ensureOnDisk()]);
 		const history = await SessionManager.findLatestContextChange(cwd, ["/sessions"], undefined, storage);
-		const choices = await service.listChoices(cwd);
-		expect(suggestHistoricalContext(history, choices)).toEqual({ name: local.name, source: "local" });
+		const choices = await service.listChoices();
+		expect(suggestHistoricalContext(history, choices)).toEqual({ name: local.name });
 		expect(
 			suggestHistoricalContext(
 				history,
-				choices.filter(choice => choice.target.source === "global"),
+				choices.filter(choice => choice.target.name === global.name),
 			),
 		).toBeUndefined();
-		await Promise.all([old.close(), recent.close(), neighbor.close()]);
+		await Promise.all([old.close(), newer.close(), neighbor.close()]);
 	});
 });
