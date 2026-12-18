@@ -241,7 +241,10 @@ export function parseSignatureCommand(args: string): SignatureRequest {
 }
 
 export function parseSignatureIntent(input: string): SignatureRequest | undefined {
-	const text = input.trim().replace(/[?!.]+$/, "");
+	const text = input
+		.trim()
+		.replace(/[?!.]+$/, "")
+		.replace(/\blaod(?=[ -]balancers?\b)/gi, "load"); // codespell:ignore laod
 	if (
 		text.length > 360 ||
 		/[\n;]/.test(text) ||
@@ -262,7 +265,7 @@ export function parseSignatureIntent(input: string): SignatureRequest | undefine
 		};
 
 	const resource = "([a-z0-9][a-z0-9_.-]*(?:/[a-z0-9][a-z0-9_.-]*)?)";
-	const listenerType = "(?:(HTTP|CDN)\\s+)?(?:load|laod)[ -]balancers?";
+	const listenerType = "(?:(HTTP|CDN)\\s+)?load[ -]balancers?";
 	const action = "(?:protected|block|detect|cover|report|monitor|log)";
 	const listenerAfterName = new RegExp(
 		`\\b(?:is|are|does|would|can)\\s+(?:(?:the|my|our|this|these)\\s+)*${resource}\\s+${listenerType}\\s+${action}\\b`,
@@ -288,7 +291,7 @@ export function parseSignatureIntent(input: string): SignatureRequest | undefine
 	const name =
 		listenerAfterName?.[1] ?? listenerBeforeName?.[2] ?? comparison?.[1] ?? policyQuestion?.[2] ?? named?.[1];
 	const application =
-		name && !/^(?:the|my|our|this|these|it|them|all|http|cdn|f5|xc|waf|load|laod)$/i.test(name) ? name : undefined;
+		name && !/^(?:the|my|our|this|these|it|them|all|http|cdn|f5|xc|waf|load)$/i.test(name) ? name : undefined;
 	const kind = (listenerAfterName?.[2] ?? listenerBeforeName?.[1] ?? listener?.[1])?.toLowerCase();
 	const scope: CoverageScope | undefined =
 		kind === "http" || kind === "cdn"
@@ -357,7 +360,7 @@ export function parseSignatureIntent(input: string): SignatureRequest | undefine
 		comparison?.[2] ?? policyQuestion?.[1] ?? text.match(prefix)?.[1] ?? (publicLookup ? publicTerms : "");
 	const target = vulnerabilityDescription(
 		rawTarget
-			.replace(/\s+on\s+(?:(?:my|our|the)\s+)?(?:(?:http|cdn)\s+)?(?:load|laod)[ -]balancers?\b.*$/i, "")
+			.replace(/\s+on\s+(?:(?:my|our|the)\s+)?(?:(?:http|cdn)\s+)?load[ -]balancers?\b.*$/i, "")
 			.replace(/\s+or\s+(?:just\s+)?(?:log|report|monitor)(?:\s+(?:it|this|that))?$/i, ""),
 	);
 	if (target) return { query: target, coverage, nickname: true, ...(publicOnly && { publicOnly }), ...scoped };

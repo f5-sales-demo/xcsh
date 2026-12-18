@@ -461,7 +461,7 @@ const wafPrompts = [
 	{
 		name: "three-turn inventory and misspelled PHP2Shell coverage",
 		inventory: ["What load balancers are there?", "Which load balancers have WAF enabled?"],
-		prompts: ["Is the laod balancer demo-web protected against the PHP2Shell CVE vulnerabilities?"],
+		prompts: ["Is the laod balancer demo-web protected against the PHP2Shell CVE vulnerabilities?"], // codespell:ignore laod
 		findings: [
 			`${php[0]} · 200000001`,
 			`${php[1]} · 200000003`,
@@ -622,22 +622,22 @@ test.each(wafPrompts)("WAF prompt matrix: $name", async scenario => {
 		[`${queryRoot}app_firewalls/custom`]: { spec: applicationPolicy },
 		[`${queryRoot}app_firewalls/preset`]: { spec: { blocking: {}, default_detection_settings: {} } },
 	};
-	const apacheRecord = (cve: string) => ({
-		cveMetadata: { cveId: cve, state: "PUBLISHED" },
-		containers: {
-			cna: {
-				// codespell:ignore cna
-				title: "Apache HTTP Server path-traversal",
-				affected: [
-					{
-						vendor: "Apache Software Foundation",
-						product: "Apache HTTP Server",
-						versions: [{ version: cve === apache[0] ? "2.4.49" : "2.4.50", status: "affected" }],
-					},
-				],
-			},
-		},
-	});
+	const apacheRecord = (cve: string) => {
+		const authority = {
+			title: "Apache HTTP Server path-traversal",
+			affected: [
+				{
+					vendor: "Apache Software Foundation",
+					product: "Apache HTTP Server",
+					versions: [{ version: cve === apache[0] ? "2.4.49" : "2.4.50", status: "affected" }],
+				},
+			],
+		};
+		return {
+			cveMetadata: { cveId: cve, state: "PUBLISHED" },
+			containers: { cna: authority }, // codespell:ignore cna
+		};
+	};
 	const handler = async (...[input, init]: Parameters<typeof fetch>) => {
 		const url = new URL(String(input));
 		if (url.host === tenant) {
