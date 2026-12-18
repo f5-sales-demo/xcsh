@@ -149,7 +149,11 @@ test("route status and invalid commands use supported feedback without opening r
 	const ctx = {
 		editor: { addToHistory() {}, setText() {} },
 		settings,
-		session: { routingCoordinator: coordinator, getRoutingStatus: () => ({ mode: "off", profile: "none" }) },
+		session: {
+			routingCoordinator: coordinator,
+			getRoutingModeSetting: () => "routing.mode",
+			getRoutingStatus: () => ({ mode: "off", profile: "none" }),
+		},
 		ui: {},
 		showStatus: vi.fn(),
 		showError: vi.fn(),
@@ -194,6 +198,7 @@ test("route persistence: Cancel preserves bytes, failed write preserves pin, ret
 			settings,
 			session: {
 				routingCoordinator: coordinator,
+				getRoutingModeSetting: () => "routing.mode",
 				getRoutingStatus: () => ({
 					mode: settings!.get("routing.mode"),
 					profile: "none",
@@ -316,6 +321,7 @@ for (const override of [undefined, "auto", "off"] as const)
 				settings,
 				session: {
 					routingCoordinator: coordinator,
+					getRoutingModeSetting: () => "routing.mode",
 					getRoutingStatus: () => ({
 						mode: settings.get("routing.mode"),
 						profile: "none",

@@ -13,7 +13,7 @@ from contextlib import closing, contextmanager
 from unittest.mock import Mock
 
 from scripts import installed_agent_acceptance as e2e
-from scripts.installed_agent_acceptance.common import CONTEXT_IDS
+from scripts.installed_agent_acceptance.common import CONTEXT_IDS, PROJECT_CONTEXT_ID
 from scripts.installed_agent_acceptance.fixtures import Fixture, FixtureState
 from scripts.installed_agent_acceptance.profiles import make_profile
 from scripts.installed_agent_acceptance.terminal import Screen, Terminal
@@ -201,10 +201,11 @@ class SelectionPromptTests(unittest.TestCase):
 
 
 class ProfileFixtureTests(unittest.TestCase):
-    def test_automatic_startup_recalls_shared_profile_for_project(self):
+    def test_automatic_startup_links_saved_context_as_project_default(self):
         fixture = Mock(
             spec=Fixture,
             scenario="automatic-startup",
+            shared_profiles=False,
             urls={
                 "context-a": "https://tenant.example.test",
                 "inherited": "https://inherited.example.test",
@@ -218,7 +219,41 @@ class ProfileFixtureTests(unittest.TestCase):
                 root, fixture, root / "xcsh", "deterministic", root, None
             )
 
-            assert not (cwd / ".xcsh" / "contexts").exists()
+            local = cwd / ".xcsh" / "contexts"
+            assert (local / "active_context").read_text() == PROJECT_CONTEXT_ID
+            assert json.loads((local / f"{PROJECT_CONTEXT_ID}.json").read_text()) == {
+                "id": PROJECT_CONTEXT_ID,
+                "profileId": CONTEXT_IDS["context-a"],
+            }
+            global_context = (
+                profile
+                / "xdg-config/xcsh/contexts"
+                / f"{CONTEXT_IDS['context-a']}.json"
+            )
+            saved = json.loads(global_context.read_text())
+            assert saved["version"] == 4
+            assert saved["kind"] == "connection"
+            assert "defaultNamespace" not in saved
+            assert "--context" not in args
+
+    def test_automatic_startup_remembers_shared_connection(self):
+        fixture = Mock(
+            spec=Fixture,
+            scenario="automatic-startup",
+            shared_profiles=True,
+            urls={
+                "context-a": "https://tenant.example.test",
+                "inherited": "https://inherited.example.test",
+            },
+            state=FixtureState("automatic-startup"),
+            provider_url="https://provider.example.test",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            profile, cwd, _env, args = make_profile(
+                root, fixture, root / "xcsh", "deterministic", root, None
+            )
+            assert not (cwd / ".xcsh/contexts").exists()
             project_id = hashlib.sha256(str(cwd.resolve()).encode()).hexdigest()
             recent = (
                 profile
@@ -228,17 +263,18 @@ class ProfileFixtureTests(unittest.TestCase):
             assert json.loads(recent.read_text()) == [
                 {
                     "target": {"name": CONTEXT_IDS["context-a"]},
-                    "origin": "https://tenant.example.test",
+                    "origin": fixture.urls["context-a"],
                     "scope": {"kind": "operating"},
                 }
             ]
-            global_context = (
-                profile
-                / "xdg-config/xcsh/contexts"
-                / f"{CONTEXT_IDS['context-a']}.json"
-            )
-            assert json.loads(global_context.read_text())["version"] == 4
+            assert json.loads(
+                (profile / "xdg-config/xcsh/default_context.json").read_text()
+            ) == {
+                "id": CONTEXT_IDS["context-a"],
+                "origin": fixture.urls["context-a"],
+            }
             assert "--context" not in args
+            assert "--session" not in args
 
 
 class EvidenceValidationTests(unittest.TestCase):
@@ -250,6 +286,14 @@ class EvidenceValidationTests(unittest.TestCase):
         mutate(value)
         with expected_rejection():
             e2e.validate_evidence(*value)
+
+    def test_tenant_workspace_rejects_general_session_tools(self):
+        def workspace(mutation):
+            mutation[3]["workspace"] = True
+            mutation[3]["tools"] = ["xcsh_api"]
+            mutation[1][2]["details"]["contextName"] = CONTEXT_IDS["context-a"]
+
+        self._reject(workspace)
 
     def test_missing_tool_call(self):
         self._reject(lambda v: v[1][0]["content"].pop())

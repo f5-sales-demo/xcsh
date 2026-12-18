@@ -36,6 +36,7 @@ export function inventoryTlsIntent(question: string, hasInventory: boolean): Inv
 	)
 		return "remaining";
 	if (
+		!tlsConfigurationOnly(question) &&
 		(hasInventory || inventory) &&
 		(live ||
 			(hasInventory &&
@@ -300,8 +301,15 @@ export function otherTlsAuthority(question: string, branch: readonly SessionEntr
 }
 
 export function tlsConfigurationOnly(question: string): boolean {
+	if (
+		/\b(?:configuration only|configured only)\b/i.test(question) ||
+		/\b(?:do not|don't|don’t|never|without|no)\s+(?:(?:send|run|perform|make|any|a|live|network)\s+)*(?:probes?|probing|tests?|testing|verify|verification|checks?|requests?)\b/i.test(
+			question,
+		)
+	)
+		return true;
 	return (
-		/\b(?:configuration only|configured only|configured to use|in (?:its|the) configuration|without (?:a |any )?(?:live|network|probing)|no (?:live|network) (?:requests|checks|probes)|configured (?:tls|policy|options|settings)|(?:configuration|policy) predict)\b/i.test(
+		/\b(?:configured to use|in (?:its|the) configuration|without (?:a |any )?(?:live|network)|configured (?:tls|policy|options|settings)|(?:configuration|policy) predict)\b/i.test(
 			question,
 		) && !/\b(?:and|then) (?:test|probe|verify|check live)\b/i.test(question)
 	);

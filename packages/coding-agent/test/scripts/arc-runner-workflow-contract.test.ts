@@ -237,8 +237,12 @@ test("CI reuses source-bound Linux natives and aggregates independent TypeScript
 	const source = await Bun.file(path.join(WORKFLOW_ROOT, "ci.yml")).text();
 	const workflow = parse(source) as WorkflowDocument;
 
-	expect(workflow.jobs?.["test-typescript-independent"]?.needs).toEqual(["toolchains"]);
-	expect(workflow.jobs?.["test-typescript-native"]?.needs).toEqual(["toolchains", "assemble-native-linux-x64"]);
+	expect(workflow.jobs?.["test-typescript-independent"]?.needs).toEqual(["toolchains", "prepare-documentation-index"]);
+	expect(workflow.jobs?.["test-typescript-native"]?.needs).toEqual([
+		"toolchains",
+		"assemble-native-linux-x64",
+		"prepare-documentation-index",
+	]);
 	expect(workflow.jobs?.["test-rust"]?.needs).toEqual(["toolchains"]);
 	expect(workflow.jobs?.test?.needs).toEqual(["test-typescript-independent", "test-typescript-native", "test-rust"]);
 	expect(source).toContain("native-manifest.json");

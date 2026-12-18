@@ -48,8 +48,7 @@ const schema = Type.Object(
 	{
 		clientTelemetry: Type.Optional(
 			Type.Boolean({
-				description:
-					"Assess whether XC visitor telemetry can identify negotiated PQC groups. This does not send a probe.",
+				description: "Assess XC visitor group telemetry without probing.",
 			}),
 		),
 		inventory: Type.Optional(
@@ -64,53 +63,50 @@ const schema = Type.Object(
 				],
 				{
 					description:
-						"Inventory TLS in the active namespace. List and assess are configuration-only. Verify groups or continue only after the user's express live scope selection. Remaining displays pending targets without a probe.",
+						"Namespace inventory. List, assess, and remaining are read-only. Verify or continue only with live scope approval.",
 				},
 			),
 		),
 		endpoint: Type.Optional(
 			Type.String({
 				maxLength: 2048,
-				description: "Selected HTTPS listener URL or DNS name. Probes use its host and port.",
+				description: "Selected HTTPS listener URL or DNS name.",
 			}),
 		),
 		loadBalancer: Type.Optional(
 			Type.String({ maxLength: 253, description: "XC HTTP load balancer name in the active context." }),
 		),
 		namespace: Type.Optional(
-			Type.String({ maxLength: 253, description: "XC namespace. Defaults to the active context namespace." }),
+			Type.String({ maxLength: 253, description: "XC namespace, defaulting to the active namespace." }),
 		),
 		verifyListener: Type.Optional(
 			Type.Boolean({
 				description:
-					"Verify the sole configured HTTPS hostname only for a requested live client-to-listener check. Omit if an explicit endpoint is supplied.",
+					"Probe the sole configured HTTPS hostname when a live check is requested and endpoint is omitted.",
 			}),
 		),
 		mtls: Type.Optional(
 			Type.Boolean({
-				description:
-					"Highlight anonymous-client acceptance or rejection for a question about client certificates or mTLS.",
+				description: "Highlight anonymous-client behavior for mTLS questions.",
 			}),
 		),
 		originEndpoint: Type.Optional(
-			Type.String({ maxLength: 2048, description: "Explicit HTTPS origin URL for a separate direct probe." }),
+			Type.String({ maxLength: 2048, description: "Explicit HTTPS URL for a direct origin probe." }),
 		),
 		routePath: Type.Optional(
 			Type.String({
 				maxLength: 256,
-				description: "Exact path the user selected for matching a GET to an XC origin pool.",
+				description: "User-selected GET path for matching the XC origin pool.",
 			}),
 		),
 		verifyUpstream: Type.Optional(
 			Type.Boolean({
-				description:
-					"Send an authenticated native HTTPS GET only when the user requests a probe of the selected XC route.",
+				description: "Send an authenticated HTTPS GET for an expressly requested XC route probe.",
 			}),
 		),
 		headers: Type.Optional(
 			Type.Boolean({
-				description:
-					"Set only for requested HSTS or plain HTTP redirect checks. Uses HEAD / on authenticated HTTPS and, for port 443, port 80 on the same address.",
+				description: "Run requested HSTS or HTTP redirect checks.",
 			}),
 		),
 	},
@@ -569,7 +565,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 	readonly name = TLS_AUDIT_NAME;
 	readonly label = TLS_AUDIT_TITLE;
 	readonly description =
-		"Read-only TLS, PQC (post-quantum key agreement / ML-KEM), certificate trust, HSTS, and mTLS audit. Use inventory=list for an active-namespace HTTP load balancer inventory, inventory=assess for which of those allow TLS 1.3, inventory=verify-public or verify-all only for the corresponding user-approved live scope, and inventory=remaining or continue for the previous batch. Use an explicit HTTPS URL or DNS name or one user-established XC load balancer on the active branch for a single-target question. Ask one focused question if the target is ambiguous or context changed. A statement naming or comparing resources establishes context. Set verifyListener for live client-facing questions about a named XC load balancer. For XC-to-origin questions, use configuration and an explicit origin URL if supplied. Answer from the measured evidence and keep live listener, configuration, direct origin and actual XC-to-origin behavior distinct.";
+		"Read-only TLS audit for XC inventory, configuration, and user-approved HTTPS probes. Reports PQC (ML-KEM), trust, HSTS, and mTLS. Use a user-established target or ask one question if ambiguous or context changed. Keep configuration, listener handshakes, direct origin probes, and correlated XC-to-origin evidence distinct.";
 	readonly parameters = schema;
 	readonly presentation = tlsAuditPresentation;
 

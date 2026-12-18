@@ -24,7 +24,9 @@ test("CLI help resources render leaf arguments and are read-only", async () => {
 	expect(cert.content).toContain("--policy-document");
 	const context = await router.resolve("xcsh://cli/context/validate");
 	expect(context.content).toContain("context validate");
-	expect(context.content).toContain("--source");
+	expect(context.content).toContain("[SELECTOR]");
+	expect(context.content).toContain("--json");
+	expect(context.content).not.toContain("--source");
 	await expect(router.resolve("xcsh://cli/context/validate?execute=1")).rejects.toThrow();
 });
 
@@ -50,9 +52,12 @@ test("native operation document includes the same arguments as the tool", async 
 test("Bash stops the entire compound help call before touching the working directory", async () => {
 	const { BashTool } = await import("../src/tools/bash");
 	const bash = new BashTool({ cwd: "/missing-xcsh-test-directory", settings: { get: () => undefined } } as never);
-	await expect(
-		bash.execute("help", {
-			command: "touch marker && xcsh context validate --help && xcsh blindfold certificate --help",
-		}),
-	).rejects.toThrow("No shell command ran. Read xcsh://cli/context/validate, xcsh://cli/blindfold/certificate");
+	const result = await bash.execute("help", {
+		command: "touch marker && xcsh context validate --help && xcsh blindfold certificate --help",
+	});
+	expect(result).toMatchObject({
+		details: { helpRoutes: ["xcsh://cli/context/validate", "xcsh://cli/blindfold/certificate"] },
+	});
+	expect(result.details?.execution).toBeUndefined();
+	expect(result.content[0]).toMatchObject({ text: expect.stringContaining("No shell command ran.") });
 });

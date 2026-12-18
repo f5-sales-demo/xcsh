@@ -8,6 +8,8 @@ test("distinguishes inventory, assessment, live scope, and continuation", () => 
 	expect(inventoryTlsIntent("Which are PQC enabled?", true)).toBe("assess");
 	expect(inventoryTlsIntent("Which are PQC enabled?", false)).toBeUndefined();
 	expect(inventoryTlsIntent("Actually test the public HTTPS ones.", true)).toBe("verify-public");
+	expect(inventoryTlsIntent("Which are PQC enabled? Do not test the public HTTPS ones.", true)).toBe("assess");
+	expect(inventoryTlsIntent("Verify all HTTPS listeners from configuration only.", true)).toBeUndefined();
 	expect(inventoryTlsIntent("What's left?", true)).toBe("remaining");
 	expect(inventoryTlsIntent("Delete all of the HTTP load balancers.", true)).toBeUndefined();
 });

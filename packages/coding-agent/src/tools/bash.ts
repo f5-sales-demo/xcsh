@@ -118,6 +118,8 @@ export interface BashToolInput {
 }
 
 export interface BashToolDetails {
+	/** Read-only help guidance. No shell command was started. */
+	helpRoutes?: readonly string[];
 	/** Incremental output for this update only; absent from completed results. */
 	outputDelta?: string;
 	execution?: CommandExecutionDetails;
@@ -674,9 +676,15 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 	): Promise<AgentToolResult<BashToolDetails>> {
 		const helpRoutes = findXcshHelpRoutes(rawCommand);
 		if (helpRoutes.length) {
-			throw new ToolError(
-				`xcsh help is available through read. No shell command ran. Read ${helpRoutes.join(", ")}.`,
-			);
+			return {
+				content: [
+					{
+						type: "text",
+						text: `xcsh help is available through read. No shell command ran. Read ${helpRoutes.join(", ")}.`,
+					},
+				],
+				details: { helpRoutes },
+			};
 		}
 		let command = rawCommand;
 		const requestedEnv = normalizeBashEnv(rawEnv);
@@ -1008,6 +1016,24 @@ export const bashToolRenderer = {
 		uiTheme: Theme,
 		args?: BashRenderArgs,
 	): Component {
+		const routes = result.details?.helpRoutes;
+		if (routes?.length) {
+			const block = new CachedOutputBlock();
+			return {
+				render: width =>
+					block.render(
+						{
+							header: uiTheme.fg("toolTitle", "Built-in help"),
+							sections: [
+								{ lines: ["No shell command ran. Open these read-only help routes with read.", ...routes] },
+							],
+							width,
+						},
+						uiTheme,
+					),
+				invalidate: () => block.invalidate(),
+			};
+		}
 		const cmdText = args ? formatBashCommand(args) : undefined;
 		const isError = result.isError === true;
 		const header = renderStatusLine(

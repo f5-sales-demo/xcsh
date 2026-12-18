@@ -1460,16 +1460,16 @@ export interface TlsAuditHandshake {
   alert?: number
 }
 
-export interface TlsAuditRequest {
-  path: string
-  id: string
-}
-
 export interface TlsAuditHeaders {
   status: string
   httpsStatus?: number
   hsts: boolean
   redirect: string
+}
+
+export interface TlsAuditRequest {
+  path: string
+  id: string
 }
 
 /**

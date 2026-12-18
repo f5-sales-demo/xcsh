@@ -99,6 +99,7 @@ describe("EventController idle compaction teardown", () => {
 		const setTurnPhase = vi.fn();
 		const context = {
 			isInitialized: true,
+			session: { thinkingLevel: "off" },
 			ui: { requestRender: vi.fn() },
 			statusLine: { invalidate: vi.fn(), setTurnPhase },
 			updateEditorTopBorder: vi.fn(),
@@ -117,6 +118,7 @@ describe("EventController idle compaction teardown", () => {
 		const setThinkingMode = vi.fn();
 		const context = {
 			isInitialized: true,
+			session: { thinkingLevel: "off" },
 			streamingComponent: { updateContent: vi.fn() },
 			streamingMessage: message,
 			streamingAssistantGutter: { setThinkingMode },

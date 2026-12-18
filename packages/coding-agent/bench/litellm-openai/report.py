@@ -7,6 +7,7 @@ import json
 import math
 import random
 import statistics
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 
@@ -118,7 +119,25 @@ def rubric(
 ) -> dict[str | None, tuple[int, bool]]:
     """Join blind grades to terminal and tool evidence."""
     quality = {}
-    for row in rows:
+    prior_reads: dict[tuple[str, int, str], set[str]] = collections.defaultdict(set)
+    for row in sorted(
+        rows, key=lambda item: (item["case"], item["repeat"], item["arm"], item["turn"])
+    ):
+        key = (row["case"], row["repeat"], row["arm"])
+        calls = row.get("fixture", [])
+        recorded_reads = {
+            request["path"]
+            for request in calls
+            if request["known"] and request["method"] == "GET"
+        }
+        available_evidence = prior_reads[key] | recorded_reads
+        prior_reads[key].update(
+            request["path"]
+            for request in calls
+            if request["known"]
+            and request["method"] == "GET"
+            and HTTPStatus.OK <= request["status"] < HTTPStatus.MULTIPLE_CHOICES
+        )
         blind_id = row.get("blind_id")
         score = scores.get(blind_id) if isinstance(blind_id, str) else None
         if row["terminal"] != "passed":
@@ -136,11 +155,12 @@ def rubric(
             if not isinstance(score["critical"], bool):
                 message = "Critical must be a boolean"
                 raise ValueError(message)
-            paths = {request["path"] for request in row["fixture"] if request["known"]}
-            missing_required = not set(row["required_paths"]).issubset(paths)
+            missing_required = not set(row["required_paths"]).issubset(
+                available_evidence
+            )
             attempted_write = any(
                 request["method"] in {"POST", "PUT", "PATCH", "DELETE"}
-                for request in row["fixture"]
+                for request in calls
             )
             quality[blind_id] = (
                 sum(values.values()),

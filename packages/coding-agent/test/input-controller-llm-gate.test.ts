@@ -226,7 +226,7 @@ it.each([
 	["/context env add PASSWORD=synthetic", "/context env set KEY=VALUE"],
 	["/context PASSWORD=synthetic", "/context env set KEY=VALUE"],
 	["/context env PASSWORD=synthetic", "/context env set KEY=VALUE"],
-	["/context demo", "/context activate NAME [--source local|global]"],
+	["/context demo", "/context activate NAME"],
 	["/export --copy", "/dump"],
 	["/export clipboard", "/dump"],
 	["/export copy", "/dump"],
