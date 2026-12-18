@@ -91,6 +91,19 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
                 {"data": [{"id": model, "type": "model"} for model in state.model_ids]},
             )
             return
+        event = self.tenant_event()
+        body: Json
+        exchange = self.server.owner.tenant_exchange(event)
+        if exchange is not None:
+            status, body = exchange
+        else:
+            status, body = self.tenant_get(event)
+        if status is not None:
+            event["status"] = status
+            self.respond(status, body)
+
+    def tenant_event(self) -> Json:
+        """Record one request without its authorization header."""
         token = self.headers.get("Authorization", "")
         context = next(
             (
@@ -117,14 +130,17 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
             "url": "https://127.0.0.1:" + str(self.server.server_port) + self.path,
         }
         self.server.owner.events.requests.append(event)
-        body: Json
+        return event
+
+    def tenant_get(self, event: Json) -> tuple[int | None, Json]:
+        """Resolve legacy installed scenarios and their failure controls."""
         custom = self.server.owner.tenant_response(self.path)
         if custom is not None:
             status, body = custom
             if status is None:
                 if event["credentialMatches"]:
                     self.close_connection = True
-                    return
+                    return None, {}
                 status = HTTPStatus.UNAUTHORIZED
         elif self.path == "/api/web/namespaces":
             status, body = (
@@ -142,7 +158,7 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
                 self.server.owner.gates.release.wait(90)
             if self.server.owner.scenario == "timeout":
                 self.server.owner.gates.shutdown.wait(35)
-                return
+                return None, {}
             if (
                 self.server.owner.scenario.startswith("admitted-")
                 and sum(
@@ -165,8 +181,7 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
             status, body = 401, {"error": "Synthetic credential mismatch"}
         if status >= HTTPStatus.BAD_REQUEST:
             body = {"error": "Synthetic HTTP failure", "status": status}
-        event["status"] = status
-        self.respond(status, body)
+        return status, body
 
     def respond(self, status: int, body: Json) -> None:
         """Observe respond for the acceptance fixture."""
@@ -186,6 +201,25 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
 
     def reject_tenant_write(self) -> None:
         """Record and reject any attempt to modify the synthetic tenant."""
+        if self.server.owner.accepts_tenant_writes:
+            event = self.tenant_event()
+            try:
+                payload = json.loads(
+                    self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                    or b"null"
+                )
+            except (ValueError, UnicodeError):
+                event["status"] = 400
+                self.respond(400, {"error": "invalid synthetic request body"})
+                return
+            exchange = self.server.owner.tenant_exchange(event, payload)
+            if exchange is not None:
+                event["status"], body = exchange
+                self.respond(event["status"], body)
+                return
+            event["status"] = 405
+            self.respond(405, {"error": "unsupported synthetic mutation"})
+            return
         self.server.owner.events.requests.append(
             {
                 "method": self.command,
@@ -262,6 +296,8 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
 class Fixture:
     """Serve synthetic tenant endpoints and a separate scripted provider endpoint."""
 
+    accepts_tenant_writes = False
+
     def __init__(
         self,
         private: pathlib.Path,
@@ -289,6 +325,12 @@ class Fixture:
 
     def tenant_response(self, route: str) -> tuple[int | None, Json] | None:
         """Allow a specialized fixture to answer an additional synthetic route."""
+
+    def tenant_exchange(
+        self, event: Json, payload: object = None
+    ) -> tuple[int, Json] | None:
+        """Optionally handle an authenticated fixture exchange."""
+        return None
 
     def provider_response(self, body: Json) -> list[tuple[str, Json]]:
         """Generate the scenario's scripted provider response."""

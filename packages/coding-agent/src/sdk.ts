@@ -93,6 +93,7 @@ import {
 	ArtifactProtocolHandler,
 	InternalDocsProtocolHandler,
 	InternalUrlRouter,
+	isEmbeddedApiDocumentation,
 	JobsProtocolHandler,
 	LocalProtocolHandler,
 	MemoryProtocolHandler,
@@ -1585,6 +1586,9 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 					if (tool.name === "xcsh_api" || tool.name === "xcsh_tenant_quotas")
 						return tool.execute(id, params, ...rest);
 					const input = params.path;
+					if (tool.name === "read" && typeof input === "string" && isEmbeddedApiDocumentation(input)) {
+						return tool.execute(id, params, ...rest);
+					}
 					if (typeof input !== "string" || input.includes("::") || input.includes("://")) {
 						throw new Error("Provide a file path in the active tenant workspace.");
 					}

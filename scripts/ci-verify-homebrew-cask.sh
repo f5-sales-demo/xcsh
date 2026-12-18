@@ -6,7 +6,7 @@ set -euo pipefail
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
-if id -Gn | tr ' ' '\n' | grep -qx admin; then
+if id -Gn | tr ' ' '\n' | grep -x admin >/dev/null; then
   echo "::error::Homebrew cask UAT must run as a standard non-admin account"
   exit 1
 fi
@@ -196,10 +196,14 @@ verify_current_install() {
   "$installed_link" chrome recycle
   "$installed_link" office recycle
   echo "Checking installed xcsh agent ($phase, $RELEASE_ARCH)"
+  local -a conversation_options=()
+  if [[ "${XCSH_UAT_CONVERSATIONS:-0}" == 1 ]]; then
+    conversation_options+=(--with-conversations)
+  fi
   if ! /usr/bin/python3 "$script_dir/installed_agent_e2e.py" \
     --executable "$installed_link" \
     --output "$HOME/xcsh-installed-agent-evidence/$phase" \
-    --backend deterministic --artifact-origin published; then
+    --backend deterministic --artifact-origin published ${conversation_options[@]+"${conversation_options[@]}"}; then
     echo "::error::Installed agent acceptance failed ($phase, $RELEASE_ARCH). See the case results and sanitized receipts."
     return 1
   fi

@@ -248,6 +248,26 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 			expect(JSON.stringify((await read.execute("allowed", { path: "inside.txt" })).content)).toContain(
 				"tenant-a-file marker",
 			);
+			for (const [uri, expected] of [
+				["xcsh://api-catalog/", "API Catalog"],
+				["xcsh://api-spec/", "API"],
+			]) {
+				expect(JSON.stringify((await read.execute("embedded", { path: uri })).content)).toContain(expected);
+			}
+			for (const uri of [
+				"xcsh://api-catalog/namespace-inventory?ns=default",
+				"xcsh://api-catalog/namespace-inventory/",
+				"xcsh://api-catalog@user/",
+				"xcsh://user",
+				"memory://root/memory_summary.md",
+				"https://operator.example.test/api/web/namespaces",
+			]) {
+				await expect(read.execute("denied", { path: uri })).rejects.toThrow("active tenant workspace");
+			}
+			const write = agent.getToolByName("write")!;
+			await expect(write.execute("denied", { path: "xcsh://api-spec/", content: "synthetic" })).rejects.toThrow(
+				"active tenant workspace",
+			);
 			for (const forbidden of [path.join(project, "AGENTS.md"), path.join(b.cwd, "outside.txt"), "link.txt"]) {
 				await expect(read.execute("denied", { path: forbidden })).rejects.toThrow(
 					"outside the active tenant workspace",

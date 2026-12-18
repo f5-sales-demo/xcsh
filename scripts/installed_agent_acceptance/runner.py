@@ -10,6 +10,8 @@ import shutil
 import subprocess
 
 from .common import NEGATIVE_SCENARIOS, SCENARIOS, digest, fail, write_json
+from .conversation_cases import CASES
+from .conversations import run_conversations
 from .credentials import check_live_token, load_enabled_credential
 from .quota import run_quota_matrix
 from .scenarios import RunOptions, ScenarioRun
@@ -21,8 +23,21 @@ def parse_arguments() -> tuple[argparse.ArgumentParser, argparse.Namespace]:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--executable", required=True, type=pathlib.Path)
     parser.add_argument("--output", required=True, type=pathlib.Path)
-    parser.add_argument("--backend", required=True, choices=("deterministic", "live"))
+    parser.add_argument(
+        "--backend", required=True, choices=("deterministic", "live", "litellm")
+    )
     parser.add_argument("--scenario", action="append", choices=SCENARIOS)
+    parser.add_argument("--conversation-matrix", action="store_true")
+    parser.add_argument(
+        "--with-conversations",
+        action="store_true",
+        help="also run the deterministic conversation matrix",
+    )
+    parser.add_argument("--conversation-case", action="append", choices=CASES)
+    parser.add_argument("--conversation-representatives", action="store_true")
+    parser.add_argument(
+        "--conversation-model", choices=("gpt-6.1-sol", "claude-haiku-5-5")
+    )
     parser.add_argument(
         "--quota-matrix",
         action="store_true",
@@ -50,10 +65,45 @@ def parse_arguments() -> tuple[argparse.ArgumentParser, argparse.Namespace]:
     )
     parser.add_argument(
         "--artifact-origin",
-        choices=("published", "local-build", "unverified"),
+        choices=("published", "prototype", "local-build", "unverified"),
         default="unverified",
     )
     args = parser.parse_args()
+    if args.backend == "litellm" and (
+        not args.conversation_matrix
+        or not args.conversation_model
+        or platform.system() != "Darwin"
+    ):
+        parser.error(
+            "--backend litellm requires --conversation-matrix and --conversation-model on the managed Mac"
+        )
+    if args.conversation_matrix or args.with_conversations:
+        if args.scenario or args.startup_matrix or args.quota_matrix:
+            parser.error("conversation acceptance has its own scenario selection")
+        if args.with_conversations and (
+            args.backend != "deterministic"
+            or args.conversation_matrix
+            or args.conversation_case
+            or args.conversation_representatives
+            or args.conversation_model
+        ):
+            parser.error(
+                "--with-conversations includes the complete deterministic matrices"
+            )
+        if args.conversation_model and args.backend != "litellm":
+            parser.error("--conversation-model requires --backend litellm")
+        if args.conversation_case and len(set(args.conversation_case)) != len(
+            args.conversation_case
+        ):
+            parser.error("select distinct conversation cases")
+    elif (
+        args.conversation_case
+        or args.conversation_model
+        or args.conversation_representatives
+    ):
+        parser.error(
+            "--conversation-case and --conversation-model require --conversation-matrix"
+        )
     if args.quota_matrix:
         if (
             args.backend != "deterministic"
@@ -180,6 +230,21 @@ def main() -> int:
         finally:
             shutil.rmtree(tls)
             (args.output / "private").rmdir()
+    if args.conversation_matrix:
+        cases = list(args.conversation_case or ())
+        if args.conversation_representatives:
+            cases = list(
+                dict.fromkeys(
+                    [
+                        *(name for name, case in CASES.items() if case.representative),
+                        *cases,
+                    ]
+                )
+            )
+        try:
+            return run_conversations(options, cases or None, args.conversation_model)
+        finally:
+            shutil.rmtree(tls)
     if args.startup_matrix:
         return run_startup_matrix(
             options, args.startup_case or STARTUP_CASES, args.columns or WIDTHS
@@ -214,7 +279,10 @@ def main() -> int:
             ),
         },
     )
-    return 0 if passed else 1
+    conversation_status = (
+        run_conversations(options, None, None) if args.with_conversations else 0
+    )
+    return 0 if passed and conversation_status == 0 else 1
 
 
 def run_startup_matrix(
