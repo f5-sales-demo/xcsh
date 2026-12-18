@@ -220,7 +220,11 @@ class ProfileFixtureTests(unittest.TestCase):
 
             assert not (cwd / ".xcsh" / "contexts").exists()
             project_id = hashlib.sha256(str(cwd.resolve()).encode()).hexdigest()
-            recent = profile / "config/agent/sessions/.tenant-workspaces" / f"project-{project_id}.json"
+            recent = (
+                profile
+                / "config/agent/sessions/.tenant-workspaces"
+                / f"project-{project_id}.json"
+            )
             assert json.loads(recent.read_text()) == [
                 {
                     "target": {"name": CONTEXT_IDS["context-a"]},

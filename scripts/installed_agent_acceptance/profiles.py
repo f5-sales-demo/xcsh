@@ -111,14 +111,23 @@ def save_contexts(contexts: pathlib.Path, fixture: Fixture) -> None:
             values.pop("apiToken")
         write_json(contexts / (CONTEXT_IDS[name] + ".json"), values)
 
-def remember_context(agent: pathlib.Path, cwd: pathlib.Path, profile_id: str, origin: str) -> None:
+
+def remember_context(
+    agent: pathlib.Path, cwd: pathlib.Path, profile_id: str, origin: str
+) -> None:
     """Seed the per-project recent profile used by interactive startup."""
     project_id = hashlib.sha256(str(cwd.resolve()).encode()).hexdigest()
     recent = agent / "sessions/.tenant-workspaces"
     recent.mkdir(parents=True, mode=0o700)
     write_json(
         recent / f"project-{project_id}.json",
-        [{"target": {"name": profile_id}, "origin": origin, "scope": {"kind": "operating"}}],
+        [
+            {
+                "target": {"name": profile_id},
+                "origin": origin,
+                "scope": {"kind": "operating"},
+            }
+        ],
     )
 
 
@@ -159,9 +168,14 @@ def make_profile(
         not fixture.scenario.startswith("environment")
         and fixture.scenario != "no-context"
     ):
-        write_json(pointer, {"id": CONTEXT_IDS["context-a"], "origin": fixture.urls["context-a"]})
+        write_json(
+            pointer,
+            {"id": CONTEXT_IDS["context-a"], "origin": fixture.urls["context-a"]},
+        )
     if fixture.scenario == "automatic-startup":
-        remember_context(agent, cwd, CONTEXT_IDS["context-a"], fixture.urls["context-a"])
+        remember_context(
+            agent, cwd, CONTEXT_IDS["context-a"], fixture.urls["context-a"]
+        )
     env = {
         "PATH": str(profile / "bin") + ":" + os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": str(profile),

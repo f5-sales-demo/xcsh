@@ -340,7 +340,10 @@ class StartupJourney:
         elif self.case == "startup-resume-missing":
             self.capture("missing-restore-picker", "Choose a profile")
             self.terminal.send("\x1b")
-            self.capture("missing-restore", f"Saved profile “{PROJECT_CONTEXT_ID}” is unavailable.")
+            self.capture(
+                "missing-restore",
+                f"Saved profile “{PROJECT_CONTEXT_ID}” is unavailable.",
+            )
         elif self.case == "startup-resume-applied":
             self.capture_ready(
                 "applied-restore",
@@ -377,7 +380,6 @@ class StartupJourney:
             return
         elif self.case == "startup-project":
             self.capture_ready("project-files-ignored", WIZARD, absent=(PROFILE,))
-            return
         else:
             self.capture_ready("profiles", PROFILE, CONTEXT_A)
             self.list_profiles()
