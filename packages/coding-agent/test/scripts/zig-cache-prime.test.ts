@@ -26,7 +26,7 @@ type Workflow = {
 	>;
 };
 
-describe("hosted Zig archive priming", () => {
+describe("Zig and macOS dependency priming", () => {
 	test("seeds all hosted native platforms on main daily, on installer changes, and manually", async () => {
 		const workflow = Bun.YAML.parse(
 			await readFile(path.join(root, ".github/workflows/zig-cache-prime.yml"), "utf8"),
@@ -42,9 +42,12 @@ describe("hosted Zig archive priming", () => {
 		expect(prime.strategy["fail-fast"]).toBe(false);
 		expect(prime.strategy.matrix.os).toEqual(["macos-26-intel", "xcode-27", "windows-latest"]);
 		expect(prime["timeout-minutes"]).toBe(45);
-		expect(prime.steps.find(step => step.uses === "$/.github/actions/setup-toolchains")?.with).toEqual({
-			tools: "bun",
-		});
+		const bind = prime.steps.find(step => step.uses === "$/.github/actions/setup-toolchains");
+		expect(bind?.with?.tools).toContain("runner.os == 'macOS' && runner.environment == 'self-hosted'");
+		expect(bind?.with?.tools).toContain("'bun,node' || 'bun'");
+		const cargo = prime.steps.find(step => step.uses === "$/.github/actions/macos-cargo-dependencies");
+		expect(cargo?.if).toBe("runner.os == 'macOS'");
+		expect(cargo?.with).toEqual({ prime: "true" });
 	});
 
 	test("uses the archive installer only once in macOS native and Rosetta priming jobs", async () => {
@@ -61,7 +64,10 @@ describe("hosted Zig archive priming", () => {
 		) as Workflow;
 		const rosettaSteps = rosetta.jobs.run.steps;
 		const rosettaBind = rosettaSteps.find(step => step.uses === "$/.github/actions/setup-toolchains");
-		expect(rosettaBind?.with?.tools).toContain("inputs.suite == 'image' && 'bun,rust' || 'bun'");
+		expect(rosettaBind?.with?.tools).toContain("inputs.suite == 'image' && 'bun,rust' || 'bun,node'");
+		const cargo = rosettaSteps.find(step => step.uses === "$/.github/actions/macos-cargo-dependencies");
+		expect(cargo?.if).toBe("inputs.suite == 'zig'");
+		expect(cargo?.with).toEqual({ prime: "true" });
 		const setup = rosettaSteps.find(step => step.uses === "$/.github/actions/setup-zig");
 		expect(setup?.if).toBe("inputs.suite == 'zig'");
 		expect(setup?.with?.["cache-build"]).toBe("false");
