@@ -2,7 +2,9 @@
 """Drive verified, installed xcsh prototypes in a fresh Herdr pane per conversation."""
 
 import argparse
+import collections
 import errno
+import fcntl
 import hashlib
 import json
 import os
@@ -17,6 +19,7 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager
+from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -227,7 +230,7 @@ def send_launch(pane: str, work: Path, plan: JSON) -> None:
 def select_family(pane: str, models: dict[str, str]) -> None:
     """Apply the candidate family after verifying the preview."""
     send(pane, "/model")
-    if not wait_for(lambda: "Choose a model" in pane_text(pane), 15):
+    if not wait_for(lambda: "Choose a model" in pane_text(pane), 30):
         message = "The xcsh model picker did not open"
         raise RuntimeError(message)
     keys(pane, "ctrl+f")
@@ -245,6 +248,17 @@ def select_family(pane: str, models: dict[str, str]) -> None:
     if not wait_for(lambda: "applied and saved" in pane_text(pane), 20):
         message = "The model family was not applied"
         raise RuntimeError(message)
+
+
+def editor_ready(pane: str, anchor: str) -> bool:
+    """Verify the visible editor and its expected startup model before submitting."""
+    if not ready(pane):
+        return False
+    screen = pane_text(pane)
+    model_label = re.sub(r"[^a-z0-9]", "", anchor.rsplit("/", 1)[-1].lower())
+    visible_label = re.sub(r"[^a-z0-9]", "", screen.lower())
+    editor = "\n".join(screen.splitlines()[-5:]).lower()
+    return model_label in visible_label and "idle" in editor and "╰─" in editor
 
 
 def events_after(trace: Path, offset: int) -> list[JSON]:
@@ -431,6 +445,13 @@ def run_turns(
                 "expected": turn.expected,
                 "dimensions": DIMENSIONS,
                 "fixture": matched,
+                "prior_fixture_reads": [
+                    call
+                    for call in calls[:before]
+                    if call["known"]
+                    and call["method"] == "GET"
+                    and HTTPStatus.OK <= call["status"] < HTTPStatus.MULTIPLE_CHOICES
+                ],
                 "required_paths": turn.required_paths,
                 "terminal": metrics["terminal"],
             },
@@ -547,13 +568,12 @@ def run_case(
         try:
             send_launch(pane, work, launch)
             if not wait_for(
-                lambda: (
-                    ready(pane) and "No LLM provider configured" not in pane_text(pane)
-                ),
-                45,
+                lambda: editor_ready(pane, anchor),
+                60,
             ):
                 message = "The verified candidate did not reach the xcsh editor"
                 raise RuntimeError(message)
+            time.sleep(2 * POLL)
             if candidate:
                 select_family(pane, models)
             run_turns(
@@ -575,6 +595,94 @@ def run_case(
             herdr("pane", "close", pane, raw=True)
 
 
+def completed_conversations(
+    directory: Path, manifest: JSON, cases: list["Case"], repeats: int
+) -> set[tuple[str, int, str]]:
+    """Validate run identity and skip only complete recorded conversation arms."""
+    previous = json.loads((directory / "run.json").read_text())
+    if previous != manifest:
+        message = (
+            "Resume requires the original builds, scope, corpus, models, and timeout"
+        )
+        raise ValueError(message)
+    results = directory / "metrics.jsonl"
+    if not results.exists():
+        return set()
+    slots: dict[tuple[str, int, str], set[int]] = collections.defaultdict(set)
+    lengths = {case.id: len(case.turns) for case in cases}
+    for line in results.read_text().splitlines():
+        row = json.loads(line)
+        key = (row["case"], row["repeat"], row["arm"])
+        if (
+            key[0] not in lengths
+            or not 1 <= key[1] <= repeats
+            or key[2] not in manifest["arms"]
+            or not 1 <= row["turn"] <= lengths[key[0]]
+            or row["turn"] in slots[key]
+        ):
+            message = "Existing measurements contain an invalid or duplicate turn slot"
+            raise ValueError(message)
+        slots[key].add(row["turn"])
+    if any(len(turns) != lengths[key[0]] for key, turns in slots.items()):
+        message = "Existing measurements ended inside a conversation. Retain that run and use a new output directory."
+        raise ValueError(message)
+    return set(slots)
+
+
+def execute_plan(
+    args: argparse.Namespace,
+    cases: list["Case"],
+    arms: tuple[str, ...],
+    models: dict[str, str],
+) -> None:
+    """Write the run manifest and execute the remaining ordered conversation arms."""
+    parent = herdr("pane", "current", "--current")["result"]["pane"]["pane_id"]
+    manifest = {
+        "owner": os.getuid(),
+        "purpose": "paired routing evaluation",
+        "release_condition": "delete blind records after review and keep only the sanitized comparison",
+        "baseline": args.baseline_id,
+        "candidate": args.candidate_id,
+        "split": args.split,
+        "cases": [case.id for case in cases],
+        "arms": list(arms),
+        "models": models,
+        "turn_timeout_ms": args.turn_timeout * 1000,
+        "reasoning": "high",
+        "baseline_policy": "shipped automatic router with the measured exact tier models",
+        "corpus_sha256": hashlib.sha256((HERE / "corpus.py").read_bytes()).hexdigest(),
+    }
+    repeats = 3 if args.split == "holdout" else 1
+    lock_path = args.output / ".run.lock"
+    with lock_path.open("a") as lock:
+        try:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            message = "Another benchmark process owns this output directory"
+            raise RuntimeError(message) from error
+        if args.resume:
+            completed = completed_conversations(args.output, manifest, cases, repeats)
+        else:
+            if any(item != lock_path for item in args.output.iterdir()):
+                message = "Select a new empty private output directory"
+                raise ValueError(message)
+            (args.output / "run.json").write_text(json.dumps(manifest) + "\n")
+            completed = set()
+        try:
+            for repeat in range(1, repeats + 1):
+                for index, case in enumerate(cases):
+                    rotation = (repeat - 1 + index) % len(arms)
+                    for arm in arms[rotation:] + arms[:rotation]:
+                        if (case.id, repeat, arm) not in completed:
+                            run_case(args, parent, case, arm, repeat, models)
+        finally:
+            blind = args.output / "blind.jsonl"
+            if blind.exists():
+                rows = blind.read_text().splitlines()
+                random.SystemRandom().shuffle(rows)
+                blind.write_text("\n".join(rows) + "\n")
+
+
 def main() -> None:
     """Validate inputs and run the arms in alternating order."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -592,6 +700,11 @@ def main() -> None:
         help="Use baseline plus the three fixed-model diagnostics",
     )
     parser.add_argument("--turn-timeout", type=int, default=150)
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Continue the same run at a recorded conversation boundary",
+    )
     for tier in ("luna", "terra", "sol"):
         parser.add_argument(f"--{tier}", required=True)
     args = parser.parse_args()
@@ -610,9 +723,7 @@ def main() -> None:
     args.audit_dir = args.audit_dir.resolve(strict=True)
     args.output = args.output.resolve()
     os.umask(0o077)
-    args.output.mkdir(mode=0o700, parents=True)
-    if any(args.output.iterdir()):
-        parser.error("Select a new empty private output directory")
+    args.output.mkdir(mode=0o700, parents=True, exist_ok=True)
     models = {tier: getattr(args, tier) for tier in ("luna", "terra", "sol")}
     cases = [
         case
@@ -627,42 +738,7 @@ def main() -> None:
         if args.controls
         else ("baseline", "candidate")
     )
-    parent = herdr("pane", "current", "--current")["result"]["pane"]["pane_id"]
-    (args.output / "run.json").write_text(
-        json.dumps(
-            {
-                "owner": os.getuid(),
-                "purpose": "paired routing evaluation",
-                "release_condition": "delete blind records after review and keep only the sanitized comparison",
-                "baseline": args.baseline_id,
-                "candidate": args.candidate_id,
-                "split": args.split,
-                "cases": [case.id for case in cases],
-                "arms": arms,
-                "models": models,
-                "turn_timeout_ms": args.turn_timeout * 1000,
-                "reasoning": "high",
-                "baseline_policy": "shipped automatic router with the measured exact tier models",
-                "corpus_sha256": hashlib.sha256(
-                    (HERE / "corpus.py").read_bytes()
-                ).hexdigest(),
-            }
-        )
-        + "\n"
-    )
-    repeats = 3 if args.split == "holdout" else 1
-    try:
-        for repeat in range(1, repeats + 1):
-            for index, case in enumerate(cases):
-                rotation = (repeat - 1 + index) % len(arms)
-                for arm in arms[rotation:] + arms[:rotation]:
-                    run_case(args, parent, case, arm, repeat, models)
-    finally:
-        blind = args.output / "blind.jsonl"
-        if blind.exists():
-            rows = blind.read_text().splitlines()
-            random.SystemRandom().shuffle(rows)
-            blind.write_text("\n".join(rows) + "\n")
+    execute_plan(args, cases, arms, models)
 
 
 if __name__ == "__main__":
