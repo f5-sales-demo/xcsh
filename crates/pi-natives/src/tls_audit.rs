@@ -68,6 +68,25 @@ pub struct TlsAuditRequest {
 	pub id: String,
 }
 
+impl TlsAuditRequest {
+	fn valid(&self) -> bool {
+		self.path.starts_with('/')
+			&& !self.path.starts_with("//")
+			&& self.path.len() <= 256
+			&& self.path.bytes().all(|byte| {
+				byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'_' | b'.' | b'-' | b'~')
+			})
+			&& self.id.len() == 36
+			&& self.id.bytes().enumerate().all(|(index, byte)| {
+				if matches!(index, 8 | 13 | 18 | 23) {
+					byte == b'-'
+				} else {
+					byte.is_ascii_hexdigit()
+				}
+			})
+	}
+}
+
 #[napi(object)]
 pub struct TlsAddressAudit {
 	pub address: String,
@@ -750,22 +769,7 @@ pub fn tls_audit_address(
 			|| options.host.len() > 253
 			|| options.host.is_empty()
 			|| options.trust_pem.len() > 1024 * 1024
-			|| options.request.as_ref().is_some_and(|request| {
-				!request.path.starts_with('/')
-					|| request.path.starts_with("//")
-					|| request.path.len() > 256
-					|| !request.path.bytes().all(|byte| {
-						byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'_' | b'.' | b'-' | b'~')
-					})
-					|| request.id.len() != 36
-					|| !request.id.bytes().enumerate().all(|(index, byte)| {
-						if matches!(index, 8 | 13 | 18 | 23) {
-							byte == b'-'
-						} else {
-							byte.is_ascii_hexdigit()
-						}
-					})
-			})
+			|| !options.request.as_ref().is_none_or(TlsAuditRequest::valid)
 			|| (options.host.parse::<IpAddr>().is_err()
 				&& !options
 					.host

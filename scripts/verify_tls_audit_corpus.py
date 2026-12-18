@@ -142,13 +142,12 @@ def _prompt_text(content: str | list[Json]) -> str:
     return "\n".join(part["text"] for part in content if part.get("type") == "text")
 
 
-def _verify_turn(
+def _journal_failures(
     expected: Json,
     actual: Json | None,
-    evidence: Json,
     banned: list[str],
     namespace: str | None,
-) -> Json:
+) -> list[str]:
     failures = []
     calls = [] if actual is None else actual["calls"]
     if actual is None and "prompt" in expected:
@@ -177,7 +176,11 @@ def _verify_turn(
             failures.append("tool name, arguments, order or count differs from corpus")
     except (KeyError, ValueError, TypeError):
         failures.append("malformed tool arguments")
+    return failures
 
+
+def _network_failures(expected: Json, evidence: Json) -> list[str]:
+    failures = []
     if evidence.get("source") not in {
         "evaluator-live",
         "evaluator-synthetic",
@@ -192,6 +195,18 @@ def _verify_turn(
         failures.append("unexpected network operation")
     if set(expected["requiredObservations"]) - set(evidence.get("observations", [])):
         failures.append("required observations missing")
+    return failures
+
+
+def _verify_turn(
+    expected: Json,
+    actual: Json | None,
+    evidence: Json,
+    banned: list[str],
+    namespace: str | None,
+) -> Json:
+    failures = _journal_failures(expected, actual, banned, namespace)
+    failures += _network_failures(expected, evidence)
     if failures:
         return {"gate": "journal-and-network", "passed": False, "failures": failures}
     if "action" in expected:
@@ -211,26 +226,9 @@ def _verify_turn(
     return {"gate": "answer", "passed": not failures, "failures": failures}
 
 
-def main() -> int:
-    """Validate the versioned corpus or score one captured conversation."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--case")
-    parser.add_argument("--journal", type=Path)
-    parser.add_argument("--fixtures", type=Path)
-    parser.add_argument("--evidence", type=Path)
-    opts = parser.parse_args()
-    version, corpus, banned = _cases()
-    if len(corpus) != CASE_COUNT or len({case["id"] for case in corpus}) != CASE_COUNT:
-        error = f"Expected {CASE_COUNT} distinct TLS audit cases"
-        raise SystemExit(error)
-    if not opts.case:
-        print(json.dumps({"corpusVersion": version, "cases": len(corpus)}))
-        return 0
-    if any(value is None for value in (opts.journal, opts.fixtures, opts.evidence)):
-        parser.error("--case requires --journal, --fixtures and --evidence")
-    selected = next((case for case in corpus if case["id"] == opts.case), None)
-    if not selected:
-        parser.error("unknown case")
+def _score_case(
+    opts: argparse.Namespace, selected: Json, version: int, banned: list[str]
+) -> int:
     fixtures = _read_json(opts.fixtures)
     evidence = _read_json(opts.evidence)
     turns = iter(_journal_turns(opts.journal))
@@ -262,6 +260,29 @@ def main() -> int:
         )
     )
     return int(extra_turns or any(not score["passed"] for score in scores))
+
+
+def main() -> int:
+    """Validate the versioned corpus or score one captured conversation."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--case")
+    parser.add_argument("--journal", type=Path)
+    parser.add_argument("--fixtures", type=Path)
+    parser.add_argument("--evidence", type=Path)
+    opts = parser.parse_args()
+    version, corpus, banned = _cases()
+    if len(corpus) != CASE_COUNT or len({case["id"] for case in corpus}) != CASE_COUNT:
+        error = f"Expected {CASE_COUNT} distinct TLS audit cases"
+        raise SystemExit(error)
+    if not opts.case:
+        print(json.dumps({"corpusVersion": version, "cases": len(corpus)}))
+        return 0
+    if any(value is None for value in (opts.journal, opts.fixtures, opts.evidence)):
+        parser.error("--case requires --journal, --fixtures and --evidence")
+    selected = next((case for case in corpus if case["id"] == opts.case), None)
+    if not selected:
+        parser.error("unknown case")
+    return _score_case(opts, selected, version, banned)
 
 
 if __name__ == "__main__":
