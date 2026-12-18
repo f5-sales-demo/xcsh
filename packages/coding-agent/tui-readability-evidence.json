@@ -642,14 +642,14 @@
       "6ad26bc8"
     ],
     "packages/coding-agent/src/tools/search-tool-bm25.ts": [
-      "9ac29e8d",
-      "4d2949a1",
-      "1e3e313d",
-      "d10abd78",
-      "a51d1aa7",
-      "62772e24",
-      "12142e49",
-      "097f6fca"
+      "d45e06bc",
+      "60c634f0",
+      "888e4e5d",
+      "6fb5c161",
+      "a0850a19",
+      "4cc820a7",
+      "dbf30bac",
+      "35f1efb4"
     ],
     "packages/coding-agent/src/tools/sqlite-reader.ts": [
       "9eeca489",
@@ -2465,31 +2465,31 @@
     },
     {
       "file": "packages/coding-agent/src/tools/search-tool-bm25.ts",
-      "line": 112,
+      "line": 115,
       "sink": "truncateToWidth",
       "entry": "tool-output-previews"
     },
     {
       "file": "packages/coding-agent/src/tools/search-tool-bm25.ts",
-      "line": 114,
+      "line": 117,
       "sink": "truncateToWidth",
       "entry": "tool-output-previews"
     },
     {
       "file": "packages/coding-agent/src/tools/search-tool-bm25.ts",
-      "line": 216,
+      "line": 218,
       "sink": "TruncatedText",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/tools/search-tool-bm25.ts",
-      "line": 231,
+      "line": 233,
       "sink": "TruncatedText",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/tools/search-tool-bm25.ts",
-      "line": 251,
+      "line": 253,
       "sink": "TruncatedText",
       "entry": "coding-agent-previews"
     },

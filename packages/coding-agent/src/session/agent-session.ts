@@ -3633,9 +3633,12 @@ export class AgentSession {
 	}
 
 	searchDiscoverableTools(query: string, limit: number) {
-		const active = new Set(this.getActiveToolNames());
-		return searchDiscoverableTools(this.getDiscoverableToolSearchIndex(), query, limit).filter(
-			result => !active.has(result.tool.name),
+		return searchDiscoverableTools(
+			this.getDiscoverableToolSearchIndex(),
+			query,
+			limit,
+			this.getActiveToolNames(),
+			name => this.#toolRegistry.has(name),
 		);
 	}
 

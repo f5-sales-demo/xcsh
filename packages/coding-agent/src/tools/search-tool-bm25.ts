@@ -70,6 +70,9 @@ function buildSearchToolBm25Content(details: SearchToolBm25Details): string {
 		activated_tools: details.activated_tools,
 		match_count: details.tools.length,
 		total_tools: details.total_tools,
+		...(details.tools.length === 0
+			? { message: "No matching tools. You can retry with a more specific capability or tool name." }
+			: {}),
 	});
 }
 
@@ -159,12 +162,11 @@ export class SearchToolBm25Tool implements AgentTool<typeof searchToolBm25Schema
 		}
 
 		const searchIndex = getDiscoverableToolSearchIndexForExecution(this.session);
-		const selectedToolNames = new Set(this.session.getActiveTools?.() ?? []);
 		let ranked: Array<{ tool: DiscoverableTool; score: number }> = [];
 		try {
-			ranked = searchDiscoverableTools(searchIndex, query, searchIndex.documents.length)
-				.filter(result => !selectedToolNames.has(result.tool.name))
-				.slice(0, limit);
+			ranked = searchDiscoverableTools(searchIndex, query, limit, this.session.getActiveTools?.(), name =>
+				Boolean(this.session.getToolDefinition?.(name)),
+			);
 		} catch (error) {
 			if (error instanceof Error) {
 				throw new ToolError(error.message);
