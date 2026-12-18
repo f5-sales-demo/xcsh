@@ -191,7 +191,7 @@ function herdrSession(profile: Profile, command: string) {
 		async command(text: string) {
 			send(text);
 			await wait(`command in editor: ${text.split(/\s+/).slice(0, 2).join(" ")}`, view =>
-				view.includes(text.slice(0, 24)),
+				view.split("\n").some(line => /^[╰+][─-]/.test(line) && line.includes(text.slice(0, 24))),
 			);
 			send(enter);
 		},
@@ -201,7 +201,12 @@ function herdrSession(profile: Profile, command: string) {
 		},
 		async ready(after = 0) {
 			await started;
-			await wait("editor input", view => view !== (after ? inputGeneration : "") && /[─]{6,}|[-]{6,}/.test(view));
+			await wait(
+				"editor input",
+				view =>
+					view !== (after ? inputGeneration : "") &&
+					view.split("\n").some(line => /^[╰+][─-] .*[─-][╯+]$/.test(line.trimEnd())),
+			);
 		},
 		async close() {
 			if (closed) return;
@@ -343,11 +348,11 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 		await app.command("/tenant");
 		await app.wait("Search managed tenants:");
 		await edit("tenant", "Search managed tenants: ", "a", "l", "pha");
-		await app.wait("alpha");
-		assert.ok(
-			fixture.requests.some(request => request.search === "alpha"),
+		await waitFor(
+			() => fixture.requests.some(request => request.search === "alpha"),
 			"Tenant query reached discovery",
 		);
+		await app.wait("alpha result", view => view.split("\n").some(line => /[│|]\s*alpha(?:\s|$)/.test(line)));
 		app.send(esc);
 		await app.wait("closed tenant", view => !view.includes("Search managed tenants:"));
 		await app.command("/context");
@@ -527,7 +532,9 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 		if (origin) app.send("\x15", origin);
 		app.send(enter);
 		await app.wait("API token");
+		const generation = app.generation();
 		app.send(token, enter);
+		return generation;
 	};
 	let wizardProfileId: string;
 
@@ -864,6 +871,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 		[
 			"tenant resume starts a new journal and restores an earlier journal within alpha",
 			async () => {
+				await selectNamespace("west");
 				const alpha = await journal("alpha", "default");
 				await app.command("/resume");
 				await app.wait("Resume tenant session");
@@ -871,6 +879,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				const initial = app.generation();
 				app.send(enter);
 				await app.ready(initial);
+				await app.wait("alpha:default");
 				await list("alpha", "alpha-only");
 				await selectNamespace("list");
 				const newer = await journal("alpha", "list");
@@ -889,7 +898,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				app.send(...Array<string>(moves).fill(down), enter);
 				await app.ready(recent);
 				await app.wait("alpha:default");
-				assert(routeRequests(after, "alpha").length > 0);
+				await waitFor(() => routeRequests(after, "alpha").length, "restored alpha request");
 				assert.equal((await journal("alpha", "default")).header.id, alpha.header.id);
 			},
 		],
@@ -971,9 +980,8 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				app.send(down, enter);
 				await app.wait("alpha:alpha-only");
 				const after = requests.length;
-				const active = app.generation();
-				await editProfile(id, credentials.wizard);
-				await app.ready(active);
+				const editing = await editProfile(id, credentials.wizard);
+				await app.ready(editing);
 				await waitFor(
 					() => routeRequests(after, "alpha").some(r => r.credential === "wizard"),
 					"same-origin key verification",

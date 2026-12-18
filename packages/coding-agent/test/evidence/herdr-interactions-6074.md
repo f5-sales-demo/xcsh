@@ -70,3 +70,37 @@ The tracking issue records signed-candidate replays, live provider and XC
 acceptance, and the official Homebrew follow-up. Browser and device OAuth
 approval require the account owner's participation. Loopback results cover
 synthetic requests and fixture state.
+
+## Signed replay and live results
+
+Build `20261218T202014Z-df825c85bd85` was signed and notarized from clean
+revision `6273b60e8c0d51de4792943f21af6b255255d914`. The managed MacBook
+verified the artifact and passed installed smoke. Executable SHA-256 was
+`94ce34e9bb98832f6917f047576fbd985aa92478aac96854b36e5e5a860466dc`.
+
+- Herdr passed 35 search edits in both normal and split panes. The selected
+  fixture model received exactly one request and the reply appeared in the
+  journal. All 22 context and namespace scenarios also passed on the signed
+  executable. The five search layouts passed the 16-variant PTY matrix.
+- The resume replay confirmed that bare v26.18.1 reopened an existing tenant
+  journal and exact-file resume rejected it. The signed repair passed fresh
+  startup, explicit chooser and exact-file resume, in-session new and restored
+  journals, and automatic handoff when switching back to a tenant. The driver
+  waited for the destination namespace or fresh credential-qualified request
+  before continuing after a handoff.
+- On the managed MacBook, the exact candidate produced a LiteLLM reply and
+  recorded the LiteLLM provider in the journal. Read-only `f5xc-support`
+  tenant and namespace checks passed on the release and signed candidate.
+- The Homebrew baseline passed live reviewed create, update and delete in
+  `f5-sales-demo`. The editor fell back to `default`. Separate get and fresh
+  inventory reads confirmed deletion of the disposable namespace.
+- Account-owner ChatGPT device approval succeeded on the iMac. The selected
+  subscription model returned the exact synthetic reply on the installed
+  iMac release and earlier signed build `20261218T195009Z-e328864268bb`.
+  The disposable login profile was removed. That signed build also exercised
+  typed vLLM setup, masked input, cancellation before persistence, recovery
+  from an empty catalog and the transition into model selection with a
+  loopback service.
+- The exact candidate predates the final evidence and driver-only changes
+  in [PR #6080](https://github.com/f5-sales-demo/xcsh/pull/6080). Homebrew
+  acceptance is pending publication of a release containing the runtime fixes.
