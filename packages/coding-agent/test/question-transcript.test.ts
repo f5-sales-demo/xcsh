@@ -28,6 +28,7 @@ describe("question transcript presentation", () => {
 		const children: any[] = [];
 		const ctx = {
 			isInitialized: true,
+			session: { thinkingLevel: "off" },
 			statusLine: { invalidate() {} },
 			updateEditorTopBorder() {},
 			chatContainer: { addChild: (child: unknown) => children.push(child) },
@@ -85,6 +86,7 @@ describe("question transcript presentation", () => {
 		const showError = vi.fn();
 		const controller = new EventController({
 			isInitialized: true,
+			session: { thinkingLevel: "off" },
 			statusLine: { invalidate() {} },
 			updateEditorTopBorder() {},
 			showError,

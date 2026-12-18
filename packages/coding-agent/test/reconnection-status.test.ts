@@ -15,6 +15,7 @@ test("terminal recovery failures without a stream component are shown once", asy
 	const add = vi.fn();
 	const controller = new EventController({
 		isInitialized: true,
+		session: { thinkingLevel: "off" },
 		statusLine: { invalidate: vi.fn() },
 		updateEditorTopBorder: vi.fn(),
 		ui: { requestRender: vi.fn() },
@@ -83,6 +84,7 @@ test("reconnection updates one working status and restores the previous header w
 		updateEditorTopBorder: vi.fn(),
 		statusLine: { invalidate: vi.fn() },
 		isInitialized: true,
+		session: { thinkingLevel: "off" },
 		ui,
 		loadingAnimation: loader,
 		editor,
@@ -131,6 +133,7 @@ test("bounded status includes concise details and fallback warning is emitted on
 		updateEditorTopBorder: vi.fn(),
 		statusLine: { invalidate: vi.fn() },
 		isInitialized: true,
+		session: { thinkingLevel: "off" },
 		ensureLoadingAnimation: vi.fn(),
 		setWorkingMessage: header,
 		showWarning: warning,
