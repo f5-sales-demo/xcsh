@@ -199,24 +199,28 @@ describe("namespace commands and inventory", () => {
 describe("reviewed namespace changes", () => {
 	it("creates, selects, replaces, and cascade-deletes, with a verified default fallback", async () => {
 		let current: ReturnType<typeof object> | undefined;
+		let deleteReadsUntilAbsent: number | undefined;
 		const writes: Array<{ method?: string; path: string; body: unknown }> = [];
 		const h = fixture((async (url: string, init?: RequestInit) => {
 			const path = new URL(url).pathname;
 			expect(new Headers(init?.headers).get("Authorization")).toBe("APIToken fixture");
 			expect(init?.redirect).toBe("error");
 			if (init?.method === "GET") {
-				if (path === "/api/web/namespaces")
+				if (path === "/api/web/namespaces") {
+					if (deleteReadsUntilAbsent !== undefined && --deleteReadsUntilAbsent === 0) current = undefined;
 					return Response.json({
 						items: [
 							{ name: "default", tenant: "demo-id" },
 							...(current ? [{ name: "app", tenant: "demo-id" }] : []),
 						],
 					});
+				}
 				return current ? Response.json(current) : new Response(null, { status: 404 });
 			}
 			const body = JSON.parse(String(init?.body));
 			writes.push({ method: init?.method, path, body });
-			current = path.endsWith("/cascade_delete") ? undefined : object("app", body.metadata.description);
+			if (path.endsWith("/cascade_delete")) deleteReadsUntilAbsent = 2;
+			else current = object("app", body.metadata.description);
 			return Response.json({});
 		}) as FetchFn);
 		await h.controller.handle('create app --description "Initial"');
