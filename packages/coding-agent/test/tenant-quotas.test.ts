@@ -1,6 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
 import { QUOTA_LIMITS_PATH, QUOTA_USAGE_PATH } from "@f5-sales-demo/xcsh-f5-core";
 import { type ContextExecutionSnapshot, runWithContextExecution } from "../src/services/context-execution";
+import { resolveTenantQuotaIntent } from "../src/services/tenant-quota-intent";
 import {
 	admitTenantQuotaIntent,
 	formatTenantQuotaDetails,
@@ -56,6 +57,19 @@ test("contains 60 unique conversations, including 12 held-out conversations", ()
 	const conversations = [...development, ...heldOut];
 	expect(new Set(conversations.map(row => row.id)).size).toBe(60);
 	expect(conversations.every(row => row.turns.length >= 2 && row.turns.length <= 5)).toBe(true);
+});
+
+test("an origin pool's port does not turn a create request into a capacity question", () => {
+	expect(
+		resolveTenantQuotaIntent(
+			"Make an unencrypted origin pool named acceptance-pool for backend.example.test on port 8080 in default.",
+			undefined,
+			undefined,
+		),
+	).toBeUndefined();
+	expect(resolveTenantQuotaIntent("Can I create one healthcheck?", undefined, undefined)).toEqual({
+		query: { key: "healthcheck", category: "objects", count: 1 },
+	});
 });
 
 for (const conversation of [...development, ...heldOut]) {

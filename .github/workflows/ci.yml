@@ -853,6 +853,19 @@ jobs:
         env:
           XCSH_TEST_SANDBOX_CHECK_BINARY: ${{ github.workspace }}/packages/coding-agent/binaries/xcsh-linux-x64
         run: bun test packages/coding-agent/test/sandbox-check.test.ts
+      - name: Qualify conversations on the compiled Linux candidate
+        run: >-
+          python3 scripts/installed_agent_e2e.py
+          --executable "$PWD/packages/coding-agent/binaries/xcsh-linux-x64"
+          --output "$RUNNER_TEMP/installed-conversations"
+          --backend deterministic --artifact-origin local-build --conversation-matrix
+      - name: Upload compiled conversation receipts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installed-conversations-linux-x64
+          path: ${{ runner.temp }}/installed-conversations/receipts/*.json
+          if-no-files-found: ignore
       - name: Stage native addons for release
         run: cp packages/natives/native/*.node packages/coding-agent/binaries/
       - name: Capture Linux embedded-addon provenance and checksums
@@ -1098,6 +1111,7 @@ jobs:
           sudo -H -u "$UAT_USER" env \
             EXPECTED_VERSION="$EXPECTED_VERSION" \
             RELEASE_ARCH="$RELEASE_ARCH" \
+            XCSH_UAT_CONVERSATIONS=1 \
             HOMEBREW_NO_AUTO_UPDATE="$HOMEBREW_NO_AUTO_UPDATE" \
             TMPDIR="$UAT_HOME/tmp" \
             PATH="$UAT_BREW_PREFIX/bin:/usr/bin:/bin:/usr/sbin:/sbin" \

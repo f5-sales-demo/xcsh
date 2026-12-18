@@ -24,6 +24,14 @@ import { PUBLIC_CITATION_SOURCES } from "./public-citation-destinations.generate
 import { citationLine, publicCitationForApiOperation, publicCitationForInternalUri } from "./public-citations";
 import type { InternalResource, InternalUrl } from "./types";
 
+function catalogCategory(url: InternalUrl): string {
+	return (url.rawPathname ?? url.pathname).replace(/^\//, "").replace(/\/$/, "");
+}
+
+export function isLiveApiCatalogRoute(url: InternalUrl): boolean {
+	return catalogCategory(url) === "namespace-inventory";
+}
+
 function operationTuple(op: Pick<ApiCatalogOperation, "method" | "path" | "operationId">): string {
 	return `${op.method.toUpperCase()} ${normalizeApiPath(op.path)} ${op.operationId}`;
 }
@@ -119,8 +127,7 @@ export function createApiCatalogResolver(
 
 	return {
 		async resolve(url: InternalUrl): Promise<InternalResource> {
-			const pathname = url.rawPathname ?? url.pathname;
-			const category = pathname.replace(/^\//, "").replace(/\/$/, "");
+			const category = catalogCategory(url);
 			const search = url.searchParams.get("search");
 			const resourceName = url.searchParams.get("resource");
 			const compact = url.searchParams.get("compact") === "true";
@@ -155,7 +162,7 @@ export function createApiCatalogResolver(
 				return makeResource(url, renderListableTypes(categorySummaries, data, scope));
 			}
 
-			if (category === "namespace-inventory") {
+			if (isLiveApiCatalogRoute(url)) {
 				const content = await fetchNamespaceInventory(categorySummaries, data, url);
 				return makeResource(url, content);
 			}
