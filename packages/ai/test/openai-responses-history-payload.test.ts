@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { getBundledModel } from "@f5-sales-demo/pi-ai/models";
 import { streamOpenAICodexResponses } from "@f5-sales-demo/pi-ai/providers/openai-codex-responses";
-import { streamOpenAIResponses } from "@f5-sales-demo/pi-ai/providers/openai-responses";
+import { convertConversationMessages, streamOpenAIResponses } from "@f5-sales-demo/pi-ai/providers/openai-responses";
 import type { Context, Model, ProviderSessionState } from "@f5-sales-demo/pi-ai/types";
 import { createOpenAIResponsesHistoryPayload, truncateResponseItemId } from "../src/utils";
 
@@ -209,7 +209,7 @@ const incrementalItems2 = [
 function makeAssistantMessage(
 	items: Record<string, unknown>[],
 	incremental = false,
-	provider: "openai" | "openai-codex" | "github-copilot" = "openai",
+	provider: "openai" | "openai-codex" | "github-copilot" | "litellm" = "openai",
 	model = provider === "openai-codex" ? "gpt-5.2-codex" : provider === "github-copilot" ? "gpt-5.4" : "gpt-5-mini",
 ) {
 	return {
@@ -690,5 +690,64 @@ describe("OpenAI responses history payload", () => {
 			call_id: callId,
 			output: "Tool execution was aborted.",
 		});
+	});
+});
+
+it("reconstructs LiteLLM tool history instead of replaying another model's encrypted output", () => {
+	const model = {
+		...getBundledModel("openai", "gpt-6.1-sol")!,
+		provider: "litellm",
+		id: "gpt-6.2-sol",
+		api: "openai-responses",
+	} as Model<"openai-responses">;
+	const callId = "call_inventory";
+	const other = makeAssistantMessage(
+		[
+			{ type: "reasoning", encrypted_content: "opaque_foreign_reasoning" },
+			{ type: "function_call", call_id: callId, name: "lookup", arguments: "{}" },
+		],
+		true,
+		"litellm",
+		"gpt-6.1-terra",
+	);
+	const context: Context = {
+		messages: [
+			{ role: "user", content: "Check the inventory.", timestamp: 1 },
+			{
+				...other,
+				api: "openai-responses",
+				stopReason: "toolUse",
+				content: [{ type: "toolCall", id: callId, name: "lookup", arguments: {} }],
+			},
+			{
+				role: "toolResult",
+				toolCallId: callId,
+				toolName: "lookup",
+				content: [{ type: "text", text: "The inventory has two active entries." }],
+				isError: false,
+				timestamp: 3,
+			},
+			{
+				...makeAssistantMessage(
+					[{ type: "reasoning", encrypted_content: "opaque_local_reasoning" }],
+					true,
+					"litellm",
+					model.id,
+				),
+				api: "openai-responses",
+			},
+		],
+	};
+	const history = convertConversationMessages(model, context, true, undefined);
+	const serialized = JSON.stringify(history);
+	expect(serialized).not.toContain("opaque_foreign_reasoning");
+	expect(serialized).toContain("opaque_local_reasoning");
+	const calls = history.filter(item => "type" in item && item.type === "function_call");
+	const outputs = history.filter(item => "type" in item && item.type === "function_call_output");
+	expect(calls).toHaveLength(1);
+	expect(outputs).toHaveLength(1);
+	expect(outputs[0]).toMatchObject({
+		call_id: (calls[0] as { call_id: string }).call_id,
+		output: "The inventory has two active entries.",
 	});
 });

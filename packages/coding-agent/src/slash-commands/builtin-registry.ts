@@ -2197,9 +2197,11 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 					const sessionId = manager.getSessionId();
 					const settings = ctx.settings;
 					const mode = res.newMode;
+					const setting = session.getRoutingModeSetting();
+					const modeLabel = status.profile === "litellm/openai" ? "LiteLLM OpenAI routing mode" : "Routing mode";
 					const current = session.getRoutingStatus();
 					if (
-						settings.inspectScopes("routing.mode").userValue === mode &&
+						settings.inspectScopes(setting).userValue === mode &&
 						!(mode === "auto" && current.mode === "auto" && current.manualPin) &&
 						!unresolvedRouteSaves.has(settings)
 					) {
@@ -2210,11 +2212,11 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 					}
 					const review = (): ActionReview => {
 						const current = session.getRoutingStatus();
-						const scopes = settings.inspectScopes("routing.mode");
+						const scopes = settings.inspectScopes(setting);
 						const effective = scopes.runtimeValue ?? scopes.projectValue ?? mode;
 						return {
 							identity: `routing:${sessionId}`,
-							scope: "User settings · Routing mode; manual pin affects the current session",
+							scope: `User settings · ${modeLabel}; manual pin affects the current session`,
 							revision: JSON.stringify({
 								current,
 								scopes,
@@ -2266,14 +2268,15 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 							ctx.session === session &&
 							ctx.sessionManager === manager &&
 							ctx.settings === settings &&
-							manager.getSessionId() === sessionId
+							manager.getSessionId() === sessionId &&
+							session.getRoutingModeSetting() === setting
 								? { review: review(), target: session }
 								: undefined,
 						execute: async target => {
 							unresolvedRouteSaves.add(settings);
-							if (settings.inspectScopes("routing.mode").userValue !== mode) target.setRoutingMode(mode);
+							if (settings.inspectScopes(setting).userValue !== mode) target.setRoutingMode(mode);
 							await settings.flush({ throwOnError: true });
-							if (settings.inspectScopes("routing.mode").userValue !== mode)
+							if (settings.inspectScopes(setting).userValue !== mode)
 								throw new Error("User routing mode did not reach the reviewed value.");
 							unresolvedRouteSaves.delete(settings);
 							if (mode === "auto" && target.getRoutingStatus().mode === "auto") target.clearRoutingPin();
@@ -2502,7 +2505,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 			}
 			if (res.error) runtime.ctx.showError(res.output);
 			else if (args[0].toLowerCase() === "status") {
-				const scopes = runtime.ctx.settings.inspectScopes("routing.mode");
+				const scopes = runtime.ctx.settings.inspectScopes(runtime.ctx.session.getRoutingModeSetting());
 				const profileScopes = runtime.ctx.settings.inspectScopes("routing.profile");
 				runtime.ctx.showStatus(
 					[

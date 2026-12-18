@@ -38,6 +38,11 @@ import { isRetiredAbliterationSelector, resolveModelRoleValue } from "../../conf
 import type { Settings } from "../../config/settings";
 import { type ThemeColor, theme } from "../../modes/theme/theme";
 
+import {
+	LITELLM_OPENAI_FAMILY_LABEL,
+	LITELLM_OPENAI_TIER_LABELS,
+	type LiteLLMOpenAIModels,
+} from "../../routing/litellm-openai-family";
 import { fuzzyFilter } from "../../utils/fuzzy";
 import { getProviderDisplayName } from "../controllers/provider-presentation";
 import { getTabBarTheme } from "../shared";
@@ -450,6 +455,13 @@ export interface ModelSelection {
 	contextTier?: CodexContextTier;
 	role?: string;
 }
+type FamilyPreview = { loading?: boolean; models?: LiteLLMOpenAIModels; error?: string };
+
+interface ModelFamilyPicker {
+	prepare(): Promise<LiteLLMOpenAIModels>;
+	apply(models: LiteLLMOpenAIModels): Promise<void>;
+}
+
 type RoleSelectCallback = (selection: ModelSelection) => boolean | undefined | Promise<boolean | undefined>;
 type CancelCallback = () => void;
 interface MenuRoleAction {
@@ -505,6 +517,25 @@ export class ModelSelectorComponent extends Container {
 	}
 	override render(width: number): string[] {
 		const height = this.#tui.terminal?.rows ?? 24;
+		if (this.#familyPreview) {
+			const { models, error, loading } = this.#familyPreview;
+			const details = models
+				? (Object.keys(models) as Array<keyof LiteLLMOpenAIModels>).map(
+						tier =>
+							`${LITELLM_OPENAI_TIER_LABELS[tier]} · ${models[tier].provider}/${models[tier].id} · ${models[tier].api}`,
+					)
+				: [];
+			return selectorFrame(
+				width,
+				height,
+				LITELLM_OPENAI_FAMILY_LABEL,
+				loading ? "Checking the live LiteLLM catalog…" : "Apply to this conversation and save as the default.",
+				[],
+				details.map(line => selectorProse(line)),
+				error ? [error] : [],
+				[loading ? "" : `${selectorKeys("confirm")} ${models ? "apply" : "retry"}`, selectorCancelHint()],
+			);
+		}
 		const inner = selectorFrameContentWidth(width);
 		const selected = this.#menuItem ?? this.#getSelectedItem();
 		const wide = width >= 80;
@@ -523,6 +554,7 @@ export class ModelSelectorComponent extends Container {
 				.join(" · "),
 			`Ctrl+R: refresh${this.#onLogin ? " · Ctrl+L: add provider" : ""} · ${selectorCancelHint(searching ? "clear search" : "back")}`,
 		];
+		if (this.#familyPicker) footer.unshift(`Ctrl+F · ${LITELLM_OPENAI_FAMILY_LABEL}`);
 		if (this.#isMenuOpen && selected) {
 			const connection = isAbliterationRoute(selected.model.provider)
 				? ABLITERATION_CONNECTIONS[selected.model.provider]
@@ -803,6 +835,8 @@ export class ModelSelectorComponent extends Container {
 	#menuItem?: ModelItem | CanonicalModelItem;
 	#menuConnections: AbliterationModelItem[] = [];
 	#applying = false;
+	#familyPicker?: ModelFamilyPicker;
+	#familyPreview?: FamilyPreview;
 	#onLogin?: () => void;
 	#currentThinkingLevel: ThinkingLevel = ThinkingLevel.Inherit;
 	#menuSelectedRole: string | null = null;
@@ -826,6 +860,7 @@ export class ModelSelectorComponent extends Container {
 			openInitialSelection?: boolean;
 			currentThinkingLevel?: ThinkingLevel;
 			onLogin?: () => void;
+			familyPicker?: ModelFamilyPicker;
 		},
 	) {
 		super();
@@ -838,6 +873,7 @@ export class ModelSelectorComponent extends Container {
 		this.#onCancelCallback = onCancel;
 		this.#temporaryOnly = options?.temporaryOnly ?? false;
 		this.#onLogin = options?.onLogin;
+		this.#familyPicker = options?.familyPicker;
 		this.#initialProvider = options?.initialProvider;
 		this.#initialSelector = options?.initialSelector;
 		this.#openInitialSelection = options?.openInitialSelection ?? false;
@@ -1585,8 +1621,52 @@ export class ModelSelectorComponent extends Container {
 		this.invalidate();
 	}
 
+	async #prepareFamily(): Promise<void> {
+		const picker = this.#familyPicker;
+		if (!picker) return;
+		const preview: FamilyPreview = { loading: true };
+		this.#familyPreview = preview;
+		this.#tui.requestRender();
+		try {
+			preview.models = await picker.prepare();
+		} catch (error) {
+			preview.error = error instanceof Error ? error.message : String(error);
+		} finally {
+			preview.loading = false;
+			if (!this.#disposed && this.#familyPreview === preview) this.#tui.requestRender();
+		}
+	}
+
+	async #applyFamily(models: LiteLLMOpenAIModels): Promise<void> {
+		const preview = this.#familyPreview;
+		if (!preview || !this.#familyPicker) return;
+		this.#applying = true;
+		try {
+			await this.#familyPicker.apply(models);
+		} catch (error) {
+			preview.error = error instanceof Error ? error.message : String(error);
+			if (!this.#disposed) this.#tui.requestRender();
+		} finally {
+			this.#applying = false;
+		}
+	}
+
 	handleInput(keyData: string): void {
 		if (this.#applying) return;
+		if (this.#familyPreview) {
+			if (getKeybindings().matches(keyData, "tui.select.cancel")) {
+				this.#familyPreview = undefined;
+				this.#tui.requestRender();
+			} else if (!this.#familyPreview.loading && matchesSelectorKey(keyData, "confirm")) {
+				if (this.#familyPreview.models) void this.#applyFamily(this.#familyPreview.models);
+				else void this.#prepareFamily();
+			}
+			return;
+		}
+		if (this.#familyPicker && !this.#isMenuOpen && matchesKey(keyData, "ctrl+f")) {
+			void this.#prepareFamily();
+			return;
+		}
 		if (this.#isMenuOpen) {
 			this.#handleMenuInput(keyData);
 			return;

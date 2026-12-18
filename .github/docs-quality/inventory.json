@@ -1412,6 +1412,15 @@
         },
         {
           "evidence": [
+            "source-authority"
+          ],
+          "legacyConceptIds": [],
+          "purpose": "Explain how to inspect and save the LiteLLM OpenAI family and control routing.",
+          "readerQuestion": "How do I use the newest qualified Luna, Terra, and Sol routes as one family?",
+          "text": "How do I select the OpenAI family on LiteLLM?"
+        },
+        {
+          "evidence": [
             "source-authority",
             "candidate-cli",
             "offline-configuration"
@@ -1470,7 +1479,10 @@
         "packages/ai/src/provider-models/abliteration.ts",
         "packages/ai/src/providers/abliteration.ts",
         "packages/coding-agent/src/web/search/providers/abliteration.ts",
-        "packages/coding-agent/test/abliteration-provider.test.ts"
+        "packages/coding-agent/test/abliteration-provider.test.ts",
+        "packages/coding-agent/src/routing/litellm-openai-family.ts",
+        "packages/coding-agent/src/routing/litellm-openai-profiler.ts",
+        "packages/coding-agent/test/litellm-openai-family.test.ts"
       ]
     },
     {
