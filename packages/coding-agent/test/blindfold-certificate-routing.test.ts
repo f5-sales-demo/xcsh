@@ -50,9 +50,12 @@ test("native operation document includes the same arguments as the tool", async 
 test("Bash stops the entire compound help call before touching the working directory", async () => {
 	const { BashTool } = await import("../src/tools/bash");
 	const bash = new BashTool({ cwd: "/missing-xcsh-test-directory", settings: { get: () => undefined } } as never);
-	await expect(
-		bash.execute("help", {
-			command: "touch marker && xcsh context validate --help && xcsh blindfold certificate --help",
-		}),
-	).rejects.toThrow("No shell command ran. Read xcsh://cli/context/validate, xcsh://cli/blindfold/certificate");
+	const result = await bash.execute("help", {
+		command: "touch marker && xcsh context validate --help && xcsh blindfold certificate --help",
+	});
+	expect(result).toMatchObject({
+		details: { helpRoutes: ["xcsh://cli/context/validate", "xcsh://cli/blindfold/certificate"] },
+	});
+	expect(result.details?.execution).toBeUndefined();
+	expect(result.content[0]).toMatchObject({ text: expect.stringContaining("No shell command ran.") });
 });

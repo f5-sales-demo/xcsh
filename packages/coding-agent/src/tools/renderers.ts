@@ -32,6 +32,7 @@ import { todoWriteToolRenderer } from "./todo-write";
 import { writeToolRenderer } from "./write";
 import { xcshAIAssistantRenderer } from "./xcsh-ai-assistant-renderer";
 import { xcshApiToolRenderer } from "./xcsh-api-renderer";
+import { xcshBlindfoldRenderer } from "./xcsh-blindfold-renderer";
 import { xcshContextToolRenderer } from "./xcsh-context-renderer";
 import { xcshTenantQuotasRenderer } from "./xcsh-tenant-quotas";
 
@@ -80,5 +81,6 @@ export const toolRenderers: Record<string, ToolRenderer> = {
 	xcsh_api: xcshApiToolRenderer as ToolRenderer,
 	xcsh_tenant_quotas: xcshTenantQuotasRenderer as ToolRenderer,
 	xcsh_context: xcshContextToolRenderer,
+	xcsh_blindfold: xcshBlindfoldRenderer,
 	xcsh_ai_assistant: xcshAIAssistantRenderer as ToolRenderer,
 };

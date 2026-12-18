@@ -10,6 +10,7 @@ import { displayApiText } from "./xcsh-api-presentation";
 const TITLE = "Tenant context";
 const EXPAND = "app.tools.expand";
 const ACTION_LABELS = {
+	validate: "Checked the saved profile in place.",
 	activate: "Applied the saved profile and checked the connection.",
 	status: "Read the active selection and its cached connection check.",
 	list: "Enumerated saved F5 Distributed Cloud profiles.",
@@ -207,6 +208,25 @@ export const xcshContextToolRenderer = {
 						},
 					];
 				}
+			}
+		} else if (operation === "validate") {
+			const profile = auth(details) ? details : parsed;
+			const state = auth(profile);
+			if (profile && state) {
+				summary = state === "connected" ? "Saved profile verified" : AUTH_LABELS[state];
+				scope = selector(profile.selector);
+				requestedSelector = scope;
+				note = ACTION_LABELS.validate;
+				const latency = finiteNumber(profile.latencyMs);
+				tables = [
+					fields("Saved profile", [
+						["Endpoint", endpoint(profile.apiUrl)],
+						["Saved namespace", text(profile.namespace)],
+						["Managed tenant", text(profile.managedTenant)],
+						["Connection", AUTH_LABELS[state]],
+						["Latency", latency === undefined ? undefined : `${latency} ms`],
+					]),
+				];
 			}
 		} else if (operation) {
 			const status = auth(details) ? details : parsed;

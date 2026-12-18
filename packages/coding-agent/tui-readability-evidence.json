@@ -552,14 +552,14 @@
       "55e3e429"
     ],
     "packages/coding-agent/src/tools/bash.ts": [
-      "3fd01de2",
-      "5b87d6c2",
-      "e3927a58",
-      "aadb7c0f",
-      "294fa73c",
-      "fa2a72b6",
-      "be7a29c4",
-      "7ccd6437"
+      "4564151e",
+      "5ff17347",
+      "e6f1a696",
+      "d195024c",
+      "28a92105",
+      "ded1a3da",
+      "e0c18338",
+      "201db62e"
     ],
     "packages/coding-agent/src/tools/calculator.ts": [
       "eab664e8",
@@ -672,14 +672,14 @@
       "823b9507"
     ],
     "packages/coding-agent/src/tools/xcsh-context-renderer.ts": [
-      "3361253e",
-      "29b0568b",
-      "4b08dbc6",
-      "948f7420",
-      "13621592",
-      "1e4fa19f",
-      "bf85850c",
-      "f3ece350"
+      "d38f58bf",
+      "c22d0cfb",
+      "5d734c43",
+      "c38ff0d5",
+      "4ac0ddf6",
+      "826fb89b",
+      "d748c37c",
+      "9de2a1a9"
     ],
     "packages/coding-agent/src/tui/output-block.ts": [
       "9ba70ab1",
@@ -2219,7 +2219,7 @@
     },
     {
       "file": "packages/coding-agent/src/tools/bash.ts",
-      "line": 1035,
+      "line": 1061,
       "sink": "truncateToWidth",
       "entry": "tool-output-previews"
     },
@@ -2567,7 +2567,7 @@
     },
     {
       "file": "packages/coding-agent/src/tools/xcsh-context-renderer.ts",
-      "line": 155,
+      "line": 156,
       "sink": "truncateToWidth",
       "entry": "tool-output-previews"
     },
