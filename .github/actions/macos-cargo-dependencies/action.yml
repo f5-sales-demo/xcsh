@@ -1,0 +1,64 @@
+name: macOS Cargo dependencies
+description: Restore or prime the locked Cargo registry and Git dependencies
+inputs:
+  prime:
+    description: Fetch and save the dependencies, then verify offline resolution
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Select the macOS Cargo target and cache inputs
+      id: cargo
+      shell: bash
+      run: |
+        set -euo pipefail
+        case "$RUNNER_ARCH" in
+          ARM64) target=aarch64-apple-darwin ;;
+          X64) target=x86_64-apple-darwin ;;
+          *) echo "Unsupported macOS Cargo architecture: $RUNNER_ARCH" >&2; exit 1 ;;
+        esac
+        : "${RUSTUP_TOOLCHAIN:?Shared Rust selection is required}"
+        cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+        config_sha=$(
+          for config in "$cargo_home/config" "$cargo_home/config.toml"; do
+            if [ -f "$config" ]; then
+              shasum -a 256 < "$config"
+            fi
+          done | shasum -a 256
+        )
+        printf 'target=%s\nconfig_sha=%s\ncargo_home=%s\n' "$target" "${config_sha%% *}" "$cargo_home" >> "$GITHUB_OUTPUT"
+    - name: Restore locked macOS Cargo dependencies
+      id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ steps.cargo.outputs.cargo_home }}/registry/index/
+          ${{ steps.cargo.outputs.cargo_home }}/registry/cache/
+          ${{ steps.cargo.outputs.cargo_home }}/git/db/
+        key: cargo-deps-macos-v1-${{ steps.cargo.outputs.target }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ steps.cargo.outputs.config_sha }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', '**/.cargo/config', '**/.cargo/config.toml') }}
+    - name: Fetch locked macOS Cargo dependencies on cache miss
+      if: inputs.prime == 'true' && steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        CARGO_FETCH_TARGET: ${{ steps.cargo.outputs.target }}
+      run: cargo fetch --locked --target "$CARGO_FETCH_TARGET"
+    - name: Verify locked macOS Cargo dependencies offline
+      if: inputs.prime == 'true'
+      shell: bash
+      env:
+        CARGO_FETCH_TARGET: ${{ steps.cargo.outputs.target }}
+        CARGO_CACHE_HIT: ${{ steps.restore.outputs.cache-hit }}
+      run: |
+        set -euo pipefail
+        cargo fetch --locked --offline --target "$CARGO_FETCH_TARGET"
+        printf 'Cargo dependencies for %s verified offline (cache hit: %s).\n' \
+          "$CARGO_FETCH_TARGET" "${CARGO_CACHE_HIT:-false}" >> "$GITHUB_STEP_SUMMARY"
+    - name: Save verified macOS Cargo dependencies
+      if: inputs.prime == 'true' && steps.restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ steps.cargo.outputs.cargo_home }}/registry/index/
+          ${{ steps.cargo.outputs.cargo_home }}/registry/cache/
+          ${{ steps.cargo.outputs.cargo_home }}/git/db/
+        key: ${{ steps.restore.outputs.cache-primary-key }}

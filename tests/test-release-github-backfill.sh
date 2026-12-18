@@ -66,6 +66,26 @@ grep -Fq 'npm dist-tag add "@f5-sales-demo/xcsh@${VERSION}" backfill' "$npm_work
 grep -Fq 'release-binaries-linux-win' "$workflow" || fail "Linux/Windows artifacts are missing"
 grep -Fq 'ci-release-github-backfill.sh' "$workflow" || fail "backfill script is not invoked"
 
+(
+  scratch=$(mktemp -d)
+  trap 'rm -rf -- "$scratch"' EXIT
+  arm64="$scratch/downloads/release-binaries-macos-arm64-signed"
+  intel="$scratch/downloads/release-binaries-macos-x64-signed"
+  stage="$repo_root/scripts/ci-stage-macos-rehearsal-assets.sh"
+  mkdir -p "$arm64" "$intel"
+  printf 'arm64' >"$arm64/arm64.pkg"
+  printf 'x64' >"$intel/x64.pkg"
+  "$uploader_bash" "$stage" "$scratch/downloads" "$scratch/valid"
+  test "$(cat "$scratch/valid/arm64.pkg")" = arm64
+  test "$(cat "$scratch/valid/x64.pkg")" = x64
+
+  printf 'arm64' >"$arm64/colliding.pkg"
+  printf 'x64' >"$intel/colliding.pkg"
+  if "$uploader_bash" "$stage" "$scratch/downloads" "$scratch/collision" >/dev/null 2>&1; then
+    fail "rehearsal staging accepted colliding artifact filenames"
+  fi
+)
+
 expected_count=$(sed -n '/^expected_assets=(/,/^)/p' "$script" | grep -Ec '^  [A-Za-z0-9_.-]+$')
 test "$expected_count" -eq 28 || fail "expected release asset set must contain 28 names"
 grep -Fq 'xcsh-darwin-arm64.provenance.json' "$script" || fail "arm64 provenance sidecar is required"
