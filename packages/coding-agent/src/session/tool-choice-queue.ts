@@ -1,4 +1,4 @@
-import type { ToolChoice } from "@f5-sales-demo/pi-ai";
+import type { ToolCall, ToolChoice } from "@f5-sales-demo/pi-ai";
 
 // ── Callback types ──────────────────────────────────────────────────────────
 
@@ -39,6 +39,7 @@ export interface ToolChoiceDirective {
 	/** Stable label for targeted removal and debugging (e.g. "user-force"). */
 	label: string;
 	callbacks: DirectiveCallbacks;
+	preparedCall?: ToolCall;
 }
 
 export interface PushOptions {
@@ -49,6 +50,7 @@ export interface PushOptions {
 	onResolved?: DirectiveCallbacks["onResolved"];
 	onRejected?: DirectiveCallbacks["onRejected"];
 	onInvoked?: DirectiveCallbacks["onInvoked"];
+	preparedCall?: ToolCall;
 }
 
 // ── Generators ──────────────────────────────────────────────────────────────
@@ -89,6 +91,7 @@ export class ToolChoiceQueue {
 		const directive: ToolChoiceDirective = {
 			generator: generator[Symbol.iterator](),
 			label: options?.label ?? "anonymous",
+			preparedCall: options?.preparedCall,
 			callbacks: {
 				onResolved: options?.onResolved,
 				onRejected: options?.onRejected,
@@ -176,6 +179,10 @@ export class ToolChoiceQueue {
 	/** Peek the in-flight directive's onInvoked handler, if any. */
 	peekInFlightInvoker(): ((input: unknown) => Promise<unknown> | unknown) | undefined {
 		return this.#inFlight?.directive.callbacks.onInvoked;
+	}
+
+	peekPreparedToolCall(): ToolCall | undefined {
+		return this.#inFlight?.directive.preparedCall;
 	}
 
 	// ── Cleanup ───────────────────────────────────────────────────────────

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import type { AssistantMessage, Model, SimpleStreamOptions } from "@f5-sales-demo/pi-ai";
+import type { AssistantMessage, Model, SimpleStreamOptions, ToolCall } from "@f5-sales-demo/pi-ai";
 import { getBundledModel } from "@f5-sales-demo/pi-ai";
 import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
 import { Type } from "@sinclair/typebox";
@@ -52,7 +52,7 @@ function response(message: AssistantMessage): AssistantMessageEventStream {
 	return stream;
 }
 
-function createHarness(messages: AssistantMessage[], signal?: AbortSignal) {
+function createHarness(messages: AssistantMessage[], signal?: AbortSignal, prepared?: ToolCall) {
 	const calls: Array<SimpleStreamOptions["toolChoice"]> = [];
 	const requestMessages: string[][] = [];
 	const invocations: Array<{ name: string; contextName?: string }> = [];
@@ -79,6 +79,7 @@ function createHarness(messages: AssistantMessage[], signal?: AbortSignal) {
 		model,
 		convertToLlm: value => value as never,
 		onAssistantMessageEvent: message => interceptedUpdates.push(JSON.stringify(message)),
+		getPreparedToolCall: () => prepared,
 		getToolChoice: () => {
 			if (!directiveAvailable) return undefined;
 			directiveAvailable = false;
@@ -110,6 +111,20 @@ function createHarness(messages: AssistantMessage[], signal?: AbortSignal) {
 }
 
 describe("exact named tool choice", () => {
+	it("executes the client-bound arguments through normal tool dispatch before calling the model", async () => {
+		const harness = createHarness([assistant([{ type: "text", text: "done" }], "stop")], undefined, {
+			type: "toolCall",
+			id: "call_prepared",
+			name: "xcsh_context",
+			arguments: { name: "bound-context" },
+		});
+		const result = await harness.run();
+		expect(harness.calls).toHaveLength(1);
+		expect(harness.invocations).toEqual([{ name: "xcsh_context", contextName: "bound-context" }]);
+		expect(
+			result.some(message => message.role === "toolResult" && message.toolCallId === "call_prepared"),
+		).toBeTrue();
+	});
 	it("buffers a pre-invocation length stop and retries once with the same choice", async () => {
 		const harness = createHarness([
 			assistant([{ type: "text", text: "PRIVATE_INCOMPLETE" }], "length"),

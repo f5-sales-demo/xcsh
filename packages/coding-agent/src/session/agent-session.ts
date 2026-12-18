@@ -185,7 +185,7 @@ import { type RoutingEvent, sanitizeRoutingEvent } from "../routing/events";
 import { validateCustomPools } from "../routing/presets";
 import type { RoutingMode, RoutingOutcome } from "../routing/types";
 import { deobfuscateAssistantContent, deobfuscateSessionContext, type SecretObfuscator } from "../secrets/obfuscator";
-import { requestsTlsAudit } from "../services/tls-audit-target";
+import { preparedTlsAuditArguments, requestsTlsAudit } from "../services/tls-audit-target";
 import { createQuestionReply, parseQuestionReplies } from "../shared-interactions/async-answer";
 import { createAsyncQuestionItem } from "../shared-interactions/contract";
 import {
@@ -5205,19 +5205,33 @@ export class AgentSession {
 
 			messages.push(message);
 
-			const tlsChoice =
+			const tlsQuestion =
 				!options?.toolChoice &&
 				!options?.responseMedia?.length &&
 				!options?.images?.length &&
 				!this.#toolChoiceQueue.inspect().length &&
 				this.#activeHumanQuestion &&
 				message.role === "user" &&
-				this.getActiveToolNames().includes("tls_audit") &&
-				requestsTlsAudit(this.#activeHumanQuestion, this.sessionManager.getBranch()) &&
-				buildNamedToolChoice("tls_audit", model);
+				this.getActiveToolNames().includes("tls_audit")
+					? this.#activeHumanQuestion
+					: undefined;
 			const tlsDirective = `tls-audit-${phaseTurnId}`;
-			if (tlsChoice && typeof tlsChoice !== "string") {
-				this.#toolChoiceQueue.pushSequence([tlsChoice, "none"], { label: tlsDirective });
+			const branch = tlsQuestion && this.sessionManager.getBranch();
+			if (tlsQuestion && branch && requestsTlsAudit(tlsQuestion, branch)) {
+				const prepared = preparedTlsAuditArguments(tlsQuestion, branch);
+				const choice = prepared
+					? ({ type: "function", name: "tls_audit" } as const)
+					: buildNamedToolChoice("tls_audit", model);
+				if (choice && typeof choice !== "string")
+					this.#toolChoiceQueue.pushSequence([choice, "none"], {
+						label: tlsDirective,
+						preparedCall: prepared && {
+							type: "toolCall",
+							id: `call_${crypto.randomUUID().replaceAll("-", "")}`,
+							name: "tls_audit",
+							arguments: prepared,
+						},
+					});
 			}
 			const agentPromptOptions =
 				options?.toolChoice || options?.serverTools || options?.responseMedia?.length

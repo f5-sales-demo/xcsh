@@ -226,6 +226,28 @@ function sanitizedForcedToolMessage(
 	};
 }
 
+function presentPreparedToolCall(
+	context: AgentContext,
+	model: AgentLoopConfig["model"],
+	call: import("@f5-sales-demo/pi-ai").ToolCall,
+	stream: EventStream<AgentEvent, AgentMessage[]>,
+): AssistantMessage {
+	const message: AssistantMessage = {
+		role: "assistant",
+		content: [call],
+		api: model.api,
+		provider: model.provider,
+		model: model.id,
+		usage: emptyUsage(),
+		stopReason: "toolUse",
+		timestamp: Date.now(),
+	};
+	context.messages.push(message);
+	stream.push({ type: "message_start", message });
+	stream.push({ type: "message_end", message });
+	return message;
+}
+
 async function bufferAssistantResponse(
 	response: Awaited<ReturnType<StreamFn>>,
 	model: AgentLoopConfig["model"],
@@ -490,27 +512,33 @@ async function runLoop(
 				let message: AssistantMessage;
 				let lastCheckpoint: AssistantMessage | undefined;
 				try {
-					message = await streamAssistantResponse(
-						currentContext,
-						newMessages,
-						{
-							...config,
-							...(live ? { liveSteering: live } : {}),
-							onAssistantCheckpoint: async checkpoint => {
-								await config.onAssistantCheckpoint?.(checkpoint);
-								lastCheckpoint = checkpoint;
-							},
-							getToolChoice: undefined,
-							toolChoice: selectedToolChoice,
-							recovery,
-							maxRetries: Math.max(0, recovery.options.maxRetries - recovery.counters.stream),
-							onRecoveryStatus: status => stream.push({ type: "recovery_status", status }),
-						},
-						responseSignal,
-						stream,
-						streamFn,
-						streamingDispatch ? (partial, call) => scheduler.admit(partial, [call]) : undefined,
-					);
+					const prepared =
+						exactToolName(selectedToolChoice) && !recoveryToolChoice && config.getPreparedToolCall?.();
+					responseSignal.throwIfAborted();
+					message =
+						prepared && prepared.name === exactToolName(selectedToolChoice)
+							? presentPreparedToolCall(currentContext, config.model, prepared, stream)
+							: await streamAssistantResponse(
+									currentContext,
+									newMessages,
+									{
+										...config,
+										...(live ? { liveSteering: live } : {}),
+										onAssistantCheckpoint: async checkpoint => {
+											await config.onAssistantCheckpoint?.(checkpoint);
+											lastCheckpoint = checkpoint;
+										},
+										getToolChoice: undefined,
+										toolChoice: selectedToolChoice,
+										recovery,
+										maxRetries: Math.max(0, recovery.options.maxRetries - recovery.counters.stream),
+										onRecoveryStatus: status => stream.push({ type: "recovery_status", status }),
+									},
+									responseSignal,
+									stream,
+									streamFn,
+									streamingDispatch ? (partial, call) => scheduler.admit(partial, [call]) : undefined,
+								);
 				} catch (error) {
 					responseController.abort();
 					const prior =

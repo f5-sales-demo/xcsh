@@ -161,6 +161,8 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 	 * When set and returns a value, overrides the static `toolChoice`.
 	 */
 	getToolChoice?: () => ToolChoice | undefined;
+	/** Arguments already bound by the client for the current named choice. */
+	getPreparedToolCall?: () => import("@f5-sales-demo/pi-ai").ToolCall | undefined;
 }
 
 export interface ToolCallContext {

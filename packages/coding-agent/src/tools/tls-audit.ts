@@ -608,7 +608,6 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 				!question || !tlsConfigurationOnly(question),
 				signal,
 			);
-		if (args.inventory) return this.#clarification(inventoryScopeQuestion);
 		const configurationOnly = !!question && tlsConfigurationOnly(question);
 		const previousTarget = question ? priorTlsTarget(question, branch) : {};
 		const route = question

@@ -187,6 +187,7 @@ export interface AgentOptions {
 	intentTracing?: boolean;
 	/** Dynamic tool choice override, resolved per LLM call. */
 	getToolChoice?: () => ToolChoice | undefined;
+	getPreparedToolCall?: AgentLoopConfig["getPreparedToolCall"];
 
 	/**
 	 * Cursor exec handlers for local tool execution.
@@ -299,6 +300,7 @@ export class Agent {
 	#transformToolCallArguments?: (args: Record<string, unknown>, toolName: string) => Record<string, unknown>;
 	#intentTracing: boolean;
 	#getToolChoice?: () => ToolChoice | undefined;
+	#getPreparedToolCall?: AgentLoopConfig["getPreparedToolCall"];
 	#onPayload?: SimpleStreamOptions["onPayload"];
 	#onFinalPayload?: SimpleStreamOptions["onPayload"];
 	#checkpointTimestamps = new Set<number>();
@@ -344,6 +346,7 @@ export class Agent {
 		this.#transformToolCallArguments = opts.transformToolCallArguments;
 		this.#intentTracing = opts.intentTracing === true;
 		this.#getToolChoice = opts.getToolChoice;
+		this.#getPreparedToolCall = opts.getPreparedToolCall;
 		this.#onAssistantMessageEvent = opts.onAssistantMessageEvent;
 		this.#onAssistantCheckpoint = opts.onAssistantCheckpoint;
 	}
@@ -925,6 +928,7 @@ export class Agent {
 				onAssistantMessageEvent: this.#onAssistantMessageEvent,
 				onAssistantCheckpoint: this.#onAssistantCheckpoint,
 				getToolChoice,
+				getPreparedToolCall: this.#getPreparedToolCall,
 				waitForSteeringMessages: signal => {
 					if (this.#steeringQueue.length || signal.aborted) return Promise.resolve();
 					return new Promise<void>(resolve => {

@@ -165,6 +165,41 @@ export function requestsTlsGroupTelemetry(question: string): boolean {
 	);
 }
 
+export function preparedTlsAuditArguments(
+	question: string,
+	branch: readonly SessionEntry[],
+): Record<string, unknown> | undefined {
+	if (requestsTlsGroupTelemetry(question)) return { clientTelemetry: true };
+	const inventory = inventoryTlsIntent(question, !!previousTlsInventory(branch));
+	if (inventory) return { inventory };
+
+	const candidate = otherTlsAuthority(question, branch) ?? explicitTlsAuthority(question);
+	const candidates = [...namedBalancersIn(question)];
+	const prior = priorTlsTarget(question, branch);
+	const loadBalancer = candidates.length === 1 ? candidates[0] : candidate ? undefined : prior.loadBalancer;
+	const route = tlsRouteIntent(question, branch);
+	if (route && loadBalancer)
+		return {
+			loadBalancer,
+			namespace: explicitNamespace(question) ?? prior.namespace,
+			routePath: route.path,
+			...(route.verify ? { verifyUpstream: true } : {}),
+		};
+	const endpoint = candidate ? parseAuditEndpoint(`https://${candidate}`) : prior.endpoint;
+	if (endpoint && !loadBalancer) {
+		const value = `https://${endpoint.authority}`;
+		return {
+			...(identifiesDirectTlsOrigin(question, endpoint) ? { originEndpoint: value } : { endpoint: value }),
+			...(/\b(?:hsts|redirect(?:s|ion)?)\b/i.test(question) ? { headers: true } : {}),
+			...(/\b(?:mtls|anonymous|client certificate|client without a certificate)\b/i.test(question)
+				? { mtls: true }
+				: {}),
+		};
+	}
+	if (loadBalancer && tlsConfigurationOnly(question))
+		return { loadBalancer, namespace: explicitNamespace(question) ?? prior.namespace };
+}
+
 function routePathFromQuestion(question: string): string | undefined {
 	const paths = [
 		...new Set(

@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 CORPUS = Path(__file__).resolve().parents[1] / "packages/coding-agent/test/fixtures"
 CASE_COUNT = 61
 Json = dict[str, Any]
-OPTIONAL_FLAGS = {"verifyListener", "verifyUpstream", "headers", "mtls"}
+OPTIONAL_FLAGS = {"verifyListener", "verifyUpstream", "headers", "mtls", "clientTelemetry"}
 
 
 def _read_json(path: Path) -> Json:
