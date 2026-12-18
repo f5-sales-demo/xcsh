@@ -120,6 +120,27 @@ test.each([
 	});
 });
 
+test.each([
+	["SIG_BLOCK", "SIG_BLOCK"],
+	["SIG_REPORT", "Unknown"],
+])("multiple returned accuracy selections keep actions they agree on (%s)", (customMedium, expectedMedium) => {
+	const settings = policySettings({
+		detection_settings: {
+			signature_selection_setting: {
+				high_medium_low_accuracy_signatures: {},
+				signature_settings_by_accuracy: {
+					high_accuracy_action: "SIG_BLOCK",
+					medium_accuracy_action: customMedium,
+					low_accuracy_action: "SIG_BLOCK",
+				},
+			},
+		},
+	});
+	expect(settings.selection).toBe("Multiple selections");
+	expect(settings.actions).toEqual({ high: "SIG_BLOCK", medium: expectedMedium, low: "SIG_BLOCK" });
+	expect(settings.warnings).toContain("Multiple accuracy selections returned. Only agreed actions are known.");
+});
+
 test("surfaces the actual accuracy settings, attack-type selection and AI threshold", () => {
 	const settings = policySettings({
 		blocking: {},

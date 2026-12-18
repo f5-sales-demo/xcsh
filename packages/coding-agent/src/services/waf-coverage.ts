@@ -93,21 +93,24 @@ export function policySettings(policy: JsonObject): PolicySettings {
 		"high_medium_low_accuracy_signatures",
 	]);
 	const detectionConflict = choices(policy, ["default_detection_settings", "detection_settings"]).length > 1;
-	const accuracyConflict = accuracy.length > 1 || detectionConflict;
 	if (detectionConflict) conflict("detection");
-	if (accuracy.length > 1) conflict("accuracy selection");
-	const custom = accuracy[0] === "signature_settings_by_accuracy";
+	if (accuracy.length > 1) warnings.push("Multiple accuracy selections returned. Only agreed actions are known.");
+	const selectors = accuracy.length ? accuracy : ["default_signature_setting"];
 	const configured = object(selection.signature_settings_by_accuracy);
 	const actions = { high: "Unknown", medium: "Unknown", low: "Unknown" };
 	for (const level of accuracyLevels) {
-		if (accuracyConflict) continue;
-		const action = custom
-			? (configured[`${level}_accuracy_action`] ?? "SIG_BLOCK")
-			: accuracy[0] === "high_medium_low_accuracy_signatures" ||
-					level === "high" ||
-					(level === "medium" && accuracy[0] !== "only_high_accuracy_signatures")
-				? "SIG_BLOCK"
-				: "SIG_IGNORE";
+		if (detectionConflict) continue;
+		const candidates = selectors.map(selector => {
+			if (selector === "signature_settings_by_accuracy")
+				return configured[`${level}_accuracy_action`] ?? "SIG_BLOCK";
+			const selected =
+				selector === "high_medium_low_accuracy_signatures" ||
+				level === "high" ||
+				(level === "medium" && selector !== "only_high_accuracy_signatures");
+			return selected ? "SIG_BLOCK" : "SIG_IGNORE";
+		});
+		const [action] = candidates;
+		if (!candidates.every(candidate => candidate === action)) continue;
 		if (action === "SIG_BLOCK" || action === "SIG_REPORT" || action === "SIG_IGNORE") actions[level] = action;
 		else warnings.push(`Unrecognized ${level} accuracy action`);
 	}
@@ -156,7 +159,13 @@ export function policySettings(policy: JsonObject): PolicySettings {
 	if (ai.length > 1 || mitigation.length > 1) conflict("AI mitigation");
 	return {
 		mode,
-		selection: accuracyConflict ? "Unknown" : custom ? "Custom" : "Preset",
+		selection: detectionConflict
+			? "Unknown"
+			: accuracy.length > 1
+				? "Multiple selections"
+				: accuracy[0] === "signature_settings_by_accuracy"
+					? "Custom"
+					: "Preset",
 		actions,
 		attackTypes,
 		disabledTypes,
