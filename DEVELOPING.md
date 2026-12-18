@@ -137,8 +137,7 @@ git worktree add --no-track ".worktrees/${BRANCH}" -b "${BRANCH}" origin/main
 cd ".worktrees/${BRANCH}"
 
 # Bootstrap this worktree before assessing or running the source.
-# Install the stable Bun version declared by this checkout before bootstrapping.
-python3 scripts/resolve_toolchains.py --project-bun-version
+# Use the stable Bun version declared by this checkout.
 bash scripts/ci-bun-install.sh
 
 # Reuse the bootstrap selection throughout this development run.
@@ -162,6 +161,7 @@ and runs the existing pinned corpus generators when assets are missing. A corrup
 blocks startup and remains available for diagnosis. Source development and compiled releases use
 the same corpus identity checks.
 
+Run `python3 scripts/resolve_toolchains.py --project-bun-version` from the worktree to see its required Bun version.
 The bootstrap, CI, container builds, and signed prototypes use the exact stable Bun release in
 `package.json`. When upgrading Bun, qualify the new stable release with a clean bootstrap and
 verify both documentation corpora and generated artifacts before merging. The bootstrap installs
