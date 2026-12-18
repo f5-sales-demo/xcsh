@@ -152,14 +152,14 @@
       "7ae521bd"
     ],
     "packages/coding-agent/src/modes/components/context-picker.ts": [
-      "25c007e4",
-      "957699dc",
-      "56cdcc8d",
-      "d682759c",
-      "d5995710",
-      "61a7ff0a",
-      "78650496",
-      "708771f5"
+      "bb4abaa4",
+      "9b1e8478",
+      "1fb6e375",
+      "6f341af1",
+      "25210f9f",
+      "169e7f36",
+      "9cf54ee1",
+      "25e6e7f5"
     ],
     "packages/coding-agent/src/modes/components/copy-selector.ts": [
       "a6db56bc",
@@ -262,14 +262,14 @@
       "7fa4e874"
     ],
     "packages/coding-agent/src/modes/components/managed-tenant-picker.ts": [
-      "9eb2eef4",
-      "50f2637d",
-      "52dd7ba8",
-      "1c7eb722",
-      "38c29c29",
-      "487bc97a",
-      "4c70ef91",
-      "2af2cda6"
+      "803ec555",
+      "5e548b54",
+      "ccf6c4bf",
+      "19902387",
+      "140fbcb0",
+      "1ad4f2df",
+      "520676e1",
+      "9ba3c63c"
     ],
     "packages/coding-agent/src/modes/components/model-selector.ts": [
       "0d8be205",
@@ -282,14 +282,14 @@
       "c033cd1f"
     ],
     "packages/coding-agent/src/modes/components/namespace-picker.ts": [
-      "5cf3ea32",
-      "50f27ae6",
-      "02f185e2",
-      "4a14edb1",
-      "bfd47ea6",
-      "d524c026",
-      "516c69d8",
-      "20386709"
+      "ec19c31b",
+      "c7b53a6e",
+      "4df5bfec",
+      "88156903",
+      "b153a8ef",
+      "9869e3fc",
+      "36e1886e",
+      "c7018cf4"
     ],
     "packages/coding-agent/src/modes/components/oauth-selector.ts": [
       "0480c5e2",
@@ -1227,55 +1227,55 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/context-picker.ts",
-      "line": 207,
+      "line": 215,
       "sink": "selectorRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/context-picker.ts",
-      "line": 211,
+      "line": 219,
       "sink": "selectorFrame",
       "entry": "context-picker-4754"
     },
     {
       "file": "packages/coding-agent/src/modes/components/context-picker.ts",
-      "line": 217,
+      "line": 225,
       "sink": "selectorCompactRow",
       "entry": "context-picker-4754"
     },
     {
       "file": "packages/coding-agent/src/modes/components/context-picker.ts",
-      "line": 222,
+      "line": 230,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/context-picker.ts",
-      "line": 240,
+      "line": 248,
       "sink": "selectorRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/context-picker.ts",
-      "line": 401,
+      "line": 409,
       "sink": "selectorFrame",
       "entry": "context-picker-4754"
     },
     {
       "file": "packages/coding-agent/src/modes/components/context-picker.ts",
-      "line": 407,
+      "line": 415,
       "sink": "selectorCompactRow",
       "entry": "context-picker-4754"
     },
     {
       "file": "packages/coding-agent/src/modes/components/context-picker.ts",
-      "line": 430,
+      "line": 438,
       "sink": "selectorFrame",
       "entry": "context-picker-4754"
     },
     {
       "file": "packages/coding-agent/src/modes/components/context-picker.ts",
-      "line": 436,
+      "line": 444,
       "sink": "selectorCompactRow",
       "entry": "context-picker-4754"
     },
@@ -1479,19 +1479,19 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/managed-tenant-picker.ts",
-      "line": 112,
-      "sink": "selectorProse",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/managed-tenant-picker.ts",
-      "line": 113,
+      "line": 122,
       "sink": "selectorCompactRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/managed-tenant-picker.ts",
-      "line": 115,
+      "line": 123,
+      "sink": "selectorCompactRow",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/managed-tenant-picker.ts",
+      "line": 125,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },
@@ -1539,19 +1539,19 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/namespace-picker.ts",
-      "line": 44,
+      "line": 52,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/namespace-picker.ts",
-      "line": 51,
-      "sink": "selectorProse",
+      "line": 61,
+      "sink": "selectorCompactRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/namespace-picker.ts",
-      "line": 52,
+      "line": 62,
       "sink": "selectorCompactRow",
       "entry": "selector-surfaces"
     },

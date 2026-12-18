@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "861bda6342152ebda878904d16912dc6c5ae90bb",
-  "fingerprint": "b24e41c700113d64a338d2e5f9def07786c9a70849d1805cb2baca46dd150b52",
+  "revision": "daf6343bb2a105341113391c1436f84903140e86",
+  "fingerprint": "e027fc4bfe806e3b343b3b133e7b00a5a224d61c617d1cd92fedf42b4842529c",
   "counts": {
     "total": 273,
     "components": 117,
@@ -3754,6 +3754,7 @@
         "packages/coding-agent/test/searchable-select-list.test.ts",
         "packages/coding-agent/test/selector-contextual-bindings.test.ts",
         "packages/coding-agent/test/selector-frame-layout.test.ts",
+        "packages/coding-agent/test/selector-search-caret.test.ts",
         "packages/coding-agent/test/services/ai-assistant.test.ts",
         "packages/coding-agent/test/session-manager/move-to.test.ts",
         "packages/coding-agent/test/session-observer-overlay.test.ts",
@@ -4491,7 +4492,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "connections",
-      "sha256": "25c007e4957699dc56cdcc8dd682759cd599571061a7ff0a78650496708771f5",
+      "sha256": "bb4abaa49b1e84781fb6e3756f341af125210f9f169e7f369cf54ee125e6e7f5",
       "exports": [
         "ContextInput",
         "ContextMenu",
@@ -4507,7 +4508,8 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
-        "packages/coding-agent/test/context-picker.test.ts"
+        "packages/coding-agent/test/context-picker.test.ts",
+        "packages/coding-agent/test/selector-search-caret.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/context-picker.ts is individually classified as caller-owned-draft in the connections domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -6069,7 +6071,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "9eb2eef450f2637d52dd7ba81c7eb72238c29c29487bc97a4c70ef912af2cda6",
+      "sha256": "803ec5555e548b54ccf6c4bf19902387140fbcb01ad4f2df520676e19ba3c63c",
       "exports": [
         "ManagedTenantPicker"
       ],
@@ -6078,7 +6080,9 @@
         "keyboard-input"
       ],
       "persistenceSignals": [],
-      "testCandidates": [],
+      "testCandidates": [
+        "packages/coding-agent/test/selector-search-caret.test.ts"
+      ],
       "classification": "packages/coding-agent/src/modes/components/managed-tenant-picker.ts is individually classified as caller-owned-draft in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
@@ -6163,7 +6167,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "5cf3ea3250f27ae602f185e24a14edb1bfd47ea6d524c026516c69d820386709",
+      "sha256": "ec19c31bc7b53a6e4df5bfec88156903b153a8ef9869e3fc36e1886ec7018cf4",
       "exports": [
         "NamespacePicker",
         "NamespacePickerChoice"
@@ -6174,6 +6178,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/selector-search-caret.test.ts",
         "packages/coding-agent/test/xcsh-namespace.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/namespace-picker.ts is individually classified as caller-owned-draft in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
@@ -10484,6 +10489,7 @@
         "packages/coding-agent/test/searchable-select-list.test.ts",
         "packages/coding-agent/test/selector-contextual-bindings.test.ts",
         "packages/coding-agent/test/selector-frame-layout.test.ts",
+        "packages/coding-agent/test/selector-search-caret.test.ts",
         "packages/coding-agent/test/session-manager/move-to.test.ts",
         "packages/coding-agent/test/session-observer-overlay.test.ts",
         "packages/coding-agent/test/settings-draft-review.test.ts",
@@ -11297,7 +11303,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "sessions",
-      "sha256": "6e63c136bec34e013bc212d716978528770860f63f2be439189ff2ac5da71d8c",
+      "sha256": "eb3ef991ef7278eb57f1d42b716bdc4c5a36ab1ab721d5ce1475486287a0f5d2",
       "exports": [
         "AssistantCheckpointEntry",
         "AutomaticTitleState",
@@ -11553,7 +11559,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "00299e300670810be83cad546f6c7e3408e2ef3f81d3e94b89cd21b83eff9261",
+      "sha256": "88c25f2d683cc4162e719bc25532b94903bb2ce80858d8426d4f2b48a99910b7",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
@@ -11962,6 +11968,7 @@
         "packages/coding-agent/test/searchable-select-list.test.ts",
         "packages/coding-agent/test/selector-contextual-bindings.test.ts",
         "packages/coding-agent/test/selector-frame-layout.test.ts",
+        "packages/coding-agent/test/selector-search-caret.test.ts",
         "packages/coding-agent/test/services/ai-assistant.test.ts",
         "packages/coding-agent/test/session-manager/move-to.test.ts",
         "packages/coding-agent/test/session-observer-overlay.test.ts",
@@ -12821,6 +12828,7 @@
         "packages/coding-agent/test/sdk-custom-search-context.test.ts",
         "packages/coding-agent/test/sdk-model-selection.test.ts",
         "packages/coding-agent/test/searchable-select-list.test.ts",
+        "packages/coding-agent/test/selector-search-caret.test.ts",
         "packages/coding-agent/test/services/ai-assistant-admission.test.ts",
         "packages/coding-agent/test/services/ai-assistant.test.ts",
         "packages/coding-agent/test/session-manager/context-change.test.ts",
@@ -15659,6 +15667,7 @@
         "packages/coding-agent/test/searchable-select-list.test.ts",
         "packages/coding-agent/test/selector-contextual-bindings.test.ts",
         "packages/coding-agent/test/selector-frame-layout.test.ts",
+        "packages/coding-agent/test/selector-search-caret.test.ts",
         "packages/coding-agent/test/services/ai-assistant.test.ts",
         "packages/coding-agent/test/session-manager/move-to.test.ts",
         "packages/coding-agent/test/session-observer-overlay.test.ts",
@@ -15971,6 +15980,7 @@
         "packages/coding-agent/test/searchable-select-list.test.ts",
         "packages/coding-agent/test/selector-contextual-bindings.test.ts",
         "packages/coding-agent/test/selector-frame-layout.test.ts",
+        "packages/coding-agent/test/selector-search-caret.test.ts",
         "packages/coding-agent/test/services/ai-assistant.test.ts",
         "packages/coding-agent/test/session-manager/move-to.test.ts",
         "packages/coding-agent/test/session-observer-overlay.test.ts",
@@ -16639,7 +16649,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "6b60ae5b73eed24a408b5e0865065a9c4e33624fdde0b690711cbb26c52b4b8f",
+      "sha256": "18668f507afcf036d7d2ea438d63e3e80682ca391dadb310351af4206a86d5b0",
       "exports": [
         "Input"
       ],
@@ -16951,6 +16961,7 @@
         "packages/coding-agent/test/secrets-obfuscator.test.ts",
         "packages/coding-agent/test/selector-contextual-bindings.test.ts",
         "packages/coding-agent/test/selector-frame-layout.test.ts",
+        "packages/coding-agent/test/selector-search-caret.test.ts",
         "packages/coding-agent/test/services/ai-assistant-operations.test.ts",
         "packages/coding-agent/test/services/ai-assistant.test.ts",
         "packages/coding-agent/test/session-manager/build-context.test.ts",
@@ -18144,6 +18155,7 @@
         "packages/coding-agent/test/secrets-obfuscator.test.ts",
         "packages/coding-agent/test/selector-contextual-bindings.test.ts",
         "packages/coding-agent/test/selector-frame-layout.test.ts",
+        "packages/coding-agent/test/selector-search-caret.test.ts",
         "packages/coding-agent/test/services/ai-assistant.test.ts",
         "packages/coding-agent/test/services/context-env.test.ts",
         "packages/coding-agent/test/session-context-binding.test.ts",
@@ -19625,7 +19637,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "27f31cc5a7b7d51472327f801b4d51a1077e93e27360481f400bffd55de40b6b",
+      "sha256": "25165ac5115ef1872683e080345ecd7c0f7abf196741a156beb9a99417cbf630",
       "exports": [
         "CURSOR_MARKER",
         "Component",
@@ -19772,6 +19784,7 @@
         "packages/coding-agent/test/searchable-select-list.test.ts",
         "packages/coding-agent/test/selector-contextual-bindings.test.ts",
         "packages/coding-agent/test/selector-frame-layout.test.ts",
+        "packages/coding-agent/test/selector-search-caret.test.ts",
         "packages/coding-agent/test/session-manager/move-to.test.ts",
         "packages/coding-agent/test/session-observer-overlay.test.ts",
         "packages/coding-agent/test/settings-draft-review.test.ts",
@@ -20111,6 +20124,7 @@
         "packages/coding-agent/test/searchable-select-list.test.ts",
         "packages/coding-agent/test/selector-contextual-bindings.test.ts",
         "packages/coding-agent/test/selector-frame-layout.test.ts",
+        "packages/coding-agent/test/selector-search-caret.test.ts",
         "packages/coding-agent/test/session-color.test.ts",
         "packages/coding-agent/test/session-context-binding.test.ts",
         "packages/coding-agent/test/session-manager/breadcrumb-isolation.test.ts",

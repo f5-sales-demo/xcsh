@@ -9646,13 +9646,16 @@
       "adapter": null,
       "reviewPolicy": null,
       "states": [],
-      "tests": [],
+      "tests": [
+        "packages/coding-agent/test/selector-search-caret.test.ts"
+      ],
       "persistence": [],
       "captures": [],
       "visualVerdicts": [],
       "fingerprint": null,
       "notes": [
-        "Unverified. Source discovery is not implementation or acceptance evidence."
+        "Unverified. Source discovery is not implementation or acceptance evidence.",
+        "Issue #6074 keyboard and caret observations are recorded in packages/coding-agent/test/evidence/herdr-interactions-6074.md."
       ]
     },
     {
@@ -11035,13 +11038,16 @@
       "adapter": null,
       "reviewPolicy": null,
       "states": [],
-      "tests": [],
+      "tests": [
+        "packages/coding-agent/test/selector-search-caret.test.ts"
+      ],
       "persistence": [],
       "captures": [],
       "visualVerdicts": [],
       "fingerprint": null,
       "notes": [
-        "Unverified. Source discovery is not implementation or acceptance evidence."
+        "Unverified. Source discovery is not implementation or acceptance evidence.",
+        "Issue #6074 keyboard and caret observations are recorded in packages/coding-agent/test/evidence/herdr-interactions-6074.md."
       ]
     },
     {
@@ -11154,7 +11160,8 @@
       "notes": [
         "Individually classified from current source SHA-256 02bcafae109fda239f16ab5a20bc04c6d43d34c59a9afb225fdfb32edbf39095.",
         "Ownership: caller-owned-draft; domain: foundation; direct tests: 9.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
+        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass.",
+        "Issue #6074 keyboard and caret observations are recorded in packages/coding-agent/test/evidence/herdr-interactions-6074.md."
       ]
     },
     {
@@ -11167,13 +11174,16 @@
       "adapter": null,
       "reviewPolicy": null,
       "states": [],
-      "tests": [],
+      "tests": [
+        "packages/coding-agent/test/selector-search-caret.test.ts"
+      ],
       "persistence": [],
       "captures": [],
       "visualVerdicts": [],
       "fingerprint": null,
       "notes": [
-        "Unverified. Source discovery is not implementation or acceptance evidence."
+        "Unverified. Source discovery is not implementation or acceptance evidence.",
+        "Issue #6074 keyboard and caret observations are recorded in packages/coding-agent/test/evidence/herdr-interactions-6074.md."
       ]
     },
     {
@@ -11224,7 +11234,8 @@
       "notes": [
         "Individually classified from current source SHA-256 a855fe322a68855d468d04ec77c38f6f19f980099a0ac6f7c674eb949902b38a.",
         "Ownership: caller-owned-draft; domain: foundation; direct tests: 4.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
+        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass.",
+        "Issue #6074 keyboard and caret observations are recorded in packages/coding-agent/test/evidence/herdr-interactions-6074.md."
       ]
     },
     {

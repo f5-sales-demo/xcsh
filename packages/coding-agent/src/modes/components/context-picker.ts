@@ -105,6 +105,14 @@ export function contextActionsKey(): string {
 
 export class ContextPicker extends Container {
 	#search = new Input();
+
+	get focused(): boolean {
+		return this.#search.focused;
+	}
+
+	set focused(focused: boolean) {
+		this.#search.focused = focused;
+	}
 	#profiles: ProfileRow[];
 	#selection: Omit<ContextPickerState, "search">;
 	#profileOffset = 0;
@@ -268,7 +276,7 @@ export class ContextPicker extends Container {
 			index - this.#pageSize + 1,
 		);
 
-		const search = theme.fg("muted", `Search: ${clean(this.#search.getValue())}`);
+		const [search] = this.#search.render(inner, "Search: ");
 		const table = [
 			theme.bold("Saved profiles"),
 			...(showColumns ? [tableRow(nameWidth >= 10 ? "Connection" : "Name", "Status", false, true)] : []),

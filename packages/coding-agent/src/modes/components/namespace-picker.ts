@@ -5,14 +5,22 @@ import {
 	selectorCancelHint,
 	selectorCompactRow,
 	selectorFrame,
+	selectorFrameContentWidth,
 	selectorKeys,
-	selectorProse,
 } from "./selector-frame";
 
 export type NamespacePickerChoice = { name: string } | "manual" | "retry";
 
 export class NamespacePicker extends Container {
 	#search = new Input();
+
+	get focused(): boolean {
+		return this.#search.focused;
+	}
+
+	set focused(focused: boolean) {
+		this.#search.focused = focused;
+	}
 	#selected = 0;
 
 	constructor(
@@ -48,7 +56,9 @@ export class NamespacePicker extends Container {
 			this.current ? `Current: ${this.current}` : "",
 			[],
 			[
-				selectorProse(`Search namespaces: ${this.#search.getValue().replace(/[\p{Cc}]/gu, "")}`),
+				...this.#search
+					.render(selectorFrameContentWidth(width), "Search namespaces: ")
+					.map(line => selectorCompactRow(line)),
 				...this.#options().map(({ label }, index) => selectorCompactRow(label, index === this.#selected)),
 			],
 			this.available ? [] : ["Namespace inventory is unavailable. Retry or enter a name."],

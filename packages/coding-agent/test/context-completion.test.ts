@@ -78,6 +78,14 @@ describe("/context activate completion", () => {
 		_resetSettingsForTest();
 	});
 
+	it("submits exact picker and status commands without accepting their suggestions", () => {
+		for (const name of ["activate", "create", "status"]) {
+			const items = getContextTopLevelCompletions(name);
+			expect(items?.[0]).toMatchObject({ label: name, unselectedEnter: "submit-typed" });
+		}
+		expect(getContextTopLevelCompletions("act")?.[0]).not.toHaveProperty("unselectedEnter");
+	});
+
 	it("returns items for each cached context with apiUrl in description", async () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		writeContext(xcshContextsDir, TEST_CONTEXT_STAGING);
@@ -91,6 +99,7 @@ describe("/context activate completion", () => {
 		const item = items!.find(i => i.label === prod);
 		expect(item?.description).toContain(TEST_CONTEXT.apiUrl);
 		expect(item?.value).toBe(`activate ${prod}`);
+		expect(item?.unselectedEnter).toBe("submit-typed");
 		const exact = getContextTopLevelCompletions(`activate ${prod}@`);
 		expect(exact?.map(entry => entry.value)).toEqual([`activate ${contextSelector(TEST_CONTEXT)}`]);
 	});
