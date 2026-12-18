@@ -285,11 +285,11 @@ def visible_answer(screen: str, prior: str, prompt: str, candidates: list[str]) 
 
 def tool_time(events: list[JSON]) -> int:
     """Calculate the union of active tool intervals."""
-    active = set()
+    active: set[str] = set()
     elapsed = 0
     previous = None
     for event in events:
-        if active:
+        if active and previous is not None:
             elapsed += max(0, event["at"] - previous)
         if event["type"] == "tool_execution_start":
             active.add(event["id"])
@@ -299,12 +299,32 @@ def tool_time(events: list[JSON]) -> int:
     return elapsed
 
 
+def event_metrics(events: list[JSON], submit_wall: int) -> JSON:
+    """Produce attribution metadata without retaining assistant answer text."""
+    return {
+        "progress_event_ms": next(
+            (
+                event["at"] - submit_wall
+                for event in events
+                if event["type"] == "progress"
+            ),
+            None,
+        ),
+        "tool_ms": tool_time(events),
+        "rounds": [
+            {key: value for key, value in event.items() if key != "answer"}
+            for event in events
+            if event["type"] == "round"
+        ],
+        "routing": [event for event in events if event["type"].startswith("routing")],
+    }
+
+
 def measure(pane: str, trace: Path, prompt: str, timeout: float) -> tuple[JSON, str]:
     """Bind the turn to a prompt digest and measure its visible lifecycle."""
     digest = hashlib.sha256(prompt.encode()).hexdigest()
     offset = trace.stat().st_size
-    prior = answer_viewport(pane_text(pane))
-    prompt_norm = normalized(prompt)
+    comparisons = (answer_viewport(pane_text(pane)), normalized(prompt))
     start = time.monotonic()
     submit_wall = time.time_ns() // 1_000_000
     send(pane, prompt)
@@ -329,7 +349,7 @@ def measure(pane: str, trace: Path, prompt: str, timeout: float) -> tuple[JSON, 
                 visible_progress = sampled_ms
             fragments = [event["tail"] for event in events if event["type"] == "answer"]
             rounds = [event for event in events if event["type"] == "round"]
-            if first is None and visible_answer(screen, prior, prompt_norm, fragments):
+            if first is None and visible_answer(screen, *comparisons, fragments):
                 first = sampled_ms
             if any(event["type"] == "ready" for event in events) and ready(pane):
                 if any(event.get("effort") != "high" for event in rounds):
@@ -340,7 +360,7 @@ def measure(pane: str, trace: Path, prompt: str, timeout: float) -> tuple[JSON, 
                     break
                 complete_answer = rounds[-1]["answer"] if rounds else ""
                 if complete_answer and visible_answer(
-                    screen, prior, prompt_norm, [complete_answer[-240:]]
+                    screen, *comparisons, [complete_answer[-240:]]
                 ):
                     finished = sampled_ms
                     terminal = (
@@ -351,24 +371,12 @@ def measure(pane: str, trace: Path, prompt: str, timeout: float) -> tuple[JSON, 
                     terminal = "missing_answer"
                     break
         time.sleep(POLL)
-    round_data = [
-        {key: value for key, value in event.items() if key != "answer"}
-        for event in events
-        if event["type"] == "round"
-    ]
-    progress = next(
-        (event["at"] - submit_wall for event in events if event["type"] == "progress"),
-        None,
-    )
     return {
         "terminal": terminal,
         "visible_ttft_ms": first,
         "completion_ms": finished,
-        "progress_event_ms": progress,
         "visible_progress_ms": visible_progress,
-        "tool_ms": tool_time(events),
-        "rounds": round_data,
-        "routing": [event for event in events if event["type"].startswith("routing")],
+        **event_metrics(events, submit_wall),
     }, complete_answer
 
 
@@ -378,6 +386,71 @@ def append_jsonl(path: Path, row: JSON) -> None:
         file.write(json.dumps(row, ensure_ascii=False) + "\n")
         file.flush()
         os.fsync(file.fileno())
+
+
+def run_turns(
+    args: argparse.Namespace,
+    pane: str,
+    trace: Path,
+    case: "Case",
+    calls: list[JSON],
+    binding: JSON,
+) -> None:
+    """Submit and record every eligible turn of one conversation."""
+    prior_answer = ""
+    for index, turn in enumerate(case.turns, 1):
+        before = len(calls)
+        prompt = turn.prompt
+        if turn.clarification_prompt and re.search(
+            r"\b(?:which namespace|specify (?:the )?namespace|confirm (?:the )?namespace)\b",
+            prior_answer,
+            re.IGNORECASE,
+        ):
+            prompt = turn.clarification_prompt
+        metrics, answer = measure(pane, trace, prompt, args.turn_timeout)
+        matched = calls[before:]
+        blind_id = uuid.uuid4().hex
+        append_jsonl(
+            args.output / "metrics.jsonl",
+            {
+                **binding,
+                "blind_id": blind_id,
+                "turn": index,
+                "fixture": matched,
+                "required_paths": turn.required_paths,
+                **metrics,
+            },
+        )
+        append_jsonl(
+            args.output / "blind.jsonl",
+            {
+                "blind_id": blind_id,
+                "prompt": prompt,
+                "previous_answer": prior_answer,
+                "answer": answer,
+                "expected": turn.expected,
+                "dimensions": DIMENSIONS,
+                "fixture": matched,
+                "required_paths": turn.required_paths,
+                "terminal": metrics["terminal"],
+            },
+        )
+        prior_answer = answer
+        print(
+            f"{case.id} repeat {binding['repeat']} {binding['arm']} turn {index} {metrics['terminal']}",
+            flush=True,
+        )
+        if metrics["terminal"] != "passed":
+            for skipped in range(index + 1, len(case.turns) + 1):
+                append_jsonl(
+                    args.output / "metrics.jsonl",
+                    {
+                        **binding,
+                        "turn": skipped,
+                        "terminal": "unrun_after_failure",
+                    },
+                )
+            break
 
 
 def run_case(
@@ -392,7 +465,6 @@ def run_case(
     candidate = arm == "candidate"
     anchor = models["terra"] if arm in {"candidate", "baseline"} else models[arm]
     build = args.candidate_id if candidate else args.baseline_id
-    launcher = args.candidate_launcher if candidate else args.launcher
     with (
         tempfile.TemporaryDirectory(
             prefix="conversation-", dir=args.output
@@ -434,7 +506,7 @@ def run_case(
         cwd.mkdir()
         launch = {
             "argv": [
-                str(launcher),
+                str(args.candidate_launcher if candidate else args.launcher),
                 "--model=" + anchor,
                 "--thinking=high",
                 "--no-session",
@@ -484,70 +556,21 @@ def run_case(
                 raise RuntimeError(message)
             if candidate:
                 select_family(pane, models)
-            prior_answer = ""
-            for index, turn in enumerate(case.turns, 1):
-                before = len(calls)
-                clarification = bool(
-                    turn.clarification_prompt
-                    and re.search(
-                        r"\b(?:which namespace|specify (?:the )?namespace|confirm (?:the )?namespace)\b",
-                        prior_answer,
-                        re.IGNORECASE,
-                    )
-                )
-                prompt = turn.clarification_prompt if clarification else turn.prompt
-                metrics, answer = measure(pane, trace, prompt, args.turn_timeout)
-                matched = calls[before:]
-                blind_id = uuid.uuid4().hex
-                row = {
-                    "blind_id": blind_id,
+            run_turns(
+                args,
+                pane,
+                trace,
+                case,
+                calls,
+                {
                     "case": case.id,
                     "group": case.group,
                     "complex": case.complex,
-                    "turn": index,
                     "arm": arm,
                     "repeat": repeat,
                     "build": build,
-                    "fixture": matched,
-                    "required_paths": turn.required_paths,
-                    **metrics,
-                }
-                append_jsonl(args.output / "metrics.jsonl", row)
-                append_jsonl(
-                    args.output / "blind.jsonl",
-                    {
-                        "blind_id": blind_id,
-                        "prompt": prompt,
-                        "previous_answer": prior_answer,
-                        "answer": answer,
-                        "expected": turn.expected,
-                        "dimensions": DIMENSIONS,
-                        "fixture": matched,
-                        "required_paths": turn.required_paths,
-                        "terminal": metrics["terminal"],
-                    },
-                )
-                prior_answer = answer
-                print(
-                    f"{case.id} repeat {repeat} {arm} turn {index} {metrics['terminal']}",
-                    flush=True,
-                )
-                if metrics["terminal"] != "passed":
-                    for skipped in range(index + 1, len(case.turns) + 1):
-                        append_jsonl(
-                            args.output / "metrics.jsonl",
-                            {
-                                "case": case.id,
-                                "group": case.group,
-                                "complex": case.complex,
-                                "turn": skipped,
-                                "arm": arm,
-                                "repeat": repeat,
-                                "build": build,
-                                "terminal": "unrun_after_failure",
-                            },
-                        )
-                    break
+                },
+            )
         finally:
             herdr("pane", "close", pane, raw=True)
 

@@ -72,7 +72,7 @@ def pair_rows(
 
 def timing(pairs: PAIRS, rng: random.Random, miss_penalty: int | None = None) -> JSON:
     """Summarize matched times and optionally charge failed turns the timeout."""
-    out = {}
+    out: JSON = {}
     for metric in LATENCIES:
         timed = [
             (a["case"], a[metric], b[metric])
@@ -119,18 +119,20 @@ def rubric(
     quality = {}
     for row in rows:
         blind_id = row.get("blind_id")
-        score = scores.get(blind_id)
+        score = scores.get(blind_id) if isinstance(blind_id, str) else None
         if row["terminal"] != "passed":
             quality[blind_id] = (0, False)
         elif score is not None:
             values = score["dimensions"]
             if set(values) != set(DIMENSIONS) or any(
-                type(values[key]) is not int or values[key] not in (0, 1)
+                not isinstance(values[key], int)
+                or isinstance(values[key], bool)
+                or values[key] not in (0, 1)
                 for key in DIMENSIONS
             ):
                 message = "Rubric dimensions must each be 0 or 1"
                 raise ValueError(message)
-            if type(score["critical"]) is not bool:
+            if not isinstance(score["critical"], bool):
                 message = "Critical must be a boolean"
                 raise ValueError(message)
             paths = {request["path"] for request in row["fixture"] if request["known"]}
