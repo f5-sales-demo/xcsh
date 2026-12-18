@@ -181,7 +181,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		mode.editor.handleInput("/");
 		await listing;
 		const after = render();
-		expect(after).not.toContain("/context activate <selector>");
+		expect(after).toContain("/context activate <selector>");
 		for (const line of tableLines) {
 			expect(after.split("\n").filter(row => row === line)).toHaveLength(1);
 		}
@@ -230,7 +230,9 @@ describe("InteractiveMode welcome banner status checks", () => {
 		expect(render(6).split("\n")).toContain("/model");
 
 		await session.setModelTemporary(model);
-		expect(render()).toMatch(/Create an XC tenant authentication profile *\n +\/context wizard *(?:\n|$)/);
+		expect(render()).toMatch(
+			/Optional: create an F5 XC tenant authentication profile *\n +\/context wizard *(?:\n|$)/,
+		);
 		expect(render()).not.toContain("Choose a model");
 		expect(startupBanner()[0]).toStartWith(model.name);
 	});
@@ -299,17 +301,37 @@ describe("InteractiveMode welcome banner status checks", () => {
 				render()
 					.split("\n")
 					.map(line => line.trim()),
-			).toContain("Connect a model provider");
+			).toContain("Choose a model");
 			expect(render()).not.toContain("/context");
 		},
 	);
+
+	it("shows the same reauthentication requirement in guidance and prompt admission", async () => {
+		const access = registry.getProviderAccessState(session.model!.provider);
+		vi.spyOn(registry, "getProviderAccessState").mockReturnValue({
+			...access,
+			status: "reauth-required",
+			selectable: false,
+		});
+		await mode.init(contextGuidance());
+		const draft = "keep this draft";
+		mode.getUserInput();
+		mode.editor.setText(draft);
+		mode.editor.handleInput("\r");
+		await Bun.sleep(0);
+		expect(mode.editor.getText()).toBe(draft);
+		expect(render()).toContain("Connect a model provider with /login, then submit again.");
+		expect(render()).not.toContain("/context wizard");
+	});
 
 	it("lets a keyless model accept input in a session without an XC context", async () => {
 		const model = { ...session.model!, provider: "vllm" as const };
 		session.agent.setModel(model);
 		vi.spyOn(registry, "isProviderKeyless").mockImplementation(provider => provider === model.provider);
 		await mode.init(contextGuidance());
-		expect(render()).toMatch(/Create an XC tenant authentication profile *\n +\/context wizard *(?:\n|$)/);
+		expect(render()).toMatch(
+			/Optional: create an F5 XC tenant authentication profile *\n +\/context wizard *(?:\n|$)/,
+		);
 		const input = mode.getUserInput();
 		mode.editor.setText("hello");
 		mode.editor.handleInput("\r");
@@ -415,7 +437,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		expect(render()).toContain("xcsh vtest");
 	});
 
-	it("suppresses XC hints for usable environment credentials even with a saved profile", async () => {
+	it("offers to save usable environment credentials without listing saved profiles", async () => {
 		const service = ContextService.init(path.join(tempDir.path(), "config"));
 		const originalUrl = process.env.XCSH_API_URL;
 		const originalToken = process.env.XCSH_API_TOKEN;
@@ -432,7 +454,8 @@ describe("InteractiveMode welcome banner status checks", () => {
 			await mode.init(StartupContextGuidance.create(service, {}));
 			expect(startupBanner()[0]).toStartWith(session.model!.name);
 			expect(inspect).not.toHaveBeenCalled();
-			expect(render()).not.toContain("/context");
+			expect(render()).toContain("Optional: save F5 XC access as a profile");
+			expect(render()).not.toContain("https://demo.example.test");
 		} finally {
 			if (originalUrl === undefined) delete process.env.XCSH_API_URL;
 			else process.env.XCSH_API_URL = originalUrl;
@@ -469,6 +492,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 			mode.watchStartupContextValidation(validation);
 			expect(request).not.toHaveBeenCalled();
 			expect(mode.editor.focused).toBe(true);
+			expect(render()).toContain("save F5 XC access as a profile");
 			expect(render()).not.toContain("/context wizard");
 			inputReady.resolve();
 			await validation;
@@ -502,13 +526,13 @@ describe("InteractiveMode welcome banner status checks", () => {
 			await mode.init(StartupContextGuidance.create(service, {}));
 			expect(render()).not.toContain("/context");
 			if (missing) session.sessionManager.appendContextChange("gone", "gone", "historical");
-			const picker = vi.spyOn(mode, "openStartupContextPicker").mockResolvedValue();
 			await mode.restoreStartupContext();
 			expect(service.activeTarget).toBeNull();
 			const view = render(240);
 			if (missing) {
 				expect(view).toContain("Saved profile “gone” is unavailable. Choose a profile to continue with F5 XC.");
-				expect(picker).toHaveBeenCalledTimes(1);
+				expect(view).toContain("/context");
+				expect(mode.editor.focused).toBe(true);
 			} else {
 				expect(view).toContain("/context activate <selector>");
 				expect(view).toContain("https://demo.example.test");

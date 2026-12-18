@@ -66,8 +66,8 @@ function lines(
 		.map(line => Bun.stripANSI(line).trim());
 }
 
-const choose = ["Apply or create a new authentication profile", "/context activate <selector>"];
-const setup = ["Create an XC tenant authentication profile", "/context wizard"];
+const choose = ["Optional: apply or create an F5 XC authentication profile", "/context activate <selector>"];
+const setup = ["Optional: create an F5 XC tenant authentication profile", "/context wizard"];
 
 describe("startup context guidance", () => {
 	it.each([[[demo]], [[staging]], [[demo, staging]], [[demo, { name: "sandbox" }, { ...demo }, staging]]] satisfies [
@@ -129,10 +129,14 @@ describe("startup context guidance", () => {
 		}
 	});
 
-	it("suppresses all XC hints for usable credentials even when profiles or restore errors exist", () => {
-		expect(
-			lines(unselected, listing([demo], "/fixture/contexts"), { environment: "usable", unavailable: true }),
-		).toEqual([]);
+	it("offers to save usable environment credentials and prioritizes recovery", () => {
+		expect(lines(unselected, listing([demo]), { environment: "usable" })).toEqual([
+			"Optional: save F5 XC access as a profile",
+			"/context",
+		]);
+		expect(lines(unselected, listing([demo]), { environment: "usable", unavailable: true })).toContain(
+			"Recover F5 XC access",
+		);
 		expect(lines(unselected, listing([]))).toEqual(setup);
 	});
 
@@ -148,7 +152,11 @@ describe("startup context guidance", () => {
 	it("offers a single recovery message when a saved selection is unavailable", () => {
 		const choices = { choices: [{ target: demo, error: "Invalid profile" }], unreadable: undefined };
 		const output = lines(unselected, choices, { unavailable: true, unavailableProfile: "staging" });
-		expect(output.join(" ")).toBe("Saved profile “staging” is unavailable. Choose a profile to continue with F5 XC.");
+		expect(output).toEqual([
+			"Saved profile “staging” is unavailable. Choose a profile to continue with F5 XC.",
+			"Recover F5 XC access",
+			"/context",
+		]);
 	});
 
 	it("retires the picker hint when a saved context is applied", () => {

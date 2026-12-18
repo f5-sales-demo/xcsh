@@ -73,6 +73,7 @@ describe("image follow-up recovery", () => {
 				imageDraft: draft,
 				session: { isStreaming: true, isCompacting: false, prompt },
 				hasActiveLlmProvider: () => true,
+				getModelPromptBlock: () => undefined,
 				showError: vi.fn(),
 				ui: { requestRender: () => {} },
 				registerQueuedImageDraft: () => {},

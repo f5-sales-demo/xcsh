@@ -1,6 +1,7 @@
 import { ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
 import { type Component, visibleWidth, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
 import type { ContextService, ContextStatus, EnvironmentCredentialState } from "../../services/xcsh-context";
+import type { namespaceGuidance } from "../controllers/namespace-controller";
 import { sanitizeStatusText } from "../shared";
 import { theme } from "../theme/theme";
 import { type ContextProfileList, listContextProfiles } from "./context-profile-list";
@@ -11,7 +12,7 @@ const CONTEXT_COMMAND = "/context";
 const PROFILE_COMMAND = "/context activate <selector>";
 const WIZARD_COMMAND = "/context wizard";
 
-type StartupHint = { description: string; compact: string; command?: string };
+type StartupHint = { description: string; compact: string; command?: string; blocked?: string };
 
 function renderHint(width: number, { description, compact, command }: StartupHint): string[] {
 	const indent = width > Math.max(visibleWidth(compact), command ? visibleWidth(command) : 0) ? " " : "";
@@ -26,21 +27,58 @@ export type StartupModelState =
 	| { state: "choose" | "discovering" | "connect" };
 
 const MODEL_HINTS: Record<Exclude<StartupModelState["state"], "ready">, StartupHint> = {
-	choose: { description: "Choose a model", compact: "Choose", command: MODEL_COMMAND },
-	discovering: { description: "Checking for available models…", compact: "Wait…" },
-	connect: { description: "Connect a model provider", compact: "Log in", command: LOGIN_COMMAND },
+	choose: {
+		description: "Choose a model",
+		compact: "Choose",
+		command: MODEL_COMMAND,
+		blocked: "Choose a model with /model, then submit again.",
+	},
+	discovering: {
+		description: "Checking for available models…",
+		compact: "Wait…",
+		blocked: "Checking for available models. Submit again when discovery finishes.",
+	},
+	connect: {
+		description: "Connect a model provider",
+		compact: "Log in",
+		command: LOGIN_COMMAND,
+		blocked: "Connect a model provider with /login, then submit again.",
+	},
+};
+
+export function modelPromptBlock(state: StartupModelState): string | undefined {
+	return state.state === "ready" ? undefined : MODEL_HINTS[state.state].blocked;
+}
+
+const NAMESPACE_HINTS: Record<NonNullable<ReturnType<typeof namespaceGuidance>>, StartupHint> = {
+	select: { description: "Choose an application namespace", compact: "Choose namespace", command: "/namespace" },
+	create: {
+		description: "Create an application namespace if your key has permission",
+		compact: "Create if permitted",
+		command: "/namespace create NAME",
+	},
+	retry: {
+		description: "Namespace inventory unavailable. Open the picker to retry.",
+		compact: "Retry namespace inventory",
+		command: "/namespace",
+	},
 };
 
 export class StartupGuidance implements Component {
 	constructor(
 		private readonly modelState: () => StartupModelState | undefined,
 		private context?: StartupContextGuidance,
+		private readonly getNamespaceHint?: () => ReturnType<typeof namespaceGuidance>,
 	) {}
 
 	invalidate(): void {}
 
 	setContext(context: StartupContextGuidance | undefined): void {
 		this.context = context;
+	}
+
+	showProfileListInTranscript(): void {
+		this.context?.showProfileListInTranscript();
 	}
 
 	retireContext(): void {
@@ -51,6 +89,14 @@ export class StartupGuidance implements Component {
 		const state = this.modelState();
 		if (!state || width < visibleWidth(MODEL_COMMAND)) return [];
 		if (state.state !== "ready") return renderHint(width, MODEL_HINTS[state.state]);
+		const namespace = this.getNamespaceHint?.();
+		if (namespace && width >= visibleWidth("/namespace")) {
+			const hint = NAMESPACE_HINTS[namespace];
+			return renderHint(
+				width,
+				visibleWidth(hint.command ?? "") <= width ? hint : { ...hint, command: "/namespace" },
+			);
+		}
 		return this.context?.render(width) ?? [];
 	}
 }
@@ -113,6 +159,7 @@ function actionLines(width: number, command: string, compact: string, ...descrip
 export class StartupContextGuidance implements Component {
 	#retired = false;
 	#profiles?: ContextProfileList;
+	#listInTranscript = false;
 
 	static create(service: ContextService, options: ContextGuidanceOptions): StartupContextGuidance | undefined {
 		const status = service.getStatus();
@@ -136,6 +183,10 @@ export class StartupContextGuidance implements Component {
 
 	invalidate(): void {}
 
+	showProfileListInTranscript(): void {
+		this.#listInTranscript = true;
+	}
+
 	retire(): void {
 		this.#retired = true;
 		this.#profiles = undefined;
@@ -151,7 +202,6 @@ export class StartupContextGuidance implements Component {
 			return [];
 
 		const environment = this.getEnvironment();
-		if (environment === "usable") return [];
 		const indent = width > visibleWidth(CONTEXT_COMMAND) ? " " : "";
 		const notices: string[] = [];
 		const notice = (message: string) =>
@@ -166,10 +216,12 @@ export class StartupContextGuidance implements Component {
 				? `Saved profile “${name}” is unavailable.`
 				: "The saved profile selection could not be restored.";
 			notice(`${reason} Choose a profile to continue with F5 XC.`);
-			return notices;
+			return [...notices, ...actionLines(width, CONTEXT_COMMAND, "Choose", "Recover F5 XC access")];
 		}
-		if (environment !== "none") notice(ENVIRONMENT_DIAGNOSTICS[environment]);
+		if (environment !== "none" && environment !== "usable") notice(ENVIRONMENT_DIAGNOSTICS[environment]);
 		if (this.#retired) return notices;
+		if (environment === "usable")
+			return actionLines(width, CONTEXT_COMMAND, "Save profile", "Optional: save F5 XC access as a profile");
 		this.#profiles ??= this.listProfiles();
 		const profiles = this.#profiles;
 
@@ -185,18 +237,19 @@ export class StartupContextGuidance implements Component {
 						width,
 						PROFILE_COMMAND,
 						"Choose",
-						"Apply or create a new authentication profile",
+						"Optional: apply or create an F5 XC authentication profile",
 						"Apply or create a profile",
 					)
 				: actionLines(
 						width,
 						WIZARD_COMMAND,
 						width >= visibleWidth(WIZARD_COMMAND) ? "Create" : "Profiles",
-						"Create an XC tenant authentication profile",
+						"Optional: create an F5 XC tenant authentication profile",
 						"Create an XC auth profile",
 						"Create profile",
 					);
-		const table = profiles.hasProfiles || profiles.hasReadErrors ? profiles.render(width) : [];
+		const table =
+			!this.#listInTranscript && (profiles.hasProfiles || profiles.hasReadErrors) ? profiles.render(width) : [];
 		return [...notices, ...(notices.length ? [""] : []), ...action, ...table];
 	}
 }

@@ -491,50 +491,6 @@ export class ContextCommandController {
 		});
 	}
 
-	async handleNamespace(args: string): Promise<void> {
-		const service = await ContextService.getOrInit();
-		const status = service.getStatus();
-		if (!status.activeContextName) {
-			this.#ctx.showStatus("No active context. Run `/context activate SELECTOR` to select one.", { dim: false });
-			return;
-		}
-		let value = args.trim();
-		if (!value) {
-			const namespaces = service.getCachedNamespaces();
-			const index = await this.#menu("Session namespace", [...namespaces, "Enter namespace"]);
-			if (index === undefined) return;
-			value =
-				index < namespaces.length
-					? namespaces[index]!
-					: ((await this.#input(
-							"Session namespace",
-							"Applies to future turns in this session",
-							status.activeContextNamespace ?? "default",
-						)) ?? "");
-		}
-		if (!value) return;
-		if (service.getStatus().activationGeneration !== status.activationGeneration) {
-			this.#ctx.showStatus("The active context changed. Run /namespace again.", { dim: false });
-			return;
-		}
-		if (this.#selectNamespace(service, value) && value !== status.activeContextNamespace) {
-			await this.#ctx.sessionManager?.ensureOnDisk?.();
-		}
-	}
-
-	#selectNamespace(service: ContextService, value: string): boolean {
-		try {
-			service.setNamespace(value);
-		} catch (error) {
-			if (!(error instanceof ContextError)) throw error;
-			this.#ctx.showStatus(error.message, { dim: false });
-			return false;
-		}
-		this.#ctx.statusLine?.invalidate();
-		this.#ctx.updateEditorTopBorder?.();
-		this.#ctx.ui.requestRender();
-		return true;
-	}
 	async #guided(sub: string, args: string[] = [], selected?: ContextTarget): Promise<void> {
 		const service = await ContextService.getOrInit();
 		if (sub === "import") {
@@ -615,7 +571,14 @@ export class ContextCommandController {
 			},
 			applyEditedConnection,
 		);
-		if (applyAfterEdit) await this.#activate(target, false, true, activeScope);
+		if (applyAfterEdit) {
+			const edited = service.resolveTarget(target);
+			const retained =
+				edited.apiUrl === context.apiUrl && (activeScope?.kind !== "managed" || edited.delegatedAccess)
+					? activeScope
+					: undefined;
+			await this.#activate(target, false, true, retained, edited.apiUrl);
+		}
 	}
 
 	#invalidateIntegrations(): void {
@@ -686,7 +649,13 @@ export class ContextCommandController {
 						},
 						() => done(undefined),
 						() => ui.requestRender(),
-						{ initial, scope, activate, onExisting: target => done(target) },
+						{
+							initial,
+							scope,
+							activate,
+							deferDiscovery: !!this.#ctx.switchTenantContext,
+							onExisting: target => done(target),
+						},
 					),
 			)
 			.catch(error => {

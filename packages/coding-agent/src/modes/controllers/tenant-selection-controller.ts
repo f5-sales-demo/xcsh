@@ -1,4 +1,5 @@
 import type { AutocompleteItem } from "@f5-sales-demo/pi-tui";
+import { saveVerifiedConnection } from "../../services/context-operations";
 import { getContextProjectRoot } from "../../services/directory-context";
 import type { XcTenantScope } from "../../services/tenant-session-binding";
 import {
@@ -204,7 +205,7 @@ export class TenantSelectionController {
 		scope?: XcTenantScope,
 		expectedOrigin?: string,
 	): Promise<boolean> {
-		const connection = service.resolveTarget(target);
+		let connection = service.resolveTarget(target);
 		if (expectedOrigin && connection.apiUrl !== expectedOrigin)
 			throw new ContextError("Saved profile endpoint changed. Select the intended profile again.");
 		const generation = service.getStatus().activationGeneration;
@@ -219,7 +220,28 @@ export class TenantSelectionController {
 			)
 				throw new ContextError("Profile selection changed. Select the intended profile again.");
 		};
-		return this.#runSelection(() => this.#selectAndApply(service, target, connection, assertCurrent, false, scope));
+		return this.#runSelection(async () => {
+			let discovered = false;
+			let selected = scope;
+			if (scope) {
+				// Recalled scopes and same-origin key rotations still verify the
+				// explicit destination through the tenant handoff below.
+				const page = await this.#discover(connection, "", undefined, this.#lifetime.signal);
+				discovered = hasManagedRows(page);
+			} else {
+				selected = await this.#chooseScope(connection, true, assertCurrent, !connection.delegatedAccess, () => {
+					discovered = true;
+				});
+			}
+			if (!selected) return false;
+			if (discovered && !connection.delegatedAccess) {
+				assertCurrent();
+				const { context, raw } = service.reviewTarget(target);
+				await saveVerifiedConnection(service, target, { ...context, delegatedAccess: true }, raw);
+				connection = service.resolveTarget(target);
+			}
+			return this.#selectAndApply(service, target, connection, assertCurrent, false, selected);
+		});
 	}
 
 	async #runSelection<T>(select: () => Promise<T>): Promise<T> {
@@ -268,18 +290,25 @@ export class TenantSelectionController {
 		connection: XCSHContext,
 		skipEmpty: boolean,
 		assertCurrent: () => void,
+		allowPlain = false,
+		onManaged?: () => void,
 	): Promise<XcTenantScope | undefined> {
 		const signal = this.#lifetime.signal;
-		const page = await this.#discover(connection, "", undefined, signal);
+		const load = async (query: string, cursor: string | undefined, request: AbortSignal) => {
+			const page = await this.#discover(connection, query, cursor, request);
+			if (!request.aborted && hasManagedRows(page)) onManaged?.();
+			return page;
+		};
+		const page = await load("", undefined, signal);
 		if (signal.aborted) return;
 		assertCurrent();
 		if (skipEmpty && page.kind === "available" && !hasManagedRows(page)) return operating;
+		if (allowPlain && page.kind === "unavailable") return operating;
 		return this.ctx.showHookCustom<XcTenantScope | undefined>(
 			(ui, _theme, _keys, done) =>
 				new ManagedTenantPicker(
 					`Use ${contextProfileScope(connection)}`,
-					(query, cursor, request) =>
-						this.#discover(connection, query, cursor, AbortSignal.any([signal, request])),
+					(query, cursor, request) => load(query, cursor, AbortSignal.any([signal, request])),
 					done,
 					() => ui.requestRender(),
 					() => ui.terminal.rows,

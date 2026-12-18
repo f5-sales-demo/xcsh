@@ -11,6 +11,7 @@ import { ContextAddWizard } from "../../../src/modes/components/context-add-wiza
 import { CustomEditor } from "../../../src/modes/components/custom-editor";
 import { StatusLineComponent } from "../../../src/modes/components/status-line";
 import { ContextCommandController } from "../../../src/modes/controllers/context-command-controller";
+import { NamespaceController } from "../../../src/modes/controllers/namespace-controller";
 import { TenantSelectionController } from "../../../src/modes/controllers/tenant-selection-controller";
 import { getThemeByName, setThemeInstance } from "../../../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../../../src/modes/types";
@@ -95,6 +96,11 @@ function harness(inputs: string[][], storedBorder = false) {
 				getAllRegisteredIntegrations: () => [{ invalidate: invalidateIntegration }],
 			},
 		},
+		sessionManager: {
+			isPersisted: () => false,
+			getSessionId: () => "test-session",
+			ensureOnDisk: vi.fn(async () => {}),
+		},
 		statusLine,
 		updateEditorTopBorder,
 		ui: { terminal: { rows: 24 }, requestRender: vi.fn(), setFocus: vi.fn() },
@@ -112,6 +118,7 @@ function harness(inputs: string[][], storedBorder = false) {
 		invalidateIntegration,
 		screens,
 		controller: new ContextCommandController(ctx),
+		namespace: NamespaceController.for(ctx),
 		input: (value: string) => current?.handleInput?.(value),
 		text: () => Bun.stripANSI(current?.render(80).join("\n") ?? ""),
 		border: () => (editor instanceof CustomEditor ? Bun.stripANSI(editor.render(80).join("\n")) : ""),
@@ -140,10 +147,8 @@ test("the documented previous-context shortcut uses normal activation", async ()
 
 test("refused namespace selection reports a normal status and leaves the controller usable", async () => {
 	const h = harness([]);
-	await expect(h.controller.handleNamespace("default")).resolves.toBeUndefined();
-	expect(h.ctx.showStatus).toHaveBeenCalledWith("No active context. Run `/context activate SELECTOR` to select one.", {
-		dim: false,
-	});
+	await expect(h.namespace.handle("default")).resolves.toBeUndefined();
+	expect(h.ctx.showError).toHaveBeenCalledWith("Choose an F5 XC profile with /context first.");
 	expect(ContextService.instance.getStatus().activeContextName).toBeNull();
 });
 
@@ -235,7 +240,7 @@ test("context namespace selection distinguishes effective state from the unchang
 	});
 	await service.activate({ name: fixtureContextId("demo") });
 	const h = harness([["\x1b[B", "\r"]]);
-	await h.controller.handleNamespace("runtime-only");
+	await h.namespace.handle("runtime-only");
 
 	expect(h.screens).toHaveLength(0);
 	expect(service.activeNamespace).toBe("runtime-only");
@@ -256,11 +261,11 @@ test("R2 inherited namespace yields to the applied context for future controller
 	process.env.XCSH_NAMESPACE = "ns-old";
 	const saved = fs.readFileSync(join(directory, "contexts", `${fixtureContextId("context-a")}.json`), "utf8");
 	const h = harness([]);
-	await h.controller.handleNamespace("default");
+	await h.namespace.handle("default");
 	expect(service.activeNamespace).toBe("default");
 	expect(service.getStatus().activeContextNamespace).toBe("default");
 	expect(captureContextExecution(Settings.instance).environment.XCSH_NAMESPACE).toBe("default");
-	expect(h.ctx.showStatus).not.toHaveBeenCalled();
+	expect(h.ctx.showStatus).toHaveBeenCalledWith(expect.stringContaining("did not verify"), { dim: false });
 	expect(fs.readFileSync(join(directory, "contexts", `${fixtureContextId("context-a")}.json`), "utf8")).toBe(saved);
 	expect(process.env.XCSH_NAMESPACE).toBe("ns-old");
 });
@@ -279,9 +284,11 @@ test("R1 R3 R8 explicit and guided namespace commands immediately refresh the st
 	for (const guided of [false, true]) {
 		service.setNamespace("ns-old");
 		if (guided) process.env.XCSH_NAMESPACE = "ns-old";
-		const h = harness(guided ? [["\r"], ["\x01", "\x0b", "default", "\r"]] : [], true);
+		const h = harness(guided ? [["default", "\r"]] : [], true);
 		const ensureOnDisk = vi.fn(async () => {});
-		Object.assign(h.ctx, { sessionManager: { getCwd: () => directory, ensureOnDisk } });
+		Object.assign(h.ctx, {
+			sessionManager: { getCwd: () => directory, getSessionId: () => "test-session", ensureOnDisk },
+		});
 		expect(h.border()).toContain("tenant-a:ns-old");
 		await expect(
 			executeBuiltinSlashCommand(guided ? "/namespace" : "/namespace default", {
@@ -294,7 +301,7 @@ test("R1 R3 R8 explicit and guided namespace commands immediately refresh the st
 		expect(h.border()).not.toContain("tenant-a:ns-old");
 		expect(service.getStatus().activeContextNamespace).toBe("default");
 		expect(ensureOnDisk).toHaveBeenCalledTimes(1);
-		expect(h.ctx.showStatus).not.toHaveBeenCalled();
+		expect(h.ctx.showStatus).toHaveBeenCalledWith(expect.stringContaining("did not verify"), { dim: false });
 		expect(fs.readFileSync(join(directory, "contexts", `${fixtureContextId("context-a")}.json`), "utf8")).toBe(saved);
 		expect(JSON.parse(fs.readFileSync(service.defaultContextPath, "utf8")).id).toBe(fixtureContextId("context-a"));
 	}
@@ -332,7 +339,7 @@ test("R4 R11 namespace selection preserves failed auth without network and liste
 			};
 			ContextService.onContextChange(listener);
 			try {
-				await harness([]).controller.handleNamespace("default");
+				await harness([]).namespace.handle("default");
 			} finally {
 				ContextService.offContextChange(listener);
 			}
@@ -363,8 +370,8 @@ test("R9 repeated selection and guided cancellation preserve state; missing cont
 	const changed = vi.fn();
 	ContextService.onContextChange(changed);
 	try {
-		await harness([]).controller.handleNamespace("ns-old");
-		await harness([["\x1b"]]).controller.handleNamespace("");
+		await harness([]).namespace.handle("ns-old");
+		await harness([["\x1b"]]).namespace.handle("");
 		expect(service.activeNamespace).toBe("ns-old");
 		expect(changed).not.toHaveBeenCalled();
 	} finally {

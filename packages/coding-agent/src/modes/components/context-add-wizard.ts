@@ -122,6 +122,7 @@ export class ContextAddWizard extends Container {
 	#closed = false;
 	#initial?: XCSHContext;
 	#activate: boolean;
+	#deferDiscovery: boolean;
 	#scope = "Saved profile";
 	#duplicates?: DuplicateContextError["profiles"];
 	#onExisting?: (target: ContextTarget) => void;
@@ -136,6 +137,7 @@ export class ContextAddWizard extends Container {
 			initial?: XCSHContext;
 			scope?: string;
 			activate?: boolean;
+			deferDiscovery?: boolean;
 			onExisting?: (target: ContextTarget) => void;
 		},
 	) {
@@ -146,6 +148,7 @@ export class ContextAddWizard extends Container {
 		this.#initial = options?.initial;
 		this.#onExisting = options?.onExisting;
 		this.#activate = options?.activate ?? !this.#initial;
+		this.#deferDiscovery = options?.deferDiscovery === true;
 		this.#scope = options?.scope ?? this.#scope;
 		if (this.#initial)
 			this.#state = {
@@ -278,7 +281,14 @@ export class ContextAddWizard extends Container {
 			this.#contentContainer.addChild(new Spacer(1));
 			return;
 		}
-		this.#contentContainer.addChild(new Text(theme.fg("contentAccent", "Checking credentials and delegated access")));
+		this.#contentContainer.addChild(
+			new Text(
+				theme.fg(
+					"contentAccent",
+					this.#deferDiscovery ? "Checking credentials" : "Checking credentials and delegated access",
+				),
+			),
+		);
 		this.#contentContainer.addChild(new Spacer(1));
 
 		if (!this.#validation) void this.#runValidation();
@@ -302,10 +312,12 @@ export class ContextAddWizard extends Container {
 				url,
 				token,
 				validation.signal,
+				{ deferDiscovery: this.#deferDiscovery },
 			);
 			if (this.#closed) return;
 			if (result.status === "connected") {
-				this.#state.delegatedAccess = delegatedAccess;
+				this.#state.delegatedAccess =
+					this.#deferDiscovery && this.#initial?.apiUrl === url ? this.#initial.delegatedAccess : delegatedAccess;
 				await this.#save();
 				return;
 			}

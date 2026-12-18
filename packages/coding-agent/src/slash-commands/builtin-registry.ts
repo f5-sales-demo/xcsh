@@ -42,6 +42,7 @@ import { personProfileService } from "../person-profile/service";
 import { resolveRemoteThreadId } from "../remote-control/thread-identity";
 import { createContextEnv } from "../services/context-env";
 import { ContextService, contextSelectionCommands } from "../services/xcsh-context";
+import { NAMESPACE_SUBCOMMANDS } from "../services/xcsh-namespace";
 import { handleFastCommand } from "./fast-command";
 import {
 	parseMarketplaceInstallArgs,
@@ -339,18 +340,6 @@ function savedContextCompletions(prefix: string): AutocompleteItem[] {
 			},
 		];
 	});
-}
-
-function completeSessionNamespace(prefix: string) {
-	if (prefix.includes(" ")) return null;
-	const service = tryGetContextService();
-	if (!service?.getStatus().activeContextName) return null;
-	const lower = prefix.toLowerCase();
-	const items = service
-		.getCachedNamespaces()
-		.filter(namespace => namespace.toLowerCase().startsWith(lower))
-		.map(namespace => ({ value: namespace, label: namespace }));
-	return items.length > 0 ? items : null;
 }
 
 const CONTEXT_SUBCOMMANDS: SubcommandDef[] = [
@@ -2070,15 +2059,14 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 	},
 	{
 		name: "namespace",
-		description: t("commands.namespace.description"),
-		inlineHint: "[namespace]",
+		description: "Select or manage namespaces in the active tenant",
+		subcommands: [...NAMESPACE_SUBCOMMANDS],
 		allowArgs: true,
-		getArgumentCompletions: completeSessionNamespace,
 		handle: async (command, runtime) => {
 			runtime.ctx.editor.addToHistory(command.text, runtime.historyCwd);
 			runtime.ctx.editor.setText("");
-			const { ContextCommandController } = await import("../modes/controllers/context-command-controller");
-			await new ContextCommandController(runtime.ctx).handleNamespace(command.args);
+			const { NamespaceController } = await import("../modes/controllers/namespace-controller");
+			await NamespaceController.for(runtime.ctx).handle(command.args);
 		},
 	},
 	{

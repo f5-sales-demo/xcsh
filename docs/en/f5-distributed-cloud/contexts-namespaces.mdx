@@ -8,6 +8,43 @@ sidebar:
 
 A context chooses the saved operating endpoint and API credential. A tenant selection chooses the operating or managed scope for that profile. A namespace chooses the resource scope inside the active tenant.
 
+## Set up a session
+
+Use `/login` to connect a model provider and `/model` to choose a model. xcsh keeps your draft if it needs either step before sending a model-backed prompt. Once the model is ready, you can chat or use `/context` to configure F5 XC access. The optional profile hint clears after you apply a profile or send your first model-backed prompt.
+
+```mermaid
+flowchart TD
+    A["Start or resume"] --> B{"Usable provider?"}
+    B -->|No| C["/login"]
+    C --> B
+    B -->|Yes| D{"Model ready?"}
+    D -->|Discovery in progress| E["Wait for model discovery"]
+    E --> D
+    D -->|Selection needed| F["/model"]
+    F --> D
+    D -->|Yes| G{"F5 XC profile applied?"}
+    G -->|No| H["Chat or open /context"]
+    H -->|Apply a profile| I{"Delegated tenant discovery"}
+    I -->|Managed tenants found| J["Choose operating or managed tenant"]
+    I -->|Plain profile or empty inventory| K["Verify operating tenant"]
+    I -->|Discovery failed| L["Retry, choose Operating tenant, or go back"]
+    L -->|Retry| I
+    L -->|Operating tenant| K
+    J -->|Operating| K
+    J -->|Managed| M["Verify managed tenant ID"]
+    K --> N["Open tenant workspace"]
+    M --> N
+    G -->|Yes| O{"Namespace inventory"}
+    N --> O
+    N -->|Delegated Access| P["/tenant reopens the picker"]
+    P --> J
+    O -->|Restored application namespace exists| Q["Keep the session selection"]
+    O -->|Application namespaces available| R["Choose with /namespace"]
+    O -->|Only built-ins or empty| S["Create an application namespace if authorized"]
+    O -->|Unavailable| T["Keep the selection and retry with /namespace"]
+    S --> R
+```
+
 ## How do I prevent a scope mistake?
 
 Run `/context` to open the picker. Type to search by tenant, endpoint, or profile UUID. Use Up/Down and Page Up/Page Down to move, then Enter to select. The active context receives initial focus.
@@ -45,13 +82,7 @@ the picker shows the endpoint and a distinguishing UUID prefix. Use a full UUID 
 ## Create or edit a context
 
 Run `/context wizard` or choose Create context. Enter the operating tenant's HTTPS API URL and API key.
-The wizard masks the key. If the same origin and key are already saved, you can open the existing profile or return to the draft. Otherwise, the wizard checks the key against the endpoint. It also checks whether the key can list
-managed tenants. If discovery fails, retry or edit the credentials. An empty inventory or unavailable
-Delegated Access creates a standalone connection.
-
-Press Enter on the API key to connect. After validation and discovery succeed, xcsh saves the
-connection and opens the tenant picker if managed tenants are available. Press Escape before saving to cancel
-the setup.
+The wizard masks the key. If the same origin and key are already saved, you can open the existing profile or return to the draft. Press Enter on the API key to verify the operating connection and save the profile. Applying the saved connection checks for managed tenants. When discovery fails, retry, choose Operating tenant, or go back. Press Escape before saving to discard the draft.
 Use the connection's Environment action to manage optional console credentials.
 
 Run `/context edit SELECTOR` or select Edit in the context actions. Leave the API key empty to retain
@@ -64,12 +95,26 @@ Each v4 filename contains the same UUID as its record. Keep credential-bearing f
 
 A new interactive session recalls the latest verified connection and tenant scope selected for its launch project.
 Launch with `xcsh --context SELECTOR` to select a profile explicitly. A resumed session restores its own verified profile,
-tenant scope, and namespace. An unavailable or changed binding opens the profile picker before the session can use F5 XC.
+tenant scope, and namespace. When xcsh cannot restore the saved binding, open `/context` to recover F5 XC access. General chat is available once the model is ready.
 
-`/namespace` opens the session namespace selector. Choose a namespace from the active tenant or enter one manually.
-Use `/namespace NAME` to set it directly. The selection applies to future work in this session and is restored when
-the session resumes. The editor border and status line update immediately. Work already in progress keeps the
-namespace it started with.
+## Select and manage a namespace
+
+Run `/namespace` to search the active tenant’s namespaces. The picker labels the current selection and the built-ins `default`, `system`, and `shared`. If the inventory is unavailable, refresh it or enter a name manually. xcsh identifies selections the inventory could not verify.
+
+| Command | Action |
+| --- | --- |
+| `/namespace NAME` or `/namespace use NAME` | Select a namespace for this session. Use the explicit form if the name matches a command verb. |
+| `/namespace list` | Read the current tenant’s namespace inventory. |
+| `/namespace get NAME` | Read a namespace’s metadata and spec. |
+| `/namespace create NAME [--description TEXT]` | Review creation. After verification you can select the new namespace. |
+| `/namespace update NAME --description TEXT` | Review a description change. Pass `""` to clear the description. |
+| `/namespace delete NAME` | Review cascade deletion. This permanently deletes the namespace and its contents. Built-ins are protected from deletion. |
+
+Type `/namespace` followed by a space and press Tab for verbs and live names. Tab also completes eligible names after `use`, `get`, `update`, and `delete`. The current selection applies to future work and is restored with the session journal. When a verified deletion removes the current selection, xcsh switches to `default` and offers the picker.
+
+Namespace changes are confirmed with a fresh read. When the write response is ambiguous, xcsh reports what the fresh read established. [F5 XC namespace API](https://docs.cloud.f5.com/docs/api/namespace)
+
+## How does xcsh apply a context?
 
 An applied context, including automatic startup selection, controls the F5 endpoint, credentials, tenant,
 console login values and context command variables. Inherited F5 environment values apply only when no context is
