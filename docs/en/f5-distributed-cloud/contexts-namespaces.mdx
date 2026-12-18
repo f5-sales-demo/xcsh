@@ -20,8 +20,9 @@ the session handoff succeeds.
 
 With a delegated profile applied, run `/tenant` to reopen the same picker from either scope. Use
 `/tenant --operating` to return to its operating tenant. A typed route must match one managed tenant.
-Type `/tenant ` and use Tab to choose a live route completion. The inserted `ROUTE@TENANT_ID` binds the
-choice to its immutable ID. If the route has changed or been reassigned, select it again.
+Type `/tenant` followed by a space, then use Tab to choose a live route completion. The inserted
+`ROUTE@TENANT_ID` binds the choice to its immutable ID. If the route has changed or been reassigned,
+select it again.
 
 Switching tenant settles active work and saves the outgoing session. xcsh resumes the destination's newest
 usable, unarchived transcript and namespace for this launch project and saved profile, or starts a dedicated
