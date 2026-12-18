@@ -239,39 +239,44 @@ export class ContextCommandController {
 				const choices: ContextPickerChoice[] = [...listing.choices];
 				if (this.#ctx.switchTenantContext && settings) {
 					for (const record of recent) {
-						if (record.scope.kind !== "managed") continue;
-						const base = listing.choices.find(
+						const index = listing.choices.findIndex(
 							choice => choice.target.name === record.target.name && choice.context?.apiUrl === record.origin,
 						);
-						if (base?.context?.delegatedAccess) choices.push({ ...base, scope: record.scope });
+						const base = choices[index];
+						if (!base) continue;
+						if (record.scope.kind === "operating") choices[index] = { ...base, earlierSession: true };
+						else if (base.context?.delegatedAccess) choices.push({ ...base, scope: record.scope });
 					}
 				}
 				const result = await this.#ctx.showHookCustom<
 					import("../components/context-picker").ContextPickerResult | undefined
-				>((ui, _theme, _keys, done) => {
-					let open = true;
-					const picker = new ContextPicker(
-						choices,
-						service.activeTarget,
-						result => {
-							open = false;
-							state = picker.state;
-							done(result);
-						},
-						() => ui.terminal.rows,
-						state,
-						profileDirectoryWarnings(listing),
-						this.#activeScope(service).kind === "managed"
-							? (service.getStatus().activeContextBinding?.tenant as { tenantId?: string })?.tenantId
-							: undefined,
-					);
-					void history?.then(entry => {
-						if (!open) return;
-						picker.setSuggestedTarget(suggestHistoricalContext(entry, choices));
-						ui.requestRender();
-					});
-					return picker;
-				});
+				>(
+					(ui, _theme, _keys, done) => {
+						let open = true;
+						const picker = new ContextPicker(
+							choices,
+							service.activeTarget,
+							result => {
+								open = false;
+								state = picker.state;
+								done(result);
+							},
+							() => ui.terminal.rows,
+							state,
+							profileDirectoryWarnings(listing),
+							this.#activeScope(service).kind === "managed"
+								? (service.getStatus().activeContextBinding?.tenant as { tenantId?: string })?.tenantId
+								: undefined,
+						);
+						void history?.then(entry => {
+							if (!open) return;
+							picker.setSuggestedTarget(suggestHistoricalContext(entry, choices));
+							ui.requestRender();
+						});
+						return picker;
+					},
+					{ overlay: true },
+				);
 				if (!result) return;
 				if (result.action === "activate") {
 					await this.#activate(result.target, false, true, result.scope, result.origin);
