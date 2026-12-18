@@ -23,6 +23,7 @@ import { ReadGroupOutcomeAggregator } from "../../modes/utils/read-group-outcome
 import type { AgentSessionEvent } from "../../session/agent-session";
 import { calculatePromptTokens } from "../../session/compaction/compaction";
 import { unseenAnswerRecap } from "../../shared-interactions/answer-recap";
+import { TenantQuotaTranscript } from "../../tools/xcsh-tenant-quotas";
 import { setSessionTerminalTitle, subscribeSessionTitle } from "../../utils/title-generator";
 
 export class EventController {
@@ -37,6 +38,7 @@ export class EventController {
 	#lastThinkingCount = 0;
 	#renderedCustomMessages = new Set<string>();
 	#lastIntent: string | undefined = undefined;
+	#tenantQuotaTranscript = new TenantQuotaTranscript();
 	#backgroundToolCallIds = new Set<string>();
 	#completedToolCallIds = new Set<string>();
 	#readToolCallArgs = new Map<string, Record<string, unknown>>();
@@ -237,6 +239,7 @@ export class EventController {
 				break;
 
 			case "agent_start":
+				this.#tenantQuotaTranscript.reset();
 				this.#terminalRecoveryErrors.clear();
 				this.#completedToolCallIds.clear();
 				this.#lastIntent = undefined;
@@ -268,6 +271,7 @@ export class EventController {
 					this.ctx.addMessageToChat(event.message);
 					this.ctx.ui.requestRender();
 				} else if (event.message.role === "user") {
+					this.#tenantQuotaTranscript.reset();
 					const textContent = this.ctx.getUserMessageText(event.message);
 					const resolved = asyncBatchRecap(textContent, this.#asyncQuestionBatches);
 					if (resolved) {
@@ -461,6 +465,7 @@ export class EventController {
 				break;
 			}
 			case "message_end":
+				if (event.message.role === "assistant") this.#tenantQuotaTranscript.onAssistantReply(event.message);
 				if (event.message.role === "user") break;
 				if (event.message.role === "assistant" && event.message.stopReason === "error") {
 					const identity = event.message.recoveryId ?? String(event.message.timestamp);
@@ -586,6 +591,11 @@ export class EventController {
 			}
 
 			case "tool_execution_end": {
+				this.#tenantQuotaTranscript.onToolResult(
+					event.toolName,
+					{ ...event.result, isError: event.isError },
+					this.ctx.pendingTools.get(event.toolCallId),
+				);
 				this.#activeExecutions.delete(event.toolCallId);
 				const asyncState = (event.result.details as { async?: { state?: string } } | undefined)?.async?.state;
 				if (asyncState !== "running") this.#completedToolCallIds.add(event.toolCallId);
@@ -675,6 +685,7 @@ export class EventController {
 			}
 
 			case "agent_end":
+				this.#tenantQuotaTranscript.reset();
 				if (this.ctx.loadingAnimation) {
 					this.ctx.loadingAnimation.stop();
 					this.ctx.loadingAnimation = undefined;
