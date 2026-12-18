@@ -384,12 +384,14 @@ def namespace_command(
                 required=("127:example-old",),
                 forbidden=("Session namespace",),
             )
-            return (
-                len(fixture.events.requests) == before
-                and len(fixture.events.provider) == provider_before
-            )
+            return expected_selection_requests(fixture, before, provider_before, guided)
         if manual:
-            terminal.send("\x1b[B\x1b[B\r")
+            terminal.send("manual-fixture-entry")
+            terminal.wait(
+                lambda: "manual-fixture-entry" in terminal.screen.text(),
+                "namespace-manual-filter",
+            )
+            terminal.send("\r")
             terminal.wait(
                 lambda: "Applies to future turns" in terminal.screen.text(),
                 "manual-namespace-input",
@@ -400,11 +402,32 @@ def namespace_command(
             )
             terminal.send("\x01\x0b" + namespace + "\r")
         else:
+            terminal.send(namespace)
+            terminal.wait(
+                lambda: f"Search namespaces: {namespace}" in terminal.screen.text(),
+                "namespace-matching-row",
+            )
             terminal.send("\r")
     terminal.capture_selection("selected", namespace, "Namespace " + namespace)
-    return (
-        len(fixture.events.requests) == before
-        and len(fixture.events.provider) == provider_before
+    return expected_selection_requests(fixture, before, provider_before, guided)
+
+
+def expected_selection_requests(
+    fixture: Fixture, before: int, provider_before: int, guided: bool
+) -> bool:
+    """Allow exactly one authenticated inventory read in the guided picker."""
+    if len(fixture.events.provider) != provider_before:
+        return False
+    requests = fixture.events.requests[before:]
+    if not guided:
+        return not requests
+    return len(requests) == 1 and all(
+        request["endpoint"] == "context-a"
+        and request["method"] == "GET"
+        and request["path"] == "/api/web/namespaces"
+        and request.get("status") == HTTPStatus.OK
+        and request["credentialMatches"]
+        for request in requests
     )
 
 

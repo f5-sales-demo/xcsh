@@ -21,6 +21,7 @@ export interface ReviewedAction<T> {
 	execute(target: T, signal: AbortSignal): Promise<void>;
 	cancellable?: boolean;
 	primaryAction?: string;
+	confirmLabel?: string | ((review: ActionReview) => string);
 }
 
 /** An adapter throws this only after it has stopped and accounted for its partial effects. */
@@ -59,9 +60,13 @@ export class ReviewedActionDialog<T> extends Container {
 			]),
 		].flatMap(line => (line ? wrapTextWithAnsi(line, inner) : []));
 		const capacity = Math.max(1, this.rows() - 12);
+		const confirmLabel =
+			typeof this.action.confirmLabel === "function"
+				? this.action.confirmLabel(this.#review)
+				: (this.action.confirmLabel ?? "Confirm change");
 		const actions = this.action.primaryAction
 			? [this.#executed ? "Retry setup" : this.action.primaryAction]
-			: [this.#executed ? "Close unresolved result" : "Cancel", this.#executed ? "Retry change" : "Confirm change"];
+			: [this.#executed ? "Close unresolved result" : "Cancel", this.#executed ? "Retry change" : confirmLabel];
 		const keys = getKeybindings();
 		const interruptHint = keys.getDefinition("app.interrupt")
 			? formatKeyHints(keys.getKeys("app.interrupt"))

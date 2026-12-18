@@ -1747,7 +1747,18 @@ export class SelectorController {
 					...(isActive ? [{ field: "Active session", before: target.id, after: "New saved session" }] : []),
 				],
 				consequence:
-					"Permanently removes the exact saved conversation and its artifacts. An active target is detached to a new saved session first. Partial cleanup is retained as unresolved and retry removes only what remains.",
+					"Permanently removes the saved conversation and its artifacts. An active session is replaced first.",
+				presentation: {
+					purpose: target.name,
+					details: [
+						"Permanently removes the saved conversation and its artifacts.",
+						...(isActive ? ["Starts a new saved session before removing the active session."] : []),
+						"Retry an unresolved deletion to remove the remaining files.",
+						`Session ${target.id}`,
+						target.path,
+						`Artifacts ${target.artifactPath}`,
+					],
+				},
 			};
 		};
 		const proposed = await review();
@@ -1757,6 +1768,7 @@ export class SelectorController {
 		}
 		const outcome = await runReviewedAction(this.ctx, pending ? "session deletion recovery" : "session deletion", {
 			review: proposed,
+			confirmLabel: pending ? "Finish deleting session" : "Delete session",
 			resolve: async () => {
 				const current = await review();
 				return current ? { review: current, target } : undefined;

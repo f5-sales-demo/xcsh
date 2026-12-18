@@ -162,7 +162,7 @@ def evidence():
         "startupPointerUnchanged": True,
         "selectionFeedback": True,
         "selectionBorder": True,
-        "selectionNetworkFree": True,
+        "selectionRequestsExpected": True,
         "externalRgExecutions": 0,
         "evidenceComplete": True,
         "inheritedFallbackUnused": True,
@@ -545,7 +545,7 @@ class TransportAndPersistenceTests(unittest.TestCase):
         self._reject(lambda v: v[4].update(selectionBorder=False))
 
     def test_namespace_selection_network_request(self):
-        self._reject(lambda v: v[4].update(selectionNetworkFree=False))
+        self._reject(lambda v: v[4].update(selectionRequestsExpected=False))
 
     def test_external_rg_called(self):
         self._reject(lambda v: v[4].update(externalRgExecutions=1))

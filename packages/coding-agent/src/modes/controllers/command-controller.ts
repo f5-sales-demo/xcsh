@@ -48,7 +48,6 @@ import { getCurrentThemeName, getMarkdownTheme, getSymbolTheme, theme } from "..
 import type { InteractiveModeContext } from "../../modes/types";
 import { extractLastLink } from "../../modes/utils/copy-targets";
 import { buildHotkeysMarkdown } from "../../modes/utils/hotkeys-markdown";
-import { buildToolsMarkdown } from "../../modes/utils/tools-markdown";
 import type { AsyncJobSnapshotItem } from "../../session/agent-session";
 import type { AuthStorage } from "../../session/auth-storage";
 import type { NewSessionOptions } from "../../session/session-manager";
@@ -64,6 +63,7 @@ import {
 	openPathWithResult,
 } from "../../utils/open";
 import { setSessionTerminalTitle } from "../../utils/title-generator";
+import { ReferenceReportComponent } from "../components/reference-report";
 import { reviewClipboardAction } from "../utils/clipboard-action";
 import { reviewExternalUrlAction } from "../utils/open-action";
 
@@ -849,10 +849,24 @@ export class CommandController {
 	}
 
 	async handleToolsCommand(): Promise<void> {
-		const tools = buildToolsMarkdown({
-			tools: this.ctx.session.agent.state.tools,
-		});
-		await showMarkdownPanel(this.ctx, t("controller.tools.title"), "Tools available to the active model", tools);
+		const tools = this.ctx.session.agent.state.tools.map(tool => ({
+			name: Bun.stripANSI(tool.name).replace(/[\p{Cc}\p{Bidi_Control}]/gu, ""),
+			description: (tool.description || t("tools.noDescription"))
+				.split("\n")
+				.map(line => Bun.stripANSI(line).replace(/[\p{Cc}\p{Bidi_Control}]/gu, ""))
+				.join("\n"),
+		}));
+		await this.ctx.showHookCustom<void>(
+			(ui, _theme, _keys, done) =>
+				new ReferenceReportComponent(
+					t("controller.tools.title"),
+					"Tools available to the active model",
+					tools,
+					() => done(),
+					() => ui.terminal.rows,
+				),
+			{ overlay: true, fullscreen: true },
+		);
 	}
 
 	private async showReport(title: string, purpose: string, content: string): Promise<void> {

@@ -351,7 +351,7 @@ export class SessionSelectorComponent extends Container implements MouseRoutable
 				? `${"─".repeat(width - visibleWidth(position) - 1)}${position}─`
 				: "─".repeat(width);
 		const resume = `${selectorKeys("confirm").toLowerCase()} ${this.#archived ? "restore" : "resume"}`;
-		const cancel = `${selectorKeys("cancel").toLowerCase()} ${query ? "clear" : this.#startup ? "new" : "exit"}`;
+		const cancel = `${selectorKeys("cancel").toLowerCase()} ${query ? "clear" : this.#startup ? "new session" : "exit"}`;
 		const interrupt = this.#startup ? "⌃c quit" : "⌃c exit";
 		const archive = this.#onArchive && !this.#archived && this.#sessionList.selected() ? ["⌃a archive"] : [];
 		const primary = [resume, ...archive, cancel, interrupt, "tab focus", "←/→ option"];
@@ -439,12 +439,22 @@ export class SessionSelectorComponent extends Container implements MouseRoutable
 				{ field: "Artifacts", before: session.path.slice(0, -6), after: "Removed if present" },
 			],
 			consequence:
-				"Permanently removes this saved conversation and its artifacts. If it is active, a new saved session is created before deletion. This cannot be undone.",
+				"Permanently removes this saved conversation and its artifacts. An active session is replaced first.",
+			presentation: {
+				purpose: displayName,
+				details: [
+					"Permanently removes this saved conversation and its artifacts. An active session is replaced first.",
+					`Session ${session.id}`,
+					session.path,
+					`Artifacts ${session.path.slice(0, -6)}`,
+				],
+			},
 		};
 		this.#confirmationDialog = new ReviewedActionDialog(
 			"session deletion",
 			{
 				review,
+				confirmLabel: "Delete session",
 				resolve: async () => ({ review, target: session }),
 				execute: async target => {
 					if (!this.onDelete || !(await this.onDelete(target)))

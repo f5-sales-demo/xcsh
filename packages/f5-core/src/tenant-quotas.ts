@@ -11,10 +11,14 @@ type ObjectValue = Record<string, unknown>;
 type QuotaRows = Record<QuotaCategory, Map<string, QuotaRow>>;
 type Field<T> = T | null | undefined; // null means invalid or conflicting; undefined means absent.
 
+type QuotaApiLimit = Pick<QuotaRow, "rate" | "burst" | "unit">;
+
 export interface QuotaComparison {
 	outcome: "agrees" | "conflict" | "unverified";
 	usageMaximum?: Field<number>;
 	configuredMaximum?: Field<number>;
+	usageApi?: QuotaApiLimit;
+	configuredApi?: QuotaApiLimit;
 }
 
 export interface QuotaRow {
@@ -109,14 +113,17 @@ function compareQuotaRows(reported: QuotaRow | undefined, configured: QuotaRow |
 		usageMaximum: reported?.maximum,
 		configuredMaximum: configured?.maximum,
 	};
-	if (row.category === "apis")
+	if (row.category === "apis") {
+		const api = (source: QuotaRow | undefined) =>
+			source && { rate: source.rate, burst: source.burst, unit: source.unit };
 		return {
 			...row,
 			rate: agrees ? row.rate : null,
 			burst: agrees ? row.burst : null,
 			unit: agrees ? row.unit : null,
-			comparison,
+			comparison: { ...comparison, usageApi: api(reported), configuredApi: api(configured) },
 		};
+	}
 	return { ...row, used: reported?.used, maximum: agrees ? row.maximum : null, comparison };
 }
 

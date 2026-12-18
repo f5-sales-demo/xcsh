@@ -94,6 +94,7 @@ export interface TenantQuotaReport {
 	observedAt: string;
 	completeness: string;
 	rows: QuotaRow[];
+	missingCategories?: QuotaCategory[];
 	usage: QuotaEndpoint;
 	limits?: QuotaEndpoint;
 	verifyLimits?: boolean;
@@ -228,6 +229,7 @@ export async function queryTenantQuotas(
 			observedAt: evidence.observedAt,
 			completeness,
 			rows,
+			missingCategories: absent,
 			usage: evidence.usage,
 			limits: evidence.limits,
 			verifyLimits: query.verifyLimits,
@@ -251,7 +253,7 @@ function formatRow(row: QuotaRow): string {
 	return row.category === "objects" ? `${used} · remaining ${showNumber(quotaHeadroom(row))}` : used;
 }
 
-function endpointStatus(endpoint: QuotaEndpoint): string {
+export function endpointStatus(endpoint: QuotaEndpoint): string {
 	return endpoint.status !== undefined ? `HTTP ${endpoint.status}` : (endpoint.failure ?? "unknown");
 }
 
@@ -271,17 +273,17 @@ function formatCapacity(report: TenantQuotaReport): string[] {
 	return [`${verdict} · requested ${report.count}`];
 }
 
-function formatInventory(report: TenantQuotaReport): string[] {
+export function formatInventory(report: TenantQuotaReport): string[] {
 	if (!report.inventory) return [];
 	const { namespace, count, more, status } = report.inventory;
 	return [
 		count === undefined
-			? `Namespace inventory for ${namespace} · unavailable${status ? ` (HTTP ${status})` : ""}`
+			? `Namespace inventory for ${namespace} · unavailable${status ? ` (HTTP ${status})` : ""}${status === 403 ? " · access denied" : ""}`
 			: `Namespace inventory for ${namespace} · ${count} visible on the returned page${more ? " · more pages available" : ""}`,
 	];
 }
 
-function formatComparison(report: TenantQuotaReport): string[] {
+export function formatComparison(report: TenantQuotaReport): string[] {
 	if (!report.verifyLimits || !report.limits) return [];
 	const row = report.key ? report.rows[0] : undefined;
 	const comparison = row?.comparison;
@@ -329,14 +331,20 @@ export function formatTenantQuotaSummary(report: TenantQuotaReport): string {
 		lines.push(row ? formatRow(row) : `${report.key} · ${unavailable}`);
 		lines.push(...formatComparison(report));
 	} else {
-		lines.push(
-			QUOTA_CATEGORIES.filter(category => !report.category || report.category === category)
-				.map(
-					category =>
-						`${report.rows.filter(row => row.category === category).length} ${category === "apis" ? "API limits" : category}`,
-				)
-				.join(" · "),
-		);
+		if (report.usage.status !== 200) {
+			lines.push(`Usage endpoint · ${endpointStatus(report.usage)}`);
+		} else {
+			lines.push(
+				QUOTA_CATEGORIES.filter(category => !report.category || report.category === category)
+					.map(category => {
+						const label = category === "apis" ? "API limits" : category;
+						return report.missingCategories?.includes(category)
+							? `${label} unavailable`
+							: `${report.rows.filter(row => row.category === category).length} ${label}`;
+					})
+					.join(" · "),
+			);
+		}
 		const tight = report.rows
 			.flatMap(row => {
 				const remaining = quotaHeadroom(row);

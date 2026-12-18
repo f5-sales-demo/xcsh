@@ -34,7 +34,7 @@ import type {
 export { filterCurrentBrowserModels } from "../../config/model-catalog";
 
 import { getKnownRoleIds, getRoleInfo, MODEL_ROLE_IDS } from "../../config/model-registry";
-import { isRetiredAbliterationSelector, resolveModelRoleValue } from "../../config/model-resolver";
+import { isRetiredAbliterationSelector, parseModelString, resolveModelRoleValue } from "../../config/model-resolver";
 import type { Settings } from "../../config/settings";
 import { type ThemeColor, theme } from "../../modes/theme/theme";
 
@@ -490,6 +490,7 @@ export class ModelSelectorComponent extends Container {
 	#onSelectCallback = (() => {}) as RoleSelectCallback;
 	#onCancelCallback = (() => {}) as CancelCallback;
 	#errorMessage?: unknown;
+	#roleWarnings = new Map<string, Set<string>>();
 	#tui: TUI;
 	#scopedModels: ReadonlyArray<ScopedModelItem>;
 	#temporaryOnly: boolean;
@@ -659,6 +660,7 @@ export class ModelSelectorComponent extends Container {
 					...(selected.model.description ? [`Description: ${selected.model.description}`] : []),
 					...(hasExactSelector ? [`Selector: ${selected.selector}`] : []),
 					...this.#assignmentDetails(selected, wide && !disabled),
+					...(this.#roleWarnings.get(selected.model.provider) ?? []),
 					...(disabled && !this.#refreshingProvider
 						? [wide ? "Reconnect or refresh this provider." : "Unavailable · reconnect or refresh this provider."]
 						: []),
@@ -952,7 +954,12 @@ export class ModelSelectorComponent extends Container {
 				matchPreferences,
 				modelRegistry: this.#modelRegistry,
 			});
-			if (resolved.warning) this.#errorMessage = resolved.warning;
+			const provider = resolved.model?.provider ?? parseModelString(roleValue)?.provider;
+			if (resolved.warning && provider) {
+				const warnings = this.#roleWarnings.get(provider) ?? new Set<string>();
+				warnings.add(resolved.warning);
+				this.#roleWarnings.set(provider, warnings);
+			}
 			if (resolved.model) {
 				this.#roles[role] = {
 					model: resolved.model,

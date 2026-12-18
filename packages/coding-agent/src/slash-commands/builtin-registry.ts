@@ -2072,7 +2072,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 	{
 		name: "tenant-quotas",
 		description: "Show tenant-wide quota usage and available object capacity",
-		inlineHint: "[KEY] [--category objects|resources|apis] [--count N]",
+		inlineHint: "[KEY] [--category objects|resources|apis] [--count N] | --last",
 		allowArgs: true,
 		handle: async (command, runtime) => {
 			runtime.ctx.editor.addToHistory(command.text, runtime.historyCwd);
