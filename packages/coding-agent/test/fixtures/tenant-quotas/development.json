@@ -1784,14 +1784,13 @@
         "user": "How much room is left for healthchecks on this token?",
         "action": {
           "query": {
-            "key": "healthcheck",
-            "count": 1
+            "key": "healthcheck"
           },
           "fixture": "forbidden",
           "tenant": "alpha",
           "namespace": "demo"
         },
-        "verdict": "Capacity unknown · requested 1",
+        "verdict": "healthcheck · quota counter could not be read",
         "allowedCalls": [
           "GET /api/web/namespaces/system/quota/usage"
         ],

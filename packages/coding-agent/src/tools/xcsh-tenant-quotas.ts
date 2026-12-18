@@ -7,13 +7,16 @@ import { Value } from "@sinclair/typebox/value";
 import type { RenderResultOptions } from "../extensibility/custom-tools/types";
 import type { ToolExecutionHandle } from "../modes/components/tool-execution";
 import { captureXcshToolExecution } from "../services/context-execution";
+import { constrainQuotaArguments } from "../services/tenant-quota-intent";
 import {
 	formatTenantQuotaDetails,
 	formatTenantQuotaScope,
 	formatTenantQuotaSummary,
 	queryTenantQuotas,
 	type TenantQuotaReport,
+	tenantQuotaToolIntent,
 } from "../services/tenant-quotas";
+import { XCSH_NAMESPACE } from "../services/xcsh-env";
 import type { ToolSession } from "./index";
 
 const schema = Type.Object(
@@ -30,34 +33,6 @@ const schema = Type.Object(
 
 type QuotaToolResult = AgentToolResult<TenantQuotaReport | undefined> & { isError?: boolean };
 
-const countWords = [
-	"zero",
-	"one",
-	"two",
-	"three",
-	"four",
-	"five",
-	"six",
-	"seven",
-	"eight",
-	"nine",
-	"ten",
-	"eleven",
-	"twelve",
-];
-
-function bareRelativeCount(question: string | null | undefined): number | undefined {
-	const match = question
-		?.trim()
-		.match(
-			/^(?:(?:what about|how about|and|can i add|could i add)\s+)?(\d+|[a-z]+)\s+more(?:[?!.]+(?:\s*check capacity only[?!.]*)?)?$/i,
-		);
-	if (!match) return undefined;
-	const word = match[1].toLowerCase();
-	const count = /^\d+$/.test(word) ? Number(word) : countWords.indexOf(word);
-	return count >= 0 ? count : undefined;
-}
-
 export class XcshTenantQuotasTool implements AgentTool<typeof schema> {
 	readonly name = "xcsh_tenant_quotas";
 	readonly label = "Tenant quotas";
@@ -70,18 +45,23 @@ export class XcshTenantQuotasTool implements AgentTool<typeof schema> {
 	constructor(private readonly session: ToolSession) {}
 
 	async execute(_id: string, params: Static<typeof schema>, signal?: AbortSignal): Promise<QuotaToolResult> {
-		const count = bareRelativeCount(this.session.getActiveHumanQuestion?.());
-		const query: Static<typeof schema> = count === undefined ? { ...params } : { count, followUp: true };
+		const snapshot = captureXcshToolExecution(this.session.settings);
+		const owner = this.session.getSessionManager?.();
+		const question = this.session.getActiveHumanQuestion?.();
+		const intent = question ? tenantQuotaToolIntent(snapshot, owner, question) : undefined;
+		const query =
+			intent && "query" in intent
+				? intent.query
+				: question
+					? constrainQuotaArguments(question, params, snapshot.environment[XCSH_NAMESPACE])
+					: { ...params };
+		// Omit blank optional fields some providers synthesize for unspecified arguments.
 		if (query.key === "") delete query.key;
 		if (query.inventoryNamespace === "") delete query.inventoryNamespace;
-		if (!Value.Check(schema, query))
+		if (!intent && !Value.Check(schema, query))
 			throw new Error("Provide an exact quota key and a positive safe integer quantity.");
-		const result = await queryTenantQuotas(
-			captureXcshToolExecution(this.session.settings),
-			query,
-			this.session.getSessionManager?.(),
-			signal,
-		);
+		const result =
+			intent && "clarification" in intent ? intent : await queryTenantQuotas(snapshot, query, owner, signal);
 		if ("clarification" in result)
 			return { content: [{ type: "text", text: result.clarification }], details: undefined };
 		const report = result.report;
@@ -94,7 +74,7 @@ export class XcshTenantQuotasTool implements AgentTool<typeof schema> {
 
 function replyRepeatsQuotaFigures(report: TenantQuotaReport, answer: string): boolean {
 	const row = report.rows?.[0];
-	if (!report.key || !row || report.rows.length !== 1) return false;
+	if (report.verifyLimits || !report.key || !row || report.rows.length !== 1) return false;
 
 	const normalized = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, "");
 	const words = normalized(answer);
@@ -148,7 +128,10 @@ export const xcshTenantQuotasRenderer = {
 	renderCall: () => new Text("Reading tenant quotas…", 0, 0),
 	renderResult(result: QuotaToolResult, options: RenderResultOptions & { renderContext?: Record<string, unknown> }) {
 		const report = result.details;
-		if (!report) return new Text("", 0, 0);
+		if (!report) {
+			const content = result.content[0];
+			return new Text(content?.type === "text" ? content.text : "", 0, 0);
+		}
 		if (options.expanded) return new Text(formatTenantQuotaDetails(report, true), 0, 0);
 		const text = options.renderContext?.reportInDetails
 			? [...formatTenantQuotaScope(report), "Expand for quota report"].join("\n")

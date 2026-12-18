@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "711c5d16220432e638917432a4a7f79e66462488",
-  "fingerprint": "cbf3c568b8f8ded56ce587ddf9694f2367bf3640ae3668c636dcae7b2f3dc713",
+  "revision": "34f940d853bff596c912510461ad969ae695b619",
+  "fingerprint": "e05c653393977f4b3fe13cc2340e4e9584e36dba7e0263609d85c21dd07b927f",
   "counts": {
     "total": 269,
     "components": 114,
@@ -10859,7 +10859,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "1c6841517424843b3289c50a57bd0616199aadbb5a6e20e29fbf5055b17aecca",
+      "sha256": "de4bfc16025f3e5011ad7c9aa954047c2b320f5c0f2fd42ec95750d51afd78dc",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -14952,7 +14952,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "1f3c228be29b93628ee8dd5c1df11035499ad1577af3fe02bccba77216371a7c",
+      "sha256": "70f368b10754179185b880d479c63fb6d5c84157c255d868c90a43c9684ba73d",
       "exports": [
         "TenantQuotaTranscript",
         "XcshTenantQuotasTool",
@@ -16197,6 +16197,7 @@
         "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/streaming-edit-abort.test.ts",
         "packages/coding-agent/test/system-prompt-workspace-boundary.test.ts",
+        "packages/coding-agent/test/tenant-quotas.test.ts",
         "packages/coding-agent/test/tls-audit.test.ts",
         "packages/coding-agent/test/tool-result-errors.test.ts",
         "packages/coding-agent/test/tools/bash-skill-urls.test.ts",

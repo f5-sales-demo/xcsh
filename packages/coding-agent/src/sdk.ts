@@ -54,10 +54,12 @@ import { ProfileBuilder } from "./person-profile/builder";
 import { type MachineProfileService, machineProfileService } from "./person-profile/machine-profile";
 import { type PersonProfileService, personProfileService } from "./person-profile/service";
 import {
+	captureNextContextExecution,
 	connectedAccountForExecution,
 	currentContextExecution,
 	registerContextExecutionSettingsAlias,
 } from "./services/context-execution";
+import { updateTenantQuotaScope } from "./services/tenant-quotas";
 import { asyncQuestionsSupported } from "./tools/question-eligibility";
 import "./discovery";
 import { resolveConfigValue } from "./config/resolve-config-value";
@@ -2163,6 +2165,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 					: undefined;
 
 			const listener: Parameters<typeof service.onContextChange>[0] = (ctx, restored) => {
+				updateTenantQuotaScope(captureNextContextExecution(settings), session.sessionManager);
 				// Role 1: obfuscator refresh on credential change.
 				const newValues: string[] = ctx ? [ctx.apiToken] : [];
 				if (ctx?.sensitiveKeys && ctx.env) {

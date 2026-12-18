@@ -118,7 +118,15 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
         }
         self.server.owner.events.requests.append(event)
         body: Json
-        if self.path == "/api/web/namespaces":
+        custom = self.server.owner.tenant_response(self.path)
+        if custom is not None:
+            status, body = custom
+            if status is None:
+                if event["credentialMatches"]:
+                    self.close_connection = True
+                    return
+                status = HTTPStatus.UNAUTHORIZED
+        elif self.path == "/api/web/namespaces":
             status, body = (
                 self.server.owner.state.auth_status,
                 {"items": [{"name": "default"}, {"name": "example-old"}]},
@@ -176,8 +184,23 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
+    def reject_tenant_write(self) -> None:
+        """Record and reject any attempt to modify the synthetic tenant."""
+        self.server.owner.events.requests.append(
+            {
+                "method": self.command,
+                "path": self.path,
+                "endpoint": self.server.endpoint_label,
+                "status": 405,
+            }
+        )
+        self.respond(405, {"error": "synthetic tenant accepts reads only"})
+
     def post(self) -> None:
         """Observe do POST for the acceptance fixture."""
+        if self.server.endpoint_label != "provider":
+            self.reject_tenant_write()
+            return
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
         if not self.path.endswith("/messages"):
             self.server.owner.events.provider.append(
@@ -211,7 +234,7 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
                 )
             ]
         else:
-            events = response(self.server.owner, body)
+            events = self.server.owner.provider_response(body)
         data = "".join(
             "event: " + kind + "\ndata: " + json.dumps(value) + "\n\n"
             for kind, value in events
@@ -231,6 +254,9 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
     do_HEAD = head  # noqa: N815 - BaseHTTPRequestHandler HTTP dispatch contract
     do_GET = get  # noqa: N815 - BaseHTTPRequestHandler HTTP dispatch contract
     do_POST = post  # noqa: N815 - BaseHTTPRequestHandler HTTP dispatch contract
+    do_PUT = reject_tenant_write  # noqa: N815 - BaseHTTPRequestHandler HTTP dispatch contract
+    do_PATCH = reject_tenant_write  # noqa: N815 - BaseHTTPRequestHandler HTTP dispatch contract
+    do_DELETE = reject_tenant_write  # noqa: N815 - BaseHTTPRequestHandler HTTP dispatch contract
 
 
 class Fixture:
@@ -260,6 +286,13 @@ class Fixture:
         context.load_cert_chain(str(tls / "certificate.pem"), str(tls / "key.pem"))
         for label in ("context-a", "context-b", "inherited", "provider"):
             self.listen(label, context)
+
+    def tenant_response(self, route: str) -> tuple[int | None, Json] | None:
+        """Allow a specialized fixture to answer an additional synthetic route."""
+
+    def provider_response(self, body: Json) -> list[tuple[str, Json]]:
+        """Generate the scenario's scripted provider response."""
+        return response(self, body)
 
     def listen(self, label: str, context: ssl.SSLContext) -> None:
         """Start a distinct tenant or provider loopback listener."""

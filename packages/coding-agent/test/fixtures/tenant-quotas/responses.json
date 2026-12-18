@@ -1,0 +1,889 @@
+{
+  "normal": {
+    "usage": {
+      "body": {
+        "objects": {
+          "healthcheck": {
+            "usage": {
+              "current": 3
+            },
+            "limit": {
+              "maximum": 6
+            }
+          },
+          "namespace": {
+            "usage": {
+              "current": 4
+            },
+            "limit": {
+              "maximum": 10
+            }
+          }
+        },
+        "resources": {
+          "compute": {
+            "usage": {
+              "current": 1.25
+            },
+            "limit": {
+              "maximum": 3.75
+            }
+          }
+        },
+        "apis": {
+          "search": {
+            "api_limit": {
+              "rate": 4,
+              "burst": 12,
+              "unit": "per-second"
+            }
+          }
+        }
+      }
+    },
+    "limits": {
+      "body": {
+        "objects": {
+          "healthcheck": {
+            "limit": {
+              "maximum": 6
+            }
+          }
+        }
+      }
+    },
+    "inventory": {
+      "body": {
+        "items": [
+          {
+            "name": "first"
+          },
+          {
+            "name": "second"
+          }
+        ]
+      }
+    }
+  },
+  "api-partial": {
+    "usage": {
+      "body": {
+        "objects": {
+          "healthcheck": {
+            "usage": {
+              "current": 3
+            },
+            "limit": {
+              "maximum": 6
+            }
+          },
+          "namespace": {
+            "usage": {
+              "current": 4
+            },
+            "limit": {
+              "maximum": 10
+            }
+          }
+        },
+        "resources": {
+          "compute": {
+            "usage": {
+              "current": 1.25
+            },
+            "limit": {
+              "maximum": 3.75
+            }
+          }
+        },
+        "apis": {
+          "search": {
+            "api_limit": {
+              "rate": 4,
+              "unit": "per-second"
+            }
+          }
+        }
+      }
+    }
+  },
+  "at-limit": {
+    "usage": {
+      "body": {
+        "objects": {
+          "healthcheck": {
+            "usage": {
+              "current": 6
+            },
+            "limit": {
+              "maximum": 6
+            }
+          },
+          "namespace": {
+            "usage": {
+              "current": 4
+            },
+            "limit": {
+              "maximum": 10
+            }
+          }
+        },
+        "resources": {
+          "compute": {
+            "usage": {
+              "current": 1.25
+            },
+            "limit": {
+              "maximum": 3.75
+            }
+          }
+        },
+        "apis": {
+          "search": {
+            "api_limit": {
+              "rate": 4,
+              "unit": "per-second",
+              "burst": 12
+            }
+          }
+        }
+      }
+    }
+  },
+  "bad-map": {
+    "usage": {
+      "body": {
+        "objects": null,
+        "resources": {
+          "compute": {
+            "usage": {
+              "current": 1.25
+            },
+            "limit": {
+              "maximum": 3.75
+            }
+          }
+        },
+        "apis": {
+          "search": {
+            "api_limit": {
+              "rate": 4,
+              "unit": "per-second",
+              "burst": 12
+            }
+          }
+        },
+        "quota_usage": {
+          "healthcheck": {
+            "usage": {
+              "number": 9
+            },
+            "limit": {
+              "maximum": 9
+            }
+          }
+        }
+      }
+    }
+  },
+  "both-maps": {
+    "usage": {
+      "body": {
+        "objects": {
+          "healthcheck": {
+            "usage": {
+              "current": 3
+            },
+            "limit": {
+              "maximum": 6
+            }
+          },
+          "namespace": {
+            "usage": {
+              "current": 4
+            },
+            "limit": {
+              "maximum": 10
+            }
+          }
+        },
+        "resources": {
+          "compute": {
+            "usage": {
+              "current": 1.25
+            },
+            "limit": {
+              "maximum": 3.75
+            }
+          }
+        },
+        "apis": {
+          "search": {
+            "api_limit": {
+              "rate": 4,
+              "unit": "per-second",
+              "burst": 12
+            }
+          }
+        },
+        "quota_usage": {
+          "healthcheck": {
+            "usage": {
+              "number": 9
+            },
+            "limit": {
+              "maximum": 9
+            }
+          }
+        }
+      }
+    }
+  },
+  "collision": {
+    "usage": {
+      "body": {
+        "objects": {
+          "healthcheck": {
+            "usage": {
+              "current": 3
+            },
+            "limit": {
+              "maximum": 6
+            }
+          },
+          "namespace": {
+            "usage": {
+              "current": 4
+            },
+            "limit": {
+              "maximum": 10
+            }
+          },
+          "search": {
+            "usage": {
+              "current": 3
+            },
+            "limit": {
+              "maximum": 6
+            }
+          }
+        },
+        "resources": {
+          "compute": {
+            "usage": {
+              "current": 1.25
+            },
+            "limit": {
+              "maximum": 3.75
+            }
+          }
+        },
+        "apis": {
+          "search": {
+            "api_limit": {
+              "rate": 4,
+              "unit": "per-second",
+              "burst": 12
+            }
+          }
+        }
+      }
+    }
+  },
+  "conflict": {
+    "limits": {
+      "body": {
+        "objects": {
+          "healthcheck": {
+            "limit": {
+              "maximum": 9
+            }
+          }
+        }
+      }
+    }
+  },
+  "forbidden": {
+    "usage": {
+      "status": 403
+    }
+  },
+  "fractional-object": {
+    "usage": {
+      "body": {
+        "objects": {
+          "healthcheck": {
+            "usage": {
+              "current": 1.25
+            },
+            "limit": {
+              "maximum": 6
+            }
+          },
+          "namespace": {
+            "usage": {
+              "current": 4
+            },
+            "limit": {
+              "maximum": 10
+            }
+          }
+        },
+        "resources": {
+          "compute": {
+            "usage": {
+              "current": 1.25
+            },
+            "limit": {
+              "maximum": 3.75
+            }
+          }
+        },
+        "apis": {
+          "search": {
+            "api_limit": {
+              "rate": 4,
+              "unit": "per-second",
+              "burst": 12
+            }
+          }
+        }
+      }
+    }
+  },
+  "legacy": {
+    "usage": {
+      "body": {
+        "quota_usage": {
+          "healthcheck": {
+            "usage": {
+              "number": 3
+            },
+            "limit": {
+              "maximum": 6
+            }
+          },
+          "namespace": {
+            "usage": {
+              "current": 4
+            },
+            "limit": {
+              "maximum": 10
+            }
+          }
+        },
+        "float_quota_usage": {
+          "compute": {
+            "usage": {
+              "number": 1.25
+            },
+            "limit": {
+              "maximum": 3.75
+            }
+          }
+        },
+        "api_limits": {
+          "search": {
+            "rate": 4,
+            "unit": "per-second",
+            "burst": 12
+          }
+        }
+      }
+    }
+  },
+  "legacy-conflict": {
+    "usage": {
+      "body": {
+        "quota_usage": {
+          "healthcheck": {
+            "usage": {
+              "number": 3,
+              "current": 4
+            },
+            "limit": {
+              "maximum": 6
+            }
+          },
+          "namespace": {
+            "usage": {
+              "current": 4
+            },
+            "limit": {
+              "maximum": 10
+            }
+          }
+        },
+        "float_quota_usage": {
+          "compute": {
+            "usage": {
+              "number": 1.25
+            },
+            "limit": {
+              "maximum": 3.75
+            }
+          }
+        },
+        "api_limits": {
+          "search": {
+            "rate": 4,
+            "unit": "per-second",
+            "burst": 12
+          }
+        }
+      }
+    }
+  },
+  "limit-fallback": {
+    "usage": {
+      "body": {
+        "objects": {
+          "healthcheck": {
+            "usage": {
+              "current": 3
+            },
+            "limit": {}
+          },
+          "namespace": {
+            "usage": {
+              "current": 4
+            },
+            "limit": {
+              "maximum": 10
+            }
+          }
+        },
+        "resources": {
+          "compute": {
+            "usage": {
+              "current": 1.25
+            },
+            "limit": {
+              "maximum": 3.75
+            }
+          }
+        },
+        "apis": {
+          "search": {
+            "api_limit": {
+              "rate": 4,
+              "unit": "per-second",
+              "burst": 12
+            }
+          }
+        }
+      }
+    }
+  },
+  "missing-limit": {
+    "usage": {
+      "body": {
+        "objects": {
+          "healthcheck": {
+            "usage": {
+              "current": 3
+            },
+            "limit": {}
+          },
+          "namespace": {
+            "usage": {
+              "current": 4
+            },
+            "limit": {
+              "maximum": 10
+            }
+          }
+        },
+        "resources": {
+          "compute": {
+            "usage": {
+              "current": 1.25
+            },
+            "limit": {
+              "maximum": 3.75
+            }
+          }
+        },
+        "apis": {
+          "search": {
+            "api_limit": {
+              "rate": 4,
+              "unit": "per-second",
+              "burst": 12
+            }
+          }
+        }
+      }
+    },
+    "limits": {
+      "body": {
+        "objects": {
+          "healthcheck": {}
+        }
+      }
+    }
+  },
+  "missing-usage": {
+    "usage": {
+      "body": {
+        "objects": {
+          "healthcheck": {
+            "usage": {},
+            "limit": {
+              "maximum": 6
+            }
+          },
+          "namespace": {
+            "usage": {
+              "current": 4
+            },
+            "limit": {
+              "maximum": 10
+            }
+          }
+        },
+        "resources": {
+          "compute": {
+            "usage": {
+              "current": 1.25
+            },
+            "limit": {
+              "maximum": 3.75
+            }
+          }
+        },
+        "apis": {
+          "search": {
+            "api_limit": {
+              "rate": 4,
+              "unit": "per-second",
+              "burst": 12
+            }
+          }
+        }
+      }
+    }
+  },
+  "negative": {
+    "usage": {
+      "body": {
+        "objects": {
+          "healthcheck": {
+            "usage": {
+              "current": 3
+            },
+            "limit": {
+              "maximum": -2
+            }
+          },
+          "namespace": {
+            "usage": {
+              "current": 4
+            },
+            "limit": {
+              "maximum": 10
+            }
+          }
+        },
+        "resources": {
+          "compute": {
+            "usage": {
+              "current": 1.25
+            },
+            "limit": {
+              "maximum": 3.75
+            }
+          }
+        },
+        "apis": {
+          "search": {
+            "api_limit": {
+              "rate": 4,
+              "unit": "per-second",
+              "burst": 12
+            }
+          }
+        }
+      }
+    }
+  },
+  "offline": {
+    "usage": {
+      "status": null
+    }
+  },
+  "one-left": {
+    "usage": {
+      "body": {
+        "objects": {
+          "healthcheck": {
+            "usage": {
+              "current": 5
+            },
+            "limit": {
+              "maximum": 6
+            }
+          },
+          "namespace": {
+            "usage": {
+              "current": 4
+            },
+            "limit": {
+              "maximum": 10
+            }
+          }
+        },
+        "resources": {
+          "compute": {
+            "usage": {
+              "current": 1.25
+            },
+            "limit": {
+              "maximum": 3.75
+            }
+          }
+        },
+        "apis": {
+          "search": {
+            "api_limit": {
+              "rate": 4,
+              "unit": "per-second",
+              "burst": 12
+            }
+          }
+        }
+      }
+    }
+  },
+  "over-limit": {
+    "usage": {
+      "body": {
+        "objects": {
+          "healthcheck": {
+            "usage": {
+              "current": 8
+            },
+            "limit": {
+              "maximum": 6
+            }
+          },
+          "namespace": {
+            "usage": {
+              "current": 4
+            },
+            "limit": {
+              "maximum": 10
+            }
+          }
+        },
+        "resources": {
+          "compute": {
+            "usage": {
+              "current": 1.25
+            },
+            "limit": {
+              "maximum": 3.75
+            }
+          }
+        },
+        "apis": {
+          "search": {
+            "api_limit": {
+              "rate": 4,
+              "unit": "per-second",
+              "burst": 12
+            }
+          }
+        }
+      }
+    }
+  },
+  "rate-error": {
+    "usage": {
+      "status": 429
+    }
+  },
+  "sentinel": {
+    "usage": {
+      "body": {
+        "objects": {
+          "healthcheck": {
+            "usage": {
+              "current": 3
+            },
+            "limit": {
+              "maximum": -1
+            }
+          },
+          "namespace": {
+            "usage": {
+              "current": 4
+            },
+            "limit": {
+              "maximum": 10
+            }
+          }
+        },
+        "resources": {
+          "compute": {
+            "usage": {
+              "current": 1.25
+            },
+            "limit": {
+              "maximum": 3.75
+            }
+          }
+        },
+        "apis": {
+          "search": {
+            "api_limit": {
+              "rate": 4,
+              "unit": "per-second",
+              "burst": 12
+            }
+          }
+        }
+      }
+    }
+  },
+  "unauthorized": {
+    "usage": {
+      "status": 401
+    }
+  },
+  "unavailable": {
+    "usage": {
+      "status": 503
+    }
+  },
+  "zero": {
+    "usage": {
+      "body": {
+        "objects": {
+          "healthcheck": {
+            "usage": {
+              "current": 0
+            },
+            "limit": {
+              "maximum": 0
+            }
+          },
+          "namespace": {
+            "usage": {
+              "current": 4
+            },
+            "limit": {
+              "maximum": 10
+            }
+          }
+        },
+        "resources": {
+          "compute": {
+            "usage": {
+              "current": 1.25
+            },
+            "limit": {
+              "maximum": 3.75
+            }
+          }
+        },
+        "apis": {
+          "search": {
+            "api_limit": {
+              "rate": 4,
+              "unit": "per-second",
+              "burst": 12
+            }
+          }
+        }
+      }
+    }
+  },
+  "zero-conflict": {
+    "usage": {
+      "body": {
+        "objects": {
+          "healthcheck": {
+            "usage": {
+              "current": 0
+            },
+            "limit": {
+              "maximum": 0
+            }
+          },
+          "namespace": {
+            "usage": {
+              "current": 4
+            },
+            "limit": {
+              "maximum": 10
+            }
+          }
+        },
+        "resources": {
+          "compute": {
+            "usage": {
+              "current": 1.25
+            },
+            "limit": {
+              "maximum": 3.75
+            }
+          }
+        },
+        "apis": {
+          "search": {
+            "api_limit": {
+              "rate": 4,
+              "unit": "per-second",
+              "burst": 12
+            }
+          }
+        }
+      }
+    },
+    "limits": {
+      "body": {
+        "objects": {
+          "healthcheck": {
+            "limit": {
+              "maximum": 9
+            }
+          }
+        }
+      }
+    }
+  },
+  "paged": {
+    "inventory": {
+      "body": {
+        "items": [
+          {
+            "name": "first"
+          },
+          {
+            "name": "second"
+          }
+        ],
+        "next_page_token": "more"
+      }
+    }
+  },
+  "inventory-denied": {
+    "inventory": {
+      "status": 403
+    }
+  },
+  "limits-denied": {
+    "limits": {
+      "status": 403
+    }
+  },
+  "limits-missing": {
+    "limits": {
+      "body": {
+        "objects": {}
+      }
+    }
+  },
+  "unbound": {}
+}

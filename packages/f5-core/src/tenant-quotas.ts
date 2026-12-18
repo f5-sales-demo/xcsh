@@ -11,6 +11,12 @@ type ObjectValue = Record<string, unknown>;
 type QuotaRows = Record<QuotaCategory, Map<string, QuotaRow>>;
 type Field<T> = T | null | undefined; // null means invalid or conflicting; undefined means absent.
 
+export interface QuotaComparison {
+	outcome: "agrees" | "conflict" | "unverified";
+	usageMaximum?: Field<number>;
+	configuredMaximum?: Field<number>;
+}
+
 export interface QuotaRow {
 	category: QuotaCategory;
 	key: string;
@@ -19,6 +25,7 @@ export interface QuotaRow {
 	rate?: Field<number>;
 	burst?: Field<number>;
 	unit?: Field<string>;
+	comparison?: QuotaComparison;
 }
 
 export interface QuotaEndpoint {
@@ -91,6 +98,28 @@ function readRows(body: ObjectValue | undefined): { rows: QuotaRows; missing: Qu
 	return { rows, missing };
 }
 
+function compareQuotaRows(reported: QuotaRow | undefined, configured: QuotaRow | undefined): QuotaRow {
+	const row = (reported ?? configured)!;
+	const fields = row.category === "apis" ? (["rate", "burst", "unit"] as const) : (["maximum"] as const);
+	const pairs = fields.map(field => [reported?.[field], configured?.[field]]);
+	const conflict = pairs.some(([left, right]) => left != null && right != null && left !== right);
+	const agrees = pairs.every(([left, right]) => left != null && left === right);
+	const comparison: QuotaComparison = {
+		outcome: conflict ? "conflict" : agrees ? "agrees" : "unverified",
+		usageMaximum: reported?.maximum,
+		configuredMaximum: configured?.maximum,
+	};
+	if (row.category === "apis")
+		return {
+			...row,
+			rate: agrees ? row.rate : null,
+			burst: agrees ? row.burst : null,
+			unit: agrees ? row.unit : null,
+			comparison,
+		};
+	return { ...row, used: reported?.used, maximum: agrees ? row.maximum : null, comparison };
+}
+
 async function readEndpoint(
 	transport: HttpTransport | undefined,
 	apiBase: string,
@@ -124,15 +153,23 @@ export async function readTenantQuotas(
 			return row === undefined || (category === "apis" ? row.rate === undefined : row.maximum === undefined);
 		});
 	const result = { rows, usage: usage.endpoint, observedAt, missingCategories: missing } as QuotaEvidence;
-	if (
-		transport &&
-		!options.signal?.aborted &&
-		(options.verifyLimits || (needsLimit && usage.endpoint.status === 200))
-	) {
+	if (!options.signal?.aborted && (options.verifyLimits || (needsLimit && usage.endpoint.status === 200))) {
 		const limits = await readEndpoint(transport, apiBase, QUOTA_LIMITS_PATH, options.signal);
 		result.limits = limits.endpoint;
 		const configured = readRows(limits.body).rows;
 		for (const category of categories) {
+			if (options.verifyLimits) {
+				const keys =
+					options.key === undefined
+						? new Set([...rows[category].keys(), ...configured[category].keys()])
+						: [options.key];
+				for (const key of keys) {
+					const reported = rows[category].get(key);
+					const limit = configured[category].get(key);
+					if (reported || limit) rows[category].set(key, compareQuotaRows(reported, limit));
+				}
+				continue;
+			}
 			for (const [key, limit] of configured[category]) {
 				if (options.key !== undefined && options.key !== key) continue;
 				const usage = rows[category].get(key);
