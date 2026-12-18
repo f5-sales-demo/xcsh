@@ -69,41 +69,7 @@ def parse_arguments() -> tuple[argparse.ArgumentParser, argparse.Namespace]:
         default="unverified",
     )
     args = parser.parse_args()
-    if args.backend == "litellm" and (
-        not args.conversation_matrix
-        or not args.conversation_model
-        or platform.system() != "Darwin"
-    ):
-        parser.error(
-            "--backend litellm requires --conversation-matrix and --conversation-model on the managed Mac"
-        )
-    if args.conversation_matrix or args.with_conversations:
-        if args.scenario or args.startup_matrix or args.quota_matrix:
-            parser.error("conversation acceptance has its own scenario selection")
-        if args.with_conversations and (
-            args.backend != "deterministic"
-            or args.conversation_matrix
-            or args.conversation_case
-            or args.conversation_representatives
-            or args.conversation_model
-        ):
-            parser.error(
-                "--with-conversations includes the complete deterministic matrices"
-            )
-        if args.conversation_model and args.backend != "litellm":
-            parser.error("--conversation-model requires --backend litellm")
-        if args.conversation_case and len(set(args.conversation_case)) != len(
-            args.conversation_case
-        ):
-            parser.error("select distinct conversation cases")
-    elif (
-        args.conversation_case
-        or args.conversation_model
-        or args.conversation_representatives
-    ):
-        parser.error(
-            "--conversation-case and --conversation-model require --conversation-matrix"
-        )
+    validate_conversation_arguments(parser, args)
     if args.quota_matrix:
         if (
             args.backend != "deterministic"
@@ -140,6 +106,73 @@ def parse_arguments() -> tuple[argparse.ArgumentParser, argparse.Namespace]:
     return parser, args
 
 
+def validate_conversation_arguments(
+    parser: argparse.ArgumentParser, args: argparse.Namespace
+) -> None:
+    """Validate the conversation mode and resolve its representative selection."""
+    if args.backend == "litellm" and (
+        not args.conversation_matrix
+        or not args.conversation_model
+        or platform.system() != "Darwin"
+    ):
+        parser.error(
+            "--backend litellm requires --conversation-matrix and --conversation-model on the managed Mac"
+        )
+    if args.conversation_matrix or args.with_conversations:
+        if args.scenario or args.startup_matrix or args.quota_matrix:
+            parser.error("conversation acceptance has its own scenario selection")
+        if args.with_conversations and any(
+            (
+                args.backend != "deterministic",
+                args.conversation_matrix,
+                args.conversation_case,
+                args.conversation_representatives,
+                args.conversation_model,
+            )
+        ):
+            parser.error(
+                "--with-conversations includes the complete deterministic matrices"
+            )
+        if args.conversation_model and args.backend != "litellm":
+            parser.error("--conversation-model requires --backend litellm")
+        if args.conversation_case and len(set(args.conversation_case)) != len(
+            args.conversation_case
+        ):
+            parser.error("select distinct conversation cases")
+    elif (
+        args.conversation_case
+        or args.conversation_model
+        or args.conversation_representatives
+    ):
+        parser.error(
+            "--conversation-case and --conversation-model require --conversation-matrix"
+        )
+    cases = list(args.conversation_case or ())
+    if args.conversation_representatives:
+        cases = list(
+            dict.fromkeys(
+                [
+                    *(name for name, case in CASES.items() if case.representative),
+                    *cases,
+                ]
+            )
+        )
+    args.conversation_case = cases or None
+
+
+def subscription_token(args: argparse.Namespace) -> str | None:
+    """Hand off only the enabled subscription credential requested for the run."""
+    if args.backend != "live":
+        return None
+    token = os.environ.get("OPENAI_CODEX_OAUTH_TOKEN")
+    if args.credential_store:
+        if token:
+            fail("choose one in-memory credential source")
+        token = load_enabled_credential(args.credential_store)
+    check_live_token(token)
+    return token
+
+
 def main() -> int:
     """Run selected scenarios against one fingerprinted executable."""
     parser, args = parse_arguments()
@@ -163,15 +196,7 @@ def main() -> int:
         "architecture": platform.machine(),
         "artifactOrigin": args.artifact_origin,
     }
-    token = (
-        os.environ.get("OPENAI_CODEX_OAUTH_TOKEN") if args.backend == "live" else None
-    )
-    if args.backend == "live":
-        if args.credential_store:
-            if token:
-                fail("choose one in-memory credential source")
-            token = load_enabled_credential(args.credential_store)
-        check_live_token(token)
+    token = subscription_token(args)
     tls = args.output / "private/tls"
     tls.mkdir()
     openssl = shutil.which("openssl")
@@ -231,18 +256,10 @@ def main() -> int:
             shutil.rmtree(tls)
             (args.output / "private").rmdir()
     if args.conversation_matrix:
-        cases = list(args.conversation_case or ())
-        if args.conversation_representatives:
-            cases = list(
-                dict.fromkeys(
-                    [
-                        *(name for name, case in CASES.items() if case.representative),
-                        *cases,
-                    ]
-                )
-            )
         try:
-            return run_conversations(options, cases or None, args.conversation_model)
+            return run_conversations(
+                options, args.conversation_case, args.conversation_model
+            )
         finally:
             shutil.rmtree(tls)
     if args.startup_matrix:

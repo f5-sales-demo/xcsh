@@ -137,57 +137,66 @@ class ConversationFixture(Fixture):
             "explicit" if case.workspace else "conversation",
             shared_profiles=options.shared_profiles,
         )
-        self.receipt = self.state.search_marker.replace("search-", "receipt-")
-        self.threshold = secrets.choice((8, 9))
-        self.headroom = secrets.choice((34, 37))
-        self.plugin_count = secrets.choice((43, 67))
         self.facts = {
-            "receipt": self.receipt,
+            "receipt": self.state.search_marker.replace("search-", "receipt-"),
             "inventory": self.state.markers[0],
             "inventory_other": self.state.markers[1],
             "file": self.state.search_marker,
-            "threshold": str(self.threshold),
-            "headroom": str(self.headroom),
-            "plugin_count": str(self.plugin_count),
+            "threshold": str(secrets.choice((8, 9))),
+            "headroom": str(secrets.choice((34, 37))),
+            "plugin_count": str(secrets.choice((43, 67))),
         }
 
-    def tenant_exchange(  # noqa: PLR0911 - protocol routes
+    def tenant_exchange(
         self, event: Json, payload: object = None
     ) -> tuple[int, Json] | None:
-        """Answer only controlled routes and keep an independent resource ledger."""
+        """Validate scope and serve the fixture's API routes."""
         method, path, endpoint = (event[key] for key in ("method", "path", "endpoint"))
         if path == "/api/web/namespaces" and method in ("HEAD", "GET"):
             return None
         if not event["credentialMatches"] or endpoint not in ("context-a", "context-b"):
             return 401, {"error": "Synthetic credential mismatch"}
-        if method == "GET" and path == QUOTA_USAGE:
+        if method == "POST" and path == TELEMETRY.replace("{namespace}", "default"):
+            event["payload"] = payload
+            return 200, {"message": "No samples in the requested window", "data": []}
+        if method == "GET":
+            reply = self.observe_service(path, endpoint)
+            if reply is not None:
+                return reply
+        resource = re.fullmatch(
+            r"/api/config/namespaces/([a-z-]+)/(healthchecks|origin_pools)(?:/([a-z0-9-]+))?",
+            path,
+        )
+        if resource is None:
+            return 404, {"error": "Unexpected synthetic route"}
+        return self.resource_exchange(
+            event, (resource[1], resource[2], resource[3]), payload
+        )
+
+    def observe_service(self, path: str, endpoint: str) -> tuple[int, Json] | None:
+        """Answer quota, plugin and inventory reads from independent fixture facts."""
+        if path == QUOTA_USAGE:
             return 200, {
                 "objects": {
                     "healthcheck": {
                         "usage": {"current": 12},
-                        "limit": {"maximum": self.headroom + 12},
+                        "limit": {"maximum": int(self.facts["headroom"]) + 12},
                     }
                 }
             }
-        if method == "POST" and path == TELEMETRY.replace("{namespace}", "default"):
-            event["payload"] = payload
-            return 200, {"message": "No samples in the requested window", "data": []}
-        if method == "GET" and path in (
-            PLUGIN_ROUTE + "?view=summary",
-            PLUGIN_ROUTE + "?view=evidence",
-        ):
-            if self.case.fault == "plugin-auth":
-                return 401, {"message": "Plugin authentication required"}
-            if self.case.fault == "plugin-service":
-                return 503, {"message": "Plugin service unavailable"}
+        if path in (PLUGIN_ROUTE + "?view=summary", PLUGIN_ROUTE + "?view=evidence"):
+            faults = {
+                "plugin-auth": (401, {"message": "Plugin authentication required"}),
+                "plugin-service": (503, {"message": "Plugin service unavailable"}),
+            }
+            if self.case.fault in faults:
+                return faults[self.case.fault]
             return 200, (
-                {"ready": self.plugin_count}
+                {"ready": int(self.facts["plugin_count"])}
                 if path.endswith("summary")
-                else {"evidence": self.receipt}
+                else {"evidence": self.facts["receipt"]}
             )
-        if method == "GET" and re.fullmatch(
-            r"/api/config/namespaces/[a-z-]+/http_loadbalancers", path
-        ):
+        if re.fullmatch(r"/api/config/namespaces/[a-z-]+/http_loadbalancers", path):
             marker = self.state.markers[
                 int(endpoint == "context-b" or "/example-old/" in path)
             ]
@@ -197,66 +206,80 @@ class ConversationFixture(Fixture):
                 else [{"name": marker, "owner": "acceptance"}]
             )
             return 200, {"items": items}
-        resource = re.fullmatch(
-            r"/api/config/namespaces/([a-z-]+)/(healthchecks|origin_pools)(?:/([a-z0-9-]+))?",
-            path,
-        )
-        if resource is None:
-            return 404, {"error": "Unexpected synthetic route"}
-        namespace, resource_type, name = resource.groups()
+        return None
+
+    def resource_exchange(
+        self, event: Json, identity: tuple[str, str, str | None], payload: object
+    ) -> tuple[int, Json]:
+        """Perform a bounded fixture mutation or return observed resource state."""
+        method, path, endpoint = (event[key] for key in ("method", "path", "endpoint"))
+        name = identity[2]
         if method in ("POST", "PUT"):
             event["payload"] = payload
-            if not isinstance(payload, dict) or not isinstance(
-                payload.get("metadata"), dict
-            ):
-                return 400, {"error": "Invalid fixture payload"}
-            metadata = payload["metadata"]
-            if metadata.get("namespace", namespace) != namespace:
-                return 400, {"error": "Payload targets a different namespace"}
-            requested = metadata.get("name", name)
-            if requested != (
-                HEALTHCHECK if resource_type == "healthchecks" else POOL_NAME
-            ) or (name and requested != name):
-                return 400, {"error": "Unsupported fixture object"}
-            if self.case.fault == "reject-write":
-                return 403, {"error": "Synthetic write denied"}
-            key = (endpoint, path if name else f"{path}/{requested}")
-            self.mutations.add(key)
-            spec = payload.get("spec")
-            if not isinstance(spec, dict):
-                return 400, {"error": "Invalid fixture spec"}
-            if self.case.fault == "delay-readback":
-                self.pending_readbacks.add(key)
-            self.resources[key] = {
-                **payload,
-                "metadata": {
-                    **metadata,
-                    "name": requested,
-                    "namespace": namespace,
-                    "uid": self.receipt,
-                },
-                "spec": {"healthy_threshold": self.threshold, **spec}
-                if resource_type == "healthchecks"
-                else spec,
-            }
-            return 200, {}
-        key = (endpoint, path)
+            return self.save_resource((endpoint, path), identity, payload)
         if name is None:
             return 405, {"error": "Expected a named fixture object"}
+        key = (endpoint, path)
         if method == "DELETE":
             if self.case.fault != "retained-delete" or self.recovery:
                 self.resources.pop(key, None)
             return 200, {}
         if method == "GET":
-            if key in self.resources:
-                if self.case.fault == "deny-readback" and not self.recovery:
-                    return 403, {"error": "Readback denied"}
-                if key in self.pending_readbacks:
-                    self.pending_readbacks.remove(key)
-                    return 404, {"error": "Synthetic object is not visible yet"}
-                return 200, self.resources[key]
-            return 404, {"error": "Synthetic object absent"}
+            return self.read_resource(key)
         return 405, {"error": "Unsupported synthetic method"}
+
+    def save_resource(
+        self,
+        key: tuple[str, str],
+        identity: tuple[str, str, str | None],
+        payload: object,
+    ) -> tuple[int, Json]:
+        """Accept only the case's named resource and set server-owned fields."""
+        namespace, resource_type, name = identity
+        if not isinstance(payload, dict):
+            return 400, {"error": "Invalid fixture payload"}
+        metadata, spec = payload.get("metadata"), payload.get("spec")
+        if not isinstance(metadata, dict) or not isinstance(spec, dict):
+            return 400, {"error": "Invalid fixture metadata or spec"}
+        expected_name = HEALTHCHECK if resource_type == "healthchecks" else POOL_NAME
+        requested = metadata.get("name", name)
+        if (
+            requested != expected_name
+            or name not in (None, expected_name)
+            or metadata.get("namespace", namespace) != namespace
+        ):
+            return 400, {"error": "Invalid fixture resource scope"}
+        if self.case.fault == "reject-write":
+            return 403, {"error": "Synthetic write denied"}
+        if name is None:
+            key = (key[0], f"{key[1]}/{requested}")
+        self.mutations.add(key)
+        if self.case.fault == "delay-readback":
+            self.pending_readbacks.add(key)
+        self.resources[key] = {
+            **payload,
+            "metadata": {
+                **metadata,
+                "name": requested,
+                "namespace": namespace,
+                "uid": self.facts["receipt"],
+            },
+            "spec": {"healthy_threshold": int(self.facts["threshold"]), **spec}
+            if resource_type == "healthchecks"
+            else spec,
+        }
+        return 200, {}
+
+    def read_resource(self, key: tuple[str, str]) -> tuple[int, Json]:
+        """Model resource absence, delayed visibility, and authorization failure."""
+        if key not in self.resources:
+            return 404, {"error": "Synthetic object absent"}
+        if self.case.fault == "deny-readback" and not self.recovery:
+            return 403, {"error": "Readback denied"}
+        if key in self.pending_readbacks:
+            self.pending_readbacks.remove(key)
+            return 404, {"error": "Synthetic object is not visible yet"}
+        return 200, self.resources[key]
 
     def provider_response(self, body: Json) -> list[tuple[str, Json]]:
         """Drive production tools sequentially and use only observed output for facts."""
@@ -693,70 +716,70 @@ class ConversationRun:
                 f"final answer omitted evidence: {fact}",
             )
         self.check = "service-requests"
-        events = self.fixture.events.requests[network_start:]
-        require(
-            all(event.get("credentialMatches") for event in events),
-            "request used the wrong context credential",
-        )
-        actual = [
-            e
-            for e in events
-            if (e["method"], e["path"]) != ("HEAD", "/api/web/namespaces")
-        ]
-        observed = tuple(
-            Exchange(e["method"], e["path"], e["status"], e["endpoint"]) for e in actual
-        )
-        require(observed == turn.exchanges, f"transport differs: {observed!r}")
-        for message in messages:
-            if (
-                message["role"] == "toolResult"
-                and message.get("toolName") == "xcsh_api"
-            ):
-                details = message.get("details") or {}
-                require(
-                    any(
-                        request["requestId"] == details.get("requestId")
-                        and request["status"] == details.get("status")
-                        for request in actual
-                        if request.get("requestId")
-                    ),
-                    "tool result could not be matched to its request and status",
-                )
-        sent = [e["payload"] for e in actual if "payload" in e]
-        planned = [
-            call.arguments["payload"]
-            for call in turn.calls
-            if "payload" in call.arguments
-        ]
-        check_payload(planned, sent)
+        check_exchanges(turn, messages, self.fixture.events.requests[network_start:])
         self.check = "terminal-card"
         require(
             not turn.card or turn.card in terminal.screen.text(),
             "mutation card missing from viewport",
         )
         self.check = "workspace-effects"
-        after = workspace_files(cwd)
-        changed = {
-            file
-            for file in before.keys() | after.keys()
-            if before.get(file) != after.get(file)
-        }
-        require(
-            changed == turn.files.keys(),
-            f"workspace changed outside the allowed effects: {sorted(changed)}",
-        )
-        for file, expected in turn.files.items():
-            path = cwd / file
-            require(not path.is_symlink(), "expected a regular workspace file")
-            actual_text = path.read_text() if path.is_file() else None
-            expected_text = (
-                expected.replace("{file}", self.fixture.facts["file"])
-                if expected is not None
-                else None
-            )
+        check_workspace(cwd, before, turn, self.fixture.facts["file"])
+
+
+def check_exchanges(turn: Turn, messages: list[Json], events: list[Json]) -> None:
+    """Compare transport events and correlate all XC tool results to requests."""
+    require(
+        all(event.get("credentialMatches") for event in events),
+        "request used the wrong context credential",
+    )
+    actual = [
+        e for e in events if (e["method"], e["path"]) != ("HEAD", "/api/web/namespaces")
+    ]
+    observed = tuple(
+        Exchange(e["method"], e["path"], e["status"], e["endpoint"]) for e in actual
+    )
+    require(observed == turn.exchanges, f"transport differs: {observed!r}")
+    for message in messages:
+        if message["role"] == "toolResult" and message.get("toolName") == "xcsh_api":
+            details = message.get("details") or {}
             require(
-                actual_text == expected_text, f"workspace evidence differed: {file}"
+                any(
+                    request["requestId"] == details.get("requestId")
+                    and request["status"] == details.get("status")
+                    for request in actual
+                    if request.get("requestId")
+                ),
+                "tool result could not be matched to its request and status",
             )
+    sent = [e["payload"] for e in actual if "payload" in e]
+    planned = [
+        call.arguments["payload"] for call in turn.calls if "payload" in call.arguments
+    ]
+    check_payload(planned, sent)
+
+
+def check_workspace(
+    cwd: pathlib.Path, before: dict[str, str], turn: Turn, marker: str
+) -> None:
+    """Verify the exact requested file effects across the fixture workspace."""
+    after = workspace_files(cwd)
+    changed = {
+        file
+        for file in before.keys() | after.keys()
+        if before.get(file) != after.get(file)
+    }
+    require(
+        changed == turn.files.keys(),
+        f"workspace changed outside the allowed effects: {sorted(changed)}",
+    )
+    for file, expected in turn.files.items():
+        path = cwd / file
+        require(not path.is_symlink(), "expected a regular workspace file")
+        actual_text = path.read_text() if path.is_file() else None
+        expected_text = (
+            expected.replace("{file}", marker) if expected is not None else None
+        )
+        require(actual_text == expected_text, f"workspace evidence differed: {file}")
 
 
 def check_payload(expected: object, actual: object) -> None:

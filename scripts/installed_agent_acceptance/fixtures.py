@@ -92,6 +92,7 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
             )
             return
         event = self.tenant_event()
+        status: int | None
         body: Json
         exchange = self.server.owner.tenant_exchange(event)
         if exchange is not None:
