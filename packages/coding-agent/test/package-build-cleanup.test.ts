@@ -56,7 +56,7 @@ describe("release binary build", () => {
 		const macos = readMacosSigningWorkflow(workflow);
 
 		expect(prepare).toContain("runs-on: xcsh-compute");
-		expect(prepare).toContain("bun --cwd=packages/coding-agent run generate-documentation-index");
+		expect(prepare).toContain("bash scripts/ci-bun-install.sh");
 		// biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
 		expect(prepare).toContain("name: documentation-index-${{ github.sha }}");
 		expect(prepare).toContain("include-hidden-files: true");
@@ -75,6 +75,33 @@ describe("release binary build", () => {
 		expect(releaseScript).toContain("generate-documentation-index --use-existing");
 		expect(generator).toContain('process.argv.includes("--use-existing")');
 		expect(generator).toContain("verifyPrebuiltDocumentationAssets");
+	});
+
+	test("prepares source documentation before CI bootstrap fans out", async () => {
+		const root = path.resolve(import.meta.dir, "../../..");
+		const workflow = await readFile(path.join(root, ".github/workflows/ci.yml"), "utf8");
+		const job = (name: string) => workflow.split(`\n  ${name}:\n`)[1]!.split(/\n {2}[a-z][a-z0-9_-]*:/)[0]!;
+		const producer = job("prepare-documentation-index");
+		expect(producer).toContain("needs: [toolchains]");
+		expect(producer).toContain("ci-bun-install.sh");
+		expect(producer).toContain("xcsh-documentation-index-v1");
+		for (const name of [
+			"check",
+			"native-linux-x64-baseline",
+			"native-linux-x64-modern",
+			"test-typescript-independent",
+			"test-typescript-native",
+			"install_methods",
+			"auto-release",
+		]) {
+			const consumer = job(name);
+			expect(consumer.split("\n").find(line => line.trimStart().startsWith("needs:"))).toContain(
+				"prepare-documentation-index",
+			);
+			const restore = consumer.indexOf(".github/actions/restore-documentation-index");
+			expect(restore).toBeGreaterThanOrEqual(0);
+			expect(restore).toBeLessThan(consumer.indexOf("ci-bun-install.sh"));
+		}
 	});
 
 	test("generates and resets documentation inside the cleanup boundary and runs compiled QMD smoke", async () => {
