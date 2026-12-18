@@ -170,7 +170,7 @@ def message_events(
         block = {"type": "text", "text": ""}
         delta = {"type": "text_delta", "text": text}
         stop = "end_turn"
-    msg = {
+    msg: Json = {
         "id": "msg_" + uuid.uuid4().hex,
         "type": "message",
         "role": "assistant",

@@ -121,9 +121,11 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
         custom = self.server.owner.tenant_response(self.path)
         if custom is not None:
             status, body = custom
-            if status is None and event["credentialMatches"]:
-                self.close_connection = True
-                return
+            if status is None:
+                if event["credentialMatches"]:
+                    self.close_connection = True
+                    return
+                status = HTTPStatus.UNAUTHORIZED
         elif self.path == "/api/web/namespaces":
             status, body = (
                 self.server.owner.state.auth_status,

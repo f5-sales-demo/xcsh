@@ -25,6 +25,8 @@ from .provider import message_events
 from .terminal import Terminal
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from .scenarios import RunOptions
 
 CONVERSATION_COUNT = 60
@@ -37,7 +39,7 @@ DIALOGUES = (
     pathlib.Path(__file__).resolve().parents[2]
     / "packages/coding-agent/test/fixtures/tenant-quotas"
 )
-REGRESSIONS = {
+REGRESSIONS: dict[str, dict[int, Json]] = {
     "heldout-no-inherited-count-for-new-key": {
         2: {"key": "healthcheck", "count": 20, "followUp": True}
     },
@@ -90,7 +92,9 @@ class QuotaFixture(Fixture):
 
     def __init__(self, private: pathlib.Path, options: RunOptions) -> None:
         """Start a loopback provider and isolated tenant listeners."""
-        self.responses = json.loads((DIALOGUES / "responses.json").read_text())
+        self.responses: dict[str, dict[str, Json]] = json.loads(
+            (DIALOGUES / "responses.json").read_text()
+        )
         self.turn: Json = {}
         self.fallback: Json = {}
         self.provider_used = False
@@ -152,7 +156,7 @@ class QuotaFixture(Fixture):
 
 def current_messages(profile: pathlib.Path, prompt: str) -> list[Json]:
     """Return persisted messages after the exact human prompt in its current journal."""
-    batch = []
+    batch: list[Json] = []
     for message in reversed(messages_in(profile)):
         if message["role"] == "user":
             if prompt in text_content(message):
@@ -321,6 +325,76 @@ def select_scope(
     return tenant, namespace
 
 
+def replay_turn(
+    terminal: Terminal,
+    profile: pathlib.Path,
+    fixture: QuotaFixture,
+    live_model: str | None,
+    *,
+    require_prepared: bool,
+) -> Json:
+    """Run the prompt and check its authenticated tenant requests in order."""
+    turn = fixture.turn
+    start = len(fixture.events.requests)
+    try:
+        outcome = (
+            slash_turn(terminal, turn)
+            if "slash" in turn["action"]
+            else chat_turn(
+                terminal, profile, fixture, turn, live_model, require_prepared
+            )
+        )
+    except AcceptanceError as error:
+        outcome = {"failure": str(error)}
+    events = [r for r in fixture.events.requests[start:] if quota_request(r)]
+    expected: list[str] = turn["allowedCalls"]
+    ordered = [f"{r['method']} {r['path']}" for r in events]
+    label = {"alpha": "context-a", "beta": "context-b"}.get(turn["action"]["tenant"])
+    scope_ok = all(
+        r["endpoint"] == label and r.get("credentialMatches") for r in events
+    )
+    outcome.update(
+        requests=[
+            {k: r[k] for k in ("endpoint", "method", "path", "status")}
+            for r in events
+            if f"{r['method']} {r['path']}" in expected
+        ],
+        unexpectedRequests=sum(item not in expected for item in ordered),
+        requestSequenceMatches=ordered == expected,
+        result="pass"
+        if ordered == expected and scope_ok and "failure" not in outcome
+        else "fail",
+    )
+    return outcome
+
+
+def replay_conversation(
+    terminal: Terminal,
+    profile: pathlib.Path,
+    fixture: QuotaFixture,
+    case: Json,
+    live_model: str | None,
+) -> Iterator[Json]:
+    """Maintain the conversation's scope until the last turn or a failed observation."""
+    tenant = namespace = None
+    for index, turn in enumerate(case["turns"], 1):
+        fixture.begin(case["id"], index, turn)
+        tenant, namespace = select_scope(
+            terminal, fixture, turn["action"], tenant, namespace
+        )
+        outcome = replay_turn(
+            terminal,
+            profile,
+            fixture,
+            live_model,
+            require_prepared=index in REGRESSIONS.get(case["id"], {}),
+        )
+        outcome["turn"] = index
+        yield outcome
+        if outcome["result"] == "fail":
+            break
+
+
 def conversation(
     options: RunOptions, fixture: QuotaFixture, case: Json, live_model: str | None
 ) -> Json:
@@ -345,58 +419,11 @@ def conversation(
         contexts = profile / "xdg-config/xcsh/contexts"
         saved = {p.name: p.read_bytes() for p in contexts.glob("*.json")}
         terminal = Terminal(args, env, cwd, private)
-        index = 0
         try:
             terminal.wait(lambda: "\x1b[?2004h" in terminal.raw, "quota-input-handler")
-            tenant = namespace = None
-            for index, turn in enumerate(case["turns"], 1):
-                fixture.begin(case["id"], index, turn)
-                tenant, namespace = select_scope(
-                    terminal, fixture, turn["action"], tenant, namespace
-                )
-                turn_start = len(fixture.events.requests)
-                try:
-                    outcome = (
-                        slash_turn(terminal, turn)
-                        if "slash" in turn["action"]
-                        else chat_turn(
-                            terminal,
-                            profile,
-                            fixture,
-                            turn,
-                            live_model,
-                            index in REGRESSIONS.get(case["id"], {}),
-                        )
-                    )
-                except AcceptanceError as error:
-                    outcome = {"failure": str(error)}
-                events = [
-                    r for r in fixture.events.requests[turn_start:] if quota_request(r)
-                ]
-                expected = turn["allowedCalls"]
-                ordered = [f"{r['method']} {r['path']}" for r in events]
-                label = {"alpha": "context-a", "beta": "context-b"}.get(tenant)
-                scope_ok = all(
-                    r["endpoint"] == label and r.get("credentialMatches")
-                    for r in events
-                )
-                outcome.update(
-                    turn=index,
-                    requests=[
-                        {k: r[k] for k in ("endpoint", "method", "path", "status")}
-                        for r in events
-                        if f"{r['method']} {r['path']}" in expected
-                    ],
-                    unexpectedRequests=sum(item not in expected for item in ordered),
-                    result="pass"
-                    if ordered == expected and scope_ok and "failure" not in outcome
-                    else "fail",
-                )
-                if ordered != expected:
-                    outcome["requestSequenceMatches"] = False
-                receipts.append(outcome)
-                if outcome["result"] == "fail":
-                    break
+            receipts.extend(
+                replay_conversation(terminal, profile, fixture, case, live_model)
+            )
             if saved != {p.name: p.read_bytes() for p in contexts.glob("*.json")}:
                 fail("saved synthetic profile bytes changed")
         except (AcceptanceError, OSError, ValueError, KeyError) as error:
@@ -422,7 +449,7 @@ def conversation(
         "turns": receipts,
         "expectedTurns": len(case["turns"]),
         "tenantWrites": writes,
-        **({"failedAt": index, "failure": failure} if failure else {}),
+        **({"failedAt": len(receipts) + 1, "failure": failure} if failure else {}),
     }
 
 
