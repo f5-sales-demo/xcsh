@@ -1,11 +1,19 @@
 ---
-name: Prime hosted Zig archives
+name: Prime Zig and macOS dependencies
 
 on:
   push:
     branches: [main]
     paths:
       - '.github/actions/setup-zig/**'
+      - '.github/actions/setup-rust/**'
+      - '.github/actions/setup-toolchains/**'
+      - '.github/actions/macos-cargo-dependencies/**'
+      - '.github/workflows/macos-x64-ci.yml'
+      - 'Cargo.lock'
+      - 'Cargo.toml'
+      - '**/.cargo/config'
+      - '**/.cargo/config.toml'
       - 'scripts/ci-download-zig-archive.sh'
       - '.github/workflows/zig-cache-prime.yml'
   schedule:
@@ -15,10 +23,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: zig-cache-prime-main
-  cancel-in-progress: false
-
 jobs:
   toolchains:
     name: Select stable build tools
@@ -27,7 +31,10 @@ jobs:
       contents: read
 
   prime:
-    name: Prime Zig (${{ matrix.os }})
+    name: Prime build dependencies (${{ matrix.os }})
+    concurrency:
+      group: zig-cache-prime-${{ matrix.os }}
+      cancel-in-progress: false
     if: github.ref == 'refs/heads/main'
     strategy:
       fail-fast: false
@@ -51,7 +58,23 @@ jobs:
       - name: Bind the shared build toolchains
         uses: $/.github/actions/setup-toolchains
         with:
-          tools: "bun"
+          tools: ${{ runner.os == 'macOS' && runner.environment == 'self-hosted' && 'bun,node' || 'bun' }}
+      - name: Verify selected Apple silicon Node
+        if: runner.os == 'macOS' && runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ARCH" = ARM64
+          test "$(node --version)" = "v$NODE_VERSION"
+          test "$(node -p 'process.arch')" = arm64
+      - name: Set up selected Rust for Cargo prewarming
+        if: runner.os == 'macOS'
+        uses: $/.github/actions/setup-rust
+      - name: Prime locked macOS Cargo dependencies
+        if: runner.os == 'macOS'
+        uses: $/.github/actions/macos-cargo-dependencies
+        with:
+          prime: 'true'
       - name: Prime verified selected Zig archive
         uses: $/.github/actions/setup-zig
         with:
@@ -66,13 +89,16 @@ jobs:
         run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
 
   prime-rosetta:
+    concurrency:
+      group: zig-cache-prime-macos-26-intel
+      cancel-in-progress: false
     if: >-
       ${{ github.repository == 'f5-sales-demo/xcsh' &&
           github.ref == 'refs/heads/main' &&
           vars.XCSH_ROSETTA_X64_CI == 'true' &&
           (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     needs: [toolchains]
-    uses: f5-sales-demo/xcsh/.github/workflows/macos-x64-ci.yml@747a5229773eef05f0ba909c691ce6c4d8c4a8d5
+    uses: f5-sales-demo/xcsh/.github/workflows/macos-x64-ci.yml@a8f278548e63744de15e974d1477c6c4b98b4994
     with:
       suite: zig
     permissions:

@@ -64,8 +64,63 @@ jobs:
     permissions:
       contents: read
 
+  image-runtime-paths:
+    name: Select iMac image and worker checks
+    if: >-
+      github.repository == 'f5-sales-demo/xcsh' && github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read # Enumerate the complete file list for this PR.
+    outputs:
+      docs_only: ${{ steps.paths.outputs.docs_only }}
+    steps:
+      - name: Check for a complete documentation-only diff
+        id: paths
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const event = context.payload.pull_request;
+            const args = { ...context.repo, pull_number: event.number };
+            const snapshot = async () => (await github.rest.pulls.get(args)).data;
+            const identity = pr => JSON.stringify([
+              pr.state, pr.head.repo?.full_name, pr.head.sha,
+              pr.base.repo?.full_name, pr.base.ref, pr.base.sha,
+            ]);
+            const before = await snapshot();
+            if (before.state !== "open" || identity(before) !== identity(event) ||
+                !Number.isSafeInteger(before.changed_files) || before.changed_files < 1 ||
+                before.changed_files >= 3000 || !before.updated_at) {
+              core.info("PR file listing cannot be bound to this event. Run the iMac checks.");
+              return;
+            }
+
+            const files = await github.paginate(github.rest.pulls.listFiles, { ...args, per_page: 100 });
+            const after = await snapshot();
+            if (files.length !== before.changed_files ||
+                new Set(files.map(file => file.filename)).size !== files.length ||
+                identity(after) !== identity(before) || after.changed_files !== before.changed_files ||
+                after.updated_at !== before.updated_at) {
+              core.info("PR file listing is incomplete or changed. Run the iMac checks.");
+              return;
+            }
+
+            const docsPath = path => typeof path === "string" && (
+              (path.startsWith("docs/") && (path.endsWith(".md") || path.endsWith(".mdx"))) ||
+              path === "README" || (path === path.trimEnd() && /^README(?:\.[A-Za-z0-9_-]+)?\.mdx?$/u.test(path))
+            );
+            const docsOnly = files.every(file => docsPath(file.filename) && (
+              file.status === "renamed" ? docsPath(file.previous_filename) :
+                ["added", "modified", "removed"].includes(file.status) && !file.previous_filename
+            ));
+            core.setOutput("docs_only", docsOnly);
+            core.info(docsOnly ? "Documentation-only PR. Skip iMac image and worker checks." : "Run the iMac checks.");
+
   image-runtime:
     name: Bun image runtime (${{ matrix.os }})
+    if: ${{ !cancelled() && needs.toolchains.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -81,6 +136,7 @@ jobs:
                     github.event.pull_request.head.repo.full_name == github.repository)) &&
                   'macos-26-intel' || '' }}
           - os: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'xcode-27' || '' }}
+          - os: ${{ needs.image-runtime-paths.outputs.docs_only == 'true' && 'xcode-27' || '' }}
     runs-on: >-
       ${{ github.repository == 'f5-sales-demo/xcsh' &&
           matrix.os == 'ubuntu-24.04' &&
@@ -95,7 +151,7 @@ jobs:
            (github.event_name == 'pull_request' &&
             github.event.pull_request.head.repo.full_name == github.repository)) &&
           'xcsh-imac-arm64' || matrix.os }}
-    needs: [toolchains]
+    needs: [toolchains, image-runtime-paths]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -128,15 +184,17 @@ jobs:
 
   image-runtime-rosetta:
     if: >-
-      ${{ github.repository == 'f5-sales-demo/xcsh' &&
+      ${{ !cancelled() && needs.toolchains.result == 'success' &&
+          needs.image-runtime-paths.outputs.docs_only != 'true' &&
+          github.repository == 'f5-sales-demo/xcsh' &&
           vars.XCSH_ROSETTA_X64_CI == 'true' &&
           (github.event_name == 'workflow_dispatch' ||
            (github.event_name == 'push' &&
             (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) ||
            (github.event_name == 'pull_request' &&
             github.event.pull_request.head.repo.full_name == github.repository)) }}
-    needs: [toolchains]
-    uses: f5-sales-demo/xcsh/.github/workflows/macos-x64-ci.yml@121a4cacc639f9210d5399fce7c32e6c2619793b
+    needs: [toolchains, image-runtime-paths]
+    uses: f5-sales-demo/xcsh/.github/workflows/macos-x64-ci.yml@a8f278548e63744de15e974d1477c6c4b98b4994
     with:
       suite: image
     permissions:
@@ -325,33 +383,28 @@ jobs:
         run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
 
   native:
-    name: Native build (${{ matrix.os }}, ${{ matrix.arch }})
+    name: Native build (${{ matrix.os }}, ${{ matrix.arch }}${{ matrix.variants == 'baseline modern' && ', baseline + modern' || '' }})
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
       matrix:
         include:
-          ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.full_native_matrix)) && fromJSON('[
-          {"os":"ubuntu-24.04","runner":"xcsh-compute","platform":"linux","arch":"arm64","target":"aarch64-unknown-linux-gnu"},
-          {"os":"macos-26-intel","platform":"darwin","arch":"x64","variants":"baseline"},
-          {"os":"macos-26-intel","platform":"darwin","arch":"x64","variants":"modern"},
+          ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.full_native_matrix)) && fromJSON(format('[{0},{1}]',
+          '{"os":"ubuntu-24.04","runner":"xcsh-compute","platform":"linux","arch":"arm64","target":"aarch64-unknown-linux-gnu"},
           {"os":"xcode-27","platform":"darwin","arch":"arm64","sandbox_check":true},
           {"os":"windows-latest","platform":"win32","arch":"x64","variants":"baseline"},
-          {"os":"windows-latest","platform":"win32","arch":"x64","variants":"modern"}
-          ]') || fromJSON('[
+          {"os":"windows-latest","platform":"win32","arch":"x64","variants":"modern"}',
+          github.repository == 'f5-sales-demo/xcsh' && vars.XCSH_ROSETTA_X64_CI == 'true' &&
+          '{"os":"xcsh-imac-x64","platform":"darwin","arch":"x64","variants":"baseline modern"}' ||
+          '{"os":"macos-26-intel","platform":"darwin","arch":"x64","variants":"baseline"},
+          {"os":"macos-26-intel","platform":"darwin","arch":"x64","variants":"modern"}')) || fromJSON('[
           {"os":"xcode-27","platform":"darwin","arch":"arm64","sandbox_check":true}
           ]') }}
     needs: [toolchains]
-    uses: f5-sales-demo/xcsh/.github/workflows/native-build.yml@747a5229773eef05f0ba909c691ce6c4d8c4a8d5
+    uses: f5-sales-demo/xcsh/.github/workflows/native-build.yml@a8f278548e63744de15e974d1477c6c4b98b4994
     with:
       runner_label: >-
-        ${{ matrix.os == 'macos-26-intel' &&
-            github.repository == 'f5-sales-demo/xcsh' &&
-            vars.XCSH_ROSETTA_X64_CI == 'true' &&
-            ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
-             (github.event_name == 'workflow_dispatch' && inputs.full_native_matrix)) &&
-            'xcsh-imac-x64' ||
-            matrix.os == 'xcode-27' &&
+        ${{ matrix.os == 'xcode-27' &&
             github.repository == 'f5-sales-demo/xcsh' &&
             (github.event_name == 'workflow_dispatch' ||
              (github.event_name == 'push' &&
@@ -814,7 +867,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [x64, arm64]
-    uses: f5-sales-demo/xcsh/.github/workflows/macos-release-signing.yml@92cb896ab32e3ea300166f9041dfb1a1c065c0b3
+    uses: f5-sales-demo/xcsh/.github/workflows/macos-release-signing.yml@a8f278548e63744de15e974d1477c6c4b98b4994
     with:
       release_arch: ${{ matrix.arch }}
       intel_on_imac: ${{ vars.XCSH_IMAC_INTEL_SIGNING == 'true' }}
@@ -845,7 +898,7 @@ jobs:
       github.ref == 'refs/heads/main' && inputs.qualify_intel_signing &&
       inputs.macos_recovery_tag != '' && inputs.macos_recovery_run_id != ''
     needs: [toolchains]
-    uses: f5-sales-demo/xcsh/.github/workflows/macos-release-signing.yml@92cb896ab32e3ea300166f9041dfb1a1c065c0b3
+    uses: f5-sales-demo/xcsh/.github/workflows/macos-release-signing.yml@a8f278548e63744de15e974d1477c6c4b98b4994
     with:
       release_arch: x64
       intel_on_imac: true
@@ -859,7 +912,7 @@ jobs:
   verify-macos-release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [toolchains, build-sign-macos]
-    uses: f5-sales-demo/xcsh/.github/workflows/macos-release-verification.yml@bc2c45bc2d2cd6c8f8d7a962e650d6eff247bb34
+    uses: f5-sales-demo/xcsh/.github/workflows/macos-release-verification.yml@a8f278548e63744de15e974d1477c6c4b98b4994
     with:
       tag: ${{ github.ref_name }}
       source_run_id: ${{ github.run_id }}
