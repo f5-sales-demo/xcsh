@@ -219,3 +219,22 @@ test("skips quota checks for unmapped creates, updates, reads, deletes and clien
 		`DELETE ${healthchecks}/one`,
 	]);
 });
+
+test.each([
+	[6, 0, "conflict"],
+	[0, 6, "conflict"],
+	[6, undefined, "unverified"],
+	[undefined, 6, "unverified"],
+	[6, 6, "agrees"],
+] as const)("verifies usage maximum %p against configured maximum %p", async (reported, configured, outcome) => {
+	const { transport, calls } = fixture({ body: usage(0, reported), limits: usage(undefined, configured) });
+	const result = await readTenantQuotas(origin, transport, {
+		key: "healthcheck",
+		category: "objects",
+		verifyLimits: true,
+	});
+	expect(calls).toEqual([lookup, `GET ${QUOTA_LIMITS_PATH}`]);
+	const row = result.rows.objects.get("healthcheck");
+	expect(row?.comparison).toMatchObject({ outcome, usageMaximum: reported, configuredMaximum: configured });
+	expect(quotaHeadroom(row)).toBe(outcome === "agrees" ? 6 : undefined);
+});

@@ -2,16 +2,19 @@ import { expect, spyOn, test } from "bun:test";
 import { QUOTA_LIMITS_PATH, QUOTA_USAGE_PATH } from "@f5-sales-demo/xcsh-f5-core";
 import { type ContextExecutionSnapshot, runWithContextExecution } from "../src/services/context-execution";
 import {
+	admitTenantQuotaIntent,
 	formatTenantQuotaDetails,
 	formatTenantQuotaSummary,
 	parseTenantQuotaArgs,
 	queryTenantQuotas,
 	type TenantQuotaQuery,
+	updateTenantQuotaScope,
 } from "../src/services/tenant-quotas";
 import type { ToolSession } from "../src/tools/index";
 import { XcshTenantQuotasTool } from "../src/tools/xcsh-tenant-quotas";
 import development from "./fixtures/tenant-quotas/development.json";
 import heldOut from "./fixtures/tenant-quotas/held-out.json";
+import responses from "./fixtures/tenant-quotas/responses.json";
 
 function snapshot(tenant: string, namespace: string, fixture: string): ContextExecutionSnapshot {
 	return {
@@ -29,68 +32,22 @@ function snapshot(tenant: string, namespace: string, fixture: string): ContextEx
 	};
 }
 
+type FixtureResponse = { status?: number | null; body?: Record<string, unknown> };
+const fixtures: Record<string, Partial<Record<"usage" | "limits" | "inventory", FixtureResponse>>> = responses;
+
 function mockQuotaResponse(fixture: string, path: string): Response {
-	if (path.endsWith("/healthchecks")) {
-		if (fixture === "inventory-denied") return Response.json({}, { status: 403 });
-		return Response.json({
-			items: [{ name: "first" }, { name: "second" }],
-			next_page_token: fixture === "paged" ? "more" : undefined,
-		});
-	}
-	if (path === QUOTA_LIMITS_PATH) {
-		const empty = fixture === "missing-limit";
-		const maximum = fixture === "conflict" || fixture === "zero-conflict" ? 9 : 6;
-		return Response.json({ objects: { healthcheck: empty ? {} : { limit: { maximum } } } });
-	}
-	if (path !== QUOTA_USAGE_PATH) throw new Error(`Unexpected request ${path}`);
-	if (fixture === "offline") throw new Error("synthetic transport failure");
-	const status = { forbidden: 403, unauthorized: 401, "rate-error": 429, unavailable: 503 }[fixture];
-	if (status) return Response.json({}, { status });
-	const used = {
-		"one-left": 5,
-		"at-limit": 6,
-		"over-limit": 8,
-		zero: 0,
-		"zero-conflict": 0,
-		"fractional-object": 1.25,
-		"missing-usage": null,
-	}[fixture];
-	const limit = {
-		zero: 0,
-		"zero-conflict": 0,
-		sentinel: -1,
-		negative: -2,
-		"missing-limit": null,
-		"limit-fallback": null,
-	}[fixture];
-	const healthcheck = {
-		usage: used === null ? {} : { current: used ?? 3 },
-		limit: limit === null ? {} : { maximum: limit ?? 6 },
-	};
-	const namespaces = { namespace: { usage: { current: 4 }, limit: { maximum: 10 } } };
-	const resources = { compute: { usage: { current: 1.25 }, limit: { maximum: 3.75 } } };
-	const apiLimit = { rate: 4, burst: fixture === "api-partial" ? undefined : 12, unit: "per-second" };
-	const legacyHealthcheck = {
-		usage: { number: 3, current: fixture === "legacy-conflict" ? 4 : undefined },
-		limit: { maximum: 6 },
-	};
-	const legacy = {
-		quota_usage: { healthcheck: legacyHealthcheck, ...namespaces },
-		float_quota_usage: { compute: { usage: { number: 1.25 }, limit: { maximum: 3.75 } } },
-		api_limits: { search: apiLimit },
-	};
-	if (fixture === "legacy" || fixture === "legacy-conflict") return Response.json(legacy);
-	return Response.json({
-		objects:
-			fixture === "bad-map"
-				? null
-				: { healthcheck, ...namespaces, ...(fixture === "collision" ? { search: healthcheck } : {}) },
-		resources,
-		apis: { search: { api_limit: apiLimit } },
-		...(["both-maps", "bad-map"].includes(fixture)
-			? { quota_usage: { healthcheck: { usage: { number: 9 }, limit: { maximum: 9 } } } }
-			: {}),
-	});
+	const endpoint =
+		path === QUOTA_USAGE_PATH
+			? "usage"
+			: path === QUOTA_LIMITS_PATH
+				? "limits"
+				: path.endsWith("/healthchecks")
+					? "inventory"
+					: undefined;
+	if (!endpoint) throw new Error(`Unexpected request ${path}`);
+	const response = (fixtures[fixture] ?? fixtures.normal)[endpoint] ?? fixtures.normal[endpoint];
+	if (response?.status === null) throw new Error("synthetic transport failure");
+	return Response.json(response?.body ?? {}, { status: response?.status ?? 200 });
 }
 
 test("contains 60 unique conversations, including 12 held-out conversations", () => {
@@ -102,11 +59,13 @@ test("contains 60 unique conversations, including 12 held-out conversations", ()
 });
 
 for (const conversation of [...development, ...heldOut]) {
-	test(`tenant quota conversation: ${conversation.id}`, async () => {
+	test.each([false, true])(`tenant quota conversation: ${conversation.id} (human prompt: %p)`, async usePrompt => {
+		let question: string | undefined;
 		const owner = { getSessionId: () => conversation.id };
 		const tool = new XcshTenantQuotasTool({
 			settings: { get: () => undefined },
 			getSessionManager: () => owner,
+			getActiveHumanQuestion: () => question,
 		} as unknown as ToolSession);
 		for (const turn of conversation.turns) {
 			const action: {
@@ -137,10 +96,16 @@ for (const conversation of [...development, ...heldOut]) {
 						const result = await queryTenantQuotas(bound, parseTenantQuotaArgs(action.slash), owner);
 						return "clarification" in result ? result.clarification : formatTenantQuotaSummary(result.report);
 					}
+					question = usePrompt ? turn.user : undefined;
+					if (question) admitTenantQuotaIntent(bound, owner, question);
 					const result = await tool.execute("fixture", (action.query ?? {}) as TenantQuotaQuery);
 					return result.content[0]?.type === "text" ? result.content[0].text : "";
 				});
-				expect(content).toContain(turn.verdict);
+				const verdict =
+					usePrompt && conversation.id === "ambiguous-kind" && action.query?.key === undefined
+						? "Which quota and quantity"
+						: turn.verdict;
+				expect(content).toContain(verdict);
 				expect(content).not.toContain("synthetic-only");
 				expect(calls).toEqual(turn.allowedCalls);
 			} finally {
@@ -271,6 +236,239 @@ test("an empty optional inventory namespace does not turn an explicit limit veri
 		expect(result.details).toMatchObject({ key: "healthcheck", limits: { status: 200 } });
 		expect(result.details?.inventory).toBeUndefined();
 		expect(calls).toEqual([QUOTA_USAGE_PATH, QUOTA_LIMITS_PATH]);
+	} finally {
+		fetcher.mockRestore();
+	}
+});
+
+test("human quota intent controls arguments, clarification, comparison, and inventory", async () => {
+	const owner = { getSessionId: () => "intent" };
+	let question = "";
+	let fixture = "normal";
+	let calls: string[] = [];
+	const tool = new XcshTenantQuotasTool({
+		settings: { get: () => undefined },
+		getSessionManager: () => owner,
+		getActiveHumanQuestion: () => question,
+	} as unknown as ToolSession);
+	const fetcher = spyOn(globalThis, "fetch").mockImplementation(
+		Object.assign(
+			async (input: string | URL | Request, init?: RequestInit) => {
+				const path = new URL(String(input)).pathname;
+				calls.push(`${init?.method} ${path}`);
+				return mockQuotaResponse(fixture, path);
+			},
+			{ preconnect: () => {} },
+		),
+	);
+	const usage = `GET ${QUOTA_USAGE_PATH}`;
+	const limits = `GET ${QUOTA_LIMITS_PATH}`;
+	const inventory = "GET /api/config/namespaces/demo/healthchecks";
+	const turn = async (
+		prompt: string,
+		model: TenantQuotaQuery,
+		expectedCalls: string[],
+		visible: string,
+		expected?: Partial<TenantQuotaQuery>,
+		tenant = "alpha",
+		namespace = "demo",
+	) => {
+		question = prompt;
+		calls = [];
+		const result = await runWithContextExecution(snapshot(tenant, namespace, fixture), () =>
+			tool.execute("fixture", model),
+		);
+		expect(result.content[0]).toMatchObject({ type: "text", text: expect.stringContaining(visible) });
+		expect(calls).toEqual(expectedCalls);
+		if (expected) expect(result.details).toMatchObject(expected);
+		else expect(result.details).toBeUndefined();
+		return result.details;
+	};
+	try {
+		await turn("Would twenty namespaces fit?", { key: "namespace", count: 20 }, [usage], "requested 20", {
+			key: "namespace",
+			category: "objects",
+			count: 20,
+		});
+		for (const model of [
+			{ key: "healthcheck", followUp: true },
+			{ key: "healthcheck", count: 20 },
+		]) {
+			const report = await turn("Give the healthcheck counter only.", model, [usage], "remaining 3", {
+				key: "healthcheck",
+				category: "objects",
+			});
+			expect(report?.count).toBeUndefined();
+		}
+		await turn(
+			"Can I add three more?",
+			{ key: "namespace", inventoryNamespace: "default" },
+			[],
+			"Which quota and quantity",
+			undefined,
+			"beta",
+		);
+		await turn(
+			"Healthchecks.",
+			{ key: "healthchecks", followUp: true, inventoryNamespace: "default" },
+			[usage],
+			"Fits · requested 3",
+			{
+				key: "healthcheck",
+				category: "objects",
+				count: 3,
+			},
+			"beta",
+			"sandbox",
+		);
+		fixture = "paged";
+		await turn(
+			"How many healthchecks did the first demo inventory page show?",
+			{},
+			[usage, inventory],
+			"2 visible on the returned page · more pages available",
+			{
+				key: "healthcheck",
+				category: "objects",
+				count: undefined,
+			},
+			"beta",
+		);
+		fixture = "inventory-denied";
+		await turn(
+			"Show the healthcheck inventory in namespace demo.",
+			{},
+			[usage, inventory],
+			"unavailable (HTTP 403)",
+			{ key: "healthcheck" },
+			"beta",
+		);
+		fixture = "normal";
+		await turn(
+			"Verify the healthcheck maximum against configured limits.",
+			{},
+			[usage, limits],
+			"Comparison verified",
+			{
+				key: "healthcheck",
+				category: "objects",
+				count: undefined,
+			},
+			"beta",
+		);
+		for (const missing of ["limits-denied", "limits-missing"]) {
+			fixture = missing;
+			const report = await turn(
+				"Compare healthcheck usage and configured limit; would two fit?",
+				{ key: "healthcheck", count: 2 },
+				[usage, limits],
+				"Capacity unknown · requested 2",
+				{ key: "healthcheck", category: "objects", count: 2 },
+				"beta",
+			);
+			expect(formatTenantQuotaSummary(report!)).toContain("Comparison unverified");
+			expect(formatTenantQuotaSummary(report!)).toContain(
+				`Limits endpoint · HTTP ${missing === "limits-denied" ? 403 : 200}`,
+			);
+		}
+		fixture = "zero-conflict";
+		await turn(
+			"Compare healthcheck usage and configured limit; would two fit?",
+			{ key: "healthcheck", count: 2 },
+			[usage, limits],
+			"Capacity unknown · requested 2",
+			{
+				key: "healthcheck",
+				category: "objects",
+				count: 2,
+			},
+			"beta",
+		);
+		fixture = "normal";
+		await turn(
+			"Compare again after reconciliation.",
+			{ followUp: true, count: 2 },
+			[usage, limits],
+			"Comparison verified",
+			{
+				key: "healthcheck",
+				category: "objects",
+				count: undefined,
+			},
+			"beta",
+		);
+		await turn(
+			"Could I add three GB of healthchecks?",
+			{ key: "healthcheck", count: 3 },
+			[],
+			"object count",
+			undefined,
+			"beta",
+		);
+		await turn(
+			"Could I add 3GiB of healthchecks and explain storage quotas?",
+			{ key: "healthcheck", count: 3, followUp: true },
+			[usage],
+			"remaining 3",
+			{ key: "healthcheck", count: undefined },
+			"beta",
+		);
+		await turn(
+			"Show healthcheck inventory in namespace demo and explain the quota policy.",
+			{ key: "healthcheck", inventoryNamespace: "default" },
+			[usage, inventory],
+			"2 visible on the returned page",
+			{ key: "healthcheck", count: undefined },
+			"beta",
+		);
+		await turn(
+			"Show the static components quota.",
+			{ key: "static_asset", count: 1 },
+			[],
+			"Which exact quota key",
+			undefined,
+			"beta",
+		);
+		await turn(
+			"Show the `static_asset` quota.",
+			{ key: "ui_component" },
+			[usage, limits],
+			"static_asset · quota counter unavailable",
+			{ key: "static_asset", count: undefined },
+			"beta",
+		);
+
+		await turn("Can I add three more?", {}, [], "Which quota and quantity", undefined, "gamma");
+		admitTenantQuotaIntent(snapshot("gamma", "demo", fixture), owner, "Thanks for the help.");
+		await turn(
+			"Healthchecks.",
+			{ key: "healthchecks", count: 3 },
+			[usage],
+			"remaining 3",
+			{ key: "healthcheck", count: undefined },
+			"gamma",
+		);
+		await turn("Can I add three more?", {}, [], "Which quota and quantity", undefined, "epsilon");
+		updateTenantQuotaScope(snapshot("zeta", "demo", fixture), owner);
+		await turn(
+			"Healthchecks.",
+			{ key: "healthchecks", count: 3 },
+			[usage],
+			"remaining 3",
+			{ key: "healthcheck", count: undefined },
+			"epsilon",
+		);
+		await turn(
+			"Healthchecks.",
+			{ key: "healthchecks", count: 3 },
+			[usage],
+			"remaining 3",
+			{
+				key: "healthcheck",
+				count: undefined,
+			},
+			"delta",
+		);
 	} finally {
 		fetcher.mockRestore();
 	}

@@ -11,6 +11,7 @@ import subprocess
 
 from .common import NEGATIVE_SCENARIOS, SCENARIOS, digest, fail, write_json
 from .credentials import check_live_token, load_enabled_credential
+from .quota import run_quota_matrix
 from .scenarios import RunOptions, ScenarioRun
 from .startup import STARTUP_CASES, WIDTHS, StartupJourney
 
@@ -22,6 +23,19 @@ def parse_arguments() -> tuple[argparse.ArgumentParser, argparse.Namespace]:
     parser.add_argument("--output", required=True, type=pathlib.Path)
     parser.add_argument("--backend", required=True, choices=("deterministic", "live"))
     parser.add_argument("--scenario", action="append", choices=SCENARIOS)
+    parser.add_argument(
+        "--quota-matrix",
+        action="store_true",
+        help="replay the installed tenant quota corpus",
+    )
+    parser.add_argument(
+        "--quota-case", action="append", help="select a diagnostic quota conversation"
+    )
+    parser.add_argument(
+        "--quota-model",
+        choices=("gpt-6.1-sol", "claude-haiku-5-5"),
+        help="use this configured LiteLLM model for controlled quota regression cases",
+    )
     parser.add_argument(
         "--startup-matrix",
         action="store_true",
@@ -40,6 +54,20 @@ def parse_arguments() -> tuple[argparse.ArgumentParser, argparse.Namespace]:
         default="unverified",
     )
     args = parser.parse_args()
+    if args.quota_matrix:
+        if (
+            args.backend != "deterministic"
+            or args.startup_matrix
+            or args.scenario
+            or args.credential_store
+        ):
+            parser.error(
+                "the quota matrix uses its own synthetic F5 profile and scenario selection"
+            )
+        if args.quota_model and platform.system() != "Darwin":
+            parser.error("run the LiteLLM quota cases on the managed Mac")
+    elif args.quota_case or args.quota_model:
+        parser.error("--quota-case and --quota-model require --quota-matrix")
     if args.startup_matrix and (args.backend != "deterministic" or args.scenario):
         parser.error(
             "the startup matrix uses the deterministic backend and its own scenario selection"
@@ -146,6 +174,12 @@ def main() -> int:
         token,
         shared_profiles="--clear" in context_help.split(),
     )
+    if args.quota_matrix:
+        try:
+            return run_quota_matrix(options, args.quota_case, args.quota_model)
+        finally:
+            shutil.rmtree(tls)
+            (args.output / "private").rmdir()
     if args.startup_matrix:
         return run_startup_matrix(
             options, args.startup_case or STARTUP_CASES, args.columns or WIDTHS

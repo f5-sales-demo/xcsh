@@ -107,3 +107,29 @@ Final acceptance requires a newly incremented immutable release, green merged-ma
 every required release publication and verification job, complete Ubuntu deterministic
 and live coverage, and Intel/ARM Homebrew fresh-install and upgrade coverage. Keep the
 parent acceptance issue open until all of those gates pass.
+
+## Tenant quota conversations
+
+Use `--quota-matrix` with the deterministic backend to run the 60 quota conversations
+and 125 turns with the installed CLI. The runner uses the same prompts and F5 responses
+as the source tests. It submits slash reports, profile activations, and namespace
+changes through the PTY. Each conversation starts in a fresh synthetic profile.
+The runner checks the quota verdict, resolved arguments, request order, selected tenant,
+and absence of tenant writes. Scripted replies use observed tool output, and the
+five regression conversations challenge admission with incorrect fallback arguments.
+
+```bash
+python3 scripts/installed_agent_e2e.py \
+  --executable /opt/homebrew/bin/xcsh \
+  --output "$EVIDENCE_ROOT/quota" \
+  --backend deterministic --artifact-origin published --quota-matrix
+```
+
+Keep the tenant-quota fixtures beside the repository's Python runner. Use
+`--quota-case` to select a diagnostic conversation. On the managed Mac,
+`--quota-model gpt-6.1-sol` or `--quota-model claude-haiku-5-5` replays the five
+regressions through the configured LiteLLM provider with controlled F5 responses.
+Pass `LITELLM_BASE_URL` and `LITELLM_API_KEY` through the environment. A model
+run exercises the controlled-service cases. Record read-only live-tenant checks
+separately. The quota runner removes temporary profiles, transcripts, and TLS
+fixtures and retains sanitized case receipts.
