@@ -1051,3 +1051,40 @@ test("tenant routes require a unique live match and Tab pins the immutable ID", 
 		await sessionManager.close();
 	}
 });
+
+test("successful discovery after startup recovery exposes /tenant in the existing viewport", async () => {
+	const service = ContextService.instance;
+	const profile = await service.createContext({
+		apiUrl: "https://operator.example.test",
+		apiToken: "synthetic-delegation-key",
+		delegatedAccess: true,
+		defaultNamespace: "default",
+	});
+	await service.activate(profile.name);
+	const h = harness([[]]);
+	const sessionManager = SessionManager.create(getProjectDir(), join(directory, "sessions"));
+	Object.assign(h.ctx, { switchTenantContext: vi.fn(async () => {}), sessionManager });
+	const controller = TenantSelectionController.for(h.ctx);
+	const fetch = vi
+		.spyOn(globalThis, "fetch")
+		.mockResolvedValueOnce(new Response(null, { status: 503 }))
+		.mockResolvedValueOnce(new Response(null, { status: 503 }))
+		.mockResolvedValueOnce(Response.json({ access_config: [{ name: "Alpha-ID", link: { name: "alpha" } }] }));
+	try {
+		controller.refreshAvailability();
+		const selecting = controller.handle("");
+		await waitFor(() => h.text().includes("Retry discovery"));
+		expect(controller.available).toBe(false);
+		h.input("\x1b[B");
+		h.input("\r");
+		await waitFor(() => controller.available && h.text().includes("alpha"));
+		h.input("\x1b");
+		await selecting;
+		expect(h.ctx.switchTenantContext).not.toHaveBeenCalled();
+		expect(controller.available).toBe(true);
+	} finally {
+		controller.dispose();
+		fetch.mockRestore();
+		await sessionManager.close();
+	}
+});

@@ -35,15 +35,12 @@ interface AppliedProfile {
 	generation: number | undefined;
 }
 
+function sameConnection(a: XCSHContext, b: XCSHContext): boolean {
+	return a.name === b.name && a.apiUrl === b.apiUrl && a.apiToken === b.apiToken;
+}
+
 function sameAppliedProfile(a: AppliedProfile | undefined, b: AppliedProfile | undefined): boolean {
-	return (
-		!!a &&
-		!!b &&
-		a.generation === b.generation &&
-		a.connection.name === b.connection.name &&
-		a.connection.apiUrl === b.connection.apiUrl &&
-		a.connection.apiToken === b.connection.apiToken
-	);
+	return !!a && !!b && a.generation === b.generation && sameConnection(a.connection, b.connection);
 }
 
 function hasManagedRows(page: ManagedTenantPage): boolean {
@@ -64,6 +61,8 @@ export class TenantSelectionController {
 	#lifetime = new AbortController();
 	#profileRequests = new AbortController();
 	#available?: AppliedProfile;
+	#discoverySequence = 0;
+	#availabilitySequence = 0;
 	#selecting = false;
 
 	private constructor(private readonly ctx: InteractiveModeContext) {}
@@ -103,15 +102,32 @@ export class TenantSelectionController {
 		const profile = this.#appliedProfile();
 		if (!profile || this.#lifetime.signal.aborted) return;
 		const signal = AbortSignal.any([this.#profileRequests.signal, this.#lifetime.signal]);
-		void this.#discover(profile.connection, "", undefined, signal).then(page => {
-			if (signal.aborted || !sameAppliedProfile(profile, this.#appliedProfile())) return;
-			this.#available = hasManagedRows(page) ? profile : undefined;
-			this.ctx.ui.requestRender();
-		});
+		void this.#discover(profile.connection, "", undefined, signal);
 	}
 
-	#discover(connection: XCSHContext, query: string, cursor: string | undefined, signal: AbortSignal) {
-		return discoverManagedTenants(connection.apiUrl, connection.apiToken, query, cursor, signal);
+	async #discover(connection: XCSHContext, query: string, cursor: string | undefined, signal: AbortSignal) {
+		const profile = this.#appliedProfile();
+		const sequence = ++this.#discoverySequence;
+		const page = await discoverManagedTenants(connection.apiUrl, connection.apiToken, query, cursor, signal);
+		if (
+			profile &&
+			sameConnection(profile.connection, connection) &&
+			page.kind === "available" &&
+			!signal.aborted &&
+			sequence > this.#availabilitySequence &&
+			sameAppliedProfile(profile, this.#appliedProfile())
+		) {
+			const hadDestinations = sameAppliedProfile(this.#available, profile);
+			if (hasManagedRows(page)) {
+				this.#available = profile;
+				this.#availabilitySequence = sequence;
+			} else if (!query && !cursor) {
+				this.#available = undefined;
+				this.#availabilitySequence = sequence;
+			}
+			if (hadDestinations !== sameAppliedProfile(this.#available, profile)) this.ctx.ui.requestRender();
+		}
+		return page;
 	}
 
 	async complete(prefix: string, signal?: AbortSignal): Promise<AutocompleteItem[] | null> {

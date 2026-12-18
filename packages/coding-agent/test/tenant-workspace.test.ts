@@ -136,6 +136,24 @@ test("scoped journals cannot cross tenant bindings or be forked without selectin
 			} finally {
 				await resumed.close();
 			}
+			const otherProject = path.join(path.dirname(project), "other-project");
+			fs.mkdirSync(otherProject);
+			const otherProfile = "818d9e61-5814-4d5d-8dd3-d300963042fa";
+			for (const otherBinding of [
+				createTenantSessionBinding(project, otherProfile, origin, first),
+				createTenantSessionBinding(otherProject, connection, origin, first),
+				createTenantSessionBinding(project, connection, "https://other-operator.example.test", first),
+			]) {
+				const other = prepareTenantWorkspace(otherBinding, { agentDir, delegated: true, label: first.routeName });
+				const otherJournal = await SessionManager.forTenantWorkspace(other);
+				try {
+					expect(otherJournal.getSessionId()).not.toBe(journalA.getSessionId());
+					expect(otherJournal.buildSessionContext().activeContextNamespace).toBeUndefined();
+					await expect(otherJournal.setSessionFile(fileA)).rejects.toThrow("outside the active tenant workspace");
+				} finally {
+					await otherJournal.close();
+				}
+			}
 			expect(await journalA.listTenantWorkspaceSessions()).toEqual([{ path: fileA, name: journalA.getSessionId() }]);
 			const archiveDir = path.join(fileA.slice(0, -6));
 			fs.mkdirSync(archiveDir, { recursive: true });
