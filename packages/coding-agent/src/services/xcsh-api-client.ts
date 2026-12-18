@@ -3,6 +3,14 @@ import { namespaceItemsMatchTenant } from "@f5-sales-demo/pi-utils/xcsh-auth";
 
 import { assertDelegatedRequest, type DelegatedTenant } from "./xcsh-delegated-access";
 
+import {
+	isNamespaceName,
+	NAMESPACE_PATH,
+	type NamespaceWrite,
+	parseNamespaceInventory,
+	parseNamespaceObject,
+} from "./xcsh-namespace";
+
 export type ApiErrorKind = "auth" | "network" | "server";
 
 export class XCSHApiError extends Error {
@@ -111,7 +119,7 @@ export class XCSHApiClient {
 
 	async #jsonOnce(
 		path: string,
-		method: "GET" | "POST",
+		method: "GET" | "POST" | "PUT",
 		body: unknown,
 		signal: AbortSignal | undefined,
 		limit: number,
@@ -126,9 +134,9 @@ export class XCSHApiClient {
 			headers: {
 				Authorization: `APIToken ${this.#apiToken}`,
 				Accept: "application/json",
-				...(method === "POST" ? { "Content-Type": "application/json" } : {}),
+				...(body !== undefined ? { "Content-Type": "application/json" } : {}),
 			},
-			body: method === "POST" ? JSON.stringify(body) : undefined,
+			body: body === undefined ? undefined : JSON.stringify(body),
 			signal: requestSignal,
 		});
 		if (!response.ok) {
@@ -275,6 +283,45 @@ export class XCSHApiClient {
 			if (extracted !== null) results.push(extracted);
 		}
 		return results;
+	}
+
+	async readNamespaceInventory(signal?: AbortSignal) {
+		const response = await this.#jsonOnce(NAMESPACE_PATH, "GET", undefined, signal, 4 * 1024 * 1024, this.#timeoutMs);
+		if (response.status !== 200) throw new Error(`Namespace inventory is unavailable (HTTP ${response.status}).`);
+		const inventory = parseNamespaceInventory(response.body, this.#delegatedTenant?.tenantId);
+		if (!inventory) throw new Error("Namespace inventory is incomplete or invalid.");
+		return inventory;
+	}
+
+	async readNamespace(name: string, signal?: AbortSignal, tenantId = this.#delegatedTenant?.tenantId) {
+		if (!isNamespaceName(name)) throw new Error("Invalid namespace name.");
+		const response = await this.#jsonOnce(
+			`${NAMESPACE_PATH}/${name}`,
+			"GET",
+			undefined,
+			signal,
+			4 * 1024 * 1024,
+			this.#timeoutMs,
+		);
+		if (response.status === 404) return undefined;
+		if (response.status !== 200) throw new Error(`Unable to read the namespace (HTTP ${response.status}).`);
+		const namespace = parseNamespaceObject(response.body, name, tenantId);
+		if (!namespace) throw new Error("The API returned an invalid namespace or a different target.");
+		return namespace;
+	}
+
+	async writeNamespace(write: NamespaceWrite, body: unknown, signal?: AbortSignal) {
+		if (!isNamespaceName(write.name)) throw new Error("Invalid namespace name.");
+		const path = `${NAMESPACE_PATH}/${write.name}`;
+		const result = await this.#jsonOnce(
+			write.verb === "create" ? NAMESPACE_PATH : write.verb === "delete" ? `${path}/cascade_delete` : path,
+			write.verb === "update" ? "PUT" : "POST",
+			body,
+			signal,
+			4 * 1024 * 1024,
+			this.#timeoutMs,
+		);
+		return result.status;
 	}
 
 	async listNamespaces(): Promise<XCSHNamespace[]> {

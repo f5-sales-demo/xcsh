@@ -52,6 +52,7 @@ import { hasUsablePickerModel } from "./components/model-selector";
 import { getPlanReviewContext, PlanReviewComponent } from "./components/plan-review";
 import type { PythonExecutionComponent } from "./components/python-execution";
 import {
+	modelPromptBlock,
 	StartupContextGuidance,
 	StartupGuidance,
 	StartupModelBanner,
@@ -67,6 +68,7 @@ import { EventController } from "./controllers/event-controller";
 import { ExtensionUiController } from "./controllers/extension-ui-controller";
 import { InputController } from "./controllers/input-controller";
 import { applyModelSelection, prepareModelSelection } from "./controllers/model-selection";
+import { NamespaceController } from "./controllers/namespace-controller";
 import { SelectorController } from "./controllers/selector-controller";
 import { SSHCommandController } from "./controllers/ssh-command-controller";
 import { TenantSelectionController } from "./controllers/tenant-selection-controller";
@@ -283,7 +285,10 @@ export class InteractiveMode implements InteractiveModeContext {
 
 		this.hideThinkingBlock = settings.get("hideThinkingBlock");
 
-		const builtinCommands = getBuiltinSlashCommandDiscoveryCandidates(TenantSelectionController.for(this));
+		const builtinCommands = getBuiltinSlashCommandDiscoveryCandidates(
+			TenantSelectionController.for(this),
+			NamespaceController.for(this),
+		);
 		const builtinCommandNames = new Set(builtinCommands.map(c => c.name));
 		const extensionCommands: SlashCommandDiscoveryCandidate[] = (
 			this.session.extensionRunner?.getRegisteredCommandEntries(builtinCommandNames) ?? []
@@ -371,6 +376,8 @@ export class InteractiveMode implements InteractiveModeContext {
 
 		this.#setSlashCommandState(this.session.slashCommands, this.sessionManager.getCwd());
 		TenantSelectionController.for(this).refreshAvailability();
+		const namespaces = NamespaceController.for(this);
+		namespaces.refresh();
 		profileMark("init: slash command state ready");
 
 		const startupQuiet = settings.get("startup.quiet");
@@ -383,7 +390,8 @@ export class InteractiveMode implements InteractiveModeContext {
 
 		if (!startupQuiet) {
 			const modelState = () => (this.editor.focused ? this.#startupModelState() : undefined);
-			this.#startupGuidance = new StartupGuidance(modelState, startupContext);
+			this.#startupGuidance = new StartupGuidance(modelState, startupContext, () => namespaces.guidance);
+			if (this.session.messages.some(message => message.role === "assistant")) this.retireStartupContext();
 			this.ui.addChild(new Spacer(1));
 			this.ui.addChild(new WelcomeComponent(this.#version));
 			this.ui.addChild(new StartupModelBanner(modelState));
@@ -455,8 +463,17 @@ export class InteractiveMode implements InteractiveModeContext {
 				this.updateEditorTopBorder();
 				this.ui.requestRender();
 			};
-			ContextService.onAuthStatusChange(onAuthStatusChange);
-			this.session.addDisposeHook(() => ContextService.offAuthStatusChange(onAuthStatusChange));
+			const service = ContextService.instance;
+			const onContextChange = () => {
+				if (service.activeTarget) this.retireStartupContext();
+				namespaces.refresh();
+			};
+			service.onAuthStatusChange(onAuthStatusChange);
+			service.onContextChange(onContextChange);
+			this.session.addDisposeHook(() => {
+				service.offAuthStatusChange(onAuthStatusChange);
+				service.offContextChange(onContextChange);
+			});
 		}
 
 		// Start the UI
@@ -523,12 +540,34 @@ export class InteractiveMode implements InteractiveModeContext {
 				fastMode: this.session.isFastModeEnabled(),
 			};
 		}
-		if (this.session.startupModelReady) return { state: "discovering" };
 		const registry = this.session.modelRegistry;
+		if (model && registry.getProviderAccessState(model.provider).status === "reauth-required")
+			return { state: "connect" };
+		if (this.session.startupModelReady) return { state: "discovering" };
 		if (hasUsablePickerModel(registry, this.settings.get("modelProviderAllowlist"), this.session.scopedModels)) {
 			return { state: "choose" };
 		}
-		return { state: registry.backgroundRefreshPending ? "discovering" : "connect" };
+		if (registry.backgroundRefreshPending) return { state: "discovering" };
+		const allowed = this.settings.get("modelProviderAllowlist");
+		if (
+			registry
+				.getProviderInventory()
+				.some(
+					provider =>
+						(!allowed.length || allowed.includes(provider)) &&
+						registry.getProviderAccessState(provider).selectable,
+				)
+		)
+			return { state: "choose" };
+		return { state: "connect" };
+	}
+
+	getModelPromptBlock(): string | undefined {
+		return modelPromptBlock(this.#startupModelState());
+	}
+
+	retireStartupContext(): void {
+		this.#startupGuidance?.retireContext();
 	}
 
 	watchStartupContextValidation(validation: Promise<TokenValidationResult> | undefined): void {
@@ -562,12 +601,9 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.updateEditorTopBorder();
 		TenantSelectionController.for(this).refreshAvailability();
 		await this.session.refreshBaseSystemPrompt();
-		if (!restored) await this.openStartupContextPicker();
-	}
-
-	async openStartupContextPicker(): Promise<void> {
-		const { ContextCommandController } = await import("./controllers/context-command-controller");
-		await new ContextCommandController(this).handle({ name: "context", args: "", text: "/context" });
+		NamespaceController.for(this).refresh();
+		if (this.session.messages.some(message => message.role === "assistant")) this.retireStartupContext();
+		this.ui.requestRender();
 	}
 
 	/** Reload slash commands and autocomplete for the provided working directory. */
@@ -1092,6 +1128,7 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	stop(): void {
 		TenantSelectionController.for(this).dispose();
+		NamespaceController.for(this).dispose();
 		this.#stopRemoteBridge?.();
 		this.#stopRemoteBridge = undefined;
 		if (this.loadingAnimation) {
@@ -1221,7 +1258,7 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	// UI helpers
 	showContextProfileList(list: ContextProfileList): void {
-		this.#startupGuidance?.retireContext();
+		this.#startupGuidance?.showProfileListInTranscript();
 		this.chatContainer.addChild(new Spacer(1));
 		this.chatContainer.addChild(list);
 		this.ui.requestRender();

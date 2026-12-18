@@ -1769,6 +1769,15 @@
       "headings": [
         {
           "evidence": [
+            "source-authority"
+          ],
+          "legacyConceptIds": [],
+          "purpose": "Show the progression from model access to tenant and namespace selection.",
+          "readerQuestion": "What setup does my session need?",
+          "text": "Set up a session"
+        },
+        {
+          "evidence": [
             "source-authority",
             "candidate-cli",
             "live-resource-lifecycle",
@@ -1809,6 +1818,24 @@
         },
         {
           "evidence": [
+            "source-authority"
+          ],
+          "legacyConceptIds": [],
+          "purpose": "Describe live namespace completion, session selection, and reviewed mutations.",
+          "readerQuestion": "How do I select or change a namespace?",
+          "text": "Select and manage a namespace"
+        },
+        {
+          "evidence": [
+            "source-authority"
+          ],
+          "legacyConceptIds": [],
+          "purpose": "Explain how the active profile sets the execution environment.",
+          "readerQuestion": "Which values does an applied profile supply?",
+          "text": "How does xcsh apply a context?"
+        },
+        {
+          "evidence": [
             "source-authority",
             "candidate-cli"
           ],
@@ -1825,7 +1852,11 @@
         "packages/coding-agent/src/services/xcsh-context.ts",
         "packages/coding-agent/src/modes/controllers/context-command-controller.ts",
         "packages/coding-agent/src/commands/context.ts",
-        "packages/coding-agent/test/context-cli.test.ts"
+        "packages/coding-agent/test/context-cli.test.ts",
+        "packages/coding-agent/src/modes/components/startup-context.ts",
+        "packages/coding-agent/src/modes/controllers/tenant-selection-controller.ts",
+        "packages/coding-agent/src/modes/controllers/namespace-controller.ts",
+        "packages/coding-agent/test/xcsh-namespace.test.ts"
       ]
     },
     {

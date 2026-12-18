@@ -62,6 +62,7 @@ export async function verifyConnectionCredentials(
 	apiUrl: string,
 	apiToken: string,
 	signal?: AbortSignal,
+	options?: { deferDiscovery?: boolean },
 ): Promise<{ validation: TokenValidationResult; delegatedAccess?: true }> {
 	const origin = connectionUrl(apiUrl);
 	const validation = await service.validateToken({
@@ -70,7 +71,7 @@ export async function verifyConnectionCredentials(
 		timeoutMs: 5000,
 		...(signal ? { signal } : {}),
 	});
-	if (validation.status !== "connected" || signal?.aborted) return { validation };
+	if (validation.status !== "connected" || signal?.aborted || options?.deferDiscovery) return { validation };
 	const delegatedAccess = await hasDiscoverableManagedTenants(origin, apiToken, signal);
 	return { validation, delegatedAccess };
 }

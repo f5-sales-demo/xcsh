@@ -135,6 +135,7 @@ function createContext(): {
 		isPythonMode: false,
 		optimisticUserMessageSignature: undefined,
 		hasActiveLlmProvider: () => true,
+		getModelPromptBlock: () => undefined,
 		onInputCallback,
 		addMessageToChat,
 		cancelPendingSubmission,

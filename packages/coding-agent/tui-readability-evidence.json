@@ -142,14 +142,14 @@
       "85a6a935"
     ],
     "packages/coding-agent/src/modes/components/context-add-wizard.ts": [
-      "e7db99a2",
-      "0ff0e275",
-      "d7e1b588",
-      "3934f594",
-      "665f5799",
-      "91fc9ace",
-      "9a189ca1",
-      "af5bfe81"
+      "983eda79",
+      "befcdd64",
+      "57d24ecd",
+      "f1770863",
+      "adfb4540",
+      "8cc5fcc8",
+      "344682c1",
+      "7ae521bd"
     ],
     "packages/coding-agent/src/modes/components/context-picker.ts": [
       "2746f397",
@@ -280,6 +280,16 @@
       "dc6554de",
       "e1546997",
       "3eb187f7"
+    ],
+    "packages/coding-agent/src/modes/components/namespace-picker.ts": [
+      "35835be5",
+      "70c8f5b0",
+      "0ea6b188",
+      "4cc78d99",
+      "ccff17d6",
+      "8d437ab2",
+      "a8b12098",
+      "df8dd03d"
     ],
     "packages/coding-agent/src/modes/components/oauth-selector.ts": [
       "6cecb20a",
@@ -1175,13 +1185,13 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/context-add-wizard.ts",
-      "line": 168,
+      "line": 171,
       "sink": "selectorCompactRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/context-add-wizard.ts",
-      "line": 188,
+      "line": 191,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },
@@ -1496,6 +1506,24 @@
       "line": 715,
       "sink": "selectorFrame",
       "entry": "models-compact-rows"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/namespace-picker.ts",
+      "line": 44,
+      "sink": "selectorFrame",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/namespace-picker.ts",
+      "line": 51,
+      "sink": "selectorProse",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/namespace-picker.ts",
+      "line": 52,
+      "sink": "selectorCompactRow",
+      "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/oauth-selector.ts",

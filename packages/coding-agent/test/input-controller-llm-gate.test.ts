@@ -7,7 +7,7 @@ import type { InteractiveModeContext } from "../src/modes/types";
 
 registerLocales(locales);
 
-function createContext(opts: { hasProvider: boolean }) {
+function createContext(opts: { hasProvider: boolean; block?: string }) {
 	let editorText = "";
 	const showWarning = vi.fn();
 	const prompt = vi.fn();
@@ -51,6 +51,8 @@ function createContext(opts: { hasProvider: boolean }) {
 		isPythonMode: false,
 		onInputCallback,
 		hasActiveLlmProvider,
+		getModelPromptBlock: () =>
+			opts.block ?? (opts.hasProvider ? undefined : "Connect a model provider with /login, then submit again."),
 		showWarning,
 		handleBashCommand,
 		flushPendingBashComponents: vi.fn(),
@@ -85,6 +87,18 @@ describe("InputController LLM readiness gate", () => {
 		expect(spies.prompt).not.toHaveBeenCalled();
 		// Input is preserved so the user doesn't lose their message.
 		expect(editor.getText()).toBe("hello there");
+	});
+
+	it.each([
+		"Choose a model with /model, then submit again.",
+		"Checking for available models. Submit again when discovery finishes.",
+	])("preserves the draft and shows the model readiness message %s", async block => {
+		const { ctx, editor, spies } = createContext({ hasProvider: true, block });
+		new InputController(ctx).setupEditorSubmitHandler();
+		await editor.onSubmit?.("  first line\nsecond line  ");
+		expect(editor.getText()).toBe("  first line\nsecond line  ");
+		expect(spies.showWarning).toHaveBeenCalledWith(block);
+		expect(spies.onInputCallback).not.toHaveBeenCalled();
 	});
 
 	it("allows original Assistant questions even when no model provider is configured", async () => {

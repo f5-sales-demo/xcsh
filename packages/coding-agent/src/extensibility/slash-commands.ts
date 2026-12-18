@@ -4,6 +4,7 @@ import { slashCommandCapability } from "../capability/slash-command";
 import { appendInlineArgsFallback, templateUsesInlineArgPlaceholders } from "../config/prompt-templates";
 import type { SlashCommand } from "../discovery";
 import { loadCapability } from "../discovery";
+import type { NamespaceController } from "../modes/controllers/namespace-controller";
 import type { TenantSelectionController } from "../modes/controllers/tenant-selection-controller";
 import type { SlashCommandDiscoveryCandidate } from "../modes/slash-command-discovery";
 import {
@@ -108,6 +109,7 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<
 /** Native slash-command candidates for the editor discovery menu. */
 export function getBuiltinSlashCommandDiscoveryCandidates(
 	tenant?: Pick<TenantSelectionController, "available" | "complete">,
+	namespace?: Pick<NamespaceController, "complete">,
 ): SlashCommandDiscoveryCandidate[] {
 	return BUILTIN_SLASH_COMMANDS.map(command => ({
 		...command,
@@ -115,6 +117,10 @@ export function getBuiltinSlashCommandDiscoveryCandidates(
 			isAvailable: () => tenant?.available === true,
 			getArgumentCompletions: (prefix: string, signal?: AbortSignal) => tenant?.complete(prefix, signal) ?? null,
 		}),
+		...(command.name === "namespace" &&
+			namespace && {
+				getArgumentCompletions: (prefix: string, signal?: AbortSignal) => namespace.complete(prefix, signal),
+			}),
 		caseInsensitive: true,
 		requiresExplicitSelection: command.name === "exit" || command.name === "logout",
 		discovery: { behavior: "execution", provenance: "xcsh built-in", scope: "native" },

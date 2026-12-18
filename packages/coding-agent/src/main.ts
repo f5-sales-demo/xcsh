@@ -85,6 +85,7 @@ import {
 	rememberTenantSelection,
 	type TenantContextSelection,
 } from "./services/tenant-session";
+import { createTenantSessionBinding, sameTenantSessionBinding } from "./services/tenant-session-binding";
 import { ContextService } from "./services/xcsh-context";
 import { deriveTenantEnv } from "./services/xcsh-env";
 import type { AgentSession } from "./session/agent-session";
@@ -299,7 +300,6 @@ async function runInteractiveMode(
 				.catch(() => {});
 		}
 	});
-	if (startup.startupContextUnavailable) await mode.openStartupContextPicker();
 	if (switching) {
 		const next = await replacement.promise;
 		mode.stop();
@@ -1291,8 +1291,25 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 		const operatorAgentDir = sessionOptions.agentDir ?? session.settings.getAgentDir();
 		const switchTenant = async (current: AgentSession, selection: TenantContextSelection) => {
 			const service = ContextService.instance;
+			const currentManager = current.sessionManager;
+			const activeBinding = currentManager.tenantWorkspace?.binding;
+			const keepJournal =
+				!selection.sessionFile &&
+				selection.resume !== false &&
+				selection.expectedOrigin &&
+				sameTenantSessionBinding(
+					activeBinding,
+					createTenantSessionBinding(
+						launchProject,
+						selection.target.name,
+						selection.expectedOrigin,
+						selection.scope,
+					),
+				);
+			if (keepJournal) await currentManager.ensureOnDisk();
 			const staged = await prepareTenantSession({
 				...selection,
+				sessionFile: keepJournal ? (currentManager.getSessionFile() ?? undefined) : selection.sessionFile,
 				service,
 				project: launchProject,
 				agentDir: operatorAgentDir,

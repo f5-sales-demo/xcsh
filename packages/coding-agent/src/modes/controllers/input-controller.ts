@@ -8,7 +8,6 @@ import {
 } from "@f5-sales-demo/pi-ai/providers/openai-response-media";
 import { type AutocompleteProvider, ChordDispatcher, type SlashCommand } from "@f5-sales-demo/pi-tui";
 import { inspectionImages } from "@f5-sales-demo/pi-tui/components/image";
-import { t } from "@f5-sales-demo/pi-utils";
 import { settings } from "../../config/settings";
 import { createStreamingAssistantGutter } from "../../modes/components/gutter-block";
 import { createPromptActionAutocompleteProvider } from "../../modes/prompt-action-autocomplete";
@@ -305,6 +304,7 @@ export class InputController {
 			const snapshot = this.ctx.imageDraft
 				? (this.ctx.editor.takeSubmittedSnapshot() ?? this.ctx.editor.getSnapshot())
 				: undefined;
+			const submittedText = text;
 			let prepared: PreparedImageDraft | undefined;
 			let queuedInput: SubmittedUserInput | undefined;
 			let originalDraft: ImageDraftSnapshot | undefined;
@@ -312,7 +312,10 @@ export class InputController {
 				if (snapshot && this.ctx.imageDraft) originalDraft = this.ctx.imageDraft.snapshot(snapshot);
 				text = text.trim();
 				const userTaskText = text;
-				const assistantInput = admitAIAssistantQuestion(userTaskText).kind !== "other";
+				const assistantInput =
+					admitAIAssistantQuestion(userTaskText, {
+						attachments: !!(originalDraft?.attachments.length || this.ctx.pendingImages.length),
+					}).kind !== "other";
 				const media = [...this.#mediaDraft].filter(
 					([label, draft]) => draft.owner === submittedSession && text.includes(label),
 				);
@@ -335,6 +338,13 @@ export class InputController {
 
 				// Continue shortcuts: "." or "c" sends empty message (agent continues, no visible message)
 				if (!originalDraft?.attachments.length && (text === "." || text === "c")) {
+					const block = this.ctx.getModelPromptBlock();
+					if (block) {
+						this.ctx.showWarning(block);
+						if (originalDraft) await this.restoreImageDraft(originalDraft);
+						else this.ctx.editor.setText(submittedText);
+						return;
+					}
 					if (this.ctx.onInputCallback) {
 						if (!originalDraft) this.ctx.editor.setText("");
 						this.ctx.pendingImages = [];
@@ -413,6 +423,13 @@ export class InputController {
 					const args = spaceIndex === -1 ? "" : text.slice(spaceIndex + 1).trim();
 					const skillPath = this.ctx.skillCommands?.get(commandName);
 					if (skillPath) {
+						const block = this.ctx.getModelPromptBlock();
+						if (block) {
+							this.ctx.showWarning(block);
+							if (originalDraft) await this.restoreImageDraft(originalDraft);
+							else this.ctx.editor.setText(submittedText);
+							return;
+						}
 						this.#recordSlashCommand(commandName);
 						this.ctx.editor.addToHistory(text, historyCwd);
 						if (!originalDraft) this.ctx.editor.setText("");
@@ -486,20 +503,17 @@ export class InputController {
 					}
 				}
 
-				// LLM readiness gate: without a configured provider, natural language
-				// cannot be processed. Slash/skill/bash/python commands are handled and
-				// returned above, so only genuine natural language reaches here — block it
-				// with a clear /login prompt and preserve the user's text.
-				if (!this.ctx.hasActiveLlmProvider() && !this.ctx.session.startupModelReady && !assistantInput) {
+				const slashName = slashResult === false && text.startsWith("/") ? text.slice(1).split(/\s+/, 1)[0] : "";
+				const registeredSlash = this.#registeredSlashCommands.has(slashName) ? slashName : undefined;
+				const extensionCommand = slashName && runner?.getCommand?.(slashName);
+				const block = assistantInput || extensionCommand ? undefined : this.ctx.getModelPromptBlock();
+				if (block) {
 					this.ctx.session.endAIAssistantCarryover();
-					this.ctx.showWarning(t("gate.noProviderBlock"));
-					if (prepared) await this.restoreImageDraft(prepared.draft);
-					else this.ctx.editor.setText(text);
+					this.ctx.showWarning(block);
+					if (originalDraft) await this.restoreImageDraft(originalDraft);
+					else this.ctx.editor.setText(submittedText);
 					return;
 				}
-
-				const slashName = slashResult === false && text.startsWith("/") ? text.slice(1).split(" ", 1)[0] : "";
-				const registeredSlash = this.#registeredSlashCommands.has(slashName) ? slashName : undefined;
 
 				// Queue input during compaction
 				if (this.ctx.session.isCompacting) {
@@ -633,9 +647,14 @@ export class InputController {
 	async handleFollowUp(): Promise<void> {
 		if (this.ctx.editor.disableSubmit) return;
 		if (warnRetiredSlashCommand(this.ctx.editor.getText().trim(), this.ctx)) return;
+		if (this.ctx.imageDraft && !this.ctx.session.isStreaming) {
+			this.ctx.editor.submit();
+			return;
+		}
 		const historyCwd = this.ctx.editor.historyScope?.cwd;
-		if (!this.ctx.hasActiveLlmProvider() && !this.ctx.session.startupModelReady) {
-			this.ctx.showWarning(t("gate.noProviderBlock"));
+		const block = this.ctx.getModelPromptBlock();
+		if (block) {
+			this.ctx.showWarning(block);
 			return;
 		}
 		if (!this.ctx.imageDraft) {
@@ -655,17 +674,9 @@ export class InputController {
 			this.ctx.ui.requestRender();
 			return;
 		}
-		if (!this.ctx.session.isStreaming) {
-			this.ctx.editor.submit();
-			return;
-		}
 		const snapshot = this.ctx.editor.getSnapshot();
 		const text = this.ctx.editor.getSubmissionText(snapshot);
 		if (!text && !snapshot.elements.length) return;
-		if (!this.ctx.hasActiveLlmProvider() && !this.ctx.session.startupModelReady) {
-			this.ctx.showWarning(t("gate.noProviderBlock"));
-			return;
-		}
 		if (this.ctx.session.isCompacting) {
 			if (snapshot.elements.length) {
 				this.ctx.showStatus("Retry after compaction to send images");

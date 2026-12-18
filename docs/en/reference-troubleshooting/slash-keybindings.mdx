@@ -20,10 +20,12 @@ Use Up, Down, Ctrl+P, or Ctrl+N to move through the menu. Tab completes the high
 | --- | --- |
 | Models and routing | `/model` |
 | Sessions and history | `/session`, `/resume`, `/tree`, `/branch`, `/fork`, `/compact`, `/export` |
-| F5 Distributed Cloud | `/context`, `/manifest`, `/diff`, `/apply`, `/get`, `/create`, `/delete` |
+| F5 Distributed Cloud | `/context`, `/tenant`, `/namespace`, `/manifest`, `/diff`, `/apply`, `/get`, `/create`, `/delete` |
 | Capabilities | `/tools`, `/agents`, `/plugins`, `/extensions` |
 | Session state | `/settings`, `/hotkeys`, `/memory`, `/usage`, `/plan` |
 
 Open the plugin dashboard with `/plugins`. Use `/plugins list` to see the installed-plugin report and `/plugins marketplace list` to see configured marketplace sources.
 
 Use `/context activate SELECTOR` to select a profile and `/context activate -` to return to the previous one. Use `/context env list`, `/context env set KEY=VALUE`, and `/context env unset KEY` to work with the active profile’s environment.
+
+Run `/namespace` to search and select a namespace. Press Tab after `/namespace ` for live names and the `use`, `list`, `get`, `create`, `update`, and `delete` verbs. See the [contexts and namespaces guide](/xcsh/en/f5-distributed-cloud/contexts-namespaces/) for the command syntax and review behavior.
