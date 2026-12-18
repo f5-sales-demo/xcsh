@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { getBundledModel, type Model } from "@f5-sales-demo/pi-ai";
+import { type AssistantMessage, getBundledModel, type Model } from "@f5-sales-demo/pi-ai";
+import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
 import { Snowflake } from "@f5-sales-demo/pi-utils";
 import { Type } from "@sinclair/typebox";
 import { Settings } from "../src/config/settings";
@@ -184,18 +185,94 @@ describe("progressive context loading", () => {
 			parameters: Type.Object({}),
 			execute: async () => ({ content: [{ type: "text" as const, text: "ok" }] }),
 		};
+		const fallback = { ...tool, name: "host_forecast", label: "Forecast" };
 		try {
 			session.getDiscoverableToolSearchIndex();
-			await session.refreshRpcHostTools([tool]);
+			await session.refreshRpcHostTools([tool, fallback]);
 			expect(session.getActiveToolNames()).not.toContain(tool.name);
 			expect(session.searchDiscoverableTools("RPC weather", 1)[0]?.tool.name).toBe(tool.name);
 			await session.activateDiscoveredTools([tool.name]);
+			expect(session.searchDiscoverableTools("RPC weather", 1)[0]?.tool.name).toBe(fallback.name);
+			expect(session.searchDiscoverableTools("HOST_WEATHER", 12)).toEqual([]);
 			await session.refreshRpcHostTools([{ ...tool, description: "RPC snow forecast" }]);
 			expect(session.getActiveToolNames()).toContain(tool.name);
 			await session.refreshRpcHostTools([]);
 			expect(session.getActiveToolNames()).not.toContain(tool.name);
 			expect(session.getDiscoverableTools().map(t => t.name)).not.toContain(tool.name);
 			expect(session.sessionManager.buildSessionContext().selectedToolNames).not.toContain(tool.name);
+		} finally {
+			await session.dispose();
+		}
+	});
+
+	it("keeps the model's tools after an empty search and supplies the relevant schema on continuation", async () => {
+		const { session } = await create("progressive");
+		try {
+			const queries = [
+				"JSON data filtering jq query tool reshape structured responses artifact",
+				"render mermaid diagram",
+			];
+			const requests: Array<{ names: string[]; result: unknown; schema: unknown }> = [];
+			session.modelRegistry.authStorage.setRuntimeApiKey("openai", "synthetic-key");
+			session.agent.streamFn = (model, context) => {
+				const query = queries[requests.length];
+				const result = context.messages.findLast(message => message.role === "toolResult");
+				const tools = context.tools ?? [];
+				requests.push({
+					names: tools.map(tool => tool.name),
+					result,
+					schema: tools.find(tool => tool.name === "render_mermaid")?.parameters,
+				});
+				const message: AssistantMessage = {
+					role: "assistant",
+					content: query
+						? [
+								{
+									type: "toolCall",
+									id: `discovery-${requests.length}`,
+									name: "search_tool_bm25",
+									toolSearch: true,
+									arguments: { query, limit: 12 },
+								},
+							]
+						: [{ type: "text", text: "Finished" }],
+					stopReason: query ? "toolUse" : "stop",
+					model: model.id,
+					provider: model.provider,
+					api: model.api,
+					timestamp: Date.now(),
+					usage: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						totalTokens: 0,
+						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					},
+				};
+				const stream = new AssistantMessageEventStream();
+				stream.push({ type: "done", reason: query ? "toolUse" : "stop", message });
+				return stream;
+			};
+			await session.prompt("Run the discovery fixture");
+			expect(requests).toHaveLength(3);
+			expect(requests[0]?.names).not.toContain("render_mermaid");
+			expect(requests[1]?.names).toEqual(requests[0]?.names);
+			expect(requests[1]?.result).toMatchObject({ toolName: "search_tool_bm25", tools: [] });
+			expect(requests[2]?.schema).toMatchObject({
+				type: "object",
+				properties: { mermaid: { type: "string" } },
+				required: expect.arrayContaining(["mermaid"]),
+			});
+			expect(requests[2]?.result).toMatchObject({
+				toolName: "search_tool_bm25",
+				tools: expect.arrayContaining([
+					expect.objectContaining({
+						name: "render_mermaid",
+						parameters: session.getToolByName("render_mermaid")?.parameters,
+					}),
+				]),
+			});
 		} finally {
 			await session.dispose();
 		}

@@ -72,6 +72,22 @@ route to count input tokens before generation. [Abliteration API documentation](
 
 Run `xcsh --list-models <PROVIDER>`, then pass one returned name to `--model`. Environment keys and supported subscription sessions authenticate providers; never store tokens in committed settings.
 
+## How do I select the OpenAI family on LiteLLM?
+
+Open `/model` and press Ctrl+F for **OpenAI · LiteLLM**. The preview displays the exact agent-qualified Luna,
+Terra, and Sol routes and their transports. Confirm to use the family in this conversation and save it
+as the default for future conversations. New conversations resolve the newest qualified version in each tier.
+Active conversations retain the routes selected when the family was applied.
+
+The router uses Luna for quick standalone requests, Terra for routine lookups, and Sol for complex
+diagnosis and corrections. It considers recent turns and tool outcomes when choosing a tier. Use
+`/route status`, `/route off`, `/route shadow`, or `/route auto` to inspect or change the family routing mode.
+
+An individual model choice pins the conversation. Saving an individual model as default also replaces
+the saved family. Explicit launch models and model scopes take precedence when starting a conversation.
+If a tier is missing, qualify its exact model with `xcsh models audit --provider litellm --model MODEL_ID`
+and refresh the family preview.
+
 ## How do I select a model in a conversation?
 
 Open `/model`. Tab and Shift+Tab browse providers; typing searches across them. The active conversation model and saved role badges are shown separately. Configured providers remain visible when discovery is empty, unavailable, or requires authentication. Use Ctrl+R to refresh the current provider or Ctrl+L to open login.

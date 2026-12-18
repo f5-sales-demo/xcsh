@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { Type } from "@sinclair/typebox";
 import { Settings } from "../../src/config/settings";
 import {
 	buildDiscoverableToolSearchIndex,
@@ -45,6 +46,10 @@ function createSession(
 		getDiscoverableTools: () => tools,
 		getDiscoverableToolSearchIndex: () => buildDiscoverableToolSearchIndex(tools),
 		getActiveTools: () => [...selected],
+		getToolDefinition: name => {
+			const tool = tools.find(tool => tool.name === name);
+			return tool && { ...tool, parameters: Type.Object({}), execute: async () => ({ content: [] }) };
+		},
 		activateDiscoveredTools: async names => {
 			for (const name of names) {
 				if (!selected.includes(name)) selected.push(name);
@@ -56,37 +61,93 @@ function createSession(
 }
 
 describe("generic progressive tool discovery", () => {
-	it("prioritizes an exact registered name over repetitions in another tool description", async () => {
+	it("selects only an exact registered name and skips it after activation", async () => {
 		const tools: DiscoverableTool[] = [
 			{ name: "sf_query", label: "Salesforce query", description: "query ".repeat(2000), schemaKeys: ["query"] },
 			{ name: "sf_help", label: "Salesforce help", description: "sf_query ".repeat(100), schemaKeys: ["command"] },
 		];
 		const index = buildDiscoverableToolSearchIndex(tools);
-		expect(searchDiscoverableTools(index, "sf_query", 1)[0]?.tool.name).toBe("sf_query");
-		expect(searchDiscoverableTools(index, " SF_QUERY ", 1)[0]?.tool.name).toBe("sf_query");
-		const result = await new SearchToolBm25Tool(createSession(tools)).execute("named", {
-			query: "sf_query",
-			limit: 1,
-		});
+		expect(searchDiscoverableTools(index, " SF_QUERY ", 12).map(match => match.tool.name)).toEqual(["sf_query"]);
+		const tool = new SearchToolBm25Tool(createSession(tools));
+		const result = await tool.execute("named", { query: "sf_query", limit: 12 });
 		expect(result.details?.activated_tools).toEqual(["sf_query"]);
+		const repeated = await tool.execute("repeated", { query: "SF_QUERY", limit: 12 });
+		expect(repeated.details?.tools).toEqual([]);
+		expect(repeated.details?.activated_tools).toEqual([]);
+		expect(repeated.details?.active_selected_tools).toEqual(["sf_query"]);
+		expect(repeated.tools).toEqual([]);
+	});
+
+	it("does not substitute another tool for an ineligible registered name or a Blindfold alias", () => {
+		const index = buildDiscoverableToolSearchIndex([
+			{ name: "sf_help", label: "Query help", description: "Use sf_query or protected PEM", schemaKeys: [] },
+		]);
+		expect(searchDiscoverableTools(index, "sf_query", 12, [], name => name === "sf_query")).toEqual([]);
+		expect(searchDiscoverableTools(index, "protected PEM", 12)).toEqual([]);
 	});
 
 	it("returns trusted activated schemas for client-executed tool search", async () => {
 		const session = createSession();
-		session.getToolDefinition = name =>
-			({ name, description: "Synthetic trusted tool", parameters: { type: "object", properties: {} } }) as any;
 		const result = await new SearchToolBm25Tool(session).execute("search", { query: "github issue", limit: 1 });
 		expect(result.tools).toMatchObject([
 			{ name: "github_create_issue", parameters: { type: "object", properties: {} } },
 		]);
 	});
-	it("builds deterministic BM25 metadata without source-specific fields", () => {
+	it("ignores duplicate terms and filler words in eligibility and scoring", () => {
 		const index = buildDiscoverableToolSearchIndex(discoverableTools);
-		expect(searchDiscoverableTools(index, "github issue", 2).map(result => result.tool.name)).toEqual([
-			"github_create_issue",
-			"github_list_pull_requests",
-		]);
+		const matches = searchDiscoverableTools(index, "github issue", 12);
+		expect(matches.map(result => result.tool.name)).toEqual(["github_create_issue"]);
+		expect(searchDiscoverableTools(index, "Which tool can you use to please github github issue issue", 12)).toEqual(
+			matches,
+		);
+		expect(searchDiscoverableTools(index, "what tools can you use", 12)).toEqual([]);
 		expect(Object.keys(discoverableTools[0]!).sort()).toEqual(["description", "label", "name", "schemaKeys"]);
+	});
+
+	it("requires metadata coverage and a name, label, or adjacent description match", () => {
+		const index = buildDiscoverableToolSearchIndex([
+			{
+				name: "schema_only",
+				label: "Schema",
+				description: "Unrelated",
+				schemaKeys: ["render", "mermaid", "diagram"],
+			},
+			{
+				name: "scattered",
+				label: "Scattered",
+				description: "Render the Mermaid source as a diagram",
+				schemaKeys: [],
+			},
+			{ name: "diagram", label: "Diagram", description: "Sketch", schemaKeys: ["render", "mermaid"] },
+			{ name: "format_graph", label: "Format graph", description: "Format a Mermaid diagram", schemaKeys: [] },
+			{
+				name: "render_mermaid",
+				label: "RenderMermaid",
+				description: "Convert Mermaid source to an ASCII diagram",
+				schemaKeys: [],
+			},
+		]);
+		expect(searchDiscoverableTools(index, "render mermaid diagram", 12).map(match => match.tool.name)).toEqual([
+			"render_mermaid",
+			"format_graph",
+		]);
+	});
+
+	it("ranks by coverage, name and label coverage, BM25, and canonical name in order", () => {
+		const index = buildDiscoverableToolSearchIndex([
+			{ name: "fewer", label: "Render Mermaid", description: "", schemaKeys: ["diagram"] },
+			{ name: "description", label: "Description", description: "Render Mermaid diagram", schemaKeys: [] },
+			{ name: "z_named", label: "Render Mermaid", description: "Diagram", schemaKeys: [] },
+			{ name: "a_named", label: "Render Mermaid", description: "Diagram", schemaKeys: [] },
+			{ name: "schema_bonus", label: "Render Mermaid", description: "Diagram", schemaKeys: ["diagram"] },
+		]);
+		expect(searchDiscoverableTools(index, "render mermaid diagram", 12).map(match => match.tool.name)).toEqual([
+			"schema_bonus",
+			"a_named",
+			"z_named",
+			"description",
+			"fewer",
+		]);
 	});
 
 	it("advertises only generic deferred tool metadata", () => {
@@ -132,5 +193,33 @@ describe("generic progressive tool discovery", () => {
 		const missing = await tool.execute("missing", { query: "quantumflux" });
 		expect(missing.details?.tools).toEqual([]);
 		expect(missing.isWarning).toBe(true);
+	});
+
+	it("leaves active tools in place and adds no schemas for weak matches at limit 12", async () => {
+		const session = createSession([
+			...discoverableTools,
+			{
+				name: "reshape_data",
+				label: "Reshape data",
+				description: "Reshape structured responses",
+				schemaKeys: ["json", "filtering", "jq", "query", "artifact"],
+			},
+		]);
+		await session.activateDiscoveredTools!(["github_create_issue"]);
+		const result = await new SearchToolBm25Tool(session).execute("weak", {
+			query: "JSON data filtering jq query tool reshape structured responses artifact",
+			limit: 12,
+		});
+		expect(result.details).toMatchObject({
+			activated_tools: [],
+			active_selected_tools: ["github_create_issue"],
+			tools: [],
+		});
+		expect(result.tools).toEqual([]);
+		expect(result.content[0]).toMatchObject({
+			type: "text",
+			text: expect.stringContaining("retry with a more specific capability or tool name"),
+		});
+		expect(result.isWarning).toBe(true);
 	});
 });

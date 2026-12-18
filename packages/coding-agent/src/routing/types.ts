@@ -1,3 +1,5 @@
+import type { RoutingState } from "./state-machine";
+
 export type RoutingTier = "utility" | "balanced" | "frontier";
 export type RoutingMode = "off" | "shadow" | "auto";
 export type RoutingDecisionSource = "rules" | "classifier" | "hybrid";
@@ -17,6 +19,7 @@ export type RoutingReasonCode =
 	| "context_high_watermark"
 	| "ambiguous_intent"
 	| "simple_operation"
+	| "dependent_follow_up"
 	| "classifier_ambiguous_resolved"
 	| "classifier_fallback_timeout"
 	| "classifier_fallback_error"
@@ -82,6 +85,7 @@ export interface RoutingPoolConfig {
 }
 
 export interface RoutingDecision {
+	nextState?: RoutingState;
 	epochId: string;
 	mode: RoutingMode;
 	poolId?: string;
