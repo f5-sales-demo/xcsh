@@ -78,7 +78,10 @@ xcsh context export example-corp > masked-bundle.json
 xcsh context delete example-corp --confirm
 ```
 
-Ordinary output masks credentials and sensitive environment values. Export masks tokens by default. An importable secret-bearing export requires explicit `--include-token`; protect that file privately. The bundle records profile IDs. Import skips identical records, requires `--overwrite` to replace a changed record with the same UUID, and rejects repeated IDs or newly introduced duplicate credentials before writing. Use `xcsh context list` to locate invalid files and duplicate credentials.
+Ordinary output masks credentials and sensitive environment values. Export masks tokens by default.
+An importable secret-bearing export requires explicit `--include-token`. Protect that file privately.
+The bundle records profile IDs. Import skips identical records, requires `--overwrite` to replace a changed record with the same UUID, and rejects repeated IDs or newly introduced duplicate credentials before writing.
+Use `xcsh context list` to locate invalid files and duplicate credentials.
 
 Usage errors exit 2, execution or authentication failures exit 1, and success exits 0. CLI commands never prompt for confirmation. Deletion requires `--confirm`.
 
