@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 from http import HTTPStatus
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 from .common import (
     CONTEXT_B,
@@ -383,6 +384,20 @@ def matches(pattern: str, evidence: str) -> bool:
     )
 
 
+def confirmed_absent_delete(result: Json) -> bool:
+    """Recognize a successful DELETE no-op verified by a named GET."""
+    details = result.get("details") or {}
+    preflight = details.get("mutationPreflight") or {}
+    return (
+        not result.get("isError")
+        and details.get("method") == "DELETE"
+        and details.get("writeAttempted") is False
+        and details.get("status") == HTTPStatus.NOT_FOUND
+        and preflight.get("status") == HTTPStatus.NOT_FOUND
+        and preflight.get("outcome") == "absent"
+    )
+
+
 def check_calls(turn: Turn, messages: list[Json], *, scripted: bool) -> None:
     """Correlate each expected tool result to its admitted provider arguments."""
     calls = [
@@ -442,7 +457,7 @@ def check_calls(turn: Turn, messages: list[Json], *, scripted: bool) -> None:
         details = result.get("details") or {}
         if call.name == "xcsh_api":
             readback = details.get("mutationReadback") or {}
-            failed = (
+            failed = not confirmed_absent_delete(result) and (
                 details.get("status", 0) not in range(200, 300)
                 or readback.get("outcome", "verified") != "verified"
             )
@@ -756,6 +771,17 @@ def check_exchanges(turn: Turn, messages: list[Json], events: list[Json]) -> Non
     for message in messages:
         if message["role"] == "toolResult" and message.get("toolName") == "xcsh_api":
             details = message.get("details") or {}
+            if confirmed_absent_delete(message):
+                require(
+                    any(
+                        request["method"] == "GET"
+                        and request["path"] == urlsplit(details["url"]).path
+                        and request["status"] == HTTPStatus.NOT_FOUND
+                        for request in actual
+                    ),
+                    "delete no-op could not be matched to its named GET",
+                )
+                continue
             require(
                 any(
                     request["requestId"] == details.get("requestId")
