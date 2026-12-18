@@ -16,6 +16,7 @@ import { summarizeTlsAudit } from "../src/services/tls-audit-summary";
 import {
 	clarifyTlsAuditTarget,
 	identifiesDirectTlsOrigin,
+	otherTlsAuthority,
 	resumesTlsListenerSelection,
 	tlsListenerSelectionQuestion,
 } from "../src/services/tls-audit-target";
@@ -720,6 +721,34 @@ describe("human TLS target binding", () => {
 				endpoint: parseAuditEndpoint("https://first.example.test"),
 			}),
 		).toContain("Which HTTPS URL");
+	});
+
+	test("binds the other member of an explicit listener pair after one was selected", () => {
+		const manager = SessionManager.inMemory();
+		record(manager, "Compare https://first.example.test and https://other.example.test.");
+		record(manager, "Check https://first.example.test.");
+		manager.appendMessage({
+			role: "toolResult",
+			toolCallId: "audit",
+			toolName: "tls_audit",
+			content: [],
+			isError: false,
+			timestamp: 0,
+			details: {
+				schemaVersion: 1,
+				live: [{ scope: "Client to listener", target: "first.example.test" }],
+			},
+		});
+		const question = "I meant the other one.";
+		expect(otherTlsAuthority(question, manager.getBranch())).toBe("other.example.test");
+		expect(
+			clarifyTlsAuditTarget(question, manager.getBranch(), { endpoint: parseAuditEndpoint("other.example.test") }),
+		).toBeUndefined();
+		expect(
+			clarifyTlsAuditTarget(question, manager.getBranch(), { endpoint: parseAuditEndpoint("first.example.test") }),
+		).toContain("Which HTTPS URL");
+		manager.appendContextChange("switched", "example-tenant", "different");
+		expect(otherTlsAuthority(question, manager.getBranch())).toBeUndefined();
 	});
 
 	test("uses a single user-named load balancer from the active branch until its XC context changes", () => {

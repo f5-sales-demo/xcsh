@@ -28,6 +28,7 @@ import {
 	inventoryContextQuestion,
 	inventoryScopeQuestion,
 	inventoryTlsIntent,
+	otherTlsAuthority,
 	previousTlsInventory,
 	priorTlsTarget,
 	resumesTlsListenerSelection,
@@ -584,14 +585,16 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 				? { path: args.routePath, verify: !!args.verifyUpstream }
 				: undefined;
 		// Some providers fill omitted optional string arguments with an empty string.
-		const explicit = question && explicitTlsAuthority(question);
+		const correction = question && otherTlsAuthority(question, branch);
+		const explicit = correction || (question && explicitTlsAuthority(question));
+		const originValue = correction ? undefined : args.originEndpoint?.trim();
 		const endpointValue =
-			explicit && explicit !== args.loadBalancer && !args.originEndpoint
-				? explicit
-				: args.endpoint?.trim() || previousTarget.endpoint?.authority;
-		const originValue = args.originEndpoint?.trim();
-		const requestedLoadBalancer =
-			args.loadBalancer?.trim() || (!explicit && !endpointValue ? previousTarget.loadBalancer : undefined);
+			explicit && (correction || explicit !== args.loadBalancer) && !originValue
+				? `https://${explicit}`
+				: args.endpoint?.trim() || (previousTarget.endpoint && `https://${previousTarget.endpoint.authority}`);
+		const requestedLoadBalancer = correction
+			? undefined
+			: args.loadBalancer?.trim() || (!explicit && !endpointValue ? previousTarget.loadBalancer : undefined);
 		const suppliedEndpoint = endpointValue ? parseAuditEndpoint(endpointValue) : undefined;
 		if (originValue && !/^https:\/\//i.test(originValue)) throw new Error("Supply an explicit HTTPS origin URL.");
 		const originFromListener =

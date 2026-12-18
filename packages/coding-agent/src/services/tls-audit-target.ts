@@ -125,6 +125,7 @@ export function requestsTlsAudit(question: string, branch: readonly SessionEntry
 		return false;
 	if (inventoryTlsIntent(question, !!previousTlsInventory(branch))) return true;
 	const prior = precedingTlsAudit(branch, undefined, true);
+	if (prior && requestsOtherTlsListener(question)) return true;
 	const authorities = endpointsIn(question);
 	if (
 		prior &&
@@ -204,6 +205,29 @@ export function explicitTlsAuthority(question: string): string | undefined {
 	if (authorities.size === 1) return [...authorities][0];
 }
 
+function requestsOtherTlsListener(question: string): boolean {
+	return /^(?:actually[, ]+)?(?:i meant|use|check|test) (?:the )?other (?:one|listener|hostname)[.!? ]*$/i.test(
+		question,
+	);
+}
+
+/** An explicit correction can choose the other member of a human-authored HTTPS pair. */
+export function otherTlsAuthority(question: string, branch: readonly SessionEntry[]): string | undefined {
+	if (!requestsOtherTlsListener(question)) return;
+	const recent = precedingTlsAudit(branch, question)?.live.filter(row => row.scope === "Client to listener");
+	if (recent?.length !== 1) return;
+	const selected = recent[0]!.target;
+	for (const entry of [...branch].reverse()) {
+		if (entry.type === "context_change") return;
+		const text = userText(entry);
+		if (!text) continue;
+		const candidates = endpointsIn(text);
+		if (candidates.size <= 1) continue;
+		if (candidates.size === 2 && candidates.delete(selected)) return [...candidates][0];
+		return;
+	}
+}
+
 export function tlsConfigurationOnly(question: string): boolean {
 	return (
 		/\b(?:configuration only|configured only|configured to use|in (?:its|the) configuration|without (?:a |any )?(?:live|network|probing)|no (?:live|network) (?:requests|checks|probes)|configured (?:tls|policy|options|settings)|(?:configuration|policy) predict)\b/i.test(
@@ -226,7 +250,7 @@ export function priorTlsTarget(question: string, branch: readonly SessionEntry[]
 	const [namespace, loadBalancer] = target?.length === 2 ? target : [];
 	const live = prior.live.filter(row => row.scope === "Client to listener");
 	if (live.length === 1 && !tlsConfigurationOnly(question) && !tlsRouteIntent(question, branch))
-		return { endpoint: parseAuditEndpoint(live[0]!.target) };
+		return { endpoint: parseAuditEndpoint(`https://${live[0]!.target}`) };
 	return loadBalancer ? { loadBalancer, namespace } : {};
 }
 
@@ -349,6 +373,10 @@ export function clarifyTlsAuditTarget(
 	{ endpoint, origin, loadBalancer, namespace, activeNamespace }: RequestedTargets,
 ): string | undefined {
 	const current = endpointsIn(question);
+	if (requestsOtherTlsListener(question))
+		return endpoint && !loadBalancer && !origin && endpoint.authority === otherTlsAuthority(question, branch)
+			? undefined
+			: chooseTarget;
 	if (
 		!current.size &&
 		!loadBalancer &&
