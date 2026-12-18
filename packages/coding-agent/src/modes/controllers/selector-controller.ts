@@ -36,6 +36,7 @@ import {
 	theme,
 } from "../../modes/theme/theme";
 import type { InteractiveModeContext } from "../../modes/types";
+import { discoverLiteLLMOpenAIModels, LITELLM_OPENAI_FAMILY_LABEL } from "../../routing/litellm-openai-family";
 import { type SessionInfo, SessionManager } from "../../session/session-manager";
 import { FileSessionStorage } from "../../session/session-storage";
 import { setPreferredImageProvider } from "../../tools";
@@ -884,6 +885,34 @@ export class SelectorController {
 				{
 					...options,
 					currentThinkingLevel: session.thinkingLevel,
+					familyPicker:
+						!options?.temporaryOnly && !session.scopedModels.length
+							? {
+									prepare: () => discoverLiteLLMOpenAIModels(session.modelRegistry, sessionId),
+									apply: async models => {
+										const result = await session.scheduleModelSelection(
+											async () => {
+												if (!isSelectedSession())
+													throw new Error("The conversation changed. Reopen the model picker.");
+												await session.applyLiteLLMOpenAIFamily(models, true);
+												if (!isSelectedSession()) return;
+												this.ctx.statusLine.invalidate();
+												this.ctx.updateEditorBorderColor();
+												this.ctx.showStatus(`${LITELLM_OPENAI_FAMILY_LABEL} applied and saved as default.`);
+											},
+											error => {
+												if (isSelectedSession())
+													this.ctx.showError(error instanceof Error ? error.message : String(error));
+											},
+										);
+										if (result === "pending")
+											this.ctx.showStatus(`${LITELLM_OPENAI_FAMILY_LABEL} will apply after this turn.`);
+										selector.dispose();
+										done();
+										this.ctx.ui.requestRender();
+									},
+								}
+							: undefined,
 					onLogin: () => {
 						const context = selector.getNavigationContext();
 						selector.dispose();

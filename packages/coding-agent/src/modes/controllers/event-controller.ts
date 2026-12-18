@@ -20,6 +20,7 @@ import { TtsrNotificationComponent } from "../../modes/components/ttsr-notificat
 import { getSymbolTheme, theme } from "../../modes/theme/theme";
 import type { InteractiveModeContext, TodoPhase } from "../../modes/types";
 import { ReadGroupOutcomeAggregator } from "../../modes/utils/read-group-outcome-aggregator";
+import { recordRoutingBenchmarkUi } from "../../routing/benchmark-trace";
 import type { AgentSessionEvent } from "../../session/agent-session";
 import { calculatePromptTokens } from "../../session/compaction/compaction";
 import { unseenAnswerRecap } from "../../shared-interactions/answer-recap";
@@ -171,6 +172,7 @@ export class EventController {
 			await this.ctx.init();
 		}
 
+		recordRoutingBenchmarkUi(event, this.ctx.session.thinkingLevel);
 		this.ctx.statusLine.invalidate();
 		this.ctx.updateEditorTopBorder();
 
