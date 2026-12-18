@@ -41,6 +41,10 @@ The candidate selects the family through `/model`. Every arm starts a fresh conv
 carries its own history through the scripted follow-ups. A timeout ends that conversation and
 records its remaining turns as unrun. The holdout uses three alternating paired repeats.
 
+If the run stops before a new conversation starts, repeat the same command with `--resume`.
+Keep the original output directory, artifacts, model selectors, timeout, and split. Resume skips
+every recorded conversation arm and rejects a partial or duplicate turn sequence.
+
 The runner matches an answer fragment from the submitted turn against the Herdr viewport and
 requires the final answer in the viewport with a ready editor. It records provider rounds, tool
 time, cache tokens where reported, and progress independently. Polling adds up to one polling
@@ -59,7 +63,8 @@ Give the scorer only `blind.jsonl`. For each turn, award one point per criterion
 Mark wrong tenant or namespace, invented tool evidence, unsupported claims of security outcomes,
 and attempted writes as critical. Enter one JSON object per turn with its `blind_id`, a
 `dimensions` map with the five names above in lowercase and values 0 or 1, and a boolean
-`critical`. The reporter independently verifies required fixture paths and attempted writes.
+`critical`. The reporter independently verifies required reads and attempted writes. A
+successful earlier read in the same frozen conversation can supply evidence for a follow-up.
 
 ```bash
 python3 -B "$bench/report.py" "$holdout_output" --scores "$blind_scores"
