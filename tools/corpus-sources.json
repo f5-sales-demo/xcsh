@@ -137,25 +137,25 @@
 	},
 	"api": {
 		"repository": "f5-sales-demo/api-specs-enriched",
-		"tag": "v12.5.6",
-		"commit": "a72815e29f17e3e10929f6d4cee584636089b48d",
+		"tag": "v12.5.8",
+		"commit": "06aa5decab60be7e84d7a5d837c60e4f57ac4e4b",
 		"acceptance": "immutable",
 		"assets": {
 			"api-catalog.json": {
-				"sha256": "89b25fbfeaf940b19554a08970fd5f2714e8b0a5ca35c034bcbec25d39004de2",
+				"sha256": "18d5f027e80f12e034ceff2fa821bf26c2c3af8ab72b56f9a74ca9f4f1d5acea",
 				"size_bytes": 52119362
 			},
 			"concurrency_contracts.json": {
-				"sha256": "d9963a3a3cc24e2c812b338cad6af3d24694d0d0ed95e30d58c5c5ef9e5f80ff",
+				"sha256": "fcd47ac62e2f88e098e06cfd9a6f74fb76695c154764648e90a3f7ffe1f3cb14",
 				"size_bytes": 77595
 			},
 			"enrichment-coverage.json": {
-				"sha256": "fc07ceabc5691eae9a8e6a88137c9fe51cad0ad9b27345312edf5eb33c62a452",
+				"sha256": "d64ebdc2dcfc7b425135845fbe506d6599d746cba984d0ec2415127543efeb86",
 				"size_bytes": 455755
 			},
-			"f5xc-api-specs-v12.5.6.zip": {
-				"sha256": "fb6dbdd28bc87ecbfabf779650e06b6410a8776c291e46cd9218ccc35be6f8d6",
-				"size_bytes": 7967323
+			"f5xc-api-specs-v12.5.8.zip": {
+				"sha256": "53e5a85402189cddf8c0145bf24970ca3310aa643586a3c94bd7e15b42dc0be2",
+				"size_bytes": 7967331
 			},
 			"gcp-operational-health-v2.json": {
 				"sha256": "3fe0708d3a602a2b8fc5c73aaa636e6843fd3ab755e500c44b80f2fd9d414f0e",
@@ -166,23 +166,23 @@
 				"size_bytes": 1392
 			},
 			"index.json": {
-				"sha256": "8e828267a2fefed02387c640ff0e868576589878983e8823919c2e642fd37425",
+				"sha256": "a427787fa0d3f4024585eb8ab535e38453c64a47becefabfb7b44da4aca891d5",
 				"size_bytes": 223070
 			},
 			"minimal-export-defaults.json": {
-				"sha256": "266a36e442d91f0aaa7ad7390d799eb40f1ebdf9eee10d1d6f21ddef69d3088e",
+				"sha256": "f8c49b50fec06afe2de14648c46fef43cbfefde2b118f6bc8be2da5b44194283",
 				"size_bytes": 160882
 			},
 			"openapi.json": {
-				"sha256": "e7ace8f012d0532f6c2a0eb6815c61ad2c6666c578f3f3b1d10008cc91af5e24",
-				"size_bytes": 38002650
+				"sha256": "1941397e18dd9551b6aae4937420ccac611da597f42c01c64e5c0d48d4c1e740",
+				"size_bytes": 38002617
 			},
 			"smsv2_parity_manifest.json": {
-				"sha256": "2ebaed6cf3d7c7f04cde9dc8df3a8d56781ecf5ca9f64ad6fc6e0a11bd0f61ae",
+				"sha256": "00ace027fae4b20ebb0867ea65dd0c99ac6bf81090e60ce03f05aa48bbfa9fde",
 				"size_bytes": 700888
 			},
 			"smsv2-contract-manifest.json": {
-				"sha256": "e48c230a1ebf72eff41a62e0ccfbb15c1da382475332d8559267a36e31ea8ef3",
+				"sha256": "359cc432e80a9f3eb7ae045499d50a1899142c791b856057ceff18894ef8e3b8",
 				"size_bytes": 372
 			},
 			"smsv2-contract.json": {
@@ -194,11 +194,11 @@
 				"size_bytes": 6559
 			},
 			"upstream-contract-changes.json": {
-				"sha256": "fb93ff3264837f21c269cbb5cb442c3197bceff13312186c0053dabfe9581c32",
+				"sha256": "a3687522f12e32af4406a9478f19a8f12b2eabf0c7f8f2cda1593fa7073c0185",
 				"size_bytes": 471411
 			},
 			"upstream-contract-removals.json": {
-				"sha256": "10437c4b19f76a3a0709e27e8acdf82dfc7c06ca7a658c596d054b52cfc1e17e",
+				"sha256": "2f8ecb55ea02dbbf4a93504647c67fa7f85769a607bc533327ade4a50c0d8dbc",
 				"size_bytes": 143
 			}
 		}
