@@ -70,20 +70,21 @@ pub struct TlsAuditRequest {
 
 impl TlsAuditRequest {
 	fn valid(&self) -> bool {
-		self.path.starts_with('/')
+		let valid_path = self.path.starts_with('/')
 			&& !self.path.starts_with("//")
 			&& self.path.len() <= 256
 			&& self.path.bytes().all(|byte| {
 				byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'_' | b'.' | b'-' | b'~')
-			})
-			&& self.id.len() == 36
+			});
+		let valid_id = self.id.len() == 36
 			&& self.id.bytes().enumerate().all(|(index, byte)| {
 				if matches!(index, 8 | 13 | 18 | 23) {
 					byte == b'-'
 				} else {
 					byte.is_ascii_hexdigit()
 				}
-			})
+			});
+		valid_path && valid_id
 	}
 }
 
