@@ -30,7 +30,11 @@ afterEach(() => {
 	ContextService._resetForTest();
 });
 
-function fixture(response: FetchFn, closeUnresolved = false) {
+function fixture(
+	response: FetchFn,
+	closeUnresolved = false,
+	options: { initial?: string; afterCreate?: string[]; beforeConfirm?: () => void } = {},
+) {
 	const client = new XCSHApiClient({
 		apiUrl: binding.origin,
 		apiToken: "fixture",
@@ -38,7 +42,7 @@ function fixture(response: FetchFn, closeUnresolved = false) {
 	});
 	const service = ContextService.init("/unused");
 	let generation = 1;
-	let active = "default";
+	let active = options.initial ?? "default";
 	spyOn(service, "getStatus").mockImplementation(() => ({
 		activeContextBinding: binding,
 		activationGeneration: generation,
@@ -68,12 +72,16 @@ function fixture(response: FetchFn, closeUnresolved = false) {
 		) {
 			return new Promise(resolve => {
 				const component = factory({ terminal: { rows: 30 }, requestRender() {} }, undefined, undefined, resolve);
-				reviewFrames.push(
-					component
-						.render(100)
-						.map((line: string) => Bun.stripANSI(line))
-						.join("\n"),
-				);
+				const frame = component
+					.render(100)
+					.map(line => Bun.stripANSI(line))
+					.join("\n");
+				reviewFrames.push(frame);
+				if (frame.includes("Keep current namespace") && options.afterCreate) {
+					for (const key of options.afterCreate) component.handleInput?.(key);
+					return;
+				}
+				options.beforeConfirm?.();
 				component.handleInput?.("\x1b[B");
 				component.handleInput?.("\r");
 				if (closeUnresolved) {
@@ -84,7 +92,11 @@ function fixture(response: FetchFn, closeUnresolved = false) {
 								.render(100)
 								.map(line => Bun.stripANSI(line))
 								.join("\n");
-							if (view.includes("Close unresolved result") || view.includes("proposal changed")) {
+							if (
+								view.includes("Close unresolved result") ||
+								view.includes("proposal changed") ||
+								view.includes("The active tenant or session changed.")
+							) {
 								reviewFrames.push(view);
 								component.handleInput?.("\x1b");
 								return;
@@ -197,6 +209,60 @@ describe("namespace commands and inventory", () => {
 });
 
 describe("reviewed namespace changes", () => {
+	it.each(
+		["default", "missing", "existing"].flatMap(initial =>
+			[
+				{ choice: "keep", keys: ["\r"] },
+				{ choice: "escape", keys: ["\x1b"] },
+				{ choice: "use", keys: ["\x1b[B", "\r"] },
+			].map(choice => ({ initial, ...choice })),
+		),
+	)("offers $choice after verified creation from $initial", async ({ initial, choice, keys }) => {
+		let created = false;
+		let writes = 0;
+		const h = fixture(
+			async (input, init) => {
+				if (init?.method === "POST") {
+					created = true;
+					writes++;
+					return Response.json({});
+				}
+				if (String(input).endsWith("/namespaces")) {
+					return Response.json({
+						items: ["default", "existing", ...(created ? ["app"] : [])].map(name => ({
+							name,
+							tenant: "demo-id",
+						})),
+					});
+				}
+				return created ? Response.json(object("app", "")) : new Response(null, { status: 404 });
+			},
+			false,
+			{ initial, afterCreate: keys },
+		);
+		await h.controller.handle("create app");
+		expect(writes).toBe(1);
+		expect(h.reviewFrames.at(-1)).toContain("Keep current namespace");
+		expect(h.reviewFrames.at(-1)).toContain("Use namespace");
+		expect((await h.controller.complete("use a"))?.map(item => item.value)).toEqual(["use app"]);
+		expect(h.journal).toHaveBeenCalledTimes(choice === "use" ? 1 : 0);
+		expect(h.controller.guidance).toBe(choice === "use" || initial === "existing" ? undefined : "select");
+	});
+
+	it("rejects confirmation after the tenant changes while review is open", async () => {
+		const reads = mock(async (input, init?: RequestInit) => {
+			expect(init?.method).toBe("GET");
+			return String(input).endsWith("/namespaces")
+				? Response.json({ items: [{ name: "app", tenant: "demo-id" }] })
+				: Response.json(object("app", "Original"));
+		});
+		const h = fixture(reads, true, { beforeConfirm: () => h.switchTenant() });
+		await h.controller.handle("delete app");
+		expect(reads).toHaveBeenCalledTimes(2);
+		expect(h.reviewFrames.at(-1)).toContain("The active tenant or session changed.");
+		expect(h.journal).not.toHaveBeenCalled();
+	});
+
 	it("creates, selects, replaces, and cascade-deletes, with a verified default fallback", async () => {
 		let current: ReturnType<typeof object> | undefined;
 		let deleteReadsUntilAbsent: number | undefined;
@@ -240,7 +306,7 @@ describe("reviewed namespace changes", () => {
 		expect(h.reviewFrames.join("\n")).toContain("Cascade deletion permanently removes");
 		expect(h.selected).toHaveBeenLastCalledWith("default");
 		expect(h.journal).toHaveBeenCalledTimes(2);
-		expect(h.status).toHaveBeenCalledWith(expect.stringContaining("Run /namespace to choose a replacement"), {
+		expect(h.status).toHaveBeenLastCalledWith(expect.stringContaining("Run /namespace to choose a replacement"), {
 			dim: false,
 		});
 		await h.controller.handle("delete system");
