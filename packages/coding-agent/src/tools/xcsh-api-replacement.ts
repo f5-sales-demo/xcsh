@@ -13,6 +13,7 @@ import {
 	valueAt,
 } from "../internal-urls/immutable-selection";
 import type { XcshApiToolDetails } from "./xcsh-api";
+import { configurationMismatch } from "./xcsh-api-readback";
 
 type ObjectValue = Record<string, unknown>;
 interface Stage {
@@ -109,17 +110,6 @@ function maskSensitiveDiagnostic(raw: string, payload: unknown): string {
 		/-----BEGIN (?:RSA |EC |ENCRYPTED )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |ENCRYPTED )?PRIVATE KEY-----/g,
 		"[MASKED PRIVATE KEY]",
 	);
-}
-function containsConfig(actual: unknown, expected: unknown): boolean {
-	if (expected === null || typeof expected !== "object") return isDeepStrictEqual(actual, expected);
-	if (Array.isArray(expected))
-		return (
-			Array.isArray(actual) &&
-			actual.length === expected.length &&
-			expected.every((value, index) => containsConfig(actual[index], value))
-		);
-	if (!actual || typeof actual !== "object" || Array.isArray(actual)) return false;
-	return Object.entries(expected).every(([key, value]) => containsConfig((actual as ObjectValue)[key], value));
 }
 async function writePrivate(file: string, value: unknown) {
 	const temporary = `${file}.${randomUUID()}.tmp`;
@@ -429,7 +419,7 @@ export async function checkImmutableMutation(
 				const writable = objectValue(
 					createBody(observed.object.create_form ?? observed.object, contract.createSchema, contract.spec),
 				);
-				if (!containsConfig(writable, projected))
+				if (configurationMismatch(writable, projected))
 					throw new ReplacementError(
 						"replacement_configuration_mismatch",
 						"The new object's configuration does not match the requested create body; continue diagnosis without deleting it",

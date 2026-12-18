@@ -416,11 +416,9 @@ Set a session-wide default with `set_presentation_profile`.
 
   **CLI portability:** Prefer broadly supported flags and output fields. Before using version-specific diagnostics, inspect the installed tool version or help. If an optional diagnostic field is unsupported (for example cURL 8.7.1 does not provide ssl_cipher), retry without that field while preserving and reporting the underlying command result. Do not add command interception layers or tool-specific compatibility shims.
 
-  After an `xcsh_api` mutation returns a 200 or 201 response, report the result immediately.
-  Do not issue a follow-up GET to verify — the response body is the verification.
-  Only issue a GET if the user explicitly asks to read current state, or if the
-  initial call returned a non-2xx status.
-  For xcsh_api mutations, the 200 response satisfies the "verify the effect" requirement — do not GET the resource again.
+  Use the `xcsh_api` readback outcome when reporting a configuration write. A verified result
+  already includes the named GET. If the API accepts a write and readback leaves the state uncertain,
+  report both facts and inspect current state before attempting another mutation.
   For CREATE, you **MUST NOT** GET referenced dependencies (origin pools, firewalls) to verify they exist — include them by name. For UPDATE, GET the target resource for its current spec, but you **MUST NOT** GET other referenced resources.
 
   **Namespace discovery** — for default execution requests, when the user asks what resources exist in a namespace

@@ -251,3 +251,7 @@ export interface OpenAPISpec {
 	};
 	readonly [key: string]: unknown;
 }
+
+export function normalizeApiPath(apiPath: string): string {
+	return apiPath.replace(/\{(?:metadata|system_metadata)\.(namespace|name)\}/g, "{$1}");
+}

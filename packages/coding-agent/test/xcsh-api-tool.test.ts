@@ -269,9 +269,9 @@ describe("XcshApiTool", () => {
 	it("substitutes all path params via params map", async () => {
 		let capturedUrl = "";
 		const originalFetch = globalThis.fetch;
-		globalThis.fetch = (async (input: any, _init?: any) => {
-			capturedUrl = typeof input === "string" ? input : input.url;
-			return new Response(JSON.stringify({ metadata: { name: "test" } }), { status: 200 });
+		globalThis.fetch = (async (input: any, init?: RequestInit) => {
+			if (init?.method === "POST") capturedUrl = typeof input === "string" ? input : input.url;
+			return Response.json({ metadata: { name: "example-lb", namespace: "example-ns" } });
 		}) as typeof fetch;
 		const originalUrl = process.env.XCSH_API_URL;
 		const originalToken = process.env.XCSH_API_TOKEN;
@@ -331,8 +331,8 @@ describe("XcshApiTool", () => {
 		let capturedBody: string | null = null;
 		const originalFetch = globalThis.fetch;
 		globalThis.fetch = (async (_input: any, init?: any) => {
-			capturedBody = init?.body ?? null;
-			return new Response("{}", { status: 200 });
+			if (init?.method === "DELETE") capturedBody = init.body ?? null;
+			return new Response("{}", { status: init?.method === "GET" ? 404 : 200 });
 		}) as typeof fetch;
 		const originalUrl = process.env.XCSH_API_URL;
 		const originalToken = process.env.XCSH_API_TOKEN;
@@ -540,7 +540,7 @@ describe("XcshApiTool", () => {
 		const originalFetch = globalThis.fetch;
 		globalThis.fetch = (async (_input: any, init?: any) => {
 			_capturedBody = init?.body ?? null;
-			return new Response(JSON.stringify({ metadata: { name: "test" } }), { status: 200 });
+			return Response.json({ metadata: { name: "test", namespace: "resolved-ns" } });
 		}) as typeof fetch;
 		const originalUrl = process.env.XCSH_API_URL;
 		const originalToken = process.env.XCSH_API_TOKEN;
@@ -970,6 +970,161 @@ describe("XcshApiTool", () => {
 	});
 });
 
+describe("XC API configuration readback", () => {
+	const collection = "/api/config/namespaces/fixture-ns/healthchecks";
+	const resource = `${collection}/fixture`;
+	const metadata = { name: "fixture", namespace: "fixture-ns" };
+	const spec = { http_health_check: { path: "/ready", use_origin_server_name: {} }, interval: 15 };
+	const matching = () => Response.json({ metadata, spec: { ...spec, timeout: 3 }, system_metadata: { uid: "uid" } });
+	const missing = () => Response.json({ code: 5, message: "fixture does not exist" }, { status: 404 });
+	const stale = () => Response.json({ metadata, spec: { ...spec, http_health_check: { path: "/old" } } });
+	const forbidden = () => Response.json({ message: "no access" }, { status: 403 });
+
+	it.each([
+		{ method: "POST", reads: [matching], outcome: "verified", status: 200 },
+		{ method: "PUT", reads: [stale, matching], outcome: "verified", status: 200 },
+		{ method: "PUT", reads: [stale], outcome: "mismatch", status: 200, reason: "spec.http_health_check.path" },
+		{
+			method: "PUT",
+			reads: [() => Response.json({ metadata: { ...metadata, name: "other" }, spec })],
+			outcome: "mismatch",
+			status: 200,
+			reason: "name or namespace",
+		},
+		{ method: "DELETE", reads: [matching, missing], outcome: "verified", status: 404 },
+		{ method: "DELETE", reads: [matching], outcome: "mismatch", status: 200, reason: "still present" },
+		{ method: "DELETE", reads: [forbidden], outcome: "unavailable", status: 403, reason: "HTTP 403" },
+		{
+			method: "DELETE",
+			reads: [() => new Response("<html>gateway</html>")],
+			outcome: "unavailable",
+			status: 200,
+			reason: "usable resource identity",
+		},
+		{ method: "PUT", reads: [() => new Response(null, { status: 503 }), matching], outcome: "verified", status: 200 },
+	] as const)(
+		"verifies $method within one call ($outcome, read HTTP $status)",
+		async test => {
+			let readCount = 0;
+			const calls: string[] = [];
+			const fetcher = spyOn(globalThis, "fetch").mockImplementation((async (input, init) => {
+				const url = new URL(String(input));
+				if (init?.method === "HEAD" || url.pathname === QUOTA_USAGE_PATH) return Response.json({});
+				calls.push(`${init?.method} ${url.pathname}${url.search}`);
+				if (init?.method === "GET") {
+					expect(url.origin).toBe("https://fixture.example.invalid");
+					expect(new Headers(init.headers).get("authorization")).toBe("APIToken readback-fixture-token");
+					expect(init.body).toBeUndefined();
+					return test.reads[Math.min(readCount++, test.reads.length - 1)]!();
+				}
+				return new Response(null, { status: 204 });
+			}) as typeof fetch);
+			try {
+				const tool = new XcshApiTool(
+					mockSession({
+						XCSH_API_URL: "https://fixture.example.invalid",
+						XCSH_API_TOKEN: "readback-fixture-token",
+						XCSH_NAMESPACE: "other-ns",
+					}),
+				);
+				const path = test.method === "POST" ? collection : resource;
+				const result = await tool.execute("mutation", {
+					method: test.method,
+					path: `${path}?write_option=1`,
+					payload: test.method === "DELETE" ? undefined : { metadata, spec },
+				});
+				const attempts =
+					"reason" in test && (test.reason?.includes("still present") || test.reason?.includes(".path"))
+						? 5
+						: test.reads.length;
+				expect(calls).toEqual([
+					`${test.method} ${path}?write_option=1`,
+					...Array(attempts).fill(`GET ${resource}`),
+				]);
+				expect(result.content).toHaveLength(1);
+				expect(result.details?.status).toBe(204);
+				expect(result.details?.scope?.namespaces).toEqual(["fixture-ns"]);
+				expect(result.details?.mutationReadback).toMatchObject({
+					outcome: test.outcome,
+					attempts,
+					status: test.status,
+				});
+				if ("reason" in test && test.reason) {
+					expect(result.isError).toBe(true);
+					expect(result.details?.mutationReadback?.reason).toContain(test.reason);
+					expect(result.content[0]).toMatchObject({ text: expect.stringContaining("Inspect current state") });
+				} else {
+					expect(result.isError).toBeUndefined();
+					expect(result.content[0]).toMatchObject({ text: expect.stringContaining("verified by readback") });
+				}
+			} finally {
+				fetcher.mockRestore();
+			}
+		},
+		10_000,
+	);
+
+	it("preserves rejected DELETE and standalone GET errors", async () => {
+		const calls: string[] = [];
+		const fetcher = spyOn(globalThis, "fetch").mockImplementation((async (_input, init) => {
+			if (init?.method !== "HEAD") calls.push(init?.method ?? "GET");
+			return missing();
+		}) as typeof fetch);
+		try {
+			const tool = new XcshApiTool(
+				mockSession({
+					XCSH_API_URL: "https://fixture.example.invalid",
+					XCSH_API_TOKEN: "readback-fixture-token",
+				}),
+			);
+			for (const method of ["DELETE", "GET"] as const) {
+				const result = await tool.execute("missing", { method, path: resource, expandDiscovery: false });
+				expect(result.isError).toBe(true);
+				expect(result.details?.status).toBe(404);
+				expect(result.details?.mutationReadback).toBeUndefined();
+				expect(result.content[0]).toMatchObject({ text: expect.stringContaining("fixture does not exist") });
+			}
+			expect(calls).toEqual(["DELETE", "GET"]);
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
+	it("preserves the accepted status when cancellation interrupts readback", async () => {
+		const controller = new AbortController();
+		const calls: string[] = [];
+		const fetcher = spyOn(globalThis, "fetch").mockImplementation((async (_input, init) => {
+			if (init?.method === "HEAD") return new Response();
+			calls.push(init?.method ?? "GET");
+			if (init?.method === "GET") {
+				controller.abort();
+				init.signal?.throwIfAborted();
+			}
+			return new Response(null, { status: 202 });
+		}) as typeof fetch);
+		try {
+			const tool = new XcshApiTool(
+				mockSession({
+					XCSH_API_URL: "https://fixture.example.invalid",
+					XCSH_API_TOKEN: "readback-fixture-token",
+				}),
+			);
+			const result = await tool.execute("cancel", { method: "DELETE", path: resource }, controller.signal);
+			expect(result.isError).toBe(true);
+			expect(result.details?.status).toBe(202);
+			expect(result.details?.mutationReadback).toEqual({
+				outcome: "unavailable",
+				attempts: 1,
+				reason: "Readback was cancelled.",
+				status: undefined,
+			});
+			expect(calls).toEqual(["DELETE", "GET"]);
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+});
+
 describe("XC API query outcomes", () => {
 	it("keeps documented telemetry POSTs read-only in the model result and preserves genuine creates", async () => {
 		const originalFetch = globalThis.fetch;
@@ -995,6 +1150,7 @@ describe("XC API query outcomes", () => {
 			expect(requests).toEqual(["/api/data/namespaces/demo/app_security/events"]);
 			expect(query.details?.scope?.namespaces).toEqual(["demo"]);
 			expect(query.details?.mutationVerb).toBeUndefined();
+			expect(query.details?.mutationReadback).toBeUndefined();
 			expect(query.content.find(entry => entry.type === "text")?.text).toContain("Query completed");
 			expect(query.content.find(entry => entry.type === "text")?.text).not.toContain("Created");
 			expect(query.content.filter(entry => entry.type === "text")[1]?.text).toContain("Namespace demo");

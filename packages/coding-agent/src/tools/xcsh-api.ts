@@ -37,6 +37,7 @@ import {
 import { fetchScim, httpsOrigin, isScimPath, scimReadUrl, scimStatusGuidance } from "../services/xcsh-scim";
 import type { ToolSession } from ".";
 import { humanizeResourceType } from "./render-utils";
+import { type MutationReadback, mutationReadbackTarget, verifyMutation } from "./xcsh-api-readback";
 import { checkImmutableMutation } from "./xcsh-api-replacement";
 import {
 	CONNECTED_ACCOUNT_UNAVAILABLE,
@@ -216,6 +217,7 @@ export interface XcshApiToolDetails {
 	mutationVerb?: "Created" | "Updated" | "Deleted";
 	/** Human-readable resource label, e.g. "load balancer 'rm-headers'". */
 	resourceLabel?: string;
+	mutationReadback?: MutationReadback;
 }
 
 type XcshApiResult = AgentToolResult<XcshApiToolDetails> & { isError?: boolean };
@@ -1435,7 +1437,20 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				}
 			}
 
-			const raw = await response.text();
+			let target: ReturnType<typeof mutationReadbackTarget>;
+			let readbackProblem: string | undefined;
+			if (response.ok && params.method !== "GET" && !telemetry) {
+				try {
+					target = mutationReadbackTarget(params.method, url, resolvedPath, resolvedPayload);
+					if (target && response.redirected) readbackProblem = "The write response followed a redirect.";
+				} catch {
+					readbackProblem = "Could not resolve the named GET from the embedded API catalog.";
+				}
+			}
+			const raw = await response.text().catch((error: unknown) => {
+				if (target || readbackProblem) return "";
+				throw error;
+			});
 			const durationMs = Math.round(performance.now() - startMs);
 			const contentType = response.headers.get("content-type") ?? "";
 			let bodyText = raw;
@@ -1506,7 +1521,6 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				}
 				return this.#errorResult(`${statusLine}\n\n${bodyText}\n\n${errorCodePrefix}${guidance}`, detail);
 			}
-			// Mutation stop signals + cache invalidation: reduce post-mutation verification GETs
 			if (response.ok && params.method !== "GET" && !telemetry) {
 				// Invalidate batch cache so subsequent namespace queries reflect the mutation
 				const nsMatch = resolvedPath.match(/\/api\/config\/namespaces\/([^/]+)\//);
@@ -1514,12 +1528,8 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					const nsCachePath = `${os.tmpdir()}/xcsh-batch-${nsMatch[1]}.json`;
 					await Bun.write(nsCachePath, JSON.stringify({ ts: 0 })).catch(() => {});
 				}
-				// Append stop signal to prevent unnecessary verification GETs
 				const verb = params.method === "DELETE" ? "Deleted" : params.method === "POST" ? "Created" : "Updated";
-				// Human-readable resource label: "load balancer ar-lb-01" instead of raw API path.
-				// Label changes help the model echo type names in its response (Finding 13).
-				// INTERACTION EFFECT: this change + TCP protocol label are synergistic (Finding 31).
-				const pathSegs = resolvedPath.split("/").filter(Boolean);
+				const pathSegs = resolvedDisplayPath.split("/").filter(Boolean);
 				let resourceLabel: string;
 				if (params.method === "POST") {
 					const rawType = pathSegs.at(-1) ?? "";
@@ -1531,21 +1541,49 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					const rawType = pathSegs.at(-2) ?? "";
 					resourceLabel = name && rawType ? `${humanizeResourceType(rawType)} ${name}` : resolvedPath;
 				}
-				detail.mutationVerb = verb as "Created" | "Updated" | "Deleted";
+				detail.mutationVerb = verb;
 				detail.resourceLabel = resourceLabel;
 
-				// POST returns the full resource; PUT/DELETE return {}.
-				// Only claim response contains the resource for POST to avoid misleading the model.
-				const resourceHint =
-					params.method === "POST"
-						? "The response above contains the complete resource. No verification GET is needed. Reference this resource by name in subsequent mutations immediately."
-						: "No verification GET is needed.";
+				if (readbackProblem) {
+					detail.mutationReadback = { outcome: "unavailable", attempts: 0, reason: readbackProblem };
+				} else if (target) {
+					if (target.identity.name) {
+						detail.resourceLabel = `${humanizeResourceType(target.resource)} ${target.identity.name}`;
+					}
+					detail.mutationReadback = await verifyMutation(
+						target,
+						(path, signal) =>
+							this.#fetch(apiBase, `${apiBase}${path}`, {
+								method: "GET",
+								headers: {
+									Authorization: headers.Authorization!,
+									Accept: "application/json",
+									"X-Request-ID": crypto.randomUUID(),
+								},
+								redirect: "error",
+								signal,
+							}),
+						fetchSignal,
+						signal,
+					);
+				}
+				detail.durationMs = Math.round(performance.now() - startMs);
+				const verification = detail.mutationReadback;
+				if (verification && verification.outcome !== "verified") {
+					return this.#errorResult(
+						`${statusLine}\n\n${bodyText}\n\nF5 XC accepted the write to ${detail.resourceLabel}. ${verification.outcome === "mismatch" ? "Readback differed from the requested state." : "Readback could not establish the requested state."} ${verification.reason ?? ""} Inspect current state before attempting another mutation.`,
+						detail,
+					);
+				}
+				const summary = verification
+					? `${verb} ${detail.resourceLabel}. ${verb === "Deleted" ? "Absence" : "Requested configuration"} verified by readback (HTTP ${verification.status}). Use this result when summarizing the write.`
+					: `${verb} ${resourceLabel}. The API accepted the request.`;
 
 				return {
 					content: [
 						{
 							type: "text",
-							text: `${statusLine}\n\n${bodyText}\n\n${verb} ${resourceLabel} successfully. ${resourceHint}`,
+							text: `${statusLine}\n\n${bodyText}\n\n${summary}`,
 						},
 					],
 					details: detail,
