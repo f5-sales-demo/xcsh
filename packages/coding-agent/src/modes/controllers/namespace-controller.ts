@@ -386,9 +386,10 @@ export class NamespaceController {
 		) {
 			await this.#select(scope, service, "default", verified);
 			this.ctx.showStatus(
-				"The selected namespace was deleted. Using default. Run /namespace to choose a replacement.",
+				`Namespace ${write.name} was deleted. Using default. Run /namespace to choose a replacement.`,
 				{ dim: false },
 			);
+			return;
 		}
 		if (outcome !== "succeeded") return;
 		this.ctx.showStatus(

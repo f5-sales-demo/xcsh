@@ -1,0 +1,192 @@
+import { WHOAMI_PATH } from "../src/services/xcsh-api-paths";
+import { MANAGED_TENANTS_PATH } from "../src/services/xcsh-delegated-access";
+import { NAMESPACE_PATH } from "../src/services/xcsh-namespace";
+
+const routes = {
+	operating: { id: "operating-id", only: "operating-only" },
+	alpha: { id: "alpha-id", only: "alpha-only" },
+	bravo: { id: "bravo-id", only: "bravo-only" },
+};
+
+export type Route = keyof typeof routes;
+export const credentials = {
+	delegated: "fixture-delegated-key",
+	plain: "fixture-plain-key",
+	wizard: "fixture-wizard-key",
+	rotated: "fixture-rotated-key",
+};
+export const profileIds = {
+	delegated: "00000000-0000-4000-8000-000000000001",
+	plain: "00000000-0000-4000-8000-000000000002",
+};
+
+function namespace(name: string, tenant: string, description = "", version = "1") {
+	return {
+		metadata: { name, description, labels: { source: "fixture" }, disable: false, namespace: "system" },
+		system_metadata: { tenant, uid: `${tenant}-${name}` },
+		resource_version: version,
+		spec: {},
+	};
+}
+
+export function namespaceFixture(cert: string, key: string) {
+	const objects = new Map(
+		Object.entries(routes).map(([route, { id, only }]) => [
+			route,
+			new Map(["default", "shared", "system", only, "app-common", "list"].map(name => [name, namespace(name, id)])),
+		]),
+	);
+	const requests: {
+		method: string;
+		destination: string;
+		route: string;
+		path: string;
+		search: string;
+		cursor: string;
+		credential: string;
+	}[] = [];
+	const failures: string[] = [];
+	const options = {
+		discovery: "normal" as "normal" | "empty" | "denied" | "malformed" | "offline" | "paged",
+		inventory: "normal" as "normal" | "empty" | "builtins" | "partial" | "denied" | "malformed",
+		mismatchedRoute: undefined as Route | undefined,
+		write: "normal" as "normal" | "denied" | "delayed" | "ambiguous",
+	};
+	let pending: { route: Route; name: string; apply: () => void; remaining: number } | undefined;
+	const transport = {
+		hostname: "127.0.0.1",
+		port: 0,
+		tls: { cert: Bun.file(cert), key: Bun.file(key) },
+		async fetch(request: Request) {
+			const url = new URL(request.url);
+			const [, routeName = "operating", path = url.pathname] =
+				/^\/managed_tenant\/([^/]+)(\/api\/.*)$/.exec(url.pathname) ?? [];
+			const credential =
+				Object.entries(credentials).find(
+					([, token]) => request.headers.get("authorization") === `APIToken ${token}`,
+				)?.[0] ?? "unknown";
+			const search = url.searchParams.get("search_keyword") ?? "";
+			const cursor = url.searchParams.get("page_start") ?? "";
+			requests.push({
+				method: request.method,
+				destination: url.origin,
+				route: routeName,
+				path,
+				search,
+				cursor,
+				credential,
+			});
+			function unexpected() {
+				failures.push(`${request.method} ${routeName} ${path} (${credential})`);
+				return new Response(null, { status: 500 });
+			}
+			if (!Object.hasOwn(routes, routeName) || credential === "unknown") return unexpected();
+			const route = routeName as Route;
+			const { id } = routes[route];
+			if (path === MANAGED_TENANTS_PATH && route === "operating" && request.method === "GET") {
+				if (credential === "plain" || options.discovery === "denied") return new Response(null, { status: 403 });
+				if (options.discovery === "offline") return new Response(null, { status: 503 });
+				if (options.discovery === "malformed") return Response.json({ access_config: "invalid" });
+				const matches = (["alpha", "bravo"] as const).filter(
+					name =>
+						options.discovery !== "empty" && (!search || name.includes(search) || routes[name].id === search),
+				);
+				const paged = options.discovery === "paged" && matches.length > 1;
+				return Response.json({
+					access_config: (paged ? matches.slice(cursor ? 1 : 0, cursor ? 2 : 1) : matches).map(name => ({
+						name: routes[name].id,
+						link: { name },
+					})),
+					next_page: paged && !cursor ? "second" : undefined,
+				});
+			}
+			const inventory = objects.get(route)!;
+			const objectName = path.startsWith(`${NAMESPACE_PATH}/`) ? path.slice(NAMESPACE_PATH.length + 1) : undefined;
+			if (request.method === "GET") {
+				if (path === WHOAMI_PATH) return Response.json({});
+				if (path === NAMESPACE_PATH) {
+					if (options.inventory === "denied") return new Response(null, { status: 403 });
+					if (options.inventory === "malformed") return Response.json({ items: [{}] });
+					const names = [...inventory.keys()].filter(
+						name =>
+							options.inventory !== "empty" &&
+							(options.inventory !== "builtins" || ["default", "shared", "system"].includes(name)),
+					);
+					return Response.json({
+						items: names.map(name => ({
+							name,
+							tenant: options.mismatchedRoute === route ? "reassigned-id" : id,
+						})),
+						next_page: options.inventory === "partial" ? "more" : undefined,
+					});
+				}
+				if (objectName && !objectName.includes("/")) {
+					if (pending?.route === route && pending.name === objectName && --pending.remaining === 0) {
+						pending.apply();
+						pending = undefined;
+					}
+					const object = inventory.get(objectName);
+					return object ? Response.json(object) : new Response(null, { status: 404 });
+				}
+				return unexpected();
+			}
+			const body = (await request.json()) as {
+				metadata?: ReturnType<typeof namespace>["metadata"];
+				resource_version?: string;
+				name?: string;
+			};
+			const create = request.method === "POST" && path === NAMESPACE_PATH;
+			const remove = request.method === "POST" && objectName?.endsWith("/cascade_delete");
+			const update = request.method === "PUT" && objectName && !objectName.includes("/");
+			if (!create && !remove && !update) return unexpected();
+			const name = remove ? objectName!.split("/")[0] : body.metadata?.name;
+			if (!name || !/^(?:uat-|alpha-only|bravo-only)/.test(name)) return unexpected();
+			const previous = inventory.get(name);
+			if (
+				(create && previous) ||
+				(!create && !previous) ||
+				(remove && body.name !== name) ||
+				(update &&
+					(objectName !== name ||
+						body.resource_version !== previous?.resource_version ||
+						body.metadata?.labels?.source !== "fixture" ||
+						body.metadata?.disable !== false ||
+						body.metadata?.namespace !== "system"))
+			)
+				return unexpected();
+			if (options.write === "denied") return new Response(null, { status: 403 });
+			const apply = () => {
+				if (remove) inventory.delete(name);
+				else if (update && previous) {
+					inventory.set(name, {
+						...previous,
+						metadata: { ...previous.metadata, ...body.metadata },
+						resource_version: String(Number(previous.resource_version) + 1),
+					});
+				} else inventory.set(name, namespace(name, id, body.metadata?.description));
+			};
+			if (options.write === "delayed") pending = { route, name, apply, remaining: 2 };
+			else apply();
+			return Response.json({}, { status: options.write === "ambiguous" ? 500 : 200 });
+		},
+	};
+	return {
+		server: Bun.serve(transport),
+		startEndpoint: () => Bun.serve(transport),
+		options,
+		requests,
+		failures,
+		objects,
+	};
+}
+
+export function savedProfile(kind: keyof typeof profileIds, origin: string) {
+	return {
+		id: profileIds[kind],
+		kind: "connection",
+		version: 4,
+		apiUrl: origin,
+		apiToken: credentials[kind],
+		...(kind === "delegated" ? { delegatedAccess: true } : {}),
+	};
+}

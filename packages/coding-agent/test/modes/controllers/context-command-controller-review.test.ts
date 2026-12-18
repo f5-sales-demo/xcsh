@@ -1059,6 +1059,54 @@ test("tenant routes require a unique live match and Tab pins the immutable ID", 
 	}
 });
 
+test("tenant completion started before a scope handoff cannot populate the replacement editor", async () => {
+	const service = ContextService.instance;
+	const profile = await service.createContext({
+		apiUrl: "https://operator.example.test",
+		apiToken: "synthetic-delegation-key",
+		delegatedAccess: true,
+		defaultNamespace: "default",
+	});
+	await service.activate(profile.name);
+	const h = harness([]);
+	const sessionManager = SessionManager.create(getProjectDir(), join(directory, "sessions"));
+	Object.assign(h.ctx, { switchTenantContext: vi.fn(async () => {}), sessionManager });
+	const controller = TenantSelectionController.for(h.ctx);
+	const pendingSearch = Promise.withResolvers<Response>();
+	const searchStarted = Promise.withResolvers<void>();
+	const fetch = vi.spyOn(globalThis, "fetch").mockImplementation((async input => {
+		const url = new URL(String(input));
+		if (url.searchParams.get("search_keyword") === "al") {
+			searchStarted.resolve();
+			return pendingSearch.promise;
+		}
+		if (url.pathname.endsWith("/managed_tenants_by_user"))
+			return Response.json({ access_config: [{ name: "Alpha-ID", link: { name: "alpha" } }] });
+		return Response.json({ items: [{ name: "default", tenant: "Alpha-ID" }] });
+	}) as typeof globalThis.fetch);
+	try {
+		controller.refreshAvailability();
+		await waitFor(() => controller.available);
+		const completion = controller.complete("al");
+		await searchStarted.promise;
+		const staged = await service.prepareTenantContext(
+			{ name: profile.name },
+			{ kind: "managed", routeName: "alpha", tenantId: "Alpha-ID" },
+			getProjectDir(),
+			profile.apiUrl,
+		);
+		staged.commit();
+		pendingSearch.resolve(Response.json({ access_config: [{ name: "Alpha-ID", link: { name: "alpha" } }] }));
+		expect(await completion).toBeNull();
+		expect(controller.available).toBe(false);
+	} finally {
+		pendingSearch.resolve(new Response(null, { status: 500 }));
+		controller.dispose();
+		fetch.mockRestore();
+		await sessionManager.close();
+	}
+});
+
 test("successful discovery after startup recovery exposes /tenant in the existing viewport", async () => {
 	const service = ContextService.instance;
 	const profile = await service.createContext({
