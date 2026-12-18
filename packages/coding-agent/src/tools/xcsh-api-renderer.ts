@@ -191,7 +191,8 @@ export const xcshApiToolRenderer = {
 		const details = result.details;
 		const method = details?.method ?? args?.method ?? "???";
 		const status = details?.status ?? 0;
-		const isError = result.isError === true || status >= 400;
+		const skipped = details?.writeAttempted === false;
+		const isError = result.isError === true || (!skipped && status >= 400);
 		const text = result.content.find(entry => entry.type === "text")?.text ?? "";
 		const expanded = options.expanded;
 		if (isError && !details)
@@ -254,7 +255,15 @@ export const xcshApiToolRenderer = {
 		const statusText = [status || (isError ? "failed" : "pending"), details?.errorCodeLabel]
 			.filter(Boolean)
 			.join(" ");
-		const statusColor = isError ? "error" : status >= 300 ? "warning" : status ? "success" : "dim";
+		const statusColor = isError
+			? "error"
+			: skipped
+				? "success"
+				: status >= 300
+					? "warning"
+					: status
+						? "success"
+						: "dim";
 		const shortPath = namespace
 			? path.slice(path.indexOf(`/namespaces/${namespace}`) + `/namespaces/${namespace}/`.length) || path
 			: path;
@@ -287,8 +296,17 @@ export const xcshApiToolRenderer = {
 		const statusLine = (label: string, icon: "status.success" | "status.error" = "status.success") =>
 			`${theme.styledSymbol(icon, icon === "status.success" ? "chromeAccent" : "error")} ${label}`;
 
+		const preflight = details?.mutationPreflight;
+		if (expanded && preflight) {
+			addSection("Before write", [
+				`${preflight.status === undefined ? "No HTTP response" : `HTTP ${preflight.status}`} · ${preflight.outcome}`,
+				...(preflight.reason ? [displayApiText(preflight.reason, 420)] : []),
+			]);
+		}
 		const readback = details?.mutationReadback;
-		if (readback) {
+		if (skipped && !isError) {
+			addSection("Result", [statusLine("Already absent · no delete sent")]);
+		} else if (readback) {
 			const verified = readback.outcome === "verified";
 			const outcome = verified
 				? `${details.mutationVerb} · ${method === "DELETE" ? "absence" : "configuration"} verified`
@@ -425,7 +443,8 @@ export const xcshApiToolRenderer = {
 			}
 		}
 
-		if (expanded) addSection("Effective request", [`${method} ${path}`, ...request]);
+		if (expanded)
+			addSection(skipped ? "Requested operation" : "Effective request", [`${method} ${path}`, ...request]);
 		const state = options.isPartial ? "pending" : isError ? "error" : status >= 300 ? "warning" : "success";
 		return resultComponent(header, sections, state, theme, collection);
 	},

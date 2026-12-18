@@ -245,6 +245,27 @@ describe("xcshApiToolRenderer.renderResult", () => {
 		expect(rendered).not.toContain("{}");
 	});
 
+	it("shows an already-absent delete as a verified no-op", async () => {
+		const theme = (await getThemeByName("xcsh-dark"))!;
+		const result = {
+			content: [{ type: "text" as const, text: "Already absent" }],
+			details: {
+				status: 404,
+				url: "https://api.example.test/api/config/namespaces/demo/healthchecks/fixture",
+				method: "DELETE",
+				requestId: "fixture",
+				mutationPreflight: { outcome: "absent" as const, status: 404 },
+				writeAttempted: false as const,
+			},
+		};
+		const card = xcshApiToolRenderer.renderResult(result, { expanded: true, isPartial: false }, theme);
+		const text = stripAnsi(card.render(120).join("\n"));
+		expect(text).toContain("Before write");
+		expect(text).toContain("HTTP 404 · absent");
+		expect(text).toContain("Already absent · no delete sent");
+		expect(text).not.toContain("Deleted");
+	});
+
 	it.each([
 		{ outcome: "verified", status: 404, headline: "Deleted · absence verified", reason: undefined },
 		{

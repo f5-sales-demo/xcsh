@@ -52,6 +52,12 @@ export interface MutationReadback {
 	reason?: string;
 }
 
+export interface MutationPreflight {
+	outcome: "present" | "absent" | "unavailable";
+	status?: number;
+	reason?: string;
+}
+
 const configNamespace = /^\/api\/config\/(?:dns\/)?namespaces\/([^/]+)/;
 const placeholder = /^\{[^{}]+\}$/;
 let catalogRoutes: ReadbackRoute[] | undefined;
@@ -140,12 +146,52 @@ export function mutationReadbackTarget(method: string, url: string, resolvedPath
 }
 
 type Target = NonNullable<ReturnType<typeof mutationReadbackTarget>>;
+type NamedRead = (path: string, signal: AbortSignal) => Promise<Response>;
 const MAX_ATTEMPTS = 5;
 const READBACK_MS = 8_000;
 
+export async function inspectMutationState(
+	target: Target,
+	fetchRead: NamedRead,
+	signal: AbortSignal,
+): Promise<MutationPreflight> {
+	if (!target.readPath) return { outcome: "unavailable", reason: target.problem };
+	let status: number | undefined;
+	try {
+		signal.throwIfAborted();
+		const response = await fetchRead(target.readPath, signal);
+		status = response.status;
+		if (!response.ok || response.redirected) {
+			await response.body?.cancel().catch(() => {});
+			signal.throwIfAborted();
+			if (status === 404 && target.notFound && !response.redirected) return { outcome: "absent", status };
+			const reason = response.redirected
+				? "The named GET followed a redirect."
+				: `The named GET returned HTTP ${status}.`;
+			return { outcome: "unavailable", status, reason };
+		}
+		const metadata = fields(fields(await response.json())?.metadata);
+		signal.throwIfAborted();
+		if (metadata?.name === target.identity.name && metadata?.namespace === target.identity.namespace)
+			return { outcome: "present", status };
+		return {
+			outcome: "unavailable",
+			status,
+			reason: "The named GET did not confirm the requested name and namespace.",
+		};
+	} catch {
+		const reason = signal.aborted
+			? "The named GET was cancelled or timed out."
+			: status === undefined
+				? "The named GET failed before an HTTP response."
+				: "The named GET did not return usable resource identity.";
+		return { outcome: "unavailable", status, reason };
+	}
+}
+
 export async function verifyMutation(
 	target: Target,
-	fetchRead: (path: string, signal: AbortSignal) => Promise<Response>,
+	fetchRead: NamedRead,
 	deadline: AbortSignal,
 	callerSignal?: AbortSignal,
 ): Promise<MutationReadback> {

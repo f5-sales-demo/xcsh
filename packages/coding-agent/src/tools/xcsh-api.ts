@@ -37,7 +37,13 @@ import {
 import { fetchScim, httpsOrigin, isScimPath, scimReadUrl, scimStatusGuidance } from "../services/xcsh-scim";
 import type { ToolSession } from ".";
 import { humanizeResourceType } from "./render-utils";
-import { type MutationReadback, mutationReadbackTarget, verifyMutation } from "./xcsh-api-readback";
+import {
+	inspectMutationState,
+	type MutationPreflight,
+	type MutationReadback,
+	mutationReadbackTarget,
+	verifyMutation,
+} from "./xcsh-api-readback";
 import { checkImmutableMutation } from "./xcsh-api-replacement";
 import {
 	CONNECTED_ACCOUNT_UNAVAILABLE,
@@ -217,6 +223,8 @@ export interface XcshApiToolDetails {
 	mutationVerb?: "Created" | "Updated" | "Deleted";
 	/** Human-readable resource label, e.g. "load balancer 'rm-headers'". */
 	resourceLabel?: string;
+	mutationPreflight?: MutationPreflight;
+	writeAttempted?: false;
 	mutationReadback?: MutationReadback;
 }
 
@@ -1372,6 +1380,37 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		}
 
 		const startMs = performance.now();
+		const requestDetails = {
+			url,
+			method: params.method,
+			requestId,
+			contextName: this.#contextEnv.getContextName(),
+			contextScope: contextLabel,
+			resolvedPath: resolvedDisplayPath,
+			scope,
+		};
+		let target: ReturnType<typeof mutationReadbackTarget>;
+		if (params.method !== "GET" && !telemetry) {
+			try {
+				target = mutationReadbackTarget(params.method, url, resolvedPath, resolvedPayload);
+			} catch {
+				return this.#errorResult(
+					"Could not resolve the named GET from the embedded API catalog. No write was sent.",
+				);
+			}
+		}
+		const fetchNamed = (path: string, signal: AbortSignal) =>
+			this.#fetch(apiBase, `${apiBase}${path}`, {
+				method: "GET",
+				headers: {
+					Authorization: `APIToken ${apiToken}`,
+					Accept: "application/json",
+					"X-Request-ID": crypto.randomUUID(),
+				},
+				redirect: "error",
+				signal,
+			});
+		let mutationPreflight: MutationPreflight | undefined;
 		if (params.method === "PUT") {
 			try {
 				const { API_SPEC_DATA } = require("../internal-urls/api-spec-index.generated") as {
@@ -1392,6 +1431,9 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 						replacementId: params.replacementId,
 						headers,
 						signal,
+						onCurrentVerified: status => {
+							mutationPreflight = { outcome: "present", status };
+						},
 						stateDir: process.env.XCSH_REPLACEMENT_STATE_DIR,
 						contextMatches: () => {
 							const [base, token] = this.#resolveCredentials();
@@ -1422,6 +1464,38 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				const { message } = await new CreateQuotaPreflight(apiBase, transport, signal).check(resolvedPath);
 				if (message) return this.#errorResult(message);
 			}
+			if (target) {
+				mutationPreflight ??= await inspectMutationState(target, fetchNamed, fetchSignal);
+				const { outcome, status, reason } = mutationPreflight;
+				const skipped = {
+					...requestDetails,
+					status: status ?? 0,
+					durationMs: Math.round(performance.now() - startMs),
+					mutationPreflight,
+					writeAttempted: false as const,
+				};
+				if (outcome === "unavailable")
+					return this.#errorResult(
+						`Could not confirm the resource state. ${reason ?? ""} No write was sent.`,
+						skipped,
+					);
+				if (params.method === "POST" && outcome === "present")
+					return this.#errorResult("The named resource already exists. No create request was sent.", skipped);
+				if (params.method !== "POST" && outcome === "absent") {
+					if (params.method === "DELETE")
+						return {
+							content: [
+								{
+									type: "text",
+									text: "Already absent. The named GET confirmed HTTP 404. No delete request was sent.",
+								},
+							],
+							details: skipped,
+						};
+					return this.#errorResult("The named resource does not exist. No update request was sent.", skipped);
+				}
+				fetchSignal.throwIfAborted();
+			}
 			let response = await this.#fetch(apiBase, url, init);
 
 			// Auto-retry idempotent GET on transient 429/503
@@ -1437,16 +1511,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				}
 			}
 
-			let target: ReturnType<typeof mutationReadbackTarget>;
-			let readbackProblem: string | undefined;
-			if (response.ok && params.method !== "GET" && !telemetry) {
-				try {
-					target = mutationReadbackTarget(params.method, url, resolvedPath, resolvedPayload);
-					if (target && response.redirected) readbackProblem = "The write response followed a redirect.";
-				} catch {
-					readbackProblem = "Could not resolve the named GET from the embedded API catalog.";
-				}
-			}
+			const readbackProblem = target && response.redirected ? "The write response followed a redirect." : undefined;
 			const raw = await response.text().catch((error: unknown) => {
 				if (target || readbackProblem) return "";
 				throw error;
@@ -1462,7 +1527,6 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				}
 			}
 			const statusLine = `${response.status} ${response.statusText}`;
-			const contextName = this.#contextEnv.getContextName();
 			const bodySize = raw.length;
 			let parsedBody: Record<string, unknown> | null = null;
 			let itemCount: number | undefined;
@@ -1473,20 +1537,15 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				// Not JSON
 			}
 			const detail: XcshApiToolDetails = {
+				...requestDetails,
 				status: response.status,
-				url,
-				method: params.method,
-				requestId,
 				durationMs,
-				contextName,
-				contextScope: contextLabel,
-				resolvedPath: resolvedDisplayPath,
-				scope,
 				bodySize,
 				itemCount,
 				contentType: contentType || undefined,
 				retried: retried || undefined,
 				resolvedPayload,
+				...(mutationPreflight && { mutationPreflight }),
 			};
 
 			const invalidWindow =
@@ -1550,22 +1609,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					if (target.identity.name) {
 						detail.resourceLabel = `${humanizeResourceType(target.resource)} ${target.identity.name}`;
 					}
-					detail.mutationReadback = await verifyMutation(
-						target,
-						(path, signal) =>
-							this.#fetch(apiBase, `${apiBase}${path}`, {
-								method: "GET",
-								headers: {
-									Authorization: headers.Authorization!,
-									Accept: "application/json",
-									"X-Request-ID": crypto.randomUUID(),
-								},
-								redirect: "error",
-								signal,
-							}),
-						fetchSignal,
-						signal,
-					);
+					detail.mutationReadback = await verifyMutation(target, fetchNamed, fetchSignal, signal);
 				}
 				detail.durationMs = Math.round(performance.now() - startMs);
 				const verification = detail.mutationReadback;
@@ -1578,12 +1622,15 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				const summary = verification
 					? `${verb} ${detail.resourceLabel}. ${verb === "Deleted" ? "Absence" : "Requested configuration"} verified by readback (HTTP ${verification.status}). Use this result when summarizing the write.`
 					: `${verb} ${resourceLabel}. The API accepted the request.`;
+				const before = mutationPreflight
+					? `The named resource was ${mutationPreflight.outcome} before the write (HTTP ${mutationPreflight.status}).\n`
+					: "";
 
 				return {
 					content: [
 						{
 							type: "text",
-							text: `${statusLine}\n\n${bodyText}\n\n${summary}`,
+							text: `${statusLine}\n\n${bodyText}\n\n${before}${summary}`,
 						},
 					],
 					details: detail,
@@ -1599,17 +1646,11 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			};
 		} catch (err) {
 			const durationMs = Math.round(performance.now() - startMs);
-			const contextName = this.#contextEnv.getContextName();
 			const detail = {
+				...requestDetails,
 				status: 0,
-				url,
-				method: params.method,
-				requestId,
 				durationMs,
-				contextName,
-				contextScope: contextLabel,
-				resolvedPath: resolvedDisplayPath,
-				scope,
+				...(mutationPreflight && { mutationPreflight }),
 				resolvedPayload,
 			};
 			const ctxLabel = contextLabel ? ` (context: \`${contextLabel}\`)` : "";

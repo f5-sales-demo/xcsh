@@ -46,6 +46,7 @@ interface Options {
 	signal?: AbortSignal;
 	contextMatches: () => boolean;
 	stateDir?: string;
+	onCurrentVerified?: (status: number) => void;
 }
 class ReplacementError extends Error {
 	constructor(
@@ -188,6 +189,7 @@ export async function checkImmutableMutation(
 					...(body ? { "Content-Type": "application/json" } : {}),
 				},
 				signal,
+				...(method === "GET" && { redirect: "error" as const }),
 				body: body ? JSON.stringify(body) : undefined,
 			},
 		);
@@ -261,8 +263,14 @@ export async function checkImmutableMutation(
 					`Cannot read the current object (${current.status}): ${current.raw}`,
 					current.status,
 				);
+			const metadata = objectValue(current.object.metadata);
+			if (metadata.name !== name || metadata.namespace !== namespace)
+				throw new ReplacementError("identity_mismatch", "The existing name or namespace differs from the request");
 			const source = contract.groups.map(g => selectedMember(current.object!, g));
-			if (isDeepStrictEqual(source, target)) return undefined;
+			if (isDeepStrictEqual(source, target)) {
+				options.onCurrentVerified?.(current.status);
+				return undefined;
+			}
 			if (!options.recreate)
 				return result(
 					"replacement_required",
