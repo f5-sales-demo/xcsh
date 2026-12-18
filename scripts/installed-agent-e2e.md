@@ -129,7 +129,10 @@ Keep the tenant-quota fixtures beside the repository's Python runner. Use
 `--quota-case` to select a diagnostic conversation. On the managed Mac,
 `--quota-model gpt-6.1-sol` or `--quota-model claude-haiku-5-5` replays the five
 regressions through the configured LiteLLM provider with controlled F5 responses.
-Pass `LITELLM_BASE_URL` and `LITELLM_API_KEY` through the environment. A model
-run exercises the controlled-service cases. Record read-only live-tenant checks
-separately. The quota runner removes temporary profiles, transcripts, and TLS
+Pass `LITELLM_BASE_URL` and `LITELLM_API_KEY` through the environment. Set
+`LITELLM_API_BASE_PATH` when the configured gateway uses a path other than `/v1`.
+The runner reads the existing agent-qualified audit receipt for the selected
+model and lets the installed CLI validate it against the current gateway.
+A model run exercises the controlled-service cases. Record read-only live-tenant
+checks separately. The quota runner removes temporary profiles, transcripts, and TLS
 fixtures and retains sanitized case receipts.

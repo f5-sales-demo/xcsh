@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import pathlib
@@ -9,6 +10,7 @@ import re
 import tempfile
 from http import HTTPStatus
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 from .common import (
     CONTEXT_A,
@@ -395,6 +397,82 @@ def replay_conversation(
             break
 
 
+def audit_digest(*values: str) -> str:
+    """Use the installed client's key for the current audited gateway route."""
+    return hashlib.sha256(
+        json.dumps(values, ensure_ascii=False, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def configure_litellm(agent: pathlib.Path, env: dict[str, str], model: str) -> None:
+    """Copy only the selected model's qualified receipt and use an in-memory API key."""
+    base = os.environ["LITELLM_BASE_URL"].rstrip("/")
+    parsed = urlsplit(base)
+    api_path = os.environ.get("LITELLM_API_BASE_PATH", "/v1")
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or not re.fullmatch(r"/[\w/-]+", api_path)
+    ):
+        fail("LiteLLM requires a configured HTTPS gateway and API base path")
+    primary, catalog, messages = (
+        base + api_path,
+        base + "/openai/v1",
+        base + "/anthropic",
+    )
+    key = os.environ["LITELLM_API_KEY"]
+    relative = (
+        pathlib.Path("litellm-audit")
+        / audit_digest(primary, catalog, messages, key)
+        / (audit_digest(model) + ".json")
+    )
+    source = pathlib.Path(
+        os.environ.get("PI_CODING_AGENT_DIR", str(pathlib.Path.home() / ".xcsh/agent"))
+    )
+    try:
+        receipt = json.loads((source / relative).read_text())
+    except (OSError, ValueError):
+        fail("the configured LiteLLM gateway and model need an existing audit receipt")
+    if receipt.get("id") != model or receipt.get("status") != "agent":
+        fail("the selected LiteLLM route needs an agent-qualified audit")
+    target = agent / relative
+    target.parent.mkdir(parents=True, mode=0o700)
+    write_json(target, receipt)
+    write_json(
+        agent / "models.yml",
+        {
+            "configVersion": 14,
+            "providers": {
+                "litellm": {
+                    "api": "openai-completions",
+                    "apiKey": "LITELLM_API_KEY",
+                    "baseUrl": primary,
+                    "discovery": {
+                        "type": "openai-compat",
+                        "modelFamily": "gpt",
+                        "baseUrl": catalog,
+                    },
+                },
+                "anthropic": {
+                    "api": "anthropic-messages",
+                    "apiKey": "LITELLM_API_KEY",
+                    "baseUrl": messages,
+                    "discovery": {
+                        "type": "openai-compat",
+                        "modelFamily": "claude",
+                        "baseUrl": catalog,
+                        "fallbackBaseUrl": primary,
+                    },
+                },
+            },
+        },
+    )
+    env.update(LITELLM_BASE_URL=base, LITELLM_API_KEY=key)
+    for name in ("SSL_CERT_FILE", "SSL_CERT_DIR", "HTTPS_PROXY", "NO_PROXY"):
+        if name in os.environ:
+            env[name] = os.environ[name]
+
+
 def conversation(
     options: RunOptions, fixture: QuotaFixture, case: Json, live_model: str | None
 ) -> Json:
@@ -412,10 +490,8 @@ def conversation(
         args[args.index("--tools") + 1] = QUOTA_TOOL
         if live_model:
             args[-4:] = ["--provider", "litellm", "--model", live_model]
-            (profile / "config/agent/models.yml").unlink()
             del env["ANTHROPIC_API_KEY"]
-            for key in ("LITELLM_API_KEY", "LITELLM_BASE_URL"):
-                env[key] = os.environ[key]
+            configure_litellm(profile / "config/agent", env, live_model)
         contexts = profile / "xdg-config/xcsh/contexts"
         saved = {p.name: p.read_bytes() for p in contexts.glob("*.json")}
         terminal = Terminal(args, env, cwd, private)
