@@ -16,11 +16,9 @@ from urllib.parse import urlsplit
 
 STABLE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
 GITHUB_RATE_LIMIT_STATUS = 403
-PUBLIC_GITHUB_RELEASE_PATHS = frozenset(
-    {
-        "/repos/oven-sh/bun/releases/latest",
-        "/repos/nextest-rs/nextest/releases",
-    }
+PROJECT_PACKAGE_JSON = Path(__file__).resolve().parents[1] / "package.json"
+BUN_RELEASE_TAG_PATH = re.compile(
+    r"/repos/oven-sh/bun/releases/tags/bun-v[0-9]+\.[0-9]+\.[0-9]+"
 )
 MAX_REQUEST_ATTEMPTS = 4
 MAX_RATE_LIMIT_DELAY_SECONDS = 300.0
@@ -84,7 +82,10 @@ def fetch_bytes(url: str) -> bytes:
                 # GitHub's installation token can be denied access to another
                 # public repository. Retry only the known public release
                 # endpoints anonymously; never relax access to other API paths.
-                if token and parsed_url.path in PUBLIC_GITHUB_RELEASE_PATHS:
+                if token and (
+                    BUN_RELEASE_TAG_PATH.fullmatch(parsed_url.path)
+                    or parsed_url.path == "/repos/nextest-rs/nextest/releases"
+                ):
                     public_headers = {
                         key: value
                         for key, value in headers.items()
@@ -206,25 +207,39 @@ def resolve_node(fetch: Callable[[str], bytes]) -> tuple[str, dict[str, str]]:
     return node, node_checksums
 
 
-def resolve(fetch: Callable[[str], bytes] = fetch_bytes) -> dict[str, Any]:
-    """Resolve one immutable stable tool selection for the build run."""
-    bun_release = json.loads(
-        fetch("https://api.github.com/repos/oven-sh/bun/releases/latest")
-    )
-    bun = bun_release["tag_name"].removeprefix("bun-v")
-    stable_version(bun)
-    if bun_release.get("prerelease") or bun_release.get("draft"):
-        msg = "Bun latest release is not stable"
+def project_bun_version(package_json: Path = PROJECT_PACKAGE_JSON) -> str:
+    """Read the qualified stable Bun version from the project manifest."""
+    package_manager = json.loads(package_json.read_text()).get("packageManager", "")
+    match = re.fullmatch(r"bun@([0-9]+\.[0-9]+\.[0-9]+)", str(package_manager))
+    if not match:
+        msg = "package.json must declare an exact stable Bun packageManager"
         raise ValueError(msg)
-    bun_assets = {}
-    for asset in bun_release["assets"]:
-        digest = asset.get("digest", "")
-        if not digest.startswith("sha256:"):
-            continue
-        bun_assets[asset["name"]] = {
+    return match.group(1)
+
+
+def resolve_bun(fetch: Callable[[str], bytes], version: str) -> dict[str, Any]:
+    """Read archive metadata for the project's exact stable Bun release."""
+    stable_version(version)
+    tag = "bun-v" + version
+    release = json.loads(
+        fetch("https://api.github.com/repos/oven-sh/bun/releases/tags/" + tag)
+    )
+    if release["tag_name"] != tag or release.get("prerelease") or release.get("draft"):
+        msg = "Bun release metadata does not match the qualified stable version"
+        raise ValueError(msg)
+    return {
+        asset["name"]: {
             "url": asset["browser_download_url"],
-            "sha256": digest[7:],
+            "sha256": asset["digest"].removeprefix("sha256:"),
         }
+        for asset in release["assets"]
+        if asset.get("digest", "").startswith("sha256:")
+    }
+
+
+def resolve(fetch: Callable[[str], bytes], bun: str) -> dict[str, Any]:
+    """Resolve one immutable stable tool selection for the build run."""
+    bun_assets = resolve_bun(fetch, bun)
     node, node_checksums = resolve_node(fetch)
     zig_index = json.loads(fetch("https://ziglang.org/download/index.json"))
     zig = latest_zig(zig_index)
@@ -287,12 +302,26 @@ def validate(selection: dict[str, Any]) -> dict[str, Any]:
 
 
 def load_or_resolve(
-    path: Path, fetch: Callable[[str], bytes] = fetch_bytes, refresh: bool = False
+    path: Path,
+    fetch: Callable[[str], bytes] = fetch_bytes,
+    refresh: bool = False,
+    *,
+    bun: str | None = None,
+    require_existing: bool = False,
 ) -> dict[str, Any]:
     """Reuse a verified selection or atomically publish a new selection."""
+    bun = bun if bun is not None else project_bun_version()
     if path.exists() and not refresh:
-        return validate(json.loads(path.read_text()))
-    selection = resolve(fetch)
+        existing = validate(json.loads(path.read_text()))
+        if existing["bun"] == bun:
+            return existing
+        if require_existing:
+            msg = "The shared Bun selection differs from package.json"
+            raise ValueError(msg)
+    if require_existing:
+        msg = "The shared toolchain selection is missing"
+        raise ValueError(msg)
+    selection = resolve(fetch, bun)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
     try:
@@ -337,17 +366,29 @@ def github_environment(
 def main() -> None:
     """Run the toolchain command using its explicit task boundaries."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--package-json", type=Path, default=PROJECT_PACKAGE_JSON)
+    parser.add_argument("--project-bun-version", action="store_true")
     parser.add_argument("--refresh", action="store_true")
     parser.add_argument("--require-existing", action="store_true")
     parser.add_argument("--github-output", type=Path)
     parser.add_argument("--github-env", type=Path)
     parser.add_argument("--field", choices=("bun", "node", "rust", "zig", "identity"))
     args = parser.parse_args()
-    if args.require_existing and not args.output.exists():
-        msg = "The shared toolchain selection is missing"
-        raise ValueError(msg)
-    selection = load_or_resolve(args.output, refresh=args.refresh)
+    bun = project_bun_version(args.package_json)
+    if args.project_bun_version:
+        print(bun)
+        return
+    if args.output is None:
+        parser.error("--output is required for toolchain selection")
+    if args.refresh and args.require_existing:
+        parser.error("--refresh cannot be used with --require-existing")
+    selection = load_or_resolve(
+        args.output,
+        refresh=args.refresh,
+        bun=bun,
+        require_existing=args.require_existing,
+    )
     if args.github_output:
         with args.github_output.open("a") as output:
             for key in ("bun", "node", "rust", "zig", "identity", "nextest"):

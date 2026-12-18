@@ -35,20 +35,20 @@ jobs:
         with:
           name: xcsh-toolchains
           path: ${{ runner.temp }}/xcsh-toolchains
-      - name: Resolve stable releases once
+      - name: Resolve the declared Bun and stable build tools once
         id: selection
         shell: bash
         env:
           RUN_ATTEMPT: ${{ github.run_attempt }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          if [[ "$RUN_ATTEMPT" != 1 && ! -f "$RUNNER_TEMP/xcsh-toolchains/toolchain-selection.json" ]]; then
-            echo "The original run toolchain selection could not be recovered" >&2
-            exit 1
+          selection_args=()
+          if [[ "$RUN_ATTEMPT" != 1 ]]; then
+            selection_args+=(--require-existing)
           fi
           python3 scripts/resolve_toolchains.py \
             --output "$RUNNER_TEMP/xcsh-toolchains/toolchain-selection.json" \
-            --github-output "$GITHUB_OUTPUT"
+            --github-output "$GITHUB_OUTPUT" "${selection_args[@]}"
       - name: Publish the immutable run selection
         if: steps.existing.outcome != 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

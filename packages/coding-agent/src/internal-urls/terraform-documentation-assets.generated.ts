@@ -54,8 +54,8 @@ export const EMBEDDED_TERRAFORM_DOCUMENTATION = {
 		index: {
 			sha256: "504eaf456b31daf4b9754202e6cd89fe28c0c16674fd9b0e9dcc793dc9f7714d",
 			size_bytes: 668291072,
-			gzip_sha256: "bd662f670ada724982a268f010f803859c582a78c82537d4b6a8c57e4fa9f896",
-			gzip_size_bytes: 63346563,
+			gzip_sha256: "ddbb72278910e24ba6b23ad9be70d2319ce23049e8d19b39608d6ed8c727511a",
+			gzip_size_bytes: 62677831,
 		},
 	},
 } satisfies TerraformEmbeddedAssets;
