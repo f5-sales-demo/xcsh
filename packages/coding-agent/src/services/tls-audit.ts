@@ -2,7 +2,7 @@ import type { LookupAddress } from "node:dns";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { rootCertificates } from "node:tls";
-import type { TlsAddressAudit } from "@f5-sales-demo/pi-natives";
+import type { TlsAddressAudit, TlsAuditRequest } from "@f5-sales-demo/pi-natives";
 import {
 	computeResourceDiff,
 	type ResourceClient,
@@ -11,6 +11,7 @@ import {
 	validateManifest,
 } from "@f5-sales-demo/pi-resource-management";
 import { kindResolver, specificationReceipt } from "@f5-sales-demo/xcsh-f5-core";
+import type { InventoryAudit, InventoryProbeBatch } from "./tls-audit-inventory";
 import type { XcshRequestScope } from "./xcsh-request-scope";
 
 type ObjectData = Record<string, unknown>;
@@ -24,6 +25,7 @@ export type Endpoint = { host: string; authority: string; port: number };
 export interface LiveAudit {
 	scope: "Client to listener" | "Direct origin";
 	target: string;
+	resource?: string;
 	coverage: Coverage;
 	resolved: number;
 	addresses: TlsAddressAudit[];
@@ -38,6 +40,7 @@ export interface ConfigurationAudit {
 	listener: Evidence[];
 	configurationDomains?: string[];
 	configuredEndpoint?: string;
+	route?: AuditRoute;
 	pools: { name: string; namespace: string; paths: string[]; evidence: Evidence[]; gap?: string }[];
 	gaps: string[];
 	remediation?: { diff: ResourceDiff; path: string; guidance: string };
@@ -47,9 +50,28 @@ export interface TlsAuditReport {
 	schemaVersion: 1;
 	live: LiveAudit[];
 	configuration?: ConfigurationAudit;
+	inventory?: InventoryAudit;
+	inventoryBatch?: InventoryProbeBatch;
+	inventoryScopeAsked?: boolean;
 	configurationScope?: XcshRequestScope;
 	configurationRequests?: { path: string; status?: number }[];
-	upstreamTelemetry?: { scope: "XC to origin"; coverage: "unverified"; reason: string };
+	upstreamTelemetry?: {
+		scope: "XC to origin";
+		coverage: "observed" | "unverified";
+		reason: string;
+		httpStatus?: number;
+		requestId?: string;
+		origin?: {
+			source: string;
+			transport: "tls" | "cleartext";
+			protocol?: string;
+			group?: string;
+			cipher?: string;
+			sni?: string;
+			clientIdentity?: string;
+			resumed?: boolean;
+		};
+	};
 	findings: TlsFinding[];
 	clarification?: string;
 	checks?: { headers?: boolean; mtls?: boolean };
@@ -62,6 +84,38 @@ const maxAddressesPerFamily = 2;
 const maxPoolReads = 24;
 const maxCertificateReads = 8;
 const trustPem = rootCertificates.join("\n");
+
+export type ListenerMode = "http" | "https" | "https_auto_cert" | "unknown";
+export type Tls13Policy = "permitted" | "excluded" | "unknown";
+
+function effectiveListenerPolicy(tlsConfig: unknown): { policy?: string; tls13: Tls13Policy } {
+	const config = object(tlsConfig);
+	const choices = profileChoices.filter(choice => config[choice] != null);
+	if (choices.length === 0 && Object.keys(config).length === 0)
+		return { policy: "High (inherited)", tls13: "permitted" };
+	if (choices.length !== 1) return { tls13: "unknown" };
+	switch (choices[0]) {
+		case "default_security":
+			return { policy: "High", tls13: "permitted" };
+		case "medium_security":
+			return { policy: "Medium", tls13: "permitted" };
+		case "low_security":
+			return { policy: "Low", tls13: "permitted" };
+		default: {
+			const { min_version: min, max_version: max } = object(config.custom_security);
+			const valid = (bound: unknown) =>
+				bound == null || (typeof bound === "string" && /^TLS(?:_AUTO|v1_[0-3])$/.test(bound));
+			let tls13: Tls13Policy = "unknown";
+			if (valid(min) && valid(max)) {
+				if (max === "TLSv1_3") tls13 = "permitted";
+				else if (typeof max === "string" && /^TLSv1_[0-2]$/.test(max))
+					tls13 = typeof min === "string" && /^TLSv1_[0-3]$/.test(min) && min > max ? "unknown" : "excluded";
+			}
+			const bounds = [min, max].map(bound => (valid(bound) ? String(bound ?? "TLS_AUTO") : "unknown")).join(" to ");
+			return { policy: `Custom (${bounds})`, tls13 };
+		}
+	}
+}
 
 function object(value: unknown): ObjectData {
 	return value && typeof value === "object" && !Array.isArray(value) ? (value as ObjectData) : {};
@@ -184,6 +238,63 @@ function namedReference(
 type PoolReference = { name: string; namespace: string; paths: string[] };
 type ObsoleteProfile = { path: string[]; choice: string };
 
+export type AuditRoute = {
+	path: string;
+	selection?: "default" | "explicit";
+	field?: string;
+	pool?: string;
+	hostRewrite?: string;
+	gap?: string;
+};
+
+export function validAuditRoutePath(path: string): boolean {
+	return (
+		/^\/(?!\/)[/a-zA-Z0-9._~-]{0,255}$/.test(path) &&
+		!path.split("/").some(segment => segment === "." || segment === "..")
+	);
+}
+
+/** Resolve a plain GET when the pinned route fields determine a unique pool. */
+export function resolveAuditRoute(spec: ObjectData, namespace: string, path: string, tenant?: unknown): AuditRoute {
+	const matches: { field: string; route: ObjectData }[] = [];
+	for (const [index, raw] of array(spec.routes).entries()) {
+		const entry = object(raw);
+		const field = `spec.routes[${index}]`;
+		const route = object(entry.simple_route ?? entry.redirect_route ?? entry.direct_response_route);
+		const match = object(route.path);
+		if (typeof match.path === "string" && path !== match.path) continue;
+		if (typeof match.prefix === "string" && !path.startsWith(match.prefix)) continue;
+		if (typeof route.http_method === "string" && !["ANY", "GET"].includes(route.http_method)) continue;
+		const port = object(route.incoming_port);
+		if (
+			!entry.simple_route ||
+			match.regex != null ||
+			Object.keys(match).some(key => !["path", "prefix"].includes(key)) ||
+			port.port != null ||
+			port.port_ranges != null ||
+			array(route.headers).length ||
+			array(route.query_params).length
+		)
+			return { path, gap: `${field} needs route matching evidence beyond a plain GET path.` };
+		matches.push({ field, route });
+	}
+	if (matches.length > 1) return { path, gap: "Multiple routes match the selected path." };
+	const selected = matches[0];
+	const pools = array(selected ? selected.route.origin_pools : spec.default_route_pools);
+	const refs = pools.map(item => namedReference(object(item).pool, namespace, tenant));
+	const names = [...new Set(refs.map(ref => ref && `${ref.namespace}/${ref.name}`))];
+	const field = selected ? `${selected.field}.simple_route` : "spec.default_route_pools";
+	if (names.length !== 1 || !names[0])
+		return { path, field, gap: "The selected route does not determine one same-tenant origin pool." };
+	return {
+		path,
+		field,
+		pool: names[0],
+		selection: selected ? "explicit" : "default",
+		hostRewrite: selected && resourceName(selected.route.host_rewrite) ? selected.route.host_rewrite : undefined,
+	};
+}
+
 function httpsPort(listener: ObjectData, path: string, evidence: Evidence[]): number | undefined {
 	const { port, port_ranges: ranges } = listener;
 	const valid = (value: unknown): value is number =>
@@ -221,7 +332,10 @@ export function auditListenerConfiguration(spec: ObjectData, namespace: string, 
 	for (const [index, route] of array(spec.routes).entries())
 		addPools(object(object(route).simple_route).origin_pools, `spec.routes[${index}].simple_route.origin_pools`);
 
-	const mode = selection(spec, "spec", ["http", "https", "https_auto_cert"], evidence);
+	const mode = selection(spec, "spec", ["http", "https", "https_auto_cert"], evidence) as ListenerMode | undefined;
+	let effectivePolicy: ReturnType<typeof effectiveListenerPolicy> = {
+		tls13: mode === "http" ? "excluded" : "unknown",
+	};
 	let obsoleteProfile: ObsoleteProfile | undefined;
 	const certificates: PoolReference[] = [];
 	let port: number | undefined;
@@ -231,11 +345,24 @@ export function auditListenerConfiguration(spec: ObjectData, namespace: string, 
 		port = httpsPort(listener, path, evidence);
 		flag(listener, path, "add_hsts", evidence);
 		flag(listener, path, "http_redirect", evidence);
+		if (listener.coalescing_options)
+			selection(
+				object(listener.coalescing_options),
+				`${path}.coalescing_options`,
+				["default_coalescing", "strict_coalescing"],
+				evidence,
+			);
 		const variant =
 			mode === "https" ? selection(listener, path, ["tls_cert_params", "tls_parameters"], evidence) : undefined;
 		const tls = variant ? object(listener[variant]) : listener;
 		const tlsPath = variant ? `${path}.${variant}` : path;
 		const choice = profile(object(tls.tls_config), `${tlsPath}.tls_config`, evidence);
+		if (mode === "https_auto_cert" || variant) {
+			effectivePolicy = effectiveListenerPolicy(tls.tls_config);
+			if (effectivePolicy.policy)
+				evidence.push({ path: `${tlsPath}.tls_config.effective_policy`, value: effectivePolicy.policy });
+			evidence.push({ path: `${tlsPath}.tls_config.tls13_policy`, value: effectivePolicy.tls13 });
+		}
 		if (choice === "low_security" || choice === "medium_security")
 			obsoleteProfile = { path: [...(variant ? [mode, variant] : [mode]), "tls_config"], choice };
 		certificateCount(tls, tlsPath, "certificates", "referenced", evidence);
@@ -281,6 +408,8 @@ export function auditListenerConfiguration(spec: ObjectData, namespace: string, 
 			? `https://${hostname}${port === 443 ? "" : `:${port}`}`
 			: undefined;
 	return {
+		mode: mode ?? ("unknown" as const),
+		effectivePolicy,
 		evidence,
 		gaps,
 		pools: [...pools.values()],
@@ -315,6 +444,14 @@ export function auditOriginConfiguration(spec: ObjectData): Evidence[] {
 	const mtls = selection(tls, path, ["no_mtls", "use_mtls", "use_mtls_obj"], evidence);
 	if (mtls === "use_mtls")
 		certificateCount(object(tls.use_mtls), `${path}.use_mtls`, "tls_certificates", "inline", evidence);
+	const caching = selection(
+		tls,
+		path,
+		["default_session_key_caching", "disable_session_key_caching", "max_session_keys"],
+		evidence,
+	);
+	if (caching === "max_session_keys" && Number.isInteger(tls.max_session_keys))
+		evidence.push({ path: `${path}.max_session_keys`, value: String(tls.max_session_keys) });
 	profile(object(tls.tls_config), `${path}.tls_config`, evidence);
 	return evidence;
 }
@@ -324,6 +461,7 @@ export async function readAuditConfiguration(
 	namespace: string,
 	name: string,
 	signal: AbortSignal,
+	routePath?: string,
 ): Promise<ConfigurationAudit> {
 	const report: ConfigurationAudit = {
 		scope: "XC configuration",
@@ -351,6 +489,8 @@ export async function readAuditConfiguration(
 		report.configuredEndpoint = parsed.configuredEndpoint;
 	else report.gaps.push("The response did not confirm the requested load balancer identity.");
 	report.gaps.push(...parsed.gaps);
+	if (routePath && baseline.metadata.name === name && baseline.metadata.namespace === namespace)
+		report.route = resolveAuditRoute(baseline.spec, namespace, routePath, tenant);
 	if (parsed.pools.length > maxPoolReads) report.gaps.push(`Origin inventory limited to ${maxPoolReads} pool reads.`);
 	const candidates = parsed.pools.slice(0, maxPoolReads);
 	for (let start = 0; start < candidates.length; start += 4) {
@@ -537,6 +677,7 @@ export async function auditEndpoint(
 	headers: boolean,
 	signal: AbortSignal,
 	cancellation?: AbortSignal,
+	request?: TlsAuditRequest,
 ): Promise<LiveAudit> {
 	const report: LiveAudit = {
 		scope,
@@ -567,12 +708,13 @@ export async function auditEndpoint(
 	}
 	const unique = [...new Map(addresses.map(address => [address.address, address])).values()];
 	report.resolved = unique.length;
-	const sample = [4, 6].flatMap(family =>
-		unique.filter(address => address.family === family).slice(0, maxAddressesPerFamily),
-	);
+	const sample = request
+		? unique.slice(0, 1)
+		: [4, 6].flatMap(family => unique.filter(address => address.family === family).slice(0, maxAddressesPerFamily));
 	if (sample.length < unique.length)
 		report.gaps.push(`Sampled ${sample.length} of ${unique.length} resolved addresses.`);
-	const { tlsAuditAddress } = await import("@f5-sales-demo/pi-natives");
+	const native = await import("@f5-sales-demo/pi-natives").catch(() => undefined);
+	const tlsAuditAddress = native?.tlsAuditAddress;
 	if (typeof tlsAuditAddress !== "function") {
 		report.gaps.push("TLS audit requires the source-matched native addon.");
 		return report;
@@ -580,7 +722,7 @@ export async function auditEndpoint(
 	const results = await Promise.allSettled(
 		sample.map(({ address }) =>
 			tlsAuditAddress(
-				{ address, host: endpoint.host, port: endpoint.port, headers, trustPem },
+				{ address, host: endpoint.host, port: endpoint.port, headers, trustPem, request },
 				AbortSignal.any([signal]),
 			),
 		),

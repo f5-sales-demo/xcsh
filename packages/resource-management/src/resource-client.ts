@@ -200,7 +200,12 @@ export class ResourceClient {
 		resolved: ResolvedKind,
 		name?: string,
 		namespaceOverride?: string,
-	): Promise<{ items?: Record<string, unknown>[]; resource?: Record<string, unknown>; error?: ResourceError }> {
+	): Promise<{
+		items?: Record<string, unknown>[];
+		resource?: Record<string, unknown>;
+		error?: ResourceError;
+		listIncomplete?: boolean;
+	}> {
 		const namespace = namespaceOverride ?? this.#defaultNamespace;
 
 		if (name) {
@@ -216,7 +221,8 @@ export class ResourceClient {
 
 		const body = result.body!;
 		const items = Array.isArray(body.items) ? (body.items as Record<string, unknown>[]) : [];
-		return { items };
+		const listIncomplete = !Array.isArray(body.items) || (Array.isArray(body.errors) && body.errors.length > 0);
+		return listIncomplete ? { items, listIncomplete } : { items };
 	}
 
 	async exportOne(

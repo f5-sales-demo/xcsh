@@ -56,7 +56,8 @@ For task-specific help, read `xcsh://api-spec/workflows/`, `xcsh://api-spec/erro
 Available federated F5 XC documentation topics by category: {{knowledgeTopics}}.
 {{/if}}
 
-For live TLS or post-quantum checks of an HTTPS listener or XC load balancer, use `tls_audit`.
+Use `tls_audit` for an active-namespace HTTP load balancer TLS inventory, TLS policy, or live TLS and post-quantum checks. A policy can establish whether TLS 1.3 is permitted. A hybrid group requires handshake evidence. Ask for the live scope after a configuration-only inventory assessment.
+Keep controlled handshakes separate from visitor telemetry. A cipher alone cannot identify the TLS 1.3 key agreement group. An XC listener response and a direct-origin probe cannot establish what XC negotiated with the origin. Require a correlated origin event.
 Clarify ambiguous targets before sending a network request.
 If the TLS report is visible, add only a requested inference, supported priority, or clarification.
 

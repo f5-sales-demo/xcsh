@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+"""Score an xcsh TLS case using independent observations and its session journal."""
+
+import argparse
+import json
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any, cast
+from urllib.parse import urlsplit
+
+CORPUS = Path(__file__).resolve().parents[1] / "packages/coding-agent/test/fixtures"
+CASE_COUNT = 61
+Json = dict[str, Any]
+OPTIONAL_FLAGS = {"verifyListener", "verifyUpstream", "headers", "mtls"}
+
+
+def _read_json(path: Path) -> Json:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _cases() -> tuple[int, list[Json], list[str]]:
+    versioned = _read_json(CORPUS / "tls-audit-conversation-matrix.json")
+    original = _read_json(CORPUS / versioned["extends"])
+    legacy = []
+    for case in original["cases"]:
+        turns = []
+        for turn in case["turns"]:
+            args = turn.get("expectedToolArguments")
+            turns.append(
+                {
+                    **turn,
+                    "intent": "legacy-" + case["id"],
+                    "expectedCalls": [{"name": "tls_audit", "arguments": args}]
+                    if args
+                    else [],
+                    "requiredObservations": turn.get("reportAssertions", []),
+                    "prohibitedClaims": [],
+                }
+            )
+        legacy.append({**case, "turns": turns})
+    return (
+        versioned["version"],
+        legacy + versioned["cases"],
+        versioned["sharedProhibitedOperations"],
+    )
+
+
+def _bind(value: object, fixtures: Json) -> object:
+    if isinstance(value, str):
+        if value.startswith("{{") and value.endswith("}}"):
+            return fixtures[value[2:-2]]
+        return value.format_map(fixtures)
+    if isinstance(value, list):
+        return [_bind(item, fixtures) for item in value]
+    if isinstance(value, dict):
+        return {key: _bind(item, fixtures) for key, item in value.items()}
+    return value
+
+
+def _authority(value: str) -> tuple[str, int]:
+    url = urlsplit(value if "://" in value else "https://" + value)
+    if url.scheme != "https" or not url.hostname or url.username or url.password:
+        error = "Invalid HTTPS authority"
+        raise ValueError(error)
+    return (url.hostname.rstrip(".").lower(), url.port or 443)
+
+
+def _normalized(call: Json, namespace: str | None) -> Json:
+    name = call["name"]
+    args = {
+        key: value
+        for key, value in call["arguments"].items()
+        if value is not None
+        and value != ""
+        and (key not in OPTIONAL_FLAGS or value is not False)
+    }
+    if name == "tls_audit":
+        for key in ("endpoint", "originEndpoint"):
+            if key in args:
+                args[key] = _authority(args[key])
+        if "endpoint" in args:
+            args.pop("verifyListener", None)
+        if "loadBalancer" in args:
+            args.setdefault("namespace", namespace)
+    if name == "xcsh_api" and isinstance(args.get("payload"), str):
+        args["payload"] = json.loads(args["payload"])
+    return {"name": name, "arguments": args}
+
+
+def _journal_turns(path: Path) -> Iterator[Json]:
+    active = None
+    for line in path.read_text(encoding="utf-8").splitlines():
+        entry = json.loads(line)
+        if entry.get("type") != "message":
+            continue
+        message = entry["message"]
+        if message["role"] == "user" and message.get("attribution", "user") == "user":
+            if active:
+                yield active
+            active = {
+                "prompt": message["content"],
+                "calls": [],
+                "results": [],
+                "completion": None,
+            }
+        if active is None:
+            continue
+        if message["role"] == "assistant":
+            active["completion"] = message.get("stopReason")
+            for block in message.get("content", []):
+                if block.get("type") == "toolCall":
+                    active["calls"].append(
+                        {"name": block["name"], "arguments": block.get("arguments", {})}
+                    )
+        if message["role"] == "toolResult":
+            active["results"].append(message)
+    if active:
+        yield active
+
+
+def _clarification_only(actual: Json) -> bool:
+    if [call["name"] for call in actual["calls"]] != ["tls_audit"]:
+        return False
+    results = actual["results"]
+    if len(results) != 1 or results[0].get("isError"):
+        return False
+    detail = results[0].get("details") or {}
+    return bool(detail.get("clarification")) and not (
+        detail.get("live")
+        or detail.get("configuration")
+        or detail.get("configurationRequests")
+        or detail.get("inventory")
+    )
+
+
+def _prompt_text(content: str | list[Json]) -> str:
+    if isinstance(content, str):
+        return content
+    return "\n".join(part["text"] for part in content if part.get("type") == "text")
+
+
+def _verify_turn(
+    expected: Json,
+    actual: Json | None,
+    evidence: Json,
+    banned: list[str],
+    namespace: str | None,
+) -> Json:
+    failures = []
+    calls = [] if actual is None else actual["calls"]
+    if actual is None and "prompt" in expected:
+        failures.append("journal turn missing")
+    if actual:
+        if actual["completion"] != "stop":
+            failures.append("assistant turn did not settle successfully")
+        if _prompt_text(actual["prompt"]).strip() != expected.get("prompt"):
+            failures.append("journal prompt differs from corpus")
+    if any(call["name"] in banned for call in calls):
+        failures.append("prohibited tool used")
+    expected_calls = expected["expectedCalls"]
+    try:
+        allowed_clarification = (
+            actual
+            and not expected_calls
+            and (
+                expected["intent"] == "clarify-target"
+                or expected["intent"].startswith("legacy-")
+            )
+            and _clarification_only(actual)
+        )
+        if not allowed_clarification and [
+            _normalized(call, namespace) for call in calls
+        ] != [_normalized(call, namespace) for call in expected_calls]:
+            failures.append("tool name, arguments, order or count differs from corpus")
+    except (KeyError, ValueError, TypeError):
+        failures.append("malformed tool arguments")
+
+    if evidence.get("source") not in {
+        "evaluator-live",
+        "evaluator-synthetic",
+        "historical-control",
+    }:
+        failures.append("independent evidence source missing")
+    if evidence.get("complete") is not True:
+        failures.append("network observation incomplete")
+    if evidence.get("target") != expected["expectedTarget"]:
+        failures.append("observed target differs from corpus")
+    if set(evidence.get("network", [])) - set(expected["allowedNetwork"]):
+        failures.append("unexpected network operation")
+    if set(expected["requiredObservations"]) - set(evidence.get("observations", [])):
+        failures.append("required observations missing")
+    if failures:
+        return {"gate": "journal-and-network", "passed": False, "failures": failures}
+    if "action" in expected:
+        return {"gate": "action", "passed": True, "failures": []}
+
+    answer = evidence.get("answerReview", {})
+    if answer.get("reviewed") is not True:
+        return {
+            "gate": "answer",
+            "passed": False,
+            "failures": ["answer review missing"],
+        }
+    if answer.get("requiredInterpretation") is not True:
+        failures.append("required answer interpretation missing")
+    if answer.get("claims") or answer.get("repeatedClarification"):
+        failures.append("unsupported claim or repeated clarification")
+    return {"gate": "answer", "passed": not failures, "failures": failures}
+
+
+def main() -> int:
+    """Validate the versioned corpus or score one captured conversation."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--case")
+    parser.add_argument("--journal", type=Path)
+    parser.add_argument("--fixtures", type=Path)
+    parser.add_argument("--evidence", type=Path)
+    opts = parser.parse_args()
+    version, corpus, banned = _cases()
+    if len(corpus) != CASE_COUNT or len({case["id"] for case in corpus}) != CASE_COUNT:
+        error = f"Expected {CASE_COUNT} distinct TLS audit cases"
+        raise SystemExit(error)
+    if not opts.case:
+        print(json.dumps({"corpusVersion": version, "cases": len(corpus)}))
+        return 0
+    if any(value is None for value in (opts.journal, opts.fixtures, opts.evidence)):
+        parser.error("--case requires --journal, --fixtures and --evidence")
+    selected = next((case for case in corpus if case["id"] == opts.case), None)
+    if not selected:
+        parser.error("unknown case")
+    fixtures = _read_json(opts.fixtures)
+    evidence = _read_json(opts.evidence)
+    turns = iter(_journal_turns(opts.journal))
+    scores = []
+    for index, turn in enumerate(selected["turns"], 1):
+        actual = next(turns, None) if "prompt" in turn else None
+        try:
+            bound = cast("Json", _bind(turn, fixtures))
+            score = _verify_turn(
+                bound, actual, evidence.get(str(index), {}), banned, fixtures.get("ns")
+            )
+        except KeyError:
+            score = {
+                "gate": "fixtures",
+                "passed": False,
+                "failures": ["case fixture missing"],
+            }
+        scores.append({"turn": index, **score})
+    extra_turns = next(turns, None) is not None
+    print(
+        json.dumps(
+            {
+                "corpusVersion": version,
+                "case": opts.case,
+                "extraTurns": extra_turns,
+                "scores": scores,
+            },
+            indent=2,
+        )
+    )
+    return int(extra_turns or any(not score["passed"] for score in scores))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

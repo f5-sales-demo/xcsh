@@ -185,6 +185,7 @@ import { type RoutingEvent, sanitizeRoutingEvent } from "../routing/events";
 import { validateCustomPools } from "../routing/presets";
 import type { RoutingMode, RoutingOutcome } from "../routing/types";
 import { deobfuscateAssistantContent, deobfuscateSessionContext, type SecretObfuscator } from "../secrets/obfuscator";
+import { requestsTlsAudit } from "../services/tls-audit-target";
 import { createQuestionReply, parseQuestionReplies } from "../shared-interactions/async-answer";
 import { createAsyncQuestionItem } from "../shared-interactions/contract";
 import {
@@ -5204,6 +5205,20 @@ export class AgentSession {
 
 			messages.push(message);
 
+			const tlsChoice =
+				!options?.toolChoice &&
+				!options?.responseMedia?.length &&
+				!options?.images?.length &&
+				!this.#toolChoiceQueue.inspect().length &&
+				this.#activeHumanQuestion &&
+				message.role === "user" &&
+				this.getActiveToolNames().includes("tls_audit") &&
+				requestsTlsAudit(this.#activeHumanQuestion, this.sessionManager.getBranch()) &&
+				buildNamedToolChoice("tls_audit", model);
+			const tlsDirective = `tls-audit-${phaseTurnId}`;
+			if (tlsChoice && typeof tlsChoice !== "string") {
+				this.#toolChoiceQueue.pushSequence([tlsChoice, "none"], { label: tlsDirective });
+			}
 			const agentPromptOptions =
 				options?.toolChoice || options?.serverTools || options?.responseMedia?.length
 					? {
@@ -5213,18 +5228,21 @@ export class AgentSession {
 						}
 					: undefined;
 			agentLoopStarted = true;
-			await logger.ttftAttr("ttft.agent-loop-total", () =>
-				this.#promptAgentWithIdleRetry(
-					messages,
-					agentPromptOptions,
-					options?.beforeAdmission
-						? () => {
-								if (!this.#isPromptCurrent(generation)) throw new Error("Plan implementation was superseded.");
-								options.beforeAdmission?.();
-							}
-						: undefined,
-				),
-			);
+			await logger
+				.ttftAttr("ttft.agent-loop-total", () =>
+					this.#promptAgentWithIdleRetry(
+						messages,
+						agentPromptOptions,
+						options?.beforeAdmission
+							? () => {
+									if (!this.#isPromptCurrent(generation))
+										throw new Error("Plan implementation was superseded.");
+									options.beforeAdmission?.();
+								}
+							: undefined,
+					),
+				)
+				.finally(() => this.#toolChoiceQueue.removeByLabel(tlsDirective));
 			if (!options?.skipPostPromptRecoveryWait) {
 				await this.#waitForPostPromptRecovery();
 			}
