@@ -257,6 +257,8 @@ def smoke(binary: Path, receipt: Json, scratch: Path) -> None:
     ):
         _abort(ValueError, "Installed compiled identity mismatch")
     run([binary, "--version"], env=env)
+    if (binary.parents[1] / "Resources/xcsh-python/worker.py").is_file():
+        run([binary, "--xcsh-python-smoke"], env=env)
     for key, sentinel in (
         ("XCSH_SMOKE_TEST_SPECS", None),
         ("XCSH_SMOKE_TEST_QMD", "XCSH_QMD_SMOKE_OK"),

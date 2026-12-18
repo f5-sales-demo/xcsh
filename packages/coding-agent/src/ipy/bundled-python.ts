@@ -81,8 +81,7 @@ async function verifyMacApplication(app: string): Promise<void> {
 			"--verify",
 			"--deep",
 			"--strict",
-			"-R",
-			"anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists",
+			"-R=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists",
 			app,
 		],
 		{
