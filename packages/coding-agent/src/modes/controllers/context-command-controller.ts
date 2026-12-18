@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import * as fs from "node:fs";
-import { isContextId, isPointerContext, t } from "@f5-sales-demo/pi-utils";
+import { isContextId, t } from "@f5-sales-demo/pi-utils";
 import {
 	type ContextOperation,
 	executeContextOperation,
@@ -9,8 +8,8 @@ import {
 	readContextImport,
 	saveVerifiedConnection,
 } from "../../services/context-operations";
-import { directoryContext, getContextProjectRoot, suggestHistoricalContext } from "../../services/directory-context";
-import { recentTenantSelections } from "../../services/tenant-session";
+import { getContextProjectRoot, suggestHistoricalContext } from "../../services/directory-context";
+import { recentTenantSelections, rememberTenantSelection } from "../../services/tenant-session";
 import type { XcTenantScope } from "../../services/tenant-session-binding";
 import type { ContextTarget, XCSHContext } from "../../services/xcsh-context";
 import {
@@ -20,7 +19,6 @@ import {
 	contextScope,
 	contextSelectionCommands,
 	profileDirectoryWarnings,
-	profileLocation,
 } from "../../services/xcsh-context";
 import { discoverManagedTenants, findManagedTenantById } from "../../services/xcsh-delegated-access";
 import { isSensitiveEnvKey } from "../../services/xcsh-env";
@@ -83,6 +81,7 @@ export class ContextCommandController {
 			await apply({
 				target,
 				scope: this.#activeScope(service),
+				expectedOrigin: service.getStatus().activeContextBinding?.origin,
 				resume: false,
 				sessionFile: index > 0 ? sessions[index - 1]?.path : undefined,
 			});
@@ -92,11 +91,11 @@ export class ContextCommandController {
 	}
 
 	async handleGuidedSetup(returnToDashboard = false): Promise<void> {
-		const service = await ContextService.getOrInit(undefined, this.#launchProject());
+		const service = await ContextService.getOrInit();
 		if (!service.getStatus().activeContextName) {
-			const listing = service.inspectChoices(this.#launchProject());
-			if (listing.choices.length || listing.unreadable.length) {
-				if (returnToDashboard || listing.unreadable.length || listing.choices.some(choice => choice.error))
+			const listing = service.inspectChoices();
+			if (listing.choices.length || listing.unreadable) {
+				if (returnToDashboard || listing.unreadable || listing.choices.some(choice => choice.error))
 					return this.#picker();
 				this.#ctx.showStatus(
 					[
@@ -122,33 +121,29 @@ export class ContextCommandController {
 			const { handleContextCommand } = await import("../../services/xcsh-context-command");
 			return handleContextCommand(command, this.#ctx, cwd);
 		}
-		const service = await ContextService.getOrInit(undefined, cwd);
+		const service = await ContextService.getOrInit();
 		if (!sub || (sub === "activate" && !tokens[1])) return this.#picker();
 		if (sub === "-" && tokens.length === 1) return this.#activate(undefined, true);
-		const select = () => {
-			const [, selector, flag, source, ...extra] = tokens;
-			if (
-				!selector ||
-				extra.length ||
-				(flag && (flag !== "--source" || (source !== "local" && source !== "global")))
-			)
-				throw new ContextError(`Usage: /context ${sub} SELECTOR [--source local|global]`);
-			return service.selectTarget(selector, cwd, source as ContextTarget["source"] | undefined);
+		const readSelector = () => {
+			const [, selector] = tokens;
+			if (!selector || tokens.length !== 2) throw new ContextError(`Usage: /context ${sub} SELECTOR`);
+			return selector;
 		};
+		const select = () => service.selectTarget(readSelector());
 		try {
 			if (sub === "namespace") throw new ContextError("Use /namespace [NAME] to select the session namespace.");
-			if (sub === "rename")
-				throw new ContextError("Selectors are derived from saved settings. Use /context edit SELECTOR.");
 			if (sub === "create" || sub === "wizard") {
 				if (tokens.length !== 1)
 					throw new ContextError("Use /context create for the wizard or xcsh context create URL --token-stdin.");
 				void this.#handleWizard();
 				return;
 			}
-			if (sub === "activate")
-				return tokens[1] === "-" && tokens.length === 2
-					? this.#activate(undefined, true)
-					: this.#activate(select());
+			if (sub === "activate") {
+				const selector = readSelector();
+				if (selector === "-") return this.#activate(undefined, true);
+				const profile = service.selectProfile(selector);
+				return this.#activate({ name: profile.name }, false, true, undefined, profile.apiUrl);
+			}
 			if (sub === "edit") {
 				void this.#edit(tokens[1] ? select() : undefined).catch(error => this.#ctx.showError(String(error)));
 				return;
@@ -163,15 +158,6 @@ export class ContextCommandController {
 				if (index !== -1) tokens.splice(index, 1);
 				return await this.#guided("delete", [], tokens[1] ? select() : undefined);
 			}
-			if (sub === "link") {
-				if (!tokens[1]) return this.#guided("link");
-				if (tokens.length !== 2) throw new ContextError("Usage: /context link GLOBAL_SELECTOR");
-				return await this.#reviewOperation({
-					action: "link",
-					target: service.selectTarget(tokens[1], cwd, "global"),
-				});
-			}
-			if (sub === "unlink") return await this.#reviewProjectUnlink();
 			if (sub === "import" && tokens.length > 1)
 				return await this.#reviewImport(command.args.trim().replace(/^\S+\s*/, ""));
 			if (["validate", "import", "export", "env"].includes(sub) && tokens.length === 1) return this.#guided(sub);
@@ -194,7 +180,6 @@ export class ContextCommandController {
 							action: "env",
 							target,
 							...change,
-							allowLegacyEnvKeys: target.source === "global" ? true : undefined,
 						};
 					});
 				}
@@ -217,16 +202,17 @@ export class ContextCommandController {
 			(ui, _theme, _keys, done) => new ContextMenu(title, labels, done, () => ui.terminal.rows),
 		);
 	}
-	async #chooseTarget(sources?: readonly ContextTarget["source"][]): Promise<ContextTarget | undefined> {
-		const cwd = this.#launchProject();
-		const service = await ContextService.getOrInit(undefined, cwd);
-		const listing = service.inspectChoices(cwd, sources);
+	async #chooseTarget(): Promise<ContextTarget | undefined> {
+		const service = await ContextService.getOrInit();
+		const listing = service.inspectChoices();
 		for (const message of profileDirectoryWarnings(listing)) this.#ctx.showStatus(message);
-		const choices = listing.choices.filter(choice => choice.context && !choice.error);
+		const choices = contextSelectionCommands(listing);
 		if (!choices.length) return undefined;
 		const index = await this.#menu(
 			"Choose a profile",
-			choices.map(choice => `${contextScope(choice.context!)} · ${profileLocation(choice.target.source)}`),
+			choices.map(
+				({ scope, context, needsId, idPrefix }) => `${scope} · ${context.apiUrl}${needsId ? ` · ${idPrefix}` : ""}`,
+			),
 		);
 		return index === undefined ? undefined : choices[index]?.target;
 	}
@@ -237,9 +223,10 @@ export class ContextCommandController {
 			const manager = this.#ctx.sessionManager;
 			const settings = this.#ctx.session?.settings;
 			const cwd = this.#launchProject();
-			const service = await ContextService.getOrInit(undefined, cwd);
+			const service = await ContextService.getOrInit();
+			const recent = settings ? recentTenantSelections(cwd, settings.getAgentDir()) : [];
 			const history =
-				manager?.isPersisted?.() && !settings?.getStorage()?.getDirectoryContext(cwd)
+				manager?.isPersisted?.() && !recent.length
 					? SessionManager.findLatestContextChange(
 							cwd,
 							[manager.getSessionDir(), SessionManager.getDefaultSessionDir(cwd, settings?.getAgentDir())],
@@ -248,14 +235,13 @@ export class ContextCommandController {
 					: undefined;
 			let state: import("../components/context-picker").ContextPickerState | undefined;
 			for (;;) {
-				const listing = service.inspectChoices(cwd);
+				const listing = service.inspectChoices();
 				const choices: ContextPickerChoice[] = [...listing.choices];
 				if (this.#ctx.switchTenantContext && settings) {
-					for (const record of recentTenantSelections(cwd, settings.getAgentDir())) {
+					for (const record of recent) {
 						if (record.scope.kind !== "managed") continue;
 						const base = listing.choices.find(
-							choice =>
-								choice.target.name === record.target.name && choice.target.source === record.target.source,
+							choice => choice.target.name === record.target.name && choice.context?.apiUrl === record.origin,
 						);
 						if (base?.context?.delegatedAccess) choices.push({ ...base, scope: record.scope });
 					}
@@ -280,7 +266,7 @@ export class ContextCommandController {
 							: undefined,
 					);
 					void history?.then(entry => {
-						if (!open || settings?.getStorage()?.getDirectoryContext(cwd)) return;
+						if (!open) return;
 						picker.setSuggestedTarget(suggestHistoricalContext(entry, choices));
 						ui.requestRender();
 					});
@@ -288,7 +274,7 @@ export class ContextCommandController {
 				});
 				if (!result) return;
 				if (result.action === "activate") {
-					await this.#activate(result.target, false, true, result.scope);
+					await this.#activate(result.target, false, true, result.scope, result.origin);
 					if (this.#ctx.switchTenantContext && !this.#draftActivated) continue;
 					return;
 				}
@@ -310,25 +296,34 @@ export class ContextCommandController {
 			this.#pickerActive = false;
 		}
 	}
-	async #activate(target?: ContextTarget, previous = false, reportOnly = true, scope?: XcTenantScope): Promise<void> {
+	async #activate(
+		target?: ContextTarget,
+		previous = false,
+		reportOnly = true,
+		scope?: XcTenantScope,
+		expectedOrigin?: string,
+	): Promise<void> {
 		try {
 			const manager = this.#ctx.sessionManager;
 			const cwd = this.#launchProject();
-			const service = await ContextService.getOrInit(undefined, cwd);
+			const service = await ContextService.getOrInit();
 			const apply = this.#ctx.switchTenantContext;
 			if (apply) {
 				this.#draftActivated = false;
 				const recalled = previous ? service.previousTenantSelection() : undefined;
 				const selected = recalled?.target ?? target;
 				if (!selected) throw new ContextError("No previous context. Select a connection first.");
-				const connection = service.resolveTarget(selected, cwd);
+				const connection = service.resolveTarget(selected);
+				const origin = recalled?.expectedOrigin ?? expectedOrigin ?? connection.apiUrl;
+				if (connection.apiUrl !== origin)
+					throw new ContextError("Saved profile endpoint changed. Select the intended profile again.");
 				let tenant = recalled?.scope ?? scope;
 				if (!tenant)
 					tenant = connection.delegatedAccess ? await this.#chooseTenantScope(connection) : { kind: "operating" };
 				if (!tenant) return;
 				for (;;) {
 					try {
-						await apply({ target: selected, scope: tenant });
+						await apply({ target: selected, scope: tenant, expectedOrigin: origin });
 						this.#draftActivated = true;
 						return;
 					} catch (error) {
@@ -358,19 +353,26 @@ export class ContextCommandController {
 			const namespace =
 				target &&
 				oldTarget?.name === target.name &&
-				oldTarget.source === target.source &&
-				service.resolveTarget(target, cwd).apiUrl === oldStatus.activeContextUrl
+				service.resolveTarget(target).apiUrl === oldStatus.activeContextUrl
 					? oldStatus.activeContextNamespace
 					: undefined;
 			const context = previous
 				? await service.activatePrevious(cwd)
-				: await service.activate(target!, namespace ? { restore: { namespace } } : undefined, cwd);
+				: await service.activate(
+						target!,
+						{ expectedOrigin, scope, ...(namespace ? { restore: { namespace } } : {}) },
+						cwd,
+					);
 			const active = service.activeTarget;
 			if (active && manager?.isPersisted?.()) {
 				try {
-					this.#ctx.session?.settings
-						?.getStorage()
-						?.recordDirectoryContext(cwd, directoryContext(active, context));
+					const agentDir = this.#ctx.session?.settings?.getAgentDir();
+					if (agentDir)
+						rememberTenantSelection(cwd, agentDir, {
+							target: active,
+							origin: context.apiUrl,
+							scope: this.#activeScope(service),
+						});
 				} catch {
 					this.#ctx.showStatus("Profile applied for this session. Could not remember it for this directory.");
 				}
@@ -416,24 +418,12 @@ export class ContextCommandController {
 	}
 
 	async #actions(target: ContextTarget): Promise<void> {
-		const cwd = this.#launchProject();
-		const service = await ContextService.getOrInit(undefined, cwd);
-		const label = `${contextProfileScope(service.resolveTarget(target, cwd))} · ${profileLocation(target.source)}`;
-		const index = await this.#menu(label, [
-			"Details",
-			"Validate",
-			"Edit",
-			"Delete",
-			"Environment",
-			"Link to project",
-		]);
+		const service = await ContextService.getOrInit();
+		const label = `${contextProfileScope(service.resolveTarget(target))} · ${target.name}`;
+		const index = await this.#menu(label, ["Details", "Validate", "Edit", "Delete", "Environment"]);
 		if (index === undefined) return;
 		if (index === 0 || index === 1) {
-			const result = await executeContextOperation(
-				service,
-				{ action: index === 0 ? "show" : "validate", target },
-				cwd,
-			);
+			const result = await executeContextOperation(service, { action: index === 0 ? "show" : "validate", target });
 			await this.#ctx.showHookCustom<void>(
 				(ui, _theme, _keys, done) =>
 					new ReportDetailsComponent(
@@ -445,72 +435,39 @@ export class ContextCommandController {
 					),
 			);
 		} else if (index === 2) await this.#edit(target);
-		else await this.#guided(["", "", "", "delete", "env", "link"][index], [], target);
+		else await this.#guided(["", "", "", "delete", "env"][index], [], target);
 	}
 	async #manage(): Promise<void> {
-		const labels = [
-			"Create context",
-			"Edit",
-			"Delete",
-			"Project link",
-			"Unlink project",
-			"Environment",
-			"Import bundle",
-			"Export bundle",
-		];
+		const labels = ["Create context", "Edit", "Delete", "Environment", "Import bundle", "Export bundle"];
 		const index = await this.#menu("Manage profiles", labels);
 		if (index === 0) return this.#handleWizard();
 		if (index === 1) return this.#edit();
-		if (index !== undefined)
-			await this.#guided(["", "", "delete", "link", "unlink", "env", "import", "export"][index]);
+		if (index !== undefined) await this.#guided(["", "", "delete", "env", "import", "export"][index]);
 	}
 	async #reviewOperation(operation: ContextOperation | (() => ContextOperation | undefined)): Promise<void> {
-		const cwd = this.#launchProject();
-		const service = await ContextService.getOrInit(undefined, cwd);
+		const service = await ContextService.getOrInit();
 		const prepare = async () => {
 			const op = typeof operation === "function" ? operation() : operation;
 			if (!op) return undefined;
 			const contexts = op.action === "import" ? await service.listContexts() : undefined;
-			const current = op.action === "env" && op.target ? service.resolveTarget(op.target, cwd) : undefined;
-			const file = op.target ? service.targetPath(op.target, cwd) : undefined;
-			const raw = file && fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
+			const current = op.action === "env" && op.target ? service.resolveTarget(op.target) : undefined;
+			const raw = op.target ? service.reviewTarget(op.target).raw : null;
 			return {
 				target: op,
 				review: {
-					identity:
-						op.expectedProjectSelection !== undefined
-							? `context-link:${op.target?.name ?? digest(op.expectedProjectSelection).slice(0, 12)}`
-							: `context:${op.target?.source ?? "global"}:${op.target?.name ?? op.action}`,
-					scope:
-						op.target?.source === "local" || op.action === "unlink"
-							? `Project-local configuration · ${cwd}`
-							: "Global context configuration",
-					revision: digest({
-						raw,
-						current,
-						op,
-						active: op.action === "link" ? service.readProjectActive(cwd) : undefined,
-						contexts,
-					}),
+					identity: `context:${op.target?.name ?? op.action}`,
+					scope: "Saved profiles",
+					revision: digest({ raw, current, op, contexts }),
 					changes: [
 						...(op.action === "delete" && op.target
 							? [
 									{
 										field: "Profile",
-										before: contextSummary(service.resolveTarget(op.target, cwd)),
+										before: contextSummary(service.resolveTarget(op.target)),
 										after: "Permanently removed",
 									},
 								]
 							: [{ field: "Operation", before: "Saved configuration", after: op.action }]),
-						...(op.action === "link" && op.target
-							? [
-									{
-										field: "Linked global profile",
-										before: "Absent",
-										after: contextProfileScope(service.resolveTarget(op.target, cwd)),
-									},
-								]
-							: []),
 						...Object.entries(op.env ?? {}).map(([key, value]) => ({
 							field: key,
 							before: "Saved value",
@@ -519,19 +476,8 @@ export class ContextCommandController {
 						})),
 						...(op.unset ?? []).map(key => ({ field: key, before: "Saved value", after: "Removed" })),
 						...(op.action === "import" ? this.#importChanges(op.bundle, contexts ?? [], op.overwrite) : []),
-						...(op.action === "unlink" && op.expectedProjectSelection !== undefined
-							? [
-									...(op.target
-										? [{ field: "Local context pointer", before: op.target.name, after: "Removed" }]
-										: []),
-									{ field: "Local active context", before: "Saved selection", after: "Removed" },
-								]
-							: []),
 					],
-					consequence:
-						op.action === "unlink" && !op.target
-							? "Repairs a corrupt project-local active-context file by removing only that file. No path is derived from the invalid contents, and global contexts remain saved."
-							: "Applies only the specified saved change. Credentials remain masked.",
+					consequence: "Applies the reviewed change to the saved profile store.",
 				},
 			};
 		};
@@ -541,15 +487,13 @@ export class ContextCommandController {
 			review: prepared.review,
 			resolve: prepare,
 			execute: async operation => {
-				const result = await executeContextOperation(service, operation, cwd);
+				const result = await executeContextOperation(service, operation);
 				if (result && typeof result === "object" && "status" in result && result.status !== "connected")
 					throw new Error("Credential validation failed; saved configuration is unchanged.");
-				if (operation.action === "unlink") {
+				if ("imported" in result) {
 					this.#ctx.showStatus(
-						"repaired" in result ? "Removed the invalid project selection." : "Removed the project link.",
+						`Imported ${result.imported.length}, replaced ${result.overwritten.length}, skipped ${result.skipped.length}.`,
 					);
-				} else if ("imported" in result) {
-					this.#ctx.showStatus(`Imported ${result.imported.length} saved context(s).`);
 				} else {
 					const label =
 						"selector" in result && result.selector ? result.selector.split("@", 1)[0] : operation.action;
@@ -575,7 +519,7 @@ export class ContextCommandController {
 		return [
 			{
 				field: "Bundle",
-				before: "Current global contexts",
+				before: "Saved profiles",
 				after: overwrite ? "Import with replacement" : "Import new records",
 			},
 			...ids.map(id => ({
@@ -584,23 +528,6 @@ export class ContextCommandController {
 				after: overwrite ? "Save imported record" : "Add if absent",
 			})),
 		];
-	}
-
-	async #reviewProjectUnlink(): Promise<void> {
-		const cwd = this.#launchProject();
-		const service = await ContextService.getOrInit(undefined, cwd);
-		await this.#reviewOperation(() => {
-			const name = service.readProjectActive(cwd);
-			if (!name) {
-				this.#ctx.showError("No active project link.");
-				return undefined;
-			}
-			return {
-				action: "unlink",
-				target: isContextId(name) ? { name, source: "local" } : undefined,
-				expectedProjectSelection: name,
-			};
-		});
 	}
 
 	async #reviewImport(source: string): Promise<void> {
@@ -612,8 +539,7 @@ export class ContextCommandController {
 	}
 
 	async handleNamespace(args: string): Promise<void> {
-		const cwd = this.#launchProject();
-		const service = await ContextService.getOrInit(undefined, cwd);
+		const service = await ContextService.getOrInit();
 		const status = service.getStatus();
 		if (!status.activeContextName) {
 			this.#ctx.showStatus("No active context. Run `/context activate SELECTOR` to select one.", { dim: false });
@@ -657,8 +583,7 @@ export class ContextCommandController {
 		return true;
 	}
 	async #guided(sub: string, args: string[] = [], selected?: ContextTarget): Promise<void> {
-		const cwd = this.#launchProject();
-		const service = await ContextService.getOrInit(undefined, cwd);
+		const service = await ContextService.getOrInit();
 		if (sub === "import") {
 			const source = args[0] ?? (await this.#input("Import bundle", "Enter a file path or complete bundle JSON"));
 			if (!source) return;
@@ -670,32 +595,25 @@ export class ContextCommandController {
 			return;
 		}
 		if (sub === "export") {
-			const target = selected ?? (await this.#chooseTarget(["global"]));
+			const target = selected ?? (await this.#chooseTarget());
 			if (!target) return;
-			const result = await executeContextOperation(service, { action: "export", target }, cwd);
+			const result = await executeContextOperation(service, { action: "export", target });
 			this.#ctx.showStatus(JSON.stringify(result, null, 2));
 			return;
 		}
 
-		const target =
-			selected ?? (await this.#chooseTarget(sub === "link" ? ["global"] : sub === "unlink" ? ["local"] : undefined));
+		const target = selected ?? (await this.#chooseTarget());
 		if (!target) return;
 		if (sub === "validate") {
-			const result = await executeContextOperation(service, { action: "validate", target }, cwd);
+			const result = await executeContextOperation(service, { action: "validate", target });
 			this.#ctx.showStatus(JSON.stringify(result, null, 2));
 			return;
 		}
 		if (sub === "delete") {
 			const active = service.activeTarget;
-			if (active?.name === target.name && active.source === target.source)
-				throw new ContextError("Cannot delete the active context. Switch first.");
+			if (active?.name === target.name) throw new ContextError("Cannot delete the active context. Switch first.");
 			return this.#reviewOperation({ action: "delete", target, confirm: true });
 		}
-		if (sub === "link") {
-			if (target.source !== "global") throw new ContextError("Choose a global profile to create a project link.");
-			return this.#reviewOperation({ action: "link", target });
-		}
-		if (sub === "unlink") return this.#reviewOperation({ action: "unlink", target });
 		const action =
 			sub === "unset"
 				? 1
@@ -704,11 +622,11 @@ export class ContextCommandController {
 					: await this.#menu("Environment", ["Set variable", "Remove variable", "View variables"]);
 		if (action === undefined) return;
 		if (action === 2) {
-			const result = await executeContextOperation(service, { action: "env", target }, cwd);
+			const result = await executeContextOperation(service, { action: "env", target });
 			this.#ctx.showStatus(JSON.stringify(result, null, 2));
 			return;
 		}
-		const key = await this.#input("Environment variable", "Non-reserved XCSH_ key");
+		const key = await this.#input("Environment variable", "Non-reserved environment key");
 		if (!key) return;
 		if (action === 1) return this.#reviewOperation({ action: "env", target, unset: [key] });
 		const value = await this.#input(`Value for ${key}`, "Saved on the selected context", "", isSensitiveEnvKey(key));
@@ -716,53 +634,35 @@ export class ContextCommandController {
 		return this.#reviewOperation({ action: "env", target, env: { [key]: value } });
 	}
 	async #edit(selected?: ContextTarget): Promise<void> {
-		const cwd = this.#launchProject();
-		const service = await ContextService.getOrInit(undefined, cwd);
-		let target = selected ?? (await this.#chooseTarget());
+		const service = await ContextService.getOrInit();
+		const target = selected ?? (await this.#chooseTarget());
 		if (!target) return;
-		let file = service.targetPath(target, cwd);
-		let original = fs.readFileSync(file, "utf8");
-		const parsed = JSON.parse(original);
-		if (target.source === "local" && isPointerContext(parsed)) {
-			const action = await this.#menu("Edit project link", [
-				"Local environment",
-				`Global URL/token · ${parsed.profileId}`,
-			]);
-			if (action === 0) return this.#guided("env", [], target);
-			if (action !== 1) return;
-			target = { name: parsed.profileId, source: "global" };
-			file = service.targetPath(target, cwd);
-			original = fs.readFileSync(file, "utf8");
-		}
-		const context = service.resolveTarget(target, cwd);
-		const editTarget = target;
+		const { context, raw: original } = service.reviewTarget(target);
 		const active = service.activeTarget;
-		const binding = service.getStatus().activeContextBinding;
-		const applyEditedConnection =
-			!!active &&
-			((active.name === target.name && active.source === target.source) ||
-				(active.source === "local" && target.source === "global" && binding?.profileId === target.name));
+		const applyEditedConnection = active?.name === target.name;
 		const activeScope = applyEditedConnection ? this.#activeScope(service) : undefined;
 		let applyAfterEdit = false;
 		let savedDraft: string | undefined;
+		let savedRaw: string | undefined;
 		await this.#openDraft(
 			context,
-			`${profileLocation(target.source)} connection · ${contextProfileScope(context)}`,
+			`${contextProfileScope(context)} · ${target.name}`,
 			async (draft, activate) => {
 				if (savedDraft && savedDraft !== digest(draft)) throw new Error("Draft changed after saving. Reopen Edit.");
 				if (!savedDraft) {
-					await saveVerifiedConnection(service, editTarget, draft, original, cwd);
+					await saveVerifiedConnection(service, target, draft, original);
 					savedDraft = digest(draft);
-					original = fs.readFileSync(file, "utf8");
+					savedRaw = service.reviewTarget(target).raw;
 				}
-				if (fs.readFileSync(file, "utf8") !== original) throw new Error("Saved context changed. Reopen Edit.");
+				if (service.reviewTarget(target).raw !== savedRaw) throw new Error("Saved context changed. Reopen Edit.");
+
 				if (activate && this.#ctx.switchTenantContext) applyAfterEdit = true;
-				else if (activate) await this.#activate(active ?? editTarget, false, false);
+				else if (activate) await this.#activate(target, false, false);
 				else this.#ctx.showStatus(`Saved ${contextProfileScope(draft)}`);
 			},
 			applyEditedConnection,
 		);
-		if (applyAfterEdit) await this.#activate(active ?? editTarget, false, true, activeScope);
+		if (applyAfterEdit) await this.#activate(target, false, true, activeScope);
 	}
 
 	#invalidateIntegrations(): void {
@@ -819,43 +719,44 @@ export class ContextCommandController {
 		scope: string,
 		save: (draft: XCSHContext, activate: boolean) => Promise<void>,
 		activate = true,
-	): Promise<void> {
+	): Promise<ContextTarget | undefined> {
 		this.#draftActivated = false;
-		await this.#ctx
-			.showHookCustom<void>(
+		return this.#ctx
+			.showHookCustom<ContextTarget | undefined>(
 				(ui, _theme, _keys, done) =>
 					new ContextAddWizard(
 						async (draft, activate) => {
 							await save(draft, activate);
 							this.#draftActivated = activate && !this.#ctx.switchTenantContext;
 							this.#invalidateIntegrations();
-							done();
+							done(undefined);
 						},
-						() => done(),
+						() => done(undefined),
 						() => ui.requestRender(),
-						{ initial, scope, activate },
+						{ initial, scope, activate, onExisting: target => done(target) },
 					),
 			)
-			.catch(error => this.#ctx.showError(error instanceof Error ? error.message : "Draft failed"));
+			.catch(error => {
+				this.#ctx.showError(error instanceof Error ? error.message : "Draft failed");
+				return undefined;
+			});
 	}
 
 	async #handleWizard(): Promise<void> {
-		const cwd = this.#launchProject();
-		const service = await ContextService.getOrInit(undefined, cwd);
+		const service = await ContextService.getOrInit();
 		let saved: string | undefined;
 		let savedDraft: string | undefined;
 		let applySaved: ContextTarget | undefined;
-		await this.#openDraft(undefined, "Global saved configuration", async (context, shouldActivate) => {
-			if (!saved)
-				await saveVerifiedConnection(service, { name: context.name, source: "global" }, context, null, cwd);
+		const existing = await this.#openDraft(undefined, "Saved profile", async (context, shouldActivate) => {
+			if (!saved) await saveVerifiedConnection(service, { name: context.name }, context, null);
 			if (savedDraft && savedDraft !== digest(context))
 				throw new Error("Draft changed after saving. Reopen Edit to review the saved context.");
 			savedDraft ??= digest(context);
-			saved ??= fs.readFileSync(service.targetPath({ name: context.name, source: "global" }), "utf8");
-			if (fs.readFileSync(service.targetPath({ name: context.name, source: "global" }), "utf8") !== saved)
+			saved ??= service.reviewTarget({ name: context.name }).raw;
+			if (service.reviewTarget({ name: context.name }).raw !== saved)
 				throw new Error("Saved context changed. Reopen the editor.");
 			if (shouldActivate) {
-				const target = { name: context.name, source: "global" } as const;
+				const target = { name: context.name };
 				if (this.#ctx.switchTenantContext) applySaved = target;
 				else {
 					await this.#activate(target, false, false);
@@ -863,6 +764,7 @@ export class ContextCommandController {
 				}
 			}
 		});
-		if (applySaved) await this.#activate(applySaved);
+		if (existing) await this.#actions(existing);
+		else if (applySaved) await this.#activate(applySaved);
 	}
 }

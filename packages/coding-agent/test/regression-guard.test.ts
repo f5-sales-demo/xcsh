@@ -244,16 +244,16 @@ describe("bash tool secret masking (PR #77)", () => {
 
 // ─── F5 XC Context Auto-Loading ───────────────────────────────────────────
 
-// Session-scoped context: startup no longer calls loadActive() (FR-104 removed).
+// Session-scoped context: startup no longer calls activateSavedSelection() (FR-104 removed).
 // main.ts still inits the singleton so /context commands and the session bootstrap work,
 // but context loading is deferred to createAgentSession's bootstrap (new behaviour).
 describe("F5 XC context session-scoped init at CLI startup (PR #69 → session-scoped clean break)", () => {
-	it("main.ts imports and inits ContextService at startup (no loadActive)", async () => {
+	it("main.ts imports and inits ContextService at startup (no activateSavedSelection)", async () => {
 		const src = await fs.readFile(path.join(import.meta.dir, "../src/main.ts"), "utf8");
 		expect(src).toContain("xcsh-context");
 		expect(src).toContain("ContextService.init");
-		// loadActive is NOT called at startup — context is session-scoped and bootstrapped by createAgentSession.
-		expect(src).not.toContain("loadActive");
+		// activateSavedSelection is NOT called at startup — context is session-scoped and bootstrapped by createAgentSession.
+		expect(src).not.toContain("activateSavedSelection");
 	});
 
 	it("main.ts imports getXCSHConfigDir for context directory", async () => {
@@ -690,11 +690,12 @@ describe("protected CI enforces the macOS sibling-customer boundary", () => {
 	it("runs the real Seatbelt isolation probes after building the native addon", async () => {
 		const workflow = await fs.readFile(path.join(import.meta.dir, "../../../.github/workflows/ci.yml"), "utf8");
 		const native = workflow.match(/\n {2}native:\n[\s\S]*?(?=\n {2}[a-z][a-z-]+:\n)/)?.[0] ?? "";
-		const matrices = [...native.matchAll(/fromJSON\('([\s\S]*?)'\)/g)].map(
-			match =>
-				JSON.parse(match[1]) as Array<{ os: string; platform: string; arch: string; sandbox_check?: boolean }>,
-		);
-		expect(matrices).toHaveLength(2);
+		const full = native.match(/fromJSON\(format\('\[\{0\},\{1\}\]',\s*'([\s\S]*?)',/);
+		const ordinary = native.match(/fromJSON\('([\s\S]*?)'\)/);
+		if (!full || !ordinary) throw new Error("Expected both native build matrices");
+		const matrices = [JSON.parse(`[${full[1]}]`), JSON.parse(ordinary[1])] as Array<
+			Array<{ os: string; platform: string; arch: string; sandbox_check?: boolean }>
+		>;
 		for (const matrix of matrices) {
 			expect(matrix.filter(row => row.platform === "darwin" && row.arch === "arm64")).toEqual([
 				{ os: "xcode-27", platform: "darwin", arch: "arm64", sandbox_check: true },

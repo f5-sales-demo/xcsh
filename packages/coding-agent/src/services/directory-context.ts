@@ -1,18 +1,11 @@
 import { getProjectDir } from "@f5-sales-demo/pi-utils";
 import type { ContextChangeEntry, SessionContext, SessionManager } from "../session/session-manager";
-import type { ContextChoice, ContextService, ContextTarget, TokenValidationResult, XCSHContext } from "./xcsh-context";
-
-export interface DirectoryContext extends ContextTarget {
-	origin: string;
-}
+import type { RecentTenantSelection } from "./tenant-session";
+import type { ContextChoice, ContextService, ContextTarget, TokenValidationResult } from "./xcsh-context";
 
 /** Saved connection management stays rooted at the project that opened the tenant workspace. */
 export function getContextProjectRoot(manager?: Pick<SessionManager, "getCwd" | "tenantWorkspace">): string {
 	return manager?.tenantWorkspace?.binding.projectRoot ?? manager?.getCwd?.() ?? getProjectDir();
-}
-
-export function directoryContext(target: ContextTarget, context: XCSHContext): DirectoryContext {
-	return { ...target, origin: context.apiUrl };
 }
 
 /** Returns false when a previously selected target can no longer be restored. */
@@ -20,38 +13,34 @@ export async function activateInteractiveStartupContext(
 	service: ContextService,
 	cwd: string,
 	options: {
-		explicit?: { selector: string; source?: ContextTarget["source"] };
-		remembered?: DirectoryContext;
+		explicit?: string;
+		remembered?: RecentTenantSelection | null;
 		restored?: SessionContext;
 		onUnavailable?: (name: string) => void;
 	},
 ): Promise<boolean> {
 	if (options.explicit) {
-		await service.activate(
-			service.selectTarget(options.explicit.selector, cwd, options.explicit.source),
-			undefined,
-			cwd,
-		);
+		await service.activate(options.explicit, undefined, cwd);
 		return true;
 	}
 	const { restored, remembered } = options;
+	if (!restored && remembered === null) {
+		service.clearRestoredContext(true);
+		return false;
+	}
 	let name: string | null | undefined;
 	try {
-		name = restored ? restored.activeContextName : (remembered?.name ?? service.readProjectActive(cwd));
+		name = restored ? restored.activeContextName : remembered?.target.name;
 		if (name == null) {
 			if (restored) service.clearRestoredContext();
 			return true;
 		}
 		if (restored) {
-			const { target, ...identity } = service.restoreSavedTarget(
-				{
-					name,
-					source: restored.activeContextSource,
-					owner: restored.activeContextBinding,
-					route: restored.activeContextRoute,
-				},
-				cwd,
-			);
+			const { target, ...identity } = service.restoreSavedTarget({
+				name,
+				owner: restored.activeContextBinding,
+				route: restored.activeContextRoute,
+			});
 			await service.activate(
 				target,
 				{
@@ -61,9 +50,7 @@ export async function activateInteractiveStartupContext(
 				cwd,
 			);
 		} else if (remembered) {
-			await service.activate({ name, source: remembered.source }, { expectedOrigin: remembered.origin }, cwd);
-		} else {
-			await service.activate({ name, source: "local" }, undefined, cwd);
+			await service.activate(remembered.target, { expectedOrigin: remembered.origin, scope: remembered.scope }, cwd);
 		}
 	} catch {
 		service.clearRestoredContext(true);
@@ -98,10 +85,6 @@ export function suggestHistoricalContext(
 	if (!entry) return undefined;
 	return choices.find(
 		({ context, target, error }) =>
-			!error &&
-			context &&
-			target.name === entry.contextName &&
-			target.source === (entry.source ?? "global") &&
-			entry.contextBinding?.origin === context.apiUrl,
+			!error && context && target.name === entry.contextName && entry.contextBinding?.origin === context.apiUrl,
 	)?.target;
 }

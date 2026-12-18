@@ -20,27 +20,27 @@ export default class Context extends Command {
 	};
 	static flags = {
 		json: Flags.boolean({ description: "Emit structured JSON" }),
-		source: Flags.string({ options: ["local", "global"] }),
+		clear: Flags.boolean({ description: "Clear the saved standalone default" }),
 		url: Flags.string({ description: "Replacement HTTPS tenant endpoint" }),
 		"token-stdin": Flags.boolean({ description: "Read a standard API token or dedicated SCIM token from stdin" }),
 		confirm: Flags.boolean({ description: "Required for deletion" }),
-		overwrite: Flags.boolean({ description: "Replace conflicting global contexts during import" }),
+		overwrite: Flags.boolean({ description: "Replace conflicting saved profiles during import" }),
 		"include-token": Flags.boolean({ description: "Explicitly include secrets in exported bundle" }),
 	};
 	async run(): Promise<void> {
 		const { args, flags } = await this.parse(Context);
-		if (args.action === "rename")
-			throw new CliUsageError("Context selectors are derived from saved settings. Use context edit SELECTOR.");
 		const action = (args.action ?? "list") as ContextAction | "scim";
 		if (action !== "scim" && !CONTEXT_ACTIONS.includes(action))
 			throw new CliUsageError("Unknown context action. Run xcsh context --help.");
-		const source = flags.source as "local" | "global" | undefined;
 		if (action === "create" && (!args.target || args.value || flags.url || !flags["token-stdin"]))
-			throw new CliUsageError("Use context create URL --token-stdin [--source local|global]");
-		if (action === "link" && (!args.target || args.value || source === "local"))
-			throw new CliUsageError("Use context link GLOBAL_SELECTOR.");
-		if (!["list", "import", "export"].includes(action) && !args.target)
+			throw new CliUsageError("Use context create URL --token-stdin");
+		if (flags.url !== undefined && action !== "edit") throw new CliUsageError("--url applies only to edit.");
+		if (flags.confirm && action !== "delete") throw new CliUsageError("--confirm applies only to delete.");
+		if (flags.clear && (action !== "default" || args.target))
+			throw new CliUsageError("Use context default --clear without a selector.");
+		if (!["list", "import", "export", "default"].includes(action) && !args.target)
 			throw new CliUsageError(`context ${action} requires a selector`);
+		if (action === "list" && args.target) throw new CliUsageError("Use context list [--json].");
 		if (action === "edit" && !flags.url && !flags["token-stdin"])
 			throw new CliUsageError("context edit requires --url or --token-stdin");
 		if (action === "delete" && !flags.confirm) throw new CliUsageError("context delete requires --confirm");
@@ -95,42 +95,32 @@ export default class Context extends Command {
 			await Settings.init({ cwd: getProjectDir(), inMemory: true });
 			const service = ContextService.init(getXCSHConfigDir());
 			const target =
-				args.target && !["create", "import", "list", "link"].includes(action)
-					? service.selectTarget(args.target, getProjectDir(), action === "export" ? "global" : source)
+				args.target && !["create", "import", "list", "default"].includes(action)
+					? service.selectTarget(args.target)
 					: undefined;
 			const result =
 				action === "scim"
-					? await service.manageScim(
-							target!,
-							scimAction as "set" | "validate" | "remove",
-							getProjectDir(),
+					? await service.manageScim(target!, scimAction as "set" | "validate" | "remove", apiToken)
+					: await executeContextOperation(service, {
+							action,
+							target,
+							defaultSelector: flags.clear ? null : action === "default" ? args.target : undefined,
+							apiUrl: action === "create" ? args.target : flags.url,
 							apiToken,
-						)
-					: await executeContextOperation(
-							service,
-							{
-								action,
-								target,
-								globalSelector: action === "link" ? args.target : undefined,
-								source,
-								apiUrl: action === "create" ? args.target : flags.url,
-								apiToken,
-								confirm: flags.confirm,
-								includeToken: flags["include-token"],
-								overwrite: flags.overwrite,
-								bundle,
-								env,
-								unset,
-							},
-							getProjectDir(),
-						);
+							confirm: flags.confirm,
+							includeToken: flags["include-token"],
+							overwrite: flags.overwrite,
+							bundle,
+							env,
+							unset,
+						});
 			if (result && typeof result === "object" && "status" in result && result.status !== "connected")
 				process.exitCode = 1;
 			if (flags.json || action === "export") process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
 			else if (Array.isArray(result))
 				for (const choice of result)
 					process.stdout.write(
-						`${choice.selector?.split("@", 1)[0] ?? choice.target.name} (${choice.target.source}) · ${choice.context?.apiUrl ?? choice.error}\n`,
+						`${choice.shortSelector ?? choice.target.name} · ${choice.context?.apiUrl ?? [choice.file, choice.error].filter(Boolean).join(" · ")}${choice.duplicates?.length ? ` · Duplicate credentials with ${choice.duplicates.join(", ")}` : ""}\n`,
 					);
 			else process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
 		} catch (error) {
@@ -146,6 +136,6 @@ export default class Context extends Command {
 export class ContextValidateHelp extends Command {
 	static description = "Check connectivity of a saved context without switching the active context";
 	static args = { selector: Context.args.target };
-	static flags = { source: Context.flags.source, json: Context.flags.json };
+	static flags = { json: Context.flags.json };
 	async run(): Promise<void> {}
 }

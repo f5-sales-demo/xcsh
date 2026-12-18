@@ -101,4 +101,43 @@ for conclusion in failure cancelled skipped; do
   fi
 done
 
+combined='Native build (xcsh-imac-x64, x64, baseline + modern)'
+split='Native build (macos-26-intel, x64)'
+jq --arg combined "$combined" --arg split "$split" '
+  .jobs |= map(select(.name != $split)) +
+    [{name: ($combined + " / Build and stage native addons"), conclusion: "success"}]
+' "$test_root/xcode27.json" >"$test_root/combined.json"
+jq -e -f "$validator" "$test_root/combined.json" >/dev/null || fail "combined Intel build was rejected"
+
+mutations=(
+  '.jobs |= map(select(.name | startswith($combined) | not))'
+  '.jobs += [.jobs[] | select(.name | startswith($combined))]'
+  '.jobs += [{name: $split, conclusion: "success"}]'
+  '(.jobs[] | select(.name | startswith($combined)) | .conclusion) = "failure"'
+)
+for mutation in "${mutations[@]}"; do
+  jq --arg combined "$combined" --arg split "$split" "$mutation" "$test_root/combined.json" >"$test_root/combined-invalid.json"
+  if jq -e -f "$validator" "$test_root/combined-invalid.json" >/dev/null; then
+    fail "invalid combined Intel job set was accepted: $mutation"
+  fi
+done
+
+archiver="$repo_root/.github/actions/macos-cargo-dependencies/copy-dependencies.sh"
+primer_home="$test_root/primer/home/.cargo"
+build_home="$test_root/builder/home/custom-cargo"
+staging="$test_root/staging"
+mkdir -p "$primer_home"/{registry/index,registry/cache,git/db}
+printf 'index' >"$primer_home/registry/index/index"
+printf 'crate' >"$primer_home/registry/cache/crate"
+printf 'git' >"$primer_home/git/db/dependency"
+printf 'synthetic config' >"$primer_home/config.toml"
+printf 'synthetic secret' >"$primer_home/credentials.toml"
+bash "$archiver" "$primer_home" "$staging"
+bash "$archiver" "$staging" "$build_home"
+for directory in registry/index registry/cache git/db; do
+  diff -r "$primer_home/$directory" "$build_home/$directory"
+done
+test ! -e "$staging/config.toml" || fail "archived Cargo home configuration"
+test ! -e "$staging/credentials.toml" || fail "archived Cargo home credentials"
+
 echo "release macOS runner contract passed"

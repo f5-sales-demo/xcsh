@@ -8,6 +8,7 @@ export type UpdateInvocation = {
 	mode: "resource";
 	filenames: string[] | undefined;
 	namespace: string | undefined;
+	context?: string;
 	outputFormat: ResourceOutputFormat;
 	recursive: boolean;
 	dryRun: "client" | undefined;
@@ -24,6 +25,7 @@ export function parseUpdateInvocation(argv: readonly string[]): UpdateInvocation
 	const flags = parsed.flags as {
 		filename?: string[];
 		namespace?: string;
+		context?: string;
 		output: ResourceOutputFormat;
 		recursive: boolean;
 		"dry-run"?: "client";
@@ -33,6 +35,7 @@ export function parseUpdateInvocation(argv: readonly string[]): UpdateInvocation
 		mode: "resource",
 		filenames: flags.filename,
 		namespace: flags.namespace,
+		context: flags.context,
 		outputFormat: flags.output,
 		recursive: flags.recursive,
 		dryRun: flags["dry-run"],
@@ -54,6 +57,7 @@ export default class Update extends Command {
 			operation: "update",
 			filenames: invocation.filenames,
 			namespace: invocation.namespace,
+			context: invocation.context,
 			outputFormat: invocation.outputFormat,
 			recursive: invocation.recursive,
 			dryRun: invocation.dryRun,

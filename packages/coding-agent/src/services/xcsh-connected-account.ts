@@ -9,7 +9,6 @@ export interface ConnectedAccountLookup {
 	readonly apiBase: string;
 	readonly apiToken: string;
 	readonly contextName: string;
-	readonly source: "local" | "global";
 	readonly controller: AbortController;
 	readonly identifiers: Promise<ReadonlySet<string> | undefined>;
 }

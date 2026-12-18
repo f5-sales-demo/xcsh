@@ -45,7 +45,7 @@ jobs:
       - name: Bind the shared build toolchains
         uses: $/.github/actions/setup-toolchains
         with:
-          tools: ${{ inputs.suite == 'image' && 'bun,rust' || 'bun' }}
+          tools: ${{ inputs.suite == 'image' && 'bun,rust' || 'bun,node' }}
       - name: Verify image and worker runtime
         if: inputs.suite == 'image'
         env:
@@ -54,6 +54,21 @@ jobs:
           bun test --cwd packages/coding-agent test/utils/image-resize.test.ts test/utils/image-convert.test.ts
           bun test --cwd packages/coding-agent test/helpers/worker-process.test.ts
           bash tests/test-release-github-backfill.sh
+      - name: Verify selected Rosetta Node
+        if: inputs.suite == 'zig'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = "v$NODE_VERSION"
+          test "$(node -p 'process.arch')" = x64
+      - name: Set up selected Rust for Cargo prewarming
+        if: inputs.suite == 'zig'
+        uses: $/.github/actions/setup-rust
+      - name: Prime locked Rosetta Cargo dependencies
+        if: inputs.suite == 'zig'
+        uses: $/.github/actions/macos-cargo-dependencies
+        with:
+          prime: 'true'
       - name: Prime verified selected Zig archive
         if: inputs.suite == 'zig'
         uses: $/.github/actions/setup-zig

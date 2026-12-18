@@ -658,7 +658,7 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 		args: Static<typeof schema>,
 		signal?: AbortSignal,
 	): Promise<AgentToolResult<SignatureReport>> {
-		const { environment, source, authority, delegatedTenant } = captureContextExecution(this.session.settings);
+		const { environment, authority, delegatedTenant } = captureContextExecution(this.session.settings);
 		const url = environment.XCSH_API_URL?.replace(/\/+$/, ""),
 			token = environment.XCSH_API_TOKEN,
 			ns = environment.XCSH_NAMESPACE ?? "";
@@ -667,7 +667,6 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 			url,
 			ns,
 			environment.XCSH_CONTEXT_NAME,
-			source,
 			authority,
 			delegatedTenant?.tenantId,
 		];

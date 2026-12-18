@@ -20,7 +20,7 @@ export async function runBlindfold(argv: string[], compatibility = false): Promi
 			const { ContextService } = await import("../services/xcsh-context");
 			await Settings.init({ cwd: process.cwd() });
 			context = ContextService.init(getXCSHConfigDir());
-			await context.activateSavedSelection(process.cwd());
+			await context.activateSavedSelection(process.cwd(), args.context);
 			const { environment, delegatedTenant } = captureContextExecution(Settings.instance);
 			if (delegatedTenant) throw new Error("Blindfold is unavailable in managed tenant contexts.");
 			env = environment;

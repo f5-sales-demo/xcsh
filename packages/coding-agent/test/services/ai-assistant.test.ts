@@ -24,7 +24,7 @@ function fixture() {
 	const context = {
 		getStatus: () => ({
 			activeContextName: "f5-lab",
-			activeContextSource: "global",
+
 			activeContextUrl: "https://lab.example.test",
 			activeContextTenant: "example-lab",
 			activeContextNamespace: namespace,
@@ -395,7 +395,7 @@ test("renders complete relevant Assistant output and removes the generic help sc
 		"Explain request log\nTo understand a request log, go to the Requests page.",
 		"Security events filtering\nUsers can simplify filtering with natural language.",
 	].join("\n\n");
-	const longAnswer = "The recorded policy blocked the request. ".repeat(420) + "Final finding: rule example-rule.";
+	const longAnswer = `${"The recorded policy blocked the request. ".repeat(420)}Final finding: rule example-rule.`;
 	f.setResponse({
 		query_id: "query-5",
 		explain_log: { summary: ["The request was blocked.", overview, longAnswer].join("\n\n") },
@@ -404,7 +404,7 @@ test("renders complete relevant Assistant output and removes the generic help sc
 		f.context,
 		"Explain security event 00000000-0000-4000-8000-000000000001",
 	);
-	expect(result.answer).toBe("The request was blocked.\n\n" + longAnswer);
+	expect(result.answer).toBe(`The request was blocked.\n\n${longAnswer}`);
 	expect(formatAIAssistantResult(result)).toContain("Final finding: rule example-rule.");
 	f.setResponse({ generic_response: { summary: overview } });
 	const helpOnly = await new AIAssistantConversation().ask(

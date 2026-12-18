@@ -16,7 +16,7 @@ import heldOut from "./fixtures/tenant-quotas/held-out.json";
 function snapshot(tenant: string, namespace: string, fixture: string): ContextExecutionSnapshot {
 	return {
 		authority: "context",
-		source: "global",
+
 		sensitiveKeys: ["XCSH_API_TOKEN"],
 		environment:
 			fixture === "unbound"
