@@ -5215,6 +5215,7 @@ export class AgentSession {
 				!options?.toolChoice &&
 				!options?.responseMedia?.length &&
 				!options?.images?.length &&
+				!options?.serverTools?.length &&
 				!this.#toolChoiceQueue.inspect().length &&
 				this.#activeHumanQuestion &&
 				message.role === "user" &&
@@ -5225,19 +5226,15 @@ export class AgentSession {
 			const branch = tlsQuestion && this.sessionManager.getBranch();
 			if (tlsQuestion && branch && requestsTlsAudit(tlsQuestion, branch)) {
 				const prepared = preparedTlsAuditArguments(tlsQuestion, branch);
-				const choice = prepared
-					? ({ type: "function", name: "tls_audit" } as const)
-					: buildNamedToolChoice("tls_audit", model);
-				if (choice && typeof choice !== "string")
-					this.#toolChoiceQueue.pushSequence([choice, "none"], {
-						label: tlsDirective,
-						preparedCall: prepared && {
-							type: "toolCall",
-							id: `call_${crypto.randomUUID().replaceAll("-", "")}`,
-							name: "tls_audit",
-							arguments: prepared,
-						},
-					});
+				this.#toolChoiceQueue.pushSequence([{ type: "function", name: "tls_audit" }, "none"], {
+					label: tlsDirective,
+					preparedCall: {
+						type: "toolCall",
+						id: `call_${crypto.randomUUID().replaceAll("-", "")}`,
+						name: "tls_audit",
+						arguments: prepared,
+					},
+				});
 			}
 			const agentPromptOptions =
 				options?.toolChoice || options?.serverTools || options?.responseMedia?.length

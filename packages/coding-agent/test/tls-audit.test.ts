@@ -17,6 +17,7 @@ import {
 	clarifyTlsAuditTarget,
 	identifiesDirectTlsOrigin,
 	otherTlsAuthority,
+	preparedTlsAuditArguments,
 	requestsTlsAudit,
 	resumesTlsListenerSelection,
 	tlsListenerSelectionQuestion,
@@ -660,6 +661,19 @@ describe("human TLS target binding", () => {
 	};
 	const record = (manager: SessionManager, text: string) =>
 		manager.appendMessage({ role: "user", content: text, attribution: "user", timestamp: 0 });
+
+	test("prepares a clarification for alternatives and reuses a single human-established load balancer", () => {
+		const compared = SessionManager.inMemory();
+		record(compared, "I’m comparing `shop` and `payments`.");
+		expect(preparedTlsAuditArguments("Does it use PQC?", compared.getBranch())).toEqual({});
+		const selected = SessionManager.inMemory();
+		record(selected, "I’m looking at `shop` in `apps`.");
+		expect(preparedTlsAuditArguments("Is my load balancer PQC enabled?", selected.getBranch())).toMatchObject({
+			loadBalancer: "shop",
+			verifyListener: true,
+		});
+		expect(requestsTlsAudit("What is PQC and does it replace certificates?", [])).toBe(false);
+	});
 
 	test("answers missing visitor group telemetry without probing", async () => {
 		const question = "Show aggregate PQC usage from tlsGroup for the last 24 hours.";

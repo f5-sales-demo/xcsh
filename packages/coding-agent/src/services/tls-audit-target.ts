@@ -119,6 +119,9 @@ export function requestsTlsAudit(question: string, branch: readonly SessionEntry
 	if (requestsTlsGroupTelemetry(question)) return true;
 	if (
 		writesConfiguration(question) ||
+		(/^what is (?:pqc|post[- ]quantum|tls|mtls)\b/i.test(question) &&
+			!endpointsIn(question).size &&
+			!/\b(?:load balancer|listener|origin|configured)\b/i.test(question)) ||
 		/\b(?:how do I|write (?:a |an )?(?:script|program)|example command|cipher alone|cipher tell us)\b/i.test(question)
 	)
 		return false;
@@ -165,18 +168,20 @@ export function requestsTlsGroupTelemetry(question: string): boolean {
 	);
 }
 
-export function preparedTlsAuditArguments(
-	question: string,
-	branch: readonly SessionEntry[],
-): Record<string, unknown> | undefined {
+export function preparedTlsAuditArguments(question: string, branch: readonly SessionEntry[]): Record<string, unknown> {
 	if (requestsTlsGroupTelemetry(question)) return { clientTelemetry: true };
 	const inventory = inventoryTlsIntent(question, !!previousTlsInventory(branch));
 	if (inventory) return { inventory };
 
 	const candidate = otherTlsAuthority(question, branch) ?? explicitTlsAuthority(question);
-	const candidates = [...namedBalancersIn(question)];
+	const candidates = namedBalancersIn(question);
+	if (!candidate && !candidates.size) {
+		for (const match of question.matchAll(/`([a-z0-9][a-z0-9-]{0,252})`/g)) candidates.add(match[1]!);
+	}
+	if (candidates.size > 1 || mentionsAlternatives(question) || endpointsIn(question).size > 1) return {};
 	const prior = priorTlsTarget(question, branch);
-	const loadBalancer = candidates.length === 1 ? candidates[0] : candidate ? undefined : prior.loadBalancer;
+	const loadBalancer =
+		[...candidates][0] ?? (candidate ? undefined : (prior.loadBalancer ?? previousNamedBalancer(question, branch)));
 	const route = tlsRouteIntent(question, branch);
 	if (route && loadBalancer)
 		return {
@@ -196,8 +201,32 @@ export function preparedTlsAuditArguments(
 				: {}),
 		};
 	}
-	if (loadBalancer && tlsConfigurationOnly(question))
-		return { loadBalancer, namespace: explicitNamespace(question) ?? prior.namespace };
+	if (loadBalancer) {
+		const verify =
+			!tlsConfigurationOnly(question) &&
+			/\b(?:pqc|post[- ]quantum|ml[- ]?kem|verify|probe|test|handshake|negotiat\w*)\b/i.test(question) &&
+			!/\b(?:origin|upstream)\b/i.test(question);
+		return {
+			loadBalancer,
+			namespace: explicitNamespace(question) ?? prior.namespace,
+			...(verify ? { verifyListener: true } : {}),
+		};
+	}
+	return {};
+}
+
+function previousNamedBalancer(question: string, branch: readonly SessionEntry[]): string | undefined {
+	if (!/\b(?:it|its|that|the|my|same|again)\b/i.test(question)) return;
+	for (let index = branch.length - 1; index >= 0; index--) {
+		const entry = branch[index]!;
+		if (entry.type === "context_change") return;
+		const text = userText(entry);
+		if (!text) continue;
+		if (mentionsAlternatives(text) || endpointsIn(text).size) return;
+		const names = namedBalancersIn(text);
+		if (names.size === 1) return [...names][0];
+		if (names.size > 1) return;
+	}
 }
 
 function routePathFromQuestion(question: string): string | undefined {

@@ -54,12 +54,14 @@ function response(message: AssistantMessage): AssistantMessageEventStream {
 
 function createHarness(messages: AssistantMessage[], signal?: AbortSignal, prepared?: ToolCall) {
 	const calls: Array<SimpleStreamOptions["toolChoice"]> = [];
+	const offeredTools: number[] = [];
 	const requestMessages: string[][] = [];
 	const invocations: Array<{ name: string; contextName?: string }> = [];
 	const events: AgentEvent[] = [];
 	const interceptedUpdates: string[] = [];
 	let responseIndex = 0;
 	let directiveAvailable = true;
+	let answerOnlyAvailable = !!prepared;
 	const tool = (name: string): AgentTool => ({
 		name,
 		label: name,
@@ -81,7 +83,11 @@ function createHarness(messages: AssistantMessage[], signal?: AbortSignal, prepa
 		onAssistantMessageEvent: message => interceptedUpdates.push(JSON.stringify(message)),
 		getPreparedToolCall: () => prepared,
 		getToolChoice: () => {
-			if (!directiveAvailable) return undefined;
+			if (!directiveAvailable) {
+				if (!answerOnlyAvailable) return undefined;
+				answerOnlyAvailable = false;
+				return "none";
+			}
 			directiveAvailable = false;
 			return forcedChoice;
 		},
@@ -93,6 +99,7 @@ function createHarness(messages: AssistantMessage[], signal?: AbortSignal, prepa
 		signal,
 		(_model: Model, requestContext, options) => {
 			calls.push(options?.toolChoice);
+			offeredTools.push(requestContext.tools?.length ?? 0);
 			requestMessages.push(
 				requestContext.messages.map(message =>
 					typeof message.content === "string"
@@ -107,7 +114,7 @@ function createHarness(messages: AssistantMessage[], signal?: AbortSignal, prepa
 		for await (const event of stream) events.push(event);
 		return await stream.result();
 	};
-	return { calls, context, events, interceptedUpdates, invocations, requestMessages, run };
+	return { calls, context, events, interceptedUpdates, invocations, requestMessages, offeredTools, run };
 }
 
 describe("exact named tool choice", () => {
@@ -124,6 +131,30 @@ describe("exact named tool choice", () => {
 		expect(
 			result.some(message => message.role === "toolResult" && message.toolCallId === "call_prepared"),
 		).toBeTrue();
+	});
+
+	it("suppresses provider tool calls during the answer after a prepared invocation", async () => {
+		const unexpected: ToolCall = { type: "toolCall", id: "call_repeated", name: "xcsh_api", arguments: {} };
+		const prepared: ToolCall = {
+			type: "toolCall",
+			id: "call_inventory",
+			name: "xcsh_context",
+			arguments: { name: "bound-context" },
+		};
+		const harness = createHarness(
+			[assistant([{ type: "text", text: "Done." }, unexpected], "toolUse")],
+			undefined,
+			prepared,
+		);
+		const result = await harness.run();
+		expect(harness.offeredTools).toEqual([0]);
+		expect(harness.invocations).toEqual([{ name: "xcsh_context", contextName: "bound-context" }]);
+		expect(JSON.stringify(result)).not.toContain("call_repeated");
+		expect(result.at(-1)).toMatchObject({
+			role: "assistant",
+			stopReason: "stop",
+			content: [{ type: "text", text: "Done." }],
+		});
 	});
 	it("buffers a pre-invocation length stop and retries once with the same choice", async () => {
 		const harness = createHarness([

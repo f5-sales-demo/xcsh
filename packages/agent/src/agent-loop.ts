@@ -871,6 +871,7 @@ async function streamAssistantResponse(
 
 	const dynamicToolChoice = config.getToolChoice?.();
 	const selectedToolChoice = dynamicToolChoice ?? config.toolChoice;
+	if (selectedToolChoice === "none") llmContext.tools = undefined;
 	const requiredToolName = exactToolName(selectedToolChoice);
 	if (requiredToolName) {
 		// A named choice is a safety boundary, not a hint. Keep each attempt private until the
@@ -980,10 +981,33 @@ async function streamAssistantResponse(
 		streamFunction(config.model, llmContext, {
 			...config,
 			apiKey: resolvedApiKey,
-			toolChoice: selectedToolChoice,
+			toolChoice: selectedToolChoice === "none" ? undefined : selectedToolChoice,
 			signal,
 		}),
 	);
+	if (selectedToolChoice === "none") {
+		const { message, events } = await bufferAssistantResponse(response, config.model, signal);
+		const content = message.content.filter(block => block.type !== "toolCall");
+		if (content.length !== message.content.length) {
+			const textOnly = {
+				...message,
+				content,
+				providerPayload: undefined,
+				stopReason: message.stopReason === "toolUse" ? ("stop" as const) : message.stopReason,
+			};
+			context.messages.push(textOnly);
+			stream.push({ type: "message_start", message: textOnly });
+			stream.push({ type: "message_end", message: textOnly });
+			return textOnly;
+		}
+		context.messages.push(message);
+		for (const event of events) {
+			if (event.type === "message_update")
+				config.onAssistantMessageEvent?.(event.message as AssistantMessage, event.assistantMessageEvent);
+			stream.push(event);
+		}
+		return message;
+	}
 	const tAfterStream = performance.now();
 
 	let partialMessage: AssistantMessage | null = null;
