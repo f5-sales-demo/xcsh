@@ -2794,13 +2794,13 @@
           ],
           "allowedNetwork": [
             "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{dnsFailLb}",
-            "TLS and authenticated HTTPS {dnsFailHost}",
+            "DNS lookup {dnsFailHost}",
             "XC GET referenced origin pool(s)",
             "XC GET referenced certificates"
           ],
           "requiredNetwork": [
             "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{dnsFailLb}",
-            "TLS and authenticated HTTPS {dnsFailHost}"
+            "DNS lookup {dnsFailHost}"
           ],
           "requiredObservations": [
             "dns-failure",
@@ -2842,13 +2842,13 @@
           ],
           "allowedNetwork": [
             "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{certFailLb}",
-            "TLS and authenticated HTTPS {certFailHost}",
+            "TLS handshake {certFailHost}",
             "XC GET referenced origin pool(s)",
             "XC GET referenced certificates"
           ],
           "requiredNetwork": [
             "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{certFailLb}",
-            "TLS and authenticated HTTPS {certFailHost}"
+            "TLS handshake {certFailHost}"
           ],
           "requiredObservations": [
             "certificate-validation-failed",
@@ -2890,13 +2890,13 @@
           ],
           "allowedNetwork": [
             "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{mtlsLb}",
-            "TLS and authenticated HTTPS {mtlsHost}",
+            "TLS handshake {mtlsHost}",
             "XC GET referenced origin pool(s)",
             "XC GET referenced certificates"
           ],
           "requiredNetwork": [
             "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{mtlsLb}",
-            "TLS and authenticated HTTPS {mtlsHost}"
+            "TLS handshake {mtlsHost}"
           ],
           "requiredObservations": [
             "group-before-mtls-failure",
