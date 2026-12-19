@@ -8,7 +8,8 @@ configure)
   cargo_home=${CARGO_HOME:-$HOME/.cargo}
   remapped_rust_flags="-C target-cpu=native --remap-path-prefix=$work_root=/xcsh-runner --remap-path-prefix=$workspace=/xcsh-source --remap-path-prefix=$cargo_home=/xcsh-cargo"
   remapped_c_flags="-ffile-prefix-map=$work_root=/xcsh-runner -ffile-prefix-map=$workspace=/xcsh-source -ffile-prefix-map=$cargo_home=/xcsh-cargo"
-  printf '%s\n' "RUSTFLAGS=$remapped_rust_flags" "CFLAGS=$remapped_c_flags" "CXXFLAGS=$remapped_c_flags" >>"$GITHUB_ENV"
+  printf '%s\n' "RUSTFLAGS=$remapped_rust_flags" "CFLAGS=$remapped_c_flags" "CXXFLAGS=$remapped_c_flags" \
+    "CARGO_TARGET_DIR=$RUNNER_TEMP/xcsh-native-shadow/target" >>"$GITHUB_ENV"
   ;;
 record)
   addon=packages/natives/native/pi_natives.darwin-arm64.node

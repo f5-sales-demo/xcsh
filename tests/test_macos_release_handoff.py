@@ -16,7 +16,7 @@ HANDOFF = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(HANDOFF)
 
 
-def run_handoff(operation, manifest, tag, *extra, run="10"):
+def run_handoff(operation, manifest, tag, *extra, run="10", source_run="9"):
     """Run the CLI against only the synthetic fixture."""
     return subprocess.run(  # noqa: S603
         [
@@ -26,7 +26,7 @@ def run_handoff(operation, manifest, tag, *extra, run="10"):
             str(manifest),
             tag,
             "a" * 40,
-            "9",
+            source_run,
             run,
             *map(str, extra),
         ],
@@ -96,3 +96,51 @@ class MacOSReleaseHandoffTests(unittest.TestCase):
                 assert (
                     run_handoff("verify-homebrew", manifest, tag, *args).returncode != 0
                 )
+
+    def test_reconstructed_compact_handoff_checks_original_signer_bytes(self):
+        """The complete manifest accepts reassembly and rejects altered signer payloads."""
+        tag = "v26.21.0"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            original = root / "original"
+            original.mkdir()
+            manifest = root / "manifest.json"
+            staged = root / "assets"
+            staged.mkdir()
+            downloads = root / "downloads"
+            for arch in ("arm64", "x64"):
+                (downloads / f"release-binaries-macos-{arch}-signed").mkdir(
+                    parents=True
+                )
+            for name in HANDOFF.expected_assets(tag):
+                (original / name).write_text(name)
+                arch = "arm64" if "arm64" in name else "x64"
+                target = (
+                    staged
+                    if name.endswith(".zip")
+                    else downloads / f"release-binaries-macos-{arch}-signed"
+                )
+                (target / name).write_text(name)
+            run_handoff(
+                "create", manifest, tag, "--assets", original
+            ).check_returncode()
+
+            stage = SCRIPT.with_name("ci-stage-macos-rehearsal-assets.sh")
+            subprocess.run([str(stage), str(downloads), str(staged)], check=True)  # noqa: S603
+            run_handoff("verify", manifest, tag, "--assets", staged).check_returncode()
+            assert (
+                run_handoff(
+                    "verify", manifest, tag, "--assets", staged, run="11"
+                ).returncode
+                != 0
+            )
+            assert (
+                run_handoff(
+                    "verify", manifest, tag, "--assets", staged, source_run="123"
+                ).returncode
+                != 0
+            )
+            (staged / "xcsh-darwin-x64").write_text("tampered")
+            assert (
+                run_handoff("verify", manifest, tag, "--assets", staged).returncode != 0
+            )
