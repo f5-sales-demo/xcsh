@@ -59,10 +59,74 @@ concurrency:
 
 jobs:
   toolchains:
-    name: Select stable build tools
-    uses: $/.github/workflows/resolve-toolchains.yml
+    name: Select stable build tools / Resolve selected releases
+    runs-on: xcsh-socketless
     permissions:
-      contents: read
+      actions: read # Find the matching CI workflow run for the tag.
+      contents: read # Resolve the toolchains and check the tag at the exact source commit.
+    outputs:
+      delegate: ${{ steps.tag-run.outputs.delegate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve the immutable run selection
+        uses: $/.github/actions/select-toolchains
+      - name: Wait for the matching automatic tag push
+        if: >-
+          github.repository == 'f5-sales-demo/xcsh' && github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'chore: bump version to v')
+        id: tag-run
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { sha, repo, payload } = context;
+            const commit = payload.head_commit;
+            const subject = commit?.message?.split("\n", 1)[0];
+            const version = /^chore: bump version to v([0-9]+\.[0-9]+\.[0-9]+)(?: \(#\d+\))?$/.exec(subject)?.[1];
+            if (!version || commit.id !== sha) return;
+
+            const tag = "v" + version;
+            const workflow = ".github/workflows/ci.yml";
+            const deadline = Date.now() + 240_000;
+            const request = () => ({ signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())) });
+            try {
+              const { data: manifest } = await github.rest.repos.getContent({
+                ...repo, path: "packages/coding-agent/package.json", ref: sha, request: request(),
+              });
+              if (manifest.encoding !== "base64" ||
+                  JSON.parse(Buffer.from(manifest.content, "base64").toString()).version !== version) return;
+
+              while (Date.now() < deadline) {
+                const ref = await github.rest.git.getRef({ ...repo, ref: "tags/" + tag, request: request() })
+                  .then(({ data }) => data, error => { if (error.status !== 404) throw error; });
+                if (ref) {
+                  if (ref.ref !== "refs/tags/" + tag || ref.object?.type !== "commit" || ref.object.sha !== sha) break;
+                  const { data } = await github.rest.actions.listWorkflowRuns({
+                    ...repo, workflow_id: "ci.yml", event: "push", branch: tag, head_sha: sha, request: request(),
+                  });
+                  const run = data.workflow_runs.find(run =>
+                    run.path === workflow && run.event === "push" && run.head_branch === tag &&
+                    run.head_sha === sha && run.head_repository?.full_name === repo.owner + "/" + repo.repo &&
+                    Number.isSafeInteger(run.id) && run.id > 0);
+                  if (run) {
+                    const active = ["requested", "queued", "pending", "waiting", "in_progress"].includes(run.status);
+                    if (run.status === "completed" ? run.conclusion === "success" : active && !run.conclusion) {
+                      core.info("Shared Linux checks run on " + tag + " in CI run " + run.id + " at " + sha);
+                      core.setOutput("delegate", "true");
+                      return;
+                    }
+                    break;
+                  }
+                }
+                const remaining = deadline - Date.now();
+                if (remaining > 0) await new Promise(resolve => setTimeout(resolve, Math.min(10_000, remaining)));
+              }
+            } catch (error) {
+              core.warning("Could not verify the tag CI run: " + error.message);
+            }
+            core.info("No eligible tag CI run was confirmed. Run the ordinary main Linux checks.");
 
   image-runtime-paths:
     name: Select iMac image and worker checks
@@ -136,6 +200,7 @@ jobs:
                     github.event.pull_request.head.repo.full_name == github.repository)) &&
                   'macos-26-intel' || '' }}
           - os: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'xcode-27' || '' }}
+          - os: ${{ needs.toolchains.outputs.delegate == 'true' && 'ubuntu-24.04' || '' }}
           - os: ${{ needs.image-runtime-paths.outputs.docs_only == 'true' && 'xcode-27' || '' }}
     runs-on: >-
       ${{ github.repository == 'f5-sales-demo/xcsh' &&
@@ -418,7 +483,9 @@ jobs:
 
   test-rust:
     name: Rust tests
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      needs.toolchains.outputs.delegate != 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: xcsh-compute
     timeout-minutes: 30
     needs: [toolchains]
@@ -756,7 +823,9 @@ jobs:
 
   prepare-documentation-index:
     name: Prepare canonical documentation index
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      needs.toolchains.outputs.delegate != 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     needs: [toolchains]
     runs-on: xcsh-compute
     timeout-minutes: 15
