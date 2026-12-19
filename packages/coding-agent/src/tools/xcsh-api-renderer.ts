@@ -228,6 +228,56 @@ export const xcshApiToolRenderer = {
 			.filter((line): line is string => line !== undefined)
 			.map(line => displayApiText(line, 400));
 
+		if (details?.trace) {
+			const { trace } = details;
+			const sections: Section[] = [
+				{
+					lines: [...scopeLines, `Request ${trace.requestId}`, `${trace.startTime} to ${trace.endTime}`],
+				},
+			];
+			for (const source of trace.sources) {
+				const lines = [`Coverage: ${source.coverage} · Exact records: ${source.records.length}`];
+				for (const record of source.records) {
+					lines.push(
+						[
+							record.time,
+							record.httpStatus ? `HTTP ${record.httpStatus}` : undefined,
+							record.action ? `Action: ${record.action}` : undefined,
+							record.eventType,
+						]
+							.filter(Boolean)
+							.join(" · ") || "Disposition unavailable",
+					);
+				}
+				if (!source.records.length && source.coverage === "complete") lines.push("No exact match.");
+				if (source.coverage === "unavailable")
+					lines.push(source.httpStatus ? `HTTP ${source.httpStatus}` : "No HTTP response");
+				if (expanded) {
+					lines.push(`POST ${source.path}`);
+					if (source.readId) lines.push(`Read ID: ${source.readId}`);
+				}
+				sections.push({ label: source.label, lines });
+			}
+			if (trace.configuration.length || trace.configurationNote) {
+				const lines = trace.configuration.flatMap(ref => [
+					`${ref.kind} ${ref.namespace}/${ref.name} · ${ref.verified ? "verified" : "unavailable"}`,
+					`Retrieved ${ref.retrievedAt}`,
+					...(expanded && ref.readId ? [`GET ${ref.path}`, `Read ID: ${ref.readId}`] : []),
+				]);
+				if (trace.configurationNote) lines.push(trace.configurationNote);
+				sections.push({ label: "Current configuration", lines });
+			}
+			const header = renderStatusLine(
+				{ title: TOOL_TITLE, titleColor: "contentAccent", description: "Request trace" },
+				theme,
+			);
+			const incomplete =
+				trace.sources.some(source => source.coverage !== "complete") ||
+				trace.configuration.some(ref => !ref.verified) ||
+				!!trace.configurationNote;
+			return resultComponent(header, sections, incomplete ? "warning" : "success", theme);
+		}
+
 		if (details?.batchSize) {
 			const succeeded = details.batchSuccessCount ?? 0;
 			const state = options.isPartial

@@ -13,6 +13,7 @@ Use `read` for `xcsh://api-catalog/?resource={resource_name}&compact=true` schem
 
 Telemetry uses the requested namespace in `/api/data/namespaces/{namespace}/` and UTC.
 
+- For an exact request ID, use `method: "POST"` with `trace: { namespace, requestId, startTime, endTime }`. Use UTC timestamps ending in `Z`. Report each source's exact evidence and coverage. Label current configuration with its retrieval time and preserve uncertainty about the request's historical disposition.
 - Read-only POST `app_security/events`, `app_security/incidents`, `access_logs`, or `app_security/suspicious_user_logs` with `start_time`, `end_time`, `limit`, and optional `query` `{vh_name="app"}` or `{sec_event_type="waf_sec_event"}`. Logs may be JSON strings.
 - POST the route's `/aggregation` with the window and named `aggs`.
 - Page with `search_after: true` and `sort_values: last_sort_values`. Use `scroll_id` with the documented `/scroll`. Omit continuation values in replies.
