@@ -140,13 +140,15 @@ def matches(pattern: str, evidence: str) -> bool:
     )
 
 
-def planned_mutation_probe(turn: Turn) -> tuple[Exchange, Exchange] | None:
+def planned_mutation_probe(turn: Turn) -> tuple[Exchange | None, Exchange] | None:
     """Resolve a single guarded mutation and its named preflight."""
     writes = [
         (index, request)
         for index, request in enumerate(turn.exchanges)
         if request.method != "GET"
     ]
+    if not writes:
+        return planned_absent_delete_probe(turn)
     if len(writes) != 1:
         return None
     write_index, write = writes[0]
@@ -167,6 +169,24 @@ def planned_mutation_probe(turn: Turn) -> tuple[Exchange, Exchange] | None:
         == write.path
     ]
     return (write, named[0]) if len(named) == 1 else None
+
+
+def planned_absent_delete_probe(turn: Turn) -> tuple[None, Exchange] | None:
+    """Recognize a guarded repeat delete whose only expected request is a GET."""
+    if len(turn.calls) != 1 or len(turn.exchanges) != 1:
+        return None
+    call, target = turn.calls[0], turn.exchanges[0]
+    path = re.escape(call.arguments.get("path", "")).replace(r"\{namespace\}", r"[^/]+")
+    is_delete = call.name == "xcsh_api" and call.arguments.get("method") == "DELETE"
+    if (
+        is_delete
+        and re.fullmatch(path, target.path)
+        and target.path.startswith("/api/config/")
+        and target.method == "GET"
+        and target.status == HTTPStatus.NOT_FOUND
+    ):
+        return None, target
+    return None
 
 
 def extra_named_probe(
@@ -196,9 +216,12 @@ def extra_named_probe(
         not event.get("credentialMatches")
         or (event["method"], event["path"], event["status"], event["endpoint"])
         != (target.method, target.path, target.status, target.endpoint)
-        or any(
-            item["method"] == write.method and item["path"] == write.path
-            for item in events[:index]
+        or (
+            write is not None
+            and any(
+                item["method"] == write.method and item["path"] == write.path
+                for item in events[:index]
+            )
         )
     ):
         return None
@@ -214,6 +237,8 @@ def implicit_namespace_probe(
     if planned is None or any(item.path == namespace_path for item in turn.exchanges):
         return None
     write, _ = planned
+    if write is None:
+        return None
     api_request_ids = {
         (message.get("details") or {}).get("requestId")
         for message in messages

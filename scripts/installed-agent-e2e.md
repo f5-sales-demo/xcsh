@@ -215,9 +215,10 @@ Review `receipts/conversation-summary.json` and the individual case receipts for
 the executable fingerprint, model, completed turns, and teardown. A failed model
 turn numbers fixture routes and correlates tool results with HTTP requests by
 request ID. The receipt contains the matching request positions and statuses.
-A model can make one extra existence check before a guarded write if it reads
+A model can make one extra existence check before a guarded operation if it reads
 the exact named resource with the expected context and HTTP status. The fixture
-still requires the guarded write, its built-in checks, and independent teardown.
+still requires the guarded tool call, its built-in checks, and independent
+teardown. A repeat delete of an absent resource must send zero DELETE requests.
 One same-context namespace lookup may precede the guarded write when it belongs
 to context resolution and has no corresponding explicit XC API call.
 Retain deterministic terminal evidence privately for replay. Model runs dispose

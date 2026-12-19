@@ -122,7 +122,12 @@ def check_calls(
             or not matches(call.evidence, text_content(result))
             or wrong_method
         ):
-            if not scripted and extra_read is None and events is not None:
+            if (
+                not scripted
+                and call is not None
+                and extra_read is None
+                and events is not None
+            ):
                 extra_read = extra_named_probe(turn, actual, result, events)
                 if extra_read is not None:
                     continue

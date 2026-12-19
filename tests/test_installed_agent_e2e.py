@@ -333,6 +333,75 @@ class ConversationAcceptanceTest(unittest.TestCase):
                     turn, messages, scripted=False, events=[changed, *events[1:]]
                 )
 
+    def test_repeat_delete_keeps_its_own_absence_check_after_explicit_probe(self):
+        turn = CASES["origin-pool-update"].turns[-1]
+        target = turn.exchanges[0]
+        events: list[Json] = [
+            {
+                "method": "GET",
+                "path": target.path,
+                "status": 404,
+                "endpoint": target.endpoint,
+                "credentialMatches": True,
+                "requestId": request_id,
+            }
+            for request_id in ("model-probe", "guard-probe")
+        ]
+        messages: list[Json] = [
+            {
+                "role": "assistant",
+                "content": [
+                    {
+                        "type": "toolCall",
+                        "id": "read",
+                        "name": "xcsh_api",
+                        "arguments": {"method": "GET", "path": target.path},
+                    },
+                    {
+                        "type": "toolCall",
+                        "id": "delete",
+                        "name": "xcsh_api",
+                        "arguments": turn.calls[0].arguments,
+                    },
+                ],
+            },
+            {
+                "role": "toolResult",
+                "toolName": "xcsh_api",
+                "toolCallId": "read",
+                "details": {"requestId": "model-probe", "status": 404},
+                "content": [{"type": "text", "text": "Missing"}],
+            },
+            {
+                "role": "toolResult",
+                "toolName": "xcsh_api",
+                "toolCallId": "delete",
+                "details": {
+                    "method": "DELETE",
+                    "status": 404,
+                    "writeAttempted": False,
+                    "mutationPreflight": {"status": 404, "outcome": "absent"},
+                    "url": "https://127.0.0.1" + target.path,
+                },
+                "content": [{"type": "text", "text": "Already absent"}],
+            },
+        ]
+        extra_read = check_calls(turn, messages, scripted=False, events=events)
+        assert extra_read == 0
+        check_exchanges(turn, messages, events, extra_read=extra_read, provider=True)
+        with expected_rejection():
+            check_exchanges(
+                turn, messages, events[:1], extra_read=extra_read, provider=True
+            )
+        with expected_rejection():
+            check_exchanges(
+                turn,
+                messages,
+                [*events, {**events[1], "method": "DELETE"}],
+                extra_read=extra_read,
+                provider=True,
+            )
+
 
 def evidence():
     metadata = {
