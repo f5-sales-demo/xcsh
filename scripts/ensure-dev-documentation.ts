@@ -62,10 +62,16 @@ export async function ensureDocumentationAsset(
  options: DocumentationCacheOptions = {},
 ): Promise<"existing" | "cached" | "generated"> {
  validatePin(pin);
- if (await exists(target)) { await verifyAsset(target, pin); return "existing"; }
+ const existing = await exists(target);
+ if (existing) {
+  await verifyAsset(target, pin);
+  if (!options.runnerOwned) return "existing";
+ }
  const cached = path.join(cacheRoot, `${pin.gzipSha256}.gz`);
  if (await exists(cached)) {
+  // A downloaded/workspace file and cache entry have both been checked.
   await verifyAsset(cached, pin);
+  if (existing) return "existing";
   await mkdir(path.dirname(target), { recursive: true });
   const attach = options.runnerOwned ? link : symlink;
   try { await attach(cached, target); }
@@ -73,8 +79,10 @@ export async function ensureDocumentationAsset(
   await verifyAsset(target, pin);
   return "cached";
  }
- await generate();
- await verifyAsset(target, pin);
+ if (!existing) {
+  await generate();
+  await verifyAsset(target, pin);
+ }
  // Same-volume hard links avoid storing another corpus copy. Cross-volume
  // generation remains valid without creating a redundant cache copy.
  await mkdir(cacheRoot, { recursive: true });
@@ -96,7 +104,7 @@ export async function ensureDocumentationAsset(
    }), { flag: "wx", mode: 0o600 });
   } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
  }
- return "generated";
+ return existing ? "existing" : "generated";
 }
 
 export async function documentationAssetSpecs(
@@ -164,5 +172,20 @@ export async function prepareDevelopmentDocumentation(
 
 if (import.meta.main) {
  const runnerCache = process.env.XCSH_RUNNER_DOCUMENTATION_CACHE;
- await prepareDevelopmentDocumentation(undefined, runnerCache, { runnerOwned: Boolean(runnerCache) });
+ const [mode, directory] = process.argv.slice(2);
+ const root = path.resolve(import.meta.dir, "..");
+ if (mode === "--verify-artifact-pair" && directory) {
+  for (const spec of await documentationAssetSpecs(root)) {
+   await verifyAsset(path.join(directory, spec.name), spec.pin);
+  }
+ } else if (mode === "--has-runner-cache-pair") {
+  const specs = await documentationAssetSpecs(root);
+  if (!runnerCache || !(await Promise.all(specs.map(spec =>
+   exists(path.join(runnerCache, `${spec.pin.gzipSha256}.gz`)),
+  ))).every(Boolean)) process.exitCode = 1;
+ } else if (mode === undefined) {
+  await prepareDevelopmentDocumentation(root, runnerCache, { runnerOwned: Boolean(runnerCache) });
+ } else {
+  throw new Error("Invalid documentation preparation arguments");
+ }
 }

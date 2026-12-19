@@ -15,9 +15,13 @@ package() {
   bun -e 'import { createArchives } from "./scripts/ci-release-homebrew.ts";
     await createArchives({ binariesDir: process.argv[1], sourceDateEpoch: process.argv[2] });' "$assets" "$source_epoch"
 }
+started=$(date +%s)
 package
+printf 'First deterministic ZIP pass: %s s\n' "$(($(date +%s) - started))"
 shasum -a 256 "$assets"/*.zip >"$work/first.sha256"
+started=$(date +%s)
 package
+printf 'Second deterministic ZIP pass: %s s\n' "$(($(date +%s) - started))"
 shasum -a 256 -c "$work/first.sha256"
 
 for arch in arm64 x64; do
