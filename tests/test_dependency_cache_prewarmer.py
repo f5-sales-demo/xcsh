@@ -1,6 +1,7 @@
 # ruff: noqa: PT009 - repository workflow tests use unittest.
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import textwrap
@@ -15,9 +16,8 @@ WORKFLOWS = ROOT / ".github/workflows"
 
 class DependencyCachePrewarmerTests(unittest.TestCase):
     def setUp(self) -> None:
-        temp = tempfile.TemporaryDirectory(prefix="xcsh-primer-test-")
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(tempfile.mkdtemp(prefix="xcsh-primer-test-"))
+        self.addCleanup(shutil.rmtree, self.root)
         self.tools = self.root / "tools"
         self.tools.mkdir()
         self.env = {
