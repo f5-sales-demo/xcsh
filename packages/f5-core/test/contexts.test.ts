@@ -1,0 +1,148 @@
+import { expect, test } from "bun:test";
+import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+	applyNamespaceReview,
+	type NamespaceObject,
+	type NamespaceTransport,
+	type NamespaceWrite,
+	ProfileStore,
+	parseContextHandoff,
+	prepareNamespaceReview,
+	serializeContextHandoff,
+} from "../src/contexts";
+import { withBunProfileLock } from "../src/contexts-bun";
+
+const origin = "https://synthetic.example.test";
+const profile = { apiUrl: origin, apiToken: "fixture-api-key", defaultNamespace: "default" };
+
+test("Node and Bun share UUID profile storage, the writer lock, and SCIM revision binding", async () => {
+	const root = mkdtempSync(join(tmpdir(), "xcsh-contexts-"));
+	const store = new ProfileStore(root, withBunProfileLock);
+	const node = (script: string, ...args: string[]) =>
+		Bun.spawn(["node", "-e", script, new URL("../dist/contexts.cjs", import.meta.url).pathname, root, ...args], {
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+	const run = async (child: ReturnType<typeof node>) => {
+		const [status, stdout, stderr] = await Promise.all([
+			child.exited,
+			new Response(child.stdout).text(),
+			new Response(child.stderr).text(),
+		]);
+		if (status !== 0) throw new Error(stderr);
+		return stdout.trim();
+	};
+	try {
+		const saved = await store.createContext(profile);
+		await store.manageScim({ name: saved.name }, "set", "fixture-scim-key");
+		const edited = await run(
+			node(
+				`
+			const assert = require("node:assert/strict");
+			const { ProfileStore, scimBinding, ScimCredentialStore } = require(process.argv[1]);
+			const store = new ProfileStore(process.argv[2]);
+			const name = process.argv[3];
+			(async () => {
+				const { context, raw } = store.reviewTarget({ name });
+				const file = store.targetPath({ name });
+				assert.equal(new ScimCredentialStore(process.argv[2]).read(scimBinding(file, context.apiUrl)), "fixture-scim-key");
+				await store.saveTarget({ name }, { ...context, apiToken: "rotated-api-key" }, raw);
+				await store.manageScim({ name }, "set", "rotated-scim-key");
+				process.stdout.write(name);
+			})().catch(error => { console.error(error.message); process.exitCode = 1; });
+		`,
+				saved.name,
+			),
+		);
+		expect(edited).toBe(saved.name);
+		expect(store.resolveTarget({ name: edited }).apiToken).toBe("rotated-api-key");
+		expect(readdirSync(join(root, "scim-credentials"))).toHaveLength(1);
+		if (process.platform !== "win32") {
+			expect(statSync(store.targetPath({ name: edited })).mode & 0o777).toBe(0o600);
+			expect(statSync(join(root, ".profiles.lock")).mode & 0o777).toBe(0o600);
+		}
+		await store.deleteContext(edited);
+		expect(readdirSync(join(root, "scim-credentials"))).toEqual([]);
+
+		const createConcurrent = () =>
+			node(`
+			const { DuplicateContextError, ProfileStore } = require(process.argv[1]);
+			new ProfileStore(process.argv[2]).createContext({
+				apiUrl: "https://synthetic.example.test", apiToken: "concurrent-key", defaultNamespace: "default"
+			}).then(() => process.stdout.write("created"), error => {
+				if (!(error instanceof DuplicateContextError)) { console.error(error.message); process.exitCode = 1; }
+				else process.stdout.write("duplicate");
+			});
+		`);
+		expect((await Promise.all([run(createConcurrent()), run(createConcurrent())])).sort()).toEqual([
+			"created",
+			"duplicate",
+		]);
+		expect(await store.listContexts()).toHaveLength(1);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("handoff round-trips only profile, origin, tenant and namespace metadata", () => {
+	const selection = {
+		profileId: "3904b6df-3afb-4f21-838b-e4a51eb87c57",
+		origin,
+		tenant: { kind: "managed" as const, tenantId: "managed-123", routeName: "server-route" },
+		namespace: "test-ns",
+		token: "private",
+	};
+	const wire = serializeContextHandoff({ selection, suppressInherited: true });
+	expect(wire).not.toContain("server-route");
+	expect(wire).not.toContain("private");
+	expect(parseContextHandoff(wire).selection).toEqual({
+		profileId: selection.profileId,
+		origin,
+		tenant: { kind: "managed", tenantId: "managed-123" },
+		namespace: "test-ns",
+	});
+	expect(() => parseContextHandoff(wire.replace(origin, "http://synthetic.example.test"))).toThrow();
+});
+
+test("namespace review rejects changed resources and reads back an ambiguous mutation without retrying", async () => {
+	let current: NamespaceObject = {
+		metadata: { name: "synthetic" },
+		spec: {},
+		description: "before",
+		uid: "namespace-id",
+		resourceVersion: "1",
+	};
+	let writes = 0;
+	let reads = 0;
+	const client: NamespaceTransport = {
+		async readNamespaceInventory() {
+			reads++;
+			return { names: ["synthetic"], tenantId: "demo" };
+		},
+		async readNamespace() {
+			return current;
+		},
+		async writeNamespace() {
+			writes++;
+			current = { ...current, description: "approved", resourceVersion: "3" };
+			throw new Error("write acknowledgement lost");
+		},
+	};
+	const write: NamespaceWrite = { verb: "update", name: "synthetic", description: "approved" };
+	const controller = new AbortController();
+	const assertCurrent = () => {};
+	const initial = await prepareNamespaceReview(client, write, assertCurrent, controller.signal);
+	expect(writes).toBe(0);
+	current = { ...current, resourceVersion: "2" };
+	await expect(
+		applyNamespaceReview(client, write, initial.revision, assertCurrent, controller.signal),
+	).rejects.toThrow("changed");
+	expect(writes).toBe(0);
+	const approved = await prepareNamespaceReview(client, write, assertCurrent, controller.signal);
+	expect(
+		(await applyNamespaceReview(client, write, approved.revision, assertCurrent, controller.signal)).confirmed,
+	).toBe(true);
+	expect(reads).toBe(5);
+	expect(writes).toBe(1);
+});

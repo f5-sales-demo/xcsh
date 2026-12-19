@@ -106,7 +106,10 @@ export async function prepareTenantSession(options: PrepareTenantSessionOptions)
 	return {
 		selection: { target, scope, origin: prepared.binding.origin },
 		sessionManager,
-		commit: () =>
-			prepared.commit({ namespace: sessionManager.buildSessionContext().activeContextNamespace, restore: true }),
+		commit: (namespace?: string) =>
+			prepared.commit({
+				namespace: namespace ?? sessionManager.buildSessionContext().activeContextNamespace,
+				restore: true,
+			}),
 	};
 }

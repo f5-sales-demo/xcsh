@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { Snowflake } from "@f5-sales-demo/pi-utils";
 import Ajv from "ajv";
-import connectionSchema from "../src/config/context-schema.json";
+import connectionSchema from "../../f5-core/src/contexts/context-schema.json";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { ContextError, ContextService, type XCSHContext } from "../src/services/xcsh-context";
 import {

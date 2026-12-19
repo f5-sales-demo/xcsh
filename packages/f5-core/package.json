@@ -26,6 +26,21 @@
 				"default": "./dist/index.cjs"
 			},
 			"default": "./dist/index.js"
+		},
+		"./contexts-bun": {
+			"bun": "./src/contexts-bun.ts"
+		},
+		"./contexts": {
+			"bun": "./src/contexts.ts",
+			"import": {
+				"types": "./dist/contexts.d.ts",
+				"default": "./dist/contexts.js"
+			},
+			"require": {
+				"types": "./dist/contexts.d.cts",
+				"default": "./dist/contexts.cjs"
+			},
+			"default": "./dist/contexts.js"
 		}
 	},
 	"files": [
@@ -43,7 +58,9 @@
 		"pretest": "bun run build"
 	},
 	"dependencies": {
-		"@f5-sales-demo/pi-resource-management": "workspace:*"
+		"@f5-sales-demo/pi-resource-management": "workspace:*",
+		"@f5-sales-demo/pi-utils": "workspace:*",
+		"ajv": "latest"
 	},
 	"devDependencies": {
 		"@types/bun": "latest",

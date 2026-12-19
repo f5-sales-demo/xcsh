@@ -1,17 +1,16 @@
-import { createHash } from "node:crypto";
 import type { AutocompleteItem } from "@f5-sales-demo/pi-tui";
 import { sameTenantSessionBinding, type TenantSessionBinding } from "../../services/tenant-session-binding";
 import type { XCSHApiClient } from "../../services/xcsh-api-client";
 import { ContextService } from "../../services/xcsh-context";
 import {
+	applyNamespaceReview,
 	BUILTIN_NAMESPACES,
 	isNamespaceName,
 	NAMESPACE_SUBCOMMANDS,
 	type NamespaceInventory,
-	type NamespaceObject,
 	type NamespaceWrite,
-	namespaceWritePayload,
 	parseNamespaceCommand,
+	prepareNamespaceReview,
 } from "../../services/xcsh-namespace";
 import { ContextInput, ContextMenu } from "../components/context-picker";
 import { NamespacePicker, type NamespacePickerChoice } from "../components/namespace-picker";
@@ -262,89 +261,32 @@ export class NamespaceController {
 			this.ctx.showStatus(`Selected ${name}. The tenant inventory did not verify this name.`, { dim: false });
 	}
 
-	/** Cascade deletion can be accepted before the read APIs converge. Retry only reads. */
-	async #verifyWrite(
-		scope: NamespaceScope,
-		client: XCSHApiClient,
-		write: NamespaceWrite,
-		before: NamespaceObject | undefined,
-		tenantId: string | undefined,
-		denied: boolean,
-	): Promise<{ confirmed: boolean; confirmation: string; inventory?: NamespaceInventory }> {
-		const signal = AbortSignal.any([this.#lifetime.signal, AbortSignal.timeout(12_000)]);
-		let confirmation = "A fresh read could not verify the outcome";
-		let inventory: NamespaceInventory | undefined;
-		for (const delay of denied ? [0] : [0, 250, 750, 1_500, 2_500, 3_000]) {
-			if (delay) await Bun.sleep(delay);
-			this.#assertCurrent(scope);
-			if (signal.aborted) break;
-			try {
-				const [list, actual] = await Promise.all([
-					client.readNamespaceInventory(signal),
-					client.readNamespace(write.name, signal, tenantId),
-				]);
-				if ((tenantId && list.tenantId !== tenantId) || list.names.includes(write.name) !== Boolean(actual))
-					continue;
-				inventory = list;
-				if (!actual) {
-					confirmation = "A fresh read confirms the namespace is absent";
-					if (write.verb === "delete") return { confirmed: true, confirmation, inventory };
-				} else if (before?.uid && actual.uid !== before.uid) {
-					confirmation = "A fresh read found a different namespace at that name";
-					break;
-				} else if (write.verb === "delete") {
-					confirmation = "A fresh read confirms the namespace is still present";
-				} else if (actual.description === (write.description ?? "")) {
-					confirmation = "A fresh read confirms the requested namespace state";
-					return { confirmed: true, confirmation, inventory };
-				} else {
-					confirmation = "A fresh read found the namespace with a different description";
-				}
-			} catch {
-				// A new approval always starts with its own fresh, scope-qualified read.
-			}
-		}
-		return { confirmed: false, confirmation, inventory };
-	}
-
 	async #review(
 		scope: NamespaceScope,
 		service: ContextService,
 		client: XCSHApiClient,
 		write: NamespaceWrite,
 	): Promise<void> {
-		if (BUILTIN_NAMESPACES.includes(write.name) && write.verb !== "update")
-			throw new Error(`${write.name} is a built-in namespace and cannot be created or deleted.`);
 		const status = service.getStatus();
 		const tenant = status.activeContextTenant ?? scope.binding.origin;
 		const destination = `${tenant} · ${scope.binding.origin}${scope.binding.tenant.kind === "managed" ? ` · ${scope.binding.tenant.tenantId}` : ""}`;
 		const signal = this.#lifetime.signal;
+		const assertCurrent = () => this.#assertCurrent(scope);
 		const prepare = async () => {
-			this.#assertCurrent(scope);
-			const inventory = await client.readNamespaceInventory(signal);
-			const current = await client.readNamespace(write.name, signal, inventory.tenantId);
-			this.#assertCurrent(scope);
-			if (inventory.names.includes(write.name) !== Boolean(current))
-				throw new Error("Namespace inventory and object read disagree. Refresh before proceeding.");
-			if (write.verb === "create" && current)
-				throw new Error("That namespace already exists. Use /namespace get or /namespace use.");
-			if (write.verb !== "create" && !current) throw new Error("That namespace is absent from the active tenant.");
-			const payload = namespaceWritePayload(write, current);
+			const target = await prepareNamespaceReview(client, write, assertCurrent, signal);
 			return {
-				target: { current, payload, tenantId: inventory.tenantId },
+				target,
 				review: {
 					identity: write.name,
 					scope: destination,
-					revision: createHash("sha256")
-						.update(JSON.stringify({ tenantId: inventory.tenantId, current, payload }))
-						.digest("hex"),
+					revision: target.revision,
 					changes:
 						write.verb === "delete"
 							? [{ field: "Namespace", before: write.name, after: "Deleted with all contents" }]
 							: [
 									{
 										field: "Description",
-										before: sanitizeStatusText(current?.description || "(empty)"),
+										before: sanitizeStatusText(target.current?.description || "(empty)"),
 										after: sanitizeStatusText(write.description || "(empty)"),
 									},
 								],
@@ -360,24 +302,20 @@ export class NamespaceController {
 		const outcome = await runReviewedAction(this.ctx, `${write.verb} namespace`, {
 			review: prepared.review,
 			resolve: prepare,
-			execute: async ({ current, payload, tenantId }) => {
-				this.#assertCurrent(scope);
-				const httpStatus = await client.writeNamespace(write, payload, signal).catch(() => undefined);
-				const denied = httpStatus !== undefined && httpStatus >= 400 && httpStatus < 500 && httpStatus !== 408;
-				const { confirmed, confirmation, inventory } = await this.#verifyWrite(
-					scope,
+			execute: async ({ revision }) => {
+				const { confirmed, confirmation, inventory, httpStatus } = await applyNamespaceReview(
 					client,
 					write,
-					current,
-					tenantId,
-					denied,
+					revision,
+					assertCurrent,
+					signal,
 				);
 				verified = inventory;
 				await this.#loadInventory(scope, true);
 				this.#assertCurrent(scope);
 				const result =
 					httpStatus === undefined ? "Write acknowledgement unavailable" : `Write returned HTTP ${httpStatus}`;
-				if (!confirmed || denied) throw new Error(`${result}. ${confirmation}.`);
+				if (!confirmed) throw new Error(`${result}. ${confirmation}.`);
 				if (httpStatus === undefined || httpStatus >= 500 || httpStatus === 408)
 					this.ctx.showStatus(`${result}. ${confirmation}.`, { dim: false });
 			},

@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://raw.githubusercontent.com/f5-sales-demo/xcsh/main/packages/coding-agent/src/config/context-schema.json",
+  "$id": "https://raw.githubusercontent.com/f5-sales-demo/xcsh/main/packages/f5-core/src/contexts/context-schema.json",
   "title": "F5 XC Saved Connection",
   "description": "Saved F5 XC connection record. The session stores the namespace and selected managed tenant.",
   "type": "object",

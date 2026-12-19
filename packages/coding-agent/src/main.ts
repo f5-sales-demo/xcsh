@@ -24,6 +24,7 @@ import {
 	VERSION,
 } from "@f5-sales-demo/pi-utils";
 import { CliUsageError } from "@f5-sales-demo/pi-utils/cli";
+import { CONTEXT_HANDOFF_ENV, parseContextHandoff, verifyProfileSelection } from "@f5-sales-demo/xcsh-f5-core/contexts";
 import chalk from "chalk";
 import { LOCALIP_HOST, resolveBridgeTls } from "./browser/bridge-cert";
 import { ChatHandler } from "./browser/chat-handler";
@@ -738,10 +739,23 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 	let startupTenantSelection: import("./services/tenant-session").RecentTenantSelection | undefined;
 	let startupTenantSession: SessionManager | undefined;
 	let startupTenantUnavailable = false;
+	const rawEditorContext = process.env[CONTEXT_HANDOFF_ENV];
+	const editorHandoff = rawEditorContext === undefined ? undefined : parseContextHandoff(rawEditorContext);
+	const editorContext = editorHandoff?.selection;
+	delete process.env[CONTEXT_HANDOFF_ENV];
 	const resolved = await resolveLaunchArgs(
 		rawArgs,
 		async bootstrap => {
 			bootstrapArgs = parseArgs(rawArgs, undefined, resumeCommand);
+			if (
+				editorHandoff &&
+				(bootstrapArgs.context ||
+					bootstrapArgs.resume ||
+					bootstrapArgs.continue ||
+					bootstrapArgs.fork ||
+					bootstrapArgs.noSession)
+			)
+				throw new CliUsageError("The editor context binding owns the session selection.");
 			if (bootstrapArgs.all && !bootstrapArgs.resume) throw new CliUsageError("--all requires session resume");
 			// Resume scopes are relative to where the user invoked the command, including from home.
 			await logger.time("maybeAutoChdir", maybeAutoChdir, {
@@ -783,7 +797,33 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 			}
 			initializeWithSettings(settings);
 
+			if (editorContext) {
+				const service = ContextService.init(getXCSHConfigDir());
+				const verified = await verifyProfileSelection(service, editorContext);
+				const staged = await prepareTenantSession({
+					target: { name: editorContext.profileId },
+					scope: verified.context.delegatedTenant
+						? { kind: "managed", ...verified.context.delegatedTenant }
+						: { kind: "operating" },
+					expectedOrigin: editorContext.origin,
+					service,
+					project: cwd,
+					agentDir: settings.getAgentDir(),
+					resume: bootstrapArgs.mode === "rpc" ? false : undefined,
+				});
+				try {
+					verified.assertCurrent();
+					staged.commit(verified.context.defaultNamespace);
+				} catch (error) {
+					await staged.sessionManager.close();
+					throw error;
+				}
+				startupTenantSession = staged.sessionManager;
+				return new Map();
+			}
+
 			if (
+				editorContext === undefined &&
 				isInteractiveTerminal(bootstrapArgs) &&
 				!startupResume &&
 				!bootstrapArgs.continue &&
@@ -937,7 +977,10 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 	const cwd = getProjectDir();
 
 	// The SDK applies the session's selected context before constructing the prompt.
-	if (!startupTenantSession && !startupTenantUnavailable) ContextService.init(getXCSHConfigDir());
+	if (!startupTenantSession && !startupTenantUnavailable) {
+		const service = ContextService.init(getXCSHConfigDir());
+		if (editorHandoff?.suppressInherited) service.clearRestoredContext(true);
+	}
 
 	if (parsedArgs.mode === "rpc") {
 		applyRpcDefaultSettingOverrides();
@@ -1052,10 +1095,10 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 	sessionOptions.hasUI = isInteractive;
 	sessionOptions.contextService = ContextService.instance;
 	sessionOptions.useDefaultContext =
-		!isInteractive && process.env.XCSH_BROWSER_PROVIDER?.toLowerCase() !== "extension";
+		editorContext === undefined && !isInteractive && process.env.XCSH_BROWSER_PROVIDER?.toLowerCase() !== "extension";
 	const inputReady = Promise.withResolvers<void>();
 	if (isInteractive) sessionOptions.inputReady = inputReady.promise;
-	if (isInteractive && isInteractiveTerminal(parsedArgs)) {
+	if (editorContext === undefined && isInteractive && isInteractiveTerminal(parsedArgs)) {
 		sessionOptions.interactiveStartup =
 			startupResume?.kind === "resume" || parsedArgs.fork || sessionManager?.hasPersistedSessionFile()
 				? "restore"
