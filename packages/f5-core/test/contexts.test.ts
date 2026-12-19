@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
 	applyNamespaceReview,
@@ -19,12 +19,18 @@ const origin = "https://synthetic.example.test";
 const profile = { apiUrl: origin, apiToken: "fixture-api-key", defaultNamespace: "default" };
 
 test("Node and Bun share UUID profile storage, the writer lock, and SCIM revision binding", async () => {
+	// Bun's package scripts prepend a node alias that points back to the running Bun executable.
+	const bunExecutable = realpathSync(process.execPath);
+	const nodeBinary = (process.env.PATH ?? "")
+		.split(delimiter)
+		.filter(Boolean)
+		.map(directory => Bun.which("node", { PATH: directory }))
+		.find(candidate => candidate !== null && realpathSync(candidate) !== bunExecutable);
+	if (!nodeBinary) throw new Error("Node.js is required for the shared context compatibility test");
 	const root = mkdtempSync(join(tmpdir(), "xcsh-contexts-"));
 	const store = new ProfileStore(root, withBunProfileLock);
-	const nodeBinary = Bun.which("node");
 	let scenario = 0;
 	const node = (script: string, ...args: string[]) => {
-		if (!nodeBinary) throw new Error("A Node runtime is required for profile interoperability");
 		const file = join(root, `scenario-${scenario++}.cjs`);
 		writeFileSync(file, script, { mode: 0o600 });
 		return Bun.spawn(
@@ -50,6 +56,7 @@ test("Node and Bun share UUID profile storage, the writer lock, and SCIM revisio
 			node(
 				`
 			const assert = require("node:assert/strict");
+				assert.equal(process.versions.bun, undefined, "Expected the Node.js runtime");
 			const { ProfileStore, scimBinding, ScimCredentialStore } = require(process.argv[2]);
 			const store = new ProfileStore(process.argv[3]);
 			const name = process.argv[4];
