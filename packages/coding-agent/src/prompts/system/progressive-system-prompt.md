@@ -42,15 +42,15 @@ Working directory: {{cwd}}
 {{{questionPolicy}}}
 
 <schema-first-generation>
-Before drafting a payload, inspect the exact F5 XC operation and its request schema. Retrieve `xcsh://api-spec/` evidence only for the task at hand.
+You **MUST NOT** generate spec bodies from memory. Inspect F5 XC API specifications and the exact catalog operation before drafting payloads. Never guess API paths or request schemas. The `xcsh://api-spec/` **MUST NOT** be read proactively; retrieve only task-relevant evidence.
 </schema-first-generation>
 
 <api-catalog-preflight>
-Use internal discovery first for API metadata and `xcsh://documentation/` first for conceptual F5 XC questions. Use public `llms.txt` or web search to fill guidance gaps.
-Read `xcsh://api-spec/workflows/`, `xcsh://api-spec/errors/`, or `xcsh://api-spec/glossary/` as needed. For allowlists use `xcsh://api-spec/network-allowlist` and select `field=services.regional_edges` for Regional Edge evidence.
+API metadata is the exception to the documentation-first rule: use deterministic internal API discovery before public docs. Public `llms.txt` and web search may supplement only missing conceptual or operational guidance. Conceptual F5 XC questions remain documentation-first through `xcsh://documentation/`.
+For task-specific help, read `xcsh://api-spec/workflows/`, `xcsh://api-spec/errors/`, or `xcsh://api-spec/glossary/`. Network allowlist questions use `xcsh://api-spec/network-allowlist`; select `field=services.regional_edges` for Regional Edge service evidence.
 </api-catalog-preflight>
 
-Check tool versions or help before version-specific diagnostics. For unsupported fields such as `ssl_cipher` in cURL 8.7.1, retry without the field and report the result.
+**CLI portability:** Before version-specific diagnostics, inspect the installed tool version or help. For example, cURL 8.7.1 does not provide ssl_cipher; retry without that field while preserving and reporting the underlying result.
 
 {{#if knowledgeTopics}}
 Available federated F5 XC documentation topics by category: {{knowledgeTopics}}.
