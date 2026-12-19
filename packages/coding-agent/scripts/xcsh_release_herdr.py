@@ -161,7 +161,9 @@ def secret_writer(fifo: Path, route: dict[str, str]) -> None:
         return
 
 
-def seed_gateway_profile(agent_dir: Path, model: str) -> None:
+def seed_gateway_profile(
+    agent_dir: Path, model: str, transport: str = "openai-responses"
+) -> None:
     """Copy only the configured routes and saved qualification for this model."""
     source = Path.home() / ".xcsh/agent"
     providers = json.loads(
@@ -197,7 +199,7 @@ def seed_gateway_profile(agent_dir: Path, model: str) -> None:
         if (
             receipt.get("id") == model.split("/", 1)[1]
             and receipt.get("status") == "agent"
-            and receipt.get("transport") == "openai-responses"
+            and receipt.get("transport") == transport
         ):
             dest = agent_dir / "litellm-audit" / candidate.relative_to(receipts)
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -213,6 +215,8 @@ def launch(
     *,
     offline: bool = False,
     session_flags: tuple[str, ...] = ("--no-tools",),
+    transport: str = "openai-responses",
+    config_home: Path | None = None,
 ) -> None:
     """Use a clean profile and a deliberate model route."""
     agent_dir = root / "agent"
@@ -223,7 +227,7 @@ def launch(
         "-i",
         f"HOME={root}",
         f"PATH={os.environ['PATH']}",
-        f"XDG_CONFIG_HOME={root / 'config'}",
+        f"XDG_CONFIG_HOME={config_home or root / 'config'}",
         f"XDG_CACHE_HOME={root / 'cache'}",
         f"XDG_DATA_HOME={root / 'data'}",
         f"XDG_STATE_HOME={root / 'state'}",
@@ -286,7 +290,7 @@ def launch(
     if fixture or offline:
         entry = shlex.join([*cmd, *args])
     else:
-        seed_gateway_profile(agent_dir, model)
+        seed_gateway_profile(agent_dir, model, transport)
         fifo = root / "settings.fifo"
         os.mkfifo(fifo, 0o600)
         route = {key: os.environ[key] for key in LIVE_ROUTE_KEYS}

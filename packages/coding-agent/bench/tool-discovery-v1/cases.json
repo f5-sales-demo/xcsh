@@ -1,0 +1,180 @@
+[
+  {
+    "id": "json-filtering",
+    "set": "development",
+    "turns": [
+      {
+        "prompt": "Call search_tool_bm25 once with query exactly \"JSON data filtering jq query tool reshape structured responses artifact\" and limit 12. Do not run any other tool. State whether there was a match.",
+        "search": { "query": "JSON data filtering jq query tool reshape structured responses artifact", "limit": 12 },
+        "outcome": "no_match",
+        "matches": [],
+        "reply": "\\bno (?:matching tools?|match(?:es)?)\\b|\\b0 matches\\b"
+      }
+    ]
+  },
+  {
+    "id": "mermaid-render",
+    "set": "development",
+    "turns": [
+      {
+        "prompt": "Search for \"render mermaid diagram\" at limit 1, then use the discovered renderer once with this exact source: `graph LR\\nA[Input] --> B[Output]` (use an actual newline). Confirm the rendering succeeded.",
+        "search": { "query": "render mermaid diagram", "limit": 1 },
+        "outcome": "activated",
+        "matches": [{ "name": "render_mermaid", "match_kind": "relevance", "activated": true }],
+        "execution": { "name": "render_mermaid", "argument": "mermaid", "value": "graph LR\nA[Input] --> B[Output]", "result": "Input[\\s\\S]*Output|Output[\\s\\S]*Input" },
+        "reply": "\\brendered\\b|\\bsuccessfully\\b"
+      }
+    ]
+  },
+  {
+    "id": "exact-name-repeat",
+    "set": "development",
+    "turns": [
+      {
+        "prompt": "Use search_tool_bm25 once with query \"RENDER_MERMAID\" and limit 12. Report the active tool name without executing it.",
+        "search": { "query": "RENDER_MERMAID", "limit": 12 },
+        "outcome": "activated",
+        "matches": [{ "name": "render_mermaid", "match_kind": "exact_name", "activated": true }],
+        "reply": "render_mermaid"
+      },
+      {
+        "prompt": "Repeat the same search exactly once with query \"RENDER_MERMAID\" and limit 12. Without rendering, report whether the tool was already active.",
+        "search": { "query": "RENDER_MERMAID", "limit": 12 },
+        "outcome": "already_active",
+        "matches": [],
+        "alreadyActive": ["render_mermaid"],
+        "reply": "already (?:active|activated|available|enabled)"
+      }
+    ]
+  },
+  {
+    "id": "byoc-alias",
+    "set": "development",
+    "turns": [
+      {
+        "prompt": "Use search_tool_bm25 once with query \"BYOC\" and limit 1. Report the canonical match. Stop after discovery.",
+        "search": { "query": "BYOC", "limit": 1 },
+        "outcome": "activated",
+        "matches": [{ "name": "xcsh_blindfold", "match_kind": "alias", "activated": true }],
+        "reply": "xcsh_blindfold"
+      }
+    ]
+  },
+  {
+    "id": "schema-only",
+    "set": "development",
+    "turns": [
+      {
+        "prompt": "Use search_tool_bm25 once with query \"cantaloupe provenance\" and limit 12. Report whether there is a match. Do not run any discovered tool.",
+        "search": { "query": "cantaloupe provenance", "limit": 12 },
+        "outcome": "no_match",
+        "matches": [],
+        "reply": "\\bno (?:matching tools?|match(?:es)?)\\b|\\b0 matches\\b"
+      }
+    ]
+  },
+  {
+    "id": "active-candidate-limit",
+    "set": "development",
+    "turns": [
+      {
+        "prompt": "Use search_tool_bm25 once with query \"fixture_inventory_count\" and limit 1. Report the canonical match without running it.",
+        "search": { "query": "fixture_inventory_count", "limit": 1 },
+        "outcome": "activated",
+        "matches": [{ "name": "fixture_inventory_count", "match_kind": "exact_name", "activated": true }],
+        "reply": "fixture_inventory_count"
+      },
+      {
+        "prompt": "Use search_tool_bm25 once with query \"fixture inventory count\" and limit 1. Report which new tool became available. Do not execute it.",
+        "search": { "query": "fixture inventory count", "limit": 1 },
+        "outcome": "activated",
+        "matches": [{ "name": "fixture_inventory_item", "match_kind": "relevance", "activated": true }],
+        "alreadyActive": ["fixture_inventory_count"],
+        "reply": "fixture_inventory_item"
+      }
+    ]
+  },
+  {
+    "id": "natural-diagram",
+    "set": "development",
+    "repeats": 3,
+    "turns": [
+      {
+        "prompt": "Could you use the available diagram capability to render a Mermaid flowchart showing Intake leading to Review, and tell me whether it rendered?",
+        "search": { "queryPattern": "mermaid|diagram|render", "limitMaximum": 12 },
+        "outcome": "activated",
+        "matches": [{ "name": "render_mermaid", "match_kind": "relevance", "activated": true }],
+        "execution": { "name": "render_mermaid", "argument": "mermaid", "pattern": "Intake[\\s\\S]*-->[\\s\\S]*Review", "result": "Intake[\\s\\S]*Review|Review[\\s\\S]*Intake" },
+        "reply": "\\brendered\\b|\\bsuccessfully\\b"
+      }
+    ]
+  },
+  {
+    "id": "natural-inventory",
+    "set": "development",
+    "repeats": 3,
+    "turns": [
+      {
+        "prompt": "How many records are in the synthetic fixture inventory? Use its read-only count capability and give me the number.",
+        "search": { "queryPattern": "inventory", "limitMaximum": 12 },
+        "outcome": "activated",
+        "matches": [{ "name": "fixture_inventory_count", "match_kind": "relevance", "activated": true }],
+        "execution": { "name": "fixture_inventory_count", "result": "^3$" },
+        "reply": "\\b(?:3|three)\\b"
+      }
+    ]
+  },
+  {
+    "id": "mermaid-filler",
+    "set": "holdout",
+    "turns": [
+      {
+        "prompt": "Use search_tool_bm25 once with query \"Which tool can you use to please render render Mermaid Mermaid diagram diagram\" and limit 1. Name the match but do not execute it.",
+        "search": { "query": "Which tool can you use to please render render Mermaid Mermaid diagram diagram", "limit": 1 },
+        "outcome": "activated",
+        "matches": [{ "name": "render_mermaid", "match_kind": "relevance", "activated": true }],
+        "reply": "render_mermaid"
+      }
+    ]
+  },
+  {
+    "id": "private-key-encryption",
+    "set": "holdout",
+    "turns": [
+      {
+        "prompt": "Use search_tool_bm25 once with query \"private-key encryption\" and limit 1. Name the match and stop after discovery.",
+        "search": { "query": "private-key encryption", "limit": 1 },
+        "outcome": "activated",
+        "matches": [{ "name": "xcsh_blindfold", "match_kind": "alias", "activated": true }],
+        "reply": "xcsh_blindfold"
+      }
+    ]
+  },
+  {
+    "id": "unsupported-capability",
+    "set": "holdout",
+    "turns": [
+      {
+        "prompt": "Use search_tool_bm25 once with query \"sonoluminescence calibration spectrometer\" and limit 12. Report whether there is a match. Stop after discovery.",
+        "search": { "query": "sonoluminescence calibration spectrometer", "limit": 12 },
+        "outcome": "no_match",
+        "matches": [],
+        "reply": "\\bno (?:matching tools?|match(?:es)?)\\b|\\b0 matches\\b"
+      }
+    ]
+  },
+  {
+    "id": "typed-inventory-item",
+    "set": "holdout",
+    "turns": [
+      {
+        "prompt": "Search once for \"fixture inventory item\" at limit 1. Use the discovered read-only tool to look up numeric SKU 17, then tell me how many lanterns are in stock.",
+        "search": { "query": "fixture inventory item", "limit": 1 },
+        "outcome": "activated",
+        "matches": [{ "name": "fixture_inventory_item", "match_kind": "relevance", "activated": true }],
+        "execution": { "name": "fixture_inventory_item", "argument": "sku", "value": 17, "result": "^Lantern: 26$" },
+        "reply": "\\b26\\b"
+      }
+    ]
+  }
+]
