@@ -850,7 +850,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci-reuse-documentation.py protected-main
       - name: Select the exact cache key for both compressed pins
-        if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/v')
+        if: steps.reuse-indexes.outputs.reused != 'true'
         id: index-cache-key
         run: |
           key=$(bun scripts/ci-documentation-index.ts key)

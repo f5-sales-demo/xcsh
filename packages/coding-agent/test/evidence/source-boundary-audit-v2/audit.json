@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "a08c8af62e6bd8c6493dde2fdb23ee3e785d1a55",
-  "fingerprint": "eb5c2ff0498b048225419b2c58d485e9c2541de1eefaa1d6b6227815661815ed",
+  "revision": "326071d1f7bfdc7c49d3547dc90fb467e148e1cd",
+  "fingerprint": "feff76b8b6a9118efe62728b2486422c14fa81a14e9826bf59baa686fdf277db",
   "counts": {
     "total": 274,
     "components": 118,
@@ -14521,7 +14521,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "d45e06bc60c634f0888e4e5d6fb5c161a0850a194cc820a7dbf30bac35f1efb4",
+      "sha256": "8b5bc2f0b4f751094ecfb6acc8843686645ebadf5ad158fc3aad1738d2fde841",
       "exports": [
         "SearchToolBm25Details",
         "SearchToolBm25Tool",
@@ -15069,7 +15069,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "3d4fa869e6449c38a7962c82700ba6df61cf7365666b8505fdb65e3ae6718b50",
+      "sha256": "0a3216dbc09d4f28a50b4ada83b1a68b3e0496d5c1d0be0da9154494ef9f4215",
       "exports": [
         "xcshApiToolRenderer"
       ],
@@ -17600,6 +17600,7 @@
         "packages/coding-agent/test/tools/bash-skill-urls.test.ts",
         "packages/coding-agent/test/tools/file-execution.test.ts",
         "packages/coding-agent/test/tools/index.test.ts",
+        "packages/coding-agent/test/tools/search-tool-bm25.test.ts",
         "packages/coding-agent/test/tools/sqlite.test.ts",
         "packages/coding-agent/test/tools/web-scrapers/documentation.test.ts",
         "packages/coding-agent/test/tools/web-scrapers/research.test.ts",

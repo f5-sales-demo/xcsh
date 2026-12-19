@@ -28,6 +28,17 @@ export interface DiscoverableToolSearchResult {
 	score: number;
 }
 
+export type DiscoverableToolMatchKind = "exact_name" | "alias" | "relevance";
+
+interface RankedDiscoverableTool extends DiscoverableToolSearchResult {
+	matchKind: DiscoverableToolMatchKind;
+}
+
+interface DiscoverableToolSelection {
+	deferred: RankedDiscoverableTool[];
+	alreadyActive: string[];
+}
+
 const BM25_K1 = 1.2;
 const BM25_B = 0.75;
 const FIELD_WEIGHTS = {
@@ -147,22 +158,31 @@ function hasAdjacentQueryTerms(tokens: string[], queryTerms: Set<string>): boole
 	return false;
 }
 
-export function searchDiscoverableTools(
+export function selectDiscoverableTools(
 	index: DiscoverableToolSearchIndex,
 	query: string,
 	limit: number,
 	activeToolNames: readonly string[] = [],
 	isRegisteredTool?: (name: string) => boolean,
-): DiscoverableToolSearchResult[] {
+): DiscoverableToolSelection {
+	const deferred: RankedDiscoverableTool[] = [];
+	const alreadyActive: string[] = [];
 	const normalizedQuery = query.trim().toLowerCase();
 	const active = new Set(activeToolNames.map(name => name.toLowerCase()));
 	const queryTokens = tokenize(query);
 	const queryTerms = new Set(queryTokens.filter(token => !QUERY_FILLER_WORDS.has(token)));
+	const select = (document: DiscoverableToolSearchDocument, matchKind: DiscoverableToolMatchKind) => {
+		const { tool } = document;
+		if (active.has(tool.name.toLowerCase())) {
+			alreadyActive.push(tool.name);
+		} else if (deferred.length < limit) {
+			deferred.push({ tool, score: scoreDocument(index, document, queryTerms), matchKind });
+		}
+	};
 	const exact = index.documents.find(document => document.tool.name.toLowerCase() === normalizedQuery);
 	if (exact || active.has(normalizedQuery) || isRegisteredTool?.(normalizedQuery)) {
-		return exact && !active.has(normalizedQuery) && limit > 0
-			? [{ tool: exact.tool, score: scoreDocument(index, exact, queryTerms) }]
-			: [];
+		if (exact) select(exact, "exact_name");
+		return { deferred, alreadyActive };
 	}
 	if (queryTokens.length === 0) {
 		throw new Error("Query must contain at least one letter or number.");
@@ -170,16 +190,14 @@ export function searchDiscoverableTools(
 
 	if (BLINDFOLD_ALIASES.has(queryTokens.join(" "))) {
 		const alias = index.documents.find(document => document.tool.name === "xcsh_blindfold");
-		return alias && !active.has(alias.tool.name) && limit > 0
-			? [{ tool: alias.tool, score: scoreDocument(index, alias, queryTerms) }]
-			: [];
+		if (alias) select(alias, "alias");
+		return { deferred, alreadyActive };
 	}
-	if (queryTerms.size === 0) return [];
+	if (queryTerms.size === 0) return { deferred, alreadyActive };
 
 	const minimumCoverage = Math.ceil((queryTerms.size * 2) / 3);
 	const matches = [];
 	for (const document of index.documents) {
-		if (active.has(document.tool.name.toLowerCase())) continue;
 		let coverage = 0;
 		let nameLabelCoverage = 0;
 		for (const token of queryTerms) {
@@ -195,14 +213,31 @@ export function searchDiscoverableTools(
 			nameLabelCoverage,
 		});
 	}
-	return matches
-		.sort(
-			(left, right) =>
-				right.coverage - left.coverage ||
-				right.nameLabelCoverage - left.nameLabelCoverage ||
-				right.score - left.score ||
-				left.tool.name.localeCompare(right.tool.name, "en"),
-		)
-		.slice(0, limit)
-		.map(({ tool, score }) => ({ tool, score }));
+	matches.sort(
+		(left, right) =>
+			right.coverage - left.coverage ||
+			right.nameLabelCoverage - left.nameLabelCoverage ||
+			right.score - left.score ||
+			left.tool.name.localeCompare(right.tool.name, "en"),
+	);
+	for (const { tool, score } of matches) {
+		if (active.has(tool.name.toLowerCase())) {
+			alreadyActive.push(tool.name);
+		} else if (deferred.length < limit) {
+			deferred.push({ tool, score, matchKind: "relevance" });
+		}
+	}
+	return { deferred, alreadyActive };
+}
+
+export function searchDiscoverableTools(
+	index: DiscoverableToolSearchIndex,
+	query: string,
+	limit: number,
+	activeToolNames?: readonly string[],
+	isRegisteredTool?: (name: string) => boolean,
+): DiscoverableToolSearchResult[] {
+	return selectDiscoverableTools(index, query, limit, activeToolNames, isRegisteredTool).deferred.map(
+		({ tool, score }) => ({ tool, score }),
+	);
 }
