@@ -14,6 +14,7 @@ export type XcshTelemetryKind =
 	| "events"
 	| "incidents"
 	| "access"
+	| "audit"
 	| "suspicious"
 	| "alerts"
 	| "aggregation"
@@ -37,6 +38,9 @@ const POST_TELEMETRY: ReadonlyMap<string, XcshTelemetryKind> = new Map([
 	["access_logs", "access"],
 	["access_logs/aggregation", "aggregation"],
 	["access_logs/scroll", "access"],
+	["audit_logs", "audit"],
+	["audit_logs/aggregation", "aggregation"],
+	["audit_logs/scroll", "audit"],
 	["alerts/history/aggregation", "aggregation"],
 	["alerts/history/scroll", "alerts"],
 ]);

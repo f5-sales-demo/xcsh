@@ -59,6 +59,7 @@ const RECORDS = {
 	events: { field: "events", label: "Security events", item: "Event" },
 	incidents: { field: "incidents", label: "Security incidents", item: "Incident" },
 	access: { field: "logs", label: "Access logs", item: "Log" },
+	audit: { field: "logs", label: "Audit records", item: "Audit" },
 	suspicious: { field: "logs", label: "Suspicious-user logs", item: "Log" },
 	alerts: { field: "alerts", label: "Alerts", item: "Alert" },
 } as const;
@@ -103,13 +104,15 @@ function recordLines(record: Fields, kind: keyof typeof RECORDS, expanded: boole
 		kind === "alerts"
 			? (firstField(record, ["name", "alert_name", "alertname"]) ?? scalar(alertLabels?.alertname))
 			: firstField(record, APP_FIELDS);
-	const type = firstField(record, TYPE_FIELDS);
+	const type = kind === "audit" ? firstField(record, ["rpc", "method"]) : firstField(record, TYPE_FIELDS);
 	const lines = [[time, name, type].filter(Boolean).join(" · ") || `${RECORDS[kind].item} fields unavailable`];
 	const facts: string[] = [];
 	if (kind === "access") {
 		appendField(facts, "Method", firstField(record, ["req_method", "method", "http_method"]));
 		appendField(facts, "Status", firstField(record, ["rsp_code", "status", "status_code"]));
 		appendField(facts, "Latency", latency(record));
+	} else if (kind === "audit") {
+		appendField(facts, "Status", firstField(record, ["rsp_code", "status", "status_code"]));
 	} else if (kind === "alerts") {
 		appendField(facts, "Severity", scalar(record.severity ?? alertLabels?.severity));
 		appendField(facts, "State", firstField(record, ["state", "status"]) ?? scalar(apiFields(record.status)?.state));

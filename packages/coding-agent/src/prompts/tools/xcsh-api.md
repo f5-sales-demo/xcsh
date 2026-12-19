@@ -15,6 +15,7 @@ Telemetry uses the requested namespace in `/api/data/namespaces/{namespace}/` an
 
 - Read-only POST `app_security/events`, `app_security/incidents`, `access_logs`, or `app_security/suspicious_user_logs` with `start_time`, `end_time`, `limit`, and optional `query` `{vh_name="app"}` or `{sec_event_type="waf_sec_event"}`. Logs may be JSON strings.
 - POST the route's `/aggregation` with the window and named `aggs`.
+- POST `audit_logs`, `audit_logs/aggregation`, and `audit_logs/scroll` to read configuration audit history. Audit rows may be JSON strings. Open a scroll using `scroll: true` on the query and pass the returned `scroll_id` to the continuation endpoint.
 - Page with `search_after: true` and `sort_values: last_sort_values`. Use `scroll_id` with the documented `/scroll`. Omit continuation values in replies.
 - POST `app_security/metrics` with the window, `step` (e.g. `"3600s"`) and `group_by` (e.g. `["SEC_EVENT_TYPE"]`). Use the response's `step`.
 - GET `alerts/history?start_time=…&end_time=…` or `dns_load_balancers/health_status`. Alert history may contain JSON groups with nested `alerts`. Use each alert's `startsAt`, labels and status.
