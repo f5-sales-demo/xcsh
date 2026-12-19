@@ -1,0 +1,38 @@
+name: Restore verified macOS signer artifacts
+description: Reassemble the original signer outputs with the independently verified ZIPs
+inputs:
+  source_run_id:
+    description: Original signed release run
+    required: true
+  arm64_signed_id:
+    description: Apple silicon artifact ID emitted by the verifier
+    required: true
+  x64_signed_id:
+    description: Intel artifact ID emitted by the verifier
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Require the original run and both distinct artifact IDs
+      shell: bash
+      env:
+        SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+        ARM64_SIGNED_ID: ${{ inputs.arm64_signed_id }}
+        X64_SIGNED_ID: ${{ inputs.x64_signed_id }}
+      run: |
+        set -euo pipefail
+        for id in "$SOURCE_RUN_ID" "$ARM64_SIGNED_ID" "$X64_SIGNED_ID"; do
+          [[ "$id" =~ ^[1-9][0-9]*$ ]]
+        done
+        test "$ARM64_SIGNED_ID" != "$X64_SIGNED_ID"
+    - name: Download the exact original signed bundles in parallel
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        github-token: ${{ github.token }}
+        run-id: ${{ inputs.source_run_id }}
+        artifact-ids: ${{ inputs.arm64_signed_id }},${{ inputs.x64_signed_id }}
+        path: release-handoff/downloads
+        merge-multiple: false
+    - name: Stage the signed bundles beside the verified ZIPs
+      shell: bash
+      run: bash scripts/ci-stage-macos-rehearsal-assets.sh release-handoff/downloads release-handoff/assets

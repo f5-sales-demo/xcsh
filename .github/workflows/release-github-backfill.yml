@@ -37,7 +37,7 @@ jobs:
   verify-macos-release:
     if: github.ref == 'refs/heads/main'
     needs: [toolchains]
-    uses: f5-sales-demo/xcsh/.github/workflows/macos-release-verification.yml@a8f278548e63744de15e974d1477c6c4b98b4994
+    uses: f5-sales-demo/xcsh/.github/workflows/macos-release-verification.yml@4088592c3efe86b72ef81a2a92772ca92327b28b
     with:
       tag: ${{ inputs.tag }}
       source_run_id: ${{ inputs.source_run_id }}
