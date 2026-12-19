@@ -36,6 +36,76 @@ describe("XcshApiTool", () => {
 		expect(tool.label).toBe("API");
 	});
 
+	it.each([false, true])("reads bounded traffic with the exact LB filter (split=%s)", async split => {
+		process.env.XCSH_API_URL = "https://fixture.example.test";
+		process.env.XCSH_API_TOKEN = "fixture-token";
+		const trafficFetch = async (url: string | URL | Request, init?: RequestInit) => {
+			const route = new URL(String(url)).pathname;
+			if (route === "/api/config/namespaces/demo/http_loadbalancers/shop") {
+				return Response.json({ metadata: { name: "shop", namespace: "demo" } });
+			}
+			if (route.endsWith("/app_security/events/aggregation")) return new Response(null, { status: 403 });
+			if (!route.endsWith("/access_logs/aggregation")) throw new Error("Unexpected path");
+			const request = JSON.parse(String(init?.body));
+			const buckets = request.start_time.endsWith("12:00:00Z") ? [] : [{ key: "200", count: 3 }];
+			return Response.json({
+				total_hits: buckets.length ? "3" : "0",
+				aggs: { breakdown: { field_aggregation: { buckets } } },
+			});
+		};
+		const fetcher = spyOn(globalThis, "fetch").mockImplementation(
+			Object.assign(trafficFetch, { preconnect: () => {} }),
+		);
+		try {
+			const result = await new XcshApiTool(mockSession()).execute("traffic", {
+				method: "POST",
+				traffic: {
+					namespace: "demo",
+					loadBalancer: "shop",
+					startTime: "2026-12-18T00:00:00Z",
+					endTime: "2026-12-19T00:00:00Z",
+					...(split && { splitTime: "2026-12-18T12:00:00Z" }),
+				},
+			});
+			expect(result.details?.traffic?.sources).toMatchObject([
+				{ status: 200, coverage: "complete", matching: 3, buckets: [{ key: "200", count: 3 }] },
+				split
+					? { status: 200, coverage: "complete", matching: 0, buckets: [] }
+					: { status: 403, coverage: "unavailable", buckets: [] },
+			]);
+			const reads = fetcher.mock.calls.filter(([, init]) => init?.method === "POST");
+			expect(reads).toHaveLength(2);
+			const [first, second] = reads.map(([, init]) => JSON.parse(String(init?.body)));
+			expect(first.query).toBe('{vh_name="ves-io-http-loadbalancer-shop"}');
+			expect(second.query).toBe(first.query);
+			if (split) {
+				expect(first.end_time).toBe("2026-12-18T11:59:59.999999999Z");
+				expect(second.start_time).toBe("2026-12-18T12:00:00Z");
+			}
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
+	it("rejects an invalid traffic window before sending a request", async () => {
+		const fetcher = spyOn(globalThis, "fetch");
+		try {
+			const result = await new XcshApiTool(mockSession()).execute("traffic", {
+				method: "POST",
+				traffic: {
+					namespace: "demo",
+					loadBalancer: "shop",
+					startTime: "2026-12-19T00:00:00Z",
+					endTime: "2026-12-18T00:00:00Z",
+				},
+			});
+			expect(result.isError).toBe(true);
+			expect(fetcher).not.toHaveBeenCalled();
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
 	it("keeps Assistant query endpoints in the dedicated command without making network requests", async () => {
 		process.env.XCSH_API_URL = "https://fixture.example.test";
 		process.env.XCSH_API_TOKEN = "fixture-token";

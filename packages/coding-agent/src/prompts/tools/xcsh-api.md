@@ -13,6 +13,8 @@ Use `read` for `xcsh://api-catalog/?resource={resource_name}&compact=true` schem
 
 Telemetry uses the requested namespace in `/api/data/namespaces/{namespace}/` and UTC.
 
+- For an exact HTTP load balancer's response-code and security-event breakdown, use `method: "POST"` with `traffic: { namespace, loadBalancer, startTime, endTime }`. Get the exact LB name and namespace before querying. Use increasing UTC timestamps ending in `Z` with whole-second precision.
+- For response-code changes, also set `splitTime`. The split is included in the second slice. Report each effective window and the recorded coverage. Calculate differences only where both slices have complete counts.
 - Read-only POST `app_security/events`, `app_security/incidents`, `access_logs`, or `app_security/suspicious_user_logs` with `start_time`, `end_time`, `limit`, and optional `query` `{vh_name="app"}` or `{sec_event_type="waf_sec_event"}`. Logs may be JSON strings.
 - POST the route's `/aggregation` with the window and named `aggs`.
 - Page with `search_after: true` and `sort_values: last_sort_values`. Use `scroll_id` with the documented `/scroll`. Omit continuation values in replies.
