@@ -1253,52 +1253,55 @@ describe("XC API configuration readback", () => {
 });
 
 describe("XC API query outcomes", () => {
-	it("keeps documented telemetry POSTs read-only in the model result and preserves genuine creates", async () => {
-		const originalFetch = globalThis.fetch;
-		const requests: string[] = [];
-		let created = false;
-		globalThis.fetch = (async (input, init) => {
-			const path = new URL(String(input)).pathname;
-			if (init?.method !== "HEAD") requests.push(path);
-			if (init?.method === "POST" && path.endsWith("/origin_pools")) created = true;
-			if (init?.method === "GET" && path.endsWith("/origin_pools/pool"))
-				return created
-					? Response.json({ metadata: { name: "pool", namespace: "demo" } })
-					: Response.json({}, { status: 404 });
-			return Response.json(init?.body ? { events: [], total_hits: "0" } : {});
-		}) as typeof fetch;
-		try {
-			const tool = new XcshApiTool(
-				mockSession({
-					XCSH_API_URL: "https://fixture.example.test",
-					XCSH_API_TOKEN: "fixture-token",
-					XCSH_NAMESPACE: "other-namespace",
-				}),
-			);
-			const query = await tool.execute("query", {
-				method: "POST",
-				path: "/api/data/namespaces/{namespace}/app_security/events?test=1",
-				params: { namespace: "demo" },
-				payload: { limit: 3 },
-			});
-			expect(requests).toEqual(["/api/data/namespaces/demo/app_security/events"]);
-			expect(query.details?.scope?.namespaces).toEqual(["demo"]);
-			expect(query.details?.mutationVerb).toBeUndefined();
-			expect(query.details?.mutationReadback).toBeUndefined();
-			expect(query.content.find(entry => entry.type === "text")?.text).toContain("Query completed");
-			expect(query.content.find(entry => entry.type === "text")?.text).not.toContain("Created");
-			expect(query.content.filter(entry => entry.type === "text")[1]?.text).toContain("Namespace demo");
+	it.each(["app_security/events", "audit_logs", "audit_logs/aggregation", "audit_logs/scroll"])(
+		"treats the %s POST as a read and preserves genuine creates",
+		async route => {
+			const originalFetch = globalThis.fetch;
+			const requests: string[] = [];
+			let created = false;
+			globalThis.fetch = (async (input, init) => {
+				const path = new URL(String(input)).pathname;
+				if (init?.method !== "HEAD") requests.push(path);
+				if (init?.method === "POST" && path.endsWith("/origin_pools")) created = true;
+				if (init?.method === "GET" && path.endsWith("/origin_pools/pool"))
+					return created
+						? Response.json({ metadata: { name: "pool", namespace: "demo" } })
+						: Response.json({}, { status: 404 });
+				return Response.json(init?.body ? { events: [], total_hits: "0" } : {});
+			}) as typeof fetch;
+			try {
+				const tool = new XcshApiTool(
+					mockSession({
+						XCSH_API_URL: "https://fixture.example.test",
+						XCSH_API_TOKEN: "fixture-token",
+						XCSH_NAMESPACE: "other-namespace",
+					}),
+				);
+				const query = await tool.execute("query", {
+					method: "POST",
+					path: `/api/data/namespaces/{namespace}/${route}?test=1`,
+					params: { namespace: "demo" },
+					payload: { limit: 3 },
+				});
+				expect(requests).toEqual([`/api/data/namespaces/demo/${route}`]);
+				expect(query.details?.scope?.namespaces).toEqual(["demo"]);
+				expect(query.details?.mutationVerb).toBeUndefined();
+				expect(query.details?.mutationReadback).toBeUndefined();
+				expect(query.content.find(entry => entry.type === "text")?.text).toContain("Query completed");
+				expect(query.content.find(entry => entry.type === "text")?.text).not.toContain("Created");
+				expect(query.content.filter(entry => entry.type === "text")[1]?.text).toContain("Namespace demo");
 
-			const create = await tool.execute("create", {
-				method: "POST",
-				path: "/api/config/namespaces/demo/origin_pools",
-				payload: { metadata: { name: "pool" } },
-			});
-			expect(create.details?.mutationVerb).toBe("Created");
-		} finally {
-			globalThis.fetch = originalFetch;
-		}
-	});
+				const create = await tool.execute("create", {
+					method: "POST",
+					path: "/api/config/namespaces/demo/origin_pools",
+					payload: { metadata: { name: "pool" } },
+				});
+				expect(create.details?.mutationVerb).toBe("Created");
+			} finally {
+				globalThis.fetch = originalFetch;
+			}
+		},
+	);
 
 	it("preserves the server status and explains an invalid telemetry time window", async () => {
 		const originalFetch = globalThis.fetch;
