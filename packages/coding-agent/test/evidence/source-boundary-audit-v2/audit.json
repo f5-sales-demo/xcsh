@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "testCoverageVerified": false,
   "revision": "8324a33258d513130e0da3871d9e650a269cbe96",
-  "fingerprint": "effe26dfab5fd1c4a9ee542a1113510db59bba5099b2d042112586376b27d1ad",
+  "fingerprint": "29e0628b52842f4d040af6f05d9066722f306d844d036409d5b408f7ef9b91d3",
   "counts": {
     "total": 273,
     "components": 117,
@@ -11746,7 +11746,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "5e38b39a69663c3b174ecd6ed876676732848f3d9e833bc6a43db41f969ca240",
+      "sha256": "2734271aebb5344d4b4a680a45c281b6f8577960888819d4c23b13e68d27f089",
       "exports": [
         "runSignatureCommand"
       ],
@@ -12821,7 +12821,6 @@
         "packages/coding-agent/test/sandbox-isolation.test.ts",
         "packages/coding-agent/test/scripts/api-spec-delivery.test.ts",
         "packages/coding-agent/test/scripts/api-spec-update-workflow.test.ts",
-        "packages/coding-agent/test/scripts/ci-workflow-contract.test.ts",
         "packages/coding-agent/test/scripts/console-catalog-predecessor.test.ts",
         "packages/coding-agent/test/scripts/ensure-tag-release-run.test.ts",
         "packages/coding-agent/test/scripts/performance-qualification.test.ts",
@@ -17531,7 +17530,6 @@
         "packages/coding-agent/test/scripts/api-spec-delivery.test.ts",
         "packages/coding-agent/test/scripts/api-spec-replay-workflow.test.ts",
         "packages/coding-agent/test/scripts/api-spec-update-workflow.test.ts",
-        "packages/coding-agent/test/scripts/ci-workflow-contract.test.ts",
         "packages/coding-agent/test/scripts/collect-dag-profile.test.ts",
         "packages/coding-agent/test/scripts/corpus-failure-lifetime.test.ts",
         "packages/coding-agent/test/scripts/corpus-snapshot-selection.test.ts",
