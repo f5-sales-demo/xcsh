@@ -152,7 +152,7 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 		!!trace?.configurationNote ||
 		(audit && audit.coverage !== "complete");
 	const limited = pages || moreCount;
-	const truncated = blocks.some(block => /(?:\[.*truncat|response truncated|output truncated)/i.test(block.raw));
+	const truncated = blocks.some(block => /(?:\[.*\btruncated\b|response truncated|output truncated)/i.test(block.raw));
 	const coverage = partial ? "Incomplete" : limited ? "Partial page" : truncated ? "Evidence truncated" : undefined;
 	const blocked =
 		write &&
