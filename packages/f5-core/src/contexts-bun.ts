@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import type { ProfileLock } from "./contexts/profile-store";
+import type { ProfileLock } from "./context/profile-store";
 
 export const withBunProfileLock: ProfileLock = (file, operation) => {
 	const lock = new Database(file);

@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
 	applyNamespaceReview,
 	type NamespaceObject,
@@ -20,10 +21,19 @@ const profile = { apiUrl: origin, apiToken: "fixture-api-key", defaultNamespace:
 test("Node and Bun share UUID profile storage, the writer lock, and SCIM revision binding", async () => {
 	const root = mkdtempSync(join(tmpdir(), "xcsh-contexts-"));
 	const store = new ProfileStore(root, withBunProfileLock);
-	const node = (script: string, ...args: string[]) =>
-		Bun.spawn(["node", "-e", script, new URL("../dist/contexts.cjs", import.meta.url).pathname, root, ...args], {
-			stdio: ["ignore", "pipe", "pipe"],
-		});
+	const nodeBinary = Bun.which("node");
+	let scenario = 0;
+	const node = (script: string, ...args: string[]) => {
+		if (!nodeBinary) throw new Error("A Node runtime is required for profile interoperability");
+		const file = join(root, `scenario-${scenario++}.cjs`);
+		writeFileSync(file, script, { mode: 0o600 });
+		return Bun.spawn(
+			[nodeBinary, file, fileURLToPath(new URL("../dist/contexts.cjs", import.meta.url)), root, ...args],
+			{
+				stdio: ["ignore", "pipe", "pipe"],
+			},
+		);
+	};
 	const run = async (child: ReturnType<typeof node>) => {
 		const [status, stdout, stderr] = await Promise.all([
 			child.exited,
@@ -40,13 +50,13 @@ test("Node and Bun share UUID profile storage, the writer lock, and SCIM revisio
 			node(
 				`
 			const assert = require("node:assert/strict");
-			const { ProfileStore, scimBinding, ScimCredentialStore } = require(process.argv[1]);
-			const store = new ProfileStore(process.argv[2]);
-			const name = process.argv[3];
+			const { ProfileStore, scimBinding, ScimCredentialStore } = require(process.argv[2]);
+			const store = new ProfileStore(process.argv[3]);
+			const name = process.argv[4];
 			(async () => {
 				const { context, raw } = store.reviewTarget({ name });
 				const file = store.targetPath({ name });
-				assert.equal(new ScimCredentialStore(process.argv[2]).read(scimBinding(file, context.apiUrl)), "fixture-scim-key");
+				assert.equal(new ScimCredentialStore(process.argv[3]).read(scimBinding(file, context.apiUrl)), "fixture-scim-key");
 				await store.saveTarget({ name }, { ...context, apiToken: "rotated-api-key" }, raw);
 				await store.manageScim({ name }, "set", "rotated-scim-key");
 				process.stdout.write(name);
@@ -67,8 +77,8 @@ test("Node and Bun share UUID profile storage, the writer lock, and SCIM revisio
 
 		const createConcurrent = () =>
 			node(`
-			const { DuplicateContextError, ProfileStore } = require(process.argv[1]);
-			new ProfileStore(process.argv[2]).createContext({
+			const { DuplicateContextError, ProfileStore } = require(process.argv[2]);
+			new ProfileStore(process.argv[3]).createContext({
 				apiUrl: "https://synthetic.example.test", apiToken: "concurrent-key", defaultNamespace: "default"
 			}).then(() => process.stdout.write("created"), error => {
 				if (!(error instanceof DuplicateContextError)) { console.error(error.message); process.exitCode = 1; }
