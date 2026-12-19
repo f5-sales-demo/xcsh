@@ -239,6 +239,8 @@ jobs:
         run: python3 -m unittest tests.test_installed_agent_e2e
       - name: Test selected-tool reader ownership and cleanup
         run: python3 -m unittest tests.test_cleanup_selected_toolchains
+      - name: Test dependency cache prewarming
+        run: python3 -m unittest tests.test_dependency_cache_prewarmer tests.test_local_toolchain_bootstrap tests.test_runtime_toolchain_contract
 
       - name: Release task-owned toolchain installations
         if: always()
@@ -261,15 +263,8 @@ jobs:
           tools: "bun,node,rust,zig"
       - name: Verify baked build toolchain
         run: bash scripts/verify-self-hosted-tools.sh full
-      - name: Restore exact Rust cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Restore locked Linux Cargo dependencies
+        uses: $/.github/actions/linux-cargo-dependencies
       - uses: $/.github/actions/restore-documentation-index
       - run: bash scripts/ci-bun-install.sh
         env:
@@ -314,15 +309,8 @@ jobs:
           tools: "bun,node,rust,zig"
       - name: Verify baked build toolchain
         run: bash scripts/verify-self-hosted-tools.sh full
-      - name: Restore exact Rust cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Restore locked Linux Cargo dependencies
+        uses: $/.github/actions/linux-cargo-dependencies
       - uses: $/.github/actions/restore-documentation-index
       - run: bash scripts/ci-bun-install.sh
         env:
@@ -439,15 +427,8 @@ jobs:
           tools: "bun,rust,zig"
       - name: Verify baked Rust toolchain
         run: bash scripts/verify-self-hosted-tools.sh full
-      - name: Restore exact Rust cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Restore locked Linux Cargo dependencies
+        uses: $/.github/actions/linux-cargo-dependencies
       - name: Rust checks
         run: bun run check:rs
       - name: Containment fence tests
@@ -588,15 +569,8 @@ jobs:
         run: |
           python3 scripts/install_selected_toolchain.py bun --selection "$XCSH_TOOLCHAIN_SELECTION" --root "$RUNNER_TEMP/xcsh-tool-installations.noindex" --github-path "$GITHUB_PATH"
       - uses: $/.github/actions/setup-rust
-      - name: Restore exact Rust cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Restore locked Linux Cargo dependencies
+        uses: $/.github/actions/linux-cargo-dependencies
       - name: Setup selected Zig
         uses: $/.github/actions/setup-zig
       - name: Cache bun dependencies
