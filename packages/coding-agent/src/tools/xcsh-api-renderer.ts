@@ -4,6 +4,7 @@ import { isContextId } from "@f5-sales-demo/pi-utils";
 import type { RenderResultOptions } from "../extensibility/custom-tools/types";
 import { getSymbolTheme, type Theme, type ThemeColor } from "../modes/theme/theme";
 import { xcshPathname, xcshQueryKind } from "../services/xcsh-api-paths";
+import { auditContinuationLines } from "../services/xcsh-audit-cursors";
 import {
 	formatXcshRequestScope,
 	xcshDisplayPath,
@@ -317,6 +318,12 @@ export const xcshApiToolRenderer = {
 				`Scan: ${audit.scanned}/${audit.matching ?? "unknown"} namespace records · ${audit.coverage}`,
 				`Returned object changes: ${audit.changes.length}`,
 			];
+			if (audit.problems?.length) {
+				lines.push(
+					`Coverage gaps: ${audit.problems.join(", ")}`,
+					`Page matching totals: ${audit.pages.map(page => page.matching ?? "unavailable").join(" / ")}`,
+				);
+			}
 			const limit = expanded ? 25 : 6;
 			const sections: Section[] = [{ lines }];
 			for (const change of audit.changes.slice(0, limit)) {
@@ -466,10 +473,15 @@ export const xcshApiToolRenderer = {
 			if (action && action !== cause) lines.push(`Try: ${displayApiText(action, 420)}`);
 			addSection("Result", lines);
 		} else if (query) {
-			const sections = details?.queryCoverage
+			if (details?.auditContinuation)
+				addSection(
+					"Audit continuation",
+					auditContinuationLines(details.auditContinuation).map(line => displayApiText(line, 400)),
+				);
+			const querySections = details?.queryCoverage
 				? [{ label: "Coverage", lines: details.queryCoverage }]
 				: summarizeXcshQuery(query, fields ?? {}, expanded);
-			for (const section of sections) {
+			for (const section of querySections) {
 				addSection(section.label, section.lines, MAX_RESPONSE_LINES);
 			}
 			if (status >= 200 && status < 300) addSection("Result", [statusLine("Query completed")]);
@@ -571,7 +583,13 @@ export const xcshApiToolRenderer = {
 
 		if (expanded)
 			addSection(skipped ? "Requested operation" : "Effective request", [`${method} ${path}`, ...request]);
-		const state = options.isPartial ? "pending" : isError ? "error" : status >= 300 ? "warning" : "success";
+		const state = options.isPartial
+			? "pending"
+			: isError
+				? "error"
+				: status >= 300 || details?.auditContinuation?.note
+					? "warning"
+					: "success";
 		return resultComponent(header, sections, state, theme, collection);
 	},
 	mergeCallAndResult: true,

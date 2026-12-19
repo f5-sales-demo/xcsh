@@ -203,7 +203,12 @@ describe("XcshApiTool", () => {
 				});
 			}
 			expect(path).toEndWith("/audit_logs/scroll");
-			return Response.json({ total_hits: 400, logs: [logs[2]], scroll_id: "next" });
+			const cursor = JSON.parse(String(init?.body)).scroll_id;
+			return Response.json({
+				total_hits: 400,
+				logs: [{ ...object, rpc: "ves.io.schema.views.http_loadbalancer.API.Get", time: cursor }],
+				scroll_id: "next",
+			});
 		};
 		const fetcher = spyOn(globalThis, "fetch").mockImplementation(
 			Object.assign(auditFetch, { preconnect: () => {} }),
@@ -235,6 +240,53 @@ describe("XcshApiTool", () => {
 				]);
 			}
 			expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(capped ? 6 : 2);
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
+	it.each([
+		["conflicting totals", "330", ["second row"]],
+		["repeated evidence", "784", ["first row"]],
+	] as const)("flags audit continuation with %s and preserves its scope", async (reason, count, rows) => {
+		const path = "/api/data/namespaces/demo/audit_logs";
+		const scope = {
+			namespace: "demo",
+			start_time: "2026-12-18T00:00:00Z",
+			end_time: "2026-12-19T00:00:00Z",
+			query: "{}",
+			limit: 1,
+			scroll: true,
+		};
+		const fetcher = spyOn(globalThis, "fetch").mockImplementation((async (url, init) => {
+			if (init?.method === "HEAD") return new Response();
+			const route = new URL(String(url)).pathname;
+			expect(route === path || route === `${path}/scroll`).toBe(true);
+			return route === path
+				? Response.json({ total_hits: "784", logs: ["first row"], scroll_id: "private-fixture-cursor" })
+				: Response.json({ total_hits: count, logs: rows });
+		}) as typeof fetch);
+		try {
+			const tool = new XcshApiTool(
+				mockSession({ XCSH_API_URL: "https://fixture.example.test", XCSH_API_TOKEN: "fixture-token" }),
+			);
+			await tool.execute("initial", { method: "POST", path, payload: scope });
+			const payload = { namespace: "demo", scroll_id: "private-fixture-cursor" };
+			const mismatch = await tool.execute("mismatch", {
+				method: "POST",
+				path: "/api/data/namespaces/other/audit_logs/scroll",
+				payload: { ...payload, namespace: "other" },
+			});
+			expect(mismatch.isError).toBe(true);
+			const result = await tool.execute("next", { method: "POST", path: `${path}/scroll`, payload });
+			const warning = JSON.stringify(result.details?.auditContinuation);
+			expect(warning).toContain("partial");
+			expect(warning).toContain("784");
+			expect(warning).toContain(count);
+			expect(warning).toContain(scope.start_time);
+			expect(warning).not.toContain("private-fixture-cursor");
+			expect(result.content.some(item => item.type === "text" && item.text.includes(reason))).toBe(true);
+			expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(2);
 		} finally {
 			fetcher.mockRestore();
 		}

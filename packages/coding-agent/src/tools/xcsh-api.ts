@@ -25,6 +25,7 @@ import {
 	WHOAMI_NAMESPACE_GUIDANCE,
 	xcshQueryKind,
 } from "../services/xcsh-api-paths";
+import { auditContinuationLines, type XcshAuditContinuation, XcshAuditCursors } from "../services/xcsh-audit-cursors";
 import { readXcshAuditHistory, type XcshAuditHistory } from "../services/xcsh-audit-history";
 import { ContextError } from "../services/xcsh-context";
 import { assertDelegatedRequest, delegatedFetch, validateDelegatedNamespaces } from "../services/xcsh-delegated-access";
@@ -271,6 +272,7 @@ export interface XcshApiToolDetails {
 	traffic?: XcshTrafficReport;
 	trace?: XcshRequestTrace;
 	audit?: XcshAuditHistory;
+	auditContinuation?: XcshAuditContinuation;
 }
 
 type XcshApiResult = AgentToolResult<XcshApiToolDetails> & { isError?: boolean };
@@ -383,6 +385,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 	#listablePathsCache: string[] | null = null;
 	#autoExpandPathsCache: string[] | null = null;
 	#expandedNamespaces = new Set<string>();
+	#auditCursors = new XcshAuditCursors();
 
 	constructor(
 		private readonly session: ToolSession,
@@ -1489,6 +1492,24 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			init.body = resolved;
 			resolvedPayload = resolved;
 		}
+		const auditPath =
+			params.method === "POST"
+				? /^\/api\/data\/namespaces\/([^/]+)\/audit_logs(\/scroll)?\/?$/.exec(resolvedDisplayPath)
+				: undefined;
+		const auditPayload = auditPath ? objectValue(JSON.parse(resolvedPayload ?? "null")) : undefined;
+		const auditScope =
+			auditPath &&
+			sha256(JSON.stringify([apiBase, apiToken, this.#contextEnv.getContextName(), tenant?.tenantId, auditPath[1]]));
+		const previousCursor = auditPath?.[2] ? this.#auditCursors.lookup(auditPayload?.scroll_id) : undefined;
+		if (
+			auditPath &&
+			((auditPayload?.namespace !== undefined && auditPayload.namespace !== auditPath[1]) ||
+				(previousCursor && previousCursor.scope !== auditScope))
+		) {
+			return this.#errorResult(
+				"Audit continuation scope differs from the request. Start a fresh audit query in the intended namespace.",
+			);
+		}
 
 		const startMs = performance.now();
 		const requestDetails = {
@@ -1752,9 +1773,27 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			const itemCountSummary = itemCount === undefined ? "" : `\n\nItem count: ${itemCount}`;
 			if (query && response.ok) detail.queryCoverage = xcshQueryCollectionCoverage(query, objectValue(parsedBody));
 			const querySummary =
-				query && response.ok ? "\n\n" + ["Query completed.", ...(detail.queryCoverage ?? [])].join("\n") : "";
+				query && response.ok ? `\n\n${["Query completed.", ...(detail.queryCoverage ?? [])].join("\n")}` : "";
+			if (response.ok && parsedBody && auditPath && auditScope) {
+				const continuation = this.#auditCursors.record(
+					auditScope,
+					auditPayload,
+					parsedBody,
+					Boolean(auditPath[2]),
+					previousCursor,
+				);
+				if (auditPath[2]) detail.auditContinuation = continuation;
+			}
+			const continuationSummary = detail.auditContinuation
+				? `\n\n${auditContinuationLines(detail.auditContinuation).join("\n")}`
+				: "";
 			return {
-				content: [{ type: "text", text: `${statusLine}\n\n${bodyText}${itemCountSummary}${querySummary}` }],
+				content: [
+					{
+						type: "text",
+						text: `${statusLine}\n\n${bodyText}${itemCountSummary}${querySummary}${continuationSummary}`,
+					},
+				],
 				details: detail,
 				isError: response.status >= 400 || undefined,
 			};

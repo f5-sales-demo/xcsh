@@ -546,6 +546,38 @@ describe.each([76, 150])("XC API display at %i columns", width => {
 		}
 	});
 
+	it.each([false, true])(
+		"renders conflicting audit counts without the private cursor (expanded=%s)",
+		async expanded => {
+			const result = apiResult(
+				`${dataPath}/audit_logs/scroll`,
+				{ logs: [], total_hits: "330", scroll_id: "private-fixture-cursor" },
+				{
+					method: "POST",
+					auditContinuation: {
+						startTime: "2026-12-18T12:00:00Z",
+						endTime: "2026-12-19T12:00:00Z",
+						initialMatching: "784",
+						pageMatching: "330",
+						coverage: "partial",
+						note: "conflicting totals",
+					},
+				},
+			);
+			const card = await render(result, expanded);
+			for (const evidence of [
+				"partial",
+				"conflicting totals",
+				"Initial matching: 784",
+				"This page matching: 330",
+				"Original UTC window",
+			]) {
+				expect(card).toContain(evidence);
+			}
+			expect(card).not.toContain("private-fixture-cursor");
+		},
+	);
+
 	it.each([false, true])("keeps distinct context and saved labels (expanded=%s)", async expanded => {
 		const path = `${configPath}/http_loadbalancers`;
 		const scope = { tenant: "example", namespaces: ["demo"], tenantWide: false };

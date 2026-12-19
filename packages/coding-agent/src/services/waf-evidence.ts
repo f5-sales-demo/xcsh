@@ -21,6 +21,7 @@ interface MatchedSignature {
 	name?: string;
 	accuracy?: string;
 	catalogRisk?: string;
+	cves?: string[];
 	attackType?: string;
 }
 
@@ -124,6 +125,7 @@ function eventDetails(event: JsonObject, catalog: CatalogSnapshot | undefined): 
 					name: entry?.name,
 					accuracy: entry?.accuracy,
 					catalogRisk: entry?.risk,
+					cves: catalog?.signatureCves.get(id),
 					attackType: entry?.attack_type,
 				},
 			];
