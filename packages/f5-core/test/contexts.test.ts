@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
 	applyNamespaceReview,
 	type NamespaceObject,
@@ -18,10 +19,19 @@ const origin = "https://synthetic.example.test";
 const profile = { apiUrl: origin, apiToken: "fixture-api-key", defaultNamespace: "default" };
 
 test("Node and Bun share UUID profile storage, the writer lock, and SCIM revision binding", async () => {
+	// Bun's package scripts prepend a node alias that points back to the running Bun executable.
+	const bunExecutable = realpathSync(process.execPath);
+	const nodeExecutable = (process.env.PATH ?? "")
+		.split(delimiter)
+		.filter(Boolean)
+		.map(directory => Bun.which("node", { PATH: directory }))
+		.find(candidate => candidate !== null && realpathSync(candidate) !== bunExecutable);
+	if (!nodeExecutable) throw new Error("Node.js is required for the shared context compatibility test");
+	const contextsModule = fileURLToPath(new URL("../dist/contexts.cjs", import.meta.url));
 	const root = mkdtempSync(join(tmpdir(), "xcsh-contexts-"));
 	const store = new ProfileStore(root, withBunProfileLock);
 	const node = (script: string, ...args: string[]) =>
-		Bun.spawn(["node", "-e", script, new URL("../dist/contexts.cjs", import.meta.url).pathname, root, ...args], {
+		Bun.spawn([nodeExecutable, "-e", script, contextsModule, root, ...args], {
 			stdio: ["ignore", "pipe", "pipe"],
 		});
 	const run = async (child: ReturnType<typeof node>) => {
@@ -40,6 +50,7 @@ test("Node and Bun share UUID profile storage, the writer lock, and SCIM revisio
 			node(
 				`
 			const assert = require("node:assert/strict");
+				assert.equal(process.versions.bun, undefined, "Expected the Node.js runtime");
 			const { ProfileStore, scimBinding, ScimCredentialStore } = require(process.argv[1]);
 			const store = new ProfileStore(process.argv[2]);
 			const name = process.argv[3];

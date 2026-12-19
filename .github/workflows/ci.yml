@@ -483,7 +483,7 @@ jobs:
       - name: Bind the shared build toolchains
         uses: $/.github/actions/setup-toolchains
         with:
-          tools: "bun,rust,zig"
+          tools: "bun,node,rust,zig"
       - name: Verify baked TypeScript toolchain
         run: bash scripts/verify-self-hosted-tools.sh full
       - name: Verify complete TypeScript shard classification
