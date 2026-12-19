@@ -364,21 +364,22 @@ class StartupJourney:
             self.terminal.send(DOWN + "\r")
             self.capture_ready("resumed-unbound", "Fixture transcript", PROFILE)
         elif self.case == "startup-resume-missing":
-            if fixture.shared_profiles:
-                self.capture("missing-restore-picker", "Choose a profile")
-                self.terminal.send("\x1b")
-                diagnostic = f"Savedprofile“{PROJECT_CONTEXT_ID}”isunavailable."
-                self.terminal.wait(
-                    lambda: diagnostic in re.sub(r"\s+", "", self.text()),
-                    "missing-restore-identity",
-                )
-                self.capture("missing-restore", "Saved profile", "is unavailable")
-            else:
-                self.capture_ready(
-                    "missing-restore",
-                    "Saved profile “missing-profile” is unavailable.",
-                    PROFILE,
-                )
+            name = PROJECT_CONTEXT_ID if fixture.shared_profiles else "missing-profile"
+            diagnostic = f"Savedprofile“{name}”isunavailable."
+            self.terminal.wait(
+                lambda: diagnostic in re.sub(r"\s+", "", self.text()),
+                "missing-restore-identity",
+            )
+            self.capture_ready(
+                "missing-restore",
+                "Saved profile",
+                "is unavailable.",
+                "Choose another profile.",
+                PROFILE,
+            )
+            require(
+                "Choose a profile" not in self.text(), "restore interrupted the editor"
+            )
         elif self.case == "startup-resume-applied":
             self.capture_ready(
                 "applied-restore",
