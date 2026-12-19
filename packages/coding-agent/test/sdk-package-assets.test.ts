@@ -115,6 +115,7 @@ test("public SDK consumers load Bun asset types without local declarations", asy
 					paths: {
 						"@f5-sales-demo/xcsh": [join(packageRoot, "src/index.ts")],
 						"@f5-sales-demo/xcsh-f5-core": [resolve(packageRoot, "../f5-core/src/index.ts")],
+						"@f5-sales-demo/xcsh-f5-core/*": [resolve(packageRoot, "../f5-core/src/*.ts")],
 					},
 					noEmit: true,
 				},
