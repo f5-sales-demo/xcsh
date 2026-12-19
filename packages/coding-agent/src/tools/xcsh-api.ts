@@ -118,8 +118,7 @@ function loadAllowedNamespaceTypes(domain?: string): ReadonlySet<NamespaceType> 
 const xcshApiSchema = Type.Object({
 	creator: Type.Optional(
 		Type.Literal("connected-account", {
-			description:
-				"Return only resources created by the account behind the active API key. Use with one namespace-scoped collection GET.",
+			description: "Filter a namespace collection GET to objects created by the active API-key principal.",
 		}),
 	),
 	auth: Type.Optional(
@@ -137,8 +136,7 @@ const xcshApiSchema = Type.Object({
 	),
 	contextName: Type.Optional(
 		Type.String({
-			description:
-				"Expected active context name. Rejects the call before network I/O if this session is using a different context. Supply the user's requested context after selection.",
+			description: "Require this active context after selection. Reject mismatches before network I/O.",
 		}),
 	),
 	method: Type.Union(
@@ -156,7 +154,7 @@ const xcshApiSchema = Type.Object({
 			},
 			{
 				description:
-					"Read HTTP response codes and security event types for one exact HTTP load balancer. With splitTime, compare response codes before and after that UTC instant. Use method POST and omit path, paths, params and payload.",
+					"POST for exact LB response codes and security events. Use splitTime to compare UTC slices. Optional contextName only.",
 			},
 		),
 	),
@@ -165,17 +163,12 @@ const xcshApiSchema = Type.Object({
 	),
 	paths: Type.Optional(
 		Type.Array(Type.String(), {
-			description:
-				"Batch concurrent GETs: provide multiple API paths to execute in parallel. " +
-				"Returns combined results keyed by resource type. Ideal for namespace inventory queries. " +
-				"Overrides single `path` when non-empty. Only supported for GET method.",
+			description: "Concurrent GET paths grouped by resource type. Overrides path when nonempty.",
 		}),
 	),
 	params: Type.Optional(
 		Type.Record(Type.String(), Type.String(), {
-			description:
-				"Path parameter substitutions, e.g. { namespace: 'example-ns', vh_name: 'example-vh' }. " +
-				"Unspecified params are auto-resolved from context env (e.g. {namespace} from XCSH_NAMESPACE).",
+			description: "Path placeholders. Context supplies missing values such as namespace from XCSH_NAMESPACE.",
 		}),
 	),
 	payload: Type.Optional(Type.Unknown({ description: "JSON body for POST/PUT/PATCH/DELETE requests" })),
@@ -189,7 +182,7 @@ const xcshApiSchema = Type.Object({
 			},
 			{
 				description:
-					"Trace one exact request ID across access logs and security events. Use method POST and a concrete namespace and UTC window. Omit path, paths, params and payload.",
+					"POST to trace one request ID in access logs and security events for an exact namespace and UTC window. Optional contextName only.",
 			},
 		),
 	),
@@ -204,14 +197,14 @@ const xcshApiSchema = Type.Object({
 			},
 			{
 				description:
-					"Read recorded configuration changes for an exact object, namespace and UTC window. Use method POST and omit path, paths, params and payload.",
+					"POST to read an object's changes in an exact namespace and UTC window. Optional contextName only.",
 			},
 		),
 	),
 	expandDiscovery: Type.Optional(
 		Type.Boolean({
 			description:
-				"Set false for a scoped GET of one resource type: preserve its full response and avoid automatic namespace-wide discovery. Defaults to true for compatibility. Applies to single path GETs.",
+				"Set false on a single-path GET to preserve the full response and skip namespace-wide discovery. Defaults to true.",
 		}),
 	),
 });

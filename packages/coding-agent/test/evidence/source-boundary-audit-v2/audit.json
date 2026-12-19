@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "1d3f31b87686c860ff722f372827737c30eb1a6f",
-  "fingerprint": "3eb9716afcc77b912cb3431b130cb9efb89e342f2c12140f36293f53e8d2f034",
+  "revision": "8324a33258d513130e0da3871d9e650a269cbe96",
+  "fingerprint": "29e0628b52842f4d040af6f05d9066722f306d844d036409d5b408f7ef9b91d3",
   "counts": {
     "total": 273,
     "components": 117,
@@ -4783,6 +4783,7 @@
         "packages/coding-agent/test/user-message.test.ts",
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/workflow-action-pins.test.ts",
+        "packages/coding-agent/test/xcsh-api-tool.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
         "packages/coding-agent/test/xcsh-context-tool.test.ts",
         "packages/tui/test/ansi-width-invariants.test.ts",
@@ -15050,7 +15051,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "13d9cb165b036510eabdc61572e8f44042f657fcec6a42c8d4882a55a0ff0e53",
+      "sha256": "03191e0c1f10d33057cdd59cfa88cb2c7a13b5b16cae9d73964d9aa3dbb92c8c",
       "exports": [
         "xcshApiToolRenderer"
       ],
