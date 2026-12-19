@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "fff484ea750018f163685b46ec9b285db3139c57",
-  "fingerprint": "32be3e484dce04d40d57ac7f060bedc2ba69f84b1bf1c8b4e15a3bff9eae9ae8",
+  "revision": "a630283d3fabe1570c53b9f10350bb0687a0fa3a",
+  "fingerprint": "3eb9716afcc77b912cb3431b130cb9efb89e342f2c12140f36293f53e8d2f034",
   "counts": {
     "total": 273,
     "components": 117,
@@ -4463,7 +4463,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "connections",
-      "sha256": "983eda79befcdd6457d24ecdf1770863adfb45408cc5fcc8344682c17ae521bd",
+      "sha256": "66c44fd550ef6d43fbe67c86e3b11bf257d4912c46faa275e579bf9874a7f62f",
       "exports": [
         "ContextAddWizard",
         "buildWizardContext",
@@ -9023,7 +9023,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "78de4a9b7b71dc35861fbb148184b3fbe5e10dd32bbb2a2e28e8d45eabf979da",
+      "sha256": "ed65c2cca396f96fb09277e19429d5e75c91596ed3621caa14d7d7a39733c3a8",
       "exports": [
         "NamespaceController",
         "namespaceGuidance"
