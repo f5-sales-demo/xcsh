@@ -199,7 +199,7 @@ test("argument-free environment changes let users choose a profile before enteri
 		const h = harness([["\x1b"]]);
 		await h.controller.handle({ name: "context", args: `env ${action}`, text: `/context env ${action}` });
 		expect(h.screens[0]).toContain("Choose a profile");
-		expect(h.screens[0]).toContain("demo · https://demo.example.invalid");
+		expect(h.screens[0]).toContain("demo · demo.example.invalid");
 		expect(h.screens[0]).not.toContain(fixtureContextId("demo"));
 	}
 });
@@ -518,14 +518,12 @@ test("guided Platform setup offers saved contexts instead of reopening context c
 			}),
 		),
 	);
-	const h = harness([]);
-
+	const h = harness([["\x1b"]]);
 	await h.controller.handleGuidedSetup();
-
-	for (const invocation of ["/context activate alpha", "/context activate zeta"]) {
-		expect(h.ctx.showStatus).toHaveBeenCalledWith(expect.stringContaining(invocation));
-	}
-	expect(h.ctx.showStatus).not.toHaveBeenCalledWith(expect.stringContaining("/context activate project"));
+	expect(h.screens[0]).toContain("Choose a profile");
+	expect(h.screens[0]).toContain("alpha · alpha.example.invalid");
+	expect(h.screens[0]).toContain("zeta · zeta.example.invalid");
+	expect(h.screens[0]).not.toMatch(/https:\/\/|project.example.invalid/);
 	expect(h.ctx.editorContainer.addChild).not.toHaveBeenCalled();
 });
 
@@ -556,7 +554,7 @@ test("wizard preserves rejected drafts, masks misplaced tokens, and shows each p
 	expect(screen().match(/Checking credentials/g)).toHaveLength(1);
 	expect(screen()).not.toMatch(/Validating credentials|Esc: back|Enter: select/);
 	validation.resolve(Response.json({ items: [] }));
-	await waitFor(() => screen().includes("Saving connection"));
+	await waitFor(() => screen().includes("Saving profile"));
 	expect(screen()).not.toMatch(/Enter: select|Review connection/);
 	save.reject(new Error("Synthetic save failure"));
 	await waitFor(() => screen().includes("Save failed"));

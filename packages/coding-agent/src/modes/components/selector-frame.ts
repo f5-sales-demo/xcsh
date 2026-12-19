@@ -370,6 +370,7 @@ export class ReportDetailsComponent extends Container {
 		private onClose: () => void,
 		private rows: () => number = () => process.stdout.rows || 24,
 		private renderContent?: (content: string, width: number) => string[],
+		private copySelector?: () => void,
 	) {
 		super();
 	}
@@ -411,6 +412,7 @@ export class ReportDetailsComponent extends Container {
 							`${selectorKeys("pageUp")}/${selectorKeys("pageDown")}: details ${this.#offset + 1}–${Math.min(this.#length, this.#offset + this.#capacity)} of ${this.#length}`,
 						]
 					: []),
+				...(this.copySelector ? ["C: copy selector"] : []),
 				selectorCancelHint("close"),
 			],
 		);
@@ -424,6 +426,11 @@ export class ReportDetailsComponent extends Container {
 		if (matchesSelectorKey(data, "cancel")) {
 			this.#closed = true;
 			this.onClose();
+			return;
+		}
+		if (this.copySelector && matchesKey(data, "c")) {
+			this.#closed = true;
+			this.copySelector();
 			return;
 		}
 		const delta = matchesSelectorKey(data, "pageDown")

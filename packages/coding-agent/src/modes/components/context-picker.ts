@@ -1,19 +1,9 @@
-import {
-	Container,
-	getKeybindings,
-	Input,
-	matchesKey,
-	truncateToWidth,
-	visibleWidth,
-	wrapTextWithAnsi,
-} from "@f5-sales-demo/pi-tui";
-import { isContextId } from "@f5-sales-demo/pi-utils";
+import { Container, getKeybindings, Input, matchesKey, truncateToWidth, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
 import { formatKeyHints } from "../../config/keybindings";
-import { savedContextOrigin } from "../../services/saved-context-schema";
 import type { XcTenantScope } from "../../services/tenant-session-binding";
-import { type ContextChoice, type ContextTarget, contextSelectionCommands } from "../../services/xcsh-context";
-import { delegatedApiBase, isDelegatedTenant } from "../../services/xcsh-delegated-access";
+import type { ContextTarget } from "../../services/xcsh-context";
 import { theme } from "../theme/theme";
+import { type ContextProfileChoice, cleanProfileText, contextProfileRows } from "./context-profile-display";
 import {
 	matchesSelectorKey,
 	selectorCancelHint,
@@ -24,10 +14,7 @@ import {
 	selectorRow,
 } from "./selector-frame";
 
-export interface ContextPickerChoice extends ContextChoice {
-	scope?: XcTenantScope;
-	earlierSession?: boolean;
-}
+export type ContextPickerChoice = ContextProfileChoice;
 
 const commandLabels = { create: "Create profile", manage: "Manage profiles", clear: "Clear search" } as const;
 type PickerCommand = keyof typeof commandLabels;
@@ -38,65 +25,13 @@ export type ContextPickerResult =
 
 export interface ContextPickerState {
 	search: string;
+	searchCursor: number;
 	focus: "profiles" | "commands";
 	profile?: string;
 	command: PickerCommand;
 }
 
-interface ProfileRow {
-	choice: ContextPickerChoice;
-	key: string;
-	label: string;
-	search: string[];
-	details: string[];
-}
-
-const clean = (value: string) => Bun.stripANSI(value).replace(/[\p{Cc}\p{Bidi_Control}]/gu, "");
-
-function profileRows(choices: ContextPickerChoice[]): ProfileRow[] {
-	const unique = new Map(
-		choices
-			.filter(({ target, context }) => context && isContextId(target.name) && savedContextOrigin(context.apiUrl))
-			.map(choice => [choice.target.name, choice]),
-	);
-	const commands = new Map(
-		contextSelectionCommands({ choices: [...unique.values()] }).map(entry => [entry.target.name, entry]),
-	);
-	return choices.map(choice => {
-		const { target, context, scope, error, duplicates } = choice;
-		const command = commands.get(target.name);
-		const origin = context && savedContextOrigin(context.apiUrl);
-		const route = isDelegatedTenant(scope) ? scope : undefined;
-		const url = origin && (scope?.kind !== "managed" || route) ? delegatedApiBase(origin, route) : undefined;
-		const id = clean(target.name);
-		const name = command?.scope ?? id;
-		const label = route
-			? `${route.routeName} · ${name}`
-			: scope?.kind === "operating"
-				? `Operating tenant · ${name}`
-				: name;
-		const expiry = context?.metadata?.expiresAt;
-		const expiresAt = expiry ? Date.parse(expiry) : Number.NaN;
-		// Saved origins and validated route identifiers are the only inputs to the displayed URL.
-		const details = [
-			`API URL: ${url ?? "Unavailable"}`,
-			...(route
-				? [`Operating connection: ${name}`, `Route: ${route.routeName}`, `Tenant ID: ${route.tenantId}`]
-				: []),
-			...(command?.needsId ? [`Profile ID: ${command.idPrefix}`] : []),
-			...(Number.isFinite(expiresAt) ? [`Credential expiry: ${new Date(expiresAt).toISOString()}`] : []),
-			...(error ? [clean(error)] : []),
-			...(duplicates?.length ? ["Duplicate credentials"] : []),
-		];
-		return {
-			choice,
-			key: JSON.stringify([target.name, scope?.kind, route?.tenantId]),
-			label: command?.needsId ? `${command.idPrefix} · ${label}` : label,
-			search: [label, id, command?.exactValue ?? "", origin ?? "", url ?? ""].map(value => value.toLowerCase()),
-			details,
-		};
-	});
-}
+type ProfileRow = ReturnType<typeof contextProfileRows>[number];
 
 export function contextActionsKey(): string {
 	const keys = getKeybindings();
@@ -106,13 +41,21 @@ export function contextActionsKey(): string {
 export class ContextPicker extends Container {
 	#search = new Input();
 	#profiles: ProfileRow[];
-	#selection: Omit<ContextPickerState, "search">;
+	#selection: Omit<ContextPickerState, "search" | "searchCursor">;
 	#profileOffset = 0;
 	#pageSize = 1;
 	#detailOffset = 0;
 	#detailLength = 0;
 	#detailCapacity = 1;
 	#suggestedTarget?: ContextTarget;
+
+	get focused(): boolean {
+		return this.#search.focused;
+	}
+
+	set focused(focused: boolean) {
+		this.#search.focused = focused;
+	}
 
 	constructor(
 		choices: ContextPickerChoice[],
@@ -124,50 +67,34 @@ export class ContextPicker extends Container {
 		private readonly activeManagedTenantId?: string,
 	) {
 		super();
-		this.#profiles = profileRows(choices);
-		const profile = this.#profiles.find(row => this.#isActive(row.choice)) ?? this.#profiles[0];
+		this.#profiles = contextProfileRows(choices, this.active, this.activeManagedTenantId, this.#suggestedTarget);
+		const profile = this.#profiles.find(row => row.active) ?? this.#profiles[0];
 		this.#selection = state
 			? { focus: state.focus, profile: state.profile, command: state.command }
 			: { focus: "profiles", profile: profile?.key, command: "create" };
 		if (state) {
 			this.#search.setValue(state.search);
-			this.#search.setCursorToEnd();
+			this.#search.setCursorPosition(state.searchCursor);
 		}
 		this.#reconcileSelection();
 	}
 
 	get state(): ContextPickerState {
-		return { search: this.#search.getValue(), ...this.#selection };
+		return { search: this.#search.getValue(), searchCursor: this.#search.getCursorPosition(), ...this.#selection };
 	}
 
 	setSuggestedTarget(target: ContextTarget | undefined): void {
 		this.#suggestedTarget = target;
+		this.refresh(this.#profiles.map(row => row.choice));
 	}
 
 	refresh(choices: ContextPickerChoice[]): void {
-		this.#profiles = profileRows(choices);
+		this.#profiles = contextProfileRows(choices, this.active, this.activeManagedTenantId, this.#suggestedTarget);
 		this.#reconcileSelection();
 	}
 
-	#isActive(choice: ContextPickerChoice): boolean {
-		return (
-			this.active?.name === choice.target.name &&
-			choice.scope?.kind !== "operating" &&
-			this.activeManagedTenantId === (choice.scope?.kind === "managed" ? choice.scope.tenantId : undefined)
-		);
-	}
-
-	#status(choice: ContextPickerChoice): string {
-		if (choice.error) return "Unavailable";
-		if (this.#isActive(choice)) return "Active";
-		if (choice.duplicates?.length) return "Duplicate credentials";
-		if (choice.earlierSession || choice.scope || this.#suggestedTarget?.name === choice.target.name)
-			return "Earlier session";
-		return "—";
-	}
-
 	#filtered(): ProfileRow[] {
-		const query = clean(this.#search.getValue()).toLowerCase();
+		const query = cleanProfileText(this.#search.getValue()).toLowerCase();
 		return this.#profiles.filter(row => row.search.some(value => value.includes(query)));
 	}
 
@@ -229,66 +156,57 @@ export class ContextPicker extends Container {
 			]);
 		}
 
-		const wide = width >= 80;
-		const gap = "   ";
-		const tableWidth = wide ? Math.max(37, Math.floor((inner - gap.length) * 0.44)) : inner;
-		const detailsWidth = wide ? inner - tableWidth - gap.length : inner;
-		const statusWidth = Math.min(21, Math.max(6, tableWidth - 16));
-		const nameWidth = tableWidth - statusWidth - 4;
-		const tableRow = (name: string, status: string, focused = false, heading = false) => {
-			const label = status === "Duplicate credentials" && statusWidth < 21 ? "Duplicate creds" : status;
-			const row = selectorRow([name, label], [nameWidth, statusWidth], focused, heading ? "muted" : "text");
-			return focused ? theme.bg("selectedBg", row.content) : row.content;
-		};
-
-		// The frame uses four structural rows. Reserve section headings and commands before paging either pane.
-		const commandsHeight = commands.length + 1;
-		const mainHeight = height - 4 - commandsHeight;
 		const hints = [
 			`${selectorKeys("up")}/${selectorKeys("down")} · Tab · ${selectorCancelHint(this.#search.getValue() ? "clear search" : "close")}`,
 			`${selectorKeys("confirm")}: select · ${contextActionsKey()}: actions`,
-			`${selectorKeys("pageUp").replace(/pageup/gi, "PgUp")}/${selectorKeys("pageDown").replace(/pagedown/gi, "PgDn")} · Ctrl+N/P details`,
 		].flatMap(hint => wrapTextWithAnsi(hint, inner));
-		const headers = wide ? 2 : 3;
-		const warnings = this.directoryWarnings.slice(0, Math.max(0, mainHeight - headers - 2)).map(clean);
-		const showColumns = mainHeight > headers + warnings.length + 1;
-		const fixedRows = headers + warnings.length + Number(showColumns);
-		const visibleHints = hints.slice(0, Math.max(0, mainHeight - fixedRows - (wide ? 3 : 4)));
-		const available = mainHeight - fixedRows - visibleHints.length;
+		const warnings = this.directoryWarnings
+			.flatMap(warning => wrapTextWithAnsi(theme.fg("warning", cleanProfileText(warning)), inner))
+			.slice(0, Math.max(1, Math.floor((height - 10) / 3)));
+		const mainHeight = height - 4 - commands.length - 3 - warnings.length;
+		const visibleHints = hints.slice(0, Math.max(0, mainHeight - 6));
+		const available = Math.max(1, mainHeight - visibleHints.length);
 
-		const details = (profile?.details ?? []).flatMap(line => wrapTextWithAnsi(line, detailsWidth));
+		const details = (profile?.details ?? []).flatMap(line => wrapTextWithAnsi(line, inner - 2));
 		this.#detailLength = details.length;
-		this.#detailCapacity = wide ? available : Math.min(details.length, Math.floor((available - 1) / 2));
+		this.#detailCapacity = Math.min(details.length, Math.max(0, Math.floor((available - 2) / 3)));
 		this.#detailOffset = Math.min(this.#detailOffset, Math.max(0, details.length - this.#detailCapacity));
 		const preview = details.slice(this.#detailOffset, this.#detailOffset + this.#detailCapacity);
-		this.#pageSize = Math.max(1, wide ? available : available - preview.length);
-		this.#profileOffset = Math.max(
-			0,
-			Math.min(this.#profileOffset, index, filtered.length - this.#pageSize),
-			index - this.#pageSize + 1,
-		);
+		const previewHint = details.length > this.#detailCapacity && preview.length > 0;
+		const capacity = available - preview.length - Number(previewHint);
+		const renderRow = (row: ProfileRow) => {
+			const focused = profileFocused && row === profile;
+			return wrapTextWithAnsi(row.summary, inner - 2).map((line, i) => {
+				const prefix = focused && i === 0 ? `${theme.nav.cursor} ` : "  ";
+				return focused ? theme.bg("selectedBg", prefix + line) : prefix + line;
+			});
+		};
+		const rendered = filtered.map(renderRow);
+		let first = Math.max(0, Math.min(this.#profileOffset, index));
+		const count = (start: number, end: number) =>
+			rendered.slice(start, end).reduce((total, row) => total + row.length, 0);
+		while (first < index && count(first, index + 1) > capacity) first++;
+		while (first > 0 && count(first - 1, filtered.length) <= capacity) first--;
+		this.#profileOffset = first;
+		const visible: string[] = [];
+		let next = first;
+		for (; next < rendered.length; next++) {
+			const row = rendered[next];
+			if (visible.length && visible.length + row.length > capacity) break;
+			visible.push(...row.slice(0, capacity));
+		}
+		this.#pageSize = Math.max(1, next - first);
 
-		const search = theme.fg("muted", `Search: ${clean(this.#search.getValue())}`);
-		const table = [
-			theme.bold("Saved profiles"),
-			...(showColumns ? [tableRow(nameWidth >= 10 ? "Connection" : "Name", "Status", false, true)] : []),
-			...filtered
-				.slice(this.#profileOffset, this.#profileOffset + this.#pageSize)
-				.map(row => tableRow(row.label, this.#status(row.choice), profileFocused && row === profile)),
-			...(!filtered.length ? [theme.fg("muted", this.#search.getValue() ? "No matches" : "No saved profiles")] : []),
-		];
-		const detailLines = [theme.bold("Profile details"), ...preview];
-		const sections = wide
-			? Array.from({ length: Math.max(table.length, detailLines.length) }, (_, i) => {
-					const left = table[i] ?? "";
-					const padding = " ".repeat(Math.max(0, tableWidth - visibleWidth(left)));
-					return `${left}${padding}${gap}${detailLines[i] ?? ""}`;
-				})
-			: [...table, ...detailLines];
+		const [search] = this.#search.render(inner, "Search: ");
 		return frame([
 			search,
-			...warnings.map(warning => theme.fg("warning", warning)),
-			...sections,
+			...warnings,
+			theme.bold("Saved profiles"),
+			...(visible.length
+				? visible
+				: [theme.fg("muted", this.#search.getValue() ? "No matches" : "No saved profiles")]),
+			...preview.map(line => `  ${theme.fg("muted", line)}`),
+			...(previewHint ? [theme.fg("muted", "  Ctrl+N/P: preview")] : []),
 			theme.bold("Commands"),
 			...commandRows,
 			...visibleHints.map(hint => theme.fg("muted", hint)),
@@ -356,8 +274,9 @@ export class ContextPicker extends Container {
 			: matchesKey(data, "ctrl+o");
 		if (matchesSelectorKey(data, "confirm") || actions) {
 			if (profileFocused) {
-				const choice = profiles[profileIndex]?.choice;
-				if (!choice?.context || choice.error) return;
+				const selected = profiles[profileIndex];
+				const choice = selected?.choice;
+				if (!selected?.available || !choice?.context) return;
 				this.done({
 					target: choice.target,
 					action: actions ? "actions" : "activate",
@@ -427,19 +346,31 @@ export class ContextMenu extends Container {
 		super();
 	}
 	override render(width: number): string[] {
+		const inner = selectorFrameContentWidth(width);
+		let selectedStart = 0;
+		let selectedEnd = 0;
+		const body = this.options.flatMap((label, index) => {
+			const selected = index === this.#selected;
+			const lines = wrapTextWithAnsi(label, Math.max(1, inner - 2));
+			if (index < this.#selected) selectedStart += lines.length;
+			if (selected) selectedEnd = selectedStart + lines.length - 1;
+			return lines.map((line, i) =>
+				selectorCompactRow((selected && i === 0 ? `${theme.nav.cursor} ` : "  ") + line, selected),
+			);
+		});
 		return selectorFrame(
 			width,
 			this.rows(),
 			this.title,
 			"",
 			[],
-			this.options.map((label, index) => selectorCompactRow(label, index === this.#selected)),
+			body,
 			[],
 			[
 				`${selectorKeys("up")}/${selectorKeys("down")}: navigate · ${selectorKeys("confirm")}: select`,
 				selectorCancelHint("back"),
 			],
-			{ selectedBodyIndex: this.#selected },
+			{ selectedBodyIndex: selectedStart, selectedBodyEndIndex: selectedEnd },
 		);
 	}
 	handleInput(data: string): void {
