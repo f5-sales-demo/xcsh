@@ -77,3 +77,21 @@ test("macOS signing restores source-bound documentation before bootstrap", async
 	expect(downloads.match(/run-id: \$\{\{ inputs\.macos_recovery_run_id \|\| github\.run_id \}\}/g)).toHaveLength(2);
 	expect(downloads.match(/-\$\{\{ env\.SOURCE_SHA \}\}/g)).toHaveLength(2);
 });
+
+test("the documentation producer verifies exact cache restores and regenerates rejected entries", async () => {
+	const source = await Bun.file(CI_WORKFLOW).text();
+	const job = source.split("  prepare-documentation-index:\n")[1].split("  build-release:\n")[0];
+	expect(job).toContain("steps.restore-index-cache.outputs.cache-hit == 'true'");
+	expect(job).not.toContain("restore-keys:");
+	const discarded = job.indexOf("name: Discard unverified cache contents");
+	const fallback = job.indexOf("name: Generate canonical documentation indexes");
+	const staged = job.indexOf("name: Stage and verify generated indexes");
+	const uploaded = job.indexOf("name: Upload canonical documentation index");
+	const saved = job.indexOf("name: Save verified documentation indexes");
+	expect(discarded).toBeGreaterThan(0);
+	expect(fallback).toBeGreaterThan(discarded);
+	expect(staged).toBeGreaterThan(fallback);
+	expect(uploaded).toBeGreaterThan(staged);
+	expect(saved).toBeGreaterThan(uploaded);
+	expect(job.slice(saved)).toContain("github.event_name == 'push' && github.ref == 'refs/heads/main'");
+});
