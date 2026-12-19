@@ -337,7 +337,12 @@ jobs:
 
   publish-ghcr:
     name: publish-ghcr
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Both local-build jobs are intentionally skipped on tags.
+    if: >-
+      ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
+          needs.container-test.result == 'success' &&
+          needs.publish-ghcr-amd64.result == 'success' &&
+          needs.publish-ghcr-arm64.result == 'success' }}
     needs: [container-test, publish-ghcr-amd64, publish-ghcr-arm64]
     runs-on: xcsh-container-build
     timeout-minutes: 15

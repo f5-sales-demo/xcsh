@@ -193,6 +193,13 @@ class ContainerWorkflowContractTests(unittest.TestCase):
             merge.index("docker buildx imagetools create --dry-run"),
             merge.index('docker buildx imagetools create "${tag_args[@]}"'),
         )
+        self.assertIn("!cancelled()", merge)
+        for prerequisite in (
+            "container-test",
+            "publish-ghcr-amd64",
+            "publish-ghcr-arm64",
+        ):
+            self.assertIn(f"needs.{prerequisite}.result == 'success'", merge)
         self.assertIn('test "$candidate" = "$expected"', merge)
         self.assertIn('test "$actual" = "$expected"', merge)
         tools = job_block(workflow, "toolchains", "release-toolchains")
