@@ -702,14 +702,14 @@
       "823b9507"
     ],
     "packages/coding-agent/src/tools/xcsh-api-renderer.ts": [
-      "03191e0c",
-      "1f10d330",
-      "57cdd59c",
-      "fa88cb2c",
-      "7a13b5b1",
-      "6cae9d73",
-      "964d9aa3",
-      "dbb92c8c"
+      "6318c5ed",
+      "24edaae1",
+      "20bca4a7",
+      "6d7320a5",
+      "6e6d6b1b",
+      "cf142dac",
+      "4ad14612",
+      "89afd313"
     ],
     "packages/coding-agent/src/tools/xcsh-context-renderer.ts": [
       "e9b11edb",

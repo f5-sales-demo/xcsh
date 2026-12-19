@@ -1387,6 +1387,36 @@ describe("XC API configuration readback", () => {
 });
 
 describe("XC API query outcomes", () => {
+	it.each([
+		["/api/data/namespaces/demo/graph/service", false],
+		["/api/data/namespaces/system/graph/all_ns_service", true],
+		["/api/data/namespaces/system/billing/usage_summary", true],
+		["/api/data/namespaces/system/billing/usage_details", true],
+		["/api/config/namespaces/system/all_application_inventory", true],
+	] as const)("handles documented read POST %s", async (path, tenantWide) => {
+		const requests: string[] = [];
+		const fetcher = spyOn(globalThis, "fetch").mockImplementation((async (url, init) => {
+			if (init?.method !== "HEAD") requests.push(`${init?.method} ${new URL(String(url)).pathname}`);
+			return Response.json({ nodes: [] });
+		}) as typeof fetch);
+		try {
+			const tool = new XcshApiTool(
+				mockSession({
+					XCSH_API_URL: "https://fixture.example.test",
+					XCSH_API_TOKEN: "fixture-token",
+				}),
+			);
+			const query = await tool.execute("query", { method: "POST", path, payload: { limit: 3 } });
+			expect(requests).toEqual([`POST ${path}`]);
+			expect(query.details?.scope?.tenantWide).toBe(tenantWide);
+			expect(query.details?.scope?.namespaces).toEqual(tenantWide ? [] : ["demo"]);
+			expect(query.details?.mutationVerb).toBeUndefined();
+			expect(query.content[0]).toMatchObject({ type: "text", text: expect.stringContaining("Query completed") });
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
 	it.each(["app_security/events", "audit_logs", "audit_logs/aggregation", "audit_logs/scroll"])(
 		"treats the %s POST as a read and preserves genuine creates",
 		async route => {
