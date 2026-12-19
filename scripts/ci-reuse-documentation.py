@@ -26,14 +26,18 @@ INDEXES = {
 TARGET = Path("packages/coding-agent/src/internal-urls/.documentation-generated")
 
 
-def api(endpoint: str, deadline: float) -> list[dict[str, Any]]:
-    """Return all pages, with a bound on the HTTP request and pagination."""
-    return json.loads(
+def api(
+    endpoint: str, deadline: float, *, paginate: bool = True
+) -> list[dict[str, Any]]:
+    """Return the requested pages with a bound on the HTTP request."""
+    options = ["--paginate", "--slurp"] if paginate else []
+    response = json.loads(
         subprocess.check_output(
-            ["gh", "api", "--paginate", "--slurp", endpoint],
+            ["gh", "api", *options, endpoint],
             timeout=min(20, max(0.1, deadline - time.monotonic())),
         )
     )
+    return response if paginate else [response]
 
 
 def protected_main_run(repo: str, sha: str, deadline: float) -> str | None:
@@ -42,7 +46,10 @@ def protected_main_run(repo: str, sha: str, deadline: float) -> str | None:
     if branch["protected"] is not True:
         return None
     if branch["commit"]["sha"] != sha:
-        (comparison,) = api(f"{repo}/compare/{sha}...main?per_page=1", deadline)
+        # Every comparison page repeats the merge base. Only the commit list varies.
+        (comparison,) = api(
+            f"{repo}/compare/{sha}...main?per_page=1", deadline, paginate=False
+        )
         if comparison["merge_base_commit"]["sha"] != sha:
             return None
     pages = api(

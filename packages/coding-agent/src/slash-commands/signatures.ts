@@ -17,7 +17,16 @@ export async function runSignatureCommand(
 	ctx.editor.setText("");
 	try {
 		const url = binding.environment.XCSH_API_URL;
-		if (request.coverage && !text.startsWith("/") && url && URL.canParse(url)) {
+		if (
+			(request.coverage ||
+				request.observed ||
+				request.operation === "policy" ||
+				request.operation === "coverage" ||
+				request.operation === "observed") &&
+			!text.startsWith("/") &&
+			url &&
+			URL.canParse(url)
+		) {
 			assertAIAssistantOperationScope(text, {
 				namespace: binding.environment.XCSH_NAMESPACE ?? "",
 				tenant: binding.delegatedTenant?.routeName ?? new URL(url).hostname.split(".")[0]!,
@@ -26,10 +35,18 @@ export async function runSignatureCommand(
 		const tool = session.getToolByName(WAF_SIGNATURE_TOOL_NAME);
 		if (!tool || !session.getActiveToolNames().includes(WAF_SIGNATURE_TOOL_NAME))
 			throw Error("WAF signatures tool unavailable in this session.");
-		const result = await runWithContextExecution(binding, () =>
-			tool.execute(`signatures-${crypto.randomUUID()}`, request),
-		);
-		if (session.sessionId !== sessionId || ctx.session !== session) return;
+		const id = `signatures-${crypto.randomUUID()}`;
+		const result = await runWithContextExecution(binding, () => tool.execute(id, request));
+		const current = captureContextExecution(ctx.settings);
+		if (
+			session.sessionId !== sessionId ||
+			ctx.session !== session ||
+			binding.environment.XCSH_API_URL !== current.environment.XCSH_API_URL ||
+			binding.environment.XCSH_CONTEXT_NAME !== current.environment.XCSH_CONTEXT_NAME ||
+			binding.environment.XCSH_NAMESPACE !== current.environment.XCSH_NAMESPACE ||
+			binding.delegatedTenant?.tenantId !== current.delegatedTenant?.tenantId
+		)
+			return;
 		const content = result.content
 			.filter(c => c.type === "text")
 			.map(c => c.text)
@@ -37,7 +54,12 @@ export async function runSignatureCommand(
 		const report = result.details as SignatureReport | undefined;
 		if (!report?.summary) throw Error(content || "Signature lookup failed");
 		await session.sendCustomMessage(
-			{ customType: WAF_SIGNATURE_TITLE, content, display: true, details: report },
+			{
+				customType: WAF_SIGNATURE_TITLE,
+				content,
+				display: true,
+				details: { ...report, submission: { id, request } },
+			},
 			{ deliverAs: "nextTurn" },
 		);
 		ctx.rebuildChatFromMessages();

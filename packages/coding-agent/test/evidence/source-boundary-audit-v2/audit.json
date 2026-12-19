@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "testCoverageVerified": false,
   "revision": "8324a33258d513130e0da3871d9e650a269cbe96",
-  "fingerprint": "29e0628b52842f4d040af6f05d9066722f306d844d036409d5b408f7ef9b91d3",
+  "fingerprint": "effe26dfab5fd1c4a9ee542a1113510db59bba5099b2d042112586376b27d1ad",
   "counts": {
     "total": 273,
     "components": 117,
@@ -11746,7 +11746,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "2734271aebb5344d4b4a680a45c281b6f8577960888819d4c23b13e68d27f089",
+      "sha256": "5e38b39a69663c3b174ecd6ed876676732848f3d9e833bc6a43db41f969ca240",
       "exports": [
         "runSignatureCommand"
       ],

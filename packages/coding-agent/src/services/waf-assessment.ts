@@ -35,7 +35,7 @@ const evidenceFields = new Set(
 	version not_modified attack_signatures id name accuracy risk attack_type systems references description last_update
 	status items errors next_page_token owner_view kind namespace spec metadata system_metadata uid disable disabled
 	vtrp_stale cdn_site_status site error waf_signatures_status deployment_state deployed_version
-	release_signatures added_signature_ids updated_signature_ids active_service_policies policies service_policies_from_namespace
+	release_signatures added_signature_ids updated_signature_ids staged_signatures state active_service_policies service_policies policies service_policies_from_namespace
 	rule_list legacy_rule_list rules waf_action expiration_timestamp policy
 	waf_skip_processing app_firewall_detection_control exclude_signature_contexts exclude_attack_type_contexts
 	signature_id exclude_attack_type any_domain any_path methods context_name context
@@ -79,8 +79,8 @@ async function resolveReader(selector: string, signal: AbortSignal) {
 		signal,
 		delegatedTenant ? requestUrl => assertDelegatedRequest(base, requestUrl) : undefined,
 	);
-	const read: ReadApi = async path => {
-		const response = await transport.request({ url: base + path, method: "GET" });
+	const read: ReadApi = async (path, body) => {
+		const response = await transport.request({ url: base + path, method: body ? "POST" : "GET", body });
 		if (response.httpStatus < 200 || response.httpStatus >= 300) throw Error("F5 source rejected the read.");
 		return f5Evidence(response.body, apiToken);
 	};
@@ -123,7 +123,8 @@ export async function runAssessment(request: AssessmentRequest, options: Options
 	const query = isLiteral ? localTerms : publicVulnerabilityQuery(localTerms, binding?.privateValues ?? []);
 	// Require the same terms for replay and keep resolved private context values out of public queries.
 	if (query !== localTerms) throw new CliUsageError("Supply vulnerability terms without private identifiers.");
-	const read: ReadApi = path => evidence.read("f5", path, () => binding!.read(path));
+	const read: ReadApi = (path, body) => evidence.read("f5", path, () => binding!.read(path, body));
+	if (snapshot?.legacyWafEvidence) read.legacyWafEvidence = true;
 	const catalogPromise = scope
 		? new SignatureCatalog().refresh("assessment", read)
 		: Promise.reject(Error("F5 catalog is not in scope"));
