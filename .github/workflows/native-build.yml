@@ -23,7 +23,15 @@ on:
         type: boolean
         default: false
 
+      reuse_documentation:
+        type: boolean
+        default: false
+      shadow_sample:
+        type: string
+        default: ""
+
 permissions:
+  actions: read # Find the completed documentation producer and its current-run artifacts.
   contents: read
 
 jobs:
@@ -110,6 +118,11 @@ jobs:
           umask 077
           mkdir -p -- "$cache"
           printf 'XCSH_RUNNER_DOCUMENTATION_CACHE=%s\n' "$cache" >> "$GITHUB_ENV"
+      - name: Seed cold iMac documentation cache from ready artifacts
+        if: inputs.reuse_documentation && runner.environment == 'self-hosted' && runner.os == 'macOS'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci-reuse-documentation.py current-run
       - run: bash scripts/ci-bun-install.sh
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -145,6 +158,20 @@ jobs:
         run: |
           echo "CARGO_BUILD_JOBS=2" >> "$GITHUB_ENV"
           sysctl hw.logicalcpu vm.loadavg
+      - name: Normalize build paths for the ARM64 shadow sample
+        if: inputs.shadow_sample != ''
+        env:
+          SHADOW_SAMPLE: ${{ inputs.shadow_sample }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REF" = refs/heads/main
+          test "$RUNNER_ARCH" = ARM64
+          test "$RUNNER_OS" = macOS
+          test "${{ inputs.sandbox_check }}" = true
+          [[ "$SHADOW_SAMPLE" =~ ^[12]-[12]$ ]]
+          bash scripts/ci-macos-native-shadow.sh configure
       - name: "Build native addon(s): ${{ inputs.variants || 'default' }}"
         env:
           CROSS_TARGET: ${{ inputs.target }}
@@ -168,8 +195,21 @@ jobs:
       - name: Verify stable Windows file identity
         if: inputs.platform == 'win32'
         run: cargo test --manifest-path crates/brush-core-vendored/Cargo.toml --lib containment::tests::file_identity
+      - name: Record the verified ARM64 shadow sample
+        if: inputs.shadow_sample != ''
+        env:
+          SHADOW_SAMPLE: ${{ inputs.shadow_sample }}
+        run: bash scripts/ci-macos-native-shadow.sh record
+      - name: Upload ARM64 shadow receipt
+        if: inputs.shadow_sample != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-shadow-${{ github.run_attempt }}-${{ inputs.shadow_sample }}
+          path: ${{ runner.temp }}/xcsh-native-shadow/${{ inputs.shadow_sample }}.json
+          retention-days: 7
+          if-no-files-found: error
       - name: Upload native addon(s)
-        if: inputs.variants != 'baseline modern'
+        if: inputs.shadow_sample == '' && inputs.variants != 'baseline modern'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pi-natives-${{ inputs.platform }}-${{ inputs.arch }}${{ inputs.variants && format('-{0}', inputs.variants) || '' }}
@@ -178,7 +218,7 @@ jobs:
       # The build verifies both files before either upload. A rerun of this
       # job may find one or both names from an earlier attempt of this run.
       - name: Upload verified Intel baseline native
-        if: inputs.variants == 'baseline modern'
+        if: inputs.shadow_sample == '' && inputs.variants == 'baseline modern'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pi-natives-darwin-x64-baseline
@@ -186,7 +226,7 @@ jobs:
           if-no-files-found: error
           overwrite: true
       - name: Upload verified Intel modern native
-        if: inputs.variants == 'baseline modern'
+        if: inputs.shadow_sample == '' && inputs.variants == 'baseline modern'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pi-natives-darwin-x64-modern
@@ -196,4 +236,12 @@ jobs:
       - name: Release task-owned toolchain installations
         if: always()
         shell: bash
-        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
+        run: |
+          if [ -n "${XCSH_TOOLCHAIN_SCRIPTS_ROOT:-}" ]; then
+            python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
+          fi
+          if [ -n "$SHADOW_SAMPLE" ]; then
+            rm -rf -- "$RUNNER_TEMP/xcsh-native-shadow"
+          fi
+        env:
+          SHADOW_SAMPLE: ${{ inputs.shadow_sample }}
