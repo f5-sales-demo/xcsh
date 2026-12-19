@@ -1,6 +1,7 @@
 """Exercise documentation producer identity and its optional polling."""
 
 import importlib.util
+import json
 import time
 import unittest
 from pathlib import Path
@@ -57,6 +58,36 @@ class DocumentationReuseTests(unittest.TestCase):
             REUSE, "api", return_value=[{**branch[0], "protected": False}]
         ):
             assert REUSE.protected_main_run(REPO, SHA, time.monotonic() + 10) is None
+
+    def test_main_can_advance_past_the_source_commit(self) -> None:
+        """Use one ancestry summary even when the commit list spans pages."""
+        branch = {"protected": True, "commit": {"sha": "b" * 40}}
+        comparison = {"merge_base_commit": {"sha": SHA}, "ahead_by": 4}
+        run = {
+            "id": 123,
+            "event": "push",
+            "head_branch": "main",
+            "head_sha": SHA,
+            "path": ".github/workflows/ci.yml",
+            "head_repository": {"full_name": REPOSITORY},
+            "repository": {"full_name": REPOSITORY},
+        }
+        with patch.object(
+            REUSE.subprocess,
+            "check_output",
+            side_effect=[
+                json.dumps([branch]),
+                json.dumps(comparison),
+                json.dumps([{"workflow_runs": [run]}]),
+            ],
+        ) as gh_api:
+            assert REUSE.protected_main_run(REPO, SHA, time.monotonic() + 10) == "123"
+        assert gh_api.call_args_list[1].args[0] == [
+            "gh",
+            "api",
+            f"{REPO}/compare/{SHA}...main?per_page=1",
+        ]
+        assert "--paginate" in gh_api.call_args_list[2].args[0]
 
     def test_wait_only_for_main_producer(self) -> None:
         """Wait for overlapping main, and let native bootstrap proceed immediately."""
