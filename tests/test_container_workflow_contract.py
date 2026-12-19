@@ -5,6 +5,7 @@ import json
 import shutil
 import subprocess
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -167,12 +168,10 @@ class ContainerWorkflowContractTests(unittest.TestCase):
 
         self.assertIn("runs-on: xcsh-container-build", amd64)
         self.assertIn("platforms: linux/amd64", amd64)
-        self.assertIn("EXPECTED_MACHINE: x86_64", amd64)
         self.assertIn("runs-on: xcsh-container-build-arm64", arm64)
         self.assertIn("platforms: linux/arm64", arm64)
-        self.assertIn("EXPECTED_MACHINE: aarch64", arm64)
         for block in (amd64, arm64):
-            self.assertIn("needs: [toolchains, container-test]", block)
+            self.assertIn("needs: [toolchains, trust-gate]", block)
             self.assertIn("uses: $/.github/actions/setup-toolchains", block)
             self.assertIn(
                 "toolchain_selection=${{ env.XCSH_TOOLCHAIN_SELECTION }}", block
@@ -180,15 +179,110 @@ class ContainerWorkflowContractTests(unittest.TestCase):
             self.assertIn("push-by-digest=true", block)
             self.assertIn("provenance: mode=max", block)
             self.assertIn("sbom: true", block)
-            self.assertIn('docker run --rm "$IMAGE@$DIGEST" --version', block)
-            self.assertIn('--entrypoint uname "$IMAGE@$DIGEST" -m', block)
+            self.assertEqual(block.count("docker/build-push-action@"), 1)
+            self.assertIn("scripts/container/record-tested-image.sh", block)
+            self.assertLess(
+                block.index("record-tested-image.sh"), block.index("Upload ")
+            )
             self.assertIn("digest-receipt.json", block)
 
-        self.assertIn("needs: [publish-ghcr-amd64, publish-ghcr-arm64]", merge)
-        self.assertIn("docker buildx imagetools create", merge)
-        self.assertIn('if [ "$platforms" != "linux/amd64,linux/arm64" ]', merge)
+        self.assertIn(
+            "needs: [container-test, publish-ghcr-amd64, publish-ghcr-arm64]", merge
+        )
+        self.assertLess(
+            merge.index("docker buildx imagetools create --dry-run"),
+            merge.index('docker buildx imagetools create "${tag_args[@]}"'),
+        )
+        self.assertIn('test "$candidate" = "$expected"', merge)
+        self.assertIn('test "$actual" = "$expected"', merge)
+        for job, following in (
+            ("container-build", "container-build-arm64"),
+            ("container-build-arm64", "podman-uat-harness"),
+        ):
+            pr_job = job_block(workflow, job, following)
+            self.assertIn("!startsWith(github.ref, 'refs/tags/v')", pr_job)
+            self.assertIn("scripts/tdd-docker.sh", pr_job)
         self.assertNotIn("setup-qemu-action", workflow)
         self.assertNotIn("platforms: linux/amd64,linux/arm64", workflow)
+
+    def test_publication_gate_requires_both_architectures_and_podman(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        aggregate = job_block(workflow, "container-test", "publish-ghcr-amd64")
+        gate = textwrap.dedent(aggregate.split("        run: |\n", 1)[1])
+        bash = shutil.which("bash")
+        assert bash is not None
+        checks = ["AMD64_RESULT", "ARM64_RESULT", "PODMAN_HARNESS_RESULT"]
+        for failed in [None, *checks]:
+            with self.subTest(failed=failed):
+                results = {
+                    check: "failure" if check == failed else "success"
+                    for check in checks
+                }
+                result = subprocess.run(  # noqa: S603 - the checked-in Bash gate with fixture results
+                    [bash, "-e", "-c", gate], env=results, check=False
+                )
+                self.assertEqual(result.returncode == 0, failed is None)
+
+    def test_release_index_rejects_missing_or_misbound_attestations(self) -> None:
+        jq = shutil.which("jq")
+        assert jq is not None
+        command = [
+            jq,
+            "-ce",
+            "-f",
+            str(ROOT / "scripts/container/release-index-descriptors.jq"),
+        ]
+        manifests = []
+        expected = []
+        for arch, image, attestation in (("amd64", "a", "b"), ("arm64", "c", "d")):
+            digest = "sha256:" + image * 64
+            attestation_digest = "sha256:" + attestation * 64
+            manifests.extend(
+                [
+                    {
+                        "digest": digest,
+                        "platform": {"os": "linux", "architecture": arch},
+                    },
+                    {
+                        "digest": attestation_digest,
+                        "platform": {"os": "unknown", "architecture": "unknown"},
+                        "annotations": {
+                            "vnd.docker.reference.type": "attestation-manifest",
+                            "vnd.docker.reference.digest": digest,
+                        },
+                    },
+                ]
+            )
+            expected.append(
+                {
+                    "architecture": arch,
+                    "digest": digest,
+                    "attestations": [attestation_digest],
+                }
+            )
+        misbound = {
+            **manifests[1],
+            "annotations": {
+                **manifests[1]["annotations"],
+                "vnd.docker.reference.digest": manifests[2]["digest"],
+            },
+        }
+        for entries, accepted in (
+            (manifests[::-1], True),
+            (manifests[:-1], False),
+            ([manifests[0], misbound, *manifests[2:]], False),
+            ([*manifests, manifests[0]], False),
+        ):
+            result = subprocess.run(  # noqa: S603 - resolved jq executable with fixture JSON
+                command,
+                input=json.dumps({"manifests": entries}),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode == 0, accepted, result.stderr)
+            if accepted:
+                self.assertEqual(json.loads(result.stdout), expected)
 
 
 if __name__ == "__main__":

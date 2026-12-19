@@ -34,6 +34,13 @@ if [[ -z "$test_platform" && -n "$expected_machine" ]]; then
 fi
 
 image="xcsh-runtime-tdd-test:${XCSH_CONTAINER_TEST_ID:-${GITHUB_RUN_ID:-local}}-${test_arch}"
+if [[ -n "${XCSH_TEST_IMAGE:-}" ]]; then
+  if [[ -z "$test_platform" || ! "$XCSH_TEST_IMAGE" =~ ^ghcr\.io/[a-z0-9./_-]+@sha256:[0-9a-f]{64}$ ]]; then
+    echo "ERROR: Release smoke requires a platform and a GHCR digest reference." >&2
+    exit 1
+  fi
+  image="$XCSH_TEST_IMAGE"
+fi
 runtime_options=(
   --rm
   --read-only
@@ -132,29 +139,37 @@ docker info >/dev/null 2>&1 || {
   exit 1
 }
 
-echo "[1/5] Build the marketplace runtime without suppressing failures."
-build_options=(
-  --load
-  --target runtime
-  --file "${XCSH_CONTAINERFILE:-Dockerfile.debian}"
-  --tag "$image"
-)
-if [[ -n "${GH_TOKEN:-}" ]]; then
-  build_options+=(--secret "id=github_token,env=GH_TOKEN")
+if [[ -n "${XCSH_TEST_IMAGE:-}" ]]; then
+  echo "[1/5] Pull the exact released platform manifest for smoke testing."
+  docker pull --platform "$test_platform" "$image"
+else
+  echo "[1/5] Build the marketplace runtime without suppressing failures."
+  build_options=(
+    --load
+    --target runtime
+    --file "${XCSH_CONTAINERFILE:-Dockerfile.debian}"
+    --tag "$image"
+  )
+  if [[ -n "${GH_TOKEN:-}" ]]; then
+    build_options+=(--secret "id=github_token,env=GH_TOKEN")
+  fi
+  if [[ -n "$test_platform" ]]; then
+    build_options+=(--platform "$test_platform")
+  fi
+  if [[ -n "${XCSH_TOOLCHAIN_SELECTION:-}" ]]; then
+    build_options+=(--secret "id=toolchain_selection,src=$XCSH_TOOLCHAIN_SELECTION")
+  fi
+  docker buildx build "${build_options[@]}" .
 fi
-if [[ -n "$test_platform" ]]; then
-  build_options+=(--platform "$test_platform")
-fi
-if [[ -n "${XCSH_TOOLCHAIN_SELECTION:-}" ]]; then
-  build_options+=(--secret "id=toolchain_selection,src=$XCSH_TOOLCHAIN_SELECTION")
-fi
-docker buildx build "${build_options[@]}" .
 
 echo "[2/5] Verify xcsh, non-root identity, and bundled commands."
 if [[ -n "$expected_machine" ]]; then
   test "$(docker run "${runtime_options[@]}" --entrypoint uname "$image" -m)" = "$expected_machine"
 fi
-docker run "${runtime_options[@]}" "$image" --version >/dev/null
+version=$(docker run "${runtime_options[@]}" "$image" --version)
+if [[ -n "${XCSH_EXPECTED_VERSION:-}" ]]; then
+  test "$version" = "$XCSH_EXPECTED_VERSION"
+fi
 docker run "${runtime_options[@]}" "$image" --help >/dev/null
 docker run "${runtime_options[@]}" --network none "$image" container-test
 test "$(docker run "${runtime_options[@]}" --entrypoint id "$image" -u)" = "1000"
@@ -203,13 +218,12 @@ fi
 grep -Fq 'platforms: linux/amd64' .github/workflows/container.yml
 grep -Fq 'platforms: linux/arm64' .github/workflows/container.yml
 grep -Fq 'push-by-digest=true' .github/workflows/container.yml
-grep -Fq 'needs: [publish-ghcr-amd64, publish-ghcr-arm64]' .github/workflows/container.yml
+grep -Fq 'needs: [container-test, publish-ghcr-amd64, publish-ghcr-arm64]' .github/workflows/container.yml
 grep -Fq 'digest-receipt.json' .github/workflows/container.yml
 grep -Fq 'docker buildx imagetools create' .github/workflows/container.yml
-grep -Fq 'index_digest="sha256:$(docker buildx imagetools inspect --raw' .github/workflows/container.yml
-grep -Fq 'docker run --rm "$IMAGE@$DIGEST" --version' .github/workflows/container.yml
-grep -Fq -- '--entrypoint uname "$IMAGE@$DIGEST" -m' .github/workflows/container.yml
-grep -Fq 'EXPECTED_MACHINE' .github/workflows/container.yml
+grep -Fq 'docker buildx imagetools create --dry-run' .github/workflows/container.yml
+grep -Fq 'record-tested-image.sh' .github/workflows/container.yml
+grep -Fq 'EXPECTED_MACHINE' scripts/container/record-tested-image.sh
 if grep -Fq "<<'DOCKERFILE'" .github/workflows/container.yml; then
   echo "ERROR: Published image verification uses a YAML-ambiguous heredoc." >&2
   exit 1
