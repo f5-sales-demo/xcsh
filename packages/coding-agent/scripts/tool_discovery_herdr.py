@@ -16,7 +16,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ai_assistant_herdr import capture, herdr, screen, wait_for
-from xcsh_release_herdr import LIVE_ROUTE_KEYS, journal, launch, message_text, send
+from xcsh_release_herdr import (
+    LIVE_ROUTE_KEYS,
+    LaunchOptions,
+    journal,
+    launch,
+    message_text,
+    send,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -282,9 +289,9 @@ def read_verified_scope(
                 root,
                 MODEL,
                 None,
-                session_flags=flags,
-                transport=TRANSPORT,
-                config_home=config_home,
+                options=LaunchOptions(
+                    session_flags=flags, transport=TRANSPORT, config_home=config_home
+                ),
             )
             wait_for(
                 lambda: scoped_model_ready(root, pane, context),
@@ -405,8 +412,7 @@ def run_case(executable: Path, case: dict, *, baseline: bool) -> dict:
                 root,
                 MODEL,
                 None,
-                session_flags=flags,
-                transport=TRANSPORT,
+                options=LaunchOptions(session_flags=flags, transport=TRANSPORT),
             )
             wait_for(
                 lambda: model_ready(root, pane), 22, "Requested model absent from TUI"
