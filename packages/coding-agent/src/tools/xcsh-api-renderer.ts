@@ -1,90 +1,46 @@
-/** TUI presentation for the xcsh_api tool. */
-import { type Component, renderTable, Text, truncateToWidth } from "@f5-sales-demo/pi-tui";
+/** Terminal presentation for live and journaled XC API calls. */
+import { type Component, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
 import { isContextId } from "@f5-sales-demo/pi-utils";
 import type { RenderResultOptions } from "../extensibility/custom-tools/types";
-import { getSymbolTheme, type Theme, type ThemeColor } from "../modes/theme/theme";
-import { xcshPathname, xcshTelemetryKind } from "../services/xcsh-api-paths";
-import {
-	formatXcshRequestScope,
-	xcshDisplayPath,
-	xcshPathIsTenantWide,
-	xcshPathNamespace,
-} from "../services/xcsh-request-scope";
-import { CachedOutputBlock, F5_TOOL_BORDER_COLOR, renderStatusLine } from "../tui";
-import { formatErrorMessage, formatTimestamp, humanizeResourceType, addSection as pushSection } from "./render-utils";
+import type { Theme } from "../modes/theme/theme";
+import { WHOAMI_PATH, xcshPathname, xcshTelemetryKind } from "../services/xcsh-api-paths";
+import { formatXcshRequestScope, xcshPathIsTenantWide, xcshPathNamespace } from "../services/xcsh-request-scope";
+import { humanizeResourceType } from "./render-utils";
 import type { XcshApiToolDetails } from "./xcsh-api";
 import {
-	apiEvidence,
 	apiFields,
 	apiRequestEvidence,
-	configPreview,
 	displayApiText,
+	fullApiEvidence,
+	hasContinuation,
 	parseApiJson,
-	summarizeXcshTelemetry,
+	safeApiText,
+	sensitiveField,
 } from "./xcsh-api-presentation";
 
-const TOOL_TITLE = "XC-API";
-const MAX_RESPONSE_LINES = 80;
-
-type XcshApiRenderArgs = {
+type Args = {
 	method?: string;
 	path?: string;
 	paths?: string[];
-	params?: Record<string, string>;
 	payload?: unknown;
+	replacementId?: string;
+	onImmutableSelectionChange?: string;
+	traffic?: { loadBalancer?: string };
+	trace?: { requestId?: string };
+	audit?: { kind?: string; name?: string };
 };
-
-type Section = { label?: string; lines: string[] };
-type ApiResult = { content: Array<{ type: string; text?: string }>; details?: XcshApiToolDetails; isError?: boolean };
-
-const METHOD_COLORS: Partial<Record<string, ThemeColor>> = {
-	POST: "chromeAccent",
-	PUT: "contentAccent",
-	PATCH: "contentAccent",
-	DELETE: "warning",
+type Result = { content: Array<{ type: string; text?: string }>; details?: XcshApiToolDetails; isError?: boolean };
+type Section = { label?: string; lines?: string[]; columns?: string[]; rows?: string[][] };
+type Card = {
+	purpose: string;
+	compactPurpose: string;
+	outcome: string;
+	tone: "muted" | "success" | "warning" | "error";
+	sections: () => Section[];
 };
+type Options = Pick<RenderResultOptions, "expanded" | "isPartial"> & { shortcut?: string; selected?: boolean };
 
-function methodLabel(method: string, theme: Theme): string {
-	const color = METHOD_COLORS[method];
-	return color ? theme.fg(color, method) : displayApiText(method);
-}
-
-function resultComponent(
-	header: string,
-	sections: Section[],
-	state: "pending" | "success" | "error" | "warning",
-	theme: Theme,
-	collection?: { headers: string[]; rows: string[][]; label: string },
-): Component {
-	const block = new CachedOutputBlock();
-	return {
-		render(width) {
-			const content = collection
-				? [
-						...sections,
-						{
-							label: theme.fg("toolTitle", collection.label),
-							lines: renderTable(
-								collection.headers,
-								collection.rows,
-								Math.max(1, width - 3),
-								{ symbols: getSymbolTheme().table, bold: value => theme.bold(value), compact: true },
-								["left", "left"],
-								[{ minWidth: 10 }, { minWidth: collection.headers[1].length }],
-							),
-						},
-					]
-				: sections;
-			return block.render({ header, state, sections: content, width, borderColor: F5_TOOL_BORDER_COLOR }, theme);
-		},
-		invalidate() {
-			block.invalidate();
-		},
-	};
-}
-
-/** Retain the saved result format of an optional HTTP line, JSON, and optional guidance. */
-function resultContent(text: string): { value: unknown; raw: string; guidance?: string } {
+function decodeBlock(text: string): { value?: unknown; raw: string; guidance?: string } {
 	const raw = text.replace(/^\d{3}(?:[ \t][^\n]*)?\n\n/, "").trim();
 	const value = parseApiJson(raw);
 	if (value !== undefined) return { value, raw };
@@ -93,484 +49,554 @@ function resultContent(text: string): { value: unknown; raw: string; guidance?: 
 		const leading = parseApiJson(raw.slice(0, split));
 		if (leading !== undefined) return { value: leading, raw, guidance: raw.slice(split + 2).trim() };
 	}
-	return { value: undefined, raw };
+	return { raw };
 }
 
-function settingFields(data: Record<string, unknown>, keys: string[]): string[] {
-	return keys.flatMap(key => {
-		const value = data[key];
-		if (value === undefined) return [`${key}: Absent`];
-		if (key === "max_credentials_expiry") {
-			const duration = apiFields(value);
-			const seconds = duration?.seconds;
-			if (typeof seconds === "number" || (typeof seconds === "string" && /^\d+$/.test(seconds))) {
-				return [`${key}.seconds: ${seconds}`];
+function routePath(value: string | undefined): string {
+	if (!value) return "";
+	const route = value.startsWith("/") ? value : URL.parse(value)?.pathname;
+	return xcshPathname(route ?? "");
+}
+
+function words(value: string): string {
+	return displayApiText(value.replaceAll("_", " "), Infinity);
+}
+
+const telemetryNames = {
+	access: "Access logs",
+	audit: "Audit logs",
+	events: "Security events",
+	incidents: "Security incidents",
+	suspicious: "Suspicious-user logs",
+	alerts: "Alert history",
+	aggregation: "Log aggregation",
+	metrics: "Security metrics",
+	dns: "DNS load balancer health",
+};
+
+function makeCard(args: Args, result?: Result, pending = false): Card {
+	const d = result?.details;
+	const method = d?.method ?? args.method ?? "";
+	const path = routePath(d?.resolvedPath) || routePath(d?.url) || routePath(args.path);
+	const ns = xcshPathNamespace(path);
+	const telemetry = xcshTelemetryKind(method, path);
+	const parts = path.split("/").filter(Boolean);
+	const resource = /\/namespaces\/[^/]+\/([^/]+)(?:\/([^/]+))?$/.exec(path);
+	const payloadName = apiFields(apiFields(args.payload)?.metadata)?.name;
+	const name = resource?.[2] ?? (typeof payloadName === "string" ? payloadName : undefined);
+	const kind = resource?.[1] ?? parts.at(-1) ?? "";
+	const label = kind === "healthchecks" ? "health check" : humanizeResourceType(kind) || "XC resource";
+	let compactPurpose: string | undefined;
+	const batchSize = d?.batchSize ?? args.paths?.length ?? 0;
+	const traffic = d?.traffic;
+	const trace = d?.trace;
+	const audit = d?.audit;
+	const write = ["POST", "PUT", "PATCH", "DELETE"].includes(method) && !telemetry && !traffic && !trace && !audit;
+	const replace = !!(
+		d?.replacementStage ||
+		d?.replacementId ||
+		args.replacementId ||
+		args.onImmutableSelectionChange === "recreate"
+	);
+	let purpose: string;
+	if (traffic || args.traffic)
+		purpose = `Compare traffic ${traffic?.loadBalancer ?? args.traffic?.loadBalancer ?? ""}`;
+	else if (trace || args.trace) purpose = `Trace request ${trace?.requestId ?? args.trace?.requestId ?? ""}`;
+	else if (audit || args.audit) purpose = `Audit ${audit?.name ?? args.audit?.name ?? ""}`;
+	else if (batchSize) purpose = `Inventory ${batchSize} paths`;
+	else if (telemetry) purpose = telemetryNames[telemetry];
+	else if (path === WHOAMI_PATH) purpose = "Identify XC account";
+	else if (path === "/api/web/namespaces") purpose = "List namespaces";
+	else if (path.endsWith("/tenant/settings")) purpose = "Read tenant settings";
+	else if (path.endsWith("/quota/usage")) purpose = "Read quota usage";
+	else if (replace) {
+		purpose = `Replace ${label} ${name ?? ""}`;
+		if (name) compactPurpose = `Replace ${name}`;
+	} else if (write) {
+		const verb = method === "POST" ? "Create" : method === "DELETE" ? "Delete" : "Update";
+		purpose = [verb, label, name].filter(Boolean).join(" ");
+		if (name) compactPurpose = `${verb} ${name}`;
+	} else if (path) {
+		purpose = name ? `Read ${label} ${name}` : `List ${words(kind)}`;
+		if (name) compactPurpose = `Read ${name}`;
+	} else purpose = "XC API request";
+	purpose = safeApiText(purpose).replace(/\s+/g, " ") || "XC API request";
+
+	const texts = result?.content.flatMap(block => (block.type === "text" && block.text ? [block.text] : [])) ?? [];
+	const blocks = texts.map(decodeBlock);
+	const first = blocks.find(block => block.value !== undefined) ?? blocks[0];
+	const fields = apiFields(first?.value);
+	const status = d?.status;
+	const failed = !!result?.isError || (status ?? 0) >= 400;
+	const skipped = d?.writeAttempted === false;
+	const readback = d?.mutationReadback;
+	const items = Array.isArray(fields?.items) ? fields.items : undefined;
+	const creatorIncomplete = fields?.complete === false && typeof fields?.unknownAttribution === "number";
+	const records =
+		items ?? ["logs", "events", "incidents", "alerts", "data"].map(key => fields?.[key]).find(Array.isArray);
+	const matching =
+		typeof fields?.total_hits === "string" || typeof fields?.total_hits === "number" ? fields.total_hits : undefined;
+	const pages = !!fields && (hasContinuation(fields) || Boolean(fields.continue || fields.has_more));
+	const moreCount = Array.isArray(records) && matching !== undefined && Number(matching) > records.length;
+	const batchPartial =
+		d?.batchOutcomes?.some(entry => !entry.counts || entry.morePages || entry.status < 200 || entry.status >= 300) ||
+		(d?.batchSuccessCount ?? batchSize) < batchSize ||
+		status === 207;
+	const partial =
+		creatorIncomplete ||
+		batchPartial ||
+		(Array.isArray(fields?.errors) && fields.errors.length > 0) ||
+		traffic?.sources.some(source => source.coverage !== "complete") ||
+		trace?.sources.some(source => source.coverage !== "complete") ||
+		trace?.configuration.some(entry => !entry.verified) ||
+		!!trace?.configurationNote ||
+		(audit && audit.coverage !== "complete");
+	const limited = pages || moreCount;
+	const truncated = blocks.some(block => /(?:\[.*truncat|response truncated|output truncated)/i.test(block.raw));
+	const coverage = partial ? "Incomplete" : limited ? "Partial page" : truncated ? "Evidence truncated" : undefined;
+	const blocked =
+		write &&
+		(!status || status < 400) &&
+		failed &&
+		/(?:no (?:write|mutation|put|delete|post|patch) (?:was )?sent|read.only|preflight)/i.test(first?.raw ?? "");
+	const declaredCount =
+		d?.batchTotalItems ?? records?.length ?? d?.itemCount ?? (matching === 0 || matching === "0" ? 0 : undefined);
+	let outcome: string;
+	let tone: Card["tone"] = "success";
+	if (!result || pending) [outcome, tone] = ["Pending", "muted"];
+	else if (replace) {
+		outcome =
+			d?.replacementStage === "complete" && !failed
+				? "Replacement verified"
+				: `Replacement ${d?.replacementStage ?? "pending"}`;
+		tone = d?.replacementStage === "complete" && !failed ? "success" : "warning";
+	} else if (skipped && !result.isError) outcome = "Already absent";
+	else if (skipped || blocked) [outcome, tone] = ["Write blocked", "error"];
+	else if (readback?.outcome === "verified") outcome = method === "DELETE" ? "Absence verified" : "Settings verified";
+	else if (readback || (write && !failed && !!status && status < 300)) {
+		[outcome, tone] = [readback?.outcome === "mismatch" ? "Readback mismatch" : "Accepted, unverified", "warning"];
+	} else if (failed) {
+		outcome =
+			status && status >= 400
+				? `HTTP ${status}`
+				: /cancel|abort/i.test(first?.raw ?? "")
+					? "Canceled"
+					: /timeout|timed out/i.test(first?.raw ?? "")
+						? "Timed out"
+						: "Request failed";
+		tone = "error";
+	} else if (coverage) [outcome, tone] = [coverage, "warning"];
+	else if (d?.cacheHit) outcome = declaredCount === undefined ? "Cache hit" : `${declaredCount} cached`;
+	else if (batchSize && declaredCount !== undefined) outcome = `${declaredCount} confirmed`;
+	else if (declaredCount !== undefined) outcome = declaredCount === 0 ? "No items" : `${declaredCount} returned`;
+	else if (audit) outcome = `${audit.changes.length} changes`;
+	else if (trace) outcome = `${trace.sources.reduce((n, source) => n + source.records.length, 0)} matches`;
+	else if (batchSize) [outcome, tone] = ["Counts unavailable", "warning"];
+	else if (telemetry && (!fields || (!records && matching === undefined && !fields.aggs && telemetry !== "dns")))
+		[outcome, tone] = ["Evidence unavailable", "warning"];
+	else outcome = "Completed";
+
+	return {
+		purpose,
+		compactPurpose: compactPurpose ? safeApiText(compactPurpose).replace(/\s+/g, " ") : purpose,
+		outcome: safeApiText(outcome),
+		tone,
+		sections: () => {
+			const sections: Section[] = [];
+			const add = (label: string | undefined, lines: string[]) => {
+				if (lines.length) sections.push({ label, lines });
+			};
+			const table = (label: string, columns: string[], rows: string[][]) => {
+				if (rows.length) sections.push({ label, columns, rows });
+			};
+
+			let scope = d?.scope;
+			if ((!scope || telemetry) && !batchSize) {
+				if (ns) scope = { ...scope, namespaces: [ns], tenantWide: false };
+				else if (xcshPathIsTenantWide(path)) scope = { ...scope, namespaces: [], tenantWide: true };
+			}
+			const context = d?.contextScope ?? (isContextId(d?.contextName) ? undefined : d?.contextName);
+			const nsLabel = scope?.namespaces.length === 1 && !scope.tenantWide ? scope.namespaces[0] : undefined;
+			const scopeSelector =
+				scope?.tenant && nsLabel
+					? [scope.tenant, nsLabel].map(value => encodeURIComponent(value.toWellFormed())).join(":")
+					: undefined;
+			const scopeLine = scope ? formatXcshRequestScope(scope) : undefined;
+			add(undefined, [
+				...(scopeLine ? [scopeLine] : [d?.batchTenant, d?.batchNamespace].filter((x): x is string => !!x)),
+				...(context && context !== scopeSelector ? [`Context ${context}`] : []),
+			]);
+			if (coverage)
+				add("Coverage", [
+					...(creatorIncomplete
+						? [`Unknown creator attribution: ${fields?.unknownAttribution}`]
+						: partial
+							? ["Some requests, records, or matches could not be confirmed."]
+							: []),
+					...(limited ? ["Counts may cover only the returned page."] : []),
+					...(pages ? ["Continuation values are redacted."] : []),
+					...(truncated ? ["The journal retained a truncated response."] : []),
+				]);
+			if (replace)
+				add("Replacement", [
+					`Stage: ${d?.replacementStage ?? "Unavailable"}`,
+					...(d?.replacementId ? [`Replacement ID: ${d.replacementId}`] : []),
+					...(d?.replacementId && d.replacementStage !== "complete" ? ["Resume with this replacement ID."] : []),
+					...(d?.replacementId || d?.replacementStage === "complete"
+						? ["Cutover can cause downtime and change the VIP."]
+						: []),
+				]);
+			else if (write && result && !pending) {
+				const before = d?.mutationPreflight;
+				add(
+					"Before",
+					before
+						? [
+								[before.outcome, before.status ? `HTTP ${before.status}` : "No HTTP response"].join(" · "),
+								...(before.reason ? [before.reason] : []),
+							]
+						: ["Preflight evidence unavailable."],
+				);
+				add("Write", [
+					skipped && !result.isError
+						? "Already absent · no delete sent"
+						: skipped || blocked
+							? "Blocked before sending a mutation."
+							: readback || !failed
+								? "Write accepted."
+								: status
+									? "Request rejected."
+									: "Write disposition unavailable.",
+				]);
+				add(
+					"After",
+					readback
+						? [
+								`${readback.outcome} · ${readback.status ? `HTTP ${readback.status}` : "No HTTP response"} · ${readback.attempts} readback attempts`,
+								...(readback.reason ? [readback.reason] : []),
+							]
+						: [skipped || blocked ? "Readback was unnecessary." : "Readback evidence unavailable."],
+				);
+			}
+
+			if (batchSize)
+				add("Inventory", [
+					`Completed paths: ${d?.batchSuccessCount ?? "Unavailable"}/${batchSize}`,
+					`Confirmed members: ${d?.batchTotalItems ?? "Unavailable"}`,
+					...(d?.batchExternalVisibleItems !== undefined
+						? [`External-visible: ${d.batchExternalVisibleItems}`]
+						: []),
+					...(d?.batchUnknownScopeItems !== undefined ? [`Unknown scope: ${d.batchUnknownScopeItems}`] : []),
+				]);
+			if (d?.batchOutcomes)
+				table(
+					"Per-path inventory",
+					["Route", "HTTP", "Confirmed", "External", "Unknown", "Coverage"],
+					d.batchOutcomes.map(entry => [
+						routePath(entry.path),
+						String(entry.status || "Unavailable"),
+						String(entry.counts?.confirmed ?? "Unavailable"),
+						String(entry.counts?.external ?? "Unavailable"),
+						String(entry.counts?.unknown ?? "Unavailable"),
+						entry.morePages ? "More pages" : entry.counts ? "Returned page" : "Unavailable",
+					]),
+				);
+			if (traffic) {
+				for (const source of traffic.sources) {
+					add(source.label, [
+						`${source.window.start} to ${source.window.end}`,
+						`${source.coverage} · Matching: ${source.matching ?? "Unavailable"}`,
+					]);
+					table(
+						"Buckets",
+						["Value", "Count"],
+						source.buckets.map(row => [row.key, String(row.count)]),
+					);
+					add("Source request", [
+						`POST ${routePath(source.path)} · HTTP ${source.status || "unavailable"}`,
+						...(source.requestId ? [`Request ID: ${source.requestId}`] : []),
+					]);
+				}
+				add("Filter", apiRequestEvidence(undefined, { filter: traffic.filter }));
+			}
+			if (trace) {
+				add("Window", [`${trace.startTime} to ${trace.endTime}`]);
+				for (const source of trace.sources) {
+					add(source.label, [`${source.coverage} · ${source.records.length} exact records`]);
+					table(
+						"Matches",
+						["Time", "HTTP", "Action", "Event"],
+						source.records.map(row => [
+							row.time ?? "",
+							row.httpStatus === undefined ? "" : String(row.httpStatus),
+							row.action ?? "",
+							[row.eventType, row.loadBalancer].filter(Boolean).join(" · "),
+						]),
+					);
+					add("Source request", [
+						`POST ${routePath(source.path)} · HTTP ${source.httpStatus || "unavailable"}`,
+						...(source.readId ? [`Read ID: ${source.readId}`] : []),
+					]);
+				}
+				add("Current configuration", fullApiEvidence(trace.configuration).concat(trace.configurationNote ?? []));
+			}
+			if (audit) {
+				add("Audit scan", [
+					`${audit.startTime} to ${audit.endTime}`,
+					`Scanned ${audit.scanned}/${audit.matching ?? "unknown"} · ${audit.coverage}`,
+				]);
+				for (const change of audit.changes) {
+					add(
+						[change.time ?? "Time unavailable", change.operation, change.actor ?? "Actor unavailable"].join(
+							" · ",
+						),
+						[...(change.status ? [`Recorded status: ${change.status}`] : []), `Field diff: ${change.diff}`],
+					);
+					table(
+						"Changes",
+						["Field", "Before", "After"],
+						change.fields.map(field => [
+							field.field,
+							...[field.before, field.after].map(value =>
+								field.field.split(/[. /]+/).some(sensitiveField) ? "[Redacted]" : (value ?? "Unavailable"),
+							),
+						]),
+					);
+				}
+				add(
+					"Audit reads",
+					audit.pages.map(
+						page =>
+							`POST ${routePath(page.path)} · HTTP ${page.status || "unavailable"}${page.requestId ? ` · ${page.requestId}` : ""}`,
+					),
+				);
+			}
+
+			const retained = new Set<string>();
+			const addResponse = (block: ReturnType<typeof decodeBlock>, label: string) => {
+				if (
+					retained.has(block.raw) ||
+					block.raw === scopeLine ||
+					(scopeLine && d?.batchOutcomes && block.raw.startsWith(`${scopeLine}\n`)) ||
+					(block === first && !!block.value && (traffic || trace || audit))
+				)
+					return;
+				retained.add(block.raw);
+				const object = apiFields(block.value);
+				if (object && !failed && !traffic && !trace && !audit) {
+					const rest = { ...object };
+					if (telemetry && matching !== undefined && block === first) {
+						add("Result counts", [`Returned: ${declaredCount ?? "Unavailable"} · Matching: ${matching}`]);
+						delete rest.total_hits;
+					}
+					if (creatorIncomplete && block === first) delete rest.unknownAttribution;
+					if (path.endsWith("/tenant/settings")) {
+						const settings = [
+							"sso_enabled",
+							"scim_enabled",
+							"otp_enabled",
+							"otp_status",
+							"max_credentials_expiry",
+						];
+						add(
+							"Authentication and expiry",
+							settings.flatMap(key => {
+								const lines = Object.hasOwn(rest, key)
+									? fullApiEvidence({ [key]: rest[key] })
+									: [`${key}: Unavailable`];
+								delete rest[key];
+								return lines;
+							}),
+						);
+					}
+					const metadata = apiFields(rest.metadata);
+					if (metadata && name) {
+						add("Resource identity", fullApiEvidence(metadata));
+						delete rest.metadata;
+					}
+					if (Object.hasOwn(rest, "spec")) {
+						add("Configuration", fullApiEvidence(rest.spec));
+						delete rest.spec;
+					}
+					for (const key of ["items", "logs", "events", "incidents", "alerts", "data"] as const) {
+						const rows = object[key];
+						if (!Array.isArray(rows)) continue;
+						delete rest[key];
+						const collection =
+							key === "items" && path === "/api/web/namespaces"
+								? "Visible namespaces"
+								: telemetry
+									? telemetryNames[telemetry]
+									: words(key);
+						if (!rows.length) add(collection, ["No records returned."]);
+						table(
+							collection,
+							["Record", "Fields"],
+							rows.map((row, i) => {
+								const decoded = typeof row === "string" ? (parseApiJson(row) ?? row) : row;
+								return [String(i + 1), fullApiEvidence(decoded).join("\n")];
+							}),
+						);
+					}
+					const aggregations = apiFields(object.aggs);
+					if (aggregations) {
+						delete rest.aggs;
+						if (!Object.keys(aggregations).length) add("Aggregation", ["No aggregation buckets returned."]);
+						for (const [name, value] of Object.entries(aggregations)) {
+							const agg = apiFields(value);
+							const fieldAggregation = apiFields(agg?.field_aggregation);
+							const bucketContainer = fieldAggregation ?? agg;
+							const buckets = bucketContainer?.buckets;
+							const rows = Array.isArray(buckets)
+								? buckets.map((bucket, i) => [String(i + 1), bucket] as const)
+								: Object.entries(apiFields(buckets) ?? {});
+							if (buckets !== undefined) {
+								if (!rows.length) add(name, ["No buckets returned."]);
+								table(
+									name,
+									["Bucket", "Fields"],
+									rows.map(([key, bucket]) => [key, fullApiEvidence(bucket).join("\n")]),
+								);
+								const remaining = { ...bucketContainer };
+								delete remaining.buckets;
+								if (Object.keys(remaining).length) add(name, fullApiEvidence(remaining));
+								if (fieldAggregation && agg) {
+									const siblings = { ...agg };
+									delete siblings.field_aggregation;
+									if (Object.keys(siblings).length) add(name, fullApiEvidence(siblings));
+								}
+								continue;
+							}
+							const otherFields = fullApiEvidence(value);
+							if (otherFields.length && (agg === undefined || Object.keys(agg).length)) add(name, otherFields);
+						}
+					}
+					if (Object.keys(rest).length) add(label, fullApiEvidence(rest));
+				} else if (block.value !== undefined) {
+					add(label, fullApiEvidence(block.value));
+				} else {
+					add(label, safeApiText(block.raw).split("\n").filter(Boolean));
+				}
+				if (block.guidance) add("Guidance", safeApiText(block.guidance).split("\n"));
+			};
+			for (const block of blocks)
+				addResponse(
+					block,
+					block !== first
+						? "Additional response"
+						: failed && !readback
+							? "Error"
+							: write
+								? "Write response"
+								: "Retained response",
+				);
+			if (!sections.length && result) add(undefined, ["Response evidence unavailable."]);
+			const payload = d?.resolvedPayload ? parseApiJson(d.resolvedPayload) : args.payload;
+			add(d ? "Request evidence" : "Requested operation", [
+				...(method && path ? [`${method} ${path}`] : []),
+				...(status && !skipped ? [`HTTP ${status}`] : d && !skipped ? ["No HTTP response"] : []),
+				...(d?.requestId && !skipped ? [`Request ID: ${d.requestId}`] : []),
+				...(d?.errorCodeLabel ? [`Error code: ${d.errorCodeLabel}`] : []),
+				...(d?.retried ? ["Retries: 1"] : d?.cacheHit ? ["Cache hit"] : []),
+				...(d?.durationMs !== undefined ? [`Duration: ${d.durationMs} ms`] : []),
+				...apiRequestEvidence(d?.url ?? args.path, payload),
+			]);
+			return sections;
+		},
+	};
+}
+
+function sectionLines(section: Section, width: number): string[] {
+	const lines =
+		section.lines?.flatMap(line =>
+			safeApiText(line)
+				.split("\n")
+				.flatMap(row => wrapTextWithAnsi(row, width)),
+		) ?? [];
+	if (!section.columns || !section.rows) return lines;
+	const headings = section.columns;
+	const gap = 2;
+	const columnWidth = Math.floor((width - gap * (headings.length - 1)) / headings.length);
+	if (columnWidth < 11) {
+		for (const row of section.rows) {
+			if (lines.length) lines.push("");
+			for (const [index, heading] of headings.entries()) {
+				const [first, ...rest] = safeApiText(row[index] ?? "").split("\n");
+				lines.push(
+					...wrapTextWithAnsi(`${heading}: ${first}`, width),
+					...rest.flatMap(line => wrapTextWithAnsi(line, width)),
+				);
 			}
 		}
-		return apiEvidence({ [key]: value }, 10);
-	});
+		return lines;
+	}
+	const rowLines = (row: string[]) => {
+		const columns = row.map(cell =>
+			safeApiText(cell)
+				.split("\n")
+				.flatMap(line => wrapTextWithAnsi(line, columnWidth)),
+		);
+		for (let index = 0; index < Math.max(...columns.map(column => column.length)); index++) {
+			lines.push(
+				columns
+					.map(column => {
+						const cell = column[index] ?? "";
+						return cell + " ".repeat(Math.max(0, columnWidth - visibleWidth(cell)));
+					})
+					.join(" ".repeat(gap))
+					.trimEnd(),
+			);
+		}
+	};
+	rowLines(headings);
+	for (const row of section.rows) rowLines(row);
+	return lines;
 }
 
-function batchSections(
-	details: XcshApiToolDetails,
-	text: string,
-	expanded: boolean,
-	theme: Theme,
-	scope: string[],
-): Section[] {
-	const counts = [];
-	if (details.batchTotalItems !== undefined) counts.push(`${details.batchTotalItems} confirmed members`);
-	if (details.batchExternalVisibleItems) counts.push(`${details.batchExternalVisibleItems} external-visible`);
-	if (details.batchUnknownScopeItems) counts.push(`${details.batchUnknownScopeItems} unknown-scope`);
-	const sections: Section[] = [{ lines: [...scope, counts.join(", ")].filter(Boolean) }];
-	const outcomes = details.batchOutcomes;
-	const { value, raw } = resultContent(text);
-	if (!outcomes) {
-		const legacy = apiFields(value);
-		if (legacy) pushSection(sections, "Inventory", apiEvidence(legacy, 30), theme);
-		else if (value === undefined && raw)
-			pushSection(
-				sections,
-				"Inventory",
-				raw
-					.split("\n")
-					.slice(0, 30)
-					.map(line => displayApiText(line)),
-				theme,
-			);
-		return sections;
-	}
-
-	const lines = outcomes.flatMap(({ path, status, counts, morePages }) => {
-		const namespace = xcshPathNamespace(path);
-		const kind = xcshPathname(path).split("/").at(-1) ?? path;
-		const label = namespace && details.scope?.namespaces.length !== 1 ? `${namespace}/${kind}` : kind;
-		const outcome = status ? `HTTP ${status}` : "No HTTP response";
-		const membership = counts
-			? `${counts.confirmed} confirmed${counts.external ? ` · ${counts.external} external-visible` : ""}${counts.unknown ? ` · ${counts.unknown} unknown-scope` : ""}`
-			: "counts unavailable";
-		const summary = `${displayApiText(label)} · ${outcome} · ${membership}`;
-		return morePages ? [summary, "  More pages available."] : [summary];
-	});
-	const partial = outcomes.some(
-		outcome => !outcome.counts || outcome.morePages || outcome.status < 200 || outcome.status >= 300,
-	);
-	if (partial) sections[0]!.lines.push("Inventory incomplete.");
-	pushSection(sections, "Per-path inventory", lines, theme, expanded ? 60 : 12);
-	if (expanded) {
-		pushSection(
-			sections,
-			"Request paths",
-			[...new Set(outcomes.map(outcome => xcshDisplayPath(outcome.path)))],
-			theme,
-			60,
-		);
-		// The existing successful batch format is a semantic inventory and relationship summary.
-		// Failed batches have a JSON envelope with raw API bodies and are represented above by status.
-		if (value === undefined && raw)
-			pushSection(
-				sections,
-				"Inventory evidence",
-				raw.split("\n").map(line => displayApiText(line)),
-				theme,
-				MAX_RESPONSE_LINES,
-			);
-	}
-	return sections;
+function component(card: Card, options: Options, theme: Theme): Component {
+	let widthCached = 0;
+	let linesCached: string[] | undefined;
+	return {
+		render(width) {
+			if (linesCached && widthCached === width) return linesCached;
+			const arrow = options.expanded ? "▾" : "▸";
+			const hint = options.shortcut ? ` (${options.shortcut})` : "";
+			const outcome = ` · ${card.outcome}`;
+			// Keep an uncertain or failed disposition visible when compacting the target.
+			const available = width - visibleWidth(arrow) - 1 - visibleWidth(outcome);
+			const withHint = available - visibleWidth(hint);
+			const compact = visibleWidth(card.purpose) <= withHint ? card.purpose : card.compactPurpose;
+			const shownHint = visibleWidth(compact) <= withHint ? hint : "";
+			const purpose = !shownHint && visibleWidth(card.purpose) <= available ? card.purpose : compact;
+			const header = `${arrow} ${truncateToWidth(purpose, Math.max(1, available - visibleWidth(shownHint)))}${theme.fg(card.tone, outcome)}${theme.fg("dim", shownHint)}`;
+			const lines = [truncateToWidth(options.selected ? theme.bold(header) : header, width)];
+			if (options.expanded) {
+				const contentWidth = Math.max(1, width - 2);
+				for (const section of card.sections()) {
+					if (section.label)
+						lines.push(
+							...wrapTextWithAnsi(theme.fg("toolTitle", safeApiText(section.label)), contentWidth).map(
+								line => `  ${line}`,
+							),
+						);
+					for (const line of sectionLines(section, contentWidth)) lines.push(`  ${line}`);
+				}
+			}
+			widthCached = width;
+			linesCached = lines;
+			return lines;
+		},
+		invalidate() {
+			linesCached = undefined;
+		},
+	};
 }
 
 export const xcshApiToolRenderer = {
-	renderCall(args: XcshApiRenderArgs, _options: RenderResultOptions, theme: Theme): Component {
-		const batch = args.paths?.filter(Boolean).length;
-		const path = batch ? `batch (${batch} paths)` : xcshDisplayPath(args.path ?? "…");
-		const description = `${methodLabel(args.method ?? "???", theme)} ${theme.fg("muted", path)}`;
-		return new Text(renderStatusLine({ icon: "pending", title: TOOL_TITLE, description }, theme), 0, 0);
+	renderCall(args: Args = {}, options: Options, theme: Theme): Component {
+		return component(makeCard(args), options, theme);
 	},
-
-	renderResult(result: ApiResult, options: RenderResultOptions, theme: Theme, args?: XcshApiRenderArgs): Component {
-		const details = result.details;
-		const method = details?.method ?? args?.method ?? "???";
-		const status = details?.status ?? 0;
-		const skipped = details?.writeAttempted === false;
-		const isError = result.isError === true || (!skipped && status >= 400);
-		const text = result.content.find(entry => entry.type === "text")?.text ?? "";
-		const expanded = options.expanded;
-		if (isError && !details)
-			return new Text(formatErrorMessage(displayApiText(text.split("\n\n")[0] ?? "", 600), theme), 0, 0);
-
-		let resolvedPath = details?.resolvedPath;
-		if (!resolvedPath && details?.url) {
-			try {
-				const url = new URL(details.url);
-				resolvedPath = url.pathname === "/" ? undefined : url.pathname;
-			} catch {
-				// Saved cards might only have the input path.
-			}
-		}
-		const path = xcshPathname(resolvedPath ?? args?.path ?? "…");
-		const telemetry = xcshTelemetryKind(method, path);
-		const namespace = xcshPathNamespace(path);
-		let scope = details?.scope;
-		if (!details?.batchSize && (telemetry || !scope)) {
-			if (namespace) scope = { ...scope, namespaces: [namespace], tenantWide: false };
-			else if (xcshPathIsTenantWide(path)) scope = { ...scope, namespaces: [], tenantWide: true };
-		}
-		const contextLabel =
-			details?.contextScope ?? (isContextId(details?.contextName) ? undefined : details?.contextName);
-		const requestNamespace = scope?.namespaces[0];
-		const requestSelector =
-			scope?.tenant && scope.tenantWide === false && scope.namespaces.length === 1 && requestNamespace
-				? [scope.tenant, requestNamespace].map(part => encodeURIComponent(part.toWellFormed())).join(":")
-				: undefined;
-		const context =
-			contextLabel && contextLabel !== requestSelector ? `Context ${displayApiText(contextLabel)}` : undefined;
-		const scopeLines = [scope ? formatXcshRequestScope(scope) : undefined, context]
-			.filter((line): line is string => line !== undefined)
-			.map(line => displayApiText(line, 400));
-
-		if (details?.traffic) {
-			const { traffic } = details;
-			const limit = expanded ? 100 : 12;
-			const coverage = traffic.sources.every(source => source.coverage === "complete") ? "success" : "warning";
-			const sections: Section[] = [
-				{ lines: [...scopeLines, `HTTP load balancer ${displayApiText(traffic.loadBalancer)}`] },
-			];
-			for (const source of traffic.sources) {
-				const lines = [
-					`${source.window.start} to ${source.window.end}`,
-					`Coverage: ${source.coverage} · Matching: ${source.matching ?? "unavailable"}`,
-					...source.buckets.slice(0, limit).map(row => `${displayApiText(row.key)}: ${row.count}`),
-				];
-				if (source.buckets.length > limit) lines.push(`… ${source.buckets.length - limit} more buckets`);
-				if (source.coverage === "complete" && !source.buckets.length) lines.push("No buckets returned.");
-				if (source.coverage === "unavailable")
-					lines.push(source.status ? `HTTP ${source.status}` : "No HTTP response");
-				if (expanded) {
-					lines.push(`POST ${source.path}`, traffic.filter);
-					if (source.requestId) lines.push(`Request ID: ${source.requestId}`);
-				}
-				sections.push({ label: source.label, lines });
-			}
-			const header = renderStatusLine(
-				{ title: TOOL_TITLE, titleColor: "contentAccent", description: "LB traffic" },
-				theme,
-			);
-			return resultComponent(header, sections, coverage, theme);
-		}
-
-		if (details?.trace) {
-			const { trace } = details;
-			const sections: Section[] = [
-				{
-					lines: [...scopeLines, `Request ${trace.requestId}`, `${trace.startTime} to ${trace.endTime}`],
-				},
-			];
-			for (const source of trace.sources) {
-				const lines = [`Coverage: ${source.coverage} · Exact records: ${source.records.length}`];
-				for (const record of source.records) {
-					lines.push(
-						[
-							record.time,
-							record.httpStatus ? `HTTP ${record.httpStatus}` : undefined,
-							record.action ? `Action: ${record.action}` : undefined,
-							record.eventType,
-						]
-							.filter(Boolean)
-							.join(" · ") || "Disposition unavailable",
-					);
-				}
-				if (!source.records.length && source.coverage === "complete") lines.push("No exact match.");
-				if (source.coverage === "unavailable")
-					lines.push(source.httpStatus ? `HTTP ${source.httpStatus}` : "No HTTP response");
-				if (expanded) {
-					lines.push(`POST ${source.path}`);
-					if (source.readId) lines.push(`Read ID: ${source.readId}`);
-				}
-				sections.push({ label: source.label, lines });
-			}
-			if (trace.configuration.length || trace.configurationNote) {
-				const lines = trace.configuration.flatMap(ref => [
-					`${ref.kind} ${ref.namespace}/${ref.name} · ${ref.verified ? "verified" : "unavailable"}`,
-					`Retrieved ${ref.retrievedAt}`,
-					...(expanded && ref.readId ? [`GET ${ref.path}`, `Read ID: ${ref.readId}`] : []),
-				]);
-				if (trace.configurationNote) lines.push(trace.configurationNote);
-				sections.push({ label: "Current configuration", lines });
-			}
-			const header = renderStatusLine(
-				{ title: TOOL_TITLE, titleColor: "contentAccent", description: "Request trace" },
-				theme,
-			);
-			const incomplete =
-				trace.sources.some(source => source.coverage !== "complete") ||
-				trace.configuration.some(ref => !ref.verified) ||
-				!!trace.configurationNote;
-			return resultComponent(header, sections, incomplete ? "warning" : "success", theme);
-		}
-
-		if (details?.audit) {
-			const { audit } = details;
-			const lines = [
-				...scopeLines,
-				`${audit.kind} ${audit.name}`,
-				`${audit.startTime} to ${audit.endTime}`,
-				`Scan: ${audit.scanned}/${audit.matching ?? "unknown"} namespace records · ${audit.coverage}`,
-				`Returned object changes: ${audit.changes.length}`,
-			];
-			const limit = expanded ? 25 : 6;
-			const sections: Section[] = [{ lines }];
-			for (const change of audit.changes.slice(0, limit)) {
-				sections.push({
-					label: [change.time ?? "Time unavailable", change.operation, change.actor ?? "Actor unavailable"].join(
-						" · ",
-					),
-					lines: [
-						...(change.status ? [`Recorded status: ${change.status}`] : []),
-						`Field diff: ${change.diff}`,
-						...change.fields.map(
-							field =>
-								`${field.field}: ${field.before ?? "Before unavailable"} → ${field.after ?? "After unavailable"}`,
-						),
-					],
-				});
-			}
-			if (audit.changes.length > limit) sections.push({ lines: [`… ${audit.changes.length - limit} more changes`] });
-			if (expanded) {
-				sections.push({
-					label: "Audit reads",
-					lines: audit.pages.map(
-						page =>
-							`POST ${page.path} · ${page.status || "No HTTP response"}${page.requestId ? ` · ${page.requestId}` : ""}`,
-					),
-				});
-			}
-			const header = renderStatusLine(
-				{ title: TOOL_TITLE, titleColor: "contentAccent", description: "Configuration changes" },
-				theme,
-			);
-			return resultComponent(header, sections, audit.coverage === "complete" ? "success" : "warning", theme);
-		}
-
-		if (details?.batchSize) {
-			const succeeded = details.batchSuccessCount ?? 0;
-			const state = options.isPartial
-				? "pending"
-				: isError
-					? "error"
-					: succeeded < details.batchSize
-						? "warning"
-						: "success";
-			const count = theme.fg(state === "pending" ? "dim" : state, `[${succeeded}/${details.batchSize} ok]`);
-			const legacy = !details.scope ? [details.batchTenant, details.batchNamespace].filter(Boolean).join(" / ") : "";
-			const header = renderStatusLine(
-				{
-					title: TOOL_TITLE,
-					titleColor: "contentAccent",
-					description: `GET ${status || "failed"} ${count}`,
-					meta: details.cacheHit ? ["Cache hit"] : undefined,
-				},
-				theme,
-			);
-			if (legacy) scopeLines.push(displayApiText(legacy));
-			return resultComponent(header, batchSections(details, text, expanded, theme, scopeLines), state, theme);
-		}
-
-		const statusText = [status || (isError ? "failed" : "pending"), details?.errorCodeLabel]
-			.filter(Boolean)
-			.join(" ");
-		const statusColor = isError
-			? "error"
-			: skipped
-				? "success"
-				: status >= 300
-					? "warning"
-					: status
-						? "success"
-						: "dim";
-		const shortPath = namespace
-			? path.slice(path.indexOf(`/namespaces/${namespace}`) + `/namespaces/${namespace}/`.length) || path
-			: path;
-		const header = renderStatusLine(
-			{
-				title: TOOL_TITLE,
-				titleColor: "contentAccent",
-				description: `${methodLabel(method, theme)} ${theme.fg(statusColor, `[${statusText}]`)} ${theme.fg("muted", shortPath)}`,
-				meta: details?.retried ? [theme.fg("warning", "retried")] : undefined,
-			},
-			theme,
-		);
-		const sections: Section[] = scopeLines.length ? [{ lines: scopeLines }] : [];
-		const addSection = (label: string, lines: string[], maxLines?: number) => {
-			if (lines.length) pushSection(sections, label, lines, theme, maxLines);
-		};
-		const { value, raw, guidance } = resultContent(text);
-		const payload = details?.resolvedPayload ? parseApiJson(details.resolvedPayload) : args?.payload;
-		const request = expanded || telemetry ? apiRequestEvidence(details?.url ?? args?.path, payload) : [];
-		if (telemetry && !expanded) {
-			const filter = request.find(line => line.startsWith("filter: "));
-			if (filter) addSection("Filter", [filter.slice("filter: ".length)]);
-		}
-		const fields = apiFields(value);
-		const kind = path.split("/").at(-2) ?? "";
-		const name = path.split("/").at(-1) ?? "";
-		const metadata = apiFields(fields?.metadata);
-		const spec = apiFields(fields?.spec);
-		let collection: { headers: string[]; rows: string[][]; label: string } | undefined;
-		const statusLine = (label: string, icon: "status.success" | "status.error" = "status.success") =>
-			`${theme.styledSymbol(icon, icon === "status.success" ? "chromeAccent" : "error")} ${label}`;
-
-		const preflight = details?.mutationPreflight;
-		if (expanded && preflight) {
-			addSection("Before write", [
-				`${preflight.status === undefined ? "No HTTP response" : `HTTP ${preflight.status}`} · ${preflight.outcome}`,
-				...(preflight.reason ? [displayApiText(preflight.reason, 420)] : []),
-			]);
-		}
-		const readback = details?.mutationReadback;
-		if (skipped && !isError) {
-			addSection("Result", [statusLine("Already absent · no delete sent")]);
-		} else if (readback) {
-			const verified = readback.outcome === "verified";
-			const outcome = verified
-				? `${details.mutationVerb} · ${method === "DELETE" ? "absence" : "configuration"} verified`
-				: `Write accepted · ${readback.outcome === "mismatch" ? "readback mismatch" : "verification unavailable"}`;
-			addSection("Result", [
-				statusLine(outcome, verified ? "status.success" : "status.error"),
-				...(details.resourceLabel ? [displayApiText(details.resourceLabel)] : []),
-			]);
-			if (expanded) {
-				addSection("Readback", [
-					`${readback.status === undefined ? "No HTTP response" : `HTTP ${readback.status}`} · ${readback.attempts} ${readback.attempts === 1 ? "attempt" : "attempts"}`,
-					...(readback.reason ? [displayApiText(readback.reason, 420)] : []),
-				]);
-				if (value !== undefined) addSection("Write response", apiEvidence(value, MAX_RESPONSE_LINES));
-			}
-		} else if (isError) {
-			const apiMessage = fields?.message ?? apiFields(fields?.error)?.message ?? fields?.error;
-			const plainCause = value === undefined && !raw.startsWith("<") ? raw : undefined;
-			const cause =
-				typeof apiMessage === "string" ? apiMessage.replace(/^ves\.io\.schema\.\S+:\s*/i, "") : plainCause;
-			const lines = [
-				statusLine(
-					displayApiText(cause || (status ? `Request failed (${status})` : "Request failed"), 600),
-					"status.error",
-				),
-			];
-			if (details?.replacementId)
-				lines.push(
-					displayApiText(
-						`Replacement ${details.replacementId}: ${details.replacementStage ?? "pending"}. Resume this ID; do not DELETE again.`,
-					),
-				);
-			const action = guidance?.replace(/^\[[A-Z_]+\]\s*/, "");
-			if (action && action !== cause) lines.push(`Try: ${displayApiText(action, 420)}`);
-			addSection("Result", lines);
-		} else if (telemetry) {
-			for (const section of summarizeXcshTelemetry(telemetry, fields ?? {}, expanded)) {
-				addSection(section.label, section.lines, MAX_RESPONSE_LINES);
-			}
-			if (status >= 200 && status < 300) addSection("Result", [statusLine("Query completed")]);
-		} else if (details?.replacementStage === "complete" && fields) {
-			addSection("Result", [
-				statusLine(`Recreated ${displayApiText(details.resourceLabel ?? name)}`),
-				displayApiText(`Verified type ${String(fields.targetSelections)} and new UID ${String(fields.newUid)}`),
-				theme.fg("warning", "Cutover caused downtime; the VIP may have changed."),
-			]);
-		} else if (path === "/api/web/namespaces/system/tenant/settings" && fields) {
-			const keys = ["sso_enabled", "scim_enabled", "otp_enabled", "otp_status", "max_credentials_expiry"];
-			addSection("Tenant settings", settingFields(fields, keys));
-			if (expanded)
-				addSection(
-					"Other returned fields",
-					apiEvidence(
-						Object.fromEntries(Object.entries(fields).filter(([key]) => !keys.includes(key))),
-						MAX_RESPONSE_LINES,
-					),
-				);
-		} else if (Array.isArray(fields?.items)) {
-			const items = fields.items;
-			const limit = expanded ? 60 : 10;
-			const inventory = path === "/api/web/namespaces";
-			const morePages = Boolean(fields.next_page || fields.next_page_token || fields.continue || fields.has_more);
-			addSection("Result", [
-				statusLine(items.length === 0 ? "No items returned." : `Returned: ${items.length}`),
-				...(morePages ? ["More pages available. Counts cover the returned page."] : []),
-			]);
-			if (Array.isArray(fields.errors) && fields.errors.length)
-				addSection("Inventory", [`Incomplete · ${fields.errors.length} reported errors.`]);
-			const rows = items.slice(0, limit).map(item => {
-				const entry = apiFields(item);
-				const meta = apiFields(entry?.metadata);
-				const fullName = displayApiText(String(entry?.name ?? meta?.name ?? "Unavailable"));
-				const name = expanded ? fullName : truncateToWidth(fullName, 32);
-				const state = entry?.state ?? entry?.status;
-				const disabled = entry?.disabled ?? meta?.disable;
-				return [
-					name,
-					inventory
-						? fullName === scope?.activeNamespace
-							? "Active"
-							: ""
-						: typeof state === "string"
-							? displayApiText(state)
-							: disabled === true
-								? "Disabled"
-								: disabled === false
-									? "Enabled"
-									: "Unavailable",
-				];
-			});
-			if (rows.length) {
-				if (items.length > limit) rows.push([`… ${items.length - limit} more rows`, ""]);
-				collection = {
-					headers: inventory ? ["Namespace", "Selection"] : ["Name", "State"],
-					rows,
-					label: inventory ? "Visible namespaces" : "Objects",
-				};
-			}
-		} else {
-			if (typeof metadata?.name === "string") {
-				const system = apiFields(fields?.system_metadata);
-				const identity = [`Name: ${displayApiText(metadata.name)}`];
-				if (typeof metadata.namespace === "string")
-					identity.push(`Namespace: ${displayApiText(metadata.namespace)}`);
-				if (typeof metadata.disable === "boolean")
-					identity.push(`Configured state: ${metadata.disable ? "Disabled" : "Enabled"}`);
-				if (expanded && typeof system?.uid === "string") identity.push(`UID: ${displayApiText(system.uid)}`);
-				if (expanded && typeof system?.creation_timestamp === "string")
-					identity.push(`Created: ${displayApiText(formatTimestamp(system.creation_timestamp))}`);
-				addSection("Summary", identity);
-			}
-			if (method === "GET" && spec) {
-				const preview = configPreview(kind, spec);
-				for (const section of preview) addSection(section.label, section.lines);
-				if (kind === "tenant_configurations") {
-					const keys = Object.keys(spec).filter(key => /session|expir/i.test(key));
-					addSection("Session and credential settings", settingFields(spec, keys));
-				}
-				if (expanded) addSection("Configuration evidence", apiEvidence(spec, MAX_RESPONSE_LINES));
-				if (expanded && fields?.status !== undefined) addSection("Observed status", apiEvidence(fields.status, 12));
-			} else if (value !== undefined && (!details?.mutationVerb || expanded)) {
-				addSection("Response fields", apiEvidence(value, expanded ? MAX_RESPONSE_LINES : 12));
-			} else if (raw && !details?.mutationVerb) {
-				addSection("Response", ["Response fields unavailable."]);
-			}
-			if (details?.mutationVerb && details.resourceLabel) {
-				addSection("Result", [statusLine(`${details.mutationVerb} ${displayApiText(details.resourceLabel)}`)]);
-			} else if (method === "GET" && fields) {
-				const label =
-					typeof metadata?.name === "string" ? `${humanizeResourceType(kind)} '${metadata.name}'` : path;
-				addSection("Result", [statusLine(`Loaded ${displayApiText(label)}`)]);
-			} else if (status >= 200 && status < 300) {
-				addSection("Result", [statusLine("OK")]);
-			}
-		}
-
-		if (expanded)
-			addSection(skipped ? "Requested operation" : "Effective request", [`${method} ${path}`, ...request]);
-		const state = options.isPartial ? "pending" : isError ? "error" : status >= 300 ? "warning" : "success";
-		return resultComponent(header, sections, state, theme, collection);
+	renderResult(result: Result, options: Options, theme: Theme, args: Args = {}): Component {
+		return component(makeCard(args, result, options.isPartial), options, theme);
 	},
-	mergeCallAndResult: true,
-	inline: true,
 };

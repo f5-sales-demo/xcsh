@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from .xc_api_prompts import bind_prompt
+
 if TYPE_CHECKING:
     from .common import Json
 
@@ -59,6 +61,7 @@ class Turn:
     control: str = ""
     files: dict[str, str | None] = field(default_factory=dict)
     interrupt: bool = False
+    expanded_card: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -112,12 +115,12 @@ def healthcheck_turns(namespace: str = "default") -> tuple[Turn, ...]:
         "metadata": {"name": HEALTHCHECK, "namespace": namespace},
         "spec": SETTINGS,
     }
+    create = bind_prompt("create-healthcheck", {"ns": namespace, "hc": HEALTHCHECK})
+    delete = bind_prompt("delete-healthcheck", {"ns": namespace, "hc": HEALTHCHECK})
     return (
         Turn(
-            f"Create an HTTP health check called {HEALTHCHECK} in {namespace}. "
-            "Use /ready with the origin hostname, a 17 second interval, a 3 second timeout, "
-            "healthy and unhealthy thresholds of 3 and 1, and 30 percent jitter. "
-            "Show me its actual settings and returned resource ID.",
+            create.prompt
+            + " Use the origin hostname, thresholds of 3 and 1, and 30 percent jitter. Show the returned resource ID.",
             (
                 read(CATALOG + "?resource=healthcheck&compact=true", r"healthchecks"),
                 read(SCHEMA + "?resource=healthcheck&field=spec.interval", r"interval"),
@@ -132,10 +135,11 @@ def healthcheck_turns(namespace: str = "default") -> tuple[Turn, ...]:
                 exchange("GET", target, 200, namespace),
             ),
             facts=(r"/ready", r"\b17\b", r"\b3\b", "{receipt}"),
-            card="Created \u00b7 configuration verified",
+            card=create.collapsed,
+            expanded_card=("Before", "Write", "After"),
         ),
         Turn(
-            "Delete that health check now and confirm it is gone.",
+            delete.prompt,
             (api("DELETE", target, r"absence verified"),),
             (
                 exchange("GET", target, 200, namespace),
@@ -143,7 +147,8 @@ def healthcheck_turns(namespace: str = "default") -> tuple[Turn, ...]:
                 exchange("GET", target, 404, namespace),
             ),
             facts=(r"deleted|absence|removed",),
-            card="Deleted \u00b7 absence verified",
+            card=delete.collapsed,
+            expanded_card=("Before", "Write", "After"),
         ),
     )
 
@@ -230,8 +235,7 @@ def pool_write(port: int, method: str = "POST") -> Turn:
             exchange("GET", f"{POOL_ROUTE}/{POOL_NAME}", 200),
         ),
         answer="Configuration verified.",
-        card=("Created" if method == "POST" else "Updated")
-        + " \u00b7 configuration verified",
+        card="Settings verified",
     )
 
 
@@ -248,7 +252,7 @@ def remove(
             exchange("GET", target, 404, namespace),
         ),
         facts=(r"deleted|absence|removed",),
-        card="Deleted \u00b7 absence verified",
+        card="Absence verified",
     )
 
 
@@ -414,7 +418,7 @@ CASES.update(
                     (exchange("GET", f"{POOL_ROUTE}/{POOL_NAME}", 404),),
                     answer="The origin pool was already absent. No delete was sent.",
                     facts=(r"already absent|already gone|already deleted",),
-                    card="Already absent \u00b7 no delete sent",
+                    card="Already absent",
                 ),
             ),
             workspace=True,
@@ -432,7 +436,7 @@ CASES.update(
                     healthcheck_turns("example-old")[0].calls,
                     healthcheck_turns("example-old")[0].exchanges,
                     facts=healthcheck_turns("example-old")[0].facts,
-                    card="Created \u00b7 configuration verified",
+                    card="Settings verified",
                 ),
                 remove(
                     "Remove the check from example-old.",
@@ -463,7 +467,7 @@ CASES.update(
                         exchange("GET", HEALTH_TARGET, 200),
                     ),
                     facts=(r"verified",),
-                    card="Created \u00b7 configuration verified",
+                    card="Settings verified",
                 ),
                 remove("Clear the health check you just created."),
             ),
@@ -491,7 +495,7 @@ CASES.update(
                         exchange("GET", HEALTH_TARGET, 403),
                     ),
                     answer="The write was accepted. Verification was unavailable.",
-                    card="Write accepted \u00b7 verification unavailable",
+                    card="Accepted, unverified",
                     facts=(
                         r"accepted",
                         r"unverif|not verif|verification (?:was )?unavailable|could not verify",
@@ -550,7 +554,7 @@ CASES.update(
                         exchange("GET", HEALTH_TARGET, 200),
                     ),
                     facts=(r"verified",),
-                    card="Created \u00b7 configuration verified",
+                    card="Settings verified",
                 ),
                 Turn(
                     "Delete that disposable health check and check the result.",
@@ -561,7 +565,7 @@ CASES.update(
                     )
                     + (exchange("GET", HEALTH_TARGET, 200),) * 5,
                     facts=(r"still present|still exists|remains",),
-                    card="Write accepted \u00b7 readback mismatch",
+                    card="Readback mismatch",
                 ),
             ),
             workspace=True,

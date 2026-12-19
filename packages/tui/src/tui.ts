@@ -307,6 +307,11 @@ export interface OverlayHandle {
 	isHidden(): boolean;
 }
 
+export type InlineViewport = Component &
+	MouseRoutable & {
+		project(lines: string[], height: number): string[];
+	};
+
 interface RenderedComponent {
 	component: Component;
 	start: number;
@@ -352,9 +357,9 @@ export class Container implements Component {
 		for (const child of this.children) {
 			try {
 				const start = offset + lines.length;
-				lines.push(
-					...(tracked && child instanceof Container ? child.render(width, tracked, start) : child.render(width)),
-				);
+				const rendered =
+					tracked && child instanceof Container ? child.render(width, tracked, start) : child.render(width);
+				for (const line of rendered) lines.push(line);
 				if (tracked?.component === child) {
 					tracked.start = start;
 					tracked.end = offset + lines.length;
@@ -400,6 +405,8 @@ export class TUI extends Container {
 	#fullscreenActive = false;
 	#mouseTrackingActive = false;
 	#inlineMouseTarget?: RenderedComponent;
+	#inlineViewport?: { component: InlineViewport; canInteract: () => boolean };
+	#viewportProjected = false;
 	#fullscreenLines: string[] = [];
 	#fullscreenWidth = 0;
 	#fullscreenHeight = 0;
@@ -420,6 +427,10 @@ export class TUI extends Container {
 		if (showHardwareCursor !== undefined) {
 			this.#showHardwareCursor = showHardwareCursor;
 		}
+	}
+
+	setInlineViewport(component: InlineViewport, canInteract: () => boolean): void {
+		this.#inlineViewport = { component, canInteract };
 	}
 
 	get fullRedraws(): number {
@@ -877,20 +888,20 @@ export class TUI extends Container {
 		}
 
 		const focusedComponent = this.#focusedComponent;
-		const routeMouse = focusedComponent?.routeMouse;
 		if (
 			this.#mouseTrackingActive &&
-			focusedComponent &&
-			typeof routeMouse === "function" &&
 			routeSgrMouseInput(data, event => {
 				if (this.#fullscreenActive) {
-					routeMouse.call(focusedComponent, event, event.row, event.col);
+					focusedComponent?.routeMouse?.(event, event.row, event.col);
 					return true;
 				}
 				const target = this.#inlineMouseTarget;
 				const row = this.#viewportTopRow + event.row;
 				if (
-					target?.component === focusedComponent &&
+					target &&
+					!this.hasOverlay() &&
+					(target.component === focusedComponent ||
+						(target.component === this.#inlineViewport?.component && this.#inlineViewport.canInteract())) &&
 					this.#previousWidth === this.terminal.columns &&
 					this.#previousHeight === this.terminal.rows &&
 					event.row >= 0 &&
@@ -901,7 +912,7 @@ export class TUI extends Container {
 					row < target.end
 				) {
 					const localRow = row - target.start;
-					routeMouse.call(focusedComponent, { ...event, row: localRow }, localRow, event.col);
+					target.component.routeMouse?.({ ...event, row: localRow }, localRow, event.col);
 				}
 				return true;
 			})
@@ -1294,15 +1305,31 @@ export class TUI extends Container {
 			return targetScreenRow - currentScreenRow;
 		};
 
-		// Track the focused inline component in content coordinates so
-		// subsequent viewport scrolling can be accounted for at input time.
+		// Project the transcript using the rows left after rendering the composer and its widgets.
 		const focused = this.#focusedComponent;
-		const tracked =
-			!topOverlay && focused?.inlineMouseTracking && focused.routeMouse
-				? { component: focused, start: 0, end: 0 }
-				: undefined;
+		const viewport = this.#inlineViewport;
+		const mouseComponent = !topOverlay && focused?.inlineMouseTracking && focused.routeMouse ? focused : undefined;
+		const target = mouseComponent ?? viewport?.component;
+		const tracked = target ? { component: target, start: 0, end: 0 } : undefined;
 		let newLines = this.render(width, tracked);
-		this.#inlineMouseTarget = tracked && tracked.end > tracked.start ? tracked : undefined;
+		let projected = false;
+		if (viewport && tracked?.component === viewport.component && tracked.end > tracked.start) {
+			const after = newLines.length - tracked.end;
+			const available = Math.max(0, height - after - Math.min(tracked.start, Math.max(0, height - after - 1)));
+			const source = newLines.slice(tracked.start, tracked.end);
+			const visible = viewport.component.project(source, available);
+			if (visible !== source) {
+				projected = true;
+				newLines = newLines.slice(0, tracked.start).concat(visible, newLines.slice(tracked.end));
+				tracked.end = tracked.start + visible.length;
+			}
+		}
+		const projectionChanged = projected !== this.#viewportProjected;
+		this.#viewportProjected = projected;
+		this.#inlineMouseTarget =
+			!topOverlay && tracked && tracked.end > tracked.start && (mouseComponent || viewport?.canInteract())
+				? tracked
+				: undefined;
 		this.#setMouseTracking(this.#inlineMouseTarget !== undefined);
 		this.#updateViewportObservers(newLines, height);
 
@@ -1367,6 +1394,11 @@ export class TUI extends Container {
 		if (this.#previousLines.length === 0 && !widthChanged && !heightChanged) {
 			logRedraw("first render");
 			fullRender(false);
+			return;
+		}
+
+		if (projectionChanged && !widthChanged && !heightChanged) {
+			fullRender(true, true);
 			return;
 		}
 

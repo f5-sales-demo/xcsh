@@ -168,6 +168,20 @@ workspace changes, and mutation cards. Its separate teardown request confirms
 absence once each mutable case has finished. A case that deliberately leaves
 an object present must demonstrate the mismatch before fixture recovery.
 
+Export the XC API prompt catalog with `--xc-api-prompts`. Each case gives the
+expected request sequence, scope, card outcome, evidence to inspect on
+expansion, and teardown assertion. To bind a prompt to a controlled run:
+
+```sh
+python3 scripts/installed_agent_e2e.py --xc-api-prompts --case trace \
+  --bind ns=xc-fixture --bind request-id=observed-request-id \
+  --bind start=2026-12-19T12:00:00Z --bind end=2026-12-19T12:10:00Z
+```
+
+The catalog export only renders the prompt and expectations. The
+`healthcheck-lifecycle` conversation uses the catalog's create and delete cases
+and checks the request order and independent cleanup.
+
 For model interpretation, run the complete conversation matrix with
 `--backend live --credential-store "$HOME/.xcsh/agent/agent.db"` on Ubuntu.
 On the managed Mac, use Herdr with the exact verified executable and pass

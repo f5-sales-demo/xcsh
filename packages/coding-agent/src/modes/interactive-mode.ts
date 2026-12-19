@@ -3,6 +3,7 @@ import type { Agent, AgentMessage, ThinkingLevel } from "@f5-sales-demo/pi-agent
 import type { AssistantMessage, ImageContent, Message, UsageReport } from "@f5-sales-demo/pi-ai";
 import type { Component } from "@f5-sales-demo/pi-tui";
 import { Container, Loader, ProcessTerminal, Spacer, Text, TUI, visibleWidth } from "@f5-sales-demo/pi-tui";
+import { isKeyRelease } from "@f5-sales-demo/pi-tui/keys";
 import { hsvToRgb, logger, normalizePathForComparison, postmortem } from "@f5-sales-demo/pi-utils";
 import chalk from "chalk";
 import { KeybindingsManager } from "../config/keybindings";
@@ -38,7 +39,7 @@ import type { AssistantMessageComponent } from "./components/assistant-message";
 import type { BashExecutionComponent } from "./components/bash-execution";
 import type { ContextProfileList } from "./components/context-profile-list";
 import { CustomEditor } from "./components/custom-editor";
-import { DisposableContainer, type GutterBlock } from "./components/gutter-block";
+import type { GutterBlock } from "./components/gutter-block";
 import type { HookEditorComponent } from "./components/hook-editor";
 import type { HookInputComponent } from "./components/hook-input";
 import type { HookSelectorComponent } from "./components/hook-selector";
@@ -60,6 +61,7 @@ import {
 } from "./components/startup-context";
 import { StatusLineComponent } from "./components/status-line";
 import type { ToolExecutionHandle } from "./components/tool-execution";
+import { TranscriptViewport } from "./components/transcript-viewport";
 import { WelcomeComponent } from "./components/welcome";
 import { hasActiveLlmProvider } from "./components/welcome-checks";
 import { BtwController } from "./controllers/btw-controller";
@@ -119,7 +121,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	historyStorage?: HistoryStorage;
 
 	ui: TUI;
-	chatContainer: Container;
+	chatContainer: TranscriptViewport;
 	pendingMessagesContainer: Container;
 	statusContainer: Container;
 	todoContainer: Container;
@@ -240,7 +242,10 @@ export class InteractiveMode implements InteractiveModeContext {
 		applyHyperlinkSetting();
 		this.ui.setClearOnShrink(settings.get("clearOnShrink"));
 		setMermaidRenderCallback(() => this.ui.requestRender());
-		this.chatContainer = new DisposableContainer();
+		this.chatContainer = new TranscriptViewport(
+			() => this.session.sessionId,
+			() => this.keybindings.getKeys("app.tools.expand").join("/"),
+		);
 		this.pendingMessagesContainer = new Container();
 		this.statusContainer = new Container();
 		this.todoContainer = new Container();
@@ -399,6 +404,16 @@ export class InteractiveMode implements InteractiveModeContext {
 		}
 
 		this.ui.addChild(this.chatContainer);
+		this.ui.setInlineViewport(this.chatContainer, () => this.editor.focused && this.chatContainer.hasCards);
+		this.ui.addInputListener(data => {
+			if (!this.editor.focused || this.ui.hasOverlay() || isKeyRelease(data)) return;
+			const handled = this.keybindings.matches(data, "app.tools.expand")
+				? this.chatContainer.toggleFocused()
+				: this.chatContainer.navigate(data);
+			if (!handled) return;
+			this.ui.requestRender();
+			return { consume: true };
+		});
 		this.ui.addChild(this.pendingMessagesContainer);
 		this.ui.addChild(this.statusContainer);
 		this.ui.addChild(this.todoContainer);
