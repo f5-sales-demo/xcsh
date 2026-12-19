@@ -2639,7 +2639,12 @@ export function completeContextArguments(argumentPrefix: string): AutocompleteIt
 			...(completeSubcommands(CONTEXT_SUBCOMMANDS, prefix) ?? []),
 			...savedContextCompletions(prefix).map(item => ({ ...item, value: `activate ${item.value}` })),
 		];
-		return items.length ? items : null;
+		const name = prefix.toLowerCase();
+		return items.length
+			? ["activate", "create", "status"].includes(name)
+				? items.map(item => ({ ...item, unselectedEnter: "submit-typed" }))
+				: items
+			: null;
 	}
 	const name = prefix.slice(0, firstSpace).toLowerCase();
 	const tail = prefix.slice(firstSpace + 1).trimStart();
@@ -2655,5 +2660,11 @@ export function completeContextArguments(argumentPrefix: string): AutocompleteIt
 				items.push({ value: "-", label: "-", description: "Switch to the previous context" });
 		}
 	} else items = completeSubcommandArguments(sub, tail) ?? null;
-	return items?.length ? items.map(item => ({ ...item, value: `${name} ${item.value}` })) : null;
+	return items?.length
+		? items.map(item => ({
+				...item,
+				value: `${name} ${item.value}`,
+				...(name === "activate" ? { unselectedEnter: "submit-typed" } : {}),
+			}))
+		: null;
 }

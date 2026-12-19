@@ -29,11 +29,8 @@ if TYPE_CHECKING:
 MODEL_ID = "claude-sonnet-4-5"
 MODEL_LABEL = "Fixture Sonnet"
 GPT_LABEL = "GPT-6.2-Sol"
-PROFILE = "/context activate <selector>"
-WIZARD = "/context wizard"
+PROFILE = "Optional F5 XC setup · /context"
 DOWN = "\x1b[B"
-F5_RED = "\x1b[38;2;202;38;10m"
-TABLE_VERTICAL_BORDERS = 3
 WIDTHS = (36, 76, 120)
 STARTUP_CASES = (
     "startup-first-run",
@@ -347,7 +344,7 @@ class StartupJourney:
             self.capture(
                 "quiet-editor",
                 "editor-ready",
-                absent=("xcsh v", MODEL_LABEL, "Connect a model provider", WIZARD),
+                absent=("xcsh v", MODEL_LABEL, "Connect a model provider", PROFILE),
             )
             return
         if self.case == "startup-model-banner":
@@ -386,9 +383,9 @@ class StartupJourney:
             self.capture_ready(
                 "applied-restore",
                 ":demo-app",
-                absent=(PROFILE, WIZARD),
+                absent=(PROFILE,),
             )
-            self.list_profiles(expect_startup_table=False)
+            self.list_profiles(fixture)
             return
         elif env_case != self.case:
             diagnostics = {
@@ -400,68 +397,34 @@ class StartupJourney:
                 "offline": "XC offline",
                 "usable": "example-env",
             }
-            ready = env_case in ("offline", "usable")
-            self.capture_ready(
-                "environment",
-                diagnostics[env_case],
-                *(() if ready else (PROFILE,)),
-                absent=(PROFILE, "Default namespace") if ready else (),
-            )
-        elif self.case == "startup-read-errors":
-            warnings = (
-                ("invalid v4 profile",)
-                if fixture.shared_profiles
-                else ("project profile directory", "Could not read global profile")
-            )
-            self.capture_ready(
-                "read-errors",
-                "Inspect or choose a saved profile",
-                *warnings,
-            )
-            self.list_profiles()
-            return
+            self.capture_ready("environment", diagnostics[env_case], PROFILE)
         elif self.case == "startup-project" and fixture.shared_profiles:
-            self.capture_ready("project-files-ignored", WIZARD, absent=(PROFILE,))
+            self.capture_ready("project-files-ignored", PROFILE, absent=("API URL",))
         else:
-            self.capture_ready("profiles", PROFILE, "API URL")
-            self.list_profiles()
+            self.capture_ready(
+                "profiles",
+                PROFILE,
+                absent=("API URL", "/context activate <selector>", "Saved profiles"),
+            )
+            self.list_profiles(fixture)
             return
         self.terminal.send("/help")
         self.capture("next-editor-input", "/help")
 
-    def table(self) -> list[str]:
-        """Extract the two-column ASCII table, including wrapped cells and rules."""
-        return [
-            line.strip()
-            for line in self.terminal.screen.text().splitlines()
-            if re.fullmatch(r"\+(?:-+\+){2}", line.strip())
-            or line.strip().count("|") == TABLE_VERTICAL_BORDERS
-        ]
-
-    def list_profiles(self, expect_startup_table: bool = True) -> None:
-        """Prove table parity and type in the editor immediately after explicit list."""
-        before = self.table()
-        if expect_startup_table:
-            require(bool(before), "startup profile table missing")
+    def list_profiles(self, fixture: Fixture) -> None:
+        """Read profile summaries and type in the editor after the explicit list."""
         self.terminal.send("/context list\r/help")
-        self.capture("explicit-list-and-next-input", "/help", absent=(PROFILE,))
-        after = self.table()
-        require(
-            bool(after) and (not expect_startup_table or before == after),
-            "automatic and explicit profile tables differ",
-        )
-        require(
-            any("Connection" in row and "API URL" in row for row in after),
-            "saved connection table is missing its endpoint header",
-        )
-        if self.options.shared_profiles:
-            require(
-                not any("(Project)" in row or "(Global)" in row for row in after),
-                "shared profile table contains a storage badge",
-            )
-        require(
-            F5_RED + "+" in self.terminal.raw and F5_RED + "|" in self.terminal.raw,
-            "F5-red frame or rule missing",
+        warnings = (
+            ("invalid v4 profile",)
+            if fixture.shared_profiles
+            else ("project profile directory", "Could not read global profile")
+        ) if self.case == "startup-read-errors" else ()
+        self.capture(
+            "explicit-list-and-next-input",
+            "Saved profiles",
+            "/help",
+            *warnings,
+            absent=("API URL", *fixture.urls.values()),
         )
 
     def first_run(
@@ -475,7 +438,7 @@ class StartupJourney:
             "connect",
             "Connect a model provider",
             "/login",
-            absent=("Connect a provider", WIZARD),
+            absent=("Connect a provider", PROFILE),
         )
         self.terminal.send("/login\r")
         self.capture("login-picker", "Connect a provider")
@@ -490,7 +453,7 @@ class StartupJourney:
         self.capture("model-picker-cancelled", "Provider connected", "Browse models")
         self.terminal.send("\x1b")
         self.capture(
-            "keyless-model-needed", "Choose a model", "/model", absent=(WIZARD,)
+            "keyless-model-needed", "Choose a model", "/model", absent=(PROFILE,)
         )
         self.terminal.send("/model\r")
         self.capture("model-picker-reopened", "claude-sonnet-4-5")
@@ -503,20 +466,20 @@ class StartupJourney:
         self.terminal.wait(
             lambda: (
                 review in self.text()
-                or (self.model_banner(MODEL_ID) is not None and WIZARD in self.text())
+                or (self.model_banner(MODEL_ID) is not None and PROFILE in self.text())
             ),
             "model-scope-applied",
         )
         if review in self.text():
             self.capture("model-review", review)
             self.terminal.send(DOWN + "\r")
-        self.capture_ready("model-active", WIZARD, model=MODEL_ID)
+        self.capture_ready("model-active", PROFILE, model=MODEL_ID)
         self.terminal.send("/context create\r")
         self.capture("wizard-url", "Operating tenant API URL")
         self.terminal.send(fixture.urls["context-a"] + "\r")
         self.capture("wizard-token", "API token")
         self.terminal.send(fixture.state.tokens["context-a"] + "\r")
-        self.capture("wizard-applied", "127:default", absent=(WIZARD,))
+        self.capture("wizard-applied", "127:default", absent=(PROFILE,))
         connections = [
             json.loads(file.read_text())
             for file in (profile / "xdg-config/xcsh/contexts").glob("*.json")
@@ -543,7 +506,7 @@ class StartupJourney:
             "restart",
             "127:default",
             model=MODEL_ID,
-            absent=(WIZARD, PROFILE),
+            absent=(PROFILE,),
         )
 
     def vllm_review(self, fixture: Fixture) -> None:
@@ -575,6 +538,6 @@ class StartupJourney:
         self.terminal.send("\r")
         self.capture("retry-connected", "Provider connected", "Browse models")
         self.terminal.send("\x1b")
-        self.capture("retry-exited", "Choose a model", "/model", absent=(WIZARD,))
+        self.capture("retry-exited", "Choose a model", "/model", absent=(PROFILE,))
         self.terminal.send("/help")
         self.capture("next-editor-input", "/help")

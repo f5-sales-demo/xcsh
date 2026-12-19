@@ -1258,7 +1258,6 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	// UI helpers
 	showContextProfileList(list: ContextProfileList): void {
-		this.#startupGuidance?.showProfileListInTranscript();
 		this.chatContainer.addChild(new Spacer(1));
 		this.chatContainer.addChild(list);
 		this.ui.requestRender();
