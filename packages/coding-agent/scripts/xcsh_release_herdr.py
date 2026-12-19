@@ -224,7 +224,7 @@ def launch(
     model: str,
     fixture: FixtureServer | None,
     *,
-    options: LaunchOptions = LaunchOptions(),
+    options: LaunchOptions,
 ) -> None:
     """Use a clean profile and a deliberate model route."""
     agent_dir = root / "agent"
