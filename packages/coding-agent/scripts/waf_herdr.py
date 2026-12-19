@@ -10,8 +10,9 @@ import os
 import shlex
 import tempfile
 import threading
+from contextlib import contextmanager
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 from urllib.parse import urlsplit
 
 from ai_assistant_herdr import (
@@ -23,6 +24,9 @@ from ai_assistant_herdr import (
     visible_text,
     wait_for,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 MATRIX = Path(__file__).resolve().parents[1] / "test/fixtures/waf-intents.json"
 NAMESPACE = "example-lab"
@@ -274,6 +278,8 @@ def check_case(
     pane: str, root: Path, server: WafServer, prompt: str, expected: dict
 ) -> None:
     """Bind the natural-language turn and verify its independent read constraints."""
+    with server.lock:
+        server.cdn_application = "fixture-cdn"
     if expected.get("previous"):
         if expected.get("query") in {"2.4.49", "2.4.50"}:
             seed = f"Compare WAF coverage on {APP} for the Apache HTTP Server 2.4.49 and 2.4.50 path-traversal CVEs."
@@ -350,6 +356,49 @@ def start_fixture(pane: str, executable: Path, root: Path, fixture: WafServer) -
     herdr("pane", "run", pane, shlex.join(command))
 
 
+@contextmanager
+def fixture_pane(
+    executable: Path, root: Path, server: WafServer, ready: str
+) -> Iterator[tuple[str, Path]]:
+    """Provide an isolated pane and journal for a single prompt sequence."""
+    with tempfile.TemporaryDirectory(prefix="case-", dir=root) as directory:
+        case_root = Path(directory)
+        pane = json.loads(
+            herdr(
+                "pane",
+                "split",
+                "--current",
+                "--direction",
+                "right",
+                "--ratio",
+                "0.24",
+                "--cwd",
+                directory,
+                "--no-focus",
+                "--env",
+                f"ZDOTDIR={root}",
+            )
+        )["result"]["pane"]["pane_id"]
+        try:
+            wait_for(
+                lambda: pane_shows(pane, ready),
+                20,
+                "fixture shell did not become ready",
+            )
+            start_fixture(pane, executable, case_root, server)
+            wait_for(
+                lambda: any(
+                    pane_shows(pane, marker)
+                    for marker in ("Choose a model", "Connect a model provider", "idle")
+                ),
+                20,
+                "xcsh did not reach the editor",
+            )
+            yield pane, case_root
+        finally:
+            herdr("pane", "close", pane)
+
+
 def main() -> int:
     """Run every WAF intent and custom policy combination against the selected artifact."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -370,77 +419,46 @@ def main() -> int:
         with WafServer(root) as fixture:
             worker = threading.Thread(target=fixture.serve_forever, daemon=True)
             worker.start()
-            pane = json.loads(
-                herdr(
-                    "pane",
-                    "split",
-                    "--current",
-                    "--direction",
-                    "right",
-                    "--ratio",
-                    "0.24",
-                    "--cwd",
-                    directory,
-                    "--no-focus",
-                    "--env",
-                    f"ZDOTDIR={root}",
-                )
-            )["result"]["pane"]["pane_id"]
             try:
-                wait_for(
-                    lambda: pane_shows(pane, ready),
-                    20,
-                    "fixture shell did not become ready",
-                )
-                start_fixture(pane, executable, root, fixture)
-                wait_for(
-                    lambda: any(
-                        pane_shows(pane, marker)
-                        for marker in (
-                            "Choose a model",
-                            "Connect a model provider",
-                            "idle",
-                        )
-                    ),
-                    20,
-                    "xcsh did not reach the editor",
-                )
-                case_root = root
                 for index, (prompt, expected) in enumerate(cases, 1):
-                    if expected is None or (
-                        args.prompt == "reported"
-                        and prompt.lower() != cases[3][0].lower()
-                    ):
+                    if expected is None or (args.prompt == "reported" and index != 4):
                         continue
-                    check_case(pane, case_root, fixture, prompt, expected)
+                    with fixture_pane(executable, root, fixture, ready) as (
+                        pane,
+                        case_root,
+                    ):
+                        check_case(pane, case_root, fixture, prompt, expected)
                     print(f"PASS intent {index}", flush=True)
                 if args.prompt == "all":
-                    for index, actions in enumerate(
-                        itertools.product(ACTIONS, repeat=3), 1
+                    with fixture_pane(executable, root, fixture, ready) as (
+                        pane,
+                        case_root,
                     ):
-                        with fixture.lock:
-                            fixture.actions = actions
-                            fixture.policy = f"fixture-policy-{index}"
-                            fixture.mode = "monitoring" if index % 2 else "blocking"
-                        report = reply(
-                            pane,
-                            case_root,
-                            f"What firewall is attached on {APP}?",
-                            {"operation": "policy", "application": APP},
-                            required=(fixture.policy, fixture.mode.title()),
-                        )
-                        settings = report["coverage"]["rows"][0]["routes"][0][
-                            "settings"
-                        ]
-                        if settings["actions"] != dict(
-                            zip(TIERS, actions, strict=True)
+                        for index, actions in enumerate(
+                            itertools.product(ACTIONS, repeat=3), 1
                         ):
-                            raise AssertionError(
-                                "accuracy actions did not match fixture"
+                            with fixture.lock:
+                                fixture.actions = actions
+                                fixture.policy = f"fixture-policy-{index}"
+                                fixture.mode = "monitoring" if index % 2 else "blocking"
+                            report = reply(
+                                pane,
+                                case_root,
+                                f"What firewall is attached on {APP}?",
+                                {"operation": "policy", "application": APP},
+                                required=(fixture.policy, fixture.mode.title()),
                             )
-                        print(f"PASS custom policy {index}", flush=True)
+                            settings = report["coverage"]["rows"][0]["routes"][0][
+                                "settings"
+                            ]
+                            if settings["actions"] != dict(
+                                zip(TIERS, actions, strict=True)
+                            ):
+                                raise AssertionError(
+                                    "accuracy actions did not match fixture"
+                                )
+                            print(f"PASS custom policy {index}", flush=True)
             finally:
-                herdr("pane", "close", pane)
                 fixture.shutdown()
                 worker.join(timeout=5)
     return 0
