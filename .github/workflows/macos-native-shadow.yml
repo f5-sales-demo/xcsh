@@ -20,34 +20,34 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        sample: ['1-1', '1-2']
+        slot: ['1', '2']
     uses: f5-sales-demo/xcsh/.github/workflows/native-build.yml@4088592c3efe86b72ef81a2a92772ca92327b28b
     permissions:
       actions: read # The pinned native workflow supports current-run documentation lookup.
       contents: read
     with:
-      runner_label: xcsh-imac-arm64
+      runner_label: ${{ format('xcsh-imac-arm64-slot-{0}', matrix.slot) }}
       platform: darwin
       arch: arm64
       sandbox_check: true
-      shadow_sample: ${{ matrix.sample }}
+      shadow_sample: ${{ format('1-{0}', matrix.slot) }}
 
   second-pair:
     needs: [toolchains, first-pair]
     strategy:
       fail-fast: false
       matrix:
-        sample: ['2-1', '2-2']
+        slot: ['1', '2']
     uses: f5-sales-demo/xcsh/.github/workflows/native-build.yml@4088592c3efe86b72ef81a2a92772ca92327b28b
     permissions:
       actions: read # The pinned native workflow supports current-run documentation lookup.
       contents: read
     with:
-      runner_label: xcsh-imac-arm64
+      runner_label: ${{ format('xcsh-imac-arm64-slot-{0}', matrix.slot) }}
       platform: darwin
       arch: arm64
       sandbox_check: true
-      shadow_sample: ${{ matrix.sample }}
+      shadow_sample: ${{ format('2-{0}', matrix.slot) }}
 
   compare:
     name: Compare both pairs of verified native builds
