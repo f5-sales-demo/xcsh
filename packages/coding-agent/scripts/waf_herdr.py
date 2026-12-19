@@ -7,6 +7,7 @@ import argparse
 import itertools
 import json
 import os
+import re
 import shlex
 import tempfile
 import threading
@@ -204,7 +205,7 @@ def includes(actual: dict, expected: dict) -> bool:
 
 def rendered(pane: str) -> str:
     """Read rendered scrollback so a tall WAF card can be verified as a unit."""
-    return herdr(
+    raw = herdr(
         "pane",
         "read",
         pane,
@@ -216,6 +217,7 @@ def rendered(pane: str) -> str:
         "text",
         "--raw",
     )
+    return re.sub(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]", "", raw)
 
 
 def reply(
@@ -225,6 +227,7 @@ def reply(
     expected: dict,
     *,
     required: tuple[str, ...] = (),
+    display: tuple[str, ...] = (),
 ) -> dict:
     """Require one new assessment and a matching visible card."""
     old_entries = reports(root)
@@ -266,9 +269,8 @@ def reply(
         ):
             return False
         visible = visible_text(card.replace("│", " "))
-        return visible_text(report["summary"]) in visible and all(
-            value in visible for value in required
-        )
+        displayed = display or (visible_text(report["summary"]), *required)
+        return all(value in visible for value in displayed)
 
     wait_for(matches_rendered, 10, "matching WAF card is absent or clipped")
     return report
@@ -294,6 +296,7 @@ def check_case(
         )
         read_start = len(server.reads)
     facts: tuple[str, ...] = ()
+    display: tuple[str, ...] = ()
     if (
         expected.get("applicationRequired")
         and not expected.get("application")
@@ -306,9 +309,16 @@ def check_case(
         facts = (server.policy, server.mode.title())
     elif expected.get("evidence"):
         facts = ("Blocking verified", SIGNATURE)
+        display = ("Exact security event observed", "Actual action: block", SIGNATURE)
     elif expected.get("observed"):
-        facts = ("exact F5 request UUID",)
-    report = reply(pane, root, prompt, expected, required=facts)
+        facts = (
+            "exact F5 request UUID",
+            "UTC start and end",
+            "matching security event",
+        )
+    report = reply(pane, root, prompt, expected, required=facts, display=display)
+    if expected.get("evidence") and report["evidence"]["event"]["action"] != "block":
+        raise AssertionError("the exact event reported an unexpected action")
     with server.lock:
         fresh_reads = server.reads[read_start:]
     no_tenant_reads = expected.get("publicOnly") or (
