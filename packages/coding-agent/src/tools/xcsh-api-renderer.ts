@@ -228,6 +228,36 @@ export const xcshApiToolRenderer = {
 			.filter((line): line is string => line !== undefined)
 			.map(line => displayApiText(line, 400));
 
+		if (details?.traffic) {
+			const { traffic } = details;
+			const limit = expanded ? 100 : 12;
+			const coverage = traffic.sources.every(source => source.coverage === "complete") ? "success" : "warning";
+			const sections: Section[] = [
+				{ lines: [...scopeLines, `HTTP load balancer ${displayApiText(traffic.loadBalancer)}`] },
+			];
+			for (const source of traffic.sources) {
+				const lines = [
+					`${source.window.start} to ${source.window.end}`,
+					`Coverage: ${source.coverage} · Matching: ${source.matching ?? "unavailable"}`,
+					...source.buckets.slice(0, limit).map(row => `${displayApiText(row.key)}: ${row.count}`),
+				];
+				if (source.buckets.length > limit) lines.push(`… ${source.buckets.length - limit} more buckets`);
+				if (source.coverage === "complete" && !source.buckets.length) lines.push("No buckets returned.");
+				if (source.coverage === "unavailable")
+					lines.push(source.status ? `HTTP ${source.status}` : "No HTTP response");
+				if (expanded) {
+					lines.push(`POST ${source.path}`, traffic.filter);
+					if (source.requestId) lines.push(`Request ID: ${source.requestId}`);
+				}
+				sections.push({ label: source.label, lines });
+			}
+			const header = renderStatusLine(
+				{ title: TOOL_TITLE, titleColor: "contentAccent", description: "LB traffic" },
+				theme,
+			);
+			return resultComponent(header, sections, coverage, theme);
+		}
+
 		if (details?.trace) {
 			const { trace } = details;
 			const sections: Section[] = [
