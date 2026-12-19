@@ -228,6 +228,86 @@ export const xcshApiToolRenderer = {
 			.filter((line): line is string => line !== undefined)
 			.map(line => displayApiText(line, 400));
 
+		if (details?.traffic) {
+			const { traffic } = details;
+			const limit = expanded ? 100 : 12;
+			const coverage = traffic.sources.every(source => source.coverage === "complete") ? "success" : "warning";
+			const sections: Section[] = [
+				{ lines: [...scopeLines, `HTTP load balancer ${displayApiText(traffic.loadBalancer)}`] },
+			];
+			for (const source of traffic.sources) {
+				const lines = [
+					`${source.window.start} to ${source.window.end}`,
+					`Coverage: ${source.coverage} · Matching: ${source.matching ?? "unavailable"}`,
+					...source.buckets.slice(0, limit).map(row => `${displayApiText(row.key)}: ${row.count}`),
+				];
+				if (source.buckets.length > limit) lines.push(`… ${source.buckets.length - limit} more buckets`);
+				if (source.coverage === "complete" && !source.buckets.length) lines.push("No buckets returned.");
+				if (source.coverage === "unavailable")
+					lines.push(source.status ? `HTTP ${source.status}` : "No HTTP response");
+				if (expanded) {
+					lines.push(`POST ${source.path}`, traffic.filter);
+					if (source.requestId) lines.push(`Request ID: ${source.requestId}`);
+				}
+				sections.push({ label: source.label, lines });
+			}
+			const header = renderStatusLine(
+				{ title: TOOL_TITLE, titleColor: "contentAccent", description: "LB traffic" },
+				theme,
+			);
+			return resultComponent(header, sections, coverage, theme);
+		}
+
+		if (details?.trace) {
+			const { trace } = details;
+			const sections: Section[] = [
+				{
+					lines: [...scopeLines, `Request ${trace.requestId}`, `${trace.startTime} to ${trace.endTime}`],
+				},
+			];
+			for (const source of trace.sources) {
+				const lines = [`Coverage: ${source.coverage} · Exact records: ${source.records.length}`];
+				for (const record of source.records) {
+					lines.push(
+						[
+							record.time,
+							record.httpStatus ? `HTTP ${record.httpStatus}` : undefined,
+							record.action ? `Action: ${record.action}` : undefined,
+							record.eventType,
+						]
+							.filter(Boolean)
+							.join(" · ") || "Disposition unavailable",
+					);
+				}
+				if (!source.records.length && source.coverage === "complete") lines.push("No exact match.");
+				if (source.coverage === "unavailable")
+					lines.push(source.httpStatus ? `HTTP ${source.httpStatus}` : "No HTTP response");
+				if (expanded) {
+					lines.push(`POST ${source.path}`);
+					if (source.readId) lines.push(`Read ID: ${source.readId}`);
+				}
+				sections.push({ label: source.label, lines });
+			}
+			if (trace.configuration.length || trace.configurationNote) {
+				const lines = trace.configuration.flatMap(ref => [
+					`${ref.kind} ${ref.namespace}/${ref.name} · ${ref.verified ? "verified" : "unavailable"}`,
+					`Retrieved ${ref.retrievedAt}`,
+					...(expanded && ref.readId ? [`GET ${ref.path}`, `Read ID: ${ref.readId}`] : []),
+				]);
+				if (trace.configurationNote) lines.push(trace.configurationNote);
+				sections.push({ label: "Current configuration", lines });
+			}
+			const header = renderStatusLine(
+				{ title: TOOL_TITLE, titleColor: "contentAccent", description: "Request trace" },
+				theme,
+			);
+			const incomplete =
+				trace.sources.some(source => source.coverage !== "complete") ||
+				trace.configuration.some(ref => !ref.verified) ||
+				!!trace.configurationNote;
+			return resultComponent(header, sections, incomplete ? "warning" : "success", theme);
+		}
+
 		if (details?.audit) {
 			const { audit } = details;
 			const lines = [

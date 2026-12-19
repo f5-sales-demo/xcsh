@@ -36,6 +36,142 @@ describe("XcshApiTool", () => {
 		expect(tool.label).toBe("API");
 	});
 
+	it.each([false, true])("reads bounded traffic with the exact LB filter (split=%s)", async split => {
+		process.env.XCSH_API_URL = "https://fixture.example.test";
+		process.env.XCSH_API_TOKEN = "fixture-token";
+		const trafficFetch = async (url: string | URL | Request, init?: RequestInit) => {
+			const route = new URL(String(url)).pathname;
+			if (route === "/api/config/namespaces/demo/http_loadbalancers/shop") {
+				return Response.json({ metadata: { name: "shop", namespace: "demo" } });
+			}
+			if (route.endsWith("/app_security/events/aggregation")) return new Response(null, { status: 403 });
+			if (!route.endsWith("/access_logs/aggregation")) throw new Error("Unexpected path");
+			const request = JSON.parse(String(init?.body));
+			const buckets = request.start_time.endsWith("12:00:00Z") ? [] : [{ key: "200", count: 3 }];
+			return Response.json({
+				total_hits: buckets.length ? "3" : "0",
+				aggs: { breakdown: { field_aggregation: { buckets } } },
+			});
+		};
+		const fetcher = spyOn(globalThis, "fetch").mockImplementation(
+			Object.assign(trafficFetch, { preconnect: () => {} }),
+		);
+		try {
+			const result = await new XcshApiTool(mockSession()).execute("traffic", {
+				method: "POST",
+				traffic: {
+					namespace: "demo",
+					loadBalancer: "shop",
+					startTime: "2026-12-18T00:00:00Z",
+					endTime: "2026-12-19T00:00:00Z",
+					...(split && { splitTime: "2026-12-18T12:00:00Z" }),
+				},
+			});
+			expect(result.details?.traffic?.sources).toMatchObject([
+				{ status: 200, coverage: "complete", matching: 3, buckets: [{ key: "200", count: 3 }] },
+				split
+					? { status: 200, coverage: "complete", matching: 0, buckets: [] }
+					: { status: 403, coverage: "unavailable", buckets: [] },
+			]);
+			const reads = fetcher.mock.calls.filter(([, init]) => init?.method === "POST");
+			expect(reads).toHaveLength(2);
+			const [first, second] = reads.map(([, init]) => JSON.parse(String(init?.body)));
+			expect(first.query).toBe('{vh_name="ves-io-http-loadbalancer-shop"}');
+			expect(second.query).toBe(first.query);
+			if (split) {
+				expect(first.end_time).toBe("2026-12-18T11:59:59.999999999Z");
+				expect(second.start_time).toBe("2026-12-18T12:00:00Z");
+			}
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
+	it("rejects an invalid traffic window before sending a request", async () => {
+		const fetcher = spyOn(globalThis, "fetch");
+		try {
+			const result = await new XcshApiTool(mockSession()).execute("traffic", {
+				method: "POST",
+				traffic: {
+					namespace: "demo",
+					loadBalancer: "shop",
+					startTime: "2026-12-19T00:00:00Z",
+					endTime: "2026-12-18T00:00:00Z",
+				},
+			});
+			expect(result.isError).toBe(true);
+			expect(fetcher).not.toHaveBeenCalled();
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
+	it.each(["both", "access-only", "denied", "absent"] as const)(
+		"joins exact request evidence with coverage (%s)",
+		async scenario => {
+			process.env.XCSH_API_URL = "https://fixture.example.test";
+			process.env.XCSH_API_TOKEN = "fixture-token";
+			const request = { req_id: "abc-123", namespace: "demo", vh_name: "ves-io-http-loadbalancer-shop" };
+			const traceFetch = async (url: string | URL | Request, init?: RequestInit) => {
+				const path = new URL(String(url)).pathname;
+				if (init?.method === "POST") {
+					const body = JSON.parse(String(init.body));
+					expect(body.query).toBe('{req_id="abc-123"}');
+					expect(body.limit).toBe(5);
+					if (path.endsWith("/access_logs")) {
+						const logs = scenario === "absent" ? [] : [JSON.stringify({ ...request, rsp_code: "403" })];
+						return Response.json({ total_hits: String(logs.length), logs });
+					}
+					if (scenario === "denied") return new Response(null, { status: 403 });
+					const events = scenario === "both" ? [{ ...request, action: "block" }] : [];
+					return Response.json({ total_hits: String(events.length), events });
+				}
+				if (path.endsWith("/http_loadbalancers/shop"))
+					return Response.json({
+						metadata: { namespace: "demo", name: "shop" },
+						spec: {
+							app_firewall: { namespace: "shared", name: "shop-waf" },
+							active_service_policies: { policies: [{ namespace: "demo", name: "shop-policy" }] },
+						},
+					});
+				if (path.endsWith("/service_policys/shop-policy"))
+					return Response.json({ metadata: { namespace: "demo", name: "shop-policy" } });
+				if (path.endsWith("/app_firewalls/shop-waf"))
+					return Response.json({ metadata: { namespace: "shared", name: "shop-waf" } });
+				throw new Error("Unexpected trace request");
+			};
+			const fetcher = spyOn(globalThis, "fetch").mockImplementation(
+				Object.assign(traceFetch, { preconnect: () => {} }),
+			);
+			try {
+				const result = await new XcshApiTool(mockSession()).execute("trace", {
+					method: "POST",
+					trace: {
+						namespace: "demo",
+						requestId: "abc-123",
+						startTime: "2026-12-18T00:00:00Z",
+						endTime: "2026-12-19T00:00:00Z",
+					},
+				});
+				const trace = result.details?.trace;
+				expect(trace?.sources[0].records).toHaveLength(scenario === "absent" ? 0 : 1);
+				expect(trace?.sources[1].coverage).toBe(scenario === "denied" ? "unavailable" : "complete");
+				expect(trace?.sources[1].records).toHaveLength(scenario === "both" ? 1 : 0);
+				if (scenario === "both") expect(trace?.sources[1].records[0].action).toBe("block");
+				if (scenario === "absent") expect(trace?.configuration).toEqual([]);
+				else {
+					expect(trace?.configuration).toMatchObject([
+						{ name: "shop", verified: true, retrievedAt: expect.any(String) },
+						{ name: "shop-waf", verified: true, retrievedAt: expect.any(String) },
+						{ name: "shop-policy", verified: true, retrievedAt: expect.any(String) },
+					]);
+				}
+			} finally {
+				fetcher.mockRestore();
+			}
+		},
+	);
+
 	it.each([false, true])("scans scoped change history and reports coverage (capped=%s)", async capped => {
 		process.env.XCSH_API_URL = "https://fixture.example.test";
 		process.env.XCSH_API_TOKEN = "fixture-token";

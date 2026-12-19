@@ -34,6 +34,13 @@ describe("Zig and macOS dependency priming", () => {
 		expect(workflow.on.push.branches).toEqual(["main"]);
 		expect(workflow.on.push.paths).toContain(".github/actions/setup-zig/**");
 		expect(workflow.on.push.paths).toContain("scripts/ci-download-zig-archive.sh");
+		expect(workflow.on.push.paths).toEqual(
+			expect.arrayContaining([
+				"package.json",
+				".github/workflows/resolve-toolchains.yml",
+				"scripts/resolve_toolchains.py",
+			]),
+		);
 		expect(workflow.on.schedule).toEqual([{ cron: "17 3 * * *" }]);
 		expect(workflow.on).toHaveProperty("workflow_dispatch");
 		expect(workflow.permissions).toEqual({ contents: "read" });
