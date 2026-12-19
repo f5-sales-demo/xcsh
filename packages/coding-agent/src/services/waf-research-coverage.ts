@@ -1,6 +1,6 @@
 import { type CoverageReport, prepareApplicationAssessment } from "./waf-coverage";
 import type { Candidate } from "./waf-research";
-import type { CoverageScope, ReadApi, Signature } from "./waf-signatures";
+import type { CoverageScope, ReadApi, Signature, WafRequestScope } from "./waf-signatures";
 
 export interface ScopedCoverage extends CoverageReport {
 	scope?: {
@@ -52,8 +52,20 @@ export async function addResearchCoverage(
 	signal?: AbortSignal,
 	scope?: CoverageScope,
 	assessmentTime?: number,
+	request?: WafRequestScope,
+	requireUnique?: boolean,
 ) {
-	const assess = await prepareApplicationAssessment(ns, read, signal, version, scope, application, assessmentTime);
+	const assess = await prepareApplicationAssessment(
+		ns,
+		read,
+		signal,
+		version,
+		scope,
+		application,
+		assessmentTime,
+		request,
+		requireUnique,
+	);
 	const warnings = new Set<string>();
 	const assessed = new Map<string, ScopedCoverage>();
 	const evaluate = async (signatures: Signature[]) => {
