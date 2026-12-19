@@ -55,7 +55,7 @@ const schema = Type.Object(
 	{
 		clientTelemetry: Type.Optional(
 			Type.Boolean({
-				description: "Assess XC visitor group telemetry without probing.",
+				description: "Check visitor TLS group telemetry.",
 			}),
 		),
 		inventory: Type.Optional(
@@ -76,15 +76,11 @@ const schema = Type.Object(
 		endpoint: Type.Optional(
 			Type.String({
 				maxLength: 2048,
-				description: "Selected HTTPS listener URL or DNS name.",
+				description: "HTTPS listener authority.",
 			}),
 		),
-		loadBalancer: Type.Optional(
-			Type.String({ maxLength: 253, description: "XC HTTP load balancer name in the active context." }),
-		),
-		namespace: Type.Optional(
-			Type.String({ maxLength: 253, description: "XC namespace, defaulting to the active namespace." }),
-		),
+		loadBalancer: Type.Optional(Type.String({ maxLength: 253, description: "XC HTTP load balancer name." })),
+		namespace: Type.Optional(Type.String({ maxLength: 253, description: "XC namespace (defaults to active)." })),
 		verifyListener: Type.Optional(
 			Type.Boolean({
 				description: "Probe configured public HTTPS hostnames.",
@@ -93,26 +89,24 @@ const schema = Type.Object(
 		listenerContinuation: Type.Optional(Type.Union([Type.Literal("continue"), Type.Literal("remaining")])),
 		mtls: Type.Optional(
 			Type.Boolean({
-				description: "Highlight anonymous-client behavior for mTLS questions.",
+				description: "Show anonymous-client behavior.",
 			}),
 		),
-		originEndpoint: Type.Optional(
-			Type.String({ maxLength: 2048, description: "Explicit HTTPS URL for a direct origin probe." }),
-		),
+		originEndpoint: Type.Optional(Type.String({ maxLength: 2048, description: "Explicit HTTPS origin URL." })),
 		routePath: Type.Optional(
 			Type.String({
 				maxLength: 256,
-				description: "User-selected GET path for matching the XC origin pool.",
+				description: "User-selected HTTPS GET path.",
 			}),
 		),
 		verifyUpstream: Type.Optional(
 			Type.Boolean({
-				description: "Send an authenticated HTTPS GET for an expressly requested XC route probe.",
+				description: "Probe the selected XC route.",
 			}),
 		),
 		headers: Type.Optional(
 			Type.Boolean({
-				description: "Run requested HSTS or HTTP redirect checks.",
+				description: "Check HSTS and HTTP redirects.",
 			}),
 		),
 	},
@@ -611,7 +605,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 	readonly name = TLS_AUDIT_NAME;
 	readonly label = TLS_AUDIT_TITLE;
 	readonly description =
-		"Read XC TLS policy and observe listener PQC, trust, HTTPS and mTLS within the user's scope. Clarify ambiguous targets. Distinguish direct origin and correlated upstream evidence.";
+		"Audit XC TLS policy, PQC, trust and HTTPS within user scope. Clarify ambiguity. Distinguish direct and correlated origin evidence.";
 	readonly parameters = schema;
 	readonly presentation = tlsAuditPresentation;
 
