@@ -42,7 +42,7 @@ Use `--startup-matrix` with the deterministic backend to exercise the interactiv
 startup banner at 36, 76, and 120 columns. The matrix opens `/login`, reviews a
 synthetic provider and model, applies a wizard profile, and relaunches the same
 profile. It also checks resume, quiet startup, environment credential diagnostics,
-and automatic versus explicit profile tables. Use `--startup-case` and `--columns`
+the optional F5 XC shortcut, and explicit profile summaries. Use `--startup-case` and `--columns`
 to select a diagnostic subset. Startup receipts include synthetic viewports and
 the exact executable fingerprint. Raw streams and fixtures remain private.
 

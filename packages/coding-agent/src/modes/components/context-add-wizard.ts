@@ -191,7 +191,7 @@ export class ContextAddWizard extends Container {
 		return selectorFrame(
 			width,
 			rows,
-			this.#initial ? "Edit connection" : "Create connection",
+			this.#initial ? "Edit profile" : "Create profile",
 			this.#scope,
 			[],
 			visibleBody,
@@ -222,7 +222,7 @@ export class ContextAddWizard extends Container {
 				this.#renderValidatingStep();
 				break;
 			case "saving":
-				if (this.#saving) this.#contentContainer.addChild(new Text("Saving connection…", 0, 0));
+				if (this.#saving) this.#contentContainer.addChild(new Text("Saving profile…", 0, 0));
 				break;
 		}
 	}

@@ -17,9 +17,9 @@ import {
 	ContextService,
 	contextProfileScope,
 	contextScope,
-	contextSelectionCommands,
 	profileDirectoryWarnings,
 } from "../../services/xcsh-context";
+import { type DelegatedTenant, isDelegatedTenant } from "../../services/xcsh-delegated-access";
 import { isSensitiveEnvKey } from "../../services/xcsh-env";
 import { SessionManager } from "../../session/session-manager";
 import { ContextAddWizard, validationFailureMessage } from "../components/context-add-wizard";
@@ -30,9 +30,11 @@ import {
 	type ContextPickerChoice,
 	contextActionsKey,
 } from "../components/context-picker";
+import { contextProfileRows } from "../components/context-profile-display";
 import { runReviewedAction } from "../components/reviewed-action-dialog";
 import { ReportDetailsComponent } from "../components/selector-frame";
 import type { InteractiveModeContext } from "../types";
+import { reviewClipboardAction } from "../utils/clipboard-action";
 import { activeTenantScope, TenantSelectionController } from "./tenant-selection-controller";
 
 function digest(value: unknown): string {
@@ -85,20 +87,7 @@ export class ContextCommandController {
 		const service = await ContextService.getOrInit();
 		if (!service.getStatus().activeContextName) {
 			const listing = service.inspectChoices();
-			if (listing.choices.length || listing.unreadable) {
-				if (returnToDashboard || listing.unreadable || listing.choices.some(choice => choice.error))
-					return this.#picker();
-				this.#ctx.showStatus(
-					[
-						"Choose a saved profile",
-						...contextSelectionCommands(listing).map(({ value }) => `  /context activate ${value}`),
-						"",
-						"Create an XC tenant authentication profile",
-						"  /context wizard",
-					].join("\n"),
-				);
-				return;
-			}
+			if (listing.choices.length || listing.unreadable) return this.#picker();
 		}
 		if (returnToDashboard) await this.#handleWizard();
 		else void this.#handleWizard();
@@ -197,15 +186,21 @@ export class ContextCommandController {
 		const service = await ContextService.getOrInit();
 		const listing = service.inspectChoices();
 		for (const message of profileDirectoryWarnings(listing)) this.#ctx.showStatus(message);
-		const choices = contextSelectionCommands(listing);
-		if (!choices.length) return undefined;
+		const scope = activeTenantScope(service);
+		const choices = contextProfileRows(
+			listing.choices,
+			service.activeTarget,
+			scope.kind === "managed" ? scope.tenantId : undefined,
+		);
+		const available = choices.filter(choice => choice.available);
+		for (const row of choices.filter(choice => !choice.available))
+			this.#ctx.showStatus([row.summary, ...row.details].join(" · "));
+		if (!available.length) return undefined;
 		const index = await this.#menu(
 			"Choose a profile",
-			choices.map(
-				({ scope, context, needsId, idPrefix }) => `${scope} · ${context.apiUrl}${needsId ? ` · ${idPrefix}` : ""}`,
-			),
+			available.map(row => row.summary),
 		);
-		return index === undefined ? undefined : choices[index]?.target;
+		return index === undefined ? undefined : available[index]?.choice.target;
 	}
 	async #picker(): Promise<void> {
 		if (this.#pickerActive) return;
@@ -283,7 +278,11 @@ export class ContextCommandController {
 					continue;
 				}
 				if (result.action === "actions") {
-					await this.#actions(result.target);
+					try {
+						await this.#actions(result.target, result.origin, result.scope);
+					} catch (error) {
+						this.#ctx.showError(error instanceof Error ? error.message : String(error));
+					}
 					if (this.#draftActivated) return;
 				}
 			}
@@ -370,28 +369,45 @@ export class ContextCommandController {
 			this.#ctx.showError(error instanceof Error ? error.message : "Selection failed");
 		}
 	}
-	async #actions(target: ContextTarget): Promise<void> {
+	async #actions(target: ContextTarget, origin?: string, scope?: XcTenantScope): Promise<void> {
 		const service = await ContextService.getOrInit();
-		const label = `${contextProfileScope(service.resolveTarget(target))} · ${target.name}`;
-		const index = await this.#menu(label, ["Details", "Validate", "Edit", "Delete", "Environment"]);
+		const listing = service.inspectChoices();
+		const rows = contextProfileRows(listing.choices, null);
+		const label = rows.find(row => row.choice.target.name === target.name)?.label ?? "Profile";
+		const managed = isDelegatedTenant(scope) ? scope : undefined;
+		const index = await this.#menu(managed ? `${label} → ${managed.routeName}` : label, [
+			"Details",
+			"Validate",
+			"Edit profile",
+			"Delete profile",
+			"Environment",
+		]);
 		if (index === undefined) return;
 		if (index === 0 || index === 1) {
-			const result = await executeContextOperation(service, { action: index === 0 ? "show" : "validate", target });
-			await this.#ctx.showHookCustom<void>(
-				(ui, _theme, _keys, done) =>
-					new ReportDetailsComponent(
-						index === 0 ? "Profile details" : "Connection result",
-						label,
-						JSON.stringify(result, null, 2),
-						() => done(),
-						() => ui.terminal.rows,
-					),
-			);
-		} else if (index === 2) await this.#edit(target);
-		else await this.#guided(["", "", "", "delete", "env"][index], [], target);
+			const context = service.resolveTarget(target);
+			if (context.apiUrl !== origin || (managed && !context.delegatedAccess))
+				throw new ContextError("The profile changed. Reopen /context and select it again.");
+			return this.#profileReport(index === 0 ? "show" : "validate", target, managed);
+		}
+		if (index === 2) return this.#edit(target);
+		await this.#guided(index === 3 ? "delete" : "env", [], target);
+	}
+
+	async #profileReport(args: "show" | "validate", target: ContextTarget, managed?: DelegatedTenant): Promise<void> {
+		const { handleContextCommand } = await import("../../services/xcsh-context-command");
+		await this.#runReportCommand({ name: "context", args, text: `/context ${args}` }, (command, ctx) =>
+			handleContextCommand(command, ctx, this.#launchProject(), target, managed),
+		);
 	}
 	async #manage(): Promise<void> {
-		const labels = ["Create context", "Edit", "Delete", "Environment", "Import bundle", "Export bundle"];
+		const labels = [
+			"Create profile",
+			"Edit profile",
+			"Delete profile",
+			"Environment",
+			"Import bundle",
+			"Export bundle",
+		];
 		const index = await this.#menu("Manage profiles", labels);
 		if (index === 0) return this.#handleWizard();
 		if (index === 1) return this.#edit();
@@ -514,13 +530,12 @@ export class ContextCommandController {
 		const target = selected ?? (await this.#chooseTarget());
 		if (!target) return;
 		if (sub === "validate") {
-			const result = await executeContextOperation(service, { action: "validate", target });
-			this.#ctx.showStatus(JSON.stringify(result, null, 2));
-			return;
+			return this.#profileReport("validate", target);
 		}
 		if (sub === "delete") {
 			const active = service.activeTarget;
-			if (active?.name === target.name) throw new ContextError("Cannot delete the active context. Switch first.");
+			if (active?.name === target.name)
+				throw new ContextError("Cannot delete the active profile. Switch profiles first.");
 			return this.#reviewOperation({ action: "delete", target, confirm: true });
 		}
 		const action =
@@ -538,7 +553,7 @@ export class ContextCommandController {
 		const key = await this.#input("Environment variable", "Non-reserved environment key");
 		if (!key) return;
 		if (action === 1) return this.#reviewOperation({ action: "env", target, unset: [key] });
-		const value = await this.#input(`Value for ${key}`, "Saved on the selected context", "", isSensitiveEnvKey(key));
+		const value = await this.#input(`Value for ${key}`, "Saved on the selected profile", "", isSensitiveEnvKey(key));
 		if (value === undefined) return;
 		return this.#reviewOperation({ action: "env", target, env: { [key]: value } });
 	}
@@ -553,9 +568,12 @@ export class ContextCommandController {
 		let applyAfterEdit = false;
 		let savedDraft: string | undefined;
 		let savedRaw: string | undefined;
+		const label =
+			contextProfileRows(service.inspectChoices().choices, null).find(row => row.choice.target.name === target.name)
+				?.label ?? contextProfileScope(context);
 		await this.#openDraft(
 			context,
-			`${contextProfileScope(context)} · ${target.name}`,
+			label,
 			async (draft, activate) => {
 				if (savedDraft && savedDraft !== digest(draft)) throw new Error("Draft changed after saving. Reopen Edit.");
 				if (!savedDraft) {
@@ -591,6 +609,7 @@ export class ContextCommandController {
 		handleContextCommand: (
 			command: { name: string; args: string; text: string },
 			ctx: {
+				showProfileReport(message: string, selector?: string): void;
 				showStatus(message: string, options?: { dim?: boolean }): void;
 				showError(message: string): void;
 				editor: { setText(text: string): void };
@@ -601,7 +620,12 @@ export class ContextCommandController {
 		) => Promise<void>,
 	): Promise<void> {
 		let report: string | undefined;
+		let selector: string | undefined;
 		await handleContextCommand(command, {
+			showProfileReport: (message, exactSelector) => {
+				report = message;
+				selector = exactSelector;
+			},
 			showStatus: message => {
 				report = message;
 			},
@@ -618,16 +642,33 @@ export class ContextCommandController {
 			.map(line => line.replace(/^│\s?/, "").replace(/\s*│$/, ""))
 			.join("\n");
 		const action = command.args.trim() || "list";
-		await this.#ctx.showHookCustom<void>(
+		const title = { show: "Profile details", status: "F5 XC status", validate: "Profile validation" }[
+			action.split(/\s+/, 1)[0].toLowerCase() as "show" | "status" | "validate"
+		];
+		const copy = await this.#ctx.showHookCustom<boolean>(
 			(ui, _theme, _keys, done) =>
 				new ReportDetailsComponent(
-					"Saved contexts",
-					`/context ${action}`,
+					title ?? "Saved profiles",
+					title ? "" : `/context ${action}`,
 					report!,
-					() => done(),
+					() => done(false),
 					() => ui.terminal.rows,
+					undefined,
+					selector ? () => done(true) : undefined,
 				),
 		);
+		if (copy && selector) {
+			const exactSelector = selector;
+			await reviewClipboardAction(this.#ctx, {
+				title: "profile selector copy",
+				identity: `profile-selector:${exactSelector}`,
+				label: "Profile selector",
+				success: "Copied profile selector.",
+				reopen: "Reopen the profile report to try again.",
+				current: () => true,
+				resolveText: () => exactSelector,
+			});
+		}
 	}
 
 	async #openDraft(
@@ -669,7 +710,7 @@ export class ContextCommandController {
 		let saved: string | undefined;
 		let savedDraft: string | undefined;
 		let applySaved: ContextTarget | undefined;
-		const existing = await this.#openDraft(undefined, "Saved profile", async (context, shouldActivate) => {
+		const existing = await this.#openDraft(undefined, "", async (context, shouldActivate) => {
 			if (!saved) await saveVerifiedConnection(service, { name: context.name }, context, null);
 			if (savedDraft && savedDraft !== digest(context))
 				throw new Error("Draft changed after saving. Reopen Edit to review the saved context.");

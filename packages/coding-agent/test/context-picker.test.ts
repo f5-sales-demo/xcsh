@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it } from "bun:test";
-import { getKeybindings, setKeybindings } from "@f5-sales-demo/pi-tui";
+import { CURSOR_MARKER, getKeybindings, setKeybindings } from "@f5-sales-demo/pi-tui";
 import { KeybindingsManager } from "../src/config/keybindings";
 import { ContextPicker, type ContextPickerChoice } from "../src/modes/components/context-picker";
 import { getThemeByName, setThemeInstance, theme } from "../src/modes/theme/theme";
@@ -33,9 +33,10 @@ describe("context picker", () => {
 		});
 		const frame = Bun.stripANSI(picker.render(100).join("\n"));
 		expect(frame).not.toContain("synthetic-private");
-		expect(frame.match(/https:\/\/beta\.example\.test/g)).toHaveLength(1);
+		expect(frame).not.toContain("https://");
+		expect(frame).toContain("beta · beta.example.test · Active");
+		expect(frame).not.toContain("Profile details");
 		expect(frame).not.toContain("namespace beta");
-		expect(frame).toMatch(/beta +Active/);
 		expect(frame).not.toMatch(/Project|Global/);
 		picker.handleInput("\r");
 		expect(result).toEqual(resultFor(beta, "activate"));
@@ -56,11 +57,9 @@ describe("context picker", () => {
 			scope.tenantId,
 		);
 		const frame = Bun.stripANSI(picker.render(100).join("\n"));
-		expect(frame).toMatch(/managed · alpha +Active/);
-		expect(frame).not.toMatch(/│ +alpha +Active/);
-		expect(frame).toContain("https://alpha.example.test/managed_tenant/managed");
-		expect(frame).toContain("Operating connection: alpha");
-		expect(frame).toContain("Route: managed");
+		expect(frame).toContain("alpha → managed · alpha.example.test · Active");
+		expect(frame.match(/→ managed/g)).toHaveLength(1);
+		expect(frame).not.toContain("https://");
 		expect(frame).toContain("Tenant ID: immutable-id");
 		picker.handleInput("\r");
 		expect(result).toEqual({ ...resultFor(choice, "activate"), scope });
@@ -74,8 +73,8 @@ describe("context picker", () => {
 		const before = picker.state;
 		picker.setSuggestedTarget(beta.target);
 		const output = Bun.stripANSI(picker.render(120).join("\n"));
-		expect(output).toMatch(/beta +Earlier session/);
-		expect(output).not.toMatch(/alpha +Earlier session/);
+		expect(output).toMatch(/beta · beta.example.test · Earlier session/);
+		expect(output).not.toMatch(/alpha · alpha.example.test · Earlier session/);
 		expect(picker.state).toEqual(before);
 		picker.handleInput("\r");
 		expect(result).toEqual(resultFor(alpha, "activate"));
@@ -185,10 +184,7 @@ it.each(["xcsh-dark", "xcsh-light"])(
 				for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(width);
 				const frame = Bun.stripANSI(lines.join("\n"));
 				expect(frame.replaceAll("\n", "")).not.toMatch(/\p{Cc}/u);
-				expect(frame.includes("Saved profiles") && frame.includes("Profile details")).toBe(true);
-				expect(lines.some(line => line.includes("Saved profiles") && line.includes("Profile details"))).toBe(
-					width >= 80,
-				);
+				expect(frame).toContain("Saved profiles");
 				expect(frame).toContain(`${theme.nav.cursor} profile-30`);
 				for (const text of ["Search", "Commands", "Create profile", "Manage profiles", "Clear search"]) {
 					expect(frame).toContain(text);
@@ -259,38 +255,32 @@ it("traverses the last profile and first command with Up/Down without confusing 
 	expect(result).toEqual({ action: "create" });
 });
 
-it("pages long managed details and resets paging only when the previewed profile changes", () => {
-	const scope = {
-		kind: "managed",
-		routeName: `long-${"r".repeat(180)}-route-end`,
-		tenantId: "last-tenant-id",
-	} as const;
-	const managed = { ...alpha, scope };
-	const picker = new ContextPicker(
-		[managed, beta],
+it("keeps the focused search caret through resize and reopening an action", () => {
+	let result: unknown;
+	const picker = new ContextPicker(choices, null, () => {});
+	picker.focused = true;
+	picker.handleInput("bta");
+	picker.handleInput("\x1b[D");
+	picker.handleInput("\x1b[D");
+	expect(picker.render(36).join("\n")).toContain(`b${CURSOR_MARKER}\x1b[7mt\x1b[27ma`);
+	expect(picker.render(120).join("\n")).toContain(`b${CURSOR_MARKER}\x1b[7mt\x1b[27ma`);
+	const reopened = new ContextPicker(
+		choices,
 		null,
-		() => {},
-		() => 20,
+		value => {
+			result = value;
+		},
+		undefined,
+		picker.state,
 	);
-	const first = plainFrame(picker, 36);
-	expect(first).toContain("API URL");
-	expect(first).not.toContain("last-tenant-id");
-	let frame = first;
-	for (let i = 0; i < 12 && !frame.includes("last-tenant-id"); i++) {
-		picker.handleInput("\x0e");
-		frame = plainFrame(picker, 36);
-	}
-	expect(frame).toContain("last-tenant-id");
-	picker.handleInput("\t");
-	expect(plainFrame(picker, 36)).toContain("last-tenant-id");
-	picker.handleInput("\t");
-	picker.handleInput("\x1b[B");
-	expect(plainFrame(picker, 36)).toContain("https://beta.example.test");
-	picker.handleInput("\x1b[A");
-	expect(plainFrame(picker, 36)).toBe(first);
+	reopened.focused = true;
+	reopened.handleInput("e");
+	expect(plainFrame(reopened, 36)).toContain("Search: beta");
+	reopened.handleInput("\r");
+	expect(result).toEqual(resultFor(beta, "activate"));
 });
 
-it("previews short IDs and expiry while excluding credential fields and unsafe URL components", () => {
+it("labels the collision and previews expiry while excluding credential fields and unsafe URL components", () => {
 	const duplicate: ContextPickerChoice = {
 		target: { name: "30000000-0000-4000-8000-000000000001" },
 		context: {
@@ -314,9 +304,10 @@ it("previews short IDs and expiry while excluding credential fields and unsafe U
 	};
 	const picker = new ContextPicker([alpha, duplicate, unsafe, invalid], duplicate.target, () => {});
 	const frame = plainFrame(picker, 120);
-	expect(frame).toContain("Profile ID: 30000000");
+	expect(frame).toContain("alpha · 30000000");
 	expect(frame).toContain("Credential expiry: 2030-01-01");
-	expect(frame).toContain("https://alpha.other.test");
+	expect(frame).toContain("alpha.other.test");
+	expect(frame).not.toContain("https://");
 	expect(frame).toContain("Duplicate credentials");
 	for (const marker of [
 		"synthetic-private",
@@ -334,7 +325,7 @@ it("previews short IDs and expiry while excluding credential fields and unsafe U
 		expect(frame).not.toContain(marker);
 	}
 	picker.handleInput("\x1b[B");
-	expect(plainFrame(picker, 120)).toContain("API URL: Unavailable");
+	expect(plainFrame(picker, 120)).toContain("Unavailable");
 	picker.handleInput("password-private");
 	expect(plainFrame(picker, 120)).toContain("No matches");
 });
@@ -351,12 +342,27 @@ it("distinguishes duplicate tenant labels and clears search before closing", () 
 		() => 26,
 	);
 	const narrow = plainFrame(picker, 40);
-	expect(narrow).toContain("10000000");
-	expect(narrow).toContain("10000001");
+	expect(narrow).toContain("alpha · 10000000");
+	expect(narrow).toContain("alpha · 10000001");
 	picker.handleInput("10000001");
 	picker.handleInput("\x1b");
 	expect(picker.state.search).toBe("");
 	expect(closes).toBe(0);
 	picker.handleInput("\x1b");
 	expect(closes).toBe(1);
+});
+
+it("shows staging without exposing its URL and preserves a custom port", () => {
+	const staging = { ...alpha, context: { ...alpha.context, apiUrl: "https://alpha.staging.volterra.us" } };
+	const custom = { ...beta, context: { ...beta.context, apiUrl: "https://beta.example.test:8443" } };
+	const picker = new ContextPicker(
+		[staging, custom],
+		null,
+		() => {},
+		() => 20,
+	);
+	const frame = plainFrame(picker, 36);
+	expect(frame).toContain("alpha · Staging");
+	expect(frame).toContain("beta · beta.example.test:8443");
+	expect(frame).not.toContain("https://");
 });
