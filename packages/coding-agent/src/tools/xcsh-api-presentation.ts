@@ -1,4 +1,4 @@
-import type { XcshTelemetryKind } from "../services/xcsh-api-paths";
+import type { XcshQueryKind } from "../services/xcsh-api-paths";
 
 type Fields = Record<string, unknown>;
 
@@ -293,8 +293,36 @@ function latestSample(samples: unknown[]): Fields | undefined {
 	return latest;
 }
 
-export function summarizeXcshTelemetry(kind: XcshTelemetryKind, body: Fields, expanded: boolean): ApiSection[] {
+export function xcshQueryCollectionCoverage(kind: XcshQueryKind, body: Fields): string[] | undefined {
+	if (kind !== "graph" && kind !== "billing-summary" && kind !== "billing-details" && kind !== "app-inventory") return;
+
+	const graph = apiFields(body.data);
+	const collections =
+		kind === "graph"
+			? { Nodes: graph?.nodes, Edges: graph?.edges }
+			: kind === "billing-summary"
+				? { "Usage summary items": body.usage_summary_items }
+				: kind === "billing-details"
+					? { "Usage series": body.usage_data }
+					: {
+							"HTTP load balancers": apiFields(body.http_loadbalancers)?.httplb_results,
+							"TCP load balancers": apiFields(body.tcp_loadbalancers)?.tcplb_results,
+							"UDP load balancers": apiFields(body.udp_loadbalancers)?.udplb_results,
+							"CDN load balancers": apiFields(body.cdn_loadbalancers)?.cdnlb_results,
+						};
+	const lines = Object.entries(collections).map(([label, items]) =>
+		Array.isArray(items) ? `${label} returned: ${items.length}` : `${label}: coverage unavailable`,
+	);
+	if (hasContinuation(body)) lines.push("Continuation available");
+	return lines;
+}
+
+export function summarizeXcshQuery(kind: XcshQueryKind, body: Fields, expanded: boolean): ApiSection[] {
 	const limit = expanded ? 24 : 6;
+	const coverage = xcshQueryCollectionCoverage(kind, body);
+	if (kind === "graph" || kind === "billing-summary" || kind === "billing-details" || kind === "app-inventory") {
+		return [{ label: "Coverage", lines: coverage ?? [] }];
+	}
 	if (kind === "metrics") return [summarizeMetrics(body, limit)];
 	if (kind === "dns") return [summarizeDnsHealth(body, limit)];
 	if (kind === "aggregation") return [summarizeAggregation(body, limit)];
@@ -442,6 +470,7 @@ export function apiRequestEvidence(url: string | undefined, payload: unknown): s
 		request.filter = recognized.length ? recognized.join(", ") : "Applied";
 	}
 	if (fields?.label_filter) request.label_filter = "Applied";
+	if (Array.isArray(fields?.filters)) request.filters = `${fields.filters.length} applied`;
 	if (fields?.aggs) request.aggregations = Object.keys(apiFields(fields.aggs) ?? {});
 	if (
 		(fields && hasContinuation(fields)) ||
