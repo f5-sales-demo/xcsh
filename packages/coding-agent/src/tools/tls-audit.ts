@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { AgentTool, AgentToolResult, PluginView } from "@f5-sales-demo/pi-agent-core";
 import { formatDiff, ResourceClient } from "@f5-sales-demo/pi-resource-management";
 import { SingleAttemptTransport } from "@f5-sales-demo/xcsh-f5-core";
@@ -5,8 +6,11 @@ import { type Static, Type } from "@sinclair/typebox";
 import { captureXcshToolExecution } from "../services/context-execution";
 import {
 	auditEndpoint,
+	type ConfigurationAudit,
 	classifyLive,
 	classifyPqc,
+	type LiveAudit,
+	maxTlsAuditTargets,
 	parseAuditEndpoint,
 	readAuditConfiguration,
 	resourceName,
@@ -28,11 +32,14 @@ import {
 	inventoryContextQuestion,
 	inventoryScopeQuestion,
 	inventoryTlsIntent,
+	namedTlsContinuation,
 	otherTlsAuthority,
+	preparedTlsAuditArguments,
 	previousTlsInventory,
 	priorTlsTarget,
 	requestsTlsGroupTelemetry,
 	resumesTlsListenerSelection,
+	routePathFromQuestion,
 	tlsConfigurationOnly,
 	tlsListenerSelectionQuestion,
 	tlsRouteIntent,
@@ -81,10 +88,10 @@ const schema = Type.Object(
 		),
 		verifyListener: Type.Optional(
 			Type.Boolean({
-				description:
-					"Probe the sole configured HTTPS hostname when a live check is requested and endpoint is omitted.",
+				description: "Check eligible configured public HTTPS hostnames when the user requests verification.",
 			}),
 		),
+		listenerContinuation: Type.Optional(Type.Union([Type.Literal("continue"), Type.Literal("remaining")])),
 		mtls: Type.Optional(
 			Type.Boolean({
 				description: "Highlight anonymous-client behavior for mTLS questions.",
@@ -286,6 +293,37 @@ function auditResourceClient(
 	});
 }
 
+function listenerConfigurationKey(configuration: ConfigurationAudit): string {
+	return createHash("sha256")
+		.update(JSON.stringify([configuration.target, configuration.probeEndpoints, configuration.listener]))
+		.digest("hex");
+}
+
+async function probeNamedListeners(
+	targets: readonly string[],
+	headers: boolean,
+	signal?: AbortSignal,
+	path?: string,
+): Promise<LiveAudit[]> {
+	const live: LiveAudit[] = [];
+	for (let start = 0; start < targets.length; start += 3) {
+		signal?.throwIfAborted();
+		const deadline = AbortSignal.timeout(35_000);
+		const active = signal ? AbortSignal.any([signal, deadline]) : deadline;
+		live.push(
+			...(await Promise.all(
+				targets.slice(start, start + 3).map(target =>
+					auditEndpoint(parseAuditEndpoint(target), "Client to listener", headers, active, signal, {
+						publicHttps: true,
+						request: path ? { path, id: crypto.randomUUID() } : undefined,
+					}),
+				),
+			)),
+		);
+	}
+	return live;
+}
+
 function presentTlsSummary(
 	report: TlsAuditReport,
 	summary: ReturnType<typeof summarizeTlsAudit>,
@@ -304,13 +342,13 @@ function presentTlsSummary(
 		if (live.gaps.length) sections.push({ kind: "list", title: "Coverage gaps", items: live.gaps });
 		sections.push(...findingsSection(live.findings));
 	};
-	if (listener) addLive(listener);
 	if (config) {
 		const values = { ...config.values };
 		if (report.configurationScope) {
 			const status = report.configurationRequests?.[0]?.status;
 			values.Scope = formatXcshRequestScope(report.configurationScope);
-			values["Load balancer read"] = status ? `HTTP ${status}` : "No HTTP response";
+			if (report.configurationRequests)
+				values["Load balancer read"] = status ? `HTTP ${status}` : "No HTTP response";
 		}
 		sections.push(fields(values, config.title, titleStyle));
 		const route = report.configuration?.route;
@@ -332,7 +370,16 @@ function presentTlsSummary(
 		if (config.gaps.length) sections.push({ kind: "list", title: "Coverage gaps", items: config.gaps });
 		sections.push(...findingsSection(config.findings));
 	}
+	for (const result of summary.listeners) addLive(result, summary.listeners.length > 1);
 	if (origin) addLive(origin, !!listener);
+	if (report.listenerBatch)
+		sections.push(
+			fields({
+				"Remaining HTTPS hostnames":
+					report.listenerBatch.remaining.map(target => parseAuditEndpoint(target).authority).join(", ") || "None",
+			}),
+		);
+	if (report.compliance) sections.push(fields({ Compliance: report.compliance }));
 	if (upstream) {
 		const values: Record<string, string> = {
 			Verification: upstream.coverage === "observed" ? "Correlated origin event" : "Unverified",
@@ -410,7 +457,7 @@ export function tlsAuditView(report: TlsAuditReport, expanded: boolean, width = 
 		}
 		for (const live of report.live) {
 			const title = live.scope === "Client to listener" ? "Listener probes" : "Direct origin probes";
-			sections.push(fields({ Coverage: live.coverage }, title));
+			sections.push(fields({ Endpoint: live.target, Coverage: live.coverage }, title));
 			for (const address of live.addresses) {
 				sections.push(
 					fields({ SNI: address.sni ?? "IP literal · absent", OpenSSL: address.client }, address.address),
@@ -539,7 +586,7 @@ export const tlsAuditPresentation = {
 			values["Load balancer"] = resourceName(args.namespace)
 				? `${args.namespace}/${args.loadBalancer}`
 				: args.loadBalancer;
-		if (args.verifyListener && !args.endpoint) values["Listener check"] = "Use a single configured HTTPS hostname";
+		if (args.verifyListener && !args.endpoint) values["Listener check"] = "Configured public HTTPS hostnames";
 		return { sections: [fields(values)] };
 	},
 	result(result: AgentToolResult<TlsAuditReport>, options: { expanded: boolean; width?: number }): PluginView {
@@ -594,9 +641,10 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 			};
 		}
 		const branch = question ? (this.session.getSessionManager?.().getBranch() ?? []) : [];
-		const priorInventory = question ? previousTlsInventory(branch, question) : undefined;
+		const continuation = question ? namedTlsContinuation(question, branch) : undefined;
+		const priorInventory = question && !continuation ? previousTlsInventory(branch, question) : undefined;
 		const inventory = question ? inventoryTlsIntent(question, !!priorInventory) : args.inventory;
-		if (inventory)
+		if (inventory && !continuation)
 			return this.#executeInventory(
 				inventory,
 				execution,
@@ -605,6 +653,29 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 				signal,
 			);
 		const configurationOnly = !!question && tlsConfigurationOnly(question);
+		const continuedConfiguration = continuation?.prior.configuration;
+		const [continuedNamespace, continuedName] = continuedConfiguration?.target.split("/") ?? [];
+		if (continuation) {
+			const current = xcshRequestScope(execution, []);
+			if (
+				continuation.changed ||
+				continuedNamespace !== environment.XCSH_NAMESPACE ||
+				current.tenant !== continuation.prior.configurationScope?.tenant
+			)
+				return this.#clarification("Which load balancer should I verify in the current XC context?");
+			const prior = continuation.prior;
+			if (continuation.intent === "remaining" || !prior.listenerBatch?.remaining.length)
+				return this.#finish({
+					schemaVersion: 1,
+					live: [],
+					findings: [],
+					references: [],
+					configuration: continuedConfiguration,
+					configurationScope: prior.configurationScope,
+					listenerBatch: { ...prior.listenerBatch!, targets: [] },
+				});
+			args = {};
+		}
 		const previousTarget = question ? priorTlsTarget(question, branch) : {};
 		const route = question
 			? tlsRouteIntent(question, branch)
@@ -618,10 +689,13 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 		const endpointValue =
 			explicit && (correction || explicit !== args.loadBalancer) && !originValue
 				? `https://${explicit}`
-				: args.endpoint?.trim() || (previousTarget.endpoint && `https://${previousTarget.endpoint.authority}`);
+				: args.endpoint?.trim() ||
+					(!args.loadBalancer && previousTarget.endpoint && `https://${previousTarget.endpoint.authority}`);
 		const requestedLoadBalancer = correction
 			? undefined
-			: args.loadBalancer?.trim() || (!explicit && !endpointValue ? previousTarget.loadBalancer : undefined);
+			: continuedName ||
+				args.loadBalancer?.trim() ||
+				(!explicit && !endpointValue ? previousTarget.loadBalancer : undefined);
 		const suppliedEndpoint = endpointValue ? parseAuditEndpoint(endpointValue) : undefined;
 		if (originValue && !/^https:\/\//i.test(originValue)) throw new Error("Supply an explicit HTTPS origin URL.");
 		const originFromListener =
@@ -642,19 +716,30 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 			resumesTlsListenerSelection(question, branch, endpoint, requestedLoadBalancer);
 		const loadBalancer = selectedListener ? undefined : requestedLoadBalancer;
 		const requestedNamespace = loadBalancer
-			? args.namespace?.trim() ||
+			? continuedNamespace ||
+				args.namespace?.trim() ||
 				(loadBalancer === previousTarget.loadBalancer ? previousTarget.namespace : undefined)
 			: undefined;
 		const verifyListener =
-			!configurationOnly && !route && !selectedListener && !originFromListener && args.verifyListener;
+			!configurationOnly &&
+			!route?.verify &&
+			!selectedListener &&
+			!originFromListener &&
+			(!!continuation ||
+				(question ? preparedTlsAuditArguments(question, branch).verifyListener === true : args.verifyListener));
 		const report: TlsAuditReport = {
 			schemaVersion: 1,
 			live: [],
 			findings: [],
 			references,
 			checks: { headers: args.headers, mtls: args.mtls },
+			...(question &&
+				/\bcomplian(?:ce|t)\b/i.test(question) && {
+					compliance:
+						"Compliance remains undetermined. A compliance verdict requires a named standard and evidence for its applicable controls.",
+				}),
 		};
-		if (question) {
+		if (question && !continuation) {
 			report.clarification = clarifyTlsAuditTarget(question, branch, {
 				endpoint,
 				origin,
@@ -703,15 +788,30 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 		};
 		const [lives, configuration] = await Promise.all([Promise.all(liveTasks), configTask()]);
 		if (verifyListener && !endpoint) {
-			if (configuration?.configuredEndpoint) {
+			if (configuration?.probeEndpoints?.length) {
+				const configurationKey = listenerConfigurationKey(configuration);
+				const priorBatch = continuation?.prior.listenerBatch;
+				if (priorBatch && priorBatch.configurationKey !== configurationKey)
+					return this.#finish({
+						...report,
+						configuration,
+						clarification: "The listener configuration changed. Should I audit the current load balancer again?",
+					});
+				const pending = priorBatch?.remaining ?? configuration.probeEndpoints;
+				report.listenerBatch = {
+					targets: pending.slice(0, maxTlsAuditTargets),
+					remaining: pending.slice(maxTlsAuditTargets),
+					configurationKey,
+				};
+				const path = priorBatch?.path ?? (question ? routePathFromQuestion(question) : args.routePath);
+				if (path && validAuditRoutePath(path)) report.listenerBatch.path = path;
 				lives.unshift(
-					await auditEndpoint(
-						parseAuditEndpoint(configuration.configuredEndpoint),
-						"Client to listener",
-						!!args.headers,
-						active,
+					...(await probeNamedListeners(
+						report.listenerBatch.targets,
+						args.headers === true,
 						signal,
-					),
+						report.listenerBatch.path,
+					)),
 				);
 			} else if (
 				configuration &&
@@ -796,6 +896,15 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 		};
 	}
 
+	#finish(report: TlsAuditReport): AgentToolResult<TlsAuditReport> {
+		return {
+			content: [
+				{ type: "text", text: [auditSummaryText(report), report.clarification].filter(Boolean).join("\n\n") },
+			],
+			details: report,
+		};
+	}
+
 	#clarification(question: string): AgentToolResult<TlsAuditReport> {
 		return {
 			content: [{ type: "text", text: question }],
@@ -833,6 +942,10 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 				(prior.scope.tenant && prior.scope.tenant !== report.configurationScope.tenant))
 		)
 			return this.#clarification(inventoryContextQuestion);
+		if ((intent === "verify-all" || intent === "verify-public" || intent === "continue") && prior?.incomplete)
+			return this.#clarification(
+				"The previous inventory was incomplete. Should I refresh the inventory before live verification?",
+			);
 		if (intent === "remaining" || (intent === "continue" && !prior?.batch?.remaining.length)) {
 			report.inventory = prior?.inventory ?? unavailableInventory(namespace, "No previous live verification batch.");
 			report.inventoryBatch = prior?.batch && { ...prior.batch, targets: [] };

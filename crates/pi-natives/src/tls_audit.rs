@@ -58,6 +58,7 @@ pub struct TlsAuditAddressOptions {
 	pub host: String,
 	pub port: u16,
 	pub headers: bool,
+	pub verify_https: Option<bool>,
 	pub trust_pem: String,
 	pub request: Option<TlsAuditRequest>,
 }
@@ -605,7 +606,7 @@ fn check_headers(
 	"observed".clone_into(&mut result.status);
 	result.https_status = Some(status);
 	result.hsts = hsts;
-	if target.address.port() == 443 && request.is_none() {
+	if target.address.port() == 443 && request.is_none() && target.check_redirect {
 		let deadline = target.deadline.min(Instant::now() + HANDSHAKE_LIMIT);
 		let address = SocketAddr::new(target.address.ip(), 80);
 		TimedSocket::connect(address, target.cancel, deadline)
@@ -649,6 +650,7 @@ struct Target<'a> {
 	deadline: Instant,
 	anchors: &'a [X509],
 	request: Option<&'a TlsAuditRequest>,
+	check_redirect: bool,
 }
 
 fn probe(
@@ -781,6 +783,7 @@ pub fn tls_audit_address(
 		}
 		let anchors = X509::stack_from_pem(options.trust_pem.as_bytes())
 			.map_err(|_| Error::from_reason("Unable to load TLS trust bundle"))?;
+		let verify_https = options.verify_https.unwrap_or(false);
 		let target = Target {
 			address: SocketAddr::new(ip, options.port),
 			host: &options.host,
@@ -792,7 +795,8 @@ pub fn tls_audit_address(
 			cancel: &cancel,
 			deadline: Instant::now() + ADDRESS_LIMIT,
 			anchors: &anchors,
-			request: None,
+			request: options.request.as_ref(),
+			check_redirect: options.headers,
 		};
 		let mut report = TlsAddressAudit {
 			address: options.address,
@@ -807,14 +811,9 @@ pub fn tls_audit_address(
 			headers: None,
 			request: None,
 		};
-		if let Some(request) = &options.request {
-			let request_target = Target { request: Some(request), ..target };
-			let (row, certificate, result) = probe(
-				&request_target,
-				Offer { name: "Authenticated HTTPS request", ..MODERN },
-				true,
-				true,
-			);
+		if options.request.is_some() && !verify_https {
+			let (row, certificate, result) =
+				probe(&target, Offer { name: "Authenticated HTTPS request", ..MODERN }, true, true);
 			report.handshakes.push(row);
 			report.certificate = certificate;
 			report.request = result;
@@ -830,12 +829,16 @@ pub fn tls_audit_address(
 				report.certificate = certificate;
 			}
 		}
-		if options.headers {
+		if options.headers || verify_https {
 			cancel.heartbeat()?;
 			let (row, _, headers) =
 				probe(&target, Offer { name: "Authenticated HTTPS headers", ..MODERN }, true, true);
 			report.handshakes.push(row);
-			report.headers = headers;
+			if target.request.is_some() {
+				report.request = headers;
+			} else {
+				report.headers = headers;
+			}
 		}
 		for (version, ciphers) in [(TLS13, TLS13_CIPHERS), (TLS12, TLS12_CIPHERS)] {
 			if report

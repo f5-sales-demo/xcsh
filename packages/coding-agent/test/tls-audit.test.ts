@@ -8,6 +8,7 @@ import {
 	auditListenerConfiguration,
 	auditOriginConfiguration,
 	classifyPqc,
+	isPublicAuditAddress,
 	parseAuditEndpoint,
 	readAuditConfiguration,
 	type TlsAuditReport,
@@ -360,7 +361,7 @@ test("renders complete saved audit decisions and technical expansion across F5 R
 				.map(Bun.stripANSI)
 				.filter(row => row.startsWith(teeRight + horizontal) && row.endsWith(horizontal + teeLeft))
 				.map(row => row.split(" ").slice(1, -1).join(" "));
-		const scopes = ["Client to listener", "XC configuration", "Direct origin", "XC to origin"];
+		const scopes = ["XC configuration", "Client to listener", "Direct origin", "XC to origin"];
 		const component = new ToolExecutionComponent("tls_audit", {}, {}, undefined, {
 			requestRender() {},
 		} as TUI);
@@ -630,6 +631,41 @@ test("only selects a configured endpoint for one concrete HTTPS hostname", () =>
 	expect(select(["shop.example.test"], { https: { port_ranges: "8443" } })).toBe("https://shop.example.test:8443");
 	expect(select(["shop.example.test"], { https: { port_ranges: "8443-8444" } })).toBeUndefined();
 	expect(select(["shop.example.test"], { https: { port_ranges: "8443", port: 443 } })).toBeUndefined();
+});
+
+test("plans each concrete public authority and retains exclusions and effective policy", () => {
+	const result = auditListenerConfiguration(
+		{
+			https_auto_cert: { port: 8443, tls_config: null, no_mtls: {} },
+			advertise_on_public_default_vip: {},
+			domains: ["shop.example.test", "PAYMENTS.example.test.", "SHOP.example.test", "*.private.example.test"],
+		},
+		"demo",
+	);
+	expect(result.probeEndpoints).toEqual(["https://payments.example.test:8443", "https://shop.example.test:8443"]);
+	expect(result.gaps.join("\n")).toContain("*.private.example.test");
+	expect(result.policyEvidence).toMatchObject({
+		path: "spec.https_auto_cert.tls_config",
+		selection: "inherited",
+		value: "High · TLS 1.2 through TLS 1.3",
+	});
+	const conflicting = auditListenerConfiguration(
+		{
+			https_auto_cert: { tls_config: { custom_security: { max_version: "TLSv1_2" }, default_security: {} } },
+		},
+		"demo",
+	);
+	expect(conflicting.policyEvidence?.selection).toBe("unresolved");
+	expect(conflicting.effectivePolicy.tls13).toBe("unknown");
+});
+
+test("excludes non-public DNS answers from implicit live verification", () => {
+	for (const address of ["127.0.0.1", "10.1.2.3", "100.64.0.1", "169.254.169.254", "192.0.2.1", "224.0.0.1"])
+		expect(isPublicAuditAddress({ address, family: 4 })).toBe(false);
+	for (const address of ["::1", "::ffff:10.1.2.3", "fc00::1", "fe80::1", "2001:db8::1", "2002::1"])
+		expect(isPublicAuditAddress({ address, family: 6 })).toBe(false);
+	expect(isPublicAuditAddress({ address: "8.8.8.8", family: 4 })).toBe(true);
+	expect(isPublicAuditAddress({ address: "2606:4700:4700::1111", family: 6 })).toBe(true);
 });
 
 describe("human TLS target binding", () => {

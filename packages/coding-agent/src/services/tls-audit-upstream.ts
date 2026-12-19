@@ -98,7 +98,7 @@ export async function auditUpstreamConnection(
 		false,
 		signal,
 		cancellation,
-		{ path: route.path, id: requestId },
+		{ request: { path: route.path, id: requestId } },
 	);
 	const status = live.addresses[0]?.request?.httpsStatus;
 	const probe = { httpStatus: status, requestId };

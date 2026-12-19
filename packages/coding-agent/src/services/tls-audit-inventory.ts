@@ -5,6 +5,7 @@ import {
 	auditListenerConfiguration,
 	type ListenerMode,
 	type LiveAudit,
+	maxTlsAuditTargets,
 	parseAuditEndpoint,
 	resourceName,
 	type Tls13Policy,
@@ -128,7 +129,12 @@ export function planInventoryProbes(
 		gaps.push(`${name} was removed or its listener scope changed. Select its current endpoint explicitly.`);
 		return false;
 	});
-	return { publicOnly, targets: targets.slice(0, 10), remaining: targets.slice(10), gaps };
+	return {
+		publicOnly,
+		targets: targets.slice(0, maxTlsAuditTargets),
+		remaining: targets.slice(maxTlsAuditTargets),
+		gaps,
+	};
 }
 
 export async function probeInventoryBatch(

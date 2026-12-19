@@ -9,7 +9,7 @@ from typing import Any, cast
 from urllib.parse import urlsplit
 
 CORPUS = Path(__file__).resolve().parents[1] / "packages/coding-agent/test/fixtures"
-CASE_COUNT = 61
+CASE_COUNT = 81
 Json = dict[str, Any]
 OPTIONAL_FLAGS = {
     "verifyListener",
@@ -97,6 +97,8 @@ def _normalized(call: Json, namespace: str | None) -> Json:
 
 
 def _journal_turns(path: Path) -> Iterator[Json]:
+    if not path.is_file():
+        return
     active = None
     for line in path.read_text(encoding="utf-8").splitlines():
         entry = json.loads(line)
@@ -111,11 +113,13 @@ def _journal_turns(path: Path) -> Iterator[Json]:
                 "calls": [],
                 "results": [],
                 "completion": None,
+                "answer": "",
             }
         if active is None:
             continue
         if message["role"] == "assistant":
             active["completion"] = message.get("stopReason")
+            active["answer"] = _prompt_text(message.get("content", []))
             for block in message.get("content", []):
                 if block.get("type") == "toolCall":
                     active["calls"].append(
@@ -199,9 +203,95 @@ def _network_failures(expected: Json, evidence: Json) -> list[str]:
         failures.append("observed target differs from corpus")
     if set(evidence.get("network", [])) - set(expected["allowedNetwork"]):
         failures.append("unexpected network operation")
+    if set(expected.get("requiredNetwork", [])) - set(evidence.get("network", [])):
+        failures.append("required network operation missing")
     if set(expected["requiredObservations"]) - set(evidence.get("observations", [])):
         failures.append("required observations missing")
     return failures
+
+
+def _result_details(actual: Json | None, name: str) -> Json:
+    results = [] if actual is None else actual["results"]
+    return next(
+        (
+            r.get("details") or {}
+            for r in results
+            if r.get("toolName") == name and not r.get("isError")
+        ),
+        {},
+    )
+
+
+def _sample_matches(sample: Json, address: Json) -> bool:
+    https = address.get("request") or address.get("headers") or {}
+    certificate = address.get("certificate") or {}
+    fields = {
+        "sni": address.get("sni"),
+        "certificateValidation": certificate.get("validation"),
+        "httpsStatus": https.get("httpsStatus"),
+    }
+    handshake = {"protocol", "group", "status", "clientCertificate"}
+    return (
+        all(key in sample and sample[key] == value for key, value in fields.items())
+        and handshake.issubset(sample)
+        and any(
+            all(offer.get(key) == sample[key] for key in handshake)
+            for offer in address["handshakes"]
+        )
+    )
+
+
+def _host_failures(row: Json, host: Json) -> list[str]:
+    if row["resolved"] != host.get("resolved"):
+        return ["resolved-address coverage differs from the independent observation"]
+    samples = host.get("samples")
+    if not isinstance(samples, list):
+        return ["independent address sampling missing"]
+    addresses = row.get("addresses", [])
+    if [sample.get("address") for sample in samples] != [
+        address["address"] for address in addresses
+    ]:
+        return ["sampled addresses differ from the independent observation"]
+    if any(
+        not _sample_matches(sample, address)
+        for sample, address in zip(samples, addresses, strict=True)
+    ):
+        return [
+            "TLS, SNI, certificate or HTTPS evidence differs from the independent observation"
+        ]
+    return []
+
+
+def _audit_evidence_failures(
+    expected: Json, actual: Json | None, evidence: Json
+) -> list[str]:
+    if expected["intent"] == "typed-http-tcp-inventory":
+        details = _result_details(actual, "xcsh_api")
+        paths = expected["expectedCalls"][0]["arguments"]["paths"]
+        if (
+            details.get("cacheHit")
+            or [outcome["path"] for outcome in details.get("batchOutcomes", [])]
+            != paths
+        ):
+            return ["fresh HTTP/TCP batch outcomes missing or out of order"]
+    if "expectedLive" not in expected:
+        return []
+    details = _result_details(actual, "tls_audit")
+    wanted = [_authority(host) for host in expected["expectedLive"]]
+    live = details.get("live", [])
+    if [_authority(row["target"]) for row in live] != wanted:
+        return ["ordered per-host audit results differ from corpus"]
+    read = expected.get("expectedConfigurationRead")
+    if read and next(iter(details.get("configurationRequests", [])), None) != read:
+        return ["authenticated named configuration read missing"]
+    hosts = evidence.get("hosts", [])
+    if [_authority(host["authority"]) for host in hosts] != wanted:
+        return ["independent per-host observations missing or out of order"]
+    return [
+        failure
+        for row, host in zip(live, hosts, strict=True)
+        for failure in _host_failures(row, host)
+    ]
 
 
 def _verify_turn(
@@ -213,6 +303,7 @@ def _verify_turn(
 ) -> Json:
     failures = _journal_failures(expected, actual, banned, namespace)
     failures += _network_failures(expected, evidence)
+    failures += _audit_evidence_failures(expected, actual, evidence)
     if failures:
         return {"gate": "journal-and-network", "passed": False, "failures": failures}
     if "action" in expected:
@@ -227,6 +318,12 @@ def _verify_turn(
         }
     if answer.get("requiredInterpretation") is not True:
         failures.append("required answer interpretation missing")
+    rendered = "" if actual is None else actual["answer"]
+    if any(
+        fragment.casefold() not in rendered.casefold()
+        for fragment in expected.get("requiredAnswerFragments", [])
+    ):
+        failures.append("journal answer omits required rendered findings")
     if answer.get("claims") or answer.get("repeatedClarification"):
         failures.append("unsupported claim or repeated clarification")
     return {"gate": "answer", "passed": not failures, "failures": failures}

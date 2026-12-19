@@ -1422,6 +1422,7 @@ export interface TlsAuditAddressOptions {
   host: string
   port: number
   headers: boolean
+  verifyHttps?: boolean
   trustPem: string
   request?: TlsAuditRequest
 }

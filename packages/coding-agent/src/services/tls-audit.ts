@@ -1,6 +1,6 @@
 import type { LookupAddress } from "node:dns";
 import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
+import { BlockList, isIP } from "node:net";
 import { rootCertificates } from "node:tls";
 import type { TlsAddressAudit, TlsAuditRequest } from "@f5-sales-demo/pi-natives";
 import {
@@ -11,11 +11,17 @@ import {
 	validateManifest,
 } from "@f5-sales-demo/pi-resource-management";
 import { kindResolver, specificationReceipt } from "@f5-sales-demo/xcsh-f5-core";
+import { API_CATALOG_DATA } from "../internal-urls/api-catalog-index.generated";
 import type { InventoryAudit, InventoryProbeBatch } from "./tls-audit-inventory";
 import type { XcshRequestScope } from "./xcsh-request-scope";
 
 type ObjectData = Record<string, unknown>;
 type Evidence = { path: string; value: string };
+interface ListenerPolicyEvidence extends Evidence {
+	selection: "configured" | "inherited" | "unresolved";
+	definition?: string;
+	reference: string;
+}
 type Scope = "Client to listener" | "XC configuration" | "Direct origin" | "XC to origin";
 type Severity = "high" | "medium" | "info";
 export type TlsFinding = { id: string; severity: Severity; scope: Scope; evidence: string; guidance: string };
@@ -28,6 +34,7 @@ export interface LiveAudit {
 	resource?: string;
 	coverage: Coverage;
 	resolved: number;
+	httpsCheck?: boolean;
 	addresses: TlsAddressAudit[];
 	gaps: string[];
 }
@@ -40,6 +47,8 @@ export interface ConfigurationAudit {
 	listener: Evidence[];
 	configurationDomains?: string[];
 	configuredEndpoint?: string;
+	probeEndpoints?: string[];
+	policyEvidence?: ListenerPolicyEvidence;
 	route?: AuditRoute;
 	pools: { name: string; namespace: string; paths: string[]; evidence: Evidence[]; gap?: string }[];
 	gaps: string[];
@@ -53,6 +62,8 @@ export interface TlsAuditReport {
 	inventory?: InventoryAudit;
 	inventoryBatch?: InventoryProbeBatch;
 	inventoryScopeAsked?: boolean;
+	listenerBatch?: { targets: string[]; remaining: string[]; configurationKey: string; path?: string };
+	compliance?: string;
 	clientTelemetry?: { scope: "XC client traffic"; coverage: "unavailable"; reason: string };
 	configurationScope?: XcshRequestScope;
 	configurationRequests?: { path: string; status?: number }[];
@@ -85,6 +96,14 @@ const maxAddressesPerFamily = 2;
 const maxPoolReads = 24;
 const maxCertificateReads = 8;
 const trustPem = rootCertificates.join("\n");
+export const maxTlsAuditTargets = 10;
+export const f5TlsReference =
+	"https://docs.f5.com/distributed-cloud/reference/tls-reference/#tls-versions-and-cipher-suites";
+const listenerApiReference = "xcsh://api-catalog/http-loadbalancers";
+const listenerFields = API_CATALOG_DATA["http-loadbalancers"]?.operations.find(
+	operation =>
+		operation.method === "PUT" && operation.path === "/api/config/namespaces/{namespace}/http_loadbalancers/{name}",
+)?.fieldMetadata;
 
 export type ListenerMode = "http" | "https" | "https_auto_cert" | "unknown";
 export type Tls13Policy = "permitted" | "excluded" | "unknown";
@@ -92,9 +111,10 @@ export type Tls13Policy = "permitted" | "excluded" | "unknown";
 function effectiveListenerPolicy(tlsConfig: unknown): { policy?: string; tls13: Tls13Policy } {
 	const config = object(tlsConfig);
 	const choices = profileChoices.filter(choice => config[choice] != null);
+	if (tlsConfig != null && config !== tlsConfig) return { tls13: "unknown" };
 	if (choices.length === 0 && Object.keys(config).length === 0)
 		return { policy: "High (inherited)", tls13: "permitted" };
-	if (choices.length !== 1) return { tls13: "unknown" };
+	if (choices.length !== 1 || object(config[choices[0]!]) !== config[choices[0]!]) return { tls13: "unknown" };
 	switch (choices[0]) {
 		case "default_security":
 			return { policy: "High", tls13: "permitted" };
@@ -107,15 +127,50 @@ function effectiveListenerPolicy(tlsConfig: unknown): { policy?: string; tls13: 
 			const valid = (bound: unknown) =>
 				bound == null || (typeof bound === "string" && /^TLS(?:_AUTO|v1_[0-3])$/.test(bound));
 			let tls13: Tls13Policy = "unknown";
-			if (valid(min) && valid(max)) {
+			if (
+				valid(min) &&
+				valid(max) &&
+				!(
+					typeof min === "string" &&
+					typeof max === "string" &&
+					min !== "TLS_AUTO" &&
+					max !== "TLS_AUTO" &&
+					min > max
+				)
+			) {
 				if (max === "TLSv1_3") tls13 = "permitted";
-				else if (typeof max === "string" && /^TLSv1_[0-2]$/.test(max))
-					tls13 = typeof min === "string" && /^TLSv1_[0-3]$/.test(min) && min > max ? "unknown" : "excluded";
+				else if (typeof max === "string" && /^TLSv1_[0-2]$/.test(max)) tls13 = "excluded";
 			}
 			const bounds = [min, max].map(bound => (valid(bound) ? String(bound ?? "TLS_AUTO") : "unknown")).join(" to ");
 			return { policy: `Custom (${bounds})`, tls13 };
 		}
 	}
+}
+
+function describeListenerPolicy(tlsConfig: unknown, path: string, choice?: string): ListenerPolicyEvidence {
+	const effective = effectiveListenerPolicy(tlsConfig);
+	const selector = choice ? `${path}.${choice}` : path;
+	const base = { path: selector, reference: listenerApiReference };
+	if (!listenerFields?.[selector] || !effective.policy)
+		return { ...base, selection: "unresolved", value: "Policy selection or API definition unresolved" };
+	if (choice === "custom_security") {
+		const min = listenerFields[`${selector}.min_version`];
+		const max = listenerFields[`${selector}.max_version`];
+		return {
+			...base,
+			selection: effective.tls13 !== "unknown" && min && max ? "configured" : "unresolved",
+			value: effective.policy,
+			definition: listenerFields[selector]?.description,
+		};
+	}
+	const high = effective.policy.startsWith("High");
+	return {
+		...base,
+		selection: choice ? "configured" : "inherited",
+		value: `${choice ? effective.policy : "High"} · TLS 1.${high ? 2 : 0} through TLS 1.3`,
+		definition: "F5 TLS Versions and Cipher Suites documentation defines the security level and its protocol bounds.",
+		reference: f5TlsReference,
+	};
 }
 
 function object(value: unknown): ObjectData {
@@ -334,10 +389,13 @@ export function auditListenerConfiguration(spec: ObjectData, namespace: string, 
 		addPools(object(object(route).simple_route).origin_pools, `spec.routes[${index}].simple_route.origin_pools`);
 
 	const mode = selection(spec, "spec", ["http", "https", "https_auto_cert"], evidence) as ListenerMode | undefined;
+	if (!mode) gaps.push("The HTTP load balancer configuration does not establish a single listener mode.");
 	let effectivePolicy: ReturnType<typeof effectiveListenerPolicy> = {
 		tls13: mode === "http" ? "excluded" : "unknown",
 	};
 	let obsoleteProfile: ObsoleteProfile | undefined;
+	let policyEvidence: ListenerPolicyEvidence | undefined;
+	let listenerResolved = false;
 	const certificates: PoolReference[] = [];
 	let port: number | undefined;
 	if (mode === "https" || mode === "https_auto_cert") {
@@ -358,12 +416,21 @@ export function auditListenerConfiguration(spec: ObjectData, namespace: string, 
 		const tls = variant ? object(listener[variant]) : listener;
 		const tlsPath = variant ? `${path}.${variant}` : path;
 		const choice = profile(object(tls.tls_config), `${tlsPath}.tls_config`, evidence);
-		if (mode === "https_auto_cert" || variant) {
+		listenerResolved =
+			object(spec[mode]) === spec[mode] &&
+			(mode === "https_auto_cert" || !!variant) &&
+			(!variant || object(listener[variant]) === listener[variant]);
+		if (listenerResolved) {
 			effectivePolicy = effectiveListenerPolicy(tls.tls_config);
+			policyEvidence = describeListenerPolicy(tls.tls_config, `${tlsPath}.tls_config`, choice);
 			if (effectivePolicy.policy)
 				evidence.push({ path: `${tlsPath}.tls_config.effective_policy`, value: effectivePolicy.policy });
 			evidence.push({ path: `${tlsPath}.tls_config.tls13_policy`, value: effectivePolicy.tls13 });
 		}
+		if (!listenerResolved) gaps.push(`${path} does not establish a single HTTPS certificate configuration.`);
+		if (port === undefined) gaps.push(`${path} does not establish a single HTTPS port.`);
+		if (port === 443 && listener.port == null && listener.port_ranges == null)
+			evidence.push({ path: `${path}.port`, value: "443 (inherited)" });
 		if (choice === "low_security" || choice === "medium_security")
 			obsoleteProfile = { path: [...(variant ? [mode, variant] : [mode]), "tls_config"], choice };
 		certificateCount(tls, tlsPath, "certificates", "referenced", evidence);
@@ -408,6 +475,22 @@ export function auditListenerConfiguration(spec: ObjectData, namespace: string, 
 		domains.every(domain => typeof domain === "string" && isDnsName(domain))
 			? `https://${hostname}${port === 443 ? "" : `:${port}`}`
 			: undefined;
+	const publicVip = spec.advertise_on_public_default_vip != null || spec.advertise_on_public != null;
+	const probeEndpoints: string[] = [];
+	if (mode === "https" || mode === "https_auto_cert") {
+		if (domains.some(domain => typeof domain !== "string" || !isDnsName(domain.replace(/^\*\./, ""))))
+			gaps.push("The configuration includes a domain entry that does not identify a concrete DNS hostname.");
+		for (const domain of configurationDomains.filter(domain => domain.includes("*")))
+			gaps.push(`${domain} requires a concrete authorized hostname for live verification.`);
+		if (!publicVip) gaps.push("The listener has no configured public VIP. Select a concrete authorized endpoint.");
+		if (listenerResolved && port && publicVip)
+			probeEndpoints.push(
+				...configurationDomains
+					.filter(domain => !domain.includes("*"))
+					.sort()
+					.map(domain => `https://${domain}${port === 443 ? "" : `:${port}`}`),
+			);
+	}
 	return {
 		mode: mode ?? ("unknown" as const),
 		effectivePolicy,
@@ -418,6 +501,8 @@ export function auditListenerConfiguration(spec: ObjectData, namespace: string, 
 		obsoleteProfile,
 		configurationDomains,
 		configuredEndpoint,
+		policyEvidence,
+		probeEndpoints,
 	};
 }
 
@@ -482,16 +567,20 @@ export async function readAuditConfiguration(
 		return report;
 	}
 	const baseline = toManifest(lb.resource, "http_loadbalancer");
+	if (baseline.metadata.name !== name || baseline.metadata.namespace !== namespace) {
+		report.gaps.push("The response did not confirm the requested load balancer identity.");
+		return report;
+	}
 	const tenant = object(lb.resource.system_metadata).tenant;
 	const parsed = auditListenerConfiguration(baseline.spec, namespace, tenant);
 	report.listener = parsed.evidence;
 	report.configurationDomains = parsed.configurationDomains;
-	if (baseline.metadata.name === name && baseline.metadata.namespace === namespace)
-		report.configuredEndpoint = parsed.configuredEndpoint;
-	else report.gaps.push("The response did not confirm the requested load balancer identity.");
+	report.configuredEndpoint = parsed.configuredEndpoint;
+	report.probeEndpoints = baseline.metadata.disable === true ? [] : parsed.probeEndpoints;
+	report.policyEvidence = parsed.policyEvidence;
+	if (baseline.metadata.disable === true) report.gaps.push("The load balancer is disabled in configuration.");
 	report.gaps.push(...parsed.gaps);
-	if (routePath && baseline.metadata.name === name && baseline.metadata.namespace === namespace)
-		report.route = resolveAuditRoute(baseline.spec, namespace, routePath, tenant);
+	if (routePath) report.route = resolveAuditRoute(baseline.spec, namespace, routePath, tenant);
 	if (parsed.pools.length > maxPoolReads) report.gaps.push(`Origin inventory limited to ${maxPoolReads} pool reads.`);
 	const candidates = parsed.pools.slice(0, maxPoolReads);
 	for (let start = 0; start < candidates.length; start += 4) {
@@ -678,13 +767,15 @@ export async function auditEndpoint(
 	headers: boolean,
 	signal: AbortSignal,
 	cancellation?: AbortSignal,
-	request?: TlsAuditRequest,
+	options?: { request?: TlsAuditRequest; publicHttps?: boolean },
 ): Promise<LiveAudit> {
+	const { request, publicHttps } = options ?? {};
 	const report: LiveAudit = {
 		scope,
 		target: endpoint.authority,
 		coverage: "unavailable",
 		resolved: 0,
+		httpsCheck: publicHttps || headers || !!request,
 		addresses: [],
 		gaps: [],
 	};
@@ -709,11 +800,18 @@ export async function auditEndpoint(
 	}
 	const unique = [...new Map(addresses.map(address => [address.address, address])).values()];
 	report.resolved = unique.length;
-	const sample = request
-		? unique.slice(0, 1)
-		: [4, 6].flatMap(family => unique.filter(address => address.family === family).slice(0, maxAddressesPerFamily));
-	if (sample.length < unique.length)
-		report.gaps.push(`Sampled ${sample.length} of ${unique.length} resolved addresses.`);
+	const eligible = publicHttps ? unique.filter(isPublicAuditAddress) : unique;
+	const excluded = unique.length - eligible.length;
+	if (excluded) report.gaps.push(`Skipped ${excluded} non-public DNS address(es).`);
+	const sample =
+		request && !publicHttps
+			? eligible.slice(0, 1)
+			: [4, 6].flatMap(family =>
+					eligible.filter(address => address.family === family).slice(0, maxAddressesPerFamily),
+				);
+	if (sample.length < eligible.length)
+		report.gaps.push(`Sampled ${sample.length} of ${eligible.length} eligible resolved addresses.`);
+	if (!sample.length) return report;
 	const native = await import("@f5-sales-demo/pi-natives").catch(() => undefined);
 	const tlsAuditAddress = native?.tlsAuditAddress;
 	if (typeof tlsAuditAddress !== "function") {
@@ -723,7 +821,7 @@ export async function auditEndpoint(
 	const results = await Promise.allSettled(
 		sample.map(({ address }) =>
 			tlsAuditAddress(
-				{ address, host: endpoint.host, port: endpoint.port, headers, trustPem, request },
+				{ address, host: endpoint.host, port: endpoint.port, headers, trustPem, request, verifyHttps: publicHttps },
 				AbortSignal.any([signal]),
 			),
 		),
@@ -740,8 +838,41 @@ export async function auditEndpoint(
 	const partial = report.addresses.some(
 		address =>
 			address.handshakes.some(row => !["negotiated", "rejected"].includes(row.status)) ||
-			(headers && address.headers?.status !== "observed"),
+			((headers || publicHttps) && (address.request ?? address.headers)?.status !== "observed"),
 	);
 	report.coverage = observed ? (partial || report.gaps.length ? "partial" : "observed") : "unavailable";
 	return report;
+}
+
+const nonPublicV4 = new BlockList();
+for (const [address, prefix] of [
+	["0.0.0.0", 8],
+	["10.0.0.0", 8],
+	["100.64.0.0", 10],
+	["127.0.0.0", 8],
+	["169.254.0.0", 16],
+	["172.16.0.0", 12],
+	["192.0.0.0", 24],
+	["192.0.2.0", 24],
+	["192.168.0.0", 16],
+	["198.18.0.0", 15],
+	["198.51.100.0", 24],
+	["203.0.113.0", 24],
+	["224.0.0.0", 3],
+] as const)
+	nonPublicV4.addSubnet(address, prefix);
+const globalV6 = new BlockList();
+globalV6.addSubnet("2000::", 3, "ipv6");
+const nonPublicV6 = new BlockList();
+for (const [address, prefix] of [
+	["2001::", 23],
+	["2001:db8::", 32],
+	["2002::", 16],
+	["3fff::", 20],
+] as const)
+	nonPublicV6.addSubnet(address, prefix, "ipv6");
+
+export function isPublicAuditAddress({ address, family }: LookupAddress): boolean {
+	if (family === 4) return !nonPublicV4.check(address);
+	return family === 6 && globalV6.check(address, "ipv6") && !nonPublicV6.check(address, "ipv6");
 }
