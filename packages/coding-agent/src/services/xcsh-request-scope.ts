@@ -1,5 +1,5 @@
 import type { ContextExecutionSnapshot } from "./context-execution";
-import { xcshDisplayPath, xcshPathname } from "./xcsh-api-paths";
+import { isTenantQueryPost, xcshDisplayPath, xcshPathname } from "./xcsh-api-paths";
 import { deriveTenantFromUrl } from "./xcsh-env";
 
 /** Display metadata only. The credential-bearing execution snapshot stays private. */
@@ -17,6 +17,7 @@ export function xcshPathIsTenantWide(path: string): boolean {
 	const pathname = xcshPathname(path);
 	return (
 		pathname === "/api/web/namespaces/system/tenant/settings" ||
+		isTenantQueryPost(pathname) ||
 		/^\/api\/data\/namespaces\/system\/(?:all_ns_alerts|app_security\/all_ns_(?:events|search))(?:\/|$)/.test(
 			pathname,
 		) ||
