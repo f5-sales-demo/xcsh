@@ -706,33 +706,45 @@ jobs:
           tools: "bun"
       - name: Verify baked Bun
         run: bash scripts/verify-self-hosted-tools.sh bun
+      - name: Select the exact cache key for both compressed pins
+        id: index-cache-key
+        run: |
+          key=$(bun scripts/ci-documentation-index.ts key)
+          printf 'key=%s\n' "$key" >> "$GITHUB_OUTPUT"
+      - name: Restore canonical documentation indexes from cache
+        id: restore-index-cache
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/xcsh-documentation-index-cache
+          key: ${{ steps.index-cache-key.outputs.key }}
+      - name: Verify restored documentation indexes
+        if: steps.restore-index-cache.outcome == 'success' && steps.restore-index-cache.outputs.cache-hit == 'true'
+        id: verify-index-cache
+        continue-on-error: true
+        run: bun scripts/ci-documentation-index.ts verify "$RUNNER_TEMP/xcsh-documentation-index-cache"
+      - name: Discard unverified cache contents
+        if: steps.verify-index-cache.outcome != 'success'
+        run: rm -rf -- "$RUNNER_TEMP/xcsh-documentation-index-cache"
       - name: Restore Bun dependency cache
+        if: steps.verify-index-cache.outcome != 'success'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: bun-${{ env.BUN_VERSION }}-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
-      - run: bash scripts/ci-bun-install.sh
+      - name: Generate canonical documentation indexes
+        if: steps.verify-index-cache.outcome != 'success'
+        run: bash scripts/ci-bun-install.sh
         env:
           GITHUB_TOKEN: ${{ github.token }}
-      - name: Materialize verified indexes for upload
-        shell: bash
-        run: |
-          set -euo pipefail
-          root=packages/coding-agent/src/internal-urls/.documentation-generated
-          for file in "$root/documentation-index.sqlite.gz" "$root/terraform/terraform-documentation.sqlite.gz"; do
-            if [[ -L "$file" ]]; then
-              temporary=$(mktemp "${file}.XXXXXXXX")
-              trap 'rm -f -- "$temporary"' EXIT
-              cp -L -- "$file" "$temporary"
-              mv -f -- "$temporary" "$file"
-              trap - EXIT
-            fi
-          done
+      - name: Stage and verify generated indexes
+        if: steps.verify-index-cache.outcome != 'success'
+        run: bun scripts/ci-documentation-index.ts stage "$RUNNER_TEMP/xcsh-documentation-index-cache"
       - name: Upload canonical documentation index
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: documentation-index-${{ github.sha }}
-          path: packages/coding-agent/src/internal-urls/.documentation-generated/documentation-index.sqlite.gz
+          path: ${{ runner.temp }}/xcsh-documentation-index-cache/documentation-index.sqlite.gz
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
@@ -740,10 +752,21 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: terraform-documentation-index-${{ github.sha }}
-          path: packages/coding-agent/src/internal-urls/.documentation-generated/terraform/terraform-documentation.sqlite.gz
+          path: ${{ runner.temp }}/xcsh-documentation-index-cache/terraform-documentation.sqlite.gz
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
+
+      - name: Save verified documentation indexes for subsequent runs
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.verify-index-cache.outcome != 'success'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/xcsh-documentation-index-cache
+          key: ${{ steps.index-cache-key.outputs.key }}
+      - name: Release documentation cache scratch files
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/xcsh-documentation-index-cache"
 
   # Build Linux + Windows binaries on Ubuntu
       - name: Release task-owned toolchain installations
