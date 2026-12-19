@@ -492,6 +492,22 @@ describe.each([76, 150])("XC API display at %i columns", width => {
 		expect(card.includes("Request paths")).toBe(expanded);
 	});
 
+	it.each([false, true])("retains query coverage after response truncation (expanded=%s)", async expanded => {
+		const result = apiResult(
+			"/api/data/namespaces/system/billing/usage_details",
+			{},
+			{
+				method: "POST",
+				queryCoverage: ["Usage series returned: 319"],
+				resolvedPayload: JSON.stringify({ step: "24h" }),
+			},
+		);
+		result.content = [{ type: "text", text: "Query completed.\n\n[Read artifact for full output]" }];
+		const card = await render(result, expanded);
+		expect(card).toContain("Usage series returned: 319");
+		expect(card).not.toContain("coverage unavailable");
+	});
+
 	it.each([false, true])("shows returned collections for documented reads (expanded=%s)", async expanded => {
 		const cases = [
 			[`${dataPath}/graph/service`, { data: { nodes: [{}], edges: [] } }, "Nodes returned: 1", "Namespace demo"],

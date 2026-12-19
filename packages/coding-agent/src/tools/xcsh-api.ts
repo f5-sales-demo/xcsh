@@ -40,6 +40,7 @@ import { fetchScim, httpsOrigin, isScimPath, scimReadUrl, scimStatusGuidance } f
 import { readXcshTraffic, type XcshTrafficReport } from "../services/xcsh-traffic";
 import type { ToolSession } from ".";
 import { humanizeResourceType } from "./render-utils";
+import { xcshQueryCollectionCoverage } from "./xcsh-api-presentation";
 import {
 	inspectMutationState,
 	type MutationPreflight,
@@ -266,6 +267,7 @@ export interface XcshApiToolDetails {
 	mutationPreflight?: MutationPreflight;
 	writeAttempted?: false;
 	mutationReadback?: MutationReadback;
+	queryCoverage?: string[];
 	traffic?: XcshTrafficReport;
 	trace?: XcshRequestTrace;
 	audit?: XcshAuditHistory;
@@ -1748,7 +1750,9 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			}
 
 			const itemCountSummary = itemCount === undefined ? "" : `\n\nItem count: ${itemCount}`;
-			const querySummary = query && response.ok ? "\n\nQuery completed." : "";
+			if (query && response.ok) detail.queryCoverage = xcshQueryCollectionCoverage(query, objectValue(parsedBody));
+			const querySummary =
+				query && response.ok ? "\n\n" + ["Query completed.", ...(detail.queryCoverage ?? [])].join("\n") : "";
 			return {
 				content: [{ type: "text", text: `${statusLine}\n\n${bodyText}${itemCountSummary}${querySummary}` }],
 				details: detail,

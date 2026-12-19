@@ -466,7 +466,10 @@ export const xcshApiToolRenderer = {
 			if (action && action !== cause) lines.push(`Try: ${displayApiText(action, 420)}`);
 			addSection("Result", lines);
 		} else if (query) {
-			for (const section of summarizeXcshQuery(query, fields ?? {}, expanded)) {
+			const sections = details?.queryCoverage
+				? [{ label: "Coverage", lines: details.queryCoverage }]
+				: summarizeXcshQuery(query, fields ?? {}, expanded);
+			for (const section of sections) {
 				addSection(section.label, section.lines, MAX_RESPONSE_LINES);
 			}
 			if (status >= 200 && status < 300) addSection("Result", [statusLine("Query completed")]);
