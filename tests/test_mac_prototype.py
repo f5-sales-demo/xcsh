@@ -139,6 +139,30 @@ class PrototypeTestCase(unittest.TestCase):
 
 
 class SnapshotTests(PrototypeTestCase):
+    def test_shared_context_sources_are_captured_and_private_profiles_are_excluded(self):
+        repository = Path(__file__).resolve().parents[1]
+        package = repository / "packages/f5-core/src"
+        sources = [
+            package / "contexts.ts",
+            package / "contexts-bun.ts",
+            *(file for file in package.glob("context*/**/*") if file.is_file()),
+        ]
+        self.assertGreater(len(sources), 2)
+        for source in sources:
+            target = self.root / source.relative_to(repository)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+        private = self.root / "runtime/contexts/fixture.json"
+        private.parent.mkdir(parents=True)
+        private.write_text('{"apiToken":"synthetic-test-credential"}')
+        self.git("add", ".")
+        self.git("commit", "-qm", "shared context source fixture")
+        _, unpacked, _ = self.snap()
+        self.assertTrue(
+            all((unpacked / source.relative_to(repository)).is_file() for source in sources)
+        )
+        self.assertFalse((unpacked / private.relative_to(self.root)).exists())
+
     def test_committed_snapshot_is_reproducible(self):
         identity, target, _ = self.snap()
         again = capture(self.root, Path(self.tmp_path) / "again.tar.gz", [])
