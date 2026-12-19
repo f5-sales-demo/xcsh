@@ -257,3 +257,22 @@ it("retains safe validation and guidance text from old journals without replay",
 	expect(text).toContain("Validation failed: path is required");
 	expect(text).toContain("Older journal evidence");
 });
+
+it("renders verified settings from a retained write payload and omits repeated model guidance", () => {
+	const result = fixture(
+		named,
+		{},
+		{
+			method: "PUT",
+			mutationReadback: { outcome: "verified", attempts: 1, status: 200 },
+			resolvedPayload: JSON.stringify({ spec: { interval: 23, headers: { authorization: "unsafe" } } }),
+		},
+	);
+	result.content[0]!.text +=
+		"\n\nRequested configuration verified by readback. Use this result when summarizing the write.";
+	const expanded = paint(result, true).join("\n");
+	expect(expanded).toContain("Verified settings");
+	expect(expanded).toContain("interval: 23");
+	expect(expanded).toContain("1 readback attempt");
+	expect(expanded).not.toMatch(/unsafe|Use this result|Empty object/);
+});

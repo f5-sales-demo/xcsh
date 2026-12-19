@@ -127,8 +127,8 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 	const first = blocks.find(block => block.value !== undefined) ?? blocks[0];
 	const fields = apiFields(first?.value);
 	const status = d?.status;
-	const failed = !!result?.isError || (status ?? 0) >= 400;
 	const skipped = d?.writeAttempted === false;
+	const failed = !!result?.isError || (!skipped && (status ?? 0) >= 400);
 	const readback = d?.mutationReadback;
 	const items = Array.isArray(fields?.items) ? fields.items : undefined;
 	const creatorIncomplete = fields?.complete === false && typeof fields?.unknownAttribution === "number";
@@ -203,6 +203,7 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 		tone,
 		sections: () => {
 			const sections: Section[] = [];
+			const payload = d?.resolvedPayload ? parseApiJson(d.resolvedPayload) : args.payload;
 			const add = (label: string | undefined, lines: string[]) => {
 				if (lines.length) sections.push({ label, lines });
 			};
@@ -272,11 +273,18 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 					"After",
 					readback
 						? [
-								`${readback.outcome} · ${readback.status ? `HTTP ${readback.status}` : "No HTTP response"} · ${readback.attempts} readback attempts`,
+								`${readback.outcome} · ${readback.status ? `HTTP ${readback.status}` : "No HTTP response"} · ${readback.attempts} readback ${readback.attempts === 1 ? "attempt" : "attempts"}`,
 								...(readback.reason ? [readback.reason] : []),
 							]
 						: [skipped || blocked ? "Readback was unnecessary." : "Readback evidence unavailable."],
 				);
+				const requested = apiFields(apiFields(payload)?.spec);
+				if (requested && !apiFields(fields?.spec)) {
+					add(
+						readback?.outcome === "verified" ? "Verified settings" : "Requested settings",
+						fullApiEvidence(requested),
+					);
+				}
 			}
 
 			if (batchSize)
@@ -477,7 +485,10 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 				} else {
 					add(label, safeApiText(block.raw).split("\n").filter(Boolean));
 				}
-				if (block.guidance) add("Guidance", safeApiText(block.guidance).split("\n"));
+				const guidance = block.guidance;
+				if (guidance?.endsWith("Use this result when summarizing the write.") && readback?.outcome === "verified")
+					return;
+				if (guidance) add("Guidance", safeApiText(guidance).split("\n"));
 			};
 			for (const block of blocks)
 				addResponse(
@@ -491,7 +502,6 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 								: "Retained response",
 				);
 			if (!sections.length && result) add(undefined, ["Response evidence unavailable."]);
-			const payload = d?.resolvedPayload ? parseApiJson(d.resolvedPayload) : args.payload;
 			add(d ? "Request evidence" : "Requested operation", [
 				...(method && path ? [`${method} ${path}`] : []),
 				...(status && !skipped ? [`HTTP ${status}`] : d && !skipped ? ["No HTTP response"] : []),

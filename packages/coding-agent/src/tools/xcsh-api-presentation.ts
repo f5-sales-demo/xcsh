@@ -170,5 +170,5 @@ export function apiRequestEvidence(url: string | undefined, payload: unknown): s
 		(params && [...params.keys()].some(key => /^(?:scroll_id|sort_values|next_page|cursor)$/.test(key)))
 	)
 		request.continuation = "Supplied";
-	return fullApiEvidence(request);
+	return Object.keys(request).length ? fullApiEvidence(request) : [];
 }
