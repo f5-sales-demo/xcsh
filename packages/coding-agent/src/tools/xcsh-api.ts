@@ -35,6 +35,7 @@ import {
 	xcshRequestScope,
 } from "../services/xcsh-request-scope";
 import { fetchScim, httpsOrigin, isScimPath, scimReadUrl, scimStatusGuidance } from "../services/xcsh-scim";
+import { readXcshTraffic, type XcshTrafficReport } from "../services/xcsh-traffic";
 import type { ToolSession } from ".";
 import { humanizeResourceType } from "./render-utils";
 import {
@@ -142,6 +143,21 @@ const xcshApiSchema = Type.Object({
 		[Type.Literal("GET"), Type.Literal("POST"), Type.Literal("PUT"), Type.Literal("PATCH"), Type.Literal("DELETE")],
 		{ description: "HTTP method" },
 	),
+	traffic: Type.Optional(
+		Type.Object(
+			{
+				namespace: Type.String(),
+				loadBalancer: Type.String(),
+				startTime: Type.String(),
+				endTime: Type.String(),
+				splitTime: Type.Optional(Type.String()),
+			},
+			{
+				description:
+					"Read HTTP response codes and security event types for one exact HTTP load balancer. With splitTime, compare response codes before and after that UTC instant. Use method POST and omit path, paths, params and payload.",
+			},
+		),
+	),
 	path: Type.Optional(
 		Type.String({ description: "API path, e.g. /api/config/namespaces/{namespace}/http_loadbalancers" }),
 	),
@@ -226,6 +242,7 @@ export interface XcshApiToolDetails {
 	mutationPreflight?: MutationPreflight;
 	writeAttempted?: false;
 	mutationReadback?: MutationReadback;
+	traffic?: XcshTrafficReport;
 }
 
 type XcshApiResult = AgentToolResult<XcshApiToolDetails> & { isError?: boolean };
@@ -1071,7 +1088,27 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		const admitted = currentContextExecution() !== undefined;
 		const snapshot = captureXcshToolExecution(this.session.settings);
 		return runWithContextExecution(snapshot, async () => {
-			const result = await this.#execute(params, admitted || snapshot.delegatedTenant !== undefined, signal);
+			const validate = admitted || snapshot.delegatedTenant !== undefined;
+			if (params.traffic !== undefined) {
+				const { traffic, method, contextName, ...options } = params;
+				if (method !== "POST" || Object.values(options).some(value => value !== undefined)) {
+					return this.#errorResult("Use traffic with method POST and an optional contextName.");
+				}
+				const result = await readXcshTraffic(traffic, (method, path, payload) =>
+					this.#execute({ method, path, payload, contextName, expandDiscovery: false }, validate, signal),
+				);
+				if ("error" in result) return this.#errorResult(result.error);
+				return this.#maskOutput({
+					content: [
+						...(result.details.scope
+							? [{ type: "text" as const, text: formatXcshRequestScope(result.details.scope) }]
+							: []),
+						{ type: "text", text: JSON.stringify(result.report) },
+					],
+					details: { ...result.details, traffic: result.report },
+				});
+			}
+			const result = await this.#execute(params, validate, signal);
 			const scope = result.details?.scope;
 			const resolvedPath = result.details?.resolvedPath;
 			if (
