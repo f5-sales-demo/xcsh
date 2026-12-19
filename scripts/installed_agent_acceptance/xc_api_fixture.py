@@ -28,6 +28,7 @@ from .xc_api_prompts import NAMESPACES, SETTINGS as TENANT_SETTINGS, WHO
 if TYPE_CHECKING:
     import pathlib
 
+    from .fixtures import FixtureResponse
     from .scenarios import RunOptions
     from .xc_api_cases import CatalogCase
 
@@ -111,7 +112,7 @@ class CatalogFixture(ConversationFixture):
 
     def tenant_exchange(
         self, event: Json, payload: object = None
-    ) -> tuple[int | None, Json | bytes] | None:
+    ) -> FixtureResponse | None:
         """Simulate exact requests without allowing mutations outside the run."""
         method, path, endpoint = (event[key] for key in ("method", "path", "endpoint"))
         if not event["credentialMatches"] or endpoint != "context-a":
@@ -191,7 +192,7 @@ class CatalogFixture(ConversationFixture):
             ):
                 return 200, {"items": []}
             return 404, {"error": "The fixture discovery route escaped its namespace"}
-        return {
+        responses: dict[str, tuple[int, Json]] = {
             WHO: (
                 200,
                 {
@@ -222,7 +223,8 @@ class CatalogFixture(ConversationFixture):
                     },
                 },
             ),
-        }.get(path, (404, {"error": "Unknown creator fixture route"}))
+        }
+        return responses.get(path, (404, {"error": "Unknown creator fixture route"}))
 
     def _batch_fixture(self, path: str) -> tuple[int, Json]:
         case = self.catalog
@@ -279,7 +281,7 @@ class CatalogFixture(ConversationFixture):
             return self._telemetry(path.rsplit(f"/{case.namespace}/", 1)[-1])
         if path in (self.hc_path, self.lb_path):
             return self._named_read_fixture(method, path)
-        return {
+        responses: dict[str, tuple[int, Json]] = {
             WHO: (200, {"tenant": "fixture-account", "cname": "fixture.example"}),
             TENANT_SETTINGS: (
                 200,
@@ -312,7 +314,8 @@ class CatalogFixture(ConversationFixture):
                 200,
                 {"items": []},
             ),
-        }.get(path, (404, {"message": "Synthetic object absent"}))
+        }
+        return responses.get(path, (404, {"message": "Synthetic object absent"}))
 
     def _named_read_fixture(self, method: str, path: str) -> tuple[int, Json | bytes]:
         case = self.catalog
@@ -411,7 +414,7 @@ class CatalogFixture(ConversationFixture):
     def _telemetry(self, route: str) -> tuple[int, Json]:
         if self.catalog.fault == "reversed-window":
             return 400, {"message": "Fixture rejected the descending UTC window"}
-        return 200, {
+        responses: dict[str, Json] = {
             "audit_logs": {
                 "logs": [{"message": "first-audit-row"}],
                 "total_hits": "4",
@@ -447,7 +450,8 @@ class CatalogFixture(ConversationFixture):
             },
             "alerts/history": {"history": [{"name": "health-fixture"}]},
             "dns_load_balancers/health_status": {"status": "health-fixture"},
-        }[route]
+        }
+        return 200, responses[route]
 
     def _named(self, method: str, key: tuple[str, str]) -> tuple[int, Json]:
         if method == "DELETE":

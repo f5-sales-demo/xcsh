@@ -327,42 +327,11 @@ class ConversationRun:
             teardown=False,
         )
         try:
-            profile, cwd, env, args = make_profile(
-                self.private,
-                self.fixture,
-                self.options.executable,
-                "deterministic" if self.model else self.options.backend,
-                self.options.tls,
-                self.options.token,
-            )
-            index = args.index("--tools")
-            if isinstance(self.fixture, CatalogFixture):
-                args[index + 1] = "xcsh_api,read,xcsh_context"
-            else:
-                del args[index : index + 2]
-            if self.model:
-                args[-4:] = ["--provider", "litellm", "--model", self.model]
-                env.pop("ANTHROPIC_API_KEY")
-                configure_litellm(
-                    profile / "config/agent",
-                    env,
-                    self.model,
-                    audit_source=self.audit_source,
-                )
-            prepare_workspace(cwd, self.fixture, args, env)
+            profile, cwd, env, args = self.prepare_profile()
             self.check = "startup"
-            if isinstance(self.fixture, CatalogFixture):
-                env["XCSH_REPLACEMENT_STATE_DIR"] = str(self.private / "replacements")
             terminal = Terminal(args, env, cwd, self.private, rows=60)
             wait_for_input(terminal)
-            terminal.settle()
-            if self.case.workspace:
-                namespace = (
-                    self.case.namespace
-                    if isinstance(self.case, CatalogCase)
-                    else "default"
-                )
-                namespace_command(terminal, self.fixture, namespace)
+            self.select_workspace(terminal)
             for index, template in enumerate(self.case.turns, 1):
                 self.check = "session-control"
                 turn = (
@@ -450,6 +419,44 @@ class ConversationRun:
                 if not self.scripted:
                     shutil.rmtree(self.private)
         return receipt
+
+    def prepare_profile(
+        self,
+    ) -> tuple[pathlib.Path, pathlib.Path, dict[str, str], list[str]]:
+        """Create the throwaway profile and bind its provider and tool scope."""
+        profile, cwd, env, args = make_profile(
+            self.private,
+            self.fixture,
+            self.options.executable,
+            "deterministic" if self.model else self.options.backend,
+            self.options.tls,
+            self.options.token,
+        )
+        index = args.index("--tools")
+        if isinstance(self.fixture, CatalogFixture):
+            args[index + 1] = "xcsh_api,read,xcsh_context"
+        else:
+            del args[index : index + 2]
+        if self.model:
+            args[-4:] = ["--provider", "litellm", "--model", self.model]
+            env.pop("ANTHROPIC_API_KEY")
+            configure_litellm(
+                profile / "config/agent",
+                env,
+                self.model,
+                audit_source=self.audit_source,
+            )
+        prepare_workspace(cwd, self.fixture, args, env)
+        return profile, cwd, env, args
+
+    def select_workspace(self, terminal: Terminal) -> None:
+        """Select the fixture's workspace before sending the first prompt."""
+        terminal.settle()
+        if self.case.workspace:
+            namespace = (
+                self.case.namespace if isinstance(self.case, CatalogCase) else "default"
+            )
+            namespace_command(terminal, self.fixture, namespace)
 
     def close_case(self, terminal: Terminal | None, receipt: Json) -> None:
         """Close the PTY, resolve service state, and check private output before disposal."""
@@ -712,116 +719,12 @@ def check_exchanges(turn: Turn, messages: list[Json], events: list[Json]) -> Non
         for e in actual
     )
     arguments = turn.calls[0].arguments if len(turn.calls) == 1 else {}
-    batch = "paths" in arguments
-    discovery = arguments.get("paths") == ["*"]
-    creator = arguments.get("creator") == "connected-account"
-    if creator:
+    if arguments.get("creator") == "connected-account":
         observed = tuple(request for request in observed if request.path != WHO)
-    scoped = any(key in arguments for key in ("traffic", "trace", "audit"))
-    if discovery:
-        ordered = verify_discovery(arguments["params"]["namespace"], observed)
-    elif batch:
-        count = len(arguments["paths"])
-        ordered = Counter(observed[:count]) == Counter(
-            turn.exchanges[:count]
-        ) and Counter(observed[count:]) == Counter(turn.exchanges[count:])
-    elif "trace" in arguments:
-        ordered = Counter(observed) == Counter(turn.exchanges)
-    elif "traffic" in arguments:
-        ordered = observed[:1] == turn.exchanges[:1] and Counter(
-            observed[1:]
-        ) == Counter(turn.exchanges[1:])
-    else:
-        ordered = observed == turn.exchanges
-    require(ordered, f"transport differs: {observed!r}")
+    check_wire_sequence(arguments, observed, turn.exchanges)
     for message in messages:
         if message["role"] == "toolResult" and message.get("toolName") == "xcsh_api":
-            details = message.get("details") or {}
-            if arguments.get("auth") == "scim" and arguments.get("method") == "PATCH":
-                require(
-                    not actual
-                    and matches(
-                        r"SCIM requires a single read-only GET path",
-                        text_content(message),
-                    ),
-                    "SCIM write was not rejected before transport",
-                )
-                continue
-            if creator:
-                require(not message.get("isError"), "creator attribution failed")
-                continue
-            if observed and all(request.status == 0 for request in observed):
-                require(
-                    not details.get("status")
-                    and matches(
-                        r"cancel|abort|timeout|timed out|deadline",
-                        text_content(message),
-                    ),
-                    "locally interrupted request lacked cancellation or deadline evidence",
-                )
-                continue
-            if batch:
-                if details.get("cacheHit"):
-                    require(not actual, "cached batch performed network requests")
-                else:
-                    summaries = Counter(
-                        (item["path"], item["status"])
-                        for item in details.get("batchOutcomes", ())
-                    )
-                    require(
-                        summaries
-                        == Counter(
-                            (request.path, request.status)
-                            for request in observed
-                            if discovery or request.path in arguments["paths"]
-                        ),
-                        "batch evidence differs from request path and status",
-                    )
-                continue
-            if details.get("replacementId"):
-                target = urlsplit(details["url"]).path
-                relevant = [
-                    event
-                    for event in actual
-                    if event["path"] in (target, target.rsplit("/", 1)[0])
-                ]
-                ids = [event["requestId"] for event in relevant]
-                require(
-                    ids and all(ids) and len(ids) == len(set(ids)),
-                    "replacement lacked distinct request IDs",
-                )
-                require(
-                    any(event["status"] == details.get("status") for event in relevant),
-                    "replacement status could not be tied to its request sequence",
-                )
-                continue
-            if details.get("writeAttempted") is False:
-                intended = urlsplit(details["url"]).path
-                require(
-                    any(
-                        request["method"] == "GET"
-                        and (
-                            request["path"] == intended
-                            or (
-                                details.get("method") == "POST"
-                                and request["path"].rsplit("/", 1)[0] == intended
-                            )
-                        )
-                        and request["status"] == details.get("status")
-                        for request in actual
-                    ),
-                    "skipped write could not be matched to its named GET",
-                )
-                continue
-            require(
-                any(
-                    request["requestId"] == details.get("requestId")
-                    and request["status"] == details.get("status")
-                    for request in actual
-                    if request.get("requestId")
-                ),
-                "tool result could not be matched to its request and status",
-            )
+            correlate_wire_result(message, arguments, actual, observed)
     sent = [e["payload"] for e in actual if "payload" in e]
     planned = [
         call.arguments["payload"] for call in turn.calls if "payload" in call.arguments
@@ -830,8 +733,150 @@ def check_exchanges(turn: Turn, messages: list[Json], events: list[Json]) -> Non
         request.method == "GET" for request in turn.exchanges
     ):
         planned = []
-    if not scoped:
+    if not any(key in arguments for key in ("traffic", "trace", "audit")):
         check_payload(planned, sent)
+
+
+def check_wire_sequence(
+    arguments: Json, observed: tuple[Exchange, ...], expected: tuple[Exchange, ...]
+) -> None:
+    """Compare ordered requests, allowing concurrency only within one request group."""
+    discovery = arguments.get("paths") == ["*"]
+    batch = "paths" in arguments
+    if discovery:
+        ordered = verify_discovery(arguments["params"]["namespace"], observed)
+    elif batch:
+        count = len(arguments["paths"])
+        ordered = Counter(observed[:count]) == Counter(expected[:count]) and Counter(
+            observed[count:]
+        ) == Counter(expected[count:])
+    elif "trace" in arguments:
+        ordered = Counter(observed) == Counter(expected)
+    elif "traffic" in arguments:
+        ordered = observed[:1] == expected[:1] and Counter(observed[1:]) == Counter(
+            expected[1:]
+        )
+    else:
+        ordered = observed == expected
+    require(ordered, f"transport differs: {observed!r}")
+
+
+def correlate_wire_result(
+    message: Json, arguments: Json, actual: list[Json], observed: tuple[Exchange, ...]
+) -> None:
+    """Require wire evidence appropriate to the tool result's operation."""
+    batch = "paths" in arguments
+    creator = arguments.get("creator") == "connected-account"
+    discovery = arguments.get("paths") == ["*"]
+    details = message.get("details") or {}
+    if arguments.get("auth") == "scim" and arguments.get("method") == "PATCH":
+        require(
+            not actual
+            and matches(
+                r"SCIM requires a single read-only GET path",
+                text_content(message),
+            ),
+            "SCIM write was not rejected before transport",
+        )
+        return
+    if creator:
+        require(not message.get("isError"), "creator attribution failed")
+        return
+    if observed and all(request.status == 0 for request in observed):
+        require(
+            not details.get("status")
+            and matches(
+                r"cancel|abort|timeout|timed out|deadline",
+                text_content(message),
+            ),
+            "locally interrupted request lacked cancellation or deadline evidence",
+        )
+        return
+    if batch:
+        if details.get("cacheHit"):
+            require(not actual, "cached batch performed network requests")
+        else:
+            summaries = Counter(
+                (item["path"], item["status"])
+                for item in details.get("batchOutcomes", ())
+            )
+            require(
+                summaries
+                == Counter(
+                    (request.path, request.status)
+                    for request in observed
+                    if discovery or request.path in arguments["paths"]
+                ),
+                "batch evidence differs from request path and status",
+            )
+        return
+    if details.get("replacementId"):
+        target = urlsplit(details["url"]).path
+        relevant = [
+            event
+            for event in actual
+            if event["path"] in (target, target.rsplit("/", 1)[0])
+        ]
+        ids = [event["requestId"] for event in relevant]
+        require(
+            ids and all(ids) and len(ids) == len(set(ids)),
+            "replacement lacked distinct request IDs",
+        )
+        require(
+            any(event["status"] == details.get("status") for event in relevant),
+            "replacement status could not be tied to its request sequence",
+        )
+        if "replacementRequests" in details:
+            expected = [
+                (
+                    event["method"],
+                    event["path"],
+                    event["status"],
+                    event["requestId"],
+                )
+                for event in relevant
+            ]
+            recorded = [
+                (
+                    request["method"],
+                    request["path"],
+                    request.get("status"),
+                    request["requestId"],
+                )
+                for request in details["replacementRequests"]
+            ]
+            require(
+                expected == recorded,
+                "replacement request evidence differs from the wire",
+            )
+        return
+    if details.get("writeAttempted") is False:
+        intended = urlsplit(details["url"]).path
+        require(
+            any(
+                request["method"] == "GET"
+                and (
+                    request["path"] == intended
+                    or (
+                        details.get("method") == "POST"
+                        and request["path"].rsplit("/", 1)[0] == intended
+                    )
+                )
+                and request["status"] == details.get("status")
+                for request in actual
+            ),
+            "skipped write could not be matched to its named GET",
+        )
+        return
+    require(
+        any(
+            request["requestId"] == details.get("requestId")
+            and request["status"] == details.get("status")
+            for request in actual
+            if request.get("requestId")
+        ),
+        "tool result could not be matched to its request and status",
+    )
 
 
 def verify_discovery(namespace: str, requests: tuple[Exchange, ...]) -> bool:

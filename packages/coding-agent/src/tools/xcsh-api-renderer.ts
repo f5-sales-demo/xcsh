@@ -416,6 +416,13 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 					return;
 				retained.add(block.raw);
 				const object = apiFields(block.value);
+				if (object && replace && block === first) {
+					const evidence = { ...object };
+					if (evidence.stage === d?.replacementStage) delete evidence.stage;
+					if (evidence.replacementId === d?.replacementId) delete evidence.replacementId;
+					add(label, fullApiEvidence(evidence));
+					return;
+				}
 				if (object && !failed && !traffic && !trace && !audit) {
 					const rest = { ...object };
 					if (query && matching !== undefined && block === first) {
@@ -527,15 +534,30 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 								: "Retained response",
 				);
 			if (!sections.length && result) add(undefined, ["Response evidence unavailable."]);
-			add(d ? "Request evidence" : "Requested operation", [
-				...(method && path ? [`${method} ${path}`] : []),
-				...(status && !skipped ? [`HTTP ${status}`] : d && !skipped ? ["No HTTP response"] : []),
-				...(d?.requestId && !skipped ? [`Request ID: ${d.requestId}`] : []),
-				...(d?.errorCodeLabel ? [`Error code: ${d.errorCodeLabel}`] : []),
-				...(d?.retried ? ["Retries: 1"] : d?.cacheHit ? ["Cache hit"] : []),
-				...(d?.durationMs !== undefined ? [`Duration: ${d.durationMs} ms`] : []),
-				...apiRequestEvidence(d?.url ?? args.path, payload),
-			]);
+			if (replace) {
+				add("Replacement operation", [
+					...(path ? [`${args.method ?? "PUT"} ${path}`] : []),
+					...(status ? [`Outcome: HTTP ${status}`] : []),
+					...(d?.requestId ? [`Operation ID: ${d.requestId}`] : []),
+				]);
+				add(
+					"Request evidence",
+					d?.replacementRequests?.map(
+						request =>
+							`${request.method} ${routePath(request.path)} · ${request.status ? `HTTP ${request.status}` : "No HTTP response"} · Request ID: ${request.requestId}`,
+					) ?? [],
+				);
+			} else {
+				add(d ? "Request evidence" : "Requested operation", [
+					...(method && path ? [`${method} ${path}`] : []),
+					...(status && !skipped ? [`HTTP ${status}`] : d && !skipped ? ["No HTTP response"] : []),
+					...(d?.requestId && !skipped ? [`Request ID: ${d.requestId}`] : []),
+					...(d?.errorCodeLabel ? [`Error code: ${d.errorCodeLabel}`] : []),
+					...(d?.retried ? ["Retries: 1"] : d?.cacheHit ? ["Cache hit"] : []),
+					...(d?.durationMs !== undefined ? [`Duration: ${d.durationMs} ms`] : []),
+					...apiRequestEvidence(d?.url ?? args.path, payload),
+				]);
+			}
 			return sections;
 		},
 	};

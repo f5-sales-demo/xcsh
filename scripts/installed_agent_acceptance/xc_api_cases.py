@@ -168,10 +168,11 @@ class CatalogCase(Conversation):
 
 
 def _wire(sequence: tuple[str, ...], statuses: tuple[int, ...]) -> tuple[Exchange, ...]:
-    return tuple(
-        Exchange(*request.split(" ", 1), status)
-        for request, status in zip(sequence, statuses, strict=True)
-    )
+    exchanges = []
+    for wire_request, status in zip(sequence, statuses, strict=True):
+        method, route = wire_request.split(" ", 1)
+        exchanges.append(Exchange(method, route, status))
+    return tuple(exchanges)
 
 
 def _read_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
@@ -332,6 +333,7 @@ def _scoped_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
         "startTime": names["start"],
         "endTime": names["end"],
     }
+    expanded: tuple[str, ...]
     if name in ("traffic", "traffic-split"):
         family = "traffic"
         target["loadBalancer"] = names["lb"]

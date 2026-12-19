@@ -68,6 +68,9 @@ class FixtureState:
         )
 
 
+FixtureResponse = tuple[int | None, Json | bytes]
+
+
 class FixtureHandler(http.server.BaseHTTPRequestHandler):
     """Record synthetic transport without recording authorization header values."""
 
@@ -100,7 +103,7 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
             return
         event = self.tenant_event()
         status: int | None
-        body: Json
+        body: Json | bytes
         exchange = self.server.owner.tenant_exchange(event)
         if exchange is not None:
             status, body = exchange
@@ -226,7 +229,8 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
             exchange = self.server.owner.tenant_exchange(event, payload)
             if exchange is not None:
                 event["status"], body = exchange
-                self.respond(event["status"], body)
+                if event["status"] is not None:
+                    self.respond(event["status"], body)
                 return
             event["status"] = 405
             self.respond(405, {"error": "unsupported synthetic mutation"})
@@ -339,7 +343,7 @@ class Fixture:
 
     def tenant_exchange(
         self, event: Json, payload: object = None
-    ) -> tuple[int, Json] | None:
+    ) -> FixtureResponse | None:
         """Optionally handle an authenticated fixture exchange."""
         return None
 

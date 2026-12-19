@@ -17,7 +17,7 @@ from .conversation_cases import (
     QUOTA_USAGE,
     TELEMETRY,
 )
-from .fixtures import Fixture
+from .fixtures import Fixture, FixtureResponse
 from .provider import message_events
 
 if TYPE_CHECKING:
@@ -79,7 +79,7 @@ class ConversationFixture(Fixture):
 
     def tenant_exchange(
         self, event: Json, payload: object = None
-    ) -> tuple[int, Json] | None:
+    ) -> FixtureResponse | None:
         """Validate scope and serve the fixture's API routes."""
         method, path, endpoint = (event[key] for key in ("method", "path", "endpoint"))
         if path == "/api/web/namespaces" and method in ("HEAD", "GET"):

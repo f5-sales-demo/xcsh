@@ -398,3 +398,23 @@ it("keeps query counts after the response was externalized", () => {
 	expect(expanded).toContain("Usage series returned: 319");
 	expect(expanded).not.toContain("coverage unavailable");
 });
+
+it("shows replacement stage once and labels actual wire request IDs", () => {
+	const result = fixture(
+		named,
+		{ stage: "creating", replacementId: "fixture-id", message: "Original remains deleted." },
+		{
+			method: "PUT",
+			status: 400,
+			replacementId: "fixture-id",
+			replacementStage: "creating",
+			requestId: "fixture-operation-id",
+			replacementRequests: [{ method: "POST", path: collection, status: 400, requestId: "fixture-request-id" }],
+		},
+		true,
+	);
+	const expanded = paint(result, true).join("\n");
+	expect(expanded.match(/fixture-id/g)).toHaveLength(1);
+	expect(expanded).toContain("Operation ID: fixture-operation-id");
+	expect(expanded).toContain(`POST ${collection} · HTTP 400 · Request ID: fixture-request-id`);
+});

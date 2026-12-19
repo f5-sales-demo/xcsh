@@ -223,6 +223,7 @@ export interface XcshApiBatchOutcome {
 export interface XcshApiToolDetails {
 	replacementId?: string;
 	replacementStage?: string;
+	replacementRequests?: { method: string; path: string; status?: number; requestId: string }[];
 	status: number;
 	url: string;
 	method: string;
@@ -1574,7 +1575,11 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 							);
 						},
 					});
-					if (guarded) return guarded;
+					if (guarded) {
+						return guarded.details
+							? { ...guarded, details: { ...guarded.details, scope, contextScope: contextLabel } }
+							: guarded;
+					}
 				} else if (params.replacementId || params.onImmutableSelectionChange)
 					return this.#errorResult("No immutable selection contract matches this request; no mutation was sent.");
 			} catch {
