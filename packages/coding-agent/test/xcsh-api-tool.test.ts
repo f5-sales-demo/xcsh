@@ -1023,6 +1023,29 @@ describe("XcshApiTool", () => {
 		}
 	});
 
+	it("keeps a fresh HTTP/TCP inventory to its two requested collection reads", async () => {
+		process.env.XCSH_API_URL = "https://fixture.example.test";
+		process.env.XCSH_API_TOKEN = "fixture-token";
+		process.env.XCSH_NAMESPACE = "demo";
+		const paths = ["/api/config/namespaces/demo/http_loadbalancers", "/api/config/namespaces/demo/tcp_loadbalancers"];
+		const mockFetch = async (url: string | URL | Request) =>
+			new URL(String(url)).pathname === paths[0]
+				? Response.json({ items: [{ name: "shop", namespace: "demo" }] })
+				: new Response(null, { status: 403 });
+		const fetcher = spyOn(globalThis, "fetch").mockImplementation(Object.assign(mockFetch, { preconnect: () => {} }));
+		try {
+			const result = await new XcshApiTool(mockSession(), cacheDir).execute("inventory", {
+				method: "GET",
+				paths,
+				fresh: true,
+			});
+			expect(result.details?.batchOutcomes?.map(row => row.status)).toEqual([200, 403]);
+			expect(fetcher.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(paths);
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
 	it("classifies mixed-scope core and secondary resources for an explicit concrete namespace", async () => {
 		const originalFetch = globalThis.fetch;
 		const originalUrl = process.env.XCSH_API_URL;

@@ -209,7 +209,7 @@ const xcshApiSchema = Type.Object({
 				"Set false on a single-path GET to preserve the full response and skip namespace-wide discovery. Defaults to true.",
 		}),
 	),
-	fresh: Type.Optional(Type.Boolean({ description: "Bypass the GET-batch cache." })),
+	fresh: Type.Optional(Type.Boolean({ description: "Use only the supplied GET paths and bypass the batch cache." })),
 });
 
 type XcshApiParams = Static<typeof xcshApiSchema>;
@@ -829,7 +829,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		const withData = scopedResults.filter(r => r.confirmedItems.length > 0);
 		// Batch already filtered to app/security types by #loadListablePaths().
 		// Still filter bulk types (>25 items) as a safety net.
-		const relevantData = withData.filter(r => r.confirmedItems.length <= 25);
+		const relevantData = fresh ? [] : withData.filter(r => r.confirmedItems.length <= 25);
 
 		// Phase 2: fetch individual resource specs for items in non-empty types.
 		// With 42-path batch, this is ~12 items total — adds ~3s, not 100s like the 136-path era.
