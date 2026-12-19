@@ -38,10 +38,9 @@ export function contextProfileRows(
 			: scope?.kind === "operating"
 				? `${connection} · Operating tenant`
 				: connection;
-		const host = origin && new URL(origin).host;
+		const api = origin && new URL(origin);
 		const session = sessionKeyFromUrl(origin);
-		const endpoint =
-			host && (!session || new URL(origin).port) ? host : session?.env === "staging" ? "Staging" : undefined;
+		const endpoint = api && (!session || api.port) ? api.host : session?.env === "staging" ? "Staging" : undefined;
 		const activeProfile =
 			target.name === active?.name && scope?.kind !== "operating" && activeManagedTenantId === route?.tenantId;
 		const earlier = !activeProfile && (choice.earlierSession || scope || suggested?.name === target.name);
@@ -56,11 +55,14 @@ export function contextProfileRows(
 			...(route ? [`Tenant ID: ${route.tenantId}`] : []),
 			...(Number.isFinite(expiresAt) ? [`Credential expiry: ${new Date(expiresAt).toISOString()}`] : []),
 		];
+		const annotation = [endpoint, ...status].filter(Boolean).join(" · ");
 		return {
 			choice,
+			command,
+			annotation,
 			key: JSON.stringify([target.name, scope?.kind, route?.tenantId]),
 			label,
-			summary: [label, endpoint, ...status].filter(Boolean).join(" · "),
+			summary: annotation ? `${label} · ${annotation}` : label,
 			search: [label, target.name, command?.exactValue, origin, origin && delegatedApiBase(origin, route)]
 				.filter((value): value is string => !!value)
 				.map(value => value.toLowerCase()),
