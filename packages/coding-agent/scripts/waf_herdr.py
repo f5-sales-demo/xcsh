@@ -48,17 +48,20 @@ class WafServer(FixtureServer):
         super().__init__(root, WafHandler)
         self.reads: list[tuple[str, str]] = []
 
-    def payload(self, path: str) -> dict | None:  # noqa: PLR0911
+    def payload(self, path: str) -> dict | None:
         """Return a configuration, catalog, or status response for the synthetic tenant."""
         item = {"name": APP, "namespace": NAMESPACE}
-        if path.rstrip("/") == "/api/config/namespaces":
-            return {"items": [{"name": NAMESPACE, "metadata": {"name": NAMESPACE}}]}
-        if path == f"{CONFIG}/http_loadbalancers":
-            return {"items": [item, {**item, "name": "la" + "od-balancer"}]}
-        if path == f"{CONFIG}/cdn_loadbalancers":
-            return {"items": [{**item, "name": self.cdn_application}]}
-        if path == f"{CONFIG}/virtual_hosts":
-            return {
+        inventory: dict[str, dict] = {
+            "/api/config/namespaces": {
+                "items": [{"name": NAMESPACE, "metadata": {"name": NAMESPACE}}]
+            },
+            f"{CONFIG}/http_loadbalancers": {
+                "items": [item, {**item, "name": "la" + "od-balancer"}]
+            },
+            f"{CONFIG}/cdn_loadbalancers": {
+                "items": [{**item, "name": self.cdn_application}]
+            },
+            f"{CONFIG}/virtual_hosts": {
                 "items": [
                     {
                         "name": "fixture-host",
@@ -66,7 +69,10 @@ class WafServer(FixtureServer):
                         "owner_view": {**item, "kind": "http_loadbalancer"},
                     }
                 ]
-            }
+            },
+        }
+        if path.rstrip("/") in inventory:
+            return inventory[path.rstrip("/")]
         if path == "/api/waf/attack-signatures":
             cves = (*PHP_CVES, "CVE-2021-44228", "CVE-2021-41773", "CVE-2021-42013")
             return {
@@ -122,7 +128,7 @@ class WafServer(FixtureServer):
 class WafHandler(FixtureHandler):
     """Serve only the fixture routes and their recorded read shapes."""
 
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:  # noqa: N802  # pylint: disable=invalid-name
         """Record and respond to a configuration or catalog read."""
         server = cast("WafServer", self.server)
         path = urlsplit(self.path).path
@@ -133,7 +139,7 @@ class WafHandler(FixtureHandler):
             200 if payload is not None else 404, json.dumps(payload or {}).encode()
         )
 
-    def do_POST(self) -> None:  # noqa: N802
+    def do_POST(self) -> None:  # noqa: N802  # pylint: disable=invalid-name
         """Return a single exact synthetic event to the event reader."""
         server = cast("WafServer", self.server)
         matrix = json.loads(MATRIX.read_text(encoding="utf-8"))
@@ -281,7 +287,7 @@ def check_case(
             else "fixture-cdn"
         )
         read_start = len(server.reads)
-    facts = ()
+    facts: tuple[str, ...] = ()
     if (
         expected.get("applicationRequired")
         and not expected.get("application")

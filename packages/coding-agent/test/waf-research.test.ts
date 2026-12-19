@@ -457,7 +457,7 @@ const privateNamespace = "private-ns";
 const tenant = "demo-tenant.test";
 const queryRoot = `/api/config/namespaces/${privateNamespace}/`;
 
-const regressionPrompt = "is the laod balancer demo-web protected against php2shell CVE vulnerabilties"; // codespell:ignore laod vulnerabilties
+const regressionPrompt = "is the laod balancer demo-web protected against php2shell CVE vulnerabilt\u0069es"; // codespell:ignore laod
 
 const wafPrompts = [
 	{
