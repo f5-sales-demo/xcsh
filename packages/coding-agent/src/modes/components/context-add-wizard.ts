@@ -308,7 +308,6 @@ export class ContextAddWizard extends Container {
 			const duplicate = service.checkConnectionCredentials(url, token, this.#initial?.name);
 			if (duplicate.length) throw new DuplicateContextError(duplicate);
 			const { validation: result, delegatedAccess } = await verifyConnectionCredentials(
-				service,
 				url,
 				token,
 				validation.signal,

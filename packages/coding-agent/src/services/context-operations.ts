@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import { newContextId } from "@f5-sales-demo/pi-utils";
 import { CliUsageError } from "@f5-sales-demo/pi-utils/cli";
+import { verifyDraftCredentials } from "@f5-sales-demo/xcsh-f5-core/contexts";
 import { expandTilde } from "../tools/path-utils";
 import { savedContextOrigin } from "./saved-context-schema";
 import {
@@ -13,7 +14,6 @@ import {
 	type TokenValidationResult,
 	type XCSHContext,
 } from "./xcsh-context";
-import { hasDiscoverableManagedTenants } from "./xcsh-delegated-access";
 import { isSensitiveEnvKey } from "./xcsh-env";
 
 export const CONTEXT_ACTIONS = [
@@ -58,22 +58,15 @@ export function canRetainConnectionToken(savedUrl: string, draftUrl: string): bo
 
 /** Shared verification for new and edited credentials. Verify the operating API before discovery. */
 export async function verifyConnectionCredentials(
-	service: ContextService,
 	apiUrl: string,
 	apiToken: string,
 	signal?: AbortSignal,
 	options?: { deferDiscovery?: boolean },
 ): Promise<{ validation: TokenValidationResult; delegatedAccess?: true }> {
-	const origin = connectionUrl(apiUrl);
-	const validation = await service.validateToken({
-		apiUrl: origin,
-		apiToken,
-		timeoutMs: 5000,
-		...(signal ? { signal } : {}),
+	return verifyDraftCredentials(connectionUrl(apiUrl), apiToken, {
+		signal,
+		deferDiscovery: options?.deferDiscovery,
 	});
-	if (validation.status !== "connected" || signal?.aborted || options?.deferDiscovery) return { validation };
-	const delegatedAccess = await hasDiscoverableManagedTenants(origin, apiToken, signal);
-	return { validation, delegatedAccess };
 }
 
 /** Commit a verified draft against the file that the caller reviewed. */
@@ -213,7 +206,7 @@ export async function executeContextOperation(service: ContextService, op: Conte
 		});
 		const matches = service.checkConnectionCredentials(apiUrl, apiToken);
 		if (matches.length) return existing(matches);
-		const { validation, delegatedAccess } = await verifyConnectionCredentials(service, apiUrl, apiToken);
+		const { validation, delegatedAccess } = await verifyConnectionCredentials(apiUrl, apiToken);
 		if (validation.status !== "connected") return validation;
 		const target = { name: newContextId() };
 		try {
@@ -266,7 +259,7 @@ export async function executeContextOperation(service: ContextService, op: Conte
 	const apiToken = op.apiToken ?? context.apiToken;
 	const duplicate = service.checkConnectionCredentials(apiUrl, apiToken, target.name);
 	if (duplicate.length) throw new DuplicateContextError(duplicate);
-	const { validation, delegatedAccess } = await verifyConnectionCredentials(service, apiUrl, apiToken);
+	const { validation, delegatedAccess } = await verifyConnectionCredentials(apiUrl, apiToken);
 	if (validation.status !== "connected") return { target, ...validation };
 	return saveVerifiedConnection(service, target, { ...context, apiUrl, apiToken, delegatedAccess }, original);
 }

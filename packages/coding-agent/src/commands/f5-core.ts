@@ -1,6 +1,7 @@
 import { Args, Command, Flags } from "@f5-sales-demo/pi-utils/cli";
 import { writeCliOutput } from "@f5-sales-demo/pi-utils/cli-output";
 import { getCapabilities, kindResolver } from "@f5-sales-demo/xcsh-f5-core";
+import { CONTEXT_HANDOFF_VERSION } from "@f5-sales-demo/xcsh-f5-core/contexts";
 
 /** Optional editor enrichment handshake. No profile, credentials or model initialization. */
 export default class F5CoreCapabilities extends Command {
@@ -10,7 +11,11 @@ export default class F5CoreCapabilities extends Command {
 	async run(): Promise<void> {
 		const { args, flags } = await this.parse(F5CoreCapabilities);
 		// Advertise only operations actually exposed by this CLI wire interface.
-		const capabilities = { ...getCapabilities(), capabilities: ["discovery"] };
+		const capabilities = {
+			...getCapabilities(),
+			capabilities: ["discovery"],
+			editorContextVersion: CONTEXT_HANDOFF_VERSION,
+		};
 		if (args.operation === "discover") {
 			const kinds = kindResolver.getAllKnownKinds();
 			writeCliOutput(

@@ -121,6 +121,8 @@
       "version": "26.19.0",
       "dependencies": {
         "@f5-sales-demo/pi-resource-management": "workspace:*",
+        "@f5-sales-demo/pi-utils": "workspace:*",
+        "ajv": "latest",
       },
       "devDependencies": {
         "@types/bun": "latest",
