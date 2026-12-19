@@ -69,8 +69,7 @@ const schema = Type.Object(
 					Type.Literal("continue"),
 				],
 				{
-					description:
-						"Namespace inventory. List, assess, and remaining are read-only. Verify or continue only with live scope approval.",
+					description: "XC inventory. Verify or continue only with live scope approval.",
 				},
 			),
 		),
@@ -88,7 +87,7 @@ const schema = Type.Object(
 		),
 		verifyListener: Type.Optional(
 			Type.Boolean({
-				description: "Check eligible configured public HTTPS hostnames when the user requests verification.",
+				description: "Probe configured public HTTPS hostnames.",
 			}),
 		),
 		listenerContinuation: Type.Optional(Type.Union([Type.Literal("continue"), Type.Literal("remaining")])),
@@ -612,7 +611,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 	readonly name = TLS_AUDIT_NAME;
 	readonly label = TLS_AUDIT_TITLE;
 	readonly description =
-		"Read-only TLS audit for XC inventory, configuration, and user-approved HTTPS probes. Reports PQC (ML-KEM), trust, HSTS, and mTLS. Use a user-established target or ask one question if ambiguous or context changed. Keep configuration, listener handshakes, direct origin probes, and correlated XC-to-origin evidence distinct.";
+		"Read XC TLS policy and observe listener PQC, trust, HTTPS and mTLS within the user's scope. Clarify ambiguous targets. Distinguish direct origin and correlated upstream evidence.";
 	readonly parameters = schema;
 	readonly presentation = tlsAuditPresentation;
 

@@ -208,7 +208,7 @@ const xcshApiSchema = Type.Object({
 				"Set false on a single-path GET to preserve the full response and skip namespace-wide discovery. Defaults to true.",
 		}),
 	),
-	fresh: Type.Optional(Type.Boolean({ description: "Read an explicit GET batch without using the inventory cache." })),
+	fresh: Type.Optional(Type.Boolean({ description: "Bypass the GET-batch cache." })),
 });
 
 type XcshApiParams = Static<typeof xcshApiSchema>;
