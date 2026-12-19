@@ -1,6 +1,6 @@
 ---
 name: Rehearse macOS release verification
-run-name: Rehearse ${{ inputs.tag }} with ${{ inputs.concurrent_downloads && 'concurrent' || 'sequential' }} downloads
+run-name: Rehearse ${{ inputs.tag }} with the ${{ inputs.compact_handoff && 'compact' || 'full' }} macOS handoff
 
 on:
   workflow_dispatch:
@@ -16,6 +16,11 @@ on:
 
       concurrent_downloads:
         description: Download both signed artifacts concurrently
+        type: boolean
+        default: false
+
+      compact_handoff:
+        description: Reassemble original signed artifacts and the verified ZIPs on EKS
         type: boolean
         default: false
 
@@ -35,11 +40,12 @@ jobs:
       contents: read
   verify-macos-release:
     needs: [toolchains]
-    uses: f5-sales-demo/xcsh/.github/workflows/macos-release-verification.yml@a8f278548e63744de15e974d1477c6c4b98b4994
+    uses: f5-sales-demo/xcsh/.github/workflows/macos-release-verification.yml@4088592c3efe86b72ef81a2a92772ca92327b28b
     with:
       tag: ${{ inputs.tag }}
       source_run_id: ${{ inputs.source_run_id }}
       rehearsal: true
+      compact_handoff: ${{ inputs.compact_handoff }}
       concurrent_downloads: ${{ inputs.concurrent_downloads }}
   compare-immutable-release:
     name: Compare with the immutable release
@@ -54,6 +60,13 @@ jobs:
         with:
           artifact-ids: ${{ needs.verify-macos-release.outputs.artifact_id }}
           path: release-handoff
+      - name: Restore the exact original macOS signer artifacts
+        if: inputs.compact_handoff
+        uses: $/.github/actions/restore-macos-signers
+        with:
+          source_run_id: ${{ inputs.source_run_id }}
+          arm64_signed_id: ${{ needs.verify-macos-release.outputs.arm64_signed_id }}
+          x64_signed_id: ${{ needs.verify-macos-release.outputs.x64_signed_id }}
       - name: Compare verified bytes with immutable release metadata
         env:
           GH_TOKEN: ${{ github.token }}

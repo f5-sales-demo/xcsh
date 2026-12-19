@@ -5,6 +5,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import {
+	documentationIndexCacheKey,
+	stageDocumentationIndexes,
+	verifyDocumentationIndexes,
+} from "../../../../scripts/ci-documentation-index";
+import {
 	type DocumentationAssetPin,
 	ensureDocumentationAsset,
 	prepareDevelopmentDocumentation,
@@ -216,6 +221,22 @@ for (const { reset, runnerOwned } of [
 			expect({ code, error }).toEqual({ code: 0, error: "" });
 			expect(await readFile(path.join(generated, "documentation-index.sqlite.gz"))).toEqual(gzip);
 			expect(await readFile(path.join(generated, "terraform/terraform-documentation.sqlite.gz"))).toEqual(gzip);
+			if (!reset && !runnerOwned) {
+				const staging = path.join(root, "actions-cache");
+				expect(await documentationIndexCacheKey(root)).toBe(
+					"xcsh-documentation-index-v1-" + pin.gzipSha256 + "-" + pin.gzipSha256,
+				);
+				await expect(verifyDocumentationIndexes(root, staging)).rejects.toThrow();
+				await stageDocumentationIndexes(root, staging);
+				await verifyDocumentationIndexes(root, staging);
+				const terraform = path.join(staging, "terraform-documentation.sqlite.gz");
+				const corrupt = Buffer.from(gzip);
+				corrupt[0] ^= 1;
+				await writeFile(terraform, corrupt);
+				await expect(verifyDocumentationIndexes(root, staging)).rejects.toThrow("compressed digest mismatch");
+				await rm(staging, { recursive: true });
+				await stageDocumentationIndexes(root, staging);
+			}
 			if (runnerOwned) {
 				const canonical = await lstat(path.join(cache, `${pin.gzipSha256}.gz`));
 				expect((await lstat(path.join(generated, "documentation-index.sqlite.gz"))).ino).toBe(canonical.ino);

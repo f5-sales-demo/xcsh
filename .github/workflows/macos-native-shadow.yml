@@ -1,0 +1,67 @@
+---
+name: Compare ARM64 builds across iMac slots
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: xcsh-macos-native-shadow
+  cancel-in-progress: false
+
+jobs:
+  toolchains:
+    if: github.repository == 'f5-sales-demo/xcsh' && github.ref == 'refs/heads/main'
+    uses: $/.github/workflows/resolve-toolchains.yml
+
+  first-pair:
+    needs: [toolchains]
+    strategy:
+      fail-fast: false
+      matrix:
+        sample: ['1-1', '1-2']
+    uses: f5-sales-demo/xcsh/.github/workflows/native-build.yml@4088592c3efe86b72ef81a2a92772ca92327b28b
+    permissions:
+      actions: read # The pinned native workflow supports current-run documentation lookup.
+      contents: read
+    with:
+      runner_label: xcsh-imac-arm64
+      platform: darwin
+      arch: arm64
+      sandbox_check: true
+      shadow_sample: ${{ matrix.sample }}
+
+  second-pair:
+    needs: [toolchains, first-pair]
+    strategy:
+      fail-fast: false
+      matrix:
+        sample: ['2-1', '2-2']
+    uses: f5-sales-demo/xcsh/.github/workflows/native-build.yml@4088592c3efe86b72ef81a2a92772ca92327b28b
+    permissions:
+      actions: read # The pinned native workflow supports current-run documentation lookup.
+      contents: read
+    with:
+      runner_label: xcsh-imac-arm64
+      platform: darwin
+      arch: arm64
+      sandbox_check: true
+      shadow_sample: ${{ matrix.sample }}
+
+  compare:
+    name: Compare both pairs of verified native builds
+    needs: [first-pair, second-pair]
+    runs-on: xcsh-socketless
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download this attempt's four native receipts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: native-shadow-${{ github.run_attempt }}-*
+          path: native-shadow
+          merge-multiple: true
+      - name: Check runner separation, toolchain identity and byte reproducibility
+        run: python3 scripts/ci-compare-macos-native-shadow.py native-shadow

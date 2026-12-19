@@ -44,8 +44,27 @@ find_tarball() {
   echo "${matches[0]}"
 }
 
+case "${1:-}" in
+--source-only)
+  section "Source install smoke"
+  bash scripts/install-tests/source-ref.sh
+  exit 0
+  ;;
+--verified-native)
+  section "Verify assembled Linux x64 natives"
+  bun scripts/ci-native-manifest.ts verify --source-sha "${GITHUB_SHA:?Expected the current CI source SHA}"
+  ;;
+"")
+  section "Build natives for local install smoke"
+  bun --cwd=packages/natives run build
+  ;;
+*)
+  echo "Usage: $0 [--source-only | --verified-native]" >&2
+  exit 2
+  ;;
+esac
+
 section "Binary install smoke"
-bun --cwd=packages/natives run build
 bun --cwd=packages/coding-agent run build
 
 BINARY_DIR="$WORK_DIR/binary-bin"
@@ -62,8 +81,10 @@ cp "${native_addons[@]}" "$BINARY_DIR/"
 
 smoke_cli "$BINARY_DIR/xcsh"
 
-section "Source install smoke"
-bash scripts/install-tests/source-ref.sh
+if [ "$#" -eq 0 ]; then
+  section "Source install smoke"
+  bash scripts/install-tests/source-ref.sh
+fi
 
 section "Tarball install smoke"
 TARBALL_DIR="$WORK_DIR/tarballs"

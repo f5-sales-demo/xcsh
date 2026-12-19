@@ -84,14 +84,14 @@ describe("release binary build", () => {
 		const producer = job("prepare-documentation-index");
 		expect(producer).toContain("needs: [toolchains]");
 		expect(producer).toContain("ci-bun-install.sh");
-		expect(producer).toContain("Materialize verified indexes for upload");
+		expect(producer).toContain("Stage and verify generated indexes");
 		for (const name of [
 			"check",
 			"native-linux-x64-baseline",
 			"native-linux-x64-modern",
 			"test-typescript-independent",
 			"test-typescript-native",
-			"install_methods",
+			"install-binary-tarball",
 			"auto-release",
 		]) {
 			const consumer = job(name);

@@ -1,6 +1,7 @@
 # ruff: noqa: PT009 - repository workflow tests use unittest.
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -170,7 +171,16 @@ esac
         self.assertEqual(primer.count('XCSH_CI_INSTALL_DEPENDENCIES_ONLY: "1"'), 2)
         use = "uses: $/.github/actions/linux-cargo-dependencies"
         self.assertIn(use, primer)
-        self.assertEqual(ci.count(use), 4)
+        blocks = re.split(r"(?m)^  ([a-z][\w-]*):\n", ci.partition("\njobs:\n")[2])
+        consumers = {
+            job
+            for job, block in zip(blocks[1::2], blocks[2::2], strict=True)
+            if use in block
+        }
+        self.assertEqual(
+            consumers,
+            {"native-linux-x64-baseline", "native-linux-x64-modern", "test-rust"},
+        )
         self.assertIn("env.RUSTUP_TOOLCHAIN", action)
         self.assertIn("hashFiles('Cargo.lock', 'Cargo.toml'", action)
         self.assertIn("key: ${{ steps.restore.outputs.cache-primary-key }}", action)
