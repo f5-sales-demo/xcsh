@@ -77,3 +77,100 @@ test("macOS signing restores source-bound documentation before bootstrap", async
 	expect(downloads.match(/run-id: \$\{\{ inputs\.macos_recovery_run_id \|\| github\.run_id \}\}/g)).toHaveLength(2);
 	expect(downloads.match(/-\$\{\{ env\.SOURCE_SHA \}\}/g)).toHaveLength(2);
 });
+
+test("release Linux routing delegates only to the matching automatic tag run", async () => {
+	const source = await Bun.file(CI_WORKFLOW).text();
+	const workflow = Bun.YAML.parse(source) as {
+		jobs: Record<string, { if: string; needs: string[]; steps: { with: { script: string } }[] }>;
+	};
+	const route = workflow.jobs["release-linux-route"];
+	expect(route.if).toContain("github.ref == 'refs/heads/main'");
+	for (const job of ["image-runtime", "prepare-documentation-index", "test-rust"]) {
+		expect(workflow.jobs[job].needs).toContain("release-linux-route");
+	}
+
+	const sha = "1".repeat(40);
+	const tag = "v26.21.0";
+	const repo = { owner: "f5-sales-demo", repo: "xcsh" };
+	const matchingRun = {
+		id: 500,
+		path: ".github/workflows/ci.yml",
+		head_branch: tag,
+		head_sha: sha,
+		event: "push",
+		head_repository: { full_name: "f5-sales-demo/xcsh" },
+		status: "in_progress",
+		conclusion: null as string | null,
+	};
+	const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+	const check = new AsyncFunction("github", "context", "core", "Date", "setTimeout", route.steps[0].with.script);
+	const cases = [
+		{ name: "push run", runs: [matchingRun], expected: true },
+		{
+			name: "successful run",
+			runs: [{ ...matchingRun, status: "completed", conclusion: "success" }],
+			expected: true,
+		},
+		{ name: "absent run", runs: [] },
+		{ name: "wrong revision", runs: [{ ...matchingRun, head_sha: "2".repeat(40) }] },
+		{ name: "wrong tag", runs: [{ ...matchingRun, head_branch: "v26.20.0" }] },
+		{ name: "wrong workflow", runs: [{ ...matchingRun, path: ".github/workflows/container.yml" }] },
+		{ name: "dispatch", runs: [{ ...matchingRun, event: "workflow_dispatch" }] },
+		{ name: "failed run", runs: [{ ...matchingRun, status: "completed", conclusion: "failure" }] },
+		{ name: "cancelled run", runs: [{ ...matchingRun, status: "completed", conclusion: "cancelled" }] },
+		{ name: "wrong package version", runs: [matchingRun], packageVersion: "26.20.0" },
+		{ name: "wrong tag target", runs: [matchingRun], target: "2".repeat(40) },
+		{ name: "inexact subject", runs: [matchingRun], message: "chore: bump version to v26.21.0 draft" },
+	];
+	for (const scenario of cases) {
+		let now = 0;
+		let delegated = false;
+		const github = {
+			rest: {
+				repos: {
+					getContent: async () => ({
+						data: {
+							encoding: "base64",
+							content: Buffer.from(
+								JSON.stringify({ version: scenario.packageVersion ?? tag.slice(1) }),
+							).toString("base64"),
+						},
+					}),
+				},
+				git: {
+					getRef: async () => ({
+						data: { ref: "refs/tags/" + tag, object: { type: "commit", sha: scenario.target ?? sha } },
+					}),
+				},
+				actions: { listWorkflowRuns: async () => ({ data: { workflow_runs: scenario.runs } }) },
+			},
+		};
+		await check(
+			github,
+			{
+				sha,
+				repo,
+				payload: {
+					head_commit: {
+						id: sha,
+						message: scenario.message ?? "chore: bump version to v26.21.0 (#6136)\n\nCloses #1",
+					},
+				},
+			},
+			{
+				info() {},
+				warning() {},
+				setOutput(name: string, value: string) {
+					delegated = name === "delegate" && value === "true";
+				},
+			},
+			{ now: () => now },
+			(resolve: () => void, delay: number) => {
+				now += delay;
+				resolve();
+			},
+		);
+		expect(delegated, scenario.name).toBe(scenario.expected ?? false);
+		if (scenario.name === "absent run") expect(now).toBe(240_000);
+	}
+});
