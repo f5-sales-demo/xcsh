@@ -1,0 +1,73 @@
+name: Linux Cargo dependencies
+description: Restore or prime locked Cargo dependencies on Linux CI runners
+inputs:
+  prime:
+    description: Fetch locked dependencies and save a verified archive on a cache miss
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Select the Linux Cargo cache paths
+      id: cargo
+      shell: bash
+      run: |
+        set -euo pipefail
+        : "${RUSTUP_TOOLCHAIN:?Shared Rust selection is required}"
+        mkdir -- "$GITHUB_WORKSPACE/.xcsh-linux-cargo-dependencies"
+        printf 'cargo_home=%s\n' "${CARGO_HOME:-$HOME/.cargo}" >> "$GITHUB_OUTPUT"
+
+    # Archive workspace-relative paths so socketless and compute runners can
+    # restore the same payload into their respective Cargo homes.
+    - name: Restore locked Linux Cargo dependencies
+      id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          .xcsh-linux-cargo-dependencies/registry/index/
+          .xcsh-linux-cargo-dependencies/registry/cache/
+          .xcsh-linux-cargo-dependencies/git/db/
+        key: cargo-deps-linux-v1-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', '**/.cargo/config', '**/.cargo/config.toml') }}
+
+    - name: Install restored Linux Cargo dependencies
+      if: steps.restore.outputs.cache-hit == 'true'
+      shell: bash
+      env:
+        ACTUAL_CARGO_HOME: ${{ steps.cargo.outputs.cargo_home }}
+      run: |
+        bash "$GITHUB_ACTION_PATH/../macos-cargo-dependencies/copy-dependencies.sh" \
+          "$GITHUB_WORKSPACE/.xcsh-linux-cargo-dependencies" "$ACTUAL_CARGO_HOME"
+
+    - name: Fetch and stage locked Linux Cargo dependencies
+      if: inputs.prime == 'true' && steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        ACTUAL_CARGO_HOME: ${{ steps.cargo.outputs.cargo_home }}
+      run: |
+        set -euo pipefail
+        cargo fetch --locked
+        archive="$GITHUB_WORKSPACE/.xcsh-linux-cargo-dependencies"
+        bash "$GITHUB_ACTION_PATH/../macos-cargo-dependencies/copy-dependencies.sh" \
+          "$ACTUAL_CARGO_HOME" "$archive"
+        test -n "$(find "$archive" -type f -print -quit)"
+
+    - name: Verify locked Linux Cargo dependencies offline
+      if: inputs.prime == 'true'
+      shell: bash
+      run: |
+        cargo fetch --locked --offline
+
+    - name: Save verified Linux Cargo dependencies
+      if: inputs.prime == 'true' && steps.restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          .xcsh-linux-cargo-dependencies/registry/index/
+          .xcsh-linux-cargo-dependencies/registry/cache/
+          .xcsh-linux-cargo-dependencies/git/db/
+        key: ${{ steps.restore.outputs.cache-primary-key }}
+
+    - name: Remove the Linux Cargo archive staging directory
+      if: always() && steps.cargo.outcome == 'success'
+      shell: bash
+      run: |
+        rm -rf -- "$GITHUB_WORKSPACE/.xcsh-linux-cargo-dependencies"

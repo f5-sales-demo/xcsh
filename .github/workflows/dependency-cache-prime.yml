@@ -12,6 +12,14 @@ on:
       - 'Cargo.toml'
       - 'crates/**/Cargo.toml'
       - 'rust-toolchain.toml'
+      - '**/.cargo/config'
+      - '**/.cargo/config.toml'
+      - '.github/actions/linux-cargo-dependencies/**'
+      - '.github/actions/macos-cargo-dependencies/copy-dependencies.sh'
+      - '.github/actions/setup-rust/**'
+      - '.github/actions/setup-toolchains/**'
+      - '.github/workflows/resolve-toolchains.yml'
+      - 'scripts/resolve_toolchains.py'
       - 'scripts/ci-bun-install.sh'
       - '.github/workflows/dependency-cache-prime.yml'
 
@@ -51,27 +59,21 @@ jobs:
 
       - uses: $/.github/actions/setup-rust
 
-      - name: Restore and save exact Rust cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-
       - name: Restore and save exact Bun cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: bun-${{ env.BUN_VERSION }}-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
 
-      - name: Install dependencies without lockfile drift
+      - name: Prime package downloads without lockfile drift
+        env:
+          XCSH_CI_INSTALL_DEPENDENCIES_ONLY: "1"
         run: bash scripts/ci-bun-install.sh
 
-      - name: Populate Rust dependency cache
-        run: cargo fetch --locked
+      - name: Prime locked Linux Cargo dependencies
+        uses: $/.github/actions/linux-cargo-dependencies
+        with:
+          prime: 'true'
       - name: Release task-owned toolchain installations
         if: always()
         shell: bash
@@ -103,7 +105,9 @@ jobs:
           path: ~/.bun/install/cache
           key: bun-${{ env.BUN_VERSION }}-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
 
-      - name: Install dependencies without lockfile drift
+      - name: Prime package downloads without lockfile drift
+        env:
+          XCSH_CI_INSTALL_DEPENDENCIES_ONLY: "1"
         run: bash scripts/ci-bun-install.sh
       - name: Release task-owned toolchain installations
         if: always()
