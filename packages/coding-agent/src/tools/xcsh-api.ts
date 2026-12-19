@@ -25,6 +25,7 @@ import {
 	WHOAMI_NAMESPACE_GUIDANCE,
 	xcshTelemetryKind,
 } from "../services/xcsh-api-paths";
+import { readXcshAuditHistory, type XcshAuditHistory } from "../services/xcsh-audit-history";
 import { ContextError } from "../services/xcsh-context";
 import { assertDelegatedRequest, delegatedFetch, validateDelegatedNamespaces } from "../services/xcsh-delegated-access";
 import {
@@ -161,6 +162,21 @@ const xcshApiSchema = Type.Object({
 		}),
 	),
 	payload: Type.Optional(Type.Unknown({ description: "JSON body for POST/PUT/PATCH/DELETE requests" })),
+	audit: Type.Optional(
+		Type.Object(
+			{
+				namespace: Type.String(),
+				kind: Type.String(),
+				name: Type.String(),
+				startTime: Type.String(),
+				endTime: Type.String(),
+			},
+			{
+				description:
+					"Read recorded configuration changes for an exact object, namespace and UTC window. Use method POST and omit path, paths, params and payload.",
+			},
+		),
+	),
 	expandDiscovery: Type.Optional(
 		Type.Boolean({
 			description:
@@ -226,6 +242,7 @@ export interface XcshApiToolDetails {
 	mutationPreflight?: MutationPreflight;
 	writeAttempted?: false;
 	mutationReadback?: MutationReadback;
+	audit?: XcshAuditHistory;
 }
 
 type XcshApiResult = AgentToolResult<XcshApiToolDetails> & { isError?: boolean };
@@ -1071,6 +1088,29 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		const admitted = currentContextExecution() !== undefined;
 		const snapshot = captureXcshToolExecution(this.session.settings);
 		return runWithContextExecution(snapshot, async () => {
+			if (params.audit !== undefined) {
+				const { audit, method, contextName, ...options } = params;
+				if (method !== "POST" || Object.values(options).some(value => value !== undefined)) {
+					return this.#errorResult("Use audit with method POST and an optional contextName.");
+				}
+				const result = await readXcshAuditHistory(audit, (path, payload) =>
+					this.#execute(
+						{ method: "POST", path, payload, contextName },
+						admitted || snapshot.delegatedTenant !== undefined,
+						signal,
+					),
+				);
+				if ("error" in result) return this.#errorResult(result.error);
+				const details = result.details;
+				const scope = details?.scope;
+				return this.#maskOutput({
+					content: [
+						{ type: "text", text: JSON.stringify(result.history) },
+						...(scope ? [{ type: "text" as const, text: formatXcshRequestScope(scope) }] : []),
+					],
+					details: details && { ...details, audit: result.history },
+				});
+			}
 			const result = await this.#execute(params, admitted || snapshot.delegatedTenant !== undefined, signal);
 			const scope = result.details?.scope;
 			const resolvedPath = result.details?.resolvedPath;

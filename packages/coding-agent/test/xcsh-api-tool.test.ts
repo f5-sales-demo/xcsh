@@ -36,6 +36,74 @@ describe("XcshApiTool", () => {
 		expect(tool.label).toBe("API");
 	});
 
+	it.each([false, true])("scans scoped change history and reports coverage (capped=%s)", async capped => {
+		process.env.XCSH_API_URL = "https://fixture.example.test";
+		process.env.XCSH_API_TOKEN = "fixture-token";
+		const object = {
+			"metadata.object_type": "ves.io.schema.views.http_loadbalancer.Object",
+			"metadata.object_namespace": "demo",
+			"metadata.object_name": "shop",
+		};
+		const logs = [
+			JSON.stringify({
+				...object,
+				"metadata.oper_name": "Replace",
+				"metadata.oper_diff": '@@ -1 +1 @@\n-  "idle_timeout": 30,\n+  "idle_timeout": 45,',
+				user: "operator@example.test",
+				time: "2026-12-18T09:00:00Z",
+			}),
+			{ ...object, rpc: "ves.io.schema.views.http_loadbalancer.API.Replace", rsp_code: 200 },
+			{ ...object, rpc: "ves.io.schema.views.http_loadbalancer.API.Get", method: "POST", rsp_code: 200 },
+			{ ...object, "metadata.object_name": "other", rpc: "ves.io.schema.API.Replace" },
+		];
+		const auditFetch = async (url: string | URL | Request, init?: RequestInit) => {
+			const path = new URL(String(url)).pathname;
+			if (init?.method === "HEAD") return new Response();
+			if (path.endsWith("/audit_logs")) {
+				return Response.json({
+					total_hits: capped ? 400 : logs.length,
+					logs,
+					scroll_id: capped ? "fixture-cursor" : "",
+				});
+			}
+			expect(path).toEndWith("/audit_logs/scroll");
+			return Response.json({ total_hits: 400, logs: [logs[2]], scroll_id: "next" });
+		};
+		const fetcher = spyOn(globalThis, "fetch").mockImplementation(
+			Object.assign(auditFetch, { preconnect: () => {} }),
+		);
+		try {
+			const tool = new XcshApiTool(mockSession());
+			const params = {
+				method: "POST",
+				audit: {
+					namespace: "demo",
+					kind: "http_loadbalancer",
+					name: "shop",
+					startTime: "2026-12-18T00:00:00Z",
+					endTime: "2026-12-19T00:00:00Z",
+				},
+			} as const;
+			for (const callId of ["changes", "follow-up"]) {
+				const result = await tool.execute(callId, params);
+				expect(result.details?.audit?.coverage).toBe(capped ? "partial" : "complete");
+				expect(result.details?.audit?.pages).toHaveLength(capped ? 3 : 1);
+				expect(result.details?.audit?.changes).toMatchObject([
+					{
+						actor: "operator@example.test",
+						operation: "Replace",
+						diff: "available",
+						fields: [{ field: "idle_timeout", before: "30", after: "45" }],
+					},
+					{ operation: "Replace", status: "200", diff: "unavailable" },
+				]);
+			}
+			expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(capped ? 6 : 2);
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
 	it("keeps Assistant query endpoints in the dedicated command without making network requests", async () => {
 		process.env.XCSH_API_URL = "https://fixture.example.test";
 		process.env.XCSH_API_TOKEN = "fixture-token";
