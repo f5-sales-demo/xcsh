@@ -107,7 +107,8 @@ jobs:
           fi
           cache="$work_root/.xcsh-native-documentation-v1"
           test ! -L "$cache"
-          mkdir -m 700 -p -- "$cache"
+          umask 077
+          mkdir -p -- "$cache"
           printf 'XCSH_RUNNER_DOCUMENTATION_CACHE=%s\n' "$cache" >> "$GITHUB_ENV"
       - run: bash scripts/ci-bun-install.sh
         env:
