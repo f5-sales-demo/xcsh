@@ -24,7 +24,8 @@ import {
 	probeInventoryBatch,
 	unavailableInventory,
 } from "../services/tls-audit-inventory";
-import { summarizeTlsAudit } from "../services/tls-audit-summary";
+import { qualifyTlsReadiness } from "../services/tls-audit-readiness";
+import { readinessStatement, summarizeTlsAudit } from "../services/tls-audit-summary";
 import {
 	clarifyTlsAuditTarget,
 	explicitTlsAuthority,
@@ -326,6 +327,13 @@ function presentTlsSummary(
 	const sections: Section[] = [];
 	const { listener, config, origin, upstream } = summary;
 	const titleStyle = interactive ? "divider" : undefined;
+	if (report.readiness) {
+		sections.push(
+			fields({ Result: readinessStatement(report.readiness.verdict) }, "Hybrid TLS readiness", titleStyle),
+		);
+		for (const failure of report.readiness.failures)
+			sections.push(fields({ Evidence: failure.evidence, Remediation: failure.remediation }, failure.authority));
+	}
 	const addLive = (live: NonNullable<typeof listener>, showHeadline = false) => {
 		const result = interactive ? [live.pqcVerdict, ...live.observations].join(" · ") : live.headline;
 		sections.push(
@@ -333,7 +341,7 @@ function presentTlsSummary(
 			...auditRows(live.addresses, "Address", ["PQC", "TLS versions"], width),
 		);
 		if (live.gaps.length) sections.push({ kind: "list", title: "Coverage gaps", items: live.gaps });
-		sections.push(...findingsSection(live.findings));
+		if (!report.readiness) sections.push(...findingsSection(live.findings));
 	};
 	if (config) {
 		const values = { ...config.values };
@@ -361,7 +369,7 @@ function presentTlsSummary(
 		if (interactive && config.pools.length) sections.push(fields({}, "Origin pools"));
 		sections.push(...auditRows(config.pools, "Origin pool", ["TLS", "Server verification"], width));
 		if (config.gaps.length) sections.push({ kind: "list", title: "Coverage gaps", items: config.gaps });
-		sections.push(...findingsSection(config.findings));
+		if (!report.readiness) sections.push(...findingsSection(config.findings));
 	}
 	for (const result of summary.listeners) addLive(result, summary.listeners.length > 1);
 	if (origin) addLive(origin, !!listener);
@@ -373,7 +381,7 @@ function presentTlsSummary(
 			}),
 		);
 	if (report.compliance) sections.push(fields({ Compliance: report.compliance }));
-	if (upstream) {
+	if (upstream && (!report.readiness || report.configuration?.route)) {
 		const values: Record<string, string> = {
 			Verification: upstream.coverage === "observed" ? "Correlated origin event" : "Unverified",
 			Evidence: upstream.reason,
@@ -620,8 +628,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 		const { environment } = execution;
 		const question = this.session.getActiveHumanQuestion?.()?.trim();
 		if (question ? requestsTlsGroupTelemetry(question) : args.clientTelemetry) {
-			const reason =
-				"The XC access-log and aggregation interfaces used by this audit do not expose a negotiated TLS group. A TLS 1.3 cipher does not identify that group. A controlled handshake can observe a selected listener but cannot measure visitor adoption.";
+			const reason = "Visitor PQC usage remains unqualified. Verified visitor TLS-group observations collected · 0.";
 			return {
 				content: [{ type: "text", text: reason }],
 				details: {
@@ -726,11 +733,6 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 			findings: [],
 			references,
 			checks: { headers: args.headers, mtls: args.mtls },
-			...(question &&
-				/\bcomplian(?:ce|t)\b/i.test(question) && {
-					compliance:
-						"Compliance remains undetermined. A compliance verdict requires a named standard and evidence for its applicable controls.",
-				}),
 		};
 		if (question && !continuation) {
 			report.clarification = clarifyTlsAuditTarget(question, branch, {
@@ -822,6 +824,8 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 		}
 		report.live = lives;
 		report.configuration = configuration;
+		if (configuration && question && /\b(?:pqc|post[- ]quantum|ml[- ]?kem|complian(?:ce|t))\b/i.test(question))
+			report.readiness = qualifyTlsReadiness(report);
 		report.findings.push(...lives.flatMap(live => classifyLive(live, !!args.headers)));
 		if (configuration) {
 			report.upstreamTelemetry = route?.verify

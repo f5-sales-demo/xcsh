@@ -1,6 +1,6 @@
 # TLS audit conversation campaign
 
-Corpus version 3 preserves the 61 earlier cases and adds 20 release
+Corpus version 4 preserves the 61 earlier cases and adds 20 release
 regressions in `tls-audit-conversation-matrix.json`. Start each case in an
 empty xcsh session in Herdr. Keep its turns on the same active branch. Resume
 that branch only for an explicit resume case. Bind fixtures before admitting a
@@ -35,6 +35,17 @@ of a value. DNS failure uses an empty sample list and zero resolved addresses.
 Record the certificate-verified response status even for an HTTP error. Use
 the journal answer and the tool cards to review how each hostname, the
 effective policy, and the remaining uncertainty were reported.
+
+An audit marked with `binaryQualification` passes only when the journal
+starts the answer with `Yes.` or `No.`, matches the expected verdict, and
+includes the configuration field, effective value, selection, and definition
+recorded independently in `configuration`. For a Yes, each resolved address
+must have an independent certificate-verified HTTPS exchange that records
+`httpsProtocol` and `httpsGroup`. For a No, each reported failing control must
+match the independent address evidence and include the investigated
+remediation in the answer. For a protocol cap, record the independent TLS 1.3
+rejection as `tls13Rejected`. A missing, ambiguous, or unavailable result
+stays failed, including a control that correctly withholds a verdict.
 
 ## Origin event correlation
 

@@ -13,6 +13,7 @@ import {
 	readAuditConfiguration,
 	type TlsAuditReport,
 } from "../src/services/tls-audit";
+import { qualifyTlsReadiness } from "../src/services/tls-audit-readiness";
 import { renderPreparedTlsAuditAnswer, summarizeTlsAudit } from "../src/services/tls-audit-summary";
 import {
 	clarifyTlsAuditTarget,
@@ -26,6 +27,113 @@ import {
 import { SessionManager } from "../src/session/session-manager";
 import type { ToolSession } from "../src/tools";
 import { TlsAuditTool, tlsAuditPresentation } from "../src/tools/tls-audit";
+
+describe("binary TLS readiness qualification", () => {
+	const authorities = ["shop.example.test", "payments.example.test"];
+	const field = "spec.https_auto_cert.tls_config";
+	const observed = (authority: string): TlsAuditReport["live"][number] => ({
+		scope: "Client to listener",
+		target: authority,
+		coverage: "observed",
+		resolved: 1,
+		httpsCheck: true,
+		gaps: [],
+		addresses: [
+			{
+				address: "192.0.2.1",
+				sni: authority,
+				client: "OpenSSL",
+				certificate: {
+					trustBundle: "fixture CA",
+					served: [],
+					verified: [],
+					validation: "verified",
+					trusted: true,
+					hostnameMatches: true,
+					timeValid: true,
+					serverPurpose: true,
+					ocsp: "unknown",
+					chainTruncated: false,
+					chainOrdered: true,
+				},
+				handshakes: [
+					{
+						offer: "Authenticated HTTPS headers",
+						status: "negotiated",
+						protocol: "TLSv1.3",
+						group: "X25519MLKEM768",
+						clientCertificate: "anonymous accepted",
+						certificateRequested: false,
+					},
+				],
+				headers: { status: "observed", httpsStatus: 200, hsts: false, redirect: "not tested" },
+			},
+		],
+	});
+	const report = (): TlsAuditReport => ({
+		schemaVersion: 1,
+		live: authorities.map(observed),
+		findings: [],
+		references: [],
+		configurationRequests: [{ path: "/api/config/namespaces/apps/http_loadbalancers/shop", status: 200 }],
+		configuration: {
+			scope: "XC configuration",
+			target: "apps/shop",
+			schemaVersion: "fixture",
+			coverage: "observed",
+			listener: [],
+			policyEvidence: { path: field, selection: "inherited", value: "High", reference: "https://example.test" },
+			configurationDomains: authorities,
+			probeEndpoints: authorities.map(name => `https://${name}`),
+			pools: [],
+			gaps: [],
+		},
+	});
+	test("requires a verified hybrid HTTPS response at every configured authority and sampled address", () => {
+		const evidence = report();
+		expect(qualifyTlsReadiness(evidence).verdict).toBe("yes");
+		expect(qualifyTlsReadiness({ ...evidence, live: evidence.live.slice(0, 1) }).verdict).toBe("unqualified");
+		evidence.live[1]!.resolved = 2;
+		expect(qualifyTlsReadiness(evidence).verdict).toBe("unqualified");
+		evidence.live[1]!.resolved = 1;
+		evidence.live[1]!.addresses[0]!.handshakes[0]!.group = "X25519";
+		expect(qualifyTlsReadiness(evidence).verdict).toBe("unqualified");
+	});
+
+	test("binds a TLS 1.2 rejection and the remediation to the configured version cap", () => {
+		const evidence = report();
+		const max = `${field}.custom_security.max_version`;
+		evidence.configuration!.policyEvidence = {
+			path: `${field}.custom_security`,
+			value: "Custom (TLSv1_2 to TLSv1_2)",
+			selection: "configured",
+			reference: "xcsh://api-catalog/http-loadbalancers",
+		};
+		evidence.configuration!.listener = [
+			{ path: max, value: "TLSv1_2" },
+			{ path: `${field}.tls13_policy`, value: "excluded" },
+		];
+		evidence.live[0]!.addresses[0]!.headers = undefined;
+		evidence.live[0]!.addresses[0]!.handshakes = [
+			{ offer: "TLS 1.3", status: "rejected", alert: 70, clientCertificate: "unknown", certificateRequested: false },
+			{
+				offer: "TLS 1.2",
+				status: "negotiated",
+				protocol: "TLSv1.2",
+				clientCertificate: "anonymous accepted",
+				certificateRequested: false,
+			},
+		];
+		const readiness = qualifyTlsReadiness(evidence);
+		expect(readiness.verdict).toBe("no");
+		expect(readiness.failures[0]).toMatchObject({
+			evidence: expect.stringContaining(max),
+			remediation: expect.stringContaining("TLSv1_3"),
+		});
+		expect(renderPreparedTlsAuditAnswer({ ...evidence, readiness })).toStartWith("No.");
+		expect(qualifyTlsReadiness({ ...evidence, configurationRequests: [] }).verdict).toBe("unqualified");
+	});
+});
 
 describe("TLS audit input", () => {
 	test("keeps the authority and excludes request data from endpoint evidence", () => {

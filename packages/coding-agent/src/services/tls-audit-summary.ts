@@ -6,6 +6,7 @@ import {
 	type LiveAudit,
 	type TlsAuditReport,
 } from "./tls-audit";
+import type { TlsReadiness } from "./tls-audit-readiness";
 
 const versions = [
 	["1.3", "TLSv1.3"],
@@ -119,6 +120,11 @@ function summarizeLive(audit: LiveAudit, checks: TlsAuditReport["checks"]) {
 		const https = address.request ?? headers;
 		if (https) values.HTTPS = https.httpsStatus === undefined ? https.status : `HTTP ${https.httpsStatus}`;
 		else if (audit.httpsCheck) values.HTTPS = "No verified HTTPS response";
+		const httpsHandshake = handshakes.find(
+			row => row.offer === "Authenticated HTTPS headers" || row.offer === "Authenticated HTTPS request",
+		);
+		if (https?.httpsStatus !== undefined && httpsHandshake?.protocol)
+			values.HTTPS = [values.HTTPS, httpsHandshake.protocol, httpsHandshake.group].filter(Boolean).join(" · ");
 		const fallback = handshakes.find(row => row.offer === "Classical fallback");
 		const modernIsClassical = modern?.group && !sample.groups.includes(modern.group);
 		const sameClassicalResult =
@@ -384,6 +390,13 @@ export function summarizeTlsAudit(report: TlsAuditReport) {
 	return { headline, listener, listeners, config, origin, upstream: report.upstreamTelemetry };
 }
 
+export function readinessStatement(verdict: TlsReadiness["verdict"]): string {
+	if (verdict === "yes")
+		return "Yes. Every configured HTTPS hostname completed certificate-verified hybrid TLS 1.3 and returned an HTTPS response.";
+	if (verdict === "no") return "No. Live traffic confirmed a failing hybrid TLS readiness control.";
+	return "Audit incomplete. The available configuration and live evidence do not establish hybrid TLS readiness.";
+}
+
 export function renderPreparedTlsAuditAnswer(report: TlsAuditReport): string | undefined {
 	if (report.clientTelemetry) return report.clientTelemetry.reason;
 	if (report.inventory) return;
@@ -396,6 +409,7 @@ export function renderPreparedTlsAuditAnswer(report: TlsAuditReport): string | u
 		return;
 	const { config, listeners } = summarizeTlsAudit(report);
 	const lines: string[] = [];
+	if (report.readiness) lines.push(readinessStatement(report.readiness.verdict), "");
 	const policy = report.configuration.policyEvidence;
 	if (policy) {
 		lines.push(
@@ -412,7 +426,14 @@ export function renderPreparedTlsAuditAnswer(report: TlsAuditReport): string | u
 			"",
 			...listeners.map(listener => {
 				const observations = listener.addresses.map(({ address, values }) =>
-					[address, values.PQC, values["TLS versions"], values.Certificate, values.HTTPS]
+					[
+						address,
+						values.SNI && `SNI ${values.SNI}`,
+						values.PQC,
+						values["TLS versions"],
+						values.Certificate,
+						values.HTTPS,
+					]
 						.filter(Boolean)
 						.join(" · "),
 				);
@@ -420,6 +441,9 @@ export function renderPreparedTlsAuditAnswer(report: TlsAuditReport): string | u
 			}),
 		);
 	} else if (!report.listenerBatch) lines.push("Live TLS and HTTPS remain unverified.");
+	for (const failure of report.readiness?.failures ?? []) {
+		lines.push("", `**${failure.authority} · ${failure.address}**. ${failure.evidence}`, failure.remediation);
+	}
 	lines.push(...(config?.gaps ?? []));
 	if (report.listenerBatch?.remaining.length)
 		lines.push(

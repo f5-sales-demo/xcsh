@@ -322,7 +322,7 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 			await agent.prompt("Show aggregate PQC usage from TLS group telemetry.");
 			expect(requests).toHaveLength(1);
 			expect(JSON.stringify(agent.getLastAssistantMessage()?.content)).toContain(
-				"The XC access-log and aggregation interfaces",
+				"Visitor PQC usage remains unqualified",
 			);
 			await agent.prompt("Is the load balancer `default` PQC compliant? Do not probe anything.");
 			expect(configReads).toHaveLength(1);

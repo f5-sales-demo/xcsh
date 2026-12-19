@@ -13,6 +13,7 @@ import {
 import { kindResolver, specificationReceipt } from "@f5-sales-demo/xcsh-f5-core";
 import { API_CATALOG_DATA } from "../internal-urls/api-catalog-index.generated";
 import type { InventoryAudit, InventoryProbeBatch } from "./tls-audit-inventory";
+import type { TlsReadiness } from "./tls-audit-readiness";
 import type { XcshRequestScope } from "./xcsh-request-scope";
 
 type ObjectData = Record<string, unknown>;
@@ -63,6 +64,8 @@ export interface TlsAuditReport {
 	inventoryBatch?: InventoryProbeBatch;
 	inventoryScopeAsked?: boolean;
 	listenerBatch?: { targets: string[]; remaining: string[]; configurationKey: string; path?: string };
+	readiness?: TlsReadiness;
+	/** Older journals may have a text-only compliance annotation. */
 	compliance?: string;
 	clientTelemetry?: { scope: "XC client traffic"; coverage: "unavailable"; reason: string };
 	configurationScope?: XcshRequestScope;
@@ -92,6 +95,7 @@ export interface TlsAuditReport {
 
 const profileChoices = ["default_security", "medium_security", "low_security", "custom_security"] as const;
 const hybridGroups = new Set(["X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024"]);
+export const isHybridTlsGroup = (group: string | undefined): boolean => group !== undefined && hybridGroups.has(group);
 const maxAddressesPerFamily = 2;
 const maxPoolReads = 24;
 const maxCertificateReads = 8;

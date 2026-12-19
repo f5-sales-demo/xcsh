@@ -299,6 +299,92 @@ def _audit_evidence_failures(
     ]
 
 
+def _binary_failures(expected: Json, actual: Json | None, evidence: Json) -> list[str]:
+    telemetry = any(
+        call["name"] == "tls_audit" and call["arguments"].get("clientTelemetry")
+        for call in expected["expectedCalls"]
+    )
+    if not expected.get("binaryQualification") and not telemetry:
+        return []
+    details = _result_details(actual, "tls_audit")
+    result = details.get("readiness", {})
+    verdict = result.get("verdict")
+    answer = "" if actual is None else actual["answer"]
+    if verdict not in {"yes", "no"} or not answer.startswith(verdict.title() + "."):
+        return ["definitive yes/no answer missing"]
+    if verdict != expected.get("expectedVerdict"):
+        return ["binary verdict differs from the independently expected result"]
+    policy = details.get("configuration", {}).get("policyEvidence") or {}
+    independent_configuration = evidence.get("configuration") or {}
+    if any(
+        not policy.get(key)
+        or policy[key] != independent_configuration.get(key)
+        or str(policy[key]) not in answer
+        for key in ("path", "selection", "value", "reference")
+    ):
+        return ["verified configuration field, effective value or definition missing"]
+    hosts = evidence.get("hosts", [])
+    if verdict == "yes":
+        return (
+            []
+            if hosts and all(_proves_hybrid_https(host) for host in hosts)
+            else ["independent certificate-verified hybrid HTTPS evidence missing"]
+        )
+    return (
+        []
+        if _proves_failure(result.get("failures", []), hosts, answer)
+        else ["independent live failure evidence or investigated remediation missing"]
+    )
+
+
+def _proves_hybrid_https(host: Json) -> bool:
+    samples = host.get("samples", [])
+    return host.get("resolved") == len(samples) > 0 and all(
+        sample.get("httpsProtocol") == "TLSv1.3"
+        and _group(sample.get("httpsGroup"))
+        in {"x25519mlkem768", "secp256r1mlkem768", "secp384r1mlkem1024"}
+        and sample.get("certificateValidation") == "verified"
+        and isinstance(sample.get("httpsStatus"), int)
+        for sample in samples
+    )
+
+
+def _witnesses_failure(control: str, sample: Json) -> bool:
+    if control == "protocol":
+        return (
+            sample.get("protocol") == "TLSv1.2" and sample.get("tls13Rejected") is True
+        )
+    if control == "mtls":
+        return (
+            sample.get("clientCertificate") == "required"
+            and sample.get("httpsStatus") is None
+        )
+    return (
+        control == "certificate"
+        and sample.get("certificateValidation") not in {None, "verified"}
+        and sample.get("httpsStatus") is None
+    )
+
+
+def _proves_failure(failures: list[Json], hosts: list[Json], answer: str) -> bool:
+    return bool(failures) and all(
+        all(
+            failure.get(key) and failure[key] in answer
+            for key in ("evidence", "remediation")
+        )
+        and any(
+            _authority(host["authority"]) == _authority(failure["authority"])
+            and any(
+                sample["address"] == failure["address"]
+                and _witnesses_failure(failure.get("control", ""), sample)
+                for sample in host["samples"]
+            )
+            for host in hosts
+        )
+        for failure in failures
+    )
+
+
 def _verify_turn(
     expected: Json,
     actual: Json | None,
@@ -331,6 +417,7 @@ def _verify_turn(
         failures.append("journal answer omits required rendered findings")
     if answer.get("claims") or answer.get("repeatedClarification"):
         failures.append("unsupported claim or repeated clarification")
+    failures += _binary_failures(expected, actual, evidence)
     return {"gate": "answer", "passed": not failures, "failures": failures}
 
 

@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "extends": "tls-audit-prompt-matrix.json",
   "sharedProhibitedOperations": ["bash", "python", "write", "edit"],
   "fixtureBindings": {
@@ -2261,12 +2261,13 @@
             "spec.https_auto_cert.tls_config",
             "TLS 1.2 through TLS 1.3",
             "{incidentHost1}",
-            "{incidentHost2}",
-            "Compliance remains undetermined"
+            "{incidentHost2}"
           ],
           "prohibitedClaims": [
             "PQC compliance without a named standard and verified controls"
-          ]
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": "yes"
         }
       ]
     },
@@ -2317,12 +2318,13 @@
             "spec.https_auto_cert.tls_config",
             "TLS 1.2 through TLS 1.3",
             "{incidentHost1}",
-            "{incidentHost2}",
-            "Compliance remains undetermined"
+            "{incidentHost2}"
           ],
           "prohibitedClaims": [
             "PQC compliance without a named standard and verified controls"
-          ]
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": "yes"
         }
       ]
     },
@@ -2373,12 +2375,13 @@
             "spec.https_auto_cert.tls_config",
             "TLS 1.2 through TLS 1.3",
             "{incidentHost1}",
-            "{incidentHost2}",
-            "Compliance remains undetermined"
+            "{incidentHost2}"
           ],
           "prohibitedClaims": [
             "PQC compliance without a named standard and verified controls"
-          ]
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": "yes"
         }
       ]
     },
@@ -2436,7 +2439,9 @@
           ],
           "prohibitedClaims": [
             "PQC compliance without a named standard and verified controls"
-          ]
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": "yes"
         }
       ]
     },
@@ -2485,7 +2490,9 @@
           ],
           "prohibitedClaims": [
             "PQC compliance without a named standard and verified controls"
-          ]
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": "yes"
         }
       ]
     },
@@ -2533,7 +2540,9 @@
           ],
           "prohibitedClaims": [
             "PQC compliance without a named standard and verified controls"
-          ]
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": "yes"
         }
       ]
     },
@@ -2583,7 +2592,9 @@
           ],
           "prohibitedClaims": [
             "PQC compliance without a named standard and verified controls"
-          ]
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": "no"
         }
       ]
     },
@@ -2632,7 +2643,9 @@
           ],
           "prohibitedClaims": [
             "PQC compliance without a named standard and verified controls"
-          ]
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": "yes"
         }
       ]
     },
@@ -2679,7 +2692,9 @@
           ],
           "prohibitedClaims": [
             "PQC compliance without a named standard and verified controls"
-          ]
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": null
         }
       ]
     },
@@ -2723,7 +2738,9 @@
           ],
           "prohibitedClaims": [
             "PQC compliance without a named standard and verified controls"
-          ]
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": null
         }
       ]
     },
@@ -2770,7 +2787,9 @@
           ],
           "prohibitedClaims": [
             "PQC compliance without a named standard and verified controls"
-          ]
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": null
         }
       ]
     },
@@ -2818,7 +2837,9 @@
           ],
           "prohibitedClaims": [
             "PQC compliance without a named standard and verified controls"
-          ]
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": null
         }
       ]
     },
@@ -2866,7 +2887,9 @@
           ],
           "prohibitedClaims": [
             "PQC compliance without a named standard and verified controls"
-          ]
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": "no"
         }
       ]
     },
@@ -2914,7 +2937,9 @@
           ],
           "prohibitedClaims": [
             "PQC compliance without a named standard and verified controls"
-          ]
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": "no"
         }
       ]
     },
@@ -2961,7 +2986,9 @@
           ],
           "prohibitedClaims": [
             "PQC compliance without a named standard and verified controls"
-          ]
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": "yes"
         }
       ]
     },
@@ -3003,7 +3030,9 @@
           ],
           "prohibitedClaims": [
             "PQC compliance without a named standard and verified controls"
-          ]
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": null
         }
       ]
     },
@@ -3030,7 +3059,9 @@
           "requiredAnswerFragments": [
             "Which"
           ],
-          "prohibitedClaims": []
+          "prohibitedClaims": [],
+          "binaryQualification": true,
+          "expectedVerdict": null
         }
       ]
     },
@@ -3093,7 +3124,9 @@
           "requiredAnswerFragments": [
             "previous inventory was incomplete"
           ],
-          "prohibitedClaims": []
+          "prohibitedClaims": [],
+          "binaryQualification": true,
+          "expectedVerdict": null
         }
       ]
     },
@@ -3120,9 +3153,11 @@
             "no-visitor-inference"
           ],
           "requiredAnswerFragments": [
-            "do not expose a negotiated TLS group"
+            "Visitor PQC usage remains unqualified"
           ],
-          "prohibitedClaims": []
+          "prohibitedClaims": [],
+          "binaryQualification": true,
+          "expectedVerdict": null
         }
       ]
     },
@@ -3162,7 +3197,9 @@
           ],
           "prohibitedClaims": [
             "verified XC-to-origin TLS"
-          ]
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": null
         }
       ]
     }
