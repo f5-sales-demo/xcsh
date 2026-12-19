@@ -162,6 +162,7 @@ jobs:
         if: inputs.shadow_sample != ''
         env:
           SHADOW_SAMPLE: ${{ inputs.shadow_sample }}
+          SHADOW_SANDBOX_CHECK: ${{ inputs.sandbox_check }}
         shell: bash
         run: |
           set -euo pipefail
@@ -169,7 +170,7 @@ jobs:
           test "$GITHUB_REF" = refs/heads/main
           test "$RUNNER_ARCH" = ARM64
           test "$RUNNER_OS" = macOS
-          test "${{ inputs.sandbox_check }}" = true
+          test "$SHADOW_SANDBOX_CHECK" = true
           [[ "$SHADOW_SAMPLE" =~ ^[12]-[12]$ ]]
           bash scripts/ci-macos-native-shadow.sh configure
       - name: "Build native addon(s): ${{ inputs.variants || 'default' }}"
@@ -242,6 +243,7 @@ jobs:
           fi
           if [ -n "$SHADOW_SAMPLE" ]; then
             rm -rf -- "$RUNNER_TEMP/xcsh-native-shadow"
+            rm -f -- packages/natives/native/pi_natives.darwin-arm64.node
           fi
         env:
           SHADOW_SAMPLE: ${{ inputs.shadow_sample }}
