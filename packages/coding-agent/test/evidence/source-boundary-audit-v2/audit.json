@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "9428f69f7b2a1ccefa42be152c1159e0a6c56732",
-  "fingerprint": "624f67f6239867efb7430c9fd2eb86d8a951b7a9b1794f8e51a6613161d4279e",
+  "revision": "a08c8af62e6bd8c6493dde2fdb23ee3e785d1a55",
+  "fingerprint": "eb5c2ff0498b048225419b2c58d485e9c2541de1eefaa1d6b6227815661815ed",
   "counts": {
     "total": 274,
     "components": 118,
@@ -11760,7 +11760,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "2734271aebb5344d4b4a680a45c281b6f8577960888819d4c23b13e68d27f089",
+      "sha256": "5e38b39a69663c3b174ecd6ed876676732848f3d9e833bc6a43db41f969ca240",
       "exports": [
         "runSignatureCommand"
       ],
@@ -15069,7 +15069,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "03191e0c1f10d33057cdd59cfa88cb2c7a13b5b16cae9d73964d9aa3dbb92c8c",
+      "sha256": "3d4fa869e6449c38a7962c82700ba6df61cf7365666b8505fdb65e3ae6718b50",
       "exports": [
         "xcshApiToolRenderer"
       ],
