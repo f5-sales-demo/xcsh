@@ -259,7 +259,7 @@ test("describe, get, diff, empty, and failure states retain bounded readable out
 		reports.ctx,
 	);
 	await handleResourceCommand("diff", { name: "diff", args: `-f ${reports.manifest}`, text: "/diff" }, reports.ctx);
-	expect(reports.screens[0]).toContain("Resolved remote resource · namespace demo");
+	expect(reports.screens[0]).toContain("Tenant fixture · namespace selection demo");
 	expect(reports.screens[1]).toContain("http_loadbalancer/reviewed-lb");
 	expect(reports.screens[2]).toContain("Resource differences");
 

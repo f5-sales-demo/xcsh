@@ -42,7 +42,6 @@ async function fixture() {
 		}
 	}
 	const websocket = spyOn(globalThis as any, "WebSocket").mockImplementation((() => new Socket()) as any);
-	Object.assign(globalThis.WebSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 });
 	const dir = await mkdtemp("/tmp/xcsh-relay-host-lifecycle-");
 	const host = await startLocalHost(join(dir, "host.sock"), "fixture");
 	host.connectRelay({ ...enrollment }, "fixture-installation", "fixture host");
