@@ -72,8 +72,8 @@ jobs:
     runs-on: xcsh-socketless
     timeout-minutes: 5
     permissions:
-      actions: read
-      contents: read
+      actions: read # Find the matching CI workflow run for the tag.
+      contents: read # Read the exact package version and verify the tag ref.
     outputs:
       delegate: ${{ steps.tag-run.outputs.delegate }}
     steps:
