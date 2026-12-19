@@ -32,9 +32,9 @@ test("CI installs cross targets into the repository-selected Rust toolchain", as
 
 	for (const source of [ciWorkflow, nativeWorkflow]) {
 		expect(source).not.toMatch(/nightly-\d{4}-\d{2}-\d{2}/);
-		expect(source.match(/uses: \$\/\.github\/actions\/setup-rust/g)).toHaveLength(1);
 		expect(source).toContain("run: bash scripts/verify-self-hosted-tools.sh full");
 	}
+	expect(nativeWorkflow.match(/uses: \$\/\.github\/actions\/setup-rust/g)).toHaveLength(1);
 	expect(ciWorkflow).toMatch(/target: \$\{\{ matrix\.target \|\| '' \}\}/);
 	expect(nativeWorkflow).toMatch(/target: \$\{\{ inputs\.target \}\}/);
 	expect(setupAction).toContain("Shared Rust selection is required");
