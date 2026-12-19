@@ -4,6 +4,7 @@ import { isContextId } from "@f5-sales-demo/pi-utils";
 import type { RenderResultOptions } from "../extensibility/custom-tools/types";
 import type { Theme } from "../modes/theme/theme";
 import { WHOAMI_PATH, xcshPathname, xcshTelemetryKind } from "../services/xcsh-api-paths";
+import { auditContinuationLines } from "../services/xcsh-audit-cursors";
 import { formatXcshRequestScope, xcshPathIsTenantWide, xcshPathNamespace } from "../services/xcsh-request-scope";
 import { humanizeResourceType } from "./render-utils";
 import type { XcshApiToolDetails } from "./xcsh-api";
@@ -128,7 +129,9 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 	const fields = apiFields(first?.value);
 	const status = d?.status;
 	const skipped = d?.writeAttempted === false;
-	const failed = !!result?.isError || (!skipped && (status ?? 0) >= 400);
+	const alreadyAbsent = skipped && method === "DELETE" && d?.mutationPreflight?.outcome === "absent";
+	const scimBlocked = write && !d && first?.raw.startsWith("SCIM requires a single read-only GET path.");
+	const failed = !!result?.isError || status === 0 || !!scimBlocked || (!skipped && (status ?? 0) >= 400);
 	const readback = d?.mutationReadback;
 	const items = Array.isArray(fields?.items) ? fields.items : undefined;
 	const creatorIncomplete = fields?.complete === false && typeof fields?.unknownAttribution === "number";
@@ -151,14 +154,18 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 		trace?.configuration.some(entry => !entry.verified) ||
 		!!trace?.configurationNote ||
 		(audit && audit.coverage !== "complete");
-	const limited = pages || moreCount;
+	const limited = pages || moreCount || !!d?.auditContinuation;
 	const truncated = blocks.some(block => /(?:\[.*\btruncated\b|response truncated|output truncated)/i.test(block.raw));
 	const coverage = partial ? "Incomplete" : limited ? "Partial page" : truncated ? "Evidence truncated" : undefined;
 	const blocked =
-		write &&
-		(!status || status < 400) &&
-		failed &&
-		/(?:no (?:write|mutation|put|delete|post|patch) (?:was )?sent|read.only|preflight)/i.test(first?.raw ?? "");
+		scimBlocked ||
+		(write &&
+			failed &&
+			(fields?.code === "preflight_failed" ||
+				((!status || status < 400) &&
+					/(?:no (?:write|mutation|put|delete|post|patch) (?:was )?sent|read.only|preflight)/i.test(
+						first?.raw ?? "",
+					))));
 	const declaredCount =
 		d?.batchTotalItems ?? records?.length ?? d?.itemCount ?? (matching === 0 || matching === "0" ? 0 : undefined);
 	let outcome: string;
@@ -170,7 +177,7 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 				? "Replacement verified"
 				: `Replacement ${d?.replacementStage ?? "pending"}`;
 		tone = d?.replacementStage === "complete" && !failed ? "success" : "warning";
-	} else if (skipped && !result.isError) outcome = "Already absent";
+	} else if (alreadyAbsent) outcome = "Already absent";
 	else if (skipped || blocked) [outcome, tone] = ["Write blocked", "error"];
 	else if (readback?.outcome === "verified") outcome = method === "DELETE" ? "Absence verified" : "Settings verified";
 	else if (readback || (write && !failed && !!status && status < 300)) {
@@ -179,10 +186,10 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 		outcome =
 			status && status >= 400
 				? `HTTP ${status}`
-				: /cancel|abort/i.test(first?.raw ?? "")
-					? "Canceled"
-					: /timeout|timed out/i.test(first?.raw ?? "")
-						? "Timed out"
+				: /timeout|timed out/i.test(first?.raw ?? "")
+					? "Timed out"
+					: /cancel|abort/i.test(first?.raw ?? "")
+						? "Canceled"
 						: "Request failed";
 		tone = "error";
 	} else if (coverage) [outcome, tone] = [coverage, "warning"];
@@ -238,6 +245,7 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 					...(pages ? ["Continuation values are redacted."] : []),
 					...(truncated ? ["The journal retained a truncated response."] : []),
 				]);
+			if (d?.auditContinuation) add("Audit continuation", auditContinuationLines(d.auditContinuation));
 			if (replace)
 				add("Replacement", [
 					`Stage: ${d?.replacementStage ?? "Unavailable"}`,
@@ -259,7 +267,7 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 						: ["Preflight evidence unavailable."],
 				);
 				add("Write", [
-					skipped && !result.isError
+					alreadyAbsent
 						? "Already absent · no delete sent"
 						: skipped || blocked
 							? "Blocked before sending a mutation."
@@ -352,6 +360,12 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 				add("Audit scan", [
 					`${audit.startTime} to ${audit.endTime}`,
 					`Scanned ${audit.scanned}/${audit.matching ?? "unknown"} · ${audit.coverage}`,
+					...(audit.problems?.length
+						? [
+								`Coverage gaps: ${audit.problems.join(", ")}`,
+								`Page matching totals: ${audit.pages.map(page => page.matching ?? "unavailable").join(" / ")}`,
+							]
+						: []),
 				]);
 				for (const change of audit.changes) {
 					add(

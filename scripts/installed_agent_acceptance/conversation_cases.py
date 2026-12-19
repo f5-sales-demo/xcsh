@@ -48,6 +48,15 @@ class Exchange:
 
 
 @dataclass(frozen=True)
+class CardEvidence:
+    """Painted card outcome and predicates for the disclosure view."""
+
+    outcome: str
+    expanded: tuple[str, ...]
+    hidden: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class Turn:
     """A user message, its independent checks, and optional PTY controls."""
 
@@ -57,7 +66,7 @@ class Turn:
     answer: str = ""
     outcome: str = ""
     facts: tuple[str, ...] = ()
-    card: str = ""
+    card: str | CardEvidence = ""
     control: str = ""
     files: dict[str, str | None] = field(default_factory=dict)
     interrupt: bool = False

@@ -12,7 +12,7 @@ import { parseSignatureCommand, parseSignatureIntent, SignatureCatalog } from ".
 import { SessionManager } from "../src/session/session-manager";
 import { runSignatureCommand } from "../src/slash-commands/signatures";
 import { type SignatureReport, signatureView } from "../src/tools/waf-signatures";
-import { xcshApiToolRenderer } from "../src/tools/xcsh-api-renderer";
+import wafIntentCases from "./fixtures/waf-intents.json";
 
 const cve = "CVE-2025-55182";
 const signature = (id: string, reference: string) => ({
@@ -27,6 +27,36 @@ const signature = (id: string, reference: string) => ({
 const first = signature("200204048", `https://www.cve.org/CVERecord?id=${cve}`);
 const second = signature("200204050", cve);
 const catalog = { version: "v1", attack_signatures: [first, second, signature("200204051", `${cve}0`)] };
+
+const intentCases = wafIntentCases as [string, Record<string, unknown> | null][];
+
+test.each(intentCases)("routes WAF prompt %s", (prompt, expected) => {
+	const request = parseSignatureIntent(prompt);
+	if (expected) expect(request).toMatchObject(expected);
+	else expect(request).toBeUndefined();
+});
+
+const tierActions = ["SIG_BLOCK", "SIG_REPORT", "SIG_IGNORE"] as const;
+const actionCombinations = tierActions.flatMap(high =>
+	tierActions.flatMap(medium => tierActions.map(low => ({ high, medium, low }))),
+);
+
+test.each(actionCombinations)("preserves custom accuracy actions $high/$medium/$low in either mode", actions => {
+	for (const mode of ["Blocking", "Monitoring"]) {
+		const settings = policySettings({
+			[mode.toLowerCase()]: {},
+			detection_settings: {
+				signature_selection_setting: {
+					signature_settings_by_accuracy: Object.fromEntries(
+						Object.entries(actions).map(([level, action]) => [`${level}_accuracy_action`, action]),
+					),
+				},
+			},
+		});
+		expect(settings.mode).toBe(mode);
+		expect(settings.actions).toEqual(actions);
+	}
+});
 
 test("index exact CVEs and all matching records; revalidate only this context", async () => {
 	const cache = new SignatureCatalog();
@@ -217,8 +247,8 @@ test("fold owned hosts and evaluate shared policy, overrides, exclusions, stagin
 				],
 			},
 		},
-		[`${root}virtual_hosts/generated/active_staged_signatures`]: {
-			release_signatures: [{ added_signature_ids: [second.id] }],
+		"/api/ml/data/namespaces/demo/virtual_hosts/generated/staged_signatures": {
+			staged_signatures: [{ id: second.id, state: "Staged" }],
 		},
 		[policy]: {
 			spec: {
@@ -322,7 +352,7 @@ test("resolve standalone virtual-host routes, inherited settings and all-signatu
 			},
 		},
 		[`${root}virtual_hosts/tcp`]: { spec: { type: "TCP_LOAD_BALANCER" } },
-		[`${root}virtual_hosts/plain/active_staged_signatures`]: { release_signatures: [] },
+		"/api/ml/data/namespaces/demo/virtual_hosts/plain/staged_signatures": { staged_signatures: [] },
 		[`${root}app_firewalls/policy`]: {
 			spec: {
 				blocking: {},
@@ -428,7 +458,7 @@ test("restored WAF reports share the tool frame and expansion binding", async ()
 	expect(Bun.stripANSI(chatContainer.render(40).join("\n"))).toContain(content);
 });
 
-test("WAF and XC API use the same transcript frame across themes and terminal widths", async () => {
+test("WAF keeps its transcript frame across themes and terminal widths", async () => {
 	const content = [{ type: "text", text: "Original model-facing text" }];
 	const source = `https://www.cve.org/CVERecord?id=${cve}`;
 	const other = "CVE-2025-55183";
@@ -505,12 +535,6 @@ test("WAF and XC API use the same transcript frame across themes and terminal wi
 					() => ({ sections: [{ kind: "fields", values: { Default: description } }] }),
 					false,
 				);
-				const api = xcshApiToolRenderer.renderResult(
-					{ content: [{ type: "text", text: '200 OK\n\n{"metadata":{"name":"demo"}}' }] },
-					{ expanded: false, isPartial: false },
-					theme,
-					{ method: "GET", path: "/api/config/namespaces/demo" },
-				);
 				for (const width of [40, 70, 76, 120, 153]) {
 					const margin = `${theme.boxSharp.vertical} `;
 					const innerText = (line: string) => line.slice(margin.length, -theme.boxSharp.vertical.length).trimEnd();
@@ -520,7 +544,6 @@ test("WAF and XC API use the same transcript frame across themes and terminal wi
 					const text = Bun.stripANSI(lines.join("\n"));
 					const top = theme.fg("border", theme.boxSharp.topLeft + theme.boxSharp.horizontal.repeat(3));
 					expect(lines[0]).toContain(top);
-					expect(api.render(width).some(line => line.includes(top))).toBe(true);
 					expect(lines.every(line => visibleWidth(line) === width)).toBe(true);
 					for (const value of [
 						cve,
@@ -798,8 +821,7 @@ test("inherited service policies and shared legacy rule reads preserve uncertain
 		[`${root}http_loadbalancers/store`]: {
 			spec: { app_firewall: { name: "policy" }, service_policies_from_namespace: {} },
 		},
-		[`${root}service_policy_sets`]: { items: [{ name: "set" }] },
-		[`${root}service_policy_sets/set`]: { spec: { policies: [{ name: "policy", namespace: "shared" }] } },
+		[`${root}active_service_policies`]: { service_policies: [{ name: "policy", namespace: "shared" }] },
 		"/api/config/namespaces/shared/service_policys/policy": {
 			spec: { legacy_rule_list: { rules: [{ name: "exception" }] } },
 		},
@@ -875,4 +897,146 @@ test("leaves source-directed public CVE requests to web search", () => {
 		parseSignatureIntent(`Are our applications protected from ${cve} according to the configured WAF policy?`),
 	).toMatchObject({ query: cve, coverage: true });
 	expect(parseSignatureIntent(cve)).toMatchObject({ query: cve });
+});
+
+test("select a matching request route and retain uncertainty when selectors are missing", async () => {
+	const root = "/api/config/namespaces/demo/";
+	const read = async (path: string) => fixtures[path];
+	const fixtures: Record<string, unknown> = {
+		[`${root}http_loadbalancers`]: { items: [{ name: "shop" }] },
+		[`${root}virtual_hosts`]: { items: [] },
+		[`${root}http_loadbalancers/shop`]: {
+			spec: {
+				app_firewall: { name: "policy" },
+				routes: [
+					{
+						simple_route: {
+							path: { prefix: "/api" },
+							http_method: "POST",
+							advanced_options: { disable_waf: {} },
+						},
+					},
+					{ simple_route: { path: { prefix: "/api" }, advanced_options: {} } },
+				],
+				waf_exclusion_rules: [
+					{ exact_value: "api.example.test", path_prefix: "/api", methods: ["GET"], waf_skip_processing: {} },
+				],
+			},
+		},
+		[`${root}app_firewalls/policy`]: {
+			spec: { blocking: {}, detection_settings: { disable_staging: {}, disable_suppression: {} } },
+		},
+	};
+	const lookup = async (request: { path: string; host?: string; method?: string }) => {
+		const result = await assessApplications(
+			"demo",
+			[first],
+			read,
+			undefined,
+			undefined,
+			"http",
+			"shop",
+			undefined,
+			request,
+		);
+		return result.rows[0];
+	};
+	const disabled = await lookup({ path: "/api", method: "POST" });
+	expect(disabled?.routes?.map(route => route.route)).toEqual(["Route 1"]);
+	expect(disabled?.routes?.[0]?.signatures[0]).toMatchObject({ status: "WAF disabled or signature excluded" });
+	const ambiguous = await lookup({ path: "/api" });
+	expect(ambiguous?.status).toBe("Unknown");
+	expect(ambiguous?.policyReasons?.join(" ")).toContain("HTTP method");
+	const excluded = await lookup({ path: "/api", method: "GET", host: "api.example.test" });
+	expect(excluded?.routes?.map(route => route.route)).toEqual(["Route 2"]);
+	expect(excluded?.routes?.[0]?.signatures[0]).toMatchObject({ action: "SIG_BLOCK", reason: "excluded by WAF rule" });
+	const incomplete = await lookup({ path: "/api", method: "GET" });
+	expect(incomplete?.routes?.[0]?.signatures[0]).toMatchObject({ action: "SIG_BLOCK", status: "Unknown" });
+	const defaultRoute = await lookup({ path: "/public", method: "GET" });
+	expect(defaultRoute?.routes?.[0]?.signatures[0]).toMatchObject({
+		action: "SIG_BLOCK",
+		status: "Configured to block",
+		effectiveStatus: "Unknown",
+	});
+});
+
+const modifierPairs = Array.from({ length: 8 }, (_, index) => {
+	const [a, b, c] = [1, 2, 4].map(bit => Boolean(bit & index));
+	return {
+		attached: a,
+		override: b,
+		staged: c,
+		excluded: a !== b,
+		suppression: b !== c,
+		deployed: a !== c,
+	};
+});
+
+test.each(modifierPairs)("combines WAF modifiers %j", async fixture => {
+	const root = "/api/config/namespaces/demo/";
+	const paths: Record<string, unknown> = {
+		[`${root}http_loadbalancers`]: { items: [{ name: "shop" }] },
+		[`${root}virtual_hosts`]: { items: [{ name: "vh", owner_view: { kind: "http_loadbalancer", name: "shop" } }] },
+		[`${root}http_loadbalancers/shop`]: {
+			spec: {
+				...(fixture.attached && { app_firewall: { name: "policy" } }),
+				routes: [{ simple_route: { advanced_options: fixture.override ? { disable_waf: {} } : {} } }],
+				...(fixture.excluded && {
+					waf_exclusion_rules: [{ any_path: {}, any_domain: {}, waf_skip_processing: {} }],
+				}),
+			},
+		},
+		[`${root}app_firewalls/policy`]: {
+			spec: {
+				blocking: {},
+				detection_settings: { [fixture.suppression ? "enable_suppression" : "disable_suppression"]: {} },
+			},
+		},
+		[`${root}http_loadbalancers/shop?response_format=GET_RSP_FORMAT_STATUS`]: {
+			status: [{ cdn_site_status: { site: "edge", status: "DEPLOYMENT_STATUS_DEPLOYED" } }],
+		},
+		"/api/config/namespaces/system/sites/edge?response_format=GET_RSP_FORMAT_STATUS": {
+			status: [
+				{
+					waf_signatures_status: {
+						deployment_state: "SUCCESS",
+						deployed_version: fixture.deployed ? "fixture" : "old",
+					},
+				},
+			],
+		},
+		"/api/ml/data/namespaces/demo/virtual_hosts/vh/staged_signatures": {
+			staged_signatures: fixture.staged ? [{ id: first.id, state: "Staged" }] : [],
+		},
+	};
+	const report = await assessApplications(
+		"demo",
+		[first],
+		async (path, body) => {
+			if (path.endsWith("/staged_signatures")) expect(body).toEqual({ namespace: "demo", vh_name: "vh" });
+			return paths[path];
+		},
+		undefined,
+		"fixture",
+		"http",
+		"shop",
+	);
+	const row = report.rows[0];
+	const outcome = !fixture.attached
+		? "No WAF attachment"
+		: fixture.excluded
+			? "WAF disabled or signature excluded"
+			: fixture.staged
+				? "Monitoring or staged"
+				: fixture.suppression
+					? "Unknown"
+					: "Configured to block";
+	expect(row?.routes?.[0]?.signatures[0]).toMatchObject({
+		action: fixture.attached ? "SIG_BLOCK" : "Unknown",
+		status: outcome,
+	});
+	expect(row?.routes?.[1]?.signatures[0]?.status).toBe(
+		fixture.override ? "WAF disabled or signature excluded" : outcome,
+	);
+	expect(row?.verifiedSites).toEqual(fixture.deployed ? ["edge"] : []);
 });

@@ -178,9 +178,29 @@ python3 scripts/installed_agent_e2e.py --xc-api-prompts --case trace \
   --bind start=2026-12-19T12:00:00Z --bind end=2026-12-19T12:10:00Z
 ```
 
-The catalog export only renders the prompt and expectations. The
-`healthcheck-lifecycle` conversation uses the catalog's create and delete cases
-and checks the request order and independent cleanup.
+Run the catalog cases against the installed executable with
+`--xc-api-matrix`. Add `--conversation-case xc-api-resume-replacement` to select
+one case, or omit the selection to run every catalog case with a fixture.
+The controller checks requests, collapsed and expanded terminal evidence,
+and named absence for objects written by the fixture. The recovery fixture
+uses the replacement ID observed in the preceding result and checks the
+new UID, HTTPS listener and ready service state before teardown.
+
+The production-catalog matrix includes the SCIM read-only rejection. To
+check a supported PATCH with named readback, use the fixture build. From
+an Ubuntu development worktree with the compiled-build inputs prepared:
+
+```sh
+bun packages/natives/scripts/embed-native.ts
+bun scripts/installed_agent_acceptance/build_patch_fixture.ts /tmp/task/xcsh-patch
+bun packages/natives/scripts/embed-native.ts --reset
+python3 scripts/installed_agent_e2e.py --executable /tmp/task/xcsh-patch \
+  --artifact-origin local-build --backend deterministic --output /tmp/task/patch-result \
+  --xc-api-matrix --conversation-case xc-api-patch-fixture
+```
+
+The fixture overlay adds only the named health-check PATCH contract at
+compile time. Release builds use the shipped catalog.
 
 For model interpretation, run the complete conversation matrix with
 `--backend live --credential-store "$HOME/.xcsh/agent/agent.db"` on Ubuntu.

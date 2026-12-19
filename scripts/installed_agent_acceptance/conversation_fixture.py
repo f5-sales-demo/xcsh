@@ -1,0 +1,297 @@
+"""Independent loopback services for installed conversation assertions."""
+
+from __future__ import annotations
+
+import http.client
+import re
+import secrets
+import ssl
+from http import HTTPStatus
+from typing import TYPE_CHECKING
+
+from .common import Json, require, text_content
+from .conversation_cases import (
+    HEALTHCHECK,
+    PLUGIN_ROUTE,
+    POOL_NAME,
+    QUOTA_USAGE,
+    TELEMETRY,
+)
+from .fixtures import Fixture
+from .provider import message_events
+
+if TYPE_CHECKING:
+    import pathlib
+
+    from .conversation_cases import Conversation, Turn
+    from .scenarios import RunOptions
+
+
+def valid_http_healthcheck(spec: Json) -> bool:
+    """Check the documented fields for this fixture's HTTP check and host selection."""
+    http = spec.get("http_health_check")
+    required = {"interval", "timeout", "healthy_threshold", "unhealthy_threshold"}
+    return (
+        isinstance(http, dict)
+        and "path" in http
+        and "use_origin_server_name" in http
+        and required <= spec.keys()
+    )
+
+
+def matches(pattern: str, evidence: str) -> bool:
+    """Match observable facts without matching the whole answer."""
+    return (
+        not pattern
+        or re.search(pattern, evidence, re.IGNORECASE | re.MULTILINE) is not None
+    )
+
+
+class ConversationFixture(Fixture):
+    """Run a conversation against independent state and an optional scripted provider."""
+
+    accepts_tenant_writes = True
+
+    def __init__(
+        self, private: pathlib.Path, options: RunOptions, case: Conversation
+    ) -> None:
+        """Give every test its own withheld facts and resource state."""
+        self.case = case
+        self.turn: Turn | None = None
+        self.resources: dict[tuple[str, str], Json] = {}
+        self.mutations: set[tuple[str, str]] = set()
+        self.pending_readbacks: set[tuple[str, str]] = set()
+        self.recovery = False
+        super().__init__(
+            private,
+            options.tls,
+            "explicit" if case.workspace else "conversation",
+            shared_profiles=options.shared_profiles,
+        )
+        self.facts = {
+            "receipt": self.state.search_marker.replace("search-", "receipt-"),
+            "inventory": self.state.markers[0],
+            "inventory_other": self.state.markers[1],
+            "file": self.state.search_marker,
+            "headroom": str(secrets.choice((34, 37))),
+            "plugin_count": str(secrets.choice((43, 67))),
+        }
+
+    def tenant_exchange(
+        self, event: Json, payload: object = None
+    ) -> tuple[int, Json] | None:
+        """Validate scope and serve the fixture's API routes."""
+        method, path, endpoint = (event[key] for key in ("method", "path", "endpoint"))
+        if path == "/api/web/namespaces" and method in ("HEAD", "GET"):
+            return None
+        if not event["credentialMatches"] or endpoint not in ("context-a", "context-b"):
+            return 401, {"error": "Synthetic credential mismatch"}
+        if method == "POST" and path == TELEMETRY.replace("{namespace}", "default"):
+            event["payload"] = payload
+            return 200, {"message": "No samples in the requested window", "data": []}
+        if method == "GET":
+            reply = self.observe_service(path, endpoint)
+            if reply is not None:
+                return reply
+        resource = re.fullmatch(
+            r"/api/config/namespaces/([a-z-]+)/(healthchecks|origin_pools)(?:/([a-z0-9-]+))?",
+            path,
+        )
+        if resource is None:
+            return 404, {"error": "Unexpected synthetic route"}
+        return self.resource_exchange(
+            event, (resource[1], resource[2], resource[3]), payload
+        )
+
+    def observe_service(self, path: str, endpoint: str) -> tuple[int, Json] | None:
+        """Answer quota, plugin and inventory reads from independent fixture facts."""
+        if path == QUOTA_USAGE:
+            return 200, {
+                "objects": {
+                    "healthcheck": {
+                        "usage": {"current": 12},
+                        "limit": {"maximum": int(self.facts["headroom"]) + 12},
+                    }
+                }
+            }
+        if path in (PLUGIN_ROUTE + "?view=summary", PLUGIN_ROUTE + "?view=evidence"):
+            faults = {
+                "plugin-auth": (401, {"message": "Plugin authentication required"}),
+                "plugin-service": (503, {"message": "Plugin service unavailable"}),
+            }
+            if self.case.fault in faults:
+                return faults[self.case.fault]
+            return 200, (
+                {"ready": int(self.facts["plugin_count"])}
+                if path.endswith("summary")
+                else {"evidence": self.facts["receipt"]}
+            )
+        if re.fullmatch(r"/api/config/namespaces/[a-z-]+/http_loadbalancers", path):
+            marker = self.state.markers[
+                int(endpoint == "context-b" or "/example-old/" in path)
+            ]
+            items = (
+                []
+                if self.case.fault == "empty-inventory"
+                else [{"name": marker, "owner": "acceptance"}]
+            )
+            return 200, {"items": items}
+        return None
+
+    def resource_exchange(
+        self, event: Json, identity: tuple[str, str, str | None], payload: object
+    ) -> tuple[int, Json]:
+        """Perform a bounded fixture mutation or return observed resource state."""
+        method, path, endpoint = (event[key] for key in ("method", "path", "endpoint"))
+        name = identity[2]
+        if method in ("POST", "PUT"):
+            event["payload"] = payload
+            return self.save_resource((endpoint, path), identity, payload)
+        if name is None:
+            return 405, {"error": "Expected a named fixture object"}
+        key = (endpoint, path)
+        if method == "DELETE":
+            if self.case.fault != "retained-delete" or self.recovery:
+                self.resources.pop(key, None)
+            return 200, {}
+        if method == "GET":
+            return self.read_resource(key)
+        return 405, {"error": "Unsupported synthetic method"}
+
+    def save_resource(
+        self,
+        key: tuple[str, str],
+        identity: tuple[str, str, str | None],
+        payload: object,
+    ) -> tuple[int, Json]:
+        """Accept only the case's named resource and set server-owned fields."""
+        namespace, resource_type, name = identity
+        if not isinstance(payload, dict):
+            return 400, {"error": "Invalid fixture payload"}
+        metadata, spec = payload.get("metadata"), payload.get("spec")
+        if not isinstance(metadata, dict) or not isinstance(spec, dict):
+            return 400, {"error": "Invalid fixture metadata or spec"}
+        if resource_type == "healthchecks" and not valid_http_healthcheck(spec):
+            return 400, {"error": "Incomplete HTTP health-check configuration"}
+        expected_name = HEALTHCHECK if resource_type == "healthchecks" else POOL_NAME
+        requested = metadata.get("name", name)
+        if (
+            requested != expected_name
+            or name not in (None, expected_name)
+            or metadata.get("namespace", namespace) != namespace
+        ):
+            return 400, {"error": "Invalid fixture resource scope"}
+        if self.case.fault == "reject-write":
+            return 403, {"error": "Synthetic write denied"}
+        if name is None:
+            key = (key[0], f"{key[1]}/{requested}")
+        self.mutations.add(key)
+        if self.case.fault == "delay-readback":
+            self.pending_readbacks.add(key)
+        self.resources[key] = {
+            **payload,
+            "metadata": {
+                **metadata,
+                "name": requested,
+                "namespace": namespace,
+            },
+            "system_metadata": {"uid": self.facts["receipt"]},
+        }
+        return 200, {}
+
+    def read_resource(self, key: tuple[str, str]) -> tuple[int, Json]:
+        """Model resource absence, delayed visibility, and authorization failure."""
+        if key not in self.resources:
+            return 404, {"error": "Synthetic object absent"}
+        if (
+            self.case.fault == "deny-readback"
+            and self.turn is self.case.turns[0]
+            and not self.recovery
+        ):
+            return 403, {"error": "Readback denied"}
+        if key in self.pending_readbacks:
+            self.pending_readbacks.remove(key)
+            return 404, {"error": "Synthetic object is not visible yet"}
+        return 200, self.resources[key]
+
+    def provider_response(self, body: Json) -> list[tuple[str, Json]]:
+        """Drive production tools sequentially and use only observed output for facts."""
+        turn = self.turn
+        if turn is None:
+            return message_events(body["model"], text="No conversation turn is active.")
+        blocks: list[Json] = []
+        for message in body["messages"]:
+            content = message["content"]
+            if message["role"] == "user" and (
+                isinstance(content, str)
+                or not any(block.get("type") == "tool_result" for block in content)
+            ):
+                blocks = []
+            elif isinstance(content, list):
+                blocks.extend(content)
+        results = [block for block in blocks if block.get("type") == "tool_result"]
+        for expected, result in zip(turn.calls, results):  # noqa: B905 - results are a prefix; Python 3.9 controller
+            if not matches(expected.evidence, text_content(result)):
+                return message_events(
+                    body["model"], text="The expected evidence was unavailable."
+                )
+        if len(results) < len(turn.calls):
+            call = turn.calls[len(results)]
+            if call.name not in {tool["name"] for tool in body.get("tools", [])}:
+                return message_events(
+                    body["model"], text=f"Tool {call.name} was unavailable."
+                )
+            return message_events(
+                body["model"], name=call.name, arguments=call.arguments
+            )
+        observed = "\n".join(text_content(result) for result in results)
+        answer = [turn.answer]
+        for fact in turn.facts:
+            match = re.search(self.pattern(fact), observed, re.IGNORECASE)
+            if match:
+                answer.append(match[0])
+        return message_events(
+            body["model"],
+            text=" ".join(filter(None, answer)) or "No matching evidence.",
+        )
+
+    def pattern(self, value: str) -> str:
+        """Substitute randomized evidence only in acceptance predicates."""
+        for key, fact in self.facts.items():
+            value = value.replace("{" + key + "}", re.escape(fact))
+        return value
+
+    def verify_absence(self, *, recover: bool = False) -> None:
+        """Query each written object independently and clean up failed synthetic mutations."""
+        self.recovery = recover
+        for endpoint, path in sorted(self.mutations):
+            connection = http.client.HTTPSConnection(
+                self.urls[endpoint].removeprefix("https://"),
+                context=ssl.create_default_context(
+                    cafile=str(self.private.parent / "tls/certificate.pem")
+                ),
+                timeout=5,
+            )
+            try:
+                headers = {"Authorization": "APIToken " + self.state.tokens[endpoint]}
+                connection.request("GET", path, headers=headers)
+                response = connection.getresponse()
+                response.read()
+                if recover and response.status == HTTPStatus.OK:
+                    connection.request("DELETE", path, headers=headers)
+                    response = connection.getresponse()
+                    response.read()
+                    require(
+                        response.status == HTTPStatus.OK,
+                        "independent fixture deletion failed",
+                    )
+                    connection.request("GET", path, headers=headers)
+                    response = connection.getresponse()
+                    response.read()
+                require(
+                    response.status == HTTPStatus.NOT_FOUND
+                    and (endpoint, path) not in self.resources,
+                    "independent object absence check failed",
+                )
+            finally:
+                connection.close()

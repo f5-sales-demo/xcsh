@@ -1,0 +1,452 @@
+[
+  [
+    "What load balancers are there?",
+    null
+  ],
+  [
+    "Which load balancers have WAF enabled?",
+    null
+  ],
+  [
+    "Which listeners have WAF?",
+    null
+  ],
+  [
+    "is the la\u006fd balancer webapp-api-protection protected against php2shell CVE vulnerabilt\u0069es",
+    {
+      "application": "webapp-api-protection",
+      "coverage": true,
+      "scope": "load-balancers",
+      "query": "php2shell"
+    }
+  ],
+  [
+    "Is the load balancer webapp-api-protection protected against the PHP2Shell CVEs?",
+    {
+      "application": "webapp-api-protection",
+      "coverage": true,
+      "scope": "load-balancers",
+      "query": "PHP2Shell"
+    }
+  ],
+  [
+    "Would the CDN load balancer webapp-api-protection detect PHP2Shell?",
+    {
+      "application": "webapp-api-protection",
+      "coverage": true,
+      "scope": "cdn",
+      "query": "PHP2Shell"
+    }
+  ],
+  [
+    "Can our webapp-api-protection HTTP load balancer block PHP2Shell?",
+    {
+      "application": "webapp-api-protection",
+      "coverage": true,
+      "scope": "http",
+      "query": "PHP2Shell"
+    }
+  ],
+  [
+    "Is the webapp-api-protection load-balancer protected against PHP2Shell?",
+    {
+      "application": "webapp-api-protection",
+      "coverage": true,
+      "scope": "load-balancers",
+      "query": "PHP2Shell"
+    }
+  ],
+  [
+    "Would the HTTP load balancer la\u006fd-balancer detect PHP2Shell?",
+    {
+      "application": "la\u006fd-balancer",
+      "scope": "http",
+      "query": "PHP2Shell"
+    }
+  ],
+  [
+    "What firewall is attached on webapp-api-protection?",
+    {
+      "operation": "policy",
+      "query": "",
+      "applicationRequired": true,
+      "application": "webapp-api-protection"
+    }
+  ],
+  [
+    "Which app firewall is applied for the HTTP listener webapp-api-protection?",
+    {
+      "operation": "policy",
+      "query": "",
+      "applicationRequired": true,
+      "application": "webapp-api-protection",
+      "scope": "http"
+    }
+  ],
+  [
+    "What firewall is attached here?",
+    {
+      "operation": "policy",
+      "query": "",
+      "applicationRequired": true,
+      "previous": true
+    }
+  ],
+  [
+    "Is this WAF in blocking mode?",
+    {
+      "operation": "policy",
+      "query": "",
+      "applicationRequired": true,
+      "previous": true
+    }
+  ],
+  [
+    "Is it in blocking or monitoring mode?",
+    {
+      "operation": "policy",
+      "query": "",
+      "applicationRequired": true,
+      "previous": true
+    }
+  ],
+  [
+    "What mode is the WAF in on the CDN listener webapp-api-protection?",
+    {
+      "operation": "policy",
+      "query": "",
+      "applicationRequired": true,
+      "application": "webapp-api-protection",
+      "scope": "cdn"
+    }
+  ],
+  [
+    "Which accuracy tiers are enabled?",
+    {
+      "operation": "policy",
+      "query": "",
+      "applicationRequired": true,
+      "previous": true
+    }
+  ],
+  [
+    "What accuracy actions are configured on webapp-api-protection?",
+    {
+      "operation": "policy",
+      "query": "",
+      "applicationRequired": true,
+      "application": "webapp-api-protection"
+    }
+  ],
+  [
+    "What does High do?",
+    {
+      "operation": "policy",
+      "query": "",
+      "applicationRequired": true,
+      "previous": true
+    }
+  ],
+  [
+    "What does Medium do?",
+    {
+      "operation": "policy",
+      "query": "",
+      "applicationRequired": true,
+      "previous": true
+    }
+  ],
+  [
+    "What is Low set to?",
+    {
+      "operation": "policy",
+      "query": "",
+      "applicationRequired": true,
+      "previous": true
+    }
+  ],
+  [
+    "What is the documented default WAF policy?",
+    {
+      "query": "",
+      "operation": "policy",
+      "defaultPolicy": true
+    }
+  ],
+  [
+    "Show me the default accuracy selection.",
+    {
+      "query": "",
+      "operation": "policy",
+      "defaultPolicy": true
+    }
+  ],
+  [
+    "Would the default select this signature?",
+    {
+      "operation": "catalog",
+      "previous": true,
+      "defaultPolicy": true
+    }
+  ],
+  [
+    "Would our default policy include that signature?",
+    {
+      "operation": "catalog",
+      "previous": true,
+      "defaultPolicy": true
+    }
+  ],
+  [
+    "Would the WAF on webapp-api-protection block CVE-2026-109618 or just log it?",
+    {
+      "application": "webapp-api-protection",
+      "coverage": true,
+      "scope": "load-balancers",
+      "query": "CVE-2026-109618"
+    }
+  ],
+  [
+    "Would the WAF block this or just log it?",
+    {
+      "coverage": true,
+      "query": "",
+      "previous": true,
+      "applicationRequired": true
+    }
+  ],
+  [
+    "Would it report that?",
+    {
+      "coverage": true,
+      "query": "",
+      "previous": true,
+      "applicationRequired": true
+    }
+  ],
+  [
+    "Are our HTTP load balancers covered for Log4Shell?",
+    {
+      "coverage": true,
+      "scope": "http",
+      "query": "Log4Shell"
+    }
+  ],
+  [
+    "Are we covered for Log4Shell on our HTTP load balancers?",
+    {
+      "coverage": true,
+      "scope": "http",
+      "query": "Log4Shell"
+    }
+  ],
+  [
+    "Check the CDN one instead.",
+    {
+      "coverage": true,
+      "query": "",
+      "previous": true,
+      "applicationRequired": true,
+      "scope": "cdn"
+    }
+  ],
+  [
+    "What about the HTTP listener?",
+    {
+      "coverage": true,
+      "query": "",
+      "previous": true,
+      "applicationRequired": true,
+      "scope": "http"
+    }
+  ],
+  [
+    "Does that change on any route?",
+    {
+      "coverage": true,
+      "query": "",
+      "previous": true,
+      "applicationRequired": true
+    }
+  ],
+  [
+    "Does it differ across routes?",
+    {
+      "coverage": true,
+      "query": "",
+      "previous": true,
+      "applicationRequired": true
+    }
+  ],
+  [
+    "What about `/api`?",
+    {
+      "coverage": true,
+      "query": "",
+      "previous": true,
+      "applicationRequired": true,
+      "request": {
+        "path": "/api"
+      }
+    }
+  ],
+  [
+    "What about GET /api on api.example.test?",
+    {
+      "coverage": true,
+      "query": "",
+      "previous": true,
+      "applicationRequired": true,
+      "request": {
+        "path": "/api",
+        "host": "api.example.test",
+        "method": "GET"
+      }
+    }
+  ],
+  [
+    "Is it staged or excluded?",
+    {
+      "coverage": true,
+      "query": "",
+      "previous": true,
+      "applicationRequired": true
+    }
+  ],
+  [
+    "Is that excluded?",
+    {
+      "coverage": true,
+      "query": "",
+      "previous": true,
+      "applicationRequired": true
+    }
+  ],
+  [
+    "Is this protected?",
+    {
+      "coverage": true,
+      "query": "",
+      "previous": true,
+      "applicationRequired": true
+    }
+  ],
+  [
+    "Which signatures cover PHP2Shell?",
+    {
+      "coverage": false,
+      "query": "PHP2Shell",
+      "nickname": true
+    }
+  ],
+  [
+    "Which signatures cover PHP2Shell? Would our default policy pick them up?",
+    {
+      "query": "PHP2Shell",
+      "defaultPolicy": true
+    }
+  ],
+  [
+    "Show high accuracy signatures for SQL injection",
+    {
+      "coverage": false,
+      "nickname": false,
+      "query": "accuracy:high attack_type:SQL injection"
+    }
+  ],
+  [
+    "Which CVEs are called PHP2Shell? Cite the advisories.",
+    {
+      "query": "PHP2Shell",
+      "publicOnly": true
+    }
+  ],
+  [
+    "Which CVEs are called UnknownExampleShell?",
+    {
+      "query": "UnknownExampleShell",
+      "publicOnly": true
+    }
+  ],
+  [
+    "What about version 2.4.50?",
+    {
+      "query": "2.4.50",
+      "previous": true
+    }
+  ],
+  [
+    "What about 2.4.49?",
+    {
+      "query": "2.4.49",
+      "previous": true
+    }
+  ],
+  [
+    "What about the whole Log4j family?",
+    {
+      "query": "Log4j",
+      "previous": true
+    }
+  ],
+  [
+    "Compare WAF coverage on webapp-api-protection for the Apache HTTP Server 2.4.49 and 2.4.50 path-traversal CVEs.",
+    {
+      "application": "webapp-api-protection",
+      "coverage": true,
+      "scope": "load-balancers",
+      "query": "Apache HTTP Server 2.4.49 and 2.4.50 path-traversal"
+    }
+  ],
+  [
+    "Has it actually blocked this?",
+    {
+      "observed": true,
+      "query": ""
+    }
+  ],
+  [
+    "Has the WAF actually blocked this?",
+    {
+      "observed": true,
+      "query": ""
+    }
+  ],
+  [
+    "Has the WAF blocked this on webapp-api-protection?",
+    {
+      "observed": true,
+      "query": "",
+      "application": "webapp-api-protection"
+    }
+  ],
+  [
+    "Has the WAF actually blocked this on webapp-api-protection for request UUID 9280969d-75a8-4105-9bcf-bdb43f4db5c1 from 2026-01-01T00:00:00Z to 2026-01-01T00:10:00Z?",
+    {
+      "observed": true,
+      "query": "",
+      "application": "webapp-api-protection",
+      "evidence": {
+        "requestId": "9280969d-75a8-4105-9bcf-bdb43f4db5c1",
+        "start": "2026-01-01T00:00:00Z",
+        "end": "2026-01-01T00:10:00Z"
+      }
+    }
+  ],
+  [
+    "Is the load balancer protected against PHP2Shell?",
+    {
+      "applicationRequired": true,
+      "coverage": true,
+      "query": "PHP2Shell"
+    }
+  ],
+  [
+    "Show git signatures",
+    null
+  ],
+  [
+    "Delete the default WAF policy",
+    null
+  ]
+]

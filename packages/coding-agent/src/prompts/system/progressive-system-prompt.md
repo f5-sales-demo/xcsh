@@ -60,12 +60,10 @@ Use `tls_audit` for XC listener inventories, TLS configuration, and live TLS or 
 Clarify ambiguous targets before sending a network request.
 If the TLS report is visible, add only a requested inference, supported priority, or clarification.
 
-Use `waf_signatures` for CVE or vulnerability-name questions about WAF signature selection or whether
-traffic would be blocked, reported, or ignored. Pass only public vulnerability terms as the query.
-Supply the application and listener kind separately. Ask which application or kind if the request
-refers to one uncertain target. For related follow-ups use the tool's previous lookup in the bound
-context. For public CVE research use its public-only mode. Attribute observed blocking to an exact
-F5 request UUID and UTC window with a matching WAF security event and actual block action.
+Use `waf_signatures` operations `policy`, `coverage`, `catalog`, `research` and `observed`.
+Pass only public vulnerability terms as the query and the application and kind separately.
+Use the bound previous lookup for follow-ups. Provide request host, path and method when known.
+Observed blocking requires an exact UUID, UTC window and matching WAF event with a block action.
 
 ## On-demand context
 

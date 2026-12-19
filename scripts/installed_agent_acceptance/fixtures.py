@@ -78,6 +78,13 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_: object) -> None:
         """Observe log message for the acceptance fixture."""
 
+    def handle_one_request(self) -> None:
+        """Treat fixture client disconnects as normal teardown."""
+        try:
+            super().handle_one_request()
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+
     def head(self) -> None:
         """Observe do HEAD for the acceptance fixture."""
         self.get()
@@ -184,12 +191,15 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
             body = {"error": "Synthetic HTTP failure", "status": status}
         return status, body
 
-    def respond(self, status: int, body: Json) -> None:
+    def respond(self, status: int, body: Json | bytes) -> None:
         """Observe respond for the acceptance fixture."""
-        data = json.dumps(body).encode()
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
         try:
             self.send_response(status)
-            self.send_header("Content-Type", "application/json")
+            content_type = (
+                "text/plain" if isinstance(body, bytes) else "application/json"
+            )
+            self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Connection", "close")
             self.close_connection = True

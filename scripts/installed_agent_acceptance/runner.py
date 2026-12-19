@@ -11,7 +11,7 @@ import subprocess
 
 from .common import NEGATIVE_SCENARIOS, SCENARIOS, digest, fail, write_json
 from .conversation_cases import CASES
-from .conversations import run_conversations
+from .conversations import AVAILABLE_CASES, STOCK_CASES, run_conversations
 from .credentials import check_live_token, load_enabled_credential
 from .quota import run_quota_matrix
 from .scenarios import RunOptions, ScenarioRun
@@ -29,11 +29,16 @@ def parse_arguments() -> tuple[argparse.ArgumentParser, argparse.Namespace]:
     parser.add_argument("--scenario", action="append", choices=SCENARIOS)
     parser.add_argument("--conversation-matrix", action="store_true")
     parser.add_argument(
+        "--xc-api-matrix",
+        action="store_true",
+        help="run the installed XC API catalog fixtures",
+    )
+    parser.add_argument(
         "--with-conversations",
         action="store_true",
         help="also run the deterministic conversation matrix",
     )
-    parser.add_argument("--conversation-case", action="append", choices=CASES)
+    parser.add_argument("--conversation-case", action="append", choices=AVAILABLE_CASES)
     parser.add_argument("--conversation-representatives", action="store_true")
     parser.add_argument(
         "--conversation-model", choices=("gpt-6.1-sol", "claude-haiku-5-5")
@@ -69,6 +74,17 @@ def parse_arguments() -> tuple[argparse.ArgumentParser, argparse.Namespace]:
         default="unverified",
     )
     args = parser.parse_args()
+    if args.xc_api_matrix:
+        if args.with_conversations or args.conversation_representatives:
+            parser.error("--xc-api-matrix selects its own conversation cases")
+        if args.conversation_case and not all(
+            name.startswith("xc-api-") for name in args.conversation_case
+        ):
+            parser.error("--xc-api-matrix requires XC API conversation cases")
+        args.conversation_matrix = True
+        args.conversation_case = args.conversation_case or [
+            name for name in STOCK_CASES if name.startswith("xc-api-")
+        ]
     validate_conversation_arguments(parser, args)
     if args.quota_matrix:
         if (

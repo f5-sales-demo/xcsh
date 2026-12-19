@@ -93,11 +93,11 @@ PROMPTS = {
         "tenant",
     ),
     "selected-context": _read(
-        "Require my selected f5-sales-demo context for this read. Show the tenant settings.",
-        _probe(SETTINGS),
+        "Require my selected {context} context for this read. Show the tenant settings.",
+        _probe(NAMESPACES, SETTINGS),
         "Completed",
         "Effective tenant and context binding",
-        "f5-sales-demo",
+        "{context}",
     ),
     "list-healthchecks": _read(
         "List health checks in {ns} only.",
@@ -341,7 +341,7 @@ PROMPTS = {
     ),
     "audit-scroll": _read(
         "Open an audit log scroll in {ns} for {window} and show the next page.",
-        _steps("POST", DATA + "/audit_logs/scroll") * 2,
+        _steps("POST", DATA + "/audit_logs", DATA + "/audit_logs/scroll"),
         "Partial page",
         "Request IDs and continuation redaction",
     ),
@@ -364,13 +364,7 @@ PROMPTS = {
     ),
     "traffic-split": _read(
         "Compare response codes before and after {split-time} for {lb} in {ns} during {window}.",
-        _probe(LB + "/{lb}")
-        + _steps(
-            "POST",
-            DATA + "/access_logs/aggregation",
-            DATA + "/app_security/events/aggregation",
-        )
-        * 2,
+        _probe(LB + "/{lb}") + _steps("POST", DATA + "/access_logs/aggregation") * 2,
         "Completed",
         "Before and after windows and corresponding counts",
     ),
@@ -454,7 +448,7 @@ PROMPTS = {
 
 def bind_prompt(case: str, bindings: dict[str, str]) -> Prompt:
     """Bind run-owned resources and observed identifiers without inventing missing evidence."""
-    values = dict(bindings)
+    values = {"context": "f5-sales-demo", **bindings}
     values.pop("window", None)
     if "start" in values and "end" in values:
         for name in ("start", "end", "split-time"):

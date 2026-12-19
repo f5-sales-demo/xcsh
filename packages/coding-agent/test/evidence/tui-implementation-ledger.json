@@ -13449,6 +13449,25 @@
     },
     {
       "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/transcript-viewport.ts",
+        "source": "packages/coding-agent/src/modes/components/transcript-viewport.ts",
+        "kind": "component"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
         "id": "source:packages/coding-agent/src/modes/components/tree-selector.ts",
         "source": "packages/coding-agent/src/modes/components/tree-selector.ts",
         "kind": "component"

@@ -15,15 +15,27 @@ from unittest.mock import Mock
 
 from scripts import installed_agent_acceptance as e2e
 from scripts.installed_agent_acceptance.common import CONTEXT_IDS, PROJECT_CONTEXT_ID
-from scripts.installed_agent_acceptance.conversation_cases import CASES, Call, Turn
+from scripts.installed_agent_acceptance.conversation_cases import (
+    CASES,
+    Call,
+    Exchange,
+    Turn,
+)
 from scripts.installed_agent_acceptance.conversations import (
     ConversationFixture,
     check_calls,
     check_payload,
+    verify_discovery,
 )
 from scripts.installed_agent_acceptance.fixtures import Fixture, FixtureState
 from scripts.installed_agent_acceptance.profiles import make_profile
 from scripts.installed_agent_acceptance.terminal import Screen, Terminal
+from scripts.installed_agent_acceptance.xc_api_cases import (
+    CASE_NAMES,
+    bind_replacement,
+    catalog_case,
+)
+from scripts.installed_agent_acceptance.xc_api_prompts import PROMPTS
 
 
 class TerminalScreenTest(unittest.TestCase):
@@ -58,6 +70,37 @@ def expected_rejection():
         return
     reason = "invalid evidence was accepted"
     raise AssertionError(reason)
+
+
+class XcApiCatalogTest(unittest.TestCase):
+    def test_every_catalog_prompt_can_construct_an_installed_case(self):
+        assert set(CASE_NAMES) == set(PROMPTS)
+        for name in CASE_NAMES:
+            case = catalog_case(name, "fixture")
+            assert case.namespace == "card-fixture"
+            assert case.turns
+            assert all(turn.prompt for turn in case.turns)
+
+    def test_resume_uses_the_observed_id_in_prompt_and_tool_arguments(self):
+        turn = catalog_case("resume-replacement", "fixture").turns[1]
+        with self.assertRaises(ValueError):  # noqa: PT027 - keep the stdlib test runner
+            bind_replacement(turn, "")
+        observed = "13c1c0eb-76c3-4870-adf2-4dcb55ee7356"
+        bound = bind_replacement(turn, observed)
+        assert observed in bound.prompt
+        assert bound.calls[0].arguments["replacementId"] == observed
+        assert all(request.method != "DELETE" for request in bound.exchanges)
+
+    def test_discovery_requires_unique_reads_for_the_owned_collection_families(self):
+        prefix = "/api/config/namespaces/card-fixture/"
+        requests = tuple(
+            Exchange("GET", prefix + item, 200)
+            for item in ("healthchecks", "origin_pools", "http_loadbalancers")
+        )
+        assert verify_discovery("card-fixture", requests)
+        assert not verify_discovery("card-fixture", requests[:-1])
+        assert not verify_discovery("card-fixture", (*requests, requests[0]))
+        assert not verify_discovery("different", requests)
 
 
 class ConversationAcceptanceTest(unittest.TestCase):

@@ -117,7 +117,11 @@ it("distinguishes a rejected write, a blocked preflight, and an accepted write w
 	const fields = { message: "Actionable reason" };
 	const rejected = fixture(named, fields, { method: "PUT", status: 403 }, true);
 	const blocked = fixture(named, fields, { method: "PUT", status: 404, writeAttempted: false }, true);
-	const absent = fixture(named, {}, { method: "DELETE", status: 404, writeAttempted: false });
+	const absent = fixture(
+		named,
+		{},
+		{ method: "DELETE", status: 404, writeAttempted: false, mutationPreflight: { outcome: "absent", status: 404 } },
+	);
 	expect(paint(rejected, false)[0]).toContain("HTTP 403");
 	expect(paint(blocked, false)[0]).toContain("Write blocked");
 	expect(paint(absent, false)[0]).toContain("Already absent");
@@ -275,4 +279,64 @@ it("renders verified settings from a retained write payload and omits repeated m
 	expect(expanded).toContain("interval: 23");
 	expect(expanded).toContain("1 readback attempt");
 	expect(expanded).not.toMatch(/unsafe|Use this result|Empty object/);
+});
+
+it("keeps conflicting audit continuation counts visible without revealing the cursor", () => {
+	const result = fixture(
+		"/api/data/namespaces/lab/audit_logs/scroll",
+		{ logs: [], total_hits: "330", scroll_id: "private-fixture-cursor" },
+		{
+			method: "POST",
+			auditContinuation: {
+				startTime: "2026-12-18T12:00:00Z",
+				endTime: "2026-12-19T12:00:00Z",
+				initialMatching: "784",
+				pageMatching: "330",
+				coverage: "partial",
+				note: "conflicting totals",
+			},
+		},
+	);
+	expect(paint(result, false)[0]).toContain("Partial page");
+	const expanded = paint(result, true).join("\n");
+	for (const evidence of [
+		"conflicting totals",
+		"Initial matching: 784",
+		"This page matching: 330",
+		"Original UTC window",
+	]) {
+		expect(expanded).toContain(evidence);
+	}
+	expect(expanded).not.toContain("private-fixture-cursor");
+});
+
+it("keeps skipped create and update failures through journals that omit the error flag", () => {
+	for (const [method, status, preflight] of [
+		["POST", 200, "present"],
+		["PUT", 404, "absent"],
+	] as const) {
+		const result = fixture(
+			named,
+			{},
+			{
+				method,
+				status,
+				writeAttempted: false,
+				mutationPreflight: { outcome: preflight, status },
+			},
+		);
+		expect(paint(result, false)[0]).toContain("Write blocked");
+		expect(paint(result, true).join("\n")).toContain("Blocked before sending a mutation");
+	}
+});
+
+it("distinguishes a deadline and cancellation when no HTTP response arrived", () => {
+	for (const [raw, outcome] of [
+		["Request cancelled.", "Canceled"],
+		["Request failed: aborted after timeout", "Timed out"],
+	]) {
+		const result = fixture(named, {}, { status: 0 });
+		result.content[0]!.text = raw!;
+		expect(paint(result, false)[0]).toContain(outcome!);
+	}
 });

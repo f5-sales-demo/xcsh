@@ -1,6 +1,7 @@
 import type { AgentToolResult } from "@f5-sales-demo/pi-agent-core";
 import type { XcshApiToolDetails } from "../tools/xcsh-api";
 import { apiFields, displayApiText, parseApiJson } from "../tools/xcsh-api-presentation";
+import { auditMatching, auditRowIdentity } from "./xcsh-audit-cursors";
 
 type AuditInput = { namespace: string; kind: string; name: string; startTime: string; endTime: string };
 type ApiResult = AgentToolResult<XcshApiToolDetails> & { isError?: boolean };
@@ -17,10 +18,11 @@ type Change = {
 
 export type XcshAuditHistory = AuditInput & {
 	scanned: number;
-	matching?: number;
+	matching?: string;
 	coverage: "complete" | "partial" | "unavailable";
+	problems?: ("conflicting totals" | "repeated evidence" | "unavailable total" | "inconsistent row count")[];
 	changes: Change[];
-	pages: { path: string; status: number; requestId?: string }[];
+	pages: { path: string; status: number; requestId?: string; matching?: string }[];
 };
 
 const PAGE_LIMIT = 3;
@@ -78,7 +80,7 @@ function auditChange(record: Record<string, unknown>, input: AuditInput): Change
 			continue;
 		}
 		const side = sign === "-" ? "before" : "after";
-		const key = indent.length + ":" + name;
+		const key = `${indent.length}:${name}`;
 		const value = hunk.get(key) ?? { field: name };
 		if (value[side] !== undefined) {
 			partial = true;
@@ -137,6 +139,8 @@ export async function readXcshAuditHistory(
 	let details: XcshApiToolDetails | undefined;
 	let cursor: string | undefined;
 	let unreadable = 0;
+	const seen = new Set<string>();
+	const problems = new Set<NonNullable<XcshAuditHistory["problems"]>[number]>();
 	for (let page = 0; page < PAGE_LIMIT; page++) {
 		const route = cursor ? `${path}/scroll` : path;
 		const result = await read(
@@ -154,18 +158,34 @@ export async function readXcshAuditHistory(
 					},
 		);
 		details ??= result.details;
-		history.pages.push({ path: route, status: result.details?.status ?? 0, requestId: result.details?.requestId });
+		const exchange: XcshAuditHistory["pages"][number] = {
+			path: route,
+			status: result.details?.status ?? 0,
+			requestId: result.details?.requestId,
+		};
+		history.pages.push(exchange);
 		const text = result.content[0];
 		const body =
 			!result.isError && text?.type === "text" && apiFields(parseApiJson(text.text.split("\n\n", 3)[1] ?? ""));
 		if (!body) break;
-		const total = body.total_hits == null ? NaN : Number(body.total_hits);
-		if (Number.isSafeInteger(total) && total >= 0) history.matching ??= total;
-		const rows = Array.isArray(body.logs) ? body.logs : history.matching === 0 ? [] : undefined;
+		const total = auditMatching(body.total_hits);
+		exchange.matching = total;
+		if (total === undefined) problems.add("unavailable total");
+		if (page === 0) history.matching = total;
+		else if (total !== undefined && history.matching !== undefined && total !== history.matching) {
+			problems.add("conflicting totals");
+		}
+		const rows = Array.isArray(body.logs) ? body.logs : total === "0" ? [] : undefined;
 		if (!rows) break;
 		history.coverage = "partial";
-		history.scanned += rows.length;
 		for (const row of rows) {
+			const identity = auditRowIdentity(row);
+			if (seen.has(identity)) {
+				problems.add("repeated evidence");
+				continue;
+			}
+			seen.add(identity);
+			history.scanned++;
 			const entry = apiFields(typeof row === "string" ? parseApiJson(row) : row);
 			if (!entry) {
 				unreadable++;
@@ -175,12 +195,15 @@ export async function readXcshAuditHistory(
 			if (change) history.changes.push(change);
 		}
 		cursor = typeof body.scroll_id === "string" && body.scroll_id ? body.scroll_id : undefined;
-		if (history.matching !== undefined && history.scanned >= history.matching) {
-			if (!unreadable && history.changes.length <= CHANGE_LIMIT) history.coverage = "complete";
+		if (history.matching !== undefined && BigInt(history.scanned) >= BigInt(history.matching)) {
+			if (BigInt(history.scanned) > BigInt(history.matching)) problems.add("inconsistent row count");
+			if (!problems.size && !unreadable && history.changes.length <= CHANGE_LIMIT) history.coverage = "complete";
 			break;
 		}
+		if (problems.has("repeated evidence") || problems.has("conflicting totals")) break;
 		if (!cursor || !rows.length || history.changes.length >= CHANGE_LIMIT) break;
 	}
 	history.changes = history.changes.slice(0, CHANGE_LIMIT);
+	if (problems.size) history.problems = [...problems];
 	return { history, details };
 }

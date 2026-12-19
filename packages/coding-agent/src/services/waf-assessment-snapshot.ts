@@ -65,6 +65,7 @@ export async function readAssessmentSnapshot(file: string, request: AssessmentRe
 	const time = typeof snapshot.assessmentTime === "string" ? Date.parse(snapshot.assessmentTime) : NaN;
 	if (
 		snapshot.version !== 1 ||
+		(snapshot.evidenceRevision !== undefined && snapshot.evidenceRevision !== 2) ||
 		snapshot.binding !== assessmentBinding(request) ||
 		!Number.isFinite(time) ||
 		new Date(time).toISOString() !== snapshot.assessmentTime ||
@@ -80,7 +81,7 @@ export async function readAssessmentSnapshot(file: string, request: AssessmentRe
 		if (entry.status === "unavailable" && Object.keys(entry).length === 1) continue;
 		throw new CliUsageError("Invalid snapshot source observation.");
 	}
-	return { time, evidence: evidence as Evidence };
+	return { time, evidence: evidence as Evidence, legacyWafEvidence: snapshot.evidenceRevision === undefined };
 }
 
 export async function writeAssessmentSnapshot(
@@ -95,7 +96,7 @@ export async function writeAssessmentSnapshot(
 		const source = join(stage, "snapshot.json");
 		await writeFile(
 			source,
-			`${JSON.stringify({ version: 1, binding: assessmentBinding(request), assessmentTime, evidence })}\n`,
+			`${JSON.stringify({ version: 1, evidenceRevision: 2, binding: assessmentBinding(request), assessmentTime, evidence })}\n`,
 			{
 				flag: "wx",
 				mode: 0o600,
