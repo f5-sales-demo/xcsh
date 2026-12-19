@@ -160,7 +160,7 @@ export async function readXcshRequestTrace(
 	};
 	add("app_firewalls", lb.spec.app_firewall);
 	const policies = apiFields(lb.spec.active_service_policies)?.policies;
-	if (Array.isArray(policies)) for (const policy of policies) add("service_policies", policy);
+	if (Array.isArray(policies)) for (const policy of policies) add("service_policys", policy);
 	if (refs.size > REFERENCE_LIMIT)
 		trace.configurationNote = `Read the first ${REFERENCE_LIMIT} of ${refs.size} references.`;
 	if ("service_policies_from_namespace" in lb.spec) {

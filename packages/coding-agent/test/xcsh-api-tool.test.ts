@@ -59,8 +59,13 @@ describe("XcshApiTool", () => {
 				if (path.endsWith("/http_loadbalancers/shop"))
 					return Response.json({
 						metadata: { namespace: "demo", name: "shop" },
-						spec: { app_firewall: { namespace: "shared", name: "shop-waf" } },
+						spec: {
+							app_firewall: { namespace: "shared", name: "shop-waf" },
+							active_service_policies: { policies: [{ namespace: "demo", name: "shop-policy" }] },
+						},
 					});
+				if (path.endsWith("/service_policys/shop-policy"))
+					return Response.json({ metadata: { namespace: "demo", name: "shop-policy" } });
 				if (path.endsWith("/app_firewalls/shop-waf"))
 					return Response.json({ metadata: { namespace: "shared", name: "shop-waf" } });
 				throw new Error("Unexpected trace request");
@@ -88,6 +93,7 @@ describe("XcshApiTool", () => {
 					expect(trace?.configuration).toMatchObject([
 						{ name: "shop", verified: true, retrievedAt: expect.any(String) },
 						{ name: "shop-waf", verified: true, retrievedAt: expect.any(String) },
+						{ name: "shop-policy", verified: true, retrievedAt: expect.any(String) },
 					]);
 				}
 			} finally {
