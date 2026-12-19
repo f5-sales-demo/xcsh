@@ -32,7 +32,7 @@ import {
 
 beforeAll(async () => setThemeInstance((await getThemeByName("xcsh-dark"))!));
 let directory = "";
-let discoveryMock: ReturnType<typeof withoutManagedTenants> | undefined;
+let credentialFetchMock: { mockRestore(): void } | undefined;
 const originalProjectDir = getProjectDir();
 const originalNamespace = process.env.XCSH_NAMESPACE;
 
@@ -52,8 +52,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-	discoveryMock?.mockRestore();
-	discoveryMock = undefined;
+	credentialFetchMock?.mockRestore();
+	credentialFetchMock = undefined;
 	if (originalNamespace === undefined) delete process.env.XCSH_NAMESPACE;
 	else process.env.XCSH_NAMESPACE = originalNamespace;
 	setProjectDir(originalProjectDir);
@@ -152,14 +152,16 @@ test("refused namespace selection reports a normal status and leaves the control
 	expect(ContextService.instance.getStatus().activeContextName).toBeNull();
 });
 
-function withoutManagedTenants() {
-	const original = globalThis.fetch;
-	return vi
-		.spyOn(globalThis, "fetch")
-		.mockImplementation(((...args: Parameters<typeof fetch>) =>
-			String(args[0]).includes("/managed_tenants_by_user")
-				? Promise.resolve(Response.json({ access_config: [], next_page: "" }))
-				: original(...args)) as typeof fetch);
+function stubCredentialResponses(pending?: Promise<Response>) {
+	const validate = vi.fn((_signal?: AbortSignal | null) => Promise.resolve(Response.json({ items: [] })));
+	if (pending) validate.mockReturnValueOnce(pending);
+	credentialFetchMock = vi.spyOn(globalThis, "fetch").mockImplementation((async (input, init) => {
+		const path = new URL(input instanceof Request ? input.url : input).pathname;
+		if (path === "/api/web/namespaces") return validate(init?.signal);
+		if (path.endsWith("/managed_tenants_by_user")) return Response.json({ access_config: [], next_page: "" });
+		throw new Error(`Unexpected credential fixture path: ${path}`);
+	}) as typeof fetch);
+	return validate;
 }
 
 async function waitFor(predicate: () => boolean): Promise<void> {
@@ -410,7 +412,7 @@ test("a changed import bundle requires another review before writing", async () 
 });
 
 test("wizard validates and connects after entering the key", async () => {
-	discoveryMock = withoutManagedTenants();
+	stubCredentialResponses();
 	const service = ContextService.instance;
 	service.validateToken = vi.fn(async () => ({ status: "connected" as const, latencyMs: 1 }));
 	const h = harness([]);
@@ -528,10 +530,9 @@ test("guided Platform setup offers saved contexts instead of reopening context c
 });
 
 test("wizard preserves rejected drafts, masks misplaced tokens, and shows each pending or failed operation once", async () => {
-	discoveryMock = withoutManagedTenants();
-	const validation = Promise.withResolvers<Awaited<ReturnType<ContextService["validateToken"]>>>();
+	const validation = Promise.withResolvers<Response>();
 	const save = Promise.withResolvers<void>();
-	vi.spyOn(ContextService.instance, "validateToken").mockReturnValue(validation.promise);
+	stubCredentialResponses(validation.promise);
 	const wizard = new ContextAddWizard(
 		() => save.promise,
 		() => {},
@@ -554,7 +555,7 @@ test("wizard preserves rejected drafts, masks misplaced tokens, and shows each p
 	enter();
 	expect(screen().match(/Checking credentials/g)).toHaveLength(1);
 	expect(screen()).not.toMatch(/Validating credentials|Esc: back|Enter: select/);
-	validation.resolve({ status: "connected" });
+	validation.resolve(Response.json({ items: [] }));
 	await waitFor(() => screen().includes("Saving connection"));
 	expect(screen()).not.toMatch(/Enter: select|Review connection/);
 	save.reject(new Error("Synthetic save failure"));
@@ -563,11 +564,9 @@ test("wizard preserves rejected drafts, masks misplaced tokens, and shows each p
 });
 
 test("wizard cancellation writes nothing and saved editing retains unrelated fields", async () => {
-	discoveryMock = withoutManagedTenants();
 	const service = ContextService.instance;
-	const pending = Promise.withResolvers<Awaited<ReturnType<ContextService["validateToken"]>>>();
-	const validate = vi.spyOn(service, "validateToken").mockResolvedValue({ status: "connected" });
-	validate.mockReturnValueOnce(pending.promise);
+	const pending = Promise.withResolvers<Response>();
+	const validate = stubCredentialResponses(pending.promise);
 	const cancelled = harness([]);
 	await cancelled.controller.handle({ name: "context", args: "create", text: "/context create" });
 	cancelled.input("https://draft.example.test");
@@ -576,8 +575,8 @@ test("wizard cancellation writes nothing and saved editing retains unrelated fie
 	cancelled.input("\r");
 	await waitFor(() => validate.mock.calls.length === 1);
 	cancelled.input("\x1b");
-	expect(validate.mock.calls[0]?.[0]?.signal?.aborted).toBe(true);
-	pending.resolve({ status: "connected" });
+	expect(validate.mock.calls[0]?.[0]?.aborted).toBe(true);
+	pending.resolve(Response.json({ items: [] }));
 	await pending.promise;
 	expect((await service.listContexts()).length).toBe(0);
 	await saveContextFixture(service, {
@@ -611,7 +610,7 @@ test("editing requires a replacement credential for a different endpoint", async
 		apiToken: "original-fixture",
 		defaultNamespace: "default",
 	});
-	const validate = vi.spyOn(service, "validateToken");
+	const validate = stubCredentialResponses();
 	const h = harness([]);
 	await h.controller.handle({ name: "context", args: "edit demo", text: "/context edit demo" });
 	h.input("\x15");
@@ -625,7 +624,7 @@ test("editing requires a replacement credential for a different endpoint", async
 });
 
 test("save and activate retries only activation after partial failure", async () => {
-	discoveryMock = withoutManagedTenants();
+	stubCredentialResponses();
 	const service = ContextService.instance;
 	service.validateToken = vi.fn(async () => ({ status: "connected" as const }));
 	const activate = service.activate.bind(service);
