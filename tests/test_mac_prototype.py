@@ -139,7 +139,9 @@ class PrototypeTestCase(unittest.TestCase):
 
 
 class SnapshotTests(PrototypeTestCase):
-    def test_shared_context_sources_are_captured_and_private_profiles_are_excluded(self):
+    def test_shared_context_sources_are_captured_and_private_profiles_are_excluded(
+        self,
+    ):
         repository = Path(__file__).resolve().parents[1]
         package = repository / "packages/f5-core/src"
         sources = [
@@ -159,7 +161,10 @@ class SnapshotTests(PrototypeTestCase):
         self.git("commit", "-qm", "shared context source fixture")
         _, unpacked, _ = self.snap()
         self.assertTrue(
-            all((unpacked / source.relative_to(repository)).is_file() for source in sources)
+            all(
+                (unpacked / source.relative_to(repository)).is_file()
+                for source in sources
+            )
         )
         self.assertFalse((unpacked / private.relative_to(self.root)).exists())
 
