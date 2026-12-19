@@ -415,10 +415,14 @@ class StartupJourney:
         """Read profile summaries and type in the editor after the explicit list."""
         self.terminal.send("/context list\r/help")
         warnings = (
-            ("invalid v4 profile",)
-            if fixture.shared_profiles
-            else ("project profile directory", "Could not read global profile")
-        ) if self.case == "startup-read-errors" else ()
+            (
+                ("invalid v4 profile",)
+                if fixture.shared_profiles
+                else ("project profile directory", "Could not read global profile")
+            )
+            if self.case == "startup-read-errors"
+            else ()
+        )
         self.capture(
             "explicit-list-and-next-input",
             "Saved profiles",

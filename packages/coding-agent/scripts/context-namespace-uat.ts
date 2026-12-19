@@ -685,7 +685,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 					options.inventory = type;
 					app.command("/namespace list");
 					await app.wait("Create an application namespace if your key has permission");
-					await app.wait(type === "builtins" ? "shared" : "No namespaces returned by the active tenant.");
+					await app.wait(type === "builtins" ? "shared" : "0 namespaces visible to the active connection");
 				}
 				options.inventory = "partial";
 				app.command("/namespace list");
