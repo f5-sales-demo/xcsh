@@ -243,10 +243,9 @@ describe("xcsh security: sensitive env var masking", () => {
 		await handleContextCommand({ name: "context", args: "show", text: "/context show" }, ctx);
 
 		const output = ctx.messages[0].text;
-		// Table output has ANSI codes — strip them for content checks
-		const plain = output.replace(/\x1b\[[0-9;]*m/g, "");
-		expect(plain).toContain("XCSH_TENANT");
-		expect(plain).toContain("test-tenant");
+		const plain = Bun.stripANSI(output);
+		expect(plain).toContain("Profile: test-tenant");
+		expect(plain).toContain(`API URL: ${TEST_CONTEXT_WITH_ENV.apiUrl}`);
 	});
 });
 

@@ -18,6 +18,7 @@ import {
 	ContextService,
 	CURRENT_SCHEMA_VERSION,
 	contextProfileScope as contextScope,
+	contextSelector,
 } from "../src/services/xcsh-context";
 import { handleContextCommand } from "../src/services/xcsh-context-command";
 import { formatAuthIndicator, formatExpiration, formatRelativeTime, renderXCSHTable } from "../src/services/xcsh-table";
@@ -236,8 +237,9 @@ describe("/context slash command handler", () => {
 		expect(ctx.messages.length).toBe(1);
 		expect(ctx.messages[0].type).toBe("status");
 		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
-		expect(plain).toContain("Connection");
-		expect(plain).toContain("API URL");
+		expect(plain).toContain("Saved profiles");
+		expect(plain).not.toContain("https://");
+		expect(plain).toContain("Active");
 		expect(plain).not.toContain("Default namespace");
 		expect(plain).not.toContain("✅");
 		expect(plain).toContain(contextScope(TEST_CONTEXT));
@@ -268,7 +270,7 @@ describe("/context slash command handler", () => {
 
 		expect(ctx.messages[0].type).toBe("status");
 		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
-		expect(plain).toContain("Using environment credentials for https://example-corp.console.ves.volterra.io");
+		expect(plain).toContain("Using environment credentials.");
 	});
 
 	it("/context activate switches context", async () => {
@@ -331,7 +333,7 @@ describe("/context slash command handler", () => {
 
 		expect(ctx.messages[0].type).toBe("status");
 		expect(ctx.messages[0].text).toContain(contextScope(TEST_CONTEXT));
-		expect(ctx.messages[0].text).toContain("context");
+		expect(ctx.messages[0].text).toContain("Credentials: Saved profile");
 	});
 
 	// --- /context create ---
@@ -359,7 +361,7 @@ describe("/context slash command handler", () => {
 
 		expect(ctx.messages[0].type).toBe("status");
 		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
-		expect(plain).toContain("Connection");
+		expect(plain).toContain("Saved profiles");
 		expect(plain).toContain(contextScope(TEST_CONTEXT));
 	});
 
@@ -399,7 +401,8 @@ describe("/context slash command handler", () => {
 
 		expect(ctx.messages[0].type).toBe("status");
 		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
-		expect(plain).toContain('"future.json" · Invalid profile filename.');
+		expect(plain).toContain("Unavailable");
+		expect(plain).toContain("Invalid profile filename.");
 	});
 
 	describe("error message actionability", () => {
@@ -456,10 +459,9 @@ describe("/context slash command handler", () => {
 			await handleContextCommand({ name: "context", args: "show", text: "/context show" }, ctx);
 
 			const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
-			expect(plain).toContain("Metadata");
 			expect(plain).toContain("Created");
 			expect(plain).toContain("Expires");
-			expect(plain).toContain("Last Rotated");
+			expect(plain).toContain("Last rotated");
 			expect(plain).toContain("every 90 days");
 		});
 
@@ -496,10 +498,9 @@ describe("/context slash command handler", () => {
 			await handleContextCommand({ name: "context", args: "show", text: "/context show" }, ctx);
 
 			const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
-			expect(plain).toContain("Metadata");
 			expect(plain).toContain("Created");
 			expect(plain).not.toContain("Expires");
-			expect(plain).not.toContain("Last Rotated");
+			expect(plain).not.toContain("Last rotated");
 		});
 	});
 
@@ -514,7 +515,7 @@ describe("/context slash command handler", () => {
 		expect(ctx.messages[0].text).toContain("/context status");
 	});
 
-	it("/context validate <name> renders a validation-only table for an existing context", async () => {
+	it("/context validate <name> reports the scope of operating credential validation", async () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		const savedFetch = globalThis.fetch;
 		globalThis.fetch = (() =>
@@ -533,10 +534,46 @@ describe("/context slash command handler", () => {
 			expect(ctx.messages[0].type).toBe("status");
 			const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
 			expect(plain).toContain(contextScope(TEST_CONTEXT));
-			expect(plain).toContain("validation only");
-			expect(plain).toContain("XCSH_API_URL");
-			expect(plain).toContain("XCSH_API_TOKEN");
-			expect(plain).toContain("••••");
+			expect(plain).toContain("Checked: Operating tenant namespace access");
+			expect(plain).toContain(
+				`Selector: ${contextSelector({ ...TEST_CONTEXT, name: fixtureContextId(TEST_CONTEXT.name) })}`,
+			);
+			expect(plain).not.toContain("https://");
+			expect(plain).not.toContain(TEST_CONTEXT.apiToken);
+		} finally {
+			globalThis.fetch = savedFetch;
+		}
+	});
+
+	it("checks the selected managed route and tenant ID without applying the selection", async () => {
+		writeContext(xcshContextsDir, { ...TEST_CONTEXT, delegatedAccess: true });
+		const service = ContextService.init(xcshConfigDir);
+		const target = { name: fixtureContextId(TEST_CONTEXT.name) };
+		const managed = { routeName: "managed-demo", tenantId: "managed-id" };
+		const ctx = createMockCtx();
+		const savedFetch = globalThis.fetch;
+		const requests: string[] = [];
+		let tenant = managed.tenantId;
+		globalThis.fetch = (async input => {
+			requests.push(String(input));
+			return Response.json({ items: [{ name: "demo", tenant }] });
+		}) as typeof globalThis.fetch;
+		try {
+			const command = { name: "context", args: "validate", text: "/context validate" };
+			await handleContextCommand(command, ctx, undefined, target, managed);
+			expect(ctx.messages[0].text).toContain("Connected");
+			expect(ctx.messages[0].text).toContain("Checked: Namespace access for managed tenant managed-demo");
+			expect(ctx.messages[0].text).toContain("Operating connection: test-tenant");
+			expect(ctx.messages[0].text.match(/managed-demo/g)).toHaveLength(1);
+			expect(ctx.messages[0].text.match(/Selector:/g)).toHaveLength(1);
+			expect(ctx.messages[0].text).not.toContain(TEST_CONTEXT.apiToken);
+			tenant = "different-id";
+			await handleContextCommand(command, ctx, undefined, target, managed);
+			expect(ctx.messages[1].text).not.toContain("Connected");
+			expect(requests).toEqual(
+				Array(2).fill(`${TEST_CONTEXT.apiUrl}/managed_tenant/managed-demo/api/web/namespaces`),
+			);
+			expect(service.activeTarget).toBeNull();
 		} finally {
 			globalThis.fetch = savedFetch;
 		}
@@ -911,7 +948,7 @@ describe("/context slash command handler", () => {
 		expect(ctx.messages.length).toBe(1);
 		expect(ctx.messages[0].type).toBe("status");
 		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
-		expect(plain).toContain("Connection");
+		expect(plain).toContain("Saved profiles");
 		expect(plain).toContain(contextScope(TEST_CONTEXT));
 	});
 
@@ -928,7 +965,7 @@ describe("/context slash command handler", () => {
 		expect(ctx.messages.length).toBe(1);
 		expect(ctx.messages[0].type).toBe("status");
 		const plain = ctx.messages[0].text.replace(/\x1b\[[0-9;]*m/g, "");
-		expect(plain).toContain("Connection");
+		expect(plain).toContain("Saved profiles");
 		expect(plain).toContain(contextScope(TEST_CONTEXT));
 	});
 

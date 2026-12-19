@@ -78,7 +78,7 @@ describe("/context activate completion", () => {
 		_resetSettingsForTest();
 	});
 
-	it("returns items for each cached context with apiUrl in description", async () => {
+	it("returns saved profile names without full API URLs", async () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		writeContext(xcshContextsDir, TEST_CONTEXT_STAGING);
 		const service = ContextService.init(xcshConfigDir);
@@ -89,10 +89,21 @@ describe("/context activate completion", () => {
 		expect(items).not.toBeNull();
 		expect(items!.map(i => i.label).sort()).toEqual([prod, staging].sort());
 		const item = items!.find(i => i.label === prod);
-		expect(item?.description).toContain(TEST_CONTEXT.apiUrl);
+		expect(items?.some(entry => entry.description?.includes("https://"))).toBe(false);
 		expect(item?.value).toBe(`activate ${prod}`);
 		const exact = getContextTopLevelCompletions(`activate ${prod}@`);
 		expect(exact?.map(entry => entry.value)).toEqual([`activate ${contextSelector(TEST_CONTEXT)}`]);
+	});
+
+	it("labels same-name completions with their IDs and short endpoint hints", () => {
+		writeContext(xcshContextsDir, { ...TEST_CONTEXT, apiUrl: "https://duplicate.example.test:8443" });
+		writeContext(xcshContextsDir, { ...TEST_CONTEXT_STAGING, apiUrl: "https://duplicate.staging.volterra.us" });
+		ContextService.init(xcshConfigDir);
+		const items = getContextTopLevelCompletions("activate duplicate");
+		expect(Object.fromEntries(items?.map(item => [item.label, item.description]) ?? [])).toEqual({
+			[`duplicate · ${TEST_CONTEXT.name.slice(0, 8)}`]: "duplicate.example.test:8443",
+			[`duplicate · ${TEST_CONTEXT_STAGING.name.slice(0, 8)}`]: "Staging",
+		});
 	});
 
 	it("filters case-insensitively by prefix", async () => {
@@ -368,7 +379,7 @@ describe("/context validate completion", () => {
 		_resetSettingsForTest();
 	});
 
-	it("returns items for each cached context with apiUrl in description", async () => {
+	it("returns saved profile names without full API URLs", async () => {
 		writeContext(xcshContextsDir, TEST_CONTEXT);
 		writeContext(xcshContextsDir, TEST_CONTEXT_STAGING);
 		const service = ContextService.init(xcshConfigDir);
@@ -557,7 +568,9 @@ describe("/context mixed completions", () => {
 		writeContext(xcshContextsDir, second);
 		const service = ContextService.init(xcshConfigDir);
 		const items = getContextTopLevelCompletions(`activate ${prod}`)!;
-		expect(items.map(item => item.label)).toEqual([prod, prod]);
+		expect(items.map(item => item.label).sort()).toEqual(
+			[first, second].map(profile => `${prod} · ${profile.name.slice(0, 8)}`).sort(),
+		);
 		expect(items.map(item => item.value).sort()).toEqual(
 			[first, second].map(context => `activate ${contextSelector(context)}`).sort(),
 		);

@@ -4,13 +4,10 @@ import type { ContextService, ContextStatus, EnvironmentCredentialState } from "
 import type { namespaceGuidance } from "../controllers/namespace-controller";
 import { sanitizeStatusText } from "../shared";
 import { theme } from "../theme/theme";
-import { type ContextProfileList, listContextProfiles } from "./context-profile-list";
 
 const LOGIN_COMMAND = "/login";
 const MODEL_COMMAND = "/model";
 const CONTEXT_COMMAND = "/context";
-const PROFILE_COMMAND = "/context activate <selector>";
-const WIZARD_COMMAND = "/context wizard";
 
 type StartupHint = { description: string; compact: string; command?: string; blocked?: string };
 
@@ -75,10 +72,6 @@ export class StartupGuidance implements Component {
 
 	setContext(context: StartupContextGuidance | undefined): void {
 		this.context = context;
-	}
-
-	showProfileListInTranscript(): void {
-		this.context?.showProfileListInTranscript();
 	}
 
 	retireContext(): void {
@@ -148,18 +141,8 @@ const ENVIRONMENT_DIAGNOSTICS: Record<Exclude<EnvironmentCredentialState, "none"
 	rejected: "The tenant rejected XCSH_API_TOKEN. Check the token and its permissions for XCSH_API_URL.",
 };
 
-function actionLines(width: number, command: string, compact: string, ...descriptions: string[]): string[] {
-	// Prefer the full command over a decorative inset at its exact width.
-	const hint = visibleWidth(command) <= width ? command : CONTEXT_COMMAND;
-	const inset = visibleWidth(hint) < width ? 1 : 0;
-	const description = descriptions.find(label => visibleWidth(label) <= width - inset) ?? compact;
-	return renderHint(width, { description, compact, command: hint });
-}
-
 export class StartupContextGuidance implements Component {
 	#retired = false;
-	#profiles?: ContextProfileList;
-	#listInTranscript = false;
 
 	static create(service: ContextService, options: ContextGuidanceOptions): StartupContextGuidance | undefined {
 		const status = service.getStatus();
@@ -167,7 +150,6 @@ export class StartupContextGuidance implements Component {
 		return new StartupContextGuidance(
 			() => service.getStatus(),
 			status.activationGeneration,
-			() => listContextProfiles(service),
 			options,
 			() => service.getEnvironmentCredentialState(),
 		);
@@ -176,20 +158,14 @@ export class StartupContextGuidance implements Component {
 	constructor(
 		private readonly getStatus: () => ContextStatus,
 		private readonly generation: number | undefined,
-		private readonly listProfiles: () => ContextProfileList,
 		private readonly options: ContextGuidanceOptions,
 		private readonly getEnvironment: () => EnvironmentCredentialState = () => "none",
 	) {}
 
 	invalidate(): void {}
 
-	showProfileListInTranscript(): void {
-		this.#listInTranscript = true;
-	}
-
 	retire(): void {
 		this.#retired = true;
-		this.#profiles = undefined;
 	}
 
 	render(width: number): string[] {
@@ -202,54 +178,20 @@ export class StartupContextGuidance implements Component {
 			return [];
 
 		const environment = this.getEnvironment();
-		const indent = width > visibleWidth(CONTEXT_COMMAND) ? " " : "";
-		const notices: string[] = [];
-		const notice = (message: string) =>
-			notices.push(
-				...wrapTextWithAnsi(theme.fg("warning", sanitizeStatusText(message)), width - indent.length).map(
-					line => indent + line,
-				),
-			);
-		if (this.options.unavailable) {
-			const name = this.options.unavailableProfile;
-			const reason = name
-				? `Saved profile “${name}” is unavailable.`
-				: "The saved profile selection could not be restored.";
-			notice(`${reason} Choose a profile to continue with F5 XC.`);
-			return [...notices, ...actionLines(width, CONTEXT_COMMAND, "Choose", "Recover F5 XC access")];
-		}
-		if (environment !== "none" && environment !== "usable") notice(ENVIRONMENT_DIAGNOSTICS[environment]);
-		if (this.#retired) return notices;
-		if (environment === "usable")
-			return actionLines(width, CONTEXT_COMMAND, "Save profile", "Optional: save F5 XC access as a profile");
-		this.#profiles ??= this.listProfiles();
-		const profiles = this.#profiles;
+		const name = this.options.unavailableProfile;
+		const diagnostic = this.options.unavailable
+			? name
+				? `Saved profile “${sanitizeStatusText(name)}” is unavailable. Choose another profile.`
+				: "Could not restore the saved selection. Choose a profile."
+			: environment === "none" || environment === "usable"
+				? undefined
+				: ENVIRONMENT_DIAGNOSTICS[environment];
+		if (this.#retired && !diagnostic) return [];
 
-		const action = profiles.hasReadErrors
-			? actionLines(
-					width,
-					CONTEXT_COMMAND,
-					"Inspect",
-					profiles.hasProfiles ? "Inspect or choose a saved profile" : "Inspect saved profiles",
-				)
-			: profiles.hasProfiles
-				? actionLines(
-						width,
-						PROFILE_COMMAND,
-						"Choose",
-						"Optional: apply or create an F5 XC authentication profile",
-						"Apply or create a profile",
-					)
-				: actionLines(
-						width,
-						WIZARD_COMMAND,
-						width >= visibleWidth(WIZARD_COMMAND) ? "Create" : "Profiles",
-						"Optional: create an F5 XC tenant authentication profile",
-						"Create an XC auth profile",
-						"Create profile",
-					);
-		const table =
-			!this.#listInTranscript && (profiles.hasProfiles || profiles.hasReadErrors) ? profiles.render(width) : [];
-		return [...notices, ...(notices.length ? [""] : []), ...action, ...table];
+		const indent = width > visibleWidth(CONTEXT_COMMAND) ? " " : "";
+		const shortcut = `${theme.fg("muted", "Optional F5 XC setup ·")} ${theme.fg("contentAccent", CONTEXT_COMMAND)}`;
+		return [...(diagnostic ? [theme.fg("warning", diagnostic)] : []), shortcut].flatMap(line =>
+			wrapTextWithAnsi(line, width - indent.length).map(row => indent + row),
+		);
 	}
 }
