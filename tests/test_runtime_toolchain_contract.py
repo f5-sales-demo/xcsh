@@ -67,6 +67,22 @@ class RuntimeToolchainContract(unittest.TestCase):
         action = (ROOT / ".github/actions/setup-bun/action.yml").read_text()
         assert '"$REQUESTED_BUN_VERSION" != "$BUN_VERSION"' in action
 
+    def test_run_selection_downloads_only_on_retry_and_uploads_only_once(self):
+        action = (ROOT / ".github/actions/select-toolchains/action.yml").read_text(
+            encoding="utf-8"
+        )
+        restore = action.split("name: Reuse this run's selection on a retry", 1)[
+            1
+        ].split("    - name:", 1)[0]
+        assert "if: github.run_attempt != '1'" in restore
+        assert "continue-on-error:" not in restore
+        assert "actions/download-artifact@" in restore
+        assert "selection_args+=(--require-existing)" in action
+        assert (
+            "name: Publish the immutable run selection\n"
+            "      if: github.run_attempt == '1'" in action
+        )
+
     def test_qmd_patch_targets_the_selected_version(self):
         root = json.loads((ROOT / "package.json").read_text())
         lock = (ROOT / "bun.lock").read_text()
