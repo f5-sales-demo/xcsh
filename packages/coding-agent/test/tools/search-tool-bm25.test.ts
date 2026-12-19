@@ -249,7 +249,7 @@ describe("generic progressive tool discovery", () => {
 			expect(description).toContain(contract);
 		}
 		expect(description).toContain("before the next model call");
-		expect(description).toContain("not repository search");
+		expect(description).toContain("Search deferred tool names, labels, and descriptions");
 	});
 
 	it("is available only for progressive sessions with activation support", () => {
