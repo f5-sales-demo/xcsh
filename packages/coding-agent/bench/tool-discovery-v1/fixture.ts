@@ -22,7 +22,7 @@ const fixture: ExtensionFactory = pi => {
 	pi.registerTool({
 		name: "fixture_inventory_item",
 		label: "Fixture inventory item",
-		description: "Look up a synthetic inventory item and its stock count by numeric SKU.",
+		description: "Look up stock for a numeric SKU in the synthetic fixture catalog.",
 		deferrable: true,
 		parameters: Type.Object({ sku: Type.Integer() }),
 		async execute(_id, { sku }) {
@@ -41,6 +41,7 @@ const fixture: ExtensionFactory = pi => {
 	});
 
 	pi.on("session_start", async (_event, ctx) => {
+		await pi.setActiveTools(["search_tool_bm25"]);
 		writeFileSync(
 			"fixture-ready.json",
 			JSON.stringify({ provider: ctx.model?.provider, model: ctx.model?.id, thinking: ctx.thinkingLevel }),

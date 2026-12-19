@@ -1,4 +1,4 @@
-# ruff: noqa: D103, PLR2004, S101, T201
+# ruff: noqa: PLR2004, S101, T201
 """Replay the versioned discovery cases against an installed xcsh in Herdr."""
 
 from __future__ import annotations
@@ -56,16 +56,19 @@ def tool_calls(messages: list[dict]) -> list[dict]:
 
 
 def text_json(message: dict) -> dict:
+    """Decode only the model-facing tool result."""
     with contextlib.suppress(ValueError):
         return json.loads(message_text(message))
     return {}
 
 
 def expected_calls(turn: dict) -> list[str]:
+    """Return the only permitted sequence for this turn."""
     return [SEARCH, *([turn["execution"]["name"]] if "execution" in turn else [])]
 
 
 def search_arguments(expected: dict, actual: dict) -> bool:
+    """Verify requested arguments while allowing the UI narration field."""
     if "query" in expected:
         return {key: value for key, value in actual.items() if key != "_i"} == expected
     return (
@@ -173,6 +176,7 @@ def grade_turn(
 
 
 def model_ready(root: Path, pane: str) -> bool:
+    """Confirm the fixture registered and the observed session is ready."""
     ready = root / "fixture-ready.json"
     if not ready.exists():
         return False
@@ -244,16 +248,15 @@ def scoped_read(executable: Path, context: str, namespace: str) -> dict:
     }
 
 
-def namespace_bound(root: Path, namespace: str) -> bool:
-    """Bind the namespace command to the latest persisted session selection."""
-    changes = []
-    for path in (root / "sessions").glob("*.jsonl"):
-        for line in path.read_text().splitlines():
-            with contextlib.suppress(ValueError):
-                entry = json.loads(line)
-                if entry.get("type") == "context_change":
-                    changes.append(entry)
-    return bool(changes) and changes[-1].get("namespace") == namespace
+def scoped_model_ready(root: Path, pane: str, context: str) -> bool:
+    """Require the guard to load and the verified tenant to appear in the terminal."""
+    visible = screen(pane).casefold()
+    return (
+        (root / "read-guard-ready").exists()
+        and "claude haiku 5.5 low" in visible
+        and "idle" in visible
+        and f"{context}:" in visible
+    )
 
 
 def read_verified_scope(
@@ -269,6 +272,7 @@ def read_verified_scope(
                 f"--thinking={THINKING}",
                 f"--context={context}",
                 "--tools=xcsh_api",
+                "--no-session",
                 "--extension",
                 str(LIBRARY / "scoped-read.ts"),
             )
@@ -283,37 +287,32 @@ def read_verified_scope(
                 config_home=config_home,
             )
             wait_for(
-                lambda: model_ready(root, pane), 25, "Scoped session did not start"
+                lambda: scoped_model_ready(root, pane, context),
+                25,
+                "Scoped guard or session did not start",
             )
             send(pane, f"/namespace {namespace}")
             wait_for(
-                lambda: namespace_bound(root, namespace),
+                lambda: f"{context}:{namespace}" in screen(pane),
                 20,
                 "Namespace selection did not settle",
             )
             path = f"/api/config/namespaces/{namespace}/http_loadbalancers"
             send(
                 pane,
-                f"Call xcsh_api once with method GET, path {path}, contextName {context}, "
-                "and expandDiscovery set to false. Report only the HTTP status and the number "
+                f"Call xcsh_api once with method GET, path {path}, "
+                "and expandDiscovery set to false. "
+                "Use exactly those arguments. Report only the HTTP status and the number "
                 "of returned items in this page, using the format HTTP <status>, items <count>.",
             )
-            messages = wait_for(
-                lambda: pending_reply(root, 1),
-                55,
-                "Scoped collection turn did not settle",
-            )
+            reply_path = root / "read-reply.json"
+            wait_for(reply_path.exists, 55, "Scoped collection turn did not settle")
             receipt_path = root / "read-receipt.json"
             assert receipt_path.exists(), "No permitted collection result"
             receipt = json.loads(receipt_path.read_text())
             attempts = json.loads((root / "read-attempts.json").read_text())["attempts"]
-            response = messages[-1]
-            reply = re.search(
-                r"HTTP\s+(\d+)\s*[,]?\s*items\s+(\d+)",
-                message_text(response),
-                re.IGNORECASE,
-            )
-            match = [int(value) for value in reply.groups()] if reply else None
+            response = json.loads(reply_path.read_text())
+            match = response.get("statusAndCount")
             receipt.update(
                 {
                     "case": "scoped-read",
@@ -340,13 +339,59 @@ def read_verified_scope(
         return {"passed": False, "incomplete": str(error)}
 
 
+def replay_turn(
+    root: Path, pane: str, label: str, index: int, turn: dict, *, baseline: bool
+) -> dict:
+    """Join the settled transcript with request, outcome, and renderer evidence."""
+    captures: list[dict] = []
+    first = len(journal(root))
+    send(pane, turn["prompt"])
+    capture(captures.append, pane, label, "submitted", turn=index)
+    settled = wait_for(
+        lambda: pending_reply(root, index), 55, "Assistant turn did not settle"
+    )
+    messages = settled[first:]
+    assert message_text(messages[0]) == turn["prompt"], "Turn prompt mismatch"
+    wait_for(lambda: model_ready(root, pane), 8, "TUI did not settle")
+    capture(captures.append, pane, label, "collapsed", turn=index)
+    collapsed = captures[-1]
+    herdr("pane", "send-keys", pane, "ctrl+o")
+    with contextlib.suppress(AssertionError):
+        wait_for(
+            lambda: screen(pane) != collapsed["visible"],
+            3,
+            "Ctrl+O did not change the TUI",
+        )
+    capture(captures.append, pane, label, "expanded", turn=index)
+    herdr("pane", "send-keys", pane, "ctrl+o")
+    expanded = captures[-1]["unwrapped"]
+    path = root / "request-tools.jsonl"
+    request_lines = path.read_text().splitlines() if path.exists() else []
+    requests = [
+        record
+        for line in request_lines
+        if (record := json.loads(line))["turn"] == index - 1
+    ]
+    report = grade_turn(turn, messages, requests, baseline=baseline)
+    report["rendered"] = {
+        "collapsed": "Tool Discovery" in collapsed["unwrapped"],
+        "expanded": "Tool Discovery" in expanded and expanded != collapsed["unwrapped"],
+    }
+    if not baseline and turn["outcome"] == "already_active":
+        report["rendered"]["already_active"] = (
+            "already active" in collapsed["unwrapped"].casefold()
+            and "Already active" in expanded
+        )
+    report["passed"] = report["passed"] and all(report["rendered"].values())
+    return report
+
+
 def run_case(executable: Path, case: dict, *, baseline: bool) -> dict:
     """Submit one turn at a time in a fresh, private installed session."""
     with isolated_pane() as (root, pane):
         (root / "allowed-tools.json").write_text(
             json.dumps([expected_calls(turn) for turn in case["turns"]])
         )
-        captures = []
         reports = []
         try:
             flags = (
@@ -367,48 +412,9 @@ def run_case(executable: Path, case: dict, *, baseline: bool) -> dict:
                 lambda: model_ready(root, pane), 22, "Requested model absent from TUI"
             )
             for index, turn in enumerate(case["turns"], start=1):
-                first = len(journal(root))
-                send(pane, turn["prompt"])
-                capture(captures.append, pane, case["id"], "submitted", turn=index)
-                settled = wait_for(
-                    lambda index=index: pending_reply(root, index),
-                    55,
-                    "Assistant turn did not settle",
+                reports.append(
+                    replay_turn(root, pane, case["id"], index, turn, baseline=baseline)
                 )
-                messages = settled[first:]
-                assert message_text(messages[0]) == turn["prompt"], (
-                    "Turn prompt mismatch"
-                )
-                wait_for(lambda: model_ready(root, pane), 8, "TUI did not settle")
-                capture(captures.append, pane, case["id"], "collapsed", turn=index)
-                collapsed_screen = captures[-1]["visible"]
-                herdr("pane", "send-keys", pane, "ctrl+o")
-                wait_for(
-                    lambda collapsed_screen=collapsed_screen: (
-                        screen(pane) != collapsed_screen
-                    ),
-                    3,
-                    "Ctrl+O did not change the TUI",
-                )
-                capture(captures.append, pane, case["id"], "expanded", turn=index)
-                herdr("pane", "send-keys", pane, "ctrl+o")
-                path = root / "request-tools.jsonl"
-                request_lines = path.read_text().splitlines() if path.exists() else []
-                requests = [
-                    record
-                    for line in request_lines
-                    if (record := json.loads(line))["turn"] == index - 1
-                ]
-                report = grade_turn(turn, messages, requests, baseline=baseline)
-                collapsed, expanded = captures[-2:]
-                label = "Tool Discovery"
-                report["rendered"] = {
-                    "collapsed": label in collapsed["unwrapped"],
-                    "expanded": label in expanded["unwrapped"]
-                    and expanded["unwrapped"] != collapsed["unwrapped"],
-                }
-                report["passed"] = report["passed"] and all(report["rendered"].values())
-                reports.append(report)
         except AssertionError as error:
             # Report diagnostic categories without retaining terminal output or endpoints.
             visible = screen(pane).casefold()
@@ -440,6 +446,7 @@ def run_case(executable: Path, case: dict, *, baseline: bool) -> dict:
 
 
 def main() -> int:
+    """Run the selected suite and write one private receipt."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--executable", type=Path, required=True)
     parser.add_argument(

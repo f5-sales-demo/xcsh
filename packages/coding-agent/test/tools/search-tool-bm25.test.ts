@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { Type } from "@sinclair/typebox";
 import { Settings } from "../../src/config/settings";
+import { classifyBlindfoldIntent } from "../../src/internal-urls/blindfold-intent";
 import {
 	buildDiscoverableToolSearchIndex,
 	type DiscoverableTool,
@@ -110,6 +111,11 @@ describe("generic progressive tool discovery", () => {
 		expect(searchDiscoverableTools(index, "protected PEM", 12)).toEqual([]);
 	});
 
+	it("leaves explicit Blindfold discovery queries to the user", () => {
+		expect(classifyBlindfoldIntent("Use search_tool_bm25 once with query BYOC.", false)).toBe(false);
+		expect(classifyBlindfoldIntent("Call `search_tool_bm25` for private-key encryption.", true)).toBe(false);
+		expect(classifyBlindfoldIntent("Explain BYOC.", false)).toBe(true);
+	});
 	it("classifies an alias without offering its executable schema on a repeat", async () => {
 		const session = createSession([
 			{ name: "xcsh_blindfold", label: "Blindfold", description: "Protect private keys", schemaKeys: [] },

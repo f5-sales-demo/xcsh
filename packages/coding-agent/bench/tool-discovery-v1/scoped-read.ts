@@ -9,25 +9,21 @@ const scopedRead: ExtensionFactory = pi => {
 	const path = `/api/config/namespaces/${namespace}/http_loadbalancers`;
 	let permittedId: string | undefined;
 	let attempts = 0;
-	pi.on("session_start", async (_event, ctx) => {
-		writeFileSync(
-			"fixture-ready.json",
-			JSON.stringify({ provider: ctx.model?.provider, model: ctx.model?.id, thinking: ctx.thinkingLevel }),
-			{ mode: 0o600 },
-		);
-	});
-	pi.on("tool_call", async event => {
+	writeFileSync("read-guard-ready", "", { mode: 0o600 });
+	pi.on("tool_call", async (event, ctx) => {
+		const selection = ctx.sessionManager.getEntries().findLast(entry => entry.type === "context_change");
 		attempts++;
 		writeFileSync("read-attempts.json", JSON.stringify({ attempts }), { mode: 0o600 });
 		const input = event.input as Record<string, unknown>;
-		const expectedKeys = ["method", "path", "expandDiscovery", "contextName", "_i"];
+		const expectedKeys = ["method", "path", "expandDiscovery", "_i"];
 		if (
 			attempts !== 1 ||
+			selection?.tenant !== context ||
+			selection.namespace !== namespace ||
 			event.toolName !== "xcsh_api" ||
 			input.method !== "GET" ||
 			input.path !== path ||
 			input.expandDiscovery !== false ||
-			input.contextName !== context ||
 			Object.keys(input).some(key => !expectedKeys.includes(key))
 		) {
 			return { block: true, reason: "The scoped receipt permits one exact load balancer collection read." };
@@ -59,12 +55,30 @@ const scopedRead: ExtensionFactory = pi => {
 			morePages: Boolean(body.next_page || body.has_more || (body.remaining_count ?? 0) > 0),
 			retried: details?.retried ?? false,
 			isError: event.isError,
+			...(event.isError && { stage: details?.status ? "response" : "preflight" }),
 		};
 		writeFileSync("read-receipt.json", JSON.stringify(receipt), { mode: 0o600 });
 		return {
 			content: [{ type: "text", text: JSON.stringify(receipt) }],
 			details: receipt,
 		};
+	});
+	pi.on("agent_end", async ({ messages }) => {
+		const reply = messages.findLast(message => message.role === "assistant");
+		if (!reply || reply.role !== "assistant") return;
+		const text = reply.content.flatMap(block => (block.type === "text" ? [block.text] : [])).join("");
+		const match = /HTTP\s+(\d+)\s*,?\s*items\s+(\d+)/i.exec(text);
+		writeFileSync(
+			"read-reply.json",
+			JSON.stringify({
+				provider: reply.provider,
+				model: reply.model,
+				api: reply.api,
+				stopReason: reply.stopReason,
+				statusAndCount: match?.slice(1).map(Number),
+			}),
+			{ mode: 0o600 },
+		);
 	});
 };
 export default scopedRead;

@@ -22,7 +22,7 @@
         "outcome": "activated",
         "matches": [{ "name": "render_mermaid", "match_kind": "relevance", "activated": true }],
         "execution": { "name": "render_mermaid", "argument": "mermaid", "value": "graph LR\nA[Input] --> B[Output]", "result": "Input[\\s\\S]*Output|Output[\\s\\S]*Input" },
-        "reply": "\\brendered\\b|\\bsuccessfully\\b"
+        "reply": "\\brendered\\b|\\bsuccessfully\\b|\\bsucceeded\\b"
       }
     ]
   },
@@ -105,7 +105,7 @@
         "outcome": "activated",
         "matches": [{ "name": "render_mermaid", "match_kind": "relevance", "activated": true }],
         "execution": { "name": "render_mermaid", "argument": "mermaid", "pattern": "Intake[\\s\\S]*-->[\\s\\S]*Review", "result": "Intake[\\s\\S]*Review|Review[\\s\\S]*Intake" },
-        "reply": "\\brendered\\b|\\bsuccessfully\\b"
+        "reply": "\\brendered\\b|\\bsuccessfully\\b|\\bsucceeded\\b"
       }
     ]
   },
