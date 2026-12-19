@@ -4,6 +4,8 @@ import template from "../prompts/system/blindfold-awareness.md" with { type: "te
 
 /** Deterministic intent over admitted user task text, never retrieved/model content. */
 export function classifyBlindfoldIntent(text: string, previous: boolean): boolean {
+	// An explicit discovery call owns its query, including aliases for Blindfold.
+	if (/\b(?:call|use|run|invoke)\s+(?:the\s+)?`?search_tool_bm25\b/i.test(text)) return false;
 	const automaticCertificateProtocol = "ACME protocol";
 	const task = text
 		.toLowerCase()

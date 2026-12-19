@@ -17,8 +17,9 @@ import type { ToolSession } from ".";
 import {
 	buildDiscoverableToolSearchIndex,
 	type DiscoverableTool,
+	type DiscoverableToolMatchKind,
 	type DiscoverableToolSearchIndex,
-	searchDiscoverableTools,
+	selectDiscoverableTools,
 } from "./discoverable-tool-metadata";
 import { formatCount, replaceTabs } from "./render-utils";
 import { ToolError } from "./tool-errors";
@@ -37,8 +38,12 @@ const searchToolBm25Schema = Type.Object({
 
 type SearchToolBm25Params = Static<typeof searchToolBm25Schema>;
 
+type SearchToolBm25Outcome = "activated" | "activation_incomplete" | "already_active" | "no_match";
+
 interface SearchToolBm25Match {
 	name: string;
+	match_kind: DiscoverableToolMatchKind;
+	activated: boolean;
 	label: string;
 	description: string;
 	schema_keys: string[];
@@ -50,13 +55,22 @@ export interface SearchToolBm25Details {
 	limit: number;
 	total_tools: number;
 	activated_tools: string[];
+	outcome: SearchToolBm25Outcome;
+	already_active_tools: string[];
 	active_selected_tools: string[];
 	tools: SearchToolBm25Match[];
 }
 
-function formatMatch(tool: DiscoverableTool, score: number): SearchToolBm25Match {
+function formatMatch(
+	tool: DiscoverableTool,
+	score: number,
+	match_kind: DiscoverableToolMatchKind,
+	activated: boolean,
+): SearchToolBm25Match {
 	return {
 		name: tool.name,
+		match_kind,
+		activated,
 		label: tool.label,
 		description: tool.description,
 		schema_keys: tool.schemaKeys,
@@ -70,7 +84,10 @@ function buildSearchToolBm25Content(details: SearchToolBm25Details): string {
 		activated_tools: details.activated_tools,
 		match_count: details.tools.length,
 		total_tools: details.total_tools,
-		...(details.tools.length === 0
+		outcome: details.outcome,
+		matches: details.tools.map(({ name, match_kind, activated }) => ({ name, match_kind, activated })),
+		already_active_tools: details.already_active_tools,
+		...(details.outcome === "no_match"
 			? { message: "No matching tools. You can retry with a more specific capability or tool name." }
 			: {}),
 	});
@@ -110,6 +127,7 @@ function renderMatchLines(match: SearchToolBm25Match, theme: Theme): string[] {
 	const safeDescription = replaceTabs(match.description.trim());
 	const metaParts: string[] = [];
 	metaParts.push(theme.fg("dim", `score ${match.score.toFixed(3)}`));
+	if (match.activated === false) metaParts.push(theme.fg("warning", "Activation failed"));
 	const metaSep = theme.fg("dim", theme.sep.dot);
 	const metaSuffix = metaParts.length > 0 ? ` ${metaParts.join(metaSep)}` : "";
 	const lines = [`${theme.fg("contentAccent", truncateToWidth(safeLabel, MATCH_LABEL_LEN))}${metaSuffix}`];
@@ -162,9 +180,9 @@ export class SearchToolBm25Tool implements AgentTool<typeof searchToolBm25Schema
 		}
 
 		const searchIndex = getDiscoverableToolSearchIndexForExecution(this.session);
-		let ranked: Array<{ tool: DiscoverableTool; score: number }> = [];
+		let selection: ReturnType<typeof selectDiscoverableTools>;
 		try {
-			ranked = searchDiscoverableTools(searchIndex, query, limit, this.session.getActiveTools?.(), name =>
+			selection = selectDiscoverableTools(searchIndex, query, limit, this.session.getActiveTools?.(), name =>
 				Boolean(this.session.getToolDefinition?.(name)),
 			);
 		} catch (error) {
@@ -173,16 +191,37 @@ export class SearchToolBm25Tool implements AgentTool<typeof searchToolBm25Schema
 			}
 			throw error;
 		}
-		const activated =
-			ranked.length === 0 ? [] : await this.session.activateDiscoveredTools!(ranked.map(result => result.tool.name));
+		const { deferred, alreadyActive } = selection;
+		const selectedNames = deferred.map(result => result.tool.name);
+		let activeNames: string[] = [];
+		if (selectedNames.length > 0) {
+			try {
+				activeNames = await this.session.activateDiscoveredTools!(selectedNames);
+			} catch {
+				// Activation can be interrupted by a session or tool-set change.
+				activeNames = this.session.getActiveTools?.() ?? [];
+			}
+		}
+		const activatedSet = new Set(activeNames);
+		const activated = selectedNames.filter(name => activatedSet.has(name));
+		let outcome: SearchToolBm25Outcome;
+		if (selectedNames.length > 0) {
+			outcome = activated.length === selectedNames.length ? "activated" : "activation_incomplete";
+		} else {
+			outcome = alreadyActive.length > 0 ? "already_active" : "no_match";
+		}
 
 		const details: SearchToolBm25Details = {
 			query,
 			limit,
 			total_tools: searchIndex.documents.length,
 			activated_tools: activated,
+			outcome,
+			already_active_tools: alreadyActive,
 			active_selected_tools: this.session.getActiveTools?.() ?? [],
-			tools: ranked.map(result => formatMatch(result.tool, result.score)),
+			tools: deferred.map(({ tool, score, matchKind }) =>
+				formatMatch(tool, score, matchKind, activatedSet.has(tool.name)),
+			),
 		};
 
 		return {
@@ -202,7 +241,7 @@ export class SearchToolBm25Tool implements AgentTool<typeof searchToolBm25Schema
 					: [];
 			}),
 			details,
-			...(ranked.length === 0 ? { isWarning: true } : {}),
+			...(outcome === "no_match" || outcome === "activation_incomplete" ? { isWarning: true } : {}),
 		};
 	}
 }
@@ -248,8 +287,15 @@ export const searchToolBm25Renderer = {
 		if (!options.expanded) {
 			const activatedCount = details.activated_tools.length;
 			let description = "No tools activated";
-			if (activatedCount > 0) description = `${formatCount("tool", activatedCount)} activated`;
-			else if (details.tools.length === 0) description = "No matching tools";
+			if (details.outcome === "activation_incomplete") {
+				description = `Activation incomplete (${activatedCount}/${details.tools.length} activated)`;
+			} else if (details.outcome === "already_active") {
+				description = `${formatCount("matching tool", details.already_active_tools.length)} already active`;
+			} else if (activatedCount > 0) {
+				description = `${formatCount("tool", activatedCount)} activated`;
+			} else if (details.tools.length === 0) {
+				description = "No matching tools";
+			}
 			return new TruncatedText(renderStatusLine({ title: TOOL_DISCOVERY_TITLE, description }, uiTheme));
 		}
 
@@ -267,6 +313,10 @@ export const searchToolBm25Renderer = {
 			},
 			uiTheme,
 		);
+		const alreadyActive = details.already_active_tools ?? [];
+		const activeLine =
+			alreadyActive.length > 0 ? uiTheme.fg("muted", `Already active: ${alreadyActive.join(", ")}`) : "";
+		if (details.outcome === "already_active") return new Text(`${header}\n${activeLine}`, 0, 0);
 		if (details.tools.length === 0) {
 			const emptyMessage =
 				details.total_tools === 0 ? "No discoverable tools are currently loaded." : "No matching tools found.";
@@ -284,7 +334,11 @@ export const searchToolBm25Renderer = {
 					},
 					uiTheme,
 				);
-				return [...wrapTextWithAnsi(header, width), ...treeLines];
+				return [
+					...wrapTextWithAnsi(header, width),
+					...treeLines,
+					...wrapTextWithAnsi(activeLine, width).filter(Boolean),
+				];
 			},
 			invalidate() {},
 		};
