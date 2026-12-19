@@ -5,6 +5,8 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { createGunzip } from "node:zlib";
 
+const internalUrls = "packages/coding-agent/src/internal-urls";
+
 interface DocumentationCacheOptions {
  runnerOwned?: boolean;
 }
@@ -26,7 +28,8 @@ async function exists(file: string): Promise<boolean> {
  try { await stat(file); return true; }
  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; }
 }
-async function verifyAsset(file: string, pin: DocumentationAssetPin): Promise<void> {
+export async function verifyAsset(file: string, pin: DocumentationAssetPin): Promise<void> {
+ validatePin(pin);
  if ((await stat(file)).size !== pin.gzipSizeBytes) throw new Error("Development documentation compressed size mismatch");
  const compressedHash = createHash("sha256");
  for await (const chunk of createReadStream(file)) compressedHash.update(chunk);
@@ -104,11 +107,13 @@ export async function ensureDocumentationAsset(
  return existing ? "existing" : "generated";
 }
 
-async function documentationSpecs(root: string) {
- const generated = path.join(root, "packages/coding-agent/src/internal-urls");
+export async function documentationAssetSpecs(
+ root: string,
+ declaration?: string,
+) {
  const general = JSON.parse(await readFile(path.join(root, "tools/documentation-release.json"), "utf8"));
  const terraform = JSON.parse(await readFile(path.join(root, "tools/terraform-documentation-release.json"), "utf8"));
- const declaration = await readFile(path.join(generated, "documentation-assets.generated.ts"), "utf8");
+ declaration ??= await readFile(path.join(root, internalUrls, "documentation-assets.generated.ts"), "utf8");
  // Read literal compressed metadata without evaluating its unresolved file import.
  const gzipSha256 = /^\s*indexGzipSha256: "([a-f0-9]{64})",$/m.exec(declaration)?.[1];
  const gzipSizeBytes = Number(/^\s*indexGzipSizeBytes: ([0-9]+),$/m.exec(declaration)?.[1]);
@@ -127,19 +132,21 @@ export async function prepareDevelopmentDocumentation(
  cache = path.join(homedir(), ".cache/xcsh/documentation-embedded"),
  options: DocumentationCacheOptions = {},
 ): Promise<void> {
- const generated = path.join(root, "packages/coding-agent/src/internal-urls");
+ const generated = path.join(root, internalUrls);
  const generate = async (command: string, useExisting = false): Promise<void> => {
   const child = Bun.spawn([process.execPath, "--cwd=packages/coding-agent", "run", command, ...(useExisting ? ["--use-existing"] : [])], {
    cwd: root, stdin: "ignore", stdout: "inherit", stderr: "inherit",
   });
   if (await child.exited !== 0) throw new Error(`Development documentation preparation failed: ${command}`);
  };
- // Compiled builds reset their loaders after embedding.
- const declaration = await readFile(path.join(generated, "documentation-assets.generated.ts"), "utf8");
+ // Compiled builds reset their loaders after embedding. Regenerate through the
+ // original corpus verifier before source imports can consume them again.
+ let declaration = await readFile(path.join(generated, "documentation-assets.generated.ts"), "utf8");
  if (/export const EMBEDDED_DOCUMENTATION_ASSETS:\s*EmbeddedDocumentationAssets \| null = null;/.test(declaration)) {
   await generate("generate-documentation-index");
+  declaration = await readFile(path.join(generated, "documentation-assets.generated.ts"), "utf8");
  }
- const specs = await documentationSpecs(root);
+ const specs = await documentationAssetSpecs(root, declaration);
  for (const spec of specs) {
   const started = performance.now();
   const state = await ensureDocumentationAsset(
@@ -168,12 +175,11 @@ if (import.meta.main) {
  const [mode, directory] = process.argv.slice(2);
  const root = path.resolve(import.meta.dir, "..");
  if (mode === "--verify-artifact-pair" && directory) {
-  for (const spec of await documentationSpecs(root)) {
-   validatePin(spec.pin);
+  for (const spec of await documentationAssetSpecs(root)) {
    await verifyAsset(path.join(directory, spec.name), spec.pin);
   }
  } else if (mode === "--has-runner-cache-pair") {
-  const specs = await documentationSpecs(root);
+  const specs = await documentationAssetSpecs(root);
   if (!runnerCache || !(await Promise.all(specs.map(spec =>
    exists(path.join(runnerCache, `${spec.pin.gzipSha256}.gz`)),
   ))).every(Boolean)) process.exitCode = 1;
