@@ -106,6 +106,72 @@ describe("XcshApiTool", () => {
 		}
 	});
 
+	it.each(["both", "access-only", "denied", "absent"] as const)(
+		"joins exact request evidence with coverage (%s)",
+		async scenario => {
+			process.env.XCSH_API_URL = "https://fixture.example.test";
+			process.env.XCSH_API_TOKEN = "fixture-token";
+			const request = { req_id: "abc-123", namespace: "demo", vh_name: "ves-io-http-loadbalancer-shop" };
+			const traceFetch = async (url: string | URL | Request, init?: RequestInit) => {
+				const path = new URL(String(url)).pathname;
+				if (init?.method === "POST") {
+					const body = JSON.parse(String(init.body));
+					expect(body.query).toBe('{req_id="abc-123"}');
+					expect(body.limit).toBe(5);
+					if (path.endsWith("/access_logs")) {
+						const logs = scenario === "absent" ? [] : [JSON.stringify({ ...request, rsp_code: "403" })];
+						return Response.json({ total_hits: String(logs.length), logs });
+					}
+					if (scenario === "denied") return new Response(null, { status: 403 });
+					const events = scenario === "both" ? [{ ...request, action: "block" }] : [];
+					return Response.json({ total_hits: String(events.length), events });
+				}
+				if (path.endsWith("/http_loadbalancers/shop"))
+					return Response.json({
+						metadata: { namespace: "demo", name: "shop" },
+						spec: {
+							app_firewall: { namespace: "shared", name: "shop-waf" },
+							active_service_policies: { policies: [{ namespace: "demo", name: "shop-policy" }] },
+						},
+					});
+				if (path.endsWith("/service_policys/shop-policy"))
+					return Response.json({ metadata: { namespace: "demo", name: "shop-policy" } });
+				if (path.endsWith("/app_firewalls/shop-waf"))
+					return Response.json({ metadata: { namespace: "shared", name: "shop-waf" } });
+				throw new Error("Unexpected trace request");
+			};
+			const fetcher = spyOn(globalThis, "fetch").mockImplementation(
+				Object.assign(traceFetch, { preconnect: () => {} }),
+			);
+			try {
+				const result = await new XcshApiTool(mockSession()).execute("trace", {
+					method: "POST",
+					trace: {
+						namespace: "demo",
+						requestId: "abc-123",
+						startTime: "2026-12-18T00:00:00Z",
+						endTime: "2026-12-19T00:00:00Z",
+					},
+				});
+				const trace = result.details?.trace;
+				expect(trace?.sources[0].records).toHaveLength(scenario === "absent" ? 0 : 1);
+				expect(trace?.sources[1].coverage).toBe(scenario === "denied" ? "unavailable" : "complete");
+				expect(trace?.sources[1].records).toHaveLength(scenario === "both" ? 1 : 0);
+				if (scenario === "both") expect(trace?.sources[1].records[0].action).toBe("block");
+				if (scenario === "absent") expect(trace?.configuration).toEqual([]);
+				else {
+					expect(trace?.configuration).toMatchObject([
+						{ name: "shop", verified: true, retrievedAt: expect.any(String) },
+						{ name: "shop-waf", verified: true, retrievedAt: expect.any(String) },
+						{ name: "shop-policy", verified: true, retrievedAt: expect.any(String) },
+					]);
+				}
+			} finally {
+				fetcher.mockRestore();
+			}
+		},
+	);
+
 	it("keeps Assistant query endpoints in the dedicated command without making network requests", async () => {
 		process.env.XCSH_API_URL = "https://fixture.example.test";
 		process.env.XCSH_API_TOKEN = "fixture-token";

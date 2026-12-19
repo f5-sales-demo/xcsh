@@ -34,6 +34,7 @@ import {
 	xcshPathNamespace,
 	xcshRequestScope,
 } from "../services/xcsh-request-scope";
+import { readXcshRequestTrace, type XcshRequestTrace } from "../services/xcsh-request-trace";
 import { fetchScim, httpsOrigin, isScimPath, scimReadUrl, scimStatusGuidance } from "../services/xcsh-scim";
 import { readXcshTraffic, type XcshTrafficReport } from "../services/xcsh-traffic";
 import type { ToolSession } from ".";
@@ -177,6 +178,20 @@ const xcshApiSchema = Type.Object({
 		}),
 	),
 	payload: Type.Optional(Type.Unknown({ description: "JSON body for POST/PUT/PATCH/DELETE requests" })),
+	trace: Type.Optional(
+		Type.Object(
+			{
+				namespace: Type.String(),
+				requestId: Type.String(),
+				startTime: Type.String(),
+				endTime: Type.String(),
+			},
+			{
+				description:
+					"Trace one exact request ID across access logs and security events. Use method POST and a concrete namespace and UTC window. Omit path, paths, params and payload.",
+			},
+		),
+	),
 	expandDiscovery: Type.Optional(
 		Type.Boolean({
 			description:
@@ -243,6 +258,7 @@ export interface XcshApiToolDetails {
 	writeAttempted?: false;
 	mutationReadback?: MutationReadback;
 	traffic?: XcshTrafficReport;
+	trace?: XcshRequestTrace;
 }
 
 type XcshApiResult = AgentToolResult<XcshApiToolDetails> & { isError?: boolean };
@@ -1106,6 +1122,29 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 						{ type: "text", text: JSON.stringify(result.report) },
 					],
 					details: { ...result.details, traffic: result.report },
+				});
+			}
+			if (params.trace !== undefined) {
+				const { trace, method, contextName, ...options } = params;
+				if (method !== "POST" || Object.values(options).some(value => value !== undefined)) {
+					return this.#errorResult("Use trace with method POST and an optional contextName.");
+				}
+				const result = await readXcshRequestTrace(trace, (method, path, payload) =>
+					this.#execute(
+						{ method, path, payload, contextName, expandDiscovery: false },
+						admitted || snapshot.delegatedTenant !== undefined,
+						signal,
+					),
+				);
+				if ("error" in result) return this.#errorResult(result.error);
+				const details = result.details;
+				const scope = details?.scope;
+				return this.#maskOutput({
+					content: [
+						{ type: "text", text: JSON.stringify(result.trace) },
+						...(scope ? [{ type: "text" as const, text: formatXcshRequestScope(scope) }] : []),
+					],
+					details: details && { ...details, trace: result.trace },
 				});
 			}
 			const result = await this.#execute(params, validate, signal);
