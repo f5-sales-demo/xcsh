@@ -12,8 +12,8 @@
     {"workflow": "ci.yml", "job": "verify-macos-pkg", "name": "Verify direct MDM package (${{ matrix.arch }})"},
     {"workflow": "ci.yml", "job": "verify-npm-debian", "name": "Verify npm installation on Debian 12"},
     {"workflow": "container.yml", "job": "container-test", "name": "container-test", "needs": ["trust-gate", "container-build", "container-build-arm64", "publish-ghcr-amd64", "publish-ghcr-arm64", "podman-uat-harness"]},
-    {"workflow": "container.yml", "job": "publish-ghcr-amd64", "name": "publish-ghcr (native-amd64)", "needs": ["toolchains", "trust-gate"]},
-    {"workflow": "container.yml", "job": "publish-ghcr-arm64", "name": "publish-ghcr (native-arm64)", "needs": ["toolchains", "trust-gate"]},
+    {"workflow": "container.yml", "job": "publish-ghcr-amd64", "name": "publish-ghcr (native-amd64)", "needs": ["release-toolchains", "trust-gate"]},
+    {"workflow": "container.yml", "job": "publish-ghcr-arm64", "name": "publish-ghcr (native-arm64)", "needs": ["release-toolchains", "trust-gate"]},
     {"workflow": "container.yml", "job": "publish-ghcr", "name": "publish-ghcr", "needs": ["container-test", "publish-ghcr-amd64", "publish-ghcr-arm64"]},
     {"workflow": "super-linter.yml", "job": "linked-issue", "name": "${{ github.repository == 'f5-sales-demo/xcsh' && 'Check linked issues' || 'xcsh linked issue (not applicable)' }}"}
   ]

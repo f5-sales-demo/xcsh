@@ -171,7 +171,7 @@ class ContainerWorkflowContractTests(unittest.TestCase):
         self.assertIn("runs-on: xcsh-container-build-arm64", arm64)
         self.assertIn("platforms: linux/arm64", arm64)
         for block in (amd64, arm64):
-            self.assertIn("needs: [toolchains, trust-gate]", block)
+            self.assertIn("needs: [release-toolchains, trust-gate]", block)
             self.assertIn("uses: $/.github/actions/setup-toolchains", block)
             self.assertIn(
                 "toolchain_selection=${{ env.XCSH_TOOLCHAIN_SELECTION }}", block
@@ -195,12 +195,16 @@ class ContainerWorkflowContractTests(unittest.TestCase):
         )
         self.assertIn('test "$candidate" = "$expected"', merge)
         self.assertIn('test "$actual" = "$expected"', merge)
+        tools = job_block(workflow, "toolchains", "release-toolchains")
+        release_tools = job_block(workflow, "release-toolchains", "trust-gate")
+        self.assertIn("!startsWith(github.ref, 'refs/tags/v')", tools)
+        self.assertIn("if: startsWith(github.ref, 'refs/tags/v')", release_tools)
         for job, following in (
             ("container-build", "container-build-arm64"),
             ("container-build-arm64", "podman-uat-harness"),
         ):
             pr_job = job_block(workflow, job, following)
-            self.assertIn("!startsWith(github.ref, 'refs/tags/v')", pr_job)
+            self.assertIn("needs: [toolchains, trust-gate]", pr_job)
             self.assertIn("scripts/tdd-docker.sh", pr_job)
         self.assertNotIn("setup-qemu-action", workflow)
         self.assertNotIn("platforms: linux/amd64,linux/arm64", workflow)
