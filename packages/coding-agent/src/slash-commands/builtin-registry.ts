@@ -31,6 +31,7 @@ import {
 } from "../integrations/setup";
 import type { IntegrationHandle, IntegrationSetupPlan } from "../integrations/types";
 import { BorderedLoader } from "../modes/components/bordered-loader";
+import { contextProfileRows } from "../modes/components/context-profile-display";
 import { reviewIntegrationConfiguration } from "../modes/components/integration-configuration";
 import type { ActionReview } from "../modes/components/reviewed-action";
 import { runReviewedAction } from "../modes/components/reviewed-action-dialog";
@@ -41,7 +42,7 @@ import { reviewClipboardAction } from "../modes/utils/clipboard-action";
 import { personProfileService } from "../person-profile/service";
 import { resolveRemoteThreadId } from "../remote-control/thread-identity";
 import { createContextEnv } from "../services/context-env";
-import { ContextService, contextSelectionCommands } from "../services/xcsh-context";
+import { ContextService } from "../services/xcsh-context";
 import { NAMESPACE_SUBCOMMANDS } from "../services/xcsh-namespace";
 import { handleFastCommand } from "./fast-command";
 import {
@@ -328,17 +329,20 @@ const shutdownHandler = async (
 
 function savedContextCompletions(prefix: string): AutocompleteItem[] {
 	const lower = prefix.toLowerCase();
-	const listing = tryGetContextService()?.inspectChoices();
-	if (!listing) return [];
-	return contextSelectionCommands(listing).flatMap(({ scope, value, exactValue, context, idPrefix, needsId }) => {
+	const service = tryGetContextService();
+	if (!service) return [];
+	const listing = service.inspectChoices();
+	const binding = service.getStatus().activeContextBinding?.tenant;
+	const rows = contextProfileRows(
+		listing.choices,
+		service.activeTarget,
+		binding?.kind === "managed" ? binding.tenantId : undefined,
+	);
+	return rows.flatMap(({ available, command, label, annotation }) => {
+		if (!available || !command) return [];
+		const { value, exactValue } = command;
 		if (![value, exactValue].some(candidate => candidate.toLowerCase().startsWith(lower))) return [];
-		return [
-			{
-				value: prefix.includes("@") ? exactValue : value,
-				label: scope,
-				description: `${context.apiUrl}${needsId ? ` · ${idPrefix}` : ""}`,
-			},
-		];
+		return [{ value: prefix.includes("@") ? exactValue : value, label, description: annotation || undefined }];
 	});
 }
 
@@ -2639,7 +2643,12 @@ export function completeContextArguments(argumentPrefix: string): AutocompleteIt
 			...(completeSubcommands(CONTEXT_SUBCOMMANDS, prefix) ?? []),
 			...savedContextCompletions(prefix).map(item => ({ ...item, value: `activate ${item.value}` })),
 		];
-		return items.length ? items : null;
+		const name = prefix.toLowerCase();
+		return items.length
+			? ["activate", "create", "status"].includes(name)
+				? items.map(item => ({ ...item, unselectedEnter: "submit-typed" }))
+				: items
+			: null;
 	}
 	const name = prefix.slice(0, firstSpace).toLowerCase();
 	const tail = prefix.slice(firstSpace + 1).trimStart();
@@ -2655,5 +2664,11 @@ export function completeContextArguments(argumentPrefix: string): AutocompleteIt
 				items.push({ value: "-", label: "-", description: "Switch to the previous context" });
 		}
 	} else items = completeSubcommandArguments(sub, tail) ?? null;
-	return items?.length ? items.map(item => ({ ...item, value: `${name} ${item.value}` })) : null;
+	return items?.length
+		? items.map(item => ({
+				...item,
+				value: `${name} ${item.value}`,
+				...(name === "activate" ? { unselectedEnter: "submit-typed" } : {}),
+			}))
+		: null;
 }

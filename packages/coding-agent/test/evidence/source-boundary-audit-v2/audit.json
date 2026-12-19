@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "fd639bfc137238274c9f04e9dbd175f249c54377",
-  "fingerprint": "884e4e534ef216174181b7b702d42571c8b59d1620bff2e2748fa7c293f7cf4d",
+  "revision": "5dca8efa4fa5710a3301fe996ada88552497b64a",
+  "fingerprint": "9fa1cf47d2749e67fdd955e8e00f8317d5a2383f90448d28af0e45233b29d0ed",
   "counts": {
-    "total": 274,
-    "components": 118,
+    "total": 275,
+    "components": 119,
     "integrations": 156
   },
   "audits": [
@@ -4473,7 +4473,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "connections",
-      "sha256": "66c44fd550ef6d43fbe67c86e3b11bf257d4912c46faa275e579bf9874a7f62f",
+      "sha256": "f3a3fb10d64190c10eb92d740529a858004193cc537152f852c85d6b9f7f17c0",
       "exports": [
         "ContextAddWizard",
         "buildWizardContext",
@@ -4501,7 +4501,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "connections",
-      "sha256": "25c007e4957699dc56cdcc8dd682759cd599571061a7ff0a78650496708771f5",
+      "sha256": "46b37393a6810d0175e852707c3333ca04d555dbd9e2b6f61a3a656983eb0808",
       "exports": [
         "ContextInput",
         "ContextMenu",
@@ -4522,11 +4522,27 @@
       "classification": "packages/coding-agent/src/modes/components/context-picker.ts is individually classified as caller-owned-draft in the connections domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
+      "source": "packages/coding-agent/src/modes/components/context-profile-display.ts",
+      "kind": "component",
+      "ownership": "read-only-renderer",
+      "domain": "connections",
+      "sha256": "d8322ca2f92fdaf0e7dac69080f83b1aa6c9b4bbdf412abb5d263a9b9c24bd70",
+      "exports": [
+        "ContextProfileChoice",
+        "cleanProfileText",
+        "contextProfileRows"
+      ],
+      "interactionSignals": [],
+      "persistenceSignals": [],
+      "testCandidates": [],
+      "classification": "packages/coding-agent/src/modes/components/context-profile-display.ts is individually classified as read-only-renderer in the connections domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
       "source": "packages/coding-agent/src/modes/components/context-profile-list.ts",
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "connections",
-      "sha256": "fa0c5121fb2e1d71742525dcc4f3cec741ee944167c4c0bd3e5e1e556c6c0b9a",
+      "sha256": "fd655bd69507485578325aeeb79595ec8c46ca3bcfac832e7b4cab0fc43eccc5",
       "exports": [
         "ContextProfileList",
         "listContextProfiles"
@@ -4535,9 +4551,7 @@
         "render"
       ],
       "persistenceSignals": [],
-      "testCandidates": [
-        "packages/coding-agent/test/startup-context.test.ts"
-      ],
+      "testCandidates": [],
       "classification": "packages/coding-agent/src/modes/components/context-profile-list.ts is individually classified as read-only-renderer in the connections domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
@@ -4790,6 +4804,7 @@
         "packages/coding-agent/test/welcome-logo.test.ts",
         "packages/coding-agent/test/workflow-action-pins.test.ts",
         "packages/coding-agent/test/xcsh-api-tool.test.ts",
+        "packages/coding-agent/test/xcsh-context-command.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
         "packages/coding-agent/test/xcsh-context-tool.test.ts",
         "packages/tui/test/ansi-width-invariants.test.ts",
@@ -7397,7 +7412,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "1614784812489b87a3252d9554c4b0cf46e5e737776b7a148590154456fa0f40",
+      "sha256": "407687b451b88b9d86d2f6cef0ab57561aaeb1fc92f658415334414ebcfef976",
       "exports": [
         "ConnectionChoiceComponent",
         "ConnectionInputComponent",
@@ -7635,7 +7650,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "connections",
-      "sha256": "878efd00d172b7a3b1e17fcae958ee162314e630d4bde5d765ca48c47615503d",
+      "sha256": "718dfa64d4e24ce3e63f880d8ccdc6c425cc73aad53f329a515356b3064f81f4",
       "exports": [
         "StartupContextGuidance",
         "StartupGuidance",
@@ -8760,7 +8775,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "connections",
-      "sha256": "3d40dcae7a6afc67558b433ea14e54e5287385f096c4018d99cd311c253fd9ca",
+      "sha256": "8d336b78d79873346aa9c11b5edf720fea88fea2da71a30bef7253a8bbf9664e",
       "exports": [
         "ContextCommandController"
       ],
@@ -9606,7 +9621,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "831706ce7740b9e33146e51157df595406821d944f23c29881dab7e5200f838e",
+      "sha256": "01ea7a16df2b70e8249a805332c40850919fcf8b791ca6e3daf93a0c9e6e914b",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -9970,7 +9985,6 @@
         "packages/coding-agent/test/settings-manager.test.ts",
         "packages/coding-agent/test/shared-context-store.test.ts",
         "packages/coding-agent/test/slash-command-parity-ledger.test.ts",
-        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/status-line-git-utils.test.ts",
         "packages/coding-agent/test/status-line-path.test.ts",
         "packages/coding-agent/test/system-prompt-dedup.test.ts",
@@ -11597,7 +11611,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "00299e300670810be83cad546f6c7e3408e2ef3f81d3e94b89cd21b83eff9261",
+      "sha256": "0d328a2844787295df01a68381b9dd0e9d69a750d12b9303b7a4be406c29e8ec",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
@@ -15192,8 +15206,7 @@
       "persistenceSignals": [],
       "testCandidates": [
         "packages/coding-agent/test/output-block-clip.test.ts",
-        "packages/coding-agent/test/output-block.test.ts",
-        "packages/coding-agent/test/startup-context.test.ts"
+        "packages/coding-agent/test/output-block.test.ts"
       ],
       "classification": "packages/coding-agent/src/tui/output-block.ts is individually classified as runtime-lifecycle in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -16373,7 +16386,6 @@
         "packages/coding-agent/test/sdk-tool-activation.test.ts",
         "packages/coding-agent/test/settings-draft-review.test.ts",
         "packages/coding-agent/test/shared-presentation-layout.test.ts",
-        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/streaming-edit-abort.test.ts",
         "packages/coding-agent/test/system-prompt-workspace-boundary.test.ts",
         "packages/coding-agent/test/tenant-quotas.test.ts",
@@ -16691,7 +16703,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "6b60ae5b73eed24a408b5e0865065a9c4e33624fdde0b690711cbb26c52b4b8f",
+      "sha256": "1a8ad547804486143de5e1a8d7d4117c46726de2926f03920cb26367c6a17ff2",
       "exports": [
         "Input"
       ],
@@ -17098,6 +17110,7 @@
         "packages/coding-agent/test/xcsh-api-client.test.ts",
         "packages/coding-agent/test/xcsh-api-tool.test.ts",
         "packages/coding-agent/test/xcsh-connection.test.ts",
+        "packages/coding-agent/test/xcsh-context-command.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
         "packages/coding-agent/test/xcsh-context-tool.test.ts",
         "packages/coding-agent/test/xcsh-delegated-access.test.ts",
@@ -17606,7 +17619,6 @@
         "packages/coding-agent/test/slash-commands/exit.test.ts",
         "packages/coding-agent/test/slash-commands/route.test.ts",
         "packages/coding-agent/test/sol-uat-launch.test.ts",
-        "packages/coding-agent/test/startup-context.test.ts",
         "packages/coding-agent/test/status-line-token-rate.test.ts",
         "packages/coding-agent/test/streaming-edit-abort.test.ts",
         "packages/coding-agent/test/system-prompt-api-spec.test.ts",
@@ -19686,7 +19698,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "402a8c114a573a343ac32b26df713951f2a6bc80a2ef760d92faf3f9c3df2268",
+      "sha256": "1c6150bbf74ecdbd522797afd6c1e3df5a32238c2776a54d424fcabf16a7bca2",
       "exports": [
         "CURSOR_MARKER",
         "Component",

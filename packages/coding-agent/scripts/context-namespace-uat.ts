@@ -596,17 +596,20 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				const id = wizardProfileId;
 				const file = join(contexts, `${id}.json`);
 				const before = await journal("alpha", "alpha-only", id);
-				for (const [command, visible] of [
-					["show", "Profile ID"],
-					["validate", "Connected ("],
+				for (const [command, title, line] of [
+					["show", "Profile details", `API URL: ${server.url.origin}`],
+					["validate", "Profile validation", "Checked: Operating tenant namespace access"],
 				]) {
 					app.command(`/context ${command} ${id}`);
-					await app.wait(visible);
+					await app.wait(title);
+					await app.wait(line);
+					assert.equal(app.screen().match(/Selector: /g)?.length, 1);
+					assert(!app.screen().includes(credentials.wizard));
 					app.send(esc);
-					await closePicker("Saved contexts");
+					await closePicker(title);
 				}
 				await editProfile(id, credentials.rotated);
-				await closePicker("Edit connection");
+				await closePicker("Edit profile");
 				assert.equal((await Bun.file(file).json()).apiToken, credentials.rotated);
 				await list("operating", "operating-only", "plain");
 
@@ -622,7 +625,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 					() => routeRequests(after, "alpha").some(r => r.credential === "wizard"),
 					"same-origin key verification",
 				);
-				await closePicker("Edit connection");
+				await closePicker("Edit profile");
 				await list("alpha", "alpha-only", "wizard");
 				assert.equal((await journal("alpha", "alpha-only", id)).header.id, before.header.id);
 
@@ -642,7 +645,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 						before.header.id,
 					);
 					app.command(`/context delete ${id}`);
-					await app.wait("Cannot delete the active context.");
+					await app.wait("Cannot delete the active profile.");
 					applyProfile(profileIds.plain);
 					await app.wait("127:default");
 				} finally {
@@ -682,7 +685,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 					options.inventory = type;
 					app.command("/namespace list");
 					await app.wait("Create an application namespace if your key has permission");
-					await app.wait(type === "builtins" ? "shared" : "No namespaces returned by the active tenant.");
+					await app.wait(type === "builtins" ? "shared" : "0 namespaces visible to the active connection");
 				}
 				options.inventory = "partial";
 				app.command("/namespace list");

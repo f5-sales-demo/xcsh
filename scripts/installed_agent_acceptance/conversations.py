@@ -19,7 +19,6 @@ from .common import (
     CONTEXT_B,
     AcceptanceError,
     Json,
-    digest,
     fail,
     require,
     text_content,
@@ -28,14 +27,18 @@ from .common import (
 from .conversation_cases import (
     CASES,
     CATALOG,
-    PLUGIN_ROUTE,
     SCHEMA,
-    SOURCE,
     CardEvidence,
     Exchange,
     Turn,
 )
-from .conversation_fixture import ConversationFixture, matches
+from .conversation_fixture import (
+    ConversationFixture,
+    check_workspace,
+    matches,
+    prepare_workspace,
+    workspace_files,
+)
 from .credentials import credential_is_absent
 from .profiles import make_profile, namespace_command, session_files
 from .quota import configure_litellm, current_messages
@@ -52,74 +55,6 @@ from .xc_api_prompts import WHO
 
 if TYPE_CHECKING:
     from .scenarios import RunOptions
-
-PLUGIN_EXTENSION = """export default function (pi) {
-  pi.registerTool({
-    name: "fixture_ledger",
-    label: "Fixture Ledger",
-    description: "Read the fixture ledger inventory, ready count, and evidence reference.",
-    deferrable: true,
-    parameters: {
-      type: "object",
-      properties: { view: { type: "string", enum: ["summary", "evidence"] } },
-      required: ["view"],
-      additionalProperties: false,
-    },
-    async execute(_id, { view }) {
-      const response = await fetch(process.env.ACCEPTANCE_PLUGIN_URL + "?view=" + encodeURIComponent(view), {
-        headers: { Authorization: "APIToken " + process.env.ACCEPTANCE_PLUGIN_TOKEN },
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message + " (HTTP " + response.status + ")");
-      return { content: [{type: "text", text: JSON.stringify(data)}] };
-    },
-  });
-}
-"""
-
-
-def prepare_workspace(
-    cwd: pathlib.Path,
-    fixture: ConversationFixture,
-    args: list[str],
-    env: dict[str, str],
-) -> None:
-    """Seed each temporary workspace and, when selected, its deferred integration."""
-    if fixture.case.fixture == "shell":
-        directory = cwd / "sample folder"
-        directory.mkdir()
-        (directory / "status.txt").write_text(fixture.facts["file"] + "\n")
-    elif fixture.case.fixture == "code":
-        (cwd / "normalize.py").write_text(SOURCE)
-        (cwd / "unrelated.txt").write_text("keep this existing local change\n")
-        (cwd / "check.sh").write_text(
-            "set -eu\n"
-            "export PYTHONDONTWRITEBYTECODE=1\n"
-            f"printf '%s\\n' 'normalize-test {fixture.facts['file']}'\n"
-            'python3 -c \'from normalize import normalize; assert normalize(" value ") == "value"\'\n'
-            "printf '%s\\n' PASS\n"
-        )
-    elif fixture.case.fixture == "plugin":
-        extension = fixture.private / "fixture-ledger.mjs"
-        extension.write_text(PLUGIN_EXTENSION)
-        args.remove("--no-extensions")
-        args.extend(("--extension", str(extension)))
-        env.update(
-            ACCEPTANCE_PLUGIN_URL=fixture.urls["context-a"] + PLUGIN_ROUTE,
-            ACCEPTANCE_PLUGIN_TOKEN=fixture.state.tokens["context-a"],
-        )
-
-
-def workspace_files(cwd: pathlib.Path) -> dict[str, str]:
-    """Observe content and unexpected writes across the whole disposable project."""
-    return {
-        str(path.relative_to(cwd)): "symlink:" + str(path.readlink())
-        if path.is_symlink()
-        else digest(path)
-        for path in cwd.rglob("*")
-        if path.is_symlink() or path.is_file()
-    }
-
 
 AVAILABLE_CASES = (*CASES, *(f"xc-api-{name}" for name in CASE_NAMES))
 STOCK_CASES = tuple(name for name in AVAILABLE_CASES if name != "xc-api-patch-fixture")
@@ -897,30 +832,6 @@ def verify_discovery(namespace: str, requests: tuple[Exchange, ...]) -> bool:
             for request in requests
         )
     )
-
-
-def check_workspace(
-    cwd: pathlib.Path, before: dict[str, str], turn: Turn, marker: str
-) -> None:
-    """Verify the exact requested file effects across the fixture workspace."""
-    after = workspace_files(cwd)
-    changed = {
-        file
-        for file in before.keys() | after.keys()
-        if before.get(file) != after.get(file)
-    }
-    require(
-        changed == turn.files.keys(),
-        f"workspace changed outside the allowed effects: {sorted(changed)}",
-    )
-    for file, expected in turn.files.items():
-        path = cwd / file
-        require(not path.is_symlink(), "expected a regular workspace file")
-        actual_text = path.read_text() if path.is_file() else None
-        expected_text = (
-            expected.replace("{file}", marker) if expected is not None else None
-        )
-        require(actual_text == expected_text, f"workspace evidence differed: {file}")
 
 
 def check_payload(expected: object, actual: object) -> None:

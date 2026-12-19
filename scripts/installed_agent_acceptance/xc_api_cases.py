@@ -389,7 +389,8 @@ def _scim_case(names: dict[str, str]) -> tuple[Turn, ...]:
 
 def _audit_scroll(names: dict[str, str], cursor: str) -> tuple[Turn, ...]:
     prompt = bind_prompt("audit-scroll", names)
-    first, second = _wire(prompt.request_sequence, (200, 200))
+    requests = _wire(prompt.request_sequence, (200, 200))
+    first, second = requests[0], requests[1]
     return (
         Turn(
             f"Read the first audit page in {names['ns']} from {names['start']} to {names['end']} UTC.",

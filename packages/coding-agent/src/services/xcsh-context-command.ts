@@ -1,4 +1,5 @@
 import { getProjectDir, t } from "@f5-sales-demo/pi-utils";
+import { cleanProfileText } from "../modes/components/context-profile-display";
 import { type ContextProfileList, listContextProfiles } from "../modes/components/context-profile-list";
 import { initTheme, theme } from "../modes/theme/theme";
 import {
@@ -8,16 +9,9 @@ import {
 	readContextImport,
 	updateContextEnvironment,
 } from "./context-operations";
-import { ContextError, ContextService, type ContextTarget, contextProfileScope } from "./xcsh-context";
-import {
-	AUTH_ENV_KEYS,
-	deriveTenantFromUrl,
-	isSensitiveEnvKey,
-	RESERVED_ENV_KEYS,
-	XCSH_API_TOKEN,
-	XCSH_API_URL,
-	XCSH_TENANT,
-} from "./xcsh-env";
+import { ContextError, ContextService, type ContextTarget, contextProfileScope, contextSelector } from "./xcsh-context";
+import { type DelegatedTenant, delegatedApiBase } from "./xcsh-delegated-access";
+import { AUTH_ENV_KEYS, isSensitiveEnvKey, RESERVED_ENV_KEYS } from "./xcsh-env";
 import {
 	formatAuthIndicator,
 	formatExpiration,
@@ -30,6 +24,7 @@ import {
 
 interface CommandContext {
 	showContextProfileList?(list: ContextProfileList): void;
+	showProfileReport?(message: string, selector?: string): void;
 	showStatus(msg: string, options?: { dim?: boolean }): void;
 	showError(msg: string): void;
 	editor: { setText(text: string): void };
@@ -43,6 +38,7 @@ export async function handleContextCommand(
 	ctx: CommandContext,
 	cwd = getProjectDir(),
 	target?: ContextTarget,
+	managed?: DelegatedTenant,
 ): Promise<void> {
 	const [sub, ...rest] = command.args.trim().split(/\s+/);
 	const arg = rest.join(" ");
@@ -64,9 +60,9 @@ export async function handleContextCommand(
 		case "activate":
 			return handleActivate(ctx, service, arg, cwd);
 		case "validate":
-			return handleValidate(ctx, service, arg, target);
+			return handleValidate(ctx, service, arg, target, managed);
 		case "show":
-			return handleShow(ctx, service, arg, target);
+			return handleShow(ctx, service, arg, target, managed);
 		case "status":
 			return handleStatus(ctx, service);
 		case "create":
@@ -124,107 +120,66 @@ async function handleActivate(ctx: CommandContext, service: ContextService, name
 	}
 }
 
+function labeledReport(ctx: CommandContext, rows: TableRow[]): void {
+	const content = rows.map(({ key, value }) => `${cleanProfileText(key)}: ${cleanProfileText(value)}`).join("\n");
+	const selector = rows.find(row => row.key === "Selector")?.value;
+	if (ctx.showProfileReport) ctx.showProfileReport(content, selector);
+	else ctx.showStatus(content, { dim: false });
+}
+
 async function handleShow(
 	ctx: CommandContext,
 	service: ContextService,
 	name: string,
 	selected?: ContextTarget,
+	managed?: DelegatedTenant,
 ): Promise<void> {
-	let context: ReturnType<ContextService["resolveTarget"]>;
-	let target: ContextTarget;
 	try {
-		const resolved = selected ?? (name ? service.selectTarget(name) : service.activeTarget);
-		if (!resolved) return ctx.showError(t("context.show.noActive"));
-		target = resolved;
-		context = service.resolveTarget(target);
+		const target = selected ?? (name ? service.selectTarget(name) : service.activeTarget);
+		if (!target) return ctx.showError(t("context.show.noActive"));
+		const context = service.resolveTarget(target);
+		const active = !name && !selected ? service.getStatus() : undefined;
+		const tenant = active?.activeContextBinding?.tenant;
+		const route =
+			managed ??
+			(tenant?.kind === "managed" && active?.activeManagedTenant
+				? { ...tenant, routeName: active.activeManagedTenant }
+				: undefined);
+		const rows: TableRow[] = [
+			{ key: route ? "Operating connection" : "Profile", value: contextProfileScope(context) },
+			...(route ? [{ key: "Managed tenant ID", value: route.tenantId }] : []),
+			{ key: "API URL", value: delegatedApiBase(context.apiUrl, route) },
+			{ key: "Selector", value: contextSelector(context) },
+			...(active?.activeContextNamespace ? [{ key: "Namespace", value: active.activeContextNamespace }] : []),
+			{ key: "API token", value: "••••" },
+		];
+
+		const authKeys: readonly string[] = AUTH_ENV_KEYS;
+		for (const [key, value] of Object.entries(context.env ?? {})) {
+			if (!authKeys.includes(key) && RESERVED_ENV_KEYS.has(key)) continue;
+			rows.push({
+				key,
+				value: isSensitiveEnvKey(key) || context.sensitiveKeys?.includes(key) ? "••••" : value,
+			});
+		}
+		const metadata = context.metadata;
+		if (metadata?.createdAt) rows.push({ key: "Created", value: formatRelativeTime(metadata.createdAt) });
+		if (metadata?.expiresAt) rows.push({ key: "Expires", value: formatExpiration(metadata.expiresAt) });
+		if (metadata?.lastRotatedAt)
+			rows.push({ key: "Last rotated", value: formatRelativeTime(metadata.lastRotatedAt) });
+		if (metadata?.rotateAfterDays) {
+			rows.push({ key: "Rotation", value: formatRotation(metadata.rotateAfterDays, metadata.lastRotatedAt) });
+		}
+		for (const source of context.knowledgeSources ?? []) {
+			rows.push({ key: `Knowledge (${source.label ?? source.type ?? "source"})`, value: source.url });
+		}
+		if (context.includeSkills?.length) rows.push({ key: "Include skills", value: context.includeSkills.join(", ") });
+		if (context.excludeSkills?.length) rows.push({ key: "Exclude skills", value: context.excludeSkills.join(", ") });
+		labeledReport(ctx, rows);
 	} catch (error) {
 		if (error instanceof ContextError) return ctx.showError(error.message);
 		throw error;
 	}
-
-	// Derive tenant from URL
-	const tenant = deriveTenantFromUrl(context.apiUrl) ?? "";
-
-	const active = !name && !selected ? service.getStatus() : undefined;
-	const auth = { status: "unknown" as const, latencyMs: undefined, errorClass: undefined };
-
-	// Build table rows — auth section first
-	const rows: TableRow[] = [
-		{ key: "Profile ID", value: target.name },
-		{ key: XCSH_TENANT, value: sanitize(tenant) },
-		...(active?.activeManagedTenant ? [{ key: "Managed tenant", value: sanitize(active.activeManagedTenant) }] : []),
-		...(active?.activeContextNamespace ? [{ key: "Namespace", value: sanitize(active.activeContextNamespace) }] : []),
-		{ key: XCSH_API_URL, value: sanitize(context.apiUrl) },
-		{ key: XCSH_API_TOKEN, value: "••••" },
-	];
-
-	// Auth-related env vars
-	const authKeys: readonly string[] = AUTH_ENV_KEYS;
-	for (const key of authKeys) {
-		const value = context.env?.[key];
-		if (value) {
-			rows.push({
-				key: sanitize(key),
-				value: isSensitiveEnvKey(key) || context.sensitiveKeys?.includes(key) ? "••••" : sanitize(value),
-			});
-		}
-	}
-
-	// Auth status indicator
-	rows.push({ key: "Status", value: formatAuthIndicator(auth.status, auth.latencyMs, auth.errorClass) });
-
-	// Track where environment section starts
-	const envDividerIndex = rows.length;
-
-	if (context.env) {
-		for (const [key, value] of Object.entries(context.env)) {
-			if (authKeys.includes(key) || RESERVED_ENV_KEYS.has(key)) continue;
-			rows.push({
-				key: sanitize(key),
-				value: isSensitiveEnvKey(key) || context.sensitiveKeys?.includes(key) ? "••••" : sanitize(value),
-			});
-		}
-	}
-
-	// Metadata section (only rendered when at least one field is present)
-	const metaRows: TableRow[] = [];
-	if (context.metadata?.createdAt) {
-		metaRows.push({ key: "Created", value: formatRelativeTime(context.metadata.createdAt) });
-	}
-	if (context.metadata?.expiresAt) {
-		metaRows.push({ key: "Expires", value: formatExpiration(context.metadata.expiresAt) });
-	}
-	if (context.metadata?.lastRotatedAt) {
-		metaRows.push({ key: "Last Rotated", value: formatRelativeTime(context.metadata.lastRotatedAt) });
-	}
-	if (context.metadata?.rotateAfterDays) {
-		metaRows.push({
-			key: "Rotation",
-			value: formatRotation(context.metadata.rotateAfterDays, context.metadata?.lastRotatedAt),
-		});
-	}
-
-	if (context.knowledgeSources && context.knowledgeSources.length > 0) {
-		for (const src of context.knowledgeSources) {
-			const label = src.label ?? src.type ?? "source";
-			metaRows.push({ key: `Knowledge (${label})`, value: sanitize(src.url) });
-		}
-	}
-	if (context.includeSkills && context.includeSkills.length > 0) {
-		metaRows.push({ key: "Include Skills", value: sanitize(context.includeSkills.join(", ")) });
-	}
-	if (context.excludeSkills && context.excludeSkills.length > 0) {
-		metaRows.push({ key: "Exclude Skills", value: sanitize(context.excludeSkills.join(", ")) });
-	}
-
-	const dividers: Array<{ before: number; label: string }> = [];
-	if (rows.length > envDividerIndex) dividers.push({ before: envDividerIndex, label: "Environment" });
-	if (metaRows.length > 0) {
-		dividers.push({ before: rows.length, label: "Metadata" });
-		rows.push(...metaRows);
-	}
-
-	ctx.showStatus(renderXCSHTable(contextProfileScope(context), rows, { dividers }), { dim: false });
 }
 
 async function handleValidate(
@@ -232,45 +187,57 @@ async function handleValidate(
 	service: ContextService,
 	name: string,
 	target?: ContextTarget,
+	managed?: DelegatedTenant,
 ): Promise<void> {
-	if (!name && !target) {
-		ctx.showError(t("context.validate.usage"));
-		return;
-	}
+	if (!name && !target) return ctx.showError(t("context.validate.usage"));
 	try {
 		const selected = target ?? service.selectTarget(name);
 		const context = service.resolveTarget(selected);
-		const result = await executeContextOperation(service, { action: "validate", target: selected });
-		if (!("status" in result)) throw new ContextError("Validation returned no status.");
-		const tenant = deriveTenantFromUrl(context.apiUrl) ?? "";
-		const rows: TableRow[] = [
-			{ key: XCSH_TENANT, value: sanitize(tenant) },
-			{ key: XCSH_API_URL, value: sanitize(context.apiUrl) },
-			{ key: XCSH_API_TOKEN, value: "••••" },
-			{ key: "Status", value: formatAuthIndicator(result.status, result.latencyMs, result.errorClass) },
-		];
-		ctx.showStatus(renderXCSHTable(`${contextProfileScope(context)} (validation only)`, rows), { dim: false });
-	} catch (err) {
-		ctx.showError(err instanceof ContextError ? err.message : String(err));
+		const result = await service.validateToken({
+			apiUrl: context.apiUrl,
+			apiToken: context.apiToken,
+			delegatedTenant: managed,
+			timeoutMs: 5000,
+		});
+		labeledReport(ctx, [
+			{
+				key: "Result",
+				value:
+					result.failureReason === "tenant_mismatch"
+						? "Managed tenant identity could not be verified"
+						: formatAuthIndicator(result.status, result.latencyMs, result.errorClass),
+			},
+			{
+				key: "Checked",
+				value: managed
+					? `Namespace access for managed tenant ${managed.routeName}`
+					: "Operating tenant namespace access",
+			},
+			{ key: managed ? "Operating connection" : "Profile", value: contextProfileScope(context) },
+			{ key: "Selector", value: contextSelector(context) },
+		]);
+	} catch (error) {
+		ctx.showError(error instanceof Error ? error.message : String(error));
 	}
 }
 
 async function handleStatus(ctx: CommandContext, service: ContextService): Promise<void> {
 	const status = service.getStatus();
 	if (!status.isConfigured) {
-		ctx.showStatus(renderContextMessage("status", t("context.status.notConfigured")), { dim: false });
+		ctx.showStatus(t("context.status.notConfigured"), { dim: false });
 		return;
 	}
 	const auth = await service.validateToken({ timeoutMs: 3000 });
-	const rows: TableRow[] = [
-		{ key: "Tenant", value: status.activeContextTenant ?? "(unknown)" },
-		...(status.activeManagedTenant ? [{ key: "Managed tenant", value: status.activeManagedTenant }] : []),
-		{ key: "Source", value: status.credentialSource },
-		{ key: "API URL", value: status.activeContextUrl ?? "(not set)" },
-		{ key: "Namespace", value: status.activeContextNamespace ?? "(not set)" },
+	labeledReport(ctx, [
 		{ key: "Status", value: formatAuthIndicator(auth.status, auth.latencyMs, auth.errorClass) },
-	];
-	ctx.showStatus(renderXCSHTable(status.activeContextScope ?? "status", rows), { dim: false });
+		...(status.activeContextTenant
+			? [{ key: status.activeManagedTenant ? "Operating tenant" : "Tenant", value: status.activeContextTenant }]
+			: []),
+		...(status.activeManagedTenant ? [{ key: "Managed tenant", value: status.activeManagedTenant }] : []),
+		...(status.activeContextSelector ? [{ key: "Selector", value: status.activeContextSelector }] : []),
+		{ key: "Credentials", value: status.credentialSource === "context" ? "Saved profile" : "Environment" },
+		...(status.activeContextNamespace ? [{ key: "Namespace", value: status.activeContextNamespace }] : []),
+	]);
 }
 
 const EXPORT_KNOWN_FLAGS = new Set(["--include-token"]);
