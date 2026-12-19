@@ -20,7 +20,6 @@ from ai_assistant_herdr import (
     executable_version,
     herdr,
     pane_shows,
-    screen,
     visible_text,
     wait_for,
 )
@@ -193,6 +192,22 @@ def includes(actual: dict, expected: dict) -> bool:
     )
 
 
+def rendered(pane: str) -> str:
+    """Read rendered scrollback so a tall WAF card can be verified as a unit."""
+    return herdr(
+        "pane",
+        "read",
+        pane,
+        "--source",
+        "recent-unwrapped",
+        "--lines",
+        "180",
+        "--format",
+        "text",
+        "--raw",
+    )
+
+
 def reply(
     pane: str,
     root: Path,
@@ -203,7 +218,7 @@ def reply(
 ) -> dict:
     """Require one new assessment and a matching visible card."""
     old_entries = reports(root)
-    old_view = screen(pane)
+    old_view = rendered(pane)
     herdr("pane", "send-text", pane, prompt)
     herdr("pane", "send-keys", pane, "enter")
     wait_for(
@@ -217,8 +232,14 @@ def reply(
         raise AssertionError("expected exactly one fresh WAF assessment")
     report = entries[fresh.pop()]["details"]
     submission = report.get("submission", {})
-    if not submission.get("id") or not includes(
-        submission.get("request", {}), expected
+    previous_ids = {
+        entry.get("details", {}).get("submission", {}).get("id")
+        for entry in old_entries.values()
+    }
+    if (
+        not submission.get("id")
+        or submission["id"] in previous_ids
+        or not includes(submission.get("request", {}), expected)
     ):
         raise AssertionError(
             "journal submission does not match the expected WAF request"
@@ -226,15 +247,20 @@ def reply(
     semantic = json.dumps(report, ensure_ascii=False)
     if any(value not in semantic for value in required):
         raise AssertionError(f"structured assessment missing {required!r}")
-    wait_for(
-        lambda: (
-            (view := screen(pane)) != old_view
-            and "WAF signatures" in visible_text(view)
-            and all(value in visible_text(view) for value in required)
-        ),
-        10,
-        "matching WAF card is absent or clipped",
-    )
+
+    def matches_rendered() -> bool:
+        view = rendered(pane)
+        before, marker, card = view.rpartition("WAF signatures")
+        if not marker or (before, marker, card) == old_view.rpartition(
+            "WAF signatures"
+        ):
+            return False
+        visible = visible_text(card.replace("│", " "))
+        return visible_text(report["summary"]) in visible and all(
+            value in visible for value in required
+        )
+
+    wait_for(matches_rendered, 10, "matching WAF card is absent or clipped")
     return report
 
 
@@ -256,7 +282,13 @@ def check_case(
         )
         read_start = len(server.reads)
     facts = ()
-    if expected.get("query", "").lower() == "php2shell":
+    if (
+        expected.get("applicationRequired")
+        and not expected.get("application")
+        and not expected.get("previous")
+    ):
+        facts = ("Which application",)
+    elif expected.get("query", "").lower() == "php2shell":
         facts = PHP_CVES
     elif expected.get("operation") == "policy" and not expected.get("defaultPolicy"):
         facts = (server.policy, server.mode.title())
