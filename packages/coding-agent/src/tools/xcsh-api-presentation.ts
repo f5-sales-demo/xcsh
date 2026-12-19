@@ -1,3 +1,5 @@
+import type { XcshQueryKind } from "../services/xcsh-api-paths";
+
 type Fields = Record<string, unknown>;
 
 export function apiFields(value: unknown): Fields | undefined {
@@ -127,6 +129,30 @@ export function fullApiEvidence(value: unknown): string[] {
 	return lines;
 }
 
+export function xcshQueryCollectionCoverage(kind: XcshQueryKind, body: Fields): string[] | undefined {
+	if (kind !== "graph" && kind !== "billing-summary" && kind !== "billing-details" && kind !== "app-inventory") return;
+
+	const graph = apiFields(body.data);
+	const collections =
+		kind === "graph"
+			? { Nodes: graph?.nodes, Edges: graph?.edges }
+			: kind === "billing-summary"
+				? { "Usage summary items": body.usage_summary_items }
+				: kind === "billing-details"
+					? { "Usage series": body.usage_data }
+					: {
+							"HTTP load balancers": apiFields(body.http_loadbalancers)?.httplb_results,
+							"TCP load balancers": apiFields(body.tcp_loadbalancers)?.tcplb_results,
+							"UDP load balancers": apiFields(body.udp_loadbalancers)?.udplb_results,
+							"CDN load balancers": apiFields(body.cdn_loadbalancers)?.cdnlb_results,
+						};
+	const lines = Object.entries(collections).map(([label, items]) =>
+		Array.isArray(items) ? `${label} returned: ${items.length}` : `${label}: coverage unavailable`,
+	);
+	if (hasContinuation(body)) lines.push("Continuation available");
+	return lines;
+}
+
 const REQUEST_FIELDS = [
 	"start_time",
 	"end_time",
@@ -164,6 +190,7 @@ export function apiRequestEvidence(url: string | undefined, payload: unknown): s
 		request.filter = recognized.length ? recognized.join(", ") : "Applied";
 	}
 	if (fields?.label_filter) request.label_filter = "Applied";
+	if (Array.isArray(fields?.filters)) request.filters = `${fields.filters.length} applied`;
 	if (fields?.aggs) request.aggregations = Object.keys(apiFields(fields.aggs) ?? {});
 	if (
 		(fields && hasContinuation(fields)) ||

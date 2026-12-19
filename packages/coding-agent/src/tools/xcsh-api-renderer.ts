@@ -3,7 +3,7 @@ import { type Component, truncateToWidth, visibleWidth, wrapTextWithAnsi } from 
 import { isContextId } from "@f5-sales-demo/pi-utils";
 import type { RenderResultOptions } from "../extensibility/custom-tools/types";
 import type { Theme } from "../modes/theme/theme";
-import { WHOAMI_PATH, xcshPathname, xcshTelemetryKind } from "../services/xcsh-api-paths";
+import { WHOAMI_PATH, xcshPathname, xcshQueryKind } from "../services/xcsh-api-paths";
 import { auditContinuationLines } from "../services/xcsh-audit-cursors";
 import { formatXcshRequestScope, xcshPathIsTenantWide, xcshPathNamespace } from "../services/xcsh-request-scope";
 import { humanizeResourceType } from "./render-utils";
@@ -17,6 +17,7 @@ import {
 	parseApiJson,
 	safeApiText,
 	sensitiveField,
+	xcshQueryCollectionCoverage,
 } from "./xcsh-api-presentation";
 
 type Args = {
@@ -63,7 +64,7 @@ function words(value: string): string {
 	return displayApiText(value.replaceAll("_", " "), Infinity);
 }
 
-const telemetryNames = {
+const queryNames = {
 	access: "Access logs",
 	audit: "Audit logs",
 	events: "Security events",
@@ -73,6 +74,10 @@ const telemetryNames = {
 	aggregation: "Log aggregation",
 	metrics: "Security metrics",
 	dns: "DNS load balancer health",
+	graph: "Read service graph",
+	"billing-summary": "Read billing summary",
+	"billing-details": "Read billing usage",
+	"app-inventory": "Read application inventory",
 };
 
 function makeCard(args: Args, result?: Result, pending = false): Card {
@@ -80,7 +85,7 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 	const method = d?.method ?? args.method ?? "";
 	const path = routePath(d?.resolvedPath) || routePath(d?.url) || routePath(args.path);
 	const ns = xcshPathNamespace(path);
-	const telemetry = xcshTelemetryKind(method, path);
+	const query = xcshQueryKind(method, path);
 	const parts = path.split("/").filter(Boolean);
 	const resource = /\/namespaces\/[^/]+\/([^/]+)(?:\/([^/]+))?$/.exec(path);
 	const payloadName = apiFields(apiFields(args.payload)?.metadata)?.name;
@@ -92,7 +97,7 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 	const traffic = d?.traffic;
 	const trace = d?.trace;
 	const audit = d?.audit;
-	const write = ["POST", "PUT", "PATCH", "DELETE"].includes(method) && !telemetry && !traffic && !trace && !audit;
+	const write = ["POST", "PUT", "PATCH", "DELETE"].includes(method) && !query && !traffic && !trace && !audit;
 	const replace = !!(
 		d?.replacementStage ||
 		d?.replacementId ||
@@ -105,7 +110,7 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 	else if (trace || args.trace) purpose = `Trace request ${trace?.requestId ?? args.trace?.requestId ?? ""}`;
 	else if (audit || args.audit) purpose = `Audit ${audit?.name ?? args.audit?.name ?? ""}`;
 	else if (batchSize) purpose = `Inventory ${batchSize} paths`;
-	else if (telemetry) purpose = telemetryNames[telemetry];
+	else if (query) purpose = queryNames[query];
 	else if (path === WHOAMI_PATH) purpose = "Identify XC account";
 	else if (path === "/api/web/namespaces") purpose = "List namespaces";
 	else if (path.endsWith("/tenant/settings")) purpose = "Read tenant settings";
@@ -135,6 +140,8 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 	const readback = d?.mutationReadback;
 	const items = Array.isArray(fields?.items) ? fields.items : undefined;
 	const creatorIncomplete = fields?.complete === false && typeof fields?.unknownAttribution === "number";
+	const queryCoverage = d?.queryCoverage ?? (query ? xcshQueryCollectionCoverage(query, fields ?? {}) : undefined);
+	const unknownQueryCounts = queryCoverage?.some(line => line.endsWith("coverage unavailable"));
 	const records =
 		items ?? ["logs", "events", "incidents", "alerts", "data"].map(key => fields?.[key]).find(Array.isArray);
 	const matching =
@@ -198,8 +205,11 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 	else if (declaredCount !== undefined) outcome = declaredCount === 0 ? "No items" : `${declaredCount} returned`;
 	else if (audit) outcome = `${audit.changes.length} changes`;
 	else if (trace) outcome = `${trace.sources.reduce((n, source) => n + source.records.length, 0)} matches`;
-	else if (batchSize) [outcome, tone] = ["Counts unavailable", "warning"];
-	else if (telemetry && (!fields || (!records && matching === undefined && !fields.aggs && telemetry !== "dns")))
+	else if (batchSize || unknownQueryCounts) [outcome, tone] = ["Counts unavailable", "warning"];
+	else if (queryCoverage) {
+		const count = queryCoverage.length === 1 ? /returned: (\d+)$/.exec(queryCoverage[0]!)?.[1] : undefined;
+		outcome = count ? `${count} returned` : "Completed";
+	} else if (query && (!fields || (!records && matching === undefined && !fields.aggs && query !== "dns")))
 		[outcome, tone] = ["Evidence unavailable", "warning"];
 	else outcome = "Completed";
 
@@ -219,7 +229,7 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 			};
 
 			let scope = d?.scope;
-			if ((!scope || telemetry) && !batchSize) {
+			if ((!scope || query) && !batchSize) {
 				if (ns) scope = { ...scope, namespaces: [ns], tenantWide: false };
 				else if (xcshPathIsTenantWide(path)) scope = { ...scope, namespaces: [], tenantWide: true };
 			}
@@ -245,6 +255,7 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 					...(pages ? ["Continuation values are redacted."] : []),
 					...(truncated ? ["The journal retained a truncated response."] : []),
 				]);
+			if (queryCoverage) add("Query coverage", queryCoverage);
 			if (d?.auditContinuation) add("Audit continuation", auditContinuationLines(d.auditContinuation));
 			if (replace)
 				add("Replacement", [
@@ -407,7 +418,7 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 				const object = apiFields(block.value);
 				if (object && !failed && !traffic && !trace && !audit) {
 					const rest = { ...object };
-					if (telemetry && matching !== undefined && block === first) {
+					if (query && matching !== undefined && block === first) {
 						add("Result counts", [`Returned: ${declaredCount ?? "Unavailable"} · Matching: ${matching}`]);
 						delete rest.total_hits;
 					}
@@ -447,8 +458,8 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 						const collection =
 							key === "items" && path === "/api/web/namespaces"
 								? "Visible namespaces"
-								: telemetry
-									? telemetryNames[telemetry]
+								: query
+									? queryNames[query]
 									: words(key);
 						if (!rows.length) add(collection, ["No records returned."]);
 						table(

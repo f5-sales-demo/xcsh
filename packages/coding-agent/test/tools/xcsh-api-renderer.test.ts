@@ -340,3 +340,61 @@ it("distinguishes a deadline and cancellation when no HTTP response arrived", ()
 		expect(paint(result, false)[0]).toContain(outcome!);
 	}
 });
+
+it("treats graph, billing and application inventory POSTs as reads", () => {
+	const cases = [
+		[
+			"/api/data/namespaces/lab/graph/service",
+			{ data: { nodes: [{}], edges: [] } },
+			"Nodes returned: 1",
+			"Namespace lab",
+		],
+		[
+			"/api/data/namespaces/system/graph/all_ns_service",
+			{ data: { nodes: [], edges: [{}] } },
+			"Edges returned: 1",
+			"Tenant-wide",
+		],
+		[
+			"/api/data/namespaces/system/billing/usage_summary",
+			{ usage_summary_items: [] },
+			"Usage summary items returned: 0",
+			"Tenant-wide",
+		],
+		["/api/data/namespaces/system/billing/usage_details", {}, "Usage series: coverage unavailable", "Tenant-wide"],
+		[
+			"/api/config/namespaces/system/all_application_inventory",
+			{ http_loadbalancers: { httplb_results: [{}] } },
+			"HTTP load balancers returned: 1",
+			"Tenant-wide",
+		],
+	] as const;
+	for (const [path, body, count, scope] of cases) {
+		const result = fixture(path, body, {
+			method: "POST",
+			mutationVerb: "Created",
+			resolvedPayload: JSON.stringify({ limit: 3 }),
+		});
+		expect(paint(result, false)[0]).not.toContain("Create");
+		const expanded = paint(result, true).join("\n");
+		expect(expanded).toContain(count);
+		expect(expanded).toContain(scope);
+		expect(expanded).toContain("limit: 3");
+	}
+});
+
+it("keeps query counts after the response was externalized", () => {
+	const result = fixture(
+		"/api/data/namespaces/system/billing/usage_details",
+		{},
+		{
+			method: "POST",
+			queryCoverage: ["Usage series returned: 319"],
+		},
+	);
+	result.content[0]!.text = "Query completed.\n\n[Read artifact for full output]";
+	expect(paint(result, false)[0]).toContain("319 returned");
+	const expanded = paint(result, true).join("\n");
+	expect(expanded).toContain("Usage series returned: 319");
+	expect(expanded).not.toContain("coverage unavailable");
+});
