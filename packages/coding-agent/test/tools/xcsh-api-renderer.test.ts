@@ -566,6 +566,39 @@ describe.each([76, 150])("XC API display at %i columns", width => {
 		},
 	);
 
+	it.each([false, true])("renders direct and nested field buckets (expanded=%s)", async expanded => {
+		const path = `${dataPath}/access_logs/aggregation`;
+		const card = await render(
+			apiResult(
+				path,
+				{
+					aggs: {
+						direct_map: { buckets: { 201: { doc_count: 4 }, 204: { doc_count: 0 } } },
+						nested_array: {
+							field_aggregation: {
+								buckets: [
+									{ key: "202", count: 3 },
+									{ key: "502", count: 0 },
+								],
+								sum_other_doc_count: 2,
+							},
+						},
+						nested_map: { field_aggregation: { buckets: { 206: { count: 2 }, 501: { count: 0 } } } },
+						empty_array: { field_aggregation: { buckets: [] } },
+						empty_map: { field_aggregation: { buckets: {} } },
+					},
+				},
+				{ method: "POST" },
+			),
+			expanded,
+		);
+		for (const value of ["201: 4", "204: 0", "202: 3", "502: 0", "206: 2", "501: 0", "Other matches: 2"]) {
+			expect(card).toContain(value);
+		}
+		expect(card.match(/No buckets returned\./g)).toHaveLength(2);
+		expect(card).not.toContain("Value: unavailable");
+	});
+
 	it.each([false, true])("shows aggregation, series and health evidence (expanded=%s)", async expanded => {
 		const agg = await render(
 			apiResult(
@@ -586,7 +619,8 @@ describe.each([76, 150])("XC API display at %i columns", width => {
 			),
 			expanded,
 		);
-		for (const value of ["by_status", "200", "503", "Matching: 20", "Other matches: 7"]) expect(agg).toContain(value);
+		for (const value of ["by_status", "200: 13", "503: 0", "Matching: 20", "Other matches: 7"])
+			expect(agg).toContain(value);
 		const series = await render(
 			apiResult(
 				`${dataPath}/app_security/metrics`,

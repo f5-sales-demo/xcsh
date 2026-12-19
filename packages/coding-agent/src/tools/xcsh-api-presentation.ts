@@ -200,10 +200,12 @@ function summarizeAggregation(body: Fields, limit: number, includeMatching = tru
 		const entries = Object.entries(aggs);
 		for (const [name, raw] of entries.slice(0, limit)) {
 			const agg = apiFields(raw);
-			const buckets = Array.isArray(agg?.buckets) ? agg.buckets : undefined;
-			const bucketMap = apiFields(agg?.buckets);
-			const rows =
-				buckets ?? (bucketMap && Object.entries(bucketMap).map(([key, value]) => ({ key, ...apiFields(value) })));
+			const fieldAggregation = apiFields(agg?.field_aggregation);
+			const buckets = agg?.buckets ?? fieldAggregation?.buckets;
+			const bucketMap = apiFields(buckets);
+			const rows = Array.isArray(buckets)
+				? buckets
+				: bucketMap && Object.entries(bucketMap).map(([key, value]) => ({ key, ...apiFields(value) }));
 			lines.push(displayApiText(name));
 			if (!rows) appendField(lines, "  Value", scalar(agg?.value) ?? scalar(raw) ?? "unavailable");
 			else if (rows.length === 0) lines.push("  No buckets returned.");
@@ -219,7 +221,11 @@ function summarizeAggregation(body: Fields, limit: number, includeMatching = tru
 				}
 				boundRows(lines, rows.length, limit, "buckets");
 			}
-			appendField(lines, "  Other matches", scalar(agg?.sum_other_doc_count));
+			appendField(
+				lines,
+				"  Other matches",
+				scalar(agg?.sum_other_doc_count ?? fieldAggregation?.sum_other_doc_count),
+			);
 		}
 		boundRows(lines, entries.length, limit, "aggregations");
 	}
