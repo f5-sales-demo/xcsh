@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "861bda6342152ebda878904d16912dc6c5ae90bb",
-  "fingerprint": "b24e41c700113d64a338d2e5f9def07786c9a70849d1805cb2baca46dd150b52",
+  "revision": "fff484ea750018f163685b46ec9b285db3139c57",
+  "fingerprint": "32be3e484dce04d40d57ac7f060bedc2ba69f84b1bf1c8b4e15a3bff9eae9ae8",
   "counts": {
     "total": 273,
     "components": 117,
@@ -10315,7 +10315,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "settings",
-      "sha256": "818b3821a1d0ca313a7ac6eca418035ae4ce2854d6981b40ab7dd85b25dc0729",
+      "sha256": "6c041925574b8bb214353bbef8cad532a51b62196e8a2d16a9f4854aa22807d8",
       "exports": [
         "SpinnerType",
         "SymbolKey",
@@ -10972,7 +10972,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "de4bfc16025f3e5011ad7c9aa954047c2b320f5c0f2fd42ec95750d51afd78dc",
+      "sha256": "4dc1a9170a481b0a3f42c721c7de63610728160f2f46a252ce754c7b48c3d92a",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -14233,6 +14233,7 @@
         "packages/coding-agent/test/system-prompt.plugin-pointer.test.ts",
         "packages/coding-agent/test/task/render-yield-shape.test.ts",
         "packages/coding-agent/test/tenant-quota-report.test.ts",
+        "packages/coding-agent/test/tenant-quotas.test.ts",
         "packages/coding-agent/test/tenant-workspace.test.ts",
         "packages/coding-agent/test/terminal-capture.test.ts",
         "packages/coding-agent/test/terminal-restart-pty.test.ts",
@@ -14979,6 +14980,7 @@
         "packages/coding-agent/test/tools/todo-write.test.ts",
         "packages/coding-agent/test/tools/vim.test.ts",
         "packages/coding-agent/test/tools/write-renderer.test.ts",
+        "packages/coding-agent/test/tools/xcsh-api-renderer.test.ts",
         "packages/coding-agent/test/transcript-mouse-pty.test.ts",
         "packages/coding-agent/test/ttsr.test.ts",
         "packages/coding-agent/test/update-cli.test.ts",
@@ -15038,7 +15040,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "2a6efff147a21c5129644d01b736fa85694ce71274997ded31891bb5cb2e4b4b",
+      "sha256": "13d9cb165b036510eabdc61572e8f44042f657fcec6a42c8d4882a55a0ff0e53",
       "exports": [
         "xcshApiToolRenderer"
       ],
@@ -17520,7 +17522,6 @@
         "packages/coding-agent/test/scripts/homebrew-postflight-dsl.test.ts",
         "packages/coding-agent/test/scripts/immutable-release-gate.test.ts",
         "packages/coding-agent/test/scripts/installer-api-auth.test.ts",
-        "packages/coding-agent/test/scripts/installer-source-recycle.test.ts",
         "packages/coding-agent/test/scripts/linux-install-integrity.test.ts",
         "packages/coding-agent/test/scripts/linux-release-provenance.test.ts",
         "packages/coding-agent/test/scripts/macos-homebrew-app.test.ts",

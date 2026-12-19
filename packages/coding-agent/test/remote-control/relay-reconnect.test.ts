@@ -42,7 +42,6 @@ test("relay transport errors reconnect with the delivery cursor and replay only 
 	const websocket = spyOn(globalThis as any, "WebSocket").mockImplementation(
 		((url: string, options: { headers: Record<string, string> }) => new Socket(url, options)) as any,
 	);
-	Object.assign(globalThis.WebSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 });
 	const dir = await mkdtemp("/tmp/xcsh-relay-reconnect-");
 	const host = await startLocalHost(join(dir, "host.sock"), "fixture");
 	const owner = await connectPeer(join(dir, "host.sock"));
@@ -162,7 +161,6 @@ test("successful credential refresh rotates a relay socket that still appears op
 	const websocket = spyOn(globalThis as any, "WebSocket").mockImplementation(
 		((url: string, options: { headers: Record<string, string> }) => new Socket(url, options)) as any,
 	);
-	Object.assign(globalThis.WebSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 });
 	const dir = await mkdtemp("/tmp/xcsh-relay-credential-rotation-");
 	const host = await startLocalHost(join(dir, "host.sock"), "fixture");
 	const activeEnrollment = { ...enrollment };

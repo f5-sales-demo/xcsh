@@ -21,7 +21,7 @@ function integration(id: string, state: IntegrationState = "ready", plugin = id)
 		...(state === "setup_required" ? { reason: "not_authenticated" as const } : {}),
 	}));
 	const invalidate = vi.fn();
-	const verifyAfterSetup = vi.fn(get);
+	const verifyAfterSetup = vi.fn(() => get());
 	return { id, name: id, plugin, get, invalidate, verifyAfterSetup } satisfies IntegrationHandle<unknown>;
 }
 
