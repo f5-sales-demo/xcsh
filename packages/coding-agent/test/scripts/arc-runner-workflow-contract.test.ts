@@ -346,10 +346,14 @@ test("release Docker jobs remain tag-only and preserve their release dependencie
 	) as WorkflowDocument;
 	const ciWorkflow = parse(await Bun.file(path.join(WORKFLOW_ROOT, "ci.yml")).text()) as WorkflowDocument;
 
-	expect(containerWorkflow.jobs?.["publish-ghcr"]?.if).toBe(releaseCondition);
-	expect(containerWorkflow.jobs?.["publish-ghcr"]?.needs).toEqual(["publish-ghcr-amd64", "publish-ghcr-arm64"]);
-	expect(containerWorkflow.jobs?.["publish-ghcr-amd64"]?.needs).toEqual(["toolchains", "container-test"]);
-	expect(containerWorkflow.jobs?.["publish-ghcr-arm64"]?.needs).toEqual(["toolchains", "container-test"]);
+	expect(containerWorkflow.jobs?.["publish-ghcr"]?.if).toContain(releaseCondition);
+	expect(containerWorkflow.jobs?.["publish-ghcr"]?.needs).toEqual([
+		"container-test",
+		"publish-ghcr-amd64",
+		"publish-ghcr-arm64",
+	]);
+	expect(containerWorkflow.jobs?.["publish-ghcr-amd64"]?.needs).toEqual(["release-toolchains", "trust-gate"]);
+	expect(containerWorkflow.jobs?.["publish-ghcr-arm64"]?.needs).toEqual(["release-toolchains", "trust-gate"]);
 	expect(ciWorkflow.jobs?.["trust-gate"]?.if).toBe(releaseCondition);
 	expect(ciWorkflow.jobs?.["trust-gate"]?.needs).toBe("verify-npm-install");
 	expect(ciWorkflow.jobs?.["verify-npm-debian"]?.if).toBe(releaseCondition);

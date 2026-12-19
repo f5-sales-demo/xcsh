@@ -21,6 +21,15 @@ concurrency:
 jobs:
   toolchains:
     name: Select stable build tools
+    # A skipped prerequisite keeps the restricted PR job guards intact on tags.
+    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+    uses: $/.github/workflows/resolve-toolchains.yml
+    permissions:
+      contents: read
+
+  release-toolchains:
+    name: Select stable release build tools
+    if: startsWith(github.ref, 'refs/tags/v')
     uses: $/.github/workflows/resolve-toolchains.yml
     permissions:
       contents: read
@@ -129,25 +138,25 @@ jobs:
 
   container-test:
     name: container-test
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || startsWith(github.ref, 'refs/tags/v'))) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
-    needs: [trust-gate, container-build, container-build-arm64, podman-uat-harness]
+    if: ${{ !cancelled() && needs.trust-gate.result == 'success' }}
+    needs: [trust-gate, container-build, container-build-arm64, publish-ghcr-amd64, publish-ghcr-arm64, podman-uat-harness]
     runs-on: xcsh-container-build
     timeout-minutes: 5
     steps:
       - name: Require architecture and harness tests
         env:
-          CONTAINER_BUILD_RESULT: ${{ needs.container-build.result }}
-          ARM64_BUILD_RESULT: ${{ needs.container-build-arm64.result }}
+          AMD64_RESULT: ${{ startsWith(github.ref, 'refs/tags/v') && needs.publish-ghcr-amd64.result || needs.container-build.result }}
+          ARM64_RESULT: ${{ startsWith(github.ref, 'refs/tags/v') && needs.publish-ghcr-arm64.result || needs.container-build-arm64.result }}
           PODMAN_HARNESS_RESULT: ${{ needs.podman-uat-harness.result }}
         run: |
-          test "$CONTAINER_BUILD_RESULT" = success
-          test "$ARM64_BUILD_RESULT" = success
+          test "$AMD64_RESULT" = success
+          test "$ARM64_RESULT" = success
           test "$PODMAN_HARNESS_RESULT" = success
 
   publish-ghcr-amd64:
     name: publish-ghcr (native-amd64)
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [toolchains, container-test]
+    needs: [release-toolchains, trust-gate]
     runs-on: xcsh-container-build
     timeout-minutes: 120
     permissions:
@@ -210,30 +219,13 @@ jobs:
           provenance: mode=max
           sbom: true
 
-      - name: Verify native AMD64 image and write digest receipt
+      - name: Run full smoke tests on the exact AMD64 platform digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
-          EXPECTED_MACHINE: x86_64
           IMAGE: ghcr.io/${{ github.repository }}
         run: |
-          set -euo pipefail
-          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
-          test "$(uname -m)" = "$EXPECTED_MACHINE"
-          test "$(docker run --rm --entrypoint uname "$IMAGE@$DIGEST" -m)" = "$EXPECTED_MACHINE"
-          test "$(docker run --rm "$IMAGE@$DIGEST" --version)" = "xcsh/${GITHUB_REF_NAME#v}"
-          docker run --rm --read-only --cap-drop all --security-opt=no-new-privileges \
-            --tmpfs /home/xcsh:rw,exec,nosuid,nodev,size=512m,mode=0700,uid=1000,gid=1000 \
-            --tmpfs /tmp:rw,exec,nosuid,nodev,size=1g,mode=1777 "$IMAGE@$DIGEST" container-test
-          receipt_dir="$RUNNER_TEMP/ghcr-digest-amd64"
-          mkdir -p "$receipt_dir"
-          jq -n \
-            --arg architecture amd64 \
-            --arg platform linux/amd64 \
-            --arg digest "$DIGEST" \
-            --arg source_sha "$GITHUB_SHA" \
-            --arg version "$GITHUB_REF_NAME" \
-            '{schema_version: 1, architecture: $architecture, platform: $platform, digest: $digest, source_sha: $source_sha, version: $version}' \
-            > "$receipt_dir/digest-receipt.json"
+          bash scripts/container/record-tested-image.sh "$IMAGE" "$DIGEST" amd64 \
+            "$RUNNER_TEMP/ghcr-digest-amd64/digest-receipt.json"
 
       - name: Upload AMD64 digest receipt
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -241,16 +233,19 @@ jobs:
           name: ghcr-digest-amd64
           path: ${{ runner.temp }}/ghcr-digest-amd64/digest-receipt.json
           if-no-files-found: error
+          retention-days: 7
 
       - name: Release task-owned toolchain installations
         if: always()
         shell: bash
-        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
+        run: |
+          rm -rf -- "$RUNNER_TEMP/ghcr-digest-amd64"
+          python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
 
   publish-ghcr-arm64:
     name: publish-ghcr (native-arm64)
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [toolchains, container-test]
+    needs: [release-toolchains, trust-gate]
     runs-on: xcsh-container-build-arm64
     timeout-minutes: 120
     permissions:
@@ -269,6 +264,15 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Verify the native ARM64 runner and pod-local Docker daemon
+        run: |
+          test "$(uname -m)" = aarch64
+          test "$DOCKER_HOST" = unix:///var/run/docker.sock
+          case "$(docker info --format '{{.Architecture}}')" in
+            aarch64|arm64) ;;
+            *) exit 1 ;;
+          esac
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -308,30 +312,13 @@ jobs:
           provenance: mode=max
           sbom: true
 
-      - name: Verify native ARM64 image and write digest receipt
+      - name: Run full smoke tests on the exact ARM64 platform digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
-          EXPECTED_MACHINE: aarch64
           IMAGE: ghcr.io/${{ github.repository }}
         run: |
-          set -euo pipefail
-          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
-          test "$(uname -m)" = "$EXPECTED_MACHINE"
-          test "$(docker run --rm --entrypoint uname "$IMAGE@$DIGEST" -m)" = "$EXPECTED_MACHINE"
-          test "$(docker run --rm "$IMAGE@$DIGEST" --version)" = "xcsh/${GITHUB_REF_NAME#v}"
-          docker run --rm --read-only --cap-drop all --security-opt=no-new-privileges \
-            --tmpfs /home/xcsh:rw,exec,nosuid,nodev,size=512m,mode=0700,uid=1000,gid=1000 \
-            --tmpfs /tmp:rw,exec,nosuid,nodev,size=1g,mode=1777 "$IMAGE@$DIGEST" container-test
-          receipt_dir="$RUNNER_TEMP/ghcr-digest-arm64"
-          mkdir -p "$receipt_dir"
-          jq -n \
-            --arg architecture arm64 \
-            --arg platform linux/arm64 \
-            --arg digest "$DIGEST" \
-            --arg source_sha "$GITHUB_SHA" \
-            --arg version "$GITHUB_REF_NAME" \
-            '{schema_version: 1, architecture: $architecture, platform: $platform, digest: $digest, source_sha: $source_sha, version: $version}' \
-            > "$receipt_dir/digest-receipt.json"
+          bash scripts/container/record-tested-image.sh "$IMAGE" "$DIGEST" arm64 \
+            "$RUNNER_TEMP/ghcr-digest-arm64/digest-receipt.json"
 
       - name: Upload ARM64 digest receipt
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -339,16 +326,24 @@ jobs:
           name: ghcr-digest-arm64
           path: ${{ runner.temp }}/ghcr-digest-arm64/digest-receipt.json
           if-no-files-found: error
+          retention-days: 7
 
       - name: Release task-owned toolchain installations
         if: always()
         shell: bash
-        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
+        run: |
+          rm -rf -- "$RUNNER_TEMP/ghcr-digest-arm64"
+          python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
 
   publish-ghcr:
     name: publish-ghcr
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [publish-ghcr-amd64, publish-ghcr-arm64]
+    # Both local-build jobs are intentionally skipped on tags.
+    if: >-
+      ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
+          needs.container-test.result == 'success' &&
+          needs.publish-ghcr-amd64.result == 'success' &&
+          needs.publish-ghcr-arm64.result == 'success' }}
+    needs: [container-test, publish-ghcr-amd64, publish-ghcr-arm64]
     runs-on: xcsh-container-build
     timeout-minutes: 15
     permissions:
@@ -392,45 +387,51 @@ jobs:
           pattern: ghcr-digest-*
           path: ${{ runner.temp }}/ghcr-digests
 
-      - name: Create semantic multi-platform manifest
+      - name: Promote and verify the exact tested platform and attestation digests
         env:
           IMAGE: ghcr.io/${{ github.repository }}
           METADATA_JSON: ${{ steps.metadata.outputs.json }}
         run: |
           set -euo pipefail
           refs=()
+          tested=()
           for architecture in amd64 arm64; do
-            receipt="$RUNNER_TEMP/ghcr-digests/ghcr-digest-${architecture}/digest-receipt.json"
+            receipt="$RUNNER_TEMP/ghcr-digests/ghcr-digest-$architecture/digest-receipt.json"
             jq -e \
               --arg architecture "$architecture" \
-              --arg platform "linux/$architecture" \
               --arg source_sha "$GITHUB_SHA" \
               --arg version "$GITHUB_REF_NAME" \
-              '.schema_version == 1 and .architecture == $architecture and .platform == $platform and .source_sha == $source_sha and .version == $version and (.digest | test("^sha256:[0-9a-f]{64}$"))' \
-              "$receipt" >/dev/null
-            refs+=("$IMAGE@$(jq -er '.digest' "$receipt")")
+              '.schema_version == 2 and .image.architecture == $architecture and
+               .source_sha == $source_sha and .version == $version and
+               (.index_digest | test("^sha256:[0-9a-f]{64}$"))' "$receipt" >/dev/null
+            refs+=("$IMAGE@$(jq -er '.index_digest' "$receipt")")
+            tested+=("$(jq -ce '.image' "$receipt")")
           done
-          mapfile -t tags < <(jq -r '.tags[]' <<<"$METADATA_JSON")
+          expected=$(printf '%s\n' "${tested[@]}" | jq -cs 'sort_by(.architecture)')
+          tags_json=$(jq -ce --arg version "$IMAGE:$GITHUB_REF_NAME" '.tags | select(index($version) != null)' <<<"$METADATA_JSON")
+          mapfile -t tags < <(jq -r '.[]' <<<"$tags_json")
           test "${#tags[@]}" -ge 2
           tag_args=()
           for tag in "${tags[@]}"; do
             tag_args+=(--tag "$tag")
           done
+
+          candidate=$(docker buildx imagetools create --dry-run "${refs[@]}" |
+            jq -ce -f scripts/container/release-index-descriptors.jq)
+          test "$candidate" = "$expected"
           docker buildx imagetools create "${tag_args[@]}" "${refs[@]}"
 
-      - name: Verify published multi-platform image
-        env:
-          IMAGE: ghcr.io/${{ github.repository }}:${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          manifest=$(docker buildx imagetools inspect --raw "$IMAGE")
-          platforms=$(jq -r \
-            '[.manifests[] | select(.platform.os == "linux") | "\(.platform.os)/\(.platform.architecture)"] | sort | join(",")' \
-            <<<"$manifest")
-          if [ "$platforms" != "linux/amd64,linux/arm64" ]; then
-            echo "Expected linux/amd64 and linux/arm64; found: $platforms" >&2
-            exit 1
-          fi
+          index_digest=
+          for tag in "${tags[@]}"; do
+            manifest=$(docker buildx imagetools inspect --raw "$tag")
+            actual=$(jq -ce -f scripts/container/release-index-descriptors.jq <<<"$manifest")
+            test "$actual" = "$expected"
+            digest="sha256:$(printf '%s' "$manifest" | sha256sum | awk '{print $1}')"
+            test -z "$index_digest" || test "$digest" = "$index_digest"
+            index_digest=$digest
+            printf 'Verified %s at %s\n' "$tag" "$digest"
+          done
 
-          index_digest="sha256:$(docker buildx imagetools inspect --raw "$IMAGE" | sha256sum | awk '{print $1}')"
-          test -n "$index_digest"
+      - name: Release downloaded digest receipts
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/ghcr-digests"

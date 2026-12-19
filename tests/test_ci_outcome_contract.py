@@ -35,7 +35,7 @@ class CiOutcomeContractTests(unittest.TestCase):
         )
         self.assertEqual(
             outcomes[("container.yml", "publish-ghcr")]["needs"],
-            ["publish-ghcr-amd64", "publish-ghcr-arm64"],
+            ["container-test", "publish-ghcr-amd64", "publish-ghcr-arm64"],
         )
 
 
