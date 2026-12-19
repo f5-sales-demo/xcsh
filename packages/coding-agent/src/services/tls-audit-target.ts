@@ -88,11 +88,11 @@ export function previousTlsInventory(branch: readonly SessionEntry[], question?:
 		const entry = branch[index]!;
 		if (entry.type === "context_change") transitions.push(entry);
 		if (userText(entry) !== undefined) break;
-		if (entry.type !== "message" || entry.message.role !== "toolResult" || entry.message.isError) continue;
+		if (entry.type !== "message" || entry.message.role !== "toolResult") continue;
 		const { toolName, details } = entry.message;
 		const context = branch.slice(0, index).findLast(entry => entry.type === "context_change");
 		const changed = transitions.some(later => !context || !sameContext(context, later));
-		if (toolName === "tls_audit") {
+		if (toolName === "tls_audit" && !entry.message.isError) {
 			const report = details as TlsAuditReport | undefined;
 			if (report?.schemaVersion === 1 && report.inventory) {
 				return {
@@ -183,9 +183,14 @@ export function requestsTlsAudit(question: string, branch: readonly SessionEntry
 	)
 		return true;
 	const diagnostic =
-		/\b(?:tls|pqc|post[- ]quantum|ml[- ]?kem|mtls|certificate|hsts|key agreement|cipher|handshake)\b/i.test(question);
+		/\b(?:tls|pqc|post[- ]quantum|ml[- ]?kem|mtls|certificate|hsts|key agreement|cipher|handshake)\b/i.test(
+			question,
+		) ||
+		(authorities.size === 1 && /\bwhat to fix first\b/i.test(question));
 	const target =
-		/\b(?:load balancer|listener|origin|endpoint|its|this|it)\b/i.test(question) || endpointsIn(question).size > 0;
+		/\b(?:load balancer|listener|origin|endpoint|its|this|it)\b/i.test(question) ||
+		authorities.size > 0 ||
+		quotedBalancerNames(question).size > 0;
 	return task && diagnostic && (target || !!prior);
 }
 
@@ -210,8 +215,10 @@ export function preparedTlsAuditArguments(
 
 	const candidates = namedBalancersIn(question);
 	const candidate = otherTlsAuthority(question, branch) ?? explicitTlsAuthority(question, candidates);
-	if (!candidate && !candidates.size) {
-		for (const match of question.matchAll(/`([a-z0-9][a-z0-9-]{0,252})`/g)) candidates.add(match[1]!);
+	const explicitEndpoint = candidate ? parseAuditEndpoint(`https://${candidate}`) : undefined;
+	const explicitOrigin = explicitEndpoint && identifiesDirectTlsOrigin(question, explicitEndpoint);
+	if ((!candidate || explicitOrigin) && !candidates.size) {
+		for (const name of quotedBalancerNames(question)) candidates.add(name);
 	}
 	if (candidates.size > 1 || mentionsAlternatives(question) || auditAuthorities(question, candidates).size > 1)
 		return {};
@@ -220,6 +227,8 @@ export function preparedTlsAuditArguments(
 		[...candidates][0] ?? (candidate ? undefined : (prior.loadBalancer ?? previousNamedBalancer(question, branch)));
 	const namespace =
 		explicitNamespace(question) ?? (candidates.size ? activeNamespace : (prior.namespace ?? activeNamespace));
+	if (loadBalancer && explicitOrigin)
+		return { loadBalancer, namespace, originEndpoint: `https://${explicitEndpoint.authority}` };
 	const route = tlsRouteIntent(question, branch);
 	const verify =
 		!tlsConfigurationOnly(question) &&
@@ -233,7 +242,7 @@ export function preparedTlsAuditArguments(
 			...(route.verify ? { verifyUpstream: true } : {}),
 			...(verify && routePathFromQuestion(question) ? { verifyListener: true } : {}),
 		};
-	const endpoint = candidate ? parseAuditEndpoint(`https://${candidate}`) : prior.endpoint;
+	const endpoint = explicitEndpoint ?? prior.endpoint;
 	if (endpoint && !loadBalancer) {
 		const value = `https://${endpoint.authority}`;
 		return {
@@ -258,6 +267,7 @@ export function preparedTlsAuditArguments(
 
 function previousNamedBalancer(question: string, branch: readonly SessionEntry[]): string | undefined {
 	if (!/\b(?:it|its|that|the|my|same|again)\b/i.test(question)) return;
+	if (precedingTlsAudit(branch, question)?.configuration) return;
 	for (let index = branch.length - 1; index >= 0; index--) {
 		const entry = branch[index]!;
 		if (entry.type === "context_change") return;
@@ -437,9 +447,16 @@ function mentions(text: string, name: string): boolean {
 }
 
 function mentionsAlternatives(text: string): boolean {
-	return /\b(?:compar(?:e|ing)|between|load balancers)\s+[`"'“”‘’a-z0-9][`"'“”‘’a-z0-9.\s,/-]{0,240}\b(?:and|or)\s+[`"'“”‘’a-z0-9]/i.test(
-		text,
+	return (
+		/\bload balancer (?:named )?[`"'“‘]?[a-z0-9][a-z0-9.-]*[`"'”’]?\s+(?:or|and|vs\.?)\s+[`"'“‘a-z0-9]/i.test(text) ||
+		/\b(?:compar(?:e|ing)|between|load balancers)\s+[`"'“”‘’a-z0-9][`"'“”‘’a-z0-9.\s,/-]{0,240}\b(?:and|or)\s+[`"'“”‘’a-z0-9]/i.test(
+			text,
+		)
 	);
+}
+
+function quotedBalancerNames(text: string): Set<string> {
+	return new Set([...text.matchAll(/`([a-z0-9][a-z0-9-]{0,252})`/g)].map(match => match[1]!));
 }
 
 function namedBalancersIn(text: string): Set<string> {

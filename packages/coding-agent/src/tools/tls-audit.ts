@@ -813,6 +813,12 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 						report.listenerBatch.path,
 					)),
 				);
+				if (
+					lives.length > 0 &&
+					lives.every(live => live.addresses.length === 0) &&
+					lives.some(live => live.gaps.some(gap => gap.includes("non-public DNS")))
+				)
+					report.clarification = tlsListenerSelectionQuestion;
 			} else if (
 				configuration &&
 				configuration.coverage !== "unavailable" &&

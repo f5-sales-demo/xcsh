@@ -711,6 +711,22 @@ describe("human TLS target binding", () => {
 		expect(requestsTlsAudit("What is PQC and does it replace certificates?", [])).toBe(false);
 	});
 
+	test("binds quoted resources and clarifies alternatives before reading configuration", async () => {
+		expect(requestsTlsAudit("Is `application` PQC-ready?", [])).toBe(true);
+		expect(preparedTlsAuditArguments("Is `application` PQC-ready?", [], "apps")).toEqual({
+			loadBalancer: "application",
+			namespace: "apps",
+			verifyListener: true,
+		});
+		const question = "Is the load balancer application or checkout PQC compliant?";
+		expect(preparedTlsAuditArguments(question, [], "apps")).toEqual({});
+		const tool = new TlsAuditTool({ settings, getActiveHumanQuestion: () => question } as unknown as ToolSession);
+		const result = await tool.execute("audit", {});
+		expect(result.details?.clarification).toContain("Which");
+		expect(result.details?.configurationRequests).toBeUndefined();
+		expect(result.details?.live).toEqual([]);
+	});
+
 	test("answers missing visitor group telemetry without probing", async () => {
 		const question = "Show aggregate PQC usage from tlsGroup for the last 24 hours.";
 		expect(requestsTlsAudit(question, [])).toBe(true);
