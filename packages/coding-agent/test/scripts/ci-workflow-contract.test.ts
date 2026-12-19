@@ -3,7 +3,16 @@ import * as path from "node:path";
 import { parse } from "yaml";
 import { readMacosSigningWorkflow, readNativeBuildWorkflow } from "../helpers/ci-workflows";
 
+interface WorkflowStep {
+	id?: string;
+	name?: string;
+	if?: string;
+	run?: string;
+	"continue-on-error"?: boolean;
+}
+
 interface WorkflowJob {
+	steps?: WorkflowStep[];
 	name?: unknown;
 	if?: string;
 	uses?: string;
@@ -94,4 +103,31 @@ test("the documentation producer verifies exact cache restores and regenerates r
 	expect(uploaded).toBeGreaterThan(staged);
 	expect(saved).toBeGreaterThan(uploaded);
 	expect(job.slice(saved)).toContain("github.event_name == 'push' && github.ref == 'refs/heads/main'");
+});
+
+test("a protected-main documentation reuse miss enables the pinned cache on every event", async () => {
+	const workflow = parse(await Bun.file(CI_WORKFLOW).text()) as WorkflowDocument;
+	const steps = workflow.jobs?.["prepare-documentation-index"]?.steps ?? [];
+	const byId = (id: string) => steps.find(step => step.id === id);
+	expect(steps.indexOf(byId("reuse-indexes")!)).toBeLessThan(steps.indexOf(byId("index-cache-key")!));
+	expect(byId("index-cache-key")?.if).toBe("steps.reuse-indexes.outputs.reused != 'true'");
+	expect(byId("restore-index-cache")?.if).toBe("steps.index-cache-key.outputs.key != ''");
+	expect(byId("verify-index-cache")?.if).toBe(
+		"steps.restore-index-cache.outcome == 'success' && steps.restore-index-cache.outputs.cache-hit == 'true'",
+	);
+	expect(steps.find(step => step.name === "Generate canonical documentation indexes")?.if).toBe(
+		"steps.reuse-indexes.outputs.reused != 'true' && steps.verify-index-cache.outcome != 'success'",
+	);
+});
+
+test("toolchain selection uploads on the first attempt and requires the artifact on retries", async () => {
+	const file = path.resolve(path.dirname(CI_WORKFLOW), "../actions/select-toolchains/action.yml");
+	const action = parse(await Bun.file(file).text()) as { runs: { steps: WorkflowStep[] } };
+	const restore = action.runs.steps.find(step => step.name === "Reuse this run's selection on a retry");
+	const resolve = action.runs.steps.find(step => step.id === "selection");
+	const upload = action.runs.steps.find(step => step.name === "Publish the immutable run selection");
+	expect(restore?.if).toBe("github.run_attempt != '1'");
+	expect(restore?.["continue-on-error"]).toBeUndefined();
+	expect(resolve?.run).toContain("--require-existing");
+	expect(upload?.if).toBe("github.run_attempt == '1'");
 });
