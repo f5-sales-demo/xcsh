@@ -46,6 +46,8 @@ fi
     echo "bun install modified package.json or bun.lock" >&2
     exit 1
   }
-# Resolve genuine ignored corpus assets before source imports, preserving the tracked tree.
-(cd "$workspace" && bun scripts/ensure-dev-documentation.ts)
+if [[ "${XCSH_CI_INSTALL_DEPENDENCIES_ONLY:-0}" != 1 ]]; then
+  # Resolve genuine ignored corpus assets before source imports.
+  (cd "$workspace" && bun scripts/ensure-dev-documentation.ts)
+fi
 git -C "$workspace" diff --exit-code
