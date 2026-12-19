@@ -1390,15 +1390,17 @@ export class TUI extends Container {
 			fs.appendFileSync(logPath, msg);
 		};
 
-		// First render - just output everything without clearing (assumes clean screen)
-		if (this.#previousLines.length === 0 && !widthChanged && !heightChanged) {
-			logRedraw("first render");
-			fullRender(false);
+		// Start mouse-addressable output from a known screen origin. The shell
+		// can leave the cursor below row zero before the first application frame.
+		if (projectionChanged && !widthChanged && !heightChanged) {
+			fullRender(true, true);
 			return;
 		}
 
-		if (projectionChanged && !widthChanged && !heightChanged) {
-			fullRender(true, true);
+		// Ordinary streaming output starts at the current terminal cursor.
+		if (this.#previousLines.length === 0 && !widthChanged && !heightChanged) {
+			logRedraw("first render");
+			fullRender(false);
 			return;
 		}
 

@@ -13,6 +13,7 @@ beforeAll(async () => {
 
 test.each([36, 76, 120])("paints independent cards and scrolls retained evidence at %i columns", async width => {
 	const terminal = new VirtualTerminal(width, 18);
+	terminal.write("Previous terminal output\r\n");
 	const ui = new TUI(terminal);
 	const keys = KeybindingsManager.inMemory({ "app.tools.expand": "alt+o" });
 	let session = "one";

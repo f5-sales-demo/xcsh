@@ -61,7 +61,6 @@ class Turn:
     control: str = ""
     files: dict[str, str | None] = field(default_factory=dict)
     interrupt: bool = False
-    expanded_card: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -74,6 +73,7 @@ class Conversation:
     fixture: str = ""
     fault: str = ""
     representative: bool = False
+    disclosure: bool = False
 
 
 def read(path: str, evidence: str, *, error: bool = False) -> Call:
@@ -136,7 +136,6 @@ def healthcheck_turns(namespace: str = "default") -> tuple[Turn, ...]:
             ),
             facts=(r"/ready", r"\b17\b", r"\b3\b", "{receipt}"),
             card=create.collapsed,
-            expanded_card=("Before", "Write", "After"),
         ),
         Turn(
             delete.prompt,
@@ -148,14 +147,17 @@ def healthcheck_turns(namespace: str = "default") -> tuple[Turn, ...]:
             ),
             facts=(r"deleted|absence|removed",),
             card=delete.collapsed,
-            expanded_card=("Before", "Write", "After"),
         ),
     )
 
 
 CASES = {
     "healthcheck-lifecycle": Conversation(
-        "configuration", healthcheck_turns(), workspace=True, representative=True
+        "configuration",
+        healthcheck_turns(),
+        workspace=True,
+        representative=True,
+        disclosure=True,
     ),
 }
 

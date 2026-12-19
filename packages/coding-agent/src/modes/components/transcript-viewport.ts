@@ -83,7 +83,6 @@ export class TranscriptViewport extends DisposableContainer {
 			if (row >= top && row < top + height) this.#painted.set(row - top, { id, col });
 		}
 		if (this.#top !== undefined || header) this.#top = top;
-		if (!top && lines.length <= height && this.#top === undefined) return lines;
 		const visible = lines.slice(top, top + height);
 		if (this.#top !== undefined) while (visible.length < height) visible.push("");
 		return visible;

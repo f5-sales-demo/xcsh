@@ -751,13 +751,13 @@ class ConversationRun:
             not turn.card or turn.card in terminal.screen.text(),
             "mutation card missing from viewport",
         )
-        if turn.expanded_card:
-            check_disclosure(terminal, turn, index)
+        if self.case.disclosure and turn.card:
+            check_disclosure(terminal, turn.card, index)
         self.check = "workspace-effects"
         check_workspace(cwd, before, turn, self.fixture.facts["file"])
 
 
-def check_disclosure(terminal: Terminal, turn: Turn, index: int) -> None:
+def check_disclosure(terminal: Terminal, outcome: str, index: int) -> None:
     """Click the painted arrow and verify the same row can collapse again."""
     row, line = next(
         (
@@ -765,7 +765,7 @@ def check_disclosure(terminal: Terminal, turn: Turn, index: int) -> None:
             for i, line in reversed(
                 list(enumerate(terminal.screen.text().splitlines()))
             )
-            if "▸" in line and turn.card in line
+            if "▸" in line and outcome in line
         ),
         (-1, ""),
     )
@@ -778,9 +778,10 @@ def check_disclosure(terminal: Terminal, turn: Turn, index: int) -> None:
         "expanded-anchored-card",
     )
     terminal.settle()
-    for evidence in turn.expanded_card:
+    required = ("Before", "Write", "After")
+    for evidence in required:
         require(evidence in terminal.screen.text(), f"expanded card omitted {evidence}")
-    terminal.capture(f"turn-{index}-expanded", required=turn.expanded_card)
+    terminal.capture(f"turn-{index}-expanded", required=required)
     terminal.send(click)
     terminal.wait(
         lambda: "▸" in terminal.screen.text().splitlines()[row],
