@@ -1,4 +1,6 @@
-export type ReadApi = (path: string) => Promise<unknown>;
+export type ReadApi = ((path: string, body?: JsonObject) => Promise<unknown>) & {
+	legacyWafEvidence?: boolean;
+};
 export type JsonObject = Record<string, unknown>;
 
 export function object(value: unknown): JsonObject {
@@ -143,7 +145,18 @@ export class SignatureCatalog {
 	}
 }
 
+export const signatureOperations = ["policy", "coverage", "catalog", "research", "observed"] as const;
+export type SignatureOperation = (typeof signatureOperations)[number];
+
+export interface WafRequestScope {
+	path?: string;
+	host?: string;
+	method?: string;
+}
+
 export interface SignatureRequest {
+	operation?: SignatureOperation;
+	request?: WafRequestScope;
 	query: string;
 	coverage?: boolean;
 	scope?: CoverageScope;
@@ -195,7 +208,7 @@ function parseEvidenceCommand(words: string[]): SignatureRequest {
 export function parseSignatureCommand(args: string): SignatureRequest {
 	const words = args.trim().split(/\s+/).filter(Boolean);
 	if (words[0] === "evidence") return parseEvidenceCommand(words.slice(1));
-	const action = ["list", "search", "show", "coverage"].includes(words[0] ?? "") ? words.shift() : undefined;
+	const action = ["list", "search", "show", "coverage", "policy"].includes(words[0] ?? "") ? words.shift() : undefined;
 	let page = 1;
 	let size: 10 | 50 | 100 = 10;
 	const terms: string[] = [];
@@ -214,17 +227,24 @@ export function parseSignatureCommand(args: string): SignatureRequest {
 			}
 		} else if (word === "--app") {
 			application = words.shift();
-			if (action !== "coverage" || !application || application.startsWith("--"))
-				throw Error("Use --app NAME with coverage.");
+			if ((action !== "coverage" && action !== "policy") || !application || application.startsWith("--"))
+				throw Error("Use --app NAME with coverage or policy.");
 		} else if (word === "--scope") {
 			const value = words.shift();
-			if (action !== "coverage" || (value !== "http" && value !== "cdn" && value !== "load-balancers"))
+			if (
+				(action !== "coverage" && action !== "policy") ||
+				(value !== "http" && value !== "cdn" && value !== "load-balancers")
+			)
 				throw Error("Use --scope http, cdn or load-balancers with coverage.");
 			scope = value;
 		} else if (word.startsWith("--")) throw Error(`Unknown /signatures option ${word}`);
 		else terms.push(word);
 	}
 	const query = terms.join(" ");
+	if (action === "policy") {
+		if (query) throw Error("Use /signatures policy --app NAME or --scope http|cdn|load-balancers.");
+		return { query, operation: "policy", application, scope, applicationRequired: !scope };
+	}
 	if (action === "show" && !/^\d+$/.test(query)) throw Error("Use /signatures show SIGNATURE_ID.");
 	if ((action === "coverage" || action === "search") && !query)
 		throw Error("Supply a CVE, signature ID or search term.");
@@ -240,6 +260,102 @@ export function parseSignatureCommand(args: string): SignatureRequest {
 	};
 }
 
+const applicationName = "[a-z0-9][a-z0-9_.-]*(?:/[a-z0-9][a-z0-9_.-]*)?";
+const requestUuid = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
+const utcInstant = "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?Z";
+
+function policyIntent(text: string): SignatureRequest | undefined {
+	if (
+		/^(?:what (?:is|are)|show(?: me)?|describe|explain) (?:the )?(?:documented )?default(?: WAF)? (?:policy|settings|accuracy selection)$/i.test(
+			text,
+		)
+	)
+		return { query: "", operation: "policy", defaultPolicy: true };
+
+	const where = new RegExp(
+		`\\s+(?:on|for)\\s+(?:(?:the|my|our)\\s+)?(?:(HTTP|CDN) (?:load[ -]balancer |listener )?)?(${applicationName})$`,
+		"i",
+	).exec(text);
+	const name = where?.[2];
+	const application = name && !/^(?:it|this|that|here|them)$/i.test(name) ? name : undefined;
+	const kind = where?.[1]?.toLowerCase();
+	const scope = kind === "http" || kind === "cdn" ? kind : undefined;
+	const question = where ? text.slice(0, where.index) : text;
+	if (
+		/^(?:what|which) (?:app )?firewall (?:is )?(?:attached|applied|used)(?: here)?$/i.test(question) ||
+		/^(?:is|does) (?:this |that |the )?(?:waf|it) (?:in |set to |run in |use )?(?:blocking|monitoring)(?: (?:or|versus) (?:blocking|monitoring))?(?: mode)?$/i.test(
+			question,
+		) ||
+		/^(?:what|which) (?:mode is (?:this |the )?waf in|waf mode is (?:configured|active))$/i.test(question) ||
+		/^(?:which|what) accuracy (?:tiers|levels|actions) (?:are )?(?:enabled|selected|configured|active)$/i.test(
+			question,
+		) ||
+		/^what (?:does|is) (?:high|medium|low)(?: accuracy)? (?:do|set to)$/i.test(question)
+	)
+		return {
+			query: "",
+			operation: "policy",
+			applicationRequired: true,
+			...(application ? { application } : { previous: true }),
+			...(scope && { scope }),
+		};
+}
+
+function relatedSignatureIntent(text: string): SignatureRequest | undefined {
+	const kind =
+		/^(?:check|try|use|what about) (?:the )?(http|cdn)(?: (?:load[ -]balancer|listener|one))?(?: instead)?$/i
+			.exec(text)?.[1]
+			?.toLowerCase();
+	if (kind === "http" || kind === "cdn")
+		return { query: "", coverage: true, previous: true, applicationRequired: true, scope: kind };
+
+	const route =
+		/^(?:what about|check|how about)(?: (GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS))? `?(\/[^\s`?#]*)`?(?: (?:on|at) ([a-z0-9.-]+))?$/i.exec(
+			text,
+		);
+	if (route)
+		return {
+			query: "",
+			coverage: true,
+			previous: true,
+			applicationRequired: true,
+			request: {
+				path: route[2],
+				...(route[1] && { method: route[1].toUpperCase() }),
+				...(route[3] && { host: route[3] }),
+			},
+		};
+
+	if (
+		/^is (?:it|this|that) (?:protected|staged|excluded|covered)(?: or (?:staged|excluded))?$/i.test(text) ||
+		/^(?:would|will|does) (?:the )?(?:waf|it) (?:block|report|log) (?:it|this|that)(?: or (?:just )?(?:log|report|monitor)(?: it)?)?$/i.test(
+			text,
+		)
+	)
+		return { query: "", coverage: true, previous: true, applicationRequired: true };
+
+	if (
+		/^would (?:our|the|f5'?s?) default(?: policy)? (?:select|include|pick up) (?:this|that|the) signature$/i.test(
+			text,
+		)
+	)
+		return { query: "", operation: "catalog", previous: true, defaultPolicy: true };
+
+	if (!/^has (?:(?:the )?waf|it) (?:actually )?blocked (?:this|that|it)(?:\s|$)/i.test(text)) return;
+	const match = new RegExp(
+		`^has (?:(?:the )?waf|it) (?:actually )?blocked (?:this|that|it)(?: on (${applicationName}))?(?: (?:for|with) (?:request )?(?:UUID )?(${requestUuid})(?:,)? (?:from|between) (${utcInstant}) (?:to|and) (${utcInstant}))?$`,
+		"i",
+	).exec(text);
+	if (!match) return;
+	const [, application, requestId, start, end] = match;
+	return {
+		query: "",
+		observed: true,
+		...(application && { application }),
+		...(requestId && start && end && { evidence: { requestId, start, end }, previous: !application }),
+	};
+}
+
 export function parseSignatureIntent(input: string): SignatureRequest | undefined {
 	const text = input
 		.trim()
@@ -251,22 +367,27 @@ export function parseSignatureIntent(input: string): SignatureRequest | undefine
 		/\b(?:git|gpg|email|function|method|commit|cryptographic|digital) signatures?\b/i.test(text)
 	)
 		return;
-	// Inventory and WAF attachment questions go through the ordinary XC inventory tools.
+	// Broad inventory stays with the inventory tools. Specific attachment questions use WAF policy.
+	const policy = policyIntent(text);
+	if (policy) return policy;
+	const related = relatedSignatureIntent(text);
+	if (related) return related;
 	if (/^does (?:that|it|this) (?:change|differ) (?:on|by|across) (?:any |the )?routes?$/i.test(text))
 		return { query: "", coverage: true, previous: true, applicationRequired: true };
-	const observed = /^has (?:the )?WAF (?:actually )?blocked (?:this|that|it)(?: on ([a-z0-9_.-]+))?$/i.exec(text);
-	if (observed) return { query: "", observed: true, ...(observed[1] && { application: observed[1] }) };
 	const followup = /^what about (.+)$/i.exec(text)?.[1];
-	if (followup && /^(?:v?\d+(?:\.\d+)+|(?:the )?(?:whole )?(?:apache )?log4j(?:\s*2)?(?: family)?)$/i.test(followup))
+	if (
+		followup &&
+		/^(?:(?:version )?v?\d+(?:\.\d+)+|(?:the )?(?:whole )?(?:apache )?log4j(?:\s*2)?(?: family)?)$/i.test(followup)
+	)
 		return {
-			query: followup.replace(/^(?:the )?(?:whole )?/i, "").replace(/ family$/i, ""),
+			query: followup.replace(/^(?:version |(?:the )?(?:whole )?)/i, "").replace(/ family$/i, ""),
 			previous: true,
 			nickname: true,
 		};
 
-	const resource = "([a-z0-9][a-z0-9_.-]*(?:/[a-z0-9][a-z0-9_.-]*)?)";
+	const resource = `(${applicationName})`;
 	const listenerType = "(?:(HTTP|CDN)\\s+)?load[ -]balancers?";
-	const action = "(?:protected|block|detect|cover|report|monitor|log)";
+	const action = "(?:protected|block|detect|cover(?:ed)?|report|monitor|log)";
 	const listenerAfterName = new RegExp(
 		`\\b(?:is|are|does|would|can)\\s+(?:(?:the|my|our|this|these)\\s+)*${resource}\\s+${listenerType}\\s+${action}\\b`,
 		"i",
@@ -392,7 +513,7 @@ export function vulnerabilityDescription(input: string): string {
 		)[0]!
 		.replace(/^the\s+/i, "")
 		.replace(
-			/(?:\s+(?:vulnerability|vulnerabilities|vuln?erabil(?:ty|lity|tiy)s?|vulns?|CVEs?|exploits?|attacks?))+$/i,
+			/(?:\s+(?:vulnerability|vulnerabilities|vulnerabil(?:ty|lity|tiy)s?|vulnerabilties|vuln?erabilty|vulns?|CVEs?|exploits?|attacks?))+$/i, // codespell:ignore vulnerabilties
 			"",
 		)
 		.replace(/^["'“]|["'”]$/g, "")

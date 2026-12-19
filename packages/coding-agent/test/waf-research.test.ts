@@ -457,11 +457,13 @@ const privateNamespace = "private-ns";
 const tenant = "demo-tenant.test";
 const queryRoot = `/api/config/namespaces/${privateNamespace}/`;
 
+const regressionPrompt = "is the laod balancer demo-web protected against php2shell CVE vulnerabilties"; // codespell:ignore laod vulnerabilties
+
 const wafPrompts = [
 	{
 		name: "three-turn inventory and misspelled PHP2Shell coverage",
 		inventory: ["What load balancers are there?", "Which load balancers have WAF enabled?"],
-		prompts: ["Is the laod balancer demo-web protected against the PHP2Shell CVE vulnerabilities?"], // codespell:ignore laod
+		prompts: [regressionPrompt],
 		findings: [
 			`${php[0]} · 200000001`,
 			`${php[1]} · 200000003`,
@@ -615,7 +617,9 @@ test.each(wafPrompts)("WAF prompt matrix: $name", async scenario => {
 			spec: {
 				app_firewall: { name: "custom" },
 				service_policies_from_namespace: {},
-				routes: [{ simple_route: { advanced_options: { app_firewall: { name: "preset" } } } }],
+				routes: [
+					{ simple_route: { path: { prefix: "/api" }, advanced_options: { app_firewall: { name: "preset" } } } },
+				],
 			},
 		},
 		[`${queryRoot}http_loadbalancers/unreadable`]: { spec: { app_firewall: { name: "unreadable" } } },
