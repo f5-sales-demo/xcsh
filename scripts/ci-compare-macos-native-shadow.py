@@ -13,9 +13,11 @@ from pathlib import Path
 def main() -> None:
     """Require two builds per slot with identical source, toolchain and payload."""
     root = Path(sys.argv[1])
-    source = os.environ["GITHUB_SHA"]
-    run = os.environ["GITHUB_RUN_ID"]
-    attempt = os.environ["GITHUB_RUN_ATTEMPT"]
+    binding = (
+        os.environ["GITHUB_SHA"],
+        os.environ["GITHUB_RUN_ID"],
+        os.environ["GITHUB_RUN_ATTEMPT"],
+    )
     slots = {"xcsh-imac-01", "xcsh-imac-02"}
     payloads = set()
     platforms = set()
@@ -31,6 +33,9 @@ def main() -> None:
             digest = receipt["sha256"]
             size = receipt["bytes"]
             slot = receipt["slot"]
+            valid_size = (
+                isinstance(size, int) and not isinstance(size, bool) and size > 0
+            )
             if (
                 (
                     receipt["source_sha"],
@@ -38,13 +43,12 @@ def main() -> None:
                     receipt["attempt"],
                     receipt["sample"],
                 )
-                != (source, run, attempt, sample)
-                or receipt["native_verification"] != "passed"
-                or receipt["seatbelt"] != "passed"
+                != (*binding, sample)
+                or (receipt["native_verification"], receipt["seatbelt"])
+                != ("passed", "passed")
                 or slot not in slots
                 or not re.fullmatch(r"[0-9a-f]{64}", digest)
-                or type(size) is not int
-                or size <= 0
+                or not valid_size
             ):
                 message = f"Invalid ARM64 native shadow receipt for {sample}"
                 raise SystemExit(message)
