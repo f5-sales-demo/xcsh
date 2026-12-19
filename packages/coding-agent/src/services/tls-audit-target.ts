@@ -284,7 +284,7 @@ export function routePathFromQuestion(question: string): string | undefined {
 	const paths = [
 		...new Set(
 			[...question.matchAll(/(?:^|[\s`"'“‘])(\/(?!\/)[/a-zA-Z0-9._~-]*)(?=$|[\s`"'”’?!,])/g)]
-				.map(match => match[1]!)
+				.map(match => (/^[`"'“‘]/.test(match[0]) ? match[1]! : match[1]!.replace(/\.$/, "")))
 				.filter(validAuditRoutePath),
 		),
 	];

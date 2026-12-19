@@ -111,7 +111,7 @@ function summarizeLive(audit: LiveAudit, checks: TlsAuditReport["checks"]) {
 		const values: Record<string, string> = {
 			PQC: keys.join(" · ") || (sample.status === "absent" ? "Hybrid offers rejected" : "Unverified"),
 			"TLS versions": versions
-				.map(([version, protocol]) => `${version} ${protocolStatus(handshakes, version, protocol)}`)
+				.map(([version, protocol]) => `TLS ${version} ${protocolStatus(handshakes, version, protocol)}`)
 				.join(" · "),
 			Certificate: certificateStatus(address),
 		};
@@ -384,8 +384,9 @@ export function summarizeTlsAudit(report: TlsAuditReport) {
 	return { headline, listener, listeners, config, origin, upstream: report.upstreamTelemetry };
 }
 
-export function formatNamedTlsAuditAnswer(report: TlsAuditReport): string | undefined {
-	if (report.inventory || report.clientTelemetry) return;
+export function renderPreparedTlsAuditAnswer(report: TlsAuditReport): string | undefined {
+	if (report.clientTelemetry) return report.clientTelemetry.reason;
+	if (report.inventory) return;
 	if (report.clarification && !report.configuration) return report.clarification;
 	if (
 		!report.configuration ||

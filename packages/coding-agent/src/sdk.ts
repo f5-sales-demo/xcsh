@@ -121,7 +121,7 @@ import { createContextEnv } from "./services/context-env";
 import { sameTenantSessionBinding } from "./services/tenant-session-binding";
 import { loadTenantInstructions, resolveTenantWorkspacePath } from "./services/tenant-workspace";
 import type { TlsAuditReport } from "./services/tls-audit";
-import { formatNamedTlsAuditAnswer } from "./services/tls-audit-summary";
+import { renderPreparedTlsAuditAnswer } from "./services/tls-audit-summary";
 import { buildActiveModelSnapshot, type ModelResolutionSource } from "./session/active-model";
 import { AgentSession } from "./session/agent-session";
 import { AuthStorage } from "./session/auth-storage";
@@ -2072,7 +2072,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				if (result.toolName !== "tls_audit") return;
 				const report = result.details as TlsAuditReport | undefined;
 				if (report?.schemaVersion === 1 && Array.isArray(report.live) && Array.isArray(report.findings))
-					return formatNamedTlsAuditAnswer(report);
+					return renderPreparedTlsAuditAnswer(report);
 			},
 		});
 

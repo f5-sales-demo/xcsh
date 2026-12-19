@@ -13,7 +13,7 @@ import {
 	readAuditConfiguration,
 	type TlsAuditReport,
 } from "../src/services/tls-audit";
-import { summarizeTlsAudit } from "../src/services/tls-audit-summary";
+import { renderPreparedTlsAuditAnswer, summarizeTlsAudit } from "../src/services/tls-audit-summary";
 import {
 	clarifyTlsAuditTarget,
 	identifiesDirectTlsOrigin,
@@ -736,6 +736,62 @@ describe("human TLS target binding", () => {
 		expect(result.details?.clientTelemetry).toMatchObject({ coverage: "unavailable" });
 		expect(result.details?.live).toEqual([]);
 		expect(result.details?.configurationRequests).toBeUndefined();
+		expect(renderPreparedTlsAuditAnswer(result.details!)).toBe(result.details?.clientTelemetry?.reason);
+	});
+
+	test("binds the authorized route and preserves punctuation inside a quoted path", () => {
+		const question = "Verify XC-to-origin TLS for the load balancer shop on route /checkout.";
+		expect(preparedTlsAuditArguments(question, [], "apps")).toMatchObject({
+			loadBalancer: "shop",
+			namespace: "apps",
+			routePath: "/checkout",
+			verifyUpstream: true,
+		});
+		expect(preparedTlsAuditArguments(question.replace("/checkout.", "`/checkout.`."), [], "apps")).toMatchObject({
+			routePath: "/checkout.",
+		});
+	});
+
+	test("labels TLS protocol outcomes in the prepared answer", () => {
+		const report: TlsAuditReport = {
+			schemaVersion: 1,
+			configuration: {
+				scope: "XC configuration",
+				target: "apps/shop",
+				schemaVersion: "fixture",
+				coverage: "observed",
+				listener: [],
+				pools: [],
+				gaps: [],
+			},
+			live: [
+				{
+					scope: "Client to listener",
+					target: "shop.example.test",
+					coverage: "observed",
+					resolved: 1,
+					gaps: [],
+					addresses: [
+						{
+							address: "192.0.2.1",
+							client: "OpenSSL",
+							handshakes: [
+								{
+									offer: "TLS 1.2",
+									protocol: "TLSv1.2",
+									status: "negotiated",
+									clientCertificate: "anonymous accepted",
+									certificateRequested: false,
+								},
+							],
+						},
+					],
+				},
+			],
+			findings: [],
+			references: [],
+		};
+		expect(renderPreparedTlsAuditAnswer(report)).toContain("TLS 1.2 accepted");
 	});
 
 	test("accepts a repeated active namespace and requires evidence for any other namespace", () => {

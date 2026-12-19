@@ -222,6 +222,10 @@ def _result_details(actual: Json | None, name: str) -> Json:
     )
 
 
+def _group(value: object) -> object:
+    return value.casefold() if isinstance(value, str) else value
+
+
 def _sample_matches(sample: Json, address: Json) -> bool:
     https = address.get("request") or address.get("headers") or {}
     certificate = address.get("certificate") or {}
@@ -230,12 +234,13 @@ def _sample_matches(sample: Json, address: Json) -> bool:
         "certificateValidation": certificate.get("validation"),
         "httpsStatus": https.get("httpsStatus"),
     }
-    handshake = {"protocol", "group", "status", "clientCertificate"}
+    handshake = {"protocol", "status", "clientCertificate"}
     return (
         all(key in sample and sample[key] == value for key, value in fields.items())
-        and handshake.issubset(sample)
+        and (handshake | {"group"}).issubset(sample)
         and any(
-            all(offer.get(key) == sample[key] for key in handshake)
+            _group(offer.get("group")) == _group(sample["group"])
+            and all(offer.get(key) == sample[key] for key in handshake)
             for offer in address["handshakes"]
         )
     )

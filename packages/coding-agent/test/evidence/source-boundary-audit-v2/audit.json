@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "3a3d12d2f2b19c41f70001093053671c25fdee10",
-  "fingerprint": "814b462402ebbbad3d83bedaeaf65b5a348e859b6baf68eef749ebbea38f31ef",
+  "revision": "4026e8b3722bc4b7dd61b5cbfabffd8e6098cedd",
+  "fingerprint": "b58c5b200c02e868a3f99742002bbf0c15ea447ec186c148a8281e36f8f72a10",
   "counts": {
     "total": 273,
     "components": 117,
@@ -10983,7 +10983,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "08d612c62b18215fe3c4a04990e6a921c44f3297766273c0ff91247c501e7184",
+      "sha256": "4b6835398d3e212d12ca2be226ddfe0917c909acfd69b34ab609db9c29145c81",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",

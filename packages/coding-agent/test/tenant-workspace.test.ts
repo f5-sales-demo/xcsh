@@ -320,11 +320,13 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 			}
 			expect(requests[0]).not.toMatch(/tenant-b-(instruction|journal|memory|file)|parent instruction marker/);
 			await agent.prompt("Show aggregate PQC usage from TLS group telemetry.");
-			expect(requests).toHaveLength(2);
-			expect(requests[1]).toContain("The XC access-log and aggregation interfaces");
+			expect(requests).toHaveLength(1);
+			expect(JSON.stringify(agent.getLastAssistantMessage()?.content)).toContain(
+				"The XC access-log and aggregation interfaces",
+			);
 			await agent.prompt("Is the load balancer `default` PQC compliant? Do not probe anything.");
 			expect(configReads).toHaveLength(1);
-			expect(requests).toHaveLength(2);
+			expect(requests).toHaveLength(1);
 			const answer = agent.getLastAssistantMessage()?.content;
 			expect(answer?.[0]).toMatchObject({
 				type: "text",
@@ -357,7 +359,7 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 				"does not own this tenant session",
 			);
 			await expect(agent.prompt("Check the old tenant")).rejects.toThrow("does not own this tenant session");
-			expect(requests).toHaveLength(2);
+			expect(requests).toHaveLength(1);
 		} finally {
 			await agent?.dispose();
 			auth.close();
