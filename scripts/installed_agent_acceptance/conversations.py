@@ -32,9 +32,12 @@ from .conversation_cases import (
     Exchange,
     Turn,
 )
+from .conversation_diagnostics import describe_provider_turn
 from .conversation_fixture import (
     ConversationFixture,
     check_workspace,
+    extra_named_probe,
+    implicit_namespace_probe,
     matches,
     prepare_workspace,
     workspace_files,
@@ -74,7 +77,13 @@ def confirmed_absent_delete(result: Json) -> bool:
     )
 
 
-def check_calls(turn: Turn, messages: list[Json], *, scripted: bool) -> None:
+def check_calls(
+    turn: Turn,
+    messages: list[Json],
+    *,
+    scripted: bool,
+    events: list[Json] | None = None,
+) -> int | None:
     """Correlate each expected tool result to its admitted provider arguments."""
     calls = [
         entry
@@ -90,6 +99,7 @@ def check_calls(turn: Turn, messages: list[Json], *, scripted: bool) -> None:
     }
     expected = iter(turn.calls)
     call = next(expected, None)
+    extra_read = None
     for actual in calls:
         result = results[actual["id"]]
         arguments = actual["arguments"]
@@ -100,11 +110,22 @@ def check_calls(turn: Turn, messages: list[Json], *, scripted: bool) -> None:
             if call
             else ()
         )
+        wrong_method = (
+            not scripted
+            and call is not None
+            and call.name == actual["name"] == "xcsh_api"
+            and arguments.get("method") != call.arguments["method"]
+        )
         if (
             call is None
             or actual["name"] not in equivalents
             or not matches(call.evidence, text_content(result))
+            or wrong_method
         ):
+            if not scripted and extra_read is None and events is not None:
+                extra_read = extra_named_probe(turn, actual, result, events)
+                if extra_read is not None:
+                    continue
             require(
                 not scripted
                 and actual["name"]
@@ -169,54 +190,15 @@ def check_calls(turn: Turn, messages: list[Json], *, scripted: bool) -> None:
                 )
         call = next(expected, None)
     require(call is None, "required tool or evidence was missing")
+    return extra_read
 
 
 class ToolOutcomeMismatchError(AcceptanceError):
-    """A tool predicate failure with allowlisted diagnostic facts."""
+    """A tool result failed the conversation predicate."""
 
-    def __init__(self, turn: Turn, messages: list[Json]) -> None:
-        """Record tool names and methods without prompts, arguments, or output."""
+    def __init__(self) -> None:
+        """Keep the receipt error generic."""
         super().__init__("tool result did not meet the expected contract")
-        approved = {
-            "xcsh_api",
-            "xcsh_context",
-            "read",
-            "grep",
-            "search_tool_bm25",
-            "xcsh_tenant_quotas",
-        }
-        methods = {"GET", "POST", "PUT", "PATCH", "DELETE"}
-        calls = [
-            entry
-            for message in messages
-            if message["role"] == "assistant"
-            for entry in message["content"]
-            if entry["type"] == "toolCall"
-        ]
-        self.diagnostic = {
-            "expectedTools": [
-                call.name if call.name in approved else "other" for call in turn.calls
-            ],
-            "observedTools": [
-                call["name"] if call["name"] in approved else "other" for call in calls
-            ],
-            "apiMethods": [
-                method if method in methods else "unknown"
-                for call in calls
-                if call["name"] == "xcsh_api"
-                for method in (str(call.get("arguments", {}).get("method", "")),)
-            ],
-            "apiResults": [
-                {
-                    "error": bool(message.get("isError")),
-                    "httpStatus": status if isinstance(status, int) else None,
-                }
-                for message in messages
-                if message.get("role") == "toolResult"
-                and message.get("toolName") == "xcsh_api"
-                for status in ((message.get("details") or {}).get("status"),)
-            ],
-        }
 
 
 class ConversationRun:
@@ -246,10 +228,12 @@ class ConversationRun:
         )
         self.scripted = options.backend == "deterministic" and model is None
         self.check = "profile"
+        self.provider_diagnostic: Json | None = None
 
     def execute(self) -> Json:
         """Return only allowlisted case results and retain scripted replay evidence."""
         terminal = None
+        named_probe_turns = []
         receipt = dict(
             self.options.fingerprint,
             case=self.name,
@@ -269,6 +253,7 @@ class ConversationRun:
             self.select_workspace(terminal)
             for index, template in enumerate(self.case.turns, 1):
                 self.check = "session-control"
+                self.provider_diagnostic = None
                 turn = (
                     bind_replacement(template, self.fixture.replacement_id)
                     if isinstance(self.fixture, CatalogFixture)
@@ -292,7 +277,8 @@ class ConversationRun:
                     terminal.capture_selection("resumed-namespace", "example-old")
                 elif turn.control:
                     self.control(terminal, turn.control)
-                self.run_turn(terminal, profile, cwd, turn, index)
+                if self.run_turn(terminal, profile, cwd, turn, index):
+                    named_probe_turns.append(index)
                 if resumed:
                     require(
                         session_files(profile) == resumed,
@@ -345,14 +331,16 @@ class ConversationRun:
                 f"{type(error).__name__}: {error.__cause__ or error}\n"
             )
             receipt.update(failureStage=self.check, failureType=type(error).__name__)
-            if isinstance(error, ToolOutcomeMismatchError):
-                receipt["toolDiagnostic"] = error.diagnostic
+            if self.provider_diagnostic is not None:
+                receipt["providerDiagnostic"] = self.provider_diagnostic
         finally:
             try:
                 self.close_case(terminal, receipt)
             finally:
                 if not self.scripted:
                     shutil.rmtree(self.private)
+        if named_probe_turns:
+            receipt["acceptedNamedProbeTurns"] = named_probe_turns
         return receipt
 
     def prepare_profile(
@@ -454,8 +442,8 @@ class ConversationRun:
         cwd: pathlib.Path,
         turn: Turn,
         index: int,
-    ) -> None:
-        """Evaluate the completed journal, transport, viewport and workspace."""
+    ) -> bool:
+        """Verify the turn and report whether it used an admitted named probe."""
         self.check = "turn-completion"
         network_start = len(self.fixture.events.requests)
         before = workspace_files(cwd)
@@ -509,6 +497,9 @@ class ConversationRun:
         )
         terminal.settle()
         messages = current_messages(profile, turn.prompt)
+        events = self.fixture.events.requests[network_start:]
+        if not self.scripted:
+            self.provider_diagnostic = describe_provider_turn(turn, messages, events)
         card = (
             turn.card
             if isinstance(turn.card, CardEvidence)
@@ -520,6 +511,7 @@ class ConversationRun:
             f"turn-{index}", required=(card.outcome,) if card.outcome else ()
         )
         self.check = "tool-outcome"
+        extra_read = None
         if turn.interrupt:
             require(
                 messages[-1]["stopReason"] == "aborted",
@@ -531,9 +523,11 @@ class ConversationRun:
                 "conversation did not finish normally",
             )
             try:
-                check_calls(turn, messages, scripted=self.scripted)
+                extra_read = check_calls(
+                    turn, messages, scripted=self.scripted, events=events
+                )
             except AcceptanceError as error:
-                raise ToolOutcomeMismatchError(turn, messages) from error
+                raise ToolOutcomeMismatchError from error
         self.check = "answer-content"
         answer = text_content(messages[-1])
         require(bool(answer.strip()) or turn.interrupt, "assistant reply is empty")
@@ -541,13 +535,15 @@ class ConversationRun:
             matches(turn.outcome, answer),
             "final answer did not establish the expected outcome",
         )
-        for fact in turn.facts:
-            require(
-                matches(self.fixture.pattern(fact), answer),
-                f"final answer omitted evidence: {fact}",
-            )
+        facts = [matches(self.fixture.pattern(fact), answer) for fact in turn.facts]
+        if self.provider_diagnostic is not None:
+            self.provider_diagnostic["answerFactsMatched"] = facts
+        for fact, found in zip(turn.facts, facts, strict=True):
+            require(found, f"final answer omitted evidence: {fact}")
         self.check = "service-requests"
-        check_exchanges(turn, messages, self.fixture.events.requests[network_start:])
+        check_exchanges(
+            turn, messages, events, extra_read=extra_read, provider=not self.scripted
+        )
         self.check = "terminal-card"
         require(
             not card.outcome or card.outcome in terminal.screen.text(),
@@ -561,6 +557,7 @@ class ConversationRun:
             )
         self.check = "workspace-effects"
         check_workspace(cwd, before, turn, self.fixture.facts["file"])
+        return extra_read is not None
 
 
 def check_disclosure(terminal: Terminal, card: CardEvidence, index: int) -> None:
@@ -640,23 +637,37 @@ def observed_replacement(messages: list[Json]) -> str:
     )
 
 
-def check_exchanges(turn: Turn, messages: list[Json], events: list[Json]) -> None:
+def check_exchanges(
+    turn: Turn,
+    messages: list[Json],
+    events: list[Json],
+    *,
+    extra_read: int | None = None,
+    provider: bool = False,
+) -> None:
     """Compare transport events and correlate all XC tool results to requests."""
     require(
         all(event.get("credentialMatches") for event in events),
         "request used the wrong context credential",
     )
-    actual = [
-        e for e in events if (e["method"], e["path"]) != ("HEAD", "/api/web/namespaces")
+    context_lookup = (
+        implicit_namespace_probe(turn, messages, events) if provider else None
+    )
+    transport = [
+        (index, event)
+        for index, event in enumerate(events)
+        if (event["method"], event["path"]) != ("HEAD", "/api/web/namespaces")
     ]
     observed = tuple(
         Exchange(e["method"], e["path"], e["status"] or 0, e["endpoint"])
-        for e in actual
+        for index, e in transport
+        if index not in (extra_read, context_lookup)
     )
     arguments = turn.calls[0].arguments if len(turn.calls) == 1 else {}
     if arguments.get("creator") == "connected-account":
         observed = tuple(request for request in observed if request.path != WHO)
     check_wire_sequence(arguments, observed, turn.exchanges)
+    actual = [event for _, event in transport]
     for message in messages:
         if message["role"] == "toolResult" and message.get("toolName") == "xcsh_api":
             correlate_wire_result(message, arguments, actual, observed)

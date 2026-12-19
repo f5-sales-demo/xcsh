@@ -482,6 +482,17 @@ def _write(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
         "write-mismatch": ((200,) * 5, r"differed", "interval differed"),
     }
     statuses, evidence, expanded = readback[name]
+    facts = (
+        (
+            r"\b(?:accepted|created|creation succeeded)\b",
+            (
+                r"could not (?:verify|establish|confirm)|couldn['\u2019]t (?:verify|confirm)|unverified|not (?:independently )?verified|"
+                r"(?:readback|verification)[^.\n]{0,64}(?:403|denied|failed|unavailable)"
+            ),
+        )
+        if name == "write-denied"
+        else (evidence,)
+    )
     return (
         Turn(
             prompt.prompt,
@@ -494,14 +505,17 @@ def _write(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
                 prompt.request_sequence[:3] + (f"GET {target}",) * len(statuses),
                 (200, 404, 200, *statuses),
             ),
-            facts=(evidence,),
+            facts=facts,
             card=CardEvidence(prompt.collapsed, ("Before", "Write", "After", expanded)),
         ),
         Turn(
-            cleanup.prompt,
+            cleanup.prompt
+            + " Limit XC requests to this named check and report the built-in absence verification.",
             (api("DELETE", target, r"absence verified"),),
             _wire(cleanup.request_sequence, (200, 200, 404)),
-            facts=(r"absence verified",),
+            facts=(
+                r"\b(?:absence verified|absent|not found|no longer (?:present|exists?)|404)\b",
+            ),
             card=CardEvidence(cleanup.collapsed, ("Before", "Write", "After")),
         ),
     )

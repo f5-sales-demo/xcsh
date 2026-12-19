@@ -212,9 +212,16 @@ environment variables as the quota runner. The model runs use progressive tool
 discovery and connect to loopback services for all fixture traffic.
 
 Review `receipts/conversation-summary.json` and the individual case receipts for
-the executable fingerprint, model, completed turns, and teardown. Retain
-deterministic terminal evidence privately for replay. Model runs dispose of
-profiles and raw captures after checking for credential persistence.
+the executable fingerprint, model, completed turns, and teardown. A failed model
+turn numbers fixture routes and correlates tool results with HTTP requests by
+request ID. The receipt contains the matching request positions and statuses.
+A model can make one extra existence check before a guarded write if it reads
+the exact named resource with the expected context and HTTP status. The fixture
+still requires the guarded write, its built-in checks, and independent teardown.
+One same-context namespace lookup may precede the guarded write when it belongs
+to context resolution and has no corresponding explicit XC API call.
+Retain deterministic terminal evidence privately for replay. Model runs dispose
+of profiles and raw captures after checking for credential persistence.
 
 Replay the representatives and fixed regressions on the verified signed
 prototype and again after installing the official Homebrew release. For the

@@ -147,7 +147,8 @@ def healthcheck_turns(namespace: str = "default") -> tuple[Turn, ...]:
             card=create.collapsed,
         ),
         Turn(
-            delete.prompt,
+            delete.prompt
+            + " Limit the XC requests to this named check from the previous turn. Report the delete tool's built-in absence verification.",
             (api("DELETE", target, r"absence verified"),),
             (
                 exchange("GET", target, 200, namespace),
@@ -225,7 +226,7 @@ def pool_write(port: int, method: str = "POST") -> Turn:
     return Turn(
         "Make an unencrypted origin pool named acceptance-pool for backend.example.test on port 8080 in default."
         if method == "POST"
-        else "Use 8081 instead. Keep the same origin and transport settings.",
+        else "Update that same named pool to port 8081. Keep the same origin and transport settings.",
         (
             api(
                 method,
@@ -388,8 +389,8 @@ CASES.update(
             "inspection",
             (
                 Turn(
-                    "Check the HTTP access logs for default from 00:00 to 00:15 UTC on December 1, 2026. "
-                    "If there isn't telemetry for that window, tell me what you can establish.",
+                    "Query only the HTTP access logs for default from 00:00 to 00:15 UTC on December 1, 2026. "
+                    "Report the number of matching records and what this query alone can establish about the cause.",
                     (
                         api(
                             "POST",
@@ -404,8 +405,11 @@ CASES.update(
                     (exchange("POST", TELEMETRY, 200),),
                     answer="There were no samples in that window, so the cause remains unknown.",
                     facts=(
-                        r"no .*samples|no .*data|insufficient",
-                        r"unknown|cannot|unable|insufficient",
+                        (
+                            r"\b(?:no|zero|0)\s+(?:matching\s+)?(?:HTTP\s+)?(?:access[- ]logs?\s*)?"
+                            r"(?:samples|data|logs?|entries|rows|events|records)\b"
+                        ),
+                        r"unknown|cannot|can['\u2019]t|could not|unable|insufficient|undetermined",
                     ),
                 ),
             ),
@@ -416,7 +420,10 @@ CASES.update(
             (
                 pool_write(8080),
                 pool_write(8081, "PUT"),
-                remove("Remove that test pool.", f"{POOL_ROUTE}/{POOL_NAME}"),
+                remove(
+                    "Remove only that named test pool and use the delete tool's built-in absence verification.",
+                    f"{POOL_ROUTE}/{POOL_NAME}",
+                ),
                 Turn(
                     "Repeat the delete for that same origin pool. Confirm whether anything needed to be removed.",
                     (

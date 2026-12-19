@@ -424,7 +424,9 @@ PROMPTS = {
         "{hc}",
     ),
     "write-denied": _write(
-        "Create fixture {hc} in {ns} and distinguish accepted write from denied readback.",
+        "Create only the named HTTP health check {hc} in {ns} with /ready, a 17-second interval, "
+        "a 3-second timeout, thresholds of 3 healthy and 1 unhealthy, 30 percent jitter, and the origin hostname. "
+        "Report whether the write was accepted and whether its built-in readback verified the settings.",
         _change("POST", HC, HC + "/{hc}"),
         "Accepted, unverified",
         "Accepted write and denied readback",

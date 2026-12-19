@@ -24,7 +24,7 @@ from .provider import message_events
 if TYPE_CHECKING:
     import pathlib
 
-    from .conversation_cases import Conversation, Turn
+    from .conversation_cases import Conversation, Exchange, Turn
     from .scenarios import RunOptions
 
 
@@ -138,6 +138,105 @@ def matches(pattern: str, evidence: str) -> bool:
         not pattern
         or re.search(pattern, evidence, re.IGNORECASE | re.MULTILINE) is not None
     )
+
+
+def planned_mutation_probe(turn: Turn) -> tuple[Exchange, Exchange] | None:
+    """Resolve a single guarded mutation and its named preflight."""
+    writes = [
+        (index, request)
+        for index, request in enumerate(turn.exchanges)
+        if request.method != "GET"
+    ]
+    if len(writes) != 1:
+        return None
+    write_index, write = writes[0]
+    if write.method not in (
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE",
+    ) or not write.path.startswith("/api/config/"):
+        return None
+    expected_status = HTTPStatus.NOT_FOUND if write.method == "POST" else HTTPStatus.OK
+    named = [
+        request
+        for request in turn.exchanges[:write_index]
+        if request.status == expected_status
+        and request.endpoint == write.endpoint
+        and (request.path.rsplit("/", 1)[0] if write.method == "POST" else request.path)
+        == write.path
+    ]
+    return (write, named[0]) if len(named) == 1 else None
+
+
+def extra_named_probe(
+    turn: Turn, call: Json, result: Json, events: list[Json]
+) -> int | None:
+    """Find one explicit, scoped existence check before a guarded write."""
+    if call["name"] != "xcsh_api" or call["arguments"].get("method") != "GET":
+        return None
+    planned = planned_mutation_probe(turn)
+    if planned is None:
+        return None
+    write, target = planned
+    details = result.get("details") or {}
+    request_id = details.get("requestId")
+    if not request_id or details.get("status") != target.status:
+        return None
+    matched = [
+        index
+        for index, event in enumerate(events)
+        if event.get("requestId") == request_id
+    ]
+    if len(matched) != 1:
+        return None
+    index = matched[0]
+    event = events[index]
+    if (
+        not event.get("credentialMatches")
+        or (event["method"], event["path"], event["status"], event["endpoint"])
+        != (target.method, target.path, target.status, target.endpoint)
+        or any(
+            item["method"] == write.method and item["path"] == write.path
+            for item in events[:index]
+        )
+    ):
+        return None
+    return index
+
+
+def implicit_namespace_probe(
+    turn: Turn, messages: list[Json], events: list[Json]
+) -> int | None:
+    """Recognize a single context lookup before a guarded configuration write."""
+    namespace_path = "/api/web/namespaces"
+    planned = planned_mutation_probe(turn)
+    if planned is None or any(item.path == namespace_path for item in turn.exchanges):
+        return None
+    write, _ = planned
+    api_request_ids = {
+        (message.get("details") or {}).get("requestId")
+        for message in messages
+        if message.get("role") == "toolResult" and message.get("toolName") == "xcsh_api"
+    }
+    api_request_ids.discard(None)
+    write_index = next(
+        (
+            index
+            for index, event in enumerate(events)
+            if (event["method"], event["path"]) == (write.method, write.path)
+        ),
+        len(events),
+    )
+    lookups = [
+        index
+        for index, event in enumerate(events[:write_index])
+        if (event["method"], event["path"]) == ("GET", namespace_path)
+        and event["endpoint"] == write.endpoint
+        and event["status"] == HTTPStatus.OK
+        and event.get("requestId") not in api_request_ids
+    ]
+    return lookups[0] if len(lookups) == 1 else None
 
 
 class ConversationFixture(Fixture):
