@@ -492,6 +492,60 @@ describe.each([76, 150])("XC API display at %i columns", width => {
 		expect(card.includes("Request paths")).toBe(expanded);
 	});
 
+	it.each([false, true])("retains query coverage after response truncation (expanded=%s)", async expanded => {
+		const result = apiResult(
+			"/api/data/namespaces/system/billing/usage_details",
+			{},
+			{
+				method: "POST",
+				queryCoverage: ["Usage series returned: 319"],
+				resolvedPayload: JSON.stringify({ step: "24h" }),
+			},
+		);
+		result.content = [{ type: "text", text: "Query completed.\n\n[Read artifact for full output]" }];
+		const card = await render(result, expanded);
+		expect(card).toContain("Usage series returned: 319");
+		expect(card).not.toContain("coverage unavailable");
+	});
+
+	it.each([false, true])("shows returned collections for documented reads (expanded=%s)", async expanded => {
+		const cases = [
+			[`${dataPath}/graph/service`, { data: { nodes: [{}], edges: [] } }, "Nodes returned: 1", "Namespace demo"],
+			[
+				"/api/data/namespaces/system/graph/all_ns_service",
+				{ data: { nodes: [], edges: [{}] } },
+				"Edges returned: 1",
+				"Tenant-wide",
+			],
+			[
+				"/api/data/namespaces/system/billing/usage_summary",
+				{ usage_summary_items: [] },
+				"Usage summary items returned: 0",
+				"Tenant-wide",
+			],
+			["/api/data/namespaces/system/billing/usage_details", {}, "Usage series: coverage unavailable", "Tenant-wide"],
+			[
+				"/api/config/namespaces/system/all_application_inventory",
+				{ http_loadbalancers: { httplb_results: [{}] } },
+				"HTTP load balancers returned: 1",
+				"Tenant-wide",
+			],
+		] as const;
+		for (const [path, body, count, scope] of cases) {
+			const result = apiResult(path, body, {
+				method: "POST",
+				mutationVerb: "Created",
+				resolvedPayload: JSON.stringify({ limit: 3 }),
+			});
+			const card = await render(result, expanded);
+			expect(card).toContain(count);
+			expect(card).toContain(scope);
+			expect(card).toContain("Query completed");
+			expect(card).not.toContain("Created");
+			expect(card.includes("limit: 3")).toBe(expanded);
+		}
+	});
+
 	it.each([false, true])(
 		"renders conflicting audit counts without the private cursor (expanded=%s)",
 		async expanded => {

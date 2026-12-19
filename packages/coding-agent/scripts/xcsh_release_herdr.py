@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from dataclasses import dataclass
 from hashlib import file_digest
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -161,7 +162,9 @@ def secret_writer(fifo: Path, route: dict[str, str]) -> None:
         return
 
 
-def seed_gateway_profile(agent_dir: Path, model: str) -> None:
+def seed_gateway_profile(
+    agent_dir: Path, model: str, transport: str = "openai-responses"
+) -> None:
     """Copy only the configured routes and saved qualification for this model."""
     source = Path.home() / ".xcsh/agent"
     providers = json.loads(
@@ -197,11 +200,21 @@ def seed_gateway_profile(agent_dir: Path, model: str) -> None:
         if (
             receipt.get("id") == model.split("/", 1)[1]
             and receipt.get("status") == "agent"
-            and receipt.get("transport") == "openai-responses"
+            and receipt.get("transport") == transport
         ):
             dest = agent_dir / "litellm-audit" / candidate.relative_to(receipts)
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(candidate, dest)
+
+
+@dataclass(frozen=True)
+class LaunchOptions:
+    """Select a fixture or gateway route and the session flags."""
+
+    offline: bool = False
+    session_flags: tuple[str, ...] = ("--no-tools",)
+    transport: str = "openai-responses"
+    config_home: Path | None = None
 
 
 def launch(
@@ -211,8 +224,7 @@ def launch(
     model: str,
     fixture: FixtureServer | None,
     *,
-    offline: bool = False,
-    session_flags: tuple[str, ...] = ("--no-tools",),
+    options: LaunchOptions,
 ) -> None:
     """Use a clean profile and a deliberate model route."""
     agent_dir = root / "agent"
@@ -223,14 +235,14 @@ def launch(
         "-i",
         f"HOME={root}",
         f"PATH={os.environ['PATH']}",
-        f"XDG_CONFIG_HOME={root / 'config'}",
+        f"XDG_CONFIG_HOME={options.config_home or root / 'config'}",
         f"XDG_CACHE_HOME={root / 'cache'}",
         f"XDG_DATA_HOME={root / 'data'}",
         f"XDG_STATE_HOME={root / 'state'}",
         f"PI_CODING_AGENT_DIR={agent_dir}",
         "TERM=xterm-256color",
     ]
-    if offline:
+    if options.offline:
         # The model keeps its production capability identity. The local proxy
         # rejects CONNECT and cannot access any upstream service.
         if fixture is None:
@@ -281,12 +293,12 @@ def launch(
         "--no-memories",
         "--no-title",
     ]
-    args.extend(session_flags)
+    args.extend(options.session_flags)
     script = root / "launch.sh"
-    if fixture or offline:
+    if fixture or options.offline:
         entry = shlex.join([*cmd, *args])
     else:
-        seed_gateway_profile(agent_dir, model)
+        seed_gateway_profile(agent_dir, model, options.transport)
         fifo = root / "settings.fifo"
         os.mkfifo(fifo, 0o600)
         route = {key: os.environ[key] for key in LIVE_ROUTE_KEYS}
@@ -667,7 +679,14 @@ def main() -> int:
                 wait_for(
                     lambda: ready in screen(pane), 10, "isolated shell did not start"
                 )
-                launch(pane, executable, root, model, fixture, offline=args.media)
+                launch(
+                    pane,
+                    executable,
+                    root,
+                    model,
+                    fixture,
+                    options=LaunchOptions(offline=args.media),
+                )
                 if args.media and fixture:
                     results = media_draft(
                         root,

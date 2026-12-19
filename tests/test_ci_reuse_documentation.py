@@ -158,3 +158,40 @@ class DocumentationReuseTests(unittest.TestCase):
                 REUSE.artifact_ids(REPO, "123", SHA, time.monotonic() + 10, wait=True)
                 is None
             )
+
+    def test_tagged_documentation_miss_enables_the_pinned_cache(self) -> None:
+        """Reach the pinned cache when protected main delegated its producer."""
+        workflow = (SCRIPT.parents[1] / ".github/workflows/ci.yml").read_text(
+            encoding="utf-8"
+        )
+        job = workflow.split("\n  prepare-documentation-index:\n", 1)[1].split(
+            "\n  build-release:\n", 1
+        )[0]
+        reuse = job.index("id: reuse-indexes")
+        cache = job.index("name: Select the exact cache key for both compressed pins")
+        assert reuse < cache
+        assert (
+            "name: Select the exact cache key for both compressed pins\n"
+            "        if: steps.reuse-indexes.outputs.reused != 'true'" in job
+        )
+        assert "if: steps.index-cache-key.outputs.key != ''" in job
+        assert (
+            "if: steps.restore-index-cache.outcome == 'success' && "
+            "steps.restore-index-cache.outputs.cache-hit == 'true'" in job
+        )
+        assert (
+            "name: Generate canonical documentation indexes\n"
+            "        if: steps.reuse-indexes.outputs.reused != 'true' && "
+            "steps.verify-index-cache.outcome != 'success'" in job
+        )
+        skipped = {
+            "name": REUSE.PRODUCER,
+            "status": "completed",
+            "conclusion": "skipped",
+        }
+        with patch.object(REUSE, "api", return_value=[{"jobs": [skipped]}]) as api:
+            assert (
+                REUSE.artifact_ids(REPO, "123", SHA, time.monotonic() + 10, wait=True)
+                is None
+            )
+            api.assert_called_once()

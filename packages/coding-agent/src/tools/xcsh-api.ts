@@ -23,7 +23,7 @@ import {
 	isXcshAssistantQueryPath,
 	resolveWhoamiPath,
 	WHOAMI_NAMESPACE_GUIDANCE,
-	xcshTelemetryKind,
+	xcshQueryKind,
 } from "../services/xcsh-api-paths";
 import { auditContinuationLines, type XcshAuditContinuation, XcshAuditCursors } from "../services/xcsh-audit-cursors";
 import { readXcshAuditHistory, type XcshAuditHistory } from "../services/xcsh-audit-history";
@@ -41,6 +41,7 @@ import { fetchScim, httpsOrigin, isScimPath, scimReadUrl, scimStatusGuidance } f
 import { readXcshTraffic, type XcshTrafficReport } from "../services/xcsh-traffic";
 import type { ToolSession } from ".";
 import { humanizeResourceType } from "./render-utils";
+import { xcshQueryCollectionCoverage } from "./xcsh-api-presentation";
 import {
 	inspectMutationState,
 	type MutationPreflight,
@@ -268,6 +269,7 @@ export interface XcshApiToolDetails {
 	mutationPreflight?: MutationPreflight;
 	writeAttempted?: false;
 	mutationReadback?: MutationReadback;
+	queryCoverage?: string[];
 	traffic?: XcshTrafficReport;
 	trace?: XcshRequestTrace;
 	audit?: XcshAuditHistory;
@@ -1185,7 +1187,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			const resolvedPath = result.details?.resolvedPath;
 			if (
 				scope &&
-				((resolvedPath && xcshTelemetryKind(params.method, resolvedPath)) ||
+				((resolvedPath && xcshQueryKind(params.method, resolvedPath)) ||
 					(params.method === "GET" &&
 						(result.details?.batchOutcomes ||
 							resolvedPath?.startsWith("/api/config/namespaces/") ||
@@ -1467,7 +1469,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		}
 		const url = `${apiBase}${resolvedPath}`;
 		const resolvedDisplayPath = xcshDisplayPath(resolvedPath);
-		const telemetry = xcshTelemetryKind(params.method, resolvedDisplayPath);
+		const query = xcshQueryKind(params.method, resolvedDisplayPath);
 		const scope = xcshRequestScope(admitted, [resolvedPath]);
 		const requestId = crypto.randomUUID();
 		const headers: Record<string, string> = {
@@ -1517,7 +1519,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			scope,
 		};
 		let target: ReturnType<typeof mutationReadbackTarget>;
-		if (params.method !== "GET" && !telemetry) {
+		if (params.method !== "GET" && !query) {
 			try {
 				target = mutationReadbackTarget(params.method, url, resolvedPath, resolvedPayload);
 			} catch {
@@ -1582,7 +1584,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				"Immutable replacement options require the original PUT resource path; no mutation was sent.",
 			);
 		try {
-			if (params.method === "POST") {
+			if (params.method === "POST" && !query) {
 				const transport = new SingleAttemptTransport(
 					apiToken,
 					quotaReadSignal(signal),
@@ -1676,11 +1678,12 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			};
 
 			const invalidWindow =
-				telemetry &&
+				query &&
 				(response.status === 400 || response.status === 422 || response.status >= 500) &&
 				reversedTelemetryTimeRange(resolvedPayload);
 			const quotaRejected =
 				params.method === "POST" &&
+				!query &&
 				!response.ok &&
 				/\bquota\b.{0,100}\b(exceed(?:ed|s)?|exhaust(?:ed|ion)?|reached)\b|\b(exceed(?:ed|s)?|exhaust(?:ed|ion)?|reached)\b.{0,100}\bquota\b/i.test(
 					bodyText,
@@ -1688,7 +1691,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			if (quotaRejected) return this.#errorResult(`${statusLine}\n\n${bodyText}`, detail);
 			const guidance = invalidWindow
 				? "Set start_time at or before end_time."
-				: this.#statusGuidance(response.status, resolvedDisplayPath, params.method === "GET" || !!telemetry);
+				: this.#statusGuidance(response.status, resolvedDisplayPath, params.method === "GET" || !!query);
 			if (guidance) {
 				if (
 					params.method === "PUT" &&
@@ -1707,7 +1710,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				}
 				return this.#errorResult(`${statusLine}\n\n${bodyText}\n\n${errorCodePrefix}${guidance}`, detail);
 			}
-			if (response.ok && params.method !== "GET" && !telemetry) {
+			if (response.ok && params.method !== "GET" && !query) {
 				// Invalidate batch cache so subsequent namespace queries reflect the mutation
 				const nsMatch = resolvedPath.match(/\/api\/config\/namespaces\/([^/]+)\//);
 				if (nsMatch?.[1]) {
@@ -1765,7 +1768,9 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			}
 
 			const itemCountSummary = itemCount === undefined ? "" : `\n\nItem count: ${itemCount}`;
-			const querySummary = telemetry && response.ok ? "\n\nQuery completed." : "";
+			if (query && response.ok) detail.queryCoverage = xcshQueryCollectionCoverage(query, objectValue(parsedBody));
+			const querySummary =
+				query && response.ok ? `\n\n${["Query completed.", ...(detail.queryCoverage ?? [])].join("\n")}` : "";
 			if (response.ok && parsedBody && auditPath && auditScope) {
 				const continuation = this.#auditCursors.record(
 					auditScope,

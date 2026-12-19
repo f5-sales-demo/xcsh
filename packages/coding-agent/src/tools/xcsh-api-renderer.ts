@@ -3,7 +3,7 @@ import { type Component, renderTable, Text, truncateToWidth } from "@f5-sales-de
 import { isContextId } from "@f5-sales-demo/pi-utils";
 import type { RenderResultOptions } from "../extensibility/custom-tools/types";
 import { getSymbolTheme, type Theme, type ThemeColor } from "../modes/theme/theme";
-import { xcshPathname, xcshTelemetryKind } from "../services/xcsh-api-paths";
+import { xcshPathname, xcshQueryKind } from "../services/xcsh-api-paths";
 import { auditContinuationLines } from "../services/xcsh-audit-cursors";
 import {
 	formatXcshRequestScope,
@@ -21,7 +21,7 @@ import {
 	configPreview,
 	displayApiText,
 	parseApiJson,
-	summarizeXcshTelemetry,
+	summarizeXcshQuery,
 } from "./xcsh-api-presentation";
 
 const TOOL_TITLE = "XC-API";
@@ -209,10 +209,10 @@ export const xcshApiToolRenderer = {
 			}
 		}
 		const path = xcshPathname(resolvedPath ?? args?.path ?? "…");
-		const telemetry = xcshTelemetryKind(method, path);
+		const query = xcshQueryKind(method, path);
 		const namespace = xcshPathNamespace(path);
 		let scope = details?.scope;
-		if (!details?.batchSize && (telemetry || !scope)) {
+		if (!details?.batchSize && (query || !scope)) {
 			if (namespace) scope = { ...scope, namespaces: [namespace], tenantWide: false };
 			else if (xcshPathIsTenantWide(path)) scope = { ...scope, namespaces: [], tenantWide: true };
 		}
@@ -412,8 +412,8 @@ export const xcshApiToolRenderer = {
 		};
 		const { value, raw, guidance } = resultContent(text);
 		const payload = details?.resolvedPayload ? parseApiJson(details.resolvedPayload) : args?.payload;
-		const request = expanded || telemetry ? apiRequestEvidence(details?.url ?? args?.path, payload) : [];
-		if (telemetry && !expanded) {
+		const request = expanded || query ? apiRequestEvidence(details?.url ?? args?.path, payload) : [];
+		if (query && !expanded) {
 			const filter = request.find(line => line.startsWith("filter: "));
 			if (filter) addSection("Filter", [filter.slice("filter: ".length)]);
 		}
@@ -472,13 +472,16 @@ export const xcshApiToolRenderer = {
 			const action = guidance?.replace(/^\[[A-Z_]+\]\s*/, "");
 			if (action && action !== cause) lines.push(`Try: ${displayApiText(action, 420)}`);
 			addSection("Result", lines);
-		} else if (telemetry) {
+		} else if (query) {
 			if (details?.auditContinuation)
 				addSection(
 					"Audit continuation",
 					auditContinuationLines(details.auditContinuation).map(line => displayApiText(line, 400)),
 				);
-			for (const section of summarizeXcshTelemetry(telemetry, fields ?? {}, expanded)) {
+			const querySections = details?.queryCoverage
+				? [{ label: "Coverage", lines: details.queryCoverage }]
+				: summarizeXcshQuery(query, fields ?? {}, expanded);
+			for (const section of querySections) {
 				addSection(section.label, section.lines, MAX_RESPONSE_LINES);
 			}
 			if (status >= 200 && status < 300) addSection("Result", [statusLine("Query completed")]);

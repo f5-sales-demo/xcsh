@@ -33,15 +33,7 @@ import type { ToolSession } from "./index";
 
 const schema = Type.Object(
 	{
-		operation: Type.Optional(
-			Type.Union(
-				signatureOperations.map(operation => Type.Literal(operation)),
-				{
-					description:
-						"Inspect a policy, assess coverage, look up the catalog, research public CVEs, or verify an observed event.",
-				},
-			),
-		),
+		operation: Type.Optional(Type.Union(signatureOperations.map(operation => Type.Literal(operation)))),
 		request: Type.Optional(
 			Type.Object(
 				{
@@ -49,7 +41,7 @@ const schema = Type.Object(
 					host: Type.Optional(Type.String({ pattern: "^[a-zA-Z0-9.-]+$", maxLength: 253 })),
 					method: Type.Optional(Type.String({ pattern: "^[A-Z]{3,12}$" })),
 				},
-				{ additionalProperties: false, description: "Request selectors for route and conditional exclusions." },
+				{ additionalProperties: false },
 			),
 		),
 		query: Type.Optional(
