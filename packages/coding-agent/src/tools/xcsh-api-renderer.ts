@@ -308,6 +308,49 @@ export const xcshApiToolRenderer = {
 			return resultComponent(header, sections, incomplete ? "warning" : "success", theme);
 		}
 
+		if (details?.audit) {
+			const { audit } = details;
+			const lines = [
+				...scopeLines,
+				`${audit.kind} ${audit.name}`,
+				`${audit.startTime} to ${audit.endTime}`,
+				`Scan: ${audit.scanned}/${audit.matching ?? "unknown"} namespace records · ${audit.coverage}`,
+				`Returned object changes: ${audit.changes.length}`,
+			];
+			const limit = expanded ? 25 : 6;
+			const sections: Section[] = [{ lines }];
+			for (const change of audit.changes.slice(0, limit)) {
+				sections.push({
+					label: [change.time ?? "Time unavailable", change.operation, change.actor ?? "Actor unavailable"].join(
+						" · ",
+					),
+					lines: [
+						...(change.status ? [`Recorded status: ${change.status}`] : []),
+						`Field diff: ${change.diff}`,
+						...change.fields.map(
+							field =>
+								`${field.field}: ${field.before ?? "Before unavailable"} → ${field.after ?? "After unavailable"}`,
+						),
+					],
+				});
+			}
+			if (audit.changes.length > limit) sections.push({ lines: [`… ${audit.changes.length - limit} more changes`] });
+			if (expanded) {
+				sections.push({
+					label: "Audit reads",
+					lines: audit.pages.map(
+						page =>
+							`POST ${page.path} · ${page.status || "No HTTP response"}${page.requestId ? ` · ${page.requestId}` : ""}`,
+					),
+				});
+			}
+			const header = renderStatusLine(
+				{ title: TOOL_TITLE, titleColor: "contentAccent", description: "Configuration changes" },
+				theme,
+			);
+			return resultComponent(header, sections, audit.coverage === "complete" ? "success" : "warning", theme);
+		}
+
 		if (details?.batchSize) {
 			const succeeded = details.batchSuccessCount ?? 0;
 			const state = options.isPartial
