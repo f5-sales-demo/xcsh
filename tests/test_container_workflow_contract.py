@@ -267,7 +267,7 @@ class ContainerWorkflowContractTests(unittest.TestCase):
         misbound = {
             **manifests[1],
             "annotations": {
-                **manifests[1]["annotations"],
+                "vnd.docker.reference.type": "attestation-manifest",
                 "vnd.docker.reference.digest": manifests[2]["digest"],
             },
         }
