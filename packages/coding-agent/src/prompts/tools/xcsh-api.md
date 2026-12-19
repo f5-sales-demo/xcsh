@@ -1,4 +1,4 @@
-Call the F5 Distributed Cloud API. Use catalog schemas for examples and the shell for explicit cURL execution. Example requests make no API calls.
+Execute F5 Distributed Cloud API calls. Use catalog/schema evidence for examples and the shell for explicitly requested cURL execution. Example-only requests must not trigger resource operations.
 
 Use the active saved context or selected environment. Pass path placeholders in `params`. The context fills an omitted namespace and expands payload variables such as `$XCSH_NAMESPACE`. Non-GET methods send a supplied payload.
 On a context switch, finish `xcsh_context` activation and verify the target and connection. Require it with `contextName`.
@@ -7,7 +7,7 @@ Identify the standard credential with `GET /api/web/custom/namespaces/system/who
 
 For "my WAF policies", GET `/api/config/namespaces/{namespace}/app_firewalls` with `creator: "connected-account"`. Use the corresponding collection for other "my" inventory. Default to the active namespace. Report matches, scope and coverage. If WhoAmI fails, relay its explanation and wait.
 
-Honor an explicit tenant creator. Use `expandDiscovery: false` and exact creator matches. Paginate and fetch missing creator metadata. Report access, pagination and attribution gaps.
+An explicit creator for this tenant takes precedence. Use `expandDiscovery: false` and exact creator matches. Follow documented pagination and fetch details for missing creator metadata. Report access, pagination and attribution gaps.
 
 Read schemas at `xcsh://api-catalog/?resource={resource_name}&compact=true`. Use documented `/api/…` paths.
 
@@ -35,7 +35,11 @@ Standard GETs retry once on 429/503. Mutations run once.
 For unfiltered inventory use `paths: ["*"]` and `params: {namespace: "*"}` across namespaces. For creator-filtered tenant inventory, list accessible namespaces, then query each relevant collection.
 Preserve confirmed-member counts and the labels `External-visible results` and `Unknown-scope results` for visibility only. Use `Resource summary:` for confirmed relationships.
 
-**Deleting resources** uses `xcsh_api` for requests to execute deletions. Use `method: "DELETE"` and the named endpoint, e.g. `/api/config/namespaces/{namespace}/http_loadbalancers/{name}`. Pass `namespace` and `name` in `params`. Omit `payload` for standard deletes.
+**Deleting resources** — For default execution requests, when asked to delete, remove, or destroy an F5 XC resource, you **MUST** call `xcsh_api`
+with `method: "DELETE"` and `path` set to the resource's API endpoint including the resource name, e.g. `DELETE
+/api/config/namespaces/{namespace}/http_loadbalancers/{name}`. Pass `namespace` and `name` via `params`. No `payload`
+is needed for standard deletes. Do NOT respond with explanatory text instead of making the DELETE call — execute the
+deletion directly.
 
 **HTTP load balancer with origin pool** — when asked to create an LB routing to a named pool, use this exact payload structure (POST to `http_loadbalancers`):
 
