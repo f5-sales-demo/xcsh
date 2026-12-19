@@ -17,10 +17,8 @@ from urllib.parse import urlsplit
 from ai_assistant_herdr import (
     FixtureHandler,
     FixtureServer,
-    context_profile_version,
     executable_version,
     herdr,
-    launch_case,
     pane_shows,
     screen,
     visible_text,
@@ -285,6 +283,35 @@ def check_case(
         raise AssertionError("named coverage did not resolve the expected application")
 
 
+def start_fixture(pane: str, executable: Path, root: Path, fixture: WafServer) -> None:
+    """Bind the disposable TUI to the loopback fixture and its own journal."""
+    environment = {
+        "PATH": os.environ["PATH"],
+        "TERM": "xterm-256color",
+        "PI_CODING_AGENT_DIR": str(root / "agent"),
+        **{
+            f"XDG_{kind.upper()}_HOME": str(root / kind)
+            for kind in ("config", "cache", "data", "state")
+        },
+        "NODE_EXTRA_CA_CERTS": str(fixture.trust),
+        "XCSH_API_URL": fixture.url,
+        "XCSH_API_TOKEN": "fixture-only",
+        "XCSH_NAMESPACE": NAMESPACE,
+    }
+    command = [
+        "env",
+        "-i",
+        *(f"{key}={value}" for key, value in environment.items()),
+        str(executable),
+        f"--session-dir={root / 'sessions'}",
+        "--no-extensions",
+        "--no-skills",
+        "--no-rules",
+        "--no-memories",
+    ]
+    herdr("pane", "run", pane, shlex.join(command))
+
+
 def main() -> int:
     """Run every WAF intent and custom policy combination against the selected artifact."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -294,7 +321,7 @@ def main() -> int:
     if os.environ.get("HERDR_ENV") != "1":
         parser.error("Run from a managed Herdr pane.")
     executable = args.executable.absolute()
-    version = executable_version(executable)
+    print(executable_version(executable), flush=True)
     cases = json.loads(MATRIX.read_text(encoding="utf-8"))
     with tempfile.TemporaryDirectory(prefix="xcsh-waf-herdr-") as directory:
         root = Path(directory)
@@ -327,15 +354,7 @@ def main() -> int:
                     20,
                     "fixture shell did not become ready",
                 )
-                case = {"name": "waf-fixture", "context": {"namespace": NAMESPACE}}
-                launch_case(
-                    pane,
-                    executable,
-                    root,
-                    fixture,
-                    case,
-                    context_profile_version(version),
-                )
+                start_fixture(pane, executable, root, fixture)
                 wait_for(
                     lambda: any(
                         pane_shows(pane, marker)
@@ -348,7 +367,7 @@ def main() -> int:
                     20,
                     "xcsh did not reach the editor",
                 )
-                case_root = root / case["name"]
+                case_root = root
                 for index, (prompt, expected) in enumerate(cases, 1):
                     if expected is None or (
                         args.prompt == "reported"
