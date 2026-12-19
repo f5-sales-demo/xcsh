@@ -180,12 +180,24 @@ describe("the tagging workflow is wired to the check (#2487)", () => {
 it("release Linux routing delegates only to the matching automatic tag run", async () => {
 	const source = await fs.readFile(path.resolve(import.meta.dir, "../../../../.github/workflows/ci.yml"), "utf8");
 	const workflow = Bun.YAML.parse(source) as {
-		jobs: Record<string, { if: string; needs: string[]; steps: { with: { script: string } }[] }>;
+		jobs: Record<
+			string,
+			{
+				if?: string;
+				needs: string[];
+				outputs?: Record<string, string>;
+				steps: { id?: string; if?: string; with: { script: string } }[];
+			}
+		>;
 	};
-	const route = workflow.jobs["release-linux-route"];
-	expect(route.if).toContain("github.ref == 'refs/heads/main'");
+	const toolchains = workflow.jobs.toolchains;
+	const route = toolchains.steps.find(step => step.id === "tag-run");
+	expect(toolchains.if).toBeUndefined();
+	expect(toolchains.outputs?.delegate).toContain("steps.tag-run.outputs.delegate");
+	expect(route?.if).toContain("github.ref == 'refs/heads/main'");
+	if (!route) throw new Error("The toolchain job must contain the release-only routing step");
 	for (const job of ["image-runtime", "prepare-documentation-index", "test-rust"]) {
-		expect(workflow.jobs[job].needs).toContain("release-linux-route");
+		expect(workflow.jobs[job].needs).toContain("toolchains");
 	}
 
 	const sha = "1".repeat(40);
@@ -202,7 +214,7 @@ it("release Linux routing delegates only to the matching automatic tag run", asy
 		conclusion: null as string | null,
 	};
 	const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
-	const check = new AsyncFunction("github", "context", "core", "Date", "setTimeout", route.steps[0].with.script);
+	const check = new AsyncFunction("github", "context", "core", "Date", "setTimeout", route.with.script);
 	const cases = [
 		{ name: "push run", runs: [matchingRun], expected: true },
 		{

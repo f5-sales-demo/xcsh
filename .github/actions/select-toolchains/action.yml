@@ -1,0 +1,50 @@
+name: Resolve one run's toolchains
+description: Resolve or reuse the immutable selection for this workflow run
+outputs:
+  identity:
+    description: Hash of the immutable toolchain selection
+    value: ${{ steps.selection.outputs.identity }}
+  bun:
+    description: Selected Bun release
+    value: ${{ steps.selection.outputs.bun }}
+  node:
+    description: Selected Node.js release
+    value: ${{ steps.selection.outputs.node }}
+  rust:
+    description: Selected Rust toolchain
+    value: ${{ steps.selection.outputs.rust }}
+  zig:
+    description: Selected Zig release
+    value: ${{ steps.selection.outputs.zig }}
+runs:
+  using: composite
+  steps:
+    - name: Reuse this run's selection on a retry
+      id: existing
+      continue-on-error: true
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: xcsh-toolchains
+        path: ${{ runner.temp }}/xcsh-toolchains
+    - name: Resolve the declared Bun and stable build tools once
+      id: selection
+      shell: bash
+      env:
+        RUN_ATTEMPT: ${{ github.run_attempt }}
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        selection_args=()
+        if [[ "$RUN_ATTEMPT" != 1 ]]; then
+          selection_args+=(--require-existing)
+        fi
+        python3 scripts/resolve_toolchains.py \
+          --output "$RUNNER_TEMP/xcsh-toolchains/toolchain-selection.json" \
+          --github-output "$GITHUB_OUTPUT" "${selection_args[@]}"
+    - name: Publish the immutable run selection
+      if: steps.existing.outcome != 'success'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: xcsh-toolchains
+        path: ${{ runner.temp }}/xcsh-toolchains/toolchain-selection.json
+        retention-days: 14
+        if-no-files-found: error

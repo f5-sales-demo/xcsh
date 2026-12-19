@@ -82,7 +82,7 @@ describe("release binary build", () => {
 		const workflow = await readFile(path.join(root, ".github/workflows/ci.yml"), "utf8");
 		const job = (name: string) => workflow.split(`\n  ${name}:\n`)[1]!.split(/\n {2}[a-z][a-z0-9_-]*:/)[0]!;
 		const producer = job("prepare-documentation-index");
-		expect(producer).toContain("needs: [toolchains, release-linux-route]");
+		expect(producer).toContain("needs: [toolchains]");
 		expect(producer).toContain("ci-bun-install.sh");
 		expect(producer).toContain("Materialize verified indexes for upload");
 		for (const name of [

@@ -59,25 +59,23 @@ concurrency:
 
 jobs:
   toolchains:
-    name: Select stable build tools
-    uses: $/.github/workflows/resolve-toolchains.yml
-    permissions:
-      contents: read
-
-  release-linux-route:
-    name: Find the exact tag CI run for shared Linux gates
-    if: >-
-      github.repository == 'f5-sales-demo/xcsh' && github.event_name == 'push' &&
-      github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'chore: bump version to v')
+    name: Select stable build tools / Resolve selected releases
     runs-on: xcsh-socketless
-    timeout-minutes: 5
     permissions:
       actions: read # Find the matching CI workflow run for the tag.
-      contents: read # Read the exact package version and verify the tag ref.
+      contents: read # Resolve the toolchains and check the tag at the exact source commit.
     outputs:
       delegate: ${{ steps.tag-run.outputs.delegate }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve the immutable run selection
+        uses: $/.github/actions/select-toolchains
       - name: Wait for the matching automatic tag push
+        if: >-
+          github.repository == 'f5-sales-demo/xcsh' && github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'chore: bump version to v')
         id: tag-run
         continue-on-error: true
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -202,7 +200,7 @@ jobs:
                     github.event.pull_request.head.repo.full_name == github.repository)) &&
                   'macos-26-intel' || '' }}
           - os: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'xcode-27' || '' }}
-          - os: ${{ needs.release-linux-route.outputs.delegate == 'true' && 'ubuntu-24.04' || '' }}
+          - os: ${{ needs.toolchains.outputs.delegate == 'true' && 'ubuntu-24.04' || '' }}
           - os: ${{ needs.image-runtime-paths.outputs.docs_only == 'true' && 'xcode-27' || '' }}
     runs-on: >-
       ${{ github.repository == 'f5-sales-demo/xcsh' &&
@@ -218,7 +216,7 @@ jobs:
            (github.event_name == 'pull_request' &&
             github.event.pull_request.head.repo.full_name == github.repository)) &&
           'xcsh-imac-arm64' || matrix.os }}
-    needs: [toolchains, image-runtime-paths, release-linux-route]
+    needs: [toolchains, image-runtime-paths]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -480,12 +478,11 @@ jobs:
   test-rust:
     name: Rust tests
     if: >-
-      ${{ !cancelled() && needs.toolchains.result == 'success' &&
-          needs.release-linux-route.outputs.delegate != 'true' &&
-          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+      needs.toolchains.outputs.delegate != 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: xcsh-compute
     timeout-minutes: 30
-    needs: [toolchains, release-linux-route]
+    needs: [toolchains]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -762,10 +759,9 @@ jobs:
   prepare-documentation-index:
     name: Prepare canonical documentation index
     if: >-
-      ${{ !cancelled() && needs.toolchains.result == 'success' &&
-          needs.release-linux-route.outputs.delegate != 'true' &&
-          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    needs: [toolchains, release-linux-route]
+      needs.toolchains.outputs.delegate != 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    needs: [toolchains]
     runs-on: xcsh-compute
     timeout-minutes: 15
     steps:
