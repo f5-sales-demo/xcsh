@@ -91,7 +91,7 @@ describe("release binary build", () => {
 			"native-linux-x64-modern",
 			"test-typescript-independent",
 			"test-typescript-native",
-			"install_methods",
+			"install-binary-tarball",
 			"auto-release",
 		]) {
 			const consumer = job(name);
