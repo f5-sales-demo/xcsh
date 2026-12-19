@@ -1,9 +1,13 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { link, mkdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, readdir, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { createGunzip } from "node:zlib";
+
+interface DocumentationCacheOptions {
+ runnerOwned?: boolean;
+}
 
 export interface DocumentationAssetPin {
  sha256: string;
@@ -52,17 +56,19 @@ export async function ensureDocumentationAsset(
  pin: DocumentationAssetPin,
  cacheRoot: string,
  generate: () => Promise<void>,
-): Promise<void> {
+ options: DocumentationCacheOptions = {},
+): Promise<"existing" | "cached" | "generated"> {
  validatePin(pin);
- if (await exists(target)) { await verifyAsset(target, pin); return; }
+ if (await exists(target)) { await verifyAsset(target, pin); return "existing"; }
  const cached = path.join(cacheRoot, `${pin.gzipSha256}.gz`);
  if (await exists(cached)) {
   await verifyAsset(cached, pin);
   await mkdir(path.dirname(target), { recursive: true });
-  try { await symlink(cached, target); }
+  const attach = options.runnerOwned ? link : symlink;
+  try { await attach(cached, target); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
   await verifyAsset(target, pin);
-  return;
+  return "cached";
  }
  await generate();
  await verifyAsset(target, pin);
@@ -80,16 +86,20 @@ export async function ensureDocumentationAsset(
    await writeFile(`${cached}.retention.json`, JSON.stringify({
     owner: "xcsh-source-documentation",
     purpose: "Verified shared compressed corpus for source development",
-    releaseCondition: "Remove after no source or build references this digest and all readers have closed",
+    releaseCondition: options.runnerOwned
+     ? "Release the cache link when a successful native bootstrap selects a different digest"
+     : "Remove after no source or build references this digest and all readers have closed",
     sha256: pin.gzipSha256,
    }), { flag: "wx", mode: 0o600 });
   } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
  }
+ return "generated";
 }
 
 export async function prepareDevelopmentDocumentation(
  root = path.resolve(import.meta.dir, ".."),
  cache = path.join(homedir(), ".cache/xcsh/documentation-embedded"),
+ options: DocumentationCacheOptions = {},
 ): Promise<void> {
  const generated = path.join(root, "packages/coding-agent/src/internal-urls");
  const generate = async (command: string, useExisting = false): Promise<void> => {
@@ -119,12 +129,29 @@ export async function prepareDevelopmentDocumentation(
     gzipSha256: terraform.index.gzip_sha256, gzipSizeBytes: terraform.index.gzip_size_bytes } },
  ];
  for (const spec of specs) {
-  await ensureDocumentationAsset(path.join(generated, ".documentation-generated", spec.name), spec.pin, cache, () => generate(spec.command));
+  const started = performance.now();
+  const state = await ensureDocumentationAsset(
+   path.join(generated, ".documentation-generated", spec.name), spec.pin, cache, () => generate(spec.command), options,
+  );
+  if (options.runnerOwned) {
+   console.log(`Verified ${spec.name} (${state}, ${spec.pin.gzipSizeBytes} bytes, ${Math.round(performance.now() - started)} ms)`);
+  }
  }
  const terraformDeclaration = await readFile(path.join(generated, "terraform-documentation-assets.generated.ts"), "utf8");
  if (/export const EMBEDDED_TERRAFORM_DOCUMENTATION:\s*TerraformEmbeddedAssets \| null = null;/.test(terraformDeclaration)) {
   await generate("generate-terraform-documentation-index", true);
  }
+ if (options.runnerOwned && await exists(cache)) {
+  const active = new Set(specs.map(spec => spec.pin.gzipSha256));
+  // Workspace hard links retain admitted bytes independently of cache retention.
+  for (const entry of await readdir(cache, { withFileTypes: true })) {
+   const digest = /^([a-f0-9]{64})\.gz(?:\.retention\.json)?$/.exec(entry.name)?.[1];
+   if (entry.isFile() && digest && !active.has(digest)) await unlink(path.join(cache, entry.name));
+  }
+ }
 }
 
-if (import.meta.main) await prepareDevelopmentDocumentation();
+if (import.meta.main) {
+ const runnerCache = process.env.XCSH_RUNNER_DOCUMENTATION_CACHE;
+ await prepareDevelopmentDocumentation(undefined, runnerCache, { runnerOwned: Boolean(runnerCache) });
+}

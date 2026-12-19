@@ -61,3 +61,19 @@ test("macOS release signing uses the protected iMac qualification route", async 
 	expect(native).toContain("Verify native Apple runner architecture");
 	expect(native).toContain("arm64:arm64|x64:x86_64");
 });
+
+test("macOS signing restores source-bound documentation before bootstrap", async () => {
+	const file = path.resolve(path.dirname(CI_WORKFLOW), "macos-release-signing.yml");
+	const source = await Bun.file(file).text();
+	const identity = source.indexOf("name: Verify source and canonical artifact identity");
+	const general = source.indexOf("name: Download canonical documentation index");
+	const terraform = source.indexOf("name: Download canonical Terraform documentation index");
+	const bootstrap = source.indexOf("name: Install dependencies");
+	expect(identity).toBeGreaterThanOrEqual(0);
+	expect(general).toBeGreaterThan(identity);
+	expect(terraform).toBeGreaterThan(general);
+	expect(bootstrap).toBeGreaterThan(terraform);
+	const downloads = source.slice(general, source.indexOf("\n      - name:", terraform));
+	expect(downloads.match(/run-id: \$\{\{ inputs\.macos_recovery_run_id \|\| github\.run_id \}\}/g)).toHaveLength(2);
+	expect(downloads.match(/-\$\{\{ env\.SOURCE_SHA \}\}/g)).toHaveLength(2);
+});

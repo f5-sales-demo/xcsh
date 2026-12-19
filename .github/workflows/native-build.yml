@@ -95,6 +95,20 @@ jobs:
             ~/.cargo/git/db/
             target/
           key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Select persistent native documentation cache
+        if: runner.environment == 'self-hosted' && runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          work_root=$(cd -- "$(dirname -- "$RUNNER_TEMP")" && pwd -P)
+          if [ "$(stat -f %d "$work_root")" != "$(stat -f %d "$GITHUB_WORKSPACE")" ]; then
+            echo "::warning::Runner work root and checkout are on different volumes"
+            exit 0
+          fi
+          cache="$work_root/.xcsh-native-documentation-v1"
+          test ! -L "$cache"
+          mkdir -m 700 -p -- "$cache"
+          printf 'XCSH_RUNNER_DOCUMENTATION_CACHE=%s\n' "$cache" >> "$GITHUB_ENV"
       - run: bash scripts/ci-bun-install.sh
         env:
           GITHUB_TOKEN: ${{ github.token }}
