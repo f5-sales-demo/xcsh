@@ -53,6 +53,7 @@ export interface CoverageRow {
 	evidence: string[];
 	policyReasons?: string[];
 	verifiedSites?: string[];
+	reportedSitesVerified?: boolean;
 	routes?: RoutePosture[];
 }
 export interface CoverageReport {
@@ -325,6 +326,26 @@ function refPath(raw: unknown, kind: string, ns: string): string {
 	return configPath(typeof ref.namespace === "string" && ref.namespace ? ref.namespace : ns, kind, ref.name);
 }
 
+export async function verifyDeployedCatalog(site: string, version: string, read: ReadApi): Promise<boolean> {
+	const status = object(await read(`${configPath("system", "sites", site)}?response_format=GET_RSP_FORMAT_STATUS`));
+	const reports = array(status.status)
+		.map(object)
+		.filter(row => row.waf_signatures_status != null);
+	return (
+		!status.next_page_token &&
+		!array(status.errors).length &&
+		reports.length > 0 &&
+		reports.every(row => {
+			const report = object(row.waf_signatures_status);
+			return (
+				!object(row.metadata).vtrp_stale &&
+				report.deployment_state === "SUCCESS" &&
+				report.deployed_version === version
+			);
+		})
+	);
+}
+
 async function readDeployment(
 	ns: string,
 	app: Application,
@@ -332,37 +353,40 @@ async function readDeployment(
 	get: GetObject,
 	verifiedSites: string[],
 	evidence: string[],
-): Promise<void> {
+): Promise<boolean> {
+	let status: JsonObject;
 	try {
-		const status = await get(`${configPath(ns, app.kind, app.name)}?response_format=GET_RSP_FORMAT_STATUS`);
-		const sites = new Map<string, boolean>();
-		for (const raw of array(status.status)) {
-			const entry = object(raw),
-				cdn = object(entry.cdn_site_status);
-			if (object(entry.metadata).vtrp_stale || typeof cdn.site !== "string") continue;
-			sites.set(
-				cdn.site,
-				sites.get(cdn.site) !== false && cdn.status === "DEPLOYMENT_STATUS_DEPLOYED" && !cdn.error,
-			);
-		}
-		for (const [site, deployed] of sites) {
-			if (!deployed) continue;
-			const siteStatus = await get(`${configPath("system", "sites", site)}?response_format=GET_RSP_FORMAT_STATUS`);
-			const reports = array(siteStatus.status)
-				.map(object)
-				.filter(r => !object(r.metadata).vtrp_stale && r.waf_signatures_status)
-				.map(r => object(r.waf_signatures_status));
-			if (
-				reports.length &&
-				reports.every(r => r.deployment_state === "SUCCESS" && r.deployed_version === catalogVersion)
-			) {
-				verifiedSites.push(site);
-				evidence.push(`Verified signature catalog ${catalogVersion} deployed at application site ${site}`);
-			} else evidence.push(`Signature deployment unverified at ${site}`);
-		}
+		status = await get(`${configPath(ns, app.kind, app.name)}?response_format=GET_RSP_FORMAT_STATUS`);
 	} catch (error) {
 		evidence.push(`Deployment status unavailable: ${failure(error)}`);
+		return false;
 	}
+	const sites = new Map<string, boolean>();
+	let complete = Array.isArray(status.status) && !status.next_page_token && !array(status.errors).length;
+	for (const raw of array(status.status)) {
+		const entry = object(raw);
+		if (entry.cdn_site_status == null) continue;
+		const cdn = object(entry.cdn_site_status);
+		if (typeof cdn.site !== "string" || !cdn.site) {
+			complete = false;
+			continue;
+		}
+		const deployed = !object(entry.metadata).vtrp_stale && cdn.status === "DEPLOYMENT_STATUS_DEPLOYED" && !cdn.error;
+		sites.set(cdn.site, sites.get(cdn.site) !== false && deployed);
+	}
+	for (const [site, deployed] of sites) {
+		try {
+			if (deployed && (await verifyDeployedCatalog(site, catalogVersion, get))) {
+				verifiedSites.push(site);
+				evidence.push(`Verified signature catalog ${catalogVersion} deployed at application site ${site}`);
+				continue;
+			}
+		} catch (error) {
+			evidence.push(`Deployment status unavailable at ${site}: ${failure(error)}`);
+		}
+		evidence.push(`Signature deployment unverified at ${site}`);
+	}
+	return complete && sites.size > 0 && verifiedSites.length === sites.size;
 }
 
 function activeSignatureIds(response: JsonObject): Set<string> {
@@ -392,12 +416,15 @@ async function readStaging(ns: string, app: Application, get: GetObject, legacy?
 					const stage = await get(path, { namespace: ns, vh_name: host });
 					if (!Array.isArray(stage.staged_signatures) || stage.next_page_token)
 						throw Error("Incomplete staged signatures response");
+					const states = new Map<string, string>();
 					ids = new Set<string>();
 					for (const entry of stage.staged_signatures.map(object)) {
 						const id = String(entry.id ?? "");
 						const state = String(entry.state ?? "").toLowerCase();
 						if (!/^\d+$/.test(id) || !["staged", "enforced"].includes(state))
 							throw Error("Unrecognized staged signature ID or state");
+						if (states.has(id) && states.get(id) !== state) throw Error("Contradictory staged signature states");
+						states.set(id, state);
 						if (state === "staged") ids.add(id);
 					}
 				}
@@ -407,6 +434,22 @@ async function readStaging(ns: string, app: Application, get: GetObject, legacy?
 			}
 		}),
 	);
+}
+
+function stagingAssessment(
+	id: string,
+	results: Awaited<ReturnType<typeof readStaging>>,
+	completeInventory: boolean,
+): Assessment | undefined {
+	const staged = results.filter(entry => entry.ids.has(id));
+	const complete = completeInventory && results.length > 0 && !results.some(entry => entry.error);
+	if (staged.length) {
+		return {
+			status: !complete ? UNKNOWN : staged.length === results.length ? MONITOR : MIXED,
+			reason: `staged on ${staged.map(entry => entry.host).join(", ")}${complete ? "" : "; other staging evidence unavailable"}`,
+		};
+	}
+	if (!complete) return { status: UNKNOWN, reason: "staging evidence unavailable" };
 }
 
 async function serviceExclusions(
@@ -553,7 +596,12 @@ export async function prepareApplicationAssessment(
 				if (item.namespace && item.namespace !== ns) continue;
 				if (kind === "virtual_hosts" && ["http_loadbalancer", "cdn_loadbalancer"].includes(String(owner.kind))) {
 					const parent = applications.get(`${String(owner.kind)}s/${owner.name}`);
-					if (parent && (!owner.namespace || owner.namespace === ns)) parent.hosts.push(item.name);
+					if (
+						parent &&
+						(!owner.namespace || owner.namespace === ns) &&
+						(!parent.item.uid || parent.item.uid === owner.uid)
+					)
+						parent.hosts.push(item.name);
 					else if (collections.includes(`${String(owner.kind)}s`) && (!owner.namespace || owner.namespace === ns))
 						warnings.push(`Parent application missing for ${item.name}`);
 					continue;
@@ -606,6 +654,7 @@ export async function prepareApplicationAssessment(
 			const statuses: string[] = [];
 			const reasons = new Set<string>();
 			const routes: RoutePosture[] = [];
+			let deploymentVerified = false;
 			const record = (where: string, outcome: Assessment, diagnostic?: string) => {
 				statuses.push(outcome.status);
 				reasons.add(outcome.reason);
@@ -621,7 +670,7 @@ export async function prepareApplicationAssessment(
 				)
 					return;
 				if (signatures.length && catalogVersion && app.kind !== "virtual_hosts")
-					await readDeployment(ns, app, catalogVersion, get, verifiedSites, evidence);
+					deploymentVerified = await readDeployment(ns, app, catalogVersion, get, verifiedSites, evidence);
 				let staging: ReturnType<typeof readStaging> | undefined;
 				if (signatures.length && read.legacyWafEvidence) staging = readStaging(ns, app, get, true);
 				let serviceRules: Promise<unknown[]> | undefined;
@@ -702,20 +751,12 @@ export async function prepareApplicationAssessment(
 							}
 							if (result.status === BLOCK && !settings.stagingDisabled) {
 								staging ??= readStaging(ns, app, get, read.legacyWafEvidence);
-								const stageResults = await staging;
-								const staged = stageResults.filter(r => r.ids.has(signature.id));
-								if (staged.length)
-									result = {
-										status:
-											staged.length === stageResults.length
-												? MONITOR
-												: stageResults.some(entry => entry.error)
-													? UNKNOWN
-													: MIXED,
-										reason: `staged on ${staged.map(r => r.host).join(", ")}${stageResults.some(entry => entry.error) ? "; other staging evidence unavailable" : ""}`,
-									};
-								else if (!stageResults.length || stageResults.some(r => r.error))
-									result = { status: UNKNOWN, reason: "staging evidence unavailable" };
+								result =
+									stagingAssessment(
+										signature.id,
+										await staging,
+										app.kind === "virtual_hosts" || !incomplete.has("virtual_hosts"),
+									) ?? result;
 							}
 							if (result.status === BLOCK && settings.suppression !== "Disabled")
 								result = {
@@ -723,7 +764,7 @@ export async function prepareApplicationAssessment(
 									reason: "blocking selected; automatic tuning or suppression exceptions unverified",
 								};
 							const deploymentGap =
-								result.status === BLOCK && !verifiedSites.length
+								result.status === BLOCK && !deploymentVerified
 									? "Serving-site signature deployment unverified"
 									: undefined;
 							posture.signatures.push({
@@ -849,6 +890,7 @@ export async function prepareApplicationAssessment(
 				evidence,
 				policyReasons: [...reasons],
 				verifiedSites,
+				...(deploymentVerified && { reportedSitesVerified: true }),
 				routes,
 			};
 		};

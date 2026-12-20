@@ -1,0 +1,325 @@
+{
+  "prompt": "Would the HTTP load balancer webapp-api-protection block 200000001?",
+  "application": "webapp-api-protection",
+  "signature": "200000001",
+  "namespace": "example-lab",
+  "base": {
+    "/api/waf/attack-signatures": {
+      "version": "fixture-v2",
+      "attack_signatures": [
+        {
+          "id": "200000001",
+          "name": "Fixture signature",
+          "accuracy": "High"
+        }
+      ]
+    },
+    "/api/config/namespaces/example-lab/http_loadbalancers": {
+      "items": [
+        {
+          "name": "webapp-api-protection",
+          "namespace": "example-lab",
+          "uid": "listener-2"
+        }
+      ]
+    },
+    "/api/config/namespaces/example-lab/cdn_loadbalancers": {
+      "items": []
+    },
+    "/api/config/namespaces/example-lab/virtual_hosts": {
+      "items": [
+        {
+          "name": "fixture-host",
+          "namespace": "example-lab",
+          "owner_view": {
+            "name": "webapp-api-protection",
+            "namespace": "example-lab",
+            "uid": "listener-2",
+            "kind": "http_loadbalancer"
+          }
+        }
+      ]
+    },
+    "/api/config/namespaces/example-lab/http_loadbalancers/webapp-api-protection": {
+      "metadata": {
+        "name": "webapp-api-protection",
+        "namespace": "example-lab",
+        "uid": "listener-2"
+      },
+      "spec": {
+        "app_firewall": {
+          "name": "fixture-policy"
+        }
+      }
+    },
+    "/api/config/namespaces/example-lab/app_firewalls/fixture-policy": {
+      "spec": {
+        "blocking": {},
+        "detection_settings": {
+          "disable_suppression": {},
+          "stage_new_signatures": {}
+        }
+      }
+    },
+    "/api/config/namespaces/example-lab/http_loadbalancers/webapp-api-protection?response_format=GET_RSP_FORMAT_STATUS": {
+      "status": [
+        {
+          "cdn_site_status": {
+            "site": "edge-a",
+            "status": "DEPLOYMENT_STATUS_DEPLOYED"
+          },
+          "metadata": {
+            "vtrp_stale": false
+          }
+        },
+        {
+          "cdn_site_status": {
+            "site": "edge-b",
+            "status": "DEPLOYMENT_STATUS_DEPLOYED"
+          },
+          "metadata": {
+            "vtrp_stale": false
+          }
+        }
+      ]
+    },
+    "/api/config/namespaces/system/sites/edge-a?response_format=GET_RSP_FORMAT_STATUS": {
+      "status": [
+        {
+          "waf_signatures_status": {
+            "deployment_state": "SUCCESS",
+            "deployed_version": "fixture-v2"
+          }
+        }
+      ]
+    },
+    "/api/config/namespaces/system/sites/edge-b?response_format=GET_RSP_FORMAT_STATUS": {
+      "status": [
+        {
+          "waf_signatures_status": {
+            "deployment_state": "SUCCESS",
+            "deployed_version": "fixture-v2"
+          }
+        }
+      ]
+    },
+    "/api/config/namespaces/example-lab/virtual_hosts/fixture-host/active_staged_signatures": {
+      "release_signatures": []
+    }
+  },
+  "cases": [
+    {
+      "id": "complete-evidence",
+      "responses": {},
+      "expected": {
+        "configuredAction": "SIG_BLOCK",
+        "status": "Configured to block",
+        "effectiveStatus": "Configured to block",
+        "verifiedSites": [
+          "edge-a",
+          "edge-b"
+        ],
+        "reason": null,
+        "forbiddenReads": []
+      }
+    },
+    {
+      "id": "different-site-catalog",
+      "responses": {
+        "/api/config/namespaces/system/sites/edge-b?response_format=GET_RSP_FORMAT_STATUS": {
+          "status": [
+            {
+              "waf_signatures_status": {
+                "deployment_state": "SUCCESS",
+                "deployed_version": "fixture-v1"
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "configuredAction": "SIG_BLOCK",
+        "status": "Configured to block",
+        "effectiveStatus": "Unknown",
+        "verifiedSites": [
+          "edge-a"
+        ],
+        "reason": "Serving-site signature deployment unverified",
+        "forbiddenReads": []
+      }
+    },
+    {
+      "id": "stale-site-row",
+      "responses": {
+        "/api/config/namespaces/example-lab/http_loadbalancers/webapp-api-protection?response_format=GET_RSP_FORMAT_STATUS": {
+          "status": [
+            {
+              "cdn_site_status": {
+                "site": "edge-a",
+                "status": "DEPLOYMENT_STATUS_DEPLOYED"
+              },
+              "metadata": {
+                "vtrp_stale": false
+              }
+            },
+            {
+              "cdn_site_status": {
+                "site": "edge-b",
+                "status": "DEPLOYMENT_STATUS_DEPLOYED"
+              },
+              "metadata": {
+                "vtrp_stale": true
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "configuredAction": "SIG_BLOCK",
+        "status": "Configured to block",
+        "effectiveStatus": "Unknown",
+        "verifiedSites": [
+          "edge-a"
+        ],
+        "reason": "Serving-site signature deployment unverified",
+        "forbiddenReads": [
+          "/api/config/namespaces/system/sites/edge-b?response_format=GET_RSP_FORMAT_STATUS"
+        ]
+      }
+    },
+    {
+      "id": "denied-first-site",
+      "responses": {
+        "/api/config/namespaces/system/sites/edge-a?response_format=GET_RSP_FORMAT_STATUS": null
+      },
+      "expected": {
+        "configuredAction": "SIG_BLOCK",
+        "status": "Configured to block",
+        "effectiveStatus": "Unknown",
+        "verifiedSites": [
+          "edge-b"
+        ],
+        "reason": "Serving-site signature deployment unverified",
+        "forbiddenReads": []
+      }
+    },
+    {
+      "id": "partial-host-inventory",
+      "responses": {
+        "/api/config/namespaces/example-lab/virtual_hosts": {
+          "items": [
+            {
+              "name": "fixture-host",
+              "namespace": "example-lab",
+              "owner_view": {
+                "name": "webapp-api-protection",
+                "namespace": "example-lab",
+                "uid": "listener-2",
+                "kind": "http_loadbalancer"
+              }
+            }
+          ],
+          "next_page_token": "fixture-next"
+        }
+      },
+      "expected": {
+        "configuredAction": "SIG_BLOCK",
+        "status": "Unknown",
+        "effectiveStatus": "Unknown",
+        "verifiedSites": [
+          "edge-a",
+          "edge-b"
+        ],
+        "reason": "staging evidence unavailable",
+        "forbiddenReads": []
+      }
+    },
+    {
+      "id": "recreated-listener-host",
+      "responses": {
+        "/api/config/namespaces/example-lab/virtual_hosts": {
+          "items": [
+            {
+              "name": "fixture-host",
+              "namespace": "example-lab",
+              "owner_view": {
+                "name": "webapp-api-protection",
+                "namespace": "example-lab",
+                "uid": "listener-1",
+                "kind": "http_loadbalancer"
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "configuredAction": "SIG_BLOCK",
+        "status": "Unknown",
+        "effectiveStatus": "Unknown",
+        "verifiedSites": [
+          "edge-a",
+          "edge-b"
+        ],
+        "reason": "staging evidence unavailable",
+        "forbiddenReads": [
+          "/api/config/namespaces/example-lab/virtual_hosts/fixture-host/active_staged_signatures",
+          "/api/ml/data/namespaces/example-lab/virtual_hosts/fixture-host/staged_signatures"
+        ]
+      }
+    },
+    {
+      "id": "documented-staging-read",
+      "responses": {
+        "/api/config/namespaces/example-lab/virtual_hosts/fixture-host/active_staged_signatures": null,
+        "/api/ml/data/namespaces/example-lab/virtual_hosts/fixture-host/staged_signatures": {
+          "staged_signatures": [
+            {
+              "id": "200000001",
+              "state": "Staged"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "configuredAction": "SIG_BLOCK",
+        "status": "Monitoring or staged",
+        "effectiveStatus": "Monitoring or staged",
+        "verifiedSites": [
+          "edge-a",
+          "edge-b"
+        ],
+        "reason": "staged on fixture-host",
+        "forbiddenReads": []
+      }
+    },
+    {
+      "id": "contradictory-stage",
+      "responses": {
+        "/api/config/namespaces/example-lab/virtual_hosts/fixture-host/active_staged_signatures": null,
+        "/api/ml/data/namespaces/example-lab/virtual_hosts/fixture-host/staged_signatures": {
+          "staged_signatures": [
+            {
+              "id": "200000001",
+              "state": "Staged"
+            },
+            {
+              "id": "200000001",
+              "state": "Enforced"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "configuredAction": "SIG_BLOCK",
+        "status": "Unknown",
+        "effectiveStatus": "Unknown",
+        "verifiedSites": [
+          "edge-a",
+          "edge-b"
+        ],
+        "reason": "staging evidence unavailable",
+        "forbiddenReads": []
+      }
+    }
+  ]
+}

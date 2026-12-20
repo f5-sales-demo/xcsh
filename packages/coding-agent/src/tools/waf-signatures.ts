@@ -3,9 +3,21 @@ import type { AgentTool, AgentToolResult, PluginView } from "@f5-sales-demo/pi-a
 import { SingleAttemptTransport } from "@f5-sales-demo/xcsh-f5-core";
 import { type Static, Type } from "@sinclair/typebox";
 import { captureContextExecution } from "../services/context-execution";
-import { assessApplications, type CoverageReport, configuredAction, policySettings } from "../services/waf-coverage";
+import {
+	assessApplications,
+	type CoverageReport,
+	configuredAction,
+	policySettings,
+	verifyDeployedCatalog,
+} from "../services/waf-coverage";
 import { cveCriteria, readKev, readNvd } from "../services/waf-cve-criteria";
-import { lookupWafEvidence, type WafEvidence } from "../services/waf-evidence";
+import { lookupWafEvidence, type WafEvidence, wafEventRequest } from "../services/waf-evidence";
+import {
+	type ProtectionTarget,
+	qualificationFailed,
+	qualifyWafProtection,
+	type WafQualification,
+} from "../services/waf-qualification";
 import { readF5Advisory, researchSignatures, searchCveKeywords } from "../services/waf-research";
 import {
 	addResearchCoverage,
@@ -123,6 +135,7 @@ export interface SignatureReport {
 	criteria?: string[];
 	lookup?: PreviousLookup;
 	evidence?: WafEvidence;
+	qualification?: WafQualification;
 	defaultPolicy?: boolean;
 	submission?: { id: string; request: SignatureRequest };
 }
@@ -325,7 +338,16 @@ function coverageSections(
 	if (selected && !report.rows.length && !report.warnings.some(warning => warning.startsWith("Application ")))
 		warnings.add("Application not found in the visible inventory.");
 
-	for (const { name, kind, status, evidence, policyReasons, verifiedSites, routes } of report.rows) {
+	for (const {
+		name,
+		kind,
+		status,
+		evidence,
+		policyReasons,
+		verifiedSites,
+		reportedSitesVerified,
+		routes,
+	} of report.rows) {
 		const label = `${name} · ${kind}`;
 		const reasons = new Set(
 			policyReasons ?? evidence.map(policyReasonFromTrace).filter(reason => reason !== undefined),
@@ -345,11 +367,13 @@ function coverageSections(
 					traces.push(line);
 			}
 		}
-		const deployment = unverified.size
-			? `Unverified at ${[...unverified].join(", ")}`
-			: sites.size
-				? "Unverified at other sites"
-				: "Unverified";
+		const deployment = reportedSitesVerified
+			? "Verified at all reported sites"
+			: unverified.size
+				? `Unverified at ${[...unverified].join(", ")}`
+				: sites.size
+					? "Unverified at other sites"
+					: "Unverified";
 		sections.push(
 			fields(
 				{
@@ -433,9 +457,11 @@ function cvesBySignature(candidates: CandidateReport[]): ReadonlyMap<string, str
 function scopeFindings(report: ScopedCoverage, cves?: ReadonlyMap<string, string[]>): string[] {
 	return report.rows.flatMap(row => [
 		`${row.kind}/${row.name} · ${row.status}`,
-		row.verifiedSites?.length
-			? `Serving-site deployment verified at ${row.verifiedSites.join(", ")}. Other sites unverified.`
-			: "Serving-site deployment unverified.",
+		row.reportedSitesVerified
+			? `Serving-site deployment verified at all reported sites: ${row.verifiedSites?.join(", ")}.`
+			: row.verifiedSites?.length
+				? `Serving-site deployment verified at ${row.verifiedSites.join(", ")}. Other sites unverified.`
+				: "Serving-site deployment unverified.",
 		...(row.policyReasons ?? []),
 		...(row.routes ?? []).flatMap(route => [
 			`${route.route} · ${Object.entries(routeFields(route))
@@ -527,10 +553,23 @@ export function hasSingleSignatureTable(details: unknown): boolean {
 	);
 }
 
+function qualificationFields(result: WafQualification): Record<string, string> {
+	return {
+		Verdict: result.verdict === "failed" ? "Qualification failed" : result.verdict === "yes" ? "Yes" : "No",
+		Finding: result.reason,
+		...(result.scope && { Scope: result.scope }),
+		...(result.configuration?.length && { Configuration: result.configuration.join(" · ") }),
+		...(result.traffic && { "Live traffic evidence": result.traffic }),
+		...(result.remediation?.length && { Remediation: result.remediation.join(" ") }),
+	};
+}
+
 export function signatureView(report: SignatureReport, expanded: boolean, application?: string): PluginView {
 	if (report.evidence) return evidenceView(report.evidence, expanded);
 	if (hasSingleSignatureTable(report)) return singleSignatureTable(report);
 	const sections: Section[] = [];
+	if (report.qualification)
+		sections.push(fields(qualificationFields(report.qualification), "Protection qualification"));
 	const warnings = new Set<string>();
 	const diagnostics: Section[] = [];
 	if (report.criteria?.length) sections.push(fields({ Criteria: report.criteria.join(" · ") }));
@@ -845,19 +884,13 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 			throw Error(
 				"A public CVE lookup accepts vulnerability terms only. Use coverage for application configuration.",
 			);
-		if (
-			args.evidence &&
-			(observed || (!args.operation && (!args.query?.trim() || hasEvidenceValues(args.evidence))))
-		) {
-			if (!url || !token || !application)
-				return clarificationResult("Select an F5 context and supply an application for request evidence.");
-			if (!application.includes("/") && (scope === "http" || scope === "cdn"))
-				application = `${scope}_loadbalancers/${application}`;
+		const readObserved = async (qualifiedApplication: string, request: NonNullable<typeof args.evidence>) => {
+			if (!url || !token) throw Error("Select an F5 context to verify request evidence.");
 			const api = new XCSHApiClient({ apiUrl: url, apiToken: token, delegatedTenant });
-			const evidence = await lookupWafEvidence(
+			return lookupWafEvidence(
 				ns,
-				application,
-				args.evidence,
+				qualifiedApplication,
+				request,
 				read,
 				async (path, body) => {
 					const response = await api.readAssistantData(path, body, signal);
@@ -868,6 +901,17 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 				() => this.catalog.refresh(catalogKey, read),
 				signal,
 			);
+		};
+
+		if (
+			args.evidence &&
+			(observed || (!args.operation && (!args.query?.trim() || hasEvidenceValues(args.evidence))))
+		) {
+			if (!url || !token || !application)
+				return clarificationResult("Select an F5 context and supply an application for request evidence.");
+			if (!application.includes("/") && (scope === "http" || scope === "cdn"))
+				application = `${scope}_loadbalancers/${application}`;
+			const evidence = await readObserved(application, args.evidence);
 			const event = evidence.event;
 			const blocked =
 				evidence.status === "observed" &&
@@ -979,6 +1023,69 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 			throw Error("Supply vulnerability terms without private identifiers or URLs.");
 		if (publicOnly && !term) throw Error("Supply public vulnerability terms for CVE research.");
 		const snapshot = publicOnly ? undefined : this.catalog.refresh(catalogKey, read);
+		const checkProtection = async (report: SignatureReport, targets: ProtectionTarget[], version?: string) => {
+			if (!coverage || !application || args.defaultPolicy) return;
+			if (!args.evidence || !hasEvidenceValues(args.evidence)) {
+				report.qualification = qualificationFailed(
+					"Supply the exact request UUID and UTC window to verify live enforcement.",
+				);
+				return;
+			}
+			const row = report.coverage?.rows.length === 1 ? report.coverage.rows[0] : undefined;
+			if (!row || !version || targets.some(target => !target.signatures.length) || !targets.length) {
+				report.qualification = qualificationFailed(
+					"The application or requested signatures could not be verified.",
+				);
+				return;
+			}
+			const qualifiedApplication = `${row.kind}/${row.name}`;
+			const observed = await readObserved(qualifiedApplication, args.evidence);
+			const request = observed[wafEventRequest];
+			if (observed.event?.type?.toLowerCase() !== "waf_sec_event" || !request) {
+				report.qualification = qualificationFailed(
+					"The exact WAF event did not supply a verifiable request host, path and method.",
+				);
+				return;
+			}
+			if (
+				args.request &&
+				Object.entries(args.request).some(([key, value]) => request[key as keyof typeof request] !== value)
+			) {
+				report.qualification = qualificationFailed(
+					"The exact WAF event does not match the requested route selectors.",
+				);
+				return;
+			}
+			const signatures = [
+				...new Map(
+					targets.flatMap(target => target.signatures.map(signature => [signature.id, signature] as const)),
+				).values(),
+			];
+			const reassessed = await assessApplications(
+				ns,
+				signatures,
+				read,
+				signal,
+				version,
+				scope,
+				qualifiedApplication,
+				undefined,
+				request,
+			);
+			const servingSite = observed.event?.site;
+			const qualifiedRow = reassessed.rows.length === 1 ? reassessed.rows[0] : undefined;
+			if (qualifiedRow && servingSite && !qualifiedRow.verifiedSites?.includes(servingSite)) {
+				// The exact WAF event supplies a request-specific site even when the listener returns no site inventory.
+				const deployed = await verifyDeployedCatalog(servingSite, version, read).catch(() => false);
+				signal?.throwIfAborted();
+				if (deployed) qualifiedRow.verifiedSites = [...(qualifiedRow.verifiedSites ?? []), servingSite];
+			}
+			report.qualification = qualifyWafProtection(reassessed, observed, targets);
+			if (report.qualification.verdict !== "failed") {
+				report.summary = `${report.qualification.verdict === "yes" ? "Yes" : "No"} · ${report.qualification.reason}`;
+			}
+		};
+
 		const saveLookup = (report: SignatureReport, verifiedCves?: string[]) => {
 			if (!report.lookup) return;
 			const rows = report.coverage?.rows ?? [];
@@ -1092,6 +1199,25 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 					.filter(candidate => candidate.published && candidate.matched !== false)
 					.map(candidate => candidate.id),
 			);
+			const verifiedTargets = candidates
+				.filter(candidate => candidate.published && candidate.matched !== false)
+				.map(candidate => ({
+					id: candidate.id,
+					signatures: candidate.associations
+						.filter(item => item.basis !== "Catalog text")
+						.map(item => item.signature),
+				}));
+			const missingExact =
+				exact &&
+				query
+					.toUpperCase()
+					.split(/\s*,\s*/)
+					.some(id => !verifiedTargets.some(target => target.id === id));
+			await checkProtection(
+				report,
+				!exact || missingExact || report.clarification ? [] : verifiedTargets,
+				research.catalog?.version,
+			);
 			const cves = cvesBySignature(candidates);
 			return {
 				content: [
@@ -1099,6 +1225,11 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 						type: "text",
 						text: [
 							report.summary,
+							...(report.qualification
+								? Object.entries(qualificationFields(report.qualification)).map(
+										([label, value]) => `${label}: ${value}`,
+									)
+								: []),
 							...(report.criteria?.length ? [`Criteria: ${report.criteria.join(" · ")}`] : []),
 							...candidates
 								.filter(c => !matched || c.matched !== false)
@@ -1160,8 +1291,16 @@ export class WafSignaturesTool implements AgentTool<typeof schema, SignatureRepo
 			report.coverage = scopeCoverage(full, ns, application);
 			notes.push(...report.coverage.warnings);
 		}
+		await checkProtection(
+			report,
+			numeric && matches.length ? [{ id: query, signatures: matches }] : [],
+			catalog.version,
+		);
 		const text = [
-			summary,
+			report.summary,
+			...(report.qualification
+				? Object.entries(qualificationFields(report.qualification)).map(([label, value]) => `${label}: ${value}`)
+				: []),
 			...notes,
 			...(report.coverage ? [...coverageSummary(report.coverage), ...report.coverage.warnings] : []),
 			...report.signatures.map(s => `${s.id} · ${s.name}`),
