@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -615,6 +615,10 @@ describe("vim tool", () => {
 });
 
 describe("vim renderer", () => {
+	beforeAll(async () => {
+		await themeModule.initTheme(false, undefined, undefined, "xcsh-dark", "xcsh-light");
+	});
+
 	it("reuses the last real vim snapshot while args stream", async () => {
 		const previewDir = await fs.mkdtemp(path.join(os.tmpdir(), "vim-render-preview-"));
 		const filePath = path.join(previewDir, "preview.ts");
@@ -661,39 +665,44 @@ describe("vim renderer", () => {
 
 	it("updates streamed vim args without async preview priming", async () => {
 		const previewDir = await fs.mkdtemp(path.join(os.tmpdir(), "vim-render-growing-first-call-component-"));
-		const theme = await themeModule.getThemeByName("xcsh-dark");
-		expect(theme).toBeDefined();
-		await themeModule.initTheme(false, undefined, undefined, "xcsh-dark", "xcsh-light");
-		const uiStub = { requestRender() {} } as unknown as TUI;
+		try {
+			const theme = await themeModule.getThemeByName("xcsh-dark");
+			expect(theme).toBeDefined();
+			const uiStub = { requestRender() {} } as unknown as TUI;
 
-		const component = new ToolExecutionComponent(
-			"edit",
-			{
-				file: "preview.txt",
-				steps: [step(["ggdGi"])],
-				__partialJson: '{"file":"preview.txt","steps":[{"kbd":["ggdGi"],"insert":"rep',
-			},
-			{},
-			undefined,
-			uiStub,
-			previewDir,
-			"growing-first-call-component",
-		);
+			const component = new ToolExecutionComponent(
+				"edit",
+				{
+					file: "preview.txt",
+					steps: [step(["ggdGi"])],
+					__partialJson: '{"file":"preview.txt","steps":[{"kbd":["ggdGi"],"insert":"rep',
+				},
+				{},
+				undefined,
+				uiStub,
+				previewDir,
+				"growing-first-call-component",
+			);
 
-		let rendered = Bun.stripANSI(component.render(140).join("\n"));
-		expect(rendered).toContain("insert: rep");
+			expect(Bun.stripANSI(component.render(140).join("\n"))).toContain("Show details");
+			component.setDisclosure(true, false, "Ctrl+O");
+			let rendered = Bun.stripANSI(component.render(140).join("\n"));
+			expect(rendered).toContain("insert: rep");
 
-		component.updateArgs(
-			{
-				file: "preview.txt",
-				steps: [step(["ggdGi"])],
-				__partialJson: '{"file":"preview.txt","steps":[{"kbd":["ggdGi"],"insert":"replacement text',
-			},
-			"growing-first-call-component",
-		);
+			component.updateArgs(
+				{
+					file: "preview.txt",
+					steps: [step(["ggdGi"])],
+					__partialJson: '{"file":"preview.txt","steps":[{"kbd":["ggdGi"],"insert":"replacement text',
+				},
+				"growing-first-call-component",
+			);
 
-		rendered = Bun.stripANSI(component.render(140).join("\n"));
-		expect(rendered).toContain("insert: replacement text");
+			rendered = Bun.stripANSI(component.render(140).join("\n"));
+			expect(rendered).toContain("insert: replacement text");
+		} finally {
+			await fs.rm(previewDir, { recursive: true, force: true });
+		}
 	});
 
 	it("caches repeated renders for the same viewport snapshot", async () => {

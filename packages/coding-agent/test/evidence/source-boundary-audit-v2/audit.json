@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "25823a4b716986bcb957c5d79c72430c87ae44b9",
-  "fingerprint": "c9be1c5d2d18ce2e59bbf3182592e9d4cb45a885f5e7c877406aedae3fe05a6e",
+  "revision": "67d5abe9ff52c450f517a62518782cf2ad013a6f",
+  "fingerprint": "451c84a2463892b4a0d6c10f8de88a9dea5e2270bfd31bd177170cdbdb432d9b",
   "counts": {
-    "total": 275,
-    "components": 119,
+    "total": 276,
+    "components": 120,
     "integrations": 156
   },
   "audits": [
@@ -8448,11 +8448,27 @@
       "classification": "packages/coding-agent/src/modes/components/todo-reminder.ts is individually classified as read-only-renderer in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
+      "source": "packages/coding-agent/src/modes/components/tool-evidence.ts",
+      "kind": "component",
+      "ownership": "read-only-renderer",
+      "domain": "core",
+      "sha256": "9245b1e1e3f359b555fdf2b3ef7ed6a5244db4f20d56e5b25bb6a966f0d8f5d9",
+      "exports": [
+        "safeToolText",
+        "safeToolValue",
+        "safeToolView"
+      ],
+      "interactionSignals": [],
+      "persistenceSignals": [],
+      "testCandidates": [],
+      "classification": "packages/coding-agent/src/modes/components/tool-evidence.ts is individually classified as read-only-renderer in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
       "source": "packages/coding-agent/src/modes/components/tool-execution.ts",
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "ba3516915f5a74941d48eedf72a7e5b6b892f430e5d485f4e782377223f62556",
+      "sha256": "e6bad730ab2b6ecfa51fe4080ebf22a56a19bffd803fcd4d9ab2de21323b1254",
       "exports": [
         "ToolExecutionComponent",
         "ToolExecutionHandle",
@@ -11306,6 +11322,7 @@
         "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/tenant-workspace.test.ts",
+        "packages/coding-agent/test/tool-disclosure.test.ts",
         "packages/coding-agent/test/tool-image-previews.test.ts",
         "packages/coding-agent/test/tools.test.ts",
         "packages/coding-agent/test/tools/ast-edit.test.ts",

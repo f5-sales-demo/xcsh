@@ -796,6 +796,15 @@ export class ToolExecutionComponent extends Container {
 		};
 		if (this.#incomplete) append("Tool call did not complete");
 		const result = this.#result;
+		if (this.#toolName === "edit" && this.#isPartial && !this.#incomplete && !result) {
+			try {
+				const preview = toolRenderers.edit.renderCall(this.#getCallArgsForRender(), this.#renderState, theme);
+				for (const line of preview.render(width)) append(safeToolText(line));
+				return lines;
+			} catch {
+				// A partial or malformed edit still has the ordinary argument evidence.
+			}
+		}
 		if (api) {
 			try {
 				for (const line of api.details(width, theme)) lines.push(line);
