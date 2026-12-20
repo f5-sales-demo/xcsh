@@ -18,6 +18,12 @@ import { $, Glob } from "bun";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+	recordReleaseCorpus,
+	releaseCorpusFiles,
+	releaseCorpusReceipt,
+	verifyReleaseCorpus,
+} from "../packages/coding-agent/scripts/release-corpus-snapshot";
 
 const changelogGlob = new Glob("packages/*/CHANGELOG.md");
 const packageJsonGlob = new Glob("packages/*/package.json");
@@ -382,7 +388,7 @@ export function releasePRBody(version: string, commits: string[], issueNumber: n
 		"",
 		`Closes #${issueNumber}`,
 		"",
-		`Bumps every public package and the Cargo workspace to \`v${version}\` and updates CHANGELOGs for the releasable commits since the last tag.`,
+		`Bumps every public package and the Cargo workspace to \`v${version}\`, updates CHANGELOGs, and captures the verified corpus used by the release builds.`,
 		"",
 		`Once this PR squash-merges to \`main\`, \`.github/workflows/tag-on-version-bump.yml\` pushes the \`v${version}\` git tag, which triggers the downstream release chain (build → sign → publish).`,
 		"",
@@ -390,6 +396,16 @@ export function releasePRBody(version: string, commits: string[], issueNumber: n
 		"",
 		"See `docs-control`'s onboarding note \"Release automation: release PR pattern\" for the governance rationale.",
 	].join("\n");
+}
+
+async function prepareReleaseCorpus(): Promise<void> {
+	const directory = join(process.cwd(), "packages/coding-agent");
+	// A new release resolves current sources before qualification; release consumers
+	// use only the verified snapshot that this preparation records.
+	const env = { ...process.env };
+	delete env.XCSH_BUILD_TAG;
+	delete env.XCSH_RELEASE_CORPUS_TAG;
+	await $`${process.execPath} scripts/prepare-verified-corpora.ts`.cwd(directory).env(env);
 }
 
 async function openReleasePR(version: string, commits: string[]): Promise<void> {
@@ -406,6 +422,14 @@ async function openReleasePR(version: string, commits: string[]): Promise<void> 
 
 	console.log(`Creating release branch ${branch}…`);
 	await $`git checkout -b ${branch}`;
+	// Detect a no-op version bump before corpus generation adds staged changes.
+	if (!(await $`git diff HEAD --name-only`.text()).trim()) {
+		console.log(bumpedUntaggedGuidance(version));
+		await $`git checkout main`;
+		await $`git branch -D ${branch}`;
+		return;
+	}
+	await prepareReleaseCorpus();
 
 	// Run checks (skip in CI — already validated by prerequisite jobs)
 	if (process.env.CI) {
@@ -416,32 +440,20 @@ async function openReleasePR(version: string, commits: string[]): Promise<void> 
 		console.log();
 	}
 
-	console.log("Committing version bump…");
+	// Match the pre-commit hook's formatting before hashing the generated files.
+	await $`./node_modules/.bin/biome check --write --no-errors-on-unmatched ${releaseCorpusFiles}`;
+	await recordReleaseCorpus(process.cwd(), `v${version}`);
+
+	console.log("Committing version bump and corpus receipt…");
 	await $`git add .`;
-
-	// Defense-in-depth: a no-op bump (repo already at v<version>) stages nothing, and
-	// `git commit` would then throw `nothing to commit`. Detect the empty stage, print
-	// the bumped-untagged remediation, tear down the throwaway release branch, and return
-	// without committing so this can never crash-loop the release job.
 	const staged = (await $`git diff --cached --name-only`.text()).trim();
-	if (!staged) {
-		console.log(bumpedUntaggedGuidance(version));
-		await $`git checkout main`;
-		await $`git branch -D ${branch}`;
-		return;
-	}
-
-	// A version bump may only touch manifests and lockfiles. `git add .` stages whatever is in the tree,
-	// and `bun run check` runs just above — which regenerates files. A stale sibling extension checkout
-	// made that regeneration a silent DOWNGRADE of the committed capability contract (1.12.0 -> 1.8.0, with
-	// the whole handshake block deleted), and it would have been committed here as "chore: bump version"
-	// (#2578). Fixed at the source in generate-extension-capabilities.ts; this refuses to ship whatever
-	// the next generator does by accident.
-	const unexpected = stagedPathsOutsideVersionBump(staged.split("\n"));
+	// Local checks can run other generators. Only the verified corpus outputs
+	// and the version changes belong in the release commit.
+	const unexpected = stagedPathsOutsideVersionBump(staged.split("\n"), true);
 	if (unexpected.length > 0) {
-		console.error("Error: the version bump staged files that are not manifests or lockfiles:");
+		console.error("Error: the version bump staged files outside the version bump and generated corpus allowlist:");
 		for (const changedPath of unexpected) console.error(`  ${changedPath}`);
-		console.error("\nA release commit must contain the version bump and nothing else. Inspect those paths —");
+		console.error("\nInspect the unexpected paths before generating a new release commit.");
 		console.error("a generator run by `bun run check` has probably rewritten committed content.");
 		await $`git reset`;
 		await $`git checkout main`;
@@ -451,6 +463,10 @@ async function openReleasePR(version: string, commits: string[]): Promise<void> 
 
 	const issueNumber = await ensureReleaseIssue(version, commits);
 	await $`git commit -m ${`chore: bump version to v${version}\n\nCloses #${issueNumber}`}`;
+
+	// Verify the committed content after hooks have had a chance to change it.
+	await $`git diff --exit-code HEAD -- ${releaseCorpusReceipt} ${releaseCorpusFiles}`;
+	await verifyReleaseCorpus(process.cwd(), `v${version}`);
 
 	console.log(`Pushing ${branch} to origin…`);
 	await $`git push --set-upstream origin ${branch}`;
@@ -913,9 +929,11 @@ if (import.meta.main) {
  *
  * Allowed by shape rather than by an enumerated list, so adding a workspace package does not need a change
  * here: manifests (`package.json`, `Cargo.toml`), lockfiles, and changelogs, at any depth.
+ * Only release preparation can add the verified corpus files and receipt.
  */
-export function stagedPathsOutsideVersionBump(stagedPaths: readonly string[]): string[] {
-	return stagedPaths.map(entry => entry.trim()).filter(entry => entry !== "" && !isVersionBumpPath(entry));
+export function stagedPathsOutsideVersionBump(stagedPaths: readonly string[], verifiedCorpus = false): string[] {
+	const allowedCorpus = new Set<string>(verifiedCorpus ? [...releaseCorpusFiles, releaseCorpusReceipt] : []);
+	return stagedPaths.map(entry => entry.trim()).filter(entry => entry !== "" && !isVersionBumpPath(entry) && !allowedCorpus.has(entry));
 }
 
 export function isKnownBunLauncherModeOnlyChange(summary: string, numstat: string): boolean {

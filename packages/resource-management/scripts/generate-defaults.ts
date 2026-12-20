@@ -23,7 +23,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { type ApiSpecReleaseIdentity, releaseIdentityFromEnvironment } from "../../../scripts/api-spec-delivery";
-import { requireFreshCorpusSources } from "../../coding-agent/scripts/corpus-sources";
+import { requireFreshCorpusSources, requireVerifiedCorpusSources } from "../../coding-agent/scripts/corpus-sources";
 
 const REPO = "f5-sales-demo/api-specs-enriched";
 const ARTIFACT_NAME = "minimal-export-defaults.json";
@@ -199,7 +199,9 @@ export const DEFAULTS_METADATA: Record<string, KindDefaultsMetadata> = ${body};
 }
 
 async function main(): Promise<void> {
-	const sources = await requireFreshCorpusSources();
+	const sources = process.argv.includes("--verified-snapshot")
+		? await requireVerifiedCorpusSources()
+		: await requireFreshCorpusSources();
 	const explicit = releaseIdentityFromEnvironment(process.env);
 	if (explicit && explicit.releaseTag !== sources.api.tag) throw new Error("stale explicit API defaults input");
 	if (process.env.API_SPECS_DEFAULTS_FILE)

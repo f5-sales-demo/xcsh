@@ -363,17 +363,35 @@ chmod +x "$fake_bin/gh"
 cat >"$fake_bin/bun" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-[[ "$*" == "packages/coding-agent/scripts/check-corpus-freshness.ts" ]] || exit 64
-printf 'freshness-check\n' >>"${FAKE_GH_STATE:?}/events"
-if [ "${FAKE_GH_SCENARIO:-}" = freshness-advanced ]; then exit 1; fi
+source_root=${XCSH_RELEASE_SOURCE_ROOT:?}
+[[ "$1" == "$source_root/packages/coding-agent/scripts/check-corpus-freshness.ts" ]] || exit 64
+if [ -f "$source_root/packages/coding-agent/scripts/release-corpus-snapshot.ts" ]; then
+  [[ $# -eq 2 && "$2" == "--release-tag=v1.2.3" ]] || exit 64
+  printf 'snapshot-check\n' >>"${FAKE_GH_STATE:?}/events"
+  test -f "$source_root/tools/release-corpus-snapshot.json"
+else
+  test "$#" -eq 1
+  printf 'freshness-check\n' >>"${FAKE_GH_STATE:?}/events"
+  if [ "${FAKE_GH_SCENARIO:-}" = freshness-advanced ]; then exit 1; fi
+fi
 EOF
 chmod +x "$fake_bin/bun"
+
+legacy_source="$behavior_root/legacy-source"
+snapshot_source="$behavior_root/snapshot-source"
+for source in "$legacy_source" "$snapshot_source"; do
+  mkdir -p "$source/packages/coding-agent/scripts" "$source/tools"
+  touch "$source/packages/coding-agent/scripts/check-corpus-freshness.ts"
+done
+touch "$snapshot_source/packages/coding-agent/scripts/release-corpus-snapshot.ts"
+touch "$snapshot_source/tools/release-corpus-snapshot.json"
 
 run_uploader_case() {
   local case_name=$1
   local scenario=$2
   local concurrency=$3
   local expected_concurrency=$4
+  local source_root=${5:-$legacy_source}
   local state="$behavior_root/$case_name"
   mkdir -p "$state/completed"
   printf '0\n' >"$state/active"
@@ -383,6 +401,7 @@ run_uploader_case() {
   if [ "$concurrency" = default ]; then
     env -u XCSH_RELEASE_UPLOAD_CONCURRENCY \
       PATH="$fake_bin:$PATH" \
+      XCSH_RELEASE_SOURCE_ROOT="$source_root" \
       FAKE_GH_STATE="$state" \
       FAKE_ASSETS_DIR="$behavior_assets" \
       FAKE_GH_SCENARIO="$scenario" \
@@ -390,6 +409,7 @@ run_uploader_case() {
       "$uploader_bash" "$script" f5-sales-demo/xcsh v1.2.3 "$behavior_assets" >"$state/output" 2>&1
   else
     PATH="$fake_bin:$PATH" \
+      XCSH_RELEASE_SOURCE_ROOT="$source_root" \
       FAKE_GH_STATE="$state" \
       FAKE_ASSETS_DIR="$behavior_assets" \
       FAKE_GH_SCENARIO="$scenario" \
@@ -455,6 +475,14 @@ if grep -q '^upload-start' "$behavior_root/complete-resume/events"; then
 fi
 test "$(grep -c '^Already verified:' "$behavior_root/complete-resume/output")" -eq 28 ||
   fail "complete draft resume did not verify all 28 existing assets"
+
+run_uploader_case recorded-snapshot full-resume 4 0 "$snapshot_source" || fail "recorded source did not publish"
+grep -Fxq 'snapshot-check' "$behavior_root/recorded-snapshot/events" || fail "recorded source was not verified"
+rm "$snapshot_source/tools/release-corpus-snapshot.json"
+if run_uploader_case missing-snapshot full-resume 4 0 "$snapshot_source"; then
+  fail "release published without its corpus receipt"
+fi
+test ! -f "$behavior_root/missing-snapshot/published" || fail "missing receipt did not preserve the draft"
 
 for mismatch in digest size state; do
   run_uploader_case "resume-$mismatch-mismatch" "resume-$mismatch-mismatch" 4 0 ||

@@ -3,6 +3,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { $ } from "bun";
+import { verifyReleaseCorpus } from "../packages/coding-agent/scripts/release-corpus-snapshot";
 import { preparePrebuiltNpmIndex, remainingPinnedPrepack } from "./prepare-prebuilt-npm-index";
 
 export interface PublishPackage {
@@ -313,7 +314,7 @@ function findWorkspacePackage(name: string): string | null {
 	return null;
 }
 
-async function publishPackage(pkg: PublishPackage): Promise<PublishedPackage | null> {
+async function publishPackage(pkg: PublishPackage, env: NodeJS.ProcessEnv): Promise<PublishedPackage | null> {
 	const packageJson = await readPackageJson(pkg.dir);
 	const packageName = path.basename(pkg.dir);
 	if (packageJson.private) {
@@ -341,14 +342,14 @@ async function publishPackage(pkg: PublishPackage): Promise<PublishedPackage | n
 		if (publishedName === "@f5-sales-demo/xcsh" && prebuiltTerraform) {
 			const command = remainingPinnedPrepack(packageJson.scripts?.prepack ?? "");
 			restoreIndex = preparePrebuiltNpmIndex(repoRoot);
-			await $`bash -c ${command}`.cwd(path.join(repoRoot, pkg.dir));
+			await $`bash -c ${command}`.cwd(path.join(repoRoot, pkg.dir)).env(env);
 			ignoreScripts = true;
 		}
 		await publishWithRetry(publishedName, publishedVersion, {
 			lookupExisting: () => lookupRegistryVersion(publishedName, publishedVersion),
 			publish: async () => {
 				const publishArgs = npmPublishArgs(publishTag, ignoreScripts);
-				const result = await $`${publishArgs}`.cwd(path.join(repoRoot, pkg.dir)).quiet().nothrow();
+				const result = await $`${publishArgs}`.cwd(path.join(repoRoot, pkg.dir)).env(env).quiet().nothrow();
 				const output = `${result.stdout.toString()}${result.stderr.toString()}`.trim();
 				return { exitCode: result.exitCode, output };
 			},
@@ -427,7 +428,15 @@ export async function finalizeNpmPublication(
 }
 
 async function main(): Promise<void> {
-	const publishedPackages = await publishInDependencyWaves(publishWaves, publishPackage);
+	const env = { ...process.env };
+	const snapshotScript = path.join(repoRoot, "packages/coding-agent/scripts/release-corpus-snapshot.ts");
+	if (!isDryRun && await Bun.file(snapshotScript).exists()) {
+		const { version } = await readPackageJson("packages/coding-agent");
+		const tag = env.GITHUB_REF_TYPE === "tag" ? env.GITHUB_REF_NAME! : `v${version}`;
+		await verifyReleaseCorpus(repoRoot, tag);
+		env.XCSH_RELEASE_CORPUS_TAG = tag;
+	}
+	const publishedPackages = await publishInDependencyWaves(publishWaves, pkg => publishPackage(pkg, env));
 
 	if (publishedPackages.length > 0) {
 		console.log("\n=== Verifying final registry visibility ===");
