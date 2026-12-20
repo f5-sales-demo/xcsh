@@ -43,6 +43,12 @@ model. Application code checks the returned question span, subjects, and namespa
 tool and arguments. A comparison prepares two independently scoped origin-pool reads through the regular scheduler.
 When the namespace is missing, xcsh publishes a focused clarification locally after classification.
 
+The linked health check recipe starts with an explicit request such as “Show the health check configuration linked
+from origin pool iris in namespace demo.” xcsh reads the pool first and checks its receipt. A single `spec.healthcheck`
+reference in the same namespace and authorization scope permits one further GET. The answer context includes the
+verified check's configuration fields and omits sensitive fields such as HTTP headers. Observed health requires
+separate runtime evidence.
+
 The focused `intent-development.json` cohort covers semantic comparison and missing namespace intent. It checks both
 the call batch and the clarification boundary through the existing paired runner.
 
@@ -56,5 +62,7 @@ through their #5998 runner.
 Use `python3 -B holmes_continuity.py --help` from the parent directory for the signed RPC rehearsal. It checks
 five turns per family, including provider-bound history and the exact resumed GET, and reports only pass/fail
 indicators. Verify the exact candidate and supply its audited LiteLLM answer and routing selectors.
+Use `--dependent-healthcheck` to add two turns that verify GET ordering, bounded handling of ambiguous references, and
+the answer model's use of the linked read.
 
 Live integration qualification requires a bound, authorized environment for each tool. For XC mutations, verify both the result and cleanup by independent reads against task-owned resources. The comparison runner uses disposable filesystem and read-only loopback fixtures.

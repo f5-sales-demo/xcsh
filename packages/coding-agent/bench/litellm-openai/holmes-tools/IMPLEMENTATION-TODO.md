@@ -17,15 +17,18 @@
    makes the exact planned GET calls without another classifier request. Verify that a new question, abort, or change of
    tenant, profile, or authorization invalidates the pending clarification. Source tests cover the exact resumed GET,
    an intervening question, abort, and profile and credential changes.
-3. [ ] Run the source regressions and the same scenarios on the exact signed MacBook candidate with audited OpenAI and
-   Anthropic routes. Run `holmes_continuity.py` against the baseline and the corrected candidate. Compare actual calls,
-   provider-bound evidence, and the visible answer. Retain a sanitized receipt.
-4. [ ] Extend the recipe layer with one bounded dependent read. Start with an explicit request for an origin pool's
-   linked health check configuration. Follow one same-namespace reference from a verified pool receipt. Test a valid
-   reference, missing or malformed fields, duplicate references, a cross-scope reference, and a context change between
-   reads. Assert both GETs in order and identify configured health-check settings separately from observed health.
-5. [ ] Rerun the ordinary and augmented development comparisons and the routing-policy comparison on cases that reach
-   a router. Freeze their contracts before measuring. Run the sealed holdout when the development gates pass.
+3. [x] Run the source regressions and the same scenarios on the exact signed MacBook candidate with audited OpenAI and
+   Anthropic routes. Build `20261220T232631Z-ed14fb7ec048` from `1da09d8fea` passed all six continuity checks in both
+   families. The sanitized receipt retains the earlier failures and the corrected call, provider context, and answer
+   checks.
+4. [x] Extend the recipe layer with one bounded dependent read. Source tests at `5781d4494d` cover ordered GETs for a
+   single same-namespace reference and stopping after a missing, malformed, duplicate, cross-scope, or superseded
+   reference. Signed build `20261220T233646Z-f544d9cb6423` passed the linked and ambiguous cases and all six continuity
+   checks in both LiteLLM families with `holmes_continuity.py --dependent-healthcheck`.
+5. [ ] Compare ordinary and augmented runs on the frozen `development.json` cohort. On the two frozen
+   `intent-development.json` cases, compare the configured utility router with the active answer model used as the
+   router. Hold the answer models and blind judge fixed, record the actual classifier identity, and require the
+   expected calls, effects, and answer checks in both families before ranking timing or opening the sealed holdout.
 6. [ ] Expand activation, permissions, cancellation, and failure coverage for each supported tool. Record the live or
    disposable integration gates as they are verified. Attack-oriented cases use inert fixtures.
 7. [ ] Keep [#6238](https://github.com/f5-sales-demo/xcsh/issues/6238) open through the remaining acceptance gates.
