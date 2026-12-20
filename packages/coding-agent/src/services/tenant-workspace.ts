@@ -1,14 +1,18 @@
+import { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { getSessionsDir, normalizePathForComparison, pathIsWithin } from "@f5-sales-demo/pi-utils";
 import type { TenantSessionBinding } from "./tenant-session-binding";
 
+export const MANAGED_TENANT_WORKSPACE_LAYOUT = "console-name";
+
 export interface TenantWorkspace {
 	readonly binding: TenantSessionBinding;
 	readonly cwd: string;
 	readonly stateDir: string;
 	readonly excludedDir?: string;
+	readonly layout?: typeof MANAGED_TENANT_WORKSPACE_LAYOUT;
 }
 
 interface TenantWorkspaceOptions {
@@ -24,11 +28,7 @@ function requireRealDirectory(directory: string): void {
 }
 
 function makeDirectory(directory: string): void {
-	try {
-		fs.mkdirSync(directory, { mode: 0o700 });
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-	}
+	createDirectoryExclusively(directory);
 	requireRealDirectory(directory);
 }
 
@@ -61,6 +61,98 @@ function reserveDirectoryName(stateDir: string, proposed: string): string {
 	}
 }
 
+function isPortableDirectoryName(name: string): boolean {
+	return (
+		/^[a-z0-9][a-z0-9_.-]{0,254}$/i.test(name) &&
+		!name.endsWith(".") &&
+		!/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(name)
+	);
+}
+
+function createDirectoryExclusively(directory: string): boolean {
+	try {
+		fs.mkdirSync(directory, { mode: 0o700 });
+		return true;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+		throw error;
+	}
+}
+
+function directoryIdentity(directory: string): string {
+	requireRealDirectory(directory);
+	const stat = fs.lstatSync(directory, { bigint: true });
+	return `${stat.ino}:${stat.birthtimeNs}`;
+}
+
+function reserveManagedDirectory(tenants: string, id: string, fullName: string, shortName: string): string {
+	const reservations = path.join(tenants, ".xcsh-workspaces");
+	makeDirectory(reservations);
+	const registry = path.join(reservations, "reservations.sqlite");
+	const fd = fs.openSync(
+		registry,
+		fs.constants.O_RDWR | fs.constants.O_CREAT | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
+		0o600,
+	);
+	try {
+		const stat = fs.fstatSync(fd);
+		if (!stat.isFile() || stat.nlink !== 1) throw new Error("Invalid tenant workspace registry.");
+	} finally {
+		fs.closeSync(fd);
+	}
+
+	const db = new Database(registry);
+	let created: { cwd: string; identity: string } | undefined;
+	try {
+		db.exec("PRAGMA busy_timeout = 5000");
+		// The project registry serializes reservation even across separate agent directories.
+		// SQLite releases the writer lock if an xcsh process exits during reservation.
+		return db
+			.transaction(() => {
+				db.exec(
+					"CREATE TABLE IF NOT EXISTS workspaces (binding TEXT PRIMARY KEY, name TEXT NOT NULL, fallback INTEGER NOT NULL, directory_id TEXT NOT NULL)",
+				);
+				const record = db
+					.query<{ name: string; fallback: number; directory_id: string }, [string]>(
+						"SELECT name, fallback, directory_id FROM workspaces WHERE binding = ?",
+					)
+					.get(id);
+				const bindingDir = path.join(reservations, id);
+				if (record) {
+					if (!isPortableDirectoryName(record.name) || (record.fallback !== 0 && record.fallback !== 1))
+						throw new Error("Invalid managed tenant workspace record.");
+					const cwd = path.join(record.fallback ? bindingDir : tenants, record.name);
+					if (directoryIdentity(cwd) !== record.directory_id)
+						throw new Error("The reserved managed tenant workspace was replaced.");
+					return cwd;
+				}
+
+				const validFullName = isPortableDirectoryName(fullName);
+				const name = validFullName
+					? fullName
+					: isPortableDirectoryName(shortName)
+						? shortName
+						: `tenant-${shortName.slice(0, 248)}`;
+				let cwd = path.join(tenants, name);
+				const fallback = !validFullName || !createDirectoryExclusively(cwd);
+				if (fallback) {
+					makeDirectory(bindingDir);
+					cwd = path.join(bindingDir, name);
+					if (!createDirectoryExclusively(cwd)) throw new Error("The managed tenant workspace path is occupied.");
+				}
+				created = { cwd, identity: directoryIdentity(cwd) };
+				db.run("INSERT INTO workspaces VALUES (?, ?, ?, ?)", [id, name, Number(fallback), created.identity]);
+				return cwd;
+			})
+			.immediate();
+	} catch (error) {
+		if (created && directoryIdentity(created.cwd) === created.identity) fs.rmdirSync(created.cwd);
+		throw error;
+	} finally {
+		db.close();
+	}
+}
+
 /** Prepare a workspace only after the caller has verified its tenant binding. */
 export function prepareTenantWorkspace(
 	binding: TenantSessionBinding,
@@ -79,6 +171,12 @@ export function prepareTenantWorkspace(
 	if (!delegated) return Object.freeze({ binding, cwd: project, stateDir, excludedDir: tenants });
 
 	makeDirectory(tenants);
+	if (binding.tenant.kind === "managed") {
+		const managedState = path.join(stateDir, MANAGED_TENANT_WORKSPACE_LAYOUT);
+		makeDirectory(managedState);
+		const cwd = reserveManagedDirectory(tenants, id, binding.tenant.tenantId, label);
+		return Object.freeze({ binding, cwd, stateDir: managedState, layout: MANAGED_TENANT_WORKSPACE_LAYOUT });
+	}
 	const suffix = id.slice(0, 24);
 	const slug =
 		label

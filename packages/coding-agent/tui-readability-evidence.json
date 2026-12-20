@@ -262,14 +262,14 @@
       "7fa4e874"
     ],
     "packages/coding-agent/src/modes/components/managed-tenant-picker.ts": [
-      "803ec555",
-      "5e548b54",
-      "ccf6c4bf",
-      "19902387",
-      "140fbcb0",
-      "1ad4f2df",
-      "520676e1",
-      "9ba3c63c"
+      "b51ee169",
+      "25392adc",
+      "988f1402",
+      "33c34e5d",
+      "20af02c1",
+      "22dc8326",
+      "505070e8",
+      "ebb91d71"
     ],
     "packages/coding-agent/src/modes/components/model-selector.ts": [
       "0d8be205",
@@ -1473,19 +1473,19 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/managed-tenant-picker.ts",
-      "line": 122,
+      "line": 133,
       "sink": "selectorCompactRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/managed-tenant-picker.ts",
-      "line": 123,
+      "line": 134,
       "sink": "selectorCompactRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/managed-tenant-picker.ts",
-      "line": 125,
+      "line": 136,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },

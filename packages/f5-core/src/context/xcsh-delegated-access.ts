@@ -133,6 +133,7 @@ export async function discoverManagedTenants(
 			return { kind: "error", message: "Managed tenant discovery returned an invalid response." };
 		const tenants: DelegatedTenant[] = [];
 		for (const item of data.access_config ?? []) {
+			// The console short name is the route, and its full name is the verified tenant ID.
 			const tenant = { routeName: item?.link?.name, tenantId: item?.name };
 			if (!isDelegatedTenant(tenant))
 				return { kind: "error", message: "Managed tenant discovery returned an invalid tenant." };

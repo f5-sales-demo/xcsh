@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { appendFile, mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { CONTEXT_HANDOFF_ENV, serializeContextHandoff } from "@f5-sales-demo/xcsh-f5-core/contexts";
 import { MANAGED_TENANTS_PATH } from "../src/services/xcsh-delegated-access";
 import { NAMESPACE_PATH } from "../src/services/xcsh-namespace";
@@ -68,11 +68,11 @@ async function waitFor<T>(
 	throw new Error(`Timed out waiting for ${label}`);
 }
 
-function terminalSession(profile: Profile, flags: string[], resume?: string[]) {
+function terminalSession(profile: Profile, flags: string[], resume?: string[], useSessionDir = true) {
 	const args = executable ? [executable] : profile.args.slice(0, 2);
 	const common = profile.args.slice(2);
-	if (resume) {
-		args.push("resume", ...resume);
+	if (resume) args.push("resume", ...resume);
+	if (resume || !useSessionDir) {
 		const sessionDir = common.indexOf("--session-dir");
 		common.splice(sessionDir, 2);
 	}
@@ -568,6 +568,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			);
 			assert.equal(request.method, "GET");
 			assert.equal(request.route, route);
+			assert.equal(request.destination, server.url.origin);
 			assert.equal(request.credential, "delegated");
 			assert.equal(request.path, `/api/config/namespaces/${namespace}/${kind}s`);
 			await app.wait(`namespace selection ${namespace} · 0 returned`);
@@ -642,7 +643,9 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			async () => {
 				await app.command("/tenant");
 				await picker("alpha", "bravo");
-				app.send(down, enter);
+				app.send(down);
+				await app.wait("Full name: alpha-id");
+				app.send(enter);
 				await app.wait("alpha:default");
 				await list("alpha", "alpha-only");
 				await app.command("/namespace");
@@ -653,6 +656,51 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				app.send(enter);
 				await app.wait("alpha:alpha-only");
 				await journal("alpha", "alpha-only");
+			},
+		],
+		[
+			"console names in both pickers open the same journal and route the next load-balancer reads",
+			async () => {
+				const alpha = await journal("alpha", "alpha-only");
+				const workspace = alpha.header.cwd;
+				assert.equal(basename(workspace), "alpha-id");
+				assert.equal(workspace, join(alpha.header.contextBinding!.projectRoot, "tenants", "alpha-id"));
+				await Bun.write(join(workspace, ".xcsh-uat-marker"), "alpha workspace");
+				const replayPicker = async (command: "/context" | "/tenant", query: string) => {
+					await switchTenant("--operating", "operating", "operating-only");
+					await app.command(command);
+					if (command === "/context") {
+						await app.wait("Choose a profile");
+						app.send(enter);
+					}
+					await picker("alpha", "bravo");
+					const after = requests.length;
+					app.send(query);
+					await waitFor(
+						() => requests.slice(after).some(r => r.path === MANAGED_TENANTS_PATH && r.search === query),
+						`managed tenant search for ${query}`,
+					);
+					await app.wait("filtered alpha", view => {
+						const body = view.slice(view.indexOf("Search managed tenants:"));
+						return (
+							body.includes("Operating tenant") &&
+							body.split("\n").some(line => /^[│|]\s*alpha\s*[│|]\s*$/.test(line.trim())) &&
+							!body.includes("bravo")
+						);
+					});
+					assert(!app.screen().includes("Full name: alpha-id"));
+					app.send(down);
+					await app.wait("Full name: alpha-id");
+					app.send(enter);
+					await app.wait("alpha:alpha-only");
+					const restored = await journal("alpha", "alpha-only");
+					assert.equal(restored.header.id, alpha.header.id);
+					assert.equal(restored.header.cwd, workspace);
+					assert.equal(await readFile(join(restored.header.cwd, ".xcsh-uat-marker"), "utf8"), "alpha workspace");
+					await checkLoadBalancerScope("alpha", "alpha-only");
+				};
+				await replayPicker("/context", "alp");
+				await replayPicker("/tenant", "alpha-id");
 			},
 		],
 		[
@@ -1022,7 +1070,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await appendTranscriptMarker(profile.root, old, alphaMarker);
 				await appendTranscriptMarker(profile.root, bravo, bravoMarker);
 				const after = requests.length;
-				app = terminalSession(profile, []);
+				app = terminalSession(profile, [], undefined, false);
 				await app.ready();
 				await app.wait("alpha:default");
 				assert(!app.screen().includes(alphaMarker));
@@ -1033,6 +1081,14 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				assert.notEqual(fresh.header.id, old.header.id);
 				assert.equal((await journal("alpha", "west")).header.id, old.header.id);
 				assert(routeRequests(after, "alpha").length >= 2);
+
+				await app.close();
+				await appendFile(join(profile.agentDir, "config.yml"), "\nautoResume: true\n");
+				app = terminalSession(profile, [], undefined, false);
+				await app.wait("alpha:east");
+				await selectNamespace("shared");
+				assert.equal((await journal("alpha", "shared")).header.id, fresh.header.id);
+				await selectNamespace("east");
 
 				await app.close();
 				app = terminalSession(profile, [], []);

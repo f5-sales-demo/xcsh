@@ -4,6 +4,7 @@ import { ContextPicker } from "../src/modes/components/context-picker";
 import { ManagedTenantPicker } from "../src/modes/components/managed-tenant-picker";
 import { NamespacePicker } from "../src/modes/components/namespace-picker";
 import { initTheme } from "../src/modes/theme/theme";
+import type { XcTenantScope } from "../src/services/tenant-session-binding";
 
 beforeAll(() => initTheme());
 
@@ -78,3 +79,35 @@ for (const [label, create] of pickers) {
 		expect(line()).not.toContain(CURSOR_MARKER);
 	});
 }
+
+test("only the highlighted managed tenant shows its wrapped full name and Enter uses its binding", () => {
+	const routeName = "short-route";
+	const tenantId = "FullTenantNameWithSeveralComponentsAndAnImmutableSuffix";
+	let selected: XcTenantScope | undefined;
+	const picker = new ManagedTenantPicker(
+		"Tenant",
+		async () => ({ kind: "available", tenants: [] }),
+		scope => {
+			selected = scope;
+		},
+		() => {},
+		() => 24,
+		{ kind: "available", tenants: [{ routeName, tenantId }] },
+	);
+	const content = () =>
+		picker
+			.render(39)
+			.map(line =>
+				Bun.stripANSI(line)
+					.replace(/^[│|]|[│|]$/g, "")
+					.trim(),
+			)
+			.join("");
+	expect(content()).toContain(routeName);
+	expect(content()).not.toContain("Full name");
+	picker.handleInput("\x1b[B");
+	expect(picker.render(39).some(line => line.includes(tenantId))).toBe(false);
+	expect(content().replace(/\s+/g, "")).toContain(`Fullname:${tenantId}`);
+	picker.handleInput("\r");
+	expect(selected).toEqual({ kind: "managed", routeName, tenantId });
+});

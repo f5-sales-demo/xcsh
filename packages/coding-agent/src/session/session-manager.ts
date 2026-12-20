@@ -29,7 +29,7 @@ import {
 import type { MediaMessage } from "../media/types";
 import type { ImageDraftSnapshot } from "../modes/components/image-draft";
 import { sameTenantSessionBinding, type TenantSessionBinding } from "../services/tenant-session-binding";
-import type { TenantWorkspace } from "../services/tenant-workspace";
+import { MANAGED_TENANT_WORKSPACE_LAYOUT, type TenantWorkspace } from "../services/tenant-workspace";
 import { MAX_IMAGE_SOURCE_BYTES, normalizeImageAttachment } from "../utils/image-loading";
 import { ArtifactManager } from "./artifacts";
 import {
@@ -75,9 +75,18 @@ export interface SessionHeader {
 	cwd: string;
 	contextBinding?: TenantSessionBinding;
 	tenantWorkspace?: true;
+	tenantWorkspaceLayout?: TenantWorkspace["layout"];
 	parentSession?: string;
 	forkedFromId?: string;
 	remoteThreadId?: string;
+}
+
+export function isPreviousManagedTenantLayout(header: SessionHeader): boolean {
+	return (
+		header.tenantWorkspace === true &&
+		header.contextBinding?.tenant?.kind === "managed" &&
+		header.tenantWorkspaceLayout !== MANAGED_TENANT_WORKSPACE_LAYOUT
+	);
 }
 
 function sessionWorkspaceMatches(entries: readonly FileEntry[], workspace?: TenantWorkspace): boolean {
@@ -86,6 +95,7 @@ function sessionWorkspaceMatches(entries: readonly FileEntry[], workspace?: Tena
 	if (
 		header?.type !== "session" ||
 		header.tenantWorkspace !== true ||
+		isPreviousManagedTenantLayout(header) ||
 		header.cwd !== workspace.cwd ||
 		!sameTenantSessionBinding(header.contextBinding, workspace.binding)
 	) {
@@ -354,6 +364,7 @@ export interface SessionInfo {
 	/** Working directory where the session was started. Empty string for old sessions. */
 	cwd: string;
 	tenantProjectRoot?: string;
+	previousTenantLayout?: true;
 	title?: string;
 	/** Path to the parent session (if this session was forked). */
 	parentSessionPath?: string;
@@ -1529,6 +1540,7 @@ async function collectSessionsFromFiles(files: string[], storage: SessionStorage
 					typeof (header as SessionHeader).contextBinding?.projectRoot === "string"
 						? { tenantProjectRoot: (header as SessionHeader).contextBinding!.projectRoot }
 						: {}),
+					...(isPreviousManagedTenantLayout(header as SessionHeader) ? { previousTenantLayout: true } : {}),
 					title: header.title ?? shortSummary,
 					parentSessionPath: (header as SessionHeader).parentSession,
 					created: new Date(header.timestamp),
@@ -1548,6 +1560,14 @@ async function collectSessionsFromFiles(files: string[], storage: SessionStorage
 export interface ResolvedSessionMatch {
 	session: SessionInfo;
 	scope: "local" | "global";
+}
+
+function tenantSessionFiles(sessionsRoot: string, storage: SessionStorage): string[] {
+	const cwd = path.join(sessionsRoot, ".tenant-workspaces");
+	if (!storage.existsSync(cwd)) return [];
+	return ["*/sessions/*.jsonl", `*/${MANAGED_TENANT_WORKSPACE_LAYOUT}/sessions/*.jsonl`].flatMap(pattern =>
+		[...new Bun.Glob(pattern).scanSync({ cwd })].map(file => path.join(cwd, file)),
+	);
 }
 
 function sessionMatchesResumeArg(session: SessionInfo, sessionArg: string): boolean {
@@ -1578,9 +1598,9 @@ export async function resolveResumableSession(
 	storage: SessionStorage = new FileSessionStorage(),
 ): Promise<ResolvedSessionMatch | undefined> {
 	const localSessions = sessionDir
-		? await SessionManager.listForResume(cwd, true, sessionDir, storage)
+		? await SessionManager.list(cwd, sessionDir, storage)
 		: await SessionManager.list(cwd, undefined, storage);
-	const sessions = sessionDir ? localSessions : await SessionManager.listAll(storage);
+	const sessions = sessionDir ? localSessions : await SessionManager.listAll(storage, true);
 	const catalog = [...new Map([...sessions, ...localSessions].map(session => [session.path, session])).values()];
 	const normalized = sessionArg.toLowerCase();
 	const matches = [
@@ -1901,6 +1921,7 @@ export class SessionManager {
 			cwd: this.cwd,
 			contextBinding: this.getContextBinding(),
 			tenantWorkspace: this.tenantWorkspace ? true : undefined,
+			tenantWorkspaceLayout: this.tenantWorkspace?.layout,
 			parentSession: oldSessionId,
 		};
 		this.#sessionName = newHeader.title;
@@ -2078,6 +2099,7 @@ export class SessionManager {
 			cwd: this.cwd,
 			contextBinding: this.tenantWorkspace?.binding,
 			tenantWorkspace: this.tenantWorkspace ? true : undefined,
+			tenantWorkspaceLayout: this.tenantWorkspace?.layout,
 			title: this.#sessionName,
 			titleSource: this.#titleSource,
 			parentSession: options?.parentSession,
@@ -3498,6 +3520,7 @@ export class SessionManager {
 			cwd: this.cwd,
 			contextBinding: this.getContextBinding(),
 			tenantWorkspace: this.tenantWorkspace ? true : undefined,
+			tenantWorkspaceLayout: this.tenantWorkspace?.layout,
 			parentSession: this.persist ? previousSessionFile : undefined,
 		};
 
@@ -3865,22 +3888,19 @@ export class SessionManager {
 	): Promise<SessionInfo[]> {
 		if (!sessionDir) {
 			if (all) return SessionManager.listAll(storage);
-			const workspaceRoot = path.join(getSessionsDir(), ".tenant-workspaces");
-			const files = storage.existsSync(workspaceRoot)
-				? [...new Bun.Glob("*/sessions/*.jsonl").scanSync({ cwd: workspaceRoot })]
-				: [];
-			const tenant = await collectSessionsFromFiles(
-				files.map(file => path.join(workspaceRoot, file)),
-				storage,
-			);
+			const tenant = await collectSessionsFromFiles(tenantSessionFiles(getSessionsDir(), storage), storage);
 			return [
 				...(await SessionManager.list(cwd, undefined, storage)),
-				...tenant.filter(session => sessionCwdMatches(session.tenantProjectRoot, cwd)),
+				...tenant.filter(
+					session => !session.previousTenantLayout && sessionCwdMatches(session.tenantProjectRoot, cwd),
+				),
 			].sort((a, b) => b.modified.getTime() - a.modified.getTime() || b.path.localeCompare(a.path));
 		}
 		try {
 			const sessions = await collectSessionsFromFiles(storage.listFilesSync(sessionDir, "*.jsonl"), storage);
-			return all ? sessions : sessions.filter(session => !session.cwd || sessionCwdMatches(session.cwd, cwd));
+			return sessions.filter(
+				session => !session.previousTenantLayout && (all || !session.cwd || sessionCwdMatches(session.cwd, cwd)),
+			);
 		} catch {
 			return [];
 		}
@@ -3888,13 +3908,20 @@ export class SessionManager {
 	/**
 	 * List all sessions across all project directories.
 	 */
-	static async listAll(storage: SessionStorage = new FileSessionStorage()): Promise<SessionInfo[]> {
+	static async listAll(
+		storage: SessionStorage = new FileSessionStorage(),
+		includePreviousTenantLayout = false,
+	): Promise<SessionInfo[]> {
 		const sessionsRoot = getSessionsDir();
 		try {
 			const files = Array.from(new Bun.Glob("**/*.jsonl").scanSync(sessionsRoot)).map(name =>
 				path.join(sessionsRoot, name),
 			);
-			return await collectSessionsFromFiles(files, storage);
+			const sessions = await collectSessionsFromFiles(
+				[...files, ...tenantSessionFiles(sessionsRoot, storage)],
+				storage,
+			);
+			return includePreviousTenantLayout ? sessions : sessions.filter(session => !session.previousTenantLayout);
 		} catch {
 			return [];
 		}
