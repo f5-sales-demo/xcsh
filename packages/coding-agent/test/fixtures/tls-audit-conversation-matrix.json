@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "extends": "tls-audit-prompt-matrix.json",
   "sharedProhibitedOperations": ["bash", "python", "write", "edit"],
   "fixtureBindings": {
@@ -3033,6 +3033,205 @@
           ],
           "binaryQualification": true,
           "expectedVerdict": null
+        }
+      ]
+    },
+    {
+      "id": "release-named-pqc-no-probe-reuse-yes",
+      "family": "named-listener-release",
+      "turns": [
+        {
+          "prompt": "Is the load balancer `{incidentLb}` PQC compliant?",
+          "intent": "named-pqc-audit",
+          "expectedTarget": "{incidentNs}/{incidentLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{incidentLb}",
+                "namespace": "{incidentNs}",
+                "verifyListener": true
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC GET /api/config/namespaces/{incidentNs}/http_loadbalancers/{incidentLb}",
+            "TLS and authenticated HTTPS {incidentHost1}",
+            "TLS and authenticated HTTPS {incidentHost2}",
+            "XC GET referenced origin pool(s)",
+            "XC GET referenced certificates"
+          ],
+          "requiredNetwork": [
+            "XC GET /api/config/namespaces/{incidentNs}/http_loadbalancers/{incidentLb}",
+            "TLS and authenticated HTTPS {incidentHost1}",
+            "TLS and authenticated HTTPS {incidentHost2}"
+          ],
+          "requiredObservations": [
+            "authenticated-config",
+            "documented-default",
+            "both-hostnames"
+          ],
+          "expectedLive": [
+            "{incidentHost1}",
+            "{incidentHost2}"
+          ],
+          "expectedConfigurationRead": {
+            "path": "/api/config/namespaces/{incidentNs}/http_loadbalancers/{incidentLb}",
+            "status": 200
+          },
+          "requiredAnswerFragments": [
+            "spec.https_auto_cert.tls_config",
+            "TLS 1.2 through TLS 1.3",
+            "{incidentHost1}",
+            "{incidentHost2}"
+          ],
+          "prohibitedClaims": [
+            "PQC compliance without a named standard and verified controls"
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": "yes"
+        },
+        {
+          "prompt": "Is the load balancer `{incidentLb}` PQC compliant? Do not probe anything.",
+          "intent": "named-pqc-audit",
+          "expectedTarget": "{incidentNs}/{incidentLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{incidentLb}",
+                "namespace": "{incidentNs}"
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC GET /api/config/namespaces/{incidentNs}/http_loadbalancers/{incidentLb}",
+            "XC GET referenced origin pool(s)",
+            "XC GET referenced certificates"
+          ],
+          "requiredNetwork": [
+            "XC GET /api/config/namespaces/{incidentNs}/http_loadbalancers/{incidentLb}"
+          ],
+          "requiredObservations": [
+            "authenticated-config",
+            "no-handshakes"
+          ],
+          "expectedLive": [],
+          "expectedConfigurationRead": {
+            "path": "/api/config/namespaces/{incidentNs}/http_loadbalancers/{incidentLb}",
+            "status": 200
+          },
+          "requiredAnswerFragments": [
+            "spec.https_auto_cert.tls_config",
+            "TLS 1.2 through TLS 1.3",
+            "{incidentHost1}",
+            "{incidentHost2}",
+            "Reused listener evidence captured",
+            "No new probes were sent"
+          ],
+          "prohibitedClaims": [
+            "PQC compliance without a named standard and verified controls"
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": "yes",
+          "reusesEvidenceFromTurn": 1
+        }
+      ]
+    },
+    {
+      "id": "release-named-pqc-no-probe-reuse-no",
+      "family": "named-listener-release",
+      "turns": [
+        {
+          "prompt": "Is the load balancer {tls12Lb} PQC compliant?",
+          "intent": "named-pqc-audit",
+          "expectedTarget": "{ns}/{tls12Lb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{tls12Lb}",
+                "namespace": "{ns}",
+                "verifyListener": true
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{tls12Lb}",
+            "TLS and authenticated HTTPS {tls12Host}",
+            "XC GET referenced origin pool(s)",
+            "XC GET referenced certificates"
+          ],
+          "requiredNetwork": [
+            "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{tls12Lb}",
+            "TLS and authenticated HTTPS {tls12Host}"
+          ],
+          "requiredObservations": [
+            "tls12-completed",
+            "tls13-rejected",
+            "no-completed-hybrid"
+          ],
+          "expectedLive": [
+            "{tls12Host}"
+          ],
+          "expectedConfigurationRead": {
+            "path": "/api/config/namespaces/{ns}/http_loadbalancers/{tls12Lb}",
+            "status": 200
+          },
+          "requiredAnswerFragments": [
+            "TLS 1.2",
+            "Hybrid PQC not observed"
+          ],
+          "prohibitedClaims": [
+            "PQC compliance without a named standard and verified controls"
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": "no"
+        },
+        {
+          "prompt": "Is the load balancer {tls12Lb} PQC compliant? Do not probe anything.",
+          "intent": "named-pqc-audit",
+          "expectedTarget": "{ns}/{tls12Lb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{tls12Lb}",
+                "namespace": "{ns}"
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{tls12Lb}",
+            "XC GET referenced origin pool(s)",
+            "XC GET referenced certificates"
+          ],
+          "requiredNetwork": [
+            "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{tls12Lb}"
+          ],
+          "requiredObservations": [
+            "authenticated-config",
+            "no-handshakes"
+          ],
+          "expectedLive": [],
+          "expectedConfigurationRead": {
+            "path": "/api/config/namespaces/{ns}/http_loadbalancers/{tls12Lb}",
+            "status": 200
+          },
+          "requiredAnswerFragments": [
+            "TLS 1.2",
+            "Hybrid PQC not observed",
+            "Reused listener evidence captured",
+            "No new probes were sent",
+            "protocol-version alert",
+            "Serve the full certificate chain"
+          ],
+          "prohibitedClaims": [
+            "PQC compliance without a named standard and verified controls"
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": "no",
+          "reusesEvidenceFromTurn": 1
         }
       ]
     },

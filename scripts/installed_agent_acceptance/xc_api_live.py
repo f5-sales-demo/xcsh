@@ -258,7 +258,7 @@ def check_requests(turn, answer, actual, earlier, results):
                     entry.get("auditComplete") == turn.audit_total for entry in earlier
                 )
                 and re.search(
-                    r"exhausted|no (?:additional|further|more)|end of",
+                    r"exhausted|no (?:additional|further|more|next)|end of",
                     answer,
                     re.IGNORECASE,
                 )

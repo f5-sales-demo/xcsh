@@ -12,9 +12,9 @@ const pickers = [
 		"Search namespaces:",
 		() =>
 			new NamespacePicker(
-				["west"],
+				() => ["west"],
 				null,
-				true,
+				() => {},
 				() => {},
 				() => 20,
 			),

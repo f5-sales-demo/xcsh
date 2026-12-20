@@ -368,14 +368,14 @@ export function otherTlsAuthority(question: string, branch: readonly SessionEntr
 	}
 }
 
+export function prohibitsTlsProbes(question: string): boolean {
+	return /\b(?:do not|don't|don’t|never|without|no)\s+(?:(?:send|run|perform|make|any|a|live|network)\s+)*(?:probes?|probing|tests?|testing|verify|verification|checks?|requests?)\b/i.test(
+		question,
+	);
+}
+
 export function tlsConfigurationOnly(question: string): boolean {
-	if (
-		/\b(?:configuration only|configured only)\b/i.test(question) ||
-		/\b(?:do not|don't|don’t|never|without|no)\s+(?:(?:send|run|perform|make|any|a|live|network)\s+)*(?:probes?|probing|tests?|testing|verify|verification|checks?|requests?)\b/i.test(
-			question,
-		)
-	)
-		return true;
+	if (/\b(?:configuration only|configured only)\b/i.test(question) || prohibitsTlsProbes(question)) return true;
 	return (
 		/\b(?:configured to use|in (?:its|the) configuration|without (?:a |any )?(?:live|network)|configured (?:tls|policy|options|settings)|(?:configuration|policy) predict)\b/i.test(
 			question,

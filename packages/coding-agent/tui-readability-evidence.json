@@ -282,14 +282,14 @@
       "c033cd1f"
     ],
     "packages/coding-agent/src/modes/components/namespace-picker.ts": [
-      "ec19c31b",
-      "c7b53a6e",
-      "4df5bfec",
-      "88156903",
-      "b153a8ef",
-      "9869e3fc",
-      "36e1886e",
-      "c7018cf4"
+      "31d1f8dd",
+      "4e3bb757",
+      "c916700c",
+      "03c7ae5e",
+      "90dbe83e",
+      "cc030959",
+      "53ceb4cf",
+      "a3f8913a"
     ],
     "packages/coding-agent/src/modes/components/oauth-selector.ts": [
       "0480c5e2",
@@ -1533,19 +1533,19 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/namespace-picker.ts",
-      "line": 52,
+      "line": 68,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/namespace-picker.ts",
-      "line": 61,
+      "line": 77,
       "sink": "selectorCompactRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/namespace-picker.ts",
-      "line": 62,
+      "line": 78,
       "sink": "selectorCompactRow",
       "entry": "selector-surfaces"
     },

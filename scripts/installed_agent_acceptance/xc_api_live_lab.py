@@ -69,7 +69,7 @@ def exact(value):
             if 0 <= value < len(COUNT_WORDS)
             else digits
         )
-    return rf"(?<![\w.-]){re.escape(value)}(?![\w.-])"
+    return rf"(?<![\w.-]){re.escape(value)}(?![\w-]|\.[\w-])"
 
 
 def json_rows(raw):
@@ -186,7 +186,6 @@ class Lab:
         self.profile_id = profile["id"]
         self.auth = "APIToken " + profile["apiToken"]
         self.config = f"/api/config/namespaces/{self.ns}/"
-        self.data = f"/api/data/namespaces/{self.ns}/"
         self.opener = build_opener(NoRedirect())
         identity, status = self.get(WHO)
         require_live(
@@ -198,6 +197,11 @@ class Lab:
             ),
             "WhoAmI did not verify the saved tenant and authenticated identity",
         )
+        self.actor_aliases = {
+            str(identity[key]).casefold()
+            for key in ("email", "name", "user_uuid")
+            if identity.get(key)
+        }
         hour = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
         start, end = (
             (args.start, args.end)
@@ -207,6 +211,11 @@ class Lab:
         self.window = {"start_time": start, "end_time": end}
         self.inventory_cache = {}
         self.lb = None
+
+    @property
+    def data(self):
+        """Return the telemetry path for this verified namespace."""
+        return f"/api/data/namespaces/{self.ns}/"
 
     @property
     def start(self):
@@ -595,9 +604,16 @@ class Lab:
                 and actor
                 and field
             ):
+                attribution = exact(actor)
+                if str(actor).casefold() in self.actor_aliases:
+                    attribution += (
+                        r"|\byou (?:made|updated|changed|performed)"
+                        r"|(?:made|updated|changed|performed) by [*`]*you\b"
+                        r"|\b(?:your|the current|the authenticated) account\b"
+                    )
                 return {"lb": name}, (
                     Turn((exact(name), exact(field)), (initial,)),
-                    Turn((exact(actor),), (initial,), reuse=True),
+                    Turn((attribution,), (initial,), reuse=True),
                     Turn(
                         (r"next page|more|exhausted|no additional|no further|end of",),
                         (Expected("POST", scroll.path, scroll.status),),

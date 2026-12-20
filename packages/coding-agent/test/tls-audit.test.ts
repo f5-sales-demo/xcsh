@@ -1,9 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import type { TlsAuditHandshake } from "@f5-sales-demo/pi-natives";
 import { ResourceClient } from "@f5-sales-demo/pi-resource-management";
 import { type TUI, visibleWidth } from "@f5-sales-demo/pi-tui";
 import { ToolExecutionComponent } from "../src/modes/components/tool-execution";
 import { initTheme, theme } from "../src/modes/theme/theme";
+import * as tlsAudit from "../src/services/tls-audit";
 import {
 	auditListenerConfiguration,
 	auditOriginConfiguration,
@@ -13,6 +14,7 @@ import {
 	readAuditConfiguration,
 	type TlsAuditReport,
 } from "../src/services/tls-audit";
+import * as tlsInventory from "../src/services/tls-audit-inventory";
 import { qualifyTlsReadiness } from "../src/services/tls-audit-readiness";
 import { renderPreparedTlsAuditAnswer, summarizeTlsAudit } from "../src/services/tls-audit-summary";
 import {
@@ -24,9 +26,10 @@ import {
 	resumesTlsListenerSelection,
 	tlsListenerSelectionQuestion,
 } from "../src/services/tls-audit-target";
+import * as tlsUpstream from "../src/services/tls-audit-upstream";
 import { SessionManager } from "../src/session/session-manager";
 import type { ToolSession } from "../src/tools";
-import { TlsAuditTool, tlsAuditPresentation } from "../src/tools/tls-audit";
+import { TlsAuditTool, tlsAuditPresentation, tlsAuditView } from "../src/tools/tls-audit";
 
 describe("binary TLS readiness qualification", () => {
 	const authorities = ["shop.example.test", "payments.example.test"];
@@ -89,6 +92,194 @@ describe("binary TLS readiness qualification", () => {
 			gaps: [],
 		},
 	});
+
+	for (const variant of [
+		"yes",
+		"no",
+		"missing",
+		"tenant",
+		"api",
+		"session",
+		"branch",
+		"context",
+		"recreated",
+		"revision",
+		"policy",
+		"port",
+		"certificate",
+		"read-failure",
+		"incomplete",
+		"legacy",
+		"newer-incomplete",
+	] as const) {
+		test(`reuses only matching named listener evidence without probing (${variant})`, async () => {
+			const manager = SessionManager.inMemory();
+			const record = (session: SessionManager, content: string) =>
+				session.appendMessage({ role: "user", content, timestamp: Date.now() });
+			let activeManager = manager;
+			let question = "Is the load balancer `shop` PQC compliant?";
+			let policy = variant === "no" ? { custom_security: { max_version: "TLSv1_2" } } : {};
+			let uid = "listener-uid";
+			let revision = "revision-1";
+			let tenant = "test-tenant";
+			let port = 443;
+			let apiUrl = "https://test-tenant.example.test";
+			let certVersion = "cert-revision-1";
+			let status = 200;
+			let incomplete = variant === "incomplete";
+			const tlsConfig = () => ({ tls_config: policy });
+			const request = async (input: Parameters<typeof fetch>[0]) => {
+				if (String(input).endsWith("/api/config/namespaces/apps/certificates/shop-cert"))
+					return Response.json({
+						metadata: { name: "shop-cert", namespace: "apps" },
+						system_metadata: { tenant, uid: "cert-uid" },
+						resource_version: certVersion,
+						spec: {},
+					});
+				expect(String(input)).toEndWith("/api/config/namespaces/apps/http_loadbalancers/shop");
+				return Response.json(
+					{
+						metadata: { name: "shop", namespace: "apps" },
+						system_metadata: { tenant, uid },
+						resource_version: revision,
+						spec: {
+							domains: authorities,
+							...(variant === "certificate"
+								? {
+										https: {
+											port,
+											tls_cert_params: { ...tlsConfig(), certificates: [{ name: "shop-cert" }] },
+										},
+									}
+								: { https_auto_cert: { ...tlsConfig(), port } }),
+							advertise_on_public_default_vip: {},
+						},
+					},
+					{ status },
+				);
+			};
+			const api = spyOn(globalThis, "fetch").mockImplementation(
+				Object.assign(request, { preconnect: fetch.preconnect }),
+			);
+			const probe = spyOn(tlsAudit, "auditEndpoint").mockImplementation(async endpoint => {
+				const live = observed(endpoint.authority);
+				if (variant === "no") {
+					const address = live.addresses[0]!;
+					address.certificate = { ...address.certificate!, trusted: false, validation: "untrusted" };
+					address.handshakes = [
+						{ ...address.handshakes[0]!, offer: "TLS 1.2", protocol: "TLSv1.2", group: "X25519" },
+						{
+							offer: "TLS 1.3",
+							status: "rejected",
+							alert: 70,
+							clientCertificate: "not requested during handshake",
+							certificateRequested: false,
+						},
+					];
+				}
+				if (incomplete && endpoint.authority === authorities[1]) live.addresses = [];
+				return live;
+			});
+			const inventory = spyOn(tlsInventory, "probeInventoryBatch").mockResolvedValue([]);
+			const upstream = spyOn(tlsUpstream, "auditUpstreamConnection").mockRejectedValue(
+				new Error("Unexpected upstream probe"),
+			);
+			const tool = new TlsAuditTool({
+				settings: {
+					get: (key: string) =>
+						key === "bash.environment"
+							? {
+									XCSH_API_URL: apiUrl,
+									XCSH_API_TOKEN: "fixture-token",
+									XCSH_NAMESPACE: "apps",
+								}
+							: undefined,
+				},
+				getActiveHumanQuestion: () => question,
+				getSessionManager: () => activeManager,
+			} as unknown as ToolSession);
+			try {
+				const before = record(manager, question);
+				if (variant !== "missing") {
+					const prior = await tool.execute("fresh", { loadBalancer: "shop", verifyListener: true });
+					expect(prior.details?.live).toHaveLength(2);
+					const message = {
+						role: "toolResult" as const,
+						toolCallId: "fresh",
+						toolName: "tls_audit",
+						content: prior.content,
+						isError: false,
+						timestamp: Date.now(),
+						details: {
+							...prior.details,
+							...(variant === "legacy" ? { listenerCapture: undefined } : {}),
+						},
+					};
+					manager.appendMessage(message);
+					if (variant === "newer-incomplete") {
+						incomplete = true;
+						record(manager, question);
+						const newer = await tool.execute("newer", { loadBalancer: "shop", verifyListener: true });
+						manager.appendMessage({ ...message, toolCallId: "newer", details: newer.details });
+					}
+					if (variant === "session") {
+						activeManager = SessionManager.inMemory();
+						activeManager.appendMessage(message);
+					}
+				}
+				if (variant === "branch") manager.branch(before);
+				if (variant === "recreated") uid = "different-uid";
+				if (variant === "revision") revision = "revision-2";
+				if (variant === "api") apiUrl = "https://test-tenant.other.example.test";
+				if (variant === "tenant") tenant = "different-tenant";
+				if (variant === "policy") policy = { custom_security: { max_version: "TLSv1_2" } };
+				if (variant === "port") port = 8443;
+				if (variant === "certificate") certVersion = "cert-revision-2";
+				if (variant === "read-failure") status = 403;
+				question += " Do not probe anything.";
+				record(activeManager, question);
+				if (variant === "context") manager.appendContextChange("reselected", tenant, "apps");
+				probe.mockClear();
+				api.mockClear();
+				const result = await tool.execute("restricted", {
+					loadBalancer: "shop",
+					verifyListener: true,
+					headers: true,
+					inventory: "verify-all",
+					originEndpoint: "https://origin.example.test",
+					routePath: "/checkout",
+					verifyUpstream: true,
+				});
+				expect(probe).not.toHaveBeenCalled();
+				expect(inventory).not.toHaveBeenCalled();
+				expect(upstream).not.toHaveBeenCalled();
+				expect(api).toHaveBeenCalledTimes(variant === "certificate" ? 2 : 1);
+				const evidence = result.details!;
+				expect(evidence.live).toEqual([]);
+				const answer = renderPreparedTlsAuditAnswer(evidence);
+				if (variant === "yes" || variant === "no") {
+					expect(evidence.readiness?.verdict).toBe(variant);
+					expect(answer).toContain("No new probes");
+					const reused = evidence.reusedListenerEvidence!;
+					expect(answer).toContain(reused.capturedAt);
+					expect(JSON.stringify(tlsAuditView(evidence, false))).toContain(reused.capturedAt);
+					expect(JSON.stringify(tlsAuditView(evidence, true))).toContain("Reused listener observations");
+					if (variant === "no") {
+						expect(answer).toContain("protocol-version alert");
+						expect(answer).toContain("Serve the full certificate chain");
+					}
+				} else {
+					expect(evidence.readiness?.verdict).toBe("unqualified");
+					expect(evidence.reusedListenerEvidence).toBeUndefined();
+				}
+			} finally {
+				upstream.mockRestore();
+				inventory.mockRestore();
+				probe.mockRestore();
+				api.mockRestore();
+			}
+		});
+	}
 	test("requires a verified hybrid HTTPS response at every configured authority and sampled address", () => {
 		const evidence = report();
 		expect(qualifyTlsReadiness(evidence).verdict).toBe("yes");

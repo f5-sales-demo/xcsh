@@ -159,16 +159,20 @@ export class NamespaceController {
 			if (!scope || !service || !client) throw new Error("Choose an F5 XC profile with /context first.");
 			switch (command.verb) {
 				case "pick":
-					await this.#pick(scope, service);
+					await this.#pick(scope, service, client);
 					break;
-				case "use":
-					await this.#select(
-						scope,
-						service,
-						command.name,
-						this.#load && this.#isCurrent(this.#load.scope) ? this.#load.inventory : undefined,
-					);
+				case "use": {
+					const inventory = await this.#loadInventory(scope, true);
+					this.#assertCurrent(scope);
+					if (inventory?.names.includes(command.name)) {
+						await this.#commitSelection(scope, service, command.name);
+					} else if (inventory?.names.some(name => name.startsWith(command.name))) {
+						await this.#pick(scope, service, client, command.name);
+					} else {
+						await this.#verifyAndSelect(scope, service, client, command.name);
+					}
 					break;
+				}
 				case "list": {
 					const inventory = await this.#loadInventory(scope, true);
 					this.#assertCurrent(scope);
@@ -207,58 +211,71 @@ export class NamespaceController {
 		}
 	}
 
-	async #pick(scope: NamespaceScope, service: ContextService): Promise<void> {
-		let inventory = await this.#loadInventory(scope, true);
-		for (;;) {
-			this.#assertCurrent(scope);
-			const current = service.getStatus().activeContextNamespace;
-			const choice = await this.ctx.showHookCustom<NamespacePickerChoice | undefined>(
-				(ui, _theme, _keys, done) =>
-					new NamespacePicker(nameOptions(inventory), current, !!inventory, done, () => ui.terminal.rows),
-				{ overlay: true },
-			);
-			if (!choice) return;
-			this.#assertCurrent(scope);
-			if (choice === "retry") {
-				inventory = await this.#loadInventory(scope, true);
-				continue;
-			}
-			const name =
-				choice === "manual"
-					? await this.ctx.showHookCustom<string | undefined>(
-							(ui, _theme, _keys, done) =>
-								new ContextInput(
-									"Session namespace",
-									"Applies to future turns in this session",
-									current ?? "default",
-									false,
-									done,
-									() => ui.terminal.rows,
-								),
-						)
-					: choice.name;
-			if (name) await this.#select(scope, service, name, inventory);
-			return;
-		}
+	async #pick(scope: NamespaceScope, service: ContextService, client: XCSHApiClient, query?: string): Promise<void> {
+		const refresh = () => void this.#loadInventory(scope, true);
+		if (query === undefined) refresh();
+		const inventory = () => {
+			const load = this.#load;
+			if (!load || !this.#isCurrent(scope)) return null;
+			return load.settled ? (load.inventory?.names ?? null) : undefined;
+		};
+		const current = service.getStatus().activeContextNamespace;
+		const choice = await this.ctx.showHookCustom<NamespacePickerChoice | undefined>(
+			(ui, _theme, _keys, done) =>
+				new NamespacePicker(inventory, current, refresh, done, () => ui.terminal.rows, query),
+			{ overlay: true },
+		);
+		if (!choice) return;
+		this.#assertCurrent(scope);
+		const name =
+			choice === "manual"
+				? await this.ctx.showHookCustom<string | undefined>(
+						(ui, _theme, _keys, done) =>
+							new ContextInput(
+								"Enter exact namespace name",
+								"Verify and apply to this session",
+								"",
+								false,
+								done,
+								() => ui.terminal.rows,
+							),
+					)
+				: choice.name;
+		if (name !== undefined) await this.#verifyAndSelect(scope, service, client, name.trim());
 	}
 
-	async #select(
+	async #verifyAndSelect(
 		scope: NamespaceScope,
 		service: ContextService,
+		client: XCSHApiClient,
 		name: string,
-		inventory?: NamespaceInventory,
 	): Promise<void> {
 		this.#assertCurrent(scope);
-		if (!isNamespaceName(name)) throw new Error("Enter a valid namespace name, such as app-prod.");
-		const changed = name !== service.getStatus().activeContextNamespace;
+		if (!isNamespaceName(name)) throw new Error("Enter a valid exact namespace name, such as app-prod.");
+		const namespace = await client.readNamespace(name, this.#lifetime.signal).catch(() => {
+			this.#assertCurrent(scope);
+			throw new Error(`Could not verify namespace ${name}. Check access or reopen /namespace to refresh.`);
+		});
+		this.#assertCurrent(scope);
+		if (!namespace)
+			throw new Error(`Namespace ${name} was not found. Edit the name or reopen /namespace to refresh.`);
+		await this.#commitSelection(scope, service, name);
+	}
+
+	async #commitSelection(scope: NamespaceScope, service: ContextService, name: string): Promise<void> {
+		this.#assertCurrent(scope);
+		if (name === service.getStatus().activeContextNamespace && !process.env.XCSH_LIVE_QA_POLICY) return;
+		const session = this.ctx.sessionManager;
 		service.setNamespace(name);
-		if (changed || process.env.XCSH_LIVE_QA_POLICY) await this.ctx.sessionManager.ensureOnDisk();
-		if (!this.#isCurrent(scope)) return;
 		this.ctx.statusLine?.invalidate();
 		this.ctx.updateEditorTopBorder?.();
 		this.ctx.ui.requestRender();
-		if (!inventory?.names.includes(name))
-			this.ctx.showStatus(`Selected ${name}. The tenant inventory did not verify this name.`, { dim: false });
+		try {
+			await session.ensureOnDisk();
+			await session.flush();
+		} catch {
+			if (this.#isCurrent(scope)) this.ctx.showError(`Selected ${name}, but could not save the session journal.`);
+		}
 	}
 
 	async #review(
@@ -331,7 +348,8 @@ export class NamespaceController {
 			!verified.names.includes(write.name) &&
 			service.getStatus().activeContextNamespace === write.name
 		) {
-			await this.#select(scope, service, "default", verified);
+			await this.#commitSelection(scope, service, "default");
+			if (!this.#isCurrent(scope)) return;
 			this.ctx.showStatus(
 				`Namespace ${write.name} was deleted. Using default. Run /namespace to choose a replacement.`,
 				{ dim: false },
@@ -349,7 +367,7 @@ export class NamespaceController {
 					new ContextMenu(write.name, ["Keep current namespace", "Use namespace"], done, () => ui.terminal.rows),
 				{ overlay: true },
 			);
-			if (selected === 1) await this.#select(scope, service, write.name, verified);
+			if (selected === 1) await this.#verifyAndSelect(scope, service, client, write.name);
 		}
 	}
 }

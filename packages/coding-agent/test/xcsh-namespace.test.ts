@@ -56,6 +56,7 @@ function fixture(
 	}));
 	spyOn(service, "getActiveApiClient").mockReturnValue(client);
 	const journal = mock(async () => {});
+	const flush = mock(async () => {});
 	const status = mock();
 	const errors = mock();
 	const selected = spyOn(service, "setNamespace").mockImplementation(name => {
@@ -63,7 +64,7 @@ function fixture(
 	});
 	const reviewFrames: string[] = [];
 	const ctx = {
-		sessionManager: { getSessionId: () => "session", ensureOnDisk: journal },
+		sessionManager: { getSessionId: () => "session", ensureOnDisk: journal, flush },
 		showStatus: status,
 		showError: errors,
 		ui: { requestRender() {} },
@@ -112,6 +113,7 @@ function fixture(
 	return {
 		controller: NamespaceController.for(ctx),
 		journal,
+		flush,
 		status,
 		errors,
 		selected,
@@ -134,6 +136,9 @@ function object(name: string, description: string) {
 describe("namespace commands and inventory", () => {
 	it("supports verb collisions, quoted descriptions, and explicit clearing", () => {
 		expect(parseNamespaceCommand("use list")).toEqual({ verb: "use", name: "list" });
+		expect(parseNamespaceCommand("app-")).toEqual({ verb: "use", name: "app-" });
+		expect(parseNamespaceCommand("use app-")).toEqual({ verb: "use", name: "app-" });
+		expect(() => parseNamespaceCommand("delete app-")).toThrow("Usage");
 		expect(parseNamespaceCommand("create demo --description 'hello world'")).toEqual({
 			verb: "create",
 			name: "demo",
@@ -193,7 +198,13 @@ describe("namespace commands and inventory", () => {
 
 	it("labels current and built-in names, clears search before closing with Escape", () => {
 		const done = mock();
-		const picker = new NamespacePicker(["app", "default", "shared"], "default", true, done, () => 24);
+		const picker = new NamespacePicker(
+			() => ["app", "default", "shared"],
+			"default",
+			() => {},
+			done,
+			() => 24,
+		);
 		const render = () =>
 			picker
 				.render(80)
@@ -208,6 +219,90 @@ describe("namespace commands and inventory", () => {
 		expect(render()).toContain("shared · Built-in");
 		picker.handleInput("\x1b");
 		expect(done).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("verified namespace selection", () => {
+	it("keeps the picker open while loading and when the query has no matches", () => {
+		let inventory: string[] | null | undefined;
+		const done = mock();
+		const refresh = mock(() => {
+			inventory = undefined;
+		});
+		const picker = new NamespacePicker(
+			() => inventory,
+			"default",
+			refresh,
+			done,
+			() => 24,
+			"app-",
+		);
+		const screen = () => Bun.stripANSI(picker.render(100).join("\n"));
+
+		expect(screen()).toContain("Loading namespaces");
+		picker.handleInput("\r");
+		expect(done).not.toHaveBeenCalled();
+		inventory = ["default"];
+		expect(screen()).toContain("No matching namespaces");
+		picker.handleInput("\r");
+		expect(done).not.toHaveBeenCalled();
+		picker.handleInput("\x1b[B");
+		picker.handleInput("\r");
+		expect(refresh).toHaveBeenCalledTimes(1);
+		expect(screen()).toContain("Search namespaces: app-");
+		inventory = ["app-one", "app-two"];
+		picker.handleInput("\x1b[B");
+		picker.handleInput("o");
+		picker.handleInput("\r");
+		expect(done).toHaveBeenLastCalledWith({ name: "app-one" });
+	});
+
+	it.each([403, 503, 404])("uses exact readback and leaves scope unchanged on HTTP %i", async status => {
+		const reads = mock(async input =>
+			String(input).endsWith("/namespaces")
+				? Response.json({ items: [{ name: "app" }], next_page: "more" })
+				: new Response(null, { status }),
+		);
+		const h = fixture(reads);
+		await h.controller.handle("use app");
+		expect(reads).toHaveBeenCalledTimes(2);
+		expect(h.selected).not.toHaveBeenCalled();
+		expect(h.journal).not.toHaveBeenCalled();
+		expect(h.errors).toHaveBeenCalledWith(expect.stringContaining("reopen /namespace"));
+	});
+
+	it("rejects a different exact object and discards readback across tenant changes", async () => {
+		const started = Promise.withResolvers<void>();
+		const readback = Promise.withResolvers<Response>();
+		const h = fixture(async input => {
+			if (String(input).endsWith("/namespaces")) return new Response(null, { status: 403 });
+			if (String(input).endsWith("/wrong")) return Response.json(object("different", ""));
+			started.resolve();
+			return readback.promise;
+		});
+		await h.controller.handle("wrong");
+		expect(h.errors).toHaveBeenLastCalledWith(expect.stringContaining("Could not verify namespace wrong"));
+		const selection = h.controller.handle("use app");
+		await started.promise;
+		h.switchTenant();
+		readback.resolve(Response.json(object("app", "")));
+		await selection;
+		expect(h.selected).not.toHaveBeenCalled();
+		expect(h.journal).not.toHaveBeenCalled();
+		expect(h.errors).toHaveBeenLastCalledWith(expect.stringContaining("active tenant or session changed"));
+	});
+
+	it("reports a journal failure after committing an exact verified change once", async () => {
+		const reads = mock(async () => Response.json({ items: [{ name: "app" }] }));
+		const h = fixture(reads);
+		h.flush.mockRejectedValueOnce(new Error("Synthetic journal error"));
+		await h.controller.handle("app");
+		await h.controller.handle("use app");
+		expect(reads).toHaveBeenCalledTimes(2);
+		expect(h.selected).toHaveBeenCalledTimes(1);
+		expect(h.selected).toHaveBeenCalledWith("app");
+		expect(h.journal).toHaveBeenCalledTimes(1);
+		expect(h.errors).toHaveBeenCalledWith("Selected app, but could not save the session journal.");
 	});
 });
 

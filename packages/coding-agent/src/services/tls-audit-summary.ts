@@ -353,7 +353,7 @@ function summarizeFindings(report: TlsAuditReport, scope: string, subjects: read
 }
 
 export function summarizeTlsAudit(report: TlsAuditReport) {
-	const live = report.live.map(audit => {
+	const live = (report.reusedListenerEvidence?.observations ?? report.live).map(audit => {
 		const summary = summarizeLive(audit, report.checks);
 		return {
 			...summary,
@@ -397,19 +397,26 @@ export function readinessStatement(verdict: TlsReadiness["verdict"]): string {
 	return "Audit incomplete. The available configuration and live evidence do not establish hybrid TLS readiness.";
 }
 
+export function reusedListenerStatement(report: TlsAuditReport): string | undefined {
+	const reused = report.reusedListenerEvidence;
+	if (reused) return `Reused listener evidence captured ${reused.capturedAt}. No new probes were sent.`;
+}
+
 export function renderPreparedTlsAuditAnswer(report: TlsAuditReport): string | undefined {
 	if (report.clientTelemetry) return report.clientTelemetry.reason;
 	if (report.inventory) return;
 	if (report.clarification && !report.configuration) return report.clarification;
 	if (
 		!report.configuration ||
-		(report.configuration.route && !report.listenerBatch) ||
+		(report.configuration.route && !report.listenerBatch && !report.reusedListenerEvidence) ||
 		report.live.some(live => live.scope === "Direct origin")
 	)
 		return;
 	const { config, listeners } = summarizeTlsAudit(report);
 	const lines: string[] = [];
 	if (report.readiness) lines.push(readinessStatement(report.readiness.verdict), "");
+	const reused = reusedListenerStatement(report);
+	if (reused) lines.push(reused, "");
 	const policy = report.configuration.policyEvidence;
 	if (policy) {
 		lines.push(

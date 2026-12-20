@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "caddbf839b9c98df13810d0c933efe6747db4dfe",
-  "fingerprint": "8ab94c54d7b8cc985df40d2645d16a5e1326fb780bfa46ec4adce674722d3a26",
+  "revision": "f79d587344eb1755e210f872dbbed1467b64198e",
+  "fingerprint": "cc8be55c9d7c967e03a2f8b78f43ce7bc5728cbe5191d7f0740912d5bb4b02ad",
   "counts": {
     "total": 275,
     "components": 119,
@@ -4814,6 +4814,7 @@
         "packages/coding-agent/test/xcsh-context-command.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
         "packages/coding-agent/test/xcsh-context-tool.test.ts",
+        "packages/coding-agent/test/xcsh-namespace.test.ts",
         "packages/tui/test/ansi-width-invariants.test.ts",
         "packages/tui/test/editor.test.ts",
         "packages/tui/test/keys.test.ts",
@@ -6203,7 +6204,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "ec19c31bc7b53a6e4df5bfec88156903b153a8ef9869e3fc36e1886ec7018cf4",
+      "sha256": "31d1f8dd4e3bb757c916700c03c7ae5e90dbe83ecc03095953ceb4cfa3f8913a",
       "exports": [
         "NamespacePicker",
         "NamespacePickerChoice"
@@ -9087,7 +9088,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "ed65c2cca396f96fb09277e19429d5e75c91596ed3621caa14d7d7a39733c3a8",
+      "sha256": "9dbc99bf6d832f0994d48de15762123bb9cdb4a987079a30597a6b5e0fb3e24f",
       "exports": [
         "NamespaceController",
         "namespaceGuidance"
@@ -12627,6 +12628,7 @@
         "packages/coding-agent/test/tenant-workspace.test.ts",
         "packages/coding-agent/test/terraform-snapshot-download.test.ts",
         "packages/coding-agent/test/theme-schema-url.test.ts",
+        "packages/coding-agent/test/tls-audit.test.ts",
         "packages/coding-agent/test/tools/fetch-kagi-toggle.test.ts",
         "packages/coding-agent/test/tools/fetch-renderer.test.ts",
         "packages/coding-agent/test/tools/gemini-image.test.ts",
@@ -12662,6 +12664,7 @@
         "packages/coding-agent/test/xcsh-api-auth-routing.test.ts",
         "packages/coding-agent/test/xcsh-api-client-integration.test.ts",
         "packages/coding-agent/test/xcsh-api-client.test.ts",
+        "packages/coding-agent/test/xcsh-api-read-scope.test.ts",
         "packages/coding-agent/test/xcsh-api-replacement.test.ts",
         "packages/coding-agent/test/xcsh-api-tool.test.ts",
         "packages/coding-agent/test/xcsh-connection.test.ts",
@@ -13734,6 +13737,7 @@
         "packages/coding-agent/test/workflow-action-pins.test.ts",
         "packages/coding-agent/test/xcsh-api-auth-routing.test.ts",
         "packages/coding-agent/test/xcsh-api-client.test.ts",
+        "packages/coding-agent/test/xcsh-api-read-scope.test.ts",
         "packages/coding-agent/test/xcsh-api-replacement.test.ts",
         "packages/coding-agent/test/xcsh-api-tool.test.ts",
         "packages/coding-agent/test/xcsh-connection.test.ts",
@@ -15082,6 +15086,7 @@
         "packages/coding-agent/test/windows-drive-containment.uat.test.ts",
         "packages/coding-agent/test/workflow-action-pins.test.ts",
         "packages/coding-agent/test/xcsh-api-client-integration.test.ts",
+        "packages/coding-agent/test/xcsh-api-read-scope.test.ts",
         "packages/coding-agent/test/xcsh-api-tool.test.ts",
         "packages/coding-agent/test/xcsh-context-command.test.ts",
         "packages/coding-agent/test/xcsh-context-knowledge.test.ts",

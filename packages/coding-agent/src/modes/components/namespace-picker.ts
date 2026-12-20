@@ -9,7 +9,7 @@ import {
 	selectorKeys,
 } from "./selector-frame";
 
-export type NamespacePickerChoice = { name: string } | "manual" | "retry";
+export type NamespacePickerChoice = { name: string } | "manual";
 
 export class NamespacePicker extends Container {
 	#search = new Input();
@@ -21,22 +21,26 @@ export class NamespacePicker extends Container {
 	set focused(focused: boolean) {
 		this.#search.focused = focused;
 	}
-	#selected = 0;
+	#selected?: number;
 
 	constructor(
-		private readonly names: readonly string[],
+		private readonly inventory: () => readonly string[] | null | undefined,
 		private readonly current: string | null,
-		private readonly available: boolean,
+		private readonly refresh: () => void,
 		private readonly done: (choice?: NamespacePickerChoice) => void,
 		private readonly rows: () => number,
+		query = "",
 	) {
 		super();
+		this.#search.setValue(query);
+		this.#search.setCursorToEnd();
 	}
 
-	#options(): { label: string; value: NamespacePickerChoice }[] {
+	#view() {
+		const names = this.inventory();
 		const query = this.#search.getValue().trim().toLowerCase();
-		const matches = this.names.filter(name => name.includes(query));
-		const options: { label: string; value: NamespacePickerChoice }[] = matches.map(name => ({
+		const matches = names?.filter(name => name.includes(query)) ?? [];
+		const options: { label: string; value: NamespacePickerChoice | "retry" }[] = matches.map(name => ({
 			label: [
 				name,
 				...(BUILTIN_NAMESPACES.includes(name) ? ["Built-in"] : []),
@@ -44,11 +48,23 @@ export class NamespacePicker extends Container {
 			].join(" · "),
 			value: { name },
 		}));
-		options.push({ label: "Enter namespace", value: "manual" }, { label: "Refresh namespaces", value: "retry" });
-		return options;
+		if (names !== undefined) {
+			options.push({ label: "Refresh namespaces", value: "retry" }, { label: "Enter exact name", value: "manual" });
+		}
+		const selected = this.#selected ?? (matches.length ? 0 : undefined);
+		const guidance =
+			names === undefined
+				? "Loading namespaces…"
+				: names === null
+					? "Namespace inventory is unavailable. Choose refresh or enter an exact name."
+					: matches.length === 0
+						? "No matching namespaces. Edit the search or choose an action."
+						: undefined;
+		return { options, selected, guidance };
 	}
 
 	override render(width: number): string[] {
+		const { options, selected, guidance } = this.#view();
 		return selectorFrame(
 			width,
 			this.rows(),
@@ -59,31 +75,38 @@ export class NamespacePicker extends Container {
 				...this.#search
 					.render(selectorFrameContentWidth(width), "Search namespaces: ")
 					.map(line => selectorCompactRow(line)),
-				...this.#options().map(({ label }, index) => selectorCompactRow(label, index === this.#selected)),
+				...options.map(({ label }, index) => selectorCompactRow(label, index === selected)),
 			],
-			this.available ? [] : ["Namespace inventory is unavailable. Retry or enter a name."],
+			guidance ? [guidance] : [],
 			[
 				`${selectorKeys("up")}/${selectorKeys("down")}: navigate · ${selectorKeys("confirm")}: select`,
 				selectorCancelHint(this.#search.getValue() ? "clear search" : "back"),
 			],
-			{ stickyBodyRows: 1, selectedBodyIndex: this.#selected + 1 },
+			{ stickyBodyRows: 1, selectedBodyIndex: selected === undefined ? undefined : selected + 1 },
 		);
 	}
 
 	handleInput(data: string): void {
+		const { options, selected } = this.#view();
 		if (matchesSelectorKey(data, "cancel")) {
 			if (this.#search.getValue()) {
 				this.#search.setValue("");
-				this.#selected = 0;
+				this.#selected = undefined;
 			} else this.done();
-		} else if (matchesSelectorKey(data, "confirm")) this.done(this.#options()[this.#selected]?.value);
-		else if (matchesSelectorKey(data, "up")) this.#selected = Math.max(0, this.#selected - 1);
-		else if (matchesSelectorKey(data, "down"))
-			this.#selected = Math.min(this.#options().length - 1, this.#selected + 1);
-		else {
+		} else if (matchesSelectorKey(data, "confirm")) {
+			const choice = selected === undefined ? undefined : options[selected]?.value;
+			if (choice === "retry") {
+				this.#selected = undefined;
+				this.refresh();
+			} else if (choice) this.done(choice);
+		} else if (matchesSelectorKey(data, "up")) {
+			if (options.length) this.#selected = Math.max(0, (selected ?? 0) - 1);
+		} else if (matchesSelectorKey(data, "down")) {
+			if (options.length) this.#selected = Math.min(options.length - 1, (selected ?? -1) + 1);
+		} else {
 			const previous = this.#search.getValue();
 			this.#search.handleInput(data);
-			if (this.#search.getValue() !== previous) this.#selected = 0;
+			if (this.#search.getValue() !== previous) this.#selected = undefined;
 		}
 	}
 }

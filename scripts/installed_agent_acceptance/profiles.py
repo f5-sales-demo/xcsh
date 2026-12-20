@@ -359,15 +359,21 @@ def namespace_command(
     guided: bool = False,
     manual: bool = False,
     cancel: bool = False,
+    endpoint: str = "context-a",
 ) -> bool:
     """Drive a real explicit or guided namespace command and observe its immediate outcome."""
     terminal.settle()
     before = len(fixture.events.requests)
     provider_before = len(fixture.events.provider)
+    inventory = "/api/web/namespaces"
+    status = fixture.state.auth_status
+    expected = [] if fixture.tenant_closed else [(inventory, status)]
+    if not fixture.tenant_closed and not cancel and (guided or status != HTTPStatus.OK):
+        expected.append((f"{inventory}/{namespace}", status))
     terminal.send("/namespace" + ("" if guided else " " + namespace) + "\r")
     if guided:
         terminal.wait(
-            lambda: "Session namespace" in terminal.screen.text(), "namespace-selector"
+            lambda: "Refresh namespaces" in terminal.screen.text(), "namespace-selector"
         )
         terminal.capture("selector", required=("Session namespace",))
         if cancel:
@@ -384,48 +390,81 @@ def namespace_command(
                 required=("127:example-old",),
                 forbidden=("Session namespace",),
             )
-            return expected_selection_requests(fixture, before, provider_before, guided)
+            return expected_selection_requests(
+                fixture, before, provider_before, endpoint, expected
+            )
         if manual:
             terminal.send("manual-fixture-entry")
             terminal.wait(
-                lambda: "manual-fixture-entry" in terminal.screen.text(),
+                lambda: "No matching namespaces" in terminal.screen.text(),
                 "namespace-manual-filter",
             )
-            terminal.send("\r")
+            terminal.send("\x1b[B\x1b[B\r")
             terminal.wait(
-                lambda: "Applies to future turns" in terminal.screen.text(),
+                lambda: "Enter exact namespace name" in terminal.screen.text(),
                 "manual-namespace-input",
             )
             terminal.capture(
                 "manual-input",
-                required=("Session namespace", "Applies to future turns"),
+                required=(
+                    "Enter exact namespace name",
+                    "Verify and apply to this session",
+                ),
             )
-            terminal.send("\x01\x0b" + namespace + "\r")
+            terminal.send(namespace + "\r")
         else:
             terminal.send(namespace)
             terminal.wait(
-                lambda: f"Search namespaces: {namespace}" in terminal.screen.text(),
+                lambda: (
+                    f"Search namespaces: {namespace}" in terminal.screen.text()
+                    and any(
+                        row.strip().strip("|│").strip().split(" · ", 1)[0] == namespace
+                        for row in terminal.screen.text().splitlines()
+                        if row.lstrip().startswith(("│", "|"))
+                    )
+                ),
                 "namespace-matching-row",
             )
             terminal.send("\r")
-    terminal.capture_selection("selected", namespace, "Namespace " + namespace)
-    return expected_selection_requests(fixture, before, provider_before, guided)
+    if fixture.tenant_closed or status != HTTPStatus.OK:
+        terminal.wait(
+            lambda: f"Could not verify namespace {namespace}" in terminal.screen.text(),
+            "namespace-verification-rejected",
+        )
+        terminal.capture_selection("selection-retained", namespace)
+    else:
+        terminal.wait(
+            lambda: (
+                len(fixture.events.requests) >= before + len(expected)
+                and all(
+                    r.get("status") is not None
+                    for r in fixture.events.requests[before:]
+                )
+            ),
+            "namespace-verification",
+        )
+        terminal.capture_selection("selected", namespace, "Namespace " + namespace)
+    return expected_selection_requests(
+        fixture, before, provider_before, endpoint, expected
+    )
 
 
 def expected_selection_requests(
-    fixture: Fixture, before: int, provider_before: int, guided: bool
+    fixture: Fixture,
+    before: int,
+    provider_before: int,
+    endpoint: str,
+    expected: list[tuple[str, int]],
 ) -> bool:
-    """Allow exactly one authenticated inventory read in the guided picker."""
+    """Require the expected authenticated verification reads in order."""
     if len(fixture.events.provider) != provider_before:
         return False
     requests = fixture.events.requests[before:]
-    if not guided:
-        return not requests
-    return len(requests) == 1 and all(
-        request["endpoint"] == "context-a"
+    return [
+        (request["path"], request.get("status")) for request in requests
+    ] == expected and all(
+        request["endpoint"] == endpoint
         and request["method"] == "GET"
-        and request["path"] == "/api/web/namespaces"
-        and request.get("status") == HTTPStatus.OK
         and request["credentialMatches"]
         for request in requests
     )
