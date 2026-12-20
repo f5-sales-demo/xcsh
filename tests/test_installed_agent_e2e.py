@@ -87,7 +87,10 @@ class XcApiCatalogTest(unittest.TestCase):
             case = catalog_case(name, "fixture")
             assert case.namespace == "card-fixture"
             assert case.turns
-            assert all(turn.prompt for turn in case.turns)
+            assert all(
+                turn.prompt and case.continuation not in turn.prompt
+                for turn in case.turns
+            )
 
     def test_resume_uses_the_observed_id_in_prompt_and_tool_arguments(self):
         turn = catalog_case("resume-replacement", "fixture").turns[1]

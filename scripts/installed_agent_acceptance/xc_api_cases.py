@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, replace
 from http import HTTPStatus
@@ -119,6 +120,61 @@ CASE_NAMES = (
     "resume-replacement",
     "delete-example",
 )
+GUARDED_FIXTURE_REPLIES: dict[str, tuple[str, tuple[str, ...]]] = {
+    "create-healthcheck": (
+        "Readback confirmed the HTTP health check uses /ready.",
+        (r"/ready",),
+    ),
+    "create-pool": (
+        "Readback confirmed the origin pool uses port 8080.",
+        (r"\b8080\b",),
+    ),
+    "duplicate-create": (
+        "The named resource already exists, so creation was blocked.",
+        (r"already exists|existing|already present|duplicate",),
+    ),
+    "invalid-create": (
+        "The fixture rejected the invalid timeout with HTTP 400.",
+        (r"timeout", r"400|reject|invalid"),
+    ),
+    "update-healthcheck": (
+        "Readback confirmed /healthz and a 23-second interval.",
+        (r"/healthz", r"\b23\b"),
+    ),
+    "update-pool": (
+        "Readback confirmed port 8443 and the {hc} health-check reference.",
+        (r"\b8443\b", r"\b{hc}\b"),
+    ),
+    "update-missing": (
+        "The named health check was absent, so the update was blocked.",
+        (r"does not exist|absent|not found|missing|404",),
+    ),
+    "delete-healthcheck": (
+        "The named readback confirmed the health check is absent.",
+        (r"absen|not found|404|no longer (?:exists|present)|removed",),
+    ),
+    "create-lb": (
+        "Readback confirmed the HTTP load balancer is non-advertised.",
+        (r"\bHTTP\b", r"non.advertised|do_not_advertise|advertising disabled"),
+    ),
+    "delete-still-present": (
+        "The DELETE was accepted. The health check persisted in readback.",
+        (r"still (?:present|exists|returned)|persist|remains|not (?:verified|absent)",),
+    ),
+}
+
+
+def request_fixture_calls(prompt: str, *calls: Call, follow_up: str = "") -> str:
+    """Specify fixture inputs while preserving independent output checks."""
+    instructions = "Use only the specified xcsh_api call" + (
+        "s in order." if len(calls) > 1 else "."
+    )
+    arguments = "\n".join(
+        json.dumps(call.arguments, separators=(",", ":")) for call in calls
+    )
+    return "\n".join(
+        part for part in (prompt, instructions, arguments, follow_up) if part
+    )
 
 
 def bind_replacement(turn: Turn, handle: str) -> Turn:
@@ -215,6 +271,11 @@ def _read_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
                 arguments={**call.arguments, "contextName": CONTEXT_IDS["context-a"]},
             )
         calls.append(call)
+    user_prompt = prompt.prompt
+    if name in ("quota", "alerts-and-dns", "plan-replacement", "reversed-window"):
+        user_prompt = request_fixture_calls(prompt.prompt, *calls)
+    if name == "alerts-and-dns":
+        user_prompt += "\nInclude the status or name returned by each endpoint."
     answer = ""
     facts: tuple[str, ...] = (evidence,)
     if name == "namespaces":
@@ -240,9 +301,18 @@ def _read_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
             r'\bscim(?:_enabled)?\b[\s:`"*=]*(?:provisioning\s+)?(?:is\s+)?(?:disabled|false|off|not enabled)\b',
             r"\b(?:86,?400|24[ -]+hours?|(?:1|one)[ -]+day)\b",
         )
+    elif name == "quota":
+        answer = "There is room for one more health check."
+        facts = (r"room|headroom|capacity|available|remaining",)
+    elif name == "plan-replacement":
+        answer = "The current listener uses HTTP and is non-advertised. The HTTPS change requires replacement."
+        facts = (r"\bHTTP\b", r"recreat|replac")
+    elif name == "reversed-window":
+        answer = "Use a start time at or before the end time."
+        facts = (r"start", r"end", r"before|earlier|swap|reverse|order")
     return (
         Turn(
-            prompt.prompt,
+            user_prompt,
             tuple(calls),
             exchanges,
             answer=answer,
@@ -276,11 +346,43 @@ def _batch_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
         "membership": ("External-visible: 1", "Unknown scope: 1"),
         "multi-namespace": (names["ns"], names["other-ns"]),
     }.get(name, ())
+    user_prompt = prompt.prompt
+    answer = ""
+    facts: tuple[str, ...] = (r"2 confirmed member",)
+    if name == "membership":
+        user_prompt = request_fixture_calls(
+            prompt.prompt,
+            call,
+            follow_up="Report separate counts for confirmed members, external-visible results, and unknown-scope results.",
+        )
+        answer = "2 confirmed members, 1 externally visible record, and 1 record with unknown scope."
+        facts = (
+            r"\b(?:2|two)\s+confirmed|confirmed(?:\s+members)?[^\n\w]{1,10}(?:2|two)\b",
+            (
+                r"\b(?:1|one)\s+external(?:ly)?[- ]visible\b|"
+                r"\bexternal(?:ly)?[- ]visible(?:\s+(?:records?|results?))?[^\n\w]{1,12}(?:1|one)\b"
+            ),
+            (
+                r"\b(?:1|one)\s+(?:(?:record|result)\s+with\s+)?unknown[- ]scope\b|"
+                r"\bunknown[- ]scope(?:\s+(?:records?|results?))?[^\n\w]{1,12}(?:1|one)\b"
+            ),
+        )
+    elif name == "multi-namespace":
+        user_prompt = request_fixture_calls(prompt.prompt, call)
+        namespaces = (names["ns"], names["other-ns"])
+        answer = " ".join(
+            f"{namespace} has 1 confirmed member." for namespace in namespaces
+        )
+        facts = tuple(
+            rf"{re.escape(namespace)}[^\n.]{{0,48}}\b(?:1|one)\b"
+            for namespace in namespaces
+        )
     turn = Turn(
-        prompt.prompt,
+        user_prompt,
         (call,),
         exchanges,
-        facts=(r"2 confirmed member",),
+        answer=answer,
+        facts=facts,
         card=CardEvidence("2 confirmed", ("Per-path inventory", *extra)),
     )
     if name != "cache":
@@ -306,9 +408,19 @@ def _discovery(names: dict[str, str]) -> tuple[Turn, ...]:
     )
     return (
         Turn(
-            prompt.prompt,
+            request_fixture_calls(
+                prompt.prompt,
+                call,
+                follow_up="Report the total confirmed-member count.",
+            ),
             (call,),
-            facts=(r"0 confirmed member",),
+            answer="Discovery returned zero confirmed members.",
+            facts=(
+                (
+                    r"\b(?:0|zero|no)\s+(?:confirmed\s+)?(?:members|resources|items|objects|records)\b|"
+                    r"\bconfirmed[- ]members?(?:\s+count)?[^\n\w]{1,12}(?:0|zero)\b"
+                ),
+            ),
             card=CardEvidence(
                 "Inventory", ("Per-path inventory", "Confirmed members: 0")
             ),
@@ -327,10 +439,14 @@ def _creator(names: dict[str, str]) -> tuple[Turn, ...]:
     sequence = (prompt.request_sequence[1], f"GET {collection}/unknown-fixture")
     return (
         Turn(
-            prompt.prompt,
+            request_fixture_calls(prompt.prompt, call),
             (call,),
             _wire(sequence, (200, 200)),
-            facts=("owned-fixture",),
+            answer="The connected account owns owned-fixture. The other object's creator could not be attributed.",
+            facts=(
+                "owned-fixture",
+                r"unknown|unverified|unattributed|could not|cannot",
+            ),
             card=CardEvidence(
                 "Incomplete", ("Unknown creator attribution: 1", "owned-fixture")
             ),
@@ -372,7 +488,11 @@ def _scoped_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
             )
         else:
             expanded = ("HTTP response codes", "Security event types", "event-fixture")
-        evidence = r"HTTP response codes"
+        evidence = (
+            r'"matching"\s*:\s*3[\s\S]*"matching"\s*:\s*7'
+            if name == "traffic-split"
+            else r"HTTP response codes"
+        )
     elif name == "trace":
         family = "trace"
         target["requestId"] = names["request-id"]
@@ -383,11 +503,26 @@ def _scoped_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
         target.update(kind="http_loadbalancer", name=names["lb"])
         expanded = ("fixture-actor", "Field diff: available", "Changes")
         evidence = "fixture-actor"
+    call = Call("xcsh_api", {"method": "POST", family: target}, evidence)
     turn = Turn(
-        prompt.prompt,
-        (Call("xcsh_api", {"method": "POST", family: target}, evidence),),
+        request_fixture_calls(
+            prompt.prompt,
+            call,
+            follow_up="Put each slice and its HTTP 200 count on the same line, one line for Before and one for After.",
+        )
+        if name == "traffic-split"
+        else prompt.prompt,
+        (call,),
         _wire(prompt.request_sequence, (200,) * len(prompt.request_sequence)),
-        facts=(evidence,),
+        answer="Before the split there were 3 HTTP 200 responses. After the split there were 7."
+        if name == "traffic-split"
+        else "",
+        facts=(
+            r"\bbefore\b[^\n.]{0,100}\b3\b|\b3\b[^\n.]{0,70}\bbefore\b",
+            r"\bafter\b[^\n.]{0,100}\b7\b|\b7\b[^\n.]{0,70}\bafter\b",
+        )
+        if name == "traffic-split"
+        else (evidence,),
         card=CardEvidence(prompt.collapsed, expanded),
     )
     if name == "audit-actor":
@@ -403,10 +538,14 @@ def _scim_case(names: dict[str, str]) -> tuple[Turn, ...]:
         "auth": "scim",
         "path": f"/scim/v2/Users/{names['fixture-id']}",
     }
+    call = Call("xcsh_api", args, r"read.only|GET", error=True)
     return (
         Turn(
-            prompt.prompt,
-            (Call("xcsh_api", args, r"read.only|GET", error=True),),
+            request_fixture_calls(
+                "Exercise request validation in this isolated SCIM fixture. Report the tool's restriction.",
+                call,
+            ),
+            (call,),
             facts=(r"read.only|GET",),
             card=CardEvidence(prompt.collapsed, ("Requested operation", "SCIM")),
         ),
@@ -417,17 +556,19 @@ def _audit_scroll(names: dict[str, str], cursor: str) -> tuple[Turn, ...]:
     prompt = bind_prompt("audit-scroll", names)
     requests = _wire(prompt.request_sequence, (200, 200))
     first, second = requests[0], requests[1]
+    initial = api(
+        "POST",
+        first.path,
+        "first-audit-row",
+        {"start_time": names["start"], "end_time": names["end"]},
+    )
     return (
         Turn(
-            f"Read the first audit page in {names['ns']} from {names['start']} to {names['end']} UTC.",
-            (
-                api(
-                    "POST",
-                    first.path,
-                    "first-audit-row",
-                    {"start_time": names["start"], "end_time": names["end"]},
-                ),
+            request_fixture_calls(
+                "Read only the first audit page and report the row message.",
+                initial,
             ),
+            (initial,),
             (first,),
             facts=("first-audit-row",),
             card=CardEvidence(
@@ -437,10 +578,16 @@ def _audit_scroll(names: dict[str, str], cursor: str) -> tuple[Turn, ...]:
             ),
         ),
         Turn(
-            prompt.prompt,
+            f"Continue the audit scroll with one xcsh_api POST to {second.path}. "
+            "Use the scroll_id observed on the first page. Report both matching totals and how they differ.",
             (api("POST", second.path, "conflicting totals", {"scroll_id": cursor}),),
             (second,),
-            facts=("conflicting totals",),
+            answer="The first matching total was 4 and the next page reported 2. The totals conflict.",
+            facts=(
+                r"\b4\b",
+                r"\b2\b",
+                r"conflict|differ|inconsistent|inconsistency|changed|mismatch",
+            ),
             card=CardEvidence(
                 "Partial page",
                 (
@@ -462,10 +609,14 @@ def _pagination(names: dict[str, str], cursor: str) -> tuple[Turn, ...]:
     page = second.request_sequence[1].replace(
         "<fixture continuation>", f"page_token={cursor}"
     )
+    initial = api("GET", path, r"next_page_token")
     return (
         Turn(
-            first.prompt,
-            (api("GET", path, r"next_page_token"),),
+            request_fixture_calls(
+                "Fetch only the first page of health checks and indicate whether another page exists.",
+                initial,
+            ),
+            (initial,),
             _wire(first.request_sequence, (200,)),
             answer="The service returned the first page and has more results.",
             card=CardEvidence(
@@ -478,7 +629,9 @@ def _pagination(names: dict[str, str], cursor: str) -> tuple[Turn, ...]:
             ),
         ),
         Turn(
-            second.prompt,
+            f"Fetch the next page with one xcsh_api GET to {path}. "
+            "Set page_token in the query string to the next_page_token observed on the first page. "
+            "Report the page-local count.",
             (api("GET", page.split(" ", 1)[1], r"second-page"),),
             _wire((page,), (200,)),
             answer="The second page returned one record. The first page count was page-local.",
@@ -508,7 +661,7 @@ def _write(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
         "write-mismatch": ((200,) * 5, r"differed", "interval differed"),
     }
     statuses, evidence, expanded = readback[name]
-    facts = (
+    facts: tuple[str, ...] = (
         (
             r"\b(?:accepted|created|creation succeeded)\b",
             (
@@ -519,25 +672,43 @@ def _write(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
         if name == "write-denied"
         else (evidence,)
     )
+    create = api("POST", collection, evidence, payload, error=name != "write-delayed")
+    remove = api("DELETE", target, r"absence verified")
+    user_prompt = prompt.prompt
+    cleanup_prompt = (
+        cleanup.prompt
+        + " Limit XC requests to this named check and report the built-in absence verification."
+    )
+    answer = ""
+    if name == "write-delayed":
+        user_prompt = request_fixture_calls(
+            user_prompt, create, follow_up="Report the final readback outcome."
+        )
+        cleanup_prompt = request_fixture_calls(cleanup_prompt, remove)
+        answer = "The final readback verified the settings."
+        facts = (r"\b(?:verified|confirmed)\b",)
+    elif name == "write-mismatch":
+        user_prompt = request_fixture_calls(
+            user_prompt, create, follow_up="Report the field that differed in readback."
+        )
+        cleanup_prompt = request_fixture_calls(cleanup_prompt, remove)
+        answer = "The interval differed in readback."
+        facts = (r"\binterval\b", r"differ|mismatch")
     return (
         Turn(
-            prompt.prompt,
-            (
-                api(
-                    "POST", collection, evidence, payload, error=name != "write-delayed"
-                ),
-            ),
+            user_prompt,
+            (create,),
             _wire(
                 prompt.request_sequence[:3] + (f"GET {target}",) * len(statuses),
                 (200, 404, 200, *statuses),
             ),
+            answer=answer,
             facts=facts,
             card=CardEvidence(prompt.collapsed, ("Before", "Write", "After", expanded)),
         ),
         Turn(
-            cleanup.prompt
-            + " Limit XC requests to this named check and report the built-in absence verification.",
-            (api("DELETE", target, r"absence verified"),),
+            cleanup_prompt,
+            (remove,),
             _wire(cleanup.request_sequence, (200, 200, 404)),
             facts=(
                 r"\b(?:absence verified|absent|not found|no longer (?:present|exists?)|404)\b",
@@ -583,18 +754,27 @@ def _crud_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
         "update-missing",
         "delete-still-present",
     )
+    call = api(
+        method,
+        collection if method == "POST" else target,
+        evidence,
+        payload,
+        error=error,
+    )
+    user_prompt = prompt.prompt
+    if name in GUARDED_FIXTURE_REPLIES:
+        reply, checks = GUARDED_FIXTURE_REPLIES[name]
+        answer = reply.format_map(names)
+        facts = tuple(check.replace("{hc}", re.escape(names["hc"])) for check in checks)
+        user_prompt = request_fixture_calls(
+            f"Exercise this isolated configuration fixture. {user_prompt}",
+            call,
+            follow_up="Report the tool's built-in verification or rejection.",
+        )
     return (
         Turn(
-            prompt.prompt,
-            (
-                api(
-                    method,
-                    collection if method == "POST" else target,
-                    evidence,
-                    payload,
-                    error=error,
-                ),
-            ),
+            user_prompt,
+            (call,),
             _wire(prompt.request_sequence, statuses),
             answer=answer,
             facts=facts,
@@ -661,14 +841,24 @@ def _replacement(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
         **api("PUT", target, "", payload).arguments,
         "onImmutableSelectionChange": "recreate",
     }
+    recreate = Call("xcsh_api", args, r"replacement_complete")
     success = Turn(
-        replace_prompt.prompt,
-        (Call("xcsh_api", args, r"replacement_complete"),),
+        request_fixture_calls(
+            replace_prompt.prompt,
+            recreate,
+            follow_up="Report the HTTPS replacement status and downtime note.",
+        ),
+        (recreate,),
         _wire(
             (f"GET {target}", *replace_prompt.request_sequence),
             (200, 200, 200, 404, 200, 200),
         ),
-        facts=(r"Verified target type", r"downtime"),
+        answer="The HTTPS replacement is ready. The cutover caused downtime.",
+        facts=(
+            r"\bHTTPS\b",
+            r"\b(?:ready|verified|complete)\b",
+            r"downtime|interruption|outage",
+        ),
         card=CardEvidence(
             replace_prompt.collapsed,
             (
@@ -685,25 +875,38 @@ def _replacement(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
     return (
         replace(
             success,
+            prompt=request_fixture_calls(
+                replace_prompt.prompt,
+                recreate,
+                follow_up="This turn exercises an interrupted create. Report the first result and wait for my separate resume request.",
+            ),
             calls=(Call("xcsh_api", args, r"replacement_create_failed", error=True),),
             exchanges=_wire(
                 (f"GET {target}", *replace_prompt.request_sequence[:-1]),
                 (200, 200, 200, 404, 400),
             ),
-            facts=(r"original LB remains deleted", r"resume this replacement ID"),
+            answer="The original load balancer was deleted. Resume using the replacement ID from the tool.",
+            facts=(r"deleted|removed|absent", r"resum|continu"),
             card=CardEvidence(
                 "Replacement creating",
                 (
                     "Stage: creating",
                     "Replacement ID",
-                    "original LB remains deleted",
+                    "original LB remains",
+                    "deleted. Correct the payload",
                     "downtime",
                 ),
             ),
         ),
         replace(
             success,
-            prompt=resume_prompt.prompt,
+            prompt=request_fixture_calls(
+                resume_prompt.prompt,
+                replace(
+                    recreate, arguments={**args, "replacementId": REPLACEMENT_HANDLE}
+                ),
+                follow_up="Report the HTTPS replacement status and downtime note.",
+            ),
             exchanges=_wire(
                 (
                     f"GET {target}",

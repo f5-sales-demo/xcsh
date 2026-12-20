@@ -185,6 +185,9 @@ The controller checks requests, collapsed and expanded terminal evidence,
 and named absence for objects written by the fixture. The recovery fixture
 uses the replacement ID observed in the preceding result and checks the
 new UID, HTTPS listener and ready service state before teardown.
+Installed protocol cases supply the requested tool arguments when the method,
+scope, or payload is part of the fixture. Pagination and audit-scroll prompts
+ask for the continuation from the preceding result.
 
 The production-catalog matrix includes the SCIM read-only rejection. To
 check a supported PATCH with named readback, use the fixture build. From

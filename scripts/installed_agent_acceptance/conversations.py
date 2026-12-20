@@ -277,7 +277,9 @@ class ConversationRun:
                     terminal = None
                     restart = self.private / "restart"
                     restart.mkdir()
-                    terminal = Terminal(args, env, cwd, restart, rows=60)
+                    terminal = Terminal(
+                        [*args, f"--resume={resumed[0]}"], env, cwd, restart, rows=60
+                    )
                     wait_for_input(terminal)
                     terminal.capture_selection("resumed-namespace", "example-old")
                 elif turn.control:
