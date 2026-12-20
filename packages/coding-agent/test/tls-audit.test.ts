@@ -133,6 +133,44 @@ describe("binary TLS readiness qualification", () => {
 		expect(renderPreparedTlsAuditAnswer({ ...evidence, readiness })).toStartWith("No.");
 		expect(qualifyTlsReadiness({ ...evidence, configurationRequests: [] }).verdict).toBe("unqualified");
 	});
+
+	test("uses the live certificate-required alert when another offer records only the request", () => {
+		const evidence = report();
+		const mtls = "spec.https_auto_cert.use_mtls";
+		evidence.configuration!.listener = [
+			{ path: mtls, value: "Configured" },
+			{ path: `${mtls}.client_certificate_optional`, value: "Disabled" },
+		];
+		const address = evidence.live[0]!.addresses[0]!;
+		address.headers = { status: "unavailable", hsts: false, redirect: "not tested" };
+		address.handshakes[0]!.certificateRequested = true;
+		address.handshakes[0]!.clientCertificate = "requested";
+		address.handshakes.unshift({
+			offer: "Modern",
+			status: "rejected",
+			protocol: "TLSv1.3",
+			group: "X25519MLKEM768",
+			clientCertificate: "required",
+			certificateRequested: true,
+			alert: 116,
+		});
+		const readiness = qualifyTlsReadiness(evidence);
+		expect(readiness).toMatchObject({
+			verdict: "no",
+			failures: [
+				{ control: "mtls", evidence: expect.stringContaining("116"), remediation: expect.stringContaining(mtls) },
+			],
+		});
+		const optional = evidence.configuration!.listener[1]!;
+		optional.value = "Enabled";
+		expect(qualifyTlsReadiness(evidence).verdict).toBe("unqualified");
+		optional.value = "Disabled";
+		address.headers = { ...address.headers, status: "observed", httpsStatus: 200 };
+		expect(qualifyTlsReadiness(evidence).failures).toEqual([]);
+		address.headers = { status: "unavailable", hsts: false, redirect: "not tested" };
+		address.handshakes.shift();
+		expect(qualifyTlsReadiness(evidence).verdict).toBe("unqualified");
+	});
 });
 
 describe("TLS audit input", () => {

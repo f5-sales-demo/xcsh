@@ -89,10 +89,17 @@ function addressFailures(
 		);
 	}
 	const mtls = configuration.listener.find(row => row.path.endsWith(".use_mtls") && row.value === "Configured");
-	if (mtls && httpsHandshake(address)?.clientCertificate === "required") {
+	const optional = configuration.listener.find(row => row.path === `${mtls?.path}.client_certificate_optional`);
+	const certificateRequired = address.handshakes.some(
+		row => row.status === "rejected" && row.clientCertificate === "required" && row.alert === 116,
+	);
+	const httpsResponded = [address.request, address.headers].some(
+		response => response?.status === "observed" && response.httpsStatus !== undefined,
+	);
+	if (mtls && optional?.value === "Disabled" && certificateRequired && !httpsResponded) {
 		add(
 			"mtls",
-			`${mtls.path} is configured. The live HTTPS attempt was rejected because the server required a client certificate.`,
+			`${mtls.path} is configured and ${optional.path} is disabled. The listener sent TLS alert 116 (certificate_required) and the anonymous HTTPS probe received no HTTP response.`,
 			`Verify with a client certificate accepted by the CA configured under ${mtls.path}.`,
 		);
 	}
