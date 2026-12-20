@@ -481,7 +481,7 @@ export class UiHelpers {
 				tenantQuotaTranscript.onToolResult(
 					message.toolName,
 					message,
-					this.ctx.pendingTools.get(message.toolCallId),
+					this.ctx.pendingTools.has(message.toolCallId),
 				);
 				if (message.toolName === "read") {
 					const assistantComponent = readToolCallAssistantComponents.get(message.toolCallId);
