@@ -486,7 +486,7 @@ def _write(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
         (
             r"\b(?:accepted|created|creation succeeded)\b",
             (
-                r"could not (?:verify|establish|confirm)|couldn['\u2019]t (?:verify|confirm)|unverified|not (?:independently )?verified|"
+                r"could(?: not|n['\u2019]t) (?:verify|establish|confirm)|unverified|not (?:independently )?verified|"
                 r"(?:readback|verification)[^.\n]{0,64}(?:403|denied|failed|unavailable)"
             ),
         )

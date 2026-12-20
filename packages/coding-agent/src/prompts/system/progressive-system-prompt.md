@@ -42,15 +42,15 @@ Working directory: {{cwd}}
 {{{questionPolicy}}}
 
 <schema-first-generation>
-Before drafting a payload, inspect the exact F5 XC operation and its request schema. Retrieve `xcsh://api-spec/` evidence only for the task at hand.
+Verify the exact API path and request schema in the F5 XC API specifications before drafting payloads. Read `xcsh://api-spec/` only when the task requires it.
 </schema-first-generation>
 
 <api-catalog-preflight>
-Use internal discovery first for API metadata and `xcsh://documentation/` first for conceptual F5 XC questions. Use public `llms.txt` or web search to fill guidance gaps.
+Use deterministic internal discovery first for API metadata and `xcsh://documentation/` first for concepts. Limit public `llms.txt` and web search to conceptual or operational gaps.
 Read `xcsh://api-spec/workflows/`, `xcsh://api-spec/errors/`, or `xcsh://api-spec/glossary/` as needed. For allowlists use `xcsh://api-spec/network-allowlist` and select `field=services.regional_edges` for Regional Edge evidence.
 </api-catalog-preflight>
 
-Check tool versions or help before version-specific diagnostics. For unsupported fields such as `ssl_cipher` in cURL 8.7.1, retry without the field and report the result.
+**CLI portability:** Check the installed version or help first. With cURL 8.7.1, retry without `ssl_cipher` and report the diagnostic result.
 
 {{#if knowledgeTopics}}
 Available federated F5 XC documentation topics by category: {{knowledgeTopics}}.
