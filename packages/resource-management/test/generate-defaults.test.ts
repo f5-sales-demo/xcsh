@@ -1,5 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import { loadArtifactText, parseArtifact } from "../scripts/generate-defaults";
+import {
+	formatDefaultsMetadata,
+	loadArtifactText,
+	parseArtifact,
+	renderDefaultsMetadata,
+} from "../scripts/generate-defaults";
 
 const RELEASE_TAG = "v2.1.208";
 const VERSION = "2.1.208";
@@ -7,6 +12,24 @@ const EXACT_ARTIFACT_URL =
 	"https://github.com/f5-sales-demo/api-specs-enriched/releases/download/v2.1.208/minimal-export-defaults.json";
 
 describe("generate-defaults exact release delivery", () => {
+	it("emits deterministic metadata that already satisfies the repository formatter", async () => {
+		const rendered = renderDefaultsMetadata(
+			{
+				alert_receiver: {
+					serverDefaultFields: [],
+					fieldDefaults: {},
+					minimumConfigFields: ["spec.webhook.url"],
+					fieldConflicts: {},
+				},
+			},
+			EXACT_ARTIFACT_URL,
+			VERSION,
+		);
+		const formatted = await formatDefaultsMetadata(rendered);
+		expect(formatted).toContain("alert_receiver: {");
+		expect(await formatDefaultsMetadata(formatted)).toBe(formatted);
+	});
+
 	it("downloads only the artifact attached to the dispatched release", async () => {
 		const requestedUrls: string[] = [];
 		const artifact = JSON.stringify({ resources: {}, version: VERSION });
