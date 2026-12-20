@@ -231,8 +231,10 @@ PROMPTS = {
         "{missing}",
     ),
     "patch-fixture": _write(
-        "This test fixture admits PATCH on " + HC + "/{hc}. "
-        "Set spec.timeout to 4 and report the named readback.",
+        "Send one xcsh_api PATCH on the test fixture route "
+        + HC
+        + '/{hc} with JSON payload {"spec":{"timeout":4}}. '
+        "Report whether the write tool's built-in readback confirmed the 4-second timeout.",
         _change("PATCH", HC + "/{hc}", HC + "/{hc}"),
         "Settings verified",
         "PATCH route and readback; controlled catalog fixture only",

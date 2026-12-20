@@ -169,11 +169,10 @@ class CatalogFixture(ConversationFixture):
             "DELETE",
         ):
             return self._named(method, (endpoint, path))
-        if (
-            method == "PUT" or (method == "PATCH" and case.fault == "patch-fixture")
-        ) and path in (hc_path, self.pool_path):
+        patch = method == "PATCH" and case.fault == "patch-fixture" and path == hc_path
+        if patch or (method == "PUT" and path in (hc_path, self.pool_path)):
             event["payload"] = payload
-            return self._save(path.rsplit("/", 1)[0], payload, update=True)
+            return self._save(path.rsplit("/", 1)[0], payload, update=True, patch=patch)
         if method == "POST" and path in (
             case.healthchecks,
             case.load_balancers,
@@ -468,7 +467,12 @@ class CatalogFixture(ConversationFixture):
         return self.read_resource(key)
 
     def _save(
-        self, collection: str, payload: object, *, update: bool = False
+        self,
+        collection: str,
+        payload: object,
+        *,
+        update: bool = False,
+        patch: bool = False,
     ) -> tuple[int, Json]:
         case = self.catalog
         load_balancer = collection == case.load_balancers
@@ -478,11 +482,14 @@ class CatalogFixture(ConversationFixture):
         }.get(collection, case.healthcheck)
         if not isinstance(payload, dict) or not isinstance(payload.get("spec"), dict):
             return 400, {"error": "Invalid synthetic payload"}
-        if payload.get("metadata") != {"name": name, "namespace": case.namespace}:
+        identity = {"name": name, "namespace": case.namespace}
+        if payload.get("metadata") != identity and not (
+            patch and "metadata" not in payload
+        ):
             return 400, {"error": "Invalid run-owned resource identity"}
         spec = payload["spec"].copy()
         key = ("context-a", f"{collection}/{name}")
-        if case.fault == "patch-fixture" and key in self.resources:
+        if patch and key in self.resources:
             spec = {**self.resources[key]["spec"], **spec}
         error = self._configuration_error(collection, spec)
         if error:
@@ -500,6 +507,7 @@ class CatalogFixture(ConversationFixture):
             spec["interval"] = 29
         resource = {
             **payload,
+            "metadata": identity,
             "spec": spec,
             "system_metadata": self.resources[key]["system_metadata"]
             if update

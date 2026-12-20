@@ -568,6 +568,15 @@ def _crud_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
             "spec": spec,
         }
     )
+    answer = ""
+    facts: tuple[str, ...] = (evidence,)
+    if method == "PATCH":
+        payload = {"spec": spec}
+        answer = "The readback confirmed a timeout of 4 seconds."
+        facts = (
+            r"\btimeout\b[^\n\d]{0,40}\b4\b|\b4(?:[- ]+seconds?)?[- ]+timeout\b",
+            r"\b(?:readback|read it back|verified|verification|confirmed)\b",
+        )
     error = name in (
         "duplicate-create",
         "invalid-create",
@@ -587,7 +596,8 @@ def _crud_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
                 ),
             ),
             _wire(prompt.request_sequence, statuses),
-            facts=(evidence,),
+            answer=answer,
+            facts=facts,
             card=CardEvidence(
                 prompt.collapsed, ("Before", "Write", "After", evidence_in_card)
             ),
