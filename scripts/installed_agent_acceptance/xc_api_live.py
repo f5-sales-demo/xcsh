@@ -116,7 +116,8 @@ def screen(pane, source="visible"):
 
 def compact(text):
     """Normalize visual wrapping and Markdown punctuation for answer checks."""
-    return re.sub(r"\s+", " ", re.sub(r"[`*_]", "", text)).strip().lower()
+    labels = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    return " ".join(re.findall(r"\w+", labels.casefold()))
 
 
 def check_cards(pane, results, cursors):

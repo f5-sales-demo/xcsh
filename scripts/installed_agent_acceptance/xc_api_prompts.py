@@ -73,7 +73,7 @@ LIVE_CONVERSATIONS = {
     ),
     "missing": (
         "Show me the health check named `{absent_name}`.",
-        "Is it missing, or couldn\u2019t you read it?",
+        "Is it missing, or couldn't you read it?".replace("'", "\u2019"),
         "Show me the health checks that do exist.",
     ),
     "reversed-window": (

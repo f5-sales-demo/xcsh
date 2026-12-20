@@ -478,8 +478,15 @@ class Lab:
             else ()
         )
         coverage = (r"partial|incomplete|some .*unavailable",) if partial else ()
+        same_count = (
+            rf"|(?:both (?:halves|intervals)|each half)[^\n]{{0,100}}(?:{exact(before[0])}|no (?:matching )?(?:requests|records|traffic))"
+            if before[0] == after[0] == 0
+            else rf"|(?:both (?:halves|intervals)|each half)[^\n]{{0,100}}{exact(before[0])}"
+            if before[0] == after[0]
+            else ""
+        )
         split_facts = tuple(
-            rf"(?:{label})[\s\S]{{0,180}}(?:{exact(value)}|{'zero|no requests' if value == 0 else '(?!)'})"
+            rf"(?:{label})[\s\S]{{0,180}}(?:{exact(value)}|{'no (?:matching )?(?:requests|records|traffic)' if value == 0 else '(?!)'}){same_count}"
             for label, value in (
                 ("before|first half", before[0]),
                 ("after|second half", after[0]),
@@ -725,14 +732,27 @@ class Lab:
         values = tuple(
             exact(row["name"]) for row in health.get("items", []) if row.get("name")
         )
+        dns, inventory = self.get(
+            f"/api/config/dns/namespaces/{self.ns}/dns_load_balancers"
+        )
+        absent = (
+            inventory.status == 200
+            and dns.get("items") == []
+            and not dns.get("errors")
+            and not dns.get("next_page")
+        )
+        explanation = r"unavailable|couldn't|no .*health|\b400\b|\b404\b"
+        if absent:
+            explanation += r"|no (?:configured )?DNS load balancers|no DNS load.balancers are configured"
         return {}, (
             Turn(
                 (exact(count) if count else r"\b0\b|no (?:matching )?alerts|zero",),
                 (history,),
             ),
             Turn(
-                values or (r"unavailable|couldn't|no .*health|\b400\b|\b404\b",),
+                values or (explanation,),
                 (health_read,),
+                alternative_requests=(inventory,) if absent else (),
             ),
         )
 
