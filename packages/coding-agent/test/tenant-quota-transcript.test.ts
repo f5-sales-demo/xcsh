@@ -58,8 +58,22 @@ beforeAll(async () => {
 	setThemeInstance((await getThemeByName("xcsh-dark"))!);
 });
 
-function renderTranscript(children: Component[]): string {
-	return Bun.stripANSI(children.flatMap(child => child.render(100)).join("\n"));
+function quotaTranscript(children: Component[]): TranscriptViewport {
+	const transcript = new TranscriptViewport(
+		() => "fixture-session",
+		() => "ctrl+o",
+	);
+	for (const child of children) transcript.addChild(child);
+	return transcript;
+}
+
+function expandQuotaCard(children: Component[]): string {
+	const transcript = quotaTranscript(children);
+	const folded = Bun.stripANSI(transcript.render(100).join("\n"));
+	expect(folded).toContain("Show details");
+	expect(folded).not.toContain("Tenant quota report");
+	expect(transcript.toggleFocused()).toBe(true);
+	return Bun.stripANSI(transcript.render(100).join("\n"));
 }
 
 function fixture() {
@@ -80,11 +94,15 @@ function fixture() {
 	return { ctx, pendingTools, children, ui };
 }
 
-test("live quota card keeps complete evidence inline alongside a recap", async () => {
+test("live quota card keeps complete evidence under its own control alongside a recap", async () => {
 	const { ctx, pendingTools, ui } = fixture();
 	const card = new ToolExecutionComponent(call.name, {}, {}, undefined, ui, "/tmp", call.id);
 	pendingTools.set(call.id, card);
 	const controller = new EventController(ctx);
+	const transcript = quotaTranscript([card]);
+	expect(Bun.stripANSI(transcript.render(100).join("\n"))).toContain("Show details");
+	expect(transcript.toggleFocused()).toBe(true);
+	expect(Bun.stripANSI(transcript.render(100).join("\n"))).toContain("Hide details");
 
 	await controller.handleEvent({
 		type: "tool_execution_end",
@@ -93,23 +111,19 @@ test("live quota card keeps complete evidence inline alongside a recap", async (
 		result,
 		isError: false,
 	});
-	const transcript = new TranscriptViewport(
-		() => "fixture-session",
-		() => "ctrl+o",
-	);
-	transcript.addChild(card);
 	const complete = transcript.render(100);
-	expect(transcript.hasCards).toBe(false);
-	expect(transcript.toggleFocused()).toBe(false);
 	await controller.handleEvent({ type: "message_end", message: makeReply(repeated) });
 	expect(transcript.render(100)).toEqual(complete);
-	card.setExpanded(true);
-	expect(transcript.render(100)).toEqual(complete);
 	const plain = Bun.stripANSI(complete.join("\n"));
+	expect(plain).toContain("Hide details");
 	expect(plain).toMatch(/healthcheck +14 +80 +66/);
 	expect(plain).toContain("Requested 3 · Available 66 · Shortfall 0");
 	expect(plain).toContain("Limits endpoint · HTTP 200");
 	expect(plain).toContain("2 visible on the returned page");
+	expect(transcript.toggleFocused()).toBe(true);
+	const folded = Bun.stripANSI(transcript.render(100).join("\n"));
+	expect(folded).toContain("Show details");
+	expect(folded).not.toContain("Requested 3");
 	expect(result.content[0]).toEqual({ type: "text", text: formatTenantQuotaSummary(report) });
 });
 
@@ -129,7 +143,7 @@ test.each([
 	};
 	const helpers = new UiHelpers(ctx);
 	helpers.renderSessionContext({ messages: [assistantCall, result, makeReply(answer, stopReason)] } as SessionContext);
-	const transcript = renderTranscript(children);
+	const transcript = expandQuotaCard(children);
 	expect(transcript).toMatch(/healthcheck +14 +80 +66/);
 });
 
@@ -139,7 +153,7 @@ test("an earlier quota report stays complete after a later user turn", () => {
 	new UiHelpers(ctx).renderSessionContext({
 		messages: [sender, result, { role: "user", content: "Separate question", timestamp: 3 }, makeReply(repeated)],
 	} as SessionContext);
-	const transcript = renderTranscript(children);
+	const transcript = expandQuotaCard(children);
 	expect(transcript).toMatch(/healthcheck +14 +80 +66/);
 });
 
@@ -181,7 +195,7 @@ test("the local report completion neither flashes in live chat nor reappears on 
 			interpretation,
 		],
 	} as SessionContext);
-	const transcript = renderTranscript(restored.children);
+	const transcript = expandQuotaCard(restored.children);
 	expect(transcript.match(/Tenant quota report/g)).toHaveLength(1);
 	expect(transcript).toContain(overview.observedAt);
 	expect(transcript).toContain("Selected namespace application");
@@ -213,6 +227,6 @@ test("an exact comparison echo is omitted from restored display and preserved in
 	const journal = [assistantCall, { ...result, details: comparison, content: [{ type: "text", text }] }, echo];
 	new UiHelpers(ctx).renderSessionContext({ messages: journal } as SessionContext);
 	expect(displayed).toEqual([assistantCall]);
-	expect(renderTranscript(children)).toContain("endpoints disagree");
+	expect(expandQuotaCard(children)).toContain("endpoints disagree");
 	expect(journal[2]).toEqual(echo);
 });
