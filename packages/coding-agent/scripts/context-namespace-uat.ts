@@ -240,7 +240,11 @@ async function journals(root: string) {
 	return result;
 }
 
-async function appendTranscriptMarker(root: string, session: Awaited<ReturnType<typeof journals>>[number], marker: string) {
+async function appendTranscriptMarker(
+	root: string,
+	session: Awaited<ReturnType<typeof journals>>[number],
+	marker: string,
+) {
 	const file = join(root, session.file);
 	const entries = (await readFile(file, "utf8"))
 		.trim()
@@ -382,6 +386,11 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 		await app.command("/context");
 		await app.wait("Choose a profile");
 		await edit("profile", "Search: ", "1", "2", "7");
+		app.send(esc);
+		await app.wait(
+			"cleared profile search",
+			view => view.includes("Choose a profile") && !view.includes("Search: 127"),
+		);
 		app.send(esc);
 		await app.wait("closed profile", view => !view.includes("Choose a profile"));
 		await app.command("/login");
