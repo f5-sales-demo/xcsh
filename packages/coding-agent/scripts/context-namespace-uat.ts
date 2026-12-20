@@ -503,6 +503,10 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 		});
 	};
 	const closePicker = (label: string) => app.wait(`closed ${label}`, view => !view.includes(label));
+	const namespaceRow = (name: string) =>
+		app.wait(`${name} namespace row`, view =>
+			view.split("\n").some(line => /^[│|]\s*(.*?)\s*[│|]\s*$/.exec(line.trimStart())?.[1] === name),
+		);
 	const list = async (route: Route, expected: string, credential = "delegated") => {
 		const after = requests.length;
 		await app.command("/namespace list");
@@ -645,6 +649,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await app.wait("Search namespaces:");
 				app.send("alpha-only");
 				await app.wait("Search namespaces: alpha-only");
+				await namespaceRow("alpha-only");
 				app.send(enter);
 				await app.wait("alpha:alpha-only");
 				await journal("alpha", "alpha-only");
@@ -657,6 +662,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await app.wait("app-common completion", view => /❯ app-common +Namespace/.test(view));
 				app.send(enter);
 				await app.wait("Search namespaces: app-co");
+				await namespaceRow("app-common");
 				assert.equal((await journal("alpha", "alpha-only")).state?.namespace, "alpha-only");
 				app.send(enter);
 				await app.wait("alpha:app-common");
@@ -688,7 +694,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await app.wait("Search namespaces: absent");
 				await app.wait("No matching namespaces");
 				app.send(esc, "west");
-				await app.wait("west-internal");
+				await namespaceRow("west-internal");
 				app.send(down, enter);
 				await journal("alpha", "west-internal");
 				await checkNamespace("west-internal");
@@ -728,7 +734,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await app.command("/namespace");
 				await app.wait("Search namespaces:");
 				app.send("east");
-				await app.wait("east namespace row", view => /│\s+east\s+│/.test(view));
+				await namespaceRow("east");
 				const alpha = objects.get("alpha")!;
 				const deleted = alpha.get("east")!;
 				alpha.delete("east");
@@ -942,7 +948,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 					await app.command("/namespace");
 					await app.wait("Search namespaces:");
 					app.send("east");
-					await app.wait("east namespace row", view => /│\s+east\s+│/.test(view));
+					await namespaceRow("east");
 					const after = requests.length;
 					app.send(enter);
 					await waitFor(
