@@ -680,6 +680,11 @@ describe("vim renderer", () => {
 			"growing-first-call-component",
 		);
 
+		const collapsed = Bun.stripANSI(component.render(140).join("\n"));
+		expect(collapsed).toContain("Show details");
+		expect(collapsed).not.toContain("insert: rep");
+
+		component.setDisclosure(true, false, "Ctrl+O");
 		let rendered = Bun.stripANSI(component.render(140).join("\n"));
 		expect(rendered).toContain("insert: rep");
 
@@ -687,13 +692,15 @@ describe("vim renderer", () => {
 			{
 				file: "preview.txt",
 				steps: [step(["ggdGi"])],
-				__partialJson: '{"file":"preview.txt","steps":[{"kbd":["ggdGi"],"insert":"replacement text',
+				__partialJson:
+					'{"file":"preview.txt","steps":[{"kbd":["ggdGi"],"insert":"replacement text Authorization: Bearer vim-test-secret',
 			},
 			"growing-first-call-component",
 		);
 
 		rendered = Bun.stripANSI(component.render(140).join("\n"));
 		expect(rendered).toContain("insert: replacement text");
+		expect(rendered).not.toContain("vim-test-secret");
 	});
 
 	it("caches repeated renders for the same viewport snapshot", async () => {
