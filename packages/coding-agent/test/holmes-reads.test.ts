@@ -11,11 +11,24 @@ describe("Holmes prepared reads", () => {
 			await mkdir(join(cwd, "reports"));
 			await writeFile(join(cwd, "reports", "status.txt"), "ORCHID\n");
 			await symlink(join(cwd, "reports", "status.txt"), join(cwd, "link.txt"));
+			await symlink(join(cwd, "reports"), join(cwd, "report-alias"));
 			const read = await planHolmesRead("Show the contents of reports/status.txt.", cwd, undefined);
 			expect(read?.name).toBe("read");
 			if (read?.name !== "read") throw new Error("Expected workspace read");
 			const result = { content: [], details: { meta: { source: { type: "path", value: read.absolutePath } } } };
 			expect(matchesHolmesEvidence(read, result)).toBe(true);
+			expect(
+				matchesHolmesEvidence(read, {
+					content: [],
+					details: { meta: { source: { type: "path", value: join(cwd, "report-alias", "status.txt") } } },
+				}),
+			).toBe(true);
+			expect(
+				matchesHolmesEvidence(read, {
+					content: [],
+					details: { ...result.details, suffixResolution: { from: "other", to: "status.txt" } },
+				}),
+			).toBe(false);
 			expect(matchesHolmesEvidence(read, { content: [], details: { resolvedPath: "/tmp/other.txt" } })).toBe(false);
 			for (const question of [
 				"Read reports/status.txt and delete it.",

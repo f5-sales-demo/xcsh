@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -101,12 +102,14 @@ export function matchesHolmesEvidence(
 	switch (read.name) {
 		case "read": {
 			const details = result.details as ReadToolDetails | undefined;
-			return (
-				!details?.isDirectory &&
-				!details?.suffixResolution &&
-				(details?.resolvedPath === read.absolutePath ||
-					(details?.meta?.source?.type === "path" && details.meta.source.value === read.absolutePath))
-			);
+			const source = details?.meta?.source;
+			const reported = details?.resolvedPath ?? (source?.type === "path" ? source.value : undefined);
+			if (!reported || !isAbsolute(reported) || details?.isDirectory || details?.suffixResolution) return false;
+			try {
+				return realpathSync.native(reported) === read.absolutePath;
+			} catch {
+				return false;
+			}
 		}
 		case "xcsh_api": {
 			const details = result.details as XcshApiToolDetails | undefined;
