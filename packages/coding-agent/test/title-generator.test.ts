@@ -350,6 +350,19 @@ test("does not name failed or interrupted first exchanges", async () => {
 	}
 });
 
+test("a prepared quota report does not trigger model-generated naming", async () => {
+	const { target, manager } = titleTarget();
+	const entries = exchangeEntries("can you show me the tenant quota report", "Quota evidence");
+	manager.appendMessage(entries[0]!.message as never);
+	manager.appendMessage({ ...entries[1]!.message, preparedAnswerFor: "xcsh_tenant_quotas" } as never);
+	let calls = 0;
+	await coordinateSessionTitle(target as never, async () => {
+		calls++;
+		return { title: "Tenant Quota Summary", provisional: false };
+	});
+	expect(calls).toBe(0);
+});
+
 test("a second completed exchange during inference receives its own refinement", async () => {
 	const { target, manager, append } = titleTarget();
 	append();

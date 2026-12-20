@@ -94,7 +94,7 @@ function replyRepeatsQuotaFigures(report: TenantQuotaReport, answer: string): bo
 
 /** Coordinates a quota result with a later assistant answer in the same user turn. */
 export class TenantQuotaTranscript {
-	#quota?: { card: ToolExecutionHandle; report: TenantQuotaReport; text: string };
+	#quota?: { card: ToolExecutionHandle; report?: TenantQuotaReport; text: string };
 	#toolCount = 0;
 
 	reset(): void {
@@ -108,10 +108,10 @@ export class TenantQuotaTranscript {
 		card: ToolExecutionHandle | undefined,
 	): void {
 		this.#toolCount++;
-		if (name === "xcsh_tenant_quotas" && !result.isError && result.details && card)
+		if (name === "xcsh_tenant_quotas" && !result.isError && card)
 			this.#quota = {
 				card,
-				report: result.details as TenantQuotaReport,
+				report: result.details as TenantQuotaReport | undefined,
 				text: result.content
 					.flatMap(part => (part.type === "text" ? [part.text] : []))
 					.join(" ")
@@ -119,22 +119,39 @@ export class TenantQuotaTranscript {
 			};
 	}
 
+	isDuplicate(message: AssistantMessage): boolean {
+		const quota = this.#quota;
+		return Boolean(
+			quota &&
+				this.#toolCount === 1 &&
+				message.stopReason === "stop" &&
+				(quota.report || message.preparedAnswerFor === "xcsh_tenant_quotas") &&
+				quota.text &&
+				message.content.every(part => part.type === "text") &&
+				message.content
+					.map(part => part.text)
+					.join(" ")
+					.trim() === quota.text,
+		);
+	}
+
 	onAssistantReply(message: AssistantMessage): boolean {
 		const quota = this.#quota;
 		if (!quota || this.#toolCount !== 1 || message.stopReason !== "stop") return false;
 		if (message.content.some(part => part.type === "toolCall")) return false;
-		const answer = message.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join(" ");
+		const duplicate = this.isDuplicate(message);
 		this.reset();
-		if (quota.text && answer.trim() === quota.text && message.content.every(part => part.type === "text"))
-			return true;
-		if (replyRepeatsQuotaFigures(quota.report, answer)) quota.card.setReportInDetails?.();
+		if (duplicate) return true;
+		const answer = message.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join(" ");
+		if (quota.report && replyRepeatsQuotaFigures(quota.report, answer)) quota.card.setReportInDetails?.();
 		return false;
 	}
 }
 
 export const xcshTenantQuotasRenderer = {
+	inline: true,
 	mergeCallAndResult: true,
-	renderCall: () => new Text("Reading tenant quotas…", 0, 0),
+	renderCall: () => new Text("Reading tenant quotas", 0, 0),
 	renderResult(result: QuotaToolResult, options: RenderResultOptions & { renderContext?: Record<string, unknown> }) {
 		const report = result.details;
 		if (!report) {

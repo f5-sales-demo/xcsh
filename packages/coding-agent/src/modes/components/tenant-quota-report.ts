@@ -1,5 +1,6 @@
 import {
 	Container,
+	Ellipsis,
 	Input,
 	matchesKey,
 	renderTable,
@@ -13,6 +14,7 @@ import {
 	type QuotaSort,
 	type QuotaStatus,
 	quotaCategories,
+	quotaCategoryCoverage,
 	quotaCategoryLabel,
 	quotaCategoryStatus,
 	quotaComparison,
@@ -26,8 +28,10 @@ import {
 	quotaStatus,
 	sortQuotaRows,
 } from "../../services/tenant-quota-report";
-import type { TenantQuotaReport } from "../../services/tenant-quotas";
+import { quotaObjectPressure, type TenantQuotaReport } from "../../services/tenant-quotas";
+import { F5_TOOL_BORDER_COLOR, renderOutputBlock } from "../../tui";
 import { theme } from "../theme/theme";
+import { editorKey } from "./keybinding-hints";
 import {
 	matchesSelectorKey,
 	selectorCancelHint,
@@ -56,10 +60,40 @@ const headers: Record<QuotaCategory, string[]> = {
 };
 
 function wrap(lines: readonly string[], width: number): string[] {
-	return lines.flatMap(line => wrapTextWithAnsi(line, width));
+	return lines.flatMap(line => wrapTextWithAnsi(line.replaceAll(" · ", theme.sep.dot), width));
 }
 
-function counterLayout(category: QuotaCategory, rows: QuotaRow[], width: number) {
+function compactTableTheme() {
+	return {
+		compact: true,
+		symbols: theme.boxSharp,
+		border: (value: string) => theme.fg("dim", value),
+		bold: (value: string) => theme.bold(value),
+	};
+}
+
+function wrapCounterFields(fields: string[], width: number): string[] {
+	const lines: string[] = [];
+	let line = "";
+	for (const field of fields) {
+		const joined = line ? line + theme.sep.dot + field : field;
+		if (line && visibleWidth(joined) > width) {
+			lines.push(line);
+			line = field;
+		} else {
+			line = joined;
+		}
+	}
+	return wrap([...lines, line], width);
+}
+
+function counterLayout(
+	category: QuotaCategory,
+	rows: QuotaRow[],
+	width: number,
+	keyLimit = Infinity,
+	fullKeys = false,
+) {
 	const labels = headers[category];
 	const values = rows.map(row => quotaRowFields(row, true).map(([, value]) => value));
 	const widths = labels.map((label, index) =>
@@ -71,22 +105,21 @@ function counterLayout(category: QuotaCategory, rows: QuotaRow[], width: number)
 				),
 	);
 	const minimum = widths.slice(1).reduce((sum, cell) => sum + cell, 0) + 4 * labels.length - 2;
-	widths[0] = width - minimum;
-	if (widths[0] < 14 || width < 50) {
+	widths[0] = Math.min(keyLimit, width - minimum);
+	const keyLabel = (key: string, available: number) =>
+		truncateToWidth(key, available, theme.getSymbolPreset() === "ascii" ? Ellipsis.Ascii : Ellipsis.Unicode);
+	if (widths[0] < 14 || width < 50 || (fullKeys && rows.some(row => visibleWidth(row.key) > widths[0]))) {
 		return {
 			header: [],
 			records: rows.map((row, index) => [
-				truncateToWidth(row.key, width),
-				...wrap([values[index].map((value, cell) => `${labels[cell + 1]} ${value}`).join(" · ")], width),
+				...(fullKeys ? wrap([row.key], width) : [keyLabel(row.key, Math.min(width, keyLimit))]),
+				...wrapCounterFields(
+					values[index].map((value, cell) => `${labels[cell + 1]} ${value}`),
+					width,
+				),
 			]),
 		};
 	}
-	const style = {
-		compact: true,
-		symbols: theme.boxSharp,
-		border: (value: string) => theme.fg("dim", value),
-		bold: (value: string) => theme.bold(value),
-	};
 	const alignment =
 		category === "apis"
 			? (["left", "right", "right", "left"] as const)
@@ -94,13 +127,65 @@ function counterLayout(category: QuotaCategory, rows: QuotaRow[], width: number)
 	const sizing = widths.map(minWidth => ({ minWidth, maxWidth: minWidth }));
 	const lines = renderTable(
 		labels,
-		rows.map((row, index) => [truncateToWidth(row.key, widths[0]), ...values[index]]),
+		rows.map((row, index) => [keyLabel(row.key, widths[0]), ...values[index]]),
 		width,
-		style,
+		compactTableTheme(),
 		alignment,
 		sizing,
 	);
 	return { header: lines.slice(0, 2), records: lines.slice(2).map(line => [line]) };
+}
+
+function quotaCoverageTable(report: TenantQuotaReport, width: number): string[] {
+	const labels = { objects: "Objects", resources: "Resources", apis: "API limits" };
+	return renderTable(
+		["Category", "Rows", "Coverage"],
+		quotaCategories(report).map(category => {
+			const total = report.rows.filter(row => row.category === category).length;
+			return [labels[category], String(total), quotaCategoryCoverage(report, category, total)];
+		}),
+		width,
+		compactTableTheme(),
+		["left", "right", "left"],
+		[{ minWidth: 9 }, { minWidth: 4 }, { minWidth: 11 }],
+	);
+}
+
+function quotaPressureLines(report: TenantQuotaReport, width: number, expanded: boolean): string[] {
+	const { exhausted, tight, available, uncapped, unknown } = quotaObjectPressure(report.rows);
+	const total = exhausted.length + tight.length;
+	const status =
+		available || unknown || uncapped
+			? wrapCounterFields([`${available} available`, `${unknown} unknown`, `${uncapped} no finite cap`], width)
+			: [];
+	if (!total) return [...(available ? ["No exhausted or tight object quotas"] : []), ...status];
+	const counts = `${exhausted.length} exhausted · ${tight.length} tight`;
+	if (expanded) {
+		const group = (title: string, rows: QuotaRow[]) => {
+			if (!rows.length) return [];
+			const { header, records } = counterLayout("objects", rows, width, Infinity, true);
+			return [theme.bold(title), ...header, ...records.flat()];
+		};
+		return [
+			counts,
+			...status,
+			...group("Exhausted object quotas", exhausted),
+			...group("Tight object quotas", tight),
+		];
+	}
+	const limit = width < 50 ? 2 : 4;
+	const exhaustedShown = Math.min(exhausted.length, limit - Math.min(tight.length, limit / 2));
+	const rows = [...exhausted.slice(0, exhaustedShown), ...tight.slice(0, limit - exhaustedShown)];
+	const { header, records } = counterLayout("objects", rows, width, 32);
+	const expand =
+		rows.length < total || rows.some(row => visibleWidth(row.key) > 32) ? editorKey("app.tools.expand") : "";
+	return [
+		`${counts} · ${rows.length}/${total} shown`,
+		...status,
+		...header,
+		...records.flat(),
+		...(expand ? [`${expand} for all priority counters`] : []),
+	];
 }
 
 function evidenceSections(report: TenantQuotaReport): string[][] {
@@ -135,35 +220,52 @@ export function renderQuotaCard(
 	expanded: boolean,
 	condensed: boolean,
 ): string[] {
-	const browse = "/tenant-quotas --last to browse or export";
-	if (condensed && !expanded) return wrap([...quotaReportScope(report), "Expand for quota report", browse], width);
-	const body = [...wrap([...quotaReportScope(report), report.completeness, ...quotaDecision(report)], width)];
+	const cardWidth = Math.min(width, 100);
+	const inner = Math.max(1, cardWidth - 3);
+	const browse = ["/tenant-quotas --last · browse/export"];
+	const scope = [...quotaReportScope(report), report.completeness];
+	const evidence = evidenceSections(report);
+	const decision = quotaDecision(report);
+	const focusEvidence = report.verifyLimits || report.inventory ? evidence : [];
+	const sections: string[][] = [];
 	// Keep the focused counter's status and values together in the transcript preview.
-	if (report.key && report.rows.length === 1 && !expanded) {
-		const row = report.rows[0];
-		body.push(
-			...wrap(
-				[
-					row.key,
-					quotaRowFields(row)
-						.map(([label, value]) => `${label.toLowerCase()} ${value}`)
-						.join(" · "),
-				],
-				width,
-			),
-		);
+	if (condensed && !expanded) {
+		sections.push(scope, ["Expand for quota report"], browse);
+	} else {
+		if (decision.length) sections.push(decision);
+		sections.push(...focusEvidence, scope);
 	}
-	const sections =
-		expanded || !report.key || report.rows.length !== 1
-			? overviewSections(report, width, expanded ? Infinity : 2)
-			: [];
-	const evidence = evidenceSections(report).map(section => wrap(section, width));
-	return [
-		...body,
-		...sections.flatMap(section => ["", ...section]),
-		...evidence.flatMap(section => ["", ...section]),
-		...wrap([browse], width),
-	];
+	if (!condensed || expanded) {
+		if (!report.key && !report.category) {
+			sections.push(quotaCoverageTable(report, inner), quotaPressureLines(report, inner, expanded));
+		} else if (report.rows.length === 1 && !expanded) {
+			const row = report.rows[0];
+			sections.push([
+				row.key,
+				...wrapCounterFields(
+					quotaRowFields(row).map(([label, value]) => `${label.toLowerCase()} ${value}`),
+					inner,
+				),
+			]);
+		} else {
+			sections.push(...overviewSections(report, inner, expanded ? Infinity : 2));
+		}
+		if (!focusEvidence.length) sections.push(...evidence);
+		sections.push(browse);
+	}
+	return renderOutputBlock(
+		{
+			header: theme.fg("toolTitle", theme.bold("Tenant quota report")),
+			width: cardWidth,
+			borderColor: F5_TOOL_BORDER_COLOR,
+			sections: sections
+				.filter(lines => lines.length)
+				.map(lines => ({
+					lines: lines.map(line => line.replaceAll(" · ", theme.sep.dot)),
+				})),
+		},
+		theme,
+	);
 }
 
 export type TenantQuotaReportAction = "export";

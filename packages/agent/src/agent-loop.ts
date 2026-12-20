@@ -231,10 +231,12 @@ function presentPreparedMessage(
 	model: AgentLoopConfig["model"],
 	content: AssistantMessage["content"][number],
 	stream: EventStream<AgentEvent, AgentMessage[]>,
+	preparedAnswerFor?: string,
 ): AssistantMessage {
 	const message: AssistantMessage = {
 		role: "assistant",
 		content: [content],
+		...(preparedAnswerFor ? { preparedAnswerFor } : {}),
 		api: model.api,
 		provider: model.provider,
 		model: model.id,
@@ -526,12 +528,13 @@ async function runLoop(
 					if (prepared && prepared.name === exactToolName(selectedToolChoice)) {
 						message = presentPreparedMessage(currentContext, config.model, prepared, stream);
 						preparedAnswer = true;
-					} else if (localAnswer) {
+					} else if (localAnswer && lastResult?.role === "toolResult") {
 						message = presentPreparedMessage(
 							currentContext,
 							config.model,
 							{ type: "text", text: localAnswer },
 							stream,
+							lastResult.toolName,
 						);
 					} else {
 						message = await streamAssistantResponse(

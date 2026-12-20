@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "b7cc1f200d315afe557ba7f34f5dfff48266b33f",
-  "fingerprint": "c31e8d3b5f55d3f24e12f41ea0474ea9783efdaea0254074c6a9c936b97d9146",
+  "revision": "7898de1c795349114bbb2fa200216a5e003e40f6",
+  "fingerprint": "83ab35949ef4d529272744cabe5b73c67339c6ff18808ce8acdcba34fcfe594a",
   "counts": {
     "total": 274,
     "components": 118,
@@ -8348,7 +8348,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "2191f0a853cbd2277e671847ed7065ea9686473905cd81140a17de33e1374775",
+      "sha256": "31714eb79f2e3a99a616ac21d696cf06dfa21e9e9971185f246146c778b49a31",
       "exports": [
         "TenantQuotaReportAction",
         "TenantQuotaReportComponent",
@@ -8837,7 +8837,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "6072ffbfc14f3e24be84539c6f9424f13720b85c311ad95868c57846346c96a3",
+      "sha256": "d74533f791b821f812714a98800250f67f652bb85647148f527e865a312eae0f",
       "exports": [
         "EventController"
       ],
@@ -11009,7 +11009,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "4b6835398d3e212d12ca2be226ddfe0917c909acfd69b34ab609db9c29145c81",
+      "sha256": "ee4343c02f68dc99486f35f75f88f78910ac5d3300394db030a3b95f2518bfe0",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -15132,7 +15132,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "d6fef5ecf82ecfb862e694fe8a557e8c78268f3fba10b1201c609baf0dc51748",
+      "sha256": "7e3ca44a9debad51ae31a7d3d38aff224410f7cb35691f9f2444bacb2814056f",
       "exports": [
         "TenantQuotaTranscript",
         "XcshTenantQuotasTool",

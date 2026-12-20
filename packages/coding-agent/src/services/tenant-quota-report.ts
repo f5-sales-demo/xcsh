@@ -1,5 +1,5 @@
 import { QUOTA_CATEGORIES, type QuotaCategory, type QuotaRow, quotaHeadroom } from "@f5-sales-demo/xcsh-f5-core";
-import { endpointStatus, formatInventory, type TenantQuotaReport } from "./tenant-quotas";
+import { endpointStatus, formatInventory, quotaIsTight, type TenantQuotaReport } from "./tenant-quotas";
 
 export const quotaCategoryLabel: Record<QuotaCategory, string> = {
 	objects: "Object quotas",
@@ -29,7 +29,7 @@ export function quotaStatus(row: QuotaRow): QuotaStatus {
 	if (row.used == null || row.maximum == null) return "Unknown";
 	const remaining = Math.max(0, row.maximum - row.used);
 	if (remaining === 0) return "Exhausted";
-	return (row.category === "objects" && remaining <= 2) || remaining <= row.maximum * 0.1 ? "Tight" : "Available";
+	return quotaIsTight(row, remaining) ? "Tight" : "Available";
 }
 
 export function sortQuotaRows(rows: QuotaRow[], sort: QuotaSort): QuotaRow[] {
@@ -77,13 +77,20 @@ export function quotaDecision(report: TenantQuotaReport): string[] {
 	];
 }
 
+export function quotaCategoryCoverage(report: TenantQuotaReport, category: QuotaCategory, total: number): string {
+	if (report.usage.status !== 200) return "Unavailable";
+	if (report.missingCategories?.includes(category)) return "Missing";
+	if (!total && report.missingCategories === undefined && report.completeness.startsWith("Partial")) return "Unknown";
+	return "Returned";
+}
+
 export function quotaCategoryStatus(report: TenantQuotaReport, category: QuotaCategory, total: number): string {
-	if (report.usage.status !== 200) return total ? "Usage unavailable · configured evidence shown" : "Unavailable";
-	if (report.missingCategories?.includes(category))
+	const coverage = quotaCategoryCoverage(report, category, total);
+	if (coverage === "Unavailable") return total ? "Usage unavailable · configured evidence shown" : "Unavailable";
+	if (coverage === "Missing")
 		return total ? "Missing from usage · configured evidence shown" : "Missing from usage response";
 	if (!total && report.key) return `${report.key} · quota counter unavailable`;
-	if (!total && report.missingCategories === undefined && report.completeness.startsWith("Partial"))
-		return "No counters captured";
+	if (coverage === "Unknown") return "No counters captured";
 	return total ? `${total} captured` : "0 counters returned";
 }
 
