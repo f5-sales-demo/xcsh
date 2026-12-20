@@ -183,7 +183,11 @@ export function parseArtifact(loaded: LoadedArtifact, releaseIdentity?: ApiSpecR
 	return { table, version: artifact.version ?? "unknown" };
 }
 
-function render(table: Record<string, KindDefaultsMetadata>, source: string | undefined, version: string): string {
+export function renderDefaultsMetadata(
+	table: Record<string, KindDefaultsMetadata>,
+	source: string | undefined,
+	version: string,
+): string {
 	const kinds = Object.keys(table).sort();
 	const body = JSON.stringify(Object.fromEntries(kinds.map(k => [k, table[k]])), null, "\t");
 	const provenance = source
@@ -196,6 +200,22 @@ import type { KindDefaultsMetadata } from "./defaults-metadata";
 
 export const DEFAULTS_METADATA: Record<string, KindDefaultsMetadata> = ${body};
 `;
+}
+
+export async function formatDefaultsMetadata(content: string): Promise<string> {
+	const child = Bun.spawn(
+		[process.execPath, "x", "--no-install", "--bun", "biome", "format", "--stdin-file-path", outputPath],
+		{ cwd: path.resolve(import.meta.dir, ".."), stdin: "pipe", stdout: "pipe", stderr: "pipe" },
+	);
+	child.stdin.write(content);
+	child.stdin.end();
+	const [code, stdout, stderr] = await Promise.all([
+		child.exited,
+		new Response(child.stdout).text(),
+		new Response(child.stderr).text(),
+	]);
+	if (code !== 0) throw new Error(`Defaults metadata formatting failed (${code}):\n${stderr}${stdout}`);
+	return stdout;
 }
 
 async function main(): Promise<void> {
@@ -230,7 +250,7 @@ async function main(): Promise<void> {
 		table = {};
 	}
 
-	fs.writeFileSync(outputPath, render(table, source, version));
+	fs.writeFileSync(outputPath, await formatDefaultsMetadata(renderDefaultsMetadata(table, source, version)));
 	console.log(`Wrote ${outputPath}`);
 }
 
