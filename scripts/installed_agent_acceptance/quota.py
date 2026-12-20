@@ -706,7 +706,8 @@ def conversation(
             configure_litellm(profile / "config/agent", env, live_model)
         contexts = profile / "xdg-config/xcsh/contexts"
         saved = {p.name: p.read_bytes() for p in contexts.glob("*.json")}
-        terminal = Terminal(args, env, cwd, private)
+        rows = 56 if case["id"] == REPORT_CASE else 40
+        terminal = Terminal(args, env, cwd, private, rows=rows)
         try:
             terminal.wait(lambda: "\x1b[?2004h" in terminal.raw, "quota-input-handler")
             receipts.extend(
