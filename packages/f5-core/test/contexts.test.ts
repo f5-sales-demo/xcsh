@@ -102,6 +102,57 @@ test("Node and Bun share UUID profile storage, the writer lock, and SCIM revisio
 	}
 });
 
+test("prepared imports expose only a redacted preview and reject stale approvals", async () => {
+	const root = mkdtempSync(join(tmpdir(), "xcsh-context-import-"));
+	const store = new ProfileStore(root, withBunProfileLock);
+	const replaced = "00000000-0000-4000-8000-000000000001";
+	const skipped = "00000000-0000-4000-8000-000000000002";
+	const added = "00000000-0000-4000-8000-000000000003";
+	const saved = (id: string, apiToken: string) => ({
+		id,
+		kind: "connection",
+		version: 4,
+		apiUrl: origin,
+		apiToken,
+	});
+	const bundle = (contexts: ReturnType<typeof saved>[]) => ({ version: 2, tokensMasked: false, contexts });
+	try {
+		await store.importContexts(bundle([saved(replaced, "old-key"), saved(skipped, "same-key")]), {
+			overwrite: false,
+		});
+		const source = bundle([
+			saved(replaced, "replacement-private-key"),
+			saved(skipped, "same-key"),
+			saved(added, "addition-private-key"),
+		]);
+		const prepared = store.prepareImport(source, { overwrite: true });
+		expect(prepared.preview).toEqual({
+			additions: [{ id: added, selector: `synthetic@${added}`, apiUrl: origin }],
+			replacements: [{ id: replaced, selector: `synthetic@${replaced}`, apiUrl: origin }],
+			skips: [{ id: skipped, selector: `synthetic@${skipped}`, apiUrl: origin }],
+		});
+		const rendered = JSON.stringify(prepared);
+		expect(rendered).not.toContain("private-key");
+		expect(rendered).not.toContain("same-key");
+		expect(Object.keys(prepared)).toEqual(["preview"]);
+
+		const reviewed = store.reviewTarget({ name: replaced });
+		await store.saveTarget({ name: replaced }, { ...reviewed.context, apiToken: "intervening-key" }, reviewed.raw);
+		await expect(prepared.commit()).rejects.toThrow("changed after review");
+		expect(() => store.resolveTarget({ name: added })).toThrow("not found");
+
+		const current = store.prepareImport(source, { overwrite: true });
+		// The approved proposal is detached from subsequent caller mutation.
+		source.contexts[0]!.apiToken = "mutated-after-review";
+		expect(await current.commit()).toEqual({ imported: [added], overwritten: [replaced], skipped: [skipped] });
+		expect(store.resolveTarget({ name: replaced }).apiToken).toBe("replacement-private-key");
+		expect(store.resolveTarget({ name: added }).apiToken).toBe("addition-private-key");
+		await expect(current.commit()).rejects.toThrow("no longer current");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test("handoff round-trips only profile, origin, tenant and namespace metadata", () => {
 	const selection = {
 		profileId: "3904b6df-3afb-4f21-838b-e4a51eb87c57",

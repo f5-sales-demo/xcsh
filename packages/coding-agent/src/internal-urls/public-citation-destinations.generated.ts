@@ -9,8 +9,8 @@ export const PUBLIC_CITATION_SOURCES = {
 		digest: "9b29e17ff1dada1cdbc826d78a54f0c86c6390f9df779862d0051145465f1cbd",
 	},
 	api: {
-		version: "v12.5.9",
-		digest: "e19cbae5d705f2a9b24d626263df31c1db5f012f949bed04c9f200a3bafe7d4c",
+		version: "v12.5.10",
+		digest: "ed8961ca1ce9fb7a6f6ef6320941f0b0e38e54d7622882d97e5d3cfa695a64c5",
 	},
 } as const;
 export const GENERAL_PUBLIC_DOCUMENTS: Readonly<Record<string, { title: string; url: string }>> = {
