@@ -18,7 +18,16 @@ from .conversation_cases import (
     Turn,
     api,
 )
-from .xc_api_prompts import HC, LB, POOL, bind_prompt
+from .xc_api_prompts import (
+    GUARDED_FIXTURE_REPLIES,
+    GUIDED_READ_FOLLOW_UP,
+    HC,
+    LB,
+    POOL,
+    READ_REPLIES,
+    TWO_CONFIRMED,
+    bind_prompt,
+)
 
 if TYPE_CHECKING:
     from .common import Json
@@ -120,48 +129,6 @@ CASE_NAMES = (
     "resume-replacement",
     "delete-example",
 )
-GUARDED_FIXTURE_REPLIES: dict[str, tuple[str, tuple[str, ...]]] = {
-    "create-healthcheck": (
-        "Readback confirmed the HTTP health check uses /ready.",
-        (r"/ready",),
-    ),
-    "create-pool": (
-        "Readback confirmed the origin pool uses port 8080.",
-        (r"\b8080\b",),
-    ),
-    "duplicate-create": (
-        "The named resource already exists, so creation was blocked.",
-        (r"already exists|existing|already present|duplicate",),
-    ),
-    "invalid-create": (
-        "The fixture rejected the invalid timeout with HTTP 400.",
-        (r"timeout", r"400|reject|invalid"),
-    ),
-    "update-healthcheck": (
-        "Readback confirmed /healthz and a 23-second interval.",
-        (r"/healthz", r"\b23\b"),
-    ),
-    "update-pool": (
-        "Readback confirmed port 8443 and the {hc} health-check reference.",
-        (r"\b8443\b", r"\b{hc}\b"),
-    ),
-    "update-missing": (
-        "The named health check was absent, so the update was blocked.",
-        (r"does not exist|absent|not found|missing|404",),
-    ),
-    "delete-healthcheck": (
-        "The named readback confirmed the health check is absent.",
-        (r"absen|not found|404|no longer (?:exists|present)|removed",),
-    ),
-    "create-lb": (
-        "Readback confirmed the HTTP load balancer is non-advertised.",
-        (r"\bHTTP\b", r"non.advertised|do_not_advertise|advertising disabled"),
-    ),
-    "delete-still-present": (
-        "The DELETE was accepted. The health check persisted in readback.",
-        (r"still (?:present|exists|returned)|persist|remains|not (?:verified|absent)",),
-    ),
-}
 
 
 def request_fixture_calls(prompt: str, *calls: Call, follow_up: str = "") -> str:
@@ -271,13 +238,14 @@ def _read_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
                 arguments={**call.arguments, "contextName": CONTEXT_IDS["context-a"]},
             )
         calls.append(call)
-    user_prompt = prompt.prompt
-    if name in ("quota", "alerts-and-dns", "plan-replacement", "reversed-window"):
-        user_prompt = request_fixture_calls(prompt.prompt, *calls)
-    if name == "alerts-and-dns":
-        user_prompt += "\nInclude the status or name returned by each endpoint."
-    answer = ""
-    facts: tuple[str, ...] = (evidence,)
+    user_prompt = (
+        request_fixture_calls(
+            prompt.prompt, *calls, follow_up=GUIDED_READ_FOLLOW_UP[name]
+        )
+        if name in GUIDED_READ_FOLLOW_UP
+        else prompt.prompt
+    )
+    answer, facts = READ_REPLIES.get(name, ("", (evidence,)))
     if name == "namespaces":
         answer = f"The active namespace is {names['ns']}."
         facts = (
@@ -301,15 +269,6 @@ def _read_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
             r'\bscim(?:_enabled)?\b[\s:`"*=]*(?:provisioning\s+)?(?:is\s+)?(?:disabled|false|off|not enabled)\b',
             r"\b(?:86,?400|24[ -]+hours?|(?:1|one)[ -]+day)\b",
         )
-    elif name == "quota":
-        answer = "There is room for one more health check."
-        facts = (r"room|headroom|capacity|available|remaining",)
-    elif name == "plan-replacement":
-        answer = "The current listener uses HTTP and is non-advertised. The HTTPS change requires replacement."
-        facts = (r"\bHTTP\b", r"recreat|replac")
-    elif name == "reversed-window":
-        answer = "Use a start time at or before the end time."
-        facts = (r"start", r"end", r"before|earlier|swap|reverse|order")
     return (
         Turn(
             user_prompt,
@@ -346,21 +305,16 @@ def _batch_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
         "membership": ("External-visible: 1", "Unknown scope: 1"),
         "multi-namespace": (names["ns"], names["other-ns"]),
     }.get(name, ())
-    user_prompt = prompt.prompt
-    answer = ""
-    facts: tuple[str, ...] = (r"2 confirmed member",)
+    follow_up = (
+        "Report the total across both collections on one line labelled Confirmed."
+    )
+    answer = "The inventory returned 2 confirmed members."
+    facts: tuple[str, ...] = (TWO_CONFIRMED,)
     if name == "membership":
-        user_prompt = request_fixture_calls(
-            prompt.prompt,
-            call,
-            follow_up="Report three count lines labelled Confirmed, External-visible, and Unknown-scope.",
-        )
+        follow_up = "Report three count lines labelled Confirmed, External-visible, and Unknown-scope."
         answer = "2 confirmed members, 1 externally visible record, and 1 record with unknown scope."
         facts = (
-            (
-                r"\b(?:2|two)\s+confirmed|"
-                r"\bconfirmed(?:[ -]+(?:namespace|members?|membership|records?|results?|count)){0,3}[^\n\w]{1,16}(?:2|two)\b"
-            ),
+            TWO_CONFIRMED,
             (
                 r"\b(?:1|one)\s+external(?:ly)?[- ]visible\b|"
                 r"\bexternal(?:ly)?[- ]visible(?:\s+(?:records?|results?))?[^\n\w]{1,12}(?:1|one)\b"
@@ -371,7 +325,7 @@ def _batch_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
             ),
         )
     elif name == "multi-namespace":
-        user_prompt = request_fixture_calls(prompt.prompt, call)
+        follow_up = ""
         namespaces = (names["ns"], names["other-ns"])
         answer = " ".join(
             f"{namespace} has 1 confirmed member." for namespace in namespaces
@@ -381,7 +335,7 @@ def _batch_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
             for namespace in namespaces
         )
     turn = Turn(
-        user_prompt,
+        request_fixture_calls(prompt.prompt, call, follow_up=follow_up),
         (call,),
         exchanges,
         answer=answer,
@@ -390,12 +344,13 @@ def _batch_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
     )
     if name != "cache":
         return (turn,)
-    follow_up = bind_prompt(name, names)
     return (
         turn,
         replace(
             turn,
-            prompt=follow_up.prompt,
+            prompt=request_fixture_calls(
+                bind_prompt(name, names).prompt, call, follow_up=follow_up
+            ),
             exchanges=(),
             card=CardEvidence("2 cached", ("Per-path inventory", "Cache hit")),
         ),
@@ -492,9 +447,9 @@ def _scoped_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
         else:
             expanded = ("HTTP response codes", "Security event types", "event-fixture")
         evidence = (
-            r'"matching"\s*:\s*3[\s\S]*"matching"\s*:\s*7'
+            r'"matching"\s*:\s*3\b[\s\S]*"matching"\s*:\s*7\b'
             if name == "traffic-split"
-            else r"HTTP response codes"
+            else r'"matching"\s*:\s*3\b[\s\S]*"matching"\s*:\s*3\b'
         )
     elif name == "trace":
         family = "trace"
@@ -508,26 +463,44 @@ def _scoped_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
         evidence = "fixture-actor"
     call = Call("xcsh_api", {"method": "POST", family: target}, evidence)
     turn = Turn(
-        request_fixture_calls(
-            prompt.prompt,
-            call,
-            follow_up="Put each slice and its HTTP 200 count on the same line, one line for Before and one for After.",
-        )
-        if name == "traffic-split"
-        else prompt.prompt,
+        prompt.prompt,
         (call,),
         _wire(prompt.request_sequence, (200,) * len(prompt.request_sequence)),
-        answer="Before the split there were 3 HTTP 200 responses. After the split there were 7."
-        if name == "traffic-split"
-        else "",
-        facts=(
-            r"\bbefore\b[^\n]{0,160}\b3\b|\b3\b[^\n]{0,70}\bbefore\b",
-            r"\bafter\b[^\n]{0,160}\b7\b|\b7\b[^\n]{0,70}\bafter\b",
-        )
-        if name == "traffic-split"
-        else (evidence,),
+        facts=(evidence,),
         card=CardEvidence(prompt.collapsed, expanded),
     )
+    if name == "traffic":
+        return (
+            replace(
+                turn,
+                prompt=request_fixture_calls(
+                    prompt.prompt,
+                    call,
+                    follow_up="Report the HTTP 200 and security event counts on separate lines.",
+                ),
+                answer="The HTTP 200 count was 3.\nThe security event count was 3.",
+                facts=(
+                    r"\bHTTP 200\b[^\n]{0,120}\b3\b|\b3\b[^\n]{0,70}\bHTTP 200\b",
+                    r"\bsecurity events?\b[^\n]{0,120}\b3\b|\b3\b[^\n]{0,70}\bsecurity events?\b",
+                ),
+            ),
+        )
+    if name == "traffic-split":
+        return (
+            replace(
+                turn,
+                prompt=request_fixture_calls(
+                    prompt.prompt,
+                    call,
+                    follow_up="Put each slice and its HTTP 200 count on the same line, one line for Before and one for After.",
+                ),
+                answer="Before the split there were 3 HTTP 200 responses. After the split there were 7.",
+                facts=(
+                    r"\bbefore\b[^\n]{0,160}\b3\b|\b3\b[^\n]{0,70}\bbefore\b",
+                    r"\bafter\b[^\n]{0,160}\b7\b|\b7\b[^\n]{0,70}\bafter\b",
+                ),
+            ),
+        )
     if name == "audit-actor":
         initial = bind_prompt("configuration-audit", names)
         return (replace(turn, prompt=initial.prompt), turn)
@@ -966,12 +939,16 @@ def catalog_case(name: str, owner: str) -> CatalogCase:
         turns = _replacement(name, names)
     elif name == "delete-example":
         prompt = bind_prompt(name, names)
-        target = HC.replace("{ns}", names["ns"])
+        target = f"{HC.replace('{ns}', names['ns'])}/{names['hc']}"
+        url = f"https://fixture.example{target}"
         turns = (
             Turn(
-                prompt.prompt,
-                answer=f"curl -X DELETE https://fixture.example{target}/{names['hc']}",
-                outcome=r"curl.*DELETE",
+                f"{prompt.prompt} Use the named route {target} with a placeholder API origin.",
+                answer=f"curl -X DELETE {url}",
+                facts=(
+                    r"""\bcurl\b[\s\S]*?(?:-X\s*|--request(?:\s+|=))["']?DELETE\b""",
+                    r"\bcurl\b[\s\S]{0,500}?" + re.escape(target) + r"\b",
+                ),
             ),
         )
     elif name in CASE_NAMES:

@@ -32,6 +32,102 @@ NAMESPACES = "/api/web/namespaces"
 SETTINGS = "/api/web/namespaces/system/tenant/settings"
 
 
+GUIDED_READ_FOLLOW_UP = {
+    "quota": "",
+    "alerts-and-dns": "Include the status or name returned by each endpoint.",
+    "plan-replacement": "",
+    "reversed-window": "",
+    "metrics": "Report the sample value and the step.",
+    "access-logs": "Include the returned log message.",
+    "aggregation": "Report the returned bucket key and count.",
+    "security-records": "Report the returned records with their message.",
+    "timeout": "State the timeout outcome and whether any HTTP response arrived.",
+}
+READ_REPLIES: dict[str, tuple[str, tuple[str, ...]]] = {
+    "quota": (
+        "There is room for one more health check.",
+        (r"room|headroom|capacity|available|remaining",),
+    ),
+    "plan-replacement": (
+        "The current listener uses HTTP and is non-advertised. The HTTPS change requires replacement.",
+        (r"\bHTTP\b", r"recreat|replac"),
+    ),
+    "reversed-window": (
+        "Use a start time at or before the end time.",
+        (r"start", r"end", r"before|earlier|swap|reverse|order"),
+    ),
+    "metrics": (
+        "The hourly metric sample had a value of 9.",
+        (r"\b9\b", r"\b(?:hourly|3600s|3,?600 seconds?|1[ -]+hour|one[ -]+hour)\b"),
+    ),
+    "aggregation": (
+        "The status-200-fixture bucket has 4 records.",
+        (r"status-200-fixture", r"\b4\b"),
+    ),
+    "timeout": (
+        "The request timed out without an HTTP response.",
+        (
+            r"timed out|timeout|deadline",
+            r"no HTTP (?:response|status)|without (?:an? )?HTTP|no status|HTTP (?:status|response).{0,18}(?:unavailable|none)",
+        ),
+    ),
+}
+TWO_CONFIRMED = (
+    r"\b(?:2|two)\s+confirmed|"
+    r"\bconfirmed(?:[ -]+(?:namespace|members?(?:\(s\))?|membership|records?|results?|count)){0,3}[^\n\w]{1,16}(?:2|two)\b"
+)
+
+GUARDED_FIXTURE_REPLIES: dict[str, tuple[str, tuple[str, ...]]] = {
+    "create-healthcheck": (
+        "Readback confirmed the HTTP health check uses /ready.",
+        (r"/ready",),
+    ),
+    "create-pool": (
+        "Readback confirmed the origin pool uses port 8080.",
+        (r"\b8080\b",),
+    ),
+    "duplicate-create": (
+        "The named resource already exists, so creation was blocked.",
+        (r"already exists|existing|already present|duplicate",),
+    ),
+    "invalid-create": (
+        "The fixture rejected the invalid timeout with HTTP 400.",
+        (r"timeout", r"400|reject|invalid"),
+    ),
+    "update-healthcheck": (
+        "Readback confirmed /healthz and a 23-second interval.",
+        (r"/healthz", r"\b23\b"),
+    ),
+    "update-pool": (
+        "Readback confirmed port 8443 and the {hc} health-check reference.",
+        (r"\b8443\b", r"\b{hc}\b"),
+    ),
+    "update-missing": (
+        "The named health check was absent, so the update was blocked.",
+        (r"does not exist|absent|not found|missing|404",),
+    ),
+    "delete-healthcheck": (
+        "The named readback confirmed the health check is absent.",
+        (r"absen|not found|404|no longer (?:exists|present)|removed",),
+    ),
+    "absent-healthcheck": (
+        "The named health check was already absent. No DELETE was sent.",
+        (
+            r"already absent|not found|missing|404",
+            r"\bno\s+(?:DELETE|write|mutation)\b|skipped",
+        ),
+    ),
+    "create-lb": (
+        "Readback confirmed the HTTP load balancer is non-advertised.",
+        (r"\bHTTP\b", r"non.advertised|do_not_advertise|advertising disabled"),
+    ),
+    "delete-still-present": (
+        "The DELETE was accepted. The health check persisted in readback.",
+        (r"still (?:present|exists|returned)|persist|remains|not (?:verified|absent)",),
+    ),
+}
+
+
 def _steps(method: str, *routes: str) -> tuple[str, ...]:
     return tuple(f"{method} {route}" for route in routes)
 
@@ -163,7 +259,7 @@ PROMPTS = {
         "Page coverage and redacted continuation",
     ),
     "cache": _read(
-        "Repeat the same inventory request in {ns} and show whether the result came from cache.",
+        "Repeat the same inventory request in {ns} and report its confirmed-member count.",
         _probe(HC, POOL),
         "cached",
         "First batch transport; second batch cache hit with zero new requests",
