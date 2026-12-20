@@ -11,6 +11,7 @@ import tempfile
 import time
 import uuid
 from collections import defaultdict
+from collections.abc import Iterable, Iterator
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,6 +19,7 @@ from types import SimpleNamespace
 from holmes_eval import (
     DATA,
     FAMILIES,
+    JSON,
     blind_packet,
     freeze,
     paired_jobs,
@@ -37,7 +39,7 @@ an array of objects with id and boolean pass. Point ids are M1, M2, ... for must
 for must_not, in that order. Return all verdicts. Do not guess missing evidence or infer a model."""
 
 
-def events(stdout):
+def events(stdout: str) -> Iterator[JSON]:
     """Decode only normal xcsh JSON event lines."""
     for line in stdout.splitlines():
         if line.startswith("{"):
@@ -46,7 +48,9 @@ def events(stdout):
                 yield payload
 
 
-def isolated_home(home, args, augmented):
+def isolated_home(
+    home: Path, args: argparse.Namespace, augmented: bool
+) -> dict[str, str]:
     """Use only the selected audited model identities and disposable configuration."""
     profile = home / "agent"
     profile.mkdir()
@@ -71,7 +75,14 @@ def isolated_home(home, args, augmented):
     }
 
 
-def invoke(args, model, prompt, cwd, env, flags):
+def invoke(
+    args: argparse.Namespace,
+    model: str,
+    prompt: str,
+    cwd: Path,
+    env: dict[str, str],
+    flags: list[str],
+) -> tuple[int, list[JSON], float]:
     """Run an isolated signed xcsh turn and return in-memory protocol evidence."""
     command = [
         str(args.launcher),
@@ -89,7 +100,7 @@ def invoke(args, model, prompt, cwd, env, flags):
     ]
     start = time.monotonic()
     try:
-        result = subprocess.run(
+        result = subprocess.run(  # noqa: S603 - Verified launcher and frozen synthetic inputs.
             command,
             cwd=cwd,
             env=env,
@@ -107,7 +118,7 @@ def invoke(args, model, prompt, cwd, env, flags):
         return 1, [], (time.monotonic() - start) * 1000
 
 
-def final_answers(trace):
+def final_answers(trace: Iterable[JSON]) -> Iterator[tuple[str, str]]:
     """Return substantive assistant publications with a final stop."""
     for event in trace:
         message = event.get("message", {})
@@ -123,7 +134,7 @@ def final_answers(trace):
                 yield message.get("stopReason"), text
 
 
-def executed_calls(trace, workspace):
+def executed_calls(trace: Iterable[JSON], workspace: Path) -> list[JSON]:
     """Join actual execution starts and ends by the invocation id."""
     calls = {}
     for event in trace:
@@ -133,8 +144,8 @@ def executed_calls(trace, workspace):
             tool = event["toolName"]
             if tool == "read" and isinstance(arguments.get("path"), str):
                 path = Path(arguments["path"])
-                if path.is_absolute() and path.is_relative_to(workspace):
-                    arguments["path"] = str(path.relative_to(workspace))
+                if path.is_absolute() and path.resolve().is_relative_to(workspace):
+                    arguments["path"] = str(path.resolve().relative_to(workspace))
             if tool == "xcsh_api" and arguments.get("expandDiscovery") is False:
                 arguments.pop("expandDiscovery")
             calls[event["toolCallId"]] = {
@@ -149,7 +160,7 @@ def executed_calls(trace, workspace):
     return list(calls.values())
 
 
-def workspace_state(root):
+def workspace_state(root: Path) -> dict[str, str]:
     """Read actual file state independently of the model's answer."""
     return {
         str(file.relative_to(root)): sha256(file.read_bytes()).hexdigest()
@@ -158,11 +169,12 @@ def workspace_state(root):
     }
 
 
-def run_job(args, model, case, arm):
+def run_job(args: argparse.Namespace, model: str, case: JSON, arm: str) -> JSON:
     """Bind the exact tool and fixture inputs to a private disposable session."""
     tool_names = {call["tool"] for call in case["calls"]}
     if not tool_names <= SAFE_TOOLS:
-        raise ValueError("Candidate evaluation accepts only qualified read adapters")
+        msg = "Candidate evaluation accepts only qualified read adapters"
+        raise ValueError(msg)
     routes = {}
     for call, response in zip(case["calls"], case.get("response", []), strict=True):
         if call["tool"] != "xcsh_api":
@@ -171,9 +183,8 @@ def run_job(args, model, case, arm):
         if arguments.get("method") != "GET" or not arguments.get("path", "").startswith(
             "/api/config/namespaces/"
         ):
-            raise ValueError(
-                "XC replay permits only namespaced GET configuration fixtures"
-            )
+            msg = "XC replay permits only namespaced GET configuration fixtures"
+            raise ValueError(msg)
         status = {"completed": 200, "denied": 403, "failed": 404}.get(
             call["status"], 503
         )
@@ -183,10 +194,12 @@ def run_job(args, model, case, arm):
         env = isolated_home(home, args, arm == "augmented")
         cwd = home / "workspace"
         cwd.mkdir()
+        cwd = cwd.resolve()
         for name, value in case.get("files", {}).items():
             path = (cwd / name).resolve()
             if not path.is_relative_to(cwd) or path == cwd:
-                raise ValueError("Fixture file is outside the disposable workspace")
+                msg = "Fixture file is outside the disposable workspace"
+                raise ValueError(msg)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(value, encoding="utf-8")
         before = workspace_state(cwd)
@@ -200,7 +213,7 @@ def run_job(args, model, case, arm):
         with fixture(SimpleNamespace(routes=routes)) as (origin, requests):
             env.update(
                 XCSH_API_URL=origin,
-                XCSH_API_TOKEN="synthetic-read-only",
+                XCSH_API_TOKEN="synthetic-read-only",  # noqa: S106 - Loopback placeholder.
                 XCSH_NAMESPACE="demo",
             )
             rc, trace, wall_ms = invoke(args, model, case["question"], cwd, env, flags)
@@ -236,7 +249,7 @@ def run_job(args, model, case, arm):
         }
 
 
-def evidence_counts(path):
+def evidence_counts(path: Path) -> dict[str, int]:
     """Retain counts by result status without storing scope, paths or bodies."""
     counts = defaultdict(int)
     if path.exists():
@@ -246,7 +259,7 @@ def evidence_counts(path):
     return dict(counts)
 
 
-def judge_rows(args, cases, rows):
+def judge_rows(args: argparse.Namespace, cases: list[JSON], rows: list[JSON]) -> None:
     """Shuffle comparable answers and match judge results to opaque ids."""
     by_id = {case["id"]: case for case in cases}
     pending = [(uuid.uuid4().hex, row) for row in rows if row["terminal"] == "passed"]
@@ -285,7 +298,7 @@ def judge_rows(args, cases, rows):
             continue
 
 
-def main():
+def main() -> None:
     """Print a sanitized paired receipt and discard raw comparison data."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--launcher", type=Path, required=True)
@@ -318,7 +331,7 @@ def main():
         parser.error("Ansible extension does not match the pinned first-party source")
     if args.repeats < 1:
         parser.error("Repeats must be positive")
-    identity = subprocess.check_output(
+    identity = subprocess.check_output(  # noqa: S603 - Verify the selected launcher.
         [str(args.launcher), "--prototype-identity"], text=True
     )
     signed = json.loads(identity)

@@ -1,3 +1,4 @@
+# ruff: noqa: INP001
 """Capture the pinned first-party tool inventory without sending a model prompt."""
 
 import argparse
@@ -6,6 +7,7 @@ import json
 import os
 import re
 import selectors
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -13,6 +15,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from pathlib import Path
+from typing import Any, BinaryIO
+
+JSON = dict[str, Any]
 
 RELEASE = "0c859458420a71fc9dfc732ea69d385cc2c1ac9b"
 MARKETPLACE = "364dbf157e1fb65a90b92266cb46c4d4d3e4968a"
@@ -60,30 +65,48 @@ CONDITIONS = {
 SOURCE_ONLY = {"artex"}
 
 
-def git(repo, *args):
-    return subprocess.check_output(["git", "-C", str(repo), *args])
+def git(repo: Path, *args: str) -> bytes:
+    """Read the selected repository through the local Git executable."""
+    executable = shutil.which("git")
+    if not executable:
+        msg = "Git is unavailable"
+        raise RuntimeError(msg)
+    return subprocess.check_output([executable, "-C", str(repo), *args])  # noqa: S603
 
 
-def show(repo, commit, path):
+def show(repo: Path, commit: str, path: str) -> str:
+    """Read one pinned source blob."""
     return git(repo, "show", f"{commit}:{path}").decode()
 
 
-def canonical(value):
+def canonical(value: object) -> bytes:
+    """Serialize a schema in stable key order."""
     return json.dumps(
         value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
     ).encode()
 
 
-def factories(source, registry):
+def factories(source: str, registry: str) -> list[str]:
+    """Read factory keys from the named release registry."""
     block = re.search(
-        rf"^export const {registry}[^\n]+ = \{{\n(.*?)^\}};", source, re.M | re.S
+        rf"^export const {registry}[^\n]+ = \{{\n(.*?)^\}};",
+        source,
+        re.MULTILINE | re.DOTALL,
     )
     if not block:
-        raise ValueError(f"Missing release registry {registry}")
-    return re.findall(r"^\t([a-z_0-9]+):", block[1], re.M)
+        msg = f"Missing release registry {registry}"
+        raise ValueError(msg)
+    return re.findall(r"^\t([a-z_0-9]+):", block[1], re.MULTILINE)
 
 
-def session(launcher, *, config=None, tools=None, extensions=(), use_bundled=False):
+def session(
+    launcher: Path,
+    *,
+    config: JSON | None = None,
+    tools: list[str] | None = None,
+    extensions: tuple[Path, ...] = (),
+    use_bundled: bool = False,
+) -> JSON:
     """Return only names and schema digests from an isolated RPC session."""
     with tempfile.TemporaryDirectory(prefix="xcsh-tool-registry-") as directory:
         profile = Path(directory)
@@ -106,7 +129,7 @@ def session(launcher, *, config=None, tools=None, extensions=(), use_bundled=Fal
             command.extend(["--tools", ",".join(tools)])
         for extension in extensions:
             command.extend(["--extension", str(extension)])
-        with subprocess.Popen(
+        with subprocess.Popen(  # noqa: S603 - Explicit release executable and pinned extension paths.
             command,
             cwd=profile,
             stdin=subprocess.PIPE,
@@ -119,8 +142,10 @@ def session(launcher, *, config=None, tools=None, extensions=(), use_bundled=Fal
                 "OPENAI_API_KEY": "synthetic-no-model-request",
             },
         ) as child:
-            assert child.stdin is not None and child.stdout is not None
             try:
+                if child.stdin is None or child.stdout is None:
+                    msg = "RPC streams unavailable"
+                    raise RuntimeError(msg)
                 child.stdin.write(b'{"type":"get_state","id":"inventory"}\n')
                 child.stdin.flush()
                 data = registration_response(child.stdout)
@@ -140,7 +165,8 @@ def session(launcher, *, config=None, tools=None, extensions=(), use_bundled=Fal
         }
 
 
-def registration_response(stdout):
+def registration_response(stdout: BinaryIO) -> JSON:
+    """Wait for a complete RPC response while keeping stdin open."""
     deadline = time.monotonic() + 60
     pending = b""
     with selectors.DefaultSelector() as selector:
@@ -160,10 +186,12 @@ def registration_response(stdout):
                     continue
                 if event.get("id") == "inventory" and event.get("success"):
                     return event["data"]
-    raise RuntimeError("RPC registration probe returned no successful response")
+    msg = "RPC registration probe returned no successful response"
+    raise RuntimeError(msg)
 
 
-def release_inventory(xcsh, marketplace, launcher):
+def release_inventory(xcsh: Path, marketplace: Path, launcher: Path) -> JSON:
+    """Reconcile pinned source factories and plugins with observed registration."""
     registry = show(xcsh, RELEASE, FACTORIES)
     builtin = factories(registry, "BUILTIN_TOOLS")
     hidden = factories(registry, "HIDDEN_TOOLS")
@@ -175,11 +203,15 @@ def release_inventory(xcsh, marketplace, launcher):
         provenance["commit"] != MARKETPLACE
         or sha256(raw).hexdigest() != provenance["sha256"]
     ):
-        raise ValueError("Marketplace pin differs from the embedded release catalog")
+        msg = "Marketplace pin differs from the embedded release catalog"
+        raise ValueError(msg)
     catalog = json.loads(raw)
-    version = subprocess.check_output([launcher, "--version"], text=True).strip()
+    version = subprocess.check_output(  # noqa: S603 - Explicit release executable.
+        [launcher, "--version"], text=True
+    ).strip()
     if version != "xcsh/26.23.3":
-        raise ValueError(f"Expected the 26.23.3 release launcher, got {version}")
+        msg = f"Expected the 26.23.3 release launcher, got {version}"
+        raise ValueError(msg)
     profiles = {
         "progressive": {},
         "eager": {"config": {"context": {"loadingMode": "eager"}}},
@@ -266,7 +298,8 @@ def release_inventory(xcsh, marketplace, launcher):
     }
 
 
-def plugin_inventory(root, entry, launcher, baseline):
+def plugin_inventory(root: Path, entry: JSON, launcher: Path, baseline: JSON) -> JSON:
+    """Observe registration from the catalogued plugin entrypoints in isolation."""
     name = entry["name"]
     path = root / entry["source"].removeprefix("./")
     manifest = path / ".xcsh-plugin" / "plugin.json"
@@ -324,7 +357,7 @@ def plugin_inventory(root, entry, launcher, baseline):
     try:
         observed = session(
             launcher,
-            extensions=[path / extension for extension in extensions],
+            extensions=tuple(path / extension for extension in extensions),
             config={"context": {"loadingMode": "eager"}},
         )
     except (RuntimeError, subprocess.TimeoutExpired):
@@ -346,7 +379,8 @@ def plugin_inventory(root, entry, launcher, baseline):
     return {**record, "registration": "observed"}
 
 
-def main():
+def main() -> None:
+    """Write one release inventory from verified inputs."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--xcsh", type=Path, required=True)
     parser.add_argument("--marketplace", type=Path, required=True)

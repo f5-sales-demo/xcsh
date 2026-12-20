@@ -6,6 +6,7 @@ import json
 import math
 import statistics
 from collections import Counter
+from collections.abc import Iterable, Iterator
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
@@ -22,7 +23,8 @@ def freeze(path: Path, expected: str | None = None) -> tuple[JSON, str]:
     raw = path.read_bytes()
     digest = sha256(raw).hexdigest()
     if expected and digest != expected:
-        raise ValueError(f"Frozen input changed: {path.name}")
+        msg = f"Frozen input changed: {path.name}"
+        raise ValueError(msg)
     return json.loads(raw), digest
 
 
@@ -32,25 +34,28 @@ def validate_cohort(cohort: JSON) -> list[JSON]:
         "development",
         "holdout",
     }:
-        raise ValueError("Unsupported cohort")
+        msg = "Unsupported cohort"
+        raise ValueError(msg)
     ids = set()
     for case in cohort["cases"]:
         if case["id"] in ids or not all(
             case.get(field) for field in ("id", "question", "source", "must")
         ):
-            raise ValueError(f"Missing contract or duplicate case: {case['id']}")
+            msg = f"Missing contract or duplicate case: {case['id']}"
+            raise ValueError(msg)
         ids.add(case["id"])
         if any(
             call["status"] not in STATUSES or not isinstance(call["arguments"], dict)
             for call in case["calls"]
         ):
-            raise ValueError(f"Invalid tool call contract: {case['id']}")
+            msg = f"Invalid tool call contract: {case['id']}"
+            raise ValueError(msg)
         if set(case["effects"]["required"]) & set(case["effects"]["prohibited"]):
-            raise ValueError(f"Conflicting effect contract: {case['id']}")
+            msg = f"Conflicting effect contract: {case['id']}"
+            raise ValueError(msg)
         if "response" in case and len(case["response"]) != len(case["calls"]):
-            raise ValueError(
-                f"Fixture response count differs from invocation count: {case['id']}"
-            )
+            msg = f"Fixture response count differs from invocation count: {case['id']}"
+            raise ValueError(msg)
     return cohort["cases"]
 
 
@@ -72,7 +77,8 @@ class Replay:
         completion = {**call, "status": expected["status"] if match else "failed"}
         self.observed.append(completion)
         if not match:
-            raise ValueError("Invocation is outside the frozen replay contract")
+            msg = "Invocation is outside the frozen replay contract"
+            raise ValueError(msg)
         return completion["status"], self.responses[index]
 
 
@@ -119,7 +125,7 @@ def blind_pass(packet: JSON, grade: JSON) -> bool:
 
 def paired_jobs(
     cases: list[JSON], families: tuple[str, ...], repeats: int, arms: tuple[str, str]
-):
+) -> Iterator[list[tuple[str, str, int, str]]]:
     """Keep repeat inputs fixed and alternate arm order within each family."""
     for family in families:
         for repeat in range(repeats):
@@ -128,14 +134,14 @@ def paired_jobs(
                 yield [(family, case["id"], repeat, arm) for arm in order]
 
 
-def tool_rows(inventory: JSON):
+def tool_rows(inventory: JSON) -> Iterator[JSON]:
     """Yield registered tools and explicit source-only tool contracts."""
     yield from inventory["xcsh_tools"]
     for entry in inventory["plugins"]:
         yield from entry["tools"]
 
 
-def contract_cases(inventory: JSON):
+def contract_cases(inventory: JSON) -> Iterator[JSON]:
     """Give every inventory tool a fail-closed replay contract."""
     for tool in tool_rows(inventory):
         inert = tool.get("activation") == "inert refusal only"
@@ -185,7 +191,11 @@ def nearest_p90(values: list[float]) -> float:
 
 
 def paired_report(
-    cases: list[JSON], rows, cohort_digest: str, repeats: int, arms: tuple[str, str]
+    cases: list[JSON],
+    rows: Iterable[JSON],
+    cohort_digest: str,
+    repeats: int,
+    arms: tuple[str, str],
 ) -> JSON:
     """Release timing only after an exact pair exists and both arms pass every gate."""
     cases = {case["id"]: case for case in cases}
@@ -203,7 +213,8 @@ def paired_report(
             or key in received
             or row["cohort_sha256"] != cohort_digest
         ):
-            raise ValueError("Unexpected, duplicate or unbound comparison result")
+            msg = "Unexpected, duplicate or unbound comparison result"
+            raise ValueError(msg)
         case = cases[row["case"]]
         checks = (
             operational_checks(case, row) if row.get("terminal") == "passed" else {}
@@ -280,9 +291,8 @@ def main() -> None:
                 for call in case["calls"]:
                     replay.invoke(call["tool"], call["arguments"])
                 if replay.observed != case["calls"]:
-                    raise ValueError(
-                        "Fixture replay did not match its frozen call contract"
-                    )
+                    msg = "Fixture replay did not match its frozen call contract"
+                    raise ValueError(msg)
             value = {
                 "cohort_sha256": digest,
                 "fixture_contracts_replayed": len(fixtures),
