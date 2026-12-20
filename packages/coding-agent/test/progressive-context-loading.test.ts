@@ -278,6 +278,99 @@ describe("progressive context loading", () => {
 		}
 	});
 
+	it.each([
+		{
+			query: "calc",
+			prompt:
+				"Call search_tool_bm25 with the exact deferred tool name calc and a limit of 1. Report its activation outcome without using calc or contacting an endpoint.",
+			outcome: "activated",
+		},
+		{
+			query: "tls_audit",
+			prompt:
+				"Use the deferred tool search to find the exact tool name tls_audit. Tell me the reported activation outcome. Do not run the audit or contact an endpoint.",
+			outcome: "already_active",
+		},
+	])(
+		"honors explicit tool discovery for $query before prepared XC reads",
+		async ({ query, prompt, outcome }) => {
+			const { session } = await create("progressive");
+			try {
+				const nativeReads = ["xcsh_tenant_quotas", "xcsh_api", "tls_audit"].map(name =>
+					spyOn(session.agent.state.tools.find(tool => tool.name === name)!, "execute").mockResolvedValue({
+						content: [{ type: "text", text: "Synthetic XC read" }],
+					}),
+				);
+				const requests: Array<{ tools: { name: string; parameters: unknown }[]; result: unknown }> = [];
+				session.modelRegistry.authStorage.setRuntimeApiKey("openai", "synthetic-key");
+				session.agent.streamFn = (model, context) => {
+					const tools = context.tools ?? [];
+					const search = requests.length === 0 && tools.some(tool => tool.name === "search_tool_bm25");
+					const stopReason = search ? "toolUse" : "stop";
+					requests.push({
+						tools: tools.map(({ name, parameters }) => ({ name, parameters })),
+						result: context.messages.findLast(message => message.role === "toolResult"),
+					});
+					const message: AssistantMessage = {
+						role: "assistant",
+						content: search
+							? [
+									{
+										type: "toolCall",
+										id: "call_discovery",
+										name: "search_tool_bm25",
+										arguments: { query, limit: 1 },
+									},
+								]
+							: [{ type: "text", text: "Finished" }],
+						stopReason,
+						model: model.id,
+						provider: model.provider,
+						api: model.api,
+						timestamp: Date.now(),
+						usage: {
+							input: 0,
+							output: 0,
+							cacheRead: 0,
+							cacheWrite: 0,
+							totalTokens: 0,
+							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+						},
+					};
+					const stream = new AssistantMessageEventStream();
+					stream.push({ type: "done", reason: stopReason, message });
+					return stream;
+				};
+
+				await session.prompt(prompt);
+
+				for (const read of nativeReads) expect(read).not.toHaveBeenCalled();
+				expect(requests).toHaveLength(2);
+				expect(requests[0]?.tools.map(tool => tool.name)).toContain("search_tool_bm25");
+				expect(requests[0]?.tools.map(tool => tool.name)).not.toContain("calc");
+				expect(requests[1]?.result).toMatchObject({ toolName: "search_tool_bm25", details: { outcome } });
+				if (outcome === "activated") {
+					const calc = requests[1]?.tools.find(tool => tool.name === "calc");
+					expect(calc?.parameters).toMatchObject({
+						type: "object",
+						properties: { calculations: { type: "array" } },
+						required: expect.arrayContaining(["calculations"]),
+					});
+					expect(requests[1]?.result).toMatchObject({ details: { activated_tools: [query] } });
+				} else {
+					expect(requests[1]?.result).toMatchObject({ details: { already_active_tools: [query] } });
+					expect(requests[1]?.result).not.toHaveProperty("tools");
+				}
+
+				await session.prompt("Show object quotas.");
+				expect(nativeReads[0]).toHaveBeenCalledTimes(1);
+			} finally {
+				await session.dispose();
+			}
+		},
+		20_000,
+	);
+
 	it("keeps restricted and no-tools sessions restricted after registration refresh", async () => {
 		for (const scope of [[], ["read"]]) {
 			const { session } = await create("progressive", SessionManager.inMemory(), scope);
