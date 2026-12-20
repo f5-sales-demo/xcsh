@@ -612,7 +612,7 @@ export class EventController {
 				this.#tenantQuotaTranscript.onToolResult(
 					event.toolName,
 					{ ...event.result, isError: event.isError },
-					this.ctx.pendingTools.get(event.toolCallId),
+					this.ctx.pendingTools.has(event.toolCallId),
 				);
 				this.#activeExecutions.delete(event.toolCallId);
 				const asyncState = (event.result.details as { async?: { state?: string } } | undefined)?.async?.state;

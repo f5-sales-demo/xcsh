@@ -7,10 +7,10 @@ import { Settings } from "../src/config/settings";
 import { exportTenantQuotaReport } from "../src/export/tenant-quota";
 import type { ReviewedActionDialog, ReviewedActionOutcome } from "../src/modes/components/reviewed-action-dialog";
 import { renderQuotaCard, TenantQuotaReportComponent } from "../src/modes/components/tenant-quota-report";
-import { getThemeByName, setThemeInstance } from "../src/modes/theme/theme";
+import { getThemeByName, setSymbolPreset, setTheme, setThemeInstance } from "../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../src/modes/types";
-import { serializeTenantQuotaReport } from "../src/services/tenant-quota-report";
-import { formatTenantQuotaSummary, type TenantQuotaReport } from "../src/services/tenant-quotas";
+import { quotaRowFields, serializeTenantQuotaReport } from "../src/services/tenant-quota-report";
+import type { TenantQuotaReport } from "../src/services/tenant-quotas";
 
 const longKey = "very-long-resource-identifier-that-needs-a-short-label-on-small-views";
 const report: TenantQuotaReport = {
@@ -35,72 +35,116 @@ beforeAll(async () => {
 	setThemeInstance((await getThemeByName("xcsh-dark"))!);
 });
 
-test.each([40, 76, 120, 154])("chat card fits %i columns with ranked and complete quota evidence", width => {
+test("chat card renders every captured counter at each width and theme", async () => {
+	const rows: TenantQuotaReport["rows"] = [
+		{ category: "objects", key: "exhausted-counter", used: 0, maximum: 0 },
+		{ category: "objects", key: "tight-a", used: 9, maximum: 10 },
+		{ category: "objects", key: "tight-b", used: 18, maximum: 20 },
+		{ category: "objects", key: "unknown-counter", used: 0, maximum: null },
+		{ category: "objects", key: "uncapped-counter", used: 0, maximum: -1 },
+		...report.rows,
+		...Array.from({ length: 207 }, (_, index) => ({
+			category: "objects" as const,
+			key: `obj-${String(index).padStart(3, "0")}-with-a-long-identifier-that-wraps-in-most-panes`,
+			used: index,
+			maximum: 5000,
+		})),
+		...Array.from({ length: 56 }, (_, index) => ({
+			category: "resources" as const,
+			key: `res-${String(index).padStart(3, "0")}-with-a-long-resource-identifier`,
+			used: index + 0.125,
+			maximum: 200.75,
+		})),
+		...Array.from({ length: 187 }, (_, index) => ({
+			category: "apis" as const,
+			key: `api-${String(index).padStart(3, "0")}-with-a-long-api-identifier`,
+			rate: index + 0.25,
+			burst: index + 0.5,
+			unit: "SECOND",
+		})),
+	];
 	const overview: TenantQuotaReport = {
 		...report,
 		key: undefined,
 		count: undefined,
 		inventory: undefined,
-		rows: [
-			...report.rows,
-			{ category: "objects", key: "exhausted-counter", used: 0, maximum: 0 },
-			{ category: "objects", key: "tight-a", used: 9, maximum: 10 },
-			{ category: "objects", key: "tight-b", used: 18, maximum: 20 },
-			{ category: "objects", key: "unknown-counter", used: 0, maximum: null },
-			{ category: "objects", key: "uncapped-counter", used: 0, maximum: -1 },
-		],
+		completeness: "Complete for returned counters",
+		missingCategories: [],
+		rows,
 	};
-	const lines = renderQuotaCard(overview, width, false, false);
-	expect(lines.every(line => visibleWidth(line) <= Math.min(width, 100))).toBe(true);
-	const plain = Bun.stripANSI(lines.join("\n"));
-	for (const text of [
-		"Tenant quota report",
-		"Tenant fixture",
-		"Selected namespace selected",
-		overview.observedAt,
-		"1 exhausted · 3 tight",
-		"tight-a",
-		"/tenant-quotas --last",
-	])
-		expect(plain).toContain(text);
-	expect(plain).toMatch(/Objects +6 +Returned/);
-	expect(plain).toMatch(/Resources +1 +Returned/);
-	expect(plain).toMatch(/API limits +0 +Missing/);
-	expect(plain.indexOf("exhausted-counter")).toBeLessThan(plain.indexOf("tight-a"));
-	expect(plain).not.toContain(longKey);
-	expect(plain).toContain("1 unknown");
-	expect(plain).toContain("1 no finite cap");
-	expect(formatTenantQuotaSummary(overview)).toContain(`${longKey} · used 9007199254740872`);
-	if (width === 40) {
-		expect(plain).toContain("2/4 shown");
-		expect(plain).toContain("Used 0 · Limit 0");
-	} else {
-		expect(plain).toContain("4/4 shown");
-		expect(plain).toMatch(/9007199254740872 +9007199254740991 +119/);
-		expect(plain).toMatch(/Counter +Used +Limit +Remaining/);
+	const expected = new Map(rows.map(row => [row.key, row]));
+	try {
+		for (const appearance of ["xcsh-dark", "xcsh-light"] as const) {
+			await setTheme(appearance);
+			for (const symbols of ["ascii", "unicode"] as const) {
+				await setSymbolPreset(symbols);
+				for (const width of [40, 76, 120, 154]) {
+					const lines = renderQuotaCard(overview, width);
+					expect(renderQuotaCard(overview, width)).toBe(lines);
+					expect(lines.every(line => visibleWidth(line) <= width)).toBe(true);
+					const body = lines.slice(1, -1).map(line => Bun.stripANSI(line).slice(2, -1).trim());
+					const plain = body.join("\n");
+					expect(plain).toContain("1 exhausted");
+					expect(plain).toContain("3 tight");
+					expect(plain).toContain("1 unknown");
+					expect(plain).toContain("1 no finite cap");
+					expect(plain).toContain("457 counters captured");
+					expect(plain).toContain("/tenant-quotas --last");
+					expect(plain).toMatch(/Objects +213 +Returned/);
+					expect(plain).toMatch(/Resources +57 +Returned/);
+					expect(plain).toMatch(/API limits +187 +Returned/);
+					expect(plain.indexOf("exhausted-counter")).toBeLessThan(plain.indexOf("tight-a"));
+					expect(plain.indexOf("tight-b")).toBeLessThan(plain.indexOf("Other object quotas"));
+					const starts: { key: string; line: number }[] = [];
+					for (const [line, text] of body.entries()) {
+						const start =
+							/^(?:exhausted-counter|tight-[ab]|unknown-counter|uncapped-counter|-formula|very-long-resource|(?:obj|res|api)-\d{3})/.exec(
+								text,
+							);
+						if (start) starts.push({ key: start[0], line });
+					}
+					expect(starts).toHaveLength(expected.size);
+					const seen = new Set<string>();
+					for (const [index, { key, line }] of starts.entries()) {
+						const record = body.slice(line, starts[index + 1]?.line);
+						const fullKey = rows.find(row => row.key.startsWith(key))!.key;
+						expect(seen.has(fullKey)).toBe(false);
+						seen.add(fullKey);
+						// The first column can wrap independently of the numeric columns.
+						const pieces: string[] = [];
+						for (const entry of record) {
+							pieces.push(entry.split(/ {2,}/)[0]);
+							if (pieces.join("").length >= fullKey.length) break;
+						}
+						expect(pieces.join("")).toBe(fullKey);
+						const firstRow = record.join(" ").replace(/\s+/g, " ");
+						const fields = quotaRowFields(expected.get(fullKey)!, true);
+						const values = fields
+							.map(([label, value]) => `(?:${label} )?${value.replaceAll(".", "\\.")}`)
+							.join("(?: [·-])? ");
+						expect(firstRow).toMatch(new RegExp(`(?:^| )${values}(?: |$)`));
+					}
+				}
+			}
+		}
+	} finally {
+		await setTheme("xcsh-dark");
+		await setSymbolPreset("unicode");
 	}
 });
 
-test("expanded card includes full named priorities and distinguishes available and unknown capacity", () => {
-	const rows: TenantQuotaReport["rows"] = [
-		{ category: "objects", key: "full", used: 0, maximum: 0 },
-		{ category: "objects", key: longKey, used: 9, maximum: 10 },
-		{ category: "objects", key: "spare", used: 9, maximum: 100 },
-		{ category: "objects", key: "unknown", used: 0, maximum: null },
-		{ category: "objects", key: "uncapped", used: 0, maximum: -1 },
-	];
-	const overview = { ...report, key: undefined, count: undefined, inventory: undefined, rows };
-	const expanded = Bun.stripANSI(renderQuotaCard(overview, 100, true, false).join("\n"));
-	expect(expanded).toContain("Exhausted object quotas");
-	expect(expanded).toContain("Tight object quotas");
-	expect(expanded).toContain(longKey);
-	expect(expanded).toContain("Used 9 · Limit 10 · Remaining 1");
-	expect(expanded).toContain("1 available · 1 unknown · 1 no finite cap");
-
-	const available = Bun.stripANSI(renderQuotaCard({ ...overview, rows: rows.slice(2) }, 76, false, false).join("\n"));
-	expect(available).toContain("No exhausted or tight object quotas");
-	const unknown = Bun.stripANSI(renderQuotaCard({ ...overview, rows: rows.slice(3) }, 76, false, false).join("\n"));
-	expect(unknown).not.toContain("No exhausted or tight object quotas");
+test("chat card distinguishes missing coverage, unknown capacity, and observed zero", () => {
+	const overview = {
+		...report,
+		key: undefined,
+		count: undefined,
+		inventory: undefined,
+		rows: [{ category: "objects" as const, key: "uncapped-counter", used: 0, maximum: -1 }],
+	};
+	const plain = Bun.stripANSI(renderQuotaCard(overview, 40).join("\n"));
+	expect(plain).toMatch(/API limits +0 +Missing/);
+	expect(plain).toContain("Used 0 · Limit No cap");
+	expect(plain).toContain("Remaining unknown");
 });
 
 test.each([40, 76, 120, 154])("quota overview and details fit %i columns", width => {
