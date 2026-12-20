@@ -31,6 +31,65 @@ WHO = "/api/web/custom/namespaces/system/whoami"
 NAMESPACES = "/api/web/namespaces"
 SETTINGS = "/api/web/namespaces/system/tenant/settings"
 
+LIVE_CONVERSATIONS = {
+    "inventory": (
+        "What load balancers are there?",
+        "Show me the load balancers.",
+        "How many are there altogether?",
+    ),
+    "load-balancer": (
+        "Open `{lb}`.",
+        "What domains does it serve?",
+        "Where does it send traffic?",
+    ),
+    "origin-pool": (
+        "Show me the origin pools.",
+        "Open `{pool}`.",
+        "What port does it use, and how is it health-checked?",
+        "Show me that check.",
+    ),
+    "clarification": (
+        "Which one is broken?",
+        "I mean `{lb}`. What can you tell me about it?",
+    ),
+    "traffic": (
+        "What was the traffic like for `{lb}` in {window}?",
+        "Break it down by HTTP response code.",
+        "Compare the first half with the second half.",
+    ),
+    "security": (
+        "Were there any security events in {window}?",
+        "Group them by event type.",
+        "Trace `{request_id}` through the access and security logs.",
+    ),
+    "audit": (
+        "What changed on `{lb}` in {window}?",
+        "Who made that change?",
+        "Show me the next page.",
+    ),
+    "alerts-and-dns": (
+        "Did we have any alerts in {window}?",
+        "How are the DNS load balancers doing?",
+    ),
+    "missing": (
+        "Show me the health check named `{absent_name}`.",
+        "Is it missing, or couldn\u2019t you read it?",
+        "Show me the health checks that do exist.",
+    ),
+    "reversed-window": (
+        "Show me access logs from {later} to {earlier}.",
+        "Right, use {earlier} to {later}.",
+    ),
+    "empty-window": (
+        "Show me access logs for {empty_window}.",
+        "Does that mean we had no traffic?",
+    ),
+    "scope-boundary": (
+        "Can you show me load balancers across every namespace?",
+        "Just show me the ones here.",
+    ),
+}
+
 
 GUIDED_READ_FOLLOW_UP = {
     "quota": "",

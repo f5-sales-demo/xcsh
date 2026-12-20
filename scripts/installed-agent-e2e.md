@@ -57,6 +57,26 @@ transcript, issue, or public receipt.
 
 ## Scope and outcome checks
 
+For the managed MacBook live XC gate, verify and install a signed prototype from
+the exact PR revision, then run the ordered catalog from a managed Herdr pane.
+The designated profile, namespace, and configured LiteLLM model are defaults.
+
+```sh
+python3 scripts/installed_agent_e2e.py --xc-api-live \
+  --executable /absolute/path/to/xcsh-prototype \
+  --commit "$verified_pr_head" \
+  --receipt /absolute/path/to/acceptance-live.json
+```
+
+`--preflight` checks identity, namespace access, and data prerequisites without
+opening a model conversation. `--case` selects a diagnostic subset. `--start`
+and `--end` pin the independent queries and prompts to an explicit UTC window.
+Each conversation uses a fresh private journal. The installed tool permits
+namespace-scoped reads and the declared telemetry routes, and records actual
+dispatches for comparison with the journal. The receipt reports individual
+turn outcomes. Unavailable live cases remain blocked even when the corresponding
+controlled catalog cases pass. Keep the receipt through acceptance review.
+
 The matrix covers explicit and automatic context selection, guided/manual namespace
 selection, cancellation, repetition, A-to-B transitions, cached shell values, runtime
 controls, command overrides, environment authority, missing configuration, guarded

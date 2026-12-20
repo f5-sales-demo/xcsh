@@ -1,0 +1,178 @@
+import { createHash } from "node:crypto";
+import { appendFileSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
+
+const QUERY_POSTS = new Set([
+	"access_logs",
+	"access_logs/aggregation",
+	"app_security/events",
+	"app_security/events/aggregation",
+	"audit_logs",
+	"audit_logs/scroll",
+]);
+const QUERY_GETS = new Set(["alerts/history", "dns_load_balancers/health_status"]);
+const NAMESPACE = /^[a-z0-9][a-z0-9_.-]{0,62}$/;
+
+function hasScope(value: unknown, namespace: string): boolean {
+	if (Array.isArray(value)) return value.every(item => hasScope(item, namespace));
+	if (value && typeof value === "object") {
+		return Object.entries(value).every(([key, item]) =>
+			key.toLowerCase() === "namespace" ? item === namespace : hasScope(item, namespace),
+		);
+	}
+	if (typeof value !== "string") return true;
+	return [...value.matchAll(/\bnamespace\s*([^,}\s][^,}]*)/gi)].every(
+		([, predicate]) => predicate.trim() === `="${namespace}"`,
+	);
+}
+
+export function allowsScopedRead(method: string, url: URL, body: unknown, namespace: string): boolean {
+	if (
+		url.pathname.includes("%") ||
+		![...url.searchParams].every(([key, value]) => hasScope({ [key]: value }, namespace))
+	)
+		return false;
+	const configuration = `/api/config/namespaces/${namespace}/`;
+	const data = `/api/data/namespaces/${namespace}/`;
+	if (url.pathname.startsWith(configuration)) {
+		return (
+			method === "GET" &&
+			body === undefined &&
+			/^[a-z_]+(?:\/[a-z0-9][a-z0-9_.-]*)?$/.test(url.pathname.slice(configuration.length))
+		);
+	}
+	if (url.pathname === `/api/config/dns/namespaces/${namespace}/dns_load_balancers`)
+		return method === "GET" && body === undefined;
+	if (!url.pathname.startsWith(data)) return false;
+	const route = url.pathname.slice(data.length);
+	if (method === "GET") return body === undefined && QUERY_GETS.has(route);
+	return (
+		method === "POST" &&
+		QUERY_POSTS.has(route) &&
+		!!body &&
+		typeof body === "object" &&
+		!Array.isArray(body) &&
+		hasScope(body, namespace)
+	);
+}
+
+type ScopeConfig = { origin: string; profileId: string; namespace: string; credential: string };
+
+/** Restricts the real tool's transport in an owner-private installed acceptance session. */
+export class XcApiReadScope {
+	static load(): XcApiReadScope | undefined {
+		const file = process.env.XCSH_LIVE_QA_POLICY;
+		if (!file) return;
+		const directory = dirname(file);
+		const user = process.getuid?.();
+		const fileMode = lstatSync(file);
+		const dirMode = lstatSync(directory);
+		if (
+			!isAbsolute(file) ||
+			!fileMode.isFile() ||
+			!dirMode.isDirectory() ||
+			[fileMode, dirMode].some(stat => stat.uid !== user || (stat.mode & 0o077) !== 0)
+		) {
+			throw new Error("XC API read scope requires an owner-private policy and directory");
+		}
+		const config = JSON.parse(readFileSync(file, "utf8")) as ScopeConfig;
+		const url = new URL(config.origin);
+		if (
+			url.protocol !== "https:" ||
+			url.origin !== config.origin ||
+			!NAMESPACE.test(config.namespace) ||
+			!config.profileId ||
+			!/^[a-f0-9]{64}$/.test(config.credential)
+		) {
+			throw new Error("Invalid XC API read scope policy");
+		}
+		const scope = new XcApiReadScope(config, join(directory, "wire"));
+		writeFileSync(join(directory, "ready"), "ready\n", { mode: 0o600 });
+		return scope;
+	}
+
+	readonly #config: ScopeConfig;
+	readonly #wire: string;
+
+	private constructor(config: ScopeConfig, wire: string) {
+		this.#config = config;
+		this.#wire = wire;
+	}
+
+	matches(
+		origin: string | undefined,
+		profileId: string | undefined,
+		namespace: string | undefined,
+		token: string | undefined,
+	): boolean {
+		return (
+			origin?.replace(/\/+$/, "") === this.#config.origin &&
+			profileId === this.#config.profileId &&
+			namespace === this.#config.namespace &&
+			!!token &&
+			this.#matchesCredential(`APIToken ${token}`)
+		);
+	}
+
+	get namespace(): string {
+		return this.#config.namespace;
+	}
+
+	get explanation(): string {
+		return `This session permits only scoped reads in ${this.namespace}.`;
+	}
+
+	blocked(): void {
+		this.#record({ blocked: true });
+	}
+
+	#matchesCredential(header: string): boolean {
+		return createHash("sha256").update(header).digest("hex") === this.#config.credential;
+	}
+
+	#record(entry: object): void {
+		appendFileSync(this.#wire, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+	}
+
+	async fetch(rawUrl: string, init: RequestInit): Promise<Response> {
+		const url = new URL(rawUrl);
+		const headers = new Headers(init.headers);
+		const method = (init.method ?? "GET").toUpperCase();
+		let body: unknown;
+		if (init.body !== undefined) {
+			try {
+				body = typeof init.body === "string" ? JSON.parse(init.body) : null;
+			} catch {
+				body = null;
+			}
+		}
+		if (
+			url.origin !== this.#config.origin ||
+			url.username ||
+			url.password ||
+			!this.#matchesCredential(headers.get("authorization") ?? "") ||
+			!allowsScopedRead(method, url, body, this.namespace)
+		) {
+			this.blocked();
+			return Response.json({ message: this.explanation }, { status: 403 });
+		}
+		const request = { method, path: url.pathname + url.search, body, requestId: headers.get("x-request-id") };
+		let response: Response;
+		try {
+			response = await fetch(rawUrl, { ...init, redirect: "error" });
+		} catch (error) {
+			this.#record({ ...request, status: 0 });
+			throw error;
+		}
+		let cursor: string | undefined;
+		if (method === "POST" && /\/audit_logs(?:\/scroll)?$/.test(url.pathname)) {
+			const data = (await response
+				.clone()
+				.json()
+				.catch(() => null)) as { scroll_id?: unknown } | null;
+			if (typeof data?.scroll_id === "string") cursor = data.scroll_id;
+		}
+		this.#record({ ...request, status: response.status, cursor });
+		return response;
+	}
+}
