@@ -1295,7 +1295,9 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await applyProfile();
 				await app.wait("127:default");
 				await list("operating", "operating-only");
-				await selectNamespace("ephemeral-marker");
+				const verification = requests.length;
+				await selectNamespace("west-internal");
+				assert(routeRequests(verification, "operating").length >= 1);
 				assert.equal(
 					requests
 						.slice(after)
