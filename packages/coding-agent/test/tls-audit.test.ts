@@ -81,7 +81,7 @@ describe("binary TLS readiness qualification", () => {
 			target: "apps/shop",
 			schemaVersion: "fixture",
 			coverage: "observed",
-			listener: [],
+			listener: [{ path: `${field}.tls13_policy`, value: "permitted" }],
 			policyEvidence: { path: field, selection: "inherited", value: "High", reference: "https://example.test" },
 			configurationDomains: authorities,
 			probeEndpoints: authorities.map(name => `https://${name}`),
@@ -98,6 +98,28 @@ describe("binary TLS readiness qualification", () => {
 		evidence.live[1]!.resolved = 1;
 		evidence.live[1]!.addresses[0]!.handshakes[0]!.group = "X25519";
 		expect(qualifyTlsReadiness(evidence).verdict).toBe("unqualified");
+	});
+
+	test("requires the verified listener policy to permit TLS 1.3 as well as live hybrid negotiation", () => {
+		const evidence = report();
+		const configuration = evidence.configuration!;
+		for (const value of ["excluded", "unknown"]) {
+			configuration.listener = [{ path: `${field}.tls13_policy`, value }];
+			expect(qualifyTlsReadiness(evidence).verdict, value).toBe("unqualified");
+		}
+		configuration.listener = [];
+		expect(qualifyTlsReadiness(evidence).verdict).toBe("unqualified");
+		configuration.listener = [{ path: "spec.https.tls_cert_params.tls_config.tls13_policy", value: "permitted" }];
+		expect(qualifyTlsReadiness(evidence).verdict).toBe("unqualified");
+		configuration.listener = [{ path: `${field}.tls13_policy`, value: "permitted" }];
+		configuration.policyEvidence = {
+			...configuration.policyEvidence!,
+			path: `${field}.default_security`,
+			selection: "configured",
+		};
+		const readiness = qualifyTlsReadiness(evidence);
+		expect(readiness.verdict).toBe("yes");
+		expect(renderPreparedTlsAuditAnswer({ ...evidence, readiness })).toContain("F5 SaaS release notes");
 	});
 
 	test("binds a TLS 1.2 rejection and the remediation to the configured version cap", () => {

@@ -415,6 +415,11 @@ export function renderPreparedTlsAuditAnswer(report: TlsAuditReport): string | u
 		lines.push(
 			`**${report.configuration.target}** · ${policy.value} (${policy.selection} at \`${policy.path}\`). [Policy definition](${policy.reference})`,
 		);
+		if (report.readiness?.verdict === "yes") {
+			lines.push(
+				"F5 XC supports automatic hybrid key exchange with capable clients. [F5 SaaS release notes](https://docs.f5.com/distributed-cloud/changelog/saas-rel-notes/)",
+			);
+		}
 	} else {
 		lines.push(
 			`**${report.configuration.target}** · ${config?.values["Listener mode"] ?? "Effective TLS policy unavailable"}.`,

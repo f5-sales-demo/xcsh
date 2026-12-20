@@ -45,18 +45,16 @@ function addressFailures(
 	authority: string,
 	address: TlsAddressAudit,
 	configuration: NonNullable<TlsAuditReport["configuration"]>,
+	tls13Excluded: boolean,
 ): TlsReadinessFailure[] {
 	const failures: TlsReadinessFailure[] = [];
 	const add = (control: TlsReadinessFailure["control"], evidence: string, remediation: string) =>
 		failures.push({ control, authority, address: address.address, evidence, remediation });
 	const max = configuration.listener.find(row => row.path.endsWith(".custom_security.max_version"));
-	const restricted = configuration.listener.some(
-		row => row.path.endsWith(".tls_config.tls13_policy") && row.value === "excluded",
-	);
 	const tls13 = address.handshakes.find(row => row.offer === "TLS 1.3");
 	const tls12 = address.handshakes.find(row => row.offer === "TLS 1.2");
 	if (
-		restricted &&
+		tls13Excluded &&
 		max?.path === `${configuration.policyEvidence?.path}.max_version` &&
 		tls13?.status === "rejected" &&
 		tls13.alert === 70 &&
@@ -121,13 +119,16 @@ export function qualifyTlsReadiness(report: TlsAuditReport): TlsReadiness {
 	)
 		return { verdict: "unqualified", failures: [] };
 
+	const tlsConfigPath = policy.path.replace(/(\.tls_config)\.[^.]+$/, "$1");
+	const tls13Policy = configuration.listener.find(row => row.path === `${tlsConfigPath}.tls13_policy`)?.value;
 	const targets = configuration.probeEndpoints?.map(endpoint => parseAuditEndpoint(endpoint).authority) ?? [];
 	const results = report.live.filter(row => row.scope === "Client to listener" && targets.includes(row.target));
 	const failures = results.flatMap(row =>
-		row.addresses.flatMap(address => addressFailures(row.target, address, configuration)),
+		row.addresses.flatMap(address => addressFailures(row.target, address, configuration, tls13Policy === "excluded")),
 	);
 	if (failures.length) return { verdict: "no", failures };
 	const complete =
+		tls13Policy === "permitted" &&
 		targets.length > 0 &&
 		targets.length === configuration.configurationDomains?.length &&
 		targets.every(target =>
