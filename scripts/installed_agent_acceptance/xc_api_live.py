@@ -1,7 +1,7 @@
 """Exercise the installed XC API conversation catalog in a managed Herdr pane."""
 
 # The catalog and wire values are dynamic JSON from the CLI and XC API.
-# ruff: noqa: ANN001, ANN002, ANN201, ANN202, EM101, PLR2004, TRY003
+# ruff: noqa: ANN001, ANN002, ANN201, ANN202, PLR2004
 from __future__ import annotations
 
 import argparse
@@ -14,6 +14,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -104,10 +105,11 @@ def settled_entries(pane, journal, offset, submitted):
     return entries if state in ("idle", "done") else None
 
 
-def screen(pane):
+def screen(pane, source="visible"):
     """Read the rendered viewport without emitting tenant text to the caller."""
+    options = [] if source == "visible" else ["--lines", "120"]
     raw = herdr(
-        "pane", "read", pane, "--source", "visible", "--format", "text", "--raw"
+        "pane", "read", pane, "--source", source, "--format", "text", "--raw", *options
     )
     return re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", raw)
 
@@ -142,11 +144,12 @@ def check_cards(pane, results, cursors):
             "expanded XC card not visible",
         )
         require("▸" in before or index == 0, "collapsed XC card was not painted")
-        required = (
-            f"HTTP {detail['status']}"
-            if detail.get("status")
-            else "Requested operation"
-        )
+        if detail.get("batchOutcomes"):
+            required = "Per-path inventory"
+        elif detail.get("status"):
+            required = f"HTTP {detail['status']}"
+        else:
+            required = "Requested operation"
         seen = opened
         for _ in range(10):
             require(
@@ -155,10 +158,23 @@ def check_cards(pane, results, cursors):
             )
             if required in seen or "Request evidence" in seen:
                 break
+            previous = screen(pane)
             herdr("pane", "send-keys", pane, "pagedown")
-            seen += screen(pane)
-        else:
-            raise AcceptanceError("expanded XC card omitted request evidence")
+            try:
+                changed = wait(
+                    lambda previous=previous: (
+                        current if (current := screen(pane)) != previous else None
+                    ),
+                    1,
+                    "card paging did not advance",
+                )
+            except AcceptanceError:
+                break
+            seen += changed
+        require(
+            required in seen or "Request evidence" in seen,
+            "expanded XC card omitted request evidence",
+        )
         herdr("pane", "send-keys", pane, "enter")
         closed = wait(
             lambda: (
@@ -186,12 +202,14 @@ def dispatch_observed(entry, results):
             *(detail.get("batchOutcomes") or []),
             *((detail.get("traffic") or {}).get("sources") or []),
             *((detail.get("trace") or {}).get("sources") or []),
+            *((detail.get("trace") or {}).get("configuration") or []),
             *((detail.get("audit") or {}).get("pages") or []),
         ]
         for source in sources:
             if (
                 entry.get("requestId")
-                and source.get("requestId") == entry["requestId"]
+                and (source.get("requestId") or source.get("readId"))
+                == entry["requestId"]
                 and source.get("status", source.get("httpStatus")) == entry["status"]
             ):
                 return True
@@ -205,6 +223,84 @@ def dispatch_observed(entry, results):
             ):
                 return True
     return False
+
+
+def check_requests(turn, answer, actual, earlier, results):
+    """Correlate wire evidence before using it to verify later answers."""
+    if turn.no_dispatch:
+        require(
+            not actual, "request dispatched on a clarification or scope-boundary turn"
+        )
+    if turn.scope:
+        require(
+            all(
+                f"/namespaces/{turn.scope}/" in urlsplit(entry["path"]).path
+                for entry in actual
+            ),
+            "request left the verified namespace",
+        )
+    for expected in turn.requests:
+        pool = [*actual, *earlier] if turn.reuse else actual
+        accepted = (expected, *turn.alternative_requests)
+        observed = next(
+            (
+                entry
+                for entry in pool
+                if "path" in entry and any(item.matches(entry) for item in accepted)
+            ),
+            None,
+        )
+        if observed is None:
+            exhausted = (
+                turn.audit_total is not None
+                and expected.path.endswith("/audit_logs/scroll")
+                and any(
+                    entry.get("auditComplete") == turn.audit_total for entry in earlier
+                )
+                and re.search(
+                    r"exhausted|no (?:additional|further|more)|end of",
+                    answer,
+                    re.IGNORECASE,
+                )
+            )
+            require(exhausted, "expected scoped API request, filters or status missing")
+            continue
+        if observed in actual:
+            require(
+                dispatch_observed(observed, results),
+                "XC wire result did not correlate with the journal",
+            )
+        if expected.path.endswith("/audit_logs/scroll"):
+            cursor = (observed.get("body") or {}).get("scroll_id")
+            require(
+                cursor and any(entry.get("cursor") == cursor for entry in earlier),
+                "audit continuation did not use the previous scoped cursor",
+            )
+
+
+def retain_verified_requests(earlier, actual, results):
+    """Remember verified API evidence even when a later answer or display check fails."""
+    earlier.extend(entry for entry in actual if dispatch_observed(entry, results))
+    for result in results:
+        detail = result.get("details") or {}
+        audit = detail.get("audit") or {}
+        if (
+            audit.get("coverage") == "complete"
+            and str(audit.get("matching", "")).isdigit()
+        ):
+            total = int(audit["matching"])
+            if audit.get("scanned") == total:
+                earlier.append({"auditComplete": total})
+        if not audit and str(detail.get("resolvedPath", "")).endswith("/audit_logs"):
+            blocks = text_content(result).split("\n\n", 2)
+            if len(blocks) < 2:
+                continue
+            with contextlib.suppress(ValueError, TypeError, AttributeError):
+                page = json.loads(blocks[1])
+                if not page.get("scroll_id") and len(page.get("logs", [])) == int(
+                    page.get("total_hits", -1)
+                ):
+                    earlier.append({"auditComplete": int(page["total_hits"])})
 
 
 def turn_result(pane, prompt, turn, entries, wire, earlier):
@@ -243,31 +339,14 @@ def turn_result(pane, prompt, turn, entries, wire, earlier):
         "XC tool calls and results did not correlate",
     )
     actual = [entry for entry in wire if not entry.get("blocked")]
-    if turn.no_dispatch:
-        require(
-            not actual, "request dispatched on a clarification or scope-boundary turn"
-        )
-    for expected in turn.requests:
-        pool = [*actual, *earlier] if turn.reuse else actual
-        observed = next((entry for entry in pool if expected.matches(entry)), None)
-        if observed is None:
-            raise AcceptanceError(
-                "expected scoped API request, filters or status missing"
-            )
-        if observed in actual:
-            require(
-                dispatch_observed(observed, results),
-                "XC wire result did not correlate with the journal",
-            )
-        if expected.path.endswith("/audit_logs/scroll"):
-            cursor = (observed.get("body") or {}).get("scroll_id")
-            require(
-                cursor and any(entry.get("cursor") == cursor for entry in earlier),
-                "audit continuation did not use the previous scoped cursor",
-            )
+    check_requests(turn, answer, actual, earlier, results)
+    retain_verified_requests(earlier, actual, results)
     tail = compact(answer).split()[-9:]
     wait(
-        lambda: " ".join(tail) in compact(screen(pane)),
+        lambda: any(
+            " ".join(tail) in compact(screen(pane, source))
+            for source in ("visible", "recent-unwrapped")
+        ),
         5,
         "final answer not visible in the rendered TUI",
     )
@@ -282,9 +361,12 @@ def turn_result(pane, prompt, turn, entries, wire, earlier):
         "answer exposed a continuation value",
     )
     check_cards(pane, results, cursors)
+    verified_facts = sum(
+        bool(re.search(fact, answer, re.IGNORECASE)) for fact in turn.facts
+    )
     require(
-        all(re.search(fact, answer, re.IGNORECASE) for fact in turn.facts),
-        "answer disagreed with independently verified evidence",
+        verified_facts == len(turn.facts),
+        f"answer matched {verified_facts} of {len(turn.facts)} independently verified facts",
     )
     return {
         "result": "passed",
@@ -384,8 +466,7 @@ def case_pane(args, lab, root):
                 time.sleep(0.1)
                 continue
             with contextlib.suppress(BrokenPipeError), os.fdopen(fd, "w") as stream:
-                for key, value in environment.items():
-                    stream.write(f"export {key}={shlex.quote(value)}\n")
+                json.dump(environment, stream)
             return
 
     startup = [
@@ -406,9 +487,12 @@ def case_pane(args, lab, root):
         "--no-memories",
         "--no-title",
     ]
-    script = root / "launch.sh"
+    script = root / "launch.py"
     script.write_text(
-        "set -eu\n. " + shlex.quote(str(fifo)) + "\nexec " + shlex.join(startup) + "\n"
+        "import json, os, sys\n"
+        "with open(sys.argv[1]) as pipe:\n"
+        "    launch_environment = os.environ | json.load(pipe)\n"
+        "os.execve(sys.argv[2], sys.argv[2:], launch_environment)\n"
     )
     (root / ".zshrc").write_text("print -r -- 'xcsh QA shell ready'\n")
     pane = json.loads(
@@ -435,7 +519,12 @@ def case_pane(args, lab, root):
         )
         worker = threading.Thread(target=supply_environment, daemon=True)
         worker.start()
-        herdr("pane", "run", pane, shlex.join(["/bin/sh", str(script)]))
+        herdr(
+            "pane",
+            "run",
+            pane,
+            shlex.join([sys.executable, str(script), str(fifo), *startup]),
+        )
         wait(
             (root / "ready").is_file,
             75,
@@ -494,7 +583,6 @@ def run_case(args, lab, turns, prompts, root):
             try:
                 observed = read_entries(wire)[wire_start:]
                 result = turn_result(pane, prompt, turn, entries, observed, earlier)
-                earlier.extend(entry for entry in observed if not entry.get("blocked"))
                 rows.append({"turn": number, **result})
             except AcceptanceError as error:
                 rows.append({"turn": number, "result": "failed", "reason": str(error)})

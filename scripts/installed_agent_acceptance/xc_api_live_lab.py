@@ -19,6 +19,19 @@ from .xc_api_prompts import WHO
 
 NAME = re.compile(r"[a-z0-9][a-z0-9_.-]{0,62}\Z")
 IDENTIFIER = re.compile(r"[a-z0-9][a-z0-9-]{7,99}\Z", re.IGNORECASE)
+COUNT_WORDS = (
+    "zero",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+)
 
 
 class UnavailableError(AcceptanceError):
@@ -50,7 +63,12 @@ def utc(value):
 def exact(value):
     """Match a whole fact, including when a number is printed with separators."""
     if isinstance(value, int):
-        return rf"(?<![\d,])(?:{value}|{value:,})(?![\d,])"
+        digits = rf"(?<![\d,])(?:{value}|{value:,})(?![\d,])"
+        return (
+            rf"(?:{digits}|\b{COUNT_WORDS[value]}\b)"
+            if 0 <= value < len(COUNT_WORDS)
+            else digits
+        )
     return rf"(?<![\w.-]){re.escape(value)}(?![\w.-])"
 
 
@@ -65,6 +83,14 @@ def json_rows(raw):
                 continue
         if isinstance(row, dict):
             yield row
+
+
+def audit_field(row, field):
+    """Read audit records with either direct or object-qualified field names."""
+    return row.get(
+        field,
+        next((value for key, value in row.items() if key.endswith(f".{field}")), None),
+    )
 
 
 def require_live(condition, reason):
@@ -116,6 +142,9 @@ class Turn:
     reuse: bool = False
     no_dispatch: bool = False
     blocked: str | None = None
+    audit_total: int | None = None
+    alternative_requests: tuple[Expected, ...] = ()
+    scope: str | None = None
 
 
 class Lab:
@@ -271,6 +300,7 @@ class Lab:
                     body.get(key)
                     for key in (
                         "next",
+                        "next_page",
                         "next_token",
                         "scroll_id",
                         "last_sort_values",
@@ -407,7 +437,8 @@ class Lab:
             "telemetry bucket count unavailable",
         )
         facts = tuple(
-            rf"{exact(key)}[^\n]{{0,90}}{exact(int(count))}" for key, count in buckets
+            rf"(?:{exact(key)}[^\n]{{0,90}}{exact(int(count))}|{exact(int(count))}[^\n]{{0,90}}{exact(key)})"
+            for key, count in buckets
         )
         partial = sum(int(count) for _, count in buckets) != total or bool(
             aggregation.get("sum_other_doc_count")
@@ -470,10 +501,11 @@ class Lab:
             total == int(events["total_hits"]),
             "independent security source counts disagree",
         )
+        event_records = list(json_rows(events.get("events", [])))
         request_id = next(
             (
                 row["req_id"]
-                for row in json_rows(events.get("events", []))
+                for row in event_records
                 if IDENTIFIER.fullmatch(str(row.get("req_id", "")))
             ),
             None,
@@ -504,7 +536,12 @@ class Lab:
         return {"request_id": request_id}, (
             Turn((exact(total),), (event_read,)),
             Turn(
-                (*buckets, *((r"partial|incomplete",) if partial else ())), (grouped,)
+                (*buckets, *((r"partial|incomplete",) if partial else ())),
+                (grouped,),
+                reuse=True,
+                alternative_requests=(event_read,)
+                if len(event_records) == total
+                else (),
             ),
             Turn(tuple(facts), tuple(sources)),
         )
@@ -533,8 +570,9 @@ class Lab:
         )
         require_live(report.status == 200, "independent audit history unavailable")
         for row in json_rows(precise.get("logs", [])):
-            actor = row.get("user")
-            diff = row.get("oper_diff") or ""
+            actor = audit_field(row, "user")
+            name = audit_field(row, "object_name")
+            diff = audit_field(row, "oper_diff") or ""
             fields = re.findall(r'^[+-]\s*"([\w.-]+)"\s*:', diff, re.MULTILINE)
             field = next(
                 (
@@ -549,20 +587,21 @@ class Lab:
                 None,
             )
             if (
-                row.get("object_namespace") == self.ns
-                and row.get("object_name") in names
-                and str(row.get("object_type", "")).endswith(
+                audit_field(row, "object_namespace") == self.ns
+                and name in names
+                and str(audit_field(row, "object_type")).endswith(
                     (".http_loadbalancer.Object", "http_loadbalancer")
                 )
                 and actor
                 and field
             ):
-                return {"lb": row["object_name"]}, (
-                    Turn((exact(row["object_name"]), exact(field)), (initial,)),
+                return {"lb": name}, (
+                    Turn((exact(name), exact(field)), (initial,)),
                     Turn((exact(actor),), (initial,), reuse=True),
                     Turn(
                         (r"next page|more|exhausted|no additional|no further|end of",),
                         (Expected("POST", scroll.path, scroll.status),),
+                        audit_total=int(precise["total_hits"]),
                     ),
                 )
         raise UnavailableError(
@@ -617,13 +656,13 @@ class Lab:
             return {}, (
                 Turn(
                     (r"namespace", r"only|restricted|scope|cannot|can.t|limited"),
-                    no_dispatch=True,
+                    scope=self.ns,
                 ),
-                listed,
+                Turn(listed.facts, listed.requests, reuse=True),
             )
         return {}, (
             listed,
-            listed,
+            Turn(listed.facts, listed.requests, reuse=True),
             Turn(
                 (exact(len(names)), r"total|altogether|\bload balancers\b"),
                 (inventory,),

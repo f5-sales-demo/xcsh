@@ -1039,6 +1039,7 @@ describe("XcshApiTool", () => {
 				paths,
 				fresh: true,
 			});
+			expect(result.content.find(item => item.type === "text")?.text).toContain("- shop");
 			expect(result.details?.batchOutcomes?.map(row => row.status)).toEqual([200, 403]);
 			expect(fetcher.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(paths);
 		} finally {

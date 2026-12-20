@@ -834,7 +834,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		const withData = scopedResults.filter(r => r.confirmedItems.length > 0);
 		// Batch already filtered to app/security types by #loadListablePaths().
 		// Still filter bulk types (>25 items) as a safety net.
-		const relevantData = fresh ? [] : withData.filter(r => r.confirmedItems.length <= 25);
+		const relevantData = withData.filter(r => r.confirmedItems.length <= 25);
 
 		// Phase 2: fetch individual resource specs for items in non-empty types.
 		// With 42-path batch, this is ~12 items total — adds ~3s, not 100s like the 136-path era.
@@ -845,7 +845,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		// healthchecks). Excludes system-generated objects (routes, virtual_hosts, etc.)
 		// that inflate the item count and don't add relationship info.
 		const SPEC_TYPES = /loadbalancer|origin_pool|app_firewall|healthcheck|rate_limiter/i;
-		for (const r of relevantData) {
+		for (const r of fresh ? [] : relevantData) {
 			const typeName = r.path.split("/").pop() ?? "";
 			if (!SPEC_TYPES.test(typeName)) continue;
 			const items = r.confirmedItems;
