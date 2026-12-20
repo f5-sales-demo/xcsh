@@ -293,46 +293,29 @@ def verify_interpretation(final: Json, messages: list[Json]) -> None:
 
 
 def verify_report_card(terminal: Terminal, result: Json) -> int:
-    """Open the quota card and account for every captured row while scrolling."""
+    """Require every captured row in the ordinary transcript before any expansion."""
     keys = [row["key"] for row in result["details"]["rows"]]
-    terminal.wait(lambda: "Show details" in terminal.screen.text(), "folded-quota-card")
-    if "Tenant quota report" in terminal.screen.text():
-        fail("folded quota card showed the full report")
-    terminal.send("\x0f")
     terminal.wait(
-        lambda: "Hide details" in terminal.screen.text(), "expanded-quota-card"
+        lambda: f"{len(keys)} counters captured" in terminal.screen.text(),
+        "complete-quota-card",
     )
-    seen: set[str] = set()
-    expected = set(keys)
-    saw_report = False
-    saw_reopen = False
-    for _ in range(max(1, len(keys))):
-        terminal.settle()
-        screen = terminal.screen.text()
-        saw_report |= "Tenant quota report" in screen
-        saw_reopen |= "/tenant-quotas --last" in screen
-        rows = [
-            line[1:].strip().split(maxsplit=1)[0]
-            for line in (row.lstrip() for row in screen.splitlines())
-            if line.startswith("|") and line[1:].strip()
-        ]
-        seen.update(expected.intersection(rows))
-        if seen == expected and saw_report and saw_reopen:
-            break
-        terminal.send("\x1b[6~")
+    screen = terminal.screen.text()
+    if (
+        screen.count("/tenant-quotas --last") != 1
+        or screen.count("Tenant quota report") != 1
+    ):
+        fail("plain report did not render a single quota card")
+    card_rows = [
+        line[1:].strip().split(maxsplit=1)[0]
+        for line in (row.lstrip() for row in screen.splitlines())
+        if line.startswith("|") and line[1:].strip()
+    ]
     if (
         not keys
-        or len(keys) != len(expected)
-        or seen != expected
-        or not saw_report
-        or not saw_reopen
+        or len(keys) != len(set(keys))
+        or any(card_rows.count(key) != 1 for key in keys)
     ):
-        fail("inline quota card did not render every captured row")
-    terminal.send("\x0f")
-    terminal.wait(
-        lambda: "Show details" in terminal.screen.text(), "refolded-quota-card"
-    )
-    terminal.send("\x1b")
+        fail("inline quota card did not render every captured row once")
     if not all(name in text_content(result) for name in TIGHT_COUNTERS):
         fail("quota tool omitted tight counters from the model-visible evidence")
     return len(keys)

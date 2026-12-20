@@ -2,8 +2,8 @@ import { beforeAll, expect, test } from "bun:test";
 import type { AssistantMessage, ToolResultMessage } from "@f5-sales-demo/pi-ai";
 import type { Component, TUI } from "@f5-sales-demo/pi-tui";
 import { Settings } from "../src/config/settings";
-import { GutterBlock } from "../src/modes/components/gutter-block";
 import { ToolExecutionComponent, type ToolExecutionHandle } from "../src/modes/components/tool-execution";
+import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
 import { EventController } from "../src/modes/controllers/event-controller";
 import { getThemeByName, setThemeInstance } from "../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../src/modes/types";
@@ -58,11 +58,7 @@ beforeAll(async () => {
 	setThemeInstance((await getThemeByName("xcsh-dark"))!);
 });
 
-function expandCards(children: Component[]): string {
-	for (const child of children) {
-		const card = child instanceof GutterBlock ? child.child : child;
-		if (card instanceof ToolExecutionComponent) card.setDisclosure(true, false, "ctrl+o");
-	}
+function renderTranscript(children: Component[]): string {
 	return Bun.stripANSI(children.flatMap(child => child.render(100)).join("\n"));
 }
 
@@ -84,7 +80,7 @@ function fixture() {
 	return { ctx, pendingTools, children, ui };
 }
 
-test("live quota card keeps complete evidence under its own control alongside a recap", async () => {
+test("live quota card keeps complete evidence inline alongside a recap", async () => {
 	const { ctx, pendingTools, ui } = fixture();
 	const card = new ToolExecutionComponent(call.name, {}, {}, undefined, ui, "/tmp", call.id);
 	pendingTools.set(call.id, card);
@@ -97,12 +93,19 @@ test("live quota card keeps complete evidence under its own control alongside a 
 		result,
 		isError: false,
 	});
-	const complete = card.render(100);
+	const transcript = new TranscriptViewport(
+		() => "fixture-session",
+		() => "ctrl+o",
+	);
+	transcript.addChild(card);
+	const complete = transcript.render(100);
+	expect(transcript.hasCards).toBe(false);
+	expect(transcript.toggleFocused()).toBe(false);
 	await controller.handleEvent({ type: "message_end", message: makeReply(repeated) });
-	expect(card.render(100)).toEqual(complete);
-	expect(Bun.stripANSI(complete.join("\n"))).not.toContain("Requested 3");
-	card.setDisclosure(true, false, "ctrl+o");
-	const plain = Bun.stripANSI(card.render(100).join("\n"));
+	expect(transcript.render(100)).toEqual(complete);
+	card.setExpanded(true);
+	expect(transcript.render(100)).toEqual(complete);
+	const plain = Bun.stripANSI(complete.join("\n"));
 	expect(plain).toMatch(/healthcheck +14 +80 +66/);
 	expect(plain).toContain("Requested 3 · Available 66 · Shortfall 0");
 	expect(plain).toContain("Limits endpoint · HTTP 200");
@@ -126,7 +129,7 @@ test.each([
 	};
 	const helpers = new UiHelpers(ctx);
 	helpers.renderSessionContext({ messages: [assistantCall, result, makeReply(answer, stopReason)] } as SessionContext);
-	const transcript = expandCards(children);
+	const transcript = renderTranscript(children);
 	expect(transcript).toMatch(/healthcheck +14 +80 +66/);
 });
 
@@ -136,7 +139,7 @@ test("an earlier quota report stays complete after a later user turn", () => {
 	new UiHelpers(ctx).renderSessionContext({
 		messages: [sender, result, { role: "user", content: "Separate question", timestamp: 3 }, makeReply(repeated)],
 	} as SessionContext);
-	const transcript = expandCards(children);
+	const transcript = renderTranscript(children);
 	expect(transcript).toMatch(/healthcheck +14 +80 +66/);
 });
 
@@ -178,7 +181,7 @@ test("the local report completion neither flashes in live chat nor reappears on 
 			interpretation,
 		],
 	} as SessionContext);
-	const transcript = expandCards(restored.children);
+	const transcript = renderTranscript(restored.children);
 	expect(transcript.match(/Tenant quota report/g)).toHaveLength(1);
 	expect(transcript).toContain(overview.observedAt);
 	expect(transcript).toContain("Selected namespace application");
@@ -210,6 +213,6 @@ test("an exact comparison echo is omitted from restored display and preserved in
 	const journal = [assistantCall, { ...result, details: comparison, content: [{ type: "text", text }] }, echo];
 	new UiHelpers(ctx).renderSessionContext({ messages: journal } as SessionContext);
 	expect(displayed).toEqual([assistantCall]);
-	expect(expandCards(children)).toContain("endpoints disagree");
+	expect(renderTranscript(children)).toContain("endpoints disagree");
 	expect(journal[2]).toEqual(echo);
 });

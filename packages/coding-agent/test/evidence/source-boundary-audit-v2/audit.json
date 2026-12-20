@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "db8663f997c28c19ee16a15e60bbcbb4aea3b9ef",
-  "fingerprint": "1c0df428fec54c81ecad6f53cb8794c9241e43177ba63a5450e9596c5165b546",
+  "revision": "103251995ec38fd186e690936867f437182ede70",
+  "fingerprint": "d1ec8c6711492a7682c1fdfce9766610f4116c63c68a76d0dc488cfcb48cfd2a",
   "counts": {
     "total": 275,
     "components": 119,
@@ -5529,7 +5529,6 @@
         "packages/coding-agent/test/python-execution-outcome.test.ts",
         "packages/coding-agent/test/read-group-outcome-aggregator.test.ts",
         "packages/coding-agent/test/regression-guard.test.ts",
-        "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/transcript-viewport.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/gutter-block.ts is individually classified as read-only-renderer in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
@@ -8446,7 +8445,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "02f53defe07399403841fff3f4e683a70e369bd3a8567c3a9c43511548eca60f",
+      "sha256": "ba3516915f5a74941d48eedf72a7e5b6b892f430e5d485f4e782377223f62556",
       "exports": [
         "ToolExecutionComponent",
         "ToolExecutionHandle",
@@ -8516,6 +8515,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/transcript-viewport.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/transcript-viewport.ts is individually classified as read-only-renderer in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
