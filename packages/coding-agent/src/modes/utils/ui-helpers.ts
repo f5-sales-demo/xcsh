@@ -1,7 +1,6 @@
 import type { AgentMessage } from "@f5-sales-demo/pi-agent-core";
 import type { AssistantMessage, ImageContent, Message } from "@f5-sales-demo/pi-ai";
 import { Spacer, Text, TruncatedText } from "@f5-sales-demo/pi-tui";
-import { settings } from "../../config/settings";
 import { projectDocumentationTranscript } from "../../internal-urls/public-citations";
 import { createMarkdownMediaOptions } from "../../media/markdown-resolver";
 import { AnswerRecapComponent } from "../../modes/components/answer-recap";
@@ -20,14 +19,12 @@ import { MediaMessageComponent } from "../../modes/components/media-message";
 import { PluginLifecycleText } from "../../modes/components/plugin-lifecycle";
 import { PythonExecutionComponent } from "../../modes/components/python-execution";
 import { asyncBatchRecap, QuestionTranscriptComponent } from "../../modes/components/question-transcript";
-import { ReadToolGroupComponent } from "../../modes/components/read-tool-group";
 import { RecapMessageComponent } from "../../modes/components/recap-message";
 import { SkillMessageComponent } from "../../modes/components/skill-message";
-import { ToolExecutionComponent } from "../../modes/components/tool-execution";
+import { createTranscriptToolCard, ToolExecutionComponent } from "../../modes/components/tool-execution";
 import { UserMessageComponent } from "../../modes/components/user-message";
 import { theme } from "../../modes/theme/theme";
 import type { CompactionQueuedMessage, InteractiveModeContext } from "../../modes/types";
-import { ReadGroupOutcomeAggregator } from "../../modes/utils/read-group-outcome-aggregator";
 import { AI_ASSISTANT_TRANSCRIPT_TYPE } from "../../services/ai-assistant";
 import { type CustomMessage, SKILL_PROMPT_MESSAGE_TYPE, type SkillPromptDetails } from "../../session/messages";
 import { readRecaps } from "../../session/recap";
@@ -322,34 +319,8 @@ export class UiHelpers {
 			this.ctx.updateEditorBorderColor();
 		}
 
-		let readGroup: ReadToolGroupComponent | null = null;
-		// Parallel to `readGroup`: the wrapping gutter for the current read
-		// group. Held so the aggregator can finalize the correct gutter at
-		// each group boundary.
-		let readGroupGutter: ReturnType<typeof createToolGutter> | null = null;
-		// IDs of reads added to the current group but not yet matched to a
-		// toolResult. Any still-pending read at group boundary counts as an
-		// "error" outcome for the group, matching the live
-		// `agent_end`-time error coloring of orphaned tools.
-		let unmatchedReadsInGroup = new Set<string>();
-		const readGroupAggregator = new ReadGroupOutcomeAggregator();
-		const finalizeReadGroup = (): void => {
-			if (readGroupGutter) {
-				// Any read in this group that never received a toolResult
-				// is an orphan → record error so the group aggregates to
-				// "error" instead of silently ending on the last success.
-				for (const _id of unmatchedReadsInGroup) {
-					readGroupAggregator.record(readGroupGutter, "error");
-				}
-				readGroupAggregator.finalize(readGroupGutter);
-			}
-			readGroup = null;
-			readGroupGutter = null;
-			unmatchedReadsInGroup = new Set<string>();
-		};
-		const readToolCallArgs = new Map<string, Record<string, unknown>>();
-		const readToolCallAssistantComponents = new Map<string, AssistantMessageComponent>();
-		const toolGutters = new Map<string, ReturnType<typeof createToolGutter>>();
+		const toolGutters = new Map<string, ReturnType<typeof createTranscriptToolCard>>();
+		const unmatchedCalls = new Set<string>();
 		const deferredMessages: AgentMessage[] = [];
 		const tenantQuotaTranscript = new TenantQuotaTranscript();
 		const recaps = readRecaps(this.ctx.sessionManager.getBranch());
@@ -376,9 +347,6 @@ export class UiHelpers {
 				if (assistantComponent) {
 					assistantComponent.setUsageInfo(message.usage);
 				}
-				// New assistant message — finalize the previous group so its
-				// gutter resolves with the worst outcome seen so far.
-				finalizeReadGroup();
 				const hasErrorStop = message.stopReason === "aborted" || message.stopReason === "error";
 				const errorMessage = hasErrorStop
 					? message.stopReason === "aborted"
@@ -397,72 +365,9 @@ export class UiHelpers {
 						continue;
 					}
 
-					if (content.name === "read") {
-						if (hasErrorStop && errorMessage) {
-							if (!readGroup) {
-								readGroup = new ReadToolGroupComponent();
-								readGroup.setExpanded(this.ctx.toolOutputExpanded);
-								readGroupGutter = createToolGutter(this.ctx.ui, readGroup);
-								this.ctx.chatContainer.addChild(new Spacer(1));
-								this.ctx.chatContainer.addChild(readGroupGutter);
-							}
-							if (readGroupGutter) {
-								readGroupAggregator.record(readGroupGutter, "error");
-							}
-							// error-stop path injects an immediate error
-							// result, so the read is NOT unmatched.
-							unmatchedReadsInGroup.delete(content.id);
-							readGroup.updateArgs(content.arguments, content.id);
-							readGroup.updateResult(
-								{ content: [{ type: "text", text: errorMessage }], isError: true },
-								false,
-								content.id,
-							);
-						} else {
-							const normalizedArgs =
-								content.arguments && typeof content.arguments === "object" && !Array.isArray(content.arguments)
-									? (content.arguments as Record<string, unknown>)
-									: {};
-							readToolCallArgs.set(content.id, normalizedArgs);
-							if (assistantComponent) {
-								readToolCallAssistantComponents.set(content.id, assistantComponent);
-							}
-							// Track this read as part of the current group.
-							// A matching toolResult will remove it; anything
-							// left at group boundary is an unmatched orphan
-							// and counts as an error for the aggregator.
-							unmatchedReadsInGroup.add(content.id);
-						}
-						continue;
-					}
-
-					// Non-read tool call breaks the group.
-					finalizeReadGroup();
-					if (content.name === "todo_write" && !settings.get("todo.verbose")) {
-						continue;
-					}
-					const tool = this.ctx.session.getToolByName(content.name);
-					const renderArgs =
-						"partialJson" in content
-							? { ...content.arguments, __partialJson: content.partialJson }
-							: content.arguments;
-					const component = new ToolExecutionComponent(
-						content.name,
-						renderArgs,
-						{
-							showImages: settings.get("terminal.showImages"),
-							editFuzzyThreshold: settings.get("edit.fuzzyThreshold"),
-							editAllowFuzzy: settings.get("edit.fuzzyMatch"),
-						},
-						tool,
-						this.ctx.ui,
-						this.ctx.sessionManager.getCwd(),
-						content.id,
-					);
-					component.setExpanded(this.ctx.toolOutputExpanded);
-					const toolGutter = createToolGutter(this.ctx.ui, component);
-					this.ctx.chatContainer.addChild(new Spacer(1));
-					this.ctx.chatContainer.addChild(toolGutter);
+					const toolGutter = createTranscriptToolCard(this.ctx, content.name, content.arguments, content.id);
+					const component = toolGutter.child;
+					toolGutters.set(content.id, toolGutter);
 
 					if (hasErrorStop && errorMessage) {
 						component.updateResult(
@@ -474,100 +379,22 @@ export class UiHelpers {
 					} else {
 						// Tool result hasn't arrived yet — keep gutter active until completion
 						this.ctx.pendingTools.set(content.id, component);
-						toolGutters.set(content.id, toolGutter);
+						unmatchedCalls.add(content.id);
 					}
 				}
 			} else if (message.role === "toolResult") {
-				tenantQuotaTranscript.onToolResult(
-					message.toolName,
-					message,
-					this.ctx.pendingTools.has(message.toolCallId),
-				);
-				if (message.toolName === "read") {
-					const assistantComponent = readToolCallAssistantComponents.get(message.toolCallId);
-					const images: ImageContent[] = message.content.filter(
-						(content): content is ImageContent => content.type === "image",
-					);
-					if (images.length > 0 && assistantComponent && settings.get("terminal.showImages")) {
-						assistantComponent.setToolResultImages(message.toolCallId, images);
-						const hasText = message.content.some(c => c.type === "text");
-						if (!hasText) {
-							// Image-only reads are still successful reads —
-							// record them into the current group aggregate
-							// and remove from unmatched tracking so the
-							// group does not wrongly aggregate to "error"
-							// on a subsequent boundary.
-							if (readGroupGutter) {
-								readGroupAggregator.record(readGroupGutter, message.isError ? "error" : "success");
-							}
-							unmatchedReadsInGroup.delete(message.toolCallId);
-							readToolCallArgs.delete(message.toolCallId);
-							readToolCallAssistantComponents.delete(message.toolCallId);
-							continue;
-						}
-					}
-					const readOutcome: "success" | "error" = message.isError ? "error" : "success";
-					let component = this.ctx.pendingTools.get(message.toolCallId);
-					if (!component) {
-						if (!readGroup) {
-							readGroup = new ReadToolGroupComponent();
-							readGroup.setExpanded(this.ctx.toolOutputExpanded);
-							readGroupGutter = createToolGutter(this.ctx.ui, readGroup);
-							this.ctx.chatContainer.addChild(new Spacer(1));
-							this.ctx.chatContainer.addChild(readGroupGutter);
-						}
-						const args = readToolCallArgs.get(message.toolCallId);
-						if (args) {
-							readGroup.updateArgs(args, message.toolCallId);
-						}
-						component = readGroup;
-						this.ctx.pendingTools.set(message.toolCallId, readGroup);
-					}
-					if (readGroupGutter) {
-						readGroupAggregator.record(readGroupGutter, readOutcome);
-					}
-					// This read now has a matching result — it is no longer
-					// an unmatched orphan for the group's aggregation.
-					unmatchedReadsInGroup.delete(message.toolCallId);
-					component.updateResult(message, false, message.toolCallId);
-					this.ctx.pendingTools.delete(message.toolCallId);
-					toolGutters.get(message.toolCallId)?.setDone(readOutcome);
-					toolGutters.delete(message.toolCallId);
-					readToolCallArgs.delete(message.toolCallId);
-					readToolCallAssistantComponents.delete(message.toolCallId);
-					continue;
-				}
-
-				// Match tool results to pending tool components.
-				//
-				// Persisted async-running results (details.async.state ===
-				// "running") describe jobs that were active when the
-				// session was saved — the persisted outcome is neither
-				// success nor failure, just "incomplete". Finalize the
-				// gutter with the neutral (dim) done color so rebuilt
-				// transcripts don't misreport them as successful. True
-				// resumption of such a job across sessions would require
-				// handing the gutter to the live EventController's
-				// private #pendingGutters map — out of scope for this
-				// rebuild.
-				const component = this.ctx.pendingTools.get(message.toolCallId);
-				if (component) {
-					const asyncState = (message.details as { async?: { state?: string } } | undefined)?.async?.state;
-					const isAsyncRunning = asyncState === "running";
-					component.updateResult(message, false, message.toolCallId);
-					this.ctx.pendingTools.delete(message.toolCallId);
-					const gutter = toolGutters.get(message.toolCallId);
-					if (gutter) {
-						if (isAsyncRunning) {
-							// Neutral "completed state" color — not
-							// success and not error.
-							gutter.setDone();
-						} else {
-							gutter.setDone(message.isError ? "error" : "success");
-						}
-					}
-					toolGutters.delete(message.toolCallId);
-				}
+				// Compaction and older journals can retain the result without its call.
+				const gutter =
+					toolGutters.get(message.toolCallId) ??
+					createTranscriptToolCard(this.ctx, message.toolName, undefined, message.toolCallId);
+				tenantQuotaTranscript.onToolResult(message.toolName, message, true);
+				const asyncState = (message.details as { async?: { state?: string } } | undefined)?.async?.state;
+				gutter.child.updateResult(message, asyncState === "running");
+				gutter.child.stopAnimation();
+				gutter.setDone(asyncState === "running" ? undefined : message.isError ? "error" : "success");
+				this.ctx.pendingTools.delete(message.toolCallId);
+				toolGutters.set(message.toolCallId, gutter);
+				unmatchedCalls.delete(message.toolCallId);
 			} else {
 				// All other messages use standard rendering
 				this.ctx.addMessageToChat(message);
@@ -579,28 +406,19 @@ export class UiHelpers {
 			this.ctx.addMessageToChat(message);
 		}
 
-		// Finalize any still-open read group at the tail of the transcript.
-		// This also records "error" for any reads in the final group that
-		// never received a toolResult, so incomplete groups aggregate to
-		// error rather than silently closing on the last success.
-		finalizeReadGroup();
 		while (recapIndex < recaps.length) addRecap();
 		// Tool gutters without a matching result mean the session was
 		// persisted with an unfinished tool — an aborted/errored turn.
 		// Inject an error body so the component renders as failed (it has
 		// no prior streamed content during a rebuild), and mark the
 		// gutter error.
-		for (const [toolCallId, gutter] of toolGutters.entries()) {
-			const component = this.ctx.pendingTools.get(toolCallId);
-			component?.updateResult(
-				{ content: [{ type: "text", text: "Tool call did not complete" }], isError: true },
-				false,
-				toolCallId,
-			);
+		for (const toolCallId of unmatchedCalls) {
+			const gutter = toolGutters.get(toolCallId);
+			gutter?.child.markIncomplete();
+			gutter?.child.stopAnimation();
+			gutter?.setDone("error");
 			this.ctx.pendingTools.delete(toolCallId);
-			gutter.setDone("error");
 		}
-		toolGutters.clear();
 		this.ctx.ui.requestRender();
 	}
 

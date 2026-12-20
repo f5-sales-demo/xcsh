@@ -1,6 +1,6 @@
 import { INTENT_FIELD } from "@f5-sales-demo/pi-agent-core";
-import type { AssistantMessage, ImageContent } from "@f5-sales-demo/pi-ai";
-import { Loader, Spacer, TERMINAL } from "@f5-sales-demo/pi-tui";
+import type { AssistantMessage } from "@f5-sales-demo/pi-ai";
+import { Loader, TERMINAL } from "@f5-sales-demo/pi-tui";
 import { settings } from "../../config/settings";
 import { createMarkdownMediaOptions } from "../../media/markdown-resolver";
 import { AnswerRecapComponent } from "../../modes/components/answer-recap";
@@ -8,18 +8,15 @@ import { AssistantMessageComponent } from "../../modes/components/assistant-mess
 import {
 	createStreamingAssistantGutter,
 	createSystemGutter,
-	createToolGutter,
 	type GutterBlock,
 } from "../../modes/components/gutter-block";
 import { asyncBatchRecap, QuestionTranscriptComponent } from "../../modes/components/question-transcript";
-import { ReadToolGroupComponent } from "../../modes/components/read-tool-group";
 import { RecapMessageComponent } from "../../modes/components/recap-message";
 import { TodoReminderComponent } from "../../modes/components/todo-reminder";
-import { ToolExecutionComponent } from "../../modes/components/tool-execution";
+import { createTranscriptToolCard, type ToolExecutionComponent } from "../../modes/components/tool-execution";
 import { TtsrNotificationComponent } from "../../modes/components/ttsr-notification";
 import { getSymbolTheme, theme } from "../../modes/theme/theme";
 import type { InteractiveModeContext, TodoPhase } from "../../modes/types";
-import { ReadGroupOutcomeAggregator } from "../../modes/utils/read-group-outcome-aggregator";
 import { recordRoutingBenchmarkUi } from "../../routing/benchmark-trace";
 import type { AgentSessionEvent } from "../../session/agent-session";
 import { calculatePromptTokens } from "../../session/compaction/compaction";
@@ -34,21 +31,15 @@ export class EventController {
 	#fallbackId?: string;
 	#activeExecutions = new Set<string>();
 	#interactionFailures = new Set<string>();
-	#lastReadGroup: ReadToolGroupComponent | undefined = undefined;
-	#lastReadGroupGutter: GutterBlock<ReadToolGroupComponent> | undefined = undefined;
 	#lastThinkingCount = 0;
 	#renderedCustomMessages = new Set<string>();
 	#lastIntent: string | undefined = undefined;
 	#tenantQuotaTranscript = new TenantQuotaTranscript();
 	#backgroundToolCallIds = new Set<string>();
 	#completedToolCallIds = new Set<string>();
-	#readToolCallArgs = new Map<string, Record<string, unknown>>();
-	#readToolCallAssistantComponents = new Map<string, AssistantMessageComponent>();
-	#lastAssistantComponent: AssistantMessageComponent | undefined = undefined;
 	#idleCompactionTimer?: NodeJS.Timeout;
 	#backgroundCompletionPending = false;
-	#pendingGutters = new Map<string, GutterBlock<any>>();
-	#readGroupAggregator = new ReadGroupOutcomeAggregator();
+	#pendingGutters = new Map<string, GutterBlock<ToolExecutionComponent>>();
 	#renderedAnswerIds = new Set<string>();
 	#answerComponents = new Map<string, { itemId?: string; component: AnswerRecapComponent }>();
 	#asyncQuestionBatches = new Map<
@@ -63,81 +54,13 @@ export class EventController {
 		for (const component of this.ctx.pendingTools?.values() ?? []) component.stopAnimation?.();
 	}
 
-	#resetReadGroup(): void {
-		// Only clear the grouping state so the next reads start a new group.
-		// setDone() is handled by #cleanupReadGutter() when each read actually completes,
-		// so we never prematurely mark a group as done (e.g. read + edit patterns).
-		this.#lastReadGroup = undefined;
-		this.#lastReadGroupGutter = undefined;
+	#addToolCall(name: string, args: unknown, id: string): ToolExecutionComponent {
+		const gutter = createTranscriptToolCard(this.ctx, name, args, id);
+		this.#pendingGutters.set(id, gutter);
+		this.ctx.pendingTools.set(id, gutter.child);
+		return gutter.child;
 	}
 
-	#getReadGroup(toolCallId?: string): ReadToolGroupComponent {
-		if (!this.#lastReadGroup || this.#lastReadGroupGutter?.state === "done") {
-			this.ctx.chatContainer.addChild(new Spacer(1));
-			const group = new ReadToolGroupComponent();
-			group.setExpanded(this.ctx.toolOutputExpanded);
-			const gutter = createToolGutter(this.ctx.ui, group);
-			this.ctx.chatContainer.addChild(gutter);
-			this.#lastReadGroup = group;
-			this.#lastReadGroupGutter = gutter;
-		}
-		// Track the group gutter under each read tool ID so async completion can find it
-		if (toolCallId && this.#lastReadGroupGutter) {
-			this.#pendingGutters.set(toolCallId, this.#lastReadGroupGutter);
-		}
-		return this.#lastReadGroup;
-	}
-
-	/**
-	 * Remove a read tool's gutter entry. Records the caller-supplied outcome
-	 * into the group aggregator; finalizes the gutter (calling `setDone` with
-	 * the aggregated worst outcome) only when no other reads still share the
-	 * same group gutter. The spinner stays active during the group lifetime.
-	 */
-	#cleanupReadGutter(toolCallId: string, outcome: "success" | "error"): void {
-		const gutter = this.#pendingGutters.get(toolCallId);
-		this.#pendingGutters.delete(toolCallId);
-		if (!gutter) return;
-		this.#readGroupAggregator.record(gutter, outcome);
-		const stillActive = Array.from(this.#pendingGutters.values()).some(g => g === gutter);
-		if (!stillActive) {
-			this.#readGroupAggregator.finalize(gutter);
-		}
-	}
-
-	#trackReadToolCall(toolCallId: string, args: unknown): void {
-		if (!toolCallId) return;
-		const normalizedArgs =
-			args && typeof args === "object" && !Array.isArray(args) ? (args as Record<string, unknown>) : {};
-		this.#readToolCallArgs.set(toolCallId, normalizedArgs);
-		const assistantComponent = this.ctx.streamingComponent ?? this.#lastAssistantComponent;
-		if (assistantComponent) {
-			this.#readToolCallAssistantComponents.set(toolCallId, assistantComponent);
-		}
-	}
-
-	#clearReadToolCall(toolCallId: string): void {
-		this.#readToolCallArgs.delete(toolCallId);
-		this.#readToolCallAssistantComponents.delete(toolCallId);
-	}
-
-	#inlineReadToolImages(
-		toolCallId: string,
-		result: { content: Array<{ type: string; data?: string; mimeType?: string }> },
-	): boolean {
-		if (!settings.get("terminal.showImages")) return false;
-		const assistantComponent = this.#readToolCallAssistantComponents.get(toolCallId);
-		if (!assistantComponent) return false;
-		const images: ImageContent[] = result.content
-			.filter(
-				(content): content is ImageContent =>
-					content.type === "image" && typeof content.data === "string" && typeof content.mimeType === "string",
-			)
-			.map(content => ({ type: "image", data: content.data, mimeType: content.mimeType }));
-		if (images.length === 0) return false;
-		assistantComponent.setToolResultImages(toolCallId, images);
-		return true;
-	}
 	#updateWorkingMessageFromIntent(intent: string | undefined): void {
 		const trimmed = intent?.trim();
 		if (!trimmed || trimmed === this.#lastIntent) return;
@@ -246,9 +169,6 @@ export class EventController {
 				this.#terminalRecoveryErrors.clear();
 				this.#completedToolCallIds.clear();
 				this.#lastIntent = undefined;
-				this.#readToolCallArgs.clear();
-				this.#readToolCallAssistantComponents.clear();
-				this.#lastAssistantComponent = undefined;
 				if (this.ctx.retryEscapeHandler) {
 					this.ctx.editor.onEscape = this.ctx.retryEscapeHandler;
 					this.ctx.retryEscapeHandler = undefined;
@@ -270,7 +190,6 @@ export class EventController {
 						break;
 					}
 					this.#renderedCustomMessages.add(signature);
-					this.#resetReadGroup();
 					this.ctx.addMessageToChat(event.message);
 					this.ctx.ui.requestRender();
 				} else if (event.message.role === "user") {
@@ -287,7 +206,6 @@ export class EventController {
 							: event.message.content.filter(content => content.type === "image").length;
 					const signature = `${textContent}\u0000${imageCount}`;
 
-					this.#resetReadGroup();
 					this.ctx.acceptQueuedImageDrafts?.(event.message);
 					if (this.ctx.optimisticUserMessageSignature === signature)
 						this.ctx.markPendingSubmissionAccepted?.(event.message);
@@ -306,7 +224,6 @@ export class EventController {
 					}
 					this.ctx.ui.requestRender();
 				} else if (event.message.role === "fileMention") {
-					this.#resetReadGroup();
 					this.ctx.addMessageToChat(event.message);
 					this.ctx.ui.requestRender();
 				} else if (event.message.role === "assistant") {
@@ -316,7 +233,6 @@ export class EventController {
 					)
 						break;
 					this.#lastThinkingCount = 0;
-					this.#resetReadGroup();
 					this.ctx.streamingComponent = new AssistantMessageComponent(
 						undefined,
 						this.ctx.hideThinkingBlock,
@@ -348,7 +264,6 @@ export class EventController {
 						content => content.type === "thinking" && content.thinking.trim(),
 					).length;
 					if (thinkingCount > this.#lastThinkingCount) {
-						this.#resetReadGroup();
 						this.#lastThinkingCount = thinkingCount;
 						this.ctx.streamingAssistantGutter?.setThinkingMode();
 					}
@@ -356,56 +271,13 @@ export class EventController {
 					for (const content of this.ctx.streamingMessage.content) {
 						if (content.type !== "toolCall") continue;
 						if (this.#completedToolCallIds.has(content.id)) continue;
-						if (content.name === "read") {
-							this.#trackReadToolCall(content.id, content.arguments);
-							const component = this.ctx.pendingTools.get(content.id);
-							if (component) {
-								component.updateArgs(content.arguments, content.id);
-							} else {
-								const group = this.#getReadGroup(content.id);
-								group.updateArgs(content.arguments, content.id);
-								this.ctx.pendingTools.set(content.id, group);
-							}
-							continue;
-						}
-
-						// Preserve the raw partial JSON for renderers that need to surface fields before the JSON object closes.
-						// Bash uses this to show inline env assignments during streaming instead of popping them in at completion.
 						const renderArgs =
 							"partialJson" in content
 								? { ...content.arguments, __partialJson: content.partialJson }
 								: content.arguments;
-						if (!this.ctx.pendingTools.has(content.id)) {
-							if (content.name === "todo_write" && !settings.get("todo.verbose")) {
-								continue;
-							}
-							this.#resetReadGroup();
-							this.ctx.chatContainer.addChild(new Spacer(1));
-							const tool = this.ctx.session.getToolByName(content.name);
-							const component = new ToolExecutionComponent(
-								content.name,
-								renderArgs,
-								{
-									showImages: settings.get("terminal.showImages"),
-									editFuzzyThreshold: settings.get("edit.fuzzyThreshold"),
-									editAllowFuzzy: settings.get("edit.fuzzyMatch"),
-								},
-								tool,
-								this.ctx.ui,
-								this.ctx.sessionManager.getCwd(),
-								content.id,
-							);
-							component.setExpanded(this.ctx.toolOutputExpanded);
-							const gutter = createToolGutter(this.ctx.ui, component);
-							this.ctx.chatContainer.addChild(gutter);
-							this.ctx.pendingTools.set(content.id, component);
-							this.#pendingGutters.set(content.id, gutter);
-						} else {
-							const component = this.ctx.pendingTools.get(content.id);
-							if (component) {
-								component.updateArgs(renderArgs, content.id);
-							}
-						}
+						const component = this.ctx.pendingTools.get(content.id);
+						if (component) component.updateArgs(renderArgs, content.id);
+						else this.#addToolCall(content.name, renderArgs, content.id);
 					}
 
 					// Update working message with intent from streamed tool arguments
@@ -425,15 +297,8 @@ export class EventController {
 				for (const [id] of this.ctx.pendingTools) {
 					if (confirmedTools.has(id) || this.#activeExecutions.has(id)) continue;
 					const gutter = this.#pendingGutters.get(id);
-					const component = this.ctx.pendingTools.get(id);
-					if (component instanceof ReadToolGroupComponent) component.removeCall(id);
-					const keepReadGroup = component instanceof ReadToolGroupComponent && !component.isEmpty;
-					if (!keepReadGroup) {
-						gutter?.setDone();
-						if (gutter) this.ctx.chatContainer.removeChild(gutter);
-					} else if (!component.hasPending && gutter && gutter.state !== "done")
-						this.#readGroupAggregator.finalize(gutter);
-					this.#clearReadToolCall(id);
+					this.ctx.pendingTools.get(id)?.stopAnimation?.();
+					if (gutter) this.ctx.chatContainer.removeChild(gutter);
 					this.#pendingGutters.delete(id);
 					this.ctx.pendingTools.delete(id);
 				}
@@ -522,8 +387,7 @@ export class EventController {
 							component.setArgsComplete(toolCallId);
 						}
 					}
-					this.#lastAssistantComponent = this.ctx.streamingComponent;
-					this.#lastAssistantComponent.setUsageInfo(event.message.usage);
+					this.ctx.streamingComponent.setUsageInfo(event.message.usage);
 					this.ctx.streamingAssistantGutter?.setDone();
 					this.ctx.streamingAssistantGutter = undefined;
 					this.ctx.streamingComponent = undefined;
@@ -537,47 +401,11 @@ export class EventController {
 			case "tool_execution_start": {
 				this.#activeExecutions.add(event.toolCallId);
 				this.#updateWorkingMessageFromIntent(event.intent);
-				if (!this.ctx.pendingTools.has(event.toolCallId)) {
-					if (event.toolName === "read") {
-						this.#trackReadToolCall(event.toolCallId, event.args);
-						const component = this.ctx.pendingTools.get(event.toolCallId);
-						if (component) {
-							component.updateArgs(event.args, event.toolCallId);
-						} else {
-							const group = this.#getReadGroup(event.toolCallId);
-							group.updateArgs(event.args, event.toolCallId);
-							this.ctx.pendingTools.set(event.toolCallId, group);
-						}
-						this.ctx.ui.requestRender();
-						break;
-					}
-
-					this.#resetReadGroup();
-					if (event.toolName === "todo_write" && !settings.get("todo.verbose")) {
-						break;
-					}
-					const tool = this.ctx.session.getToolByName(event.toolName);
-					const component = new ToolExecutionComponent(
-						event.toolName,
-						event.args,
-						{
-							showImages: settings.get("terminal.showImages"),
-							editFuzzyThreshold: settings.get("edit.fuzzyThreshold"),
-							editAllowFuzzy: settings.get("edit.fuzzyMatch"),
-						},
-						tool,
-						this.ctx.ui,
-						this.ctx.sessionManager.getCwd(),
-						event.toolCallId,
-					);
-					component.setExpanded(this.ctx.toolOutputExpanded);
-					const gutter = createToolGutter(this.ctx.ui, component);
-					this.ctx.chatContainer.addChild(new Spacer(1));
-					this.ctx.chatContainer.addChild(gutter);
-					this.ctx.pendingTools.set(event.toolCallId, component);
-					this.#pendingGutters.set(event.toolCallId, gutter);
-					this.ctx.ui.requestRender();
-				}
+				const existing = this.ctx.pendingTools.get(event.toolCallId);
+				if (existing) existing.updateArgs(event.args, event.toolCallId);
+				const component = existing ?? this.#addToolCall(event.toolName, event.args, event.toolCallId);
+				component.setArgsComplete(event.toolCallId);
+				this.ctx.ui.requestRender();
 				break;
 			}
 
@@ -587,17 +415,14 @@ export class EventController {
 					const asyncState = (event.partialResult.details as { async?: { state?: string } } | undefined)?.async
 						?.state;
 					const isFinalAsyncState = asyncState === "completed" || asyncState === "failed";
+					const isWarning = (event as { isWarning?: boolean }).isWarning;
 					component.updateResult(
-						{ ...event.partialResult, isError: asyncState === "failed" },
+						{ ...event.partialResult, isError: asyncState === "failed", isWarning },
 						!isFinalAsyncState,
 						event.toolCallId,
 					);
 					if (isFinalAsyncState) {
 						this.#completedToolCallIds.add(event.toolCallId);
-						// `tool_execution_update` events don't currently carry `isWarning`, but read
-						// it defensively so a future async tool returning a warning outcome on
-						// successful completion is honored without a second edit here.
-						const isWarning = (event as { isWarning?: boolean }).isWarning;
 						this.#pendingGutters
 							.get(event.toolCallId)
 							?.setDone(asyncState === "failed" ? "error" : isWarning ? "warning" : "success");
@@ -611,81 +436,28 @@ export class EventController {
 			}
 
 			case "tool_execution_end": {
-				this.#tenantQuotaTranscript.onToolResult(
-					event.toolName,
-					{ ...event.result, isError: event.isError },
-					this.ctx.pendingTools.has(event.toolCallId),
-				);
 				this.#activeExecutions.delete(event.toolCallId);
-				const asyncState = (event.result.details as { async?: { state?: string } } | undefined)?.async?.state;
-				if (asyncState !== "running") this.#completedToolCallIds.add(event.toolCallId);
-				if (event.toolName === "read") {
-					if (this.#inlineReadToolImages(event.toolCallId, event.result)) {
-						const component = this.ctx.pendingTools.get(event.toolCallId);
-						if (component) {
-							component.updateResult({ ...event.result, isError: event.isError }, false, event.toolCallId);
-							this.ctx.pendingTools.delete(event.toolCallId);
-						}
-						const asyncState = (event.result.details as { async?: { state?: string } } | undefined)?.async?.state;
-						if (asyncState === "running") {
-							this.#backgroundToolCallIds.add(event.toolCallId);
-						} else {
-							this.#cleanupReadGutter(event.toolCallId, event.isError ? "error" : "success");
-							this.#backgroundToolCallIds.delete(event.toolCallId);
-							this.#clearReadToolCall(event.toolCallId);
-						}
-						this.ctx.ui.requestRender();
-					} else {
-						let component = this.ctx.pendingTools.get(event.toolCallId);
-						if (!component) {
-							const group = this.#getReadGroup(event.toolCallId);
-							const args = this.#readToolCallArgs.get(event.toolCallId);
-							if (args) {
-								group.updateArgs(args, event.toolCallId);
-							}
-							component = group;
-							this.ctx.pendingTools.set(event.toolCallId, group);
-						}
-						const asyncState = (event.result.details as { async?: { state?: string } } | undefined)?.async?.state;
-						const isBackgroundRunning = asyncState === "running";
-						component.updateResult(
-							{ ...event.result, isError: event.isError },
-							isBackgroundRunning,
-							event.toolCallId,
-						);
-						if (isBackgroundRunning) {
-							this.#backgroundToolCallIds.add(event.toolCallId);
-						} else {
-							this.#cleanupReadGutter(event.toolCallId, event.isError ? "error" : "success");
-							this.ctx.pendingTools.delete(event.toolCallId);
-							this.#backgroundToolCallIds.delete(event.toolCallId);
-							this.#clearReadToolCall(event.toolCallId);
-						}
-						this.ctx.ui.requestRender();
-					}
+				const result = { ...event.result, isError: event.isError, isWarning: event.isWarning };
+				const asyncState = (result.details as { async?: { state?: string } } | undefined)?.async?.state;
+				const isBackgroundRunning = asyncState === "running";
+				if (this.#completedToolCallIds.has(event.toolCallId)) break;
+				const component =
+					this.ctx.pendingTools.get(event.toolCallId) ??
+					this.#addToolCall(event.toolName, undefined, event.toolCallId);
+				this.#tenantQuotaTranscript.onToolResult(event.toolName, result, true);
+				component.updateResult(result, isBackgroundRunning, event.toolCallId);
+				if (isBackgroundRunning) {
+					this.#backgroundToolCallIds.add(event.toolCallId);
 				} else {
-					const component = this.ctx.pendingTools.get(event.toolCallId);
-					if (component) {
-						const asyncState = (event.result.details as { async?: { state?: string } } | undefined)?.async?.state;
-						const isBackgroundRunning = asyncState === "running";
-						component.updateResult(
-							{ ...event.result, isError: event.isError },
-							isBackgroundRunning,
-							event.toolCallId,
-						);
-						if (isBackgroundRunning) {
-							this.#backgroundToolCallIds.add(event.toolCallId);
-						} else {
-							this.#pendingGutters
-								.get(event.toolCallId)
-								?.setDone(event.isError ? "error" : event.isWarning ? "warning" : "success");
-							this.#pendingGutters.delete(event.toolCallId);
-							this.ctx.pendingTools.delete(event.toolCallId);
-							this.#backgroundToolCallIds.delete(event.toolCallId);
-						}
-						this.ctx.ui.requestRender();
-					}
+					this.#completedToolCallIds.add(event.toolCallId);
+					this.#pendingGutters
+						.get(event.toolCallId)
+						?.setDone(event.isError ? "error" : event.isWarning ? "warning" : "success");
+					this.#pendingGutters.delete(event.toolCallId);
+					this.ctx.pendingTools.delete(event.toolCallId);
+					this.#backgroundToolCallIds.delete(event.toolCallId);
 				}
+				this.ctx.ui.requestRender();
 				// Update todo display when todo_write tool completes
 				if (event.toolName === "todo_write" && !event.isError) {
 					const details = event.result.details as { phases?: TodoPhase[] } | undefined;
@@ -718,43 +490,17 @@ export class EventController {
 					this.ctx.streamingComponent = undefined;
 					this.ctx.streamingMessage = undefined;
 				}
-				// Orphan pending tools at agent_end mean the turn aborted or
-				// errored before those tools completed. Mark the gutter as
-				// error so the live UI matches what a transcript rebuild
-				// renders for the same condition.
-				//
-				// We deliberately do NOT call `updateResult` here: a tool
-				// may have streamed partial output via
-				// `tool_execution_update` before aborting, and replacing
-				// that content with a synthetic "did not complete" string
-				// would discard the most diagnostic output in the exact
-				// failure case the user cares about. The error gutter
-				// color carries the outcome; the body keeps whatever
-				// streamed content it had.
-				{
-					const orphanGutters = new Set<GutterBlock<any>>();
-					for (const toolCallId of Array.from(this.ctx.pendingTools.keys())) {
-						if (this.#backgroundToolCallIds.has(toolCallId)) continue;
-						this.ctx.pendingTools.get(toolCallId)?.stopAnimation?.();
-						const gutter = this.#pendingGutters.get(toolCallId);
-						if (gutter) {
-							this.#readGroupAggregator.record(gutter, "error");
-							orphanGutters.add(gutter);
-						}
-						this.#pendingGutters.delete(toolCallId);
-						this.ctx.pendingTools.delete(toolCallId);
-					}
-					for (const gutter of orphanGutters) {
-						this.#readGroupAggregator.finalize(gutter);
-					}
+				for (const [id, component] of this.ctx.pendingTools) {
+					if (this.#backgroundToolCallIds.has(id)) continue;
+					component.stopAnimation?.();
+					component.markIncomplete?.();
+					this.#pendingGutters.get(id)?.setDone("error");
+					this.#pendingGutters.delete(id);
+					this.ctx.pendingTools.delete(id);
 				}
 				this.#backgroundToolCallIds = new Set(
 					Array.from(this.#backgroundToolCallIds).filter(toolCallId => this.ctx.pendingTools.has(toolCallId)),
 				);
-				this.#resetReadGroup();
-				this.#readToolCallArgs.clear();
-				this.#readToolCallAssistantComponents.clear();
-				this.#lastAssistantComponent = undefined;
 				this.ctx.ui.requestRender();
 				this.#scheduleIdleCompaction();
 				this.sendCompletionNotification(event);
