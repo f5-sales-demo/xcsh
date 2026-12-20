@@ -578,18 +578,18 @@ def check_disclosure(terminal: Terminal, card: CardEvidence, index: int) -> None
             (
                 (i, line)
                 for i, line in reversed(list(enumerate(lines)))
-                if i and "▸" in line and card.outcome in lines[i - 1]
+                if i and "Show details" in line and card.outcome in lines[i - 1]
             ),
             (-1, ""),
         )
 
     row, line = collapsed_arrow()
     require(row >= 0, "collapsed card arrow was not painted")
-    column = line.index("▸")
+    column = len(line) - len(line.lstrip())
     click = f"\x1b[<0;{column + 1};{row + 1}M"
     terminal.send(click)
     terminal.wait(
-        lambda: "▾" in terminal.screen.text().splitlines()[row],
+        lambda: "Hide details" in terminal.screen.text().splitlines()[row],
         "expanded-anchored-card",
     )
     terminal.settle()
@@ -625,7 +625,7 @@ def check_disclosure(terminal: Terminal, card: CardEvidence, index: int) -> None
     else:
         terminal.send(click)
         terminal.wait(
-            lambda: "▸" in terminal.screen.text().splitlines()[row],
+            lambda: "Show details" in terminal.screen.text().splitlines()[row],
             "collapsed-anchored-card",
         )
     terminal.send("\x1b")
