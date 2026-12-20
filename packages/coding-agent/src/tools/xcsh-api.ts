@@ -29,6 +29,7 @@ import { auditContinuationLines, type XcshAuditContinuation, XcshAuditCursors } 
 import { readXcshAuditHistory, type XcshAuditHistory } from "../services/xcsh-audit-history";
 import { ContextError } from "../services/xcsh-context";
 import { assertDelegatedRequest, delegatedFetch, validateDelegatedNamespaces } from "../services/xcsh-delegated-access";
+import { XCSH_API_TOKEN, XCSH_API_URL, XCSH_CONTEXT_NAME, XCSH_NAMESPACE } from "../services/xcsh-env";
 import {
 	formatXcshRequestScope,
 	type XcshRequestScope,
@@ -42,6 +43,7 @@ import { readXcshTraffic, type XcshTrafficReport } from "../services/xcsh-traffi
 import type { ToolSession } from ".";
 import { humanizeResourceType } from "./render-utils";
 import { xcshQueryCollectionCoverage } from "./xcsh-api-presentation";
+import { XcApiReadScope } from "./xcsh-api-read-scope";
 import {
 	inspectMutationState,
 	type MutationPreflight,
@@ -224,6 +226,7 @@ export interface XcshApiBatchOutcome {
 export interface XcshApiToolDetails {
 	replacementId?: string;
 	replacementStage?: string;
+	replacementRequests?: { method: string; path: string; status?: number; requestId: string }[];
 	status: number;
 	url: string;
 	method: string;
@@ -379,6 +382,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 	readonly description: string;
 	readonly parameters = xcshApiSchema;
 	#contextEnv: ContextEnv;
+	#readScope = XcApiReadScope.load();
 	#credentialObfuscator = new SecretObfuscator([]);
 	#getContextService?: ToolSession["getContextService"];
 	#getActiveTools?: () => string[];
@@ -406,6 +410,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 	}
 
 	#fetch(apiBase: string, url: string, init: RequestInit): Promise<Response> {
+		if (this.#readScope) return this.#readScope.fetch(url, init);
 		return currentContextExecution()?.delegatedTenant ? delegatedFetch(apiBase, url, init) : fetch(url, init);
 	}
 
@@ -1115,6 +1120,29 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 	async execute(_toolCallId: string, params: XcshApiParams, signal?: AbortSignal): Promise<XcshApiResult> {
 		const admitted = currentContextExecution() !== undefined;
 		const snapshot = captureXcshToolExecution(this.session.settings);
+		const scope = this.#readScope;
+		const env = snapshot.environment;
+		if (
+			scope &&
+			(snapshot.authority !== "context" ||
+				snapshot.delegatedTenant ||
+				!scope.matches(env[XCSH_API_URL], env[XCSH_CONTEXT_NAME], env[XCSH_NAMESPACE], env[XCSH_API_TOKEN]) ||
+				params.contextName !== undefined ||
+				params.creator !== undefined ||
+				params.auth === "scim" ||
+				(params.method !== "GET" && params.method !== "POST") ||
+				params.onImmutableSelectionChange ||
+				params.replacementId ||
+				[
+					params.params?.namespace,
+					params.traffic?.namespace,
+					params.trace?.namespace,
+					params.audit?.namespace,
+				].some(namespace => namespace !== undefined && namespace !== scope.namespace))
+		) {
+			scope.blocked();
+			return this.#errorResult(scope.explanation);
+		}
 		return runWithContextExecution(snapshot, async () => {
 			const validate = admitted || snapshot.delegatedTenant !== undefined;
 			if (params.traffic !== undefined) {
@@ -1409,7 +1437,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				`Error: No API token configured.${ctxNote} Activate a context with \`/context activate <name>\` or \`/context create\`, or set the XCSH_API_TOKEN environment variable.`,
 			);
 		}
-		if (!params.fresh && !tenant && apiBase !== this.#lastApiBase) this.#warmTls();
+		if (!this.#readScope && !params.fresh && !tenant && apiBase !== this.#lastApiBase) this.#warmTls();
 		const batchPaths = params.paths?.filter(p => p.trim().length > 0);
 		if (batchPaths && batchPaths.length > 0) {
 			// Wildcard "*" auto-discovers all namespace-scoped list paths from the catalog
@@ -1571,7 +1599,11 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 							);
 						},
 					});
-					if (guarded) return guarded;
+					if (guarded) {
+						return guarded.details
+							? { ...guarded, details: { ...guarded.details, scope, contextScope: contextLabel } }
+							: guarded;
+					}
 				} else if (params.replacementId || params.onImmutableSelectionChange)
 					return this.#errorResult("No immutable selection contract matches this request; no mutation was sent.");
 			} catch {

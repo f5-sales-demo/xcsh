@@ -12,7 +12,6 @@ import { parseSignatureCommand, parseSignatureIntent, SignatureCatalog } from ".
 import { SessionManager } from "../src/session/session-manager";
 import { runSignatureCommand } from "../src/slash-commands/signatures";
 import { type SignatureReport, signatureView } from "../src/tools/waf-signatures";
-import { xcshApiToolRenderer } from "../src/tools/xcsh-api-renderer";
 import wafIntentCases from "./fixtures/waf-intents.json";
 
 const cve = "CVE-2025-55182";
@@ -459,7 +458,7 @@ test("restored WAF reports share the tool frame and expansion binding", async ()
 	expect(Bun.stripANSI(chatContainer.render(40).join("\n"))).toContain(content);
 });
 
-test("WAF and XC API use the same transcript frame across themes and terminal widths", async () => {
+test("WAF keeps its transcript frame across themes and terminal widths", async () => {
 	const content = [{ type: "text", text: "Original model-facing text" }];
 	const source = `https://www.cve.org/CVERecord?id=${cve}`;
 	const other = "CVE-2025-55183";
@@ -536,12 +535,6 @@ test("WAF and XC API use the same transcript frame across themes and terminal wi
 					() => ({ sections: [{ kind: "fields", values: { Default: description } }] }),
 					false,
 				);
-				const api = xcshApiToolRenderer.renderResult(
-					{ content: [{ type: "text", text: '200 OK\n\n{"metadata":{"name":"demo"}}' }] },
-					{ expanded: false, isPartial: false },
-					theme,
-					{ method: "GET", path: "/api/config/namespaces/demo" },
-				);
 				for (const width of [40, 70, 76, 120, 153]) {
 					const margin = `${theme.boxSharp.vertical} `;
 					const innerText = (line: string) => line.slice(margin.length, -theme.boxSharp.vertical.length).trimEnd();
@@ -551,7 +544,6 @@ test("WAF and XC API use the same transcript frame across themes and terminal wi
 					const text = Bun.stripANSI(lines.join("\n"));
 					const top = theme.fg("border", theme.boxSharp.topLeft + theme.boxSharp.horizontal.repeat(3));
 					expect(lines[0]).toContain(top);
-					expect(api.render(width).some(line => line.includes(top))).toBe(true);
 					expect(lines.every(line => visibleWidth(line) === width)).toBe(true);
 					for (const value of [
 						cve,

@@ -57,6 +57,26 @@ transcript, issue, or public receipt.
 
 ## Scope and outcome checks
 
+For the managed MacBook live XC gate, verify and install a signed prototype from
+the exact PR revision, then run the ordered catalog from a managed Herdr pane.
+The designated profile, namespace, and configured LiteLLM model are defaults.
+
+```sh
+python3 scripts/installed_agent_e2e.py --xc-api-live \
+  --executable /absolute/path/to/xcsh-prototype \
+  --commit "$verified_pr_head" \
+  --receipt /absolute/path/to/acceptance-live.json
+```
+
+`--preflight` checks identity, namespace access, and data prerequisites without
+opening a model conversation. `--case` selects a diagnostic subset. `--start`
+and `--end` pin the independent queries and prompts to an explicit UTC window.
+Each conversation uses a fresh private journal. The installed tool permits
+namespace-scoped reads and the declared telemetry routes, and records actual
+dispatches for comparison with the journal. The receipt reports individual
+turn outcomes. Unavailable live cases remain blocked even when the corresponding
+controlled catalog cases pass. Keep the receipt through acceptance review.
+
 The matrix covers explicit and automatic context selection, guided/manual namespace
 selection, cancellation, repetition, A-to-B transitions, cached shell values, runtime
 controls, command overrides, environment authority, missing configuration, guarded
@@ -172,6 +192,43 @@ workspace changes, and mutation cards. Its separate teardown request confirms
 absence once each mutable case has finished. A case that deliberately leaves
 an object present must demonstrate the mismatch before fixture recovery.
 
+Export the XC API prompt catalog with `--xc-api-prompts`. Each case gives the
+expected request sequence, scope, card outcome, evidence to inspect on
+expansion, and teardown assertion. To bind a prompt to a controlled run:
+
+```sh
+python3 scripts/installed_agent_e2e.py --xc-api-prompts --case trace \
+  --bind ns=xc-fixture --bind request-id=observed-request-id \
+  --bind start=2026-12-19T12:00:00Z --bind end=2026-12-19T12:10:00Z
+```
+
+Run the catalog cases against the installed executable with
+`--xc-api-matrix`. Add `--conversation-case xc-api-resume-replacement` to select
+one case, or omit the selection to run every catalog case with a fixture.
+The controller checks requests, collapsed and expanded terminal evidence,
+and named absence for objects written by the fixture. The recovery fixture
+uses the replacement ID observed in the preceding result and checks the
+new UID, HTTPS listener and ready service state before teardown.
+Installed protocol cases supply the requested tool arguments when the method,
+scope, or payload is part of the fixture. Pagination and audit-scroll prompts
+ask for the continuation from the preceding result.
+
+The production-catalog matrix includes the SCIM read-only rejection. To
+check a supported PATCH with named readback, use the fixture build. From
+an Ubuntu development worktree with the compiled-build inputs prepared:
+
+```sh
+bun packages/natives/scripts/embed-native.ts
+bun scripts/installed_agent_acceptance/build_patch_fixture.ts /tmp/task/xcsh-patch
+bun packages/natives/scripts/embed-native.ts --reset
+python3 scripts/installed_agent_e2e.py --executable /tmp/task/xcsh-patch \
+  --artifact-origin local-build --backend deterministic --output /tmp/task/patch-result \
+  --xc-api-matrix --conversation-case xc-api-patch-fixture
+```
+
+The fixture overlay adds only the named health-check PATCH contract at
+compile time. Release builds use the shipped catalog.
+
 For model interpretation, run the complete conversation matrix with
 `--backend live --credential-store "$HOME/.xcsh/agent/agent.db"` on Ubuntu.
 On the managed Mac, use Herdr with the exact verified executable and pass
@@ -182,9 +239,17 @@ environment variables as the quota runner. The model runs use progressive tool
 discovery and connect to loopback services for all fixture traffic.
 
 Review `receipts/conversation-summary.json` and the individual case receipts for
-the executable fingerprint, model, completed turns, and teardown. Retain
-deterministic terminal evidence privately for replay. Model runs dispose of
-profiles and raw captures after checking for credential persistence.
+the executable fingerprint, model, completed turns, and teardown. A failed model
+turn numbers fixture routes and correlates tool results with HTTP requests by
+request ID. The receipt contains the matching request positions and statuses.
+A model can make one extra existence check before a guarded operation if it reads
+the exact named resource with the expected context and HTTP status. The fixture
+still requires the guarded tool call, its built-in checks, and independent
+teardown. A repeat delete of an absent resource must send zero DELETE requests.
+One same-context namespace lookup may precede the guarded write when it belongs
+to context resolution and has no corresponding explicit XC API call.
+Retain deterministic terminal evidence privately for replay. Model runs dispose
+of profiles and raw captures after checking for credential persistence.
 
 Replay the representatives and fixed regressions on the verified signed
 prototype and again after installing the official Homebrew release. For the

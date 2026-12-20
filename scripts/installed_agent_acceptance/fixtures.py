@@ -68,6 +68,9 @@ class FixtureState:
         )
 
 
+FixtureResponse = tuple[int | None, Json | bytes]
+
+
 class FixtureHandler(http.server.BaseHTTPRequestHandler):
     """Record synthetic transport without recording authorization header values."""
 
@@ -77,6 +80,13 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
 
     def log_message(self, *_: object) -> None:
         """Observe log message for the acceptance fixture."""
+
+    def handle_one_request(self) -> None:
+        """Treat fixture client disconnects as normal teardown."""
+        try:
+            super().handle_one_request()
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
 
     def head(self) -> None:
         """Observe do HEAD for the acceptance fixture."""
@@ -93,7 +103,7 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
             return
         event = self.tenant_event()
         status: int | None
-        body: Json
+        body: Json | bytes
         exchange = self.server.owner.tenant_exchange(event)
         if exchange is not None:
             status, body = exchange
@@ -193,12 +203,15 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
             body = {"error": "Synthetic HTTP failure", "status": status}
         return status, body
 
-    def respond(self, status: int, body: Json) -> None:
+    def respond(self, status: int, body: Json | bytes) -> None:
         """Observe respond for the acceptance fixture."""
-        data = json.dumps(body).encode()
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
         try:
             self.send_response(status)
-            self.send_header("Content-Type", "application/json")
+            content_type = (
+                "text/plain" if isinstance(body, bytes) else "application/json"
+            )
+            self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Connection", "close")
             self.close_connection = True
@@ -225,7 +238,8 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
             exchange = self.server.owner.tenant_exchange(event, payload)
             if exchange is not None:
                 event["status"], body = exchange
-                self.respond(event["status"], body)
+                if event["status"] is not None:
+                    self.respond(event["status"], body)
                 return
             event["status"] = 405
             self.respond(405, {"error": "unsupported synthetic mutation"})
@@ -338,7 +352,7 @@ class Fixture:
 
     def tenant_exchange(
         self, event: Json, payload: object = None
-    ) -> tuple[int, Json] | None:
+    ) -> FixtureResponse | None:
         """Optionally handle an authenticated fixture exchange."""
         return None
 

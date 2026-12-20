@@ -264,7 +264,7 @@ export class NamespaceController {
 
 	async #commitSelection(scope: NamespaceScope, service: ContextService, name: string): Promise<void> {
 		this.#assertCurrent(scope);
-		if (name === service.getStatus().activeContextNamespace) return;
+		if (name === service.getStatus().activeContextNamespace && !process.env.XCSH_LIVE_QA_POLICY) return;
 		const session = this.ctx.sessionManager;
 		service.setNamespace(name);
 		this.ctx.statusLine?.invalidate();
