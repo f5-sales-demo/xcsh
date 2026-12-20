@@ -1,17 +1,10 @@
-import { afterEach, describe, expect, it, vi } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { getGitNoIndexNullPath, isProjfsUnavailableError, mergeTaskBranches } from "../../src/task/worktree";
 
-const projfsOverlayStartMock = vi.fn();
-const projfsOverlayStopMock = vi.fn();
 const tempDirs: string[] = [];
-
-vi.mock("@f5-sales-demo/pi-natives", () => ({
-	projfsOverlayStart: projfsOverlayStartMock,
-	projfsOverlayStop: projfsOverlayStopMock,
-}));
 
 async function runGit(repo: string, args: string[]): Promise<string> {
 	const proc = Bun.spawn(["git", ...args], {
@@ -48,7 +41,6 @@ async function createGitRepo(): Promise<{ baseBranch: string; repo: string }> {
 }
 
 afterEach(async () => {
-	vi.restoreAllMocks();
 	await Promise.all(tempDirs.splice(0).map(dir => fs.rm(dir, { recursive: true, force: true })));
 });
 

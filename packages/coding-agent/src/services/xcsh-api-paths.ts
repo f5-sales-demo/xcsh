@@ -14,11 +14,35 @@ export type XcshTelemetryKind =
 	| "events"
 	| "incidents"
 	| "access"
+	| "audit"
 	| "suspicious"
 	| "alerts"
 	| "aggregation"
 	| "metrics"
 	| "dns";
+
+export type XcshQueryKind = XcshTelemetryKind | "graph" | "billing-summary" | "billing-details" | "app-inventory";
+
+const TENANT_QUERY_POSTS: ReadonlyMap<string, XcshQueryKind> = new Map([
+	["/api/data/namespaces/system/graph/all_ns_service", "graph"],
+	["/api/data/namespaces/system/billing/usage_summary", "billing-summary"],
+	["/api/data/namespaces/system/billing/usage_details", "billing-details"],
+	["/api/config/namespaces/system/all_application_inventory", "app-inventory"],
+]);
+
+export function isTenantQueryPost(path: string): boolean {
+	return TENANT_QUERY_POSTS.has(xcshPathname(path));
+}
+
+export function xcshQueryKind(method: string, path: string): XcshQueryKind | undefined {
+	const pathname = xcshPathname(path);
+	if (method === "POST") {
+		const tenantQuery = TENANT_QUERY_POSTS.get(pathname);
+		if (tenantQuery) return tenantQuery;
+		if (/^\/api\/data\/namespaces\/[^/]+\/graph\/service$/.test(pathname)) return "graph";
+	}
+	return xcshTelemetryKind(method, pathname);
+}
 
 const POST_TELEMETRY: ReadonlyMap<string, XcshTelemetryKind> = new Map([
 	["app_security/events", "events"],
@@ -37,6 +61,9 @@ const POST_TELEMETRY: ReadonlyMap<string, XcshTelemetryKind> = new Map([
 	["access_logs", "access"],
 	["access_logs/aggregation", "aggregation"],
 	["access_logs/scroll", "access"],
+	["audit_logs", "audit"],
+	["audit_logs/aggregation", "aggregation"],
+	["audit_logs/scroll", "audit"],
 	["alerts/history/aggregation", "aggregation"],
 	["alerts/history/scroll", "alerts"],
 ]);

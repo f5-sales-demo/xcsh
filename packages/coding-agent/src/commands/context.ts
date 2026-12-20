@@ -120,7 +120,11 @@ export default class Context extends Command {
 			else if (Array.isArray(result))
 				for (const choice of result)
 					process.stdout.write(
-						`${choice.shortSelector ?? choice.target.name} · ${choice.context?.apiUrl ?? [choice.file, choice.error].filter(Boolean).join(" · ")}${choice.duplicates?.length ? ` · Duplicate credentials with ${choice.duplicates.join(", ")}` : ""}\n`,
+						`${
+							"selector" in choice
+								? `${choice.shortSelector ?? choice.target.name} · ${choice.context.apiUrl}${choice.duplicates?.length ? ` · Duplicate credentials with ${choice.duplicates.join(", ")}` : ""}`
+								: [choice.target.name, choice.file, choice.error].filter(Boolean).join(" · ")
+						}\n`,
 					);
 			else process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
 		} catch (error) {

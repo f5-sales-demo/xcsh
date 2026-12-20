@@ -38,6 +38,8 @@ import pluginToolPrompt from "./prompts/plugin-tool-probe.md" with { type: "text
 import readToolPrompt from "./prompts/read-tool-probe.md" with { type: "text" };
 import userAssistancePrompt from "./prompts/user-assistance.md" with { type: "text" };
 
+export { default as TOOL_DISCOVERY_V1_CASES } from "./tool-discovery-v1/cases.json";
+
 export type ModelScenarioSuite =
 	| "ping"
 	| "identity"

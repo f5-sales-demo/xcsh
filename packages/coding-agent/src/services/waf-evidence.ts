@@ -8,6 +8,7 @@ import {
 	type JsonObject,
 	object,
 	type ReadApi,
+	type WafRequestScope,
 } from "./waf-signatures";
 
 const resourceName = /^[a-z0-9][a-z0-9_.-]{0,252}$/;
@@ -21,10 +22,14 @@ interface MatchedSignature {
 	name?: string;
 	accuracy?: string;
 	catalogRisk?: string;
+	cves?: string[];
 	attackType?: string;
 }
 
+export const wafEventRequest = Symbol("wafEventRequest");
+
 export interface WafEvidence {
+	[wafEventRequest]?: WafRequestScope;
 	status: "observed" | "missing" | "ambiguous" | "unavailable";
 	namespace: string;
 	application: string;
@@ -69,7 +74,19 @@ function readList(response: unknown): JsonObject[] {
 }
 
 function asEvent(raw: unknown): JsonObject {
-	return object(typeof raw === "string" ? JSON.parse(raw) : raw);
+	const event = object(typeof raw === "string" ? JSON.parse(raw) : raw);
+	if (
+		typeof event.namespace !== "string" ||
+		!event.namespace ||
+		typeof event.req_id !== "string" ||
+		!event.req_id ||
+		typeof event.vh_name !== "string" ||
+		!event.vh_name ||
+		typeof event.time !== "string" ||
+		!Number.isFinite(Date.parse(event.time))
+	)
+		throw Error("Malformed security-event identity");
+	return event;
 }
 
 function label(value: unknown): string | undefined {
@@ -84,6 +101,13 @@ function eventCount(value: unknown): number | undefined {
 	// XC returns some int64 counters as JSON strings.
 	const count = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
 	if (typeof count === "number" && Number.isSafeInteger(count) && count >= 0) return count;
+}
+
+function eventRequestScope(event: JsonObject): WafRequestScope | undefined {
+	const host = typeof event.authority === "string" && /^([a-z0-9.-]+)(?::\d{1,5})?$/i.exec(event.authority)?.[1];
+	const path = typeof event.req_path === "string" && event.req_path.split(/[?#]/, 1)[0];
+	const method = typeof event.method === "string" && event.method.toUpperCase();
+	if (host && path && /^\/[^\s]*$/.test(path) && method && /^[A-Z]{3,12}$/.test(method)) return { host, path, method };
 }
 
 function eventDetails(event: JsonObject, catalog: CatalogSnapshot | undefined): NonNullable<WafEvidence["event"]> {
@@ -124,6 +148,7 @@ function eventDetails(event: JsonObject, catalog: CatalogSnapshot | undefined): 
 					name: entry?.name,
 					accuracy: entry?.accuracy,
 					catalogRisk: entry?.risk,
+					cves: catalog?.signatureCves.get(id),
 					attackType: entry?.attack_type,
 				},
 			];
@@ -221,9 +246,16 @@ export async function lookupWafEvidence(
 						query: `{req_id=${JSON.stringify(request.requestId)},vh_name=${JSON.stringify(host)}}`,
 					}),
 				);
-				if (!Array.isArray(response.events)) throw Error("Missing security-event records");
+				if (
+					!Array.isArray(response.events) ||
+					(response.errors != null && (!Array.isArray(response.errors) || response.errors.length))
+				)
+					throw Error("Incomplete security-event records");
+				const total = eventCount(response.total_hits);
+				if (response.total_hits != null && (total === undefined || total < response.events.length))
+					throw Error("Invalid security-event hit count");
 				const matches = response.events.map(asEvent).filter(event => {
-					const time = typeof event.time === "string" ? Date.parse(event.time) : NaN;
+					const time = Date.parse(String(event.time));
 					return (
 						event.namespace === namespace &&
 						event.req_id === request.requestId &&
@@ -232,9 +264,10 @@ export async function lookupWafEvidence(
 						time <= end
 					);
 				});
-				const total = eventCount(response.total_hits);
 				const truncated =
-					(total ?? 0) > response.events.length || (total === undefined && response.events.length >= eventLimit);
+					Boolean(response.next_page_token) ||
+					(total ?? 0) > response.events.length ||
+					(total === undefined && response.events.length >= eventLimit);
 				return { matches, count: response.events.length, truncated };
 			},
 			signal,
@@ -259,6 +292,7 @@ export async function lookupWafEvidence(
 		if (!catalog && array(event.signatures).length)
 			result.diagnostics.push("F5 catalog unavailable for matched signature IDs.");
 		result.event = eventDetails(event, catalog);
+		result[wafEventRequest] = eventRequestScope(event);
 		result.status = "observed";
 		return result;
 	} catch (err) {

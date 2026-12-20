@@ -29,9 +29,8 @@ Create one `F5Core` instance for the owning workspace. Supply four adapters:
 - `persist` atomically stores a private receipt. Failure before dispatch blocks
   the operation. Failures after a dispatched mutation require reconciliation.
 
-The host retains Contexts activation, persistence, watchers, environment
-resolution, rollback and resource views. The core reads no profile files or
-environment defaults. Resolve payload environment variables privately before
+The resource operations entry point takes its context from the host. Resolve
+payload environment variables privately before
 planning, under the same revision; never substitute variables after approval.
 
 Derive the conversation identity from the trusted editor invocation, not model
@@ -72,6 +71,27 @@ Reconcile with a fresh read and a fresh plan; do not replay the old approval.
 `F5CoreError.completed` counts independently verified entries in a partial
 operation. A host-provided transport must preserve these dispatch and no-retry
 semantics; it is a trusted adapter, not an extension point for model input.
+
+## Shared contexts
+
+Import `@f5-sales-demo/xcsh-f5-core/contexts` from a Node editor host. The
+`ProfileStore` uses the xcsh configuration directory and the same SQLite
+writer lock as the CLI. It validates v4 UUID profiles, checks revisions before
+writes, preserves v2 import and export, and uses the separate revision-bound
+SCIM store. Node hosts use the bundled SQLite adapter.
+
+Use `verifyProfileSelection` to activate or restore a workspace selection.
+Pass the saved profile UUID, operating origin, tenant scope and session
+namespace. Managed scope resolves the saved immutable tenant ID against
+current discovery. Keep the verified profile and its revision private to the
+host. Call `prepareNamespaceReview`, display its target and proposed change,
+then pass the approved revision to `applyNamespaceReview` for revalidation,
+single dispatch and fresh verification.
+
+An editor can read `editorContextVersion` from `xcsh f5-core capabilities --json`
+before launching the RPC worker or terminal. Protocol version 1 accepts `XCSH_EDITOR_CONTEXT` encoded
+by `serializeContextHandoff`. xcsh opens the local profile store and verifies
+the scope before creating its tenant session.
 
 ## Optional CLI enrichment
 

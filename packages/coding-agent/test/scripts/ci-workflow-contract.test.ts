@@ -32,9 +32,9 @@ test("CI installs cross targets into the repository-selected Rust toolchain", as
 
 	for (const source of [ciWorkflow, nativeWorkflow]) {
 		expect(source).not.toMatch(/nightly-\d{4}-\d{2}-\d{2}/);
-		expect(source.match(/uses: \$\/\.github\/actions\/setup-rust/g)).toHaveLength(1);
 		expect(source).toContain("run: bash scripts/verify-self-hosted-tools.sh full");
 	}
+	expect(nativeWorkflow.match(/uses: \$\/\.github\/actions\/setup-rust/g)).toHaveLength(1);
 	expect(ciWorkflow).toMatch(/target: \$\{\{ matrix\.target \|\| '' \}\}/);
 	expect(nativeWorkflow).toMatch(/target: \$\{\{ inputs\.target \}\}/);
 	expect(setupAction).toContain("Shared Rust selection is required");
@@ -60,4 +60,38 @@ test("macOS release signing uses the protected iMac qualification route", async 
 	const native = readNativeBuildWorkflow(source);
 	expect(native).toContain("Verify native Apple runner architecture");
 	expect(native).toContain("arm64:arm64|x64:x86_64");
+});
+
+test("macOS signing restores source-bound documentation before bootstrap", async () => {
+	const file = path.resolve(path.dirname(CI_WORKFLOW), "macos-release-signing.yml");
+	const source = await Bun.file(file).text();
+	const identity = source.indexOf("name: Verify source and canonical artifact identity");
+	const general = source.indexOf("name: Download canonical documentation index");
+	const terraform = source.indexOf("name: Download canonical Terraform documentation index");
+	const bootstrap = source.indexOf("name: Install dependencies");
+	expect(identity).toBeGreaterThanOrEqual(0);
+	expect(general).toBeGreaterThan(identity);
+	expect(terraform).toBeGreaterThan(general);
+	expect(bootstrap).toBeGreaterThan(terraform);
+	const downloads = source.slice(general, source.indexOf("\n      - name:", terraform));
+	expect(downloads.match(/run-id: \$\{\{ inputs\.macos_recovery_run_id \|\| github\.run_id \}\}/g)).toHaveLength(2);
+	expect(downloads.match(/-\$\{\{ env\.SOURCE_SHA \}\}/g)).toHaveLength(2);
+});
+
+test("the documentation producer verifies exact cache restores and regenerates rejected entries", async () => {
+	const source = await Bun.file(CI_WORKFLOW).text();
+	const job = source.split("  prepare-documentation-index:\n")[1].split("  build-release:\n")[0];
+	expect(job).toContain("steps.restore-index-cache.outputs.cache-hit == 'true'");
+	expect(job).not.toContain("restore-keys:");
+	const discarded = job.indexOf("name: Discard unverified cache contents");
+	const fallback = job.indexOf("name: Generate canonical documentation indexes");
+	const staged = job.indexOf("name: Stage and verify generated indexes");
+	const uploaded = job.indexOf("name: Upload canonical documentation index");
+	const saved = job.indexOf("name: Save verified documentation indexes");
+	expect(discarded).toBeGreaterThan(0);
+	expect(fallback).toBeGreaterThan(discarded);
+	expect(staged).toBeGreaterThan(fallback);
+	expect(uploaded).toBeGreaterThan(staged);
+	expect(saved).toBeGreaterThan(uploaded);
+	expect(job.slice(saved)).toContain("github.event_name == 'push' && github.ref == 'refs/heads/main'");
 });

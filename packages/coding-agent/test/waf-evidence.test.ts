@@ -172,3 +172,20 @@ test("shows observed blocking when the exact owned request has a block action", 
 		JSON.stringify(signatureView({ summary: "Evidence", show: false, signatures: [], notes: [], evidence }, false)),
 	).toContain('"Actual action":"block"');
 });
+
+test.each([
+	{ name: "malformed sibling record", events: [{ ...event, action: "block" }, null], total: 2 },
+	{ name: "contradictory hit count", events: [{ ...event, action: "block" }], total: 0 },
+	{ name: "malformed hit count", events: [{ ...event, action: "block" }], total: "unknown" },
+])("withholds an observed verdict when the event page has a $name", async ({ events, total }) => {
+	const evidence = await lookupWafEvidence(
+		namespace,
+		application,
+		request,
+		readConfig,
+		async () => ({ events, total_hits: total }),
+		catalog,
+	);
+	expect(evidence.status).toBe("unavailable");
+	expect(evidence.event).toBeUndefined();
+});

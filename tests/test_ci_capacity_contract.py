@@ -337,7 +337,7 @@ class CiCapacityContractTests(unittest.TestCase):
         self.assertNotIn("bun install --frozen-lockfile", workflows)
         self.assertNotIn('bun-version: "1.3', workflows)
         self.assertIn(
-            "bun-1.4.5-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}",
+            "bun-${{ env.BUN_VERSION }}-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}",
             workflows,
         )
         self.assertNotIn("lookup-only:", workflows)
@@ -346,7 +346,7 @@ class CiCapacityContractTests(unittest.TestCase):
         self.assertIn("uses: actions/cache@", prime)
         self.assertNotIn("actions/cache/restore@", prime)
         self.assertIn(
-            "key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}",
+            "uses: $/.github/actions/linux-cargo-dependencies",
             prime,
         )
 
@@ -373,7 +373,7 @@ class CiCapacityContractTests(unittest.TestCase):
 
         self.assertGreater(len(cache_keys), 0)
         expected_prefix = (
-            "key: bun-1.4.5-${{ runner.environment }}-${{ runner.os }}-"
+            "key: bun-${{ env.BUN_VERSION }}-${{ runner.environment }}-${{ runner.os }}-"
             "${{ runner.arch }}-"
         )
         expected_lock = "${{ hashFiles('**/bun.lock') }}"
@@ -392,7 +392,7 @@ class CiCapacityContractTests(unittest.TestCase):
         self.assertEqual(
             2,
             prime.count(
-                "key: bun-1.4.5-${{ runner.environment }}-${{ runner.os }}-"
+                "key: bun-${{ env.BUN_VERSION }}-${{ runner.environment }}-${{ runner.os }}-"
                 "${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}"
             ),
         )

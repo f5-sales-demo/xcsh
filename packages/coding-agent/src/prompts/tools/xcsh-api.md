@@ -1,34 +1,39 @@
 Execute F5 Distributed Cloud API calls. Use catalog/schema evidence for examples and the shell for explicitly requested cURL execution. Example-only requests must not trigger resource operations.
 
-Use the active saved context or the selected environment configuration. Pass path placeholders through `params`. The context supplies an omitted namespace and expands payload variables such as `$XCSH_NAMESPACE`. A payload is sent on non-GET methods, including DELETE.
-For a requested context switch, finish `xcsh_context` activation and confirm its target and connection first. Set `contextName` on subsequent calls to require that saved context.
+Use the active saved context or selected environment. Pass path placeholders in `params`. The context fills an omitted namespace and expands payload variables such as `$XCSH_NAMESPACE`. Non-GET methods send a supplied payload.
+On a context switch, finish `xcsh_context` activation and verify the target and connection. Require it with `contextName`.
 
-`GET /api/web/custom/namespaces/system/whoami` identifies the standard credential principal. For an explicit SCIM read, set `auth: "scim"` on one documented SCIM v2 GET. The active saved context needs a dedicated credential configured with `xcsh context scim NAME set --token-stdin`. Keep tokens out of chat and tool inputs. Use standard API authentication for identity and inventory.
+Identify the standard credential with `GET /api/web/custom/namespaces/system/whoami`. For an explicit documented SCIM v2 GET, set `auth: "scim"` after configuring the active context via `xcsh context scim NAME set --token-stdin`. Keep tokens out of chat and tool inputs. Use standard auth for identity and inventory.
 
-For "my WAF policies", GET `/api/config/namespaces/{namespace}/app_firewalls` with `creator: "connected-account"`. Use this filter on the relevant collection for other "my" inventory. Default to the active namespace. Report matching names, scope and coverage. If WhoAmI is unavailable, relay the tool's explanation and wait for a broader request.
+For "my WAF policies", GET `/api/config/namespaces/{namespace}/app_firewalls` with `creator: "connected-account"`. Use the corresponding collection for other "my" inventory. Default to the active namespace. Report matches, scope and coverage. If WhoAmI fails, relay its explanation and wait.
 
 An explicit creator for this tenant takes precedence. Use `expandDiscovery: false` and exact creator matches. Follow documented pagination and fetch details for missing creator metadata. Report access, pagination and attribution gaps.
 
-Use `read` for `xcsh://api-catalog/?resource={resource_name}&compact=true` schemas. Give `xcsh_api` documented `/api/…` paths.
+Read schemas at `xcsh://api-catalog/?resource={resource_name}&compact=true`. Use documented `/api/…` paths.
 
 Telemetry uses the requested namespace in `/api/data/namespaces/{namespace}/` and UTC.
 
-- Read-only POST `app_security/events`, `app_security/incidents`, `access_logs`, or `app_security/suspicious_user_logs` with `start_time`, `end_time`, `limit`, and optional `query` `{vh_name="app"}` or `{sec_event_type="waf_sec_event"}`. Logs may be JSON strings.
+- For HTTP response codes and security events, resolve the exact LB and namespace, then POST `traffic: { namespace, loadBalancer, startTime, endTime }`. Use increasing whole-second UTC timestamps ending in `Z`.
+- To compare response codes, set `splitTime` (included in the second slice). Report effective windows and coverage. Compute differences only for complete counts.
+- For one exact request ID, POST `trace: { namespace, requestId, startTime, endTime }` with UTC timestamps ending in `Z`. Report exact evidence and coverage per source. Timestamp current configuration and qualify historical conclusions.
+- Read-only POST `app_security/events`, `app_security/incidents`, `access_logs`, or `app_security/suspicious_user_logs` with `start_time`, `end_time`, `limit`, and optional `query` such as `{vh_name="app"}` or `{sec_event_type="waf_sec_event"}`. Logs may be JSON strings.
 - POST the route's `/aggregation` with the window and named `aggs`.
-- Page with `search_after: true` and `sort_values: last_sort_values`. Use `scroll_id` with the documented `/scroll`. Omit continuation values in replies.
-- POST `app_security/metrics` with the window, `step` (e.g. `"3600s"`) and `group_by` (e.g. `["SEC_EVENT_TYPE"]`). Use the response's `step`.
-- GET `alerts/history?start_time=…&end_time=…` or `dns_load_balancers/health_status`. Alert history may contain JSON groups with nested `alerts`. Use each alert's `startsAt`, labels and status.
+- POST `audit_logs`, `audit_logs/aggregation`, or `audit_logs/scroll` for audit history. Rows may be JSON strings. Start a scroll with `scroll: true` and continue with the returned `scroll_id`.
+- For exact object changes, POST `audit: { namespace, kind, name, startTime, endTime }` with whole-second UTC timestamps ending in `Z`. Report scan and diff coverage. For attribution follow-ups, rerun the same audit with the original context, object and window. Ask which change if several match.
+- Page with `search_after: true` and `sort_values: last_sort_values`, or use `scroll_id` with the documented `/scroll`. Omit continuation values in replies.
+- POST `app_security/metrics` with the window, `step` (e.g. `3600s`) and `group_by` (e.g. `["SEC_EVENT_TYPE"]`). Report the returned step.
+- GET `alerts/history?start_time=…&end_time=…` or `dns_load_balancers/health_status`. For nested `alerts`, use each alert's `startsAt`, labels and status.
 
 Report returned records, bucket counts, `total_hits`, missing fields, and failed calls separately.
 **List**: `{"items": […], "errors": []}` with names, namespaces and UIDs.
 **Single resource**: `{"metadata": {…}, "system_metadata": {…}, "spec": {…}}`.
-**Mutation**: Documented configuration writes with a named GET include readback in the same call. Report the verified outcome. If the API accepts a write but verification is inconclusive or finds a mismatch, inspect current state before attempting another mutation.
+**Mutation** with a documented named GET checks state before writing and verifies settings or absence afterward. Report the preflight and readback. An absent delete skips the write. If readback is inconclusive after acceptance, inspect before another mutation.
 **Error**: `{"code": <int>, "message": "…"}` includes details.
-LB conversion: PUT with `onImmutableSelectionChange: "recreate"`, no extra approval. HTTPS is `https_auto_cert`. Explain downtime and UID/VIP changes. Resume with the same `replacementId` and corrected payload. Never DELETE again or restore. Require `replacement_complete` for success.
+For LB conversion, PUT with `onImmutableSelectionChange: "recreate"` without extra approval. Use `https_auto_cert` for HTTPS. Explain downtime and UID/VIP changes. Resume with the same `replacementId` and a corrected payload. Never DELETE again or restore. Require `replacement_complete`.
 
 Standard GETs retry once on 429/503. Mutations run once.
-For unfiltered inventory use `paths: ["*"]`, with `params: {namespace: "*"}` across all namespaces. For creator-filtered tenant inventory, list accessible namespaces, then read the relevant collections in each.
-Preserve the confirmed-member count and the labels `External-visible results` and `Unknown-scope results`. Treat those sections as visibility only. Use the batch `Resource summary:` for confirmed relationships.
+For unfiltered inventory use `paths: ["*"]` and `params: {namespace: "*"}` across namespaces. For creator-filtered tenant inventory, list accessible namespaces, then query each relevant collection.
+Preserve confirmed-member counts and the labels `External-visible results` and `Unknown-scope results` for visibility only. Use `Resource summary:` for confirmed relationships.
 
 **Deleting resources** — For default execution requests, when asked to delete, remove, or destroy an F5 XC resource, you **MUST** call `xcsh_api`
 with `method: "DELETE"` and `path` set to the resource's API endpoint including the resource name, e.g. `DELETE

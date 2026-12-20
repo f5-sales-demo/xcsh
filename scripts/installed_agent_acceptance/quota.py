@@ -7,6 +7,7 @@ import json
 import os
 import pathlib
 import re
+import subprocess
 import tempfile
 from http import HTTPStatus
 from typing import TYPE_CHECKING
@@ -423,7 +424,14 @@ def audit_digest(*values: str) -> str:
     ).hexdigest()
 
 
-def configure_litellm(agent: pathlib.Path, env: dict[str, str], model: str) -> None:
+def configure_litellm(
+    agent: pathlib.Path,
+    env: dict[str, str],
+    model: str,
+    *,
+    audit_source: pathlib.Path | None = None,
+    qualify_with: pathlib.Path | None = None,
+) -> None:
     """Copy only the selected model's qualified receipt and use an in-memory API key."""
     base = os.environ["LITELLM_BASE_URL"].rstrip("/")
     parsed = urlsplit(base)
@@ -445,18 +453,9 @@ def configure_litellm(agent: pathlib.Path, env: dict[str, str], model: str) -> N
         / audit_digest(primary, catalog, messages, key)
         / (audit_digest(model) + ".json")
     )
-    source = pathlib.Path(
+    source = audit_source or pathlib.Path(
         os.environ.get("PI_CODING_AGENT_DIR", str(pathlib.Path.home() / ".xcsh/agent"))
     )
-    try:
-        receipt = json.loads((source / relative).read_text())
-    except (OSError, ValueError):
-        fail("the configured LiteLLM gateway and model need an existing audit receipt")
-    if receipt.get("id") != model or receipt.get("status") != "agent":
-        fail("the selected LiteLLM route needs an agent-qualified audit")
-    target = agent / relative
-    target.parent.mkdir(parents=True, mode=0o700)
-    write_json(target, receipt)
     write_json(
         agent / "models.yml",
         {
@@ -487,6 +486,40 @@ def configure_litellm(agent: pathlib.Path, env: dict[str, str], model: str) -> N
         },
     )
     env.update(LITELLM_BASE_URL=base, LITELLM_API_KEY=key)
+    path = source / relative
+    if qualify_with is not None and not path.is_file():
+        result = subprocess.run(  # noqa: S603 - installed executable and selected catalog model
+            [
+                str(qualify_with),
+                "models",
+                "audit",
+                "--provider",
+                "litellm",
+                "--model",
+                model,
+                "--json",
+            ],
+            capture_output=True,
+            env=env,
+            cwd=agent,
+            check=False,
+            timeout=180,
+        )
+        if result.returncode:
+            fail(
+                "the installed executable could not qualify the configured LiteLLM route"
+            )
+        path = agent / relative
+    try:
+        receipt = json.loads(path.read_text())
+    except (OSError, ValueError):
+        fail("the configured LiteLLM gateway and model need a current audit receipt")
+    if receipt.get("id") != model or receipt.get("status") != "agent":
+        fail("the selected LiteLLM route needs an agent-qualified audit")
+    target = agent / relative
+    target.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    if path != target:
+        write_json(target, receipt)
     for name in ("SSL_CERT_FILE", "SSL_CERT_DIR", "HTTPS_PROXY", "NO_PROXY"):
         if name in os.environ:
             env[name] = os.environ[name]

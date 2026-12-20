@@ -5,9 +5,13 @@ import { join, resolve } from "node:path";
 
 const installer = resolve(import.meta.dir, "../../../../scripts/install.sh");
 
-for (const withRef of [false, true])
+for (const { withRef, sourceBun } of [
+	{ withRef: false, sourceBun: "1.4.5" },
+	{ withRef: true, sourceBun: "1.4.5" },
+	{ withRef: true, sourceBun: "1.5.0" },
+])
 	for (const noRecycle of [false, true])
-		it(`source recycle targets the installed executable: ref=${withRef}, optOut=${noRecycle}`, async () => {
+		it(`source install respects its Bun version: ref=${withRef}, bun=${sourceBun}, optOut=${noRecycle}`, async () => {
 			const root = await mkdtemp(join(tmpdir(), "xcsh-source-recycle-"));
 			const mocks = join(root, "mocks");
 			const install = join(root, "install with spaces");
@@ -28,6 +32,7 @@ if [ "$1" = -C ]; then target="$2"; shift 2; else exit 0; fi
 case "$1" in
 checkout)
  mkdir -p "$target/packages/coding-agent" "$target/packages/natives/native" "$target/node_modules/.bun/synthetic"
+ printf '{\\n "packageManager": "bun@%s"\\n}\\n' "$TEST_SOURCE_BUN" > "$target/package.json"
  for kind in modern baseline; do printf 'synthetic native' > "$target/node_modules/.bun/synthetic/pi_natives.linux-x64-$kind.node"; done;;
 esac
 `,
@@ -63,6 +68,7 @@ esac
 							...process.env,
 							PATH: `${mocks}:${process.env.PATH}`,
 							TEST_ROOT: root,
+							TEST_SOURCE_BUN: sourceBun,
 							PI_INSTALL_DIR: install,
 							GH_TOKEN: "",
 							GITHUB_TOKEN: "",
@@ -76,6 +82,12 @@ esac
 					new Response(child.stdout).text(),
 					new Response(child.stderr).text(),
 				]);
+				if (withRef && sourceBun !== "1.4.5") {
+					expect(code).toBe(1);
+					expect(stderr).toContain(`requires Bun ${sourceBun}`);
+					expect(await Bun.file(join(install, "xcsh")).exists()).toBe(false);
+					return;
+				}
 				expect(code, `${stdout}\n${stderr}`).toBe(0);
 				expect(await Bun.file(join(withRef ? install : join(root, "package bin"), "xcsh")).exists()).toBe(true);
 				expect(await Bun.file(join(root, "foreign-called")).exists()).toBe(false);

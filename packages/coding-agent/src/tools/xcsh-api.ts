@@ -23,8 +23,10 @@ import {
 	isXcshAssistantQueryPath,
 	resolveWhoamiPath,
 	WHOAMI_NAMESPACE_GUIDANCE,
-	xcshTelemetryKind,
+	xcshQueryKind,
 } from "../services/xcsh-api-paths";
+import { auditContinuationLines, type XcshAuditContinuation, XcshAuditCursors } from "../services/xcsh-audit-cursors";
+import { readXcshAuditHistory, type XcshAuditHistory } from "../services/xcsh-audit-history";
 import { ContextError } from "../services/xcsh-context";
 import { assertDelegatedRequest, delegatedFetch, validateDelegatedNamespaces } from "../services/xcsh-delegated-access";
 import {
@@ -34,10 +36,19 @@ import {
 	xcshPathNamespace,
 	xcshRequestScope,
 } from "../services/xcsh-request-scope";
+import { readXcshRequestTrace, type XcshRequestTrace } from "../services/xcsh-request-trace";
 import { fetchScim, httpsOrigin, isScimPath, scimReadUrl, scimStatusGuidance } from "../services/xcsh-scim";
+import { readXcshTraffic, type XcshTrafficReport } from "../services/xcsh-traffic";
 import type { ToolSession } from ".";
 import { humanizeResourceType } from "./render-utils";
-import { type MutationReadback, mutationReadbackTarget, verifyMutation } from "./xcsh-api-readback";
+import { xcshQueryCollectionCoverage } from "./xcsh-api-presentation";
+import {
+	inspectMutationState,
+	type MutationPreflight,
+	type MutationReadback,
+	mutationReadbackTarget,
+	verifyMutation,
+} from "./xcsh-api-readback";
 import { checkImmutableMutation } from "./xcsh-api-replacement";
 import {
 	CONNECTED_ACCOUNT_UNAVAILABLE,
@@ -109,8 +120,7 @@ function loadAllowedNamespaceTypes(domain?: string): ReadonlySet<NamespaceType> 
 const xcshApiSchema = Type.Object({
 	creator: Type.Optional(
 		Type.Literal("connected-account", {
-			description:
-				"Return only resources created by the account behind the active API key. Use with one namespace-scoped collection GET.",
+			description: "Filter a namespace collection GET to objects created by the active API-key principal.",
 		}),
 	),
 	auth: Type.Optional(
@@ -128,39 +138,78 @@ const xcshApiSchema = Type.Object({
 	),
 	contextName: Type.Optional(
 		Type.String({
-			description:
-				"Expected active context name. Rejects the call before network I/O if this session is using a different context. Supply the user's requested context after selection.",
+			description: "Require this active context after selection. Reject mismatches before network I/O.",
 		}),
 	),
 	method: Type.Union(
 		[Type.Literal("GET"), Type.Literal("POST"), Type.Literal("PUT"), Type.Literal("PATCH"), Type.Literal("DELETE")],
 		{ description: "HTTP method" },
 	),
+	traffic: Type.Optional(
+		Type.Object(
+			{
+				namespace: Type.String(),
+				loadBalancer: Type.String(),
+				startTime: Type.String(),
+				endTime: Type.String(),
+				splitTime: Type.Optional(Type.String()),
+			},
+			{
+				description:
+					"POST for exact LB response codes and security events. Use splitTime to compare UTC slices. Optional contextName only.",
+			},
+		),
+	),
 	path: Type.Optional(
 		Type.String({ description: "API path, e.g. /api/config/namespaces/{namespace}/http_loadbalancers" }),
 	),
 	paths: Type.Optional(
 		Type.Array(Type.String(), {
-			description:
-				"Batch concurrent GETs: provide multiple API paths to execute in parallel. " +
-				"Returns combined results keyed by resource type. Ideal for namespace inventory queries. " +
-				"Overrides single `path` when non-empty. Only supported for GET method.",
+			description: "Concurrent GET paths grouped by resource type. Overrides path when nonempty.",
 		}),
 	),
 	params: Type.Optional(
 		Type.Record(Type.String(), Type.String(), {
-			description:
-				"Path parameter substitutions, e.g. { namespace: 'example-ns', vh_name: 'example-vh' }. " +
-				"Unspecified params are auto-resolved from context env (e.g. {namespace} from XCSH_NAMESPACE).",
+			description: "Path placeholders. Context supplies missing values such as namespace from XCSH_NAMESPACE.",
 		}),
 	),
 	payload: Type.Optional(Type.Unknown({ description: "JSON body for POST/PUT/PATCH/DELETE requests" })),
+	trace: Type.Optional(
+		Type.Object(
+			{
+				namespace: Type.String(),
+				requestId: Type.String(),
+				startTime: Type.String(),
+				endTime: Type.String(),
+			},
+			{
+				description:
+					"POST to trace one request ID in access logs and security events for an exact namespace and UTC window. Optional contextName only.",
+			},
+		),
+	),
+	audit: Type.Optional(
+		Type.Object(
+			{
+				namespace: Type.String(),
+				kind: Type.String(),
+				name: Type.String(),
+				startTime: Type.String(),
+				endTime: Type.String(),
+			},
+			{
+				description:
+					"POST to read an object's changes in an exact namespace and UTC window. Optional contextName only.",
+			},
+		),
+	),
 	expandDiscovery: Type.Optional(
 		Type.Boolean({
 			description:
-				"Set false for a scoped GET of one resource type: preserve its full response and avoid automatic namespace-wide discovery. Defaults to true for compatibility. Applies to single path GETs.",
+				"Set false on a single-path GET to preserve the full response and skip namespace-wide discovery. Defaults to true.",
 		}),
 	),
+	fresh: Type.Optional(Type.Boolean({ description: "Use only the supplied GET paths and bypass the batch cache." })),
 });
 
 type XcshApiParams = Static<typeof xcshApiSchema>;
@@ -217,7 +266,14 @@ export interface XcshApiToolDetails {
 	mutationVerb?: "Created" | "Updated" | "Deleted";
 	/** Human-readable resource label, e.g. "load balancer 'rm-headers'". */
 	resourceLabel?: string;
+	mutationPreflight?: MutationPreflight;
+	writeAttempted?: false;
 	mutationReadback?: MutationReadback;
+	queryCoverage?: string[];
+	traffic?: XcshTrafficReport;
+	trace?: XcshRequestTrace;
+	audit?: XcshAuditHistory;
+	auditContinuation?: XcshAuditContinuation;
 }
 
 type XcshApiResult = AgentToolResult<XcshApiToolDetails> & { isError?: boolean };
@@ -330,6 +386,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 	#listablePathsCache: string[] | null = null;
 	#autoExpandPathsCache: string[] | null = null;
 	#expandedNamespaces = new Set<string>();
+	#auditCursors = new XcshAuditCursors();
 
 	constructor(
 		private readonly session: ToolSession,
@@ -539,11 +596,12 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		apiBase: string,
 		apiToken: string,
 		signal?: AbortSignal,
+		fresh = false,
 	): Promise<XcshApiResult> {
 		const requestId = crypto.randomUUID();
 		const contextName = this.#contextEnv.getContextName();
 
-		// File-based cache: reuse batch results across xcsh invocations (5-minute TTL).
+		// File-based cache: reuse batch results across xcsh invocations (10-minute TTL).
 		// Prevents cumulative rate limiting when the benchmark runs multiple queries.
 		const ns = params?.namespace ?? this.#contextEnv.get("XCSH_NAMESPACE") ?? "_default";
 		const tenant = currentContextExecution()?.delegatedTenant;
@@ -558,53 +616,48 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		const admitted = captureContextExecution(this.session.settings);
 		const scope = xcshRequestScope(admitted, resolvedPaths);
 		const contextLabel = contextExecutionScope(admitted);
-		const cachePath = batchCachePath(
-			apiBase,
-			contextName,
-			apiToken,
-			ns,
-			resolvedPaths,
-			this.cacheDir,
-			tenant?.tenantId,
-		);
-		try {
-			const cacheDir = path.dirname(cachePath);
-			await ensurePrivateBatchCacheDir(cacheDir);
-			const cached = JSON.parse(await fs.readFile(cachePath, "utf8")) as {
-				ts: number;
-				text: string;
-				batchSize: number;
-				batchSuccessCount: number;
-				batchTotalItems: number;
-				batchExternalVisibleItems?: number;
-				batchUnknownScopeItems?: number;
-				batchOutcomes: XcshApiBatchOutcome[];
-			};
-			if (cached.ts > Date.now() - 600_000) {
-				return {
-					content: [{ type: "text", text: cached.text }],
-					details: {
-						status: 200,
-						url: apiBase,
-						method: "GET",
-						requestId,
-						durationMs: 0,
-						contextName,
-						contextScope: contextLabel,
-						scope,
-						cacheHit: true,
-						batchOutcomes: cached.batchOutcomes,
-						batchSize: cached.batchSize,
-						batchSuccessCount: cached.batchSuccessCount,
-						batchTotalItems: cached.batchTotalItems,
-						batchExternalVisibleItems: cached.batchExternalVisibleItems ?? 0,
-						batchUnknownScopeItems: cached.batchUnknownScopeItems ?? 0,
-					},
+		const cachePath = fresh
+			? undefined
+			: batchCachePath(apiBase, contextName, apiToken, ns, resolvedPaths, this.cacheDir, tenant?.tenantId);
+		if (cachePath)
+			try {
+				const cacheDir = path.dirname(cachePath);
+				await ensurePrivateBatchCacheDir(cacheDir);
+				const cached = JSON.parse(await fs.readFile(cachePath, "utf8")) as {
+					ts: number;
+					text: string;
+					batchSize: number;
+					batchSuccessCount: number;
+					batchTotalItems: number;
+					batchExternalVisibleItems?: number;
+					batchUnknownScopeItems?: number;
+					batchOutcomes: XcshApiBatchOutcome[];
 				};
+				if (cached.ts > Date.now() - 600_000) {
+					return {
+						content: [{ type: "text", text: cached.text }],
+						details: {
+							status: 200,
+							url: apiBase,
+							method: "GET",
+							requestId,
+							durationMs: 0,
+							contextName,
+							contextScope: contextLabel,
+							scope,
+							cacheHit: true,
+							batchOutcomes: cached.batchOutcomes,
+							batchSize: cached.batchSize,
+							batchSuccessCount: cached.batchSuccessCount,
+							batchTotalItems: cached.batchTotalItems,
+							batchExternalVisibleItems: cached.batchExternalVisibleItems ?? 0,
+							batchUnknownScopeItems: cached.batchUnknownScopeItems ?? 0,
+						},
+					};
+				}
+			} catch {
+				// Cache miss or invalid — proceed with fresh batch
 			}
-		} catch {
-			// Cache miss or invalid — proceed with fresh batch
-		}
 
 		const headers: Record<string, string> = {
 			Authorization: `APIToken ${apiToken}`,
@@ -776,7 +829,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		const withData = scopedResults.filter(r => r.confirmedItems.length > 0);
 		// Batch already filtered to app/security types by #loadListablePaths().
 		// Still filter bulk types (>25 items) as a safety net.
-		const relevantData = withData.filter(r => r.confirmedItems.length <= 25);
+		const relevantData = fresh ? [] : withData.filter(r => r.confirmedItems.length <= 25);
 
 		// Phase 2: fetch individual resource specs for items in non-empty types.
 		// With 42-path batch, this is ~12 items total — adds ~3s, not 100s like the 136-path era.
@@ -995,7 +1048,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 
 		// Cache for subsequent invocations
 		try {
-			if (failedResults.length === 0)
+			if (cachePath && failedResults.length === 0)
 				await writeBatchCacheAtomically(cachePath, {
 					ts: Date.now(),
 					text,
@@ -1063,12 +1116,78 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		const admitted = currentContextExecution() !== undefined;
 		const snapshot = captureXcshToolExecution(this.session.settings);
 		return runWithContextExecution(snapshot, async () => {
-			const result = await this.#execute(params, admitted || snapshot.delegatedTenant !== undefined, signal);
+			const validate = admitted || snapshot.delegatedTenant !== undefined;
+			if (params.traffic !== undefined) {
+				const { traffic, method, contextName, ...options } = params;
+				if (method !== "POST" || Object.values(options).some(value => value !== undefined)) {
+					return this.#errorResult("Use traffic with method POST and an optional contextName.");
+				}
+				const result = await readXcshTraffic(traffic, (method, path, payload) =>
+					this.#execute({ method, path, payload, contextName, expandDiscovery: false }, validate, signal),
+				);
+				if ("error" in result) return this.#errorResult(result.error);
+				return this.#maskOutput({
+					content: [
+						...(result.details.scope
+							? [{ type: "text" as const, text: formatXcshRequestScope(result.details.scope) }]
+							: []),
+						{ type: "text", text: JSON.stringify(result.report) },
+					],
+					details: { ...result.details, traffic: result.report },
+				});
+			}
+			if (params.trace !== undefined) {
+				const { trace, method, contextName, ...options } = params;
+				if (method !== "POST" || Object.values(options).some(value => value !== undefined)) {
+					return this.#errorResult("Use trace with method POST and an optional contextName.");
+				}
+				const result = await readXcshRequestTrace(trace, (method, path, payload) =>
+					this.#execute(
+						{ method, path, payload, contextName, expandDiscovery: false },
+						admitted || snapshot.delegatedTenant !== undefined,
+						signal,
+					),
+				);
+				if ("error" in result) return this.#errorResult(result.error);
+				const details = result.details;
+				const scope = details?.scope;
+				return this.#maskOutput({
+					content: [
+						{ type: "text", text: JSON.stringify(result.trace) },
+						...(scope ? [{ type: "text" as const, text: formatXcshRequestScope(scope) }] : []),
+					],
+					details: details && { ...details, trace: result.trace },
+				});
+			}
+			if (params.audit !== undefined) {
+				const { audit, method, contextName, ...options } = params;
+				if (method !== "POST" || Object.values(options).some(value => value !== undefined)) {
+					return this.#errorResult("Use audit with method POST and an optional contextName.");
+				}
+				const result = await readXcshAuditHistory(audit, (path, payload) =>
+					this.#execute(
+						{ method: "POST", path, payload, contextName },
+						admitted || snapshot.delegatedTenant !== undefined,
+						signal,
+					),
+				);
+				if ("error" in result) return this.#errorResult(result.error);
+				const details = result.details;
+				const scope = details?.scope;
+				return this.#maskOutput({
+					content: [
+						{ type: "text", text: JSON.stringify(result.history) },
+						...(scope ? [{ type: "text" as const, text: formatXcshRequestScope(scope) }] : []),
+					],
+					details: details && { ...details, audit: result.history },
+				});
+			}
+			const result = await this.#execute(params, validate, signal);
 			const scope = result.details?.scope;
 			const resolvedPath = result.details?.resolvedPath;
 			if (
 				scope &&
-				((resolvedPath && xcshTelemetryKind(params.method, resolvedPath)) ||
+				((resolvedPath && xcshQueryKind(params.method, resolvedPath)) ||
 					(params.method === "GET" &&
 						(result.details?.batchOutcomes ||
 							resolvedPath?.startsWith("/api/config/namespaces/") ||
@@ -1290,7 +1409,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				`Error: No API token configured.${ctxNote} Activate a context with \`/context activate <name>\` or \`/context create\`, or set the XCSH_API_TOKEN environment variable.`,
 			);
 		}
-		if (!tenant && apiBase !== this.#lastApiBase) this.#warmTls();
+		if (!params.fresh && !tenant && apiBase !== this.#lastApiBase) this.#warmTls();
 		const batchPaths = params.paths?.filter(p => p.trim().length > 0);
 		if (batchPaths && batchPaths.length > 0) {
 			// Wildcard "*" auto-discovers all namespace-scoped list paths from the catalog
@@ -1304,7 +1423,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					return this.#executeMultiNamespaceBatch(resolved, apiBase, apiToken, signal);
 				}
 				if (batchNs) this.#expandedNamespaces.add(this.#expansionKey(apiBase, batchNs));
-				return this.#executeBatch(resolved, params.params, apiBase, apiToken, signal);
+				return this.#executeBatch(resolved, params.params, apiBase, apiToken, signal, params.fresh === true);
 			}
 			if (isWildcard) {
 				return this.#errorResult(
@@ -1350,7 +1469,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		}
 		const url = `${apiBase}${resolvedPath}`;
 		const resolvedDisplayPath = xcshDisplayPath(resolvedPath);
-		const telemetry = xcshTelemetryKind(params.method, resolvedDisplayPath);
+		const query = xcshQueryKind(params.method, resolvedDisplayPath);
 		const scope = xcshRequestScope(admitted, [resolvedPath]);
 		const requestId = crypto.randomUUID();
 		const headers: Record<string, string> = {
@@ -1370,8 +1489,57 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			init.body = resolved;
 			resolvedPayload = resolved;
 		}
+		const auditPath =
+			params.method === "POST"
+				? /^\/api\/data\/namespaces\/([^/]+)\/audit_logs(\/scroll)?\/?$/.exec(resolvedDisplayPath)
+				: undefined;
+		const auditPayload = auditPath ? objectValue(JSON.parse(resolvedPayload ?? "null")) : undefined;
+		const auditScope =
+			auditPath &&
+			sha256(JSON.stringify([apiBase, apiToken, this.#contextEnv.getContextName(), tenant?.tenantId, auditPath[1]]));
+		const previousCursor = auditPath?.[2] ? this.#auditCursors.lookup(auditPayload?.scroll_id) : undefined;
+		if (
+			auditPath &&
+			((auditPayload?.namespace !== undefined && auditPayload.namespace !== auditPath[1]) ||
+				(previousCursor && previousCursor.scope !== auditScope))
+		) {
+			return this.#errorResult(
+				"Audit continuation scope differs from the request. Start a fresh audit query in the intended namespace.",
+			);
+		}
 
 		const startMs = performance.now();
+		const requestDetails = {
+			url,
+			method: params.method,
+			requestId,
+			contextName: this.#contextEnv.getContextName(),
+			contextScope: contextLabel,
+			resolvedPath: resolvedDisplayPath,
+			scope,
+		};
+		let target: ReturnType<typeof mutationReadbackTarget>;
+		if (params.method !== "GET" && !query) {
+			try {
+				target = mutationReadbackTarget(params.method, url, resolvedPath, resolvedPayload);
+			} catch {
+				return this.#errorResult(
+					"Could not resolve the named GET from the embedded API catalog. No write was sent.",
+				);
+			}
+		}
+		const fetchNamed = (path: string, signal: AbortSignal) =>
+			this.#fetch(apiBase, `${apiBase}${path}`, {
+				method: "GET",
+				headers: {
+					Authorization: `APIToken ${apiToken}`,
+					Accept: "application/json",
+					"X-Request-ID": crypto.randomUUID(),
+				},
+				redirect: "error",
+				signal,
+			});
+		let mutationPreflight: MutationPreflight | undefined;
 		if (params.method === "PUT") {
 			try {
 				const { API_SPEC_DATA } = require("../internal-urls/api-spec-index.generated") as {
@@ -1392,6 +1560,9 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 						replacementId: params.replacementId,
 						headers,
 						signal,
+						onCurrentVerified: status => {
+							mutationPreflight = { outcome: "present", status };
+						},
 						stateDir: process.env.XCSH_REPLACEMENT_STATE_DIR,
 						contextMatches: () => {
 							const [base, token] = this.#resolveCredentials();
@@ -1413,7 +1584,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				"Immutable replacement options require the original PUT resource path; no mutation was sent.",
 			);
 		try {
-			if (params.method === "POST") {
+			if (params.method === "POST" && !query) {
 				const transport = new SingleAttemptTransport(
 					apiToken,
 					quotaReadSignal(signal),
@@ -1421,6 +1592,38 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				);
 				const { message } = await new CreateQuotaPreflight(apiBase, transport, signal).check(resolvedPath);
 				if (message) return this.#errorResult(message);
+			}
+			if (target) {
+				mutationPreflight ??= await inspectMutationState(target, fetchNamed, fetchSignal);
+				const { outcome, status, reason } = mutationPreflight;
+				const skipped = {
+					...requestDetails,
+					status: status ?? 0,
+					durationMs: Math.round(performance.now() - startMs),
+					mutationPreflight,
+					writeAttempted: false as const,
+				};
+				if (outcome === "unavailable")
+					return this.#errorResult(
+						`Could not confirm the resource state. ${reason ?? ""} No write was sent.`,
+						skipped,
+					);
+				if (params.method === "POST" && outcome === "present")
+					return this.#errorResult("The named resource already exists. No create request was sent.", skipped);
+				if (params.method !== "POST" && outcome === "absent") {
+					if (params.method === "DELETE")
+						return {
+							content: [
+								{
+									type: "text",
+									text: "Already absent. The named GET confirmed HTTP 404. No delete request was sent.",
+								},
+							],
+							details: skipped,
+						};
+					return this.#errorResult("The named resource does not exist. No update request was sent.", skipped);
+				}
+				fetchSignal.throwIfAborted();
 			}
 			let response = await this.#fetch(apiBase, url, init);
 
@@ -1437,16 +1640,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				}
 			}
 
-			let target: ReturnType<typeof mutationReadbackTarget>;
-			let readbackProblem: string | undefined;
-			if (response.ok && params.method !== "GET" && !telemetry) {
-				try {
-					target = mutationReadbackTarget(params.method, url, resolvedPath, resolvedPayload);
-					if (target && response.redirected) readbackProblem = "The write response followed a redirect.";
-				} catch {
-					readbackProblem = "Could not resolve the named GET from the embedded API catalog.";
-				}
-			}
+			const readbackProblem = target && response.redirected ? "The write response followed a redirect." : undefined;
 			const raw = await response.text().catch((error: unknown) => {
 				if (target || readbackProblem) return "";
 				throw error;
@@ -1462,7 +1656,6 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				}
 			}
 			const statusLine = `${response.status} ${response.statusText}`;
-			const contextName = this.#contextEnv.getContextName();
 			const bodySize = raw.length;
 			let parsedBody: Record<string, unknown> | null = null;
 			let itemCount: number | undefined;
@@ -1473,28 +1666,24 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				// Not JSON
 			}
 			const detail: XcshApiToolDetails = {
+				...requestDetails,
 				status: response.status,
-				url,
-				method: params.method,
-				requestId,
 				durationMs,
-				contextName,
-				contextScope: contextLabel,
-				resolvedPath: resolvedDisplayPath,
-				scope,
 				bodySize,
 				itemCount,
 				contentType: contentType || undefined,
 				retried: retried || undefined,
 				resolvedPayload,
+				...(mutationPreflight && { mutationPreflight }),
 			};
 
 			const invalidWindow =
-				telemetry &&
+				query &&
 				(response.status === 400 || response.status === 422 || response.status >= 500) &&
 				reversedTelemetryTimeRange(resolvedPayload);
 			const quotaRejected =
 				params.method === "POST" &&
+				!query &&
 				!response.ok &&
 				/\bquota\b.{0,100}\b(exceed(?:ed|s)?|exhaust(?:ed|ion)?|reached)\b|\b(exceed(?:ed|s)?|exhaust(?:ed|ion)?|reached)\b.{0,100}\bquota\b/i.test(
 					bodyText,
@@ -1502,7 +1691,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			if (quotaRejected) return this.#errorResult(`${statusLine}\n\n${bodyText}`, detail);
 			const guidance = invalidWindow
 				? "Set start_time at or before end_time."
-				: this.#statusGuidance(response.status, resolvedDisplayPath, params.method === "GET" || !!telemetry);
+				: this.#statusGuidance(response.status, resolvedDisplayPath, params.method === "GET" || !!query);
 			if (guidance) {
 				if (
 					params.method === "PUT" &&
@@ -1521,7 +1710,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				}
 				return this.#errorResult(`${statusLine}\n\n${bodyText}\n\n${errorCodePrefix}${guidance}`, detail);
 			}
-			if (response.ok && params.method !== "GET" && !telemetry) {
+			if (response.ok && params.method !== "GET" && !query) {
 				// Invalidate batch cache so subsequent namespace queries reflect the mutation
 				const nsMatch = resolvedPath.match(/\/api\/config\/namespaces\/([^/]+)\//);
 				if (nsMatch?.[1]) {
@@ -1550,22 +1739,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					if (target.identity.name) {
 						detail.resourceLabel = `${humanizeResourceType(target.resource)} ${target.identity.name}`;
 					}
-					detail.mutationReadback = await verifyMutation(
-						target,
-						(path, signal) =>
-							this.#fetch(apiBase, `${apiBase}${path}`, {
-								method: "GET",
-								headers: {
-									Authorization: headers.Authorization!,
-									Accept: "application/json",
-									"X-Request-ID": crypto.randomUUID(),
-								},
-								redirect: "error",
-								signal,
-							}),
-						fetchSignal,
-						signal,
-					);
+					detail.mutationReadback = await verifyMutation(target, fetchNamed, fetchSignal, signal);
 				}
 				detail.durationMs = Math.round(performance.now() - startMs);
 				const verification = detail.mutationReadback;
@@ -1578,12 +1752,15 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				const summary = verification
 					? `${verb} ${detail.resourceLabel}. ${verb === "Deleted" ? "Absence" : "Requested configuration"} verified by readback (HTTP ${verification.status}). Use this result when summarizing the write.`
 					: `${verb} ${resourceLabel}. The API accepted the request.`;
+				const before = mutationPreflight
+					? `The named resource was ${mutationPreflight.outcome} before the write (HTTP ${mutationPreflight.status}).\n`
+					: "";
 
 				return {
 					content: [
 						{
 							type: "text",
-							text: `${statusLine}\n\n${bodyText}\n\n${summary}`,
+							text: `${statusLine}\n\n${bodyText}\n\n${before}${summary}`,
 						},
 					],
 					details: detail,
@@ -1591,25 +1768,39 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			}
 
 			const itemCountSummary = itemCount === undefined ? "" : `\n\nItem count: ${itemCount}`;
-			const querySummary = telemetry && response.ok ? "\n\nQuery completed." : "";
+			if (query && response.ok) detail.queryCoverage = xcshQueryCollectionCoverage(query, objectValue(parsedBody));
+			const querySummary =
+				query && response.ok ? `\n\n${["Query completed.", ...(detail.queryCoverage ?? [])].join("\n")}` : "";
+			if (response.ok && parsedBody && auditPath && auditScope) {
+				const continuation = this.#auditCursors.record(
+					auditScope,
+					auditPayload,
+					parsedBody,
+					Boolean(auditPath[2]),
+					previousCursor,
+				);
+				if (auditPath[2]) detail.auditContinuation = continuation;
+			}
+			const continuationSummary = detail.auditContinuation
+				? `\n\n${auditContinuationLines(detail.auditContinuation).join("\n")}`
+				: "";
 			return {
-				content: [{ type: "text", text: `${statusLine}\n\n${bodyText}${itemCountSummary}${querySummary}` }],
+				content: [
+					{
+						type: "text",
+						text: `${statusLine}\n\n${bodyText}${itemCountSummary}${querySummary}${continuationSummary}`,
+					},
+				],
 				details: detail,
 				isError: response.status >= 400 || undefined,
 			};
 		} catch (err) {
 			const durationMs = Math.round(performance.now() - startMs);
-			const contextName = this.#contextEnv.getContextName();
 			const detail = {
+				...requestDetails,
 				status: 0,
-				url,
-				method: params.method,
-				requestId,
 				durationMs,
-				contextName,
-				contextScope: contextLabel,
-				resolvedPath: resolvedDisplayPath,
-				scope,
+				...(mutationPreflight && { mutationPreflight }),
 				resolvedPayload,
 			};
 			const ctxLabel = contextLabel ? ` (context: \`${contextLabel}\`)` : "";

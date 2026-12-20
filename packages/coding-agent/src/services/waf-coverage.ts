@@ -7,6 +7,7 @@ import {
 	object,
 	type ReadApi,
 	type Signature,
+	type WafRequestScope,
 } from "./waf-signatures";
 
 const BLOCK = "Configured to block";
@@ -35,11 +36,14 @@ interface PolicySettings {
 
 interface RoutePosture {
 	route: string;
+	match?: string;
 	policy?: string;
 	attachment?: string;
 	settings?: PolicySettings;
 	exclusions?: string;
-	signatures: Array<Assessment & { signature: Signature; action: string }>;
+	signatures: Array<
+		Assessment & { signature: Signature; action: string; effectiveStatus?: string; deploymentGap?: string }
+	>;
 }
 type Application = { kind: string; name: string; item: JsonObject; hosts: string[] };
 export interface CoverageRow {
@@ -49,6 +53,7 @@ export interface CoverageRow {
 	evidence: string[];
 	policyReasons?: string[];
 	verifiedSites?: string[];
+	reportedSitesVerified?: boolean;
 	routes?: RoutePosture[];
 }
 export interface CoverageReport {
@@ -92,7 +97,13 @@ export function policySettings(policy: JsonObject): PolicySettings {
 		"high_medium_accuracy_signatures",
 		"high_medium_low_accuracy_signatures",
 	]);
-	const detectionConflict = choices(policy, ["default_detection_settings", "detection_settings"]).length > 1;
+	const detection = policy.detection_settings;
+	const rawSelection = settings.signature_selection_setting;
+	const custom = selection.signature_settings_by_accuracy;
+	const malformedObject = (value: unknown) => value != null && (typeof value !== "object" || Array.isArray(value));
+	const detectionConflict =
+		choices(policy, ["default_detection_settings", "detection_settings"]).length > 1 ||
+		[detection, rawSelection, custom].some(malformedObject);
 	if (detectionConflict) conflict("detection");
 	if (accuracy.length > 1) warnings.push("Multiple accuracy selections returned. Only agreed actions are known.");
 	const selectors = accuracy.length ? accuracy : ["default_signature_setting"];
@@ -203,11 +214,66 @@ function signatureAction(settings: PolicySettings, signature: Signature, action:
 	return { status: BLOCK, reason: "blocking policy and selected accuracy" };
 }
 
-function ruleEffect(rules: unknown[], s: Signature, assessmentTime: number): Assessment | undefined {
+type Match = "yes" | "no" | "unknown";
+function selectorsMatch(selectors: Match[]): Match {
+	return selectors.includes("no") ? "no" : selectors.includes("unknown") ? "unknown" : "yes";
+}
+
+function equals(value: string | undefined, expected: unknown): Match {
+	return typeof expected !== "string" || value === undefined ? "unknown" : value === expected ? "yes" : "no";
+}
+
+function prefix(value: string | undefined, expected: unknown): Match {
+	return typeof expected !== "string" || value === undefined ? "unknown" : value.startsWith(expected) ? "yes" : "no";
+}
+
+function exclusionMatch(rule: JsonObject, request: WafRequestScope): Match {
+	const domain = rule.any_domain
+		? "yes"
+		: equals(
+				request.host?.toLowerCase(),
+				typeof rule.exact_value === "string" ? rule.exact_value.toLowerCase() : undefined,
+			);
+	const path = rule.any_path
+		? "yes"
+		: rule.path_prefix
+			? prefix(request.path, rule.path_prefix)
+			: equals(request.path, rule.exact_path);
+	const methods = array(rule.methods);
+	const method =
+		!methods.length || methods.includes("ANY")
+			? "yes"
+			: !request.method
+				? "unknown"
+				: methods.includes(request.method)
+					? "yes"
+					: "no";
+	return selectorsMatch([domain, path, method]);
+}
+
+function routeMatch(route: JsonObject, request: WafRequestScope): Match {
+	const path = object(route.path);
+	const selectors: Match[] = [];
+	if (path.path) selectors.push(equals(request.path, path.path));
+	if (path.prefix) selectors.push(prefix(request.path, path.prefix));
+	if (path.regex || selectors.length > 1 || (route.path && !Object.keys(path).length)) return "unknown";
+	if (route.http_method && route.http_method !== "ANY") selectors.push(equals(request.method, route.http_method));
+	if (array(route.headers).length || (route.incoming_port && !object(route.incoming_port).no_port_match))
+		selectors.push("unknown");
+	return selectorsMatch(selectors);
+}
+
+function ruleEffect(
+	rules: unknown[],
+	s: Signature,
+	assessmentTime: number,
+	request?: WafRequestScope,
+): Assessment | undefined {
 	let partial: Assessment | undefined;
 	for (const raw of rules) {
 		const rule = object(raw);
-		if (rule.expiration_timestamp && Date.parse(String(rule.expiration_timestamp)) <= assessmentTime) continue;
+		const expiration = rule.expiration_timestamp ? Date.parse(String(rule.expiration_timestamp)) : undefined;
+		if (expiration !== undefined && expiration <= assessmentTime) continue;
 		const control = object(rule.app_firewall_detection_control);
 		const contexts = [
 			...array(control.exclude_signature_contexts)
@@ -218,14 +284,26 @@ function ruleEffect(rules: unknown[], s: Signature, assessmentTime: number): Ass
 				.filter(v => normalizeAttackType(v.exclude_attack_type) === normalizeAttackType(s.attack_type)),
 		];
 		if (!rule.waf_skip_processing && !contexts.length) continue;
-		const whole = Boolean(
-			rule.any_domain &&
-				rule.any_path &&
-				!array(rule.methods).length &&
-				(rule.waf_skip_processing ||
-					contexts.some(v => !v.context_name && (!v.context || v.context === "CONTEXT_ANY"))),
-		);
-		if (whole) return { status: OFF, reason: "excluded by WAF rule" };
+		const match = request
+			? exclusionMatch(rule, request)
+			: rule.any_domain && rule.any_path && !array(rule.methods).length
+				? "yes"
+				: "unknown";
+		if (match === "no") continue;
+		if (expiration !== undefined && !Number.isFinite(expiration)) {
+			partial = { status: UNKNOWN, reason: "WAF exclusion has an invalid expiration" };
+			continue;
+		}
+		const whole =
+			rule.waf_skip_processing || contexts.some(v => !v.context_name && (!v.context || v.context === "CONTEXT_ANY"));
+		if (whole && match === "yes" && !rule.policy) return { status: OFF, reason: "excluded by WAF rule" };
+		if (request && match === "unknown" && !rule.policy) {
+			partial = {
+				status: UNKNOWN,
+				reason: "WAF exclusion applicability unverified. Supply the request host, path, and method.",
+			};
+			continue;
+		}
 		partial = rule.policy
 			? {
 					status: UNKNOWN,
@@ -240,12 +318,32 @@ function failure(err: unknown): string {
 	return err instanceof Error ? err.message : "API read failed";
 }
 
-type GetObject = (path: string) => Promise<JsonObject>;
+type GetObject = (path: string, body?: JsonObject) => Promise<JsonObject>;
 
 function refPath(raw: unknown, kind: string, ns: string): string {
 	const ref = object(raw);
 	if (typeof ref.name !== "string" || !ref.name) throw Error(`Missing ${kind} reference`);
 	return configPath(typeof ref.namespace === "string" && ref.namespace ? ref.namespace : ns, kind, ref.name);
+}
+
+export async function verifyDeployedCatalog(site: string, version: string, read: ReadApi): Promise<boolean> {
+	const status = object(await read(`${configPath("system", "sites", site)}?response_format=GET_RSP_FORMAT_STATUS`));
+	const reports = array(status.status)
+		.map(object)
+		.filter(row => row.waf_signatures_status != null);
+	return (
+		!status.next_page_token &&
+		!array(status.errors).length &&
+		reports.length > 0 &&
+		reports.every(row => {
+			const report = object(row.waf_signatures_status);
+			return (
+				!object(row.metadata).vtrp_stale &&
+				report.deployment_state === "SUCCESS" &&
+				report.deployed_version === version
+			);
+		})
+	);
 }
 
 async function readDeployment(
@@ -255,78 +353,146 @@ async function readDeployment(
 	get: GetObject,
 	verifiedSites: string[],
 	evidence: string[],
-): Promise<void> {
+): Promise<boolean> {
+	let status: JsonObject;
 	try {
-		const status = await get(`${configPath(ns, app.kind, app.name)}?response_format=GET_RSP_FORMAT_STATUS`);
-		const sites = new Map<string, boolean>();
-		for (const raw of array(status.status)) {
-			const entry = object(raw),
-				cdn = object(entry.cdn_site_status);
-			if (object(entry.metadata).vtrp_stale || typeof cdn.site !== "string") continue;
-			sites.set(
-				cdn.site,
-				sites.get(cdn.site) !== false && cdn.status === "DEPLOYMENT_STATUS_DEPLOYED" && !cdn.error,
-			);
-		}
-		for (const [site, deployed] of sites) {
-			if (!deployed) continue;
-			const siteStatus = await get(`${configPath("system", "sites", site)}?response_format=GET_RSP_FORMAT_STATUS`);
-			const reports = array(siteStatus.status)
-				.map(object)
-				.filter(r => !object(r.metadata).vtrp_stale && r.waf_signatures_status)
-				.map(r => object(r.waf_signatures_status));
-			if (
-				reports.length &&
-				reports.every(r => r.deployment_state === "SUCCESS" && r.deployed_version === catalogVersion)
-			) {
-				verifiedSites.push(site);
-				evidence.push(`Verified signature catalog ${catalogVersion} deployed at application site ${site}`);
-			} else evidence.push(`Signature deployment unverified at ${site}`);
-		}
+		status = await get(`${configPath(ns, app.kind, app.name)}?response_format=GET_RSP_FORMAT_STATUS`);
 	} catch (error) {
 		evidence.push(`Deployment status unavailable: ${failure(error)}`);
+		return false;
 	}
-}
-
-async function readStaging(ns: string, app: Application, get: GetObject) {
-	const stageResults: { ids: Set<string>; host: string; error?: string }[] = [];
-	if (app.hosts.length) {
-		for (const host of app.hosts) {
-			const ids = new Set<string>();
-			try {
-				const stage = await get(`${configPath(ns, "virtual_hosts", host)}/active_staged_signatures`);
-				if (!Array.isArray(stage.release_signatures)) throw Error("incomplete staging response");
-				for (const release of stage.release_signatures.map(object))
-					for (const id of [...array(release.added_signature_ids), ...array(release.updated_signature_ids)])
-						ids.add(String(id));
-				stageResults.push({ ids, host });
-			} catch (err) {
-				stageResults.push({ ids, host, error: failure(err) });
-			}
+	const sites = new Map<string, boolean>();
+	let complete = Array.isArray(status.status) && !status.next_page_token && !array(status.errors).length;
+	for (const raw of array(status.status)) {
+		const entry = object(raw);
+		if (entry.cdn_site_status == null) continue;
+		const cdn = object(entry.cdn_site_status);
+		if (typeof cdn.site !== "string" || !cdn.site) {
+			complete = false;
+			continue;
 		}
+		const deployed = !object(entry.metadata).vtrp_stale && cdn.status === "DEPLOYMENT_STATUS_DEPLOYED" && !cdn.error;
+		sites.set(cdn.site, sites.get(cdn.site) !== false && deployed);
 	}
-	return stageResults;
+	for (const [site, deployed] of sites) {
+		try {
+			if (deployed && (await verifyDeployedCatalog(site, catalogVersion, get))) {
+				verifiedSites.push(site);
+				evidence.push(`Verified signature catalog ${catalogVersion} deployed at application site ${site}`);
+				continue;
+			}
+		} catch (error) {
+			evidence.push(`Deployment status unavailable at ${site}: ${failure(error)}`);
+		}
+		evidence.push(`Signature deployment unverified at ${site}`);
+	}
+	return complete && sites.size > 0 && verifiedSites.length === sites.size;
 }
 
-async function serviceExclusions(cfg: JsonObject, ns: string, get: GetObject, spec: GetObject): Promise<unknown[]> {
-	const refs = [...array(object(cfg.active_service_policies).policies)];
-	if (cfg.service_policies_from_namespace) {
+function activeSignatureIds(response: JsonObject): Set<string> {
+	if (!Array.isArray(response.release_signatures) || response.next_page_token)
+		throw Error("Incomplete active staging response");
+	const values = response.release_signatures.flatMap(raw => {
+		const release = object(raw);
+		const groups = [release.added_signature_ids, release.updated_signature_ids];
+		if (!Object.keys(release).length || groups.some(group => group != null && !Array.isArray(group)))
+			throw Error("Malformed active staging entry");
+		return groups.flatMap(array).map(String);
+	});
+	if (values.some(id => !/^\d+$/.test(id))) throw Error("Invalid active staged signature ID");
+	return new Set(values);
+}
+
+async function readStaging(ns: string, app: Application, get: GetObject, legacy?: boolean) {
+	return Promise.all(
+		[...new Set(app.hosts)].map(async host => {
+			try {
+				let ids: Set<string>;
+				try {
+					ids = activeSignatureIds(await get(`${configPath(ns, "virtual_hosts", host)}/active_staged_signatures`));
+				} catch (err) {
+					if (legacy) throw err;
+					const path = `/api/ml/data/namespaces/${encodeURIComponent(ns)}/virtual_hosts/${encodeURIComponent(host)}/staged_signatures`;
+					const stage = await get(path, { namespace: ns, vh_name: host });
+					if (!Array.isArray(stage.staged_signatures) || stage.next_page_token)
+						throw Error("Incomplete staged signatures response");
+					const states = new Map<string, string>();
+					ids = new Set<string>();
+					for (const entry of stage.staged_signatures.map(object)) {
+						const id = String(entry.id ?? "");
+						const state = String(entry.state ?? "").toLowerCase();
+						if (!/^\d+$/.test(id) || !["staged", "enforced"].includes(state))
+							throw Error("Unrecognized staged signature ID or state");
+						if (states.has(id) && states.get(id) !== state) throw Error("Contradictory staged signature states");
+						states.set(id, state);
+						if (state === "staged") ids.add(id);
+					}
+				}
+				return { ids, host, error: undefined };
+			} catch (err) {
+				return { ids: new Set<string>(), host, error: failure(err) };
+			}
+		}),
+	);
+}
+
+function stagingAssessment(
+	id: string,
+	results: Awaited<ReturnType<typeof readStaging>>,
+	completeInventory: boolean,
+): Assessment | undefined {
+	const staged = results.filter(entry => entry.ids.has(id));
+	const complete = completeInventory && results.length > 0 && !results.some(entry => entry.error);
+	if (staged.length) {
+		return {
+			status: !complete ? UNKNOWN : staged.length === results.length ? MONITOR : MIXED,
+			reason: `staged on ${staged.map(entry => entry.host).join(", ")}${complete ? "" : "; other staging evidence unavailable"}`,
+		};
+	}
+	if (!complete) return { status: UNKNOWN, reason: "staging evidence unavailable" };
+}
+
+async function serviceExclusions(
+	cfg: JsonObject,
+	ns: string,
+	get: GetObject,
+	spec: GetObject,
+	legacy?: boolean,
+): Promise<unknown[]> {
+	const local = object(cfg.active_service_policies).policies;
+	if (cfg.active_service_policies && !Array.isArray(local))
+		throw Error("Incomplete application active service policies");
+	const refs = [...array(local)];
+	if (cfg.service_policies_from_namespace && legacy) {
 		const sets = await get(configPath(ns, "service_policy_sets"));
-		if (!Array.isArray(sets.items) || array(sets.errors).length)
+		if (!Array.isArray(sets.items) || array(sets.errors).length || sets.next_page_token)
 			throw Error("Incomplete namespace service policy inventory");
 		for (const item of sets.items.map(object)) {
-			// Generated sets belong to their parent load balancer.
 			if (item.owner_view || item.disabled) continue;
 			const set = await spec(refPath(item, "service_policy_sets", ns));
 			refs.push(...array(set.policies));
 		}
+	} else if (cfg.service_policies_from_namespace) {
+		const active = await get(configPath(ns, "active_service_policies"));
+		if (!Array.isArray(active.service_policies) || array(active.errors).length || active.next_page_token)
+			throw Error("Incomplete namespace active service policies");
+		refs.push(...active.service_policies);
 	}
 	const actions: unknown[] = [];
 	for (const raw of refs) {
 		const reference = object(raw);
 		const policy = await spec(refPath(reference, "service_policys", ns));
-		const rules = array(object(policy.rule_list).rules).map(rule => object(object(rule).spec));
-		for (const ref of array(object(policy.legacy_rule_list).rules)) {
+		const inline = object(policy.rule_list).rules;
+		const legacy = object(policy.legacy_rule_list).rules;
+		if ((inline != null && !Array.isArray(inline)) || (legacy != null && !Array.isArray(legacy)))
+			throw Error("Malformed service policy rules");
+		const rules = array(inline).map(rule => {
+			const spec = object(rule).spec;
+			if (!spec || typeof spec !== "object" || Array.isArray(spec))
+				throw Error("Missing inline service rule specification");
+			return object(spec);
+		});
+		for (const ref of array(legacy)) {
 			rules.push(await spec(refPath(ref, "service_policy_rules", String(reference.namespace || ns))));
 		}
 		for (const rule of rules) {
@@ -360,15 +526,17 @@ export async function prepareApplicationAssessment(
 	scope?: CoverageScope,
 	application?: string,
 	assessmentTime = Date.now(),
+	request?: WafRequestScope,
+	requireUnique?: boolean,
 ) {
 	if (!ns) throw Error("Select a default namespace before checking coverage.");
 	const warnings: string[] = [];
 	const applications = new Map<string, Application>();
 	const cached = new Map<string, Promise<JsonObject>>();
-	const get = (path: string) => {
+	const get: GetObject = (path, body) => {
 		let pending = cached.get(path);
 		if (!pending) {
-			pending = read(path).then(object);
+			pending = read(path, body).then(object);
 			cached.set(path, pending);
 		}
 		return pending;
@@ -391,31 +559,54 @@ export async function prepareApplicationAssessment(
 		return object(result.spec);
 	};
 
+	const qualifiedKind = application?.includes("/") ? application.split("/")[0] : undefined;
+	const kinds = ["http_loadbalancers", "cdn_loadbalancers", "virtual_hosts"];
+	if (
+		qualifiedKind &&
+		(!kinds.includes(qualifiedKind) ||
+			(scope === "http" && qualifiedKind !== kinds[0]) ||
+			(scope === "cdn" && qualifiedKind !== kinds[1]))
+	)
+		throw Error("Application kind conflicts with the requested WAF scope.");
 	const collections = [
 		...(scope === "cdn" ? [] : ["http_loadbalancers"]),
 		...(scope === "http" ? [] : ["cdn_loadbalancers"]),
 	];
-	for (const kind of [...collections, "virtual_hosts"]) {
+	const inventoryKinds =
+		qualifiedKind && !read.legacyWafEvidence
+			? [...new Set([qualifiedKind, "virtual_hosts"])]
+			: [...collections, "virtual_hosts"];
+	const incomplete = new Set<string>();
+	for (const kind of inventoryKinds) {
 		try {
 			const result = await get(configPath(ns, kind));
 			if (!Array.isArray(result.items)) throw Error("missing item list");
-			if (array(result.errors).length || result.next_page_token) warnings.push(`${kind} inventory is incomplete`);
+			if (array(result.errors).length || result.next_page_token) {
+				incomplete.add(kind);
+				warnings.push(`${kind} inventory is incomplete`);
+			}
 			for (const raw of result.items) {
 				const item = object(raw),
 					owner = object(item.owner_view);
 				if (typeof item.name !== "string" || !item.name) {
+					incomplete.add(kind);
 					warnings.push(`Unnamed ${kind} inventory item`);
 					continue;
 				}
 				if (item.namespace && item.namespace !== ns) continue;
 				if (kind === "virtual_hosts" && ["http_loadbalancer", "cdn_loadbalancer"].includes(String(owner.kind))) {
 					const parent = applications.get(`${String(owner.kind)}s/${owner.name}`);
-					if (parent && (!owner.namespace || owner.namespace === ns)) parent.hosts.push(item.name);
+					if (
+						parent &&
+						(!owner.namespace || owner.namespace === ns) &&
+						(!parent.item.uid || parent.item.uid === owner.uid)
+					)
+						parent.hosts.push(item.name);
 					else if (collections.includes(`${String(owner.kind)}s`) && (!owner.namespace || owner.namespace === ns))
 						warnings.push(`Parent application missing for ${item.name}`);
 					continue;
 				}
-				if (scope && kind === "virtual_hosts") continue;
+				if (scope && kind === "virtual_hosts" && qualifiedKind !== kind) continue;
 				applications.set(`${kind}/${item.name}`, {
 					kind,
 					name: item.name,
@@ -424,6 +615,7 @@ export async function prepareApplicationAssessment(
 				});
 			}
 		} catch (err) {
+			incomplete.add(kind);
 			warnings.push(`${kind} inventory incomplete: ${failure(err)}`);
 		}
 	}
@@ -441,7 +633,19 @@ export async function prepareApplicationAssessment(
 				? "Application could not be resolved because the inventory is incomplete."
 				: "Application not found in the visible inventory.",
 		);
-	const targets = application && selected.length !== 1 ? [] : selected;
+	const couldHideDuplicate = inventoryKinds.some(
+		kind =>
+			incomplete.has(kind) &&
+			(kind !== "virtual_hosts" || !scope) &&
+			(requireUnique || (application && !qualifiedKind && selected.length === 1 && kind !== selected[0]!.kind)),
+	);
+	if (selected.length === 1 && couldHideDuplicate)
+		warnings.push(
+			"Application identity could not be verified because the inventory is incomplete. Specify the application kind.",
+		);
+	if (requireUnique && selected.length !== 1)
+		warnings.push("Which application should I check? Specify a name in the requested listener kind.");
+	const targets = ((application || requireUnique) && selected.length !== 1) || couldHideDuplicate ? [] : selected;
 
 	return async (signatures: Signature[]): Promise<CoverageReport> => {
 		const assess = async (app: Application): Promise<CoverageRow | undefined> => {
@@ -450,13 +654,14 @@ export async function prepareApplicationAssessment(
 			const statuses: string[] = [];
 			const reasons = new Set<string>();
 			const routes: RoutePosture[] = [];
+			let deploymentVerified = false;
 			const record = (where: string, outcome: Assessment, diagnostic?: string) => {
 				statuses.push(outcome.status);
 				reasons.add(outcome.reason);
 				evidence.push(`${where} · ${outcome.status} · ${diagnostic ?? outcome.reason}`);
 			};
 			try {
-				if (app.item.disabled === true) throw Error("Application disabled");
+				if (app.item.disabled === true || app.item.disable === true) throw Error("Application disabled");
 				const cfg = await spec(configPath(ns, app.kind, app.name), app.item);
 				if (
 					app.kind === "virtual_hosts" &&
@@ -465,8 +670,9 @@ export async function prepareApplicationAssessment(
 				)
 					return;
 				if (signatures.length && catalogVersion && app.kind !== "virtual_hosts")
-					await readDeployment(ns, app, catalogVersion, get, verifiedSites, evidence);
-				const stageResults = signatures.length ? await readStaging(ns, app, get) : [];
+					deploymentVerified = await readDeployment(ns, app, catalogVersion, get, verifiedSites, evidence);
+				let staging: ReturnType<typeof readStaging> | undefined;
+				if (signatures.length && read.legacyWafEvidence) staging = readStaging(ns, app, get, true);
 				let serviceRules: Promise<unknown[]> | undefined;
 				const evaluate = async (
 					route: string,
@@ -474,8 +680,14 @@ export async function prepareApplicationAssessment(
 					exclusions: JsonObject,
 					policyNs = ns,
 					exclusionNs = ns,
+					match?: string,
 				) => {
-					const posture: RoutePosture = { route, signatures: [] };
+					const posture: RoutePosture = { route, ...(match && { match }), signatures: [] };
+					const unknownOrDisabled = (status: string, reason: string) => {
+						for (const signature of signatures)
+							posture.signatures.push({ signature, action: UNKNOWN, status, reason });
+						record(route, { status, reason });
+					};
 					routes.push(posture);
 					try {
 						const firewall = object(scope.waf_type);
@@ -485,14 +697,19 @@ export async function prepareApplicationAssessment(
 							...(Array.isArray(nested) ? nested : nested ? [nested] : []),
 						];
 						const disabled = scope.disable_waf || firewall.disable_waf;
-						if (refs.length > 1 || (refs.length && disabled) || (firewall.app_firewall && !refs.length)) {
+						if (
+							refs.length > 1 ||
+							(refs.length && disabled) ||
+							(firewall.app_firewall && !refs.length) ||
+							(scope.waf_type && !disabled && !refs.length)
+						) {
 							posture.attachment = "Conflicting or incomplete WAF attachment";
-							record(route, { status: UNKNOWN, reason: posture.attachment });
+							unknownOrDisabled(UNKNOWN, posture.attachment);
 							return;
 						}
 						if (disabled || !refs.length) {
 							posture.attachment = disabled ? "WAF disabled" : UNATTACHED;
-							record(route, { status: disabled ? OFF : UNATTACHED, reason: posture.attachment });
+							unknownOrDisabled(disabled ? OFF : UNATTACHED, posture.attachment);
 							return;
 						}
 						const path = refPath(refs[0], "app_firewalls", policyNs);
@@ -506,7 +723,7 @@ export async function prepareApplicationAssessment(
 						let exclusionError: string | undefined;
 						try {
 							rules = await exclusionRules(exclusions, exclusionNs, spec, evidence);
-							serviceRules ??= serviceExclusions(cfg, ns, get, spec);
+							serviceRules ??= serviceExclusions(cfg, ns, get, spec, read.legacyWafEvidence);
 							rules.push(...(await serviceRules));
 							posture.exclusions = rules.length ? `${rules.length} configured rule(s)` : "None found";
 						} catch (err) {
@@ -525,36 +742,48 @@ export async function prepareApplicationAssessment(
 							const key = `${where} · ${signature.id}`;
 							const action = configuredAction(settings, signature);
 							let result = signatureAction(settings, signature, action);
-							if (result.status === BLOCK || result.status === MONITOR)
+							if (result.status === BLOCK || result.status === MONITOR) {
+								const exclusion = ruleEffect(rules, signature, assessmentTime, request);
 								result =
-									ruleEffect(rules, signature, assessmentTime) ??
-									(exclusionError ? { status: UNKNOWN, reason: "exclusion evidence unavailable" } : result);
-							if (result.status === BLOCK) {
-								const staged = stageResults.filter(r => r.ids.has(signature.id));
-								if (staged.length)
-									result = {
-										status: staged.length === stageResults.length ? MONITOR : MIXED,
-										reason: `staged on ${staged.map(r => r.host).join(", ")}`,
-									};
-								else if (!settings.stagingDisabled && (!stageResults.length || stageResults.some(r => r.error)))
-									result = { status: UNKNOWN, reason: "staging evidence unavailable" };
-								if (result.status === BLOCK && settings.suppression !== "Disabled")
-									result = {
-										status: UNKNOWN,
-										reason: "blocking selected; automatic tuning or suppression exceptions unverified",
-									};
+									exclusionError && exclusion?.status !== OFF
+										? { status: UNKNOWN, reason: "exclusion evidence unavailable" }
+										: (exclusion ?? result);
 							}
-							posture.signatures.push({ ...result, signature, action });
+							if (result.status === BLOCK && !settings.stagingDisabled) {
+								staging ??= readStaging(ns, app, get, read.legacyWafEvidence);
+								result =
+									stagingAssessment(
+										signature.id,
+										await staging,
+										app.kind === "virtual_hosts" || !incomplete.has("virtual_hosts"),
+									) ?? result;
+							}
+							if (result.status === BLOCK && settings.suppression !== "Disabled")
+								result = {
+									status: UNKNOWN,
+									reason: "blocking selected; automatic tuning or suppression exceptions unverified",
+								};
+							const deploymentGap =
+								result.status === BLOCK && !deploymentVerified
+									? "Serving-site signature deployment unverified"
+									: undefined;
+							posture.signatures.push({
+								...result,
+								signature,
+								action,
+								effectiveStatus: deploymentGap ? UNKNOWN : result.status,
+								...(deploymentGap && { deploymentGap }),
+							});
 							record(key, result);
 						}
 					} catch (err) {
 						posture.attachment = "WAF policy evidence unavailable";
-						record(route, { status: UNKNOWN, reason: posture.attachment }, failure(err));
+						unknownOrDisabled(UNKNOWN, posture.attachment);
+						evidence.push(`${route} · policy read failed: ${failure(err)}`);
 					}
 				};
-				await evaluate("Default", cfg, cfg);
-				for (const r of stageResults) if (r.error) evidence.push(`${r.host} · staging read failed: ${r.error}`);
-				const routeScope = async (label: string, options: JsonObject, ownerNs = ns) => {
+				if (!request) await evaluate("Default", cfg, cfg);
+				const routeScope = async (label: string, options: JsonObject, ownerNs = ns, match?: string) => {
 					const own = Boolean(
 						options.app_firewall ||
 							options.disable_waf ||
@@ -568,9 +797,41 @@ export async function prepareApplicationAssessment(
 						ownExclusions ? options : cfg,
 						own ? ownerNs : ns,
 						ownExclusions ? ownerNs : ns,
+						match,
 					);
 				};
+				let matched = false;
+				let indeterminate = false;
+				const evaluateRoute = async (label: string, matchers: JsonObject, options: JsonObject, ownerNs = ns) => {
+					const path = object(matchers.path);
+					const match =
+						typeof path.path === "string"
+							? path.path
+							: typeof path.prefix === "string"
+								? `Prefix ${path.prefix}`
+								: undefined;
+					if (request) {
+						const outcome = routeMatch(matchers, request);
+						if (outcome === "no") return;
+						if (outcome === "unknown") {
+							indeterminate = true;
+							record(label, {
+								status: UNKNOWN,
+								reason: "Route match unverified. Supply the request path, host, and HTTP method.",
+							});
+							return;
+						}
+						if (indeterminate) return;
+						matched = true;
+					}
+					await routeScope(label, options, ownerNs, match);
+				};
+				if (cfg.routes != null && !Array.isArray(cfg.routes)) {
+					indeterminate = true;
+					record("Routes", { status: UNKNOWN, reason: "Malformed route configuration" });
+				}
 				for (const [i, value] of array(cfg.routes).entries()) {
+					if (matched) break;
 					const route = object(value),
 						label = `Route ${i + 1}`;
 					if (route.route_state_disabled) continue;
@@ -580,22 +841,44 @@ export async function prepareApplicationAssessment(
 							const routeSpec = await spec(refPath(ref, "routes", ns), object(ref));
 							if (!Array.isArray(routeSpec.routes) || !routeSpec.routes.length)
 								throw Error("Missing route rules");
-							for (const [j, rule] of routeSpec.routes.entries())
-								await routeScope(`${label}.${j + 1}`, object(rule), String(object(ref).namespace || ns));
+							for (const [j, rule] of routeSpec.routes.entries()) {
+								if (matched) break;
+								const item = object(rule);
+								if (request) {
+									// Referenced routes use richer match conditions than an inline simple route.
+									indeterminate = true;
+									record(`${label}.${j + 1}`, {
+										status: UNKNOWN,
+										reason: "Request matching for the referenced route is unverified.",
+									});
+								} else await routeScope(`${label}.${j + 1}`, item, String(object(ref).namespace || ns));
+							}
 						} catch (err) {
+							indeterminate = true;
 							record(label, { status: UNKNOWN, reason: "Route configuration unavailable" }, failure(err));
 						}
-					} else if (route.simple_route)
-						await routeScope(label, object(object(route.simple_route).advanced_options));
-					else if (route.redirect_route || route.direct_response_route) await routeScope(label, {});
-					else record(label, { status: UNKNOWN, reason: "unrecognized route" });
+					} else if (route.simple_route) {
+						const simple = object(route.simple_route);
+						await evaluateRoute(label, simple, object(simple.advanced_options));
+					} else if (route.redirect_route || route.direct_response_route) {
+						await evaluateRoute(label, object(route.redirect_route ?? route.direct_response_route), {});
+					} else {
+						indeterminate = true;
+						record(label, { status: UNKNOWN, reason: "unrecognized route" });
+					}
 				}
+				if (request && !matched && !indeterminate) await evaluate("Default", cfg, cfg);
+				for (const entry of (await staging) ?? [])
+					if (entry.error) evidence.push(`${entry.host} · staging read failed: ${entry.error}`);
 			} catch (err) {
 				record(
 					app.name,
 					{
 						status: UNKNOWN,
-						reason: app.item.disabled === true ? "Application disabled" : "Application configuration unavailable",
+						reason:
+							app.item.disabled === true || app.item.disable === true
+								? "Application disabled"
+								: "Application configuration unavailable",
 					},
 					failure(err),
 				);
@@ -607,6 +890,7 @@ export async function prepareApplicationAssessment(
 				evidence,
 				policyReasons: [...reasons],
 				verifiedSites,
+				...(deploymentVerified && { reportedSitesVerified: true }),
 				routes,
 			};
 		};
@@ -630,6 +914,8 @@ export async function assessApplications(
 	scope?: CoverageScope,
 	application?: string,
 	assessmentTime?: number,
+	request?: WafRequestScope,
+	requireUnique?: boolean,
 ) {
 	const assess = await prepareApplicationAssessment(
 		ns,
@@ -639,6 +925,8 @@ export async function assessApplications(
 		scope,
 		application,
 		assessmentTime,
+		request,
+		requireUnique,
 	);
 	return assess(signatures);
 }

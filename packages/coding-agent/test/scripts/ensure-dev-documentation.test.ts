@@ -5,6 +5,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import {
+	documentationIndexCacheKey,
+	stageDocumentationIndexes,
+	verifyDocumentationIndexes,
+} from "../../../../scripts/ci-documentation-index";
+import {
 	type DocumentationAssetPin,
 	ensureDocumentationAsset,
 	prepareDevelopmentDocumentation,
@@ -118,8 +123,12 @@ test("a generator producing wrong bytes cannot admit startup", async () => {
 	});
 });
 
-for (const reset of [false, true]) {
-	test(`source entrypoint prepares both corpora and resolves imports after compiled reset=${reset}`, async () => {
+for (const { reset, runnerOwned } of [
+	{ reset: false, runnerOwned: false },
+	{ reset: true, runnerOwned: false },
+	{ reset: false, runnerOwned: true },
+]) {
+	test(`source entrypoint prepares both corpora and resolves imports after compiled reset=${reset}, runner cache=${runnerOwned}`, async () => {
 		await fixture(async (root, pin, gzip) => {
 			const internal = path.join(root, "packages/coding-agent/src/internal-urls");
 			const generated = path.join(internal, ".documentation-generated");
@@ -133,6 +142,12 @@ for (const reset of [false, true]) {
 				mkdir(cache),
 			]);
 			await writeFile(path.join(cache, `${pin.gzipSha256}.gz`), gzip);
+			const obsolete = `${"a".repeat(64)}.gz`;
+			if (runnerOwned) {
+				await writeFile(path.join(cache, obsolete), gzip);
+				await writeFile(path.join(cache, `${obsolete}.retention.json`), "{}");
+				await writeFile(path.join(cache, "unrelated"), "preserve");
+			}
 			const generalLoader = `import indexGzipPath from "./.documentation-generated/documentation-index.sqlite.gz" with { type: "file" };\nexport const EMBEDDED_DOCUMENTATION_ASSETS = {\nindexGzipSha256: "${pin.gzipSha256}",\nindexGzipSizeBytes: ${pin.gzipSizeBytes},\nindexGzipPath,\n};\n`;
 			const terraformLoader =
 				'import indexGzipPath from "./.documentation-generated/terraform/terraform-documentation.sqlite.gz" with { type: "file" };\nexport const EMBEDDED_TERRAFORM_DOCUMENTATION = { indexGzipPath };\n';
@@ -185,7 +200,7 @@ for (const reset of [false, true]) {
 			const beforePath = process.env.PATH;
 			process.env.PATH = `${path.dirname(process.execPath)}:${beforePath ?? ""}`;
 			try {
-				await prepareDevelopmentDocumentation(root, cache);
+				await prepareDevelopmentDocumentation(root, cache, { runnerOwned });
 			} finally {
 				if (beforePath === undefined) delete process.env.PATH;
 				else process.env.PATH = beforePath;
@@ -206,6 +221,32 @@ for (const reset of [false, true]) {
 			expect({ code, error }).toEqual({ code: 0, error: "" });
 			expect(await readFile(path.join(generated, "documentation-index.sqlite.gz"))).toEqual(gzip);
 			expect(await readFile(path.join(generated, "terraform/terraform-documentation.sqlite.gz"))).toEqual(gzip);
+			if (!reset && !runnerOwned) {
+				const staging = path.join(root, "actions-cache");
+				expect(await documentationIndexCacheKey(root)).toBe(
+					"xcsh-documentation-index-v1-" + pin.gzipSha256 + "-" + pin.gzipSha256,
+				);
+				await expect(verifyDocumentationIndexes(root, staging)).rejects.toThrow();
+				await stageDocumentationIndexes(root, staging);
+				await verifyDocumentationIndexes(root, staging);
+				const terraform = path.join(staging, "terraform-documentation.sqlite.gz");
+				const corrupt = Buffer.from(gzip);
+				corrupt[0] ^= 1;
+				await writeFile(terraform, corrupt);
+				await expect(verifyDocumentationIndexes(root, staging)).rejects.toThrow("compressed digest mismatch");
+				await rm(staging, { recursive: true });
+				await stageDocumentationIndexes(root, staging);
+			}
+			if (runnerOwned) {
+				const canonical = await lstat(path.join(cache, `${pin.gzipSha256}.gz`));
+				expect((await lstat(path.join(generated, "documentation-index.sqlite.gz"))).ino).toBe(canonical.ino);
+				expect((await lstat(path.join(generated, "terraform/terraform-documentation.sqlite.gz"))).ino).toBe(
+					canonical.ino,
+				);
+				expect(await Bun.file(path.join(cache, obsolete)).exists()).toBe(false);
+				expect(await Bun.file(path.join(cache, `${obsolete}.retention.json`)).exists()).toBe(false);
+				expect(await Bun.file(path.join(cache, "unrelated")).text()).toBe("preserve");
+			}
 		});
 	});
 }

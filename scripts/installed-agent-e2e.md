@@ -42,7 +42,7 @@ Use `--startup-matrix` with the deterministic backend to exercise the interactiv
 startup banner at 36, 76, and 120 columns. The matrix opens `/login`, reviews a
 synthetic provider and model, applies a wizard profile, and relaunches the same
 profile. It also checks resume, quiet startup, environment credential diagnostics,
-and automatic versus explicit profile tables. Use `--startup-case` and `--columns`
+the optional F5 XC shortcut, and explicit profile summaries. Use `--startup-case` and `--columns`
 to select a diagnostic subset. Startup receipts include synthetic viewports and
 the exact executable fingerprint. Raw streams and fixtures remain private.
 
@@ -136,3 +136,62 @@ model and lets the installed CLI validate it against the current gateway.
 A model run exercises the controlled-service cases. Record read-only live-tenant
 checks separately. The quota runner removes temporary profiles, transcripts, and TLS
 fixtures and retains sanitized case receipts.
+
+## Conversation acceptance
+
+Run the conversation matrix against an exact executable on a supported host.
+The cases cover discovery, XC inspection and configuration, session controls,
+coding, shell, plugins, and clarification through execution. The health-check
+case exercises embedded catalog and schema reads, a scoped create, returned
+settings, a delete, and an independent absence check. The origin pool case
+also guards against interpreting an origin's port as a quota count.
+
+```bash
+python3 scripts/installed_agent_e2e.py \
+  --executable "$TASK_PREFIX/bin/xcsh" \
+  --output "$EVIDENCE_ROOT/conversations" \
+  --backend deterministic --artifact-origin local-build --conversation-matrix
+```
+
+Repeat `--conversation-case` to select individual cases.
+`--conversation-representatives` selects one per family. Add
+`--conversation-case origin-pool-update` to include the other fixed regression
+in that run. A selected run reports its cases without claiming a full matrix.
+The compiled Linux release job runs the complete deterministic suite before
+uploading binaries. Homebrew release CI runs it in both the fresh-install and
+upgrade phases through `--with-conversations`.
+
+Scripted transport drives the installed model and tool interfaces. It reads the
+tool responses to report withheld fixture values. The controller independently
+checks the journal, tool arguments and outcomes, request order and credentials,
+workspace changes, and mutation cards. Its separate teardown request confirms
+absence once each mutable case has finished. A case that deliberately leaves
+an object present must demonstrate the mismatch before fixture recovery.
+
+For model interpretation, run the complete conversation matrix with
+`--backend live --credential-store "$HOME/.xcsh/agent/agent.db"` on Ubuntu.
+On the managed Mac, use Herdr with the exact verified executable and pass
+`--backend litellm --conversation-model gpt-6.1-sol` or
+`--conversation-model claude-haiku-5-5`. The runner reuses a matching agent audit receipt or audits the selected model
+in a temporary profile. The LiteLLM route reads the same
+environment variables as the quota runner. The model runs use progressive tool
+discovery and connect to loopback services for all fixture traffic.
+
+Review `receipts/conversation-summary.json` and the individual case receipts for
+the executable fingerprint, model, completed turns, and teardown. Retain
+deterministic terminal evidence privately for replay. Model runs dispose of
+profiles and raw captures after checking for credential persistence.
+
+Replay the representatives and fixed regressions on the verified signed
+prototype and again after installing the official Homebrew release. For the
+separate live XC replay, use an approved test namespace, record the returned
+settings, and independently verify the named object is absent after cleanup.
+Keep model, host, artifact, and installation-phase results with the case
+receipts.
+
+The v26.18.1 hosted ARM and Intel Homebrew fresh-install jobs failed the
+`guided`, `guided-manual`, `cancelled`, and `no-context` cases before reaching
+upgrade. Both reported the failures in the legacy matrix. Keep that baseline
+when comparing the legacy and conversation receipts for later releases.
+[ARM job](https://github.com/f5-sales-demo/xcsh/actions/runs/50347926182/job/155382941608)
+and [Intel job](https://github.com/f5-sales-demo/xcsh/actions/runs/50347926182/job/155382941492).

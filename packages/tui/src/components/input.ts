@@ -56,6 +56,14 @@ export class Input implements Component, Focusable {
 		this.#cursor = Math.min(this.#cursor, value.length);
 	}
 
+	getCursorPosition(): number {
+		return this.#cursor;
+	}
+
+	setCursorPosition(position: number): void {
+		this.#cursor = Math.max(0, Math.min(position, this.#value.length));
+	}
+
 	/** Position the cursor after a programmatically supplied value. */
 	setCursorToEnd(): void {
 		this.#cursor = this.#value.length;
@@ -72,7 +80,7 @@ export class Input implements Component, Focusable {
 
 	/** The string to render: the real value, or one MASK_CHAR per grapheme when masked. */
 	#displayValue(): string {
-		if (!this.#masked) return this.#value.replace(/[\p{Cc}]/gu, "");
+		if (!this.#masked) return this.#value.replace(/[\p{Cc}\p{Bidi_Control}]/gu, "");
 		let count = 0;
 		for (const _seg of segmenter.segment(this.#value)) count++;
 		return MASK_CHAR.repeat(count);
@@ -80,7 +88,7 @@ export class Input implements Component, Focusable {
 
 	/** Cursor offset within #displayValue(): grapheme count before the real cursor when masked. */
 	#displayCursor(): number {
-		if (!this.#masked) return this.#value.slice(0, this.#cursor).replace(/[\p{Cc}]/gu, "").length;
+		if (!this.#masked) return this.#value.slice(0, this.#cursor).replace(/[\p{Cc}\p{Bidi_Control}]/gu, "").length;
 		let count = 0;
 		for (const _seg of segmenter.segment(this.#value.slice(0, this.#cursor))) count++;
 		return count;

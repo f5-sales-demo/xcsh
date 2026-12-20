@@ -3,7 +3,8 @@ import { type Component, renderTable, Text, truncateToWidth } from "@f5-sales-de
 import { isContextId } from "@f5-sales-demo/pi-utils";
 import type { RenderResultOptions } from "../extensibility/custom-tools/types";
 import { getSymbolTheme, type Theme, type ThemeColor } from "../modes/theme/theme";
-import { xcshPathname, xcshTelemetryKind } from "../services/xcsh-api-paths";
+import { xcshPathname, xcshQueryKind } from "../services/xcsh-api-paths";
+import { auditContinuationLines } from "../services/xcsh-audit-cursors";
 import {
 	formatXcshRequestScope,
 	xcshDisplayPath,
@@ -20,7 +21,7 @@ import {
 	configPreview,
 	displayApiText,
 	parseApiJson,
-	summarizeXcshTelemetry,
+	summarizeXcshQuery,
 } from "./xcsh-api-presentation";
 
 const TOOL_TITLE = "XC-API";
@@ -191,7 +192,8 @@ export const xcshApiToolRenderer = {
 		const details = result.details;
 		const method = details?.method ?? args?.method ?? "???";
 		const status = details?.status ?? 0;
-		const isError = result.isError === true || status >= 400;
+		const skipped = details?.writeAttempted === false;
+		const isError = result.isError === true || (!skipped && status >= 400);
 		const text = result.content.find(entry => entry.type === "text")?.text ?? "";
 		const expanded = options.expanded;
 		if (isError && !details)
@@ -207,10 +209,10 @@ export const xcshApiToolRenderer = {
 			}
 		}
 		const path = xcshPathname(resolvedPath ?? args?.path ?? "…");
-		const telemetry = xcshTelemetryKind(method, path);
+		const query = xcshQueryKind(method, path);
 		const namespace = xcshPathNamespace(path);
 		let scope = details?.scope;
-		if (!details?.batchSize && (telemetry || !scope)) {
+		if (!details?.batchSize && (query || !scope)) {
 			if (namespace) scope = { ...scope, namespaces: [namespace], tenantWide: false };
 			else if (xcshPathIsTenantWide(path)) scope = { ...scope, namespaces: [], tenantWide: true };
 		}
@@ -226,6 +228,135 @@ export const xcshApiToolRenderer = {
 		const scopeLines = [scope ? formatXcshRequestScope(scope) : undefined, context]
 			.filter((line): line is string => line !== undefined)
 			.map(line => displayApiText(line, 400));
+
+		if (details?.traffic) {
+			const { traffic } = details;
+			const limit = expanded ? 100 : 12;
+			const coverage = traffic.sources.every(source => source.coverage === "complete") ? "success" : "warning";
+			const sections: Section[] = [
+				{ lines: [...scopeLines, `HTTP load balancer ${displayApiText(traffic.loadBalancer)}`] },
+			];
+			for (const source of traffic.sources) {
+				const lines = [
+					`${source.window.start} to ${source.window.end}`,
+					`Coverage: ${source.coverage} · Matching: ${source.matching ?? "unavailable"}`,
+					...source.buckets.slice(0, limit).map(row => `${displayApiText(row.key)}: ${row.count}`),
+				];
+				if (source.buckets.length > limit) lines.push(`… ${source.buckets.length - limit} more buckets`);
+				if (source.coverage === "complete" && !source.buckets.length) lines.push("No buckets returned.");
+				if (source.coverage === "unavailable")
+					lines.push(source.status ? `HTTP ${source.status}` : "No HTTP response");
+				if (expanded) {
+					lines.push(`POST ${source.path}`, traffic.filter);
+					if (source.requestId) lines.push(`Request ID: ${source.requestId}`);
+				}
+				sections.push({ label: source.label, lines });
+			}
+			const header = renderStatusLine(
+				{ title: TOOL_TITLE, titleColor: "contentAccent", description: "LB traffic" },
+				theme,
+			);
+			return resultComponent(header, sections, coverage, theme);
+		}
+
+		if (details?.trace) {
+			const { trace } = details;
+			const sections: Section[] = [
+				{
+					lines: [...scopeLines, `Request ${trace.requestId}`, `${trace.startTime} to ${trace.endTime}`],
+				},
+			];
+			for (const source of trace.sources) {
+				const lines = [`Coverage: ${source.coverage} · Exact records: ${source.records.length}`];
+				for (const record of source.records) {
+					lines.push(
+						[
+							record.time,
+							record.httpStatus ? `HTTP ${record.httpStatus}` : undefined,
+							record.action ? `Action: ${record.action}` : undefined,
+							record.eventType,
+						]
+							.filter(Boolean)
+							.join(" · ") || "Disposition unavailable",
+					);
+				}
+				if (!source.records.length && source.coverage === "complete") lines.push("No exact match.");
+				if (source.coverage === "unavailable")
+					lines.push(source.httpStatus ? `HTTP ${source.httpStatus}` : "No HTTP response");
+				if (expanded) {
+					lines.push(`POST ${source.path}`);
+					if (source.readId) lines.push(`Read ID: ${source.readId}`);
+				}
+				sections.push({ label: source.label, lines });
+			}
+			if (trace.configuration.length || trace.configurationNote) {
+				const lines = trace.configuration.flatMap(ref => [
+					`${ref.kind} ${ref.namespace}/${ref.name} · ${ref.verified ? "verified" : "unavailable"}`,
+					`Retrieved ${ref.retrievedAt}`,
+					...(expanded && ref.readId ? [`GET ${ref.path}`, `Read ID: ${ref.readId}`] : []),
+				]);
+				if (trace.configurationNote) lines.push(trace.configurationNote);
+				sections.push({ label: "Current configuration", lines });
+			}
+			const header = renderStatusLine(
+				{ title: TOOL_TITLE, titleColor: "contentAccent", description: "Request trace" },
+				theme,
+			);
+			const incomplete =
+				trace.sources.some(source => source.coverage !== "complete") ||
+				trace.configuration.some(ref => !ref.verified) ||
+				!!trace.configurationNote;
+			return resultComponent(header, sections, incomplete ? "warning" : "success", theme);
+		}
+
+		if (details?.audit) {
+			const { audit } = details;
+			const lines = [
+				...scopeLines,
+				`${audit.kind} ${audit.name}`,
+				`${audit.startTime} to ${audit.endTime}`,
+				`Scan: ${audit.scanned}/${audit.matching ?? "unknown"} namespace records · ${audit.coverage}`,
+				`Returned object changes: ${audit.changes.length}`,
+			];
+			if (audit.problems?.length) {
+				lines.push(
+					`Coverage gaps: ${audit.problems.join(", ")}`,
+					`Page matching totals: ${audit.pages.map(page => page.matching ?? "unavailable").join(" / ")}`,
+				);
+			}
+			const limit = expanded ? 25 : 6;
+			const sections: Section[] = [{ lines }];
+			for (const change of audit.changes.slice(0, limit)) {
+				sections.push({
+					label: [change.time ?? "Time unavailable", change.operation, change.actor ?? "Actor unavailable"].join(
+						" · ",
+					),
+					lines: [
+						...(change.status ? [`Recorded status: ${change.status}`] : []),
+						`Field diff: ${change.diff}`,
+						...change.fields.map(
+							field =>
+								`${field.field}: ${field.before ?? "Before unavailable"} → ${field.after ?? "After unavailable"}`,
+						),
+					],
+				});
+			}
+			if (audit.changes.length > limit) sections.push({ lines: [`… ${audit.changes.length - limit} more changes`] });
+			if (expanded) {
+				sections.push({
+					label: "Audit reads",
+					lines: audit.pages.map(
+						page =>
+							`POST ${page.path} · ${page.status || "No HTTP response"}${page.requestId ? ` · ${page.requestId}` : ""}`,
+					),
+				});
+			}
+			const header = renderStatusLine(
+				{ title: TOOL_TITLE, titleColor: "contentAccent", description: "Configuration changes" },
+				theme,
+			);
+			return resultComponent(header, sections, audit.coverage === "complete" ? "success" : "warning", theme);
+		}
 
 		if (details?.batchSize) {
 			const succeeded = details.batchSuccessCount ?? 0;
@@ -254,7 +385,15 @@ export const xcshApiToolRenderer = {
 		const statusText = [status || (isError ? "failed" : "pending"), details?.errorCodeLabel]
 			.filter(Boolean)
 			.join(" ");
-		const statusColor = isError ? "error" : status >= 300 ? "warning" : status ? "success" : "dim";
+		const statusColor = isError
+			? "error"
+			: skipped
+				? "success"
+				: status >= 300
+					? "warning"
+					: status
+						? "success"
+						: "dim";
 		const shortPath = namespace
 			? path.slice(path.indexOf(`/namespaces/${namespace}`) + `/namespaces/${namespace}/`.length) || path
 			: path;
@@ -273,8 +412,8 @@ export const xcshApiToolRenderer = {
 		};
 		const { value, raw, guidance } = resultContent(text);
 		const payload = details?.resolvedPayload ? parseApiJson(details.resolvedPayload) : args?.payload;
-		const request = expanded || telemetry ? apiRequestEvidence(details?.url ?? args?.path, payload) : [];
-		if (telemetry && !expanded) {
+		const request = expanded || query ? apiRequestEvidence(details?.url ?? args?.path, payload) : [];
+		if (query && !expanded) {
 			const filter = request.find(line => line.startsWith("filter: "));
 			if (filter) addSection("Filter", [filter.slice("filter: ".length)]);
 		}
@@ -287,8 +426,17 @@ export const xcshApiToolRenderer = {
 		const statusLine = (label: string, icon: "status.success" | "status.error" = "status.success") =>
 			`${theme.styledSymbol(icon, icon === "status.success" ? "chromeAccent" : "error")} ${label}`;
 
+		const preflight = details?.mutationPreflight;
+		if (expanded && preflight) {
+			addSection("Before write", [
+				`${preflight.status === undefined ? "No HTTP response" : `HTTP ${preflight.status}`} · ${preflight.outcome}`,
+				...(preflight.reason ? [displayApiText(preflight.reason, 420)] : []),
+			]);
+		}
 		const readback = details?.mutationReadback;
-		if (readback) {
+		if (skipped && !isError) {
+			addSection("Result", [statusLine("Already absent · no delete sent")]);
+		} else if (readback) {
 			const verified = readback.outcome === "verified";
 			const outcome = verified
 				? `${details.mutationVerb} · ${method === "DELETE" ? "absence" : "configuration"} verified`
@@ -324,8 +472,16 @@ export const xcshApiToolRenderer = {
 			const action = guidance?.replace(/^\[[A-Z_]+\]\s*/, "");
 			if (action && action !== cause) lines.push(`Try: ${displayApiText(action, 420)}`);
 			addSection("Result", lines);
-		} else if (telemetry) {
-			for (const section of summarizeXcshTelemetry(telemetry, fields ?? {}, expanded)) {
+		} else if (query) {
+			if (details?.auditContinuation)
+				addSection(
+					"Audit continuation",
+					auditContinuationLines(details.auditContinuation).map(line => displayApiText(line, 400)),
+				);
+			const querySections = details?.queryCoverage
+				? [{ label: "Coverage", lines: details.queryCoverage }]
+				: summarizeXcshQuery(query, fields ?? {}, expanded);
+			for (const section of querySections) {
 				addSection(section.label, section.lines, MAX_RESPONSE_LINES);
 			}
 			if (status >= 200 && status < 300) addSection("Result", [statusLine("Query completed")]);
@@ -425,8 +581,15 @@ export const xcshApiToolRenderer = {
 			}
 		}
 
-		if (expanded) addSection("Effective request", [`${method} ${path}`, ...request]);
-		const state = options.isPartial ? "pending" : isError ? "error" : status >= 300 ? "warning" : "success";
+		if (expanded)
+			addSection(skipped ? "Requested operation" : "Effective request", [`${method} ${path}`, ...request]);
+		const state = options.isPartial
+			? "pending"
+			: isError
+				? "error"
+				: status >= 300 || details?.auditContinuation?.note
+					? "warning"
+					: "success";
 		return resultComponent(header, sections, state, theme, collection);
 	},
 	mergeCallAndResult: true,

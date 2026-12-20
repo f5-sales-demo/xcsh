@@ -187,7 +187,16 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 			delegatedAccess: true,
 		});
 		const target = { name: saved.name } as const;
+		const configReads: string[] = [];
 		globalThis.fetch = (async input => {
+			const url = new URL(String(input));
+			if (url.pathname.endsWith("/namespaces/default/http_loadbalancers/default")) {
+				configReads.push(url.pathname);
+				return Response.json({
+					metadata: { name: "default", namespace: "default" },
+					spec: { https_auto_cert: { no_mtls: {}, port: 443 }, domains: ["app.example.test"] },
+				});
+			}
 			const route = String(input).includes(first.routeName) ? first : second;
 			return Response.json({ items: [{ tenant: route.tenantId, name: "default" }] });
 		}) as typeof fetch;
@@ -237,16 +246,38 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 				model,
 				authStorage: auth,
 				modelRegistry: new ModelRegistry(auth),
-				toolNames: ["read", "write", "xcsh_api", "bash", "xcsh_context", "python"],
+				toolNames: ["read", "write", "xcsh_api", "tls_audit", "bash", "xcsh_context", "python"],
 			}));
 			const prompt = agent.state.systemPrompt;
 			expect(prompt).toContain("tenant-a-instruction marker");
 			expect(prompt).not.toContain("tenant-b-instruction marker");
 			expect(prompt).not.toContain("parent instruction marker");
 			for (const name of ["bash", "xcsh_context", "python"]) expect(agent.getToolByName(name)).toBeUndefined();
+			const tlsAudit = agent.getToolByName("tls_audit")!;
+			expect(tlsAudit).toBeDefined();
 			const read = agent.getToolByName("read")!;
 			expect(JSON.stringify((await read.execute("allowed", { path: "inside.txt" })).content)).toContain(
 				"tenant-a-file marker",
+			);
+			for (const [uri, expected] of [
+				["xcsh://api-catalog/", "API Catalog"],
+				["xcsh://api-spec/", "API"],
+			]) {
+				expect(JSON.stringify((await read.execute("embedded", { path: uri })).content)).toContain(expected);
+			}
+			for (const uri of [
+				"xcsh://api-catalog/namespace-inventory?ns=default",
+				"xcsh://api-catalog/namespace-inventory/",
+				"xcsh://api-catalog@user/",
+				"xcsh://user",
+				"memory://root/memory_summary.md",
+				"https://operator.example.test/api/web/namespaces",
+			]) {
+				await expect(read.execute("denied", { path: uri })).rejects.toThrow("active tenant workspace");
+			}
+			const write = agent.getToolByName("write")!;
+			await expect(write.execute("denied", { path: "xcsh://api-spec/", content: "synthetic" })).rejects.toThrow(
+				"active tenant workspace",
 			);
 			for (const forbidden of [path.join(project, "AGENTS.md"), path.join(b.cwd, "outside.txt"), "link.txt"]) {
 				await expect(read.execute("denied", { path: forbidden })).rejects.toThrow(
@@ -288,6 +319,20 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 				expect(requests[0]).toContain(marker);
 			}
 			expect(requests[0]).not.toMatch(/tenant-b-(instruction|journal|memory|file)|parent instruction marker/);
+			await agent.prompt("Show aggregate PQC usage from TLS group telemetry.");
+			expect(requests).toHaveLength(1);
+			expect(JSON.stringify(agent.getLastAssistantMessage()?.content)).toContain(
+				"Visitor PQC usage remains unqualified",
+			);
+			await agent.prompt("Is the load balancer `default` PQC compliant? Do not probe anything.");
+			expect(configReads).toHaveLength(1);
+			expect(requests).toHaveLength(1);
+			const answer = agent.getLastAssistantMessage()?.content;
+			expect(answer?.[0]).toMatchObject({
+				type: "text",
+				text: expect.stringContaining("TLS 1.2 through TLS 1.3"),
+			});
+			expect(JSON.stringify(answer)).toContain("Live TLS and HTTPS remain unverified");
 
 			const next = await prepareTenantSession({ service: svc, target, scope: second, project, agentDir });
 			expect(next.sessionManager.getContextBinding()).toEqual(b.binding);
@@ -308,6 +353,9 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 				await next.sessionManager.close();
 			}
 			await expect(read.execute("stale", { path: "inside.txt" })).rejects.toThrow(
+				"does not own this tenant session",
+			);
+			await expect(tlsAudit.execute("stale", { clientTelemetry: true })).rejects.toThrow(
 				"does not own this tenant session",
 			);
 			await expect(agent.prompt("Check the old tenant")).rejects.toThrow("does not own this tenant session");

@@ -93,6 +93,7 @@ import {
 	ArtifactProtocolHandler,
 	InternalDocsProtocolHandler,
 	InternalUrlRouter,
+	isEmbeddedApiDocumentation,
 	JobsProtocolHandler,
 	LocalProtocolHandler,
 	MemoryProtocolHandler,
@@ -119,6 +120,8 @@ import {
 import { createContextEnv } from "./services/context-env";
 import { sameTenantSessionBinding } from "./services/tenant-session-binding";
 import { loadTenantInstructions, resolveTenantWorkspacePath } from "./services/tenant-workspace";
+import type { TlsAuditReport } from "./services/tls-audit";
+import { renderPreparedTlsAuditAnswer } from "./services/tls-audit-summary";
 import { buildActiveModelSnapshot, type ModelResolutionSource } from "./session/active-model";
 import { AgentSession } from "./session/agent-session";
 import { AuthStorage } from "./session/auth-storage";
@@ -642,6 +645,8 @@ function createCustomToolsExtension(tools: CustomTool[]): ExtensionFactory {
  * });
  * ```
  */
+const tenantWorkspaceNetworkTools = ["xcsh_api", "xcsh_tenant_quotas", "tls_audit"];
+
 export async function createAgentSession(options: CreateAgentSessionOptions = {}): Promise<CreateAgentSessionResult> {
 	const workspace = options.sessionManager?.tenantWorkspace;
 	const assertWorkspaceContext = workspace
@@ -655,7 +660,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		: undefined;
 	if (workspace) {
 		await assertWorkspaceContext!();
-		const allowed = ["read", "write", "xcsh_api", "xcsh_tenant_quotas"];
+		const allowed = ["read", "write", ...tenantWorkspaceNetworkTools];
 		options = {
 			...options,
 			cwd: workspace.cwd,
@@ -1582,9 +1587,11 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			if (workspace) {
 				const execute: typeof tool.execute = async (id, params, ...rest) => {
 					await assertWorkspaceContext!();
-					if (tool.name === "xcsh_api" || tool.name === "xcsh_tenant_quotas")
-						return tool.execute(id, params, ...rest);
+					if (tenantWorkspaceNetworkTools.includes(tool.name)) return tool.execute(id, params, ...rest);
 					const input = params.path;
+					if (tool.name === "read" && typeof input === "string" && isEmbeddedApiDocumentation(input)) {
+						return tool.execute(id, params, ...rest);
+					}
 					if (typeof input !== "string" || input.includes("::") || input.includes("://")) {
 						throw new Error("Provide a file path in the active tenant workspace.");
 					}
@@ -2061,6 +2068,12 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			intentTracing: !!intentField,
 			getToolChoice: () => session?.nextToolChoice(),
 			getPreparedToolCall: () => session?.toolChoiceQueue.peekPreparedToolCall(),
+			renderPreparedAnswer: result => {
+				if (result.toolName !== "tls_audit") return;
+				const report = result.details as TlsAuditReport | undefined;
+				if (report?.schemaVersion === 1 && Array.isArray(report.live) && Array.isArray(report.findings))
+					return renderPreparedTlsAuditAnswer(report);
+			},
 		});
 
 		cursorEventEmitter = event => agent.emitExternalEvent(event);

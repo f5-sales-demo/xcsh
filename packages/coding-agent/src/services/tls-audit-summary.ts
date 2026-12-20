@@ -6,6 +6,7 @@ import {
 	type LiveAudit,
 	type TlsAuditReport,
 } from "./tls-audit";
+import type { TlsReadiness } from "./tls-audit-readiness";
 
 const versions = [
 	["1.3", "TLSv1.3"],
@@ -111,10 +112,19 @@ function summarizeLive(audit: LiveAudit, checks: TlsAuditReport["checks"]) {
 		const values: Record<string, string> = {
 			PQC: keys.join(" · ") || (sample.status === "absent" ? "Hybrid offers rejected" : "Unverified"),
 			"TLS versions": versions
-				.map(([version, protocol]) => `${version} ${protocolStatus(handshakes, version, protocol)}`)
+				.map(([version, protocol]) => `TLS ${version} ${protocolStatus(handshakes, version, protocol)}`)
 				.join(" · "),
 			Certificate: certificateStatus(address),
 		};
+		if (address.sni) values.SNI = address.sni;
+		const https = address.request ?? headers;
+		if (https) values.HTTPS = https.httpsStatus === undefined ? https.status : `HTTP ${https.httpsStatus}`;
+		else if (audit.httpsCheck) values.HTTPS = "No verified HTTPS response";
+		const httpsHandshake = handshakes.find(
+			row => row.offer === "Authenticated HTTPS headers" || row.offer === "Authenticated HTTPS request",
+		);
+		if (https?.httpsStatus !== undefined && httpsHandshake?.protocol)
+			values.HTTPS = [values.HTTPS, httpsHandshake.protocol, httpsHandshake.group].filter(Boolean).join(" · ");
 		const fallback = handshakes.find(row => row.offer === "Classical fallback");
 		const modernIsClassical = modern?.group && !sample.groups.includes(modern.group);
 		const sameClassicalResult =
@@ -143,7 +153,7 @@ function summarizeLive(audit: LiveAudit, checks: TlsAuditReport["checks"]) {
 	});
 	const coverage = `${addresses.length} sampled / ${audit.resolved} resolved`;
 	const missing = Math.max(0, audit.resolved - addresses.length);
-	const samplingLimit = audit.gaps.find(gap => /^Sampled \d+ of \d+ resolved addresses\.$/.test(gap));
+	const samplingLimit = audit.gaps.find(gap => /^Sampled \d+ of \d+ (?:eligible )?resolved addresses\.$/.test(gap));
 	const gaps = audit.gaps.filter(gap => gap !== samplingLimit);
 	const limited = samplingLimit ? audit.resolved - Number(samplingLimit.split(" ")[1]) : 0;
 	const failed = new Set(gaps.filter(gap => /^Native TLS probe unavailable for .+\.$/.test(gap))).size;
@@ -219,8 +229,14 @@ function policy(evidence: ConfigurationAudit["listener"]): string | undefined {
 function summarizeConfiguration(config: ConfigurationAudit) {
 	const values: Record<string, string> = { Resource: config.target, Coverage: config.coverage };
 	const listener = config.listener;
-	const tlsPolicy = policy(listener);
+	const tlsPolicy = config.policyEvidence?.value ?? policy(listener);
 	if (tlsPolicy) values["Configured TLS policy"] = tlsPolicy;
+	if (config.policyEvidence) {
+		values["Policy field"] = `${config.policyEvidence.path} · ${config.policyEvidence.selection}`;
+		values["Policy definition"] = [config.policyEvidence.definition, config.policyEvidence.reference]
+			.filter(Boolean)
+			.join(" · ");
+	}
 	const tls13 = listener.find(({ path }) => path.endsWith(".tls_config.tls13_policy"))?.value;
 	if (tls13) values["Configured TLS 1.3"] = tls13;
 	const coalescing = listener.find(
@@ -233,6 +249,10 @@ function summarizeConfiguration(config: ConfigurationAudit) {
 	if (config.configurationDomains?.length) values["Configured domains"] = config.configurationDomains.join(", ");
 	if (listener.some(({ path, value }) => path === "spec.http" && value === "Configured"))
 		values["Listener mode"] = "HTTP";
+	else if (listener.some(({ path, value }) => path === "spec.https_auto_cert" && value === "Configured"))
+		values["Listener mode"] = "HTTPS · automatic certificate";
+	else if (listener.some(({ path, value }) => path === "spec.https" && value === "Configured"))
+		values["Listener mode"] = "HTTPS · supplied certificate";
 	for (const [suffix, label] of [
 		["add_hsts", "Configured HSTS"],
 		["http_redirect", "Configured HTTP redirect"],
@@ -241,14 +261,17 @@ function summarizeConfiguration(config: ConfigurationAudit) {
 		if (value) values[label] = value;
 	}
 	const clientOptional = listener.find(({ path }) => path.endsWith(".client_certificate_optional"))?.value;
-	if (listener.some(({ path }) => path.endsWith(".use_mtls")))
+	const useMtls = listener.some(({ path }) => path.endsWith(".use_mtls"));
+	const noMtls = listener.some(({ path }) => path.endsWith(".no_mtls"));
+	if (useMtls && noMtls) values["Configured mTLS"] = "Conflicting selections";
+	else if (useMtls)
 		values["Configured mTLS"] =
 			clientOptional === "Enabled"
 				? "Client certificate optional"
 				: clientOptional === "Disabled"
 					? "Client certificate required"
-					: "Enabled";
-	else if (listener.some(({ path }) => path.endsWith(".no_mtls"))) values["Configured mTLS"] = "Disabled";
+					: "Enabled · client certificate requirement unresolved";
+	else if (noMtls) values["Configured mTLS"] = "Disabled";
 	const pools = config.pools.map(pool => {
 		const has = (key: string) => pool.evidence.some(({ path }) => path === `spec.${key}`);
 		const verification = [
@@ -350,15 +373,89 @@ export function summarizeTlsAudit(report: TlsAuditReport) {
 			configuration.pools.map(item => item.address),
 		),
 	};
-	const listener = live.find(audit => audit.title === "Client to listener");
+	const listeners = live.filter(audit => audit.title === "Client to listener");
+	const listener = listeners[0];
 	const origin = live.find(audit => audit.title === "Direct origin");
 	const measured = listener ?? origin;
-	const headline = measured
-		? `${measured.title} · ${measured.headline}`
-		: report.clarification
-			? "Listener selection required"
-			: config?.values.Coverage === "observed" || config?.values.Coverage === "partial"
-				? "Configuration only · live TLS unverified"
-				: "TLS audit unavailable";
-	return { headline, listener, config, origin, upstream: report.upstreamTelemetry };
+	const headline =
+		listeners.length > 1
+			? `Client to listener · ${listeners.length} HTTPS authorities checked`
+			: measured
+				? `${measured.title} · ${measured.headline}`
+				: report.clarification
+					? "Listener selection required"
+					: config?.values.Coverage === "observed" || config?.values.Coverage === "partial"
+						? "Configuration only · live TLS unverified"
+						: "TLS audit unavailable";
+	return { headline, listener, listeners, config, origin, upstream: report.upstreamTelemetry };
+}
+
+export function readinessStatement(verdict: TlsReadiness["verdict"]): string {
+	if (verdict === "yes")
+		return "Yes. Every configured HTTPS hostname completed certificate-verified hybrid TLS 1.3 and returned an HTTPS response.";
+	if (verdict === "no") return "No. Live traffic confirmed a failing hybrid TLS readiness control.";
+	return "Audit incomplete. The available configuration and live evidence do not establish hybrid TLS readiness.";
+}
+
+export function renderPreparedTlsAuditAnswer(report: TlsAuditReport): string | undefined {
+	if (report.clientTelemetry) return report.clientTelemetry.reason;
+	if (report.inventory) return;
+	if (report.clarification && !report.configuration) return report.clarification;
+	if (
+		!report.configuration ||
+		(report.configuration.route && !report.listenerBatch) ||
+		report.live.some(live => live.scope === "Direct origin")
+	)
+		return;
+	const { config, listeners } = summarizeTlsAudit(report);
+	const lines: string[] = [];
+	if (report.readiness) lines.push(readinessStatement(report.readiness.verdict), "");
+	const policy = report.configuration.policyEvidence;
+	if (policy) {
+		lines.push(
+			`**${report.configuration.target}** · ${policy.value} (${policy.selection} at \`${policy.path}\`). [Policy definition](${policy.reference})`,
+		);
+		if (report.readiness?.verdict === "yes") {
+			lines.push(
+				"F5 XC supports automatic hybrid key exchange with capable clients. [F5 SaaS release notes](https://docs.f5.com/distributed-cloud/changelog/saas-rel-notes/)",
+			);
+		}
+	} else {
+		lines.push(
+			`**${report.configuration.target}** · ${config?.values["Listener mode"] ?? "Effective TLS policy unavailable"}.`,
+		);
+	}
+	if (config?.values["Configured mTLS"]) lines.push(`Configured mTLS · ${config.values["Configured mTLS"]}.`);
+	if (listeners.length) {
+		lines.push(
+			"",
+			...listeners.map(listener => {
+				const observations = listener.addresses.map(({ address, values }) =>
+					[
+						address,
+						values.SNI && `SNI ${values.SNI}`,
+						values.PQC,
+						values["TLS versions"],
+						values.Certificate,
+						values.HTTPS,
+					]
+						.filter(Boolean)
+						.join(" · "),
+				);
+				return `- **${listener.values.Endpoint}** · ${listener.pqcVerdict} · ${listener.values.Coverage}. ${[...observations, ...listener.gaps].join(" | ")}`.trimEnd();
+			}),
+		);
+	} else if (!report.listenerBatch) lines.push("Live TLS and HTTPS remain unverified.");
+	for (const failure of report.readiness?.failures ?? []) {
+		lines.push("", `**${failure.authority} · ${failure.address}**. ${failure.evidence}`, failure.remediation);
+	}
+	lines.push(...(config?.gaps ?? []));
+	if (report.listenerBatch?.remaining.length)
+		lines.push(
+			`Remaining HTTPS hostnames (${report.listenerBatch.remaining.length}) · ${report.listenerBatch.remaining.join(", ")}.`,
+		);
+	else if (report.listenerBatch && !listeners.length) lines.push("No HTTPS hostnames remain in this batch.");
+	if (report.compliance) lines.push(report.compliance);
+	if (report.clarification) lines.push(report.clarification);
+	return lines.join("\n");
 }

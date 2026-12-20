@@ -245,6 +245,27 @@ describe("xcshApiToolRenderer.renderResult", () => {
 		expect(rendered).not.toContain("{}");
 	});
 
+	it("shows an already-absent delete as a verified no-op", async () => {
+		const theme = (await getThemeByName("xcsh-dark"))!;
+		const result = {
+			content: [{ type: "text" as const, text: "Already absent" }],
+			details: {
+				status: 404,
+				url: "https://api.example.test/api/config/namespaces/demo/healthchecks/fixture",
+				method: "DELETE",
+				requestId: "fixture",
+				mutationPreflight: { outcome: "absent" as const, status: 404 },
+				writeAttempted: false as const,
+			},
+		};
+		const card = xcshApiToolRenderer.renderResult(result, { expanded: true, isPartial: false }, theme);
+		const text = stripAnsi(card.render(120).join("\n"));
+		expect(text).toContain("Before write");
+		expect(text).toContain("HTTP 404 · absent");
+		expect(text).toContain("Already absent · no delete sent");
+		expect(text).not.toContain("Deleted");
+	});
+
 	it.each([
 		{ outcome: "verified", status: 404, headline: "Deleted · absence verified", reason: undefined },
 		{
@@ -471,6 +492,92 @@ describe.each([76, 150])("XC API display at %i columns", width => {
 		expect(card.includes("Request paths")).toBe(expanded);
 	});
 
+	it.each([false, true])("retains query coverage after response truncation (expanded=%s)", async expanded => {
+		const result = apiResult(
+			"/api/data/namespaces/system/billing/usage_details",
+			{},
+			{
+				method: "POST",
+				queryCoverage: ["Usage series returned: 319"],
+				resolvedPayload: JSON.stringify({ step: "24h" }),
+			},
+		);
+		result.content = [{ type: "text", text: "Query completed.\n\n[Read artifact for full output]" }];
+		const card = await render(result, expanded);
+		expect(card).toContain("Usage series returned: 319");
+		expect(card).not.toContain("coverage unavailable");
+	});
+
+	it.each([false, true])("shows returned collections for documented reads (expanded=%s)", async expanded => {
+		const cases = [
+			[`${dataPath}/graph/service`, { data: { nodes: [{}], edges: [] } }, "Nodes returned: 1", "Namespace demo"],
+			[
+				"/api/data/namespaces/system/graph/all_ns_service",
+				{ data: { nodes: [], edges: [{}] } },
+				"Edges returned: 1",
+				"Tenant-wide",
+			],
+			[
+				"/api/data/namespaces/system/billing/usage_summary",
+				{ usage_summary_items: [] },
+				"Usage summary items returned: 0",
+				"Tenant-wide",
+			],
+			["/api/data/namespaces/system/billing/usage_details", {}, "Usage series: coverage unavailable", "Tenant-wide"],
+			[
+				"/api/config/namespaces/system/all_application_inventory",
+				{ http_loadbalancers: { httplb_results: [{}] } },
+				"HTTP load balancers returned: 1",
+				"Tenant-wide",
+			],
+		] as const;
+		for (const [path, body, count, scope] of cases) {
+			const result = apiResult(path, body, {
+				method: "POST",
+				mutationVerb: "Created",
+				resolvedPayload: JSON.stringify({ limit: 3 }),
+			});
+			const card = await render(result, expanded);
+			expect(card).toContain(count);
+			expect(card).toContain(scope);
+			expect(card).toContain("Query completed");
+			expect(card).not.toContain("Created");
+			expect(card.includes("limit: 3")).toBe(expanded);
+		}
+	});
+
+	it.each([false, true])(
+		"renders conflicting audit counts without the private cursor (expanded=%s)",
+		async expanded => {
+			const result = apiResult(
+				`${dataPath}/audit_logs/scroll`,
+				{ logs: [], total_hits: "330", scroll_id: "private-fixture-cursor" },
+				{
+					method: "POST",
+					auditContinuation: {
+						startTime: "2026-12-18T12:00:00Z",
+						endTime: "2026-12-19T12:00:00Z",
+						initialMatching: "784",
+						pageMatching: "330",
+						coverage: "partial",
+						note: "conflicting totals",
+					},
+				},
+			);
+			const card = await render(result, expanded);
+			for (const evidence of [
+				"partial",
+				"conflicting totals",
+				"Initial matching: 784",
+				"This page matching: 330",
+				"Original UTC window",
+			]) {
+				expect(card).toContain(evidence);
+			}
+			expect(card).not.toContain("private-fixture-cursor");
+		},
+	);
+
 	it.each([false, true])("keeps distinct context and saved labels (expanded=%s)", async expanded => {
 		const path = `${configPath}/http_loadbalancers`;
 		const scope = { tenant: "example", namespaces: ["demo"], tenantWide: false };
@@ -545,6 +652,39 @@ describe.each([76, 150])("XC API display at %i columns", width => {
 		},
 	);
 
+	it.each([false, true])("renders direct and nested field buckets (expanded=%s)", async expanded => {
+		const path = `${dataPath}/access_logs/aggregation`;
+		const card = await render(
+			apiResult(
+				path,
+				{
+					aggs: {
+						direct_map: { buckets: { 201: { doc_count: 4 }, 204: { doc_count: 0 } } },
+						nested_array: {
+							field_aggregation: {
+								buckets: [
+									{ key: "202", count: 3 },
+									{ key: "502", count: 0 },
+								],
+								sum_other_doc_count: 2,
+							},
+						},
+						nested_map: { field_aggregation: { buckets: { 206: { count: 2 }, 501: { count: 0 } } } },
+						empty_array: { field_aggregation: { buckets: [] } },
+						empty_map: { field_aggregation: { buckets: {} } },
+					},
+				},
+				{ method: "POST" },
+			),
+			expanded,
+		);
+		for (const value of ["201: 4", "204: 0", "202: 3", "502: 0", "206: 2", "501: 0", "Other matches: 2"]) {
+			expect(card).toContain(value);
+		}
+		expect(card.match(/No buckets returned\./g)).toHaveLength(2);
+		expect(card).not.toContain("Value: unavailable");
+	});
+
 	it.each([false, true])("shows aggregation, series and health evidence (expanded=%s)", async expanded => {
 		const agg = await render(
 			apiResult(
@@ -565,7 +705,8 @@ describe.each([76, 150])("XC API display at %i columns", width => {
 			),
 			expanded,
 		);
-		for (const value of ["by_status", "200", "503", "Matching: 20", "Other matches: 7"]) expect(agg).toContain(value);
+		for (const value of ["by_status", "200: 13", "503: 0", "Matching: 20", "Other matches: 7"])
+			expect(agg).toContain(value);
 		const series = await render(
 			apiResult(
 				`${dataPath}/app_security/metrics`,

@@ -1,4 +1,4 @@
-import type { XcshTelemetryKind } from "../services/xcsh-api-paths";
+import type { XcshQueryKind } from "../services/xcsh-api-paths";
 
 type Fields = Record<string, unknown>;
 
@@ -59,6 +59,7 @@ const RECORDS = {
 	events: { field: "events", label: "Security events", item: "Event" },
 	incidents: { field: "incidents", label: "Security incidents", item: "Incident" },
 	access: { field: "logs", label: "Access logs", item: "Log" },
+	audit: { field: "logs", label: "Audit records", item: "Audit" },
 	suspicious: { field: "logs", label: "Suspicious-user logs", item: "Log" },
 	alerts: { field: "alerts", label: "Alerts", item: "Alert" },
 } as const;
@@ -103,13 +104,15 @@ function recordLines(record: Fields, kind: keyof typeof RECORDS, expanded: boole
 		kind === "alerts"
 			? (firstField(record, ["name", "alert_name", "alertname"]) ?? scalar(alertLabels?.alertname))
 			: firstField(record, APP_FIELDS);
-	const type = firstField(record, TYPE_FIELDS);
+	const type = kind === "audit" ? firstField(record, ["rpc", "method"]) : firstField(record, TYPE_FIELDS);
 	const lines = [[time, name, type].filter(Boolean).join(" · ") || `${RECORDS[kind].item} fields unavailable`];
 	const facts: string[] = [];
 	if (kind === "access") {
 		appendField(facts, "Method", firstField(record, ["req_method", "method", "http_method"]));
 		appendField(facts, "Status", firstField(record, ["rsp_code", "status", "status_code"]));
 		appendField(facts, "Latency", latency(record));
+	} else if (kind === "audit") {
+		appendField(facts, "Status", firstField(record, ["rsp_code", "status", "status_code"]));
 	} else if (kind === "alerts") {
 		appendField(facts, "Severity", scalar(record.severity ?? alertLabels?.severity));
 		appendField(facts, "State", firstField(record, ["state", "status"]) ?? scalar(apiFields(record.status)?.state));
@@ -200,10 +203,12 @@ function summarizeAggregation(body: Fields, limit: number, includeMatching = tru
 		const entries = Object.entries(aggs);
 		for (const [name, raw] of entries.slice(0, limit)) {
 			const agg = apiFields(raw);
-			const buckets = Array.isArray(agg?.buckets) ? agg.buckets : undefined;
-			const bucketMap = apiFields(agg?.buckets);
-			const rows =
-				buckets ?? (bucketMap && Object.entries(bucketMap).map(([key, value]) => ({ key, ...apiFields(value) })));
+			const fieldAggregation = apiFields(agg?.field_aggregation);
+			const buckets = agg?.buckets ?? fieldAggregation?.buckets;
+			const bucketMap = apiFields(buckets);
+			const rows = Array.isArray(buckets)
+				? buckets
+				: bucketMap && Object.entries(bucketMap).map(([key, value]) => ({ key, ...apiFields(value) }));
 			lines.push(displayApiText(name));
 			if (!rows) appendField(lines, "  Value", scalar(agg?.value) ?? scalar(raw) ?? "unavailable");
 			else if (rows.length === 0) lines.push("  No buckets returned.");
@@ -219,7 +224,11 @@ function summarizeAggregation(body: Fields, limit: number, includeMatching = tru
 				}
 				boundRows(lines, rows.length, limit, "buckets");
 			}
-			appendField(lines, "  Other matches", scalar(agg?.sum_other_doc_count));
+			appendField(
+				lines,
+				"  Other matches",
+				scalar(agg?.sum_other_doc_count ?? fieldAggregation?.sum_other_doc_count),
+			);
 		}
 		boundRows(lines, entries.length, limit, "aggregations");
 	}
@@ -284,8 +293,36 @@ function latestSample(samples: unknown[]): Fields | undefined {
 	return latest;
 }
 
-export function summarizeXcshTelemetry(kind: XcshTelemetryKind, body: Fields, expanded: boolean): ApiSection[] {
+export function xcshQueryCollectionCoverage(kind: XcshQueryKind, body: Fields): string[] | undefined {
+	if (kind !== "graph" && kind !== "billing-summary" && kind !== "billing-details" && kind !== "app-inventory") return;
+
+	const graph = apiFields(body.data);
+	const collections =
+		kind === "graph"
+			? { Nodes: graph?.nodes, Edges: graph?.edges }
+			: kind === "billing-summary"
+				? { "Usage summary items": body.usage_summary_items }
+				: kind === "billing-details"
+					? { "Usage series": body.usage_data }
+					: {
+							"HTTP load balancers": apiFields(body.http_loadbalancers)?.httplb_results,
+							"TCP load balancers": apiFields(body.tcp_loadbalancers)?.tcplb_results,
+							"UDP load balancers": apiFields(body.udp_loadbalancers)?.udplb_results,
+							"CDN load balancers": apiFields(body.cdn_loadbalancers)?.cdnlb_results,
+						};
+	const lines = Object.entries(collections).map(([label, items]) =>
+		Array.isArray(items) ? `${label} returned: ${items.length}` : `${label}: coverage unavailable`,
+	);
+	if (hasContinuation(body)) lines.push("Continuation available");
+	return lines;
+}
+
+export function summarizeXcshQuery(kind: XcshQueryKind, body: Fields, expanded: boolean): ApiSection[] {
 	const limit = expanded ? 24 : 6;
+	const coverage = xcshQueryCollectionCoverage(kind, body);
+	if (kind === "graph" || kind === "billing-summary" || kind === "billing-details" || kind === "app-inventory") {
+		return [{ label: "Coverage", lines: coverage ?? [] }];
+	}
 	if (kind === "metrics") return [summarizeMetrics(body, limit)];
 	if (kind === "dns") return [summarizeDnsHealth(body, limit)];
 	if (kind === "aggregation") return [summarizeAggregation(body, limit)];
@@ -433,6 +470,7 @@ export function apiRequestEvidence(url: string | undefined, payload: unknown): s
 		request.filter = recognized.length ? recognized.join(", ") : "Applied";
 	}
 	if (fields?.label_filter) request.label_filter = "Applied";
+	if (Array.isArray(fields?.filters)) request.filters = `${fields.filters.length} applied`;
 	if (fields?.aggs) request.aggregations = Object.keys(apiFields(fields.aggs) ?? {});
 	if (
 		(fields && hasContinuation(fields)) ||

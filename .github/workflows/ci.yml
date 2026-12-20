@@ -59,10 +59,74 @@ concurrency:
 
 jobs:
   toolchains:
-    name: Select stable build tools
-    uses: $/.github/workflows/resolve-toolchains.yml
+    name: Select stable build tools / Resolve selected releases
+    runs-on: xcsh-socketless
     permissions:
-      contents: read
+      actions: read # Find the matching CI workflow run for the tag.
+      contents: read # Resolve the toolchains and check the tag at the exact source commit.
+    outputs:
+      delegate: ${{ steps.tag-run.outputs.delegate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve the immutable run selection
+        uses: $/.github/actions/select-toolchains
+      - name: Wait for the matching automatic tag push
+        if: >-
+          github.repository == 'f5-sales-demo/xcsh' && github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'chore: bump version to v')
+        id: tag-run
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { sha, repo, payload } = context;
+            const commit = payload.head_commit;
+            const subject = commit?.message?.split("\n", 1)[0];
+            const version = /^chore: bump version to v([0-9]+\.[0-9]+\.[0-9]+)(?: \(#\d+\))?$/.exec(subject)?.[1];
+            if (!version || commit.id !== sha) return;
+
+            const tag = "v" + version;
+            const workflow = ".github/workflows/ci.yml";
+            const deadline = Date.now() + 240_000;
+            const request = () => ({ signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())) });
+            try {
+              const { data: manifest } = await github.rest.repos.getContent({
+                ...repo, path: "packages/coding-agent/package.json", ref: sha, request: request(),
+              });
+              if (manifest.encoding !== "base64" ||
+                  JSON.parse(Buffer.from(manifest.content, "base64").toString()).version !== version) return;
+
+              while (Date.now() < deadline) {
+                const ref = await github.rest.git.getRef({ ...repo, ref: "tags/" + tag, request: request() })
+                  .then(({ data }) => data, error => { if (error.status !== 404) throw error; });
+                if (ref) {
+                  if (ref.ref !== "refs/tags/" + tag || ref.object?.type !== "commit" || ref.object.sha !== sha) break;
+                  const { data } = await github.rest.actions.listWorkflowRuns({
+                    ...repo, workflow_id: "ci.yml", event: "push", branch: tag, head_sha: sha, request: request(),
+                  });
+                  const run = data.workflow_runs.find(run =>
+                    run.path === workflow && run.event === "push" && run.head_branch === tag &&
+                    run.head_sha === sha && run.head_repository?.full_name === repo.owner + "/" + repo.repo &&
+                    Number.isSafeInteger(run.id) && run.id > 0);
+                  if (run) {
+                    const active = ["requested", "queued", "pending", "waiting", "in_progress"].includes(run.status);
+                    if (run.status === "completed" ? run.conclusion === "success" : active && !run.conclusion) {
+                      core.info("Shared Linux checks run on " + tag + " in CI run " + run.id + " at " + sha);
+                      core.setOutput("delegate", "true");
+                      return;
+                    }
+                    break;
+                  }
+                }
+                const remaining = deadline - Date.now();
+                if (remaining > 0) await new Promise(resolve => setTimeout(resolve, Math.min(10_000, remaining)));
+              }
+            } catch (error) {
+              core.warning("Could not verify the tag CI run: " + error.message);
+            }
+            core.info("No eligible tag CI run was confirmed. Run the ordinary main Linux checks.");
 
   image-runtime-paths:
     name: Select iMac image and worker checks
@@ -136,6 +200,7 @@ jobs:
                     github.event.pull_request.head.repo.full_name == github.repository)) &&
                   'macos-26-intel' || '' }}
           - os: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'xcode-27' || '' }}
+          - os: ${{ needs.toolchains.outputs.delegate == 'true' && 'ubuntu-24.04' || '' }}
           - os: ${{ needs.image-runtime-paths.outputs.docs_only == 'true' && 'xcode-27' || '' }}
     runs-on: >-
       ${{ github.repository == 'f5-sales-demo/xcsh' &&
@@ -239,6 +304,10 @@ jobs:
         run: python3 -m unittest tests.test_installed_agent_e2e
       - name: Test selected-tool reader ownership and cleanup
         run: python3 -m unittest tests.test_cleanup_selected_toolchains
+      - name: Test dependency cache prewarming
+        run: python3 -m unittest tests.test_dependency_cache_prewarmer tests.test_local_toolchain_bootstrap tests.test_runtime_toolchain_contract
+      - name: Test Apple artifact reuse contracts
+        run: python3 -m unittest tests.test_ci_reuse_documentation tests.test_macos_release_handoff
 
       - name: Release task-owned toolchain installations
         if: always()
@@ -261,15 +330,8 @@ jobs:
           tools: "bun,node,rust,zig"
       - name: Verify baked build toolchain
         run: bash scripts/verify-self-hosted-tools.sh full
-      - name: Restore exact Rust cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Restore locked Linux Cargo dependencies
+        uses: $/.github/actions/linux-cargo-dependencies
       - uses: $/.github/actions/restore-documentation-index
       - run: bash scripts/ci-bun-install.sh
         env:
@@ -314,15 +376,8 @@ jobs:
           tools: "bun,node,rust,zig"
       - name: Verify baked build toolchain
         run: bash scripts/verify-self-hosted-tools.sh full
-      - name: Restore exact Rust cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Restore locked Linux Cargo dependencies
+        uses: $/.github/actions/linux-cargo-dependencies
       - uses: $/.github/actions/restore-documentation-index
       - run: bash scripts/ci-bun-install.sh
         env:
@@ -404,7 +459,10 @@ jobs:
           {"os":"xcode-27","platform":"darwin","arch":"arm64","sandbox_check":true}
           ]') }}
     needs: [toolchains]
-    uses: f5-sales-demo/xcsh/.github/workflows/native-build.yml@94fa551ca2f47973ee0a4d7b8e41c4fd2413e613
+    uses: f5-sales-demo/xcsh/.github/workflows/native-build.yml@4088592c3efe86b72ef81a2a92772ca92327b28b
+    permissions:
+      actions: read # Discover ready canonical indexes without waiting for their producer.
+      contents: read
     with:
       runner_label: >-
         ${{ matrix.os == 'xcode-27' &&
@@ -421,10 +479,13 @@ jobs:
       target: ${{ matrix.target || '' }}
       variants: ${{ matrix.variants || '' }}
       sandbox_check: ${{ matrix.sandbox_check == true }}
+      reuse_documentation: ${{ matrix.platform == 'darwin' }}
 
   test-rust:
     name: Rust tests
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      needs.toolchains.outputs.delegate != 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: xcsh-compute
     timeout-minutes: 30
     needs: [toolchains]
@@ -439,15 +500,8 @@ jobs:
           tools: "bun,rust,zig"
       - name: Verify baked Rust toolchain
         run: bash scripts/verify-self-hosted-tools.sh full
-      - name: Restore exact Rust cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Restore locked Linux Cargo dependencies
+        uses: $/.github/actions/linux-cargo-dependencies
       - name: Rust checks
         run: bun run check:rs
       - name: Containment fence tests
@@ -483,7 +537,7 @@ jobs:
       - name: Bind the shared build toolchains
         uses: $/.github/actions/setup-toolchains
         with:
-          tools: "bun,rust,zig"
+          tools: "bun,node,rust,zig"
       - name: Verify baked TypeScript toolchain
         run: bash scripts/verify-self-hosted-tools.sh full
       - name: Verify complete TypeScript shard classification
@@ -562,8 +616,8 @@ jobs:
     steps:
       - run: echo "TypeScript and Rust test shards passed"
 
-  install_methods:
-    name: Test installation methods
+  install-source:
+    name: Smoke test fresh source installation
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcsh-socketless
     needs: [toolchains, prepare-documentation-index]
@@ -575,7 +629,7 @@ jobs:
       - name: Bind the shared build toolchains
         uses: $/.github/actions/setup-toolchains
         with:
-          tools: "bun,rust,zig"
+          tools: "bun"
       - name: Set up selected Bun
         uses: $/.github/actions/setup-bun
         id: setup-bun
@@ -587,18 +641,56 @@ jobs:
         shell: bash
         run: |
           python3 scripts/install_selected_toolchain.py bun --selection "$XCSH_TOOLCHAIN_SELECTION" --root "$RUNNER_TEMP/xcsh-tool-installations.noindex" --github-path "$GITHUB_PATH"
-      - uses: $/.github/actions/setup-rust
-      - name: Restore exact Rust cache
+      - name: Cache bun dependencies
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-      - name: Setup selected Zig
-        uses: $/.github/actions/setup-zig
+          path: ~/.bun/install/cache
+          key: bun-${{ env.BUN_VERSION }}-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
+      - name: Verify immutable runner dependencies
+        run: |
+          command -v fd
+          command -v rg
+          command -v magick
+          dpkg-query -W libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev >/dev/null
+      - name: Smoke test source installation from a fresh clone
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bun run ci:test:install-methods --source-only
+      - name: Release task-owned toolchain installations
+        if: always()
+        shell: bash
+        run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
+
+  install-binary-tarball:
+    name: Smoke test binary and tarball installations
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: xcsh-socketless
+    needs: [toolchains, prepare-documentation-index, assemble-native-linux-x64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          lfs: true
+      - name: Bind the shared build toolchains
+        uses: $/.github/actions/setup-toolchains
+        with:
+          tools: "bun,node"
+      - name: Set up selected Bun
+        uses: $/.github/actions/setup-bun
+        id: setup-bun
+        with:
+          no-cache: true
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: Retry Bun setup on failure
+        if: (runner.environment != 'self-hosted' || runner.os != 'Linux') && steps.setup-bun.outcome == 'failure'
+        shell: bash
+        run: |
+          python3 scripts/install_selected_toolchain.py bun --selection "$XCSH_TOOLCHAIN_SELECTION" --root "$RUNNER_TEMP/xcsh-tool-installations.noindex" --github-path "$GITHUB_PATH"
+      - name: Download source-bound Linux x64 natives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pi-natives-linux-x64-baseline-modern
+          path: packages/natives/native
       - name: Cache bun dependencies
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -614,17 +706,31 @@ jobs:
       - run: bash scripts/ci-bun-install.sh
         env:
           GITHUB_TOKEN: ${{ github.token }}
-      - name: Install method smoke tests
+      - name: Build one verified CLI and smoke test binary and tarball installations
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bun run ci:test:install-methods
-
-  # Invalidate already-green release PRs immediately when their recorded base
-  # falls behind main. Release creation remains in auto-release after full CI.
+        run: bun run ci:test:install-methods --verified-native
       - name: Release task-owned toolchain installations
         if: always()
         shell: bash
         run: python3 "$XCSH_TOOLCHAIN_SCRIPTS_ROOT/scripts/cleanup_selected_toolchains.py"
+
+  install_methods:
+    name: Test installation methods
+    needs: [prepare-documentation-index, install-source, install-binary-tarball]
+    if: ${{ !cancelled() && needs.prepare-documentation-index.result != 'skipped' }}
+    runs-on: xcsh-socketless
+    steps:
+      - name: Require both installation smoke jobs
+        env:
+          SOURCE_RESULT: ${{ needs.install-source.result }}
+          BINARY_TARBALL_RESULT: ${{ needs.install-binary-tarball.result }}
+        run: |
+          test "$SOURCE_RESULT" = success
+          test "$BINARY_TARBALL_RESULT" = success
+
+  # Invalidate already-green release PRs immediately when their recorded base
+  # falls behind main. Release creation remains in auto-release after full CI.
 
   invalidate-stale-release-prs:
     environment: release
@@ -717,10 +823,15 @@ jobs:
 
   prepare-documentation-index:
     name: Prepare canonical documentation index
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      needs.toolchains.outputs.delegate != 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     needs: [toolchains]
     runs-on: xcsh-compute
     timeout-minutes: 15
+    permissions:
+      actions: read # Read documentation artifacts from the exact protected main push.
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -732,44 +843,77 @@ jobs:
           tools: "bun"
       - name: Verify baked Bun
         run: bash scripts/verify-self-hosted-tools.sh bun
+      - name: Reuse documentation from the exact protected main push
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        id: reuse-indexes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci-reuse-documentation.py protected-main
+      - name: Select the exact cache key for both compressed pins
+        if: steps.reuse-indexes.outputs.reused != 'true'
+        id: index-cache-key
+        run: |
+          key=$(bun scripts/ci-documentation-index.ts key)
+          printf 'key=%s\n' "$key" >> "$GITHUB_OUTPUT"
+      - name: Restore canonical documentation indexes from cache
+        if: steps.index-cache-key.outputs.key != ''
+        id: restore-index-cache
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/xcsh-documentation-index-cache
+          key: ${{ steps.index-cache-key.outputs.key }}
+      - name: Verify restored documentation indexes
+        if: steps.restore-index-cache.outcome == 'success' && steps.restore-index-cache.outputs.cache-hit == 'true'
+        id: verify-index-cache
+        continue-on-error: true
+        run: bun scripts/ci-documentation-index.ts verify "$RUNNER_TEMP/xcsh-documentation-index-cache"
+      - name: Discard unverified cache contents
+        if: steps.verify-index-cache.outcome != 'success'
+        run: rm -rf -- "$RUNNER_TEMP/xcsh-documentation-index-cache"
       - name: Restore Bun dependency cache
+        if: steps.reuse-indexes.outputs.reused != 'true' && steps.verify-index-cache.outcome != 'success'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: bun-${{ env.BUN_VERSION }}-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock') }}
-      - run: bash scripts/ci-bun-install.sh
+      - name: Generate canonical documentation indexes
+        if: steps.reuse-indexes.outputs.reused != 'true' && steps.verify-index-cache.outcome != 'success'
+        run: bash scripts/ci-bun-install.sh
         env:
           GITHUB_TOKEN: ${{ github.token }}
-      - name: Materialize verified indexes for upload
-        shell: bash
-        run: |
-          set -euo pipefail
-          root=packages/coding-agent/src/internal-urls/.documentation-generated
-          for file in "$root/documentation-index.sqlite.gz" "$root/terraform/terraform-documentation.sqlite.gz"; do
-            if [[ -L "$file" ]]; then
-              temporary=$(mktemp "${file}.XXXXXXXX")
-              trap 'rm -f -- "$temporary"' EXIT
-              cp -L -- "$file" "$temporary"
-              mv -f -- "$temporary" "$file"
-              trap - EXIT
-            fi
-          done
+      - name: Stage and verify generated indexes
+        if: steps.verify-index-cache.outcome != 'success'
+        run: bun scripts/ci-documentation-index.ts stage "$RUNNER_TEMP/xcsh-documentation-index-cache"
       - name: Upload canonical documentation index
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: documentation-index-${{ github.sha }}
-          path: packages/coding-agent/src/internal-urls/.documentation-generated/documentation-index.sqlite.gz
+          path: ${{ runner.temp }}/xcsh-documentation-index-cache/documentation-index.sqlite.gz
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
+          overwrite: true
       - name: Upload canonical Terraform documentation index
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: terraform-documentation-index-${{ github.sha }}
-          path: packages/coding-agent/src/internal-urls/.documentation-generated/terraform/terraform-documentation.sqlite.gz
+          path: ${{ runner.temp }}/xcsh-documentation-index-cache/terraform-documentation.sqlite.gz
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
+          overwrite: true
+
+      - name: Save verified documentation indexes for subsequent runs
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.verify-index-cache.outcome != 'success'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/xcsh-documentation-index-cache
+          key: ${{ steps.index-cache-key.outputs.key }}
+      - name: Release documentation cache scratch files
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/xcsh-documentation-index-cache"
 
   # Build Linux + Windows binaries on Ubuntu
       - name: Release task-owned toolchain installations
@@ -853,6 +997,19 @@ jobs:
         env:
           XCSH_TEST_SANDBOX_CHECK_BINARY: ${{ github.workspace }}/packages/coding-agent/binaries/xcsh-linux-x64
         run: bun test packages/coding-agent/test/sandbox-check.test.ts
+      - name: Qualify conversations on the compiled Linux candidate
+        run: >-
+          python3 scripts/installed_agent_e2e.py
+          --executable "$PWD/packages/coding-agent/binaries/xcsh-linux-x64"
+          --output "$RUNNER_TEMP/installed-conversations"
+          --backend deterministic --artifact-origin local-build --conversation-matrix
+      - name: Upload compiled conversation receipts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installed-conversations-linux-x64
+          path: ${{ runner.temp }}/installed-conversations/receipts/*.json
+          if-no-files-found: ignore
       - name: Stage native addons for release
         run: cp packages/natives/native/*.node packages/coding-agent/binaries/
       - name: Capture Linux embedded-addon provenance and checksums
@@ -878,7 +1035,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [x64, arm64]
-    uses: f5-sales-demo/xcsh/.github/workflows/macos-release-signing.yml@a8f278548e63744de15e974d1477c6c4b98b4994
+    uses: f5-sales-demo/xcsh/.github/workflows/macos-release-signing.yml@dcff7f5dae3e911882429b0e51235119a0b0271a
     with:
       release_arch: ${{ matrix.arch }}
       intel_on_imac: ${{ vars.XCSH_IMAC_INTEL_SIGNING == 'true' }}
@@ -909,7 +1066,7 @@ jobs:
       github.ref == 'refs/heads/main' && inputs.qualify_intel_signing &&
       inputs.macos_recovery_tag != '' && inputs.macos_recovery_run_id != ''
     needs: [toolchains]
-    uses: f5-sales-demo/xcsh/.github/workflows/macos-release-signing.yml@a8f278548e63744de15e974d1477c6c4b98b4994
+    uses: f5-sales-demo/xcsh/.github/workflows/macos-release-signing.yml@dcff7f5dae3e911882429b0e51235119a0b0271a
     with:
       release_arch: x64
       intel_on_imac: true
@@ -923,10 +1080,11 @@ jobs:
   verify-macos-release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [toolchains, build-sign-macos]
-    uses: f5-sales-demo/xcsh/.github/workflows/macos-release-verification.yml@a8f278548e63744de15e974d1477c6c4b98b4994
+    uses: f5-sales-demo/xcsh/.github/workflows/macos-release-verification.yml@4088592c3efe86b72ef81a2a92772ca92327b28b
     with:
       tag: ${{ github.ref_name }}
       source_run_id: ${{ github.run_id }}
+      compact_handoff: true
     permissions:
       actions: read # Read verification receipts and release artifacts.
       contents: read
@@ -958,6 +1116,12 @@ jobs:
         with:
           artifact-ids: ${{ needs.verify-macos-release.outputs.artifact_id }}
           path: release-handoff
+      - name: Restore the exact original macOS signer artifacts
+        uses: $/.github/actions/restore-macos-signers
+        with:
+          source_run_id: ${{ github.run_id }}
+          arm64_signed_id: ${{ needs.verify-macos-release.outputs.arm64_signed_id }}
+          x64_signed_id: ${{ needs.verify-macos-release.outputs.x64_signed_id }}
       - name: Verify the handoff before staging macOS assets
         env:
           SOURCE_SHA: ${{ needs.verify-macos-release.outputs.source_sha }}
@@ -1098,6 +1262,7 @@ jobs:
           sudo -H -u "$UAT_USER" env \
             EXPECTED_VERSION="$EXPECTED_VERSION" \
             RELEASE_ARCH="$RELEASE_ARCH" \
+            XCSH_UAT_CONVERSATIONS=1 \
             HOMEBREW_NO_AUTO_UPDATE="$HOMEBREW_NO_AUTO_UPDATE" \
             TMPDIR="$UAT_HOME/tmp" \
             PATH="$UAT_BREW_PREFIX/bin:/usr/bin:/bin:/usr/sbin:/sbin" \

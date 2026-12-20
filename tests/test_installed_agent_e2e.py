@@ -9,11 +9,18 @@ import sqlite3
 import tempfile
 import time
 import unittest
+from collections import Counter
 from contextlib import closing, contextmanager
 from unittest.mock import Mock
 
 from scripts import installed_agent_acceptance as e2e
 from scripts.installed_agent_acceptance.common import CONTEXT_IDS, PROJECT_CONTEXT_ID
+from scripts.installed_agent_acceptance.conversation_cases import CASES, Call, Turn
+from scripts.installed_agent_acceptance.conversations import (
+    ConversationFixture,
+    check_calls,
+    check_payload,
+)
 from scripts.installed_agent_acceptance.fixtures import Fixture, FixtureState
 from scripts.installed_agent_acceptance.profiles import make_profile
 from scripts.installed_agent_acceptance.terminal import Screen, Terminal
@@ -51,6 +58,89 @@ def expected_rejection():
         return
     reason = "invalid evidence was accepted"
     raise AssertionError(reason)
+
+
+class ConversationAcceptanceTest(unittest.TestCase):
+    def test_fixture_rejects_the_incomplete_healthcheck_payload_before_writing(self):
+        fixture = ConversationFixture.__new__(ConversationFixture)
+        fixture.case = CASES["healthcheck-lifecycle"]
+        fixture.resources = {}
+        fixture.mutations = set()
+        fixture.pending_readbacks = set()
+        fixture.facts = {"receipt": "synthetic-uid"}
+        key = ("context-a", "/api/config/namespaces/default/healthchecks")
+        payload = {
+            "metadata": {"name": "acceptance-http", "namespace": "default"},
+            "spec": {
+                "http_health_check": {"path": "/ready"},
+                "interval": 17,
+                "timeout": 3,
+            },
+        }
+        status, _ = fixture.save_resource(
+            key, ("default", "healthchecks", None), payload
+        )
+        assert status == 400
+        assert not fixture.resources
+        assert not fixture.mutations
+
+    def test_all_workflow_families_have_independent_cases_and_a_representative(self):
+        families = Counter(case.family for case in CASES.values())
+        assert len(families) == 8
+        assert min(families.values()) >= 3
+        assert Counter(
+            case.family for case in CASES.values() if case.representative
+        ) == Counter(families.keys())
+        assert len({case.turns[0].prompt for case in CASES.values()}) == len(CASES)
+
+    def test_a_claim_without_the_expected_tool_result_fails(self):
+        turn = Turn(
+            "Show the fixture setting.",
+            (Call("read", {"path": "setting.txt"}, "withheld"),),
+        )
+        messages = [
+            {
+                "role": "assistant",
+                "content": [
+                    {
+                        "type": "toolCall",
+                        "id": "fixture-call",
+                        "name": "read",
+                        "arguments": {"path": "setting.txt"},
+                    },
+                ],
+            },
+            {
+                "role": "toolResult",
+                "toolCallId": "fixture-call",
+                "content": [{"type": "text", "text": "withheld"}],
+            },
+        ]
+        check_calls(turn, messages, scripted=True)
+        with expected_rejection():
+            check_calls(
+                turn,
+                [
+                    {
+                        "role": "assistant",
+                        "content": [{"type": "text", "text": "withheld"}],
+                    }
+                ],
+                scripted=True,
+            )
+
+    def test_request_payload_must_preserve_requested_fields_and_list_order(self):
+        expected = {
+            "metadata": {"namespace": "default"},
+            "spec": {"ports": [8080, 8081]},
+        }
+        check_payload(expected, {**expected, "optional": True})
+        with expected_rejection():
+            check_payload(
+                expected, {**expected, "metadata": {"namespace": "example-old"}}
+            )
+        with expected_rejection():
+            check_payload(expected, {**expected, "spec": {"ports": [8081, 8080]}})
 
 
 def evidence():

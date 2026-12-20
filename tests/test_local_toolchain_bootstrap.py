@@ -1,5 +1,4 @@
 # ruff: noqa: PT009 - these tests use the repository's standard-library unittest harness.
-import hashlib
 import json
 import os
 import subprocess
@@ -11,41 +10,18 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class LocalBootstrapTests(unittest.TestCase):
-    def test_cached_selection_bootstraps_without_ci_version_environment(self):
-        selection = {
-            "schemaVersion": 1,
-            "bun": "1.4.5",
-            "node": "26.14.0",
-            "rust": "1.100.1",
-            "zig": "0.17.1",
-            "assets": {
-                "bun": {
-                    "fixture": {
-                        "url": "https://example.invalid/bun.zip",
-                        "sha256": "a" * 64,
-                    }
-                },
-                "zig": {
-                    "fixture": {
-                        "url": "https://example.invalid/zig.tar.xz",
-                        "sha256": "b" * 64,
-                    }
-                },
-            },
-        }
-        selection["identity"] = hashlib.sha256(
-            json.dumps(selection, sort_keys=True, separators=(",", ":")).encode()
-        ).hexdigest()
+    def test_project_version_bootstraps_without_ci_version_environment(self):
+        version = "1.5.0"
         with tempfile.TemporaryDirectory(prefix="xcsh-bootstrap-test-") as temporary:
             root = Path(temporary)
-            (root / "package.json").write_text("{}")
+            (root / "package.json").write_text(
+                json.dumps({"packageManager": f"bun@{version}"})
+            )
             (root / "bun.lock").write_text("{}")
-            manifest = root / "selection.json"
-            manifest.write_text(json.dumps(selection))
             tools = root / "tools"
             tools.mkdir()
             for name, script in {
-                "bun": '#!/bin/sh\nif [ "$1" = --version ]; then echo 1.4.5; fi\n',
+                "bun": f'#!/bin/sh\nif [ "$1" = --version ]; then echo {version}; fi\n',
                 "git": '#!/bin/sh\nif [ "$3" = hash-object ]; then echo fixture; fi\n',
             }.items():
                 executable = tools / name
@@ -57,7 +33,6 @@ class LocalBootstrapTests(unittest.TestCase):
                 if key not in ["BUN_VERSION", "XCSH_EXPECTED_BUN_VERSION"]
             }
             env["PATH"] = str(tools) + os.pathsep + env["PATH"]
-            env["XCSH_TOOLCHAIN_SELECTION"] = str(manifest)
             result = subprocess.run(  # noqa: S603 - fixed bootstrap and task-owned executable fixtures.
                 ["bash", str(ROOT / "scripts/ci-bun-install.sh"), str(root)],  # noqa: S607 - selects the test-controlled shell from PATH.
                 env=env,
@@ -66,6 +41,15 @@ class LocalBootstrapTests(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
+            result = subprocess.run(  # noqa: S603 - fixed bootstrap and test-controlled commands.
+                ["bash", str(ROOT / "scripts/ci-bun-install.sh"), str(root)],  # noqa: S607 - test-controlled PATH.
+                env={**env, "BUN_VERSION": "1.4.5"},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("differs from package.json", result.stderr)
 
 
 if __name__ == "__main__":

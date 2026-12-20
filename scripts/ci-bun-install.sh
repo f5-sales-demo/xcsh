@@ -2,12 +2,15 @@
 set -euo pipefail
 
 workspace=$(cd "${1:-.}" && pwd)
-selection_file="${XCSH_TOOLCHAIN_SELECTION:-$workspace/node_modules/.cache/xcsh-toolchain-selection.json}"
-expected_bun="${XCSH_EXPECTED_BUN_VERSION:-${BUN_VERSION:-}}"
-if [[ -z "$expected_bun" ]]; then
-  scripts_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-  expected_bun=$(python3 "$scripts_root/scripts/resolve_toolchains.py" --output "$selection_file" --field bun)
-fi
+scripts_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+expected_bun=$(python3 "$scripts_root/scripts/resolve_toolchains.py" \
+  --project-bun-version --package-json "$workspace/package.json")
+for selected_bun in "${XCSH_EXPECTED_BUN_VERSION:-}" "${BUN_VERSION:-}"; do
+  if [[ -n "$selected_bun" && "$selected_bun" != "$expected_bun" ]]; then
+    echo "Selected Bun $selected_bun differs from package.json ($expected_bun)" >&2
+    exit 1
+  fi
+done
 [[ "$(bun --version)" == "$expected_bun" ]] || {
   echo "Bun $expected_bun is required; found $(bun --version)" >&2
   exit 1
@@ -43,6 +46,8 @@ fi
     echo "bun install modified package.json or bun.lock" >&2
     exit 1
   }
-# Resolve genuine ignored corpus assets before source imports, preserving the tracked tree.
-(cd "$workspace" && bun scripts/ensure-dev-documentation.ts)
+if [[ "${XCSH_CI_INSTALL_DEPENDENCIES_ONLY:-0}" != 1 ]]; then
+  # Resolve genuine ignored corpus assets before source imports.
+  (cd "$workspace" && bun scripts/ensure-dev-documentation.ts)
+fi
 git -C "$workspace" diff --exit-code

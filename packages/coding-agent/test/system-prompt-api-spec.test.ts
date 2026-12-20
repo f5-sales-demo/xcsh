@@ -31,10 +31,10 @@ describe("system prompt API spec integration", () => {
 		expect(rendered).toContain("F5 XC API specifications");
 	});
 
-	it("contains MUST NOT read proactively directive for api-spec", async () => {
+	it("limits API specification reads to the current task", async () => {
 		const rendered = await buildSystemPrompt({ tools: new Map() });
-		expect(rendered).toContain("**MUST NOT** be read proactively");
-		expect(rendered).toContain("Never guess API paths or request schemas");
+		expect(rendered).toContain("Read `xcsh://api-spec/` only when the task requires it.");
+		expect(rendered).toContain("Verify the exact API path and request schema");
 	});
 
 	it("includes xcsh://api-catalog/ hint", async () => {
@@ -66,29 +66,27 @@ describe("system prompt API spec integration", () => {
 	it("contains schema-first generation rule", async () => {
 		const rendered = await buildSystemPrompt({ tools: new Map() });
 		expect(rendered).toContain("schema-first-generation");
-		expect(rendered).toContain("**MUST NOT** generate spec bodies from memory");
+		expect(rendered).toContain("in the F5 XC API specifications before drafting payloads");
 	});
 
 	it("routes API metadata through deterministic internal discovery before public docs", async () => {
 		const rendered = await buildSystemPrompt({ tools: new Map() });
 		expect(rendered).toContain("api-catalog-preflight");
-		expect(rendered).toContain("API metadata is the exception to the documentation-first rule");
-		expect(rendered).toContain(
-			"Public `llms.txt` and web search may supplement only missing conceptual or operational guidance",
-		);
-		expect(rendered).toContain("Conceptual F5 XC questions remain documentation-first");
+		expect(rendered).toContain("Use deterministic internal discovery first for API metadata");
+		expect(rendered).toContain("Limit public `llms.txt` and web search to conceptual or operational gaps");
+		expect(rendered).toContain("`xcsh://documentation/` first for concepts");
 	});
 
-	it("contains MUST NOT read proactively directive scoped to api-spec", async () => {
+	it("scopes on-demand API spec reading to schema-first generation", async () => {
 		const rendered = await buildSystemPrompt({ tools: new Map() });
-		expect(rendered).toContain("`xcsh://api-spec/` **MUST NOT** be read proactively");
+		const schemaFirst = rendered.match(/<schema-first-generation>([\s\S]*?)<\/schema-first-generation>/)?.[1];
+		expect(schemaFirst).toContain("Read `xcsh://api-spec/` only when the task requires it.");
 	});
 
 	it("preserves portable CLI diagnostics guidance for cURL 8.7.1", async () => {
 		const rendered = await buildSystemPrompt({ tools: new Map() });
 		expect(rendered).toContain("CLI portability");
-		expect(rendered).toContain("inspect the installed tool version or help");
-		expect(rendered).toContain("cURL 8.7.1 does not provide ssl_cipher");
-		expect(rendered).toContain("retry without that field");
+		expect(rendered).toContain("Check the installed version or help first");
+		expect(rendered).toContain("With cURL 8.7.1, retry without `ssl_cipher` and report the diagnostic result");
 	});
 });

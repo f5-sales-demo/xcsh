@@ -2469,23 +2469,23 @@ function getHighlightColors(t: Theme): NativeHighlightColors {
  * Highlight code with syntax coloring based on file extension or language.
  * Returns array of highlighted lines.
  */
-export function highlightCode(code: string, lang?: string): string[] {
+export function highlightCode(code: string, lang?: string, activeTheme = theme): string[] {
 	const language = normalizeCodeLanguage(lang);
-	const colors = getHighlightColors(theme);
+	const colors = getHighlightColors(activeTheme);
 	try {
 		if (language === "http")
 			return mapHttpCode(
 				code,
-				(text, category) => (category ? `${colors[category]}${text}\x1b[39m` : theme.fg("mdCodeBlock", text)),
+				(text, category) => (category ? `${colors[category]}${text}\x1b[39m` : activeTheme.fg("mdCodeBlock", text)),
 				(text, bodyLanguage) =>
-					bodyLanguage ? nativeHighlightCode(text, bodyLanguage, colors) : theme.fg("mdCodeBlock", text),
+					bodyLanguage ? nativeHighlightCode(text, bodyLanguage, colors) : activeTheme.fg("mdCodeBlock", text),
 			).split("\n");
 		if (!language || ["text", "plain", "plaintext", "txt"].includes(language) || !nativeSupportsLanguage(language))
-			return code.split("\n").map(line => theme.fg("mdCodeBlock", line));
+			return code.split("\n").map(line => activeTheme.fg("mdCodeBlock", line));
 		const validLang = language;
 		return nativeHighlightCode(code, validLang, colors).split("\n");
 	} catch {
-		return code.split("\n").map(line => theme.fg("mdCodeBlock", line));
+		return code.split("\n").map(line => activeTheme.fg("mdCodeBlock", line));
 	}
 }
 

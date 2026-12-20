@@ -39,7 +39,11 @@ class PreCommitTypeScriptGateContract(unittest.TestCase):
             in hook_lines
         )
         assert "ACTUAL_BUN=$(bun --version) || exit 1" in hook_lines
-        assert any(line.startswith("EXPECTED_BUN=$(sed -n ") for line in hook_lines)
+        assert (
+            "EXPECTED_BUN=$(python3 scripts/resolve_toolchains.py --project-bun-version) || exit 1"
+            in hook_lines
+        )
+        assert 'if [ "$ACTUAL_BUN" != "$EXPECTED_BUN" ]; then' in hook_lines
 
 
 # Fixture commands use fixed executables and a test-owned Git repository.

@@ -39,7 +39,7 @@ import { type PersonProfileService, personProfileService } from "../person-profi
 import type { ContainmentStatus } from "../sandbox/containment";
 import type { ContextStatus } from "../services/xcsh-context";
 import type { ActiveModelSnapshot } from "../session/active-model";
-import { type ApiCatalogResolver, createApiCatalogResolver } from "./api-catalog-resolve";
+import { type ApiCatalogResolver, createApiCatalogResolver, isLiveApiCatalogRoute } from "./api-catalog-resolve";
 import type { ApiCatalogCategory, ApiCatalogCategorySummary, ApiCatalogIndex } from "./api-catalog-types";
 import { type ApiSpecResolver, createApiSpecResolver } from "./api-spec-resolve";
 import type {
@@ -66,6 +66,7 @@ import {
 import extensionApiContent from "./extension-api.md" with { type: "text" };
 import { EXTENSION_TOOL_REFERENCE } from "./extension-tools.generated";
 import { createFleetResolver, type FleetDeps, type FleetResolver } from "./fleet-resolve";
+import { parseInternalUrl } from "./parse";
 import { createPluginResolver, type GetPluginRoots, type PluginResolver } from "./plugin-resolve";
 import { ProviderDocumentationResolver } from "./provider-documentation";
 import { createRegistryResolver, type RegistryResolver, type RegistryResolverDeps } from "./registry-resolve";
@@ -92,6 +93,14 @@ const CHANGES_HOST = "changes";
 const SOURCE_HOST = "source";
 const FLEET_HOST = "fleet";
 const SITECLI_HOST = "sitecli";
+
+/** Check whether this read can be resolved without live tenant access. */
+export function isEmbeddedApiDocumentation(input: string): boolean {
+	if (!/^xcsh:\/\/(?:api-catalog|api-spec)(?:[/?#]|$)/.test(input)) return false;
+	const url = parseInternalUrl(input);
+	return url.rawHost === API_SPEC_HOST || (url.rawHost === API_CATALOG_HOST && !isLiveApiCatalogRoute(url));
+}
+
 const EXTENSION_CONTENT = `${extensionApiContent.trimEnd()}\n\n---\n\n${EXTENSION_TOOL_REFERENCE}`;
 const EMPTY_INDEX: ApiSpecIndex = { version: "unavailable", timestamp: "", domains: [] };
 const EMPTY_CATALOG_INDEX: ApiCatalogIndex = {

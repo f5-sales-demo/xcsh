@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { CONTEXT_HANDOFF_ENV, serializeContextHandoff } from "@f5-sales-demo/xcsh-f5-core/contexts";
 import { MANAGED_TENANTS_PATH } from "../src/services/xcsh-delegated-access";
 import { NAMESPACE_PATH } from "../src/services/xcsh-namespace";
 import type { ContextChangeEntry, FileEntry, SessionHeader } from "../src/session/session-manager";
@@ -237,6 +238,29 @@ async function journals(root: string) {
 		result.push({ file, header, state });
 	}
 	return result;
+}
+
+async function appendTranscriptMarker(root: string, session: Awaited<ReturnType<typeof journals>>[number], marker: string) {
+	const file = join(root, session.file);
+	const entries = (await readFile(file, "utf8"))
+		.trim()
+		.split("\n")
+		.map(line => JSON.parse(line) as FileEntry);
+	const parentId = entries.at(-1)?.id;
+	if (!parentId) throw new Error(`Cannot mark empty journal ${session.file}`);
+	await appendFile(
+		file,
+		`${JSON.stringify({
+			type: "custom_message",
+			customType: "fixture-transcript-marker",
+			content: marker,
+			display: true,
+			attribution: "agent",
+			id: randomUUID(),
+			parentId,
+			timestamp: new Date().toISOString(),
+		})}\n`,
+	);
 }
 
 const receipts: { name: string; reads: number; writes: number }[] = [];
@@ -833,9 +857,18 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			async () => {
 				await selectNamespace("west");
 				const old = await journal("alpha", "west");
+				const bravo = await journal("bravo", "bravo-only");
+				const alphaMarker = "FIXTURE_ALPHA_OLD_TRANSCRIPT";
+				const bravoMarker = "FIXTURE_BRAVO_OLD_TRANSCRIPT";
+				await app.close();
+				await appendTranscriptMarker(profile.root, old, alphaMarker);
+				await appendTranscriptMarker(profile.root, bravo, bravoMarker);
 				const after = requests.length;
-				await replay();
+				app = terminalSession(profile, []);
+				await app.ready();
 				await app.wait("alpha:default");
+				assert(!app.screen().includes(alphaMarker));
+				assert(!app.screen().includes(bravoMarker));
 				await list("alpha", "alpha-only");
 				await selectNamespace("east");
 				const fresh = await journal("alpha", "east");
@@ -850,22 +883,56 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await app.wait(`Search: ${old.header.id}`);
 				app.send(enter);
 				await app.wait("alpha:west");
+				await app.wait(alphaMarker);
+				assert(!app.screen().includes(bravoMarker));
 				await selectNamespace("west-internal");
 				assert.equal((await journal("alpha", "west-internal")).header.id, old.header.id);
 
 				await switchTenant("bravo", "bravo", "bravo-only");
+				await app.wait(bravoMarker);
 				await switchTenant("alpha", "alpha", "west-internal");
+				await app.wait(alphaMarker);
 				await selectNamespace("default");
 				assert.equal((await journal("alpha", "default")).header.id, old.header.id);
 
 				await app.close();
+				const freshMarker = "FIXTURE_ALPHA_FRESH_TRANSCRIPT";
+				await appendTranscriptMarker(profile.root, fresh, freshMarker);
 				app = terminalSession(profile, [], [join(profile.root, fresh.file)]);
 				await app.wait("alpha:east");
+				await app.wait(freshMarker);
+				assert(!app.screen().includes(alphaMarker));
 				await selectNamespace("app-common");
 				assert.equal((await journal("alpha", "app-common")).header.id, fresh.header.id);
 				await switchTenant("bravo", "bravo", "bravo-only");
 				await switchTenant("alpha", "alpha", "app-common");
 				await selectNamespace("default");
+			},
+		],
+		[
+			"editor handoff verifies its destination and routes the next request there",
+			async () => {
+				const prior = await journal("bravo", "bravo-only");
+				profile.env[CONTEXT_HANDOFF_ENV] = serializeContextHandoff({
+					selection: {
+						profileId: profileIds.delegated,
+						origin: server.url.origin,
+						tenant: { kind: "managed", tenantId: "bravo-id" },
+						namespace: "bravo-only",
+					},
+					suppressInherited: true,
+				});
+				const after = requests.length;
+				try {
+					await replay();
+				} finally {
+					delete profile.env[CONTEXT_HANDOFF_ENV];
+				}
+				await app.wait("bravo:bravo-only");
+				await list("bravo", "bravo-only");
+				assert(routeRequests(after, "bravo").length >= 2);
+				assert.equal((await journal("bravo", "bravo-only")).header.id, prior.header.id);
+				await switchTenant("alpha", "alpha", "default");
 			},
 		],
 		[
@@ -961,17 +1028,20 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				const id = wizardProfileId;
 				const file = join(contexts, `${id}.json`);
 				const before = await journal("alpha", "alpha-only", id);
-				for (const [command, visible] of [
-					["show", "Profile ID"],
-					["validate", "Connected ("],
+				for (const [command, title, line] of [
+					["show", "Profile details", `API URL: ${server.url.origin}`],
+					["validate", "Profile validation", "Checked: Operating tenant namespace access"],
 				]) {
 					await app.command(`/context ${command} ${id}`);
-					await app.wait(visible);
+					await app.wait(title);
+					await app.wait(line);
+					assert.equal(app.screen().match(/Selector: /g)?.length, 1);
+					assert(!app.screen().includes(credentials.wizard));
 					app.send(esc);
-					await closePicker("Saved contexts");
+					await closePicker(title);
 				}
 				await editProfile(id, credentials.rotated);
-				await closePicker("Edit connection");
+				await closePicker("Edit profile");
 				assert.equal((await Bun.file(file).json()).apiToken, credentials.rotated);
 				await list("operating", "operating-only", "plain");
 
@@ -986,7 +1056,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 					() => routeRequests(after, "alpha").some(r => r.credential === "wizard"),
 					"same-origin key verification",
 				);
-				await closePicker("Edit connection");
+				await closePicker("Edit profile");
 				await list("alpha", "alpha-only", "wizard");
 				assert.equal((await journal("alpha", "alpha-only", id)).header.id, before.header.id);
 
@@ -1006,7 +1076,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 						before.header.id,
 					);
 					await app.command(`/context delete ${id}`);
-					await app.wait("Cannot delete the active context.");
+					await app.wait("Cannot delete the active profile.");
 					await applyProfile(profileIds.plain);
 					await app.wait("127:default");
 				} finally {
@@ -1046,7 +1116,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 					options.inventory = type;
 					await app.command("/namespace list");
 					await app.wait("Create an application namespace if your key has permission");
-					await app.wait(type === "builtins" ? "shared" : "No namespaces returned by the active tenant.");
+					await app.wait(type === "builtins" ? "shared" : "0 namespaces visible to the active connection");
 				}
 				options.inventory = "partial";
 				await app.command("/namespace list");

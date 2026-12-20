@@ -23,23 +23,14 @@ class RuntimeToolchainContract(unittest.TestCase):
                 assert "minimumReleaseAgeExcludes" not in install
 
     def test_container_bun_matches_the_selected_runtime(self):
-        selected = json.loads((ROOT / "package.json").read_text())["packageManager"]
-        version = selected.removeprefix("bun@")
         for name in ("Dockerfile.alpine", "Dockerfile.debian"):
             with self.subTest(dockerfile=name):
                 dockerfile = (ROOT / name).read_text()
-                declared = re.search(
-                    r"^ARG BUN_VERSION=(.+)$", dockerfile, re.MULTILINE
-                )
-                assert declared is not None
-                assert declared.group(1) == version, f"{declared.group(1)} != {version}"
-                for arch in ("AMD64", "ARM64"):
-                    digest = re.search(
-                        rf"^ARG BUN_{arch}_SHA256=([0-9a-f]{{64}})$",
-                        dockerfile,
-                        re.MULTILINE,
-                    )
-                    assert digest is not None
+                assert "COPY package.json /opt/xcsh-package.json" in dockerfile
+                assert "--package-json /opt/xcsh-package.json" in dockerfile
+                assert "--require-existing" in dockerfile
+                for archive in ("bun-linux-x64-baseline.zip", "bun-linux-aarch64.zip"):
+                    assert f'.assets.bun["{archive}"].sha256' in dockerfile
                 assert "bun-v${BUN_VERSION}/bun-linux-${bun_arch}.zip" in dockerfile
                 assert "bun_arch=x64-baseline" in dockerfile
                 assert "bun_arch=aarch64" in dockerfile
@@ -53,47 +44,54 @@ class RuntimeToolchainContract(unittest.TestCase):
 
     def test_current_runner_bun_matches_the_verified_artifact(self):
         script = (ROOT / "scripts/prepare-runner-optimization-toolchain.sh").read_text()
-        assert "readonly BUN_VERSION=1.4.5" in script
-        assert (
-            "readonly BUN_SHA256=94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb"
-            in script
-        )
+        assert "Shared Bun selection is required" in script
+        assert 'test "$(bun --version)" = "$BUN_VERSION"' in script
 
-    def test_selected_latest_stable_tools(self):
+    def test_project_declares_one_qualified_stable_bun(self):
         root = json.loads((ROOT / "package.json").read_text())
-        agent = json.loads((ROOT / "packages/coding-agent/package.json").read_text())
-        assert root["packageManager"] == "bun@1.4.5"
-        assert root["devDependencies"]["@biomejs/biome"] == "2.6.9"
-        assert agent["devDependencies"]["@tobilu/qmd"] == "2.9.0"
+        assert re.fullmatch(r"bun@[0-9]+\.[0-9]+\.[0-9]+", root["packageManager"])
 
-    def test_all_declared_bun_types_match_the_selected_runtime(self):
-        manifests = [
-            ROOT / "package.json",
-            *sorted((ROOT / "packages").glob("*/package.json")),
-        ]
-        for manifest in manifests:
-            data = json.loads(manifest.read_text())
-            for section in ["dependencies", "devDependencies"]:
-                types = data.get(section, {}).get("@types/bun")
-                if types is not None:
-                    with self.subTest(manifest=str(manifest.relative_to(ROOT))):
-                        assert types == "1.4.5"
+    def test_frozen_bun_types_resolve_to_one_version(self):
+        lock = (ROOT / "bun.lock").read_text()
+        runtime_types = set(re.findall(r'"(?:@types/)?bun-types@([0-9.]+)"', lock))
+        wrapper_types = set(re.findall(r'"@types/bun@([0-9.]+)"', lock))
+        assert len(runtime_types) == 1
+        assert runtime_types == wrapper_types
 
     def test_normal_bootstrap_and_setup_action_select_current_bun(self):
         bootstrap = (ROOT / "scripts/ci-bun-install.sh").read_text()
-        assert "expected_bun=${XCSH_EXPECTED_BUN_VERSION:-1.4.5}" in bootstrap
+        assert (
+            '--project-bun-version --package-json "$workspace/package.json"'
+            in bootstrap
+        )
         action = (ROOT / ".github/actions/setup-bun/action.yml").read_text()
-        assert 'default: "1.4.5"' in action
+        assert '"$REQUESTED_BUN_VERSION" != "$BUN_VERSION"' in action
+
+    def test_run_selection_downloads_only_on_retry_and_uploads_only_once(self):
+        action = (ROOT / ".github/actions/select-toolchains/action.yml").read_text(
+            encoding="utf-8"
+        )
+        restore = action.split("name: Reuse this run's selection on a retry", 1)[
+            1
+        ].split("    - name:", 1)[0]
+        assert "if: github.run_attempt != '1'" in restore
+        assert "continue-on-error:" not in restore
+        assert "actions/download-artifact@" in restore
+        assert "selection_args+=(--require-existing)" in action
+        assert (
+            "name: Publish the immutable run selection\n"
+            "      if: github.run_attempt == '1'" in action
+        )
 
     def test_qmd_patch_targets_the_selected_version(self):
         root = json.loads((ROOT / "package.json").read_text())
-        agent = json.loads((ROOT / "packages/coding-agent/package.json").read_text())
-        qmd = agent["devDependencies"]["@tobilu/qmd"]
-        assert qmd == "2.9.0"
-        assert "@tobilu/qmd@2.8.3" not in root.get("patchedDependencies", {})
-        patch = root.get("patchedDependencies", {}).get("@tobilu/qmd@" + qmd)
-        if patch is not None:
-            assert (ROOT / patch).is_file()
+        lock = (ROOT / "bun.lock").read_text()
+        qmd = re.search(r'"@tobilu/qmd": \["@tobilu/qmd@([^"]+)"', lock)
+        assert qmd is not None
+        for name, patch in root.get("patchedDependencies", {}).items():
+            if name.startswith("@tobilu/qmd@"):
+                assert name == "@tobilu/qmd@" + qmd.group(1)
+                assert (ROOT / patch).is_file()
 
 
 if __name__ == "__main__":

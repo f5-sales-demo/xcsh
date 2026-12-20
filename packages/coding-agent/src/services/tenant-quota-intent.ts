@@ -35,6 +35,7 @@ const units = [
 const tens = ["twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
 const amount = `(?:-?\\d+(?:[.,]\\d+)*|${tens.join("|")})(?:[- ](?:${units.slice(1, 10).join("|")}))?|(?:${units.join("|")})`;
 const countPattern = new RegExp(`(?<![\\w.-])(${amount})(?![\\w-])`, "g");
+const leadingQuantity = new RegExp(`^(?:i need\\s+)?(?:${amount})\\s+[^?]+[.?!]?$`);
 const measuredQuantity = new RegExp(`(?<![\\w.-])(?:${amount})\\s*(?:${resourceUnits.source})\\b`, "i");
 
 function countValue(raw: string): number {
@@ -181,7 +182,7 @@ export function resolveTenantQuotaIntent(
 			text,
 		);
 	const capacity = /\b(?:fits?|add|need|provision|create|room|capacity|reduce|more)\b/.test(text);
-	const quantifiedKind = kinds.length === 1 && /^\s*(?:i need\s+)?[a-z0-9]+\s+[^?]+[.?!]?$/.test(text);
+	const quantifiedKind = kinds.length === 1 && leadingQuantity.test(text);
 	const countOnly =
 		/^(?:(?:what|how) about|and|(?:can|could|would|do) (?:i|we|\w+)|count|reduce|check capacity|what if)\b/.test(
 			text,

@@ -73,16 +73,25 @@ grep -Fq 'ci-release-github-backfill.sh' "$workflow" || fail "backfill script is
   intel="$scratch/downloads/release-binaries-macos-x64-signed"
   stage="$repo_root/scripts/ci-stage-macos-rehearsal-assets.sh"
   mkdir -p "$arm64" "$intel"
-  printf 'arm64' >"$arm64/arm64.pkg"
-  printf 'x64' >"$intel/x64.pkg"
+  printf 'arm64' >"$arm64/xcsh-darwin-arm64.pkg"
+  printf 'x64' >"$intel/xcsh-darwin-x64.pkg"
   "$uploader_bash" "$stage" "$scratch/downloads" "$scratch/valid"
-  test "$(cat "$scratch/valid/arm64.pkg")" = arm64
-  test "$(cat "$scratch/valid/x64.pkg")" = x64
+  test "$(cat "$scratch/valid/xcsh-darwin-arm64.pkg")" = arm64
+  test "$(cat "$scratch/valid/xcsh-darwin-x64.pkg")" = x64
 
-  printf 'arm64' >"$arm64/colliding.pkg"
-  printf 'x64' >"$intel/colliding.pkg"
-  if "$uploader_bash" "$stage" "$scratch/downloads" "$scratch/collision" >/dev/null 2>&1; then
-    fail "rehearsal staging accepted colliding artifact filenames"
+  printf 'arm64' >"$arm64/xcsh-darwin-arm64.pkg"
+  printf 'x64' >"$intel/xcsh-darwin-x64.pkg"
+  if "$uploader_bash" "$stage" "$scratch/downloads" "$scratch/valid" >/dev/null 2>&1; then
+    fail "staging accepted a collision with an existing asset"
+  fi
+  mv "$arm64/xcsh-darwin-arm64.pkg" "$intel/"
+  mv "$intel/xcsh-darwin-x64.pkg" "$arm64/"
+  if "$uploader_bash" "$stage" "$scratch/downloads" "$scratch/swapped" >/dev/null 2>&1; then
+    fail "staging accepted swapped signer artifacts"
+  fi
+  rm "$arm64/xcsh-darwin-x64.pkg"
+  if "$uploader_bash" "$stage" "$scratch/downloads" "$scratch/missing" >/dev/null 2>&1; then
+    fail "staging accepted a missing signer artifact"
   fi
 )
 

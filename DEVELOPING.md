@@ -28,7 +28,7 @@ Fork: `@f5-sales-demo/xcsh` | Upstream: `can1357/oh-my-pi`
 
 | Tool | Minimum version | Verify |
 | --- | --- | --- |
-| `bun` | 1.4.5 | `bun --version` |
+| `bun` | The stable version in `package.json` (`packageManager`) | `bun --version` |
 | `git` | 2.x | `git --version` |
 | `gh` | 2.x | `gh auth status` |
 | `cargo` | selected stable | `cargo --version` |
@@ -137,7 +137,7 @@ git worktree add --no-track ".worktrees/${BRANCH}" -b "${BRANCH}" origin/main
 cd ".worktrees/${BRANCH}"
 
 # Bootstrap this worktree before assessing or running the source.
-# The bootstrap selects or reuses the stable Bun release.
+# Use the stable Bun version declared by this checkout.
 bash scripts/ci-bun-install.sh
 
 # Reuse the bootstrap selection throughout this development run.
@@ -161,7 +161,11 @@ and runs the existing pinned corpus generators when assets are missing. A corrup
 blocks startup and remains available for diagnosis. Source development and compiled releases use
 the same corpus identity checks.
 
-The bootstrap script enforces the selected stable Bun version, installs from the frozen lockfile,
+Run `python3 scripts/resolve_toolchains.py --project-bun-version` from the worktree to see its required Bun version.
+The bootstrap, CI, container builds, and signed prototypes use the exact stable Bun release in
+`package.json`. When upgrading Bun, qualify the new stable release with a clean bootstrap and
+verify both documentation corpora and generated artifacts before merging. The bootstrap installs
+from the frozen lockfile,
 creates the Bun workspace links, runs required package lifecycle setup, and rejects changes to the
 tracked tree. A successful exit is the prerequisite for trustworthy development or test evidence.
 
