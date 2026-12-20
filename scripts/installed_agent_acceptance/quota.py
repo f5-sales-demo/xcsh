@@ -37,7 +37,32 @@ TURN_COUNT = 125
 QUOTA_TOOL = "xcsh_tenant_quotas"
 USAGE = "/api/web/namespaces/system/quota/usage"
 LIMITS = "/api/web/namespaces/system/quota/limits"
+REPORT_CASE = "polite-report-card"
+REPORT_PROMPT = "can you show me the tenant quota report"
+TIGHT_COUNTERS = {"tight-cert": 1, "tight-http": 2, "tight-tcp": 3}
+REPORT_ACTION: Json = {"fixture": REPORT_CASE, "tenant": "alpha", "namespace": "demo"}
+REPORT_CONVERSATION: Json = {
+    "id": REPORT_CASE,
+    "turns": [
+        {
+            "user": REPORT_PROMPT,
+            "action": {"query": {}, **REPORT_ACTION},
+            "verdict": "5 exhausted · 3 tight",
+            "allowedCalls": [f"GET {USAGE}"],
+        },
+        {
+            "user": (
+                "Using the captured report only, what do you recommend? "
+                "List the exact keys of all three tight object quotas and their "
+                "remaining headroom, one per line. Do not make another read."
+            ),
+            "action": {"interpretation": True, **REPORT_ACTION},
+            "allowedCalls": [],
+        },
+    ],
+}
 PROFILE_ROUTES = {"/api/web/namespaces", "/api/web/custom/namespaces/system/whoami"}
+FIXTURE_NAMESPACES = ("default", "app-two", "demo", "sandbox")
 DIALOGUES = (
     pathlib.Path(__file__).resolve().parents[2]
     / "packages/coding-agent/test/fixtures/tenant-quotas"
@@ -98,6 +123,25 @@ class QuotaFixture(Fixture):
         self.responses: dict[str, dict[str, Json]] = json.loads(
             (DIALOGUES / "responses.json").read_text()
         )
+        normal = self.responses["normal"]["usage"]["body"]
+        self.responses[REPORT_CASE] = {
+            "usage": {
+                "body": {
+                    **normal,
+                    "objects": {
+                        name: {
+                            "usage": {"current": 100 - remaining},
+                            "limit": {"maximum": 100},
+                        }
+                        for name, remaining in {
+                            **{f"exhausted-{index}": 0 for index in range(5)},
+                            **TIGHT_COUNTERS,
+                            "available-counter": 85,
+                        }.items()
+                    },
+                },
+            },
+        }
         self.turn: Json = {}
         self.fallback: Json = {}
         self.provider_used = False
@@ -108,6 +152,16 @@ class QuotaFixture(Fixture):
 
     def tenant_response(self, route: str) -> tuple[int | None, Json] | None:
         """Return the current turn's quota, limits, or inventory response."""
+        namespaces = "/api/web/namespaces"
+        if route == namespaces:
+            return self.state.auth_status, {
+                "items": [{"name": name} for name in FIXTURE_NAMESPACES]
+            }
+        if route in {f"{namespaces}/{name}" for name in FIXTURE_NAMESPACES}:
+            return self.state.auth_status, {
+                "metadata": {"name": route.rsplit("/", 1)[-1]},
+                "spec": {},
+            }
         if route == USAGE:
             endpoint = "usage"
         elif route == LIMITS:
@@ -146,6 +200,25 @@ class QuotaFixture(Fixture):
                 body["model"], text="Original scripted quota prompt missing."
             )
         self.provider_prompt_seen = True
+        if self.turn["action"].get("interpretation"):
+            evidence = "\n".join(
+                text_content(part)
+                for message in messages[:latest]
+                if isinstance(message["content"], list)
+                for part in message["content"]
+                if part.get("type") == "tool_result"
+            )
+            if not all(name in evidence for name in TIGHT_COUNTERS):
+                return message_events(
+                    body["model"], text="Missing named tight quota evidence."
+                )
+            rows = "\n".join(
+                f"{name} has {left} remaining" for name, left in TIGHT_COUNTERS.items()
+            )
+            return message_events(
+                body["model"],
+                text=f"{rows}\nRequest a higher limit for tight-cert first.",
+            )
         for message in reversed(messages[latest + 1 :]):
             if isinstance(message["content"], list):
                 for part in message["content"]:
@@ -195,6 +268,59 @@ def verify_resolved(turn: Json, details: Json) -> None:
         fail("quota report disagreed with the selected conversation namespace")
 
 
+def verify_interpretation(final: Json, messages: list[Json]) -> None:
+    """Require model output with exact named evidence and a recommendation."""
+    if (
+        final.get("preparedAnswerFor")
+        or final.get("stopReason") != "stop"
+        or final.get("usage", {}).get("output", 0) <= 0
+    ):
+        fail("quota interpretation did not return a model response")
+    if any(message["role"] == "toolResult" for message in messages):
+        fail("quota interpretation accessed a tool instead of using captured evidence")
+    answer = text_content(final)
+    for name, remaining in TIGHT_COUNTERS.items():
+        if not re.search(rf"{re.escape(name)}[^\d\n]*{remaining}\b", answer):
+            fail(
+                "provider interpretation omitted a tight counter or its exact headroom"
+            )
+    if not re.search(
+        r"\b(?:recommend|request|increase|free|prioriti[sz]e|monitor)\b",
+        answer,
+        re.IGNORECASE,
+    ):
+        fail("provider interpretation omitted an actionable recommendation")
+
+
+def verify_report_card(terminal: Terminal, result: Json) -> int:
+    """Require every captured row in the ordinary transcript before any expansion."""
+    keys = [row["key"] for row in result["details"]["rows"]]
+    terminal.wait(
+        lambda: f"{len(keys)} counters captured" in terminal.screen.text(),
+        "complete-quota-card",
+    )
+    screen = terminal.screen.text()
+    if (
+        screen.count("/tenant-quotas --last") != 1
+        or screen.count("Tenant quota report") != 1
+    ):
+        fail("plain report did not render a single quota card")
+    card_rows = [
+        line[1:].strip().split(maxsplit=1)[0]
+        for line in (row.lstrip() for row in screen.splitlines())
+        if line.startswith("|") and line[1:].strip()
+    ]
+    if (
+        not keys
+        or len(keys) != len(set(keys))
+        or any(card_rows.count(key) != 1 for key in keys)
+    ):
+        fail("inline quota card did not render every captured row once")
+    if not all(name in text_content(result) for name in TIGHT_COUNTERS):
+        fail("quota tool omitted tight counters from the model-visible evidence")
+    return len(keys)
+
+
 def chat_turn(
     terminal: Terminal,
     profile: pathlib.Path,
@@ -204,6 +330,7 @@ def chat_turn(
     require_prepared: bool,
 ) -> Json:
     """Submit an original chat prompt and validate its persisted tool and answer."""
+    provider_start = len(fixture.events.provider)
     terminal.send(turn["user"] + "\r")
 
     def completed() -> bool:
@@ -217,6 +344,9 @@ def chat_turn(
     terminal.wait(completed, "quota-chat-completion", seconds=120 if live_model else 18)
     messages = current_messages(profile, turn["user"])
     assistant = [m for m in messages if m["role"] == "assistant"]
+    final = assistant[-1]
+    provider_calls = len(fixture.events.provider) - provider_start
+    local = final.get("preparedAnswerFor") == QUOTA_TOOL
     results = [
         m
         for m in messages
@@ -228,26 +358,49 @@ def chat_turn(
         for block in message.get("content", [])
         if block.get("type") == "toolCall" and block.get("name") == QUOTA_TOOL
     ]
-    if (
-        len(calls) != 1
-        or len(results) != 1
-        or assistant[-1].get("stopReason") != "stop"
-    ):
+    if turn["action"].get("interpretation"):
+        if not live_model and (not fixture.provider_prompt_seen or provider_calls < 1):
+            fail("the interpretation prompt did not reach the scripted provider")
+        if calls:
+            fail("quota interpretation requested a fresh read")
+        verify_interpretation(final, messages)
+        if not live_model:
+            terminal.wait(
+                lambda: (
+                    "Request a higher limit for tight-cert first."
+                    in terminal.screen.text()
+                ),
+                "visible-quota-interpretation",
+            )
+        return {
+            "localAnswer": False,
+            "providerCalls": None if live_model else provider_calls,
+            "namedTightCounters": len(TIGHT_COUNTERS),
+        }
+    if len(calls) != 1 or len(results) != 1 or final.get("stopReason") != "stop":
         fail("missing single quota tool execution or completed assistant reply")
-    if not live_model and (
+    result = results[0]
+    if local:
+        if provider_calls or text_content(final) != text_content(result):
+            fail("local quota completion changed the tool answer or used the provider")
+    elif not live_model and (
         not fixture.provider_prompt_seen or (require_prepared and fixture.provider_used)
     ):
         fail("expected prompt or prepared quota call missing from provider trace")
-    result = results[0]
+    rendered_rows = None
+    if turn["user"] == REPORT_PROMPT:
+        if not local or calls[0]["arguments"]:
+            fail("plain report did not use the argument-free local quota answer")
+        rendered_rows = verify_report_card(terminal, result)
+        if not live_model and len(fixture.events.provider) != provider_start:
+            fail("rendering the local quota report accessed the provider")
     if result.get("isError"):
         fail("quota tool returned an error")
     details = result.get("details") or {}
     verify_resolved(turn, details)
     if not verdict_matches(turn["verdict"], text_content(result)):
         fail("quota tool verdict disagreed with the dialogue fixture")
-    if not live_model and not verdict_matches(
-        turn["verdict"], text_content(assistant[-1])
-    ):
+    if not live_model and not verdict_matches(turn["verdict"], text_content(final)):
         fail("visible scripted reply disagreed with the quota tool")
     return {
         "arguments": {
@@ -261,7 +414,10 @@ def chat_turn(
             if key in details
         },
         "inventory": details.get("inventory"),
+        **({"inlineRows": rendered_rows} if rendered_rows is not None else {}),
         "prepared": None if live_model else not fixture.provider_used,
+        "localAnswer": local,
+        "providerCalls": None if live_model else provider_calls,
     }
 
 
@@ -324,9 +480,9 @@ def select_scope(
             fail("unbound fixture must start with a fresh profile")
         return None, None
     tenant, namespace = action["tenant"], action["namespace"]
+    label = "context-a" if tenant == "alpha" else "context-b"
     if tenant != previous_tenant:
         context = CONTEXT_A if tenant == "alpha" else CONTEXT_B
-        label = "context-a" if tenant == "alpha" else "context-b"
         start = len(fixture.events.requests)
         terminal.send(f"/context activate {context}\r")
         terminal.wait(
@@ -341,9 +497,9 @@ def select_scope(
         terminal.capture_selection("quota-context", "default", f"Connected · {label}")
         previous_namespace = "default"
     if namespace != previous_namespace and not namespace_command(
-        terminal, fixture, namespace
+        terminal, fixture, namespace, endpoint=label
     ):
-        fail("namespace selection did not stay local")
+        fail("namespace selection did not match the authenticated verification read")
     return tenant, namespace
 
 
@@ -368,7 +524,11 @@ def replay_turn(
         )
     except AcceptanceError as error:
         outcome = {"failure": str(error)}
-    events = [r for r in fixture.events.requests[start:] if quota_request(r)]
+    events = [
+        r
+        for r in fixture.events.requests[start:]
+        if turn["action"]["fixture"] == REPORT_CASE or quota_request(r)
+    ]
     expected: list[str] = turn["allowedCalls"]
     ordered = [f"{r['method']} {r['path']}" for r in events]
     label = {"alpha": "context-a", "beta": "context-b"}.get(turn["action"]["tenant"])
@@ -546,7 +706,8 @@ def conversation(
             configure_litellm(profile / "config/agent", env, live_model)
         contexts = profile / "xdg-config/xcsh/contexts"
         saved = {p.name: p.read_bytes() for p in contexts.glob("*.json")}
-        terminal = Terminal(args, env, cwd, private)
+        rows = 56 if case["id"] == REPORT_CASE else 40
+        terminal = Terminal(args, env, cwd, private, rows=rows)
         try:
             terminal.wait(lambda: "\x1b[?2004h" in terminal.raw, "quota-input-handler")
             receipts.extend(
@@ -595,8 +756,10 @@ def run_quota_matrix(
         or sum(len(case["turns"]) for case in cases) != TURN_COUNT
     ):
         fail("original quota corpus must contain 60 conversations and 125 turns")
+    original_ids = {case["id"] for case in cases}
+    cases.append(REPORT_CONVERSATION)
     chosen = selected or (
-        list(REGRESSIONS) if live_model else [case["id"] for case in cases]
+        [*REGRESSIONS, REPORT_CASE] if live_model else [case["id"] for case in cases]
     )
     if len(set(chosen)) != len(chosen) or not set(chosen) <= {
         case["id"] for case in cases
@@ -624,6 +787,8 @@ def run_quota_matrix(
             fixture.close()
     passed = all(result["result"] == "pass" for result in results)
     turns = sum(len(result["turns"]) for result in results)
+    original = [result for result in results if result["case"] in original_ids]
+    original_turns = sum(len(result["turns"]) for result in original)
     write_json(
         options.output / "receipts/summary.json",
         {
@@ -636,8 +801,15 @@ def run_quota_matrix(
             "model": live_model or "scripted-anthropic",
             "conversations": len(results),
             "turns": turns,
-            "completeMatrix": len(results) == CONVERSATION_COUNT
-            and turns == TURN_COUNT,
+            "originalConversations": len(original),
+            "originalTurns": original_turns,
+            "completeMatrix": len(original) == CONVERSATION_COUNT
+            and original_turns == TURN_COUNT,
+            "localAnswers": sum(
+                turn.get("localAnswer", False)
+                for result in results
+                for turn in result["turns"]
+            ),
             "tenantWrites": sum(result["tenantWrites"] for result in results),
         },
     )

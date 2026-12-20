@@ -104,6 +104,38 @@ export interface TenantQuotaReport {
 	inventory?: { namespace: string; count?: number; more?: boolean; status?: number };
 }
 
+export function quotaIsTight(row: QuotaRow, remaining: number): boolean {
+	return (row.category === "objects" && remaining <= 2) || remaining <= (row.maximum ?? 0) * 0.1;
+}
+
+export function quotaObjectPressure(rows: readonly QuotaRow[]) {
+	const objects = rows.filter(row => row.category === "objects");
+	let available = 0;
+	let uncapped = 0;
+	let unknown = 0;
+	const ordered = objects
+		.flatMap(row => {
+			const remaining = row.comparison?.outcome === "conflict" ? undefined : quotaHeadroom(row);
+			if (remaining !== undefined) {
+				if (quotaIsTight(row, remaining)) return [{ row, remaining }];
+				available++;
+			} else if (row.maximum === -1 && row.comparison?.outcome !== "conflict") {
+				uncapped++;
+			} else {
+				unknown++;
+			}
+			return [];
+		})
+		.sort((a, b) => a.remaining - b.remaining || a.row.key.localeCompare(b.row.key));
+	return {
+		exhausted: ordered.filter(item => item.remaining === 0).map(item => item.row),
+		tight: ordered.filter(item => item.remaining > 0).map(item => item.row),
+		available,
+		uncapped,
+		unknown,
+	};
+}
+
 export function validateTenantQuotaQuery(query: TenantQuotaQuery): string | undefined {
 	if (query.key !== undefined && !keyPattern.test(query.key)) return "Which exact quota key should I check?";
 	if (query.category !== undefined && !QUOTA_CATEGORIES.includes(query.category))
@@ -345,20 +377,14 @@ export function formatTenantQuotaSummary(report: TenantQuotaReport): string {
 					.join(" · "),
 			);
 		}
-		const tight = report.rows
-			.flatMap(row => {
-				const remaining = quotaHeadroom(row);
-				return remaining !== undefined && (remaining <= 2 || remaining <= row.maximum! * 0.1)
-					? [{ row, remaining }]
-					: [];
-			})
-			.sort((a, b) => a.remaining - b.remaining || a.row.key.localeCompare(b.row.key));
-		if (tight.length) {
-			lines.push(
-				`${tight.filter(item => item.remaining === 0).length} exhausted · ${tight.filter(item => item.remaining > 0).length} tight`,
-			);
-			lines.push(...tight.slice(0, 4).map(item => formatRow(item.row)));
+		const { exhausted, tight, available, uncapped, unknown } = quotaObjectPressure(report.rows);
+		if (exhausted.length || tight.length) {
+			lines.push(`${exhausted.length} exhausted · ${tight.length} tight`);
+			if (exhausted.length) lines.push("Exhausted object quota counters", ...exhausted.map(formatRow));
+			if (tight.length) lines.push("Tight object quota counters", ...tight.map(formatRow));
 		}
+		if (available || uncapped || unknown)
+			lines.push(`Other object quotas · ${available} available · ${unknown} unknown · ${uncapped} no finite cap`);
 	}
 	lines.push(...formatInventory(report));
 	return lines.join("\n");

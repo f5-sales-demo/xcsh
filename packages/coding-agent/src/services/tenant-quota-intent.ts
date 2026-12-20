@@ -160,6 +160,8 @@ export function resolveTenantQuotaIntent(
 		!text ||
 		text.startsWith("/") ||
 		/[\n"'“”]/.test(text) ||
+		/\b(?:recommend(?:s|ed|ing|ations?)?|interpret(?:ing|ation)?|prioriti[sz]e|why)\b|\bwhat should\b/.test(text) ||
+		/^(?:(?:can|could|would|will) you )?(?:please )?explain\b/.test(text) ||
 		/\b(?:then|also|and)\s+(?:create|provision|deploy|delete|remove|update|write|list|show|check|run|explain|summarize|describe|tell|help)\b/.test(
 			text,
 		) ||
@@ -215,7 +217,7 @@ export function resolveTenantQuotaIntent(
 		/^(?:now )?(?:refresh|recheck|retry|compare again)\b|^check (?:after|the same request|just quota)\b/.test(text);
 	const overview =
 		!kinds.length &&
-		/^(?:(?:now|please) )?(?:show|read|give(?: me)?|list|check|get) (?:(?:all|the|my|current) )*(?:tenant(?:-wide)? quotas?|(?:objects?|resources?|apis?) (?:quotas?|counters?|limits?))\b/.test(
+		/^(?:(?:now|please) )?(?:(?:can|could|would|will) you (?:please )?)?(?:show(?: me)?|read|give(?: me)?|list|check|get(?: me)?) (?:(?:all|the|my|current) )*(?:tenant(?:-wide)? quotas?|(?:objects?|resources?|apis?) (?:quotas?|counters?|limits?))\b/.test(
 			text,
 		);
 	const category = !overview && refresh && categoryHint === last?.category ? undefined : categoryHint;

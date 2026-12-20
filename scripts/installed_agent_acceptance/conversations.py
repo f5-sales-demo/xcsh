@@ -433,7 +433,9 @@ class ConversationRun:
             )
             terminal.capture_selection("switched", "default")
             require(
-                namespace_command(terminal, self.fixture, "example-b"),
+                namespace_command(
+                    terminal, self.fixture, "example-b", endpoint="context-b"
+                ),
                 "selecting the namespace changed request scope",
             )
         else:

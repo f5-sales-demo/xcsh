@@ -75,7 +75,6 @@ export interface ToolExecutionHandle {
 	): void;
 	setArgsComplete(toolCallId?: string): void;
 	setExpanded(expanded: boolean): void;
-	setReportInDetails?(): void;
 }
 
 /**
@@ -94,7 +93,6 @@ export class ToolExecutionComponent extends Container {
 	#toolLabel: string;
 	#args: any;
 	#expanded = false;
-	#reportInDetails = false;
 	#showImages: boolean;
 	#editFuzzyThreshold: number | undefined;
 	#editAllowFuzzy: boolean | undefined;
@@ -358,11 +356,6 @@ export class ToolExecutionComponent extends Container {
 		this.#expanded = expanded;
 		this.#disclosureSelected = selected;
 		this.#disclosureShortcut = shortcut;
-		this.#updateDisplay();
-	}
-
-	setReportInDetails(): void {
-		this.#reportInDetails = true;
 		this.#updateDisplay();
 	}
 
@@ -647,7 +640,7 @@ export class ToolExecutionComponent extends Container {
 	 * Build render context for tools that need extra state (bash, python, edit)
 	 */
 	#buildRenderContext(): Record<string, unknown> {
-		const context: Record<string, unknown> = this.#reportInDetails ? { reportInDetails: true } : {};
+		const context: Record<string, unknown> = {};
 		const normalizeTimeoutSeconds = (value: unknown, maxSeconds: number): number | undefined => {
 			if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
 			return Math.max(1, Math.min(maxSeconds, value));

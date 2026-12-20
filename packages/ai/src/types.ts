@@ -512,6 +512,8 @@ export interface DeveloperMessage {
 }
 
 export interface AssistantMessage {
+	/** The tool whose prepared result supplied this answer without inference. */
+	preparedAnswerFor?: string;
 	recoveryFailure?: import("./utils/recovery").RecoveryFailure;
 	/** Identifies a sampling whose recovery has already been handled. */
 	recoveryId?: string;
