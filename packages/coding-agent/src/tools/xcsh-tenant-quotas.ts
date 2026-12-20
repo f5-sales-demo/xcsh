@@ -1,12 +1,9 @@
 import type { AgentTool, AgentToolResult } from "@f5-sales-demo/pi-agent-core";
 import type { AssistantMessage, ToolResultMessage } from "@f5-sales-demo/pi-ai";
 import { Text } from "@f5-sales-demo/pi-tui";
-import { quotaHeadroom } from "@f5-sales-demo/xcsh-f5-core";
 import { type Static, Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
-import type { RenderResultOptions } from "../extensibility/custom-tools/types";
 import { renderQuotaCard } from "../modes/components/tenant-quota-report";
-import type { ToolExecutionHandle } from "../modes/components/tool-execution";
 import { captureXcshToolExecution } from "../services/context-execution";
 import { constrainQuotaArguments } from "../services/tenant-quota-intent";
 import {
@@ -71,30 +68,9 @@ export class XcshTenantQuotasTool implements AgentTool<typeof schema> {
 	}
 }
 
-function replyRepeatsQuotaFigures(report: TenantQuotaReport, answer: string): boolean {
-	const row = report.rows?.[0];
-	if (report.verifyLimits || !report.key || !row || report.rows.length !== 1) return false;
-
-	const normalized = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, "");
-	const words = normalized(answer);
-	if (!words.includes(normalized(row.key))) return false;
-
-	const numbers = new Set((answer.replace(/(?<=\d),(?=\d{3}\b)/g, "").match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number));
-	const values = row.category === "apis" ? [row.rate, row.burst] : [row.used, row.maximum];
-	if (row.category === "objects") values.push(quotaHeadroom(row));
-	if (values.some(value => value == null || value < 0 || !numbers.has(value))) return false;
-	if (row.category === "apis" && row.unit && !words.includes(normalized(row.unit))) return false;
-
-	const inventory = report.inventory;
-	return (
-		!inventory ||
-		(inventory.count !== undefined && numbers.has(inventory.count) && words.includes(normalized(inventory.namespace)))
-	);
-}
-
 /** Coordinates a quota result with a later assistant answer in the same user turn. */
 export class TenantQuotaTranscript {
-	#quota?: { card: ToolExecutionHandle; report?: TenantQuotaReport; text: string };
+	#quota?: { hasReport: boolean; text: string };
 	#toolCount = 0;
 
 	reset(): void {
@@ -105,13 +81,12 @@ export class TenantQuotaTranscript {
 	onToolResult(
 		name: string,
 		result: Pick<ToolResultMessage, "content" | "details" | "isError">,
-		card: ToolExecutionHandle | undefined,
+		hasCard: boolean,
 	): void {
 		this.#toolCount++;
-		if (name === "xcsh_tenant_quotas" && !result.isError && card)
+		if (name === "xcsh_tenant_quotas" && !result.isError && hasCard)
 			this.#quota = {
-				card,
-				report: result.details as TenantQuotaReport | undefined,
+				hasReport: Boolean(result.details),
 				text: result.content
 					.flatMap(part => (part.type === "text" ? [part.text] : []))
 					.join(" ")
@@ -125,7 +100,7 @@ export class TenantQuotaTranscript {
 			quota &&
 				this.#toolCount === 1 &&
 				message.stopReason === "stop" &&
-				(quota.report || message.preparedAnswerFor === "xcsh_tenant_quotas") &&
+				(quota.hasReport || message.preparedAnswerFor === "xcsh_tenant_quotas") &&
 				quota.text &&
 				message.content.every(part => part.type === "text") &&
 				message.content
@@ -141,10 +116,7 @@ export class TenantQuotaTranscript {
 		if (message.content.some(part => part.type === "toolCall")) return false;
 		const duplicate = this.isDuplicate(message);
 		this.reset();
-		if (duplicate) return true;
-		const answer = message.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join(" ");
-		if (quota.report && replyRepeatsQuotaFigures(quota.report, answer)) quota.card.setReportInDetails?.();
-		return false;
+		return duplicate;
 	}
 }
 
@@ -152,7 +124,7 @@ export const xcshTenantQuotasRenderer = {
 	inline: true,
 	mergeCallAndResult: true,
 	renderCall: () => new Text("Reading tenant quotas", 0, 0),
-	renderResult(result: QuotaToolResult, options: RenderResultOptions & { renderContext?: Record<string, unknown> }) {
+	renderResult(result: QuotaToolResult) {
 		const report = result.details;
 		if (!report) {
 			const content = result.content[0];
@@ -160,8 +132,7 @@ export const xcshTenantQuotasRenderer = {
 		}
 		return {
 			invalidate() {},
-			render: (width: number) =>
-				renderQuotaCard(report, width, options.expanded, Boolean(options.renderContext?.reportInDetails)),
+			render: (width: number) => renderQuotaCard(report, width),
 		};
 	},
 };

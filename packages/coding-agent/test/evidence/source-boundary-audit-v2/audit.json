@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "7898de1c795349114bbb2fa200216a5e003e40f6",
-  "fingerprint": "83ab35949ef4d529272744cabe5b73c67339c6ff18808ce8acdcba34fcfe594a",
+  "revision": "0c859458420a71fc9dfc732ea69d385cc2c1ac9b",
+  "fingerprint": "d47d1b2c74910bf1e3397714ff333b214dd4392a5b08582baa5be2f47e9fa4c0",
   "counts": {
     "total": 274,
     "components": 118,
@@ -8348,7 +8348,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "31714eb79f2e3a99a616ac21d696cf06dfa21e9e9971185f246146c778b49a31",
+      "sha256": "c77ad2b92157c0e5df27a2785c73213e38b929e4841af2a5d88dd5233fed7030",
       "exports": [
         "TenantQuotaReportAction",
         "TenantQuotaReportComponent",
@@ -8423,7 +8423,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "9075694edbdb936c6cbdffc5f070eca6a59aaeaf72cec843946706453aba2dde",
+      "sha256": "fe4e2f9e79efe5dc2b86345e955e774003e2f6ee67b47cd42b5fead946428c09",
       "exports": [
         "ToolExecutionComponent",
         "ToolExecutionHandle",
@@ -8837,7 +8837,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "d74533f791b821f812714a98800250f67f652bb85647148f527e865a312eae0f",
+      "sha256": "000fbe31c485d0a976b2b1f27b0eb9ed8497565d2153b700b70171c562a15deb",
       "exports": [
         "EventController"
       ],
@@ -10985,7 +10985,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "4665f4f89c6dd8c08137bc1dc40bceb0ce361cc4f3292ad13e420e086fa81dfa",
+      "sha256": "cd410a2794af1829cbb0b5ec85a60c84391ba673dfc9700b3924bfc5684879a7",
       "exports": [
         "UiHelpers"
       ],
@@ -12895,6 +12895,7 @@
         "packages/coding-agent/test/task/executor-warnings.test.ts",
         "packages/coding-agent/test/task/render-report-finding.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tls-audit.test.ts",
         "packages/coding-agent/test/tools.test.ts",
         "packages/coding-agent/test/tools/ast-edit.test.ts",
@@ -15132,7 +15133,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "7e3ca44a9debad51ae31a7d3d38aff224410f7cb35691f9f2444bacb2814056f",
+      "sha256": "b7b5e0e68689d21323256bd121216634e39e65fcdd6b4b637d0e259498ad2f1b",
       "exports": [
         "TenantQuotaTranscript",
         "XcshTenantQuotasTool",
@@ -19359,6 +19360,7 @@
         "packages/coding-agent/test/request-user-input-polish.test.ts",
         "packages/coding-agent/test/sanitize-error-message.test.ts",
         "packages/coding-agent/test/scripts/terminal-uat-profile.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/terminal-capture.test.ts",
         "packages/coding-agent/test/tools/lsp-regressions.test.ts",
         "packages/coding-agent/test/waf-signatures.test.ts",

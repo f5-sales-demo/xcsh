@@ -136,6 +136,7 @@ class QuotaFixture(Fixture):
                         for name, remaining in {
                             **{f"exhausted-{index}": 0 for index in range(5)},
                             **TIGHT_COUNTERS,
+                            "available-counter": 85,
                         }.items()
                     },
                 },
@@ -291,38 +292,33 @@ def verify_interpretation(final: Json, messages: list[Json]) -> None:
         fail("provider interpretation omitted an actionable recommendation")
 
 
-def verify_report_card(terminal: Terminal, result: Json) -> None:
-    """Check the compact preview and the full priority names on expansion."""
-    terminal.wait(lambda: "4/8 shown" in terminal.screen.text(), "quota-rich-card")
+def verify_report_card(terminal: Terminal, result: Json) -> int:
+    """Require every captured row in the ordinary transcript before any expansion."""
+    keys = [row["key"] for row in result["details"]["rows"]]
+    terminal.wait(
+        lambda: f"{len(keys)} counters captured" in terminal.screen.text(),
+        "complete-quota-card",
+    )
     screen = terminal.screen.text()
     if (
         screen.count("/tenant-quotas --last") != 1
         or screen.count("Tenant quota report") != 1
     ):
         fail("plain report did not render a single quota card")
+    card_rows = [
+        line[1:].strip().split(maxsplit=1)[0]
+        for line in (row.lstrip() for row in screen.splitlines())
+        if line.startswith("|") and line[1:].strip()
+    ]
     if (
-        not all(name in screen for name in ("tight-cert", "tight-http"))
-        or "tight-tcp" in screen
+        not keys
+        or len(keys) != len(set(keys))
+        or any(card_rows.count(key) != 1 for key in keys)
     ):
-        fail("quota preview did not show the top two tight counters")
+        fail("inline quota card did not render every captured row once")
     if not all(name in text_content(result) for name in TIGHT_COUNTERS):
         fail("quota tool omitted tight counters from the model-visible evidence")
-    terminal.send("\x0f")  # Ctrl+O expands the current tools.
-    terminal.wait(
-        lambda: (
-            "Tight object quotas" in terminal.screen.text()
-            and "tight-tcp" in terminal.screen.text()
-        ),
-        "quota-expanded-evidence",
-    )
-    expanded = terminal.screen.text()
-    if not all(
-        name in expanded
-        for name in (*TIGHT_COUNTERS, *(f"exhausted-{i}" for i in range(5)))
-    ):
-        fail("expanded card omitted priority counters present in the observation")
-    terminal.send("\x0f")
-    terminal.wait(lambda: "4/8 shown" in terminal.screen.text(), "quota-card-collapsed")
+    return len(keys)
 
 
 def chat_turn(
@@ -368,6 +364,14 @@ def chat_turn(
         if calls:
             fail("quota interpretation requested a fresh read")
         verify_interpretation(final, messages)
+        if not live_model:
+            terminal.wait(
+                lambda: (
+                    "Request a higher limit for tight-cert first."
+                    in terminal.screen.text()
+                ),
+                "visible-quota-interpretation",
+            )
         return {
             "localAnswer": False,
             "providerCalls": None if live_model else provider_calls,
@@ -383,10 +387,11 @@ def chat_turn(
         not fixture.provider_prompt_seen or (require_prepared and fixture.provider_used)
     ):
         fail("expected prompt or prepared quota call missing from provider trace")
+    rendered_rows = None
     if turn["user"] == REPORT_PROMPT:
         if not local or calls[0]["arguments"]:
             fail("plain report did not use the argument-free local quota answer")
-        verify_report_card(terminal, result)
+        rendered_rows = verify_report_card(terminal, result)
         if not live_model and len(fixture.events.provider) != provider_start:
             fail("rendering the local quota report accessed the provider")
     if result.get("isError"):
@@ -409,6 +414,7 @@ def chat_turn(
             if key in details
         },
         "inventory": details.get("inventory"),
+        **({"inlineRows": rendered_rows} if rendered_rows is not None else {}),
         "prepared": None if live_model else not fixture.provider_used,
         "localAnswer": local,
         "providerCalls": None if live_model else provider_calls,

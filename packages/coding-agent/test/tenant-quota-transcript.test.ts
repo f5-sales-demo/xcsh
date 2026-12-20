@@ -75,7 +75,7 @@ function fixture() {
 	return { ctx, pendingTools, children, ui };
 }
 
-test("live quota card moves repeated figures into expandable evidence", async () => {
+test("live quota card stays complete alongside a recap", async () => {
 	const { ctx, pendingTools, ui } = fixture();
 	const card = new ToolExecutionComponent(call.name, {}, {}, undefined, ui, "/tmp");
 	pendingTools.set(call.id, card);
@@ -88,29 +88,26 @@ test("live quota card moves repeated figures into expandable evidence", async ()
 		result,
 		isError: false,
 	});
-	expect(Bun.stripANSI(card.render(100).join("\n"))).toContain("remaining 66");
-
+	const complete = card.render(100);
 	await controller.handleEvent({ type: "message_end", message: makeReply(repeated) });
-	const collapsed = Bun.stripANSI(card.render(100).join("\n"));
-	expect(collapsed).toContain("Expand for quota report");
-	expect(collapsed).not.toContain("remaining 66");
-
+	expect(card.render(100)).toEqual(complete);
 	card.setExpanded(true);
-	const expanded = Bun.stripANSI(card.render(100).join("\n"));
-	expect(expanded).toMatch(/healthcheck +14 +80 +66/);
-	expect(expanded).toContain("Requested 3 · Available 66 · Shortfall 0");
-	expect(expanded).toContain("Limits endpoint · HTTP 200");
-	expect(expanded).toContain("2 visible on the returned page");
+	expect(card.render(100)).toEqual(complete);
+	const plain = Bun.stripANSI(complete.join("\n"));
+	expect(plain).toMatch(/healthcheck +14 +80 +66/);
+	expect(plain).toContain("Requested 3 · Available 66 · Shortfall 0");
+	expect(plain).toContain("Limits endpoint · HTTP 200");
+	expect(plain).toContain("2 visible on the returned page");
 	expect(result.content[0]).toEqual({ type: "text", text: formatTenantQuotaSummary(report) });
 });
 
 test.each([
-	["a complete recap", repeated, "stop", true],
-	["a partial reply", "Yes, 66 health checks remain.", "stop", false],
-	["missing inventory", "Of 80 health checks, 14 are used and 66 remain.", "stop", false],
-	["an empty reply", "", "stop", false],
-	["an interrupted reply", repeated, "aborted", false],
-] as const)("reconstructed quota card handles %s", (_name, answer, stopReason, condensed) => {
+	["a complete recap", repeated, "stop"],
+	["a partial reply", "Yes, 66 health checks remain.", "stop"],
+	["missing inventory", "Of 80 health checks, 14 are used and 66 remain.", "stop"],
+	["an empty reply", "", "stop"],
+	["an interrupted reply", repeated, "aborted"],
+] as const)("reconstructed quota card handles %s", (_name, answer, stopReason) => {
 	const { ctx, children } = fixture();
 	const assistantCall: AssistantMessage = {
 		...makeReply(""),
@@ -121,19 +118,17 @@ test.each([
 	const helpers = new UiHelpers(ctx);
 	helpers.renderSessionContext({ messages: [assistantCall, result, makeReply(answer, stopReason)] } as SessionContext);
 	const transcript = Bun.stripANSI(children.flatMap(child => child.render(100)).join("\n"));
-	expect(transcript.includes("Expand for quota report")).toBe(condensed);
-	expect(transcript.includes("remaining 66")).toBe(!condensed);
+	expect(transcript).toMatch(/healthcheck +14 +80 +66/);
 });
 
-test("a later user turn cannot collapse an earlier quota report", () => {
+test("an earlier quota report stays complete after a later user turn", () => {
 	const { ctx, children } = fixture();
 	const sender: AssistantMessage = { ...makeReply(""), content: [call], stopReason: "toolUse", timestamp: 1 };
 	new UiHelpers(ctx).renderSessionContext({
 		messages: [sender, result, { role: "user", content: "Separate question", timestamp: 3 }, makeReply(repeated)],
 	} as SessionContext);
 	const transcript = Bun.stripANSI(children.flatMap(child => child.render(100)).join("\n"));
-	expect(transcript).toContain("remaining 66");
-	expect(transcript).not.toContain("Expand for quota report");
+	expect(transcript).toMatch(/healthcheck +14 +80 +66/);
 });
 
 test("the local report completion neither flashes in live chat nor reappears on restore", async () => {
