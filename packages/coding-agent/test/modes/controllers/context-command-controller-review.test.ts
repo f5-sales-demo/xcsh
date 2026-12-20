@@ -100,6 +100,7 @@ function harness(inputs: string[][], storedBorder = false) {
 			isPersisted: () => false,
 			getSessionId: () => "test-session",
 			ensureOnDisk: vi.fn(async () => {}),
+			flush: vi.fn(async () => {}),
 		},
 		statusLine,
 		updateEditorTopBorder,
@@ -152,12 +153,17 @@ test("refused namespace selection reports a normal status and leaves the control
 	expect(ContextService.instance.getStatus().activeContextName).toBeNull();
 });
 
-function stubCredentialResponses(pending?: Promise<Response>) {
-	const validate = vi.fn((_signal?: AbortSignal | null) => Promise.resolve(Response.json({ items: [] })));
+function stubCredentialResponses(pending?: Promise<Response>, namespaces: readonly string[] = []) {
+	const validate = vi.fn((_signal?: AbortSignal | null) =>
+		Promise.resolve(Response.json({ items: namespaces.map(name => ({ name })) })),
+	);
 	if (pending) validate.mockReturnValueOnce(pending);
 	credentialFetchMock = vi.spyOn(globalThis, "fetch").mockImplementation((async (input, init) => {
 		const path = new URL(input instanceof Request ? input.url : input).pathname;
 		if (path === "/api/web/namespaces") return validate(init?.signal);
+		const namespace = path.match(/^\/api\/web\/namespaces\/([^/]+)$/)?.[1];
+		if (namespace && namespaces.includes(namespace))
+			return Response.json({ metadata: { name: namespace }, spec: {} });
 		if (path.endsWith("/managed_tenants_by_user")) return Response.json({ access_config: [], next_page: "" });
 		throw new Error(`Unexpected credential fixture path: ${path}`);
 	}) as typeof fetch);
@@ -233,6 +239,7 @@ test("context environment reviews mask secrets and persist only after confirmati
 });
 
 test("context namespace selection distinguishes effective state from the unchanged saved default", async () => {
+	stubCredentialResponses(undefined, ["runtime-only"]);
 	const service = ContextService.instance;
 	await saveContextFixture(service, {
 		name: "demo",
@@ -245,6 +252,7 @@ test("context namespace selection distinguishes effective state from the unchang
 	await h.namespace.handle("runtime-only");
 
 	expect(h.screens).toHaveLength(0);
+	expect(h.ctx.showError).not.toHaveBeenCalled();
 	expect(service.activeNamespace).toBe("runtime-only");
 	expect(
 		(await service.listContexts()).find(context => context.name === fixtureContextId("demo"))?.defaultNamespace,
@@ -252,6 +260,7 @@ test("context namespace selection distinguishes effective state from the unchang
 });
 
 test("R2 inherited namespace yields to the applied context for future controller admissions", async () => {
+	stubCredentialResponses(undefined, ["default"]);
 	const service = ContextService.instance;
 	await saveContextFixture(service, {
 		name: "context-a",
@@ -267,12 +276,13 @@ test("R2 inherited namespace yields to the applied context for future controller
 	expect(service.activeNamespace).toBe("default");
 	expect(service.getStatus().activeContextNamespace).toBe("default");
 	expect(captureContextExecution(Settings.instance).environment.XCSH_NAMESPACE).toBe("default");
-	expect(h.ctx.showStatus).toHaveBeenCalledWith(expect.stringContaining("did not verify"), { dim: false });
+	expect(h.ctx.showError).not.toHaveBeenCalled();
 	expect(fs.readFileSync(join(directory, "contexts", `${fixtureContextId("context-a")}.json`), "utf8")).toBe(saved);
 	expect(process.env.XCSH_NAMESPACE).toBe("ns-old");
 });
 
 test("R1 R3 R8 explicit and guided namespace commands immediately refresh the stored editor border", async () => {
+	stubCredentialResponses(undefined, ["default"]);
 	const service = ContextService.instance;
 	await saveContextFixture(service, {
 		name: "context-a",
@@ -286,34 +296,39 @@ test("R1 R3 R8 explicit and guided namespace commands immediately refresh the st
 	for (const guided of [false, true]) {
 		service.setNamespace("ns-old");
 		if (guided) process.env.XCSH_NAMESPACE = "ns-old";
-		const h = harness(guided ? [["default", "\r"]] : [], true);
+		const h = harness([], true);
 		const ensureOnDisk = vi.fn(async () => {});
+		const flush = vi.fn(async () => {});
 		Object.assign(h.ctx, {
-			sessionManager: { getCwd: () => directory, getSessionId: () => "test-session", ensureOnDisk },
+			sessionManager: { getCwd: () => directory, getSessionId: () => "test-session", ensureOnDisk, flush },
 		});
 		expect(h.border()).toContain("tenant-a:ns-old");
-		await expect(
-			executeBuiltinSlashCommand(guided ? "/namespace" : "/namespace default", {
-				ctx: h.ctx,
-				historyCwd: directory,
-				handleBackgroundCommand() {},
-			}),
-		).resolves.toBe(true);
+		const selecting = executeBuiltinSlashCommand(guided ? "/namespace" : "/namespace default", {
+			ctx: h.ctx,
+			historyCwd: directory,
+			handleBackgroundCommand() {},
+		});
+		if (guided) {
+			await waitFor(() => h.text().includes("default · Built-in"));
+			h.input("\r");
+		}
+		await expect(selecting).resolves.toBe(true);
 		expect(h.border()).toContain("tenant-a:default");
 		expect(h.border()).not.toContain("tenant-a:ns-old");
 		expect(service.getStatus().activeContextNamespace).toBe("default");
 		expect(ensureOnDisk).toHaveBeenCalledTimes(1);
-		expect(h.ctx.showStatus).toHaveBeenCalledWith(expect.stringContaining("did not verify"), { dim: false });
+		expect(flush).toHaveBeenCalledTimes(1);
+		expect(h.ctx.showError).not.toHaveBeenCalled();
 		expect(fs.readFileSync(join(directory, "contexts", `${fixtureContextId("context-a")}.json`), "utf8")).toBe(saved);
 		expect(JSON.parse(fs.readFileSync(service.defaultContextPath, "utf8")).id).toBe(fixtureContextId("context-a"));
 	}
 });
 
-test("R4 R11 namespace selection preserves failed auth without network and listeners see coherent future state", async () => {
+test("R4 R11 failed namespace verification preserves auth, scope and listeners", async () => {
 	const previousFetch = globalThis.fetch;
 	try {
 		for (const offline of [false, true]) {
-			const request = vi.fn(async () => {
+			const request = vi.fn(async (_input: Parameters<typeof fetch>[0]) => {
 				if (offline) throw new Error("synthetic offline");
 				return new Response("{}", { status: 401, headers: { "Content-Type": "application/json" } });
 			});
@@ -332,26 +347,28 @@ test("R4 R11 namespace selection preserves failed auth without network and liste
 			const status = service.getStatus();
 			expect(status.authStatus).toBe(offline ? "offline" : "auth_error");
 			request.mockClear();
-			const observations: string[] = [];
-			const listener = (context?: { defaultNamespace: string }) => {
-				observations.push(context?.defaultNamespace ?? "unbound");
-				expect(service.getStatus().activeContextNamespace).toBe("default");
-				expect(service.getStatus().credentialSource).toBe("context");
-				expect(captureContextExecution(Settings.instance).environment.XCSH_NAMESPACE).toBe("default");
-			};
+			const h = harness([]);
+			const listener = vi.fn();
 			ContextService.onContextChange(listener);
 			try {
-				await harness([]).namespace.handle("default");
+				await h.namespace.handle("default");
 			} finally {
 				ContextService.offContextChange(listener);
 			}
-			expect(observations).toEqual(["default"]);
+			expect(listener).not.toHaveBeenCalled();
+			expect(h.ctx.showError).toHaveBeenCalledWith(expect.stringContaining("Could not verify namespace default"));
 			expect(service.getStatus()).toMatchObject({
 				authStatus: status.authStatus,
 				activeContextUrl: status.activeContextUrl,
 				activeContextTenant: status.activeContextTenant,
+				activeContextNamespace: "ns-old",
+				credentialSource: "context",
 			});
-			expect(request).not.toHaveBeenCalled();
+			expect(captureContextExecution(Settings.instance).environment.XCSH_NAMESPACE).toBe("ns-old");
+			expect(request.mock.calls.map(([input]) => new URL(String(input)).pathname)).toEqual([
+				"/api/web/namespaces",
+				"/api/web/namespaces/default",
+			]);
 		}
 	} finally {
 		globalThis.fetch = previousFetch;
