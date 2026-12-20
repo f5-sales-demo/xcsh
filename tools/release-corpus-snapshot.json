@@ -1,6 +1,6 @@
 {
 	"schema": 1,
-	"tag": "v26.24.0",
+	"tag": "v26.24.1",
 	"files": {
 		"tools/corpus-sources.json": "9e52b8829fe5eb105a6140e4ac1aa5714ec337ace49ec43fee2361f962e65cbe",
 		"tools/documentation-release.json": "9ccd7a53f19196521d94267f00ab9841a1f94a8c348ce907ff63ec45e7957a07",
