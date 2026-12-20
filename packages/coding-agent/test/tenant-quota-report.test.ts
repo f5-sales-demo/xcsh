@@ -90,11 +90,8 @@ test("chat card renders every captured counter at each width and theme", async (
 			for (const symbols of ["ascii", "unicode"] as const) {
 				await setSymbolPreset(symbols);
 				for (const width of [40, 76, 120, 154]) {
-					card.setDisclosure(false, false, "ctrl+o");
-					expect(card.render(width)).toHaveLength(2);
-					card.setDisclosure(true, false, "ctrl+o");
 					const lines = renderQuotaCard(overview, width);
-					expect(card.render(width).slice(2)).toEqual(lines);
+					expect(card.render(width)).toEqual(lines);
 					expect(renderQuotaCard(overview, width)).toBe(lines);
 					expect(lines.every(line => visibleWidth(line) <= width)).toBe(true);
 					const body = lines.slice(1, -1).map(line => Bun.stripANSI(line).slice(2, -1).trim());
