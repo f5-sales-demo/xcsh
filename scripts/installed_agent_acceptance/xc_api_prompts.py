@@ -614,8 +614,8 @@ def bind_prompt(case: str, bindings: dict[str, str]) -> Prompt:
     if "start" in values and "end" in values:
         for name in ("start", "end", "split-time"):
             if name in values:
-                dt.datetime.strptime(values[name], "%Y-%m-%dT%H:%M:%SZ").replace(
-                    tzinfo=dt.UTC
+                dt.datetime.strptime(  # noqa: DTZ007 - Validate a literal UTC timestamp.
+                    values[name], "%Y-%m-%dT%H:%M:%SZ"
                 )
         if values["start"] >= values["end"]:
             message = "bind an increasing UTC window"

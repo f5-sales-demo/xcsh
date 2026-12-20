@@ -547,8 +547,8 @@ class ConversationRun:
         facts = [matches(self.fixture.pattern(fact), answer) for fact in turn.facts]
         if self.provider_diagnostic is not None:
             self.provider_diagnostic["answerFactsMatched"] = facts
-        for fact, found in zip(turn.facts, facts, strict=True):
-            require(found, f"final answer omitted evidence: {fact}")
+        for position, fact in enumerate(turn.facts):
+            require(facts[position], f"final answer omitted evidence: {fact}")
         self.check = "service-requests"
         check_exchanges(
             turn, messages, events, extra_read=extra_read, provider=not self.scripted
