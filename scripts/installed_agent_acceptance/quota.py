@@ -54,7 +54,7 @@ REPORT_CONVERSATION: Json = {
             "user": (
                 "Using the captured report only, what do you recommend? "
                 "List the exact keys of all three tight object quotas and their "
-                "remaining headroom. Do not make another read."
+                "remaining headroom, one per line. Do not make another read."
             ),
             "action": {"interpretation": True, **REPORT_ACTION},
             "allowedCalls": [],
@@ -211,12 +211,12 @@ class QuotaFixture(Fixture):
                 return message_events(
                     body["model"], text="Missing named tight quota evidence."
                 )
-            rows = ", ".join(
+            rows = "\n".join(
                 f"{name} has {left} remaining" for name, left in TIGHT_COUNTERS.items()
             )
             return message_events(
                 body["model"],
-                text=f"{rows}. Request a higher limit for tight-cert first.",
+                text=f"{rows}\nRequest a higher limit for tight-cert first.",
             )
         for message in reversed(messages[latest + 1 :]):
             if isinstance(message["content"], list):
@@ -267,6 +267,64 @@ def verify_resolved(turn: Json, details: Json) -> None:
         fail("quota report disagreed with the selected conversation namespace")
 
 
+def verify_interpretation(final: Json, messages: list[Json]) -> None:
+    """Require model output with exact named evidence and a recommendation."""
+    if (
+        final.get("preparedAnswerFor")
+        or final.get("stopReason") != "stop"
+        or final.get("usage", {}).get("output", 0) <= 0
+    ):
+        fail("quota interpretation did not return a model response")
+    if any(message["role"] == "toolResult" for message in messages):
+        fail("quota interpretation accessed a tool instead of using captured evidence")
+    answer = text_content(final)
+    for name, remaining in TIGHT_COUNTERS.items():
+        if not re.search(rf"{re.escape(name)}[^\d\n]*{remaining}\b", answer):
+            fail(
+                "provider interpretation omitted a tight counter or its exact headroom"
+            )
+    if not re.search(
+        r"\b(?:recommend|request|increase|free|prioriti[sz]e|monitor)\b",
+        answer,
+        re.IGNORECASE,
+    ):
+        fail("provider interpretation omitted an actionable recommendation")
+
+
+def verify_report_card(terminal: Terminal, result: Json) -> None:
+    """Check the compact preview and the full priority names on expansion."""
+    terminal.wait(lambda: "4/8 shown" in terminal.screen.text(), "quota-rich-card")
+    screen = terminal.screen.text()
+    if (
+        screen.count("/tenant-quotas --last") != 1
+        or screen.count("Tenant quota report") != 1
+    ):
+        fail("plain report did not render a single quota card")
+    if (
+        not all(name in screen for name in ("tight-cert", "tight-http"))
+        or "tight-tcp" in screen
+    ):
+        fail("quota preview did not show the top two tight counters")
+    if not all(name in text_content(result) for name in TIGHT_COUNTERS):
+        fail("quota tool omitted tight counters from the model-visible evidence")
+    terminal.send("\x0f")  # Ctrl+O expands the current tools.
+    terminal.wait(
+        lambda: (
+            "Tight object quotas" in terminal.screen.text()
+            and "tight-tcp" in terminal.screen.text()
+        ),
+        "quota-expanded-evidence",
+    )
+    expanded = terminal.screen.text()
+    if not all(
+        name in expanded
+        for name in (*TIGHT_COUNTERS, *(f"exhausted-{i}" for i in range(5)))
+    ):
+        fail("expanded card omitted priority counters present in the observation")
+    terminal.send("\x0f")
+    terminal.wait(lambda: "4/8 shown" in terminal.screen.text(), "quota-card-collapsed")
+
+
 def chat_turn(
     terminal: Terminal,
     profile: pathlib.Path,
@@ -305,31 +363,15 @@ def chat_turn(
         if block.get("type") == "toolCall" and block.get("name") == QUOTA_TOOL
     ]
     if turn["action"].get("interpretation"):
-        answer = text_content(final)
-        if (
-            local
-            or calls
-            or any(m["role"] == "toolResult" for m in messages)
-            or final.get("stopReason") != "stop"
-            or final.get("usage", {}).get("output", 0) <= 0
-            or (
-                not live_model
-                and (not fixture.provider_prompt_seen or provider_calls < 1)
-            )
-            or not all(name in answer for name in TIGHT_COUNTERS)
-            or not re.search(
-                r"\b(?:recommend|request|increase|free|prioriti[sz]e|monitor)\b",
-                answer,
-                re.IGNORECASE,
-            )
-        ):
-            fail(
-                "provider interpretation omitted named tight evidence or a recommendation"
-            )
+        if not live_model and (not fixture.provider_prompt_seen or provider_calls < 1):
+            fail("the interpretation prompt did not reach the scripted provider")
+        if calls:
+            fail("quota interpretation requested a fresh read")
+        verify_interpretation(final, messages)
         return {
             "localAnswer": False,
             "providerCalls": None if live_model else provider_calls,
-            "namedTightCounters": 3,
+            "namedTightCounters": len(TIGHT_COUNTERS),
         }
     if len(calls) != 1 or len(results) != 1 or final.get("stopReason") != "stop":
         fail("missing single quota tool execution or completed assistant reply")
@@ -344,40 +386,7 @@ def chat_turn(
     if turn["user"] == REPORT_PROMPT:
         if not local or calls[0]["arguments"]:
             fail("plain report did not use the argument-free local quota answer")
-        terminal.wait(
-            lambda: "4/8 shown" in terminal.screen.text(),
-            "quota-rich-card",
-        )
-        screen = terminal.screen.text()
-        if (
-            screen.count("/tenant-quotas --last") != 1
-            or len(re.findall(r"Tenant quota report", screen)) != 1
-            or "tight-cert" not in screen
-            or "tight-http" not in screen
-            or "tight-tcp" in screen
-            or not all(name in text_content(result) for name in TIGHT_COUNTERS)
-        ):
-            fail(
-                "quota preview or full named evidence disagreed with the captured report"
-            )
-        terminal.send("\x0f")  # Ctrl+O expands the current tools.
-        terminal.wait(
-            lambda: (
-                "Tight object quotas" in terminal.screen.text()
-                and "tight-tcp" in terminal.screen.text()
-            ),
-            "quota-expanded-evidence",
-        )
-        expanded = terminal.screen.text()
-        if not all(
-            name in expanded
-            for name in (*TIGHT_COUNTERS, *(f"exhausted-{i}" for i in range(5)))
-        ):
-            fail("expanded card omitted priority counters present in the observation")
-        terminal.send("\x0f")
-        terminal.wait(
-            lambda: "4/8 shown" in terminal.screen.text(), "quota-card-collapsed"
-        )
+        verify_report_card(terminal, result)
         if not live_model and len(fixture.events.provider) != provider_start:
             fail("rendering the local quota report accessed the provider")
     if result.get("isError"):
