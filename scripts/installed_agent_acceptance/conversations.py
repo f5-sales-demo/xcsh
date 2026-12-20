@@ -571,22 +571,25 @@ class ConversationRun:
 
 def check_disclosure(terminal: Terminal, card: CardEvidence, index: int) -> None:
     """Click the painted arrow and verify the same row can collapse again."""
-    row, line = next(
-        (
-            (i, line)
-            for i, line in reversed(
-                list(enumerate(terminal.screen.text().splitlines()))
-            )
-            if "▸" in line and card.outcome in line
-        ),
-        (-1, ""),
-    )
+
+    def collapsed_arrow() -> tuple[int, str]:
+        lines = terminal.screen.text().splitlines()
+        return next(
+            (
+                (i, line)
+                for i, line in reversed(list(enumerate(lines)))
+                if i and "Show details" in line and card.outcome in lines[i - 1]
+            ),
+            (-1, ""),
+        )
+
+    row, line = collapsed_arrow()
     require(row >= 0, "collapsed card arrow was not painted")
-    column = line.index("▸")
+    column = len(line) - len(line.lstrip())
     click = f"\x1b[<0;{column + 1};{row + 1}M"
     terminal.send(click)
     terminal.wait(
-        lambda: "▾" in terminal.screen.text().splitlines()[row],
+        lambda: "Hide details" in terminal.screen.text().splitlines()[row],
         "expanded-anchored-card",
     )
     terminal.settle()
@@ -616,16 +619,13 @@ def check_disclosure(terminal: Terminal, card: CardEvidence, index: int) -> None
     if scrolled:
         terminal.send("\x0f")
         terminal.wait(
-            lambda: any(
-                "▸" in line and card.outcome in line
-                for line in terminal.screen.text().splitlines()
-            ),
+            lambda: collapsed_arrow()[0] >= 0,
             "collapsed-after-scrolling",
         )
     else:
         terminal.send(click)
         terminal.wait(
-            lambda: "▸" in terminal.screen.text().splitlines()[row],
+            lambda: "Show details" in terminal.screen.text().splitlines()[row],
             "collapsed-anchored-card",
         )
     terminal.send("\x1b")

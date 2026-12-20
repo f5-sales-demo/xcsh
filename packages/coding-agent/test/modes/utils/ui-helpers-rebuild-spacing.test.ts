@@ -71,7 +71,7 @@ describe("UiHelpers.renderSessionContext spacing", () => {
 		expect(children[1]).not.toBeInstanceOf(Spacer);
 	});
 
-	test("inserts Spacer(1) before a fresh Read-group gutter and NOT between consecutive Reads", () => {
+	test("inserts Spacer(1) before each independent read card", () => {
 		const ctx = baseCtx();
 		const helpers = new UiHelpers(ctx);
 
@@ -115,10 +115,10 @@ describe("UiHelpers.renderSessionContext spacing", () => {
 
 		const children = ctx.chatContainer.children;
 		const spacers = children.filter(c => c instanceof Spacer);
-		expect(spacers.length).toBe(1);
+		expect(spacers.length).toBe(2);
 	});
 
-	test("inserts Spacer(1) before a Read-group gutter on an error-stopped assistant message", () => {
+	test("inserts Spacer(1) before a read card on an error-stopped assistant message", () => {
 		const ctx = baseCtx();
 		const helpers = new UiHelpers(ctx);
 

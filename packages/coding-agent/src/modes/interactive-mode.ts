@@ -409,7 +409,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			if (!this.editor.focused || this.ui.hasOverlay() || isKeyRelease(data)) return;
 			const handled = this.keybindings.matches(data, "app.tools.expand")
 				? this.chatContainer.toggleFocused()
-				: this.chatContainer.navigate(data);
+				: !this.editor.isShowingAutocomplete() && this.chatContainer.navigate(data);
 			if (!handled) return;
 			this.ui.requestRender();
 			return { consume: true };

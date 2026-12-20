@@ -1315,7 +1315,7 @@ export class TUI extends Container {
 		let projected = false;
 		if (viewport && tracked?.component === viewport.component && tracked.end > tracked.start) {
 			const after = newLines.length - tracked.end;
-			const available = Math.max(0, height - after - Math.min(tracked.start, Math.max(0, height - after - 1)));
+			const available = Math.max(0, height - after - Math.min(tracked.start, Math.max(0, height - after - 3)));
 			const source = newLines.slice(tracked.start, tracked.end);
 			const visible = viewport.component.project(source, available);
 			if (visible !== source) {

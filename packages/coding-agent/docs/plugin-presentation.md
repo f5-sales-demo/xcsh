@@ -29,14 +29,16 @@ A view contains a summary, warnings, and sections:
 A titled section can set `titleStyle: "divider"` to join the borders of the tool result frame.
 The divider begins a group that includes following sections up to the next divider.
 
-Explicit component renderers take precedence, followed by the descriptor and the themed fallback.
-An absent, empty or failed renderer retains readable output. Callbacks receive copied data;
-presentation does not change execution, model-facing content or stored results.
+In the interactive transcript, each tool call shows its summary and a disclosure control. Supply
+identity, scope, and consequential findings in the summary and warnings. The configured shortcut
+opens the selected call or the latest call. Users can also click the control and use the arrow
+keys, Enter, Page Up, Page Down, and Escape to navigate the transcript.
 
-Collapsed tables show three complete data rows and the remaining-row count. Supply totals, scope
-and warnings in the summary or fields so they remain visible. Expanded views retain every source
-result and detail field. Tables wrap cells or reflow wide records into labeled fields as the
-terminal narrows. Errors retain their complete guidance, and theme changes use the same data.
+The terminal renders plugin tool cards from this data contract. An absent, empty, or failed
+adapter retains readable evidence through the fallback. Callbacks receive copied data.
+Expanded views retain the safe evidence, including every retained table row, field, and line.
+Tables wrap cells or reflow into labeled fields as the terminal narrows. Keep full evidence
+available when the adapter receives `expanded: true`.
 
 ## Reusable helpers
 
@@ -85,8 +87,8 @@ service qualification before an adapter migration is accepted.
 ### Adapter completeness and expanded evidence
 
 Field sections accept `previewFields: number | "all"`. The default preview keeps six
-fields plus consequential counts, scope and completion fields; `"all"` displays the
-whole section. Expanded and failed results continue to show every field.
+fields plus consequential counts, scope and completion fields in preview surfaces.
+`"all"` displays the whole section. Expanded views show every field.
 
 A valid nonempty result view may declare `expandedEvidence: "provided"` when its
 sections already include complete safe result and metadata evidence. The runtime
@@ -95,5 +97,5 @@ The default is `"append"`.
 
 `completeness: "provided"` delegates streaming and pagination explanations to the
 domain adapter. Explicit adapter warnings remain visible. The default is
-`"automatic"`. Missing, empty, malformed or throwing result callbacks retain
-fallback evidence and automatic warnings regardless of the requested flags.
+`"automatic"`. Missing, empty, malformed, or throwing result callbacks retain
+fallback evidence and automatic warnings.

@@ -2,11 +2,12 @@ import { beforeAll, expect, test } from "bun:test";
 import { mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { visibleWidth } from "@f5-sales-demo/pi-tui";
+import { type TUI, visibleWidth } from "@f5-sales-demo/pi-tui";
 import { Settings } from "../src/config/settings";
 import { exportTenantQuotaReport } from "../src/export/tenant-quota";
 import type { ReviewedActionDialog, ReviewedActionOutcome } from "../src/modes/components/reviewed-action-dialog";
 import { renderQuotaCard, TenantQuotaReportComponent } from "../src/modes/components/tenant-quota-report";
+import { ToolExecutionComponent } from "../src/modes/components/tool-execution";
 import { getThemeByName, setSymbolPreset, setTheme, setThemeInstance } from "../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../src/modes/types";
 import { quotaRowFields, serializeTenantQuotaReport } from "../src/services/tenant-quota-report";
@@ -73,13 +74,27 @@ test("chat card renders every captured counter at each width and theme", async (
 		rows,
 	};
 	const expected = new Map(rows.map(row => [row.key, row]));
+	const card = new ToolExecutionComponent(
+		"xcsh_tenant_quotas",
+		{},
+		{},
+		undefined,
+		{ requestRender() {} } as TUI,
+		"/tmp",
+		"quota",
+	);
+	card.updateResult({ content: [], details: overview });
 	try {
 		for (const appearance of ["xcsh-dark", "xcsh-light"] as const) {
 			await setTheme(appearance);
 			for (const symbols of ["ascii", "unicode"] as const) {
 				await setSymbolPreset(symbols);
 				for (const width of [40, 76, 120, 154]) {
+					card.setDisclosure(false, false, "ctrl+o");
+					expect(card.render(width)).toHaveLength(2);
+					card.setDisclosure(true, false, "ctrl+o");
 					const lines = renderQuotaCard(overview, width);
+					expect(card.render(width).slice(2)).toEqual(lines);
 					expect(renderQuotaCard(overview, width)).toBe(lines);
 					expect(lines.every(line => visibleWidth(line) <= width)).toBe(true);
 					const body = lines.slice(1, -1).map(line => Bun.stripANSI(line).slice(2, -1).trim());
