@@ -191,10 +191,13 @@ class CatalogCase(Conversation):
 
 
 def _wire(sequence: tuple[str, ...], statuses: tuple[int, ...]) -> tuple[Exchange, ...]:
+    if len(sequence) != len(statuses):
+        message = "wire requests and statuses must have equal lengths"
+        raise ValueError(message)
     exchanges = []
-    for wire_request, status in zip(sequence, statuses, strict=True):
+    for position, wire_request in enumerate(sequence):
         method, route = wire_request.split(" ", 1)
-        exchanges.append(Exchange(method, route, status))
+        exchanges.append(Exchange(method, route, statuses[position]))
     return tuple(exchanges)
 
 

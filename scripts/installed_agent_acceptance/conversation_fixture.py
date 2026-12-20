@@ -18,13 +18,14 @@ from .conversation_cases import (
     SOURCE,
     TELEMETRY,
 )
-from .fixtures import Fixture, FixtureResponse
+from .fixtures import Fixture
 from .provider import message_events
 
 if TYPE_CHECKING:
     import pathlib
 
     from .conversation_cases import Conversation, Exchange, Turn
+    from .fixtures import FixtureResponse
     from .scenarios import RunOptions
 
 
