@@ -9,6 +9,11 @@ export function isNamespaceName(value: unknown): value is string {
 	return typeof value === "string" && /^[a-z](?:[-a-z0-9]{0,61}[a-z0-9])?$/.test(value);
 }
 
+function isNamespaceSelection(value: string | undefined): value is string {
+	// A trailing hyphen is valid while filtering, but the controller only applies exact names.
+	return isNamespaceName(value) || (value !== undefined && /^[a-z][-a-z0-9]{0,60}-$/.test(value));
+}
+
 export const NAMESPACE_SUBCOMMANDS = [
 	{ name: "use", description: "Select the session namespace", usage: "NAME" },
 	{ name: "list", description: "List namespaces in the active tenant" },
@@ -31,10 +36,11 @@ export function parseNamespaceCommand(args: string): NamespaceCommand {
 	if (!first) return { verb: "pick" };
 	if (first === "list" && !rest) return { verb: "list" };
 	const sub = NAMESPACE_SUBCOMMANDS.find(option => option.name === first);
-	if (!sub && isNamespaceName(first) && !rest) return { verb: "use", name: first };
+	if (!sub && isNamespaceSelection(first) && !rest) return { verb: "use", name: first };
 	if (sub && sub.name !== "list") {
 		const [name, flags = ""] = /^(\S+)(?:\s+([\s\S]*))?$/.exec(rest)?.slice(1) ?? [];
-		if (isNamespaceName(name)) {
+		if (sub.name === "use" && isNamespaceSelection(name) && !flags) return { verb: "use", name };
+		if (sub.name !== "use" && isNamespaceName(name)) {
 			if (sub.name === "create" || sub.name === "update") {
 				const description = /^--description\s+([\s\S]+)$/.exec(flags);
 				if (description || (sub.name === "create" && !flags)) {

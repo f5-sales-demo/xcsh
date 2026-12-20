@@ -239,7 +239,9 @@ class ScenarioRun:
             "admitted-context",
             "admitted-namespace",
         ) and not namespace_command(self.active_terminal, self.fixture, "example-old"):
-            fail("preparing the test namespace made a network request")
+            fail(
+                "preparing the test namespace did not make the expected verification reads"
+            )
 
     def select(self) -> None:
         """Select one fresh installed acceptance scenario."""
@@ -258,7 +260,9 @@ class ScenarioRun:
                 if not namespace_command(
                     self.active_terminal, self.fixture, "example-old"
                 ):
-                    fail("priming the shell namespace made a network request")
+                    fail(
+                        "priming the shell namespace did not make the expected verification reads"
+                    )
                 bang_command(
                     self.active_terminal,
                     "export XCSH_STALE=cached-stale XCSH_REGION=cached-region XCSH_PLUGIN_GIT_TIMEOUT_MS=1234; cat prime-marker.txt",
@@ -346,8 +350,12 @@ class ScenarioRun:
             "Selected context-b",
             "Connected · context-b",
         )
-        if not namespace_command(self.active_terminal, self.fixture, "example-b"):
-            fail("selecting the second connection namespace made a network request")
+        if not namespace_command(
+            self.active_terminal, self.fixture, "example-b", endpoint="context-b"
+        ):
+            fail(
+                "selecting the second connection namespace did not make the expected verification reads"
+            )
         self.fixture.workspace_active = True
 
     def reject_invalid(self) -> None:

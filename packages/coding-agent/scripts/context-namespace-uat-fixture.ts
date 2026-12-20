@@ -58,6 +58,9 @@ export function namespaceFixture(cert: string, key: string) {
 	const options = {
 		discovery: "normal" as "normal" | "empty" | "denied" | "malformed" | "offline" | "paged",
 		inventory: "normal" as "normal" | "empty" | "builtins" | "partial" | "denied" | "malformed",
+		inventoryGate: undefined as Promise<void> | undefined,
+		detailGate: undefined as { name: string; wait: Promise<void> } | undefined,
+		deniedNamespace: undefined as string | undefined,
 		mismatchedRoute: undefined as Route | undefined,
 		write: "normal" as "normal" | "denied" | "delayed" | "ambiguous",
 	};
@@ -136,7 +139,11 @@ export function namespaceFixture(cert: string, key: string) {
 			const objectName = path.startsWith(`${NAMESPACE_PATH}/`) ? path.slice(NAMESPACE_PATH.length + 1) : undefined;
 			if (request.method === "GET") {
 				if (path === WHOAMI_PATH) return Response.json({});
+				if (/^\/api\/config\/namespaces\/[^/]+\/(http|tcp)_loadbalancers$/.test(path)) {
+					return Response.json({ items: [] });
+				}
 				if (path === NAMESPACE_PATH) {
+					await options.inventoryGate;
 					if (options.inventory === "denied") return new Response(null, { status: 403 });
 					if (options.inventory === "malformed") return Response.json({ items: [{}] });
 					const names = [...inventory.keys()].filter(
@@ -153,6 +160,8 @@ export function namespaceFixture(cert: string, key: string) {
 					});
 				}
 				if (objectName && !objectName.includes("/")) {
+					if (options.detailGate?.name === objectName) await options.detailGate.wait;
+					if (options.deniedNamespace === objectName) return new Response(null, { status: 403 });
 					if (pending?.route === route && pending.name === objectName && --pending.remaining === 0) {
 						pending.apply();
 						pending = undefined;

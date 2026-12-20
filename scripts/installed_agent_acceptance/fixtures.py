@@ -136,6 +136,10 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
     def tenant_get(self, event: Json) -> tuple[int | None, Json]:
         """Resolve legacy installed scenarios and their failure controls."""
         custom = self.server.owner.tenant_response(self.path)
+        names = [
+            "default",
+            "example-b" if self.server.endpoint_label == "context-b" else "example-old",
+        ]
         if custom is not None:
             status, body = custom
             if status is None:
@@ -146,7 +150,12 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
         elif self.path == "/api/web/namespaces":
             status, body = (
                 self.server.owner.state.auth_status,
-                {"items": [{"name": "default"}, {"name": "example-old"}]},
+                {"items": [{"name": name} for name in names]},
+            )
+        elif self.path in (f"/api/web/namespaces/{name}" for name in names):
+            status, body = (
+                self.server.owner.state.auth_status,
+                {"metadata": {"name": self.path.rsplit("/", 1)[-1]}, "spec": {}},
             )
         elif re.fullmatch(
             r"/api/config/namespaces/[a-z0-9-]+/http_loadbalancers", self.path
