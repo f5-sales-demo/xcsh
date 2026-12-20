@@ -333,6 +333,7 @@ def verify_report_card(terminal: Terminal, result: Json) -> int:
         lambda: "Show details" in terminal.screen.text(), "refolded-quota-card"
     )
     terminal.send("\x1b")
+    terminal.settle()
     if not all(name in text_content(result) for name in TIGHT_COUNTERS):
         fail("quota tool omitted tight counters from the model-visible evidence")
     return len(keys)
